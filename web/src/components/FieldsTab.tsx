@@ -1,6 +1,6 @@
 
 import { useEffect, useState } from "react";
-import { Alert, Button, Empty, Input, Modal, Select, Tag, message } from "antd";
+import { Alert, Button, Empty, Input, Modal, Select, message } from "antd";
 import { ArrowDownOutlined, ArrowUpOutlined, DeleteOutlined, DownloadOutlined, PlusOutlined, ReloadOutlined } from "@ant-design/icons";
 import { fetchFieldImpact, humanError, saveProfileFields } from "../api";
 import { HintIcon } from "./HintIcon";
@@ -261,9 +261,17 @@ export default function FieldsTab({
       <div className="fields-head">
         <div className="fields-title">
           <b>字段定义</b>
+          {/* #70：草稿保存态用标题旁的小字，和正文标题旁同一套（原来是橙色 Tag，像可点） */}
+          <span
+            className={"draft-state" + (dirty ? " is-dirty" : "")}
+            role="status"
+            aria-live="polite"
+            title={dirty ? "草稿有未保存的改动，按 Ctrl+S 保存" : "草稿已保存"}
+          >
+            {dirty ? "未保存" : "已保存"}
+          </span>
           <span className="fields-count">
             {draft.length} 个字段
-            {dirty && <Tag color="warning" className="fields-dirty">未保存</Tag>}
           </span>
         </div>
         <div className="fields-actions">

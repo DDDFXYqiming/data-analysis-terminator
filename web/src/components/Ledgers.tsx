@@ -415,7 +415,18 @@ export default function Ledgers({
         </div>
       ) : null}
       <header className="ledgers-header">
-        <h2>台账（XLSX）</h2>
+        <div className="ledgers-title-group">
+          <h2>台账（XLSX）</h2>
+          {/* #70：草稿保存态用标题旁的小字，和正文/数据结构标题旁同一套 */}
+          <span
+            className={"draft-state" + (dirty ? " is-dirty" : "")}
+            role="status"
+            aria-live="polite"
+            title={dirty ? "草稿有未保存的改动，按 Ctrl+S 保存" : "草稿已保存"}
+          >
+            {dirty ? "未保存" : "已保存"}
+          </span>
+        </div>
         <p className="ledgers-sub">
           {profile} · {drafts.length} 个台账
           <HintIcon
