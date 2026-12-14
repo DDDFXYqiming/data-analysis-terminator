@@ -30,6 +30,8 @@ export default function PaneSplitter({
   );
   /** 仅用于「收起提示」的视觉反馈，低频，用 state 没关系。 */
   const [collapsing, setCollapsing] = useState(false);
+  /** #75：拖拽中整条主题色高亮（平时/hover/拖拽三层状态要分得开）。 */
+  const [dragging, setDragging] = useState(false);
 
   const overshoot = 40;
 
@@ -65,6 +67,7 @@ export default function PaneSplitter({
       if (pending !== null && !cancelled) applyMoveRef.current?.(pending);
       drag.current = null;
       setCollapsing(false);
+      setDragging(false);
       if (cancelled) {
         onCancel(); // 回到拖动前，且不写偏好
         return;
@@ -93,6 +96,7 @@ export default function PaneSplitter({
       /* 拿不到捕获就靠冒泡到 window 的 pointermove 兜底（见下面的 useEffect） */
     }
     drag.current = { startX: event.clientX, startW: width, last: width, collapsing: false };
+    setDragging(true);
   };
 
   /**
@@ -224,7 +228,7 @@ export default function PaneSplitter({
 
   return (
     <div
-      className={`pane-splitter${collapsing ? " will-collapse" : ""}`}
+      className={`pane-splitter${collapsing ? " will-collapse" : ""}${dragging ? " is-dragging" : ""}`}
       role="separator"
       aria-orientation="vertical"
       aria-label="调整右栏宽度（双击放到最大）"

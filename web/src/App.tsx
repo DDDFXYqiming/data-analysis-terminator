@@ -165,6 +165,16 @@ function App() {
    */
   const [locateFlash, setLocateFlash] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
+  /**
+   * #70：取数完成后的临时提示条。取一次数就亮 3 秒，自己消失 ——
+   * 它说的是「数据刚更新过」，和「草稿存没保存」是两件事。
+   */
+  const [dataNotice, setDataNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!dataNotice) return;
+    const timer = window.setTimeout(() => setDataNotice(null), 3000);
+    return () => window.clearTimeout(timer);
+  }, [dataNotice]);
   const [ledgerDraft, setLedgerDraft] = useState(cleanDraft);
   const [fieldDraft, setFieldDraft] = useState(cleanDraft);
   const ledgerSave = useRef<HTMLButtonElement>(null);
@@ -191,22 +201,37 @@ function App() {
 
   const anyDirty = dirty || ledgerDraft.dirty || fieldDraft.dirty || !!reviewing;
   const editingBusy = saving || ledgerDraft.saving || fieldDraft.saving;
-  const saveReason = view === "catalog" ? "请回到编辑器保存"
+  /*
+   * #70：这个字符串只回答「为什么现在不能保存」。原来它末尾还挂着
+   * 「已是最新」—— 那是**状态**，不是**原因**，被当成保存按钮的文案
+   * 和 title 渲染后，按钮长得像可点的操作，用户也看不出「最新」指
+   * 草稿还是数据。状态改由标题旁的小字和取数后的临时提示条表达。
+   */
+  const saveBlocked = view === "catalog" ? "请回到编辑器保存"
     : editingBusy ? "保存中…"
     : loading || refreshing || regrouping ? "正在读取档案"
     : !profile || source.loadError ? "档案不可用"
     : bodyView && pendingChanges.length ? "请先处理待审提案"
     : bodyView && chat.busy ? "等待本轮对话结束"
     : editorTab === "fields" && running ? "报告生成后可保存字段"
-    : !unsaved[editorTab] && !editing ? "已是最新" : "";
+    : "";
   const saveCurrent = () => {
-    if (saveReason) { message.info(saveReason); return; }
+    if (saveBlocked) { message.info(saveBlocked); return; }
+    /* #70：没什么可存的时候也要说一声。以前这句话由「已是最新」那个按钮文案代答。 */
+    if (!unsaved[editorTab] && !editing) { message.info(`${tabNames[editorTab]}已保存，没有需要保存的改动`); return; }
     if (editorTab === "ledgers") ledgerSave.current?.click();
     else if (editorTab === "fields") fieldSave.current?.click();
     else void handleSave();
   };
+  /*
+   * #70：取数完成后亮一下「数据已更新」提示条。refreshPreview 是所有取数入口
+   * （顶栏按钮、MockNotice 的「取真实数据」、空态的重取）共用的那份，所以
+   * 提示条只在这里亮一次，每条入口都管得到。
+   */
   const refreshPreview = !profile || loading || editingBusy || refreshing || regrouping || trialBusy ||
-    Object.values(blockLoading).some(Boolean) ? undefined : () => void handleRefreshPreview(true);
+    Object.values(blockLoading).some(Boolean) ? undefined : async () => {
+      if (await handleRefreshPreview(true)) setDataNotice("数据已更新");
+    };
   const startChapter = () => {
     setEditorTab("body");
     setEditing("ch:" + addChapter());
@@ -829,7 +854,8 @@ function App() {
         )}
         <div className="spacer" />
         {bodyView && <Button size="small" icon={<ReloadOutlined />} loading={refreshing}
-          disabled={!refreshPreview} title="重新取数，保留未保存的编辑，不生成报告文件" onClick={refreshPreview}>
+          disabled={!refreshPreview} title="重新取数，保留未保存的编辑，不生成报告文件"
+          onClick={refreshPreview}>
           取真实数据
         </Button>}
         <Dropdown trigger={["click"]} menu={{ items: [
@@ -841,10 +867,10 @@ function App() {
         <Button size="small" icon={<PlayCircleOutlined />} disabled={!profile || running || editingBusy || loading}
           onClick={handleRun}>运行报告</Button>
         {view === "editor" && (
-          <Button ref={saveButton} size="small" type={saveReason ? "default" : "primary"}
+          <Button ref={saveButton} size="small" type={saveBlocked ? "default" : "primary"}
             icon={<SaveOutlined />} loading={editingBusy}
-            title={saveReason || `保存${tabNames[editorTab]}（Ctrl+S）`} onClick={saveCurrent}>
-            {saveReason || `保存${tabNames[editorTab]}`}
+            title={saveBlocked || `保存${tabNames[editorTab]}（Ctrl+S）`} onClick={saveCurrent}>
+            {saveBlocked || `保存${tabNames[editorTab]}`}
           </Button>
         )}
       </div>
@@ -1049,6 +1075,14 @@ function App() {
               */}
               <MockNotice preview={preview} samples={hasSamples} refreshing={refreshing} onRefresh={refreshPreview} />
 
+              {/* #70：取数完成后的临时提示条。几秒后自己消失，不常驻。 */}
+              {dataNotice && (
+                <div className="data-notice" role="status" aria-live="polite">
+                  <span className="data-notice-dot" aria-hidden="true" />
+                  {dataNotice}
+                </div>
+              )}
+
               {/* 页面头部：eyebrow（报告名）→ 大标题 → 元数据行 */}
               <header className="canvas-head">
                 <div className="canvas-eyebrow">
@@ -1061,7 +1095,18 @@ function App() {
                   </span>
                 </div>
                 <div className="section-heading">
-                  <h1 className="canvas-title">{activeSec.section.title}</h1>
+                  <div className="section-title-group">
+                    <h1 className="canvas-title">{activeSec.section.title}</h1>
+                    {/* #70：草稿保存态——标题旁的小字，像 Word 的「已保存/未保存」，不占按钮位 */}
+                    <span
+                      className={"draft-state" + (dirty ? " is-dirty" : "")}
+                      role="status"
+                      aria-live="polite"
+                      title={dirty ? "草稿有未保存的改动，按 Ctrl+S 保存" : "草稿已保存"}
+                    >
+                      {dirty ? "未保存" : "已保存"}
+                    </span>
+                  </div>
                   {!!blocksOf(activeSec.section).length && (
                     <Button size="small" aria-label="在本节添加块" onClick={() => onRightTabChange("picker")}>＋ 添加块</Button>
                   )}
@@ -1222,7 +1267,9 @@ function App() {
             blocks={flatSections.flatMap(({ section }) => blocksOf(section))}
             onAdd={(block) => addBlock(activeSec.section.id, block)}
             onClose={() => {
-              dispatch({ type: "panel", panel: currentBlock ? "inspector" : "inspector-empty" });
+              /* #72：点 × 就是关闭右栏——不能因为选中过块就切回属性页，那样要点两次才能关。
+                 与其他面板的 closePanel 同一口径。 */
+              dispatch({ type: "panel", panel: "inspector-empty" });
               scrollRef.current?.querySelector<HTMLButtonElement>(".add-btn")?.focus({ preventScroll: true });
             }} />
         )}

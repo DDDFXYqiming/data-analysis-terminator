@@ -3824,8 +3824,10 @@ body {
   color: var(--ink-tertiary);
 }
 
-.fields-dirty {
-  margin-left: 6px;
+.ledgers-title-group {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
 }
 
 .fields-actions {
@@ -4113,12 +4115,32 @@ body {
 .pane-splitter {
   flex: 0 0 8px;
   width: 8px;
-  cursor: col-resize;
   position: relative;
   background: transparent;
+  /* #75：系统 col-resize 在浅底/深底交界处会忽白忽黑。用自带 SVG 的左右箭头，
+     边缘填深色 + 白色描边，浅底深底都认得出。热点居中，不偏。 */
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M9 5 4 12l5 7M15 5l5 7-5 7' fill='none' stroke='%23fff' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M9 5 4 12l5 7M15 5l5 7-5 7' fill='none' stroke='%231a192b' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") 12 12, col-resize;
   /* 拖动时别让浏览器把手势当成滚动/选字 */
   touch-action: none;
   user-select: none;
+  outline: none;
+}
+
+/*
+ * 抓取热区：视觉上只是一根线，但 8px 宽的整块都算点击区。
+ * ::after 把可抓区向两侧各扩 4px —— 原来 8px 已经够宽，这里保留并强调
+ * 整块 hover 时的淡底色，让人一眼看出「这里是个把手」。
+ */
+.pane-splitter::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  right: -4px;
+  background: transparent;
+  transition: background 120ms ease;
+  pointer-events: none;
 }
 
 /*
@@ -4130,25 +4152,33 @@ body {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 3px;
-  width: 2px;
-  background: var(--border, #e5e5e5);
-  transition: background 120ms ease;
+  left: 3.5px;
+  width: 1px;
+  background: var(--hairline, #e6e7ea);
+  transition: background 120ms ease, width 120ms ease, left 120ms ease;
+  z-index: 1;
 }
 
-/* 悬停/聚焦时加深 —— 让人知道这里能拖 */
+/* 悬停/聚焦：1px 细线 → 2px 主题色，整块热区也给一层淡底 —— 明确可抓 */
 .pane-splitter:hover::before,
 .pane-splitter:focus-visible::before {
   background: var(--primary, #6056ff);
+  width: 2px;
+  left: 3px;
+}
+.pane-splitter:hover::after,
+.pane-splitter:focus-visible::after {
+  background: var(--primary-soft, rgba(96, 86, 255, 0.1));
 }
 
-/* 键盘可达的聚焦圈。只画在中间那条线上，不撑满 8px */
-.pane-splitter:focus-visible {
-  outline: none;
+/* 拖拽中：全程主题色，热区底色加深，和 hover 分得开 */
+.pane-splitter.is-dragging::before {
+  background: var(--primary, #6056ff);
+  width: 2px;
+  left: 3px;
 }
-.pane-splitter:focus-visible::before {
-  width: 3px;
-  left: 2.5px;
+.pane-splitter.is-dragging::after {
+  background: var(--primary-halo, rgba(96, 86, 255, 0.14));
 }
 
 /*
@@ -4160,6 +4190,9 @@ body {
   width: 3px;
   left: 2.5px;
 }
+.pane-splitter.will-collapse::after {
+  background: color-mix(in srgb, var(--destructive, #d4380d) 14%, transparent);
+}
 
 /* 中间的握把点，告诉用户「这里可以拖」 */
 .pane-splitter-grip {
@@ -4170,13 +4203,16 @@ body {
   width: 2px;
   height: 22px;
   border-radius: 1px;
-  background: var(--border, #d9d9d9);
-  opacity: 0;
-  transition: opacity 120ms ease;
+  background: var(--ink-tertiary, #868a97);
+  opacity: 0.55;
+  transition: opacity 120ms ease, background 120ms ease;
+  z-index: 2;
 }
 .pane-splitter:hover .pane-splitter-grip,
-.pane-splitter:focus-visible .pane-splitter-grip {
+.pane-splitter:focus-visible .pane-splitter-grip,
+.pane-splitter.is-dragging .pane-splitter-grip {
   opacity: 1;
+  background: var(--primary, #6056ff);
 }
 
 .app-body[data-pane-overlay] .pane-inspector {
@@ -4727,3 +4763,59 @@ body {
 }
 .empty-section p { color: var(--ink-secondary); margin: 8px 0 18px; }
 .output-lock { padding: 4px 16px 8px; color: var(--ink-secondary); font-size: 12px; }
+
+
+/* ============================================================
+   #70 · 草稿保存态（标题旁小字）与数据新鲜度（临时提示条）
+   ============================================================ */
+.section-title-group {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.draft-state {
+  flex: none;
+  font-size: 12px;
+  color: var(--ink-tertiary);
+  white-space: nowrap;
+  user-select: none;
+}
+
+.draft-state.is-dirty {
+  color: var(--warn);
+  font-weight: 500;
+}
+
+.data-notice {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--teal, #0e9384) 30%, transparent);
+  background: var(--surface);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  animation: data-notice-fade 3s ease forwards;
+}
+
+.data-notice-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--teal, #0e9384);
+}
+
+@keyframes data-notice-fade {
+  0% { opacity: 0; transform: translateY(-2px); }
+  8% { opacity: 1; transform: none; }
+  85% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .data-notice { animation: none; }
+}

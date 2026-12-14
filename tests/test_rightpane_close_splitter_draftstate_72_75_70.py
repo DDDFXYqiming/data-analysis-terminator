@@ -1,0 +1,164 @@
+"""右栏 × 一次关闭、分隔条三层状态、草稿保存态从按钮里拆出来（#72 / #75 / #70）。
+
+## #72 —— 右栏 × 要点两次
+
+在「添加块」面板里点 ×：有选中块时 `onClose` 把右栏切回 `inspector`（属性），
+要点第二次才关。改成直接落 `inspector-empty`，和其他面板的 `closePanel` 同口径。
+
+## #75 —— 分隔条没有 hover 反馈、指针闪、线太细
+
+- 平时 1px 发丝线（`--hairline`），可抓热区 8px（`.pane-splitter` 的 `flex: 0 0 8px`）
+- hover：线变 2px 主题色 + 整块热区淡底
+- 拖拽中：`.is-dragging` 全程主题色
+- 指针：自带 SVG 左右箭头（data URI），而不是会让系统来回换色的 `col-resize`
+
+## #70 —— 「已是最新」长得像按钮、含义不明
+
+`saveReason` 原来末尾挂着「已是最新」，被顶栏保存按钮当作文案和 title 渲染，
+按钮变成灰色、写着状态 —— 既像按钮又不是操作，还分不清「最新」指草稿还是数据。
+拆开：草稿保存态（标题旁小字 `已保存/未保存`）+ 取数后临时提示条 `数据已更新`。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+APP_TSX = ROOT / "web" / "src" / "App.tsx"
+CSS = ROOT / "web" / "src" / "index.css"
+SPLITTER = ROOT / "web" / "src" / "components" / "PaneSplitter.tsx"
+STRUCT = ROOT / "web" / "src" / "useEditorStructure.tsx"
+FIELDS = ROOT / "web" / "src" / "components" / "FieldsTab.tsx"
+LEDGERS = ROOT / "web" / "src" / "components" / "Ledgers.tsx"
+
+
+def _read(p: Path) -> str:
+    assert p.exists(), f"缺少 {p.name}"
+    return p.read_text(encoding="utf-8")
+
+
+def _css_block(css: str, selector: str) -> str:
+    """取某个选择器的那一条规则（到配对的 } 为止）。"""
+    i = css.find(selector + " {")
+    assert i >= 0, f"没有规则 {selector}"
+    j = css.find("}", i)
+    return css[i:j + 1]
+
+
+# ---------------------------------------------------------------- #72
+
+def test_picker_close_always_lands_on_inspector_empty() -> None:
+    """#72：添加块面板的 × 不能因为选中过块就切回属性页。"""
+    src = _read(APP_TSX)
+    assert 'panel: currentBlock ? "inspector" : "inspector-empty"' not in src, (
+        "picker 的 onClose 又按 currentBlock 分叉了 —— 有选中块时要点两次才能关"
+    )
+    # picker 分支里 onClose 必须是固定落 inspector-empty
+    i = src.find('layout.right === "picker"')
+    assert i > 0
+    tail = src[i:i + 2200]
+    assert 'dispatch({ type: "panel", panel: "inspector-empty" })' in tail
+
+
+def test_picker_close_matches_other_panels() -> None:
+    """三个面板的 × 落到同一处：closePanel 也是 inspector-empty（见 useEditorSelection）。"""
+    sel = _read(ROOT / "web" / "src" / "useEditorSelection.ts")
+    assert 'panel: "inspector-empty"' in sel
+
+
+# ---------------------------------------------------------------- #75
+
+def test_splitter_visual_line_is_hairline_one_px_and_hover_two_px() -> None:
+    css = _read(CSS)
+    base = _css_block(css, ".pane-splitter::before")
+    assert "width: 1px" in base, "平时必须是 1px 细线"
+    assert "var(--hairline" in base
+
+    i = css.find(".pane-splitter:hover::before")
+    assert i > 0, "hover 没有换色/加粗规则"
+    hover = css[i:css.find("}", i) + 1]
+    assert "width: 2px" in hover, "hover 要变 2px"
+    assert "var(--primary" in hover, "hover 要换成主题色"
+
+
+def test_splitter_hit_area_stays_at_least_8px() -> None:
+    css = _read(CSS)
+    base = _css_block(css, ".pane-splitter")
+    assert "flex: 0 0 8px" in base
+    assert "::after" in css, "要有整块热区的 hover 反馈层"
+
+
+def test_splitter_dragging_state_is_distinct_from_hover() -> None:
+    tsx = _read(SPLITTER)
+    css = _read(CSS)
+    assert "dragging" in tsx, "拖拽中要有独立状态"
+    assert "is-dragging" in tsx
+    assert ".pane-splitter.is-dragging::before" in css
+    assert "var(--primary" in css[css.find(".pane-splitter.is-dragging::before"):][:200]
+
+
+def test_splitter_pointer_is_custom_svg_not_plain_col_resize() -> None:
+    css = _read(CSS)
+    base = _css_block(css, ".pane-splitter")
+    assert "cursor: col-resize" not in base.replace("col-resize;", "").split("url(")[0], (
+        "仍然是纯系统 col-resize 光标"
+    )
+    assert "cursor: url(\"data:image/svg+xml," in base, "要用自带 SVG 左右箭头，避免系统黑白切换"
+    assert ", col-resize;" in base, "SVG 加载不出来时要有兜底"
+
+
+def test_splitter_grip_is_visible_enough_to_invite_dragging() -> None:
+    css = _read(CSS)
+    grip = _css_block(css, ".pane-splitter-grip")
+    opacity_line = [ln.strip() for ln in grip.splitlines() if "opacity:" in ln][0]
+    assert "opacity: 0;" not in opacity_line, "握把不能默认完全看不见（那样 hover 前就是个普通边框）"
+
+
+# ---------------------------------------------------------------- #70
+
+def test_save_reason_no_longer_carries_already_latest() -> None:
+    """「已是最新」不能继续挂在保存按钮的文案上。"""
+    src = _read(APP_TSX)
+    code = "\n".join(ln for ln in src.splitlines() if not ln.lstrip().startswith(("*", "/*", "//")))
+    assert '"已是最新"' not in code.replace("「已是最新」", ""), (
+        "顶栏保存按钮还在把「已是最新」当文案渲染"
+    )
+    assert "saveBlocked" in src
+    assert "saveReason" not in src, "旧名 saveReason 已不再表达「原因」以外的含义"
+
+
+def test_draft_state_text_sits_next_to_title() -> None:
+    src = _read(APP_TSX)
+    assert 'className={"draft-state"' in src
+    assert '{dirty ? "未保存" : "已保存"}' in src
+    # 放在 .section-heading 里、canvas-title 附近
+    i = src.find('className="section-heading"')
+    assert 0 < i
+    chunk = src[i:i + 1200]
+    assert "canvas-title" in chunk and "draft-state" in chunk
+
+
+def test_ledgers_and_fields_share_the_same_draft_state() -> None:
+    for f in (FIELDS, LEDGERS):
+        src = _read(f)
+        assert 'className={"draft-state"' in src, f"{f.name} 没跟上统一的保存态小字"
+        assert '{dirty ? "未保存" : "已保存"}' in src
+
+
+def test_refresh_success_shows_transient_data_notice() -> None:
+    src = _read(APP_TSX)
+    assert 'setDataNotice("数据已更新")' in src
+    assert "data-notice" in src
+    assert "window.setTimeout(() => setDataNotice(null), 3000)" in src, "提示条要自己消失，不常驻"
+    # 取数成功后 hook 必须回报「成了」
+    hook = _read(STRUCT)
+    assert "Promise<boolean>" in hook.split("const handleRefreshPreview")[1][:120]
+    assert "return true;" in hook
+
+
+def test_data_notice_styled_and_respects_reduced_motion() -> None:
+    css = _read(CSS)
+    assert ".data-notice" in css
+    assert ".data-notice-dot" in css
+    assert "data-notice-fade" in css
+    assert "prefers-reduced-motion" in css[css.find(".data-notice"):]

@@ -1517,12 +1517,13 @@ export function useEditorStructure(
     }
   };
 
-  const handleRefreshPreview = async (force = false) => {
-    if (!profile || profile !== currentProfile.current || loading || saving || refreshing || regrouping || trialBusy) return;
+  /** 取数是否成功由返回值告诉调用方 —— App 的「数据已更新」提示条只在成功后才亮（#70）。 */
+  const handleRefreshPreview = async (force = false): Promise<boolean> => {
+    if (!profile || profile !== currentProfile.current || loading || saving || refreshing || regrouping || trialBusy) return false;
     setRefreshing(true);
     try {
       const fresh = await fetchPreview(profile, force);
-      if (profile !== currentProfile.current) return;
+      if (profile !== currentProfile.current) return false;
       setPreview(fresh);
       if (force && fresh.mock === false) {
         const results = new Map<string, BlockData>();
@@ -1546,8 +1547,10 @@ export function useEditorStructure(
       }
       if (force && fresh.mock) message.warning("取数失败，当前显示示例数据");
       else message.success(force ? "已重新读取画布数据" : "已重新读取报告配置");
+      return true;
     } catch (e: any) {
       message.error(`预览失败：${e.message}`);
+      return false;
     } finally {
       setRefreshing(false);
     }
