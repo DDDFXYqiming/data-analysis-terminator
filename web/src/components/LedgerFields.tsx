@@ -100,7 +100,7 @@ export default function LedgerFields({
   const unmatched = columns.filter((c) => !keys.includes(c.key));
   return (
     <div className="ledger-fields">
-      {mock && <Tag color="warning">样例字段</Tag>}
+      {mock && <Tag color="warning">示例字段</Tag>}
       {note && <small>{note}</small>}
       {groups.size > 0 && (
         <>

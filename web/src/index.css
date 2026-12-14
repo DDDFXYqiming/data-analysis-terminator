@@ -615,6 +615,25 @@ body {
   box-shadow: var(--shadow-card);
 }
 
+/* 接受 AI 改动后的短暂高亮（issue #9）：告诉用户「改的是这里」，1.6 秒后自己淡掉 */
+.report-sheet .block-card.locate-flash {
+  animation: block-locate-flash 1.6s ease-out 1;
+}
+
+@keyframes block-locate-flash {
+  0% { background: var(--primary-soft); box-shadow: 0 0 0 2px var(--primary); }
+  60% { background: var(--primary-soft); box-shadow: 0 0 0 2px var(--primary); }
+  100% { background: transparent; box-shadow: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .report-sheet .block-card.locate-flash {
+    animation: none;
+    background: var(--primary-soft);
+    box-shadow: 0 0 0 2px var(--primary);
+  }
+}
+
 .report-sheet .block-card.dragging {
   opacity: 0.4;
 }

@@ -489,6 +489,13 @@ def _pi_sidecar_url() -> str:
     return os.environ.get("PI_SIDECAR_URL", "http://127.0.0.1:8791").rstrip("/")
 
 
+# issue #7：对话服务没起来时给界面用户看的话。原来这里贴的是一行终端命令
+# （`cd tools/pi-sidecar && node server.mjs`），可这句话落在对话气泡里 ——
+# 看的人既不知道 tools/pi-sidecar 在哪，也没有终端。所以只说「你该做什么」，
+# 具体怎么启动写在 docs/interfaces.md「启动网页和对话服务」。
+_SIDECAR_DOWN_HINT = "请确认 AI 对话服务已经启动（见部署说明），或者先联系管理员。"
+
+
 class ChatRequest(BaseModel):
     """同一对话复用 conversationId。切换用户或档案时更换标识，按需提供编辑上下文。"""
 
@@ -1706,7 +1713,7 @@ def create_app() -> FastAPI:
                         str(metric_def.get("module") or ""), metric_def
                     )
                     data_cache[metric_id] = fallback
-                    fallback_note[metric_id] = f"数据源不可达，以下为 mock 数据：{exc}"
+                    fallback_note[metric_id] = f"数据源不可达，以下为示例数据：{exc}"
             data = data_cache[metric_id]
             if isinstance(data, dict) and "_error" in data:
                 sheets_out.append(
@@ -1792,9 +1799,13 @@ def create_app() -> FastAPI:
                 timeout=chat_timeout + 10,
             )
         except httpx.ConnectError as exc:
+            # issue #7：这句话是给用界面的人看的，不是给终端里的运维看的。
+            # 原来那句把 `cd tools/pi-sidecar && node server.mjs` 糊在气泡上 ——
+            # 不懂技术的人既不知道这是哪，也不知道该在哪执行。能做什么说清楚，
+            # 具体命令留给文档（docs/interfaces.md「启动网页和对话服务」）。
             raise HTTPException(
                 503,
-                "对话服务没启动。启动它：cd tools/pi-sidecar && node server.mjs",
+                f"AI 对话服务没有启动，暂时不能对话。{_SIDECAR_DOWN_HINT}",
             ) from exc
         except httpx.TimeoutException as exc:
             raise HTTPException(
@@ -1908,11 +1919,9 @@ def create_app() -> FastAPI:
                 except httpx.ConnectError:
                     if attempt == 1 and not got_any:
                         continue
+                    # 与 /api/chat 同一个口径（issue #7）：说人话，不贴命令行。
                     yield json.dumps(
-                        {
-                            "error": "对话服务没启动。启动它："
-                            "cd tools/pi-sidecar && node server.mjs"
-                        },
+                        {"error": f"AI 对话服务没有启动，暂时不能对话。{_SIDECAR_DOWN_HINT}"},
                         ensure_ascii=False,
                     ) + "\n"
                     return
