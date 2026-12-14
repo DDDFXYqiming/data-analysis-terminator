@@ -2696,6 +2696,31 @@ body {
  * 都分得开，颜色只是辅助。失败那条会把工具自己给的原因显示出来。
  */
 
+.chat-review {
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline-soft);
+  overflow-wrap: anywhere;
+}
+
+.chat-review .pending-actions,
+.chat-review > button {
+  margin-top: 6px;
+}
+
+.chat-review-state,
+.chat-selection {
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+
+.chat-selection {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
 .chat-msg-steps {
   margin-top: 6px;
   font-size: 11px;

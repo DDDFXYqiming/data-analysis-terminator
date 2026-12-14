@@ -3046,6 +3046,17 @@
             ],
             "title": "Error"
           },
+          "trialId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trialid"
+          },
           "data": {
             "title": "Data"
           },
@@ -3269,6 +3280,19 @@
             "type": "boolean",
             "title": "Allowllm",
             "default": false
+          },
+          "trialFor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trialfor"
           },
           "scopeRevision": {
             "anyOf": [

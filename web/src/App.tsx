@@ -105,7 +105,7 @@ function App() {
   const [runDetail, setRunDetail] = useState<ProfileDetail | null>(null);
   /** 全屏视图：指标库是主工作台，不做弹窗 */
   const [view, setView] = useState<"editor" | "catalog">("editor");
-  const chat = useChat();
+  const chat = useChat(profile);
   const [reference, setReference] = useState("auto");
   const run = useReportRun(profile);
   const {
@@ -114,20 +114,23 @@ function App() {
     recovered, dismissRecovered, lostJobId, ackLost, reopenRun,
   } = run;
   const [runSource, setRunSource] = useState<SourceCheck | null>(null);
+  const [runCheckError, setRunCheckError] = useState("");
+  const [checkAttempt, setCheckAttempt] = useState(0);
   const [runMetrics, setRunMetrics] = useState<MetricCheck | null>(null);
   useEffect(() => {
-    if (!confirmOpen) return;
-    let alive = true;
     setRunDetail(null);
     setRunSource(null);
+    setRunCheckError("");
+    if (!confirmOpen) return;
+    let alive = true;
     fetchProfile(profile)
       .then((d) => { if (alive) setRunDetail(d); })
-      .catch(() => { if (alive) setRunDetail(null); });
+      .catch(() => { if (alive) setRunCheckError("读取档案失败，请检查档案后重试"); });
     // 体检只读，不取数不调模型 —— 它能回答「这个索引在不在」，
     // 免得用户点下去才发现失败。
     checkProfileSource(profile)
       .then((s) => { if (alive) setRunSource(s); })
-      .catch(() => { if (alive) setRunSource(null); });
+      .catch(() => { if (alive) setRunCheckError("检查数据源失败，请检查服务后重试"); });
     // 指标预检同样是只读的（读 ES 只发一次 `_mapping`），失败就当没查 ——
     // 它不该因为自己挂了就把核对窗变成一个错误页。
     setRunMetrics(null);
@@ -135,7 +138,7 @@ function App() {
       .then((m) => { if (alive) setRunMetrics(m); })
       .catch(() => { if (alive) setRunMetrics(null); });
     return () => { alive = false; };
-  }, [profile, confirmOpen]);
+  }, [profile, confirmOpen, checkAttempt]);
   /** 编辑器内部的子视图：正文 / 台账 */
   const [editorTab, setEditorTab] = useState<"body" | "ledgers" | "fields">("body");
   const [ledgerProposal, setLedgerProposal] = useState<{
@@ -150,13 +153,13 @@ function App() {
     addChapter, addSection, addBlock, renameNode, deleteChapter, deleteSection, deleteBlock, duplicateBlock, updateBlock,
     reorderChapters, reorderSections, moveBlockTo, handleSave, handleRefreshPreview, handleGroupSave, handlePreviewMetric,
     undo, redo, canUndo, canRedo, nextUndo, nextRedo,
-    pendingChanges, pendingTurns, acceptChange, rejectChange, acceptTurn, rejectTurn, undoRound,
+    pendingChanges, pendingTurns, currentTrial, undoableIds, undoAccepted, acceptChange, rejectChange, acceptTurn, rejectTurn, undoRound,
     locateSignal,
     proposeRename,
     proposeAddChapter, proposeAddSection, proposeDeleteChapter, proposeDeleteSection, proposeAddBlock,
     proposeMoveSection, proposeMoveBlock, proposeDuplicateBlock, proposeUpdateBlock,
     nextTurn, draftContext, receipts, getPending,
-  } = useEditorStructure(source, selection, run, chat.busy);
+  } = useEditorStructure(source, selection, run, chat.busy, chat.conversation);
 
   const bodyView = view === "editor" && editorTab === "body";
   /**
@@ -330,7 +333,7 @@ function App() {
     setLedgerProposal(null);
     setPlanReview(null);
     setReference("auto");
-    chat.reset();
+    if (name === profile) chat.reset();
     switchProfile(name);
     const url = new URL(window.location.href);
     if (name) url.searchParams.set("profile", name);
@@ -493,16 +496,13 @@ function App() {
       { label: "模块模板", options: modules.map(({ name }) => ({ value: "module:" + name, label: "模块模板 · " + name })) },
     ];
   }, [refOptions, activeSec, blockRefs, flatSections, profileMetrics, modules, planOption]);
-  const matches = refOptions.filter((item) => item.value === reference);
-  const refTarget = matches.length === 1 ? matches[0] : undefined;
-  const pinned = blockRefs.find((item) => item.value === reference);
+  const resolveReference = (value: string) => {
+    const matches = refOptions.filter(item => item.value === value);
+    return matches.length === 1 ? matches[0] : undefined;
+  };
   const liveBlocks = useRef(blockRefs);
   liveBlocks.current = blockRefs;
-  const chatTarget = reference === "auto" ? { activeSec, currentBlock, selected } : {
-    activeSec: pinned?.sec ?? flatSections.find(({ section }) => "section:" + section.id === reference),
-    currentBlock: pinned?.block,
-    selected: pinned,
-  };
+  const selectionTarget = { activeSec, currentBlock, selected };
   const quoteCatalog = (value: string) => {
     setReference(value);
     setView("editor");
@@ -515,8 +515,9 @@ function App() {
     quoteCatalog("plan");
   };
 
-  const handleChatSend = (text: string, target = reference) => {
-    const { activeSec, currentBlock, selected } = chatTarget;
+  const quotedTrial = currentTrial && autoBlock && (reference === "auto" || reference === autoBlock.value)
+    ? currentTrial : null;
+  const handleChatSend = (text: string, target = reference, resuming = false, trialId?: string) => {
     if (chat.busy || saving || loading) return false;
     if (target === "plan") {
       if (reviewing?.supplement || reviewing?.invalid) {
@@ -551,7 +552,14 @@ function App() {
       setReference("plan");
       return true;
     }
-    if (!refTarget || target !== reference) return false;
+    const refTarget = resolveReference(target);
+    if (!refTarget) { message.info("引用已失效，请重选后再发送"); return false; }
+    const pinned = blockRefs.find(item => item.value === target);
+    const { activeSec, currentBlock, selected } = target === "auto" ? selectionTarget : {
+      activeSec: pinned?.sec ?? flatSections.find(({ section }) => "section:" + section.id === target),
+      currentBlock: pinned?.block,
+      selected: pinned,
+    };
     const requestDraft = draftContext().draftId;
     nextTurn();
     const context: Record<string, unknown> = { profile };
@@ -570,6 +578,13 @@ function App() {
         context.blockIndex = selected.idx + 1;
         context.blockIndexTotal = blocksOf(activeSec.section).length;
       }
+    }
+    if (trialId) {
+      if (quotedTrial?.id !== trialId || target !== reference || quotedTrial.metric !== currentBlock?.metric) {
+        message.info("试跑引用已失效，请重新试跑");
+        return false;
+      }
+      context.trialId = trialId;
     }
     context.metricCount = profileMetrics.length;
     /* 每块带类型+指标+标题摘要（issue #530/#533）：只给块数量的话，
@@ -625,12 +640,12 @@ function App() {
           if (!op.title) {
             return "新增章节缺少标题，未提交";
           }
-          return proposeAddChapter(op.title, op.summary);
+          return proposeAddChapter(op.title, op.summary, resuming);
         case "addSection":
           if (!op.chapterId || !op.title) {
             return "新增小节缺少所属章节或标题，未提交";
           }
-          return proposeAddSection(op.chapterId, op.title, op.summary);
+          return proposeAddSection(op.chapterId, op.title, op.summary, resuming);
         case "deleteChapter":
           if (!op.chapterId) {
             return "删除章节缺少章节 id，未提交";
@@ -698,17 +713,17 @@ function App() {
           console.warn("未处理的草稿动作", op);
       }
     };
-    const label = reference === "auto" ? refTarget.label
-      : reference === "none" ? "本轮不引用选区"
+    const label = target === "auto" ? refTarget.label
+      : target === "none" ? "本轮不引用选区"
       : "明确引用" + refTarget.label;
-    const instruction = reference.startsWith("module:") ? "（仅讨论模板，不修改任何指标实例或草稿）" : "";
+    const instruction = target.startsWith("module:") ? "（仅讨论模板，不修改任何指标实例或草稿）" : "";
     const originalTarget = autoBlock?.value ?? (activeSec ? "section:" + activeSec.section.id : "none");
     void chat.send(text, profile, context, (op) => {
-      if (reference.startsWith("module:")) return false;
+      if (target.startsWith("module:")) return false;
       if (pinned && "blockIndex" in op) {
-        const target = liveBlocks.current.find((item) => item.value === pinned.value);
-        if (!target || target.sec.section.id !== op.sectionId || target.idx + 1 !== op.blockIndex ||
-            target.idx !== pinned.idx || target.sec.section.id !== pinned.sec.section.id) {
+        const live = liveBlocks.current.find((item) => item.value === pinned.value);
+        if (!live || live.sec.section.id !== op.sectionId || live.idx + 1 !== op.blockIndex ||
+            live.idx !== pinned.idx || live.sec.section.id !== pinned.sec.section.id) {
           return false;
         }
       }
@@ -718,7 +733,7 @@ function App() {
         return { refusal };
       }
       return getPending()[before]?.id;
-    }, label + instruction, reference === "auto" ? originalTarget : reference);
+    }, label + instruction + (trialId ? " · 已附试跑引用" : ""), target === "auto" ? originalTarget : target);
     setReference("auto");
     return true;
   };
@@ -942,6 +957,12 @@ function App() {
         />
 
         <div className="pane-center" ref={scrollRef}>
+          {layout.right !== "chat" && !chat.busy && chat.messages[chat.messages.length - 1]?.status === "stopped" && (
+            <div className="plan-banner" role="status">
+              <b>有未完成的对话任务</b>
+              <Button size="small" onClick={() => onRightTabChange("chat")}>查看并继续</Button>
+            </div>
+          )}
           {planReview && (
             <div className={"plan-banner" + (planReview.created ? " is-created" : "")} role="region" aria-label="待审新档案方案">
               <b>{planReview.created ? `已创建 ${planReview.created}` : `待审新档案：${planReview.plan.name}`}</b>
@@ -1283,12 +1304,19 @@ function App() {
               reference={reference}
               options={refGroups}
               onReference={setReference}
-              invalidReference={!refTarget}
+              invalidReference={!resolveReference(reference)}
               onReset={() => { setReference("auto"); chat.reset(); }}
               onStop={chat.cancel}
               busy={chat.busy}
               steps={chat.steps}
               receipts={receipts}
+              trial={quotedTrial}
+              pending={pendingChanges}
+              undoableIds={undoableIds}
+              onAccept={acceptChange}
+              onReject={rejectChange}
+              onUndo={undoAccepted}
+              selectedBlock={bodyView && currentBlock && selected ? selected.idx + 1 : undefined}
               onClose={closePanel}
               rightTabs={rightTabs}
               rightActiveTab={rightActiveTab}
@@ -1408,6 +1436,8 @@ function App() {
         profile={profile}
         detail={runDetail}
         source={runSource}
+        checkError={runCheckError}
+        onRetry={() => setCheckAttempt(n => n + 1)}
         metrics={runMetrics}
         dirty={dirty}
         submitting={running && runJob === null}

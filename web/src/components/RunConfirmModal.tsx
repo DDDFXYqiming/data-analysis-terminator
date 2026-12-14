@@ -8,6 +8,8 @@ export interface RunConfirmProps {
   /** 已加载的档案详情；null 表示还在读 */
   detail: ProfileDetail | null;
   source: SourceCheck | null;
+  checkError: string;
+  onRetry: () => void;
   metrics: MetricCheck | null;
   /** 画布上有没有未保存的改动 */
   dirty: boolean;
@@ -26,7 +28,7 @@ function pick(data: Record<string, unknown> | null | undefined, key: string): st
 }
 
 export default function RunConfirmModal({
-  open, profile, detail, source, metrics, dirty, submitting, onCancel, onConfirm,
+  open, profile, detail, source, metrics, dirty, submitting, onCancel, onConfirm, checkError, onRetry,
 }: RunConfirmProps) {
   const data = useMemo(() => {
     const parts = detail?.parts as Record<string, Record<string, unknown> | null> | undefined;
@@ -49,6 +51,12 @@ export default function RunConfirmModal({
   const targetMonth = pick(data, "target_month");
   const dateField = pick(data, "date_field") || pick(data, "month_field");
   const loaded = detail !== null;
+  const checking = !loaded || !source || source.profile !== profile;
+  const issue = checkError || (checking ? ""
+    : !source.reachable ? "连接不到数据源，请检查 Elasticsearch 服务"
+    : source.indexExists === false ? "索引不存在，请先从「档案」导入数据"
+    : source.index && source.indexExists === null ? "索引状态未知，请检查连接和访问权限"
+    : "");
 
   // 正文输出由 report.outputs 决定，render 里的样式不意味着会生成文件。
   const outputs = useMemo(() => {
@@ -69,6 +77,7 @@ export default function RunConfirmModal({
 
   // 关窗时把「刚刚确认过」的状态清掉，下次打开重新看。
   const [ackDirty, setAckDirty] = useState(false);
+  const blocked = checking || Boolean(issue) || (dirty && !ackDirty);
   useEffect(() => {
     if (!open) setAckDirty(false);
   }, [open]);
@@ -82,6 +91,12 @@ export default function RunConfirmModal({
       width={520}
       destroyOnHidden
       footer={[
+        (issue || checking) && (
+          <div key="check" role="status" className={issue ? "run-confirm-bad" : "run-confirm-dim"}>
+            {issue || "正在核对档案和数据源…"}
+            {issue && <Button type="link" size="small" disabled={submitting} onClick={onRetry}>重新检查</Button>}
+          </div>
+        ),
         <Button key="cancel" onClick={onCancel} disabled={submitting}>
           取消
         </Button>,
@@ -89,15 +104,15 @@ export default function RunConfirmModal({
           key="run"
           type="primary"
           loading={submitting}
-          disabled={!loaded || (dirty && !ackDirty)}
-          onClick={onConfirm}
+          disabled={blocked}
+          onClick={() => { if (!blocked) onConfirm(); }}
         >
           确认运行
         </Button>,
       ]}
     >
       {!loaded ? (
-        <Alert type="info" showIcon message="正在读取档案信息…" />
+        <Alert type={checkError ? "error" : "info"} showIcon title={checkError || "正在读取档案信息…"} />
       ) : (
         <div className="run-confirm">
           <dl className="run-confirm-list">
@@ -142,7 +157,7 @@ export default function RunConfirmModal({
             <dt>数据源状态</dt>
             <dd>
               {source === null ? (
-                <span className="run-confirm-unknown">检查中…</span>
+                <span className="run-confirm-unknown">{checkError || "检查中…"}</span>
               ) : !source.reachable ? (
                 <span className="run-confirm-bad">Elasticsearch 连不上，请先启动 ES</span>
               ) : source.missingFields.length ? (
@@ -176,7 +191,7 @@ export default function RunConfirmModal({
             <dt>模型调用</dt>
             <dd>
               {source === null ? (
-                <span className="run-confirm-unknown">检查中…</span>
+                <span className="run-confirm-unknown">{checkError || "检查中…"}</span>
               ) : source.llmMetrics.length ? (
                 <>
                   会调用{source.llmModel ? <code> {source.llmModel}</code> : "模型（名称未取到）"}
@@ -214,7 +229,7 @@ export default function RunConfirmModal({
                   }
                 />
               ))}
-              {metrics.findings.some((f) => f.severity === "blocking") ? (
+              {!issue && !checking && metrics.findings.some((f) => f.severity === "blocking") ? (
                 <p className="run-confirm-precheck-note">
                   这些是<b>阻断项</b>：跑下去对应的小节会是空的。仍然可以运行，但建议先改掉。
                 </p>

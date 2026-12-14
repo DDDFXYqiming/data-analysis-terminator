@@ -445,10 +445,11 @@ export function previewMetric(
   metric: Record<string, unknown>,
   allowLLM = false,
   scopeRevision?: string,
+  trialFor?: string,
 ): Promise<MetricPreviewResult> {
   return jsonFetch("/api/metrics/preview", {
     method: "POST",
-    body: JSON.stringify({ profile, metric, allowLLM, scopeRevision }),
+    body: JSON.stringify({ profile, metric, allowLLM, scopeRevision, trialFor }),
   });
 }
 

@@ -358,6 +358,7 @@ class PreviewPlan:
     metrics: list[dict[str, Any]]
     llm_ids: set[str]
     missing: list[str]
+    saved_target: dict[str, Any] | None = None
 
     def require_complete(self) -> None:
         if self.missing:
@@ -392,8 +393,8 @@ def preview_plan(
         item["id"]: item for item in (profile_config.get("metrics") or {}).get("metrics", [])
         if isinstance(item, dict) and isinstance(item.get("id"), str)
     }
+    plan = PreviewPlan(path, profile_config.get("data") or {}, [], set(), [], saved.get(target))
     saved[target] = {**metric, "id": target}
-    plan = PreviewPlan(path, profile_config.get("data") or {}, [], set(), [])
     graph = TopologicalSorter()
     pending = [target]
     seen: set[str] = set()
@@ -456,6 +457,7 @@ def run_metric_preview(
     )
     target = plan.metrics[0]
     mid = target["id"]
+    ctx["preview_metric_id"] = mid
     if not target.get("inputs"):
         definition = MetricDefinition(
             id=mid, module=target["module"], inputs={},

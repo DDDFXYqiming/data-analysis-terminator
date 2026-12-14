@@ -1,0 +1,114 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import secrets
+import time
+from collections import OrderedDict
+from dataclasses import dataclass
+from pathlib import Path
+from threading import Lock
+from typing import Any
+
+from yaml import YAMLError
+
+from terminator.api.modules import PreviewPlan
+from terminator.config.profile import ProfileError, read_profile
+from terminator.logger import get_logger
+
+
+@dataclass(frozen=True)
+class Trial:
+    profile: str
+    conversation: str
+    expires: float
+    revision: str
+    summary: dict[str, Any]
+
+
+_trials: OrderedDict[str, Trial] = OrderedDict()
+_lock = Lock()
+
+
+def _revision(data: dict, metric: dict) -> str:
+    contents = json.dumps([data, metric], sort_keys=True, default=str)
+    return hashlib.sha256(contents.encode()).hexdigest()
+
+
+def record(profile: str, conversation: str, plan: PreviewPlan, result: dict, coverage: dict | None) -> str | None:
+    metric = plan.metrics[0]
+    module = metric["module"]
+    if module not in ("count_total", "terms_distribution") or plan.llm_ids or metric.get("inputs"):
+        return None
+    saved = plan.saved_target
+    if not saved or saved.get("module") != module or result.get("id") != metric["id"]:
+        return None
+    expected = {**saved, "field": metric.get("field")} if module == "terms_distribution" else saved
+    if expected != metric:
+        return None
+    if result.get("mock") or result.get("derived") or "_error" in result:
+        return None
+    total = result.get("total")
+    if type(total) is not int or total < 0:
+        return None
+    month = plan.data.get("target_month") if metric.get("scope") != "all" else None
+    summary = {
+        "metric": metric["id"], "module": module, "recordCount": total,
+        "month": str(month) if month else None,
+        "monthField": str(plan.data.get("month_field") or "data_month") if month else None,
+    }
+    if module == "terms_distribution":
+        if not coverage or not isinstance(result.get("items"), list):
+            return None
+        items = result["items"]
+        exact = coverage.get("error") == 0
+        complete = exact and coverage.get("other") == 0
+        summary.update(
+            field=metric.get("field"), limit=int(metric.get("size", 50)),
+            filtered=bool(metric.get("base_filter") or metric.get("exclude")),
+            returned=len(items), complete=complete, countsExact=exact,
+        )
+        if items and exact:
+            label = str(items[0]["key"])
+            if len(label) <= 80:
+                summary["firstReturned"] = {"key": label, "count": items[0]["count"]}
+    token = secrets.token_urlsafe(24)
+    with _lock:
+        now = time.monotonic()
+        while _trials and (len(_trials) >= 128 or next(iter(_trials.values())).expires <= now):
+            _trials.popitem(last=False)
+        _trials[token] = Trial(profile, conversation, now + 900, _revision(plan.data, saved), summary)
+    get_logger().info("Trial summary ready module=%s complete=%s", module, summary.get("complete"))
+    return token
+
+
+def _current(trial: Trial, root: Path) -> bool:
+    try:
+        path = (root / trial.profile).resolve()
+        if path.parent != root.resolve():
+            return False
+        config = read_profile(str(path))
+        metrics = config["metrics"]["metrics"]
+        target = next((m for m in metrics if m.get("id") == trial.summary["metric"]), None)
+        return target is not None and trial.revision == _revision(config.get("data") or {}, target)
+    except (OSError, ProfileError, ValueError, KeyError, TypeError, AttributeError, YAMLError):
+        return False
+
+
+def resolve(profile: str | None, conversation: str, context: dict | None, root: Path) -> dict:
+    clean = dict(context or {})
+    clean.pop("trialSummary", None)
+    token = clean.pop("trialId", None)
+    if not isinstance(token, str) or not token:
+        return clean
+    with _lock:
+        trial = _trials.get(token)
+    if (trial and trial.expires > time.monotonic() and trial.profile == profile
+            and trial.conversation == conversation and clean.get("blockMetric") == trial.summary["metric"]
+            and _current(trial, root)):
+        clean["trialSummary"] = trial.summary
+        get_logger().info("Chat used current trial module=%s", trial.summary["module"])
+    else:
+        clean["trialSummary"] = {"expired": True}
+        get_logger().info("Chat rejected stale trial reference")
+    return clean

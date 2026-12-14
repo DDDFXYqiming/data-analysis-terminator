@@ -109,6 +109,7 @@ export function useEditorStructure(
   selection: ReturnType<typeof useEditorSelection>,
   run: { running: boolean; resetRunState: () => void },
   chatBusy: boolean,
+  conversation: string,
 ) {
   const { profile, currentProfile, preview, setPreview, loading, metricDefs, applyProfileMetrics, clearMetrics } = source;
   const { activeSection, selected, dispatch, selectBlock } = selection;
@@ -640,8 +641,20 @@ export function useEditorStructure(
     return undefined;
   };
 
-  const proposeAddChapter = (title: string, summary?: string): string | undefined => {
-    const id = proposalId(proposalView(snapshotRef.current), "chapter");
+  const duplicateAddition = (view: ProposalView, title: string, parent?: string) => {
+    const sameTitle = (value?: string | null) => value?.trim() === title.trim();
+    const nodes = parent ? view.chapter(parent)?.sections : view.tree;
+    if (nodes?.some(node => sameTitle(node.title))) return `草稿中已有「${title}」，已跳过重复新增。`;
+    if (draftOps.getPending().some(p => sameTitle(p.after) && (parent
+      ? p.kind === "addSection" && p.targetId.startsWith(parent + ":")
+      : p.kind === "addChapter"))) return `「${title}」已有待审提案，请先处理。`;
+  };
+
+  const proposeAddChapter = (title: string, summary?: string, resuming = false): string | undefined => {
+    const view = proposalView(snapshotRef.current);
+    const duplicate = resuming && duplicateAddition(view, title);
+    if (duplicate) return duplicate;
+    const id = proposalId(view, "chapter");
     draftOps.propose({
       kind: "addChapter",
       targetId: id,
@@ -650,6 +663,9 @@ export function useEditorStructure(
       after: title,
       apply: applyProposal(({ st, tree, occupied }, draft) => {
         if (occupied(id)) throw new Error("章节编号已被占用");
+        if (resuming && tree.some(c => c.title?.trim() === title.trim())) {
+          throw new Error("已存在同名章节，请核对后拒绝这项重复提案");
+        }
         const chapter = { id, number: tree.length + 1, title, sections: [] };
         const added = st.added ?? { chapters: [], sections: {} };
         const structure = {
@@ -663,8 +679,10 @@ export function useEditorStructure(
     return undefined;
   };
 
-  const proposeAddSection = (chapterId: string, title: string, summary?: string): string | undefined => {
+  const proposeAddSection = (chapterId: string, title: string, summary?: string, resuming = false): string | undefined => {
     const view = proposalView(snapshotRef.current);
+    const duplicate = resuming && duplicateAddition(view, title, chapterId);
+    if (duplicate) return duplicate;
     const chapterTitle = view.chapter(chapterId)?.title || chapterId;
     const id = proposalId(view, "section");
     draftOps.propose({
@@ -676,6 +694,9 @@ export function useEditorStructure(
       apply: applyProposal(({ st, chapter, occupied }, draft) => {
         if (!chapter(chapterId)) throw new Error("要添加小节的章节已不存在");
         if (occupied(id)) throw new Error("小节编号已被占用");
+        if (resuming && chapter(chapterId)?.sections.some(s => s.title?.trim() === title.trim())) {
+          throw new Error("本章已存在同名小节，请核对后拒绝这项重复提案");
+        }
         const order = st.sections?.[chapterId];
         const sections = st.added?.sections ?? {};
         const structure = {
@@ -1394,13 +1415,15 @@ export function useEditorStructure(
 
   // 试跑会重新读取指标定义。初次异步载入目录不代表用户换了指标。
   const trialTarget = JSON.stringify([
-    profile, draftIdRef.current, activeSection, currentBlock && blockId(currentBlock),
-    currentBlock?.type, currentBlock?.metric, currentBlock?.config,
+    profile, conversation, draftIdRef.current, activeSection, currentBlock && blockId(currentBlock),
+    currentBlock?.type, currentBlock?.metric, currentBlock?.config, currentBlock?.metric && metricDefs[currentBlock.metric],
     groupDraft?.key === groupKey ? groupDraft.value : null,
   ]);
+  const [trialRef, setTrialRef] = useState<{ id: string; target: string; metric: string } | null>(null);
   const targetRef = useRef(trialTarget);
   useLayoutEffect(() => {
     targetRef.current = trialTarget;
+    setTrialRef(null);
     return () => cancelTrialRef.current?.();
   }, [trialTarget]);
 
@@ -1425,6 +1448,7 @@ export function useEditorStructure(
     const isCurrent = () => cancelTrialRef.current === finish
       && profile === currentProfile.current && draftId === draftIdRef.current
       && targetRef.current === trialTarget;
+    setTrialRef(null);
     cancelTrialRef.current = finish;
     setTrialBusy(true);
     try {
@@ -1441,7 +1465,7 @@ export function useEditorStructure(
       const draftField = groupDraft?.key === groupKey && source.groupFields.includes(groupDraft.value)
         ? groupDraft.value : undefined;
       const trial = def.module === "terms_distribution" && draftField ? { ...def, field: draftField } : def;
-      let res = await previewMetric(profile, trial);
+      let res = await previewMetric(profile, trial, false, undefined, conversation);
       if (!isCurrent()) return;
       hide();
       hide = undefined;
@@ -1485,6 +1509,7 @@ export function useEditorStructure(
 
       const payload = trialData(res);
       if (payload) {
+        if (res.trialId) setTrialRef({ id: res.trialId, target: trialTarget, metric: metricName });
         const sid = activeSec.section.id;
         const key = blockId(currentBlock);
         const update = (blocks: Block[]) => blocks.map((b) =>
@@ -1507,6 +1532,7 @@ export function useEditorStructure(
           {res.mock && <p>真实取数失败，以下示例仅供查看格式。{res.error}</p>}
           {degraded && <p>模型试跑已降级，未回填画布。{degraded}</p>}
           {!res.mock && !payload && !degraded && <p>没有可回填的数据，点击「取真实数据」查看完整分析。</p>}
+          {res.trialId && payload && <p>切到对话后可勾选本次试跑摘要。仅分享统计范围和总数，分组指标还可包含组数与首项，不附明细。</p>}
           <TrialResultView data={res.data ?? {}} />
         </>,
       });
@@ -1520,6 +1546,7 @@ export function useEditorStructure(
   /** 取数是否成功由返回值告诉调用方 —— App 的「数据已更新」提示条只在成功后才亮（#70）。 */
   const handleRefreshPreview = async (force = false): Promise<boolean> => {
     if (!profile || profile !== currentProfile.current || loading || saving || refreshing || regrouping || trialBusy) return false;
+    setTrialRef(null);
     setRefreshing(true);
     try {
       const fresh = await fetchPreview(profile, force);
@@ -1629,6 +1656,9 @@ export function useEditorStructure(
     proposeDuplicateBlock,
     proposeUpdateBlock,
     receipts: draftOps.receipts, getPending: draftOps.getPending,
+    currentTrial: trialRef?.target === trialTarget ? trialRef : null,
+    undoableIds: saving || loading ? [] : draftOps.undoableIds,
+    undoAccepted: (id: string) => review(() => draftOps.undoAccepted(id)),
     pendingChanges: draftOps.pending,
     pendingTurns: draftOps.pendingTurns,
     acceptChange: (id: string) =>
