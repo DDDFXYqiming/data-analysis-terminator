@@ -1,5 +1,6 @@
 
 import http from "node:http";
+import { designPrompt, extendPlan } from "./plan-extension.mjs";
 import {
   createAgentSession,
   DefaultResourceLoader,
@@ -1678,6 +1679,72 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
     },
   });
 
+  async function previewPlan(_id, params) {
+    if (draftRef.sent) return rejected("本轮已有一份方案送审，请等用户处理后继续");
+    const result = await apiPost("/api/profiles/plan-check", params, profileRef.signal);
+    if (!result.ok) {
+      const text = result.findings.map(f => [f.where, f.hint].filter(Boolean).join("：")).join("\n");
+      return rejected(text);
+    }
+    if (draftRef.sent || profileRef.signal?.aborted) return rejected("已送审或本轮已结束，未重复提交");
+    const { name, title, fields, metrics, chapters, sections, section_count: secCount } = result;
+    const outPlan = draftRef.plan
+      ? { ...params, fields: [...draftRef.plan.fields, ...fields.slice(draftRef.plan.fields.length)] }
+      : { name, title, fields, metrics, chapters, sections };
+    const sent = emitOp({
+      stepId: _id,
+      kind: "profilePlan",
+      plan: outPlan,
+      summary: `${name}：${chapters.length} 章 ${secCount} 节 / ${metrics.length} 个指标`,
+    });
+    if (sent) draftRef.sent = true;
+    return {
+      content: [{
+        type: "text",
+        text: `设计通过：档案 ${name}，${chapters.length} 章 ${secCount} 节，` +
+          `${metrics.length} 个指标。` +
+          (sent
+            ? "方案已放进界面的待审面板，用户可以逐项改，点「确认创建」才落盘。"
+            : "当前没有编辑器流，方案未发送，草稿未修改。"),
+      }],
+      details: { ok: true, chapters: chapters.length, sections: secCount, metrics: metrics.length, sent },
+    };
+  }
+
+  pi.registerTool({
+    name: "extend_profile_plan",
+    label: "补充待审方案",
+    description: "仅追加本轮新增内容，原有字段、指标、章节和小节自动保留。新增整章用 chapters，向原章加小节用 appendSections。每个新小节都要有 sections 对应的 blocks；引用已有指标不要再次定义。整份方案校验通过后仅送审一次，不创建档案。",
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        fields: schema.profilePlan.properties.fields,
+        metrics: schema.profilePlan.properties.metrics,
+        chapters: schema.profilePlan.properties.chapters,
+        sections: schema.profilePlan.properties.sections,
+        appendSections: {
+          type: "array",
+          description: "在已有章节尾部增加小节，每项 {chapterId, section:{id,title,renderer,metrics:[指标id]}}",
+          items: {
+            type: "object", additionalProperties: false, required: ["chapterId", "section"],
+            properties: { chapterId: { type: "string" }, section: { type: "object", additionalProperties: true } },
+          },
+        },
+      },
+    },
+    execute: async (id, params) => {
+      if (!draftRef.plan) return rejected("没有可补充的方案，请从待审窗口选择继续设计");
+      let merged;
+      try {
+        merged = extendPlan(draftRef.plan, params);
+      } catch (error) {
+        return rejected(error.message);
+      }
+      return previewPlan(id, merged);
+    },
+  });
+
   pi.registerTool({
     name: "preview_profile_plan",
     label: "预览新建档案",
@@ -1691,30 +1758,8 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
       "**没有真实数据就不要编数字**，也不要写死「上月 12345」这类结论 —— 只给结构和指标，数值由跑数产出。",
     parameters: schema.profilePlan,
     execute: async (_id, params) => {
-      const result = await apiPost("/api/profiles/plan-check", params, profileRef.signal);
-      if (!result.ok) {
-        const text = result.findings.map(f => [f.where, f.hint].filter(Boolean).join("：")).join("\n");
-        return { content: [{ type: "text", text }], details: { ok: false, rejected: true } };
-      }
-      const { name, title, fields, metrics, chapters, sections, section_count: secCount } = result;
-      const outPlan = { name, title, fields, metrics, chapters, sections };
-      const sent = emitOp({
-        stepId: _id,
-        kind: "profilePlan",
-        plan: outPlan,
-        summary: `${name}：${chapters.length} 章 ${secCount} 节 / ${metrics.length} 个指标`,
-      });
-      return {
-        content: [{
-          type: "text",
-          text: `设计通过：档案 ${name}，${chapters.length} 章 ${secCount} 节，` +
-            `${metrics.length} 个指标。` +
-            (sent
-              ? "方案已放进界面的待审面板，用户可以逐项改，点「确认创建」才落盘。"
-              : "当前没有编辑器流，方案未发送，草稿未修改。"),
-        }],
-        details: { ok: true, chapters: chapters.length, sections: secCount, metrics: metrics.length, sent },
-      };
+      if (draftRef.plan) return rejected("已有待审方案，只能通过 extend_profile_plan 追加内容");
+      return previewPlan(_id, params);
     },
   });
 }
@@ -1782,7 +1827,7 @@ async function createSession(conversationId, resolved, thinkingLevel) {
     "rename_section", "add_chapter", "add_section", "delete_chapter", "delete_section", "add_block",
     "move_section", "move_block", "duplicate_block", "update_block", "propose_ledger",
     "check_metric_plan",
-    "preview_profile_plan",
+    "preview_profile_plan", "extend_profile_plan",
   ];
   const { session } = await createAgentSession({
     modelRuntime,
@@ -1801,6 +1846,7 @@ async function createSession(conversationId, resolved, thinkingLevel) {
   console.info("[pi-sidecar] active tools:", active.join(","));
 
   const entry = {
+    allowedTools,
     session,
     profileRef,
     draftOpRef,
@@ -2134,13 +2180,30 @@ const server = http.createServer(async (req, res) => {
         stopped,
       ]);
       signal.throwIfAborted();
-      entry.profileRef.value = body.profile ? String(body.profile) : null;
+      const mode = body.context?.planMode;
+      const designing = mode === "new" || mode === "extend";
+      const plan = mode === "extend" ? body.context.profilePlan : null;
+      if (mode === "extend" && (!plan || typeof plan.name !== "string" || !Array.isArray(plan.chapters) || !Array.isArray(plan.fields))) {
+        throw new Error("待审方案缺失，请重新选择继续设计");
+      }
+      const tools = designing
+        ? ["list_modules", "check_metric_plan", plan ? "extend_profile_plan" : "preview_profile_plan"]
+        : entry.allowedTools.filter(name => name !== "extend_profile_plan");
+      entry.session.setActiveToolsByName(tools);
+      const active = entry.session.getActiveToolNames();
+      if (active.length !== tools.length || tools.some(name => !active.includes(name))) {
+        throw new Error("本轮可用工具与预期不符，已停止");
+      }
+      if (designing) console.info("[pi-sidecar] design tools:", active.join(","));
+      entry.draftRef.plan = plan;
+      entry.draftRef.sent = false;
+      entry.profileRef.value = !designing && body.profile ? String(body.profile) : null;
       entry.profileRef.signal = signal;
       const draft = body.context?.draftChapters;
       entry.draftRef.value = Array.isArray(draft) ? draft : null;
       entry.draftOpRef.emit = stream ? (op) => emit({ draftOp: op }) : null;
 
-      const ctxBlock = buildContextBlock(body.context);
+      const ctxBlock = designing ? designPrompt(plan) : buildContextBlock(body.context);
       const instructions = stream ? "" : "当前为非流式对话，只能提供建议，不能发送草稿提案。请勿声称已提交或应用改动。";
       const prefix = [ctxBlock, instructions].filter(Boolean).join("\n");
       const prompt = prefix ? `${prefix}\n\n---\n\n${text}` : text;
@@ -2269,6 +2332,7 @@ const server = http.createServer(async (req, res) => {
         entry.profileRef.value = null;
         entry.profileRef.signal = null;
         entry.draftRef.value = null;
+        entry.draftRef.plan = null;
         entry.draftOpRef.emit = null;
         if (completed) entry.lastUsed = Date.now();
         else {

@@ -71,14 +71,16 @@ function outline(chapters: unknown[] | undefined, sections: Record<string, unkno
 }
 
 export function ProfilePlanReview({
-  plan, summary, open, created, profiles, onChange, onClose, onCreated, onOpenProfile,
+  plan, summary, open, created, profiles, onChange, onClose, onCreated, onOpenProfile, onContinue, waiting,
 }: {
   plan: ProfilePlan;
   summary: string;
   open: boolean;
   created: string | null;
   profiles: ProfileMeta[];
-  onChange: (plan: ProfilePlan) => void;
+  onChange: (plan: ProfilePlan, invalid?: boolean) => void;
+  onContinue: () => void;
+  waiting: boolean;
   onClose: () => void;
   onCreated: (name: string) => void;
   onOpenProfile: (name: string) => void;
@@ -129,11 +131,11 @@ export function ProfilePlanReview({
   const structureIssue = !metrics.length && (chapters.length || Object.keys(plan.sections ?? {}).length)
     ? "有章节或小节时必须给出指标定义"
     : "";
-  const ready = identity.ready && !aliasIssue && !structureIssue && !jsonError && !busy && !created;
+  const ready = identity.ready && !aliasIssue && !structureIssue && !jsonError && !busy && !created && !waiting;
 
   const change = (patch: Partial<ProfilePlan>) => {
     identity.clearError();
-    onChange({ ...plan, ...patch });
+    onChange({ ...plan, ...patch }, jsonError);
   };
 
   const changeRows = (next: Row[]) => {
@@ -182,7 +184,7 @@ export function ProfilePlanReview({
       let parsed: unknown;
       const fail = (error: string) => {
         setJsonDrafts((cur) => ({ ...cur, [key]: { raw, error } }));
-        onChange(plan);
+        onChange(plan, true);
       };
       try {
         parsed = JSON.parse(raw);
@@ -191,7 +193,8 @@ export function ProfilePlanReview({
       }
       if (!valid(parsed)) return fail(label + " 必须是" + expected);
       setJsonDrafts((cur) => ({ ...cur, [key]: { raw, value: parsed } }));
-      change(update(parsed));
+      identity.clearError();
+      onChange({ ...plan, ...update(parsed) }, Object.entries(jsonDrafts).some(([k, d]) => k !== key && !!d.error));
     };
     return <>
       <textarea className="plan-json" spellCheck={false} disabled={busy || !!created}
@@ -225,12 +228,15 @@ export function ProfilePlanReview({
 
   return (
     <Modal open={open} centered width={880} title="待审的新档案方案"
-      onCancel={onClose}
+      onCancel={() => { if (!busy) onClose(); }}
       footer={created ? [
         <Button key="open" type="primary" onClick={() => onOpenProfile(created)}>打开档案</Button>,
         <Button key="close" onClick={onClose}>关闭</Button>,
       ] : [
-        <Button key="cancel" onClick={onClose} disabled={busy}>取消</Button>,
+        <Button key="cancel" onClick={onClose} disabled={busy}>稍后再看</Button>,
+        <Button key="continue" onClick={onContinue} disabled={!ready}>
+          {waiting ? "等待 AI 回复" : "让 AI 继续补充"}
+        </Button>,
         <Button key="create" type="primary" onClick={submit} disabled={!ready} loading={busy}>
           确认创建
         </Button>,
@@ -243,7 +249,7 @@ export function ProfilePlanReview({
             description="当前档案的未保存草稿和待审提案都还在原处。要看新档案请点「打开档案」。" />
         ) : (
           <Alert type="info" showIcon title="AI 只提方案，不会自己创建"
-            description="创建成功后不会切换档案 —— 当前未保存的草稿和待审提案保留在原档案。点「打开档案」才切过去。" />
+            description="手改后可以让 AI 继续补充。新增项需你审阅，原有内容会保留。点「确认创建」才会写入新档案。" />
         )}
         <ProfileIdentityFields prefix="plan" identity={identity} disabled={busy || !!created} onChange={change} />
 
@@ -315,7 +321,8 @@ export function ProfilePlanReview({
                       else delete next[i];
                     }
                     setJsonDrafts(next);
-                    change({ metrics: metrics.filter((_, i) => i !== index) });
+                    identity.clearError();
+                    onChange({ ...plan, metrics: metrics.filter((_, i) => i !== index) }, Object.values(next).some(d => !!d.error));
                   }} />
               </summary>
               {jsonEditor(String(index), "指标 " + metricLabel(metric, index) + " 的 JSON", metric, isRecord,

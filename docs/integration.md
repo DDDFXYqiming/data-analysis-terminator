@@ -1,6 +1,6 @@
 # DAT 报告服务接入规范
 
-**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.13　｜　适用版本 v1.6.100　｜　2026-12-14　｜　[下载 Word 版](integration.docx)
+**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.14　｜　适用版本 v1.6.101　｜　2026-12-15　｜　[下载 Word 版](integration.docx)
 
 ## 文档变更记录
 
@@ -20,6 +20,7 @@
 | 12 | 统一建档和预检的字段类型，补充精确匹配分组及空列处理 | V1.11 | 2026-12-14 | DAT 项目组 |
 | 13 | 统一导入与表头检查的文件上限，补充字段显示名和必填列检查 | V1.12 | 2026-12-14 | DAT 项目组 |
 | 14 | 改用虚构示例和通用模块名，补充对话历史与连接测试，共 41 个 HTTP 操作 | V1.13 | 2026-12-14 | DAT 项目组 |
+| 15 | 补充新建报告、续写待审方案和人工采纳的流程 | V1.14 | 2026-12-15 | DAT 项目组 |
 
 **目录**　[1 概述](#1-概述) · [2 接入流程](#2-接入流程) · [3 报告交付](#3-报告交付) · [4 数据和档案](#4-数据和档案) · [5 指标和台账](#5-指标和台账) · [6 对话](#6-对话) · [7 运维接口](#7-运维接口) · [8 异常处理与验收](#8-异常处理与验收)
 
@@ -685,9 +686,11 @@ sequenceDiagram
 
 工具事件可带 stepId、stepState（running、done、failed）、stepMs、stepTarget、stepSummary 和 stepError。按轮次和 stepId 合并事件，停止时只标记未结束的步骤。draftOp.stepId 可关联提案与工具，工具完成不代表提案已应用。
 
+设计新报告时，在 `context` 中设置 `planMode` 为 `new`，省略 `profile`。要继续补充，在 `planMode` 填 `extend`，并用 `profilePlan` 传入用户刚审阅的完整方案（见 4.2.1）。只传设计配置，勿附数据行、凭据或正式报告。服务端合并新增项并预检，仍用 `profilePlan` 提案返回完整候选方案。收到后核对会话与原草稿是否仍一致。用户可保留原方案或采纳补充，采纳后仍需手动确认创建。
+
 context.draftReceipts 可传最近 30 条操作回执。每条含 id、kind、targetId、source（ai 或 manual）、status（待审、已应用、已拒绝、已撤销或无变化），可带 title。以当前草稿的对象 ID 为准，不按同名推断来源。
 
-需要编辑建议时使用 `POST /api/chat/stream`。同一会话一次只发送一条请求。每轮在 `context` 中附上 `draftDirty` 和 `draftChapters`。章节和小节使用稳定的 `id`、`title`，小节的 `blocks` 只传数量。显式空数组代表空草稿。不要在上下文中附带原始明细和凭据。
+需要编辑建议时使用 `POST /api/chat/stream`。同一会话一次只发送一条请求。每轮在 `context` 中附上 `draftDirty` 和 `draftChapters`。章节和小节使用稳定的 `id`、`title`，小节的 `blocks` 可传数量，或按顺序传入仅含 `no`、`type`、`metric`、`title` 的块摘要数组。显式空数组代表空草稿。不要在上下文中附带原始明细和凭据。
 
 ```json
 {"conversationId":"demo-edit-01","profile":"demo_sales_01",

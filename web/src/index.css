@@ -4316,6 +4316,13 @@ body {
   gap: 6px;
 }
 
+.plan-scope {
+  color: var(--ink-secondary);
+  font-size: 12px;
+  line-height: 1.6;
+  margin-bottom: 6px;
+}
+
 .plan-banner {
   display: flex;
   align-items: center;

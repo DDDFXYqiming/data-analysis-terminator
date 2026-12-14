@@ -18,7 +18,7 @@ const CHAT_INPUT_MAX = 240;
 interface Props {
   messages: ChatMessage[];
   savedDraft: React.RefObject<string>;
-  onSend: (text: string) => boolean;
+  onSend: (text: string, target?: string) => boolean;
   reference: string;
   /** 平铺项或分组（issue #555：按小节分组，当前小节置顶）。 */
   options: import("antd").SelectProps["options"];
@@ -161,7 +161,7 @@ export function ChatPanel({
   const retry = () => {
     if (interrupted?.role !== "user" || busy) return;
     onReference(interrupted.reference ?? "none");
-    onSend(interrupted.content);
+    onSend(interrupted.content, interrupted.reference === "plan" ? "plan" : undefined);
   };
 
   const send = () => {
@@ -196,7 +196,8 @@ export function ChatPanel({
     return (
       <li key={step.stepId} data-step-id={step.stepId} data-operation-id={step.operationId}
         className={`chat-step is-${step.state}`}>
-        <span className="chat-step-tool">{step.tool}</span>
+        <span className="chat-step-tool">{step.tool === "extend_profile_plan" ? "校验补充方案"
+          : step.tool === "preview_profile_plan" ? "校验新档案方案" : step.tool}</span>
         <span className="chat-step-note">{label}{step.ms != null && ` · ${step.ms} ms`}</span>
         {(step.target || receipt) && <span className="chat-target">
           {[step.target, receipt?.title, receipt?.targetId].filter(Boolean).join(" · ")}
@@ -233,6 +234,9 @@ export function ChatPanel({
       }
       footer={
         <div className="chat-input-wrap">
+          {reference === "plan" && (
+            <div className="plan-scope">只设计新档案。已有修改会保留，新增内容需你确认。</div>
+          )}
           <div className="chat-reference">
             <Select
               aria-label="对话引用" size="small" showSearch optionFilterProp="label"
@@ -253,7 +257,7 @@ export function ChatPanel({
           ref={taRef}
           className="chat-input"
           value={draft}
-          placeholder="Enter 发送，Shift+Enter 换行"
+          placeholder={reference === "plan" ? "描述报告需求或要补充的内容" : "Enter 发送，Shift+Enter 换行"}
           onChange={(e) => onDraftChange(e.target.value)}
           onKeyDown={handleKeyDown}
           rows={1}
@@ -287,7 +291,10 @@ export function ChatPanel({
               description={<span className="chat-empty-title">问点什么吧</span>}
             />
             <div className="chat-hints">
-              {HINTS.map((h) => (
+              {(reference === "plan" ? [
+                "设计一份图书馆月报，按借阅记录数统计各分馆的借阅量",
+                "请先列出还需要我确认的统计口径",
+              ] : HINTS).map((h) => (
                 <button
                   key={h}
                   type="button"

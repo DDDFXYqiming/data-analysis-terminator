@@ -267,7 +267,7 @@ def _check_blocks(
             kind = block.get("type", "table")
             if declared[sid].get("renderer") == "table_section":
                 if not isinstance(kind, str) or kind not in TABLE_BLOCK_TYPES:
-                    findings.append(_finding("bad_block_type", bwhere + ".type", f"table_section 不支持内容块 {kind}"))
+                    findings.append(_finding("bad_block_type", bwhere + ".type", f"table_section 不支持内容块 {kind}，可用类型为 {', '.join(sorted(TABLE_BLOCK_TYPES))}"))
                     continue
             metric = block.get("metric")
             if kind in ("findings", "catalog"):
@@ -288,14 +288,31 @@ def _check_blocks(
             _check_binding(metric, bwhere + ".metric", metric_ids, allowed, sid, findings)
             if not valid_reference(metric):
                 continue
-            if modules.get(metric) == "terms_distribution" and block.get("rows") == "items":
+            module = modules.get(metric)
+            if module == "count_total":
+                if kind == "table":
+                    findings.append(_finding(
+                        "bad_block_type", bwhere + ".type",
+                        'count_total 返回单个总数，没有表格行。请用 type="fields"，items=[{"key":"total","label":"总数","format":"int"}]',
+                    ))
+                elif kind == "fields":
+                    items = block.get("items")
+                    if not isinstance(items, list) or not items or any(
+                        not isinstance(item, dict) or item.get("key") != "total" for item in items
+                    ):
+                        findings.append(_finding("bad_field_item", bwhere + ".items", 'count_total 的 items 请用 [{"key":"total","label":"总数","format":"int"}]'))
+            if module == "terms_distribution" and kind == "table":
+                if block.get("rows") not in (None, "items"):
+                    findings.append(_finding("bad_rows", bwhere + ".rows", 'terms_distribution 表格的 rows 应为 "items"'))
                 columns = block.get("columns", [])
                 if not isinstance(columns, list) or any(
                     not isinstance(col, dict) or col.get("key") not in ("key", "count", "share_pct")
                     for col in columns
                 ):
-                    findings.append(_finding("bad_column", bwhere + ".columns",
-                                             "terms_distribution 的 items 列只支持 key、count、share_pct"))
+                    findings.append(_finding(
+                        "bad_column", bwhere + ".columns",
+                        'terms_distribution 的 items 列只支持 key、count、share_pct，请用对象数组，如 [{"key":"key"},{"key":"count"}]',
+                    ))
 
 
 def validate_profile_plan(plan: Any, profiles_dir: Path | None = None) -> dict[str, Any]:
