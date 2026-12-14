@@ -484,7 +484,7 @@ export default function Ledgers({
                   {sh.ledger} · {sh.metric}
                   {typeof sh.totalRows === "number" && ` · 共 ${sh.totalRows} 行`}
                 </span>
-                {sh.mock && <Tag color="warning">mock 数据</Tag>}
+                {sh.mock && <Tag color="warning">示例数据</Tag>}
               </div>
               {sh.error ? (
                 <div className="dry-run-error">{sh.error}</div>

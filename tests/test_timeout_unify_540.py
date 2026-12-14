@@ -88,7 +88,12 @@ def test_stream_relay_retries_once_on_empty_break():
 
 
 def test_non_stream_error_texts_kept():
-    """重试语义别把两条路径的用户文案改没了。"""
+    """重试语义别把两条路径的用户文案改没了。
+
+    其中「对话服务没启动」那句的措辞在 #7 改成面向界面用户的话
+    （不再贴 `cd tools/pi-sidecar && node server.mjs`），守护点保留。
+    """
     src = _read(APP)
-    assert "对话服务没启动。启动它：" in src
+    assert "_SIDECAR_DOWN_HINT" in src
+    assert "AI 对话服务没有启动" in src
     assert "对话超时（模型超过 {int(chat_timeout)} 秒没回）" in src

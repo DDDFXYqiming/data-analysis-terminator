@@ -151,6 +151,7 @@ function App() {
     reorderChapters, reorderSections, moveBlockTo, handleSave, handleRefreshPreview, handleGroupSave, handlePreviewMetric,
     undo, redo, canUndo, canRedo, nextUndo, nextRedo,
     pendingChanges, pendingTurns, acceptChange, rejectChange, acceptTurn, rejectTurn, undoRound,
+    locateSignal,
     proposeRename,
     proposeAddChapter, proposeAddSection, proposeDeleteChapter, proposeDeleteSection, proposeAddBlock,
     proposeMoveSection, proposeMoveBlock, proposeDuplicateBlock, proposeUpdateBlock,
@@ -158,6 +159,11 @@ function App() {
   } = useEditorStructure(source, selection, run, chat.busy);
 
   const bodyView = view === "editor" && editorTab === "body";
+  /**
+   * 接受 AI 改动后高亮的那一块（issue #9）。值是「落点的 sectionId:idx」，
+   * 约 1.6 秒后自动清掉 —— 高亮是「刚才改了这里」的指路牌，不是选中态。
+   */
+  const [locateFlash, setLocateFlash] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [ledgerDraft, setLedgerDraft] = useState(cleanDraft);
   const [fieldDraft, setFieldDraft] = useState(cleanDraft);
@@ -249,6 +255,46 @@ function App() {
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [anyDirty]);
+
+  /*
+   * 接受 AI 改动后把用户带到改动的落脚点（issue #9）。
+   *
+   * 顺序：切小节 → 等 React 把新小节画出来 → 滚到那一块 → 短暂高亮。
+   * 「等」用的是 requestAnimationFrame 而不是 setTimeout(0)：要的是
+   * DOM 已经提交之后的那一帧。高亮 1.6 秒后自己淡掉，不需要用户点。
+   */
+  useEffect(() => {
+    const sig = locateSignal;
+    if (!sig) return;
+    const { sectionId, blockIndex } = sig.target;
+    if (sectionId && sectionId !== activeSection) {
+      dispatch({ type: "section", id: sectionId });
+    }
+    let raf = 0;
+    let timer = 0;
+    raf = requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        const root = scrollRef.current;
+        if (!root) return;
+        const cards = root.querySelectorAll<HTMLElement>(".report-sheet .block-card");
+        const card = blockIndex != null ? cards[blockIndex] : null;
+        const anchor: HTMLElement | null =
+          card ?? root.querySelector<HTMLElement>(".canvas-head");
+        anchor?.scrollIntoView({ behavior: "smooth", block: "center" });
+        if (card) {
+          const key = `${sectionId ?? ""}:${blockIndex}`;
+          setLocateFlash(key);
+          timer = window.setTimeout(() => setLocateFlash((cur) => (cur === key ? null : cur)), 1600);
+        }
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf);
+      window.clearTimeout(timer);
+    };
+    // activeSection 不在依赖里：这个 effect 只该被「新的接受信号」触发。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [locateSignal]);
 
   const openProfile = (name: string) => {
     resetRunState();
@@ -1036,12 +1082,13 @@ function App() {
                 const isSel =
                   selected?.sectionId === activeSec.section.id &&
                   selected.idx === idx;
+                const isFlash = locateFlash === `${activeSec.section.id}:${idx}`;
                 return (
                     <SortableRow
                       key={blockId(block)}
                       id={blockId(block)}
                       zoom={effectiveZoom}
-                      className={"block-card" + (isSel ? " selected" : "")}
+                      className={"block-card" + (isSel ? " selected" : "") + (isFlash ? " locate-flash" : "")}
                       onClick={() => selectBlock(activeSec.section.id, idx)}
                     >
                       <div className="block-tag">

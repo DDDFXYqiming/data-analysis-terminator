@@ -45,6 +45,62 @@ function sameDraft(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+/**
+ * 接受一项 AI 改动后该把用户带到哪（issue #9）。
+ *
+ * 用户点了「接受」，画布如果停在原来的小节，他看到的是「什么都没发生」。
+ * 这里从 PendingChange 的 kind + targetId 推出要定位的落脚点：
+ *   - sectionId：目标小节 id（拿得到就切过去）
+ *   - blockIndex：目标块在节内的下标（拿得到就滚过去 + 短暂高亮）
+ *
+ * targetId 是各 propose 自己定的格式，这里只是**读**它们，不改格式：
+ *   addBlock        → sectionId
+ *   updateBlock/moveBlock/duplicateBlock → `${sectionId}:${index}`（index 是 0-based）
+ *   renameNode      → `sec:${chapterId}:${sectionId}` 或 `ch:${chapterId}`
+ *   addSection      → `${chapterId}:${id}`
+ *   deleteChapter   → chapterId（被删了，没有可去的目标）
+ *   deleteSection   → `${chapterId}:${sectionId}`（同上）
+ *   reorder(sections) → `sections:${chapterId}`
+ */
+export type LocateTarget = { sectionId: string | null; blockIndex: number | null };
+
+/** 从若干条待审项里挑第一个能定位的落脚点。 */
+export function locateOf(items: PendingChange[]): LocateTarget | null {
+  for (const it of items) {
+    const t = it.targetId ?? "";
+    if (it.kind === "deleteChapter" || it.kind === "deleteSection") continue;
+    if (it.kind === "addBlock") {
+      if (t) return { sectionId: t, blockIndex: null };
+      continue;
+    }
+    if (it.kind === "updateBlock" || it.kind === "moveBlock" || it.kind === "duplicateBlock") {
+      const cut = t.lastIndexOf(":");
+      if (cut > 0) {
+        const idx = Number(t.slice(cut + 1));
+        return { sectionId: t.slice(0, cut), blockIndex: Number.isFinite(idx) ? idx : null };
+      }
+      continue;
+    }
+    if (it.kind === "renameNode") {
+      // `sec:${chapterId}:${sectionId}` 或 `ch:${chapterId}`
+      const parts = t.split(":");
+      if (parts[0] === "sec" && parts.length >= 3) {
+        return { sectionId: parts.slice(2).join(":"), blockIndex: null };
+      }
+      continue;
+    }
+    if (it.kind === "addSection") {
+      const cut = t.indexOf(":");
+      if (cut > 0) return { sectionId: t.slice(cut + 1), blockIndex: null };
+      continue;
+    }
+    if (it.kind === "reorder" && t.startsWith("sections:")) {
+      continue; // 章节顺序变了，没有单块落脚点
+    }
+  }
+  return null;
+}
+
 type NewSection = Pick<Section, "id" | "title">;
 type NewChapter = Pick<Chapter, "id" | "number" | "title"> & { sections: NewSection[] };
 
@@ -59,6 +115,11 @@ export function useEditorStructure(
   const { running, resetRunState } = run;
   const [saving, setSaving] = useState(false);
   const [trialBusy, setTrialBusy] = useState(false);
+  /**
+   * 接受 AI 改动后要去的位置（issue #9）。每次 accept 递增 nonce，
+   * App 的 effect 看到新 nonce 就切小节 → 滚过去 → 短暂高亮。
+   */
+  const [locateSignal, setLocateSignal] = useState<{ target: LocateTarget; nonce: number } | null>(null);
   const [regrouping, setRegrouping] = useState(false);
   // 右栏切换时属性组件会卸载，未保存的分组随当前块保留。
   const [groupDraft, setGroupDraft] = useState<{ key: string; value: string } | null>(null);
@@ -1515,17 +1576,32 @@ export function useEditorStructure(
   };
 
 
-  const review = (action: () => DraftSnapshot | null) => {
-    if (saving || loading || profile !== currentProfile.current) return;
+  const review = (action: () => DraftSnapshot | null): boolean => {
+    if (saving || loading || profile !== currentProfile.current) return false;
     try {
       const result = action();
       if (result) {
         snapshotRef.current = result;
         restore(result);
+        return true;
       }
+      return false;
     } catch (error) {
       message.warning(error instanceof Error ? error.message : "操作未应用，请检查当前草稿");
+      return false;
     }
+  };
+
+  /**
+   * 接受一批 AI 改动，成功就把用户带到改动处（issue #9）。
+   *
+   * items 必须在 accept 之前取好 —— accept 会把它们从待审队列里摘掉，
+   * 之后再去查就查不到了。
+   */
+  const acceptWithLocate = (items: PendingChange[], action: () => DraftSnapshot | null) => {
+    if (!review(action)) return;
+    const target = locateOf(items);
+    if (target) setLocateSignal({ target, nonce: Date.now() });
   };
 
   return { chapters, flatSections, activeSec, blocksOf, currentBlock, dirty, saving, refreshing, trialBusy,
@@ -1555,14 +1631,21 @@ export function useEditorStructure(
     acceptChange: (id: string) =>
       confirmDestructive(
         draftOps.pending.filter((it) => it.id === id),
-        () => review(() => draftOps.accept(id, snapshot)),
+        () => acceptWithLocate(
+          draftOps.getPending().filter((it) => it.id === id),
+          () => draftOps.accept(id, snapshot),
+        ),
       ),
     rejectChange: draftOps.reject,
     acceptTurn: (turnNo: number) =>
       confirmDestructive(
         draftOps.pending.filter((it) => it.turn === turnNo),
-        () => review(() => draftOps.acceptTurn(turnNo, snapshot)),
+        () => acceptWithLocate(
+          draftOps.getPending().filter((it) => it.turn === turnNo),
+          () => draftOps.acceptTurn(turnNo, snapshot),
+        ),
       ),
+    locateSignal,
     rejectTurn: draftOps.rejectTurn,
     undoRound: (turnNo: number) => review(() => draftOps.undoRound(turnNo)),
     nextTurn: draftOps.nextTurn };
