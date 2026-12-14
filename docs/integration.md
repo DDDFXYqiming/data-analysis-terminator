@@ -1,6 +1,6 @@
 # DAT 报告服务接入规范
 
-**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.14　｜　适用版本 v1.6.101　｜　2026-12-15　｜　[下载 Word 版](integration.docx)
+**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.15　｜　适用版本 v1.6.105　｜　2026-12-15　｜　[下载 Word 版](integration.docx)
 
 ## 文档变更记录
 
@@ -21,6 +21,7 @@
 | 13 | 统一导入与表头检查的文件上限，补充字段显示名和必填列检查 | V1.12 | 2026-12-14 | DAT 项目组 |
 | 14 | 改用虚构示例和通用模块名，补充对话历史与连接测试，共 41 个 HTTP 操作 | V1.13 | 2026-12-14 | DAT 项目组 |
 | 15 | 补充新建报告、续写待审方案和人工采纳的流程 | V1.14 | 2026-12-15 | DAT 项目组 |
+| 16 | 补充试跑摘要的会话绑定、有效期、截断判断和已保存回执 | V1.15 | 2026-12-15 | DAT 项目组 |
 
 **目录**　[1 概述](#1-概述) · [2 接入流程](#2-接入流程) · [3 报告交付](#3-报告交付) · [4 数据和档案](#4-数据和档案) · [5 指标和台账](#5-指标和台账) · [6 对话](#6-对话) · [7 运维接口](#7-运维接口) · [8 异常处理与验收](#8-异常处理与验收)
 
@@ -517,6 +518,8 @@ curl -fsS -F 'file=@sales.xlsx' \
 
 `POST /api/metrics/preview` 接收 `profile` 和 `metric`。`profile` 默认 `mock_library`，`metric.module` 必填，其余参数按模块目录填写。
 
+用户主动试跑时可传 `trialFor`（当前对话的 `conversationId`，1 至 120 字符）。档案中已有的 `count_total` 或 `terms_distribution` 返回真实统计时，响应可含 `trialId`。引用仅在当前服务进程内有效，最多保留 15 分钟，缓存满时会提前淘汰。示例和降级结果不可引用。
+
 ```json
 {"profile":"demo_sales_01","metric":{"id":"group_distribution","module":"terms_distribution","field":"region"}}
 ```
@@ -688,7 +691,9 @@ sequenceDiagram
 
 设计新报告时，在 `context` 中设置 `planMode` 为 `new`，省略 `profile`。要继续补充，在 `planMode` 填 `extend`，并用 `profilePlan` 传入用户刚审阅的完整方案（见 4.2.1）。只传设计配置，勿附数据行、凭据或正式报告。服务端合并新增项并预检，仍用 `profilePlan` 提案返回完整候选方案。收到后核对会话与原草稿是否仍一致。用户可保留原方案或采纳补充，采纳后仍需手动确认创建。
 
-context.draftReceipts 可传最近 30 条操作回执。每条含 id、kind、targetId、source（ai 或 manual）、status（待审、已应用、已拒绝、已撤销或无变化），可带 title。以当前草稿的对象 ID 为准，不按同名推断来源。
+用户选择引用后，只在本轮传 `context.trialId` 和对应的 `context.blockMetric`。服务端核对会话、档案、指标和配置版本。引用失效时请重新试跑。模型只收到统计范围、命中记录数、分组覆盖情况和可确认的首项，不附明细。分组截断时只能报告返回组数，不能推断全部组数。追问不触发取数。
+
+context.draftReceipts 可传最近 30 条操作回执。每条含 id、kind、targetId、source（ai 或 manual）、status（待审、已应用、已拒绝、已撤销、已保存或无变化），可带 title。以当前草稿的对象 ID 为准，不按同名推断来源。
 
 需要编辑建议时使用 `POST /api/chat/stream`。同一会话一次只发送一条请求。每轮在 `context` 中附上 `draftDirty` 和 `draftChapters`。章节和小节使用稳定的 `id`、`title`，小节的 `blocks` 可传数量，或按顺序传入仅含 `no`、`type`、`metric`、`title` 的块摘要数组。显式空数组代表空草稿。不要在上下文中附带原始明细和凭据。
 

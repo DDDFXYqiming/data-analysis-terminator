@@ -46,7 +46,7 @@ from terminator.api.group_field import GroupConflict, change_group_field, group_
 from terminator.analysis.metrics._registry import UNIVERSAL_PARAMS, metric_module
 from terminator.data.field_pool import PoolFieldType, check_field_names as _check_field_names, selected_fields
 from terminator.logger import get_logger, setup_logger
-from terminator.api import mock_data, modules, preview_cache, profiles_io, yaml_io
+from terminator.api import mock_data, modules, preview_cache, profiles_io, trial_context, yaml_io
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 PROFILES_DIR = REPO_ROOT / "profiles"
@@ -258,6 +258,7 @@ class PreviewRequest(BaseModel):
     profile: str = "mock_library"
     metric: dict[str, Any] = Field(default_factory=dict)
     allowLLM: StrictBool = False
+    trialFor: str | None = Field(None, min_length=1, max_length=120)
     scopeRevision: str | None = Field(None, description="确认时回传首次响应的 scope.revision，防止执行范围变化")
 
 
@@ -735,6 +736,7 @@ class MetricPreviewResponse(BaseModel):
     reason: str | None = None
     mock: bool | None = None
     error: str | None = None
+    trialId: str | None = None
     # 指标结果，形状由模块决定（见上面注释）
     data: Any = None
     #: 确认范围包含目标、上游依赖、模型名和可能使用模型的指标数。
@@ -1631,7 +1633,9 @@ def create_app() -> FastAPI:
             result = modules.run_metric_preview(req.profile, metric, allow_llm=req.allowLLM, plan=plan)
         except Exception as exc:  # noqa: BLE001
             return {"mock": True, "error": str(exc), "data": mock_data.metric_preview(module_name, metric)}
-        return {"mock": False, "data": result}
+        coverage = result.pop("_preview_coverage", None) if module_name == "terms_distribution" else None
+        trial_id = trial_context.record(req.profile, req.trialFor, plan, result, coverage) if req.trialFor else None
+        return {"mock": False, "data": result, "trialId": trial_id}
 
     @app.post("/api/profiles/{name}/ledgers/dry-run", response_model=responses.LedgerPreview)
     def dry_run_ledgers(name: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -1773,7 +1777,7 @@ def create_app() -> FastAPI:
             "conversationId": req.conversationId,
             "text": req.text,
             "profile": req.profile,
-            "context": req.context or {},
+            "context": trial_context.resolve(req.profile, req.conversationId, req.context, PROFILES_DIR),
             "model": live.llm_model,
             # provider 恒为 `magpie`：它是模型网关，所有模型都在它下面统一管理，
             # 对 Pi 暴露成一个普通 OpenAI Chat 端点。模型名里的
@@ -1852,7 +1856,7 @@ def create_app() -> FastAPI:
             "conversationId": req.conversationId,
             "text": req.text,
             "profile": req.profile,
-            "context": req.context or {},
+            "context": trial_context.resolve(req.profile, req.conversationId, req.context, PROFILES_DIR),
             "model": live.llm_model,
             "provider": "magpie",
             "thinkingLevel": live.llm_reasoning_effort or None,

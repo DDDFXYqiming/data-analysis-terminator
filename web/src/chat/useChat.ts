@@ -1,8 +1,9 @@
-import { useEffect, useReducer, useRef } from "react";
+import { useEffect, useLayoutEffect, useReducer, useRef } from "react";
 import { flushSync } from "react-dom";
 import { chatWithAIStream, fetchChatHistory } from "../api";
 import type { DraftOp } from "../api";
 import type { ChatMessage } from "./types";
+import { conversationFor, rememberTask, recoverTask, unfinishedTask, type Task } from "./task";
 
 export type ChatStep = NonNullable<ChatMessage["steps"]>[number];
 
@@ -24,39 +25,6 @@ type Action =
   /** 刷新后从服务端落盘记录恢复（issue #536）；只在当前还空着时水合。 */
   | { type: "hydrate"; conversation: string; messages: ChatMessage[] };
 
-function lastAssistantIndex(messages: ChatMessage[]): number {
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    if (messages[i].role === "assistant") return i;
-  }
-  return -1;
-}
-
-const newConversation = () => `c-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-/* 刷新页面即失忆（issue #536）：会话 ID 和消息都只活在内存里。
- * ID 落 localStorage（跨刷新认回同一段会话），消息从服务端落盘记录恢复。 */
-const CONV_KEY = "terminator.chat.conversation";
-const CONV_RE = /^[A-Za-z0-9._-]{1,120}$/;
-
-function saveConversation(id: string) {
-  try {
-    localStorage.setItem(CONV_KEY, id);
-  } catch {
-    /* 隐私模式等写不进就退化成单页会话 */
-  }
-}
-
-function savedConversation(): string {
-  try {
-    const saved = localStorage.getItem(CONV_KEY);
-    if (saved && CONV_RE.test(saved)) return saved;
-  } catch {
-    /* 同上 */
-  }
-  const fresh = newConversation();
-  saveConversation(fresh);
-  return fresh;
-}
-
 const emptyChat = (conversation: string): Chat => ({
   conversation, messages: [], busy: false, steps: [],
 });
@@ -70,16 +38,8 @@ function reduce(state: Chat, action: Action): Chat {
       if (state.messages.length) return state;
       return { ...state, messages: action.messages };
     }
-    case "send": {
-      const messages = state.steps.length
-        ? state.messages.map((m, i) =>
-            i === lastAssistantIndex(state.messages)
-              ? { ...m, steps: state.steps.map((s) => ({ ...s })) }
-              : m,
-          )
-        : state.messages;
-      return { ...state, messages: [...messages, action.message], busy: true, steps: [] };
-    }
+    case "send":
+      return { ...state, messages: [...state.messages, action.message], busy: true, steps: [] };
     case "step": {
       if (action.conversation !== state.conversation) return state;
       const steps = state.steps.slice();
@@ -92,10 +52,19 @@ function reduce(state: Chat, action: Action): Chat {
       if (state.conversation !== action.conversation) return state;
       return { ...state, steps: state.steps.map((step) => step.stepId === action.stepId
         ? { ...step, operationId: action.operationId } : step) };
-    case "finish":
+    case "finish": {
       if (state.conversation !== action.conversation) return state;
-      return { ...state, busy: false, steps: state.steps.map((step) => step.state === "running"
-        ? { ...step, state: action.stopped ? "stopped" : "failed" } : step) };
+      const messages = state.messages.slice();
+      const last = messages[messages.length - 1];
+      if (last?.role === "assistant" && state.steps.length) {
+        messages[messages.length - 1] = {
+          ...last,
+          steps: state.steps.map(step => step.state === "running"
+            ? { ...step, state: action.stopped ? "stopped" : "failed" } : step),
+        };
+      }
+      return { ...state, messages, busy: false, steps: [] };
+    }
     case "reply": {
       if (action.conversation !== state.conversation) return state;
       const messages = state.messages.slice();
@@ -106,24 +75,34 @@ function reduce(state: Chat, action: Action): Chat {
   }
 }
 
-export function useChat() {
-  const [state, dispatch] = useReducer(reduce, undefined, () => emptyChat(savedConversation()));
+export function useChat(scope: string) {
+  const [state, dispatch] = useReducer(reduce, undefined, () => emptyChat(conversationFor(scope)));
   const { conversation } = state;
   // 草稿跨面板卸载保留，打字只更新 ChatPanel。
-  const draft = useRef("");
+  const draft = useRef({ text: "", resuming: false });
   const active = useRef(conversation);
   const inFlight = useRef<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
-  /* 刷新后从服务端落盘记录恢复（issue #536）。只跑一次、只在还空着时水合；
-   * 恢复失败当新会话用，不打扰用户。 */
+  const profileRef = useRef(scope);
+  useLayoutEffect(() => {
+    if (profileRef.current === scope) return;
+    profileRef.current = scope;
+    abortRef.current?.abort();
+    draft.current = { text: "", resuming: false };
+    active.current = conversationFor(scope);
+    dispatch({ type: "reset", conversation: active.current });
+  }, [scope]);
+
   useEffect(() => {
+    if (conversation !== active.current) return;
     let alive = true;
+    const task = unfinishedTask(scope, conversation);
     (async () => {
-      try {
-        const rows = await fetchChatHistory(conversation);
-        if (!alive || !rows.length) return;
-        const messages: ChatMessage[] = [];
+      const messages: ChatMessage[] = [];
+      const rows = await fetchChatHistory(conversation).catch(() => []);
+      if (!alive || active.current !== conversation) return;
+      if (rows.length) {
         rows.forEach((row, i) => {
           const createdAt = row.at ? Date.parse(row.at) || Date.now() : Date.now();
           if (row.role === "user") {
@@ -145,16 +124,12 @@ export function useChat() {
             });
           }
         });
-        dispatch({ type: "hydrate", conversation, messages });
-      } catch {
-        /* 历史读不到就当新会话 */
       }
+      if (task) recoverTask(messages, task);
+      if (messages.length) dispatch({ type: "hydrate", conversation, messages });
     })();
-    return () => {
-      alive = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在挂载恢复一次
-  }, []);
+    return () => { alive = false; };
+  }, [scope, conversation]);
 
   /**
    * `onDraftOp` 由调用方提供（App 层），因为只有它拿得到编辑器的 `renameNode`。
@@ -173,9 +148,16 @@ export function useChat() {
     const controller = new AbortController();
     abortRef.current = controller;
     const now = Date.now();
+    const task: Task = {
+      conversation, at: now, text, reference, referenceLabel,
+      phase: "running", completed: 0, proposed: 0,
+    };
+    rememberTask(scope, task);
+    const completed = new Set<string>();
     dispatch({ type: "send", message: { id: `u-${now}`, role: "user", referenceLabel, reference, content: text, createdAt: now, status: "ok" } });
     let streamed = "";
     const blocked = new Map<string, string>();
+    const proposals = new Map<string, string>();
     const conflict = reference.startsWith("module:")
       ? "引用的是模块模板，未提交草稿提案。要编辑实例，请改为引用具体指标或内容块。"
       : "提案与引用的内容块不一致，已拦截该操作，请重新选择。";
@@ -185,6 +167,9 @@ export function useChat() {
       /** 这一轮的后端事实：实际模型、降级、会话是否新建（#539 / #537）。 */
       meta?: Pick<ChatMessage, "model" | "modelFallback" | "requestedModel" | "restarted">,
     ) => {
+      if (active.current !== conversation) return;
+      if (status === "ok") rememberTask(scope, null);
+      if (status === "error" || status === "stopped") rememberTask(scope, { ...task, phase: status });
       dispatch({ type: "reply", conversation, message: {
         id: `a-${now}`, role: "assistant", content, createdAt: Date.now(), status, ...meta,
       } });
@@ -203,6 +188,7 @@ ${text}`, profile: profile || undefined, context },
           },
           onDraftOp: (op) => {
             if (active.current !== conversation) return;
+            if (controller.signal.aborted || (op.stepId && proposals.has(op.stepId))) return;
             const operationId = onDraftOp(op);
             if (operationId === false) {
               blocked.set(op.stepId ?? "", conflict);
@@ -213,14 +199,24 @@ ${text}`, profile: profile || undefined, context },
               return;
             }
             if (op.stepId && operationId) {
+              proposals.set(op.stepId, operationId);
+              task.proposed = proposals.size;
+              rememberTask(scope, task);
               dispatch({ type: "receipt", conversation, stepId: op.stepId, operationId });
             }
           },
           onToolStep: (step) => {
             if (active.current !== conversation) return;
+            const operationId = proposals.get(step.stepId);
+            const entry = operationId ? { ...step, operationId } : step;
             const refusal = blocked.get(step.stepId);
+            if (step.state === "done" && !refusal) {
+              completed.add(step.stepId);
+              task.completed = completed.size;
+              rememberTask(scope, task);
+            }
             dispatch({ type: "step", conversation, step: refusal !== undefined
-              ? { ...step, state: "failed", error: refusal } : step });
+              ? { ...entry, state: "failed", error: refusal } : entry });
           },
           onDone: (final) => reply(blocked.size
             ? Array.from(new Set(blocked.values())).join("；")
@@ -248,7 +244,7 @@ ${text}`, profile: profile || undefined, context },
       const raw = error instanceof Error ? error.message : String(error);
       interrupted(/"detail"\s*:\s*"([^"]*)"/.exec(raw)?.[1] ?? raw);
     } finally {
-      abortRef.current = null;
+      if (abortRef.current === controller) abortRef.current = null;
       if (inFlight.current === conversation) inFlight.current = null;
       dispatch({ type: "finish", conversation, stopped: controller.signal.aborted });
     }
@@ -261,9 +257,9 @@ ${text}`, profile: profile || undefined, context },
   return {
     ...state, send, draft, cancel,
     reset: () => {
-      draft.current = "";
-      active.current = newConversation();
-      saveConversation(active.current);
+      draft.current = { text: "", resuming: false };
+      abortRef.current?.abort();
+      active.current = conversationFor(scope, true);
       dispatch({ type: "reset", conversation: active.current });
     },
   };

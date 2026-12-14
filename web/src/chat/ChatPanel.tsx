@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Button, Empty, Select, Tooltip } from "antd";
+import { Button, Checkbox, Empty, Select, Tooltip } from "antd";
 import {
   ClearOutlined,
   LoadingOutlined,
@@ -9,7 +9,8 @@ import {
 import { RightPanel } from "../components/RightPanel";
 import { ChatMarkdown } from "./ChatMarkdown";
 import type { ChatMessage } from "./types";
-import type { Receipt } from "../useDraftOps";
+import { ChangeDiff } from "../components/PendingChanges";
+import type { PendingChange, Receipt } from "../useDraftOps";
 import type { ChatStep } from "./useChat";
 
 const CHAT_INPUT_MIN = 37;
@@ -17,8 +18,9 @@ const CHAT_INPUT_MAX = 240;
 
 interface Props {
   messages: ChatMessage[];
-  savedDraft: React.RefObject<string>;
-  onSend: (text: string, target?: string) => boolean;
+  savedDraft: React.RefObject<{ text: string; resuming: boolean }>;
+  onSend: (text: string, target?: string, resuming?: boolean, trialId?: string) => boolean;
+  trial: { id: string; metric: string } | null;
   reference: string;
   /** 平铺项或分组（issue #555：按小节分组，当前小节置顶）。 */
   options: import("antd").SelectProps["options"];
@@ -31,6 +33,12 @@ interface Props {
   busy?: boolean;
   steps?: ChatStep[];
   receipts: Receipt[];
+  pending: PendingChange[];
+  undoableIds: string[];
+  onAccept: (id: string) => void;
+  onReject: (id: string) => void;
+  onUndo: (id: string) => void;
+  selectedBlock?: number;
   onClose: () => void;
   /** 右栏可切换的内容—— 由 App 统一定义，两种内容共用同一组标签 */
   rightTabs?: import("../components/RightPanel").RightPanelTab[];
@@ -62,15 +70,19 @@ export function ChatPanel({
   onReset,
   onStop,
   busy = false,
-  steps = [], receipts,
+  steps = [], receipts, pending, undoableIds, trial,
+  onAccept, onReject, onUndo, selectedBlock,
   onClose,
   rightTabs,
   rightActiveTab,
   onRightTabChange,
 }: Props) {
-  const [draft, setDraft] = useState(() => savedDraft.current);
+  const [draft, setDraft] = useState(() => savedDraft.current.text);
+  const [shareTrial, setShareTrial] = useState(false);
+  useEffect(() => { setShareTrial(false); }, [trial?.id, reference]);
   const onDraftChange = (text: string) => {
-    savedDraft.current = text;
+    savedDraft.current.text = text;
+    if (!text.trim()) savedDraft.current.resuming = false;
     setDraft(text);
   };
   const listRef = useRef<HTMLDivElement>(null);
@@ -132,15 +144,9 @@ export function ChatPanel({
     stickRef.current = distance < BOTTOM_THRESHOLD;
   };
 
-  /*
-   * 新消息来了：只有在底部时才跟着滚。
-   * 依赖 messages.length 而不是 messages —— 消息内容变化（比如 pending → ok）
-   * 不该触发滚动。
-   */
   useEffect(() => {
-    if (!stickRef.current) return;
-    scrollToBottom();
-  }, [messages.length]);
+    if (stickRef.current) scrollToBottom();
+  }, [messages, steps]);
 
   /** 面板首次挂载：直接贴底 */
   useEffect(() => {
@@ -154,6 +160,7 @@ export function ChatPanel({
   const resume = () => {
     if (interrupted?.role !== "user" || draft.trim()) return;
     onReference(interrupted.reference ?? "none");
+    savedDraft.current.resuming = true;
     const prefix = "请先核对当前草稿和操作回执，只继续尚未完成的部分，避免重复创建。原需求：";
     onDraftChange(interrupted.content.startsWith(prefix) ? interrupted.content : prefix + interrupted.content);
     taRef.current?.focus();
@@ -161,13 +168,14 @@ export function ChatPanel({
   const retry = () => {
     if (interrupted?.role !== "user" || busy) return;
     onReference(interrupted.reference ?? "none");
-    onSend(interrupted.content, interrupted.reference === "plan" ? "plan" : undefined);
+    onSend(interrupted.content, interrupted.reference ?? "none", true);
   };
 
   const send = () => {
     if (!canSend) return;
     const text = draft.trim();
-    if (!onSend(text)) return;
+    if (!onSend(text, reference, savedDraft.current.resuming, shareTrial ? trial?.id : undefined)) return;
+    setShareTrial(false);
     onDraftChange("");
     manualHeightRef.current = null;
     if (stickRef.current) {
@@ -188,8 +196,38 @@ export function ChatPanel({
     send();
   };
 
+  const byId = new Map(receipts.map(item => [item.id, item]));
+  const waiting = new Map(pending.map(item => [item.id, item]));
+  const renderReview = (step: ChatStep) => {
+    const id = step.operationId;
+    if (!id) return null;
+    const receipt = byId.get(id);
+    if (!receipt) return null;
+    const item = waiting.get(id);
+    const label = item?.summary || receipt.title || step.summary || step.target || receipt.targetId;
+    const canUndo = receipt.status === "已应用" && id === undoableIds[0];
+    return (
+      <div key={id} className="chat-review" data-operation-id={id}>
+        <div className="chat-review-state">{receipt.status === "已应用" ? "已应用 · 未保存" : receipt.status}</div>
+        <div className="pending-summary">{label}</div>
+        {item && <>
+          <ChangeDiff item={item} />
+          <div className="pending-actions">
+            <Button size="small" type="primary" aria-label={`接受提案 ${label}`}
+              danger={item.kind === "deleteChapter" || item.kind === "deleteSection"}
+              onClick={() => onAccept(id)}>接受</Button>
+            <Button size="small" aria-label={`拒绝提案 ${label}`} onClick={() => onReject(id)}>拒绝</Button>
+          </div>
+        </>}
+        {canUndo && <Button size="small" onClick={() => onUndo(id)}>
+          {undoableIds.length > 1 ? `撤销这批 ${undoableIds.length} 项` : "撤销接受"}
+        </Button>}
+      </div>
+    );
+  };
+
   const renderStep = (step: ChatStep) => {
-    const receipt = step.operationId ? receipts.find((r) => r.id === step.operationId) : undefined;
+    const receipt = step.operationId ? byId.get(step.operationId) : undefined;
     const label = receipt ? receipt.status : ({
       running: "进行中", stopped: "已停止", done: "已完成", failed: "失败",
     })[step.state];
@@ -234,6 +272,17 @@ export function ChatPanel({
       }
       footer={
         <div className="chat-input-wrap">
+          {selectedBlock !== undefined && (
+            <div className="chat-selection">
+              <span>已选中第 {selectedBlock} 块</span>
+              <Button type="link" size="small" onClick={() => onRightTabChange?.("inspector")}>切到属性</Button>
+            </div>
+          )}
+          {trial && (
+            <Checkbox checked={shareTrial} disabled={busy} onChange={e => setShareTrial(e.target.checked)}>
+              本轮引用 {trial.metric} 试跑摘要（分组时可含首项，不含明细）
+            </Checkbox>
+          )}
           {reference === "plan" && (
             <div className="plan-scope">只设计新档案。已有修改会保留，新增内容需你确认。</div>
           )}
@@ -329,6 +378,7 @@ export function ChatPanel({
                     {m.content}
                   </div>
                 )}
+                {m.role === "assistant" && m.steps?.map(renderReview)}
                 {m.steps?.length ? (
                   <details className="chat-msg-steps">
                     <summary>

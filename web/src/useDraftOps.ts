@@ -56,7 +56,7 @@ export type Receipt = {
   kind: DraftOperation["kind"];
   targetId: string;
   source: OpSource;
-  status: "待审" | "已应用" | "已拒绝" | "已撤销" | "无变化";
+  status: "待审" | "已应用" | "已拒绝" | "已撤销" | "已保存" | "无变化";
   title?: string;
 };
 
@@ -121,6 +121,16 @@ export function useDraftOps(context: () => DraftContext) {
     return entry.before;
   }, [syncFlags, updateStatus]);
 
+  const undoable = () => {
+    const stack = undoStack.current;
+    const top = stack[stack.length - 1];
+    return top?.op.source === "ai" ? top.ids ?? [top.op.operationId] : [];
+  };
+  const undoAccepted = (id: string) => {
+    if (!undoable().includes(id)) return null;
+    return undo();
+  };
+
   const redo = useCallback(() => {
     const entry = redoStack.current.pop();
     if (!entry) return null;
@@ -134,7 +144,9 @@ export function useDraftOps(context: () => DraftContext) {
     undoStack.current = [];
     redoStack.current = [];
     turn.current = 0;
-    if (!keepReceipts) setReceipts([]);
+    if (keepReceipts) {
+      setReceipts(prev => prev.map(r => r.status === "已应用" ? { ...r, status: "已保存" } : r));
+    } else setReceipts([]);
     updatePending([]);
     syncFlags();
   }, [syncFlags, updatePending]);
@@ -205,7 +217,7 @@ export function useDraftOps(context: () => DraftContext) {
     () => Array.from(new Set(pending.map((p) => p.turn))).sort((a, b) => a - b), [pending],
   );
   return {
-    run, undo, redo, reset, nextTurn, context, nextUndo, nextRedo,
+    run, undo, redo, undoAccepted, undoableIds: undoable(), reset, nextTurn, context, nextUndo, nextRedo,
     canUndo: Boolean(nextUndo), canRedo: Boolean(nextRedo),
     receipts, pending, getPending, propose, accept, reject, acceptTurn: accept, rejectTurn, undoRound, pendingTurns,
   };

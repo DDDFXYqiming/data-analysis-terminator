@@ -43,6 +43,12 @@ class Module:
             for item in items:
                 item["share_pct"] = round(item["count"] / total * 100, 2)
         result = {"id": definition.id, "buckets": buckets, "items": items, "total": total}
+        if context.get("preview_metric_id") == definition.id:
+            agg = aggs.get(definition.id, {})
+            result["_preview_coverage"] = {
+                "other": agg.get("sum_other_doc_count"),
+                "error": agg.get("doc_count_error_upper_bound"),
+            }
         anomaly_flag = definition.params.get("anomaly_flag")
         if anomaly_flag is not None:
             high = float((anomaly_flag or {}).get("high_share", 90) if isinstance(anomaly_flag, dict) else 90)

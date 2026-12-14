@@ -1230,6 +1230,8 @@ export interface components {
             mock?: boolean | null;
             /** Error */
             error?: string | null;
+            /** Trialid */
+            trialId?: string | null;
             /** Data */
             data?: unknown;
             /** Scope */
@@ -1339,6 +1341,8 @@ export interface components {
              * @default false
              */
             allowLLM: boolean;
+            /** Trialfor */
+            trialFor?: string | null;
             /**
              * Scoperevision
              * @description 确认时回传首次响应的 scope.revision，防止执行范围变化

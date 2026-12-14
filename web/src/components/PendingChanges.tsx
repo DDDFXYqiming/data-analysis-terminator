@@ -13,6 +13,39 @@ const ACTION_LABEL: Record<"add" | "mod" | "del", { sign: string; word: string }
   del: { sign: "−", word: "删除" },
 };
 
+export function ChangeDiff({ item: it }: { item: PendingChange }) {
+  return <>
+    {it.fields?.map(({ key, from, to }) => {
+      const format = (v: unknown) => v === undefined ? "（未设置）" : JSON.stringify(v, null, 2);
+      const before = format(from), after = format(to);
+      const invalid = key === "chartType" || (key === "chart_type" &&
+        !["line", "bar", "pie", "area"].includes(String(to)));
+      const diff = <>
+        <span className="pending-before">{before}</span>
+        <span className="pending-arrow">→</span>
+        <span className="pending-after">{after}</span>
+      </>;
+      return (
+        <div className="pending-diff" key={key} style={{ overflowWrap: "anywhere" }}>
+          <b>{key}</b>
+          {before.length + after.length > 90 || [from, to].some(v => v && typeof v === "object")
+            ? <details style={{ minWidth: 0, whiteSpace: "pre-wrap" }}><summary>展开前后值</summary>{diff}</details>
+            : diff}
+          {before === after && <span>未变化</span>}
+          {invalid && <strong>无效图型配置，请使用 chart_type 和支持的图型</strong>}
+        </div>
+      );
+    })}
+    {(it.before !== undefined || it.after !== undefined) && (
+      <div className="pending-diff">
+        <span className="pending-before">{it.before ?? "—"}</span>
+        <span className="pending-arrow">→</span>
+        <span className="pending-after">{it.after ?? "—"}</span>
+      </div>
+    )}
+  </>;
+}
+
 export function PendingChanges({
   items,
   turns,
@@ -86,34 +119,7 @@ export function PendingChanges({
                       </span>
                       {it.summary}
                     </div>
-                    {it.fields?.map(({ key, from, to }) => {
-                      const format = (v: unknown) => v === undefined ? "（未设置）" : JSON.stringify(v, null, 2);
-                      const before = format(from), after = format(to);
-                      const invalid = key === "chartType" || (key === "chart_type" &&
-                        !["line", "bar", "pie", "area"].includes(String(to)));
-                      const diff = <>
-                        <span className="pending-before">{before}</span>
-                        <span className="pending-arrow">→</span>
-                        <span className="pending-after">{after}</span>
-                      </>;
-                      return (
-                        <div className="pending-diff" key={key} style={{ overflowWrap: "anywhere" }}>
-                          <b>{key}</b>
-                          {before.length + after.length > 90 || [from, to].some(v => v && typeof v === "object")
-                            ? <details style={{ minWidth: 0, whiteSpace: "pre-wrap" }}><summary>展开前后值</summary>{diff}</details>
-                            : diff}
-                          {before === after && <span>未变化</span>}
-                          {invalid && <strong>无效图型配置，请使用 chart_type 和支持的图型</strong>}
-                        </div>
-                      );
-                    })}
-                    {(it.before !== undefined || it.after !== undefined) && (
-                      <div className="pending-diff">
-                        <span className="pending-before">{it.before ?? "—"}</span>
-                        <span className="pending-arrow">→</span>
-                        <span className="pending-after">{it.after ?? "—"}</span>
-                      </div>
-                    )}
+                    <ChangeDiff item={it} />
                   </div>
                   <div className="pending-actions">
                     <Button size="small" type="primary" onClick={() => onAccept(it.id)}>
