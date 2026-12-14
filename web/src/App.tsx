@@ -70,6 +70,7 @@ import ErrorBoundary from "./components/ErrorBoundary";
 import Ledgers from "./components/Ledgers";
 import FieldsTab from "./components/FieldsTab";
 import { PendingChanges } from "./components/PendingChanges";
+import { PlanSupplement } from "./components/PlanSupplement";
 import { ProfilePlanReview } from "./components/ProfilePlanReview";
 import OutputSettings from "./components/OutputSettings";
 import Catalog from "./components/Catalog";
@@ -164,7 +165,25 @@ function App() {
   const fieldSave = useRef<HTMLButtonElement>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
   const unsaved = { body: dirty, ledgers: ledgerDraft.dirty, fields: fieldDraft.dirty };
-  const anyDirty = dirty || ledgerDraft.dirty || fieldDraft.dirty;
+  const [planReview, setPlanReview] = useState<{
+    plan: ProfilePlan;
+    summary: string;
+    open: boolean;
+    touched: boolean;
+    created: string | null;
+    invalid?: boolean;
+    supplement?: { plan: ProfilePlan; summary: string };
+  } | null>(null);
+
+  const livePlan = useRef(planReview);
+  livePlan.current = planReview;
+  const reviewing = planReview && !planReview.created ? planReview : null;
+  const planOption = useMemo(() => ({
+    value: "plan",
+    label: reviewing ? "继续设计 · " + reviewing.plan.name : "从零设计新报告",
+  }), [reviewing]);
+
+  const anyDirty = dirty || ledgerDraft.dirty || fieldDraft.dirty || !!reviewing;
   const editingBusy = saving || ledgerDraft.saving || fieldDraft.saving;
   const saveReason = view === "catalog" ? "请回到编辑器保存"
     : editingBusy ? "保存中…"
@@ -238,6 +257,7 @@ function App() {
     setFieldDraft(cleanDraft);
     setLedgerDraft(cleanDraft);
     setLedgerProposal(null);
+    setPlanReview(null);
     setReference("auto");
     chat.reset();
     switchProfile(name);
@@ -247,14 +267,6 @@ function App() {
     window.history.replaceState(window.history.state, "", url);
   };
   const [newProfileOpen, setNewProfileOpen] = useState(false);
-  const [planReview, setPlanReview] = useState<{
-    plan: ProfilePlan;
-    summary: string;
-    open: boolean;
-    touched: boolean;
-    created: string | null;
-  } | null>(null);
-
   const openCreatedProfile = (name: string) => {
     const open = () => {
       openProfile(name);
@@ -373,11 +385,12 @@ function App() {
   const refOptions = useMemo(() => [
     { value: "auto", label: "跟随选区 · " + (autoBlock?.label ?? activeSec?.section.title ?? "未选择") },
     { value: "none", label: "不引用选区" },
+    planOption,
     ...blockRefs.map(({ value, label }) => ({ value, label: "块 · " + label })),
     ...flatSections.map(({ section }) => ({ value: "section:" + section.id, label: "小节 · " + section.title + " · " + section.id })),
     ...profileMetrics.map(({ id }) => ({ value: "metric:" + id, label: "指标 · " + id })),
     ...modules.map(({ name }) => ({ value: "module:" + name, label: "模块模板 · " + name })),
-  ], [autoBlock, activeSec, blockRefs, flatSections, profileMetrics, modules]);
+  ], [autoBlock, activeSec, blockRefs, flatSections, profileMetrics, modules, planOption]);
   const refGroups = useMemo(() => {
     const blockItems = (pred: (r: (typeof blockRefs)[number]) => boolean) =>
       blockRefs.filter(pred).map(({ value, label }) => ({ value, label: "块 · " + label }));
@@ -390,6 +403,7 @@ function App() {
       .filter((g) => g.options.length);
     return [
       { value: "auto", label: refOptions[0].label },
+      planOption,
       { value: "none", label: "不引用选区" },
       {
         label: "当前小节" + (activeSec ? ` · ${activeSec.section.title}` : ""),
@@ -407,7 +421,7 @@ function App() {
       { label: "指标", options: profileMetrics.map(({ id }) => ({ value: "metric:" + id, label: "指标 · " + id })) },
       { label: "模块模板", options: modules.map(({ name }) => ({ value: "module:" + name, label: "模块模板 · " + name })) },
     ];
-  }, [refOptions, activeSec, blockRefs, flatSections, profileMetrics, modules]);
+  }, [refOptions, activeSec, blockRefs, flatSections, profileMetrics, modules, planOption]);
   const matches = refOptions.filter((item) => item.value === reference);
   const refTarget = matches.length === 1 ? matches[0] : undefined;
   const pinned = blockRefs.find((item) => item.value === reference);
@@ -425,9 +439,48 @@ function App() {
     onRightTabChange("chat");
   };
 
-  const handleChatSend = (text: string) => {
+  const continuePlan = () => {
+    setPlanReview(cur => cur && { ...cur, open: false });
+    quoteCatalog("plan");
+  };
+
+  const handleChatSend = (text: string, target = reference) => {
     const { activeSec, currentBlock, selected } = chatTarget;
-    if (chat.busy || saving || loading || !refTarget) return false;
+    if (chat.busy || saving || loading) return false;
+    if (target === "plan") {
+      if (reviewing?.supplement || reviewing?.invalid) {
+        message.info(reviewing.supplement ? "请先审阅上一轮补充内容" : "请先修正方案中的 JSON 错误");
+        setPlanReview(cur => cur && { ...cur, open: true });
+        return false;
+      }
+      const base = reviewing?.plan;
+      const requestDraft = draftContext().draftId;
+      let delivered = false;
+      const context = base ? { planMode: "extend", profilePlan: base } : { planMode: "new" };
+      void chat.send(text, "", context, op => {
+        if (delivered || source.currentProfile.current !== profile || draftContext().draftId !== requestDraft ||
+          livePlan.current?.plan !== planReview?.plan || livePlan.current?.created !== planReview?.created ||
+          livePlan.current?.invalid || livePlan.current?.supplement) {
+          return { refusal: "方案在本轮对话中已变化，已保留最新修改。请根据当前方案重新补充。" };
+        }
+        if (op.kind !== "profilePlan" || !op.plan?.name || (base && base.name !== op.plan.name)) {
+          return { refusal: "返回内容与本次建档目标不符，未修改当前方案。" };
+        }
+        delivered = true;
+        const plan = op.plan;
+        const summary = op.summary ?? "";
+        if (base) {
+          setPlanReview(cur => cur && cur.plan === base && !cur.created && !cur.invalid
+            ? { ...cur, supplement: { plan, summary }, open: true } : cur);
+        } else {
+          setPlanReview({ plan, summary, open: true, touched: false, created: null });
+        }
+        return undefined;
+      }, planOption.label, "plan");
+      setReference("plan");
+      return true;
+    }
+    if (!refTarget || target !== reference) return false;
     const requestDraft = draftContext().draftId;
     nextTurn();
     const context: Record<string, unknown> = { profile };
@@ -484,12 +537,11 @@ function App() {
         if (!op.plan || typeof op.plan.name !== "string" || !op.plan.name.trim()) {
           return "建档方案缺少档案名，未提交";
         }
+        if (livePlan.current && !livePlan.current.created) {
+          return "已有待审方案，已保留内容。请从方案窗口点击「让 AI 继续补充」。";
+        }
         const plan = op.plan.title === op.plan.name ? { ...op.plan, title: "" } : op.plan;
-        setPlanReview((cur) =>
-          cur && cur.touched && !cur.created
-            ? cur
-            : { plan, summary: op.summary ?? "", open: true, touched: false, created: null },
-        );
+        setPlanReview({ plan, summary: op.summary ?? "", open: true, touched: false, created: null });
         return;
       }
       switch (op.kind) {
@@ -711,6 +763,8 @@ function App() {
           onChange={changeProfile}
         />
         <Dropdown trigger={["click"]} menu={{ items: [
+          { key: "design", label: reviewing ? "继续设计待审报告" : "AI 设计新报告", icon: <MessageOutlined />,
+            disabled: loading || editingBusy || chat.busy, onClick: continuePlan },
           { key: "create", label: "新建或复制档案", icon: <PlusSquareOutlined />,
             disabled: editingBusy || refreshing || regrouping || trialBusy || loading, onClick: openNewProfile },
           { key: "rename", label: "修改档案显示名", icon: <EditOutlined />,
@@ -833,7 +887,7 @@ function App() {
               </span>
               <span className="plan-banner-actions">
                 <Button size="small" onClick={() => setPlanReview((cur) => (cur ? { ...cur, open: true } : cur))}>
-                  查看方案
+                  {planReview.supplement ? "审阅补充" : "查看方案"}
                 </Button>
                 <Button size="small" onClick={() => {
                   if (!planReview.touched || planReview.created) setPlanReview(null);
@@ -847,16 +901,28 @@ function App() {
               </span>
             </div>
           )}
+          {planReview?.supplement && (
+            <PlanSupplement current={planReview.plan} proposed={planReview.supplement.plan} open={planReview.open}
+              onClose={() => setPlanReview(cur => cur && { ...cur, open: false })}
+              onAccept={() => setPlanReview(cur => cur?.supplement ? {
+                ...cur, ...cur.supplement, supplement: undefined, touched: true, open: true,
+              } : cur)}
+              onReject={() => setPlanReview(cur => cur && { ...cur, supplement: undefined, open: true })}
+            />
+          )}
           {planReview && (
             <ProfilePlanReview
               plan={planReview.plan}
               summary={planReview.summary}
-              open={planReview.open}
+              open={planReview.open && !planReview.supplement}
+              onContinue={continuePlan}
+              waiting={chat.busy}
               created={planReview.created}
               profiles={profiles}
-              onChange={(plan) => setPlanReview((cur) => (cur ? { ...cur, plan, touched: true } : cur))}
+              onChange={(plan, invalid) => setPlanReview(cur => cur && { ...cur, plan, invalid, touched: true, summary: "" })}
               onClose={() => setPlanReview((cur) => (cur ? { ...cur, open: false } : cur))}
               onCreated={(name) => {
+                setReference("auto");
                 setPlanReview((cur) => (cur ? { ...cur, created: name, open: true } : cur));
                 fetchProfiles().then(({ profiles }) => setProfiles(profiles)).catch(() => message.warning("未能刷新档案列表"));
               }}
