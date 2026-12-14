@@ -44,6 +44,7 @@ export function RightPanelEmpty({
   hint,
   onClick,
   entries,
+  activeKey,
 }: {
   icon: React.ReactNode;
   label: string;
@@ -51,10 +52,19 @@ export function RightPanelEmpty({
   onClick?: () => void;
   /** 窄条上的入口图标：这一栏还能放什么 */
   entries?: { key: string; label: string; icon: React.ReactNode; onClick: () => void }[];
+  /** 当前标签的 key（如 "inspector"/"chat"）：对应按钮整块高亮，不只染文字（#66）。
+   *  主入口就是 inspector（属性）标签，key 固定为 "inspector"。 */
+  activeKey?: string;
 }) {
   return (
     <div className="pane-inspector-empty">
-      <button type="button" className="empty-rail-main" onClick={onClick} aria-label={label}>
+      <button
+        type="button"
+        className={"empty-rail-main" + (activeKey === "inspector" ? " is-active" : "")}
+        onClick={onClick}
+        aria-label={label}
+        aria-current={activeKey === "inspector" ? "true" : undefined}
+      >
         {icon}
         <span className="ins-empty-text">{label}</span>
       </button>
@@ -67,8 +77,9 @@ export function RightPanelEmpty({
             <Tooltip key={e.key} title={e.label} placement="left">
               <button
                 type="button"
-                className="empty-rail-btn"
+                className={"empty-rail-btn" + (activeKey === e.key ? " is-active" : "")}
                 aria-label={e.label}
+                aria-current={activeKey === e.key ? "true" : undefined}
                 onClick={(ev) => {
                   ev.stopPropagation();
                   e.onClick();

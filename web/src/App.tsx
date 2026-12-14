@@ -795,15 +795,9 @@ function App() {
           popupMatchSelectWidth={false}
           showSearch={{ optionFilterProp: "label" }}
           notFoundContent="未找到匹配的档案"
-          options={["我的报告", "示例（虚构数据）", "测试"].map((label, group) => ({
-            label,
-            options: profiles.filter(({ name }) => {
-              const category = /^(mock_e2e_|test_|e2e_)/.test(name) ? 2 : name.startsWith("mock_") ? 1 : 0;
-              return category === group;
-            }).map(({ name, description }) => ({
-              value: name, label: description && description !== name ? `${description}（${name}）` : name,
-            })),
-          })).filter(group => group.options.length)}
+          options={profiles.map(({ name, description }) => ({
+            value: name, label: description && description !== name ? `${description}（${name}）` : name,
+          }))}
           labelRender={({ value }) => profiles.find(p => p.name === value)?.description || String(value ?? "")}
           disabled={editingBusy || refreshing || regrouping || trialBusy}
           onChange={changeProfile}
@@ -821,8 +815,6 @@ function App() {
           { key: "import", label: fieldDraft.dirty ? "请先保存字段再导入" : "导入数据（Excel / CSV）",
             icon: <CloudUploadOutlined />, disabled: !profile || editingBusy || refreshing || loading || fieldDraft.dirty,
             onClick: () => setImportOpen(true) },
-          { type: "divider" },
-          { key: "settings", label: "系统配置", icon: <SettingOutlined />, onClick: () => setSettingsOpen(true) },
         ] }}>
           <Button size="small">档案 <DownOutlined /></Button>
         </Dropdown>
@@ -920,6 +912,7 @@ function App() {
             <OutputSettings key={profile} profile={profile} disabled={loading || refreshing || saving || running || dirty} onSaved={handleRefreshPreview} />
             {dirty && <div className="output-lock">请先保存，再修改正文输出设置。</div>}
           </>}
+          onOpenSettings={() => setSettingsOpen(true)}
         />
 
         <div className="pane-center" ref={scrollRef}>
@@ -1288,6 +1281,7 @@ function App() {
               "选中画布中的内容块后，可查看和编辑它的属性"
             }
             onClick={() => onRightTabChange("inspector")}
+            activeKey={rightActiveTab}
             entries={[
               {
                 key: "chat",
