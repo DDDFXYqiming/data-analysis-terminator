@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { StructureLegend } from "./StructureLegend";
 import { Dropdown } from "antd";
-import { DownOutlined, RightOutlined, MoreOutlined } from "@ant-design/icons";
+import { DownOutlined, RightOutlined, MoreOutlined, SettingOutlined } from "@ant-design/icons";
 import { SortHandle, SortableList, SortableRow } from "./SortableList";
 import type { Chapter, Section } from "../types";
 
@@ -23,6 +23,8 @@ type Props = {
   editorTab: "body" | "ledgers" | "fields";
   onEditorTab: (tab: Props["editorTab"]) => void;
   unsaved: Record<Props["editorTab"], boolean>;
+  /** 打开系统配置（#67：入口固定在左侧栏底部，不再藏在档案下拉里） */
+  onOpenSettings: () => void;
 };
 
 /** 把 from 项挪到 to 位置，返回新数组（不改原数组） */
@@ -36,7 +38,7 @@ function move<T>(list: T[], from: number, to: number): T[] {
 export default function Outline({
   chapters, activeSection, countBlocks, onSelect, onReorderChapters, onReorderSections,
   onRenameNode, onDeleteChapter, onDeleteSection, onAddChapter, onAddSection, editing, onEdit,
-  outputSettings, editorTab, onEditorTab, unsaved,
+  outputSettings, editorTab, onEditorTab, unsaved, onOpenSettings,
 }: Props) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [selectedChapter, setSelectedChapter] = useState("");
@@ -147,6 +149,12 @@ export default function Outline({
             );
           })}
         </SortableList>
+      </div>
+      <div className="outline-footer">
+        <button type="button" className="outline-settings" onClick={onOpenSettings} aria-label="系统配置">
+          <SettingOutlined />
+          <span>系统配置</span>
+        </button>
       </div>
     </div>
   );
