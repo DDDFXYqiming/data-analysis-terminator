@@ -1,0 +1,54 @@
+# #340 端到端验收（虚构）。
+#
+# 三个指标都用 issue 里给的虚构样例当上游行，**故意不查 ES** ——
+# 这样验的是「模块算得对不对」，不掺索引和环境的影响。
+#
+# 覆盖 issue 明说的两个场景：
+#   1. 下限指标：甲 80/100、乙 60/50 → 总缺口 10，逐店缺口之和 20
+#   2. 上限指标：耗时上限 5、实际 7 → 超限 2
+#   3. 零目标：目标 0、实际 5 → 判定为超额而不是达标，且不除零
+metrics:
+- id: e2e_target_sales
+  module: target_attainment
+  group_field: store
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - store: 甲
+    actual: 80
+    target: 100
+  - store: 乙
+    actual: 60
+    target: 50
+
+- id: e2e_target_duration
+  module: target_attainment
+  group_field: store
+  actual_field: actual
+  target_field: target
+  direction: upper
+  agg: sum
+  rows:
+  - store: 甲
+    actual: 7
+    target: 5
+  - store: 乙
+    actual: 3
+    target: 5
+
+- id: e2e_target_zero
+  module: target_attainment
+  group_field: store
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - store: 甲
+    actual: 0
+    target: 0
+  - store: 乙
+    actual: 5
+    target: 0

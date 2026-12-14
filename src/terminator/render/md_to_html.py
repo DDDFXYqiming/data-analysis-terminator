@@ -1,0 +1,99 @@
+from __future__ import annotations
+
+import html
+import re
+from typing import Any
+
+
+def _e(value: Any) -> str:
+    return html.escape(str(value), quote=True)
+
+
+def _md_table_to_html(lines: list[str]) -> str:
+    if len(lines) < 2:
+        return ""
+    headers = [h.strip() for h in lines[0].strip("|").split("|")]
+    rows = []
+    for line in lines[2:]:
+        cells = [c.strip() for c in line.strip("|").split("|")]
+        if len(cells) == len(headers):
+            rows.append(cells)
+
+    col_lens = [max(len(h), 2) for h in headers]
+    total = sum(col_lens)
+    col_pcts = []
+    for cl in col_lens:
+        pct = max(8, round(cl / total * 100, 1))
+        col_pcts.append(pct)
+    diff = sum(col_pcts) - 100
+    if diff != 0:
+        max_idx = col_pcts.index(max(col_pcts))
+        col_pcts[max_idx] = max(8, col_pcts[max_idx] - diff)
+
+    html_out = ['<table class="data-table" style="table-layout:fixed">']
+    html_out.append("<colgroup>")
+    html_out.append("".join(f'<col style="width:{p}%">' for p in col_pcts))
+    html_out.append("</colgroup>")
+    html_out.append("<thead><tr>")
+    html_out.append("".join(f"<th>{_e(h)}</th>" for h in headers))
+    html_out.append("</tr></thead><tbody>")
+    for r in rows:
+        html_out.append("<tr>" + "".join(f"<td>{_e(c)}</td>" for c in r) + "</tr>")
+    html_out.append("</tbody></table>")
+    return "".join(html_out)
+
+
+def _md_to_html(md: str) -> str:
+    lines = md.split("\n")
+    out = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        stripped = line.strip()
+        if not stripped:
+            i += 1
+            continue
+        if stripped.startswith("|") and i + 1 < len(lines) and lines[i + 1].strip().startswith("|"):
+            table_lines = []
+            while i < len(lines):
+                cur_s = lines[i].strip()
+                if cur_s.startswith("|"):
+                    table_lines.append(cur_s)
+                    i += 1
+                elif not cur_s or cur_s.startswith("##"):
+                    break
+                elif cur_s.startswith("[卡片]") or cur_s.startswith("[图表]"):
+                    break
+                else:
+                    if table_lines:
+                        table_lines[-1] = table_lines[-1].rstrip("|").rstrip() + " " + cur_s
+                    i += 1
+            out.append(_md_table_to_html(table_lines))
+            continue
+        if stripped.startswith("## "):
+            out.append(f"<h3>{_e(stripped[3:])}</h3>")
+        elif stripped.startswith("# "):
+            out.append(f"<h2>{_e(stripped[2:])}</h2>")
+        elif stripped.startswith("[图表]"):
+            out.append(f'<div class="chart-placeholder">{_e(stripped)}</div>')
+        elif stripped.startswith("[卡片]"):
+            out.append(f'<div class="chart-placeholder">{_e(stripped)}</div>')
+        elif stripped.startswith("> "):
+            out.append(f"<blockquote>{_e(stripped[2:])}</blockquote>")
+        else:
+            protected: dict[str, str] = {}
+
+            def _protect_small(m):
+                ph = f"%%SMALL_{len(protected)}%%"
+                protected[ph] = m.group(0)
+                return ph
+
+            text = re.sub(r"<small[^>]*>.*?</small>", _protect_small, stripped, flags=re.DOTALL)
+            escaped = _e(text)
+            for ph, orig in protected.items():
+                escaped = escaped.replace(ph, orig)
+            html_line = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", escaped)
+            out.append(f"<p>{html_line}</p>")
+        i += 1
+    return "".join(out)
+

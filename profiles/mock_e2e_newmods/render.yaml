@@ -1,0 +1,68 @@
+# #337 / #341 端到端验收（虚构）：只有两节、两张表，够验「算出来的数对」即可。
+theme:
+  name: mock_e2e_newmods
+  primary_color: '#7c3aed'
+  font_family: 微软雅黑
+components: []
+content_templates:
+  report_title: 新模块验收（虚构）
+  chapter_guides:
+    summary: 本期概览（虚构测试数据）。
+    detail: 两期分解与配对相关。
+  chapter_summaries:
+    summary:
+    - metric: e2e_decomp
+      text: 由 {before_total} 变为 {after_total}，净增 {delta_total}（增加 {increase}、减少 {decrease}）
+    - metric: e2e_corr
+      text: 有效对 {valid} 个、排除 {excluded} 行，系数 {r}
+  sections:
+    summary_sec:
+      renderer: table_section
+      blocks:
+      - type: text
+        text: "本报告全部为虚构测试数据，用于验证 #337 与 #341 两个新模块。"
+    detail_sec:
+      renderer: table_section
+      blocks:
+      - type: table
+        metric: e2e_decomp
+        rows: rows
+        title: 两期分组变化
+        columns:
+        - key: group
+          label: 分组
+        - key: before
+          label: 上期
+        - key: after
+          label: 本期
+        - key: delta
+          label: 差额
+        - key: state
+          label: 变化类型
+        numeric_columns:
+        - before
+        - after
+        - delta
+      - type: table
+        metric: e2e_corr
+        rows: rows
+        title: 配对相关
+        columns:
+        - key: pair
+          label: 字段对
+        - key: method
+          label: 方法
+        - key: total
+          label: 总行数
+        - key: valid
+          label: 有效对
+        - key: excluded
+          label: 排除
+        - key: r
+          label: 系数
+        - key: status
+          label: 状态
+        numeric_columns:
+        - total
+        - valid
+        - excluded

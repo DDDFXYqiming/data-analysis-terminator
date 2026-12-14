@@ -1,0 +1,342 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Union
+
+ALIGN_LEFT = "l"
+ALIGN_CENTER = "c"
+ALIGN_RIGHT = "r"
+
+
+@dataclass(frozen=True)
+class Block:
+    pass
+
+
+@dataclass(frozen=True)
+class Heading(Block):
+
+    text: str
+    level: int = 2
+
+
+@dataclass(frozen=True)
+class Paragraph(Block):
+
+    text: str
+    lead: str = ""
+    size: float | None = None
+    align: str = ALIGN_LEFT
+
+
+@dataclass(frozen=True)
+class BulletList(Block):
+
+    items: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Table(Block):
+
+    headers: tuple[str, ...] = ()
+    rows: tuple[tuple[Any, ...], ...] = ()
+    align: tuple[str, ...] = ()
+    widths: tuple[float, ...] = ()
+    caption: str = ""
+    note: str = ""
+
+
+@dataclass(frozen=True)
+class Figure(Block):
+
+    image_path: str
+    caption: str = ""
+    width_cm: float = 15.5
+
+
+@dataclass(frozen=True)
+class Callout(Block):
+
+    text: str
+    title: str = ""
+    kind: str = "info"
+
+
+@dataclass(frozen=True)
+class PageBreak(Block):
+    pass
+
+
+@dataclass(frozen=True)
+class ChartPlaceholder(Block):
+
+    text: str = ""
+
+
+@dataclass(frozen=True)
+class RawMarkdown(Block):
+
+    text: str = ""
+
+AnyBlock = Union[
+    Heading, Paragraph, BulletList, Table, Figure, Callout, PageBreak, ChartPlaceholder, RawMarkdown
+]
+
+_ALIGN_MD = {ALIGN_LEFT: "---", ALIGN_CENTER: ":---:", ALIGN_RIGHT: "---:"}
+
+def _md_cell(value: Any) -> str:
+    return str(value).replace("|", "\\|").replace("\n", "<br>")
+
+def to_markdown(blocks: list[Block]) -> str:
+    out: list[str] = []
+    for block in blocks:
+        if isinstance(block, RawMarkdown):
+            out.append(block.text)
+        elif isinstance(block, Heading):
+            prefix = "#" * max(1, min(int(block.level), 6))
+            out.append("%s %s" % (prefix, block.text))
+        elif isinstance(block, Paragraph):
+            text = block.text
+            if block.lead:
+                text = "**%s**%s" % (block.lead, text)
+            out.append(text)
+        elif isinstance(block, BulletList):
+            out.append("\n".join("- %s" % item for item in block.items))
+        elif isinstance(block, Table):
+            out.append(_table_md(block))
+        elif isinstance(block, Figure):
+            out.append("![%s](%s)" % (block.caption or "", block.image_path))
+        elif isinstance(block, Callout):
+            title = ("**%s** " % block.title) if block.title else ""
+            out.append("> %s%s" % (title, block.text))
+        elif isinstance(block, ChartPlaceholder):
+            out.append(block.text)
+        elif isinstance(block, PageBreak):
+            out.append("\n---\n")
+    return "\n\n".join(x for x in out if x is not None) + "\n"
+
+def _table_md(block: Table) -> str:
+    if not block.headers:
+        return ""
+    cols = len(block.headers)
+    aligns = list(block.align) + [ALIGN_LEFT] * (cols - len(block.align))
+    lines = ["| " + " | ".join(_md_cell(h) for h in block.headers) + " |"]
+    lines.append("| " + " | ".join(_ALIGN_MD.get(a, "---") for a in aligns) + " |")
+    for row in block.rows:
+        cells = [_md_cell(c) for c in row]
+        if len(cells) < cols:
+            cells += [""] * (cols - len(cells))
+        lines.append("| " + " | ".join(cells[:cols]) + " |")
+    if block.note:
+        lines.append("")
+        lines.append("_%s_" % block.note)
+    return "\n".join(lines)
+
+_ALIGN_CSS = {ALIGN_LEFT: "left", ALIGN_CENTER: "center", ALIGN_RIGHT: "right"}
+
+def to_html(blocks: list[Block]) -> str:
+    import html as _html
+
+    out: list[str] = []
+    for block in blocks:
+        if isinstance(block, RawMarkdown):
+            out.append(block.text)
+        elif isinstance(block, Heading):
+            tag = "h%d" % max(1, min(int(block.level), 6))
+            out.append("<%s>%s</%s>" % (tag, _html.escape(block.text), tag))
+        elif isinstance(block, Paragraph):
+            lead = ("<strong>%s</strong>" % _html.escape(block.lead)) if block.lead else ""
+            out.append('<p style="text-align:%s">%s%s</p>' % (_ALIGN_CSS.get(block.align, "left"), lead, _html.escape(block.text)))
+        elif isinstance(block, BulletList):
+            items = "".join("<li>%s</li>" % _html.escape(i) for i in block.items)
+            out.append("<ul>%s</ul>" % items)
+        elif isinstance(block, Table):
+            out.append(_table_html(block, _html))
+        elif isinstance(block, Figure):
+            out.append('<figure><img src="%s"/><figcaption>%s</figcaption></figure>' % (_html.escape(block.image_path), _html.escape(block.caption)))
+        elif isinstance(block, Callout):
+            out.append('<div class="callout callout-%s"><strong>%s</strong>%s</div>' % (block.kind, _html.escape(block.title), _html.escape(block.text)))
+        elif isinstance(block, ChartPlaceholder):
+            out.append('<div class="chart-placeholder">%s</div>' % _html.escape(block.text))
+        elif isinstance(block, PageBreak):
+            out.append('<hr/>')
+    return "\n".join(out)
+
+def _table_html(block: Table, _html: Any) -> str:
+    if not block.headers:
+        return ""
+    cols = len(block.headers)
+    aligns = list(block.align) + [ALIGN_LEFT] * (cols - len(block.align))
+    head = "".join(
+        '<th style="text-align:%s">%s</th>' % (_ALIGN_CSS.get(aligns[i], "left"), _html.escape(str(h)))
+        for i, h in enumerate(block.headers)
+    )
+    body = []
+    for row in block.rows:
+        cells = list(row) + [""] * (cols - len(row))
+        body.append(
+            "<tr>"
+            + "".join(
+                '<td style="text-align:%s">%s</td>' % (_ALIGN_CSS.get(aligns[i], "left"), _html.escape(str(c)))
+                for i, c in enumerate(cells[:cols])
+            )
+            + "</tr>"
+        )
+    note = '<p class="table-note">%s</p>' % _html.escape(block.note) if block.note else ""
+    return "<table><thead><tr>%s</tr></thead><tbody>%s</tbody></table>%s" % (head, "".join(body), note)
+
+def markdown_to_blocks(text: str) -> list[Block]:
+    blocks: list[Block] = []
+    lines = (text or "").splitlines()
+    i = 0
+    while i < len(lines):
+        line = lines[i].rstrip()
+        stripped = line.strip()
+        if not stripped:
+            i += 1
+            continue
+
+        if stripped.startswith("#"):
+            level = len(stripped) - len(stripped.lstrip("#"))
+            blocks.append(Heading(text=stripped[level:].strip(), level=level))
+            i += 1
+            continue
+
+        if stripped.startswith("[图表]") or stripped.startswith("[卡片]"):
+            blocks.append(ChartPlaceholder(text=stripped))
+            i += 1
+            continue
+
+        if stripped in ("---", "***", "___"):
+            blocks.append(PageBreak())
+            i += 1
+            continue
+
+        if stripped.startswith("<small"):
+            note_text = _strip_tags(stripped)
+            i += 1
+            if blocks and isinstance(blocks[-1], Table):
+                last = blocks[-1]
+                blocks[-1] = Table(
+                    headers=last.headers,
+                    rows=last.rows,
+                    align=last.align,
+                    widths=last.widths,
+                    caption=last.caption,
+                    note=note_text or last.note,
+                )
+            elif note_text:
+                blocks.append(Paragraph(text=note_text, size=8.5))
+            continue
+
+        if stripped.startswith("|") and i + 1 < len(lines) and _is_sep_row(lines[i + 1]):
+            table, i = _parse_table(lines, i)
+            if table:
+                blocks.append(table)
+            continue
+
+        if stripped.startswith("- "):
+            items = []
+            while i < len(lines) and lines[i].strip().startswith("- "):
+                items.append(lines[i].strip()[2:].strip())
+                i += 1
+            blocks.append(BulletList(items=tuple(items)))
+            continue
+
+        if stripped.startswith(">"):
+            body = []
+            while i < len(lines) and lines[i].strip().startswith(">"):
+                body.append(lines[i].strip().lstrip(">").strip())
+                i += 1
+            blocks.append(Callout(text=" ".join(body)))
+            continue
+
+        lead, body = _split_lead(stripped)
+        blocks.append(Paragraph(text=_strip_tags(_unitalic(body)), lead=_strip_tags(lead)))
+        i += 1
+    return blocks
+
+def _is_sep_row(line: str) -> bool:
+    raw = line.strip()
+    if not raw.startswith("|"):
+        return False
+    return set(raw.replace("|", "").replace(" ", "")) <= set("-:") and "-" in raw
+
+def _unitalic(text: str) -> str:
+    if len(text) > 1 and text.startswith("_") and text.endswith("_"):
+        return text[1:-1]
+    return text
+
+def _parse_table(lines: list[str], start: int) -> tuple[Table | None, int]:
+    header_cells = _split_row(lines[start])
+    sep_cells = _split_row(lines[start + 1])
+    aligns: list[str] = []
+    for sep in sep_cells:
+        sep = sep.strip()
+        if sep.endswith(":") and sep.startswith(":"):
+            aligns.append(ALIGN_CENTER)
+        elif sep.endswith(":"):
+            aligns.append(ALIGN_RIGHT)
+        else:
+            aligns.append(ALIGN_LEFT)
+    rows: list[tuple[Any, ...]] = []
+    buffer: list[str] = []
+    i = start + 2
+    while i < len(lines):
+        raw = lines[i]
+        cur = raw.strip()
+        if cur.startswith("|"):
+            if buffer:
+                rows.append(tuple(_split_row(" ".join(buffer))))
+            buffer = [cur]
+            i += 1
+            continue
+        if not cur or cur.startswith("#") or cur.startswith("[图表]") or cur.startswith("[卡片]"):
+            break
+        if cur.startswith("<small"):
+            break
+        if buffer:
+            buffer.append(cur)
+        i += 1
+    if buffer:
+        rows.append(tuple(_split_row(" ".join(buffer))))
+    return (
+        Table(
+            headers=tuple(header_cells),
+            rows=tuple(rows),
+            align=tuple(aligns),
+        ),
+        i,
+    )
+
+def _split_row(line: str) -> list[str]:
+    raw = line.strip()
+    if raw.startswith("|"):
+        raw = raw[1:]
+    if raw.endswith("|"):
+        raw = raw[:-1]
+    return [c.strip().replace("<br>", "\n").replace("\\|", "|") for c in raw.split("|")]
+
+def _split_lead(text: str) -> tuple[str, str]:
+    if text.startswith("**"):
+        end = text.find("**", 2)
+        if end > 0:
+            return text[2:end], text[end + 2 :]
+    return "", text
+
+def _strip_tags(text: str) -> str:
+    import re
+
+    cleaned = re.sub(r"</?[a-zA-Z][^>]*>", "", text)
+    return cleaned.replace("&nbsp;", " ").strip()
+
+
+@dataclass
+class BlockList(list):
+
+    _items: list[Block] = field(default_factory=list)
+
+    def add(self, block: Block) -> "BlockList":
+        self.append(block)
+        return self
+

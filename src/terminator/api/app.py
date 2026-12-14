@@ -1,0 +1,2785 @@
+"""FastAPI 薄壳应用。
+
+设计原则：
+1. 只做桥接与序列化，不改动 CLI 既有行为。
+2. 所有业务计算仍走 terminator 原有链路。
+3. ES 不通时返回 mock，让前端在没有数据环境时也能开发。
+"""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import io
+import json
+import os
+import re
+import shutil
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from itertools import islice
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Any, BinaryIO, Literal
+
+import httpx
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from pydantic import BaseModel, Field, StrictBool
+
+from terminator import __version__
+from terminator.config.profile import (
+    ProfileError,
+    _find_config_file,
+    _resolve_profile_path,
+    clear_profile_caches,
+    load_profile,
+    load_report_spec,
+    read_profile,
+)
+from terminator.api import response_types as responses
+from terminator.api.field_impact import delete_blockers, describe_impact, field_references
+from terminator.api.fields_io import FieldsConflict, write_fields
+from terminator.api.group_field import GroupConflict, change_group_field, group_fields, semantic_fields
+from terminator.analysis.metrics._registry import UNIVERSAL_PARAMS, metric_module
+from terminator.data.field_pool import PoolFieldType, check_field_names as _check_field_names, selected_fields
+from terminator.logger import get_logger, setup_logger
+from terminator.api import mock_data, modules, preview_cache, profiles_io, yaml_io
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+PROFILES_DIR = REPO_ROOT / "profiles"
+LOG_DIR = REPO_ROOT / "logs"
+
+
+IMPORT_LIMIT_MIB = 100
+
+
+def _check_import_file(file: UploadFile) -> tuple[str, str]:
+    shown = (file.filename or "").strip()
+    lowered = shown.lower()
+    if not lowered.endswith((".xlsx", ".xlsm", ".xls", ".csv")):
+        raise HTTPException(400, "请选择 Excel 或 UTF-8 CSV 文件")
+    size = file.file.seek(0, os.SEEK_END)
+    file.file.seek(0)
+    if not size:
+        raise HTTPException(400, "文件是空的")
+    if size > IMPORT_LIMIT_MIB * 1024 * 1024:
+        raise HTTPException(400, f"文件超过 {IMPORT_LIMIT_MIB} MB，请先在本地拆分")
+    return shown, lowered
+
+
+def _read_header_and_rows(
+    source: BinaryIO, lowered_name: str, sample: int = 5
+) -> tuple[list[str], list[list[str]], list[str], str | None]:
+    import pandas as pd
+
+    rows: list[list[str]] = []
+    sheet_names: list[str] = []
+    active_sheet: str | None = None
+
+    if lowered_name.endswith(".csv"):
+        stream = io.TextIOWrapper(source, encoding="utf-8-sig", newline="")
+        try:
+            reader = csv.reader(stream, strict=True)
+            headers = next(reader, [])
+            if sample:
+                rows = [row or [""] * len(headers) for row in islice(reader, sample)]
+        finally:
+            stream.detach()
+    else:
+        with pd.ExcelFile(source) as book:
+            sheet_names = [str(n) for n in book.sheet_names]
+            active_sheet = sheet_names[0] if sheet_names else None
+            frame = book.parse(
+                0, header=None, nrows=(sample + 1) if sample else 1, dtype=object, keep_default_na=False
+            )
+        if not len(frame):
+            # 空表**不 raise**：那是「文件里没有内容」，是一类要报给用户的问题，
+            # 不是「后端读不了」。让诊断去说它（`file_check.diagnose`）。
+            return [], [], sheet_names, active_sheet
+        headers = ["" if pd.isna(v) else str(v) for v in frame.iloc[0]]
+        if sample:
+            rows = [
+                ["" if pd.isna(v) else str(v) for v in frame.iloc[i]]
+                for i in range(1, min(len(frame), sample + 1))
+            ]
+
+    if not headers:
+        raise ValueError("没有可用表头")
+    return headers, rows, sheet_names, active_sheet
+
+
+def _import_roots() -> list[Path]:
+    roots = [REPO_ROOT / "import"]
+    extra = os.environ.get("TERMINATOR_IMPORT_ROOTS", "")
+    for item in extra.split(os.pathsep):
+        item = item.strip()
+        if item:
+            roots.append(Path(item).expanduser())
+    return roots
+
+# API 层必须自己初始化日志：setup_logger 只被 CLI 入口调用过，
+# 走 uvicorn 启动时项目日志一条都不会落盘，只剩 uvicorn 自带的 access log。
+setup_logger(log_dir=str(LOG_DIR), log_prefix="api")
+logger = get_logger("terminator.api")
+
+_execd = ThreadPoolExecutor(max_workers=2, thread_name_prefix="report-job")
+_jobs: dict[str, dict[str, Any]] = {}
+_jobs_lock = threading.Lock()
+
+# 成品是否过期，按读取 profile 的真实规则看这五部分。
+# 不遍历 profile 目录，也不扫 outputs 历史。
+_PROFILE_CONFIG_PARTS = ("data", "metrics", "report", "render", "narrative")
+
+
+def _profile_config_snapshot(profile_path: str) -> dict[str, tuple[str, int, int, str]]:
+    """当前 profile 配置的快照：文件名、修改时间、大小、内容摘要。
+
+    文件名带扩展名，能识别 .yaml/.yml/.json 之间的替换。
+    内容摘要能识别同名、等长、保留时间戳的内容替换。
+    整部分缺失时快照里没有这个键，能识别删除。
+    """
+    root = Path(profile_path)
+    snapshot: dict[str, tuple[str, int, int, str]] = {}
+    for part in _PROFILE_CONFIG_PARTS:
+        path = _find_config_file(root, part)
+        if path is None:
+            continue
+        stat = path.stat()
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        snapshot[part] = (path.name, stat.st_mtime_ns, stat.st_size, digest)
+    return snapshot
+
+
+def _job_staleness(job: dict[str, Any]) -> tuple[bool, str | None]:
+    """成品相对当前 profile 是否过期。
+
+    两种过期：产物文件被删了；生成后配置又改过。
+    只对已完成的任务判断，运行中的任务谈不上过期。
+    """
+    if job.get("status") != "done":
+        return False, None
+
+    missing = [
+        str(item.get("name") or "")
+        for item in job.get("outputs") or []
+        if not Path(str(item.get("path") or "")).is_file()
+    ]
+    if missing:
+        names = "、".join(n for n in missing if n)
+        return True, f"产物文件已不在磁盘上：{names}"
+
+    stamp = job.get("configStamp")
+    if isinstance(stamp, dict):
+        current = _profile_config_snapshot(
+            str(PROFILES_DIR / str(job.get("profile") or ""))
+        )
+        changed = sorted(
+            part
+            for part in set(stamp) | set(current)
+            if stamp.get(part) != current.get(part)
+        )
+        if changed:
+            names = "、".join(changed)
+            return True, f"生成后 profile 配置改过（{names}），成品可能不是当前配置的结果"
+    return False, None
+
+
+def _describe_failure(exc: BaseException) -> str:
+    text = str(exc)
+    low = text.lower()
+
+    # 从 `Metric xxx failed: {...}` 里把指标名抠出来，用户才知道是哪个指标坏了
+    metric = None
+    m = re.search(r"Metric (\S+) failed", text)
+    if m:
+        metric = m.group(1)
+
+    field = None
+    fm = re.search(r"Fielddata is disabled on \[([^\]]+)\]", text)
+    if fm:
+        field = fm.group(1)
+    else:
+        # 同一种病、另一句话：`date_histogram` 这类聚合不走 fielddata 分支，
+        # ES 直接回 `Field [created_at] of type [text] is not supported for
+        # aggregation [date_histogram]`。只认第一句的话，这条会掉进兜底，
+        # 把带 shard 编号的原始 dict 甩给用户 —— 而这恰恰是最常见的聚合之一。
+        nf = re.search(
+            r"Field \[([^\]]+)\] of type \[text\] is not supported for aggregation",
+            text,
+        )
+        if nf:
+            field = nf.group(1)
+
+    if field:
+        where = f"指标 {metric} 的聚合" if metric else "聚合"
+        return (
+            f"{where}用到了字段 `{field}`，但它在 ES 里是 text 类型，不能直接聚合。"
+            f"优先看它有没有 `.keyword` 子字段（映射里形如 "
+            f"`{field}.keyword`），有就指向它；没有就把映射改成 keyword，"
+            f"或给该字段加 fielddata=true（代价是堆内存）。"
+        )
+
+    # 索引不存在：profile 里配的 index 名字和 ES 里真实有的对不上
+    im = re.search(r"no such index \[([^\]]+)\]", text)
+    if im:
+        return (
+            f"ES 里没有索引 `{im.group(1)}` —— profile 配的索引名和数据源实际有的不一致。"
+        )
+
+    if (
+        "connectionerror" in low
+        or "connection error" in low          # elasticsearch-py 就是这么写的
+        or "newconnectionerror" in low
+        or "connection refused" in low
+        or "failed to establish" in low
+        or "10061" in text
+        or "max retries exceeded" in low
+    ):
+        return "连不上 Elasticsearch，无法取真实数据。"
+
+    if "timeout" in low or "timed out" in low:
+        return "Elasticsearch 查询超时（连接是通的，是这次查询太慢）。"
+
+    if "shard" in low and ("lost" in low or "fail" in low):
+        return (
+            "Elasticsearch 分片在执行这次聚合时失败了（ES 本身是可连的，"
+            "多半是某个分片的查询出错或超时）。可以缩小查询范围或稍后重试。"
+        )
+
+    if len(text) > 300:
+        text = text[:300] + "…"
+    return f"{type(exc).__name__}: {text}"
+
+
+class PreviewRequest(BaseModel):
+    profile: str = "mock_library"
+    metric: dict[str, Any] = Field(default_factory=dict)
+    allowLLM: StrictBool = False
+    scopeRevision: str | None = Field(None, description="确认时回传首次响应的 scope.revision，防止执行范围变化")
+
+
+class ReportRunRequest(BaseModel):
+    profile: str = "mock_library"
+    startDate: str | None = None
+    endDate: str | None = None
+
+
+class PoolField(BaseModel):
+    name: str
+    type: PoolFieldType
+    role: Literal["display", "calculate"] = "display"
+    alias: str | None = None
+
+
+class ProfileCreateRequest(BaseModel):
+    """以字段池、完整设计方案或已有档案为来源创建档案。复制时不接受新的设计。"""
+
+    model_config = {"extra": "forbid"}
+
+    name: str = Field(..., description="新 profile 名")
+    from_: str | None = Field(None, alias="from", description="复制来源 profile 名")
+    title: str | None = Field(None, description="报告标题，留空用名字")
+    fields: list[PoolField] | None = Field(None, min_length=1)
+    group_field: str | None = None
+    metrics: list[dict[str, Any]] | None = Field(
+        None, description="指标设计；给了就不再用字段池自动推导"
+    )
+    chapters: list[dict[str, Any]] | None = Field(
+        None, description="章节结构（每节带 renderer 与显式 metrics）"
+    )
+    sections: dict[str, Any] | None = Field(
+        None, description="小节内容块，键是小节 id"
+    )
+
+
+ScalarParam = str | int | float | bool
+
+
+class MetricCreateRequest(BaseModel):
+    model_config = {"extra": "forbid", "strict": True, "allow_inf_nan": False}
+
+    id: str = Field(pattern=r"^[a-z_][a-z0-9_-]{1,48}$")
+    module: str
+    # `params` 允许省略：`count_total` / `emotion_dist` 这类模块一个参数都没有，
+    # 强制传 `{}` 只是让前端多写一次空对象。
+    params: dict[str, ScalarParam | list[ScalarParam]] = Field(default_factory=dict)
+
+
+def _append_metric(target: Path, req: MetricCreateRequest) -> list[str]:
+    if modules.module_schema(req.module) is None:
+        raise ValueError(f"未知模块：{req.module}")
+    allowed = set(getattr(metric_module(req.module), "PARAM_KEYS", ())) | set(UNIVERSAL_PARAMS)
+    unknown = req.params.keys() - allowed
+    if unknown:
+        raise ValueError(f"含未声明参数：{', '.join(sorted(unknown))}")
+    if "field" in allowed and not str(req.params.get("field") or "").strip():
+        raise ValueError("field 必填：请从字段池选择聚合字段")
+
+    with TemporaryDirectory(dir=target) as temp:
+        stage = Path(temp)
+        original = stage / "original"
+        original.mkdir()
+        parts = ("data", "metrics", "report", "render")
+        for part in parts:
+            path = _find_config_file(target, part)
+            if path is not None:
+                if path.resolve() != path or not path.is_file():
+                    raise ValueError(f"配置文件不是普通文件：{part}")
+                shutil.copy2(path, original / path.name)
+        cfg = read_profile(str(original))
+        metrics = cfg["metrics"]["metrics"]
+        if any(m.get("id") == req.id for m in metrics):
+            raise HTTPException(409, f"指标 id 已存在：{req.id}")
+        try:
+            pool = selected_fields(cfg["data"])
+        except ValueError:
+            pool = []
+        for key, value in req.params.items():
+            if pool and key.endswith("field"):
+                if any(v not in pool for v in (value if isinstance(value, list) else [value])):
+                    raise ValueError(f"{key} 必须来自当前字段池")
+        metrics.append({"id": req.id, "module": req.module, **req.params})
+        source = _find_config_file(original, "metrics")
+        if source is None:
+            raise ValueError("这个 profile 没有 metrics 配置，无法新增指标")
+        shutil.copy2(source, stage / source.name)
+        written = profiles_io.write_profile(stage, {"metrics": cfg["metrics"]})
+        staged = stage / source.name
+        updated = staged.read_bytes()
+
+        def check_parts(committed: bool) -> None:
+            for part in parts:
+                before = _find_config_file(original, part)
+                now = _find_config_file(target, part)
+                if before is None and now is None:
+                    continue
+                if (before is None or now is None or now.name != before.name or now.resolve() != now
+                        or not now.is_file() or now.read_bytes() != (
+                            updated if committed and part == "metrics" else before.read_bytes())):
+                    raise HTTPException(409, f"{part} 配置已更改，请重新加载")
+
+        check_parts(False)
+        staged.replace(target / source.name)
+        try:
+            check_parts(True)
+            clear_profile_caches()
+            if read_profile(str(target))["metrics"] != cfg["metrics"]:
+                raise HTTPException(409, "回读指标与预期不符，请重新加载")
+        except Exception:
+            source.replace(target / source.name)
+            clear_profile_caches()
+            raise
+        return written
+
+
+class GroupFieldRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    metric_id: str = Field(min_length=1)
+    old_field: str = Field(min_length=1)
+    field: str = Field(min_length=1)
+
+
+def _new_profile_parts(req: ProfileCreateRequest, name: str) -> dict[str, Any]:
+    if req.fields is None and "fields" in req.model_fields_set:
+        raise ValueError("fields 不能为 null，请提供至少一个字段")
+    plan = None
+    if req.metrics is not None or req.chapters is not None or req.sections is not None:
+        from terminator.api.profile_plan import format_findings, validate_profile_plan
+
+        plan = validate_profile_plan(req.model_dump(by_alias=True, exclude_unset=True))
+        if not plan["ok"]:
+            raise ValueError(format_findings(plan["findings"]))
+
+    fields = req.fields or []
+    names = [field.name for field in fields]
+    _check_field_names(names)
+    types = {f.name: "string" if f.type == "empty" else f.type for f in fields}
+    roles = {f.name: f.role for f in fields}
+    index = f"profile.{name}_index" if name.startswith("_") else f"{name}_index"
+    data: dict[str, Any] = {
+        "adapter": "field_pool" if fields else "excel", "es_index": index, "required_fields": names,
+    }
+    aliases: dict[str, str] = {}
+    for field in fields:
+        header = (field.alias or "").strip() or field.name
+        if header in aliases and aliases[header] != field.name:
+            raise ValueError(f"来源表头「{header}」被多个字段使用")
+        aliases[header] = field.name
+    if fields:
+        data.update(field_aliases=aliases, field_types=types, field_roles=roles)
+
+    title = plan["title"] if plan else req.title or name
+    metrics = plan["metrics"] if plan else []
+    chapters = plan["chapters"] if plan else []
+    sections = plan["sections"] if plan else {}
+    outputs = {
+        "markdown": [{"key": "report", "filename": f"{name}.md"}],
+        "html": [{"key": "index", "filename": "index.html"}],
+    } if fields or plan else {}
+    group = req.group_field
+    if not plan and group is None and fields:
+        #
+        # 不这么做的话，`chapters: []` + `sections: {}` 会让产物只剩一个标题 ——
+        # 用户明明选好了字段、导好了数据，跑出来的报告却是空壳，而且看不出
+        # 是「没配」还是「配错了」。挑一个默认值，让第一份报告至少有内容，
+        # 用户再在编辑器里改。
+        group = next((f.name for f in fields if f.type in ("string", "keyword") and f.role == "display"), None)
+    if not plan and group is None and fields:
+        # 连一个可分组列都没有（比如整张表都是数值列）：退回「总条数」。
+        #
+        # 这一步是上面那条自动推断的补集 —— 只补前者会留下另一半空壳：
+        # 字段全是 datetime/number 时 chapters 仍然是 0，产物照样只有标题。
+        # 总条数不依赖任何列，任何字段组合都能出数，是最稳的底线。
+        metric = "total_records"
+        section = "overview_summary"
+        metrics.append({"id": metric, "module": "count_total"})
+        chapters.append({
+            "id": "overview", "number": 1, "title": "数据概览",
+            "sections": [{"id": section, "title": "记录总数", "renderer": "table_section", "metrics": [metric]}],
+        })
+        sections[section] = {"blocks": [{
+            # 注意 `type` 本身就是渲染器认的 kind（`render_table_section` 读
+            # `block["type"]`），没有单独的 `kind` 键 —— 写成
+            # `{"type": "table", "kind": "template"}` 会被当表格处理，找不到
+            # items 就落到 empty_text，显示「暂无数据」。
+            "type": "template", "metric": metric,
+            "text": "本次共 **{total}** 条记录。",
+            "empty_text": "暂无数据。请确认已导入 Excel。",
+        }]}
+    if group is not None:
+        if not any(f.name == group and f.type in ("string", "keyword") and f.role == "display" for f in fields):
+            raise ValueError("分组字段必须是字段池中用于展示的分类字段")
+        metric = "group_distribution"
+        section = "group_summary"
+        metrics.append({"id": metric, "module": "terms_distribution", "field": group})
+        chapters.append({
+            "id": "overview", "number": 1, "title": "数据概览",
+            "sections": [{"id": section, "title": f"按{group}统计", "renderer": "table_section", "metrics": [metric]}],
+        })
+        sections[section] = {"blocks": [{
+            "type": "table", "metric": metric, "rows": "items",
+            "empty_text": "暂无分组统计。请确认已导入 Excel，且所选字段有可统计的数据。",
+            "columns": [
+                {"key": "key", "label": group},
+                {"key": "count", "label": "数量", "format": "int"},
+                {"key": "share_pct", "label": "占比", "format": "percent"},
+            ],
+        }]}
+
+    return {
+        "data": data,
+        "metrics": {"metrics": metrics},
+        "report": {"title": title, "outputs": outputs, "chapters": chapters},
+        "render": {
+            "theme": {"name": name, "primary_color": "#3B32F9"},
+            "content_templates": {"report_title": title, "sections": sections},
+        },
+    }
+
+
+def _pi_sidecar_url() -> str:
+    """Pi agent sidecar 的地址。
+
+    可用 `PI_SIDECAR_URL` 覆盖 —— 部署时 sidecar 不一定和 API 同机。
+    """
+    return os.environ.get("PI_SIDECAR_URL", "http://127.0.0.1:8791").rstrip("/")
+
+
+class ChatRequest(BaseModel):
+    """同一对话复用 conversationId。切换用户或档案时更换标识，按需提供编辑上下文。"""
+
+    conversationId: str = Field(..., description="对话 id，同一段对话用同一个")
+    text: str = Field(..., description="用户这一句")
+    profile: str | None = Field(None, description="当前 profile")
+    context: dict[str, Any] | None = Field(
+        None, description="编辑器上下文（当前小节、选中的块等）"
+    )
+
+
+class ThemeSpec(BaseModel):
+    """`render.theme` —— 报告主题色。前端拿它画画布与图表。"""
+
+    name: str | None = None
+    primary_color: str | None = None
+    font_family: str | None = None
+
+
+class BlockDataModel(BaseModel):
+    """块的数据。形状随 metric 而变，所以保留任意附加字段。"""
+
+    model_config = {"extra": "allow"}
+
+    id: str | None = None
+
+
+class BlockModel(BaseModel):
+    """一个渲染块。`type` 决定前端用哪个组件画。"""
+
+    type: str
+    metric: str
+    config: dict[str, Any] = Field(default_factory=dict)
+    data: BlockDataModel | None = None
+    sample: bool | None = None
+
+
+class FindingItem(BaseModel):
+    """一条速览条目：指标 key + 已渲染好的文案。"""
+
+    model_config = {"extra": "allow"}
+
+    metric: str | None = None
+    text: str | None = None
+
+
+class FindingsModel(BaseModel):
+    """小节顶部的速览信息，由标题和指标条目组成。"""
+
+    model_config = {"extra": "allow"}
+
+    title: str | None = None
+    items: list[FindingItem] = Field(default_factory=list)
+
+
+class SectionModel(BaseModel):
+    """一个小节。"""
+
+    id: str
+    title: str = ""
+    renderer: str = ""
+    metrics: list[str] = Field(default_factory=list)
+    intro: str = ""
+    # 大多数小节没有速览块（mock_library 的 19 个里只有 1 个有）
+    findings: FindingsModel | None = None
+    blocks: list[BlockModel] = Field(default_factory=list)
+
+
+class ChapterModel(BaseModel):
+    """一章节，含若干小节。"""
+
+    id: str
+    number: int = 0
+    title: str = ""
+    summary: Any | None = None
+    guide: str = ""
+    sections: list[SectionModel] = Field(default_factory=list)
+
+
+class ReportPreviewResponse(BaseModel):
+    """/api/reports/preview 的响应。
+
+    `mock` 是这份响应的诚信标记：为 true 时页面显示的是示例数据，
+    不是真实分析结果。`mock_reason` 说明为什么降级 —— 后端把异常
+    压成一句人话，前端直接显示，不自己猜。
+    """
+
+    profile: str
+    mock: bool
+    mock_reason: str | None = None
+    title: str = ""
+    outputs: dict[str, Any] = Field(default_factory=dict)
+    theme: ThemeSpec | None = None
+    chapters: list[ChapterModel] = Field(default_factory=list)
+
+
+class ModuleParam(BaseModel):
+    """一个 module 参数。
+
+    `type` / `desc` / `required` 来自 `PARAM_SCHEMA`；具体 module 可能带
+    额外键（比如 `options`、`itemType`），所以放行附加字段。
+    """
+
+    model_config = {"extra": "allow"}
+
+    key: str
+    type: str = "any"
+    desc: str = ""
+    required: bool = False
+
+
+class ModuleSchemaModel(BaseModel):
+    """`/api/modules` 里的一条。
+
+    `output_fields` 是模块产出的字段名，前端拿它判断「这个指标能出什么」——
+    空的模块确实存在（`date_range` 就没有），所以不能设 required。
+    """
+
+    name: str
+    # 这五个键 `module_schema()` 无条件返回，所以是必填 —— 设成 Optional
+    # 只会让前端凭空多出一堆判空分支
+    params: list[ModuleParam]
+    output_fields: list[str]
+    output_shape: str
+    requires_llm: bool
+    upstream_inputs: list[str]
+
+
+class ModulesResponse(BaseModel):
+    """/api/modules 的响应。"""
+
+    modules: list[ModuleSchemaModel]
+
+
+class ProfileMetaModel(BaseModel):
+    """`/api/profiles` 里的一条。"""
+
+    name: str
+    description: str
+
+
+class ProfilesResponse(BaseModel):
+    """/api/profiles 的响应。"""
+
+    profiles: list[ProfileMetaModel]
+
+
+class HealthResponse(BaseModel):
+    """服务版本、项目根目录与档案目录状态。数据源和模型连接需单独检查。"""
+
+    ok: bool
+    version: str
+    repo: str
+    profiles: bool
+
+
+class ReportRunResponse(BaseModel):
+    """后台任务已受理。使用 jobId 查询生成进度和产物。"""
+
+    jobId: str
+
+
+class ReportArtifactModel(BaseModel):
+    """最新成品里的一个文件。只给前端展示和下载，不带磁盘路径。"""
+
+    name: str
+    size: int
+
+
+class ReportLatestResponse(BaseModel):
+    """/api/reports/latest 的响应。
+
+    只返回打开预览需要的公开字段。日志、进度、磁盘路径、配置快照
+    都留在任务表里，不给前端，也不出现在 OpenAPI。
+    """
+
+    id: str
+    profile: str
+    finishedAt: float | None
+    stale: bool
+    staleReason: str | None
+    outputs: list[ReportArtifactModel]
+
+
+class HistoryEntryModel(BaseModel):
+    """一份历史报告及其归属、格式和生成时间。缺少清单时归属可能未知。"""
+
+    name: str
+    profile: str | None
+    title: str
+    generated_at: str
+    generated_at_source: str  # manifest | mtime
+    formats: list[str]
+    file_counts: dict[str, int]
+    has_manifest: bool
+
+
+class ReportHistoryResponse(BaseModel):
+    entries: list[HistoryEntryModel]
+
+
+class HistoryFileModel(BaseModel):
+    """历史产物里的一个文件。`rel` 是相对产物目录的路径，前端拿它拼 URL。"""
+
+    rel: str
+    name: str
+    format: str
+    size: int
+
+
+class HistoryFilesResponse(BaseModel):
+    name: str
+    files: list[HistoryFileModel]
+
+
+class HistoryImportRequest(BaseModel):
+    """将允许的来源目录复制到报告目录，按 on_conflict 处理重名。"""
+
+    source: str
+    profile: str | None = None
+    title: str = ""
+    on_conflict: str = "reject"  # reject | rename
+
+
+class HistoryAdoptRequest(BaseModel):
+    """为尚无归属的历史报告指定档案和可选标题。"""
+
+    profile: str
+    title: str = ""
+
+
+class MetricPreviewResponse(BaseModel):
+    """单指标试跑结果。先检查 requiresLLM 和 scope，确认后再允许推理。回退数据和错误提示不能作为真实统计结果。"""
+
+    requiresLLM: bool | None = None
+    module: str | None = None
+    reason: str | None = None
+    mock: bool | None = None
+    error: str | None = None
+    # 指标结果，形状由模块决定（见上面注释）
+    data: Any = None
+    #: 确认范围包含目标、上游依赖、模型名和可能使用模型的指标数。
+    #: 前端拿它写确认框，用户看完才知道点确认意味着什么。
+    scope: dict[str, Any] | None = None
+
+
+
+class SettingItemModel(BaseModel):
+    """配置项及其脱敏状态。敏感项仅提供设置状态和脱敏提示。"""
+
+    masked: bool
+    value: str | None = None
+    preview: str | None = None
+    filled: bool
+
+
+class SettingsGroupModel(BaseModel):
+    """设置页的分组（Elasticsearch / 问答模型 / 报告模型 …）。"""
+
+    key: str
+    label: str
+    fields: list[str]
+
+
+class SettingsEffectiveModel(BaseModel):
+    """**进程内实际生效**的模型配置。
+
+    与磁盘上的 `.env` 对照着看：设置页显示新值、而这里是旧值时，
+    就说明保存了但还没生效。`LLM_API_KEY` 只回长度，不回原值。
+    """
+
+    model_config = {"extra": "allow"}
+
+    LLM_BASE_URL: str | None = None
+    LLM_MODEL: str | None = None
+    LLM_TIMEOUT_SECONDS: float | None = None
+    LLM_API_KEY: str | None = None
+
+
+class SettingsResponse(BaseModel):
+    """/api/settings 的响应。"""
+
+    # `get_settings` 无条件返回这三个键
+    settings: dict[str, SettingItemModel]
+    groups: list[SettingsGroupModel]
+    effective: SettingsEffectiveModel | None = None
+
+
+def _profile_display_name(cfg: dict[str, Any], name: str) -> str:
+    title = str((cfg.get("report") or {}).get("title") or "")
+    index = str((cfg.get("data") or {}).get("es_index") or "")
+    return title.replace("{report_period}", "").strip() or index.strip() or name
+
+
+def _report_display_title(cfg: dict[str, Any], name: str) -> str:
+    if (cfg.get("report") or {}).get("title"):
+        return _profile_display_name(cfg, name)
+    templates = (cfg.get("render") or {}).get("content_templates") or {}
+    return str(templates.get("report_title") or "")
+
+
+def _renamed_title(template: str, title: str) -> str:
+    # 日期通常是前缀或后缀。模板中间的日期没有对应的新插入位置，保留为前缀。
+    period = "{report_period}"
+    if period not in template:
+        return title
+    parts = template.split(period)
+    labels = [i for i, part in enumerate(parts) if part.strip()]
+    if len(labels) == 1:
+        i = labels[0]
+        parts[i] = parts[i].replace(parts[i].strip(), title)
+        return period.join(parts)
+    return f"{period} {title}"
+
+
+def _merge_legacy_ledgers(submitted: dict[str, Any], existing: Any) -> dict[str, Any]:
+    """保留早期客户端省略台账额外字段时的写入行为。"""
+    merged = {}
+    for key, spec in submitted.items():
+        previous = existing.get(key) if isinstance(existing, dict) else None
+        previous = previous if isinstance(previous, dict) else {}
+        old_sheets = previous.get("sheets")
+        old_sheets = old_sheets if isinstance(old_sheets, list) else []
+        sheets = []
+        for index, sheet in enumerate(spec["sheets"]):
+            old_sheet = old_sheets[index] if index < len(old_sheets) else None
+            old_sheet = old_sheet if isinstance(old_sheet, dict) else {}
+            updated = {**old_sheet, **sheet, "sheet_name": sheet.get("sheet_name")}
+            if "title" not in sheet and updated.get("title") != sheet.get("sheet_name"):
+                updated.pop("title", None)
+            sheets.append(updated)
+        merged[key] = {**previous, "metric": spec["metric"], "sheets": sheets}
+    return merged
+
+
+def _llm_preview_scope(
+    profile: str, metric: dict[str, Any], *, plan: modules.PreviewPlan | None = None,
+) -> dict[str, Any]:
+    """llmCalls 保留原字段名，统计可能用到模型的去重指标数。"""
+    if plan is None:
+        try:
+            plan = modules.preview_plan(profile, metric, profiles_dir=PROFILES_DIR)
+        except ProfileError:
+            # 直接查看未保存档案时仍展示目标和缺失项，执行入口不走此回退。
+            plan = modules.preview_plan(profile, metric, profiles_dir=PROFILES_DIR, profile_config={})
+    target = plan.metrics[0]
+    items = [
+        {
+            "id": item["id"], "module": item["module"],
+            "role": "target" if item is target else "upstream",
+            "requiresLLM": item["id"] in plan.llm_ids,
+        }
+        for item in plan.metrics
+    ]
+    items.extend(
+        {"id": mid, "module": "", "role": "missing", "requiresLLM": False}
+        for mid in plan.missing
+    )
+    try:
+        from terminator.config.settings import get_settings
+
+        model = get_settings().llm_model
+    except Exception:  # noqa: BLE001
+        model = ""
+    count = len(plan.llm_ids)
+    # 只向客户端返回版本标识。模型、档案数据范围或任何依赖改变都要重新确认。
+    material = json.dumps([profile, model, plan.data, plan.metrics, sorted(plan.llm_ids)], default=str)
+    return {
+        "revision": hashlib.blake2s(material.encode(), digest_size=16).hexdigest(),
+        "profile": profile,
+        "module": target["module"],
+        "metricId": target["id"],
+        "model": model,
+        "llmCalls": count,
+        "items": items,
+        "complete": not plan.missing,
+        "note": (
+            f"有 {count} 个指标可能使用大模型（{model or '模型未配置'}），每个指标可能调用多次。"
+            if count else "已识别的指标无需调用大模型。"
+        ),
+    }
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(
+        title="Terminator Report API",
+        description="Profile 驱动的报告生成引擎的 HTTP 薄壳",
+        version=__version__,
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:3000"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    @app.middleware("http")
+    async def log_requests(request: Request, call_next):
+        """一次请求一行日志：方法、路径、状态码、耗时。
+
+        端到端验证出问题时就靠这一行定位是哪个请求慢、哪个请求 5xx。
+        """
+        started = time.perf_counter()
+        try:
+            response = await call_next(request)
+        except Exception:
+            elapsed_ms = (time.perf_counter() - started) * 1000
+            logger.exception(
+                "%s %s -> EXCEPTION (%.0fms)", request.method, request.url.path, elapsed_ms
+            )
+            raise
+        elapsed_ms = (time.perf_counter() - started) * 1000
+        level = "warning" if response.status_code >= 400 else "info"
+        getattr(logger, level)(
+            "%s %s%s -> %d (%.0fms)",
+            request.method,
+            request.url.path,
+            f"?{request.url.query}" if request.url.query else "",
+            response.status_code,
+            elapsed_ms,
+        )
+        return response
+
+    # ---------- 模块注册表 ----------
+
+    @app.get("/api/modules", response_model=ModulesResponse)
+    def list_modules() -> dict[str, Any]:
+        return {"modules": modules.module_catalog()}
+
+    # ---------- Profile ----------
+
+    @app.get("/api/profiles", response_model=ProfilesResponse)
+    def list_profiles() -> dict[str, Any]:
+        if not PROFILES_DIR.is_dir():
+            return {"profiles": []}
+        items = []
+        for entry in sorted(PROFILES_DIR.iterdir()):
+            if not entry.is_dir() or entry.name.startswith("."):
+                continue
+            try:
+                cfg = load_profile(str(entry))
+            except Exception:
+                continue
+            items.append({"name": entry.name, "description": _profile_display_name(cfg, entry.name)})
+        return {"profiles": items}
+
+    # ---------- 新建 profile ----------
+
+    # 名称规则：小写字母/数字/下划线/连字符，首字符必须是字母或下划线。
+    # 这条比操作系统目录名限制更严，是为了让名字能安全地当 URL 段和 YAML 键用。
+    # 规则来自 profile_plan.PROFILE_NAME_RE，预检和创建**共用同一个对象** ——
+    # 各写一份的话，用户会看到「预检通过、点创建却 400」。
+    from terminator.api.profile_plan import PROFILE_NAME_RE as _PROFILE_NAME_RE
+
+    @app.post("/api/profiles", response_model=responses.ProfileCreated)
+    def create_profile(req: ProfileCreateRequest) -> dict[str, Any]:
+        name = (req.name or "").strip()
+        if not _PROFILE_NAME_RE.fullmatch(name):
+            raise HTTPException(
+                400,
+                "名称只能用小写字母、数字、下划线、连字符，长度 2-49，且不能以数字或连字符开头",
+            )
+
+        root = PROFILES_DIR.resolve()
+        target = root / name
+        source = (req.from_ or "").strip()
+        src = None
+        if source:
+            if Path(source).name != source or source in {".", ".."}:
+                raise HTTPException(400, "来源必须是 Profile 名称")
+            src = root / source
+            if src.resolve() != src or src.is_symlink():
+                raise HTTPException(400, "来源 Profile 不能使用目录链接")
+            if not src.is_dir():
+                raise HTTPException(404, f"来源 profile 不存在: {source}")
+
+        if source and {"metrics", "chapters", "sections", "fields"} & req.model_fields_set:
+            raise HTTPException(400, "复制档案时不能同时提交新设计")
+        if source and req.group_field is not None:
+            raise HTTPException(400, "复制 Profile 时不能指定分组字段")
+        try:
+            parts = _new_profile_parts(req, name) if src is None else {}
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+        try:
+            target.mkdir(parents=True)
+        except FileExistsError as exc:
+            raise HTTPException(409, f"profile 已存在: {name}") from exc
+
+        def reject_links(directory: str, entries: list[str]) -> list[str]:
+            for entry in entries:
+                path = Path(directory) / entry
+                if path.is_symlink() or path.resolve() != path:
+                    raise ValueError("来源 Profile 包含文件或目录链接")
+            return []
+
+        try:
+            if src is not None:
+                shutil.copytree(src, target, dirs_exist_ok=True, ignore=reject_links)
+                if req.title:
+                    report = {**load_profile(str(target))["report"], "title": req.title}
+                    profiles_io.write_profile(target, {"report": report})
+            else:
+                profiles_io.write_profile(target, parts)
+        except Exception as exc:  # noqa: BLE001
+            shutil.rmtree(target, ignore_errors=True)
+            clear_profile_caches()
+            raise HTTPException(400, f"创建失败: {exc}") from exc
+
+        # 建完必须能 load，否则等于建了个打不开的目录
+        try:
+            clear_profile_caches()
+            load_profile(str(target))
+        except Exception as exc:  # noqa: BLE001
+            shutil.rmtree(target, ignore_errors=True)
+            clear_profile_caches()
+            raise HTTPException(500, f"创建后无法加载，已回滚: {exc}") from exc
+
+        return {"ok": True, "name": name, "from": source or None}
+
+    @app.post("/api/profiles/plan-check", response_model=responses.ProfilePlanCheck)
+    def check_profile_plan(req: dict[str, Any]) -> dict[str, Any]:
+        """校验新档案的名称、字段、指标依赖、章节与内容块引用。返回方案和 findings，不创建目录或保留名称。"""
+        from terminator.api.profile_plan import validate_profile_plan
+
+        return validate_profile_plan(req, PROFILES_DIR)
+
+    # ---------- 读表头 ----------
+
+    @app.post("/api/data/inspect", response_model=responses.InspectResult)
+    async def inspect_data(file: UploadFile = File(...)) -> dict[str, Any]:
+        name = (file.filename or "").lower()
+        if not name.endswith((".xlsx", ".xlsm", ".xls", ".csv")):
+            raise HTTPException(400, "请选择 Excel 或 UTF-8 CSV 文件")
+        limit = 20 * 1024 * 1024
+        raw = await file.read(limit + 1)
+        if not raw:
+            raise HTTPException(400, "文件是空的")
+        if len(raw) > limit:
+            raise HTTPException(400, "文件超过 20MB，请先在本地裁剪")
+
+        import datetime as dt
+        import pandas as pd
+
+        sheet_names = []
+        try:
+            if name.endswith(".csv"):
+                with io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8-sig", newline="") as stream:
+                    reader = csv.reader(stream, strict=True)
+                    headers = next(reader, [])
+                    rows = list(islice(reader, 20))
+                if any(len(row) != len(headers) for row in rows if row):
+                    raise ValueError("样例行的列数与表头不一致")
+                rows = [row or [""] * len(headers) for row in rows]
+            else:
+                with pd.ExcelFile(io.BytesIO(raw)) as book:
+                    sheet_names = list(book.sheet_names)
+                    frame = book.parse(0, header=None, nrows=21, dtype=object, keep_default_na=False)
+                records = frame.itertuples(index=False, name=None)
+                headers = ["" if pd.isna(value) else str(value) for value in next(records, ())]
+                rows = list(records)
+            if not headers:
+                raise ValueError("没有可用表头")
+            _check_field_names(headers)
+        except UnicodeDecodeError as exc:
+            raise HTTPException(400, "CSV 必须使用 UTF-8 编码（可带 BOM）") from exc
+        except Exception as exc:
+            raise HTTPException(400, f"读取失败: {exc}") from exc
+
+        date_pattern = re.compile(
+            r"(\d{4})(?P<sep>[-/.])(\d{1,2})(?P=sep)(\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?"
+        )
+
+        def is_datetime(value: Any) -> bool:
+            if isinstance(value, dt.date):
+                return True
+            match = date_pattern.fullmatch(str(value).strip())
+            if not match:
+                return False
+            year, _, month, day, hour, minute, second = match.groups()
+            try:
+                dt.datetime(int(year), int(month), int(day), int(hour or 0), int(minute or 0), int(second or 0))
+            except ValueError:
+                return False
+            return True
+
+        def infer(values: list[Any]) -> str:
+            if not values:
+                return "empty"
+            if all(is_datetime(v) for v in values):
+                return "datetime"
+            if all(re.fullmatch(r"[+-]?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?", str(v).strip()) for v in values):
+                return "number"
+            return "string"
+
+        fields = []
+        for i, header in enumerate(headers):
+            values = [row[i] for row in rows if pd.notna(row[i]) and str(row[i]).strip()]
+            fields.append({"name": header, "type": infer(values), "sample": [str(v)[:40] for v in values[:3]]})
+        return {
+            "ok": True,
+            "filename": file.filename,
+            "sheets": sheet_names,
+            "activeSheet": sheet_names[0] if sheet_names else None,
+            "rowSampleCount": len(rows),
+            "fields": fields,
+        }
+
+    @app.post("/api/profiles/{name}/import/headers")
+    def read_import_headers(name: str, file: UploadFile = File(...)) -> dict[str, Any]:
+        """检查不超过 100 MiB 的 Excel 或 UTF-8 CSV 文件，读取表头和前五行样例，返回字段映射和缺列提示。"""
+        target = PROFILES_DIR / name
+        if not target.is_dir():
+            raise HTTPException(404, f"profile 不存在: {name}")
+
+        shown, lowered = _check_import_file(file)
+        try:
+            headers, sample_rows, sheet_names, active_sheet = _read_header_and_rows(file.file, lowered)
+        except UnicodeDecodeError as exc:
+            raise HTTPException(400, "CSV 必须使用 UTF-8 编码（可带 BOM）") from exc
+        except HTTPException:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(400, f"读取失败: {exc}") from exc
+
+        from terminator.api.file_check import diagnose
+        from terminator.api.header_map import suggest
+        from terminator.config.profile import read_profile
+
+        try:
+            cfg = read_profile(str(target))
+        except ProfileError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+        data = cfg.get("data") or {}
+        return {
+            "filename": shown,
+            "headers": headers,
+            "mapping": suggest(headers, data, sample_rows),
+            "check": diagnose(
+                filename=shown,
+                headers=headers,
+                sample_rows=sample_rows,
+                sheet_names=sheet_names,
+                active_sheet=active_sheet,
+                data=data,
+            ),
+        }
+
+    @app.post("/api/profiles/{name}/field-aliases")
+    async def save_field_aliases(name: str, body: dict[str, Any]) -> dict[str, Any]:
+        """将 aliases 中的来源表头映射到内部字段名，按 remove 列表删除旧表头。只更新档案的 field_aliases。单次导入的临时映射不会自动保存。"""
+        target = PROFILES_DIR / name
+        if not target.is_dir():
+            raise HTTPException(404, f"profile 不存在: {name}")
+
+        aliases = body.get("aliases")
+        if not isinstance(aliases, dict):
+            raise HTTPException(400, "aliases 必须是 {源表头: 目标字段} 这样的对象")
+
+        from terminator.api.profiles_io import write_profile
+        from terminator.config.profile import read_profile
+
+        try:
+            cfg = read_profile(str(target))
+        except ProfileError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+        data = dict(cfg.get("data") or {})
+        fields = {str(k) for k in (data.get("field_types") or {})}
+
+        merged = dict(data.get("field_aliases") or {})
+        changed: list[str] = []
+        for source, field in aliases.items():
+            source_text = str(source).strip()
+            field_text = str(field or "").strip()
+            if not source_text:
+                continue
+            if not field_text:
+                # 空值 = 摘掉这条别名（用户明确要求时才传进来）
+                if source_text in merged:
+                    merged.pop(source_text)
+                    changed.append(source_text)
+                continue
+            if field_text not in fields:
+                raise HTTPException(400, f"「{source_text}」映射到了不存在的字段「{field_text}」")
+            if merged.get(source_text) != field_text:
+                merged[source_text] = field_text
+                changed.append(source_text)
+
+        for source in body.get("remove") or []:
+            key = str(source).strip()
+            if key and key in merged:
+                merged.pop(key)
+                changed.append(key)
+
+        if not changed:
+            return {"ok": True, "changed": [], "fieldAliases": merged}
+
+        # 同一字段被两个源表头认领 · 是内容冲突，写进去会让导入静默丢掉一个。
+        by_field: dict[str, str] = {}
+        for source, field in merged.items():
+            if field in by_field:
+                raise HTTPException(
+                    400, f"两个源表头都指向「{field}」：{by_field[field]} / {source}"
+                )
+            by_field[field] = source
+
+        data["field_aliases"] = merged
+        try:
+            write_profile(target, {"data": data})
+        except ValueError as exc:
+            raise HTTPException(400, f"写档案失败：{exc}") from exc
+
+        return {"ok": True, "changed": changed, "fieldAliases": merged}
+
+    @app.post("/api/profiles/{name}/import", response_model=responses.DataImported)
+    def import_profile_data(
+        name: str,
+        file: UploadFile = File(...),
+        recreate: bool = False,
+        mapping: str | None = Form(None),
+    ) -> dict[str, Any]:
+        """将一个不超过 100 MiB 的 Excel 或 CSV 文件导入档案索引。mapping 仅用于本次导入，recreate 默认为 false。写入前检查索引服务，连接失败返回 503。"""
+        target = PROFILES_DIR / name
+        if not target.is_dir():
+            raise HTTPException(404, f"profile 不存在: {name}")
+
+        shown, lowered = _check_import_file(file)
+
+        from terminator.api.modules import es_reachable
+        from terminator.config.profile import clear_profile_caches, read_profile
+
+        try:
+            cfg = read_profile(str(target))
+        except ProfileError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+        if not es_reachable(cfg):
+            raise HTTPException(503, "Elasticsearch 连不上，先启动 ES 再导入")
+
+        overrides: dict[str, Any] = {}
+        if mapping:
+            import json as _json
+
+            try:
+                resolution = _json.loads(mapping)
+            except _json.JSONDecodeError as exc:
+                raise HTTPException(400, f"mapping 不是合法 JSON：{exc}") from exc
+            if not isinstance(resolution, dict):
+                raise HTTPException(400, "mapping 必须是 {源表头: 目标字段} 这样的对象")
+
+            from terminator.api.header_map import apply as _apply_mapping
+
+            try:
+                headers, *_ = _read_header_and_rows(file.file, lowered, sample=0)
+                applied = _apply_mapping(resolution, headers, cfg.get("data") or {})
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from exc
+            # 只把别名表交下去。`ignored`（用户说「这列不要」）在这里不需要
+            # 特别处理 —— `load_excel_files` 只处理 `field_types` 里有的列，
+            # 多余列本来就不会入库。留着它是给界面回显的。
+            overrides = {"field_aliases": applied["field_aliases"]}
+
+        suffix = ".csv" if lowered.endswith(".csv") else ".xlsx"
+        try:
+            from terminator.agent_core import TerminatorAgent
+
+            with TemporaryDirectory(prefix="dat_import_") as tmp:
+                staged = Path(tmp) / f"upload{suffix}"
+                file.file.seek(0)
+                with staged.open("wb") as output:
+                    shutil.copyfileobj(file.file, output)
+                agent = TerminatorAgent()
+                result = agent.import_data(
+                    staged,
+                    recreate_index=bool(recreate),
+                    profile_path=str(target),
+                    overrides=overrides or None,
+                )
+            # 导入会改变索引内容，档案的预览缓存必须清掉，否则页面还是旧数。
+            clear_profile_caches()
+        except ValueError as exc:
+            raise HTTPException(400, f"导入失败：{exc}") from exc
+        except Exception as exc:  # noqa: BLE001 — 底层异常类型太杂，统一转成 500 并留原文
+            logger.exception("import failed for profile %s", name)
+            raise HTTPException(500, f"导入失败：{exc}") from exc
+
+        return {
+            "ok": True,
+            "filename": shown,
+            "index": str(result.get("index") or ""),
+            "total": int(result.get("total") or 0),
+            "success": int(result.get("success") or 0),
+            "failed": int(result.get("failed") or 0),
+            "recreated": bool(recreate),
+            "conversionIssues": result.get("conversionIssues"),
+        }
+
+    @app.get("/api/profiles/{name}/template")
+    def download_template(name: str) -> StreamingResponse:
+        """按档案字段导出空白 Excel 模板。首张工作表使用来源表头，缺少别名时使用字段名。说明和示例不占用数据行。"""
+        target = PROFILES_DIR / name
+        if not target.is_dir():
+            raise HTTPException(404, f"profile 不存在: {name}")
+
+        from terminator.config.profile import read_profile
+        from terminator.data.fill_template import build_template, template_filename
+
+        try:
+            cfg = read_profile(str(target))
+        except ProfileError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+        title = str(((cfg.get("report") or {}).get("title")) or name)
+        try:
+            payload = build_template(cfg["data"], title=f"{title} 填报模板")
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001 — openpyxl 的异常类型太杂
+            logger.exception("template build failed for %s", name)
+            raise HTTPException(500, f"生成模板失败：{exc}") from exc
+
+        filename = template_filename(name)
+        # 文件名可能含中文，必须走 RFC 5987 的 filename*，否则下载会乱码。
+        from urllib.parse import quote
+
+        disposition = f"attachment; filename*=UTF-8''{quote(filename)}"
+        media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        return StreamingResponse(
+            io.BytesIO(payload), media_type=media, headers={"Content-Disposition": disposition}
+        )
+
+    # ---------- 台账 ----------
+
+    @app.get("/api/profiles/{name}/ledgers", response_model=responses.LedgersResult)
+    def get_ledgers(name: str) -> dict[str, Any]:
+        """读取档案的台账配置及工作表定义，不执行指标或生成文件。"""
+        target = PROFILES_DIR / name
+        if not target.is_dir():
+            raise HTTPException(404, f"profile 不存在: {name}")
+
+        try:
+            cfg = read_profile(str(target))
+        except ProfileError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+        render = cfg.get("render") or {}
+        raw = render.get("ledgers") or {}
+
+        ledgers = []
+        for key, spec in (raw or {}).items():
+            if not isinstance(spec, dict):
+                continue
+            sheets = []
+            for sheet in spec.get("sheets") or []:
+                if not isinstance(sheet, dict):
+                    continue
+                sheets.append(
+                    {
+                        "sheetName": sheet.get("sheet_name") or "",
+                        "rows": sheet.get("rows") or "",
+                        "columns": [
+                            {
+                                "key": str(c.get("key", "")),
+                                "label": str(c.get("label", "")),
+                                "options": {k: v for k, v in c.items() if k not in {"key", "label"}},
+                            }
+                            for c in (sheet.get("columns") or [])
+                            if isinstance(c, dict)
+                        ],
+                        "options": {k: v for k, v in sheet.items() if k not in {"sheet_name", "rows", "columns"}},
+                    }
+                )
+            ledgers.append(
+                {
+                    "key": key,
+                    "metric": spec.get("metric") or "",
+                    "sheets": sheets,
+                    "options": {k: v for k, v in spec.items() if k not in {"metric", "sheets"}},
+                }
+            )
+
+        return {"profile": name, "count": len(ledgers), "ledgers": ledgers}
+
+    @app.put("/api/profiles/{name}/ledgers", response_model=responses.LedgersSaved)
+    def put_ledgers(name: str, body: dict[str, Any]) -> dict[str, Any]:
+        """只更新 render.ledgers。提交完整配置时传 replace=true。省略时按台账键和工作表位置保留未提交的旧字段。"""
+        target = PROFILES_DIR / name
+        if not target.is_dir():
+            raise HTTPException(404, f"profile 不存在: {name}")
+
+        raw = body.get("ledgers")
+        if not isinstance(raw, dict):
+            raise HTTPException(400, "ledgers 必须是对象")
+
+        # 校验：每个台账要有 metric；每个 sheet 要有 rows 和至少一列
+        for key, spec in raw.items():
+            if not isinstance(spec, dict):
+                raise HTTPException(400, f"台账 {key} 必须是对象")
+            if not str(spec.get("metric") or "").strip():
+                raise HTTPException(400, f"台账 {key} 缺少 metric")
+            sheets = spec.get("sheets")
+            if not isinstance(sheets, list) or not sheets:
+                raise HTTPException(400, f"台账 {key} 至少要有一个工作表")
+            for i, sheet in enumerate(sheets):
+                if not isinstance(sheet, dict):
+                    raise HTTPException(400, f"台账 {key} 的工作表 {i} 必须是对象")
+                if not str(sheet.get("rows") or "").strip():
+                    raise HTTPException(400, f"台账 {key} 的工作表 {i} 缺少 rows")
+                cols = sheet.get("columns")
+                if not isinstance(cols, list) or not cols:
+                    raise HTTPException(400, f"台账 {key} 的工作表 {i} 至少要有一列")
+
+        clear_profile_caches()
+        try:
+            cfg = load_profile(str(target))
+        except ProfileError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+        render = dict(cfg.get("render") or {})
+        if body.get("replace") is True:
+            render["ledgers"] = raw
+        else:
+            render["ledgers"] = _merge_legacy_ledgers(raw, render.get("ledgers"))
+
+        try:
+            written = profiles_io.write_profile(target, {"render": render})
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(400, f"写入失败: {exc}") from exc
+
+        # 往返校验：写回后必须还能读出来，且台账条数对得上
+        try:
+            clear_profile_caches()
+            reloaded = load_profile(str(target))
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(500, f"写回后无法重新加载: {exc}") from exc
+
+        back = ((reloaded.get("render") or {}).get("ledgers") or {})
+        return {"ok": True, "written": written, "count": len(back)}
+
+    @app.get("/api/profiles/{name}", response_model=responses.ProfileDetail)
+    def get_profile(name: str) -> dict[str, Any]:
+        target = PROFILES_DIR / name
+        if not target.is_dir():
+            raise HTTPException(404, f"profile 不存在: {name}")
+        try:
+            cfg = load_profile(str(target))
+        except ProfileError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        payload = profiles_io.profile_to_json(cfg, target)
+        try:
+            fields = semantic_fields(cfg["data"])
+        except ValueError:
+            # 字段池本身不完整（比如还没选必填列）是合法状态，给空列表而不是 500。
+            fields = []
+        payload["fields"] = fields
+        payload["dimensions"] = [f["name"] for f in fields if f["role"] == "dimension"]
+        payload["measures"] = [f["name"] for f in fields if f["role"] == "measure"]
+        try:
+            payload["groupFields"] = group_fields(cfg["data"])
+        except ValueError:
+            payload["groupFields"] = []
+        return payload
+
+    @app.post("/api/profiles/{name}/metrics", response_model=responses.MetricCreated, status_code=201)
+    def create_metric(name: str, req: MetricCreateRequest) -> dict[str, Any]:
+        root = PROFILES_DIR.resolve()
+        target = root / name
+        if target.parent != root or target.resolve() != target or not target.is_dir():
+            raise HTTPException(404, "Profile 不存在或是链接")
+        with _jobs_lock:
+            if any(job["profile"] == name and job["status"] in ("queued", "running") for job in _jobs.values()):
+                raise HTTPException(409, "报告正在运行，暂不能新增指标")
+            try:
+                written = _append_metric(target, req)
+            except (ProfileError, ValueError) as exc:
+                raise HTTPException(400, str(exc)) from exc
+        return {"ok": True, "id": req.id, "written": written}
+
+    @app.get("/api/profiles/{name}/field-impact", response_model=responses.FieldImpact)
+    def get_field_impact(name: str, field: str, change: str = "delete", newType: str = "") -> dict[str, Any]:
+        """列出字段变更影响的引用。change 支持 delete、rename 和 retype。更改类型时可传 newType 检查类型组兼容性。本操作只读。"""
+        target = PROFILES_DIR / name
+        if not target.is_dir():
+            raise HTTPException(404, f"profile 不存在: {name}")
+        try:
+            cfg = read_profile(str(target))
+        except ProfileError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+        known = list((cfg.get("data") or {}).get("field_types") or {})
+        if field not in known:
+            raise HTTPException(404, f"字段不存在：{field}")
+        if change not in ("delete", "rename", "retype"):
+            raise HTTPException(400, f"不支持的变更类型：{change}（可选：delete、rename、retype）")
+        return describe_impact(cfg, field, change=change, new_type=newType or None)
+
+    @app.put("/api/profiles/{name}/fields", response_model=responses.FieldsSaved)
+    def put_profile_fields(name: str, body: dict[str, Any]) -> dict[str, Any]:
+        """更新档案字段定义并回读，保留其他配置。若写入前档案已被其他操作修改，返回 409。"""
+        target = PROFILES_DIR / name
+        if not target.is_dir():
+            raise HTTPException(404, f"profile 不存在: {name}")
+        with _jobs_lock:
+            if any(job["profile"] == name and job["status"] in ("queued", "running") for job in _jobs.values()):
+                raise HTTPException(409, "报告正在运行，暂不能更改字段定义")
+            try:
+                return write_fields(target, body.get("fields"))
+            except FieldsConflict as exc:
+                raise HTTPException(409, str(exc)) from exc
+            except (ProfileError, ValueError) as exc:
+                raise HTTPException(400, str(exc)) from exc
+
+    @app.put("/api/profiles/{name}/group-field", response_model=responses.WriteResult)
+    def put_group_field(name: str, req: GroupFieldRequest) -> dict[str, Any]:
+        target = PROFILES_DIR.resolve() / name
+        if target.resolve() != target or target.parent != PROFILES_DIR.resolve() or not target.is_dir():
+            raise HTTPException(404, "Profile 不存在")
+        with _jobs_lock:
+            if any(job["profile"] == name and job["status"] in ("queued", "running") for job in _jobs.values()):
+                raise HTTPException(409, "报告正在运行，暂不能更改分组字段")
+            try:
+                written = change_group_field(target, req.metric_id, req.old_field, req.field)
+            except GroupConflict as exc:
+                raise HTTPException(409, str(exc)) from exc
+            except (ProfileError, ValueError) as exc:
+                raise HTTPException(400, str(exc)) from exc
+        return {"ok": True, "written": written}
+
+    @app.put("/api/profiles/{name}/title", response_model=responses.ProfileRenamed)
+    def put_profile_title(name: str, body: dict[str, Any]) -> dict[str, Any]:
+        """仅修改报告标题，保留档案标识、章节和输出配置。标题不能为空、超过 50 个字符或包含路径分隔符及控制字符。"""
+        target = PROFILES_DIR / name
+        if not target.is_dir():
+            raise HTTPException(404, f"profile 不存在: {name}")
+
+        title = str(body.get("title") or "").strip()
+        if not title:
+            raise HTTPException(400, "显示名不能为空")
+        if len(title) > 50:
+            raise HTTPException(400, f"显示名最多 50 个字（现在 {len(title)} 个）")
+        bad = [ch for ch in title if ch in '/\\:*?"<>|' or ord(ch) < 32]
+        if bad:
+            raise HTTPException(
+                400, f"显示名不能包含这些字符：{' '.join(sorted(set(bad)))}"
+            )
+
+        if ".." in title or "{report_period}" in title:
+            raise HTTPException(400, "显示名不能包含 .. 或日期占位符 {report_period}")
+
+        # 显示名会省略日期占位符，直接与原始模板比较会让未修改的确认也触发写盘。
+        cfg = read_profile(str(target))
+        report = dict(cfg.get("report") or {})
+        if _profile_display_name(cfg, name) == title:
+            return {"ok": True, "unchanged": True, "title": title}
+
+        lower = title.lower()
+        for other in sorted(PROFILES_DIR.iterdir()) if PROFILES_DIR.is_dir() else []:
+            if not other.is_dir() or other.name == name:
+                continue
+            try:
+                other_title = _profile_display_name(read_profile(str(other)), other.name)
+            except Exception:  # noqa: BLE001
+                continue
+            if other_title.strip().lower() == lower:
+                raise HTTPException(
+                    400, f"已经有 profile 叫这个名了：{other.name}"
+                )
+
+        # write_profile 按完整配置分段写入，只传 title 会丢失章节和输出设置。
+        report["title"] = _renamed_title(str(report.get("title") or ""), title)
+        try:
+            written = profiles_io.write_profile(target, {"report": report})
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(400, f"写入失败: {exc}") from exc
+
+        clear_profile_caches()
+        actual = (read_profile(str(target)).get("report") or {}).get("title")
+        if actual != report["title"]:
+            raise HTTPException(500, "写回后的报告标题与预期不符")
+        return {"ok": True, "title": title, "written": written}
+
+    @app.put("/api/profiles/{name}", response_model=responses.ProfileSaved)
+    def put_profile(name: str, body: dict[str, Any]) -> dict[str, Any]:
+        target = PROFILES_DIR / name
+        if not target.is_dir():
+            raise HTTPException(404, f"profile 不存在: {name}")
+        try:
+            written = profiles_io.write_profile(target, body)
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(400, f"写入失败: {exc}") from exc
+        # 往返校验：写回后必须仍能被 load_profile 读出。
+        # 必须清掉全部 profile 缓存 —— 只清 load_profile 的话，
+        # load_report_spec 仍会返回改写前的章节，页面存完再看还是旧的（已复现）。
+        try:
+            clear_profile_caches()
+            reloaded = load_profile(str(target))
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(500, f"写回后无法重新加载: {exc}") from exc
+        return {"ok": True, "written": written, "reloadedParts": sorted(k for k in reloaded if k != "_dir")}
+
+    # ---------- 指标试跑 ----------
+
+    @app.post("/api/metrics/preview", response_model=MetricPreviewResponse, response_model_exclude_none=True)
+    def preview_metric(req: PreviewRequest) -> dict[str, Any]:
+        """试跑目标指标及其上游依赖。allowLLM 默认为 false。若返回 requiresLLM，请先向用户展示 scope，确认后再提交授权。范围变化时须重新确认。"""
+        metric = dict(req.metric or {})
+        module_name = str(metric.get("module") or "")
+        if not module_name:
+            raise HTTPException(400, "metric.module 必填")
+        try:
+            plan = modules.preview_plan(req.profile, metric, profiles_dir=PROFILES_DIR)
+            plan.require_complete()
+        except (ValueError, TypeError, AttributeError, ProfileError, OSError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+        if plan.llm_ids or req.scopeRevision is not None:
+            scope = _llm_preview_scope(req.profile, metric, plan=plan)
+            if req.scopeRevision is not None and req.scopeRevision != scope["revision"]:
+                raise HTTPException(409, "模型或试跑范围已变化，请重新发起试跑并确认")
+            if plan.llm_ids and not req.allowLLM:
+                return {
+                    "requiresLLM": True,
+                    "module": module_name,
+                    "reason": "目标或上游指标可能调用大模型，确认后仅对本次试跑放行",
+                    "scope": scope,
+                }
+
+        try:
+            result = modules.run_metric_preview(req.profile, metric, allow_llm=req.allowLLM, plan=plan)
+        except Exception as exc:  # noqa: BLE001
+            return {"mock": True, "error": str(exc), "data": mock_data.metric_preview(module_name, metric)}
+        return {"mock": False, "data": result}
+
+    @app.post("/api/profiles/{name}/ledgers/dry-run", response_model=responses.LedgerPreview)
+    def dry_run_ledgers(name: str, body: dict[str, Any]) -> dict[str, Any]:
+        """按 config 中的台账草稿取数，按 limit 返回各工作表的预览行。检查每张表的错误信息，不写入工作簿。"""
+        target = PROFILES_DIR / name
+        if not target.is_dir():
+            raise HTTPException(404, f"profile 不存在: {name}")
+
+        config = body.get("config")
+        if not isinstance(config, dict) or not config:
+            raise HTTPException(400, "config 必须是非空的台账配置对象")
+
+        try:
+            limit = int(body.get("limit") or 5)
+        except (TypeError, ValueError):
+            limit = 5
+        limit = max(1, min(limit, 50))
+
+        try:
+            cfg = read_profile(str(target))
+        except ProfileError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        from terminator.render.xlsx_ledger import preview_sheet
+
+        metric_defs = {
+            str(m.get("id")): m
+            for m in ((cfg.get("metrics") or {}).get("metrics") or [])
+            if isinstance(m, dict) and m.get("id")
+        }
+
+        sheets_out: list[dict[str, Any]] = []
+        # 哪些指标的数是 mock 兜底的，要如实带回前端
+        fallback_note: dict[str, str] = {}
+        # 同一个指标可能被多个 sheet 引用，缓存一下省得跑两遍
+        data_cache: dict[str, Any] = {}
+
+        for ledger_key, spec in config.items():
+            if not isinstance(spec, dict):
+                sheets_out.append({"ledger": ledger_key, "error": "台账配置必须是对象"})
+                continue
+            metric_id = str(spec.get("metric") or "").strip()
+            if not metric_id:
+                sheets_out.append({"ledger": ledger_key, "error": "缺少 metric"})
+                continue
+
+            metric_def = metric_defs.get(metric_id)
+            if not metric_def:
+                sheets_out.append(
+                    {"ledger": ledger_key, "error": f"profile 里找不到指标 {metric_id}"}
+                )
+                continue
+            if not metric_def.get("module"):
+                sheets_out.append(
+                    {"ledger": ledger_key, "error": f"指标 {metric_id} 没有 module 定义"}
+                )
+                continue
+
+            if metric_id not in data_cache:
+                try:
+                    module_name = str(metric_def.get("module") or "")
+                    schema = modules.module_schema(module_name)
+                    if schema and schema.get("requires_llm"):
+                        data_cache[metric_id] = {
+                            "_error": f"「{metric_id}」需要调用大模型，不在试跑范围内"
+                        }
+                    else:
+                        data_cache[metric_id] = modules.run_metric_preview(
+                            name, metric_def, profile_config=cfg
+                        )
+                except Exception as exc:  # noqa: BLE001
+                    # ES 不可达时回退到 mock 数据 —— 和 `/api/metrics/preview` 一致。
+                    #
+                    # 试跑的核心价值就是「没连上数据源也能验证配置对不对」：
+                    # 列绑定的是哪个数组、字段名拼错没有，看前几行就知道。
+                    # 直接报错等于把最需要这个功能的人挡在门外。
+                    #
+                    # 但**必须标明是假数据** —— 否则用户以为看到的是真实台账。
+                    fallback = mock_data.metric_preview(
+                        str(metric_def.get("module") or ""), metric_def
+                    )
+                    data_cache[metric_id] = fallback
+                    fallback_note[metric_id] = f"数据源不可达，以下为 mock 数据：{exc}"
+            data = data_cache[metric_id]
+            if isinstance(data, dict) and "_error" in data:
+                sheets_out.append(
+                    {"ledger": ledger_key, "metric": metric_id, "error": data["_error"]}
+                )
+                continue
+
+            for i, sheet_spec in enumerate(spec.get("sheets") or []):
+                if not isinstance(sheet_spec, dict):
+                    continue
+                try:
+                    header, rows = preview_sheet(data, sheet_spec)
+                except Exception as exc:  # noqa: BLE001
+                    sheets_out.append(
+                        {
+                            "ledger": ledger_key,
+                            "metric": metric_id,
+                            "sheetIndex": i,
+                            "error": f"取数失败: {exc}",
+                        }
+                    )
+                    continue
+                sheets_out.append(
+                    {
+                        "ledger": ledger_key,
+                        "metric": metric_id,
+                        "sheetIndex": i,
+                        "sheetName": str(
+                            sheet_spec.get("sheet_name") or sheet_spec.get("title") or ledger_key
+                        ),
+                        "header": header,
+                        "rows": rows[:limit],
+                        "totalRows": len(rows),
+                        "truncated": len(rows) > limit,
+                        **(
+                            {"mock": True, "mockReason": fallback_note[metric_id]}
+                            if metric_id in fallback_note
+                            else {}
+                        ),
+                    }
+                )
+
+        return {"profile": name, "limit": limit, "sheets": sheets_out}
+
+    @app.post("/api/chat", response_model=responses.ChatResponse)
+    def chat_completion(req: ChatRequest) -> dict[str, Any]:
+        """使用 conversationId 关联会话，返回完整回复、工具列表和模型信息。需要逐步接收提案时使用 /api/chat/stream。"""
+        if not req.text.strip():
+            raise HTTPException(400, "text 不能为空")
+        if not req.conversationId.strip():
+            raise HTTPException(400, "conversationId 必填")
+
+        from terminator.config.settings import get_settings as _live_settings
+
+        live = _live_settings()
+        payload = {
+            "conversationId": req.conversationId,
+            "text": req.text,
+            "profile": req.profile,
+            "context": req.context or {},
+            "model": live.llm_model,
+            # provider 恒为 `magpie`：它是模型网关，所有模型都在它下面统一管理，
+            # 对 Pi 暴露成一个普通 OpenAI Chat 端点。模型名里的
+            # `kimi-coding/` 这类前缀是网关内部命名，不是 Pi 的 provider。
+            "provider": "magpie",
+            # 思考等级也来自设置（`LLM_REASONING_EFFORT`）。
+            # 不传的话 Pi 会用全局默认（这台机器上是 high），
+            # 便宜的模型在 high 上会烧掉几倍于需要的 token。
+            "thinkingLevel": live.llm_reasoning_effort or None,
+            # 超时口径统一（issue #540）：sidecar 的执行计时器用这个值，
+            # 不再各留一套默认（原先 sidecar 90 秒、后端 130 秒）。
+            "timeoutSeconds": float(live.llm_timeout_seconds or 120),
+        }
+
+        chat_timeout = float(live.llm_timeout_seconds or 120)
+
+        try:
+            resp = httpx.post(
+                f"{_pi_sidecar_url()}/chat",
+                json=payload,
+                # HTTP 层比超时口径多 10 秒兜底：真正的截止由 sidecar 计时，
+                # 超时报文统一从那边出，不让 httpx 抢先掐出另一句文案。
+                timeout=chat_timeout + 10,
+            )
+        except httpx.ConnectError as exc:
+            raise HTTPException(
+                503,
+                "对话服务没启动。启动它：cd tools/pi-sidecar && node server.mjs",
+            ) from exc
+        except httpx.TimeoutException as exc:
+            raise HTTPException(
+                504, f"对话超时（模型超过 {int(chat_timeout)} 秒没回）"
+            ) from exc
+
+        if resp.status_code >= 400:
+            # 把 sidecar 的原话带出去 —— 它知道是模型名错了还是 key 错了
+            detail = resp.text[:400]
+            raise HTTPException(502, f"对话服务返回 {resp.status_code}: {detail}")
+
+        data = resp.json()
+        out = {
+            "content": data.get("content", ""),
+            "model": data.get("model"),
+            # 实际跑在哪个思考档位上（`LLM_REASONING_EFFORT`）。
+            # 这一层是白名单转发，漏掉就等于前端永远看不到 ——
+            # 和下面 `model_fallback` 是同一个坑：字段死在这一层。
+            "thinking_level": data.get("thinking_level"),
+            "toolsUsed": data.get("toolsUsed", []),
+            "conversationId": req.conversationId,
+        }
+        if data.get("model_fallback"):
+            out["model_fallback"] = True
+            out["requested_model"] = data.get("requested_model")
+        return out
+
+    @app.post(
+        "/api/chat/stream",
+        response_class=StreamingResponse,
+        responses={200: {"content": {"application/x-ndjson": {"schema": {"type": "string"}}}}},
+    )
+    def chat_stream(req: ChatRequest) -> StreamingResponse:
+        """逐行返回 NDJSON 工具事件、草稿提案和回复增量。收到 done=true 才表示回复完成。响应建立后仍可能返回 error 事件。"""
+        if not req.text.strip():
+            raise HTTPException(400, "text 不能为空")
+        if not req.conversationId.strip():
+            raise HTTPException(400, "conversationId 必填")
+
+        from terminator.config.settings import get_settings as _live_settings
+
+        live = _live_settings()
+        payload = {
+            "conversationId": req.conversationId,
+            "text": req.text,
+            "profile": req.profile,
+            "context": req.context or {},
+            "model": live.llm_model,
+            "provider": "magpie",
+            "thinkingLevel": live.llm_reasoning_effort or None,
+            # 超时口径统一（issue #540）：sidecar 的执行计时器用这个值。
+            "timeoutSeconds": float(live.llm_timeout_seconds or 120),
+        }
+        chat_timeout = float(live.llm_timeout_seconds or 120)
+        upstream = f"{_pi_sidecar_url()}/chat/stream"
+
+        from terminator import chat_history as _chat_history
+
+        # 按会话落盘（issue #536）：用户行现在就记；助手行等 done 事件的全文。
+        try:
+            _chat_history.append_user(req.conversationId, req.text)
+        except Exception:
+            pass  # 落盘失败不拦对话
+
+        async def relay():
+            """把 sidecar 的 NDJSON 一行一行转给浏览器。
+
+            逐行转发而不是攒起来：攒起来就又变回「等完再给」，
+            这条端点的全部意义就没了。
+
+            断流自动重试一次（issue #540）：只在**还没转出任何一行**时才重试 ——
+            已经吐给浏览器的内容不能撤，重试会让模型答两遍、工具跑两遍。
+            """
+            for attempt in (1, 2):
+                got_any = False
+                try:
+                    async with httpx.AsyncClient(timeout=chat_timeout + 10) as client, client.stream(
+                        "POST", upstream, json=payload
+                    ) as resp:
+                        if resp.status_code >= 400:
+                            # sidecar 还没开始流就失败了（参数错、会话建不了），
+                            # 这种情况它回的是普通 JSON，读出来原样转给前端。
+                            detail = (await resp.aread()).decode("utf-8", "replace")[:400]
+                            yield json.dumps(
+                                {"error": f"对话服务返回 {resp.status_code}: {detail}"},
+                                ensure_ascii=False,
+                            ) + "\n"
+                            return
+                        async for line in resp.aiter_lines():
+                            if line:
+                                got_any = True
+                                # done 事件带最终全文与 meta，落一行助手记录（#536）。
+                                try:
+                                    evt = json.loads(line)
+                                except (ValueError, TypeError):
+                                    evt = None
+                                if isinstance(evt, dict) and evt.get("done"):
+                                    try:
+                                        _chat_history.append_assistant(
+                                            req.conversationId,
+                                            str(evt.get("content") or ""),
+                                            model=evt.get("model"),
+                                            modelFallback=evt.get("modelFallback"),
+                                            requestedModel=evt.get("requestedModel"),
+                                            restarted=evt.get("restarted"),
+                                        )
+                                    except Exception:
+                                        pass
+                                yield line + "\n"
+                        return
+                except httpx.ConnectError:
+                    if attempt == 1 and not got_any:
+                        continue
+                    yield json.dumps(
+                        {
+                            "error": "对话服务没启动。启动它："
+                            "cd tools/pi-sidecar && node server.mjs"
+                        },
+                        ensure_ascii=False,
+                    ) + "\n"
+                    return
+                except httpx.TimeoutException:
+                    if attempt == 1 and not got_any:
+                        continue
+                    yield json.dumps(
+                        {"error": f"对话超时（模型超过 {int(chat_timeout)} 秒没回）"},
+                        ensure_ascii=False,
+                    ) + "\n"
+                    return
+                except httpx.HTTPError:
+                    # 其他断流（连接被掐、协议错）：同样只在零字节时重试一次
+                    if attempt == 1 and not got_any:
+                        continue
+                    yield json.dumps(
+                        {"error": "对话连接中断，请重试。"},
+                        ensure_ascii=False,
+                    ) + "\n"
+                    return
+
+        return StreamingResponse(
+            relay(),
+            media_type="application/x-ndjson",
+            headers={
+                # 不让中间层缓存或缓冲这条流。
+                "Cache-Control": "no-cache, no-transform",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
+    @app.get("/api/chat/history")
+    def chat_history(conversationId: str) -> dict[str, Any]:
+        """按会话回读对话记录（issue #536：刷新页面后前端恢复历史用）。
+
+        行形状：{role: user, text, at} / {role: assistant, content, model?, ...meta?, at}。
+        会话不存在返回空列表（不报错——首次打开就是没有历史）。
+        """
+        from terminator import chat_history as _chat_history
+
+        try:
+            rows = _chat_history.read_history(conversationId)
+        except _chat_history.ChatHistoryError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"conversationId": conversationId, "messages": rows}
+
+    # ---------- 报告预览（前端画真表格用） ----------
+
+    @app.get("/api/reports/preview", response_model=ReportPreviewResponse)
+    def report_preview(
+        profile: str = "mock_library",
+        mock: bool = False,
+        refresh: bool = False,
+        structure: bool = False,
+    ) -> dict[str, Any]:
+        """返回报告结构和预览块。
+
+        structure=true 只读配置，不执行指标。可提供版式示意的块带 sample=true，
+        其余未计算的块 data 为空。mock=true 优先，整份响应使用示例数据。
+        默认模式返回指标结果或带 mock 标记的回退数据。
+        """
+        request_mock_flag = mock
+        structure_only = structure and not mock
+        target = PROFILES_DIR / profile
+        if not target.is_dir():
+            raise HTTPException(404, f"profile 不存在: {profile}")
+        fingerprint = preview_cache.config_fingerprint(target)
+        try:
+            cfg = load_profile(str(target))
+        except ProfileError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+        spec = load_report_spec(str(target))
+        render = cfg.get("render") or {}
+        templates = render.get("content_templates") or {}
+        section_cfg = templates.get("sections") or {}
+
+        # 先查缓存：同一份 YAML 连读 N 次只该跑一次分析。
+        #
+        # 键里带配置指纹（五个 part 文件的 mtime+size），所以改完 YAML
+        # 下一次请求必然 miss —— 不会出现「存完再看还是旧的」那种事。
+        # `?mock=true` 不进缓存，见 preview_cache 里的说明。
+        if refresh and not request_mock_flag and not structure_only:
+            preview_cache.clear(target)
+        cached, cached_is_fallback = (None, False) if refresh or structure_only else preview_cache.get_cached(
+            target, bool(request_mock_flag), fingerprint=fingerprint
+        )
+        is_mock = True
+        force_mock = request_mock_flag
+        mock_reason: str | None = None
+
+        if structure_only:
+            metric_results = {}
+            is_mock = False
+        elif cached is not None:
+            metric_results = cached
+            is_mock = cached_is_fallback
+            if is_mock:
+                # 命中失败兜底时原因没存进缓存（缓存的是指标结果，不是失败原因），
+                # 这里给一句不撒谎的话：至少能说清「这一屏不是真的」。
+                mock_reason = "上次真实分析失败，这份是缓存下来的示例数据（一分钟内有效）"
+        else:
+            # 探测一次就够，别在同一个请求里握两次手
+            es_ok = False if force_mock else modules.es_reachable(cfg)
+            if es_ok:
+                try:
+                    # preview 跳过调模型的指标：它们同步等回话，两个就吃掉 50 秒，
+                    # 而用户这一屏只是想看配置对不对。正式报告不传，必须跑全。
+                    metric_results = modules.analyze_profile(str(target), skip_llm=True)
+                    is_mock = False
+                    preview_cache.put(target, metric_results, fingerprint=fingerprint)
+                except Exception as exc:  # noqa: BLE001
+                    metric_results = mock_data.profile_metrics(cfg)
+                    mock_reason = _describe_failure(exc)
+                    logger.warning(
+                        "reports/preview profile=%s 真实分析失败，已降级为 mock：%s",
+                        profile,
+                        mock_reason,
+                    )
+                    # 失败也缓存，但只活一分钟 —— 一次页面加载会连打四次预览。
+                    preview_cache.put(target, metric_results, fallback=True, fingerprint=fingerprint)
+            else:
+                metric_results = mock_data.profile_metrics(cfg)
+                mock_reason = (
+                    "请求显式要求 mock（?mock=true）"
+                    if force_mock
+                    else "Elasticsearch 连不上，无法取真实数据"
+                )
+                if not force_mock:
+                    # ES 连不上：同样是暂时状态，短缓存避免每个请求都去等握手超时
+                    preview_cache.put(target, metric_results, fallback=True, fingerprint=fingerprint)
+
+        chapters = []
+        for ch in spec.chapters:
+            sections = []
+            for sec in ch.sections:
+                sec_conf = section_cfg.get(sec.id) or {}
+                blocks = []
+                for block in sec_conf.get("blocks") or []:
+                    btype = str(block.get("type", "table"))
+                    metric_id = str(block.get("metric") or "")
+                    data = metric_results.get(metric_id) if metric_id else None
+                    # 真实分析缺少结果时保留空值，避免在同一份报告中混入示例数值。
+                    if is_mock and data is None and metric_id:
+                        data = mock_data.metric_by_id(metric_id)
+                    is_sample = False
+                    if structure_only and data is None and metric_id:
+                        data = mock_data.metric_by_id(metric_id)
+                        is_sample = data is not None
+                    entry = {
+                        "type": btype,
+                        "metric": metric_id,
+                        "config": {k: v for k, v in block.items() if k not in ("metric",)},
+                        "data": data,
+                    }
+                    if is_sample:
+                        entry["sample"] = True
+                    blocks.append(entry)
+                sections.append(
+                    {
+                        "id": sec.id,
+                        "title": sec.title,
+                        "renderer": sec.renderer,
+                        "metrics": list(sec.metrics),
+                        "intro": sec_conf.get("intro") or "",
+                        "findings": sec_conf.get("findings") or None,
+                        "blocks": blocks,
+                    }
+                )
+            chapters.append(
+                {
+                    "id": ch.id,
+                    "number": ch.number,
+                    "title": ch.title,
+                    "summary": (templates.get("chapter_summaries") or {}).get(ch.id),
+                    "guide": (templates.get("chapter_guides") or {}).get(ch.id, ""),
+                    "sections": sections,
+                }
+            )
+
+        return {
+            "profile": profile,
+            "mock": is_mock,
+            # 为什么是 mock —— 前端拿它显示提示，用户不必靠运气判断数据真假。
+            # 真实分析成功时这里是 None，前端就没有任何理由弹提示。
+            "mock_reason": None if not is_mock else mock_reason,
+            "title": _report_display_title(cfg, profile),
+            "outputs": (cfg.get("report") or {}).get("outputs") or {},
+            "theme": render.get("theme") or {},
+            "chapters": chapters,
+        }
+
+    # ---------- 报告生成任务 ----------
+
+    @app.post("/api/reports/run", response_model=ReportRunResponse)
+    def run_report(req: ReportRunRequest) -> dict[str, Any]:
+        target = PROFILES_DIR / req.profile
+        if not target.is_dir():
+            raise HTTPException(404, f"profile 不存在: {req.profile}")
+        import uuid
+
+        job_id = uuid.uuid4().hex[:12]
+        with _jobs_lock:
+            _jobs[job_id] = {
+                "id": job_id,
+                "profile": req.profile,
+                "status": "queued",
+                "progress": 0,
+                "logs": [],
+                "outputs": [],
+                "error": None,
+                "createdAt": time.time(),
+                "finishedAt": None,
+                "configStamp": _profile_config_snapshot(str(target)),
+            }
+        _execd.submit(_run_report_job, job_id, str(target), req.startDate, req.endDate)
+        return {"jobId": job_id}
+
+    @app.get("/api/reports/latest", response_model=ReportLatestResponse)
+    def get_latest_report(profile: str) -> dict[str, Any]:
+        """查询当前进程中指定档案最近一次成功生成的报告及文件列表。未找到时返回 404。"""
+        with _jobs_lock:
+            candidates = [
+                dict(job)
+                for job in _jobs.values()
+                if job.get("profile") == profile
+                and job.get("status") == "done"
+                and job.get("outputs")
+            ]
+        if not candidates:
+            raise HTTPException(404, "这个 profile 还没有完成的成品")
+        job = max(candidates, key=lambda item: item.get("finishedAt") or 0)
+        stale, stale_reason = _job_staleness(job)
+        return {
+            "id": job["id"],
+            "profile": job["profile"],
+            "finishedAt": job.get("finishedAt"),
+            "stale": stale,
+            "staleReason": stale_reason,
+            "outputs": [
+                {"name": item["name"], "size": item["size"]}
+                for item in job.get("outputs") or []
+            ],
+        }
+
+    @app.get("/api/reports/history", response_model=ReportHistoryResponse)
+    def get_report_history(profile: str | None = None) -> dict[str, Any]:
+        """扫描磁盘上的历史报告，包含命令行生成的产物。可按档案筛选，不执行分析或修改文件。"""
+        from terminator.report_history import scan_history
+
+        return {"entries": scan_history(REPO_ROOT / "outputs", profile=profile)}
+
+    @app.get("/api/profiles/{name}/source-check", response_model=responses.SourceCheck)
+    def check_profile_source(name: str) -> dict[str, Any]:
+        """检查数据源可达性、索引、必填字段和可能调用模型的指标。标题使用报告期时可聚合日期边界，不读取明细、不调用模型。"""
+        target = PROFILES_DIR / name
+        if not target.is_dir():
+            raise HTTPException(404, f"profile 不存在: {name}")
+
+        from terminator.api.modules import es_reachable
+        from terminator.config.profile import read_profile
+
+        try:
+            cfg = read_profile(str(target))
+        except ProfileError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+        data_cfg = cfg.get("data") or {}
+        index_name = str(data_cfg.get("es_index") or "")
+        required = [str(x) for x in (data_cfg.get("required_fields") or [])]
+        types = data_cfg.get("field_types") or {}
+        # 完全没声明 field_types 时**不谎报「缺字段」**：那是「还没配类型」，
+        # 不是「配了但少了一个」。两者修法不同 —— 前者要去补整块声明，
+        # 后者只要补某一列。用 typesDeclared 让前端能分开说。
+        types_declared = bool(types)
+        missing = [f for f in required if types_declared and f not in types]
+
+        reachable = es_reachable(cfg)
+        index_exists: bool | None = None
+        period = ""
+        if reachable and index_name:
+            from terminator.data.es_client import create_es_client
+
+            try:
+                with create_es_client() as es:
+                    index_exists = bool(es.options(request_timeout=0.6, max_retries=0).indices.exists(index=index_name))
+                    if index_exists and "{report_period}" in str((cfg.get("report") or {}).get("title")):
+                        try:
+                            from terminator.api.report_period import estimate_period
+
+                            period = estimate_period(cfg, str(target), es)
+                        except Exception as exc:
+                            logger.warning("报告期暂不可用 profile=%s (%s)", name, type(exc).__name__)
+            except Exception:  # 认证失败或超时时不能断言索引不存在。
+                index_exists = None
+
+        llm_metrics: list[str] = []
+        for item in ((cfg.get("metrics") or {}).get("metrics") or []):
+            if not isinstance(item, dict):
+                continue
+            try:
+                if modules.metric_uses_llm(item):
+                    llm_metrics.append(str(item.get("id") or item["module"]))
+            except (ValueError, TypeError, AttributeError):
+                # 一个失效模块不能抹去其他已识别的模型指标。
+                continue
+        llm_model: str | None = None
+        if llm_metrics:
+            try:
+                from terminator.config.settings import get_settings
+
+                llm_model = str(get_settings().llm_model or "") or None
+            except Exception:  # noqa: BLE001
+                llm_model = None
+
+        return {
+            "ok": True,
+            "profile": name,
+            "index": index_name,
+            "reachable": reachable,
+            "indexExists": index_exists,
+            "reportPeriod": period,
+            "requiredFields": required,
+            "missingFields": missing,
+            "typesDeclared": types_declared,
+            "llmMetrics": llm_metrics,
+            "llmModel": llm_model,
+        }
+
+    @app.post("/api/metrics/plan-check", response_model=responses.MetricPlanCheck)
+    def check_metric_plan(req: dict[str, Any]) -> dict[str, Any]:
+        """校验 metrics 中的模块、参数和依赖关系，返回执行顺序与诊断信息。提供 fields 时检查字段名，另传 fieldTypes 时检查已知字段的类型冲突。"""
+        from terminator.api.metric_plan import validate_metric_plan
+
+        metrics = req.get("metrics")
+        fields = req.get("fields")
+        if fields is not None and not isinstance(fields, list):
+            raise HTTPException(400, "fields 必须是数组或省略")
+        field_types = req.get("fieldTypes")
+        if field_types is not None and not isinstance(field_types, dict):
+            raise HTTPException(400, "fieldTypes 必须是对象或省略")
+        return validate_metric_plan(metrics, fields, field_types)
+
+    @app.get("/api/profiles/{name}/metric-check")
+    def check_profile_metrics(name: str) -> dict[str, Any]:
+        """检查报告引用的指标、上游依赖和索引字段。只读配置与映射元数据，不执行指标或模型推理。"""
+        target = PROFILES_DIR / name
+        if not target.is_dir():
+            raise HTTPException(404, f"profile 不存在: {name}")
+
+        from terminator.api.metric_check import check_profile as _check
+
+        try:
+            return _check(str(target))
+        except ProfileError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001 — 预检本身不该把页面打挂
+            logger.warning(f"metric-check 失败：{exc}")
+            return {
+                "ok": False,
+                "checked": {},
+                "findings": [
+                    {
+                        "kind": "check_failed",
+                        "severity": "info",
+                        "target": name,
+                        "message": f"预检没跑成：{exc}",
+                        "fix": "这是预检自身的问题，不影响能不能跑；直接运行看日志",
+                    }
+                ],
+            }
+
+    @app.get("/api/reports/jobs")
+    def list_jobs(profile: str, limit: int = 5) -> dict[str, Any]:
+        """按创建时间倒序列出指定档案在当前进程中的任务摘要。limit 默认为 5，限制在 1 至 20 之间。outputs 为产物数量。"""
+        if not profile.strip():
+            raise HTTPException(400, "profile 不能为空")
+        capped = max(1, min(int(limit), 20))
+        with _jobs_lock:
+            items = [
+                {
+                    "id": job["id"],
+                    "profile": job.get("profile"),
+                    "status": job.get("status"),
+                    "progress": job.get("progress", 0),
+                    "createdAt": job.get("createdAt"),
+                    "finishedAt": job.get("finishedAt"),
+                    "outputs": len(job.get("outputs") or []),
+                    "error": job.get("error"),
+                }
+                for job in _jobs.values()
+                if job.get("profile") == profile
+            ]
+        items.sort(key=lambda item: item.get("createdAt") or 0, reverse=True)
+        return {"ok": True, "jobs": items[:capped]}
+
+    @app.get("/api/reports/jobs/{job_id}", response_model=responses.ReportJob)
+    def get_job(job_id: str) -> dict[str, Any]:
+        with _jobs_lock:
+            job = _jobs.get(job_id)
+            if job:
+                job = dict(job)
+        if not job:
+            raise HTTPException(404, "job 不存在")
+        stale, stale_reason = _job_staleness(job)
+        job.pop("configStamp", None)
+        return {**job, "stale": stale, "staleReason": stale_reason}
+
+    @app.get(
+        "/api/reports/jobs/{job_id}/files/{filename}",
+        response_class=FileResponse,
+        responses={200: {"content": {"*/*": {"schema": {"type": "string", "format": "binary"}}}}},
+    )
+    def get_job_file(job_id: str, filename: str, inline: bool = False) -> FileResponse:
+        """按任务标识和文件名取回产物。默认作为附件下载，inline=true 时供浏览器内嵌预览。"""
+        with _jobs_lock:
+            job = _jobs.get(job_id)
+        if not job:
+            raise HTTPException(404, "job 不存在")
+        for item in job.get("outputs") or []:
+            if item.get("name") == filename:
+                path = Path(item["path"])
+                if path.is_file():
+                    return FileResponse(
+                        path,
+                        filename=filename,
+                        content_disposition_type="inline" if inline else "attachment",
+                    )
+        raise HTTPException(404, "文件不存在")
+
+    @app.get("/api/reports/history/{name}/list", response_model=HistoryFilesResponse)
+    def list_history_files(name: str) -> dict[str, Any]:
+        """列出指定历史报告的可展示文件及相对路径。"""
+        from terminator.report_history import list_files
+
+        base = (REPO_ROOT / "outputs").resolve()
+        target_dir = (base / name).resolve()
+        if base not in target_dir.parents or not target_dir.is_dir():
+            raise HTTPException(404, "产物目录不存在")
+        return {"name": target_dir.name, "files": list_files(target_dir)}
+
+    def history_profile(raw: str) -> str:
+        name = raw.strip()
+        path = PROFILES_DIR / name
+        if not name or name.startswith(".") or path.name != name or path.resolve().parent != PROFILES_DIR.resolve():
+            raise HTTPException(400, "请从档案列表选择归属")
+        try:
+            read_profile(str(path))
+        except (ProfileError, OSError, ValueError) as exc:
+            raise HTTPException(400, f"档案不存在或无法读取: {name}") from exc
+        return name
+
+    @app.post("/api/reports/history/import", response_model=HistoryEntryModel)
+    def import_history_report(req: HistoryImportRequest) -> dict[str, Any]:
+        """从项目 import 目录或 TERMINATOR_IMPORT_ROOTS 指定的目录复制历史报告。重名时默认返回 409，on_conflict=rename 时自动追加序号，不覆盖已有报告。"""
+        from terminator.report_history import import_report_dir
+
+        raw = (req.source or "").strip()
+        if not raw:
+            raise HTTPException(400, "source 不能为空")
+
+        src = Path(raw).expanduser()
+        if not src.is_absolute():
+            # 相对路径容易让人以为「相对当前工作目录」，而服务的工作目录
+            # 可能是任何一个 worktree —— 明确要求绝对路径，不给猜测空间
+            raise HTTPException(400, "source 必须是绝对路径")
+        src = src.resolve()
+        if not src.is_dir():
+            raise HTTPException(404, f"来源目录不存在: {raw}")
+
+        allowed = [root.resolve() for root in _import_roots()]
+        if not any(src == root or root in src.parents for root in allowed):
+            raise HTTPException(
+                400,
+                "来源必须在允许的导入目录下：" + "、".join(str(r) for r in allowed),
+            )
+
+        profile = history_profile(req.profile) if req.profile and req.profile.strip() else None
+
+        try:
+            return import_report_dir(
+                src,
+                REPO_ROOT / "outputs",
+                profile=profile,
+                title=(req.title or "").strip(),
+                on_conflict=req.on_conflict,
+            )
+        except FileExistsError as exc:
+            raise HTTPException(409, str(exc)) from None
+        except (ValueError, OSError) as exc:
+            raise HTTPException(400, str(exc)) from None
+
+    @app.post("/api/reports/history/{name}/adopt", response_model=HistoryEntryModel)
+    def adopt_history_report(name: str, req: HistoryAdoptRequest) -> dict[str, Any]:
+        """为未登记归属的报告创建清单。已有清单时返回 409，不覆盖原件。"""
+        from terminator.report_history import adopt_report_dir
+
+        base = (REPO_ROOT / "outputs").resolve()
+        target_dir = (base / name).resolve()
+        if base not in target_dir.parents or not target_dir.is_dir():
+            raise HTTPException(404, "产物目录不存在")
+
+        wanted = history_profile(req.profile)
+        try:
+            return adopt_report_dir(target_dir, profile=wanted, title=req.title.strip())
+        except FileExistsError:
+            raise HTTPException(409, "已有清单，请重新查询归属或检查清单是否损坏") from None
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+
+    @app.get(
+        "/api/reports/history/{name}/files",
+        response_class=FileResponse,
+        responses={200: {"content": {"*/*": {"schema": {"type": "string", "format": "binary"}}}}},
+    )
+    def get_history_file(name: str, path: str, inline: bool = False) -> FileResponse:
+        """按报告目录名和相对路径 path 取回文件。解析后的文件必须位于该报告目录内。"""
+        base = (REPO_ROOT / "outputs").resolve()
+        target_dir = (base / name).resolve()
+        # name 里带 `..` 或指向别处，直接拒；不在 outputs 下的目录也拒
+        if base not in target_dir.parents or not target_dir.is_dir():
+            raise HTTPException(404, "产物目录不存在")
+        candidate = (target_dir / path).resolve()
+        if target_dir not in candidate.parents and candidate != target_dir:
+            raise HTTPException(400, "路径不合法")
+        if not candidate.is_file():
+            raise HTTPException(404, "文件不存在")
+        return FileResponse(
+            candidate,
+            filename=candidate.name,
+            content_disposition_type="inline" if inline else "attachment",
+        )
+
+    # ---------- 设置 ----------
+
+    @app.get("/api/settings", response_model=SettingsResponse, response_model_exclude_none=True)
+    def get_settings() -> dict[str, Any]:
+        """读取配置项、分组及当前进程的生效值。敏感项仅返回脱敏提示。"""
+        from terminator.config.settings import get_settings as _live_settings
+
+        live = _live_settings()
+        return {
+            "settings": yaml_io.read_env_masked(),
+            "groups": yaml_io.ENV_GROUPS,
+            "effective": {
+                "LLM_BASE_URL": yaml_io.safe_endpoint(live.llm_base_url),
+                "LLM_MODEL": live.llm_model,
+                "LLM_TIMEOUT_SECONDS": live.llm_timeout_seconds,
+                "LLM_API_KEY": (
+                    f"***（{len(live.llm_api_key)} 字符）" if live.llm_api_key else None
+                ),
+            },
+        }
+
+    @app.put("/api/settings", response_model=responses.SettingsSaved)
+    def put_settings(body: dict[str, Any]) -> dict[str, Any]:
+        """校验 settings 后更新 .env 并重载当前 API 进程的配置及模型客户端。其他进程需单独重载。"""
+        values = body.get("settings") or {}
+        if not isinstance(values, dict):
+            raise HTTPException(400, "settings 必须是对象")
+
+        from terminator.config.settings import (
+            get_settings as _current_settings,
+            reload_settings,
+            validate_env_candidate,
+        )
+        from terminator.llm_client import reset_llm_client
+
+        # 先在副本上验一遍，别把坏值写进真正被读的文件
+        if values.keys() - yaml_io.SETTING_KEYS:
+            raise HTTPException(400, "只允许修改设置页列出的选项")
+        if any(c in yaml_io.setting_value(v) for v in values.values() for c in (chr(10), chr(13), chr(0))):
+            raise HTTPException(400, "配置值必须为单行")
+        if "LLM_BASE_URL" in values:
+            live = _current_settings()
+            changed = yaml_io.setting_value(values["LLM_BASE_URL"]).strip().rstrip("/") != (live.llm_base_url or "").rstrip("/")
+            if changed and live.llm_api_key and not yaml_io.setting_value(values.get("LLM_API_KEY")).strip():
+                raise HTTPException(400, "变更模型地址时请同时填写对应的密钥")
+        problem = validate_env_candidate(values)
+        if problem:
+            raise HTTPException(400, f"配置值不合法，未保存：{problem}")
+
+        try:
+            written = yaml_io.write_env(values)
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(400, f"写入失败: {exc}") from exc
+
+        reload_settings()
+        reset_llm_client()
+
+        return {
+            "ok": True,
+            "written": written,
+            "applied": sorted(values.keys()),
+        }
+
+    @app.post("/api/settings/test-connection", response_model=responses.ConnectionTest)
+    def test_connection(body: dict[str, Any]) -> dict[str, Any]:
+        """分别测试 Elasticsearch 和模型服务。可传入未保存的 settings 覆盖当前配置，测试不写盘或回显密钥。"""
+        kind = str(body.get("kind") or "")
+        overrides = body.get("settings") or {}
+        if kind not in ("es", "model"):
+            raise HTTPException(400, "kind 只能是 es 或 model")
+        if not isinstance(overrides, dict):
+            raise HTTPException(400, "settings 必须是对象")
+
+        from terminator.config.settings import get_settings
+
+        live = get_settings()
+
+        def pick(env_name: str, current: str | None) -> str | None:
+            value = yaml_io.setting_value(overrides.get(env_name)).strip()
+            return value or current
+
+        started = time.perf_counter()
+
+        if kind == "es":
+            url = pick("ES_URL", live.es_url) or ""
+            host, port = "", 0
+            try:
+                import socket
+                from urllib.parse import urlparse
+
+                parsed = urlparse(url)
+                host = parsed.hostname or ""
+                port = parsed.port or (443 if parsed.scheme == "https" else 80)
+                with socket.create_connection((host, port), timeout=0.6):
+                    pass
+            except Exception as exc:  # noqa: BLE001
+                return {
+                    "ok": False,
+                    "kind": "es",
+                    "message": f"连不上 Elasticsearch（{host}:{port}）：{type(exc).__name__}。确认服务已启动、地址和端口正确。",
+                }
+            return {
+                "ok": True,
+                "kind": "es",
+                "message": f"Elasticsearch 可达（{host}:{port}）",
+                "latency_ms": int((time.perf_counter() - started) * 1000),
+            }
+
+        model_url = pick("LLM_BASE_URL", live.llm_base_url)
+        if (model_url or "").rstrip("/") != (live.llm_base_url or "").rstrip("/") and live.llm_api_key:
+            if not yaml_io.setting_value(overrides.get("LLM_API_KEY")).strip():
+                raise HTTPException(400, "测试其他模型地址时请填写该地址的密钥")
+        candidate = live.model_copy(update={
+            "llm_base_url": model_url,
+            "llm_model": pick("LLM_MODEL", live.llm_model),
+            "llm_api_key": pick("LLM_API_KEY", live.llm_api_key),
+            # 连接测试要快：配置的超时可能长达两分钟，这里封顶 15 秒。
+            "llm_timeout_seconds": min(int(live.llm_timeout_seconds or 15), 15),
+        })
+        try:
+            from terminator.llm_client import OpenAICompatibleClient
+
+            answer = OpenAICompatibleClient(candidate).chat(
+                "ping", system_message="连通性测试，只回复两个字：正常"
+            )
+        except Exception as exc:  # noqa: BLE001
+            return {
+                "ok": False,
+                "kind": "model",
+                "message": f"模型调用失败：{type(exc).__name__}。检查服务地址、模型名、密钥与额度。",
+            }
+        return {
+            "ok": True,
+            "kind": "model",
+            "message": f"模型可用（{candidate.llm_model}，回复 {len(answer)} 字，15 秒内响应）",
+            "latency_ms": int((time.perf_counter() - started) * 1000),
+        }
+
+    @app.get("/api/health", response_model=HealthResponse)
+    def health() -> dict[str, Any]:
+        # 带版本号：发布后要能一眼确认线上跑的是哪一版，
+        # 否则「我明明部署了」和「怎么还是旧行为」之间只能靠猜。
+
+        return {
+            "ok": True,
+            "version": __version__,
+            "repo": str(REPO_ROOT),
+            "profiles": PROFILES_DIR.is_dir(),
+        }
+
+    return app
+
+
+def _build_mock_report_data(profile_path: str):
+    """用 mock 数据构造 ReportData。
+
+    走的是和真实链路同一个 normalize_aggregations ——
+    区别只在 metric_results 的来源（mock_data 而不是 ES）。
+    """
+    from terminator.analysis.normalize import normalize_aggregations
+
+    cfg = load_profile(profile_path)
+    metric_results = mock_data.profile_metrics(cfg)
+    try:
+        required = load_metric_requirements(profile_path)
+        by_chapter = required.by_chapter
+    except Exception:  # noqa: BLE001
+        by_chapter = {}
+    return normalize_aggregations(metric_results, by_chapter)
+
+
+def _render_with_report_data(
+    report_data, output_dir: Path, profile_path: str, on_progress
+) -> dict[str, Path]:
+    from terminator.config.settings import get_settings
+    from terminator.llm_client import OpenAICompatibleClient
+    from terminator.narrative.builder import generate_narratives
+    from terminator.render.html_report import render_all_html
+    from terminator.render.markdown import render_all_markdown
+    from terminator.render.xlsx_ledger import render_all_ledger
+
+    settings = get_settings()
+    llm = OpenAICompatibleClient(settings)
+    on_progress("narrative")
+    narratives = generate_narratives(report_data, profile_path, llm if llm.is_available else None, on_progress=on_progress)
+
+    on_progress("markdown")
+    md = render_all_markdown(report_data, narratives, output_dir / "markdown", profile_path)
+    on_progress("html")
+    html = render_all_html(report_data, narratives, output_dir / "html", profile_path)
+
+    docx: dict[str, Path] = {}
+    if load_report_spec(profile_path).docx_outputs:
+        from terminator.render.docx_report import render_all_docx
+
+        on_progress("docx")
+        docx = render_all_docx(report_data, narratives, output_dir / "docx", profile_path)
+
+    on_progress("xlsx")
+    ledger = render_all_ledger(report_data, output_dir / "ledger", profile_path)
+    return {**md, **html, **docx, **ledger}
+
+
+def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str | None) -> None:
+    """后台跑一条完整报告链，按阶段打点。"""
+    with _jobs_lock:
+        job = _jobs.get(job_id)
+    if job is None:
+        return
+
+    def log(msg: str) -> None:
+        with _jobs_lock:
+            job["logs"].append(msg)
+
+    from terminator.progress import percent_for, stage_label
+
+    def progress(stage: str, done: int = 0, total: int = 0, message: str = "") -> None:
+        label = stage_label(stage)
+        with _jobs_lock:
+            if job.get("stage") != stage:
+                job["logs"].append(label)
+            job.update(stage=stage, stageLabel=label, done=done, total=total, message=message,
+                       updatedAt=time.time(), progress=percent_for(stage, done, total))
+        logger.info("report job=%s stage=%s %s/%s %s", job_id, stage, done, total, message)
+
+    try:
+        with _jobs_lock:
+            job.update(status="running", startedAt=time.time())
+        progress("profile")
+        log("加载 profile")
+
+        try:
+            from terminator.api.metric_check import check_profile as _precheck
+
+            report = _precheck(profile_path)
+            for finding in report.get("findings") or []:
+                mark = "阻断" if finding.get("severity") == "blocking" else "注意"
+                log(f"预检[{mark}] {finding.get('message')}")
+                if finding.get("fix"):
+                    log(f"  改法：{finding['fix']}")
+            if not report.get("findings"):
+                log("预检通过：指标、上游依赖、字段引用都没发现问题")
+        except Exception as exc:  # noqa: BLE001
+            log(f"预检没跑成（不影响本次运行）：{exc}")
+
+        from terminator.agent_core import TerminatorAgent
+        from terminator.output_naming import build_output_path
+
+        out = build_output_path(str(REPO_ROOT / "outputs"))
+
+
+        # 先探测 ES。
+        #
+        # 画布和试跑都有 mock 回退，唯独这条流水线直连 —— mock profile 点
+        # 「运行报告」会一头撞上 WinError 10061，日志只有一句
+        # 「Connection error ... port=9200」，用户不知道该配数据源还是这是 bug。
+        #
+        # 探测用 0.6 秒的裸 socket 握手（`es_reachable` 里注释解释了为什么
+        # 不能用客户端的 ping —— 未开 ES 时它会重试到 16 秒）。
+        cfg = {}
+        try:
+            cfg = load_profile(profile_path)
+        except Exception:  # noqa: BLE001
+            pass
+
+        use_mock = not modules.es_reachable(cfg) if cfg else False
+        if use_mock:
+            log("ES 不可达 → 走 mock 数据（产物结构与真实跑一致，内容为虚构）")
+            progress("metrics", message="加载示例数据")
+            report_data = _build_mock_report_data(profile_path)
+            log(f"渲染 → 输出目录 {out.name}")
+            produced = _render_with_report_data(report_data, out, profile_path, progress)
+        else:
+            agent = TerminatorAgent()
+            log(f"分析指标 → 输出目录 {out.name}")
+            produced = agent.generate_report(out, start, end, profile_path, on_progress=progress)
+        progress("manifest")
+        # 两条路都返回 `{key: 文件路径}`（见 `_render_with_report_data` 的说明）。
+        #
+        # 不扫目录，直接按返回值列：返回值里的每个路径都是渲染器**声明产出的**，
+        # 扫目录会把中间文件（临时图片、缓存）也算成产物。
+        #
+        # `rel` 取相对输出根目录的路径，`name` 只用文件名 ——
+        # 下载端点按 `name` 匹配，所以这里必须保证同名文件不会撞（见下面的去重）。
+        outputs = []
+        seen: set[str] = set()
+        for key, path in sorted((produced or {}).items()):
+            p = Path(path)
+            if not p.is_file():
+                continue
+            name = p.name
+            if name in seen:
+                # 不同子目录里可能同名。撞名时用 key 前缀区分，
+                # 否则下载端点按 name 匹配会拿到错的那一份。
+                name = f"{key}-{name}"
+            seen.add(name)
+            try:
+                rel = str(p.relative_to(out))
+            except ValueError:
+                rel = name
+            outputs.append(
+                {
+                    "name": name,
+                    "path": str(p),
+                    "size": p.stat().st_size,
+                    "rel": rel,
+                }
+            )
+        try:
+            from terminator.report_history import write_manifest
+
+            write_manifest(
+                Path(out),
+                profile=Path(profile_path).name,
+                title=_report_display_title(cfg, Path(profile_path).name),
+                generated_at=job.get("finishedAt") or time.time(),
+                outputs=produced or {},
+                extra={"job_id": job_id},
+            )
+        except Exception as exc:  # noqa: BLE001
+            log(f"manifest 写入失败（不影响产物）: {exc}")
+
+        with _jobs_lock:
+            job["outputs"] = outputs
+            job.update(progress=100, stage="done", stageLabel=stage_label("done"), message="", updatedAt=time.time())
+            job["finishedAt"] = time.time()
+            job["status"] = "done"
+        log(f"完成，产物 {len(outputs)} 个")
+    except Exception as exc:  # noqa: BLE001
+        with _jobs_lock:
+            job["status"] = "error"
+            job["finishedAt"] = time.time()
+            job["error"] = str(exc)
+        log(f"失败: {exc}")
+
+
+app = create_app()

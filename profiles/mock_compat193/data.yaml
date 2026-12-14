@@ -1,0 +1,18 @@
+# issue #193 兼容性验证专用档案（虚构样例，只读借用 mock_library_loans 索引）。
+# 不改动任何业务配置；这份档案只用来把 4 个新模块真实跑一遍。
+adapter: excel
+es_index: mock_library_loans
+target_month: '2026-06'
+date_field: loan_date
+month_field: month_key
+
+input_glob: '*.xlsx'
+required_fields: [loan_date, branch_name, book_category, reader_type]
+
+field_types:
+  loan_date: date
+  loan_month: keyword
+  branch_name: keyword
+  book_category: keyword
+  reader_type: keyword
+  title: keyword

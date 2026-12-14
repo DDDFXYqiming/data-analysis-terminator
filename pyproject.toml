@@ -1,0 +1,183 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "terminator"
+version = "1.6.100"
+description = "统一报告生成系统 - 配置驱动的模块化分析与报告渲染引擎"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+authors = [
+    {name = "Data Analysis Terminator contributors"},
+]
+keywords = ["report", "analysis", "elasticsearch", "modular"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Information Analysis",
+]
+
+dependencies = [
+    "elasticsearch>=8.0.0,<9.0.0",
+    "pandas>=2.0.0",
+    "pyecharts>=2.0.0",
+    "openpyxl>=3.1.0",
+    "pydantic>=2.0.0",
+    "pydantic-settings>=2.0.0",
+    "pyyaml>=6.0",
+    "click>=8.0.0",
+    "rich>=13.0.0",
+    "httpx>=0.24.0",
+    "jinja2>=3.1.0",
+    "python-dotenv>=1.0.0",
+    "paramiko>=3.4.0",
+    "python-docx>=1.1.0",
+    "matplotlib>=3.8.0",
+]
+
+[project.optional-dependencies]
+api = ["fastapi>=0.115", "uvicorn>=0.30", "python-multipart>=0.0.20", "ruamel.yaml>=0.18"]
+dev = [
+    "pytest>=7.0.0",
+    "pytest-cov>=4.0.0",
+    "pytest-asyncio>=0.21.0",
+    "ruff>=0.6.0",
+    "mypy>=1.10.0",
+]
+
+[project.scripts]
+terminator = "terminator.cli.commands:cli"
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src/terminator/**/*.py",
+    "/src/terminator/subscriptions.html",
+    "/README.md",
+    "/LICENSE",
+    "/pyproject.toml",
+    "/docs/architecture.md",
+    "/docs/integration.docx",
+    "/docs/integration.md",
+    "/docs/interfaces.md",
+    "/profiles/_mock_assets/mock_cafe/订单记录_202606.xlsx",
+    "/profiles/_mock_assets/mock_cafe_history.xlsx",
+    "/profiles/_mock_assets/mock_gameops/事件记录_202606.xlsx",
+    "/profiles/_mock_assets/mock_gameops_history.xlsx",
+    "/profiles/_mock_assets/mock_library/借阅记录_202606.xlsx",
+    "/profiles/_mock_assets/mock_library_history.xlsx",
+    "/profiles/mock_cafe/data.yaml",
+    "/profiles/mock_cafe/metrics.yaml",
+    "/profiles/mock_cafe/render.yaml",
+    "/profiles/mock_cafe/report.yaml",
+    "/profiles/mock_compat193/data.yaml",
+    "/profiles/mock_compat193/metrics.yaml",
+    "/profiles/mock_compat193/render.yaml",
+    "/profiles/mock_compat193/report.yaml",
+    "/profiles/mock_e2e_340/data.yaml",
+    "/profiles/mock_e2e_340/metrics.yaml",
+    "/profiles/mock_e2e_340/render.yaml",
+    "/profiles/mock_e2e_340/report.yaml",
+    "/profiles/mock_e2e_342/data.yaml",
+    "/profiles/mock_e2e_342/metrics.yaml",
+    "/profiles/mock_e2e_342/render.yaml",
+    "/profiles/mock_e2e_342/report.yaml",
+    "/profiles/mock_e2e_funnel/data.yaml",
+    "/profiles/mock_e2e_funnel/metrics.yaml",
+    "/profiles/mock_e2e_funnel/render.yaml",
+    "/profiles/mock_e2e_funnel/report.yaml",
+    "/profiles/mock_e2e_newmods/data.yaml",
+    "/profiles/mock_e2e_newmods/metrics.yaml",
+    "/profiles/mock_e2e_newmods/render.yaml",
+    "/profiles/mock_e2e_newmods/report.yaml",
+    "/profiles/mock_gameops/data.yaml",
+    "/profiles/mock_gameops/metrics.yaml",
+    "/profiles/mock_gameops/render.yaml",
+    "/profiles/mock_gameops/report.yaml",
+    "/profiles/mock_library/data.yaml",
+    "/profiles/mock_library/metrics.yaml",
+    "/profiles/mock_library/render.yaml",
+    "/profiles/mock_library/report.yaml",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/terminator"]
+only-packages = true
+
+[tool.hatch.build.targets.wheel.force-include]
+"docs/architecture.md" = "terminator/docs/architecture.md"
+"docs/integration.docx" = "terminator/docs/integration.docx"
+"docs/integration.md" = "terminator/docs/integration.md"
+"docs/interfaces.md" = "terminator/docs/interfaces.md"
+"profiles/_mock_assets/mock_cafe/订单记录_202606.xlsx" = "terminator/profiles/_mock_assets/mock_cafe/订单记录_202606.xlsx"
+"profiles/_mock_assets/mock_cafe_history.xlsx" = "terminator/profiles/_mock_assets/mock_cafe_history.xlsx"
+"profiles/_mock_assets/mock_gameops/事件记录_202606.xlsx" = "terminator/profiles/_mock_assets/mock_gameops/事件记录_202606.xlsx"
+"profiles/_mock_assets/mock_gameops_history.xlsx" = "terminator/profiles/_mock_assets/mock_gameops_history.xlsx"
+"profiles/_mock_assets/mock_library/借阅记录_202606.xlsx" = "terminator/profiles/_mock_assets/mock_library/借阅记录_202606.xlsx"
+"profiles/_mock_assets/mock_library_history.xlsx" = "terminator/profiles/_mock_assets/mock_library_history.xlsx"
+"profiles/mock_cafe/data.yaml" = "terminator/profiles/mock_cafe/data.yaml"
+"profiles/mock_cafe/metrics.yaml" = "terminator/profiles/mock_cafe/metrics.yaml"
+"profiles/mock_cafe/render.yaml" = "terminator/profiles/mock_cafe/render.yaml"
+"profiles/mock_cafe/report.yaml" = "terminator/profiles/mock_cafe/report.yaml"
+"profiles/mock_compat193/data.yaml" = "terminator/profiles/mock_compat193/data.yaml"
+"profiles/mock_compat193/metrics.yaml" = "terminator/profiles/mock_compat193/metrics.yaml"
+"profiles/mock_compat193/render.yaml" = "terminator/profiles/mock_compat193/render.yaml"
+"profiles/mock_compat193/report.yaml" = "terminator/profiles/mock_compat193/report.yaml"
+"profiles/mock_e2e_340/data.yaml" = "terminator/profiles/mock_e2e_340/data.yaml"
+"profiles/mock_e2e_340/metrics.yaml" = "terminator/profiles/mock_e2e_340/metrics.yaml"
+"profiles/mock_e2e_340/render.yaml" = "terminator/profiles/mock_e2e_340/render.yaml"
+"profiles/mock_e2e_340/report.yaml" = "terminator/profiles/mock_e2e_340/report.yaml"
+"profiles/mock_e2e_342/data.yaml" = "terminator/profiles/mock_e2e_342/data.yaml"
+"profiles/mock_e2e_342/metrics.yaml" = "terminator/profiles/mock_e2e_342/metrics.yaml"
+"profiles/mock_e2e_342/render.yaml" = "terminator/profiles/mock_e2e_342/render.yaml"
+"profiles/mock_e2e_342/report.yaml" = "terminator/profiles/mock_e2e_342/report.yaml"
+"profiles/mock_e2e_funnel/data.yaml" = "terminator/profiles/mock_e2e_funnel/data.yaml"
+"profiles/mock_e2e_funnel/metrics.yaml" = "terminator/profiles/mock_e2e_funnel/metrics.yaml"
+"profiles/mock_e2e_funnel/render.yaml" = "terminator/profiles/mock_e2e_funnel/render.yaml"
+"profiles/mock_e2e_funnel/report.yaml" = "terminator/profiles/mock_e2e_funnel/report.yaml"
+"profiles/mock_e2e_newmods/data.yaml" = "terminator/profiles/mock_e2e_newmods/data.yaml"
+"profiles/mock_e2e_newmods/metrics.yaml" = "terminator/profiles/mock_e2e_newmods/metrics.yaml"
+"profiles/mock_e2e_newmods/render.yaml" = "terminator/profiles/mock_e2e_newmods/render.yaml"
+"profiles/mock_e2e_newmods/report.yaml" = "terminator/profiles/mock_e2e_newmods/report.yaml"
+"profiles/mock_gameops/data.yaml" = "terminator/profiles/mock_gameops/data.yaml"
+"profiles/mock_gameops/metrics.yaml" = "terminator/profiles/mock_gameops/metrics.yaml"
+"profiles/mock_gameops/render.yaml" = "terminator/profiles/mock_gameops/render.yaml"
+"profiles/mock_gameops/report.yaml" = "terminator/profiles/mock_gameops/report.yaml"
+"profiles/mock_library/data.yaml" = "terminator/profiles/mock_library/data.yaml"
+"profiles/mock_library/metrics.yaml" = "terminator/profiles/mock_library/metrics.yaml"
+"profiles/mock_library/render.yaml" = "terminator/profiles/mock_library/render.yaml"
+"profiles/mock_library/report.yaml" = "terminator/profiles/mock_library/report.yaml"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-v --tb=short"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 110
+extend-exclude = [
+    "src/terminator/analysis/metrics",
+    "tools",
+    ".ga",
+    "outputs",
+    "logs",
+    "docs",
+]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP", "B"]
+ignore = ["E501", "E741", "B008", "UP031"]
+
+[tool.mypy]
+python_version = "3.12"
+exclude = ["src/terminator/analysis/metrics"]
+ignore_missing_imports = true
+check_untyped_defs = false
+disallow_untyped_defs = false
+warn_unused_ignores = true

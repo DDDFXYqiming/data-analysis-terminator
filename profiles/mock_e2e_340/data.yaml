@@ -1,0 +1,8 @@
+# #340 验收专用（虚构）。不指向任何真实索引，指标全部走上游行。
+adapter: excel
+es_index: mock_e2e_340
+target_month: '202606'
+date_field: loan_date
+month_field: loan_month
+labeled_result: profiles/_mock_assets/mock_library
+input_glob: '*_202606.xlsx'

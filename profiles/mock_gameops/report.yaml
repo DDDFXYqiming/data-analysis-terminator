@@ -1,0 +1,159 @@
+title: 星尘远征运营月报（虚构测试）
+outputs:
+  markdown:
+  - chapter: overview
+    filename: mock_gameops_overview.md
+    key: overview_md
+  - chapter: orgs
+    filename: mock_gameops_orgs.md
+    key: orgs_md
+  - chapter: content
+    filename: mock_gameops_content.md
+    key: content_md
+  - chapter: quality
+    filename: mock_gameops_quality.md
+    key: quality_md
+  html:
+  - chapter: null
+    filename: mock_gameops.html
+    key: index
+chapters:
+- id: summary
+  number: 0
+  title: 摘要
+  sections:
+  - id: summary
+    title: 本期摘要
+    renderer: table_section
+    metrics:
+    - game_summary
+- id: overview
+  number: 1
+  title: 一、总量与趋势
+  sections:
+  - id: total
+    title: 1.1 在线人次总量概览
+    renderer: table_section
+    metrics:
+    - game_total
+    - game_date_range
+    - game_month_stats
+  - id: trend
+    title: 1.2 月度趋势
+    renderer: table_section
+    metrics:
+    - game_month_trend
+    - game_monthly_compare
+  - id: trend_group
+    title: 1.3 服务器月度对比
+    renderer: table_section
+    metrics:
+    - game_month_grouped
+    - game_trend_grouped
+- id: orgs
+  number: 2
+  title: 二、服务器与人群
+  sections:
+  - id: org_rank
+    title: 2.1 服务器排行
+    renderer: table_section
+    metrics:
+    - game_org_dist
+    - game_org_scale
+  - id: org_detail
+    title: 2.2 服务器×玩法类型构成
+    renderer: table_section
+    metrics:
+    - game_org_nested
+    - game_org_catalog
+  - id: low_volume
+    title: 2.3 低活跃服务器
+    renderer: table_section
+    metrics:
+    - game_low_volume
+  - id: records
+    title: 2.4 明细样本
+    renderer: table_section
+    metrics:
+    - game_records
+- id: content
+  number: 3
+  title: 三、玩法类型与时段
+  sections:
+  - id: category
+    title: 3.1 玩法类型结构
+    renderer: table_section
+    metrics:
+    - game_category_dist
+    - game_category_classified
+  - id: category_two
+    title: 3.2 二级难度档
+    renderer: table_section
+    metrics:
+    - game_category_two
+    - game_category_nested
+  - id: top_hits
+    title: 3.3 玩法类型代表样本
+    renderer: table_section
+    metrics:
+    - game_top_hits
+  - id: hours
+    title: 3.4 时段分布
+    renderer: table_section
+    metrics:
+    - game_hour_dist
+    - game_hour_nested
+  - id: period
+    title: 3.5 时段品质
+    renderer: table_section
+    metrics:
+    - game_period_quality
+    - game_over24
+- id: quality
+  number: 4
+  title: 四、服务与异常
+  sections:
+  - id: duration
+    title: 4.1 在线时长（分钟）
+    renderer: table_section
+    metrics:
+    - game_duration_stats
+    - game_duration_range
+  - id: satisf
+    title: 4.2 满意度
+    renderer: table_section
+    metrics:
+    - game_satisf_dist
+    - game_satisf_nested
+  - id: bad
+    title: 4.3 问题类型
+    renderer: table_section
+    metrics:
+    - game_bad_dist
+    - game_cross_quality
+    - game_matrix
+  - id: history
+    title: 4.4 重复与历史
+    renderer: table_section
+    metrics:
+    - game_duplicates
+    - game_history_compare
+  - id: anomaly
+    title: 4.5 异常预警
+    renderer: table_section
+    metrics:
+    - game_anomaly_board
+    - game_anomaly_region
+    - game_anomaly_warning
+    - game_sliding_window
+  - id: counts
+    title: 4.6 计数与清单
+    renderer: table_section
+    metrics:
+    - game_count_bad
+    - game_count_good
+    - game_filters
+    - game_checklist
+    - game_issues
+    - game_emotion
+    - game_theme_coverage

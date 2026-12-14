@@ -1,0 +1,23 @@
+# issue #193 兼容性验证档案的章节层。字段名按 load_report_spec：
+# 章节/小节都用 `id`；块定义在 render.yaml 的 content_templates.sections 里。
+title: 兼容模块验证（虚构样例）
+outputs:
+  markdown:
+  - chapter: compat
+    filename: mock_compat193.md
+    key: compat_md
+chapters:
+- id: compat
+  number: 1
+  title: 兼容模块
+  sections:
+  - id: compat_tables
+    title: 兼容模块的结果
+    renderer: table_section
+    # province_flags 的依赖由 inputs 声明，执行顺序会自动排在上游之后；
+    # 这里把上游也列出来，是为了让它们的结果独立可见（便于对照）。
+    metrics: [c193_province_month, c193_l2_series, c193_group_share, c193_cross_four,
+              c193_branch_terms, c193_branch_overdue, c193_province_flags,
+              # 章节摘要必须被引用才会被调度 —— 没引用就是「未执行项」，
+              # 这正好是 issue 里描述的行为，不是 bug。
+              c193_chapter_summary]

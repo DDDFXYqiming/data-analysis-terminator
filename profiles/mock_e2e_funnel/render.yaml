@@ -1,0 +1,49 @@
+# #338 / #339 端到端验收（虚构）：两张表。
+theme:
+  name: mock_e2e_funnel
+  primary_color: "#7c3aed"
+  font_family: 微软雅黑
+components: []
+content_templates:
+  report_title: 漏斗与留存验收（虚构）
+  chapter_guides:
+    summary: 本期概览（虚构测试数据）。
+    detail: 漏斗与留存明细。
+  chapter_summaries:
+    summary:
+    - metric: e2e_funnel
+      text: 首步 {entity_count} 人，最终转化率 {final_rate}%
+    - metric: e2e_cohort
+      text: 共 {cohort_count} 个同期群，覆盖 {entity_count} 人
+  sections:
+    summary_sec:
+      renderer: table_section
+      blocks:
+      - type: text
+        text: "本报告全部为虚构测试数据，用于验证 #338 与 #339。"
+    detail_sec:
+      renderer: table_section
+      blocks:
+      - type: table
+        metric: e2e_funnel
+        rows: rows
+        title: 有序转化漏斗
+        columns:
+        - {key: step, label: 步骤}
+        - {key: count, label: 人数}
+        - {key: dropped, label: 流失}
+        - {key: drop_rate, label: 逐步转化率}
+        - {key: cumulative_rate, label: 累计转化率}
+        numeric_columns: [count, dropped, drop_rate, cumulative_rate]
+      - type: table
+        metric: e2e_cohort
+        rows: rows
+        title: 同期群留存
+        columns:
+        - {key: cohort, label: 入组期}
+        - {key: age, label: 期龄}
+        - {key: cohort_size, label: 组人数}
+        - {key: retained, label: 回访}
+        - {key: retention_rate, label: 留存率}
+        - {key: observation_status, label: 观察状态}
+        numeric_columns: [age, cohort_size, retained, retention_rate]

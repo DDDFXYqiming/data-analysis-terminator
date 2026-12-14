@@ -1,0 +1,8 @@
+# #338 / #339 验收专用（虚构）。指标全部吃配置里的行，不查 ES。
+adapter: excel
+es_index: mock_e2e_funnel
+target_month: "202606"
+date_field: loan_date
+month_field: loan_month
+labeled_result: profiles/_mock_assets/mock_library
+input_glob: "*_202606.xlsx"

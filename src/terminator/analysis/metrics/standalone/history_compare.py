@@ -1,0 +1,255 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from terminator.config.schema import MetricDefinition
+
+
+class Module:
+    module = "history_compare"
+    PARAM_KEYS = (
+        "source_columns",
+        "source_sheet",
+        "content_field",
+        "limit",
+        "object_field",
+        "phrase_field",
+        "province_field",
+        "province_scope",
+        "source_path",
+        "status_labels",
+        "theme_field",
+        "top_count",
+    )
+
+    def _load_rows(self, path: Path, phrase_field: str, *, sheet_name: str) -> list[dict[str, str]]:
+        import openpyxl
+
+        book = openpyxl.load_workbook(path, read_only=True, data_only=True)
+        try:
+            sheet = book[sheet_name] if sheet_name else book.active
+            values = list(sheet.iter_rows(values_only=True))
+        finally:
+            book.close()
+        if not values:
+            return []
+        header = [str(value or "").strip() for value in values[0]]
+        rows = []
+        for line in values[1:]:
+            record = {header[i]: str(value or "").strip() for i, value in enumerate(line) if i < len(header)}
+            if record.get(phrase_field):
+                rows.append(record)
+        return rows
+
+    def _rows(self, definition: MetricDefinition) -> tuple[Path | None, list[dict[str, str]]]:
+        params = definition.params
+        path = Path(definition.text_param("source_path"))
+        if not path.is_file():
+            return None, []
+        rows = self._load_rows(
+            path, str(params.get("phrase_field", "匹配短语")), sheet_name=definition.text_param("source_sheet")
+        )
+
+        columns = {
+            "year": "年份", "category": "分类", "problem": "问题内容",
+            "province": "区域", "resolved": "上期是否已解决",
+            **definition.map_param("source_columns"),
+        }
+        for row in rows:
+            row.update({key: row.get(header, "") for key, header in columns.items()})
+        return path, rows
+
+    def _clause(self, phrase: str, content_field: str, theme_field: str, object_field: str) -> list[dict[str, Any]]:
+        return [
+            {"match_phrase": {content_field: phrase}},
+            {"term": {theme_field: phrase}},
+            {"term": {object_field: phrase}},
+        ]
+
+    @staticmethod
+    def _province_counts(rows: list[dict[str, Any]]) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for row in rows:
+            for name in str(row.get("province") or "").split():
+                if name:
+                    counts[name] = counts.get(name, 0) + 1
+        return counts
+
+    def build_query(self, definition: MetricDefinition, context: dict[str, Any]) -> dict[str, Any] | None:
+        params = definition.params
+        _, rows = self._rows(definition)
+        if not rows:
+            return None
+        content_field = str(params.get("content_field", "content"))
+        theme_field = str(params.get("theme_field", "topic"))
+        object_field = definition.text_param("object_field").strip()
+        province_field = str(params.get("province_field", "region"))
+        phrase_field = str(params.get("phrase_field", "匹配短语"))
+        if not object_field:
+            # 旧配置只认正文包含短语，主题必须同时命中正文，不扩大匹配范围。
+            filters = {}
+            for index, row in enumerate(rows):
+                phrase = row.get(phrase_field, "")
+                wildcard = {"wildcard": {content_field: {"value": "*%s*" % phrase, "case_insensitive": True}}}
+                key = "h%03d" % index
+                filters[key] = wildcard
+                filters[key + "_p"] = {"bool": {"filter": [wildcard, {"term": {province_field: row.get("province", "")}}]}}
+                filters[key + "_t"] = {"bool": {"filter": [wildcard, {"term": {theme_field: phrase}}]}}
+            return {
+                "size": 0,
+                "track_total_hits": True,
+                "query": {"bool": {
+                    "filter": [context.get("query") or {"match_all": {}}],
+                    "should": [value for value in filters.values() if "wildcard" in value],
+                    "minimum_should_match": 1,
+                }},
+                "aggs": {"history": {"filters": {"filters": filters}}},
+            }
+        phrases = list(dict.fromkeys(row[phrase_field] for row in rows))
+        phrase_filters: dict[str, Any] = {}
+        province_filters: dict[str, Any] = {}
+        for index, phrase in enumerate(phrases):
+            phrase_filters["p%03d" % index] = {"match_phrase": {content_field: phrase}}
+        for index, row in enumerate(rows):
+            province = row.get("province", "").split()
+            if not province:
+                continue
+            province_filters["r%03d" % index] = {
+                "bool": {
+                    "filter": [
+                        {"match_phrase": {content_field: row.get(phrase_field, "")}},
+                        {"term": {province_field: province[0]}},
+                    ]
+                }
+            }
+        should = [clause for phrase in phrases for clause in self._clause(phrase, content_field, theme_field, object_field)]
+        return {
+            "size": 0,
+            "track_total_hits": True,
+            "query": {"bool": {
+                "filter": [context.get("query") or {"match_all": {}}],
+                "should": should, "minimum_should_match": 1,
+            }},
+            "aggs": {
+                "history_phrase": {"filters": {"filters": phrase_filters}},
+                **({"history_province": {"filters": {"filters": province_filters}}} if province_filters else {}),
+                "history_theme": {"terms": {"field": theme_field, "size": max(64, len(phrases)), "include": phrases}},
+                "history_object": {"terms": {"field": object_field, "size": max(64, len(phrases)), "include": phrases}},
+            },
+        }
+
+    def normalize(self, definition: MetricDefinition, response: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
+        params = definition.params
+        path, rows = self._rows(definition)
+        if not rows:
+            return {
+                "id": definition.id,
+                "rows": [],
+                "all_rows": [],
+                "top_rows": [],
+                "total_items": 0,
+                "active_items": 0,
+                "absent_items": 0,
+                "unresolved_active": 0,
+                "resolved_active": 0,
+                "top_provinces": "",
+                "total_matches": 0,
+                "phrase_rows": [], "matched_volume": 0,
+                "text_active_items": 0, "theme_active_items": 0, "object_active_items": 0,
+                "available": False,
+                "source_path": str(path or ""),
+                "data_gap": "历史问题清单未随本期资料提供，待补充后自动对照。",
+            }
+        phrase_field = str(params.get("phrase_field", "匹配短语"))
+        phrases = list(dict.fromkeys(row[phrase_field] for row in rows))
+        aggs = response.get("aggregations") or {}
+        legacy = not definition.text_param("object_field").strip()
+        legacy_buckets = (aggs.get("history") or {}).get("buckets") or {}
+        phrase_buckets = (aggs.get("history_phrase") or {}).get("buckets") or {}
+        province_buckets = (aggs.get("history_province") or {}).get("buckets") or {}
+        theme_counts = {str(item.get("key")): int(item.get("doc_count") or 0) for item in (aggs.get("history_theme") or {}).get("buckets") or []}
+        object_counts = {str(item.get("key")): int(item.get("doc_count") or 0) for item in (aggs.get("history_object") or {}).get("buckets") or []}
+        labels = dict(params.get("status_labels") or {})
+        active_label = str(labels.get("active") or "本期仍发生")
+        absent_label = str(labels.get("absent") or "本期未出现")
+        theme_label = str(labels.get("theme_hit") or "主题命中")
+        text_label = str(labels.get("text_hit") or "正文命中")
+        object_label = str(labels.get("object_hit") or "业务对象命中")
+        limit = int(params.get("limit", 200))
+        phrase_index = {phrase: index for index, phrase in enumerate(phrases)}
+        items = []
+        for index, row in enumerate(rows):
+            phrase = row.get(phrase_field, "")
+            phrase_count = int(((phrase_buckets.get("p%03d" % phrase_index.get(phrase, -1)) or {}).get("doc_count")) or 0)
+            province_count = int(((province_buckets.get("r%03d" % index) or {}).get("doc_count")) or 0)
+            theme_count = int(theme_counts.get(phrase, 0))
+            object_count = int(object_counts.get(phrase, 0))
+            if legacy:
+                key = "h%03d" % index
+                phrase_count = int(legacy_buckets.get(key, {}).get("doc_count", 0))
+                province_count = int(legacy_buckets.get(key + "_p", {}).get("doc_count", 0))
+                theme_count = int(legacy_buckets.get(key + "_t", {}).get("doc_count", 0))
+            # 新配置按命中通道加总。total_matches 单独给出不重复的文档数。
+            total = phrase_count if legacy else phrase_count + theme_count + object_count
+            matched = []
+            if phrase_count and not (legacy and theme_count):
+                matched.append(text_label)
+            if theme_count:
+                matched.append(theme_label)
+            if object_count:
+                matched.append(object_label)
+            items.append({
+                "year": row.get("year", ""),
+                "category": row.get("category", ""),
+                "problem": row.get("problem", ""),
+                "phrase": phrase,
+                "province": row.get("province", ""),
+                "history_resolved": row.get("resolved", ""),
+                "count": total,
+                "phrase_count": phrase_count,
+                "province_count": province_count,
+                "theme_count": theme_count,
+                "object_count": object_count,
+                "current_status": active_label if total else absent_label,
+                "match_type": "、".join(matched),
+            })
+        active_rows = sorted(
+            (row for row in items if row["count"]),
+            key=lambda row: (-row["count"], "" if legacy else row["phrase"]),
+        )
+        phrase_rows: dict[str, dict[str, Any]] = {}
+        for item in items:
+            bucket = phrase_rows.setdefault(item["phrase"], {"phrase": item["phrase"], "count": item["count"], "theme_count": item["theme_count"], "phrase_count": item["phrase_count"], "object_count": item["object_count"], "items": 0, "years": []})
+            bucket["items"] += 1
+            if item["year"] not in bucket["years"]:
+                bucket["years"].append(item["year"])
+        ordered_phrases = sorted(phrase_rows.values(), key=lambda item: (-item["count"], item["phrase"]))
+        unresolved = [item for item in active_rows if item["history_resolved"] == "否"]
+        resolved_active = [item for item in active_rows if item["history_resolved"] == "是"]
+        hits_total = (response.get("hits") or {}).get("total") or 0
+        total_matches = int(hits_total.get("value") if isinstance(hits_total, dict) else hits_total)
+        return {
+            "id": definition.id,
+            "rows": active_rows[:limit],
+            "all_rows": items if legacy else sorted(items, key=lambda item: (-item["count"], item["phrase"])),
+            "total_items": len(items),
+            "active_items": len(active_rows),
+            "absent_items": len(items) - len(active_rows),
+            "unresolved_active": len(unresolved),
+            "resolved_active": len(resolved_active),
+            "top_rows": active_rows[: int(params.get("top_count", 10))],
+            "top_provinces": "、".join(sorted({row["province"] for row in active_rows if row["province"]})[:12]) if legacy else "、".join(
+                name for name, _ in sorted(
+                    self._province_counts(active_rows).items(), key=lambda pair: (-pair[1], pair[0])
+                )[:8]
+            ),
+            "total_matches": total_matches,
+            "text_active_items": len([item for item in items if item["phrase_count"]]),
+            "theme_active_items": len([item for item in items if item["theme_count"]]),
+            "object_active_items": len([item for item in items if item["object_count"]]),
+            "matched_volume": sum(item["count"] for item in active_rows),
+            "phrase_rows": ordered_phrases,
+            "available": True,
+            "source_path": str(path),
+        }

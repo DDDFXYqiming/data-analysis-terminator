@@ -1,0 +1,31 @@
+from __future__ import annotations
+from typing import Any
+from terminator.config.schema import MetricDefinition
+
+
+class Module:
+    module = "date_histogram"
+    PARAM_KEYS = (
+        "calendar_interval",
+        "field",
+    )
+
+    def build_query(self, definition: MetricDefinition, context: dict[str, Any]) -> dict[str, Any]:
+        field = str(definition.params.get("field", "timestamp"))
+        interval = str(definition.params.get("calendar_interval", "day"))
+        return {
+            "size": 0,
+            "query": dict(context.get("query") or {"match_all": {}}),
+            "aggs": {
+                definition.id: {
+                    "date_histogram": {"field": field, "calendar_interval": interval, "format": "yyyy-MM-dd"}
+                }
+            },
+        }
+
+    def normalize(self, definition: MetricDefinition, response: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
+        aggs = response.get("aggregations", {})
+        buckets = aggs.get(definition.id, {}).get("buckets", [])
+        points = [{"key": b.get("key_as_string", b["key"]), "count": b["doc_count"]} for b in buckets]
+        return {"id": definition.id, "points": points, "buckets": buckets}
+

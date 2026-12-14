@@ -1,0 +1,899 @@
+from __future__ import annotations
+
+import re
+
+from typing import Any
+
+from terminator.render.renderers_core import _escape_table, _find_metric_result
+
+
+class TableNumbering:
+
+    def __init__(self, config: dict[str, Any] | None = None) -> None:
+        config = config if isinstance(config, dict) else {}
+        self.enabled = bool(config.get("enabled"))
+        self.table_prefix = str(config.get("table_prefix") or "表")
+        self.figure_prefix = str(config.get("figure_prefix") or "图")
+        self.by_chapter = bool(config.get("by_chapter", True))
+        self.chapter = 0
+        self.collect_only = False
+        self.registry: dict[tuple, str] = {}
+        self._table_index = 0
+        self._figure_index = 0
+
+    def begin_chapter(self, number: Any) -> None:
+        """换章：重置章号并清零章内计数。跨章不串号靠的就是这里。"""
+        try:
+            self.chapter = int(number or 0)
+        except (TypeError, ValueError):
+            self.chapter = 0
+        self.rewind()
+
+    def rewind(self) -> None:
+        self._table_index = 0
+        self._figure_index = 0
+
+    def label(self, kind: str, title: Any = "") -> str:
+        """生成一个编号并登记，返回可显示的全称（如「表 3-2」）。"""
+        if kind == "figure":
+            self._figure_index += 1
+            index = self._figure_index
+            prefix = self.figure_prefix
+        else:
+            self._table_index += 1
+            index = self._table_index
+            prefix = self.table_prefix
+        number = f"{self.chapter or 1}-{index}" if self.by_chapter else str(index)
+        label = f"{prefix} {number}"
+        if title:
+            key = (self.chapter, kind, str(title))
+            # 同名标题只认第一个 —— 后面出现同名的表不该覆盖前面的编号，
+            # 否则正文里「见表 X」会指到最后一个同名的东西上
+            self.registry.setdefault(key, label)
+        return label
+
+    def reference(self, kind: str, title: str) -> str:
+        """按标题反查编号。查不到返回空串，调用方保持原占位符。"""
+        return self.registry.get((self.chapter, kind, str(title or "")), "")
+
+
+def _number_only(label: str) -> str:
+    return label.split(" ", 1)[1] if " " in label else label
+
+
+# `{table_ref: 标题}` / `{figure_no: 标题}`；允许双花括号（模板转义写法）
+_REF_RE = re.compile(
+    r"\{\{(table|figure)_(ref|no)\s*:\s*([^{}]+?)\s*\}\}|\{(table|figure)_(ref|no)\s*:\s*([^{}]+?)\s*\}"
+)
+
+
+def _apply_refs(text: str, numbering: TableNumbering | None) -> str:
+    """把正文里的编号引用替换成真实编号。
+
+    `_ref` 出全称（「表 3-2」），`_no` 只出号（「3-2」）——
+    有些句子写「见 3-2」不重复「表」字。
+
+    **查不到就原样留着**，不输出空串：空串会让句子读起来少一截，
+    而原样留着至少能一眼看出「这里配错了」。
+    """
+    if numbering is None or not numbering.enabled or numbering.collect_only:
+        return text
+    if "{" not in str(text):
+        return text
+
+    def repl(match: re.Match) -> str:
+        kind = "figure" if (match.group(1) or match.group(4)) == "figure" else "table"
+        mode = match.group(2) or match.group(5)
+        title = match.group(3) or match.group(6)
+        label = numbering.reference(kind, title)
+        if not label:
+            return match.group(0)
+        return _number_only(label) if mode == "no" else label
+
+    return _REF_RE.sub(repl, str(text))
+
+
+# 会产出表格的块类型。列注只对这些有意义 —— 给 summary/text/chart 块
+# 加「列名=说明」是在解释一个不存在的表格。
+#
+# `chart` 不在里面：图表的「列」是图例/轴，不是表格列，列注用不上。
+_NOTE_KINDS = frozenset({"table", "ranked", "stats", "pairs", "pairs_long",
+                         "matrix", "filters", "fields", "catalog", "count"})
+
+
+def table_labels(lines: list[str]) -> list[str]:
+    for index, line in enumerate(lines):
+        if not line.startswith("|"):
+            continue
+        separator = lines[index + 1] if index + 1 < len(lines) else ""
+        if separator.startswith("|") and set(
+            separator.replace("|", "").replace(" ", "")
+        ) <= set("-:"):
+            return [cell.strip() for cell in line.strip().strip("|").split("|") if cell.strip()]
+    return []
+
+
+def column_note(
+    block: dict[str, Any], notes: dict[str, Any], labels: list[str] | None = None
+) -> str:
+    parts: list[str] = []
+    covered: set[str] = set()
+
+    def add(label: str, text: str) -> None:
+        label = str(label or "").strip()
+        text = str(text or "").strip()
+        if not label or not text or label in covered:
+            return
+        # 去掉句尾标点，最后由统一的 `；` + `。` 收口
+        parts.append(f"{label}={text.rstrip('。；;.')}")
+        covered.add(label)
+
+    for column in block.get("columns") or []:
+        if not isinstance(column, dict):
+            continue
+        key = str(column.get("key") or "")
+        label = str(column.get("label") or key)
+        add(label, column.get("note") or notes.get(key) or notes.get(label) or "")
+
+    block_labels = block.get("labels")
+    if isinstance(block_labels, dict):
+        for value in block_labels.values():
+            name = str(value or "").strip()
+            add(name, notes.get(name) or "")
+
+    for label in labels or []:
+        add(label, notes.get(str(label).strip()) or "")
+
+    if not parts:
+        return ""
+    return "；".join(parts) + "。"
+
+
+def render_block_title(
+    block: dict[str, Any],
+    data: dict[str, Any],
+    numbered: bool = True,
+) -> list[str]:
+    title = str(block.get("title") or "")
+    if not title:
+        return []
+    text = _render_text(title, data)
+    numbering = block.get("_numbering")
+    if numbered and isinstance(numbering, TableNumbering) and numbering.enabled:
+        # 图表块用 figure，其余都算表。这里只判 `kind` 字段，
+        # 因为 `_ranked`/`_ratio` 这些也是表格，只是渲染形状不同。
+        kind = "figure" if str(block.get("kind") or "") == "figure" else "table"
+        return [f"**{numbering.label(kind, title)} {text}**", ""]
+    return [f"**{text}**", ""]
+
+
+def _value(row: Any, key: str) -> Any:
+    current = row
+    for part in key.split("."):
+        if isinstance(current, dict):
+            current = current.get(part)
+        elif isinstance(current, (list, tuple)) and part.isdigit():
+            try:
+                index = int(part)
+            except ValueError:
+                return None
+            current = current[index] if index < len(current) else None
+        else:
+            return None
+    return current
+
+
+def _template_value(data: dict, match: Any) -> str:
+    value = _value(data, match.group(1))
+    if value is None or value == "":
+        return match.group(0)
+    if isinstance(value, bool):
+        return "是" if value else "否"
+    if isinstance(value, int):
+        return _format(value, "int")
+    if isinstance(value, float):
+        return _format(value, "float")
+    # 列表直接 `str()` 会印成 `['高新分馆', '北湖分馆']` —— 那是 Python 的 repr，
+    # 不是中文报告里的句子。按中文顿号连接；元素是数字时照样走格式化。
+    if isinstance(value, (list, tuple)):
+        parts = []
+        for item in value:
+            if isinstance(item, bool):
+                parts.append("是" if item else "否")
+            elif isinstance(item, int):
+                parts.append(_format(item, "int"))
+            elif isinstance(item, float):
+                parts.append(_format(item, "float"))
+            elif item is None or item == "":
+                parts.append("—")
+            else:
+                parts.append(str(item))
+        return "、".join(parts)
+    if isinstance(value, dict):
+        return "、".join("%s %s" % (k, v) for k, v in value.items())
+    return str(value)
+
+
+def _format(value: Any, kind: str) -> str:
+    if value is None or value == "":
+        return "—"
+    try:
+        if kind == "int":
+            return "{:,}".format(int(round(float(value))))
+        if kind == "float":
+            return "{:,.2f}".format(float(value))
+        if kind == "percent":
+            return "%.2f%%" % float(value)
+        if kind == "percent1":
+            return "%.1f%%" % float(value)
+        if kind == "hours":
+            return "{:,.1f}".format(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return _escape_table(value)
+    return _escape_table(value)
+
+
+_PCT_KINDS = frozenset({"pct", "percent", "pct2", "percent2"})
+_PCT1_KINDS = frozenset({"pct1", "percent1"})
+_SIGN_KINDS = frozenset({"signpct", "signpct2"})
+_WAN_KINDS = frozenset({"wan", "w"})
+
+
+def format_scalar(value: float, kind: str) -> str:
+    number = float(value)
+    if kind in _WAN_KINDS:
+        # 中文报告里「万」是个量级词，不是单位后缀：不足一万就写原数，
+        # 写成「0.6万」这种反而要读者自己换算回去。
+        if abs(number) >= 10000:
+            return "%.1f万" % (number / 10000.0)
+        return "{:,}".format(int(round(number)))
+    if kind == "share":
+        # `share` 是 0~1 的小数，`pct` 是已经乘过 100 的百分数 ——
+        # 这两个混用会让 61% 印成 6100%，所以分开。
+        return "%.2f%%" % (number * 100)
+    if kind in _PCT_KINDS:
+        return "%.2f%%" % number
+    if kind in _PCT1_KINDS:
+        return "%.1f%%" % number
+    if kind in _SIGN_KINDS:
+        return "%+.2f%%" % number
+    if kind == "dirpct":
+        # 「上升/下降」比一个正负号更贴中文句子的读法：
+        # 「环比-12.34%」要读者自己翻译，「环比下降12.34%」不用。
+        return ("上升%.2f%%" if number >= 0 else "下降%.2f%%") % abs(number)
+    if kind == "pp":
+        return "%+.2fPP" % number
+    if kind == "score":
+        return "%.2f" % number
+    if kind == "hours":
+        return "%.1f" % number
+    if kind == "int":
+        return "{:,}".format(int(round(number)))
+    if kind == "float":
+        return "{:,.2f}".format(number)
+    return ""
+
+
+def _table_fields(rows: list[dict]) -> list[str]:
+    keys: dict[str, None] = {}
+
+    def visit(key: str, value: Any) -> None:
+        if not key.strip():
+            return
+        if isinstance(value, (dict, list)):
+            parts = value.items() if isinstance(value, dict) else enumerate(value)
+            for part, cell in parts:
+                visit(f"{key}.{part}", cell)
+        else:
+            keys[key] = None
+
+    for row in rows:
+        for key, value in row.items():
+            visit(str(key), value)
+    return list(keys)
+
+
+def _table(data: dict[str, Any], block: dict[str, Any]) -> list[str]:
+    key = block.get("rows")
+    if key is None:
+        def row_array(value: Any) -> bool:
+            return isinstance(value, list) and (any(isinstance(r, dict) for r in value) or all(r is None for r in value))
+
+        key = next((k for k in ("items", "rows") if isinstance(data.get(k), dict) or row_array(data.get(k))), None)
+        if key is None:
+            key = next((k for k, v in data.items() if row_array(v)), "items")
+    source = _value(data, str(key)) if "." in str(key) else data.get(str(key))
+    if source is None:
+        source = data.get(str(key))
+    if source is None:
+        for fallback in ("rows", "items", "points"):
+            if isinstance(data.get(fallback), (list, dict)):
+                source = data.get(fallback)
+                break
+    if isinstance(source, dict):
+        rows = [{"key": k, "count": v} for k, v in source.items()]
+    else:
+        rows = [r for r in source if isinstance(r, dict)] if isinstance(source, list) else []
+    raw = block.get("columns", [])
+    if isinstance(raw, list) and not raw:
+        columns = [{"key": k} for k in _table_fields(rows)]
+    else:
+        columns = [c for c in raw if isinstance(c, dict) and isinstance(c.get("key"), str)
+                   and c["key"].strip()] if isinstance(raw, list) else []
+    rows = rows[: int(block.get("limit", 200))]
+    lines: list[str] = []
+    lines.extend(render_block_title(block, data))
+    if not rows or not columns:
+        lines.extend([str(block.get("empty_text", "暂无数据。")), ""])
+        return lines
+    lines.append("| " + " | ".join(_escape_table(column["key"] if column.get("label") is None else column["label"]) for column in columns) + " |")
+    lines.append("| " + " | ".join("---:" if column.get("format") not in (None, "text") else "---" for column in columns) + " |")
+    for row in rows:
+        cells = []
+        for column in columns:
+            key = column["key"]
+            value = row[key] if key in row else _value(row, key)
+            if column.get("threshold") is not None:
+                try:
+                    hit = float(value) < float(column["threshold"])
+                except (TypeError, ValueError, OverflowError):
+                    hit = False
+                value = (
+                    str(column.get("threshold_text", "低于阈值"))
+                    if hit
+                    else column.get("threshold_ok_text")
+                )
+            elif column.get("truncate") and value is not None:
+                text = str(value).replace("|", "｜")
+                try:
+                    limit = int(column["truncate"])
+                except (TypeError, ValueError, OverflowError):
+                    limit = len(text)
+                if len(text) > limit:
+                    value = text[: max(limit - 1, 1)].rstrip("，。、；：,.;:") + "…"
+                else:
+                    value = text
+            cells.append(_format(value, str(column.get("format", "text"))))
+        lines.append("| " + " | ".join(cells) + " |")
+    lines.append("")
+    return lines
+
+
+def _ranked(data: dict[str, Any], block: dict[str, Any]) -> list[str]:
+    key = str(block.get("rows", ""))
+    rows = data.get(key) if key else None
+    if rows is None:
+        rows = data.get("items") or data.get("points") or []
+    lines: list[str] = []
+    # 标题（含编号）先输出，再判空。
+    #
+    # 反过来会让空表连编号一起吞掉：不只是「这张表没号」，而是计数器少走
+    # 一格，后面所有表**整体往前错位**。用户看到「表 3-5」后面直接跳「表 3-7」
+    # 会以为是排版坏了，实际是这里提前 return。
+    lines.extend(render_block_title(block, data))
+    if not rows:
+        lines.extend([str(block.get("empty_text", "暂无数据。")), ""])
+        return lines
+    total = sum(int(row.get("count") or 0) for row in rows) or 1
+    name_label = str(block.get("name_label") or "名称")
+    count_label = _escape_table(str(block.get("count_label") or "数量"))
+    show_rank = bool(block.get("show_rank", True))
+    if show_rank:
+        lines.append("| 排名 | %s | %s | 占比 |" % (name_label, count_label))
+        lines.append("| ---: | --- | ---: | ---: |")
+    else:
+        lines.append("| %s | %s | 占比 |" % (name_label, count_label))
+        lines.append("| --- | ---: | ---: |")
+    key_labels = block.get("key_labels") or {}
+    for index, row in enumerate(list(rows)[: int(block.get("limit", 15))], 1):
+        count = int(row.get("count") or 0)
+        cells = ["%d" % index] if show_rank else []
+        name = row.get("key")
+        name = "" if name is None else str(name)
+        cells.extend([_escape_table(key_labels.get(name, name)), "{:,}".format(count), "%.2f%%" % (count / total * 100)])
+        lines.append("| %s |" % " | ".join(cells))
+    lines.append("")
+    return lines
+
+
+def _ratio(data: dict[str, Any], block: dict[str, Any]) -> list[str]:
+    total = data.get("doc_count", data.get("total", data.get("value")))
+    lines = ["| 指标 | 数量 |", "| --- | ---: |"]
+    lines.append("| %s | %s |" % (_escape_table(block.get("label", "计数")), "{:,}".format(int(total or 0))))
+    lines.append("")
+    return lines
+
+
+def _stats(data: dict[str, Any], block: dict[str, Any]) -> list[str]:
+    stats = data.get("stats") or {}
+    percentiles = data.get("percentiles") or {}
+    labels = block.get("labels") or {}
+    lines: list[str] = []
+    lines.extend(render_block_title(block, data))
+    lines.extend(["| 指标 | 数值 |", "| --- | ---: |"])
+    for label, key in ((block.get("count_label", "数量"), "count"), ("平均值", "avg"), ("中位数(P50)", "50.0"), ("P95", "95.0"), ("最大值", "max")):
+        if key in stats or key in percentiles:
+            value = stats.get(key, percentiles.get(key))
+            lines.append("| %s | %s |" % (labels.get(key, label), _format(value, "hours" if key != "count" else "int")))
+    lines.append("")
+    return lines
+
+
+def _pairs(data: dict[str, Any], block: dict[str, Any]) -> list[str]:
+    buckets = data.get("buckets") or []
+    sub_name = str(block.get("sub_name", "by_value"))
+    columns = block.get("columns", [])
+    lines: list[str] = []
+    lines.extend(render_block_title(block, data))
+    lines.append("| " + " | ".join(str(column.get("label", "")) for column in columns) + " |")
+    lines.append("| " + " | ".join("---:" if column.get("format") not in (None, "text") else "---" for column in columns) + " |")
+    for bucket in list(buckets)[: int(block.get("limit", 40))]:
+        row: dict[str, Any] = {"key": bucket.get("key", ""), "count": bucket.get("doc_count", 0)}
+        for sub in bucket.get(sub_name, {}).get("buckets", []):
+            row["%s_%s" % (sub_name, sub.get("key"))] = sub.get("doc_count", 0)
+        for column in columns:
+            key = str(column.get("key", ""))
+            if key.startswith(sub_name + "_") and key not in row:
+                row[key] = 0
+        lines.append("| " + " | ".join(_format(row.get(str(column.get("key", ""))), str(column.get("format", "text"))) for column in columns) + " |")
+    lines.append("")
+    return lines
+
+
+def _pairs_long(data: dict[str, Any], block: dict[str, Any]) -> list[str]:
+    buckets = data.get("buckets") or []
+    sub_name = str(block.get("sub_name", "by_value"))
+    outer_limit = int(block.get("outer_limit", 0) or 0)
+    if outer_limit:
+        buckets = list(buckets)[:outer_limit]
+    inner_limit = int(block.get("inner_limit", 0) or 0)
+    lines: list[str] = []
+    lines.extend(render_block_title(block, data))
+    lines.append("| %s | %s | %s | %s |" % (
+        block.get("outer_label", "名称"), block.get("sub_label", "子项"), block.get("count_label", "数量"), block.get("share_label", "组内占比"),
+    ))
+    lines.append("| --- | --- | ---: | ---: |")
+    limit = int(block.get("limit", 60))
+    emitted = 0
+    for bucket in buckets:
+        total = int(bucket.get("doc_count") or 0) or 1
+        subs = list(bucket.get(sub_name, {}).get("buckets", []))
+        if inner_limit:
+            subs = subs[:inner_limit]
+        for sub in subs:
+            count = int(sub.get("doc_count") or 0)
+            lines.append("| %s | %s | %s | %.2f%% |" % (
+                _escape_table(bucket.get("key", "")), _escape_table(sub.get("key", "")),
+                "{:,}".format(count), count / total * 100,
+            ))
+            emitted += 1
+            if emitted >= limit:
+                break
+        if emitted >= limit:
+            break
+    lines.append("")
+    return lines
+
+
+def _filters(data: dict[str, Any], block: dict[str, Any]) -> list[str]:
+    specs = block.get("rows_map") or []
+    if not specs:
+        return [str(block.get("empty_text", "暂无数据。")), ""]
+    lines: list[str] = []
+    lines.extend(render_block_title(block, data))
+    lines.append("| " + " | ".join(str(column.get("label", "")) for column in block.get("columns", [])) + " |")
+    lines.append("| " + " | ".join("---:" if column.get("format") else "---" for column in block.get("columns", [])) + " |")
+    for spec in specs:
+        count = (data.get(str(spec.get("name", ""))) or {}).get("doc_count", 0)
+        cells = []
+        for column in block.get("columns", []):
+            key = str(column.get("key", ""))
+            value = count if key == "count" else spec.get(key, "")
+            cells.append(_format(value, str(column.get("format", "text"))))
+        lines.append("| " + " | ".join(cells) + " |")
+    lines.append("")
+    return lines
+
+
+_TEMPLATE_RE = re.compile(
+    r"\{([a-zA-Z_][a-zA-Z0-9_.]*)(?::([a-z][a-z0-9_]*))?\}"
+)
+
+
+def _render_text(template: str, data: dict[str, Any]) -> str:
+    def repl(match: re.Match) -> str:
+        key = match.group(1)
+        kind = match.group(2) or ""
+        value = _value(data, key)
+        if value is None:
+            return "—"
+        if isinstance(value, bool):
+            return "是" if value else "否"
+        if kind and isinstance(value, (int, float)):
+            formatted = format_scalar(float(value), kind)
+            if formatted:
+                return formatted
+        if isinstance(value, int):
+            return "{:,}".format(value)
+        if isinstance(value, float):
+            text = ("%.2f" % value).rstrip("0").rstrip(".")
+            if abs(value) >= 1000:
+                whole, dot, frac = text.partition(".")
+                text = "{:,}".format(int(whole)) + dot + frac
+            return text
+        # 列表/字典不是「没有值」，不该印成「—」—— 那是 Python repr 以外的另一种
+        # 丢信息方式。按顿号摊平，和 `_template_value` 保持一致。
+        if isinstance(value, (list, tuple)):
+            return "、".join(str(item) for item in value) if value else "—"
+        if isinstance(value, dict):
+            return "、".join("%s %s" % (k, v) for k, v in value.items()) if value else "—"
+        text = str(value)
+        if re.fullmatch(r"\d{4}-\d{2}", text):
+            return "%s年%d月" % (text[:4], int(text[5:7]))
+        return text
+
+    return _TEMPLATE_RE.sub(repl, str(template))
+
+
+def _findings(report_data: dict[str, Any], block: dict[str, Any]) -> list[str]:
+    lines: list[str] = []
+    default_metric = str(block.get("metric", ""))
+    rendered = []
+    for item in block.get("items", []):
+        metric_id = str(item.get("metric") or default_metric)
+        data = _find_metric_result(report_data, metric_id)
+        text = _render_text(str(item.get("text", "")), data).strip()
+        if text:
+            rendered.append(text)
+    if not rendered:
+        return []
+    lines.extend(["**%s**" % block.get("title", "核心发现"), ""])
+    for text in rendered:
+        lines.append("- %s" % text)
+    lines.append("")
+    return lines
+
+
+def _catalog(block: dict[str, Any], report_data: dict[str, Any], data: dict[str, Any] | None = None) -> list[str]:
+    header: list[str] = render_block_title(block, data or {})
+    lines = header + [
+        "| %s | %s | %s | %s |"
+        % (
+            block.get("name_label", "分析项"),
+            block.get("formula_label", "计算口径"),
+            block.get("value_label", "本期值"),
+            block.get("note_label", "说明"),
+        ),
+        "| --- | --- | ---: | --- |",
+    ]
+    cache: dict[str, dict[str, Any]] = {}
+    for item in block.get("items", []):
+        metric_id = str(item.get("metric", ""))
+        raw = None
+        metric_data: dict[str, Any] = {}
+        if metric_id:
+            if metric_id not in cache:
+                cache[metric_id] = _find_metric_result(report_data, metric_id)
+            metric_data = cache[metric_id]
+            raw = _value(metric_data, str(item.get("key", ""))) if item.get("key") else None
+        if isinstance(raw, dict):
+            raw = raw.get(item.get("pick", "count"))
+        value = _format(raw, str(item.get("format", "text"))) if raw not in (None, "") else str(item.get("empty", "—"))
+        lines.append(
+            "| %s | %s | %s | %s |"
+            % (
+                _render_text(str(item.get("name", "")), metric_data),
+                _render_text(str(item.get("formula", "")), metric_data),
+                value,
+                _render_text(str(item.get("note", "")), metric_data),
+            )
+        )
+    lines.append("")
+    return lines
+
+
+
+def _enum(data: dict[str, Any], block: dict[str, Any]) -> list[str]:
+    rows_key = str(block.get("rows") or "items")
+    rows = _value(data, rows_key)
+    if not isinstance(rows, list):
+        rows = data.get(rows_key) or []
+    template = str(block.get("template") or "{key}")
+    prefixes = block.get("prefixes") or []
+    limit = int(block.get("limit") or 0)
+    parts: list[str] = []
+    for index, row in enumerate(rows):
+        if limit and index >= limit:
+            break
+        if not isinstance(row, dict):
+            continue
+        text = _render_text(template, row).strip()
+        if not text or text == "—":
+            continue
+        prefix = str(prefixes[index]) if index < len(prefixes) else ""
+        parts.append(prefix + text)
+    if not parts:
+        return [str(block.get("empty_text", "暂无数据。")), ""]
+    separator = str(block.get("separator") or "；")
+    lead = str(block.get("lead") or "")
+    tail = str(block.get("tail") or "")
+    return [lead + separator.join(parts) + tail, ""]
+
+
+def _matrix(data: dict[str, Any], block: dict[str, Any]) -> list[str]:
+    rows_key = str(block.get("rows", "items"))
+    sub_name = str(block.get("sub_name", "by_category"))
+    outer_label = str(block.get("outer_label", "月份"))
+    items = list(data.get(rows_key) or [])
+    if not items:
+        return render_block_title(block, data) + [
+            str(block.get("empty_text", "暂无数据。")),
+            "",
+        ]
+    totals: dict[str, int] = {}
+    for item in items:
+        for sub in item.get(sub_name) or []:
+            name = str(sub.get("key"))
+            totals[name] = totals.get(name, 0) + int(sub.get("count") or 0)
+    columns = sorted(totals, key=lambda name: -totals[name])
+    limit = int(block.get("column_limit", 0))
+    if limit:
+        columns = columns[:limit]
+    matrix: dict[str, dict[str, int]] = {}
+    outer_totals: dict[str, int] = {}
+    for item in items:
+        key = str(item.get("key"))
+        outer_totals[key] = int(item.get("count") or 0)
+        for sub in item.get(sub_name) or []:
+            matrix.setdefault(key, {})[str(sub.get("key"))] = int(sub.get("count") or 0)
+    lines: list[str] = []
+    lines.extend(render_block_title(block, data))
+    header = "| %s | %s | %s |" % (outer_label, " | ".join(columns), block.get("total_label", "合计"))
+    lines.append(header)
+    lines.append("| --- | %s%s |" % ("---: | " * len(columns), "---:"))
+    for key in [str(item.get("key")) for item in items]:
+        cells = " | ".join(_format(matrix.get(key, {}).get(name, 0), "int") for name in columns)
+        lines.append("| %s | %s | %s |" % (key, cells, _format(outer_totals.get(key, 0), "int")))
+    column_totals = " | ".join(_format(totals[name], "int") for name in columns)
+    lines.append("| %s | %s | %s |" % (block.get("total_label", "合计"), column_totals, _format(sum(outer_totals.values()), "int")))
+    lines.append("")
+    return lines
+
+def _fields(data: dict[str, Any], block: dict[str, Any]) -> list[str]:
+    lines = ["| %s | %s |" % (block.get("name_label", "指标"), block.get("value_label", "数值")), "| --- | ---: |"]
+    for item in block.get("items", []):
+        key = str(item.get("key", ""))
+        raw = _value(data, key)
+        if isinstance(raw, dict):
+            raw = raw.get(item.get("pick", "count"))
+        lines.append("| %s | %s |" % (item.get("label", key), _format(raw, str(item.get("format", "text")))))
+    lines.append("")
+    return lines
+
+
+_DATA_BLOCKS = {
+    "table": _table,
+    "ranked": _ranked,
+    "count": _ratio,
+    "stats": _stats,
+    "pairs": _pairs,
+    "pairs_long": _pairs_long,
+    "matrix": _matrix,
+    "enum": _enum,
+    "filters": _filters,
+    "fields": _fields,
+}
+TABLE_BLOCK_TYPES = frozenset(_DATA_BLOCKS) | {"text", "summary", "template", "catalog", "findings", "chart"}
+
+
+def render_table_section(report_data: dict, narratives: dict, section: Any, profile_config: dict | None = None) -> str:
+    section_id = getattr(section, "id", "")
+    config = ((profile_config or {}).get("sections") or {}).get(section_id, {})
+    lines = ["## %s" % getattr(section, "title", ""), ""]
+    if config.get("intro"):
+        lines.extend([str(config["intro"]), ""])
+    numbering = (profile_config or {}).get("_numbering")
+    for block in config.get("blocks", []):
+        block = {"count_label": (profile_config or {}).get("count_label", "数量"), **block}
+        kind = str(block.get("type", "table"))
+        if block.get("ledger_only"):
+            continue
+        # 本块渲染前的行数：块结束时用 `lines[block_start:]` 认表头
+        block_start = len(lines)
+        if numbering is not None:
+            # 不改原配置：`config` 是从 profile 读出来的，塞进去会污染后续渲染
+            block = {**block, "_numbering": numbering}
+        if kind == "text":
+            body = str(block.get("text", ""))
+            body_data = _find_metric_result(report_data, str(block.get("metric", "")))
+            body = _apply_refs(_scope_text(body, report_data, body_data, profile_config), numbering)
+            lines.extend([body, ""])
+            continue
+        data = _find_metric_result(report_data, str(block.get("metric", "")))
+        if block.get("lead") and kind != "enum":
+            lines.extend([_scope_text(str(block["lead"]), report_data, data, profile_config), ""])
+        if kind == "summary":
+            text = str(data.get("text") or "").strip()
+            lines.extend([text or str(block.get("empty_text", "")), ""])
+            if block.get("tail"):
+                lines.extend([_scope_text(str(block["tail"]), report_data, data, profile_config), ""])
+            continue
+        if kind == "template":
+            text = str(block.get("text", ""))
+            for key, value in data.items():
+                if isinstance(value, (str, int, float)):
+                    text = text.replace("{%s}" % key, _format(value, "int" if isinstance(value, int) else "text"))
+            text = re.sub(r"\{([A-Za-z_][A-Za-z0-9_.]*)\}", lambda m: _template_value(data, m), text)
+            lines.extend([text.strip(), ""])
+            continue
+        if kind in _DATA_BLOCKS:
+            lines.extend(_DATA_BLOCKS[kind](data, block))
+        elif kind == "catalog":
+            lines.extend(_catalog(block, report_data, data))
+        elif kind == "findings":
+            lines.extend(_findings(report_data, block))
+        elif kind == "chart":
+            chart_type = block.get("chart_type", "bar")
+            standard = chart_type in ("bar", "pie", "line", "area") and not block.get("group")
+            rows_key = block.get("rows")
+            if rows_key is None:
+                rows_key = next((k for k in ("items", "points", "buckets") if data.get(k)), "items") if standard else "items"
+            parts = [
+                str(block.get("metric", "")), str(rows_key), str(block.get("label", "key")),
+                str(block.get("value", "count")), str(chart_type), str(block.get("title", "")),
+                str(block.get("limit", "")),
+            ]
+            if block.get("group"):
+                parts.append(str(block["group"]))
+            if block.get("row_key") or block.get("col_key"):
+                parts.append(str(block.get("row_key", "")))
+                parts.append(str(block.get("col_key", "")))
+                parts.append(str(block.get("xlabel", "")))
+            options = {k: block[k] for k in ("unit", "xlabel", "ylabel") if block.get(k)}
+            options.update(block.get("chart_options") or {})
+            if block.get("color"):
+                options["color"] = block["color"]
+            if standard and block.get("rows") is not None:
+                options["strict_rows"] = 1
+            for key, value in options.items():
+                parts.append("%s=%s" % (key, value))
+            numbering = block.get("_numbering")
+            if isinstance(numbering, TableNumbering) and numbering.enabled and block.get("title"):
+                lines.extend(
+                    render_block_title({**block, "kind": "figure"}, data)
+                )
+            lines.extend(["[图表] %s" % "|".join(parts), ""])
+        if block.get("note"):
+            note_text = _apply_refs(_scope_text(str(block["note"]), report_data, data, profile_config), numbering)
+            lines.extend(['<small style="color:#888;font-size:0.85em;">注：%s</small>' % note_text, ""])
+        if kind in _NOTE_KINDS:
+            # 从本块已经渲染出的行里扒表头 —— `columns` 为空时，
+            # 列名只存在于成品里，不读它就查不到按列名配的说明
+            note_line = column_note(
+                block,
+                (profile_config or {}).get("column_notes") or {},
+                table_labels(lines[block_start:]),
+            )
+            if note_line:
+                lines.extend([
+                    '<small style="color:#888;font-size:0.85em;">口径：%s</small>' % note_line,
+                    "",
+                ])
+        if block.get("tail") and kind != "enum":
+            lines.extend([_scope_text(str(block["tail"]), report_data, data, profile_config), ""])
+    findings_config = config.get("findings")
+    if findings_config:
+        lines.extend(_findings(report_data, findings_config))
+    if config.get("scope"):
+        lines.extend(['<small style="color:#888;font-size:0.85em;">数据范围：%s</small>' % _scope_text(str(config["scope"]), report_data, config=profile_config), ""])
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def _scope_text(text: str, report_data: dict, data: dict | None = None, config: dict | None = None) -> str:
+    config = config or {}
+    metrics = config.get("scope_metrics") or {}
+    total_data = _find_metric_result(report_data, metrics.get("total", "sample_total"))
+    total = total_data.get("total") if isinstance(total_data, dict) else None
+    province_data = _find_metric_result(report_data, metrics.get("regions", "province_dist"))
+    provinces: list[str] = []
+    if isinstance(province_data, dict):
+        provinces = [str(item.get("key")) for item in province_data.get("items") or [] if item.get("key")]
+    if len(provinces) > 3:
+        scope = str(len(provinces)) + str(config.get("region_unit", "个区域"))
+    else:
+        scope = "、".join(provinces)
+    total_all_data = _find_metric_result(report_data, metrics.get("all", "sample_total_all"))
+    total_all = total_all_data.get("total") if isinstance(total_all_data, dict) else None
+    month_data = _find_metric_result(report_data, metrics.get("trend", "month_trend_stats"))
+    month_count = month_data.get("month_count") if isinstance(month_data, dict) else None
+    replacements = {
+        "sample_total": str(total) if total is not None else "",
+        "sample_total_all": str(total_all) if total_all is not None else (str(total) if total is not None else ""),
+        "month_count": str(month_count) if month_count is not None else "",
+        "province_scope": scope or "—",
+    }
+
+    pool: dict[str, Any] = dict(data or {})
+    for match in _TEMPLATE_RE.finditer(text):
+        prefix = match.group(1).split(".", 1)[0]
+        if prefix in pool or prefix in replacements:
+            continue
+        found = _field_anywhere(report_data, prefix)
+        if found is not None:
+            pool[prefix] = found
+    # 四个全局键排在后面：块自己的数据里若真有同名字段，以块为准。
+    for key, value in replacements.items():
+        pool.setdefault(key, value)
+
+    def repl(match: re.Match) -> str:
+        key = match.group(1)
+        kind = match.group(2) or ""
+        if key in replacements and not kind:
+            return replacements[key]
+        value = _value(pool, key)
+        if value is None or value == "":
+            # 明确「这个字段没有」，而不是把 `{covered_count}` 原样漏进成品。
+            return "—"
+        if isinstance(value, bool):
+            return "是" if value else "否"
+        if kind and isinstance(value, (int, float)):
+            formatted = format_scalar(float(value), kind)
+            if formatted:
+                return formatted
+        if isinstance(value, int):
+            return _format(value, "int")
+        if isinstance(value, float):
+            return _format(value, "float")
+        if isinstance(value, (list, tuple)):
+            return "、".join(str(item) for item in value) if value else "—"
+        if isinstance(value, dict):
+            return "、".join("%s %s" % (k, v) for k, v in value.items()) if value else "—"
+        # `lead` / `tail` / `note` 里引用日期只写原值（`2026-11`），
+        # 不套 `_render_text` 的「2026年11月」本地化 ——
+        # 那是正文句子的写法，引导行里改成中文会让一句话读起来两种腔调。
+        return str(value)
+
+    return _TEMPLATE_RE.sub(repl, text)
+
+
+def _field_anywhere(report_data: dict, key: str) -> Any:
+    """在整份报告里找 `key` 这个字段，返回第一个非 None 的值。
+
+    找的范围和 `_find_metric_result` 一致：`metric_results` → `raw` 各章 →
+    **顶层直接放指标结果**。最后一种不是猜测 —— `_find_metric_result` 的
+    最后一行就是 `report_data.get(metric_id)`，说明这个布局是支持的，
+    漏掉它会让单测里那种「扁平报告」查不到跨指标字段。
+
+    只认 dict 里的一层，不递归：正文里写的前缀就是指标输出的一层键
+    （`group_summary_rows`、`rows`），递归会把同名嵌套字段串到别的指标上，
+    那比找不到更难查。
+    """
+    pools: list[dict] = []
+    metrics = report_data.get("metric_results")
+    if isinstance(metrics, dict):
+        pools.extend(v for v in metrics.values() if isinstance(v, dict))
+    raw = report_data.get("raw")
+    if isinstance(raw, dict):
+        for chapter in raw.values():
+            if isinstance(chapter, dict):
+                pools.extend(v for v in chapter.values() if isinstance(v, dict))
+    # 顶层：`{"m_rows": {...}, "m_other": {...}}` 这种扁平布局
+    pools.extend(v for v in report_data.values() if isinstance(v, dict))
+    pools.append(report_data)
+    for pool in pools:
+        if key in pool and pool[key] is not None:
+            return pool[key]
+    return None
+
+
+def chapter_summary_items(chapter_id: str, report_data: dict, profile_config: dict | None = None) -> str:
+    config = ((profile_config or {}).get("chapter_summaries") or {}).get(chapter_id) or []
+    parts = []
+    for item in config:
+        data = _find_metric_result(report_data, str(item.get("metric", "")))
+        text = _render_text(str(item.get("text", "")), data).strip()
+        if text and text != "—":
+            parts.append(text)
+    if not parts:
+        return ""
+    return "；".join(parts) + "。"

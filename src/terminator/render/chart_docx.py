@@ -1,0 +1,649 @@
+from __future__ import annotations
+
+from math import isfinite
+from pathlib import Path
+from typing import Any, Sequence
+
+from terminator.logger import get_logger
+
+logger = get_logger()
+
+
+_FONT_CANDIDATES = ["Microsoft YaHei", "SimHei", "PingFang SC", "Noto Sans CJK SC", "WenQuanYi Zen Hei", "Arial Unicode MS"]
+
+# 主题色缺失时用的主色。和 `html_report.py`、画布的 `SERIES[0]` 同一个值 ——
+# 三处产出一份报告，默认色不该各不相同。
+_DEFAULT_PRIMARY = "#2563eb"
+
+
+def _is_hex_color(value: str) -> bool:
+    """`#rgb` / `#rrggbb` 才算颜色。别把用户随手写的字符串塞进 matplotlib。"""
+    text = (value or "").strip()
+    if not text.startswith("#"):
+        return False
+    body = text[1:]
+    if len(body) not in (3, 6):
+        return False
+    return all(ch in "0123456789abcdefABCDEF" for ch in body)
+
+
+def _series_palette(primary: str, rest: Sequence[str]) -> list[str]:
+    head = primary if _is_hex_color(primary) else _DEFAULT_PRIMARY
+    tail = [c for c in rest if c.lower() != head.lower()]
+    return [head, *tail]
+
+def _pyplot():
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    plt.rcParams["font.sans-serif"] = _FONT_CANDIDATES
+    plt.rcParams["axes.unicode_minus"] = False
+    return plt
+
+def _plain_ticks(ax, axis: str = "y") -> None:
+    """坐标轴刻度的千分位格式。
+
+    matplotlib 默认写 `1000`、`10000`，中文报告里读起来费劲；也不统一小数位。
+    统一成 `1,000` / `1.00` 这种。
+    """
+    from matplotlib.ticker import FuncFormatter
+
+    target = ax.xaxis if axis == "x" else ax.yaxis
+    target.set_major_formatter(FuncFormatter(
+        lambda value, _pos: "{:,}".format(int(value)) if float(value).is_integer() else ("%.2f" % value)
+    ))
+
+
+def _short_label(text: object, limit: int = 10) -> str:
+    label = str(text)
+    return label if len(label) <= limit else label[: limit - 1] + "…"
+
+def _number_format(values: Sequence[float]):
+    peak = max([abs(float(value)) for value in values] or [0.0])
+    if peak < 10:
+        return lambda value: "{:,.2f}".format(value)
+    if peak < 100:
+        return lambda value: "{:,.1f}".format(value)
+    return lambda value: "{:,.0f}".format(value)
+
+
+def _out(out_dir: Path, name: str) -> Path:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    return out_dir / ("%s.png" % name)
+
+def pie(
+    labels: Sequence[str],
+    values: Sequence[float],
+    title: str,
+    out_dir: Path,
+    name: str = "pie",
+    min_share: float = 0.0,
+    legend: bool = False,
+    label_min_share: float = 0.02,
+    unit: str = "条",
+    percent_values: bool = False,
+    share_pct: bool = False,
+    preserve_order: bool = False,
+    primary: str = "",
+) -> str:
+    plt = _pyplot()
+    pairs = [(str(label), float(value)) for label, value in zip(labels, values) if float(value) > 0]
+    if not preserve_order:
+        pairs.sort(key=lambda item: -item[1])
+    total = sum(value for _, value in pairs)
+    remainder = None
+    if share_pct and unit == "%" and values and all(value >= 0 for value in values):
+        gap = 100 - total
+        if gap > max(0.01, len(values) * 0.005) + 1e-9:
+            label = "其余"
+            index = 1
+            while label in labels:
+                label = "其余（未展示）" if index == 1 else f"其余（未展示 {index}）"
+                index += 1
+            remainder = (label, round(gap, 2))
+            total += remainder[1]
+    total = total or 1.0
+    if 0 < min_share < 1:
+        kept = [item for item in pairs if item[1] / total >= min_share]
+        merged = [item for item in pairs if item[1] / total < min_share]
+        if merged:
+            kept.append(("其他（%d类）" % len(merged), sum(value for _, value in merged)))
+        pairs = kept
+    if remainder is not None:
+        pairs.append(remainder)
+    if not pairs:
+        return ""
+    names = [label for label, _ in pairs]
+    sizes = [value for _, value in pairs]
+    shares = [value / total for value in sizes]
+    fig, ax = plt.subplots(figsize=(7.6, 4.0) if legend else (6.2, 3.6), dpi=300)
+    palette = _series_palette(primary, ["#94a3b8", "#f59e0b", "#10b981", "#ef4444", "#8b5cf6", "#14b8a6", "#64748b"])
+    colors = [palette[index % len(palette)] for index in range(len(sizes))]
+    if remainder is not None:
+        colors[-1] = "#b4b8c1"
+    digits = 2 if share_pct else 1
+    wedges, _texts, autotexts = ax.pie(
+        sizes,
+        labels=None if legend else [name if share >= label_min_share else "" for name, share in zip(names, shares)],
+        autopct=(lambda _pct: "") if percent_values else lambda pct: ("%1.1f%%" % pct) if pct >= label_min_share * 100 else "",
+        startangle=90,
+        counterclock=False,
+        colors=colors,
+        textprops={"fontsize": 9},
+        wedgeprops={"linewidth": 0.6, "edgecolor": "white"},
+    )
+    for text, value, share in zip(autotexts, sizes, shares):
+        text.set_fontsize(8)
+        if percent_values:
+            text.set_text(f"{value:.{digits}f}{unit}" if share >= label_min_share else "")
+    if legend:
+        entries = [
+            f"{name} {value:.{digits}f}{unit}" if percent_values else f"{name} {value:,.0f}{unit}（{share:.1%}）"
+            for name, value, share in zip(names, sizes, shares)
+        ]
+        ax.legend(
+            wedges,
+            entries,
+            loc="center left",
+            bbox_to_anchor=(1.02, 0.5),
+            fontsize=8,
+            frameon=False,
+            handlelength=1.0,
+        )
+    ax.set_title(title, fontsize=11)
+    ax.axis("equal")
+    path = _out(out_dir, name)
+    fig.tight_layout()
+    fig.savefig(path, bbox_inches="tight")
+    plt.close(fig)
+    return str(path)
+
+def line(
+    x: Sequence[str],
+    series: dict[str, Sequence[float]],
+    title: str,
+    out_dir: Path,
+    name: str = "line",
+    ylabel: str = "数量",
+    annotate_x: Sequence[str] = (),
+    anomaly_points: Sequence[tuple[str, float, str]] = (),
+    primary: str = "",
+) -> str:
+    plt = _pyplot()
+    fig, ax = plt.subplots(figsize=(7.2, 3.4), dpi=300)
+    colors = _series_palette(primary, ["#e11d48", "#f59e0b", "#10b981"])
+    for idx, (label, values) in enumerate(series.items()):
+        ax.plot(list(x), list(values), marker="o", markersize=2.5, linewidth=1.4, label=label, color=colors[idx % len(colors)])
+    for mark in annotate_x:
+        if mark in list(x):
+            ax.axvline(list(x).index(mark), color="#94a3b8", linestyle="--", linewidth=0.8)
+    positions = {str(label): index for index, label in enumerate(list(x))}
+    unique: dict[str, tuple[str, float, str]] = {}
+    for label, value, note in anomaly_points:
+        key = str(label)
+        if key not in positions:
+            continue
+        if key not in unique or abs(value) < abs(unique[key][1]):
+            unique[key] = (key, value, note)
+    for order, point in enumerate(list(unique.values())[:3]):
+        label, value, note = point
+        ax.scatter([positions[label]], [value], s=42, color="#e11d48", zorder=5, marker="^")
+        offset = 10 + order * 14
+        ax.annotate(
+            note,
+            (positions[label], value),
+            textcoords="offset points",
+            xytext=(0, offset),
+            fontsize=7,
+            color="#e11d48",
+            ha="center",
+            arrowprops={"arrowstyle": "-", "color": "#e11d48", "linewidth": 0.6},
+        )
+    ax.set_title(title, fontsize=11)
+    ax.set_ylabel(ylabel, fontsize=9)
+    ax.legend(fontsize=8, frameon=False)
+    _plain_ticks(ax)
+    ax.grid(axis="y", linestyle=":", linewidth=0.6, color="#cbd5e1")
+    step = max(1, len(list(x)) // 12)
+    ax.set_xticks(list(range(0, len(list(x)), step)))
+    ax.set_xticklabels(list(x)[::step], rotation=45, ha="right", fontsize=7.5)
+    path = _out(out_dir, name)
+    fig.tight_layout()
+    fig.savefig(path, bbox_inches="tight")
+    plt.close(fig)
+    return str(path)
+
+def bar(
+    labels: Sequence[str],
+    series: dict[str, Sequence[float]],
+    title: str,
+    out_dir: Path,
+    name: str = "bar",
+    horizontal: bool = True,
+    xlabel: str = "数量",
+    show_values: bool = False,
+    log: bool = False,
+    pct: bool = False,
+    unit: str = "",
+    pct_digits: int = 1,
+    primary: str = "",
+) -> str:
+    plt = _pyplot()
+    count = len(series) or 1
+    fig, ax = plt.subplots(figsize=(7.2, max(3.0, 0.32 * len(labels) + 1.2)), dpi=300)
+    colors = _series_palette(primary, ["#94a3b8", "#f59e0b"])
+    positions = list(range(len(labels)))
+    offsets = [i / count - (count - 1) / (2 * count) for i in range(count)]
+    flat = [float(value) for values in series.values() for value in values]
+    use_log = log and bool(flat) and min(flat) > 0
+    number = (lambda value: f"{value:.{pct_digits}f}") if pct else _number_format(flat)
+    suffix = unit or ("%" if pct else "")
+    def fmt(value: float) -> str:
+        return number(value) + suffix
+
+    for idx, (label, values) in enumerate(series.items()):
+        pos = [p + offsets[idx] * 0.8 for p in positions]
+        if horizontal:
+            rects = ax.barh(pos, list(values), height=0.8 / count, label=label, color=colors[idx % len(colors)])
+        else:
+            rects = ax.bar(pos, list(values), width=0.8 / count, label=label, color=colors[idx % len(colors)])
+        if show_values:
+            for rect, value in zip(rects, values):
+                if horizontal:
+                    ax.text(rect.get_width(), rect.get_y() + rect.get_height() / 2, fmt(float(value)), va="center", ha="left", fontsize=6.5, color="#1f2937")
+                else:
+                    ax.text(rect.get_x() + rect.get_width() / 2, rect.get_height(), fmt(float(value)), ha="center", va="bottom", fontsize=6.5, color="#1f2937")
+    if use_log:
+        if horizontal:
+            ax.set_xscale("log")
+        else:
+            ax.set_yscale("log")
+    elif show_values and flat:
+        if horizontal:
+            ax.set_xlim(0, max(flat) * 1.18)
+        else:
+            ax.set_ylim(0, max(flat) * 1.16)
+    if horizontal:
+        ax.set_yticks(positions)
+        ax.set_yticklabels(list(labels), fontsize=8)
+        ax.invert_yaxis()
+        ax.set_xlabel(xlabel, fontsize=9)
+    else:
+        ax.set_xticks(positions)
+        ax.set_xticklabels(list(labels), rotation=30, ha="right", fontsize=8)
+        ax.set_ylabel(xlabel, fontsize=9)
+    ax.set_title(title, fontsize=11)
+    if count > 1:
+        ax.legend(fontsize=8, frameon=False)
+    # 刻度带千分位：默认可读性差（10000 这种），中文报告里尤其明显
+    _plain_ticks(ax, axis="x" if horizontal else "y")
+    ax.grid(axis="x" if horizontal else "y", linestyle=":", linewidth=0.6, color="#cbd5e1")
+    path = _out(out_dir, name)
+    fig.tight_layout()
+    fig.savefig(path, bbox_inches="tight")
+    plt.close(fig)
+    return str(path)
+
+def area(
+    labels: Sequence[str],
+    series: dict[str, Sequence[float]],
+    title: str,
+    out_dir: Path,
+    name: str = "area",
+    stacked: bool = True,
+    ylabel: str = "数量",
+    primary: str = "",
+) -> str:
+    plt = _pyplot()
+    fig, ax = plt.subplots(figsize=(7.4, 3.6), dpi=300)
+    palette = _series_palette(primary, ["#f59e0b", "#10b981", "#ef4444", "#8b5cf6", "#14b8a6", "#94a3b8", "#64748b"])
+    positions = list(range(len(labels)))
+    keys = list(series.keys())
+    values = [list(series[key]) for key in keys]
+    if len(positions) == 1:
+        bottoms = [0.0]
+        for idx, key in enumerate(keys):
+            value = float(values[idx][0]) if values[idx] else 0.0
+            ax.bar([0], [value], bottom=bottoms, width=0.5, label=key, color=palette[idx % len(palette)])
+            bottoms = [bottoms[0] + value]
+    elif stacked:
+        ax.stackplot(positions, *values, labels=keys, colors=palette[: len(keys)], alpha=0.9)
+    else:
+        for idx, key in enumerate(keys):
+            ax.fill_between(positions, list(series[key]), alpha=0.35, color=palette[idx % len(palette)], label=key)
+            ax.plot(positions, list(series[key]), linewidth=1.2, color=palette[idx % len(palette)])
+    ax.set_xticks(positions)
+    step = max(1, len(labels) // 12)
+    ax.set_xticklabels([labels[i] if i % step == 0 else "" for i in positions], rotation=30, ha="right", fontsize=8)
+    ax.set_ylabel(ylabel, fontsize=9)
+    ax.set_title(title, fontsize=11)
+    ax.legend(fontsize=7, frameon=False, ncol=min(len(keys), 4), loc="upper center", bbox_to_anchor=(0.5, -0.22))
+    _plain_ticks(ax)
+    ax.grid(axis="y", linestyle=":", linewidth=0.6, color="#cbd5e1")
+    path = _out(out_dir, name)
+    fig.tight_layout()
+    fig.savefig(path, bbox_inches="tight")
+    plt.close(fig)
+    return str(path)
+
+def heat(
+    rows: Sequence[str],
+    cols: Sequence[str],
+    matrix: Sequence[Sequence[float]],
+    title: str,
+    out_dir: Path,
+    name: str = "heat",
+    xlabel: str = "",
+    ylabel: str = "",
+) -> str:
+    plt = _pyplot()
+    width = max(5.6, min(0.42 * len(cols) + 2.6, 12.0))
+    height = max(3.0, min(0.34 * len(rows) + 1.4, 9.0))
+    fig, ax = plt.subplots(figsize=(width, height), dpi=300)
+    data = [list(row) for row in matrix]
+    image = ax.imshow(data, aspect="auto", cmap="Blues")
+    ax.set_xticks(list(range(len(cols))))
+    ax.set_xticklabels([_short_label(col) for col in cols], rotation=30, ha="right", fontsize=6.5 if len(cols) > 10 else 7)
+    ax.set_yticks(list(range(len(rows))))
+    ax.set_yticklabels([_short_label(row) for row in rows], fontsize=6.5 if len(rows) > 12 else 7)
+    if xlabel:
+        ax.set_xlabel(xlabel, fontsize=9)
+    if ylabel:
+        ax.set_ylabel(ylabel, fontsize=9)
+    ax.set_title(title, fontsize=11)
+    peak = max((max(row) for row in data if row), default=0) or 1
+    for r, row in enumerate(data):
+        for c, value in enumerate(row):
+            if value:
+                ax.text(c, r, "%d" % value, ha="center", va="center", fontsize=6,
+                        color="white" if value > peak * 0.55 else "#1f2937")
+    bar_handle = fig.colorbar(image, ax=ax, fraction=0.025, pad=0.02)
+    bar_handle.ax.tick_params(labelsize=7)
+    path = _out(out_dir, name)
+    fig.tight_layout()
+    fig.savefig(path, bbox_inches="tight")
+    plt.close(fig)
+    return str(path)
+
+def safe(fn, *args: Any, **kwargs: Any) -> str:
+    try:
+        return fn(*args, **kwargs)
+    except Exception as exc:
+        logger.warning("docx 图表生成失败（%s）: %s" % (getattr(fn, "__name__", fn), exc))
+        return ""
+
+
+def _series_from_rows(rows: Sequence[Any], label_key: str, value_key: str, group_key: str) -> dict[str, list[float]]:
+    if not group_key:
+        return {"数量": [float((row.get(value_key) if isinstance(row, dict) else 0) or 0) for row in rows]}
+    flat = [row for row in rows if isinstance(row, dict) and group_key in row and not isinstance(row.get(group_key), (list, tuple))]
+    if flat:
+        ordered: list[str] = []
+        grouped: dict[str, dict[str, float]] = {}
+        for row in flat:
+            label = str(row.get(label_key) or "")
+            if label not in ordered:
+                ordered.append(label)
+            try:
+                value = float(row.get(value_key) or 0)
+            except (TypeError, ValueError):
+                value = 0.0
+            grouped.setdefault(str(row.get(group_key) or ""), {})[label] = value
+        return {group: [mapping.get(label, 0.0) for label in ordered] for group, mapping in grouped.items()}
+    grouped: dict[str, dict[str, float]] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        label = str(row.get(label_key) or "")
+        cell = row.get(group_key)
+        if isinstance(cell, (list, tuple)):
+            for item in cell:
+                if not isinstance(item, dict):
+                    continue
+                try:
+                    grouped.setdefault(str(item.get("key") or ""), {})[label] = float(item.get("count") or 0)
+                except (TypeError, ValueError):
+                    continue
+            continue
+        group = str(cell or "")
+        try:
+            value = float(row.get(value_key) or 0)
+        except (TypeError, ValueError):
+            value = 0.0
+        grouped.setdefault(group, {})[label] = value
+    labels = [str((row.get(label_key) if isinstance(row, dict) else "") or "") for row in rows]
+    ordered = []
+    for label in labels:
+        if label not in ordered:
+            ordered.append(label)
+    return {group: [mapping.get(label, 0.0) for label in ordered] for group, mapping in grouped.items()}
+
+
+def _matrix_from_rows(rows: Sequence[Any], row_key: str, col_key: str, transpose: bool = False) -> tuple[list[str], list[str], list[list[float]]]:
+    if not row_key or not col_key:
+        return [], [], []
+    table: dict[str, dict[str, float]] = {}
+    col_totals: dict[str, float] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        r = str(row.get(row_key) or "")
+        cell = row.get(col_key)
+        if isinstance(cell, (list, tuple)):
+            pairs = [(str(item.get("key") or ""), float(item.get("count") or 0)) for item in cell if isinstance(item, dict)]
+        else:
+            try:
+                pairs = [(str(cell or ""), float(row.get("count") or 0))]
+            except (TypeError, ValueError):
+                pairs = [(str(cell or ""), 0.0)]
+        for c, value in pairs:
+            if not c:
+                continue
+            head, tail = (c, r) if transpose else (r, c)
+            table.setdefault(head, {})[tail] = table.setdefault(head, {}).get(tail, 0.0) + value
+            col_totals[tail] = col_totals.get(tail, 0.0) + value
+    heat_rows = sorted(table.keys(), key=lambda key: -sum(table[key].values()))
+    heat_cols = sorted(col_totals.keys(), key=lambda key: -col_totals[key])
+    matrix = [[table[r].get(c, 0.0) for c in heat_cols] for r in heat_rows]
+    return heat_rows, heat_cols, matrix
+
+
+def render_metric_chart(
+    text: str, raw: dict, out_dir: Path, primary_color: str = "", chart_defaults: dict | None = None
+) -> tuple[str, str]:
+    parts = [part.strip() for part in text.replace("[图表]", "", 1).split("|")]
+    if len(parts) < 5:
+        return "", ""
+    metric_id, rows_key, label_key, value_key, chart_type = parts[:5]
+    value_keys = [k.strip() for k in value_key.split(",") if k.strip()] or [value_key]
+    title = parts[5] if len(parts) > 5 else ""
+    limit = int(parts[6]) if len(parts) > 6 and parts[6].isdigit() else 0
+    defaults = (chart_defaults or {}).get(chart_type, {})
+    options = {str(k): str(v) for k, v in defaults.items()} if isinstance(defaults, dict) else {}
+    for part in parts[7:]:
+        if "=" in part:
+            key, _, value = part.partition("=")
+            options[key.strip()] = value.strip()
+    positional = [part for part in parts[7:] if "=" not in part]
+
+    block_color = options.get("color", "")
+    primary = block_color if _is_hex_color(block_color) else primary_color
+
+    def _flag(name: str) -> bool:
+        return options.get(name, "").lower() in ("1", "true", "yes")
+
+    def _float(name: str, default: float) -> float:
+        try:
+            return float(options.get(name) or default)
+        except (TypeError, ValueError):
+            return default
+
+    from terminator.render.renderers_core import _find_metric_data
+    from terminator.render.table_section import _value
+
+    data = _find_metric_data(raw, metric_id)
+    legacy = chart_type in ("stack", "heat", "line_anomaly") or (chart_type == "area" and bool(positional))
+    rows = data.get(rows_key)
+    if not rows and (legacy or not _flag("strict_rows")):
+        rows = data.get("items") or data.get("buckets") or []
+    if isinstance(rows, dict):
+        rows = [{"key": key, "count": value} for key, value in rows.items()]
+    if not isinstance(rows, (list, tuple)):
+        return "", ""
+    if not legacy:
+        rows = [row for row in rows if isinstance(row, dict)]
+    order = options.get("value_order") if not legacy else None
+    ordered = order in ("asc", "desc")
+    # 历史配置按原始行数截断。显式排序时先汇总同名标签，再取前 N 项。
+    if limit and not ordered:
+        rows = rows[:limit]
+    numerator = options.get("numerator") or ""
+    share_pct = not legacy and value_key == "share_pct" and not numerator
+    pct = _flag("pct") or bool(numerator) or share_pct
+    unit = options.get("unit", "")
+    # 每条序列各自累加。标签顺序按首次出现记，单序列时与旧行为完全一致。
+    totals_by_key: dict[str, dict[str, float]] = {key: {} for key in value_keys}
+    label_order: list[str] = []
+    for row in rows:
+        if legacy:
+            label = str((row.get(label_key) if isinstance(row, dict) else row) or "")
+            if label == "":
+                continue
+            if label not in label_order:
+                label_order.append(label)
+            for key in value_keys:
+                cell = (row.get(numerator or key) if isinstance(row, dict) else 0) or 0
+                try:
+                    value = float(cell)
+                except (TypeError, ValueError, OverflowError):
+                    value = 0.0
+                totals_by_key[key][label] = totals_by_key[key].get(label, 0.0) + value
+            continue
+        label = row[label_key] if label_key in row else _value(row, label_key)
+        if isinstance(label, bool) or not isinstance(label, (str, int, float)) or not str(label).strip():
+            continue
+        # 先算出这一行每条序列的值；任何一条算不出来就整行跳过，
+        # 否则同一标签在不同序列里行数不一致，图会错位。
+        cells: list[float] = []
+        broken = False
+        for key in value_keys:
+            field = numerator or key
+            cell = row[field] if field in row else _value(row, field)
+            if isinstance(cell, bool):
+                broken = True
+                break
+            try:
+                value = float(cell)
+            except (TypeError, ValueError, OverflowError):
+                broken = True
+                break
+            if numerator:
+                base = row.get("count")
+                base = float(base or 0)
+                value = value / base * 100 if base else 0.0
+            if not isfinite(value):
+                broken = True
+                break
+            cells.append(value)
+        if broken:
+            continue
+        name = str(label)
+        if name not in label_order:
+            label_order.append(name)
+        for key, value in zip(value_keys, cells):
+            totals_by_key[key][name] = totals_by_key[key].get(name, 0.0) + value
+    labels = label_order
+    if ordered:
+        # 排序按第一条序列判定，多出来的序列跟着第一条走，避免序列间错位。
+        first = totals_by_key[value_keys[0]]
+        labels = sorted(labels, key=lambda label: first.get(label, 0.0), reverse=order == "desc")
+        if limit:
+            labels = labels[:limit]
+    values = [totals_by_key[value_keys[0]].get(label, 0.0) for label in labels]
+    series_values = {key: [totals_by_key[key].get(label, 0.0) for label in labels] for key in value_keys}
+    if not labels or (legacy and not any(values)):
+        return "", ""
+    value_label = options.get("ylabel") or unit or ("占比(%)" if pct else "数量")
+    axis_label = options.get("xlabel") or value_label
+    show_values = pct or _flag("values")
+    name = "%s_%s" % (metric_id, len(list(out_dir.glob("*.png"))))
+    if chart_type == "line":
+        line_series = {key: series_values[key] for key in value_keys}
+        path = safe(line, labels, line_series, title, out_dir, name, value_label, primary=primary)
+    elif chart_type == "line_anomaly":
+        points = []
+        lookup = dict(zip(labels, values))
+        for row in data.get("anomaly_rows") or data.get("rows") or []:
+            if not isinstance(row, dict) or not row.get("kind"):
+                continue
+            month = str(row.get("month") or row.get("key") or "")
+            level = float(lookup.get(month) or row.get("count") or 0)
+            points.append((month, level, "%s %s" % (row.get("kind"), row.get("amplitude") or "")))
+        path = safe(line, labels, {value_label: values}, title, out_dir, name, value_label, (), points, primary=primary)
+    elif chart_type == "pie":
+        path = safe(
+            pie,
+            labels,
+            values,
+            title,
+            out_dir,
+            name,
+            _float("min_share", 0.0),
+            _flag("legend"),
+            _float("label_min_share", 0.02),
+            unit or ("%" if pct else "条"),
+            pct,
+            share_pct,
+            preserve_order=ordered,
+            primary=primary,
+        )
+    elif chart_type in ("area", "stack"):
+        series = _series_from_rows(rows, label_key, value_key, positional[0] if positional else "") if legacy else {value_label: values}
+        path = safe(area, labels, series, title, out_dir, name, chart_type == "stack", value_label, primary=primary)
+    elif chart_type == "heat":
+        heat_rows, heat_cols, matrix = _matrix_from_rows(
+            rows,
+            positional[0] if positional else "",
+            positional[1] if len(positional) > 1 else "",
+            _flag("transpose"),
+        )
+        if not heat_rows:
+            return "", ""
+        path = safe(heat, heat_rows, heat_cols, matrix, title, out_dir, name, positional[2] if len(positional) > 2 else "", "")
+    else:
+        bar_series = (
+            {key: series_values[key] for key in value_keys}
+            if len(value_keys) > 1
+            else {axis_label: values}
+        )
+        path = safe(
+            bar,
+            labels,
+            bar_series,
+            title,
+            out_dir,
+            name,
+            not _flag("vertical"),
+            axis_label,
+            show_values,
+            _flag("log"),
+            pct,
+            unit,
+            2 if share_pct else 1,
+            primary=primary,
+        )
+    return path or "", title
+
+
+def chart_for_placeholder(
+    text: str, raw: dict, out_dir: Path, primary_color: str = "", chart_defaults: dict | None = None
+) -> tuple[str, str]:
+    if "|" not in text:
+        return "", ""
+    path, title = render_metric_chart(text, raw, out_dir, primary_color, chart_defaults)
+    if path or "strict_rows=1" in text.split("|")[7:]:
+        return path, title
+    return "", ""
+

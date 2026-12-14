@@ -1,0 +1,197 @@
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from terminator.config.schema import MetricDefinition
+
+_CUES = re.compile(r"(?:主题是|首位是|主要是|集中在|包括|例如|比如|尤其是|其中)")
+_RUN = re.compile(r"[\u4e00-\u9fff]{2,24}")
+_SPLIT = re.compile(r"[与和及等的、]")
+_CLAUSE = re.compile(r"(?<=[，。；！？,;!?])|\n")
+_BLOCK_CHARS = frozenset("的了是在和与及或并而但因则均也都其该各每已将把被由从于对向给让使能可需应要不无未等后期占较达共至超近余工")
+_SUFFIX_CHARS = frozenset("量数比占")
+_SUFFIXES = ("记录量", "记录数", "数量", "占比", "比例", "诉求", "问题", "业务", "情况", "分类", "省份", "最高", "最低", "最大", "最小", "最多", "最少", "首位", "其后", "分列", "合计", "共计")
+_STOPWORDS = frozenset("占比 比例 记录 数量 数量 主题 诉求 问题 业务 情况 分类 省份 合计 共计 分别 主要 集中 明显 上升 下降 增长 减少 增加 持平 波动 趋势 排名 首位 最高 最低 最多 最少 全量 总量 本月 上月 本期 同期 累计 平均 部分 相关 涉及 反映 体现 说明 表示 需要 建议 关注 重点 方面 层面 维度 结构 幅度 方向 其他 其余 整体 总体 全部 以上 以下 之间 超过 接近 达到 约为 左右 各级 各项 两类 三项 四项 多项 少数 多数 信息 不足 归并 待归并 未命中 已命中 覆盖 兜底 无主题 主题覆盖 命中率 未命中率 主题词 关键词 场景词 敏感词 热点 画像 问题清单 治理动作 治理建议 月度变化 业务对象 分布 构成 特征 差异".split())
+DEFAULT_TAG_FIELDS = ("topic", "object", "category", "subcategory")
+_MIN_KEEP = 20
+_MAX_TERMS = 8
+_MAX_RAW = 2
+_COUNT_CACHE: dict[tuple[str, str, str], bool] = {}
+
+
+def _accept(term: str, blocked: set[str]) -> bool:
+    if term in blocked or term in _STOPWORDS:
+        return False
+    if any(char in _BLOCK_CHARS for char in term):
+        return False
+    if term[-1] in _SUFFIX_CHARS:
+        return False
+    if any(term.endswith(suffix) for suffix in _SUFFIXES):
+        return False
+    return not any(len(item) >= 3 and item != term and term in item for item in blocked)
+
+
+def _clean_terms(values: Any) -> list[str]:
+    found: list[str] = []
+    for value in values:
+        term = str(value or "").strip()
+        if not 2 <= len(term) <= 8:
+            continue
+        if any(not "\u4e00" <= char <= "\u9fff" for char in term):
+            continue
+        if term not in found:
+            found.append(term)
+    return found
+
+
+def extract_candidates(text: str, known: list[str] | tuple[str, ...] = ()) -> list[str]:
+    body = str(text or "")
+    blocked = {str(item) for item in known if str(item)}
+    found = [term for term in _clean_terms(known) if term in body and _accept(term, blocked - {term})]
+    for cue in _CUES.finditer(body):
+        run = _RUN.match(body, cue.end())
+        if not run:
+            continue
+        for piece in _SPLIT.split(run.group(0)):
+            if not piece or piece in found or not _accept(piece, blocked):
+                continue
+            found.append(piece)
+    return found
+
+
+def _clauses(text: str) -> list[str]:
+    return [part for part in _CLAUSE.split(text) if part]
+
+
+def _known(context: dict[str, Any]) -> list[str]:
+    profile = context.get("data_profile") or {}
+    known: list[str] = []
+    meanings = profile.get("theme_meanings") or {}
+    if isinstance(meanings, dict):
+        known.extend(str(key) for key in meanings)
+    for key in ("theme_fallbacks", "cause_tags", "action_tags", "scene_tags", "tag_options"):
+        value = profile.get(key)
+        if isinstance(value, (list, tuple)):
+            known.extend(str(item) for item in value)
+    for value in (profile.get("labels") or {}).values():
+        if isinstance(value, dict):
+            known.extend(str(item) for item in value.values())
+        elif isinstance(value, (list, tuple)):
+            known.extend(str(item) for item in value)
+    return sorted({item for item in known if item})
+
+
+def _count(es: Any, index: str, query: dict[str, Any], key: str) -> bool:
+    cache_key = (index, key, str(query))
+    if cache_key in _COUNT_CACHE:
+        return _COUNT_CACHE[cache_key]
+    reply = es.count(index=index, query=query)
+    _COUNT_CACHE[cache_key] = int(reply.get("count") or 0) > 0
+    return _COUNT_CACHE[cache_key]
+
+
+def _tag_hit(es: Any, index: str, term: str, tag_fields) -> bool:
+    for field in tag_fields:
+        try:
+            if _count(es, index, {"term": {field: term}}, field):
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def _raw_hit(es: Any, index: str, field: str, term: str) -> bool:
+    return _count(es, index, {"wildcard": {field: {"value": "*%s*" % term}}}, "%s:*%s*" % (field, term))
+
+
+def check_terminology(
+    text: str,
+    es: Any,
+    index: str,
+    known: list[str] | tuple[str, ...] = (),
+    field: str = "content",
+    max_terms: int = _MAX_TERMS,
+    max_raw: int = _MAX_RAW,
+    min_keep: float = 0.5,
+    tag_fields: tuple[str, ...] | list[str] = DEFAULT_TAG_FIELDS,
+) -> dict[str, Any]:
+    original = str(text or "")
+    result: dict[str, Any] = {"text": original, "dropped_terms": [], "checked_terms": 0, "text_kept": False}
+    terms = extract_candidates(original, known)[: max(1, min(int(max_terms or _MAX_TERMS), 20))]
+    if not original or not terms or es is None:
+        return result
+    missing: list[str] = []
+    raw_budget = max(0, int(max_raw or 0))
+    for term in terms:
+        try:
+            tagged = _tag_hit(es, index, term, tag_fields)
+        except Exception:
+            continue
+        if tagged:
+            continue
+        if raw_budget <= 0:
+            continue
+        raw_budget -= 1
+        try:
+            if not _raw_hit(es, index, field, term):
+                missing.append(term)
+        except Exception:
+            continue
+    result["checked_terms"] = len(terms)
+    if not missing:
+        return result
+    parts = _clauses(original)
+    dropped: set[str] = set()
+    entries: list[dict[str, Any]] = []
+    for term in missing:
+        for part in parts:
+            if term in part and part not in dropped:
+                dropped.add(part)
+                entries.append({"term": term, "clause": part.strip()})
+    cleaned = "".join(part for part in parts if part not in dropped)
+    cleaned = re.sub(r"[，；、,;]+$", "。", cleaned).strip()
+    bare = re.sub(r"[\s，。；！？,;!?]", "", original)
+    kept = not cleaned or len(re.sub(r"[\s。，；！？,;!?]", "", cleaned)) < max(_MIN_KEEP, len(bare) * float(min_keep or 0.5))
+    result["dropped_terms"] = entries
+    if kept:
+        result["text_kept"] = True
+        return result
+    result["text"] = re.sub(r"。[，；、]+", "。", cleaned)
+    return result
+
+
+class Module:
+    module = "terminology_check"
+    PARAM_KEYS = ("tag_fields", "field", "known_terms", "max_terms", "max_raw", "min_keep", "text")
+
+    def build_query(self, definition: MetricDefinition, context: dict[str, Any]) -> None:
+        return None
+
+    def normalize(self, definition: MetricDefinition, response: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
+        text = definition.text_param("text", default="")
+        if not text:
+            metric_inputs = context.get("metric_inputs") or {}
+            for value in metric_inputs.values():
+                if isinstance(value, dict) and value.get("text"):
+                    text = str(value["text"])
+                    break
+                if isinstance(value, str) and value:
+                    text = value
+                    break
+        from terminator.data.es_client import create_es_client
+
+        es = context.get("es") or create_es_client()
+        known = definition.text_list_param("known_terms") + _known(context)
+        checked = check_terminology(
+            text,
+            es,
+            context["es_index"],
+            known=known,
+            field=definition.text_param("field", default="content"),
+            tag_fields=definition.text_list_param("tag_fields") or DEFAULT_TAG_FIELDS,
+            max_terms=definition.int_param("max_terms", default=_MAX_TERMS),
+            max_raw=definition.int_param("max_raw", default=_MAX_RAW),
+            min_keep=definition.float_param("min_keep", default=0.5),
+        )
+        return {"id": definition.id, **checked}

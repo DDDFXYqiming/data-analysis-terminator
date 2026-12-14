@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>报告订阅 · DAT</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f7f8fb;color:#172035;font:14px/1.6 system-ui,sans-serif}main{max-width:1040px;margin:4vh auto;padding:22px}header,form,article,.actions{display:flex;gap:12px;align-items:center;flex-wrap:wrap}header,article{justify-content:space-between}header b{color:#4139d6;letter-spacing:.08em}h1{font-size:26px;margin:6px 0}h2{font-size:17px;margin:26px 0 8px}section,form{background:white;border:1px solid #e1e5ee;border-radius:12px}form{padding:20px;align-items:end}label{display:grid;gap:5px;flex:1;min-width:125px}label:first-child{flex:3;min-width:min(290px,100%)}button,select,input{font:inherit;color:inherit;border:1px solid #d6dce8;background:#fff;border-radius:7px;height:36px;padding:0 12px;min-width:0}button{cursor:pointer}button:hover{border-color:#554bea}button:disabled{cursor:default;opacity:.5}button[type=submit]{background:#4d43dc;color:white;border:0}article{padding:16px 20px;overflow-wrap:anywhere}article+article{border-top:1px solid #e8ebf2}small,time,p{color:#59637a}small{display:block;font-size:13px}p{margin:4px 0 20px}.actions{gap:5px}#notice{color:#4031b3;min-height:22px}button[data-action=delete],.bad{color:#a73734}#history article{font-size:13px}#history span{max-width:100%}section:empty:before{content:'暂无记录';display:block;padding:20px;color:#59637a}
+</style>
+<main>
+<header><b>DAT / 邮件</b><time id="clock"></time></header>
+<h1>报告订阅</h1>
+<p>按服务所在电脑的时间运行。关掉页面不影响调度，停止订阅进程后不再发送。</p>
+<form id="create">
+<label>报告档案与收件人<select name="target" required>{{targets}}</select></label>
+<label>周期<select name="period">{{periods}}</select></label>
+<label>发送时间<input type="time" name="at" required value="09:00"></label>
+<button type="submit">创建订阅</button>
+</form>
+<div id="notice" role="status"></div>
+<h2>订阅列表</h2><section id="jobs"></section>
+<h2>最近 50 次运行</h2><section id="history"></section>
+</main>
+<script>
+const $ = id => document.getElementById(id)
+const form = $('create')
+const periods = new Map([...form.elements.period.options].map(o=>[o.value,o.text]))
+const node = (tag,text='') => {const el=document.createElement(tag); el.textContent=text; return el}
+let last = '', seq = 0, working = false
+async function refresh() {
+  const current = ++seq
+  const response = await fetch('/state')
+  if (!response.ok) throw Error('读取订阅失败')
+  const data = await response.json()
+  if(current !== seq) return
+  $('clock').textContent='本机时间 '+data.time
+  const snapshot = JSON.stringify([data.subscriptions,data.history])
+  if(snapshot === last) return
+  last = snapshot
+  $('jobs').replaceChildren(...data.subscriptions.map(s=>{
+    const a=node('article'), info=node('div'), actions=node('div')
+    const state=!s.allowed?'不在允许名单':s.busy?'执行中':s.paused?'已暂停':'已启用'
+    info.append(node('b',s.profile+' → '+s.email),node('small',`${periods.get(s.period)} ${s.at} · ${state}`))
+    actions.className='actions'
+    for(const [key,title] of [s.paused?['resume','恢复']:['pause','暂停'],['send','立即发送一次'],['delete','退订']]){
+      const b=node('button',title)
+      b.dataset.action=key
+      b.disabled=s.busy || (!s.allowed && key!=='delete')
+      b.onclick=()=>change(new URLSearchParams({action:key,id:s.id}))
+      actions.append(b)
+    }
+    a.append(info,actions)
+    return a
+  }))
+  $('history').replaceChildren(...data.history.map(r=>{
+    const a=node('article'), info=node('div'), result=node('span',r.result)
+    info.append(node('b',r.profile+' → '+r.email),node('small',`${r.started} · ${r.slot?'定时':'手动'} · ${r.elapsed==null?'—':r.elapsed+' 秒'}`))
+    if(/失败|中断|未确认/.test(r.result)) result.className='bad'
+    a.append(info,result)
+    return a
+  }))
+}
+async function change(body){
+  if(working) return
+  working=true
+  try {
+    const res=await fetch('/change',{method:'POST',headers:{'X-DAT':'subscriptions'},body})
+    $('notice').textContent=await res.text()
+    await refresh()
+  } catch { $('notice').textContent='连接中断，请核对历史记录后再操作' }
+  finally {working=false}
+}
+form.onsubmit=e=>{e.preventDefault();const body=new URLSearchParams(new FormData(form));body.set('action','create');change(body)}
+async function poll(){
+  try {await refresh()} catch { $('clock').textContent='本机订阅服务未连接' }
+  setTimeout(poll,3000)
+}
+poll()
+</script>
+</html>

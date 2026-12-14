@@ -1,0 +1,679 @@
+import React from "react";
+import { RightPanel } from "./RightPanel";
+import {
+  DeleteOutlined,
+  DownOutlined,
+  PlayCircleOutlined,
+  RiseOutlined,
+  SettingOutlined,
+} from "@ant-design/icons";
+import { Button, Input, InputNumber, Modal, Segmented, Select, Switch } from "antd";
+import { HintIcon } from "./HintIcon";
+import { chartFields, chartRowOptions, chartRows, chartRowsKey } from "../chartData";
+import { tableData } from "../tableData";
+import type { Block } from "../types";
+
+/** profile 里一条指标定义，只取前端要用的两个字段 */
+export interface MetricOption {
+  id: string;
+  module?: string;
+}
+
+interface Props {
+  /** 右栏可切换的内容 —— 由 App 统一定义，两种内容共用同一组标签 */
+  rightTabs?: import("./RightPanel").RightPanelTab[];
+  rightActiveTab?: string;
+  onRightTabChange?: (key: string) => void;
+  block: Block | null;
+  /** 当前 profile 的指标清单，用于「指标」下拉 */
+  metrics: MetricOption[];
+  onUpdate: (patch: Record<string, unknown>) => void;
+  onDelete: () => void;
+  /** 只关闭属性栏，不碰块本身。 */
+  onClose: () => void;
+  onPreviewMetric: () => void;
+  trialBusy: boolean;
+  groupEditor?: React.ReactNode;
+  theme?: { primary_color?: string };
+}
+
+function Group({
+  title,
+  icon,
+  hint,
+  children,
+}: {
+  title: string;
+  icon?: React.ReactNode;
+  /** 这一组「是干什么的」。给了就挂在标题旁的问号里，不铺在组内占一行。 */
+  hint?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="ins-group">
+      <div className="ins-group-title">
+        {icon}
+        {title}
+        {hint ? <HintIcon text={hint} placement="left" /> : null}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function Field({
+  label,
+  hint,
+  children,
+}: {
+  label: string;
+  /** 这个控件的行为细节（排序规则、取值含义…）。给了就挂问号，不铺一行说明。 */
+  hint?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="ins-field">
+      <label>
+        {label}
+        {hint ? <HintIcon text={hint} placement="left" /> : null}
+      </label>
+      <div className="ins-control">{children}</div>
+    </div>
+  );
+}
+
+const chartTypeOptions = [
+  { value: "line", label: "折线" },
+  { value: "bar", label: "柱状" },
+  { value: "pie", label: "饼图" },
+  { value: "area", label: "面积" },
+];
+
+export default function Inspector({
+  block,
+  metrics,
+  onUpdate,
+  onDelete,
+  onClose,
+  onPreviewMetric,
+  trialBusy,
+  groupEditor,
+  rightTabs,
+  rightActiveTab,
+  onRightTabChange,
+  theme,
+}: Props) {
+  if (!block) {
+    return (
+      <RightPanel
+        tabs={rightTabs}
+        activeTab={rightActiveTab}
+        onTabChange={onRightTabChange}
+        onClose={onClose}
+      >
+        <div className="ins-no-block">
+          <p>还没选中内容块。</p>
+          <p className="ins-no-block-hint">在画布上点一个块，这里会显示它的属性。</p>
+        </div>
+      </RightPanel>
+    );
+  }
+
+  const cfg = block.config as any;
+  const isChart = block.type === "chart";
+  const isTable = block.type === "table";
+  const isCatalog = block.type === "catalog";
+
+  const table = isTable ? tableData(block) : null;
+  const rowsKey = table?.rowsKey ?? chartRowsKey(block.data, cfg.rows);
+  const rowOptions = table?.rowOptions ?? (isChart ? chartRowOptions(block.data) : []);
+  const rows = isChart ? chartRows(block.data, rowsKey) : [];
+  const labelKey = String(cfg.label ?? "key");
+  const valueKey = String(cfg.value ?? "count");
+  const valueKeys: string[] = (Array.isArray(cfg.value) ? cfg.value : [cfg.value])
+    .map((v: unknown) => String(v ?? "").trim())
+    .filter((v: string, i: number, all: string[]) => v && all.indexOf(v) === i);
+  const fieldsFor = (result: typeof rows) => chartFields(result, [labelKey, valueKey]);
+  const fieldOptions = fieldsFor(rows);
+  const numericOptions = fieldOptions.filter((f) => f.numeric);
+  const invalidKeys = rows.length
+    ? valueKeys.filter((k) => !numericOptions.some((f) => f.key === k))
+    : [];
+  const invalidLabel = rows.length && labelKey && !fieldOptions.some((f) => f.key === labelKey);
+
+  const changeRows = (key: string) => {
+    const fields = fieldsFor(chartRows(block.data, key));
+    const labels = fields.map((f) => f.key);
+    const numbers = fields.filter((f) => f.numeric).map((f) => f.key);
+    const label = labels.includes(labelKey) ? labelKey : labels[0];
+    const kept = valueKeys.filter((k) => numbers.includes(k));
+    const fallback = [valueKey, "count", "doc_count", "value"].find((k) => numbers.includes(k))
+      ?? numbers.find((k) => k !== label) ?? numbers[0];
+    const nextValues = kept.length ? kept : (fallback ? [fallback] : []);
+    const lost = valueKeys.filter((k) => !numbers.includes(k));
+    if (lost.length) {
+      Modal.confirm({
+        title: "这些映射在新行集里不存在",
+        content: (
+          <div>
+            <p>换到「{key}」后，下面这些配置找不到对应字段：</p>
+            <ul style={{ paddingLeft: 18, margin: "6px 0" }}>
+              {lost.map((k) => <li key={k}><code>{k}</code></li>)}
+            </ul>
+            <p>继续会把它们换成能用的字段；取消则保留原配置（画布上那条序列会暂时空着）。</p>
+          </div>
+        ),
+        okText: "换成可用字段",
+        cancelText: "保留原配置",
+        onOk: () =>
+          onUpdate({
+            rows: key,
+            ...(label && { label }),
+            ...(nextValues.length && { value: nextValues.length === 1 ? nextValues[0] : nextValues }),
+          }),
+        onCancel: () => onUpdate({ rows: key, ...(label && { label }) }),
+      });
+      return;
+    }
+    onUpdate({
+      rows: key,
+      ...(label && { label }),
+      ...(nextValues.length && { value: nextValues.length === 1 ? nextValues[0] : nextValues }),
+    });
+  };
+
+  const columns = table?.columns ?? [];
+  const fields = table?.fields ?? [];
+  const available = fields.filter((key) => !columns.some((c) => c.key === key));
+  const options = (keys: string[]) => keys.map((value) => ({ value, label: value }));
+  const changeTableRows = (key: string) => {
+    if (!table || !key.trim() || key === rowsKey) return;
+    if (table.auto) {
+      onUpdate({ rows: key });
+      return;
+    }
+    Modal.confirm({
+      title: "切换数据行？",
+      content: "自定义列将被替换为新行集的自动列。",
+      okText: "切换并替换",
+      cancelText: "取消",
+      onOk: () => onUpdate({ rows: key, columns: [] }),
+    });
+  };
+  const updateColumn = (i: number, patch: Record<string, unknown>) => {
+    const next: Record<string, unknown> = { ...columns[i], ...patch };
+    if ("format" in patch && !patch.format) delete next.format;
+    onUpdate({ columns: columns.map((c, idx) => idx === i ? next : c) });
+  };
+  const removeColumn = (i: number) => {
+    if (columns.length <= 1) return;
+    Modal.confirm({
+      title: "删除列？",
+      content: `「${String(columns[i].label ?? columns[i].key)}」将从表格移除。`,
+      okText: "删除",
+      okButtonProps: { danger: true },
+      cancelText: "取消",
+      onOk: () => onUpdate({ columns: columns.filter((_, idx) => idx !== i) }),
+    });
+  };
+
+  /** catalog 条目编辑 */
+  const updateItems = (items: any[]) => onUpdate({ items });
+  const updateItem = (i: number, patch: Record<string, unknown>) => {
+    const next = [...(cfg.items ?? [])];
+    next[i] = { ...next[i], ...patch };
+    updateItems(next);
+  };
+
+  return (
+    <RightPanel
+      tabs={rightTabs}
+      activeTab={rightActiveTab}
+      onTabChange={onRightTabChange}
+      onClose={onClose}
+      actions={
+        <Button
+          type="text"
+          size="small"
+          danger
+          aria-label="删除内容块"
+          icon={<DeleteOutlined />}
+          onClick={onDelete}
+        >
+          删除
+        </Button>
+      }
+      footer={
+        <Button
+          type="primary"
+          size="small"
+          icon={<PlayCircleOutlined />}
+          onClick={onPreviewMetric}
+          loading={trialBusy}
+          block
+        >
+          试跑预览
+        </Button>
+      }
+    >
+        <div className="ins-block-info">
+          {isChart ? <RiseOutlined /> : <SettingOutlined />}
+          <span>{isChart ? "图表" : isTable ? "表格" : isCatalog ? "条目" : "内容块"}</span>
+          <span className="ins-type">{block.type}</span>
+        </div>
+        <Group title="数据源" icon={<DownOutlined style={{ fontSize: 9 }} />}>
+          <Field label="指标">
+            {/*
+              有清单时给下拉，清单为空时必须退回可编辑输入框 ——
+              否则 profile 里没有 metrics 的时候连手填都做不到，块就彻底绑不上指标。
+            */}
+            {metrics.length > 0 ? (
+              <Select
+                size="small"
+                value={block.metric || undefined}
+                placeholder="选择指标"
+                showSearch
+                optionFilterProp="label"
+                onChange={(v) => onUpdate({ metric: v })}
+                options={metrics.map((m) => ({
+                  value: m.id,
+                  label: m.module ? `${m.id}  ·  ${m.module}` : m.id,
+                }))}
+                style={{ width: "100%" }}
+              />
+            ) : (
+              <Input
+                size="small"
+                value={block.metric}
+                placeholder="metric id"
+                onChange={(e) => onUpdate({ metric: e.target.value })}
+              />
+            )}
+          </Field>
+          {(isChart || isTable) && groupEditor}
+          {(isChart || isTable) && (
+            <Field label="数据行">
+              {rowOptions.length > 0 ? (
+                <Select
+                  size="small"
+                  value={isTable && !rowOptions.includes(rowsKey) ? undefined : rowsKey}
+                  placeholder={`找不到 ${rowsKey}，请选择数据行`}
+                  options={rowOptions.map((value) => ({ value, label: value }))}
+                  onChange={isTable ? changeTableRows : changeRows}
+                  style={{ width: "100%" }}
+                />
+              ) : isTable ? (
+                <Input
+                  key={rowsKey}
+                  size="small"
+                  defaultValue={rowsKey}
+                  onBlur={(e) => {
+                    const key = e.currentTarget.value;
+                    e.currentTarget.value = rowsKey;
+                    changeTableRows(key);
+                  }}
+                  onPressEnter={(e) => e.currentTarget.blur()}
+                />
+              ) : (
+                <Input
+                  size="small"
+                  value={rowsKey}
+                  onChange={(e) => onUpdate({ rows: e.target.value })}
+                />
+              )}
+            </Field>
+          )}
+          {/* 常驻提示：当前配置里就已经对不上的映射（不是切换时才出现）。
+              换行集算一次、之后一直看得见，用户随时知道哪条序列是空的。 */}
+          {(invalidKeys.length > 0 || invalidLabel) && (
+            <div className="ins-mapping-warning">
+              <span aria-hidden="true">⚠</span>
+              <span>
+                {invalidLabel ? <>标签字段 <code>{labelKey}</code> 不在当前行集里。</> : null}
+                {invalidKeys.length > 0 ? (
+                  <>数值字段 {invalidKeys.map((k) => <code key={k}>{k}</code>)} 不在当前行集里，图上看不到。</>
+                ) : null}
+              </span>
+            </div>
+          )}
+        </Group>
+
+        <Group title="显示" icon={<DownOutlined style={{ fontSize: 9 }} />}>
+          <Field label="标题">
+            <Input
+              size="small"
+              value={String(cfg.title ?? "")}
+              placeholder="（可留空）"
+              onChange={(e) => onUpdate({ title: e.target.value })}
+            />
+          </Field>
+          {isChart && (
+            <Field label="图表类型">
+              <Segmented
+                size="small"
+                block
+                value={String(cfg.chart_type ?? "bar")}
+                options={chartTypeOptions}
+                onChange={(v) => onUpdate({ chart_type: String(v) })}
+              />
+            </Field>
+          )}
+        </Group>
+
+        {isChart && (
+          <>
+            <Group
+              title="字段映射"
+              icon={<DownOutlined style={{ fontSize: 9 }} />}
+              hint="这里选择指标结果中的字段，不是原始数据列。"
+            >
+              <Field label="标签字段">
+                {fieldOptions.length > 0 ? (
+                  <Select
+                    size="small"
+                    value={fieldOptions.some((f) => f.key === labelKey) ? labelKey : undefined}
+                    placeholder="请选择有效标签字段"
+                    showSearch
+                    onChange={(v) => onUpdate({ label: v })}
+                    options={fieldOptions.map((f) => ({
+                      value: f.key,
+                      label: f.numeric ? `${f.key}（数值）` : f.key,
+                    }))}
+                    style={{ width: "100%" }}
+                  />
+                ) : (
+                  <Input
+                    size="small"
+                    value={String(cfg.label ?? "key")}
+                    onChange={(e) => onUpdate({ label: e.target.value })}
+                  />
+                )}
+              </Field>
+              <Field label="数值字段">
+                {fieldOptions.length > 0 ? (
+                  <Select
+                    size="small"
+                    mode="multiple"
+                    value={valueKeys}
+                    placeholder={numericOptions.length ? "请选择数值字段" : "这组数据没有数值字段"}
+                    showSearch
+                    onChange={(v: string[]) => {
+                      /*
+                       * 只选一个时存回字符串，不是单元素数组。
+                       * 配置里一条序列还是多条，肉眼要能看出来；老档案里全是
+                       * 字符串，一旦写成 ["count"] 整份 YAML 都会变样。
+                       */
+                      const next = (v ?? []).filter(Boolean);
+                      onUpdate({ value: next.length === 1 ? next[0] : next });
+                    }}
+                    options={numericOptions.map((f) => ({
+                      value: f.key,
+                      label: f.key,
+                    }))}
+                    style={{ width: "100%" }}
+                  />
+                ) : (
+                  <Input
+                    size="small"
+                    value={valueKeys.join(",")}
+                    onChange={(e) => onUpdate({ value: e.target.value })}
+                  />
+                )}
+              </Field>
+              {chartTypeOptions.some(({ value }) => value === (cfg.chart_type ?? "bar")) &&
+                !(cfg.chart_type === "area" && cfg.group) && (
+                <>
+                  <Field
+                    label="数值排序"
+                    hint="升降序先合并同名标签，再按数值排序，最后截取前几项。相同数值保留原顺序。"
+                  >
+                    <Segmented
+                      className="chart-value-order"
+                      size="small"
+                      block
+                      value={cfg.chart_options?.value_order ?? "default"}
+                      options={[
+                        { value: "default", label: "默认" },
+                        { value: "asc", label: "升序" },
+                        { value: "desc", label: "降序" },
+                      ]}
+                      onChange={(value) => {
+                        const options = { ...cfg.chart_options };
+                        if (value === "default") delete options.value_order;
+                        else options.value_order = value;
+                        onUpdate({ chart_options: options });
+                      }}
+                    />
+                  </Field>
+                </>
+              )}
+              <Field label="条数上限">
+                <InputNumber
+                  aria-label="图表条数上限"
+                  size="small"
+                  style={{ width: "100%" }}
+                  value={Number(cfg.limit) > 0 ? Number(cfg.limit) : null}
+                  placeholder="不限"
+                  precision={0}
+                  min={1}
+                  onChange={(v) => onUpdate({ limit: v })}
+                />
+              </Field>
+            </Group>
+            <Group
+              title="图表选项"
+              icon={<DownOutlined style={{ fontSize: 9 }} />}
+            >
+              <Field label="显示数值标签">
+                <Switch
+                  size="small"
+                  checked={Boolean(cfg.chart_options?.values)}
+                  onChange={(v) =>
+                    onUpdate({
+                      chart_options: { ...(cfg.chart_options ?? {}), values: v ? 1 : 0 },
+                    })
+                  }
+                />
+              </Field>
+              <Field label="垂直排列">
+                <Switch
+                  size="small"
+                  checked={Boolean(cfg.chart_options?.vertical)}
+                  onChange={(v) =>
+                    onUpdate({
+                      chart_options: { ...(cfg.chart_options ?? {}), vertical: v ? 1 : 0 },
+                    })
+                  }
+                />
+              </Field>
+              <Field label="颜色">
+                <div className="chart-color-row">
+                  <input
+                    type="color"
+                    className="chart-color-input"
+                    value={String(cfg.chart_options?.color ?? "") || theme?.primary_color || "#2563eb"}
+                    onChange={(e) =>
+                      onUpdate({
+                        chart_options: { ...(cfg.chart_options ?? {}), color: e.target.value },
+                      })
+                    }
+                    aria-label="图表颜色"
+                  />
+                  {cfg.chart_options?.color ? (
+                    <Button
+                      type="link"
+                      size="small"
+                      className="chart-color-reset"
+                      onClick={() => {
+                        const next = { ...(cfg.chart_options ?? {}) };
+                        delete next.color;
+                        onUpdate({ chart_options: next });
+                      }}
+                    >
+                      跟随主题色
+                    </Button>
+                  ) : (
+                    <span className="chart-color-hint">跟随主题色</span>
+                  )}
+                </div>
+              </Field>
+            </Group>
+          </>
+        )}
+
+        {isTable && (
+          <Group
+            title="列定义"
+            icon={<DownOutlined style={{ fontSize: 9 }} />}
+          >
+            {columns.length === 0 && (
+              <div className="ins-hint">
+                {available.length > 0
+                  ? "还没有列。从下面选字段加进来，表头会按字段名先填好，可以再改。"
+                  : table?.auto
+                    ? "这组数据里没认出可用的列。换一组数据，或先确认它里面有表头。"
+                    : "这组数据没有可选字段。换一组数据，或检查它的表头是否正常。"}
+              </div>
+            )}
+            <div className="ins-rows">
+              {columns.map((c, i) => (
+                <div className="ins-row ins-row-stack" key={i}>
+                  <div className="ins-row-line">
+                    {table?.rowOptions.length ? (
+                      <Select
+                        aria-label="列字段"
+                        size="small"
+                        showSearch
+                        value={c.key}
+                        options={options(fields)}
+                        onChange={(key) => updateColumn(i, { key })}
+                        className="ins-row-key"
+                      />
+                    ) : (
+                      <Input
+                        key={c.key}
+                        aria-label="列字段"
+                        size="small"
+                        defaultValue={c.key}
+                        onBlur={(e) => {
+                          const key = e.currentTarget.value;
+                          if (key.trim() && key !== c.key) updateColumn(i, { key });
+                          else e.currentTarget.value = c.key;
+                        }}
+                        onPressEnter={(e) => e.currentTarget.blur()}
+                        className="ins-row-key"
+                      />
+                    )}
+                    <Button
+                      aria-label="删除列"
+                      size="small"
+                      type="text"
+                      title={columns.length <= 1 ? "至少保留一列" : "删除列"}
+                      disabled={columns.length <= 1}
+                      icon={<DeleteOutlined />}
+                      onClick={() => removeColumn(i)}
+                    />
+                  </div>
+                  <div className="ins-row-line">
+                    <Input
+                      size="small"
+                      aria-label="列名"
+                      value={String(c.label ?? c.key)}
+                      placeholder="列名"
+                      onChange={(e) => updateColumn(i, { label: e.target.value })}
+                      className="ins-row-label"
+                    />
+                    <Select
+                      size="small"
+                      aria-label="列格式"
+                      value={String(c.format ?? "")}
+                      onChange={(format) => updateColumn(i, { format })}
+                      options={[
+                        { value: "", label: "保留原值" },
+                        { value: "int", label: "整数" },
+                        { value: "float", label: "小数" },
+                        { value: "percent", label: "百分比（小数位自动）" },
+                        { value: "percent1", label: "百分比（1 位小数）" },
+                        { value: "hours", label: "小时" },
+                      ]}
+                      className="ins-row-fmt"
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+            <Select
+              aria-label="添加列"
+              size="small"
+              showSearch
+              style={{ width: "100%" }}
+              value={undefined}
+              placeholder={available.length ? "选择字段添加列" : "暂无可添加字段"}
+              disabled={!available.length}
+              options={options(available)}
+              onChange={(key: string) => onUpdate({ columns: [...columns, { key, label: key }] })}
+            />
+          </Group>
+        )}
+
+        {isCatalog && (
+          <Group
+            title="条目"
+            icon={<DownOutlined style={{ fontSize: 9 }} />}
+          >
+            {/* 条目是「名称 + 说明」两张卡片，直接给输入框改。 */}
+            {(cfg.items ?? []).length === 0 ? (
+              <div className="ins-hint">（无条目）</div>
+            ) : (
+              <div className="ins-rows">
+                {(cfg.items ?? []).map((it: any, i: number) => (
+                  <div className="ins-row ins-row-stack" key={i}>
+                    <div className="ins-row-line">
+                      <Input
+                        size="small"
+                        value={String(it.name ?? "")}
+                        placeholder="名称"
+                        onChange={(e) =>
+                          updateItem(i, { name: e.target.value })
+                        }
+                        className="ins-row-key"
+                      />
+                      <Button
+                        size="small"
+                        type="text"
+                        icon={<DeleteOutlined />}
+                        onClick={() =>
+                          updateItems(
+                            (cfg.items ?? []).filter(
+                              (_: any, idx: number) => idx !== i
+                            )
+                          )
+                        }
+                      />
+                    </div>
+                    <Input
+                      size="small"
+                      value={String(it.desc ?? "")}
+                      placeholder="说明（可留空）"
+                      onChange={(e) =>
+                        updateItem(i, { desc: e.target.value })
+                      }
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+            <Button
+              size="small"
+              block
+              onClick={() =>
+                updateItems([...(cfg.items ?? []), { name: "", desc: "" }])
+              }
+            >
+              + 添加条目
+            </Button>
+          </Group>
+        )}
+    </RightPanel>
+  );
+}

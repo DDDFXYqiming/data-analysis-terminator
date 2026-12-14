@@ -1,0 +1,43 @@
+# #338 / #339 端到端验收（虚构）。
+#
+# 直接吃 issue 里的虚构样例当上游行，**不查 ES** ——
+# 验的是模块算得对不对，不掺索引和环境的影响。
+metrics:
+- id: e2e_funnel
+  module: ordered_funnel
+  entity_key: uid
+  time_key: ts
+  window_seconds: 86400
+  steps:
+  - name: 浏览
+    match: {act: view}
+  - name: 加购
+    match: {act: cart}
+  - name: 付款
+    match: {act: pay}
+  rows:
+  - {uid: 甲, ts: 0, act: view}
+  - {uid: 甲, ts: 1, act: cart}
+  - {uid: 甲, ts: 2, act: cart}
+  - {uid: 甲, ts: 3, act: pay}
+  - {uid: 乙, ts: 0, act: view}
+  - {uid: 乙, ts: 1, act: pay}
+  - {uid: 丙, ts: 0, act: cart}
+  - {uid: 丙, ts: 1, act: view}
+  - {uid: 丁, ts: 0, act: view}
+  - {uid: 丁, ts: 3600, act: cart}
+  - {uid: 丁, ts: 90000, act: pay}
+
+- id: e2e_cohort
+  module: cohort_retention
+  entity_key: u
+  time_key: t
+  observation_end: "2026-03"
+  max_age: 2
+  rows:
+  - {u: 甲, t: "2026-01-05"}
+  - {u: 乙, t: "2026-01-20"}
+  - {u: 甲, t: "2026-02-03"}
+  - {u: 甲, t: "2026-02-20"}
+  - {u: 丙, t: "2026-02-10"}
+  - {u: 乙, t: "2026-03-08"}

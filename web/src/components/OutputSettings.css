@@ -1,0 +1,87 @@
+.pane-outline .output-trigger {
+  margin: 6px 12px 10px;
+  align-self: stretch;
+  flex-shrink: 0;
+}
+.output-settings {
+  max-height: 68vh;
+  overflow: auto;
+  padding: 0 6px 6px 0;
+}
+.output-settings p,
+.ledger-fields small {
+  color: var(--ink-secondary);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.output-settings h4 {
+  margin: 18px 0 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+}
+.output-files-head,
+.output-flags,
+.ledger-fields {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin: 10px 0;
+}
+.output-files-head {
+  justify-content: space-between;
+}
+.output-grid,
+.output-file {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 9px 0;
+}
+.output-file {
+  grid-template-columns: minmax(100px, 2fr) minmax(100px, 3fr) auto;
+}
+.output-grid.theme {
+  grid-template-columns: 1fr 1fr;
+}
+.output-grid.margins {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.output-grid label {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--ink-secondary);
+  min-width: 0;
+}
+.output-grid .ant-input-number,
+.output-grid .ant-select {
+  width: 100%;
+}
+.output-grid input[type="color"] {
+  width: 23px;
+  height: 23px;
+  border: none;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.ledger-fields {
+  font-size: 12px;
+  padding: 6px 0;
+}
+.ledger-fields .ant-checkbox-wrapper {
+  font-size: 12px;
+}
+.ledger-cols .ledger-move {
+  white-space: nowrap;
+  text-align: right;
+  width: 90px;
+}
+@media (max-width: 600px) {
+  .output-grid,
+  .output-grid.margins,
+  .output-grid.theme {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

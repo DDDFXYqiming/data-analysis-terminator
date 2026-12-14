@@ -1,0 +1,238 @@
+import { useEffect, useRef, useState } from "react";
+import { Button, Modal, Select } from "antd";
+import { createProfile, inspectData } from "../api";
+import { ProfileIdentityFields, useProfileIdentity } from "./ProfileIdentity";
+import { fieldTypes } from "../fieldTypes";
+import type { ProfileField } from "../api";
+import type { ProfileMeta } from "../types";
+
+type Candidate = Omit<ProfileField, "role"> & {
+  role: ProfileField["role"] | "";
+  selected: boolean;
+  sample: string[];
+};
+
+function canGroup(field: Candidate) {
+  return field.selected && ["string", "keyword"].includes(field.type) && field.role === "display";
+}
+
+export default function NewProfileModal({ profiles, onClose, onCreated }: {
+  profiles: ProfileMeta[];
+  onClose: () => void;
+  onCreated: (name: string) => void;
+}) {
+  const [values, setValues] = useState({ name: "", title: "" });
+  const identity = useProfileIdentity(values, profiles);
+  const [mode, setMode] = useState<"blank" | "inspect" | "copy">("blank");
+  const [source, setSource] = useState<string>();
+  const [fields, setFields] = useState<Candidate[]>([]);
+  const [group, setGroup] = useState<string>();
+  const [reading, setReading] = useState(false);
+  const [error, setError] = useState("");
+  const [creating, setCreating] = useState(false);
+  const inspection = useRef<AbortController | null>(null);
+  const submitting = useRef(false);
+  useEffect(() => () => inspection.current?.abort(), []);
+
+  const clearInspection = () => {
+    identity.clearError();
+    inspection.current?.abort();
+    inspection.current = null;
+    setReading(false);
+    setError("");
+    setFields([]);
+    setGroup(undefined);
+  };
+
+  const readFile = async (file?: File) => {
+    clearInspection();
+    if (!file) return;
+    const controller = new AbortController();
+    inspection.current = controller;
+    setReading(true);
+    try {
+      const result = await inspectData(file, controller.signal);
+      if (controller.signal.aborted) return;
+      if (!result.fields.length) throw new Error("没有可用表头");
+      // 用途给一个**能直接用的默认值**：不选就谁也不给 role，`picked` 会
+      // 一直是空的，而 `ready` 要求 `picked.length === selected.length`——
+      // 结果是「创建」按钮永远禁用，界面上又没有任何提示说明缺什么。
+      //
+      // 规则跟「这一列本来适合干什么」一致：时间/数值列去算，文本列去展示。
+      // 用户仍然可以逐列改。
+      setFields(result.fields.map(({ name, type, sample }) => {
+        const kind = type === "empty" ? "string" : type;
+        return {
+          name, type: kind, sample,
+          selected: type !== "empty",
+          role: kind === "string" ? "display" : "calculate",
+        };
+      }));
+    } catch (e) {
+      if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "无法读取文件");
+    } finally {
+      if (!controller.signal.aborted) {
+        inspection.current = null;
+        setReading(false);
+      }
+    }
+  };
+
+  const changeFields = (next: Candidate[]) => {
+    identity.clearError();
+    setFields(next);
+    if (!next.some((f) => f.name === group && canGroup(f))) setGroup(undefined);
+  };
+  const update = (name: string, patch: Partial<Candidate>) =>
+    changeFields(fields.map((f) => f.name === name ? { ...f, ...patch } : f));
+  const selected = fields.filter((f) => f.selected);
+  const groups = fields.filter(canGroup);
+  const picked: ProfileField[] = selected.map(({ name, type, role }) => ({
+    name, type, role: role || (["number", "integer", "float", "datetime", "date"].includes(type) ? "calculate" : "display"),
+  }));
+  const ready = identity.ready && !creating &&
+    (mode === "blank" || (mode === "copy" ? !!source : !reading && picked.length > 0));
+
+  const submit = async () => {
+    if (!ready || inspection.current || submitting.current) return;
+    submitting.current = true;
+    setCreating(true);
+    identity.clearError();
+    try {
+      await createProfile(
+        identity.name,
+        mode === "copy" ? source : undefined,
+        identity.title,
+        mode === "inspect" ? picked : undefined,
+        mode === "inspect" ? group : undefined,
+      );
+    } catch (e) {
+      identity.fail(e);
+      submitting.current = false;
+      setCreating(false);
+      return;
+    }
+    onCreated(identity.name);
+  };
+
+  return (
+    <Modal open centered title="新建档案" width={700}
+      styles={{ body: { maxHeight: "62dvh", overflowY: "auto" } }}
+      onCancel={() => {
+        if (!submitting.current) {
+          inspection.current?.abort();
+          onClose();
+        }
+      }}
+      onOk={submit} okText="创建" cancelText="取消" confirmLoading={creating}
+      okButtonProps={{ disabled: !ready }} cancelButtonProps={{ disabled: creating }}
+    >
+      <div className="add-form">
+        <ProfileIdentityFields prefix="profile" identity={identity} disabled={creating}
+          onChange={(patch) => {
+            identity.clearError();
+            setValues((current) => ({ ...current, ...patch }));
+          }} />
+        <label>创建方式</label>
+        <div className="new-profile-modes" role="radiogroup" aria-label="创建方式">
+          {([
+            ["blank", "空白创建", "先编排章节，字段稍后再加"],
+            ["inspect", "从 Excel / CSV 提取字段", "读表头选列，不导入数据"],
+            ["copy", "复制已有档案", "沿用来源的字段与结构"],
+          ] as const).map(([value, label, hint]) => (
+            <label key={value} className={"new-profile-mode" + (mode === value ? " on" : "")}>
+              <input
+                type="radio"
+                name="new-profile-mode"
+                value={value}
+                checked={mode === value}
+                disabled={creating}
+                onChange={() => {
+                  if (mode === "inspect" && fields.length > 0) {
+                    if (!window.confirm("切换会清空已读到的字段，继续吗？")) return;
+                  }
+                  clearInspection();
+                  setSource(undefined);
+                  setMode(value);
+                }}
+              />
+              <b>{label}</b>
+              <span>{hint}</span>
+            </label>
+          ))}
+        </div>
+
+        {mode === "copy" && (
+          <>
+            <label htmlFor="profile-source">来源档案</label>
+            <Select id="profile-source" value={source} allowClear showSearch disabled={creating}
+              placeholder="选择要复制的档案"
+              options={profiles.map((p) => ({ value: p.name, label: p.name }))}
+              onChange={(value) => { identity.clearError(); setSource(value); }} />
+          </>
+        )}
+        {mode === "blank" && (
+          <p className="add-hint">
+            创建后直接进入新档案，可以先编排章节、保存草稿，再到「数据结构」页签加字段。
+          </p>
+        )}
+        {mode === "copy" ? <p className="add-hint">字段和报告结构沿用来源档案，数据索引与来源共用。</p> : mode === "inspect" ? (
+          <div className="inspect-block">
+            <label htmlFor="pool-file">选择 Excel 或 UTF-8 CSV（可带 BOM）</label>
+            <input id="pool-file" type="file" accept=".xlsx,.xlsm,.xls,.csv" className="inspect-file"
+              disabled={creating} onChange={(e) => readFile(e.target.files?.[0])} />
+            <p className="inspect-note">只读表头和前 20 行样例，不导入数据。CSV 仅供选字段；创建后需另行导入含所选列的 Excel，首张统计表才会有数据。</p>
+            {reading && <p role="status">正在读取…</p>}
+            {error && <p role="alert">{error}</p>}
+            {fields.length > 0 && (
+              <div className="inspect-result">
+                <div className="pool-actions">
+                  <span>已选 {selected.length} / {fields.length} 列</span>
+                  {[true, false].map((value) => (
+                    <Button key={String(value)} size="small" disabled={creating}
+                      onClick={() => changeFields(fields.map((f) => ({ ...f, selected: value })))}>
+                      {value ? "全选" : "全不选"}
+                    </Button>
+                  ))}
+                  <select aria-label="批量设置已选字段用途" value="" disabled={creating || !selected.length}
+                    onChange={(e) => {
+                      const role = e.target.value as ProfileField["role"];
+                      changeFields(fields.map((f) => f.selected ? { ...f, role } : f));
+                    }}>
+                    <option value="" disabled>批量设置用途</option>
+                    <option value="display">已选列用于展示</option><option value="calculate">已选列用于计算</option>
+                  </select>
+                </div>
+                <ul className="inspect-fields">
+                  {fields.map((f) => (
+                    <li key={f.name}>
+                      <div>
+                        <label><input type="checkbox" checked={f.selected} disabled={creating}
+                          onChange={(e) => update(f.name, { selected: e.target.checked })} /> {f.name}</label>
+                        <div className="inspect-sample">{f.sample.join(" / ") || "前 20 行无样例"}</div>
+                      </div>
+                      <select aria-label={f.name + "的类型"} value={f.type} disabled={creating || !f.selected}
+                        onChange={(e) => update(f.name, { type: e.target.value as Candidate["type"] })}>
+                        {fieldTypes.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+                      </select>
+                      <select aria-label={f.name + "的用途"} value={f.role} disabled={creating || !f.selected}
+                        onChange={(e) => update(f.name, { role: e.target.value as Candidate["role"] })}>
+                        <option value="" disabled>请选择用途</option><option value="display">展示</option><option value="calculate">计算</option>
+                      </select>
+                    </li>
+                  ))}
+                </ul>
+                <label htmlFor="pool-group">首张统计表的分组字段（可选）</label>
+                <Select id="pool-group" value={group} allowClear disabled={creating || !groups.length}
+                  style={{ width: "100%" }}
+                  placeholder={!selected.length ? "请先选择字段" : groups.length ? "默认按 " + groups[0].name + " 分组" : "无可分组字段，默认统计总条数"}
+                  options={groups.map((f) => ({ value: f.name, label: f.name }))}
+                  onChange={(value) => { identity.clearError(); setGroup(value); }} />
+              </div>
+            )}
+          </div>
+        ) : null}
+      </div>
+    </Modal>
+  );
+}

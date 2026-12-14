@@ -1,0 +1,115 @@
+import type { Block, BlockData } from "../types";
+import { chartFields, chartRowOptions, chartRows, chartRowsKey } from "../chartData";
+
+function rowKey(data: BlockData) {
+  const options = chartRowOptions(data);
+  return ["items", "points", "rows", "buckets"].find((key) => options.includes(key))
+    ?? options[0] ?? chartRowsKey(data, undefined);
+}
+
+// 接口只提供参数说明。模块用途是展示文案，输入与样本仍取自当前档案。
+export const descriptions: Record<string, string> = {
+  anomaly_province: "按地区识别异常波动",
+  checklist: "根据分析结果生成核查清单",
+  classified_distribution: "按分类规则统计分布",
+  configurable_daily_overall: "按配置汇总每日概况",
+  configurable_ranked_group: "按指定分组生成排名",
+  count_total: "统计记录总数",
+  daily_anomaly_warning: "检查每日异常并生成预警",
+  daily_top_problems: "列出当日高频问题",
+  daily_two_chapter_summary: "汇总日报两个章节的重点",
+  date_histogram: "按时间间隔统计数量趋势",
+  date_histogram_nested: "按时间分段，再按类别细分",
+  date_range: "查看数据覆盖的起止日期",
+  multi_level_anomaly: "汇总异常指标看板",
+  group_quality: "交叉比较不同分组的质量",
+  duplicate_groups: "统计重复记录",
+  history_compare: "将本期结果与历史数据对照",
+  top_topics: "归纳热点主题",
+  issue_summary: "整理问题明细",
+  low_volume_catalog: "列出样本量较少的类别",
+  classification_matrix: "按两个维度生成交叉矩阵",
+  time_slot_distribution: "分析超过 24 小时的时效情况",
+  period_quality: "比较各时段的质量表现",
+  region_catalog: "按地区整理分类清单",
+  sample_records: "查看记录明细",
+  entity_scale: "按数量区间统计规模分布",
+  period_summary: "根据指标生成报告摘要",
+  topic_assessment: "评估各主题的表现",
+  topic_coverage: "统计主题覆盖情况",
+  topic_facts: "提取各主题的事实依据",
+  trend_stats: "计算时间趋势和变化幅度",
+  duration_percentiles: "计算时长的各个分位数",
+  emotion_dist: "统计情绪分布",
+  filter_count: "统计符合筛选条件的记录数",
+  filters: "分别统计多组筛选条件的结果",
+  monthly_comparison: "比较不同月份的表现",
+  nested_terms: "按嵌套字段分组统计",
+  nested_top_hits: "提取嵌套数据的代表记录",
+  root_causes: "分析问题根因",
+  sliding_window_warning: "按滑动时间窗口检查异常",
+  stats_range: "计算数值范围与汇总统计",
+  suggestions: "根据分析结果生成建议",
+  summary_overall_analysis: "汇总整体分析结果",
+  terms_distribution: "按字段分组，统计数量和占比",
+  terms_nested: "在每个分组内进一步分类统计",
+  top_hits_by_term: "按分组提取代表记录",
+};
+
+function cells(record: BlockData) {
+  return Object.entries(record).filter(([key, value]) =>
+    key !== "id" && !key.startsWith("_") &&
+    (typeof value === "number" || typeof value === "boolean" || (typeof value === "string" && value.trim()))
+  );
+}
+
+export function sample(data: BlockData | null) {
+  if (!data || data._error) return "";
+  const first = chartRows(data, rowKey(data))[0];
+  const values = first ? cells(first) : [];
+  return (values.length ? values : cells(data)).slice(0, 3)
+    .map(([key, value]) => `${key} ${String(value).slice(0, 40)}`).join(" · ");
+}
+
+export function collectSamples(blocks: Block[]) {
+  const samples = new Map<string, BlockData>();
+  const titles = new Map<string, string>();
+  for (const block of blocks) {
+    const { metric, config, data } = block;
+    if (typeof config.title === "string" && config.title.trim() && !titles.has(metric)) titles.set(metric, config.title);
+    if (data && !samples.has(metric) && sample(data)) samples.set(metric, data);
+  }
+  return { samples, titles };
+}
+
+export function displayHint(type: string, data: BlockData | undefined) {
+  if (type === "catalog") return "清单条目需在属性中填写";
+  if (!data) return "";
+  const rows = chartRows(data, rowKey(data));
+  if (type === "table") return rows.length ? "可显示为表格，自动选择列" : "示例缺少明细行，建议改用字段组";
+  if (type === "chart") {
+    const cfg = initialConfig(type, data);
+    return cfg.label ? `柱状图 · ${cfg.label} × ${cfg.value}` : "示例缺少标签或数值，请改用其他指标";
+  }
+  if (type === "summary") return data.text ? "可显示摘要文本" : "示例缺少摘要文本，请改用其他指标";
+  if (type === "fields") return cells(data).length ? "展示独立数值和文本" : "示例缺少独立字段，请改用其他指标";
+  const first = chartRows(data, "items")[0] ?? chartRows(data, "rows")[0];
+  return first && (first.key != null || first.name != null) && first.count != null ? "按分组数量显示条形" : "示例缺少分组或计数，请改用其他指标";
+}
+
+export function initialConfig(type: string, data: BlockData | null): Block["config"] {
+  const config: Block["config"] = { title: "" };
+  if (!data) return config;
+  if (type === "fields") {
+    config.items = cells(data).slice(0, 6).map(([key]) => ({ key, label: key }));
+  }
+  // 表格保留自动选行、自动列，只有图表需要初始化坐标轴。
+  if (type === "chart") {
+    const key = rowKey(data);
+    const fields = chartFields(chartRows(data, key), []);
+    const label = fields.find((f) => !f.numeric) ?? fields[0];
+    const value = fields.find((f) => f.key === "count" && f.numeric && f !== label) ?? fields.find((f) => f.numeric && f !== label);
+    if (label && value) Object.assign(config, { rows: key, label: label.key, value: value.key, chart_type: "bar" });
+  }
+  return config;
+}

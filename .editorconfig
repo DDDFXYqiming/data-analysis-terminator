@@ -1,0 +1,24 @@
+# 编辑器基线（issue #111）。
+#
+# 仓库里原本没有任何换行/缩进约束，而 Python 与 TS 的惯例相反：
+# 前端 2 格、后端 4 格。没有这一层，编辑器按自己的默认值写，
+# 跨编辑器协作时每个文件都会产生无意义的整片 diff。
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 2
+
+[*.py]
+indent_size = 4
+
+[*.md]
+# Markdown 行尾两个空格是硬换行，删了会改变渲染
+trim_trailing_whitespace = false
+
+[*.{yml,yaml}]
+indent_size = 2

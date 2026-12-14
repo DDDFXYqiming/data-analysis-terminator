@@ -1,0 +1,404 @@
+import React, { useEffect, useRef, useState } from "react";
+import { Button, Empty, Select, Tooltip } from "antd";
+import {
+  ClearOutlined,
+  LoadingOutlined,
+  SendOutlined,
+  StopOutlined,
+} from "@ant-design/icons";
+import { RightPanel } from "../components/RightPanel";
+import { ChatMarkdown } from "./ChatMarkdown";
+import type { ChatMessage } from "./types";
+import type { Receipt } from "../useDraftOps";
+import type { ChatStep } from "./useChat";
+
+const CHAT_INPUT_MIN = 37;
+const CHAT_INPUT_MAX = 240;
+
+interface Props {
+  messages: ChatMessage[];
+  savedDraft: React.RefObject<string>;
+  onSend: (text: string) => boolean;
+  reference: string;
+  /** 平铺项或分组（issue #555：按小节分组，当前小节置顶）。 */
+  options: import("antd").SelectProps["options"];
+  onReference: (value: string) => void;
+  invalidReference: boolean;
+  /** 清空对话 */
+  onReset: () => void;
+  onStop?: () => void;
+  /** 请求中：禁用输入和发送 */
+  busy?: boolean;
+  steps?: ChatStep[];
+  receipts: Receipt[];
+  onClose: () => void;
+  /** 右栏可切换的内容—— 由 App 统一定义，两种内容共用同一组标签 */
+  rightTabs?: import("../components/RightPanel").RightPanelTab[];
+  rightActiveTab?: string;
+  onRightTabChange?: (key: string) => void;
+}
+
+const HINTS = [
+  "帮我新建一个小节",
+  "给这一节加一个表格块",
+  "检查一下指标计划",
+  "这个指标需要什么参数？",
+  "这一节为什么是空的？",
+  "报告里有哪些章节？",
+];
+
+/**
+ * 「算不算在底部」的阈值（px）。
+ *
+ * 新消息自动滚到底，但**用户往上翻过就不拉回去** —— 这是聊天框最容易做错的
+ * 地方：用户正在看上面的内容，一条新消息把他拽回底部，等于把他赶走。
+ */
+const BOTTOM_THRESHOLD = 80;
+
+export function ChatPanel({
+  messages,
+  savedDraft,
+  onSend, reference, options, onReference, invalidReference,
+  onReset,
+  onStop,
+  busy = false,
+  steps = [], receipts,
+  onClose,
+  rightTabs,
+  rightActiveTab,
+  onRightTabChange,
+}: Props) {
+  const [draft, setDraft] = useState(() => savedDraft.current);
+  const onDraftChange = (text: string) => {
+    savedDraft.current = text;
+    setDraft(text);
+  };
+  const listRef = useRef<HTMLDivElement>(null);
+  const taRef = useRef<HTMLTextAreaElement>(null);
+  /**
+   * 要不要跟着滚。
+   *
+   * 用 ref 不用 state：它只在滚动事件和 effect 里读写，改它不该触发重渲染。
+   * 初始 true —— 进面板时应该在底部（最新消息那边）。
+   */
+  const stickRef = useRef(true);
+
+  const manualHeightRef = useRef<number | null>(null);
+
+  /** 输入框自适应高度：内容多了长高，到上限后内部滚动 */
+  useEffect(() => {
+    const ta = taRef.current;
+    if (!ta) return;
+    if (manualHeightRef.current !== null) {
+      // 手动调过：保持用户选的高度，只做上限钳制
+      ta.style.height = `${manualHeightRef.current}px`;
+      return;
+    }
+    ta.style.height = "auto";
+    ta.style.height = `${Math.min(ta.scrollHeight, CHAT_INPUT_MAX)}px`;
+  }, [draft]);
+
+  /**
+   * 拖动结束（松开）时记下高度。
+   *
+   * 监听 `mouseup` 而不是在 `onMouseUp` 里读：拖动是浏览器原生的
+   * resize 手势，React 拿不到中间过程，只能等它结束后量一次。
+   */
+  useEffect(() => {
+    const ta = taRef.current;
+    if (!ta) return;
+    const remember = () => {
+      const h = ta.offsetHeight;
+      // 和自动高度算出来的值一致时不算「手动」，免得把自动增长也锁死
+      manualHeightRef.current =
+        h >= CHAT_INPUT_MAX - 1 ? CHAT_INPUT_MAX : h > CHAT_INPUT_MIN ? h : null;
+    };
+    ta.addEventListener("mouseup", remember);
+    return () => ta.removeEventListener("mouseup", remember);
+  }, []);
+
+  /** 滚到底。用 `scrollTop` 而不是 `scrollIntoView` —— 后者会把整页也带着滚。 */
+  const scrollToBottom = () => {
+    const el = listRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  };
+
+  /** 用户滚了就重新判断「还贴不贴着底」 */
+  const handleScroll = () => {
+    const el = listRef.current;
+    if (!el) return;
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    stickRef.current = distance < BOTTOM_THRESHOLD;
+  };
+
+  /*
+   * 新消息来了：只有在底部时才跟着滚。
+   * 依赖 messages.length 而不是 messages —— 消息内容变化（比如 pending → ok）
+   * 不该触发滚动。
+   */
+  useEffect(() => {
+    if (!stickRef.current) return;
+    scrollToBottom();
+  }, [messages.length]);
+
+  /** 面板首次挂载：直接贴底 */
+  useEffect(() => {
+    stickRef.current = true;
+    scrollToBottom();
+  }, []);
+
+  const canSend = draft.trim().length > 0 && !busy && !invalidReference;
+  const interrupted = ["stopped", "error"].includes(messages[messages.length - 1]?.status ?? "")
+    ? messages[messages.length - 2] : undefined;
+  const resume = () => {
+    if (interrupted?.role !== "user" || draft.trim()) return;
+    onReference(interrupted.reference ?? "none");
+    const prefix = "请先核对当前草稿和操作回执，只继续尚未完成的部分，避免重复创建。原需求：";
+    onDraftChange(interrupted.content.startsWith(prefix) ? interrupted.content : prefix + interrupted.content);
+    taRef.current?.focus();
+  };
+  const retry = () => {
+    if (interrupted?.role !== "user" || busy) return;
+    onReference(interrupted.reference ?? "none");
+    onSend(interrupted.content);
+  };
+
+  const send = () => {
+    if (!canSend) return;
+    const text = draft.trim();
+    if (!onSend(text)) return;
+    onDraftChange("");
+    manualHeightRef.current = null;
+    if (stickRef.current) {
+      requestAnimationFrame(scrollToBottom);
+    }
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    /*
+     * Enter 发送 / Shift+Enter 换行。
+     *
+     * 中文输入法组合期间不能拦 —— 否则选词时按回车就被当成发送了。
+     * `nativeEvent.isComposing` 是标准判据。
+     */
+    if (e.key !== "Enter" || e.shiftKey) return;
+    if (e.nativeEvent.isComposing) return;
+    e.preventDefault();
+    send();
+  };
+
+  const renderStep = (step: ChatStep) => {
+    const receipt = step.operationId ? receipts.find((r) => r.id === step.operationId) : undefined;
+    const label = receipt ? receipt.status : ({
+      running: "进行中", stopped: "已停止", done: "已完成", failed: "失败",
+    })[step.state];
+    return (
+      <li key={step.stepId} data-step-id={step.stepId} data-operation-id={step.operationId}
+        className={`chat-step is-${step.state}`}>
+        <span className="chat-step-tool">{step.tool}</span>
+        <span className="chat-step-note">{label}{step.ms != null && ` · ${step.ms} ms`}</span>
+        {(step.target || receipt) && <span className="chat-target">
+          {[step.target, receipt?.title, receipt?.targetId].filter(Boolean).join(" · ")}
+        </span>}
+        {step.summary && <span className="chat-target">{step.summary}</span>}
+        {step.state === "failed" && <span className="chat-target">{step.error || "工具未正常完成"}</span>}
+      </li>
+    );
+  };
+
+  return (
+    /*
+     * 也用 `RightPanel`——和属性面板同一块地方、同一套外壳。
+     * 这一单的价值就在这里：第二种内容进来时不用再写一遍宽度/标题/滚动。
+     */
+    <RightPanel
+      onClose={onClose}
+      tabs={rightTabs}
+      activeTab={rightActiveTab}
+      onTabChange={onRightTabChange}
+      actions={
+        <Tooltip title="清空对话">
+          <Button
+            size="small"
+            type="text"
+            icon={<ClearOutlined />}
+            onClick={onReset}
+            aria-label="清空对话"
+            disabled={busy || messages.length === 0}
+          >
+            清空
+          </Button>
+        </Tooltip>
+      }
+      footer={
+        <div className="chat-input-wrap">
+          <div className="chat-reference">
+            <Select
+              aria-label="对话引用" size="small" showSearch optionFilterProp="label"
+              popupMatchSelectWidth={false} disabled={busy}
+              style={{ minWidth: 0, flex: 1 }}
+              status={invalidReference ? "error" : undefined}
+              value={invalidReference ? undefined : reference}
+              placeholder="引用失效，请重选" options={options} onChange={onReference}
+            />
+            {reference !== "none" && (
+              <Button size="small" type="text" disabled={busy} onClick={() => onReference("none")}>移除</Button>
+            )}
+          </div>
+          {interrupted && !busy && !draft.trim() && (
+            <Button type="link" size="small" onClick={resume}>继续上次任务并补充条件</Button>
+          )}
+        <textarea
+          ref={taRef}
+          className="chat-input"
+          value={draft}
+          placeholder="Enter 发送，Shift+Enter 换行"
+          onChange={(e) => onDraftChange(e.target.value)}
+          onKeyDown={handleKeyDown}
+          rows={1}
+        />
+        <div className="chat-input-bar">
+          {busy && onStop ? (
+            <Button size="small" danger icon={<StopOutlined />} onClick={onStop}>
+              停止
+            </Button>
+          ) : (
+            <Button
+              type="primary"
+              size="small"
+              icon={<SendOutlined />}
+              onClick={send}
+              disabled={!canSend}
+              loading={busy}
+            >
+              发送
+            </Button>
+          )}
+        </div>
+        </div>
+      }
+    >
+      <div className="chat-list" ref={listRef} onScroll={handleScroll}>
+        {messages.length === 0 ? (
+          <div className="chat-empty">
+            <Empty
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description={<span className="chat-empty-title">问点什么吧</span>}
+            />
+            <div className="chat-hints">
+              {HINTS.map((h) => (
+                <button
+                  key={h}
+                  type="button"
+                  className="chat-hint"
+                  onClick={() => {
+                    onDraftChange(h);
+                    taRef.current?.focus();
+                  }}
+                >
+                  {h}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          messages.map((m) => (
+            <div
+              key={m.id}
+              className={
+                "chat-msg chat-msg-" +
+                m.role +
+                (m.status === "error" ? " chat-msg-error" : "")
+              }
+            >
+              <div className="chat-bubble">
+                {m.role === "assistant" ? (
+                  <ChatMarkdown text={m.content} />
+                ) : (
+                  // 用户消息按纯文本渲染：不解释他打的 Markdown，原样显示
+                  <div className="chat-user-text">
+                    {m.referenceLabel && <div className="chat-reference-label">{m.referenceLabel}</div>}
+                    {m.content}
+                  </div>
+                )}
+                {m.steps?.length ? (
+                  <details className="chat-msg-steps">
+                    <summary>
+                      工具步骤 · {m.steps.length} 次
+                      {m.steps.some((s) => s.state === "failed") ? "（含失败）" : ""}
+                    </summary>
+                    <ul className="chat-steps">
+                      {m.steps.map(renderStep)}
+                    </ul>
+                  </details>
+                ) : null}
+                {/*
+                  这一轮的实情（issue #539 / #537）。
+
+                  两个都是「界面在骗人」的老问题：
+                  - 请求的模型不可用、实际换了别的，回答变差时用户只会怪 AI 笨；
+                  - 会话空闲 30 分钟被回收，旧消息还挂着，模型其实已经不记得了。
+
+                  所以只在**与预期不符**时才出现：降级了、或会话被重建。正常
+                  一轮什么都不显示 —— 每句话底下挂个型号反而是噪音。
+                */}
+                {(m.modelFallback || m.restarted) && (
+                  <div className="chat-msg-meta">
+                    {m.modelFallback && (
+                      <span className="chat-msg-meta-tag chat-msg-meta-warn">
+                        实际用 {m.model || "其他模型"}
+                        {m.requestedModel ? `（请求的 ${m.requestedModel} 不可用）` : ""}
+                      </span>
+                    )}
+                    {m.restarted && (
+                      <span className="chat-msg-meta-tag chat-msg-meta-warn">
+                        会话已过期，模型不记得之前的对话
+                      </span>
+                    )}
+                  </div>
+                )}
+                {m.status === "error" && (
+                  <div className="chat-msg-error-tag">
+                    出错了
+                    {m === messages[messages.length - 1] && interrupted?.role === "user" && (
+                      <Button
+                        type="link"
+                        size="small"
+                        className="chat-retry"
+                        disabled={busy}
+                        onClick={retry}
+                      >
+                        重试
+                      </Button>
+                    )}
+                  </div>
+                )}
+                {/* 主动停止不是故障 —— 用中性标记，别用报错样式 */}
+                {m.status === "stopped" && (
+                  <div className="chat-msg-stopped-tag">已停止</div>
+                )}
+              </div>
+            </div>
+          ))
+        )}
+        {(steps.length > 0 || busy) && (
+          <div className="chat-msg chat-msg-assistant">
+            <div className="chat-bubble chat-typing">
+              {steps.length ? (
+                <ul className="chat-steps">
+                  {steps.map(renderStep)}
+                </ul>
+              ) : (
+                <>
+                  <LoadingOutlined /> 正在想…
+                </>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+    </RightPanel>
+  );
+}

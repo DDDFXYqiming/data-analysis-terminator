@@ -1,0 +1,1428 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useChat } from "./chat/useChat";
+import RunProgress from "./components/RunProgress";
+import { useReportRun } from "./useReportRun";
+import { classifyRunError } from "./runError";
+import { SortableList, SortableRow, SortHandle } from "./components/SortableList";
+import { blockId, useEditorSelection } from "./useEditorSelection";
+import { ChatPanel } from "./chat/ChatPanel";
+import PaneSplitter from "./components/PaneSplitter";
+import { RightPanelEmpty } from "./components/RightPanel";
+import { usePaneWidth } from "./usePaneWidth";
+import type { RightPanelTab } from "./components/RightPanel";
+import { useCanvas } from "./useCanvas";
+import { useEditorStructure } from "./useEditorStructure";
+import { useProfile } from "./useProfile";
+import { ArtifactPreview } from "./components/ArtifactPreview";
+import { HistoryReports } from "./components/HistoryReports";
+import RunConfirmModal from "./components/RunConfirmModal";
+import {
+  Alert,
+  Button,
+  Dropdown,
+  Input,
+  Modal,
+  Progress,
+  Select,
+  Slider,
+  Spin,
+  Tooltip,
+  message,
+} from "antd";
+import {
+  EyeOutlined,
+  HistoryOutlined,
+  PlayCircleOutlined,
+  ReloadOutlined,
+  SaveOutlined,
+  DownOutlined,
+  MoreOutlined,
+  SettingOutlined,
+  MessageOutlined,
+  CloudUploadOutlined,
+  EditOutlined,
+  PlusSquareOutlined,
+} from "@ant-design/icons";
+import {
+  renameProfile,
+  fetchProfile,
+  fetchProfiles,
+  checkProfileSource,
+  checkProfileMetrics,
+  type ProfileDetail,
+  type SourceCheck,
+  type MetricCheck,
+  artifactKind,
+  artifactUrl,
+  humanError,
+  type DraftOp,
+  type ProfilePlan,
+} from "./api";
+import NewProfileModal from "./components/NewProfileModal";
+import ImportDataModal from "./components/ImportDataModal";
+import BlockPicker from "./components/BlockPicker";
+import MetricCreator from "./components/MetricCreator";
+import Outline from "./components/Outline";
+import GroupFieldEditor from "./components/GroupFieldEditor";
+import Inspector from "./components/Inspector";
+import BlockRenderer from "./components/BlockRenderer";
+import ErrorBoundary from "./components/ErrorBoundary";
+import Ledgers from "./components/Ledgers";
+import FieldsTab from "./components/FieldsTab";
+import { PendingChanges } from "./components/PendingChanges";
+import { ProfilePlanReview } from "./components/ProfilePlanReview";
+import OutputSettings from "./components/OutputSettings";
+import Catalog from "./components/Catalog";
+import SettingsForm from "./components/SettingsForm";
+import { MockNotice } from "./components/MockNotice";
+import { HintIcon } from "./components/HintIcon";
+
+/**
+ * 每轮对话最多带多少条操作回执（issue #538）。
+ *
+ * 条数上限在这里，字符预算在 sidecar（`RECEIPTS_BUDGET`）—— 前端不知道自己
+ * 序列化后有多长，再算一遍是把同一件事做两遍。
+ */
+const RECEIPT_CONTEXT_MAX = 30;
+const blockNames: Record<string, string> = {
+  fields: "字段", table: "表格", chart: "图表", catalog: "目录", ranked: "排名",
+  summary: "摘要", template: "模板", text: "文字", pairs: "对照", pairs_long: "对照",
+  stats: "统计", findings: "分析发现",
+};
+const cleanDraft = { dirty: false, saving: false };
+const tabNames = { body: "正文", ledgers: "台账", fields: "数据结构" };
+
+
+function App() {
+  const selection = useEditorSelection();
+  const { activeSection, selected, rightPane, dispatch, selectBlock, closePanel, onRightTabChange } = selection;
+  const source = useProfile(dispatch);
+  const { profiles, setProfiles, profile, preview, setPreview, loading, modules, profileMetrics,
+    metricDefs, groupFields, poolFields, fields, applyProfileMetrics, applyProfileFields, switchProfile } = source;
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [runDetail, setRunDetail] = useState<ProfileDetail | null>(null);
+  /** 全屏视图：指标库是主工作台，不做弹窗 */
+  const [view, setView] = useState<"editor" | "catalog">("editor");
+  const chat = useChat();
+  const [reference, setReference] = useState("auto");
+  const run = useReportRun(profile);
+  const {
+    running, handleRun, submitRun, runJob, runOpen, runError, artifactOpen, artifactJobId,
+    confirmOpen, cancelConfirm, resetRunState, closeRun, showArtifact, closeArtifact,
+    recovered, dismissRecovered, lostJobId, ackLost, reopenRun,
+  } = run;
+  const [runSource, setRunSource] = useState<SourceCheck | null>(null);
+  const [runMetrics, setRunMetrics] = useState<MetricCheck | null>(null);
+  useEffect(() => {
+    if (!confirmOpen) return;
+    let alive = true;
+    setRunDetail(null);
+    setRunSource(null);
+    fetchProfile(profile)
+      .then((d) => { if (alive) setRunDetail(d); })
+      .catch(() => { if (alive) setRunDetail(null); });
+    // 体检只读，不取数不调模型 —— 它能回答「这个索引在不在」，
+    // 免得用户点下去才发现失败。
+    checkProfileSource(profile)
+      .then((s) => { if (alive) setRunSource(s); })
+      .catch(() => { if (alive) setRunSource(null); });
+    // 指标预检同样是只读的（读 ES 只发一次 `_mapping`），失败就当没查 ——
+    // 它不该因为自己挂了就把核对窗变成一个错误页。
+    setRunMetrics(null);
+    checkProfileMetrics(profile)
+      .then((m) => { if (alive) setRunMetrics(m); })
+      .catch(() => { if (alive) setRunMetrics(null); });
+    return () => { alive = false; };
+  }, [profile, confirmOpen]);
+  /** 编辑器内部的子视图：正文 / 台账 */
+  const [editorTab, setEditorTab] = useState<"body" | "ledgers" | "fields">("body");
+  const [ledgerProposal, setLedgerProposal] = useState<{
+    ledgerKey: string;
+    config: Record<string, unknown>;
+    isNew: boolean;
+    summary: string;
+  } | null>(null);
+  const { scrollRef, canvasZoom, setCanvasZoom, effectiveZoom, stepZoom, ZOOM_MIN, ZOOM_MAX, ZOOM_STEP } = useCanvas(view === "editor");
+  const { chapters, flatSections, activeSec, blocksOf, currentBlock, dirty, saving, refreshing, trialBusy,
+    regrouping, groupDraft, setGroupDraft, groupMetric, groupKey, groupDisabled, blockLoading, resetEditor,
+    addChapter, addSection, addBlock, renameNode, deleteChapter, deleteSection, deleteBlock, duplicateBlock, updateBlock,
+    reorderChapters, reorderSections, moveBlockTo, handleSave, handleRefreshPreview, handleGroupSave, handlePreviewMetric,
+    undo, redo, canUndo, canRedo, nextUndo, nextRedo,
+    pendingChanges, pendingTurns, acceptChange, rejectChange, acceptTurn, rejectTurn, undoRound,
+    proposeRename,
+    proposeAddChapter, proposeAddSection, proposeDeleteChapter, proposeDeleteSection, proposeAddBlock,
+    proposeMoveSection, proposeMoveBlock, proposeDuplicateBlock, proposeUpdateBlock,
+    nextTurn, draftContext, receipts, getPending,
+  } = useEditorStructure(source, selection, run, chat.busy);
+
+  const bodyView = view === "editor" && editorTab === "body";
+  const [editing, setEditing] = useState<string | null>(null);
+  const [ledgerDraft, setLedgerDraft] = useState(cleanDraft);
+  const [fieldDraft, setFieldDraft] = useState(cleanDraft);
+  const ledgerSave = useRef<HTMLButtonElement>(null);
+  const fieldSave = useRef<HTMLButtonElement>(null);
+  const saveButton = useRef<HTMLButtonElement>(null);
+  const unsaved = { body: dirty, ledgers: ledgerDraft.dirty, fields: fieldDraft.dirty };
+  const anyDirty = dirty || ledgerDraft.dirty || fieldDraft.dirty;
+  const editingBusy = saving || ledgerDraft.saving || fieldDraft.saving;
+  const saveReason = view === "catalog" ? "请回到编辑器保存"
+    : editingBusy ? "保存中…"
+    : loading || refreshing || regrouping ? "正在读取档案"
+    : !profile || source.loadError ? "档案不可用"
+    : bodyView && pendingChanges.length ? "请先处理待审提案"
+    : bodyView && chat.busy ? "等待本轮对话结束"
+    : editorTab === "fields" && running ? "报告生成后可保存字段"
+    : !unsaved[editorTab] && !editing ? "已是最新" : "";
+  const saveCurrent = () => {
+    if (saveReason) { message.info(saveReason); return; }
+    if (editorTab === "ledgers") ledgerSave.current?.click();
+    else if (editorTab === "fields") fieldSave.current?.click();
+    else void handleSave();
+  };
+  const refreshPreview = !profile || loading || editingBusy || refreshing || regrouping || trialBusy ||
+    Object.values(blockLoading).some(Boolean) ? undefined : () => void handleRefreshPreview(true);
+  const startChapter = () => {
+    setEditorTab("body");
+    setEditing("ch:" + addChapter());
+  };
+  const startSection = (chapterId: string) => {
+    const id = addSection(chapterId);
+    if (!id) return;
+    setEditorTab("body");
+    setEditing(`sec:${chapterId}:${id}`);
+    dispatch({ type: "section", id });
+  };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.isComposing || e.defaultPrevented) return;
+      const key = e.key.toLowerCase();
+      const el = document.activeElement as HTMLElement | null;
+      const inDialog = Array.from(document.querySelectorAll('[role="dialog"]')).some(node => node.getClientRects().length > 0);
+      if (key === "s" && !e.shiftKey) {
+        e.preventDefault();
+        if (inDialog) { message.info("请先完成当前弹窗中的编辑"); return; }
+        if (e.repeat) return;
+        if (editing && el?.classList.contains("outline-rename")) {
+          el.blur();
+          requestAnimationFrame(() => saveButton.current?.click());
+        } else saveCurrent();
+        return;
+      }
+      if (key !== "z" || inDialog || el?.matches("input, textarea") || el?.isContentEditable) return;
+      e.preventDefault();
+      if (!bodyView) { message.info("编辑历史仅适用于正文，请切回正文后再试"); return; }
+      if (editingBusy) { message.info("正在保存，请稍候"); return; }
+      if (e.shiftKey) {
+        if (canRedo) redo();
+        else message.info("没有可以恢复的修改");
+      } else if (canUndo) undo();
+      else message.info("还没有修改正文");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  useEffect(() => {
+    if (!anyDirty) return;
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = true; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [anyDirty]);
+
+  const openProfile = (name: string) => {
+    resetRunState();
+    resetEditor();
+    setEditing(null);
+    setFieldDraft(cleanDraft);
+    setLedgerDraft(cleanDraft);
+    setLedgerProposal(null);
+    setReference("auto");
+    chat.reset();
+    switchProfile(name);
+    const url = new URL(window.location.href);
+    if (name) url.searchParams.set("profile", name);
+    else url.searchParams.delete("profile");
+    window.history.replaceState(window.history.state, "", url);
+  };
+  const [newProfileOpen, setNewProfileOpen] = useState(false);
+  const [planReview, setPlanReview] = useState<{
+    plan: ProfilePlan;
+    summary: string;
+    open: boolean;
+    touched: boolean;
+    created: string | null;
+  } | null>(null);
+
+  const openCreatedProfile = (name: string) => {
+    const open = () => {
+      openProfile(name);
+      setPlanReview((cur) => (cur ? { ...cur, open: false } : cur));
+    };
+    if (!anyDirty && !pendingChanges.length) {
+      open();
+      return;
+    }
+    Modal.confirm({
+      title: `打开 ${name}？`,
+      content: "切换档案会丢弃当前未保存的改动和待审提案。原档案的磁盘内容不受影响。",
+      okText: "打开",
+      cancelText: "留在当前档案",
+      onOk: open,
+    });
+  };
+  const [importOpen, setImportOpen] = useState(false);
+
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [renameBusy, setRenameBusy] = useState(false);
+  const renameError = (() => {
+    const t = renameDraft.trim();
+    if (!t) return "显示名不能为空";
+    if (t.length > 50) return `最多 50 个字（现在 ${t.length} 个）`;
+    if (t.includes("..") || t.includes("{report_period}")) {
+      return "显示名不能包含 .. 或日期占位符 {report_period}";
+    }
+    const bad = [...new Set(t.split("").filter((c) => '/\\:*?"<>|'.includes(c) || c.charCodeAt(0) < 32))];
+    if (bad.length) return `不能用这些字符：${bad.join(" ")}`;
+    if (t === (profiles.find((p) => p.name === profile)?.description || "")) return "";
+    const lower = t.toLowerCase();
+    const dup = profiles.find(
+      (p) => p.name !== profile && (p.description || "").toLowerCase() === lower
+    );
+    if (dup) return `已经有 profile 叫这个名了（${dup.name}）`;
+    return "";
+  })();
+  /*
+   * 同步的防重入闸。用 ref 而不是 `renameBusy`：state 是异步的，
+   * 同一个 tick 里连点的两次都会读到旧值 `false`，闸门形同虚设。
+   */
+  const renameInFlight = useRef(false);
+
+  const layout = {
+    /* issue #532：右栏在任何编辑视图都可用 —— 台账 / 数据结构页也要能开对话。
+     * 唯一保留的限制是「添加块」面板（picker）：它往画布小节里加块，
+     * 离开画布页没有意义，切走时落回收起竖条。 */
+    right: view === "editor"
+      ? (rightPane === "picker" && (!activeSec || editorTab !== "body") ? "inspector-empty" : rightPane)
+      : "hidden",
+  };
+
+  const paneWidth = usePaneWidth(
+    view === "editor" && layout.right !== "hidden" && layout.right !== "inspector-empty",
+  );
+
+  const rightTabs = useMemo<RightPanelTab[]>(
+    () => [
+      {
+        key: "inspector",
+        label: "属性",
+        icon: <SettingOutlined style={{ fontSize: 11 }} />,
+      },
+      {
+        key: "chat",
+        label: "对话",
+        icon: <MessageOutlined style={{ fontSize: 11 }} />,
+      },
+      {
+        key: "picker",
+        label: "添加块",
+        icon: <PlusSquareOutlined style={{ fontSize: 11 }} />,
+        disabledHint: activeSec ? undefined : "先在画布里选中一个章节",
+      },
+    ],
+    [!!activeSec]
+  );
+
+  const rightActiveTab =
+    layout.right === "chat" ? "chat" : "inspector";
+
+  const [metricModule, setMetricModule] = useState<string | null>(null);
+  const profileTitle = profiles.find(p => p.name === profile)?.description || preview?.title || profile;
+  const openCreator = (name = "") => {
+    if (source.moduleStatus !== "ready" || !modules.length) {
+      setView("catalog");
+      return;
+    }
+    setMetricModule(name);
+  };
+  const refreshCreatedMetric = async () => {
+    setMetricModule(null);
+    try {
+      const full = await fetchProfile(profile);
+      if (source.currentProfile.current === profile) applyProfileMetrics(full);
+    } catch {
+      if (source.currentProfile.current === profile) message.warning("指标已保存，列表刷新失败，请重新打开档案。");
+    }
+  };
+  const catalogSections = useMemo(() => flatSections.map(({ section }) => ({
+    ...section, blocks: blocksOf(section),
+  })), [flatSections, blocksOf]);
+
+  const hasSamples = catalogSections.some(sec => sec.blocks.some(b => b.sample === true));
+  const blockRefs = useMemo(() => flatSections.flatMap((sec) =>
+    blocksOf(sec.section).map((block, idx) => ({
+      value: blockId(block), sec, block, idx,
+      label: [sec.section.title, `第${idx + 1}块`, block.type, block.metric].filter(Boolean).join(" · "),
+    }))), [flatSections, blocksOf]);
+  const autoBlock = currentBlock && blockRefs.find((item) => item.block === currentBlock && item.sec === activeSec);
+  /* 引用下拉分组（issue #555）：把整篇报告的块平铺成一个长列表根本选不动。
+   * 按小节分组、当前小节置顶，「跟随选区 / 不引用」固定在最上面；
+   * 搜索仍跨组过滤。`refOptions` 保持平铺用于取值查找，`refGroups` 给下拉渲染。 */
+  const refOptions = useMemo(() => [
+    { value: "auto", label: "跟随选区 · " + (autoBlock?.label ?? activeSec?.section.title ?? "未选择") },
+    { value: "none", label: "不引用选区" },
+    ...blockRefs.map(({ value, label }) => ({ value, label: "块 · " + label })),
+    ...flatSections.map(({ section }) => ({ value: "section:" + section.id, label: "小节 · " + section.title + " · " + section.id })),
+    ...profileMetrics.map(({ id }) => ({ value: "metric:" + id, label: "指标 · " + id })),
+    ...modules.map(({ name }) => ({ value: "module:" + name, label: "模块模板 · " + name })),
+  ], [autoBlock, activeSec, blockRefs, flatSections, profileMetrics, modules]);
+  const refGroups = useMemo(() => {
+    const blockItems = (pred: (r: (typeof blockRefs)[number]) => boolean) =>
+      blockRefs.filter(pred).map(({ value, label }) => ({ value, label: "块 · " + label }));
+    const sectionGroups = flatSections
+      .filter(({ section }) => section !== activeSec?.section)
+      .map(({ section }) => ({
+        label: `小节 · ${section.title}`,
+        options: blockItems((r) => r.sec.section.id === section.id),
+      }))
+      .filter((g) => g.options.length);
+    return [
+      { value: "auto", label: refOptions[0].label },
+      { value: "none", label: "不引用选区" },
+      {
+        label: "当前小节" + (activeSec ? ` · ${activeSec.section.title}` : ""),
+        options: activeSec
+          ? (blockItems((r) => r.sec === activeSec).length
+            ? blockItems((r) => r.sec === activeSec)
+            : [{ value: "__empty__", label: "（本节暂无内容块）", disabled: true }])
+          : [{ value: "__empty__", label: "（先在画布里选中小节）", disabled: true }],
+      },
+      ...sectionGroups,
+      {
+        label: "整节引用",
+        options: flatSections.map(({ section }) => ({ value: "section:" + section.id, label: "小节 · " + section.title + " · " + section.id })),
+      },
+      { label: "指标", options: profileMetrics.map(({ id }) => ({ value: "metric:" + id, label: "指标 · " + id })) },
+      { label: "模块模板", options: modules.map(({ name }) => ({ value: "module:" + name, label: "模块模板 · " + name })) },
+    ];
+  }, [refOptions, activeSec, blockRefs, flatSections, profileMetrics, modules]);
+  const matches = refOptions.filter((item) => item.value === reference);
+  const refTarget = matches.length === 1 ? matches[0] : undefined;
+  const pinned = blockRefs.find((item) => item.value === reference);
+  const liveBlocks = useRef(blockRefs);
+  liveBlocks.current = blockRefs;
+  const chatTarget = reference === "auto" ? { activeSec, currentBlock, selected } : {
+    activeSec: pinned?.sec ?? flatSections.find(({ section }) => "section:" + section.id === reference),
+    currentBlock: pinned?.block,
+    selected: pinned,
+  };
+  const quoteCatalog = (value: string) => {
+    setReference(value);
+    setView("editor");
+    setEditorTab("body");
+    onRightTabChange("chat");
+  };
+
+  const handleChatSend = (text: string) => {
+    const { activeSec, currentBlock, selected } = chatTarget;
+    if (chat.busy || saving || loading || !refTarget) return false;
+    const requestDraft = draftContext().draftId;
+    nextTurn();
+    const context: Record<string, unknown> = { profile };
+    if (activeSec) {
+      context.sectionId = activeSec.section.id;
+      context.sectionTitle = activeSec.section.title;
+      context.sectionRenderer = (activeSec.section as any).renderer ?? null;
+      context.sectionBlockCount = blocksOf(activeSec.section).length;
+    }
+    if (currentBlock) {
+      context.blockType = currentBlock.type;
+      if (currentBlock.metric) context.blockMetric = currentBlock.metric;
+      if (currentBlock.config) context.blockConfig = currentBlock.config;
+      // TS 不认为「currentBlock 非空」蕴含 selected/activeSec 非空，这里显式判
+      if (selected && activeSec) {
+        context.blockIndex = selected.idx + 1;
+        context.blockIndexTotal = blocksOf(activeSec.section).length;
+      }
+    }
+    context.metricCount = profileMetrics.length;
+    /* 每块带类型+指标+标题摘要（issue #530/#533）：只给块数量的话，
+     * 「把第 3 块换成折线」这种话 AI 只能靠猜；选中块之外的块也要能看见。 */
+    context.draftChapters = chapters.map((ch) => ({
+      id: String(ch.id),
+      title: ch.title ?? "",
+      sections: (ch.sections ?? []).map((s) => ({
+        id: String(s.id),
+        title: s.title ?? "",
+        blocks: (blocksOf(s) ?? []).map((b, i) => {
+          const t = (b.config as { title?: string } | undefined)?.title;
+          return {
+            no: i + 1,
+            type: b.type,
+            ...(b.metric ? { metric: b.metric } : {}),
+            ...(t ? { title: t } : {}),
+          };
+        }),
+      })),
+    }));
+    context.draftDirty = dirty;
+    /*
+     * 只带最近 30 条（issue #538）。
+     *
+     * 这里限的是**条数**，字符预算在 sidecar 那边做（`RECEIPTS_BUDGET`）——
+     * 前端不知道自己序列化后有多长，硬算一遍等于把同一件事做两遍。条数在
+     * 这边定，字节在那边兜，一处一个职责。
+     */
+    context.draftReceipts = receipts.slice(-RECEIPT_CONTEXT_MAX);
+    const applyDraftOp = (op: DraftOp): string | undefined => {
+      if (source.currentProfile.current !== profile || draftContext().draftId !== requestDraft) {
+        return "草稿已切换（档案或草稿版本变了），这条提案没有落到当前草稿上";
+      }
+      if (op.kind === "profilePlan") {
+        if (!op.plan || typeof op.plan.name !== "string" || !op.plan.name.trim()) {
+          return "建档方案缺少档案名，未提交";
+        }
+        const plan = op.plan.title === op.plan.name ? { ...op.plan, title: "" } : op.plan;
+        setPlanReview((cur) =>
+          cur && cur.touched && !cur.created
+            ? cur
+            : { plan, summary: op.summary ?? "", open: true, touched: false, created: null },
+        );
+        return;
+      }
+      switch (op.kind) {
+        case "renameNode":
+          if (!op.key || typeof op.title !== "string") {
+            return "改标题缺少目标节点或标题文本，未提交";
+          }
+          return proposeRename(op.key, op.title, op.summary);
+        case "addChapter":
+          if (!op.title) {
+            return "新增章节缺少标题，未提交";
+          }
+          return proposeAddChapter(op.title, op.summary);
+        case "addSection":
+          if (!op.chapterId || !op.title) {
+            return "新增小节缺少所属章节或标题，未提交";
+          }
+          return proposeAddSection(op.chapterId, op.title, op.summary);
+        case "deleteChapter":
+          if (!op.chapterId) {
+            return "删除章节缺少章节 id，未提交";
+          }
+          return proposeDeleteChapter(op.chapterId);
+        case "deleteSection":
+          if (!op.chapterId || !op.sectionId) {
+            return "删除小节缺少章节或小节 id，未提交";
+          }
+          return proposeDeleteSection(op.chapterId, op.sectionId);
+        case "addBlock":
+          if (!op.sectionId) {
+            return "添加块缺少目标小节，未提交";
+          }
+          return proposeAddBlock(op.sectionId, op.metric ?? "", {
+            type: op.blockType,
+            title: op.title,
+            summary: op.summary,
+            position: op.position != null ? Number(op.position) : undefined,
+          });
+        case "moveSection":
+          if (!op.chapterId || !op.sectionId) {
+            return "移动小节缺少章节或小节 id，未提交";
+          }
+          return proposeMoveSection(op.chapterId, op.sectionId, Number(op.position ?? 0), op.summary);
+        case "moveBlock":
+          if (!op.sectionId) {
+            return "移动块缺少目标小节，未提交";
+          }
+          return proposeMoveBlock(op.sectionId, Number(op.blockIndex ?? 0), Number(op.position ?? 0), op.summary);
+        case "duplicateBlock":
+          if (!op.sectionId) {
+            return "复制块缺少目标小节，未提交";
+          }
+          return proposeDuplicateBlock(op.sectionId, Number(op.blockIndex ?? 0), op.summary);
+        case "updateBlock":
+          if (!op.sectionId) {
+            return "修改块缺少目标小节，未提交";
+          }
+          return proposeUpdateBlock(
+            op.sectionId,
+            Number(op.blockIndex ?? 0),
+            { ...(op.metric ? { metric: op.metric } : {}), ...(op.patch ?? {}) },
+            op.summary,
+          );
+        /*
+         * 台账建议不进 `draftOps` —— 台账不在报告的草稿快照里。
+         * 放到独立 state，切到台账面板就能看到，应用与否由用户决定。
+         * 顺手把面板切过去：否则建议躺在看不见的标签页里，用户以为没发生。
+         */
+        case "ledgerProposal":
+          if (!op.ledgerKey) {
+            return "台账建议缺少台账标识，未提交";
+          }
+          setLedgerProposal({
+            ledgerKey: op.ledgerKey,
+            config: op.config ?? {},
+            isNew: op.isNew !== false,
+            summary: op.summary,
+          });
+          setEditorTab("ledgers");
+          return;
+        default:
+          // 未知动作：留个痕迹，别让它无声消失
+          console.warn("未处理的草稿动作", op);
+      }
+    };
+    const label = reference === "auto" ? refTarget.label
+      : reference === "none" ? "本轮不引用选区"
+      : "明确引用" + refTarget.label;
+    const instruction = reference.startsWith("module:") ? "（仅讨论模板，不修改任何指标实例或草稿）" : "";
+    const originalTarget = autoBlock?.value ?? (activeSec ? "section:" + activeSec.section.id : "none");
+    void chat.send(text, profile, context, (op) => {
+      if (reference.startsWith("module:")) return false;
+      if (pinned && "blockIndex" in op) {
+        const target = liveBlocks.current.find((item) => item.value === pinned.value);
+        if (!target || target.sec.section.id !== op.sectionId || target.idx + 1 !== op.blockIndex ||
+            target.idx !== pinned.idx || target.sec.section.id !== pinned.sec.section.id) {
+          return false;
+        }
+      }
+      const before = getPending().length;
+      const refusal = applyDraftOp(op);
+      if (refusal) {
+        return { refusal };
+      }
+      return getPending()[before]?.id;
+    }, label + instruction, reference === "auto" ? originalTarget : reference);
+    setReference("auto");
+    return true;
+  };
+
+  const openNewProfile = () => {
+    // 手动点「新建」不该带上上一次 AI 留下的设计
+    if (!anyDirty && !pendingChanges.length && !chat.busy) {
+      setNewProfileOpen(true);
+      return;
+    }
+    Modal.confirm({
+      title: "新建档案？",
+      content: "创建成功后会切换档案，丢弃未保存的改动和待审提案，并结束当前对话。",
+      okText: "继续新建",
+      cancelText: "返回编辑",
+      onOk: () => setNewProfileOpen(true),
+    });
+  };
+
+  const handleProfileCreated = (name: string) => {
+    setNewProfileOpen(false);
+    message.success(`已创建档案 ${name}`);
+    fetchProfiles().then(({ profiles }) => setProfiles(profiles)).catch(() => message.warning("未能刷新档案列表"));
+    openProfile(name);
+  };
+
+  const submitRename = async () => {
+    if (!profile || renameInFlight.current || renameError) return;
+    const title = renameDraft.trim();
+    renameInFlight.current = true;
+    setRenameBusy(true);
+    try {
+      const res = await renameProfile(profile, title);
+      if (!res.unchanged) {
+        setPreview((current) =>
+          current?.profile === profile ? { ...current, title: res.title } : current
+        );
+      }
+      const fresh = await fetchProfiles();
+      setProfiles(fresh.profiles);
+      setRenameOpen(false);
+      message.success(
+        res.unchanged ? "名字没变" : `已改名为「${res.title}」`
+      );
+    } catch (e: any) {
+      // 后端把原因写在 `detail` 里，jsonFetch 抛的是带状态码的整串。
+      message.error(`改名失败：${humanError(e)}`);
+    } finally {
+      renameInFlight.current = false;
+      setRenameBusy(false);
+    }
+  };
+
+  const changeProfile = (next: string) => {
+    if (next === profile || editingBusy || refreshing || regrouping || trialBusy) return;
+    const switchToProfile = () => openProfile(next);
+    if (!anyDirty && !pendingChanges.length && !chat.busy) {
+      switchToProfile();
+      return;
+    }
+    Modal.confirm({
+      title: "切换档案？",
+      content: "切换后会丢弃未保存的改动和待审提案，并结束当前对话。",
+      okText: "丢弃并切换",
+      cancelText: "继续编辑",
+      onOk: switchToProfile,
+    });
+  };
+
+  return (
+    <div className="app-shell" inert={regrouping}>
+      {/* 顶部栏：65px，白底，发丝线。品牌 → 导航链接 → profile → 动作 */}
+      <div className="app-header">
+        <div className="brand">DAT</div>
+
+        {/* 视图切换：导航链接，不是 Segmented 灰色轨道 */}
+        <nav className="nav-links">
+          <button
+            className={"nav-link" + (view === "editor" ? " active" : "")}
+            onClick={() => setView("editor")}
+          >
+            编辑器
+          </button>
+          <button
+            className={"nav-link" + (view === "catalog" ? " active" : "")}
+            onClick={() => setView("catalog")}
+          >
+            模块库
+          </button>
+        </nav>
+
+        <span className="nav-divider" />
+
+        <Select
+          variant="borderless"
+          value={profile}
+          style={{ width: 240 }}
+          aria-label="查找档案"
+          popupMatchSelectWidth={false}
+          showSearch={{ optionFilterProp: "label" }}
+          notFoundContent="未找到匹配的档案"
+          options={["我的报告", "示例（虚构数据）", "测试"].map((label, group) => ({
+            label,
+            options: profiles.filter(({ name }) => {
+              const category = /^(mock_e2e_|test_|e2e_)/.test(name) ? 2 : name.startsWith("mock_") ? 1 : 0;
+              return category === group;
+            }).map(({ name, description }) => ({
+              value: name, label: description && description !== name ? `${description}（${name}）` : name,
+            })),
+          })).filter(group => group.options.length)}
+          labelRender={({ value }) => profiles.find(p => p.name === value)?.description || String(value ?? "")}
+          disabled={editingBusy || refreshing || regrouping || trialBusy}
+          onChange={changeProfile}
+        />
+        <Dropdown trigger={["click"]} menu={{ items: [
+          { key: "create", label: "新建或复制档案", icon: <PlusSquareOutlined />,
+            disabled: editingBusy || refreshing || regrouping || trialBusy || loading, onClick: openNewProfile },
+          { key: "rename", label: "修改档案显示名", icon: <EditOutlined />,
+            disabled: !profile || editingBusy || refreshing || loading, onClick: () => {
+              setRenameDraft(profiles.find(p => p.name === profile)?.description || profile || "");
+              setRenameOpen(true);
+            } },
+          { key: "import", label: fieldDraft.dirty ? "请先保存字段再导入" : "导入数据（Excel / CSV）",
+            icon: <CloudUploadOutlined />, disabled: !profile || editingBusy || refreshing || loading || fieldDraft.dirty,
+            onClick: () => setImportOpen(true) },
+          { type: "divider" },
+          { key: "settings", label: "系统配置", icon: <SettingOutlined />, onClick: () => setSettingsOpen(true) },
+        ] }}>
+          <Button size="small">档案 <DownOutlined /></Button>
+        </Dropdown>
+        <Button size="small" disabled={!profile || loading || editingBusy || running} onClick={() => openCreator()}>新建指标</Button>
+        {bodyView && (canUndo || canRedo) && (
+          <Dropdown trigger={["click"]} menu={{ items: [
+            { key: "back", label: "退回上一步　Ctrl+Z", title: nextUndo?.summary, disabled: !canUndo, onClick: undo },
+            { key: "forward", label: "恢复刚才的修改　Ctrl+Shift+Z", title: nextRedo?.summary, disabled: !canRedo, onClick: redo },
+          ] }}>
+            <Button size="small" disabled={editingBusy} icon={<HistoryOutlined />}>编辑历史 <DownOutlined /></Button>
+          </Dropdown>
+        )}
+        <div className="spacer" />
+        {bodyView && <Button size="small" icon={<ReloadOutlined />} loading={refreshing}
+          disabled={!refreshPreview} title="重新取数，保留未保存的编辑，不生成报告文件" onClick={refreshPreview}>
+          取真实数据
+        </Button>}
+        <Dropdown trigger={["click"]} menu={{ items: [
+          { key: "latest", label: "最近生成的成品", icon: <EyeOutlined />, onClick: () => showArtifact(null) },
+          { key: "history", label: "历史报告（含以前保存的文件）", icon: <HistoryOutlined />, onClick: () => setHistoryOpen(true) },
+        ] }}>
+          <Button size="small" disabled={loading || !profile}>成品 <DownOutlined /></Button>
+        </Dropdown>
+        <Button size="small" icon={<PlayCircleOutlined />} disabled={!profile || running || editingBusy || loading}
+          onClick={handleRun}>运行报告</Button>
+        {view === "editor" && (
+          <Button ref={saveButton} size="small" type={saveReason ? "default" : "primary"}
+            icon={<SaveOutlined />} loading={editingBusy}
+            title={saveReason || `保存${tabNames[editorTab]}（Ctrl+S）`} onClick={saveCurrent}>
+            {saveReason || `保存${tabNames[editorTab]}`}
+          </Button>
+        )}
+      </div>
+      {(running || runError || recovered || lostJobId) && (
+        <div className="report-status" role="status">
+          {running ? <>
+            <span>报告生成中 {runJob && runJob.progress > 0 ? `${runJob.progress}%` : ""}</span>
+            <Button size="small" type="link" onClick={reopenRun}>查看进度</Button>
+          </> : runError ? <>
+            <span>上次生成中断，尚未确认结果</span>
+            <Button size="small" type="link" onClick={reopenRun}>查看原因</Button>
+            <Button size="small" onClick={resetRunState}>知道了</Button>
+          </> : recovered ? <>
+            <span>{recovered.status === "error" ? "上次生成失败" : `上次生成了 ${recovered.outputs} 个文件`}</span>
+            <Button size="small" type="link" onClick={() => { showArtifact(recovered.id); dismissRecovered(); }}>查看结果</Button>
+            <Button size="small" onClick={dismissRecovered}>知道了</Button>
+          </> : <>
+            <span>找不到上次运行的记录，已生成的文件可能仍在历史报告里。</span>
+            <Button size="small" type="link" onClick={() => { ackLost(); setHistoryOpen(true); }}>打开历史报告</Button>
+            <Button size="small" onClick={ackLost}>知道了</Button>
+          </>}
+        </div>
+      )}
+
+      {/* 主体 */}
+      <div
+        className="app-body"
+        inert={loading || editingBusy}
+        data-pane-overlay={paneWidth.overlay ? "" : undefined}
+        style={{ "--right-pane-w": `${paneWidth.width}px` } as React.CSSProperties}
+      >
+        {view === "catalog" && (
+          <Catalog onQuote={quoteCatalog} modules={modules} profile={profile} definitions={metricDefs}
+            status={source.moduleStatus} onRetry={source.retryModules} fields={fields}
+            title={profileTitle} sections={catalogSections} onCreate={openCreator} />
+        )}
+        <div style={{ display: view === "editor" ? "contents" : "none" }}>
+        <Outline key={profile}
+          chapters={chapters}
+          activeSection={activeSection}
+          onSelect={(id) => {
+            setEditorTab("body");
+            dispatch({ type: "section", id });
+            scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+          }}
+          countBlocks={sec => blocksOf(sec).length}
+          editing={editing}
+          onEdit={setEditing}
+          unsaved={unsaved}
+          onReorderChapters={reorderChapters}
+          onReorderSections={reorderSections}
+          onRenameNode={renameNode}
+          onDeleteChapter={deleteChapter}
+          onDeleteSection={deleteSection}
+          onAddChapter={startChapter}
+          onAddSection={startSection}
+          editorTab={editorTab}
+          onEditorTab={(next) => {
+            if (next !== editorTab && unsaved[editorTab]) {
+              message.info(`${tabNames[editorTab]}有未保存的改动，切回后可继续编辑`);
+            }
+            setEditorTab(next);
+          }}
+          outputSettings={<>
+            <OutputSettings key={profile} profile={profile} disabled={loading || refreshing || saving || running || dirty} onSaved={handleRefreshPreview} />
+            {dirty && <div className="output-lock">请先保存，再修改正文输出设置。</div>}
+          </>}
+        />
+
+        <div className="pane-center" ref={scrollRef}>
+          {planReview && (
+            <div className={"plan-banner" + (planReview.created ? " is-created" : "")} role="region" aria-label="待审新档案方案">
+              <b>{planReview.created ? `已创建 ${planReview.created}` : `待审新档案：${planReview.plan.name}`}</b>
+              <span className="plan-banner-meta">
+                {planReview.created
+                  ? "当前档案的草稿没有动"
+                  : `${planReview.plan.fields?.length ?? 0} 字段 · ${planReview.plan.metrics?.length ?? 0} 指标`}
+              </span>
+              <span className="plan-banner-actions">
+                <Button size="small" onClick={() => setPlanReview((cur) => (cur ? { ...cur, open: true } : cur))}>
+                  查看方案
+                </Button>
+                <Button size="small" onClick={() => {
+                  if (!planReview.touched || planReview.created) setPlanReview(null);
+                  else Modal.confirm({ title: "放弃手动修改过的方案？", okText: "放弃方案", cancelText: "保留", onOk: () => setPlanReview(null) });
+                }}>{planReview.created ? "收起提示" : "放弃方案"}</Button>
+                {planReview.created && (
+                  <Button size="small" type="primary" onClick={() => openCreatedProfile(planReview.created!)}>
+                    打开档案
+                  </Button>
+                )}
+              </span>
+            </div>
+          )}
+          {planReview && (
+            <ProfilePlanReview
+              plan={planReview.plan}
+              summary={planReview.summary}
+              open={planReview.open}
+              created={planReview.created}
+              profiles={profiles}
+              onChange={(plan) => setPlanReview((cur) => (cur ? { ...cur, plan, touched: true } : cur))}
+              onClose={() => setPlanReview((cur) => (cur ? { ...cur, open: false } : cur))}
+              onCreated={(name) => {
+                setPlanReview((cur) => (cur ? { ...cur, created: name, open: true } : cur));
+                fetchProfiles().then(({ profiles }) => setProfiles(profiles)).catch(() => message.warning("未能刷新档案列表"));
+              }}
+              onOpenProfile={openCreatedProfile}
+            />
+          )}
+          {bodyView && pendingChanges.length > 0 && (
+            <PendingChanges
+              items={pendingChanges}
+              turns={pendingTurns}
+              onAccept={acceptChange}
+              onReject={rejectChange}
+              onAcceptTurn={acceptTurn}
+              onRejectTurn={rejectTurn}
+              onUndoRound={undoRound}
+            />
+          )}
+          {(editorTab === "fields" || fieldDraft.dirty || fieldDraft.saving) && (
+            <div hidden={editorTab !== "fields"}>
+              {!profile ? <div role="status">请先选择档案</div>
+                : source.fieldsStatus !== "ready"
+                  ? <div role="status">{source.fieldsStatus === "error" ? "字段读取失败，请重新打开档案" : "正在读取字段定义…"}</div>
+                  : <FieldsTab key={profile} profile={profile} fields={fields} onSaved={applyProfileFields}
+                      onImport={() => setImportOpen(true)} onDraftState={setFieldDraft} saveRef={fieldSave}
+                      disabled={running || saving} />}
+            </div>
+          )}
+          {(editorTab === "ledgers" || ledgerDraft.dirty || ledgerDraft.saving) && (
+            <div hidden={editorTab !== "ledgers"}>
+              <Ledgers key={profile} profile={profile} metrics={profileMetrics} definitions={metricDefs}
+                proposal={ledgerProposal} onProposalDone={() => setLedgerProposal(null)}
+                onDraftState={setLedgerDraft} saveRef={ledgerSave} />
+            </div>
+          )}
+          {editorTab !== "body" ? null : source.loadError ? (
+            <div className="empty-canvas load-error" role="alert">
+              <strong>加载档案失败</strong>
+              <span className="empty-hint">{source.loadError}</span>
+              <span className="empty-hint">可能是网络、后端服务或档案配置的问题。</span>
+              <div className="load-error-actions">
+                <Button size="small" type="primary" onClick={() => source.retryLoad()}>重试</Button>
+                <Dropdown
+                  trigger={["click"]}
+                  menu={{
+                    items: profiles.map((p) => ({
+                      key: p.name,
+                      label: `${p.description || p.name}（${p.name}）`,
+                    })),
+                    onClick: ({ key }) => changeProfile(key),
+                  }}
+                >
+                  <Button size="small">换一个档案</Button>
+                </Dropdown>
+              </div>
+            </div>
+          ) : loading || regrouping ? (
+            <div className="empty-canvas">
+              <Spin />
+              <span className="empty-hint">正在读取档案…</span>
+            </div>
+          ) : !activeSec ? (
+            <div className="empty-canvas">
+              {!chapters.length ? <>
+                <strong>这份报告还没有章节</strong>
+                <Button type="primary" onClick={startChapter}>建立第一章</Button>
+              </> : !flatSections.length ? <>
+                <strong>已有章节，下一步请添加小节</strong>
+                <Button type="primary" onClick={() => startSection(chapters[0].id)}>在「{chapters[0].title}」添加小节</Button>
+              </> : <Button onClick={() => dispatch({ type: "section", id: flatSections[0].section.id })}>打开第一个小节</Button>}
+            </div>
+          ) : (
+            <div
+              className="canvas-zoom"
+              style={
+                {
+                  zoom: effectiveZoom,
+                  "--canvas-zoom": String(effectiveZoom),
+                } as React.CSSProperties
+              }
+            >
+              {/*
+                mock 提示。放在标题之上：这一屏的数据真不真，
+                比「这是哪一节」更要紧，用户第一眼就该看见。
+                真实分析成功时它自己返回 null，不占位置。
+              */}
+              <MockNotice preview={preview} samples={hasSamples} refreshing={refreshing} onRefresh={refreshPreview} />
+
+              {/* 页面头部：eyebrow（报告名）→ 大标题 → 元数据行 */}
+              <header className="canvas-head">
+                <div className="canvas-eyebrow">
+                  {preview?.title && <span>{preview.title}</span>}
+                  {preview?.title && <span className="dot">·</span>}
+                  <span className="mono">{activeSec.section.renderer}</span>
+                  <span className="dot">·</span>
+                  <span className="mono">
+                    {blocksOf(activeSec.section).length} 个块
+                  </span>
+                </div>
+                <div className="section-heading">
+                  <h1 className="canvas-title">{activeSec.section.title}</h1>
+                  {!!blocksOf(activeSec.section).length && (
+                    <Button size="small" aria-label="在本节添加块" onClick={() => onRightTabChange("picker")}>＋ 添加块</Button>
+                  )}
+                </div>
+              </header>
+
+              {/* 报告纸：块之间用发丝线连成一页纸，不是各自浮起来的卡 */}
+              <div className="report-sheet">
+              <SortableList key={activeSec.section.id} ids={blocksOf(activeSec.section).map(blockId)} onMove={moveBlockTo}>
+              {blocksOf(activeSec.section).map((block, idx) => {
+                const isSel =
+                  selected?.sectionId === activeSec.section.id &&
+                  selected.idx === idx;
+                return (
+                    <SortableRow
+                      key={blockId(block)}
+                      id={blockId(block)}
+                      zoom={effectiveZoom}
+                      className={"block-card" + (isSel ? " selected" : "")}
+                      onClick={() => selectBlock(activeSec.section.id, idx)}
+                    >
+                      <div className="block-tag">
+                        <SortHandle className="drag-dots" label={`内容块 ${idx + 1}：${block.metric || block.type}`} />
+                        <span className="type-name" title={[block.type, block.metric].filter(Boolean).join(" · ")}>
+                          {blockNames[block.type] || "内容块"}
+                        </span>
+                        {typeof block.config?.title === "string" && block.config.title !== block.metric && (
+                          <span className="metric-name" title={block.metric}>{block.config.title}</span>
+                        )}
+                        <span className="block-tools" onClick={e => e.stopPropagation()}>
+                          <Dropdown trigger={["click"]} menu={{ items: [
+                            { key: "up", label: "上移", disabled: idx === 0, onClick: () => moveBlockTo(idx, idx - 1) },
+                            { key: "down", label: "下移", disabled: idx === blocksOf(activeSec.section).length - 1, onClick: () => moveBlockTo(idx, idx + 1) },
+                            { key: "copy", label: "复制", onClick: () => duplicateBlock(idx) },
+                            { type: "divider" },
+                            { key: "remove", label: "删除内容块", danger: true, onClick: () => deleteBlock(idx) },
+                          ] }}>
+                            <Button type="text" size="small" icon={<MoreOutlined />} aria-label={`第 ${idx + 1} 块菜单`} />
+                          </Dropdown>
+                        </span>
+                      </div>
+                      <ErrorBoundary
+                        level="block"
+                        label={`${activeSec.section.title} · 块${idx + 1}`}
+                      >
+                        <BlockRenderer
+                          block={block}
+                          theme={preview?.theme}
+                          loading={blockLoading[blockId(block)]}
+                          onRefresh={refreshPreview}
+                        />
+                      </ErrorBoundary>
+                    </SortableRow>
+                );
+              })}
+              </SortableList>
+              </div>
+
+              {!blocksOf(activeSec.section).length ? (
+                <div className="empty-section">
+                  <strong>这个小节还没有内容</strong>
+                  <p>从现有指标中选择表格、图表或摘要，也可以先新建指标。</p>
+                  <Button type="primary" className="add-btn" onClick={() => onRightTabChange("picker")}>添加第一个块</Button>
+                </div>
+              ) : <div className="add-block-row">
+                <span className="line" />
+                <button
+                  className="add-btn"
+                  onClick={() => dispatch({ type: "panel", panel: "picker" })}
+                >
+                  + 添加块
+                </button>
+                <span className="line" />
+              </div>}
+            </div>
+          )}
+        </div>
+
+        {/*
+          缩放坞：画布右下角的浮动控件。
+          放在 `.pane-center` 外面 —— 它在里面会被滚动带走。
+          `app-body` 是 `position: relative` 的锚点，这里是 `absolute`。
+        */}
+        {bodyView && paneWidth.dockFits && !loading && (
+          <div
+            className="zoom-dock"
+            /*
+             * 右栏宽度会变（收起 44 / 展开 336），缩放坞的 `right` 要跟着走，
+             * 否则会压住那条竖条。两个数和 CSS 里的 `.pane-inspector` /
+             * `.pane-inspector-empty` 是同一份约定，改宽度时一起改。
+             */
+            /*
+             * 宽度从 `.app-body` 上的 `--right-pane-w` 继承过来
+             * （`usePaneWidth` 负责），这里不再单独写一份 —— 两份必然会漂移。
+             */
+          >
+            <Button
+              size="small"
+              type="text"
+              disabled={effectiveZoom <= ZOOM_MIN}
+              onClick={() => setCanvasZoom(stepZoom(effectiveZoom, -ZOOM_STEP))}
+              aria-label="缩小"
+            >
+              −
+            </Button>
+            <Tooltip title={canvasZoom === "fit" ? "当前是「适宽」，拖动可固定比例" : undefined}>
+              <Slider
+                className="zoom-slider"
+                min={ZOOM_MIN * 100}
+                max={ZOOM_MAX * 100}
+                step={5}
+                value={Math.round(effectiveZoom * 100)}
+                onChange={(v) => setCanvasZoom(v / 100)}
+                tooltip={{ formatter: (v) => `${v}%` }}
+              />
+            </Tooltip>
+            <span className="zoom-pct">{Math.round(effectiveZoom * 100)}%</span>
+            <Button
+              size="small"
+              type="text"
+              disabled={effectiveZoom >= ZOOM_MAX}
+              onClick={() => setCanvasZoom(stepZoom(effectiveZoom, ZOOM_STEP))}
+              aria-label="放大"
+            >
+              +
+            </Button>
+            <Button
+              size="small"
+              type={canvasZoom === "fit" ? "primary" : "text"}
+              onClick={() => setCanvasZoom("fit")}
+            >
+              适宽
+            </Button>
+          </div>
+        )}
+
+        {/*
+          右侧栏：一块固定的地方，按 `layout.right` 换内容。
+          「该显示什么」的判断在 `layout` 里，这里只负责把对应的东西挂上去 ——
+          每种用途不再各写一套条件。
+        */}
+        {layout.right !== "inspector-empty" && layout.right !== "hidden" && paneWidth.canSideBySide && (
+          <PaneSplitter
+            width={paneWidth.width}
+            minWidth={paneWidth.minWidth}
+            onPreview={paneWidth.preview}
+            onCancel={paneWidth.endPreview}
+            onCommit={paneWidth.commit}
+            onCollapse={closePanel}
+          />
+        )}
+        {layout.right === "picker" && activeSec && (
+          <BlockPicker key={profile} section={activeSec.section.title}
+            onCreate={() => openCreator()}
+            rightTabs={rightTabs} onRightTabChange={onRightTabChange}
+            metrics={profileMetrics} modules={modules} definitions={metricDefs}
+            blocks={flatSections.flatMap(({ section }) => blocksOf(section))}
+            onAdd={(block) => addBlock(activeSec.section.id, block)}
+            onClose={() => {
+              dispatch({ type: "panel", panel: currentBlock ? "inspector" : "inspector-empty" });
+              scrollRef.current?.querySelector<HTMLButtonElement>(".add-btn")?.focus({ preventScroll: true });
+            }} />
+        )}
+        {layout.right === "chat" && (
+          <ErrorBoundary level="block" label="对话面板">
+            <ChatPanel
+              messages={chat.messages}
+              key={chat.conversation}
+              savedDraft={chat.draft}
+              onSend={handleChatSend}
+              reference={reference}
+              options={refGroups}
+              onReference={setReference}
+              invalidReference={!refTarget}
+              onReset={() => { setReference("auto"); chat.reset(); }}
+              onStop={chat.cancel}
+              busy={chat.busy}
+              steps={chat.steps}
+              receipts={receipts}
+              onClose={closePanel}
+              rightTabs={rightTabs}
+              rightActiveTab={rightActiveTab}
+              onRightTabChange={onRightTabChange}
+            />
+          </ErrorBoundary>
+        )}
+        {layout.right === "inspector" && (
+          <ErrorBoundary level="block" label="属性面板">
+            <Inspector
+              block={currentBlock}
+              metrics={profileMetrics}
+              onUpdate={updateBlock}
+              onDelete={() => deleteBlock()}
+              onClose={closePanel}
+              onPreviewMetric={handlePreviewMetric}
+              trialBusy={trialBusy}
+              theme={preview?.theme}
+              groupEditor={currentBlock && groupFields.length > 0 && groupMetric?.module === "terms_distribution" && typeof groupMetric.field === "string" ? (
+                <GroupFieldEditor key={groupKey}
+                  draft={groupDraft?.key === groupKey && groupFields.includes(groupDraft.value) ? groupDraft.value : groupMetric.field}
+                  onDraftChange={(value) => setGroupDraft({ key: groupKey, value })}
+                  metric={currentBlock.metric} field={groupMetric.field} fields={groupFields}
+                  disabled={groupDisabled} onSave={handleGroupSave} />
+              ) : null}
+              rightTabs={rightTabs}
+              rightActiveTab={rightActiveTab}
+              onRightTabChange={onRightTabChange}
+            />
+          </ErrorBoundary>
+        )}
+        {layout.right === "inspector-empty" && (
+          <RightPanelEmpty
+            icon={<SettingOutlined style={{ fontSize: 13 }} />}
+            label="属性"
+            hint={
+              "选中画布中的内容块后，可查看和编辑它的属性"
+            }
+            onClick={() => onRightTabChange("inspector")}
+            entries={[
+              {
+                key: "chat",
+                label: "对话",
+                icon: <MessageOutlined style={{ fontSize: 12 }} />,
+                onClick: () => onRightTabChange("chat"),
+              },
+            ]}
+          />
+        )}
+        </div>
+      </div>
+
+      {metricModule !== null && (
+        <MetricCreator key={profile} profile={profile} profileLabel={profileTitle}
+          initialModule={metricModule} modules={modules} poolFields={poolFields} metrics={profileMetrics}
+          onClose={() => setMetricModule(null)} onCreated={refreshCreatedMetric} />
+      )}
+      {newProfileOpen && (
+        <NewProfileModal
+          profiles={profiles}
+          onClose={() => setNewProfileOpen(false)}
+          onCreated={handleProfileCreated}
+        />
+      )}
+      {importOpen && profile && (
+        <ImportDataModal
+          profile={profile}
+          onClose={() => setImportOpen(false)}
+          onImported={() => void handleRefreshPreview(false)}
+        />
+      )}
+
+      <Modal
+        title="改显示名"
+        open={renameOpen}
+        onCancel={() => setRenameOpen(false)}
+        onOk={submitRename}
+        okText={renameBusy ? "改名中…" : "确认改名"}
+        cancelText="取消"
+        confirmLoading={renameBusy}
+        okButtonProps={{ disabled: !!renameError }}
+        width={460}
+      >
+        <div className="add-form">
+          <label>显示名</label>
+          <Input
+            value={renameDraft}
+            placeholder="例如 云海市图书馆月报"
+            maxLength={50}
+            showCount
+            status={renameError ? "error" : undefined}
+            onChange={(e) => setRenameDraft(e.target.value)}
+          />
+          {renameError && (
+            <p className="add-hint" style={{ color: "var(--danger, #cf1322)" }}>
+              {renameError}
+            </p>
+          )}
+          <p className="add-hint">
+            技术标识仍是 <code>{profile}</code>
+            <HintIcon
+              text={
+                <>
+                  改的只是报告标题，目录名和链接参数不变（
+                  <code>{profile}</code>），所以别人手里的分享链接照样能打开。
+                  历史产物里的旧名字也不会被改写。
+                </>
+              }
+            />
+          </p>
+        </div>
+      </Modal>
+
+      <RunConfirmModal
+        open={confirmOpen}
+        profile={profile}
+        detail={runDetail}
+        source={runSource}
+        metrics={runMetrics}
+        dirty={dirty}
+        submitting={running && runJob === null}
+        onCancel={cancelConfirm}
+        onConfirm={submitRun}
+      />
+
+      {/*
+        运行进度面板。
+        后端 job 本来就返回 progress / logs，这里把它们显示出来，
+        而不是只给用户一个转圈。失败时把 error 和过程日志一起摊开。
+      */}
+      <Modal
+        title={
+          runError ? "报告任务状态异常" : runJob?.status === "error"
+            ? "报告生成失败"
+            : runJob?.status === "done"
+              ? "报告生成完成"
+              : "报告生成中"
+        }
+        open={runOpen}
+        onCancel={closeRun}
+        footer={
+          <Button onClick={closeRun}>
+            {running ? "后台继续" : "关闭"}
+          </Button>
+        }
+        width={640}
+      >
+        {runError ? (
+          <Alert type="error" showIcon description={runError} />
+        ) : !runJob ? (
+          <div className="run-pending">
+            <Spin size="small" />
+            <span>正在提交任务…</span>
+          </div>
+        ) : (
+          <>
+            <Progress
+              percent={runJob.progress}
+              status={
+                runJob.status === "error"
+                  ? "exception"
+                  : runJob.status === "done"
+                    ? "success"
+                    : "active"
+              }
+              strokeColor={
+                runJob.status === "error" ? undefined : "var(--primary)"
+              }
+            />
+            <RunProgress job={runJob} />
+            {runJob.error && (
+              (() => {
+                const info = classifyRunError(runJob.error);
+                return (
+                  <Alert
+                    type="error"
+                    showIcon
+                    message={info.title}
+                    description={
+                      <>
+                        <div>{info.hint}</div>
+                        <details className="run-error-raw">
+                          <summary>原始错误信息</summary>
+                          <pre>{runJob.error}</pre>
+                        </details>
+                      </>
+                    }
+                    className="run-error"
+                  />
+                );
+              })()
+            )}
+            {runJob.outputs.length > 0 && (
+              <div className="run-outputs">
+                <div className="run-label">产物</div>
+                <ul>
+                  {runJob.outputs.map((o) => {
+                    const href = artifactUrl(runJob.id, o.name);
+                    const kind = artifactKind(o.name);
+                    return (
+                      <li key={o.name}>
+                        <a
+                          className="run-file"
+                          href={href}
+                          download={o.name}
+                          title={`下载 ${o.name}`}
+                        >
+                          {o.rel || o.name}
+                        </a>
+                        <span className="run-kind">{kind}</span>
+                        <span className="run-size">
+                          {(o.size / 1024).toFixed(1)} KB
+                        </span>
+                        {runJob.outputs.length > 0 && (
+                          <button
+                            className="run-file-action"
+                            onClick={() => showArtifact(runJob.id)}
+                          >
+                            预览
+                          </button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+                {runJob.outputs.length > 0 && (
+                  <Button
+                    size="small"
+                    className="run-view-artifact"
+                    onClick={() => showArtifact(runJob.id)}
+                  >
+                    预览成品
+                  </Button>
+                )}
+              </div>
+            )}
+            <div className="run-logs">
+              <div className="run-label">过程日志</div>
+              {runJob.logs.length === 0 ? (
+                <div className="run-empty">暂无日志</div>
+              ) : (
+                <ol>
+                  {runJob.logs.map((l, i) => (
+                    <li key={i}>{l}</li>
+                  ))}
+                </ol>
+              )}
+            </div>
+          </>
+        )}
+      </Modal>
+
+      <Modal
+        title="产物预览"
+        open={artifactOpen}
+        onCancel={closeArtifact}
+        footer={null}
+        width={960}
+        destroyOnHidden
+      >
+        <ArtifactPreview profile={profile} jobId={artifactJobId}
+          onHistory={() => { closeArtifact(); setHistoryOpen(true); }} />
+      </Modal>
+
+      <Modal
+        title="历史报告"
+        open={historyOpen}
+        onCancel={() => setHistoryOpen(false)}
+        footer={null}
+        width={860}
+        destroyOnHidden
+      >
+        <HistoryReports profile={profile} />
+      </Modal>
+
+      <Modal
+        title="设置"
+        open={settingsOpen}
+        onCancel={() => setSettingsOpen(false)}
+        footer={null}
+        width={720}
+        destroyOnHidden
+      >
+        {settingsOpen && <SettingsForm />}
+      </Modal>
+    </div>
+  );
+}
+
+export default App;

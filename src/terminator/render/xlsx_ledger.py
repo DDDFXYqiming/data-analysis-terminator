@@ -1,0 +1,221 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from terminator.logger import get_logger
+from terminator.render.markdown import _report_data_to_dict
+from terminator.render.renderers_core import _find_metric_result
+
+logger = get_logger()
+
+
+def _display_width(value: Any) -> int:
+    text = str(value or "")
+    return sum(2 if ord(char) > 127 else 1 for char in text)
+
+
+def _cell(value: Any) -> Any:
+    if value is None:
+        return ""
+    if isinstance(value, (int, float, str, bool)):
+        return value
+    return str(value)
+
+
+def _resolve(rows: list[dict[str, Any]], columns: list[dict[str, Any]]) -> list[list[Any]]:
+    table = []
+    for row in rows:
+        line = []
+        for column in columns:
+            key = str(column.get("key", ""))
+            current: Any = row
+            for part in key.split("."):
+                current = current.get(part) if isinstance(current, dict) else None
+            line.append(_cell(current))
+        table.append(line)
+    return table
+
+
+def _sheet_from_block(data: dict[str, Any], block: dict[str, Any]) -> tuple[list[str], list[list[Any]]]:
+    rows_key = str(block.get("rows", "items"))
+    rows = data.get(rows_key) or data.get("items") or data.get("rows") or []
+    if isinstance(rows, dict):
+        rows = [{"key": key, "count": value} for key, value in rows.items()]
+    limit = int(block.get("limit", 500))
+    rows = list(rows)[:limit]
+    columns = block.get("columns") or []
+    if not columns:
+        keys: list[str] = []
+        for row in rows:
+            if isinstance(row, dict):
+                for key in row:
+                    if key not in keys:
+                        keys.append(key)
+        columns = [{"key": key, "label": key} for key in keys]
+    header = [str(column.get("label", column.get("key", ""))) for column in columns]
+    return header, _resolve([row for row in rows if isinstance(row, dict)], columns)
+
+
+def _nested_sheet(data: dict[str, Any], block: dict[str, Any]) -> tuple[list[str], list[list[Any]]]:
+    nested_key = str(block.get("nested"))
+    outer_key = str(block.get("rows", "items"))
+    limit = int(block.get("outer_limit", 200))
+    columns = block.get("columns") or []
+    rows: list[dict[str, Any]] = []
+    for outer in list(data.get(outer_key) or [])[:limit]:
+        outer_count = outer.get("count")
+        for sub in outer.get(nested_key) or []:
+            rows.append({
+                "key": outer.get("key"),
+                "count": outer_count,
+                "province": sub.get("key"),
+                "province_count": sub.get("count"),
+                "share_pct": round(sub.get("count", 0) / outer_count * 100, 2) if outer_count else 0,
+            })
+    header = [str(column.get("label", column.get("key", ""))) for column in columns]
+    return header, _resolve(rows, columns)
+
+
+def _section_sheets(profile_config: dict | None) -> list[dict[str, Any]]:
+    """收集正文里标了 `ledger_only` + `ledger_sheet` 的块。
+
+    这类块不出现在正文（`ledger_only`），只在 Excel 里成一张 sheet。
+    按 `report.chapters` 里小节的**出现顺序**收集，保证工作表顺序跟着
+    文档结构走，而不是 `sections` 字典的插入顺序 —— 后者在配置被手工
+    编辑过之后不一定还对。
+    """
+    sections = ((profile_config or {}).get("content_templates") or {}).get("sections") or {}
+    chapters = ((profile_config or {}).get("report") or {}).get("chapters") or []
+    names = [str(item.get("id")) for chapter in chapters for item in (chapter.get("sections") or [])]
+    names = [name for name in names if name in sections] or list(sections)
+    blocks: list[dict[str, Any]] = []
+    for name in names:
+        section = sections.get(name) or {}
+        for block in section.get("blocks") or []:
+            if isinstance(block, dict) and block.get("ledger_only") and block.get("ledger_sheet") and block.get("metric"):
+                blocks.append({"count_label": (profile_config.get("content_templates") or {}).get("count_label", "数量"), **block})
+    return blocks
+
+
+def _flatten(data: dict[str, Any], block: dict[str, Any]) -> tuple[list[str], list[list[Any]]]:
+    """把 `pairs`/`pairs_long`/`matrix`/`ranked` 四种正文块摊成平表。
+
+    这几种块的正文形态是为阅读设计的（缩进、嵌套、只列前几名），Excel 需要
+    的是「一行一个观测」。所以按形状分别摊，其余形状退回 `_sheet_from_block`。
+    """
+    kind = str(block.get("type", "table"))
+    sub_name = str(block.get("sub_name") or ("by_value"))
+    if kind in ("pairs", "pairs_long"):
+        outer_label = str(block.get("outer_label") or "分组")
+        sub_label = str(block.get("sub_label") or "子项")
+        rows = []
+        for bucket in data.get("buckets") or []:
+            total = int(bucket.get("doc_count") or 0) or 1
+            for sub in (bucket.get(sub_name) or {}).get("buckets", []):
+                count = int(sub.get("doc_count") or 0)
+                rows.append([bucket.get("key", ""), sub.get("key", ""), count, round(count / total * 100, 2)])
+        return [outer_label, sub_label, block.get("count_label", "数量"), "组内占比(%)"], rows
+    if kind == "matrix":
+        rows_key = str(block.get("rows", "items"))
+        rows = []
+        for item in data.get(rows_key) or []:
+            for sub in item.get(sub_name) or []:
+                rows.append([item.get("key", ""), sub.get("key", ""), int(sub.get("count") or 0)])
+        return ["外层", "内层", block.get("count_label", "数量")], rows
+    if kind == "ranked":
+        key = str(block.get("rows", ""))
+        source = data.get(key) if key else None
+        source = source if source is not None else (data.get("items") or [])
+        total = sum(int(row.get("count") or 0) for row in source) or 1
+        return ["名称", block.get("count_label", "数量"), "占比(%)"], [
+            [row.get("key", ""), int(row.get("count") or 0), round(int(row.get("count") or 0) / total * 100, 2)]
+            for row in source
+        ]
+    return _sheet_from_block(data, block)
+
+
+def _write_sheet(workbook, title: str, header: list[str], rows: list[list[Any]]) -> None:
+    """写一张 sheet，并按内容自适应列宽。
+
+    抽出来是因为台账现在有**两路**（显式 `ledgers` 与正文里的
+    `ledger_only` 块），两边都要这套列宽逻辑 —— 复制一遍迟早改漏一处。
+    """
+    sheet = workbook.create_sheet(title=title)
+    sheet.append(header)
+    for row in rows:
+        sheet.append(row)
+    for index, column in enumerate(header, 1):
+        body = [_display_width(row[index - 1]) for row in rows if index - 1 < len(row)]
+        body.sort()
+        peak = body[min(len(body) - 1, int(len(body) * 0.9))] if body else 0
+        width = max(_display_width(column) * 1.2, peak + 3, 10)
+        sheet.column_dimensions[sheet.cell(row=1, column=index).column_letter].width = min(width, 58)
+    sheet.freeze_panes = "A2"
+
+
+def preview_sheet(data: dict[str, Any], block: dict[str, Any]) -> tuple[list[str], list[list[Any]]]:
+    return _sheet_from_block(data, block)
+
+
+def render_ledger(report_data, profile_config: dict | None, out_path: Path) -> Path | None:
+    config = (profile_config or {}).get("ledgers") or {}
+    data_dict = _report_data_to_dict(report_data)
+    from openpyxl import Workbook
+
+    workbook = Workbook()
+    workbook.remove(workbook.active)
+    written = 0
+    for name, spec in config.items():
+        metric_id = spec["metric"]
+        data = _find_metric_result(data_dict, metric_id)
+        if not data:
+            raise ValueError(f"Ledger {name} is missing metric result {metric_id}")
+        for block in spec.get("sheets", []):
+            if block.get("nested"):
+                header, rows = _nested_sheet(data, block)
+            else:
+                header, rows = _sheet_from_block(data, block)
+            if not header:
+                continue
+            title = str(block.get("sheet_name") or block.get("title") or name)[:31]
+            _write_sheet(workbook, title, header, rows)
+            written += 1
+    for block in _section_sheets(profile_config):
+        data = _find_metric_result(data_dict, str(block["metric"]))
+        if not data:
+            continue
+        if block.get("nested"):
+            header, rows = _nested_sheet(data, block)
+        elif block.get("type") in ("pairs", "pairs_long", "matrix", "ranked"):
+            header, rows = _flatten(data, block)
+        else:
+            header, rows = _sheet_from_block(data, block)
+        if not header:
+            continue
+        title = str(block.get("ledger_sheet"))[:31]
+        if title in workbook.sheetnames:
+            continue
+        _write_sheet(workbook, title, header, rows)
+        written += 1
+    if not written:
+        return None
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    workbook.save(out_path)
+    return out_path
+
+
+def render_all_ledger(report_data, out_dir: Path, profile_path: str | None = None) -> dict[str, Path]:
+    from terminator.config.profile import load_profile
+
+    profile = load_profile(profile_path)
+    config = profile.get("render") or {}
+    ledgers = config.get("ledgers") or {}
+    if not ledgers and not _section_sheets(config):
+        return {}
+    filename = str(config.get("ledger_filename") or "分析台账.xlsx")
+    path = render_ledger(report_data, config, out_dir / filename)
+    if not path:
+        return {}
+    logger.info("Written: %s" % path)
+    return {"ledger": path}

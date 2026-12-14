@@ -1,0 +1,69 @@
+# 从仓库根目录执行 python scripts/gen_mock_samples.py 准备两个月的专用模拟索引。
+adapter: excel
+es_index: mock_library_loans
+target_month: 2026-06
+date_field: loan_date
+month_field: month_key
+labeled_result: profiles/_mock_assets/mock_library
+input_glob: '*_202606.xlsx'
+required_fields:
+- amount
+- book_category
+- book_subcategory
+- branch_code
+- branch_name
+- district_name
+- loan_content
+- loan_date
+- loan_days
+- loan_hour
+- loan_time
+- month_key
+- overdue_type
+- reader_type
+- satisf
+- solve_label
+- weekday_name
+field_aliases:
+  金额: amount
+  图书类别: book_category
+  图书子类: book_subcategory
+  分馆编号: branch_code
+  分馆名称: branch_name
+  行政区: district_name
+  借阅内容: loan_content
+  借阅日期: loan_date
+  借阅天数: loan_days
+  借阅小时: loan_hour
+  借阅时间: loan_time
+  借阅月份: month_key
+  逾期类型: overdue_type
+  读者类型: reader_type
+  满意度: satisf
+  处理结果: solve_label
+  星期: weekday_name
+field_types:
+  amount: float
+  book_category: keyword
+  book_subcategory: keyword
+  branch_code: keyword
+  branch_name: keyword
+  district_name: keyword
+  loan_content: text
+  loan_date: date
+  loan_days: float
+  loan_hour: integer
+  loan_time: date
+  month_key: keyword
+  overdue_type: keyword
+  reader_type: keyword
+  satisf: float
+  solve_label: keyword
+  weekday_name: text
+
+labels:
+  coverage_rows: {hit: 已覆盖, miss: 未覆盖}
+  anomaly_board:
+    nationwide: 全部
+    levels: {total: 总体, category: 类别, province: 地区, grid: 网点}
+    kinds: {rise: 增长, fall: 下降, high: 偏高, low: 偏低}

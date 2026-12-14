@@ -1,0 +1,36 @@
+# #340 端到端验收（虚构）。
+#
+# 结构跟 `load_report_spec` 对齐：`chapters`（不是 `structure`），
+# section 用 `id`（不是 `key`），并且**每个 section 要显式列 `metrics`** ——
+# 先漏了 `metrics` 时日志是 `Metric plan: 0 unique metrics`，成品全是空文件
+# 却一条报错都没有。这是 #341 那轮踩过的坑，这里照着写对。
+title: 目标达成验收（虚构）
+outputs:
+  markdown:
+  - chapter: summary
+    filename: e2e_summary.md
+    key: summary_md
+  - chapter: detail
+    filename: e2e_detail.md
+    key: detail_md
+  html:
+  - filename: e2e.html
+  docx:
+  - filename: e2e.docx
+chapters:
+- id: summary
+  number: 1
+  title: 一、摘要
+  sections:
+  - id: summary_sec
+    title: 1.1 本期达成
+    renderer: table_section
+    metrics: [e2e_target_sales]
+- id: detail
+  number: 2
+  title: 二、明细
+  sections:
+  - id: detail_sec
+    title: 2.1 逐店缺口
+    renderer: table_section
+    metrics: [e2e_target_sales, e2e_target_duration, e2e_target_zero]

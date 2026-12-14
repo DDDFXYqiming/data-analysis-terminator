@@ -1,0 +1,207 @@
+# 报告引擎开发与维护指南
+
+配置新档案看第 1–2 节，查指标依赖和模块契约看第 3–4 节，核对产物和维护分支看第 5–6 节。命令、环境变量与推送见[运行与配置](interfaces.md)，外部系统接入见[对接规范](integration.md)。
+
+## 1. 配置一份 Profile
+
+[加载器](../src/terminator/config/profile.py)优先用 `--profile` 指定的目录，其次读 `REPORT_PROFILE`，默认用 `profiles/mock_library`。
+`data`、`metrics`、`report` 必填，`render`、`narrative` 可选。每部分按 `.yaml`、`.yml`、`.json` 的顺序查找。
+
+在 `profiles/demo_loans/` 创建以下四个文件。在仓库根目录准备 `loans.xlsx`，工作表名为「借阅」，首行依次填写「编号」「日期」「类别」。录入三条编号各异、日期有效的记录，类别依次为文学、文学、历史。
+
+确认 ES 可用并使用新的 `demo_loans` 索引，执行 `python -m terminator run --profile profiles/demo_loans --input loans.xlsx`。核对导入成功 3 行、失败 0 行。章小结应为 3 册次，正文和台账应列出文学 2 册次、历史 1 册次。HTML 页脚说明可由档案设置。
+
+```yaml
+# data.yaml
+adapter: field_pool
+es_index: demo_loans
+sheet_name: 借阅
+field_aliases: {编号: loan_id, 日期: timestamp, 类别: category}
+required_fields: [loan_id, timestamp, category]
+field_types: {loan_id: string, timestamp: datetime, category: string}
+```
+
+```yaml
+# metrics.yaml
+metrics:
+  - {id: total, module: count_total}
+  - {id: by_kind, module: terms_distribution, field: category, size: 10}
+```
+
+```yaml
+# report.yaml
+title: 借阅统计
+outputs:
+  markdown: [{key: md, filename: loans.md, chapter: null}]
+  html: [{key: web, filename: loans.html}]
+  docx: [{key: word, filename: loans.docx}]
+chapters:
+  - id: overview
+    number: 1
+    title: 借阅概况
+    sections:
+      - {id: kinds, title: 分类统计, renderer: table_section, metrics: [by_kind]}
+```
+
+```yaml
+# render.yaml
+content_templates:
+  html_show_hero_badges: false
+  html_show_footer_meta: false
+  chapter_summaries:
+    overview: [{metric: total, text: "共借阅 {total} 册次"}]
+  sections:
+    kinds:
+      blocks:
+        - type: table
+          metric: by_kind
+          rows: items
+          columns: [{key: key, label: 类别}, {key: count, label: 册次}]
+        - {type: chart, metric: by_kind, rows: items, chart_type: bar, label: key, value: count, unit: 册次}
+ledger_filename: loans.xlsx
+ledgers:
+  loans:
+    metric: by_kind
+    sheets:
+      - sheet_name: 分类统计
+        rows: items
+        columns: [{key: key, label: 类别}, {key: count, label: 册次}]
+```
+
+各输出用不同的 `key`。`chapter` 留空输出全篇，填章 ID 输出单章。小节 ID 要与 `content_templates.sections` 下的键一致。
+`narrative.yaml` 用顶层 `metrics` 声明所需指标。在 `chapters.<章 ID>` 下填 `prompt_path`、`fields` 和 `fallback_path`。
+路径相对 Profile 目录。`fields: [total]` 让[叙事引擎](../src/terminator/narrative/builder.py)用 `ReportData.total` 替换提示词中的 `{total}`。模型不可用或重试耗尽时读取兜底文本。
+
+## 2. 输入与样本范围
+
+- [`--input`](../src/terminator/data/excel_loader.py) 指向单文件时直接读取。目录默认选 `.xlsx` 和 `.xlsm`，跳过 `~$` 临时文件。`excel` 可用 `input_glob` 筛选目录。`sheet_name` 省略时读首张表。
+- `field_aliases` 把表头映射到内部名，`required_fields` 写内部名。普通适配器校验首个工作簿。`field_pool` 是默认适配器，使用[字段池](../src/terminator/data/field_pool.py)逐本校验，只导入所选列。
+- `field_pool` 从 `required_fields` 读取选中列。可选的 `field_types`、`field_roles` 和 `field_aliases` 必须覆盖所选列。类型包括 `string`、`keyword`、`text`、`number`、`float`、`integer`、`date`、`datetime`、`boolean` 和 `string_list`。字符串分组列可用 `string` 和 `display`，数值计算列可用 `number` 和 `calculate`。
+- [导入器](../src/terminator/data/importer.py)优先用 `es_index`，缺省用 `ES_INDEX`。新建索引时 `string` 映射为 ES 的 `keyword`。更改配置不会自动修改既有映射。档案宜使用独立索引，同一文档 ID 重导会覆盖原记录。
+- [`_build_context()`](../src/terminator/agent_core.py)按 `date_field` 过滤，默认 `timestamp`。`--start-date` 和 `--end-date` 都含当天。设置 `target_month: "202610"` 后，还须匹配 `month_field`，默认 `data_month`。
+- `scope: all` 将本指标的基础查询改为当前索引的 `match_all`。模块可追加过滤。上下游各用自己的范围。
+- [`top_hits_by_term`](../src/terminator/analysis/metrics/standard/top_hits_by_term.py) 按 `group_field` 分组，`top_size` 控制每组条数，`source_fields` 限定返回字段。统计总量用 `count_total`。
+- [日报排行](../src/terminator/analysis/metrics/standalone/configurable_daily_common.py)按标签选样。超过 `row_llm.max_briefs_per_label` 时等距抽取摘要，超过 `row_llm.max_samples_per_label` 时随机抽取引文候选。
+
+### 派生字段与文档标识
+
+在 `data.yaml` 中按计算顺序声明 `derived_fields`。`source` 使用表头映射后的字段名。两种适配器都在写入前计算这些列。`identity_fields` 可由多列组成，缺少完整标识时按行内容计算摘要。
+
+```yaml
+identity_fields: [loan_id]
+derived_fields:
+  month_key: {op: date, source: timestamp, format: "%Y-%m"}
+  weekday: {op: weekday, source: timestamp, labels: [一, 二, 三, 四, 五, 六, 日]}
+  collection: {op: lookup, source: category, values: {文学: 文艺, 历史: 社科}, default: 其他}
+```
+
+另可用 `quarter` 取季度，用 `hour_range` 按 `ranges` 中的 `start`、`end`、`label` 分时段（含起点、不含终点），用 `elapsed_hours` 取 `source` 至 `end` 两列的小时差。`threshold` 在数值严格大于 `limit` 时为 1，否则为 0。字段值只在用户自己的档案中定义。
+
+## 3. 指标依赖与结果
+
+[`load_metric_requirements()`](../src/terminator/config/profile.py)合并五处声明，按指标 ID 去重。
+
+| 文件 | 触发计算的字段 |
+|---|---|
+| `report.yaml` | `chapters[].sections[].metrics` 和顶层 `metrics` |
+| `render.yaml` | `content_templates.chapter_summaries.<章 ID>[].metric` 和 `ledgers.<组名>.metric` |
+| `narrative.yaml` | 顶层 `metrics` |
+
+- `blocks[].metric` 供渲染时取数。新增块时把指标写入小节的 `metrics`。删掉正文表格后，台账引用的指标仍会计算。
+- `metrics.yaml` 中 `id` 唯一，`module` 选择实现，`inputs` 把本地名映射到上游 ID。其余字段进入 [`MetricDefinition.params`](../src/terminator/config/schema.py)。
+- 例如，把 `topic_facts` 的实例命名为 `theme_facts`。给 [`topic_coverage`](../src/terminator/analysis/metrics/standalone/topic_coverage.py) 配置 `inputs: {facts: theme_facts}`，它就能从 `context["metric_inputs"]["facts"]` 取数。
+- `validate_profile()` 检查必填项和指标引用。[执行器](../src/terminator/analysis/metrics/execution.py)拒绝重复 ID，沿 `inputs` [展开依赖](../src/terminator/analysis/metrics/_query_plan.py)。遇到未知 ID 或循环时，执行器在查询前报错。
+- [归一化结果](../src/terminator/analysis/normalize.py)按 ID 存入 `ReportData.metric_results`。`raw` 保留按章组织的兼容视图。`terms_distribution` 的行在 `items`，`date_histogram` 的点在 `points`。
+
+区域异常和分组摘要通过 `category_field`、`target_value`、`reference_value` 区分目标组和对照组。`province_field` 可指向任意区域或组织字段。`anomaly_province` 可用 `allowed_regions` 限定参与比较的值。`daily_two_chapter_summary` 可独立启用 `llm_enrich`、`quote_llm`、`overall_llm_enrich`，默认仅按统计值和模板生成。
+
+## 4. 扩展模块
+
+1. 新数据源实现 [`DataAdapter`](../src/terminator/data/adapters.py)，在 `ADAPTERS` 注册类。`validate_source(path)` 返回 `ValidationResult`，`load(path)` 返回总行数和可迭代记录。
+2. 新指标按 [`MetricModule`](../src/terminator/analysis/metrics/_protocol.py) 编写 `Module` 类，声明 `module` 和 `PARAM_KEYS`。在 [`_discover_modules()`](../src/terminator/analysis/metrics/_registry.py) 中导入文件并加入实例化列表。
+3. `build_query(definition, context)` 在 `context["query"]` 上加条件和聚合。普通查询由 `_msearch` 批量提交，各自保留响应。纯派生指标返回 `None`，执行器传入空响应。
+4. `__standalone__: true` 或 `size > 0` 且没有 `aggs` 时单独查询。完整明细用 `__scroll__: true`。大批量数据可实现 [`normalize_pages(definition, pages, context)`](../src/terminator/analysis/metrics/standalone/topic_facts.py) 逐页处理。
+5. `normalize(definition, response, context)` 在上游完成后读取 `metric_inputs`，返回含 `id` 和 `items`、`rows` 或 `total` 等字段的字典。可参照[分布指标](../src/terminator/analysis/metrics/standard/terms_distribution.py)。
+6. 调用模型的模块标记 `REQUIRES_LLM = True`。同步检查[指标库与单项试跑](../src/terminator/api/modules.py)的 `_LLM_MODULES`、输出字段和参数表单。可用 `PARAM_SCHEMA` 补充类型。
+7. 新正文渲染器实现 `renderer(report_data, narratives, section, profile_config) -> str`。在[入口](../src/terminator/render/renderers.py)导出并加入 [Markdown 小节注册表](../src/terminator/render/markdown.py)。DOCX 复用 Markdown，[HTML 分派](../src/terminator/render/html_report.py)需另外接入。
+8. 自定义叙事实现 `NarrativeEngine.render(prompt_path, fields, llm, fallback_path, llm_config)`，返回文本。注册到 `NARRATIVE_ENGINES` 后还需修改 `generate_narratives()` 的调用处，当前固定选择 `default`。指标内的摘要和研判由各模块处理。
+
+## 5. 正文画布与实际产物
+
+- 章节、章内小节和小节内的块都能用[排序手柄](../web/src/components/SortableList.tsx)拖动。键盘操作时聚焦手柄，按空格提起，用上下键移动，再按空格放下或按 Esc 取消。保存后顺序才会写入档案。
+- [表格块](../web/src/tableData.ts)未配置列或配置空数组时，按各行字段首次出现的顺序补列，嵌套字段用点号连接。对外交付时显式列出需要的字段，避免新增数据列自动出现在成品中。通用图表指定 `value_order: asc` 或 `desc` 时，先合计同名标签再排序并截取前 N 项。
+- [刷新画布](../web/src/useEditorStructure.tsx)会重新取数，保留编辑草稿，不生成文件。`/api/reports/preview` 跳过标有 `REQUIRES_LLM` 的指标及其下游。检查 `mock`、`mock_reason` 和 `blocks[].data._error`。
+- 先保存，再点「运行报告」。[网页任务](../src/terminator/api/app.py)在 Elasticsearch（ES）不可达时也能用示例数据生成文件。交付前核对本次任务的 `logs`、索引和样本量。
+- [预览成品](../web/src/components/ArtifactPreview.tsx)打开当前 Profile 最近完成的文件。配置变动或文件缺失时检查 `staleReason`。服务重启会清空任务记录。
+- [`generate_report()`](../src/terminator/agent_core.py)先分析再生成叙事。[表格小节](../src/terminator/render/table_section.py)在 Markdown 中写入图表占位。[HTML](../src/terminator/render/html_report.py)可嵌入 [matplotlib 图片](../src/terminator/render/chart_docx.py)。[DOCX](../src/terminator/render/docx_report.py)将内存中的 Markdown 转成块，用 `python-docx` 按 `render.yaml` 的 `docx` 设置排版。
+- [XLSX 台账](../src/terminator/render/xlsx_ledger.py)用 `openpyxl` 把指标结果写入工作表。`rows` 默认取 `items`，`limit` 默认 500。网页保存每张表时需填 `rows` 和至少一列。未配 `ledgers` 时跳过，缺少已声明的指标结果时报错。
+
+在 `render.yaml` 的 `content_templates` 中设置 `html_footer_note`、`html_total_template`、`count_label`、`region_unit`。`chart_defaults: {pie: {unit: 册}}` 统一 Word 和 HTML 饼图的计量单位，单个内容块里的 `chart_options` 优先。
+
+## 6. 维护与评审
+
+每轮检查新增的工作记录、调试日志和临时验收文件。开发过程和单次测试结果留在 PR 中，代码及文档只保留当前行为、约束和可复用的验收条件。清理本地文件前先核对归属和占用，保留运行日志、业务档案、审阅稿和正式产物。
+
+- 运行外部改动前检查工作流、安装脚本、依赖锁定和新增读写。核对生成工具版本、问答服务实际启用的工具及发给模型的字段。遇到用途不明的外连先请作者说明。
+- 用两个虚构 Profile 验收生产构建。核对同一次操作的页面、请求路径和后端日志，记录示例数据或回退。新增小节后打开、编辑、保存再重开，检查 `blocks`。切换时分别验证取消、丢弃草稿和迟到的响应。
+- [保存配置](../src/terminator/api/profiles_io.py)后分别用正式读取器重读 YAML 和 JSON。改名时核对列表、画布和成品标题，覆盖原名确认、大小写重名及 `{report_period}` 前后缀。
+- 复制时把来源和目标都限制在 Profile 目录内，保留子目录里的提示词。失败时只回滚本次创建的目录。
+- 台账用一张显式设置 `limit`、一张采用默认值的表验证删除首项和换序。检查隐藏字段归属、重名提示和失败后的草稿。完整提交用 `replace: true`，另验旧客户端的部分更新。
+- 只读最新配置用 `read_profile()`。写回后清理相关缓存。连做「正文、台账、正文」三次读取，检查[预览缓存](../src/terminator/api/preview_cache.py)能否复用，再确认保存后失效。
+- WSL 加载问答服务慢时先查跨盘依赖和符号链接。Windows 端已有可达服务时，可用 `PI_SIDECAR_URL` 指向它。
+
+### 每轮维护时核对接入规范
+
+以 [integration.md](integration.md) 为唯一内容源，[integration.docx](integration.docx) 为同版交付件。每轮对照主线的路由、请求响应模型和实际行为，检查两版的版本、字段、示例和时序图。接口有实质变化时，先更新 Markdown 和变更记录，再按原版式同步 Word，在同一 PR 提交。打开 Word 检查目录、分页和图表。文件名固定，历史版本从 Git 查阅。
+
+### AI 草稿的合并条件
+
+- 预检和创建共用校验规则。分别传入数组形式的 `inputs`、两端带空格的上游 ID、无效的小节引用和未绑定的嵌套块。预检应指出错误位置，创建失败不得留下目录。成功后用正式读取器核对依赖顺序、别名和渲染结果。
+- 在高级编辑框中将指标设为 `null`、章节设为 `[null]`。两段 JSON 均可解析，但结构不符。分别只修正其中一项，确认另一项仍阻止提交。工具被业务规则拒绝时，步骤应显示失败。
+- 对话读取当前草稿，显式空数组也代表有效状态。打开和保存回读用 `structure=true`。按块识别 `sample`，示意数据和标记不得写入配置。
+- 用真实模型一次提议新增两章，检查顺序、唯一标识、整批接受和撤销。同字段冲突应阻止整批应用，保留逐项处理能力。接受后手动改名再撤销，不能覆盖手改。切换档案后忽略迟到的提案。
+- 核对实际工具清单、会话重入、断流和过期回执。分别验证工具执行、提案送达、人工接受和保存。保存前不得发送配置 PUT。只记录必要的工具名和状态，不保留模型原文或业务明细。
+
+### 保存、重建与回执的合并条件
+
+- 档案详情和结构预览分别返回。提前打开数据结构时，不能保存空表或误报未保存。用不同的表头和字段名建档，改别名后保存、重开、读 Excel，检查磁盘映射方向为来源表头到内部字段名。
+- 改两次标题，撤销一步后保存，再尝试撤销、重做和重开。核对页面、实际 PUT 和磁盘标题。写入失败保留草稿和历史，写入成功但预览失败须提示已保存。迟到回执不得清空新编辑。
+- 用独立的虚构索引验证日期列、派生值、字段映射和聚合计数，排除模拟回退。修改既有映射前先备份，再用完整源文件重建。
+- 重建、备份和恢复分别检查超时、失败项、条数和字段映射。备份不完整不得删除原索引。验收空文件、部分拒写、全部拒写和中途失败，确认旧记录完整。清理失败不触发回滚。
+- 生成客户端前逐项比对运行中 `/openapi.json` 与仓库定义的方法、路径和字段。
+
+### 导入与归档的合并条件
+
+- 故障测试独立声明所需列，确认旧数据已写入再触发失败，核对行数和残留索引。另用仓库样例核对字段池、度量和模板，覆盖 `float` 与 `integer`。根据注册表定位模块实现，文件名不同不得跳过整组检查。
+- 按文件格式分别验证表头预检、成功行数和实际入库结果。仅检查扩展名或 HTTP 状态码无法确认导入成功。
+- 从空目录导入第一份无归属的报告，核对文件、原目录时间和筛选结果，再确认归属并刷新。认领时独占创建清单，保护已有或损坏的原件。资源目录不得认作档案。
+- 并发导入两份同名、内容不同的报告。默认只允许一份成功，自动改名要保留两份完整内容。暂存目录须按请求隔离，检查格式目录及内部链接的来源边界。
+
+### 指标试跑与交付的合并条件
+
+- 分别从已保存和有草稿的状态建块、换指标、试跑。验证真实回填和失败回退。示例、模型跳过提示和派生说明不得回填为真实数据，也不得改变保存状态。
+- 确认和执行共用依赖计划。用仅上游调用模型的指标核对共享依赖去重、循环和缺失拦截。区分可能调用模型的指标数和实际请求次数。
+- 分别验证取消、确认、连点、切换内容块及弹窗打开后修改上游。旧确认不得继续执行。核对后端调用、用量和回填。试跑不得启动报告或保存配置。
+- 让全局默认索引与档案索引不同，覆盖分页、补查和模型取样。分别验证全文读取、`text` 父字段分组及 `keyword` 子字段分组。仅沿实际引用和 `inputs` 追踪依赖。
+- 邮件订阅用本机接收器验证附件、去重和失败状态，不能据此声称外部邮箱已收到。服务说明并入[运行指南](interfaces.md)。
+- 收尾分别检查 Windows 和 WSL 的监听端口与进程归属。
+
+### 每轮维护时清理分支
+
+1. 用 `gh api --paginate` 读取远端分支、开放 PR 的来源和目标、已合并 PR 的来源提交和目标分支。同步远端引用，检查本地工作树。
+2. 保留默认分支、受保护分支、开放 PR 两端、`issue-assets` 等资源分支、在用分支和用途不明的改动。
+3. 核对来源仓库和主线合并记录。远端分支当前提交须与合并时的来源提交一致。压缩合并会改变主线提交号。对仅关闭的 PR，另查分支末次提交是否随其他 PR 合入。证据不足就保留。
+4. 删除远端分支时用 `--force-with-lease=<完整引用>:<已核对的提交>` 限定条件。有新推送就停止并复查。清理本地分支前另查独有提交和工作树占用，最后回读远端分支列表。
+
+## 7. MIT 公理设计矩阵
+
+按[独立性公理](https://web.mit.edu/2.882/www/chapter1/chapter1.htm)列出功能需求（行）对设计参数（列）的直接依赖。`×` 表示依赖，`△` 表示可选。
+
+| 功能 | Profile | 适配器与范围 | 指标执行器 | 叙事引擎 | 正文渲染器 | 台账渲染器 |
+|---|---|---|---|---|---|---|
+| 加载配置 | × | | | | | |
+| 选取样本 | × | × | | | | |
+| 计算指标 | × | × | × | | | |
+| 生成叙事 | × | | × | × | | |
+| 输出正文 | × | | × | △ | × | |
+| 输出台账 | × | | × | | | × |

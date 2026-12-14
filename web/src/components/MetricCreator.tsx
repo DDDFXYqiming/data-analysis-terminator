@@ -1,0 +1,366 @@
+import { useMemo, useState } from "react";
+import { Button, Input, InputNumber, Modal, Select, message } from "antd";
+import { ApiError, createMetric, humanError, previewMetric } from "../api";
+import { classifyRunError } from "../runError";
+import type { PoolField } from "../useProfile";
+import type { MetricPreviewResult, ModuleSchema } from "../types";
+
+import { aliasOf, formModule, moduleRestriction, requiredParam, usableModule } from "../catalogInfo";
+import { TrialResultView } from "./TrialResultView";
+
+const optionNames: Record<string, string> = {
+  line: "折线图", bar: "柱状图", pie: "饼图", area: "面积图",
+  default: "默认范围", all: "全部数据", any: "不限",
+};
+
+function isFieldParam(key: string) {
+  return key === "field" || key.endsWith("_field");
+}
+
+function acceptsField(key: string, field: PoolField, declared?: unknown) {
+  if (declared === "datetime") return field.type === "date" || field.type === "datetime";
+  if (declared === "not_datetime") return field.type !== "date" && field.type !== "datetime";
+  // 没声明就退回按名字推断（保持原行为）。
+  if (/date|time|month/.test(key)) return field.type === "datetime";
+  if (/categor|group|label|topic|theme|province/.test(key)) return field.type !== "datetime";
+  return true;
+}
+
+type Param = ModuleSchema["params"][number];
+type Draft = Record<string, unknown>;
+
+/** `PARAM_SCHEMA` 放行附加字段，所以 `itemType` / `options` / `default` 只能按需读 */
+function extra(param: Param): Record<string, unknown> {
+  return param as unknown as Record<string, unknown>;
+}
+
+function isArrayParam(param: Param) {
+  // 后端 `PARAM_SCHEMA` 里 `array` 带 `itemType`，且只允许标量
+  return param.type === "array" && typeof extra(param).itemType === "string";
+}
+
+function initialValue(param: Param): unknown {
+  const value = extra(param).default;
+  if (value !== undefined && value !== null) return value;
+  if (isArrayParam(param)) return [];
+  return undefined;
+}
+
+function buildDraft(schema: ModuleSchema): Draft {
+  const draft: Draft = {};
+  for (const param of schema.params) {
+    const value = initialValue(param);
+    if (value !== undefined) draft[param.key] = value;
+  }
+  return draft;
+}
+
+/** 提交前清掉空值：没填的参数不写进 YAML，让模块自己用默认值 */
+function cleanParams(schema: ModuleSchema, draft: Draft) {
+  const out: Record<string, unknown> = {};
+  for (const param of schema.params) {
+    const value = draft[param.key];
+    if (value === undefined || value === null) continue;
+    if (typeof value === "string" && !value.trim()) continue;
+    if (Array.isArray(value) && !value.length) continue;
+    out[param.key] = isArrayParam(param)
+      ? (value as unknown[]).map((item) => (typeof item === "string" ? item.trim() : item)).filter((item) => item !== "")
+      : value;
+  }
+  return out;
+}
+
+function availableId(seed: string, used: Set<string>) {
+  const stem = seed.toLowerCase().replace(/[^a-z0-9_-]+/g, "_");
+  const base = /^[a-z_][a-z0-9_-]+$/.test(stem) ? stem.slice(0, 49) : "metric";
+  let candidate = base;
+  for (let n = 2; used.has(candidate); n++) {
+    const suffix = `_${n}`;
+    candidate = base.slice(0, 49 - suffix.length) + suffix;
+  }
+  return candidate;
+}
+
+function idProblem(id: string, used: Set<string>) {
+  if (!id) return "";
+  if (/\s/.test(id)) return "指标 ID 不能包含空格，可用下划线分隔。";
+  if (!/^[a-z_]/.test(id)) return "请用小写英文字母或下划线开头，例如 lib_total。";
+  if (!/^[a-z0-9_-]+$/.test(id)) return "只能使用小写英文字母、数字、下划线和连字符。";
+  if (id.length < 2 || id.length > 49) return "指标 ID 的长度应为 2 到 49 个字符。";
+  if (used.has(id)) return "这个指标 ID 已存在，请换一个或点击「自动生成」。";
+  return "";
+}
+
+function failureHint(error: unknown, saving = false) {
+  const detail = humanError(error);
+  if (error instanceof ApiError) {
+    if (error.status === 404) return "找不到这个档案，请重新选择档案。";
+    if (error.status === 409) {
+      return detail.includes("报告正在运行")
+        ? "报告正在运行，请等报告完成后再保存。"
+        : "档案已发生变化，请刷新页面并核对指标后再保存。";
+    }
+    if (error.status === 422) return "请核对参数格式，数字参数只能填写数字。";
+    if (error.status >= 500) return saving
+      ? "服务暂时不可用，请恢复连接并确认指标是否已保存后再试。"
+      : "服务暂时不可用，请检查后端服务后重新试跑。";
+  }
+  if (error instanceof TypeError) return saving
+    ? "未收到保存结果，请恢复连接并核对指标列表后再试。"
+    : "无法连接服务，请检查连接后重试。";
+  const info = classifyRunError(detail);
+  if (info.kind === "data" || info.kind === "model") return info.hint;
+  const reason = /[一-龥]/.test(detail) && !/^\d{3}\s|[{}]/.test(detail) ? `${detail}。` : "";
+  return `${reason}请检查所选模块、字段和参数后重试。`;
+}
+
+function ResultView({ result }: { result: MetricPreviewResult }) {
+  if (result.requiresLLM) return <p className="metric-result warn">{result.reason || "需要 AI 模型，试跑已跳过"}</p>;
+  const data = result.data as Record<string, unknown> | undefined;
+  if (result.mock || result.error || data?._error) {
+    return <p role="alert" className="metric-error">试跑没有取得真实结果。{failureHint(result.error || data?._error)}</p>;
+  }
+  if (!data) return <p className="metric-result">试跑没有返回数据，请检查所选字段和统计范围。</p>;
+  if (data.derived === true) return <p className="metric-result">该指标依赖完整分析，请运行报告查看结果。</p>;
+  return <TrialResultView data={data} />;
+}
+
+export default function MetricCreator({
+  profile,
+  modules,
+  poolFields,
+  metrics,
+  onCreated,
+  onClose,
+  initialModule,
+  profileLabel,
+}: {
+  profile: string;
+  modules: ModuleSchema[];
+  poolFields: PoolField[];
+  metrics: { id: string }[];
+  initialModule: string;
+  profileLabel: string;
+  onClose: () => void;
+  onCreated: (id: string) => void | Promise<void>;
+}) {
+  const usable = useMemo(() => modules.filter(usableModule).map(formModule), [modules]);
+  const initial = usable.find(m => m.name === initialModule);
+  const [error, setError] = useState("");
+  const [reserved, setReserved] = useState<string[]>([]);
+  const [id, setId] = useState("");
+  const [moduleName, setModuleName] = useState(initialModule);
+  const [draft, setDraft] = useState<Draft>(() => initial ? buildDraft(initial) : {});
+  const [trial, setTrial] = useState<MetricPreviewResult | null>(null);
+  const [busy, setBusy] = useState<"" | "trial" | "save">("");
+
+  const skipped = modules.length - usable.length;
+  const schema = usable.find((m) => m.name === moduleName);
+
+  const used = new Set([...metrics.map((m) => m.id), ...reserved]);
+  const idError = idProblem(id, used);
+  const params = schema ? cleanParams(schema, draft) : {};
+  const missing = schema?.params.filter((param) => requiredParam(param) && !(param.key in params)) ?? [];
+  const canTrial = !!schema && !busy && !missing.length;
+  const canSave = canTrial && !!id && !idError;
+
+  const changeParams = (next: Draft) => {
+    setDraft(next);
+    setTrial(null);
+    setError("");
+  };
+
+  const chooseModule = (name: string) => {
+    const next = usable.find((m) => m.name === name);
+    setModuleName(name);
+    changeParams(next ? buildDraft(next) : {});
+  };
+
+  const changeId = (next: string) => {
+    setId(next);
+    setError("");
+  };
+
+  const runTrial = async () => {
+    if (!canTrial) return;
+    setBusy("trial");
+    setError("");
+    setTrial(null);
+    try {
+      setTrial(await previewMetric(profile, { ...params, id: availableId("_trial", used), module: moduleName }));
+    } catch (e) {
+      setError(`试跑失败。${failureHint(e)}`);
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const save = async () => {
+    if (!canSave) return;
+    setBusy("save");
+    setError("");
+    try {
+      const res = await createMetric(profile, id, moduleName, params);
+      setReserved((ids) => [...ids, res.id]);
+      message.success(`已新增指标 ${res.id}`);
+      await onCreated(res.id);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409 && humanError(e).includes("指标 id 已存在")) {
+        setReserved((ids) => [...ids, id]);
+      } else {
+        setError(`保存失败。${failureHint(e, true)}`);
+      }
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const control = (param: Param) => {
+    const value = draft[param.key];
+    if (isArrayParam(param)) {
+      return (
+        <Input
+          size="small"
+          disabled={!!busy}
+          aria-label={param.key}
+          placeholder="用逗号分隔，留空表示不填"
+          value={Array.isArray(value) ? value.join(", ") : ""}
+          onChange={(e) => changeParams({ ...draft, [param.key]: e.target.value.split(",") })}
+        />
+      );
+    }
+    if (param.type === "enum") {
+      const options = extra(param).options;
+      return (
+        <Select
+          size="small"
+          disabled={!!busy}
+          aria-label={param.key}
+          style={{ width: "100%" }}
+          allowClear
+          value={value as string | undefined}
+          placeholder="不填用默认值"
+          options={Array.isArray(options)
+            ? options.map((option) => ({ value: String(option), label: optionNames[String(option)] ?? String(option) }))
+            : []}
+          onChange={(next) => changeParams({ ...draft, [param.key]: next })}
+        />
+      );
+    }
+    if ((param.type === "integer" || param.type === "number") && !isFieldParam(param.key)) {
+      return (
+        <InputNumber
+          size="small"
+          disabled={!!busy}
+          aria-label={param.key}
+          style={{ width: "100%" }}
+          value={typeof value === "number" ? value : undefined}
+          precision={param.type === "integer" ? 0 : undefined}
+          onChange={(next) => changeParams({ ...draft, [param.key]: next ?? undefined })}
+        />
+      );
+    }
+    if (isFieldParam(param.key) && poolFields.length) {
+      const candidates = poolFields.filter((field) =>
+        acceptsField(param.key, field, extra(param).fieldType),
+      );
+      return (
+        <Select
+          size="small"
+          disabled={!!busy}
+          aria-label={param.key}
+          style={{ width: "100%" }}
+          allowClear
+          showSearch={{ optionFilterProp: "label" }}
+          value={typeof value === "string" && value ? value : undefined}
+          placeholder={candidates.length ? "从字段池选择" : "字段池里没有匹配的列"}
+          options={candidates.map((field) => ({ value: field.name, label: field.alias ? `${field.alias}（${field.name}）` : field.name }))}
+          onChange={(next) => changeParams({ ...draft, [param.key]: next })}
+        />
+      );
+    }
+    return (
+      <Input
+        size="small"
+        disabled={!!busy}
+        aria-label={param.key}
+        value={typeof value === "string" ? value : ""}
+        placeholder={extra(param).default !== undefined ? `默认 ${String(extra(param).default)}` : ""}
+        onChange={(e) => changeParams({ ...draft, [param.key]: e.target.value })}
+      />
+    );
+  };
+
+  return (
+    <Modal open title="新建指标" width={680} footer={null} onCancel={onClose}
+      closable={!busy} keyboard={!busy} mask={{ closable: false }}
+      styles={{ body: { maxHeight: "72dvh", overflowY: "auto" } }}>
+      <div className="metric-form">
+          <div>保存到 · {profileLabel}</div>
+          <label htmlFor="metric-module">模块</label>
+          <Select
+            id="metric-module"
+            disabled={!!busy}
+            size="small"
+            style={{ width: "100%" }}
+            showSearch={{ optionFilterProp: "label" }}
+            value={moduleName || undefined}
+            placeholder="选择模块"
+            options={[...usable, ...modules.filter(m => !usableModule(m))].map(m => {
+              const disabled = !usableModule(m);
+              const name = aliasOf(m.name) ? `${aliasOf(m.name)} · ${m.name}` : m.name;
+              return { value: m.name, disabled, label: disabled ? `${name} · 暂不支持（${moduleRestriction(m)}）` : name };
+            })}
+            onChange={chooseModule}
+          />
+          <p className="metric-note">
+            {usable.length} 个模块参数可用表单填写
+            {skipped > 0 && `。另有 ${skipped} 个暂不支持，可在模块库引用到对话，了解配置方式。`}
+          </p>
+          {schema?.name === "terms_distribution" && <p className="metric-note">按所选字段分组统计，使用档案的统计范围。额外的高级过滤条件暂不支持。</p>}
+          {schema?.params.map((param) => (
+            <div className="metric-param" key={param.key}>
+              <label htmlFor={`metric-param-${param.key}`}>
+                {param.desc || param.key}
+                {requiredParam(param) ? " · 必填" : ""}
+              </label>
+              {control(param)}
+            </div>
+          ))}
+          {missing.length > 0 && (
+            <p className="metric-note">请先填写必填参数：{missing.map((param) => param.desc || param.key).join("、")}</p>
+          )}
+          <label htmlFor="metric-id">指标 ID</label>
+          <div className="metric-id-row">
+            <Input
+              id="metric-id"
+              size="small"
+              disabled={!!busy}
+              value={id}
+              status={idError ? "error" : undefined}
+              aria-invalid={!!idError}
+              aria-describedby="metric-id-hint"
+              placeholder="例如 lib_by_reader"
+              onChange={(e) => changeId(e.target.value)}
+            />
+            <Button size="small" disabled={!!busy} onClick={() => changeId(availableId(moduleName, used))}>
+              自动生成
+            </Button>
+          </div>
+          <p id="metric-id-hint" className={idError ? "metric-error" : "metric-note"} aria-live="polite">
+            {idError || (id ? "仅在保存时写入当前档案。" : "试跑可留空，保存前请填写或自动生成。")}
+          </p>
+          {trial && <ResultView result={trial} />}
+          {error && <p role="alert" className="metric-error">{error}</p>}
+          <div className="metric-actions">
+            <Button size="small" loading={busy === "trial"} disabled={!canTrial} onClick={runTrial}>
+              试跑
+            </Button>
+            <Button size="small" type="primary" loading={busy === "save"} disabled={!canSave} onClick={save}>
+              保存指标
+            </Button>
+          </div>
+      </div>
+    </Modal>
+  );
+}

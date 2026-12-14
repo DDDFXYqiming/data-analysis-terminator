@@ -1,0 +1,697 @@
+# 云海市图书馆借阅月报（虚构测试） 版式层：11 种块类型全覆盖，19 节。
+theme:
+  name: mock_library
+  primary_color: '#0e7490'
+  font_family: 微软雅黑
+components: []
+# #196：正文首行缩进 2 字（老配置不写这段 -> 不缩进，产物一字不变）
+docx:
+  fonts:
+    body:
+      first_line_chars: 2
+  numbering:
+    enabled: true
+    table_prefix: 表
+    figure_prefix: 图
+    by_chapter: true
+content_templates:
+  report_title: 云海市图书馆借阅月报（虚构测试）
+  chapter_guides:
+    summary: 本期整体概览（虚构测试数据）。
+    overview: 覆盖总量、月度趋势与分馆月度对比。
+    orgs: 覆盖分馆排行、类别构成、低活跃与明细。
+    content: 覆盖类别结构、二级子类与时段分布。
+    quality: 覆盖时长、满意度、问题、异常与清单。
+  chapter_summaries:
+    overview:
+    - metric: lib_total
+      text: 累计 {total}
+    - metric: lib_month_stats
+      text: 最新月 {latest.month}（{latest.count}），环比 {mom_pct}%
+  sections:
+    summary:
+      blocks:
+      - type: summary
+        metric: lib_summary
+        empty_text: 未生成摘要，请检查模型运行日志
+      - type: text
+        text: 本报告全部为虚构测试数据，分馆/行政区/类别名称均为杜撰。
+    total:
+      blocks:
+      - type: fields
+        metric: lib_month_stats
+        items:
+        - key: total
+          label: 累计借阅量
+          format: int
+        - key: average
+          label: 月均
+          format: int
+        - key: month_count
+          label: 统计月数
+          format: int
+        - key: peak
+          label: 峰值月
+          pick: count
+          format: int
+        - key: valley
+          label: 谷值月
+          pick: count
+          format: int
+        - key: mom_pct
+          label: 环比(%)
+          format: float
+      - type: fields
+        metric: lib_date_range
+        items:
+        - key: period_min.value_as_string
+          label: 本期起始时间
+        - key: period_max.value_as_string
+          label: 本期截止时间
+      - type: stats
+        metric: lib_duration_stats
+        title: 借期（天）
+        items:
+        - key: min
+          label: 最短
+          format: float
+        - key: avg
+          label: 平均
+          format: float
+        - key: p95
+          label: P95
+          format: float
+        - key: count
+          label: 样本量
+          format: int
+      findings:
+        title: 本节速览
+        items:
+        - metric: lib_total
+          text: 累计 {total} 册次
+    trend:
+      blocks:
+      - type: chart
+        metric: lib_month_trend
+        rows: points
+        label: key
+        value: count
+        chart_type: bar
+        title: 月度趋势（折线）
+      - type: table
+        metric: lib_month_stats
+        rows: rows
+        title: 月度明细
+        columns:
+        - key: month
+          label: 月份
+        - key: count
+          label: 借阅量
+          format: int
+        - key: mom_pct
+          label: 环比(%)
+          format: float
+      - type: chart
+        metric: lib_month_stats
+        rows: rows
+        label: month
+        value: count
+        chart_type: bar
+        title: 月度对比（柱状）
+      - type: template
+        metric: lib_month_stats
+        text: 本期累计 {total}，峰值 {peak.month} 达 {peak.count}。
+      - type: chart
+        metric: lib_org_dist
+        title: ''
+        rows: items
+    trend_group:
+      blocks:
+      - type: table
+        metric: lib_month_grouped
+        rows: items
+        title: 月份×分馆构成
+        columns:
+        - key: key
+          label: 月份
+        - key: count
+          label: 借阅量
+          format: int
+      - type: table
+        metric: lib_trend_grouped
+        rows: rows
+        title: 分馆趋势统计
+        columns:
+        - key: month
+          label: 月份
+        - key: count
+          label: 借阅量
+          format: int
+      - type: text
+        text: 分馆按月汇总，用来核对各分馆的增长节奏。
+    org_rank:
+      blocks:
+      - type: ranked
+        metric: lib_org_dist
+        title: 分馆借阅量排行
+        limit: 8
+      - type: table
+        metric: lib_org_dist
+        rows: items
+        title: 分馆分布
+        columns:
+        - key: key
+          label: 分馆
+        - key: count
+          label: 借阅量
+          format: int
+        - key: share_pct
+          label: 占比
+          format: percent
+      - type: chart
+        metric: lib_org_dist
+        rows: items
+        label: key
+        value: count
+        chart_type: bar
+        title: 分馆对比
+      - type: table
+        metric: lib_org_scale
+        rows: rows
+        title: 分馆规模分层
+        columns:
+        - key: key
+          label: 分馆
+        - key: count
+          label: 借阅量
+          format: int
+        - key: tier
+          label: 分层
+    org_detail:
+      blocks:
+      - type: pairs
+        metric: lib_org_nested
+        sub_name: by_category
+        limit: 20
+        title: 分馆×类别
+        columns:
+        - key: key
+          label: 分馆
+        - key: count
+          label: 借阅量
+          format: int
+        - key: by_category_文学小说
+          label: 文学小说
+          format: int
+        - key: by_category_社科人文
+          label: 社科人文
+          format: int
+      - type: table
+        metric: lib_org_catalog
+        rows: rows
+        title: 行政区分馆清单
+        columns:
+        - key: key
+          label: 行政区
+        - key: catalog_count
+          label: 分馆数
+        - key: count
+          label: 记录数
+    low_volume:
+      blocks:
+      - type: table
+        metric: lib_low_volume
+        rows: rows
+        title: 低活跃分馆清单
+        columns:
+        - key: catalog
+          label: 分馆
+        - key: province
+          label: 行政区
+        - key: count
+          label: 记录数
+      - type: text
+        text: 本月记录数不足 300 的列入低活跃清单。
+    records:
+      blocks:
+      - type: table
+        metric: lib_records
+        rows: rows
+        title: 明细样本
+        columns:
+        - key: branch_name
+          label: 分馆
+        - key: district_name
+          label: 行政区
+        - key: book_category
+          label: 类别
+        - key: loan_days
+          label: 借期（天）
+          format: float
+        - key: amount
+          label: 金额
+          format: int
+      - type: text
+        text: 明细为虚构记录，仅用于验证表格列宽与换行。
+    category:
+      blocks:
+      - type: table
+        metric: lib_category_dist
+        rows: items
+        title: 类别结构
+        columns:
+        - key: key
+          label: 类别
+        - key: count
+          label: 借阅量
+          format: int
+        - key: share_pct
+          label: 占比
+          format: percent
+      - type: chart
+        metric: lib_category_dist
+        rows: items
+        label: key
+        value: count
+        chart_type: bar
+        title: 类别占比
+      - type: table
+        metric: lib_category_classified
+        rows: items
+        title: 类别分级
+        columns:
+        - key: key
+          label: 类别
+        - key: count
+          label: 借阅量
+          format: int
+        - key: share_pct
+          label: 占比
+          format: percent
+    category_two:
+      blocks:
+      - type: pairs
+        metric: lib_category_two
+        sub_name: by_second
+        limit: 30
+        title: 类别×子类
+        columns:
+        - key: key
+          label: 类别
+        - key: count
+          label: 借阅量
+          format: int
+      - type: pairs_long
+        metric: lib_category_two
+        sub_name: by_second
+        limit: 40
+        outer_label: 类别
+        sub_label: 子类
+        title: 类别 下的 子类 构成
+      - type: table
+        metric: lib_category_nested
+        rows: items
+        title: 二级分类分布
+        columns:
+        - key: key
+          label: 二级分类
+        - key: count
+          label: 记录数
+        - key: share_pct
+          label: 占比（%）
+      - type: text
+        text: 类别按子类再切一层，观察结构细度。
+    top_hits:
+      blocks:
+      - type: table
+        metric: lib_top_hits
+        rows: buckets
+        title: 类别代表样本
+        columns:
+        - key: key
+          label: 类别
+        - key: doc_count
+          label: 类别总数
+          format: int
+      - type: text
+        text: 各类别抽取 3 条代表样本（虚构）。
+    hours:
+      blocks:
+      - type: chart
+        metric: lib_hour_dist
+        rows: items
+        label: key
+        value: count
+        chart_type: bar
+        title: 时段分布
+      - type: table
+        metric: lib_hour_dist
+        rows: items
+        title: 时段明细
+        columns:
+        - key: key
+          label: 时段
+        - key: count
+          label: 借阅量
+          format: int
+      - type: pairs
+        metric: lib_hour_nested
+        sub_name: by_org
+        limit: 24
+        title: 时段×分馆
+        columns:
+        - key: key
+          label: 时段
+        - key: count
+          label: 借阅量
+          format: int
+    period:
+      blocks:
+      - type: table
+        metric: lib_period_quality
+        rows: rows
+        title: 按日统计
+        columns:
+        - key: period
+          label: 日期
+        - key: count
+          label: 记录数
+        - key: avg_hours
+          label: 平均借期（天）
+        - key: avg_satisf
+          label: 满意度
+      - type: stats
+        metric: lib_duration_stats
+        title: 借期（天）
+        items:
+        - key: min
+          label: 最短
+          format: float
+        - key: max
+          label: 最长
+          format: float
+        - key: avg
+          label: 平均
+          format: float
+        - key: p95
+          label: P95
+          format: float
+      - type: table
+        metric: lib_over24
+        rows: weekday_rows
+        title: 本月星期分布
+        columns:
+        - key: key
+          label: 星期
+        - key: count
+          label: 记录数
+          format: int
+        - key: share_pct
+          label: 占比
+          format: percent
+    duration:
+      blocks:
+      - type: stats
+        metric: lib_duration_stats
+        title: 借期（天）分布
+        items:
+        - key: min
+          label: 最短
+          format: float
+        - key: max
+          label: 最长
+          format: float
+        - key: avg
+          label: 平均
+          format: float
+        - key: p50
+          label: 中位数
+          format: float
+        - key: p95
+          label: P95
+          format: float
+      - type: table
+        metric: lib_duration_range
+        rows: buckets
+        title: 借期（天）分段
+        columns:
+        - key: key
+          label: 区间
+        - key: doc_count
+          label: 量
+          format: int
+    satisf:
+      blocks:
+      - type: table
+        metric: lib_satisf_dist
+        rows: items
+        title: 满意度分布
+        columns:
+        - key: key
+          label: 满意度
+        - key: count
+          label: 数量
+          format: int
+      - type: chart
+        metric: lib_satisf_dist
+        rows: items
+        label: key
+        value: count
+        chart_type: bar
+        title: 满意度占比
+      - type: pairs
+        metric: lib_satisf_nested
+        sub_name: score
+        limit: 20
+        title: 分馆满意度
+        columns:
+        - key: key
+          label: 分馆
+        - key: count
+          label: 量
+          format: int
+    bad:
+      blocks:
+      - type: table
+        metric: lib_bad_dist
+        rows: items
+        title: 逾期类型
+        columns:
+        - key: key
+          label: 类型
+        - key: count
+          label: 件数
+          format: int
+      - type: ranked
+        metric: lib_bad_dist
+        title: 逾期类型排行
+        limit: 5
+      - type: table
+        metric: lib_cross_quality
+        rows: rows
+        title: 行政区×分馆质量交叉
+        columns:
+        - key: outer
+          label: 行政区
+        - key: inner
+          label: 分馆
+        - key: count
+          label: 量
+          format: int
+        - key: avg_hours
+          label: 平均时长
+          format: float
+        - key: solve_rate
+          label: 解决率
+          format: float
+        - key: flag
+          label: 判定
+      - type: table
+        metric: lib_matrix
+        rows: rows
+        title: 类别×行政区矩阵
+        columns:
+        - key: outer
+          label: 类别
+        - key: inner
+          label: 行政区
+        - key: count
+          label: 量
+          format: int
+        - key: share_pct
+          label: 组内占比
+          format: percent
+    history:
+      blocks:
+      - type: fields
+        metric: lib_duplicates
+        items:
+        - key: sample_size
+          label: 查重样本量
+        - key: group_count
+          label: 完全重复组数
+        - key: exact_reducible
+          label: 可合并记录数
+      - type: table
+        metric: lib_history_compare
+        rows: all_rows
+        title: 本期与历史对比
+        columns:
+        - key: phrase
+          label: 历史短语
+        - key: province
+          label: 地区
+        - key: phrase_count
+          label: 正文命中
+        - key: theme_count
+          label: 主题命中
+        - key: object_count
+          label: 对象命中
+        - key: current_status
+          label: 当前状态
+    anomaly:
+      blocks:
+      - type: table
+        metric: lib_anomaly_board
+        rows: rows
+        title: 月度异常看板
+        columns:
+        - key: month
+          label: 月份
+        - key: key
+          label: 对象
+        - key: count
+          label: 数量
+        - key: mom_pct
+          label: 环比（%）
+        - key: kind
+          label: 判定
+      - type: table
+        metric: lib_anomaly_region
+        rows: rows
+        title: 地区占比预警（超过 40%）
+        columns:
+        - key: key
+          label: 行政区
+        - key: count
+          label: 记录数
+        - key: share_pct
+          label: 占比（%）
+        - key: anomaly
+          label: 判定
+      - type: table
+        metric: lib_anomaly_warning
+        rows: events
+        title: 日环比预警
+        columns:
+        - key: label
+          label: 类型
+        - key: current_count
+          label: 件数
+        - key: growth_pct
+          label: 增长（%）
+        - key: trigger_type
+          label: 预警
+      - type: table
+        metric: lib_sliding_window
+        rows: top_events
+        title: 滑动窗口预警
+        columns:
+        - key: secondary_label
+          label: 类型
+        - key: trigger_count
+          label: 触发次数
+    counts:
+      blocks:
+      # `filter_count` 只输出 doc_count/total，没有 stats/percentiles —— 用
+      # `stats` 块渲染出来是一张连表体都没有的空表。
+      - type: count
+        metric: lib_count_bad
+        label: 已标注记录量
+      - type: count
+        metric: lib_count_good
+        label: 好评量（4 至 5 分）
+      - type: filters
+        metric: lib_filters
+        title: 复合筛选命中
+        rows_map:
+        - name: overdue_loan
+          label: 超期单
+        - name: long_loan
+          label: 借期≥21天
+        columns:
+        - key: label
+          label: 口径
+        - key: count
+          label: 命中
+          format: int
+      - type: table
+        metric: lib_checklist
+        rows: items
+        title: 分类核对清单（ES 统计）
+        columns:
+        - key: key
+          label: 项目
+        - key: count
+          label: 件数
+      - type: table
+        metric: lib_issues
+        rows: issues
+        title: 主题明细
+        columns:
+        - key: problem
+          label: 主题
+        - key: count
+          label: 数量
+      - type: table
+        metric: lib_emotion
+        rows: items
+        title: 处理状态分布
+        columns:
+        - key: key
+          label: 处理状态
+        - key: count
+          label: 数量
+      - type: table
+        metric: lib_theme_coverage
+        rows: top_coverage
+        title: 主题覆盖
+        columns:
+        - key: name
+          label: 主题
+        - key: count
+          label: 件数
+          format: int
+        - key: share_pct
+          label: 占比
+          format: percent
+
+# 台账（XLSX）配置，issue #24 补的虚构样例。
+# 台账是正文之外的另一套结构：metric + sheets[].rows + columns。
+# 三个 mock profile 原先都没有这一段，前端做了界面也没法验收。
+ledger_filename: 图书馆借阅台账.xlsx
+ledgers:
+  branch_rank:
+    metric: lib_org_dist
+    sheets:
+    - sheet_name: 分馆借阅量排名
+      rows: items
+      columns:
+      - key: key
+        label: 分馆
+      - key: count
+        label: 借阅量
+      - key: share_pct
+        label: 占比
+  month_detail:
+    metric: lib_month_stats
+    sheets:
+    - sheet_name: 月度借阅明细
+      rows: rows
+      columns:
+      - key: month
+        label: 月份
+      - key: count
+        label: 借阅量
+      - key: mom_pct
+        label: 环比

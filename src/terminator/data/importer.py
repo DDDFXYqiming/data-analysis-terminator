@@ -1,0 +1,278 @@
+from __future__ import annotations
+
+import inspect
+import threading
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
+from uuid import uuid4
+from pathlib import Path
+from typing import Any
+
+from elasticsearch import Elasticsearch
+from elasticsearch.helpers import bulk
+
+from terminator.data.adapters import get_data_adapter
+from terminator.data.derived_fields import DerivedFields
+from terminator.data.excel_loader import ConversionReport
+from terminator.logger import get_logger
+
+logger = get_logger()
+
+DEFAULT_CHUNK_SIZE = 500
+
+_FIELD_TYPE_MAP: dict[str, str] = {
+    "empty": "keyword",
+    "string": "keyword",
+    "datetime": "date",
+    "date": "date",
+    "number": "double",
+    "float": "float",
+    "integer": "integer",
+    "keyword": "keyword",
+    "text": "text",
+    "boolean": "boolean",
+    "string_list": "keyword",
+}
+
+
+def _build_es_mapping(field_types: dict[str, Any] | None) -> dict[str, Any] | None:
+    properties: dict[str, dict[str, Any]] = {}
+    for name, typ in (field_types or {}).items():
+        es_type = _FIELD_TYPE_MAP.get(str(typ).lower(), str(typ).lower())
+        prop: dict[str, Any] = {"type": es_type}
+        if es_type == "keyword":
+            prop["ignore_above"] = 8191
+        elif es_type == "date":
+            prop["format"] = "yyyy-MM-dd HH:mm:ss||strict_date_optional_time||epoch_millis"
+        properties[str(name)] = prop
+    if not properties:
+        return None
+    return {"mappings": {"properties": properties}}
+
+
+def import_excel_to_es(
+    es: Elasticsearch,
+    index: str,
+    input_path: Path,
+    adapter_id: str | None = None,
+    recreate_index: bool = False,
+    chunk_size: int = DEFAULT_CHUNK_SIZE,
+    profile: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    from terminator.data.es_client import ensure_index
+
+    adapter = get_data_adapter(adapter_id, profile=profile)
+
+    validation = adapter.validate_source(input_path)
+    if not validation.ok:
+        raise ValueError("文件校验失败：" + "；".join(validation.errors))
+
+    config = profile or {}
+    derived = DerivedFields(config)
+    fields = {**derived.types, **(config.get("field_types") or {})}
+    identity = config.get("identity_fields", [])
+    if not isinstance(identity, list) or any(not isinstance(k, str) or not k.strip() for k in identity):
+        raise ValueError("identity_fields 必须是字段名列表")
+    mapping = _build_es_mapping(fields)
+
+    with _import_slot(index):
+        report = ConversionReport()
+        kwargs = {"report": report} if "report" in inspect.signature(adapter.load).parameters else {}
+        total, records = adapter.load(input_path, **kwargs)
+        if derived.rules:
+            records = map(derived.apply, records)
+        if recreate_index:
+            success, failed = _rebuild(es, index, mapping, records, chunk_size, identity)
+        else:
+            ensure_index(es, index, mapping=mapping)
+            success, failed = _bulk_import_chunk(es, index, records, chunk_size, identity)
+            es.indices.refresh(index=index)
+
+    issues = report.summary() if report.has_issues else None
+    if issues:
+        logger.warning("导入有值转不过去：%s", issues["message"])
+    return {
+        "total": total,
+        "success": success,
+        "failed": failed,
+        "index": index,
+        "conversionIssues": issues,
+    }
+
+
+_active_imports: set[str] = set()
+_import_lock = threading.Lock()
+
+
+@contextmanager
+def _import_slot(index: str) -> Iterator[None]:
+    """同进程内拒绝交错写入。多进程部署仍需由调度方按索引串行化。"""
+    with _import_lock:
+        if index in _active_imports:
+            raise ValueError("该索引正在导入，请稍后再试")
+        _active_imports.add(index)
+    try:
+        yield
+    finally:
+        with _import_lock:
+            _active_imports.discard(index)
+
+
+def _discard_copy(es: Elasticsearch, name: str) -> None:
+    # 清理失败不改变已确认的替换结果，更不能触发回滚。
+    try:
+        es.indices.delete(index=name)
+    except Exception:
+        logger.warning("无法清理临时索引 %s，请核查", name, exc_info=True)
+
+
+def _count(es: Elasticsearch, name: str) -> int:
+    refreshed = es.indices.refresh(index=name)
+    result = es.count(index=name)
+    if refreshed["_shards"]["failed"] or result["_shards"]["failed"]:
+        raise ValueError("分片未能全部响应，无法核实记录数")
+    return int(result["count"])
+
+
+def _mappings(es: Elasticsearch, name: str) -> dict[str, Any]:
+    result = es.indices.get_mapping(index=name)
+    if list(result) != [name]:
+        raise ValueError("重建仅支持单个实体索引")
+    return result[name]["mappings"]
+
+
+def _copy_verified(es: Elasticsearch, source: str, dest: str, expected: int) -> None:
+    """目标已经独占创建。reindex 即便返回 200 也可能超时或仅复制部分文档。"""
+    response = es.reindex(
+        source={"index": source}, dest={"index": dest, "op_type": "create"}, wait_for_completion=True,
+    )
+    if (response.get("timed_out") or response.get("failures") or response.get("version_conflicts")
+            or response.get("total") != expected or response.get("created") != expected
+            or _count(es, dest) != expected or _mappings(es, dest) != _mappings(es, source)):
+        raise ValueError(f"复制到 {dest} 后无法确认全部记录与字段映射")
+
+
+def _rebuild(
+    es: Elasticsearch, index: str, mapping: dict[str, Any] | None,
+    records: Iterable[dict[str, Any]], chunk_size: int, identity: list[str] | None = None,
+) -> tuple[int, int]:
+    run_id = uuid4().hex
+    staging = f"{index}__rebuild_{run_id}"
+    es.indices.create(index=staging, mappings=(mapping or {}).get("mappings"))
+    try:
+        success, failed = _bulk_import_chunk(es, staging, records, chunk_size, identity)
+        if not success and failed:
+            raise ValueError(f"所有 {failed} 条都没能写进索引，已放弃替换，原数据保持不动")
+        if not success or failed:
+            raise ValueError(f"写入成功 {success} 条，拒写 {failed} 条，已放弃替换，原数据保持不动")
+        if _count(es, staging) != success:
+            raise ValueError("临时索引记录数与写入结果不符，已放弃替换")
+        _replace(es, index, staging, success, f"{index}__previous_{run_id}")
+        logger.info("重建完成 %s，已核实 %d 条记录与字段映射", index, success)
+        return success, failed
+    finally:
+        _discard_copy(es, staging)
+
+
+def _replace(es: Elasticsearch, index: str, staging: str, rows: int, backup: str) -> None:
+    new_mapping = _mappings(es, staging)
+    had_old = bool(es.indices.exists(index=index))
+    if had_old:
+        old_mapping = _mappings(es, index)
+        old_count = _count(es, index)
+        es.indices.create(index=backup, mappings=old_mapping)
+        try:
+            _copy_verified(es, index, backup, old_count)
+            if _count(es, index) != old_count:
+                raise ValueError("备份期间原索引发生变化")
+        except Exception:
+            _discard_copy(es, backup)
+            raise
+        # 删除结果不明确时保留完整备份，不能假设原索引已经删除。
+        logger.info("已核实 %s 的备份 %s，共 %d 条", index, backup, old_count)
+        if not es.indices.delete(index=index).get("acknowledged"):
+            raise ValueError(f"无法确认索引替换状态，保留备份 {backup}，请核查")
+
+    created = False
+    try:
+        es.indices.create(index=index, mappings=new_mapping)
+        created = True
+        _copy_verified(es, staging, index, rows)
+    except Exception as exc:
+        # 未确认创建成功时，正式名可能已被另一个写入者使用，不能删除。
+        try:
+            if created:
+                es.indices.delete(index=index)
+            if had_old:
+                es.indices.create(index=index, mappings=old_mapping)
+                _copy_verified(es, backup, index, old_count)
+        except Exception as recovery_error:
+            logger.exception("恢复 %s 未完成，需人工核查", index)
+            note = f"，保留备份 {backup}" if had_old else ""
+            raise ValueError(f"替换失败且无法确认恢复结果{note}，请核查后再操作") from recovery_error
+        if had_old:
+            _discard_copy(es, backup)
+            raise ValueError("替换失败，已恢复原索引并核对记录与映射") from exc
+        raise
+    if had_old:
+        _discard_copy(es, backup)
+
+
+def _build_doc_id(record: dict[str, Any], identity: list[str] | None = None) -> str:
+    import hashlib
+    import json
+
+    if identity:
+        values = [record.get(key) for key in identity]
+        if all(v is not None and str(v).strip().lower() not in ("", "nan", "none") for v in values):
+            key = json.dumps(values, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":"))
+            return hashlib.sha256(key.encode("utf-8")).hexdigest()
+
+    # `sort_keys` + 固定分隔符：同一份内容必须算出同一个串，不受字段顺序影响。
+    payload = json.dumps(record, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":"))
+    return hashlib.md5(payload.encode("utf-8")).hexdigest()
+
+
+def _bulk_import_chunk(
+    es: Elasticsearch,
+    index: str,
+    records: Iterable[dict[str, Any]],
+    chunk_size: int = DEFAULT_CHUNK_SIZE,
+    identity: list[str] | None = None,
+) -> tuple[int, int]:
+    total_success = 0
+    total_failed = 0
+
+    def gen_actions():
+        # 批次内同键记录按出现次数区分，跨 chunk 延续计数。
+        seen: dict[str, int] = {}
+        for record in records:
+            base = _build_doc_id(record, identity)
+            occurrence = seen.get(base, 0)
+            seen[base] = occurrence + 1
+            yield {
+                "_index": index,
+                "_id": base if occurrence == 0 else f"{base}#dup{occurrence}",
+                "_source": record,
+            }
+
+    try:
+        success, errors = bulk(
+            es,
+            gen_actions(),
+            chunk_size=chunk_size,
+            raise_on_error=False,
+        )
+        total_success = success
+        if isinstance(errors, list) and errors:
+            total_failed = len(errors)
+            for err in errors[:5]:
+                item = err.get("index", {})
+                logger.warning("写入被拒，状态 %s，类型 %s", item.get("status"), item.get("error", {}).get("type"))
+    except Exception as e:
+        logger.error(f"Bulk import failed: {e}")
+        raise
+
+    logger.info(f"Import complete: {total_success} success, {total_failed} failed")
+    return total_success, total_failed
+

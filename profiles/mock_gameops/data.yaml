@@ -1,0 +1,51 @@
+# 从仓库根目录执行 python scripts/gen_mock_samples.py 准备两个月的专用模拟索引。
+adapter: excel
+es_index: mock_gameops_events
+target_month: '202606'
+date_field: login_date
+month_field: login_month
+labeled_result: profiles/_mock_assets/mock_gameops
+input_glob: '*_202606.xlsx'
+required_fields:
+- amount
+- feedback_content
+- game_mode
+- issue_type
+- login_date
+- login_hour
+- login_month
+- login_time
+- mode_difficulty
+- player_class
+- region_name
+- satisf
+- server_code
+- server_name
+- session_minutes
+- solve_label
+- weekday_name
+field_types:
+  amount: float
+  feedback_content: text
+  game_mode: keyword
+  issue_type: keyword
+  login_date: date
+  login_hour: integer
+  login_month: keyword
+  login_time: date
+  mode_difficulty: keyword
+  player_class: keyword
+  region_name: keyword
+  satisf: float
+  server_code: keyword
+  server_name: keyword
+  session_minutes: float
+  solve_label: keyword
+  weekday_name: keyword
+
+labels:
+  coverage_rows: {hit: 已覆盖, miss: 未覆盖}
+  anomaly_board:
+    nationwide: 全部
+    levels: {total: 总体, category: 类别, province: 地区, grid: 网点}
+    kinds: {rise: 增长, fall: 下降, high: 偏高, low: 偏低}

@@ -1,0 +1,222 @@
+from __future__ import annotations
+
+from collections import deque
+from typing import Any
+
+from terminator.analysis.metrics._registry import UNIVERSAL_PARAMS, metric_module
+
+_META_KEYS = ("id", "module", "inputs", "required_fields", "title", "desc")
+
+_FIELD_PARAMS = (
+    "field",
+    "date_field",
+    "group_field",
+    "label_field",
+    "value_field",
+    "key_field",
+    "content_field",
+    "time_field",
+    "entity_key",
+    "time_key",
+)
+
+
+def valid_reference(value: Any) -> bool:
+    return isinstance(value, str) and bool(value) and value == value.strip()
+
+
+def _as_list(value):
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple)):
+        return list(value)
+    return [value]
+
+
+def _finding(kind, metric, where, hint):
+    return {"kind": kind, "metric": metric, "where": where, "hint": hint}
+
+
+#: 算「日期型」的写法。ES mapping 会给 `date`，档案的 field_types 也可能是 `datetime`。
+_DATE_TYPES = frozenset({"date", "datetime"})
+
+
+def _type_conflict(module_name, param_key, field_name, types):
+    """字段类型和模块要求对不上时返回一句人能读的说明，对得上返回 None。
+
+    规则表在 `modules._FIELD_TYPE_RULES`（`(模块, 参数名) -> 要求`），
+    这里**不另写一份** —— 那份已经在 `module_schema()` 下发成 `fieldType`
+    给前端用，两处各维护一遍迟早对不上。
+
+    两种要求：
+    - `datetime`：这个参数要的是时间列。给个 keyword 列，取数会返回空或报错。
+    - `not_datetime`：这个参数要的是分类列。给个日期列，分出来的是每一天，不是「类别」。
+
+    字段不在 `types` 里（调用方没给这个字段的类型）就不判 —— 和
+    `available_fields` 同一个原则：没有依据就不下结论。
+    """
+    from terminator.api.modules import _FIELD_TYPE_RULES
+
+    want = _FIELD_TYPE_RULES.get((module_name, param_key))
+    if not want:
+        return None
+    actual = types.get(field_name)
+    if not actual:
+        return None
+
+    actual_is_date = actual in _DATE_TYPES
+    if want == "datetime" and not actual_is_date:
+        return (
+            "「%s」的类型是 %s，但 %s.%s 要时间列 —— "
+            "拿它做日期直方图会取不到数或报错" % (field_name, actual, module_name, param_key)
+        )
+    if want == "not_datetime" and actual_is_date:
+        return (
+            "「%s」的类型是 %s（时间列），但 %s.%s 要分类列 —— "
+            "按它分组会把每一天裂成一组，不是「类别」" % (field_name, actual, module_name, param_key)
+        )
+    return None
+
+
+def validate_metric_plan(metrics, available_fields=None, field_types=None):
+    findings = []
+    if not isinstance(metrics, list):
+        return {
+            "ok": False,
+            "findings": [_finding("bad_payload", None, "metrics", "metrics 必须是数组")],
+            "order": [],
+            "cycle": [],
+            "metric_count": 0,
+        }
+
+    by_id = {}
+    for index, item in enumerate(metrics):
+        if not isinstance(item, dict):
+            findings.append(_finding("bad_payload", None, "metrics[%d]" % index, "每一项必须是对象"))
+            continue
+        metric_id = item.get("id")
+        if not valid_reference(metric_id):
+            findings.append(_finding("missing_id", None, "metrics[%d]" % index, "id 必须是非空字符串且首尾不能有空格"))
+            continue
+        if metric_id in by_id:
+            findings.append(_finding("duplicate_id", metric_id, "metrics[%d]" % index,
+                                     "id 重复，后一个会覆盖前一个；改成不同的 id"))
+            continue
+        by_id[metric_id] = item
+
+    field_pool = None
+    if available_fields is not None:
+        field_pool = {str(f) for f in available_fields}
+
+    types = None
+    if field_types is not None and isinstance(field_types, dict):
+        types = {str(k): str(v).strip().lower() for k, v in field_types.items()}
+
+    dependencies = {mid: [] for mid in by_id}
+    for metric_id, item in by_id.items():
+        inputs = item.get("inputs", {})
+        if not isinstance(inputs, dict):
+            findings.append(_finding("bad_inputs", metric_id, "inputs", "inputs 必须是上游槽位到指标 id 的映射"))
+        else:
+            for slot, target in inputs.items():
+                if not valid_reference(slot) or not valid_reference(target):
+                    findings.append(_finding("bad_inputs", metric_id, f"inputs.{slot}" if slot else "inputs",
+                                             "上游槽位和指标 id 必须是非空字符串且首尾不能有空格"))
+                elif target not in by_id:
+                    findings.append(_finding("missing_input", metric_id, f"inputs.{slot}",
+                                             f"指向的指标 {target} 不在这份计划里"))
+                else:
+                    dependencies[metric_id].append(target)
+
+        module_name = item.get("module")
+        if not valid_reference(module_name):
+            findings.append(_finding("unknown_module", metric_id, "module", "module 必须是非空字符串且首尾不能有空格"))
+            continue
+        try:
+            module = metric_module(module_name)
+        except ValueError:
+            findings.append(_finding("unknown_module", metric_id, "module",
+                                     "没有这个模块，检查拼写或换一个已注册的模块"))
+            continue
+
+        allowed = set(getattr(module, "PARAM_KEYS", ())) | set(UNIVERSAL_PARAMS)
+        for key in item:
+            if key in _META_KEYS or key in allowed:
+                continue
+            findings.append(_finding("undeclared_param", metric_id, key,
+                                     "%s 不认这个参数，会被静默忽略" % module_name))
+
+        if module_name in ("terms_distribution", "classified_distribution") and not valid_reference(item.get("field")):
+            findings.append(_finding("missing_field", metric_id, "field", "分组字段必须是非空字符串且首尾不能有空格"))
+            continue
+        if field_pool is not None:
+            for key in ("required_fields", *_FIELD_PARAMS):
+                for field_name in _as_list(item.get(key)):
+                    if not valid_reference(field_name) or field_name not in field_pool:
+                        findings.append(_finding("unknown_field", metric_id, key, f"字段池里没有 {field_name}"))
+                    elif types:
+                        conflict = _type_conflict(module_name, key, field_name, types)
+                        if conflict:
+                            findings.append(_finding("type_mismatch", metric_id, key, conflict))
+
+    order = _topological_order(dependencies, findings)
+    cycle_nodes = {f["metric"] for f in findings if f["kind"] == "input_cycle"}
+    return {
+        "ok": not findings,
+        "findings": findings,
+        "order": order,
+        "cycle": sorted(cycle_nodes),
+        "metric_count": len(by_id),
+    }
+
+
+def _topological_order(dependencies, findings):
+    indegree = {mid: len(deps) for mid, deps in dependencies.items()}
+    edges = {mid: [] for mid in dependencies}
+    for mid, deps in dependencies.items():
+        for dep in deps:
+            edges[dep].append(mid)
+
+    ready = deque(mid for mid, deg in indegree.items() if deg == 0)
+    order = []
+    while ready:
+        mid = ready.popleft()
+        order.append(mid)
+        for nxt in edges[mid]:
+            indegree[nxt] -= 1
+            if indegree[nxt] == 0:
+                ready.append(nxt)
+
+    remaining = dependencies.keys() - set(order)
+    # 同一个环会从环上每个点各找到一次（a->b->c->a、b->c->a->b、c->a->b->c）。
+    # 只报一条 —— 报三条会让用户以为有三处独立问题。
+    # 判重看**环上节点集合**，不看起点顺序。
+    seen_cycles = set()
+    for mid in sorted(remaining):
+        path = _find_cycle(mid, dependencies, remaining)
+        if not path:
+            continue
+        nodes = frozenset(path[:-1])
+        if nodes in seen_cycles:
+            continue
+        seen_cycles.add(nodes)
+        findings.append(_finding("input_cycle", path[0], "inputs",
+                                 "依赖绕成环：%s" % " -> ".join(path)))
+    return order
+
+
+def _find_cycle(start, dependencies, scope):
+    stack = [(start, [start])]
+    seen = set()
+    while stack:
+        node, path = stack.pop()
+        for dep in dependencies[node]:
+            if dep not in scope:
+                continue
+            if dep == start:
+                return path + [start]
+            if dep in seen:
+                continue
+            seen.add(dep)
+            stack.append((dep, path + [dep]))
+    return []

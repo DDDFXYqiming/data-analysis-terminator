@@ -1,0 +1,697 @@
+import { useEffect, useMemo, useState } from "react";
+import { Button, Empty, Input, Modal, Select, Spin, Tag, message } from "antd";
+import {
+  DeleteOutlined,
+  PlusOutlined,
+  SaveOutlined,
+  UndoOutlined,
+  PlayCircleOutlined,
+} from "@ant-design/icons";
+import { fetchLedgers, saveLedgers, dryRunLedgers } from "../api";
+import type { LedgersResult, Ledger, LedgerSheet, LedgerColumn } from "../api";
+import { HintIcon } from "./HintIcon";
+
+import LedgerFields, { createFieldLoader } from "./LedgerFields";
+import { ArrowDownOutlined, ArrowUpOutlined } from "@ant-design/icons";
+
+function ledgerConfig(drafts: Ledger[]): Record<string, unknown> {
+  const entries = new Map<string, unknown>();
+  for (const ledger of drafts) {
+    const key = ledger.key.trim();
+    if (!key) throw new Error("台账键名不能为空");
+    if (entries.has(key)) throw new Error(`台账键名「${key}」重复`);
+    for (const sheet of ledger.sheets) {
+      if (!sheet.rows.trim()) throw new Error(`请为「${sheet.sheetName || key}」选择取数来源`);
+      if (!sheet.columns.some(c => c.key.trim())) throw new Error(`请为「${sheet.sheetName || key}」至少选择一列`);
+      if (sheet.columns.some(c => c.label.trim() && !c.key.trim())) throw new Error(`「${sheet.sheetName || key}」中有列名缺少列键`);
+    }
+    entries.set(key, {
+      ...ledger.options,
+      metric: ledger.metric.trim(),
+      sheets: ledger.sheets.map((sheet) => ({
+        ...sheet.options,
+        sheet_name: sheet.sheetName.trim(),
+        rows: sheet.rows.trim(),
+        columns: sheet.columns
+          .filter((column) => column.key.trim())
+          .map((column) => ({
+            ...column.options,
+            key: column.key.trim(),
+            label: column.label.trim() || column.key.trim(),
+          })),
+      })),
+    });
+  }
+  return Object.fromEntries(entries);
+}
+
+function blankColumn(): LedgerColumn {
+  return { key: "", label: "", options: {} };
+}
+
+function blankSheet(sheetName: string): LedgerSheet {
+  return { sheetName, rows: "", columns: [blankColumn()], options: {} };
+}
+
+function blankLedger(taken: Set<string>): Ledger {
+  let n = 1;
+  while (taken.has(`ledger_${n}`)) n += 1;
+  return {
+    key: `ledger_${n}`,
+    metric: "",
+    options: {},
+    sheets: [blankSheet("Sheet1")],
+  };
+}
+
+function ledgerFromConfig(key: string, config: Record<string, unknown>): Ledger {
+  const rawSheets = Array.isArray(config.sheets) ? config.sheets : [];
+  const sheets: LedgerSheet[] = rawSheets
+    .filter((s): s is Record<string, unknown> => !!s && typeof s === "object")
+    .map((s, i) => {
+      const rawCols = Array.isArray(s.columns) ? s.columns : [];
+      const columns: LedgerColumn[] = rawCols
+        .filter((c): c is Record<string, unknown> => !!c && typeof c === "object")
+        .map((c) => ({
+          key: String(c.key ?? ""),
+          label: String(c.label ?? ""),
+          options: (c.options as Record<string, unknown>) ?? {},
+        }));
+      return {
+        sheetName: String(s.sheet_name ?? s.sheetName ?? `Sheet${i + 1}`),
+        rows: String(s.rows ?? ""),
+        columns: columns.length ? columns : [blankColumn()],
+        options: (s.options as Record<string, unknown>) ?? {},
+      };
+    });
+  const { metric, sheets: _drop, ...rest } = config;
+  return {
+    key,
+    metric: String(metric ?? ""),
+    // 其余顶层键（chart / title 等）原样留着，别把不认识的配置吃掉
+    options: rest,
+    sheets: sheets.length ? sheets : [blankSheet("Sheet1")],
+  };
+}
+
+export default function Ledgers({
+  onDraftState,
+  saveRef,
+  profile,
+  metrics = [],
+  definitions,
+  proposal,
+  onProposalDone,
+}: {
+  onDraftState: (state: { dirty: boolean; saving: boolean }) => void;
+  saveRef: React.Ref<HTMLButtonElement>;
+  profile: string;
+  definitions: Record<string, Record<string, unknown>>;
+  /** 当前 profile 的指标清单，用于「指标」下拉（与 Inspector 同源） */
+  metrics?: { id: string; module?: string }[];
+  proposal?: {
+    ledgerKey: string;
+    config: Record<string, unknown>;
+    isNew: boolean;
+    summary: string;
+  } | null;
+  /** 建议处理完（应用或丢弃）后通知外层清掉，避免重复提示 */
+  onProposalDone?: () => void;
+}) {
+  const [data, setData] = useState<LedgersResult | null>(null);
+  const [drafts, setDrafts] = useState<Ledger[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  /** 试跑结果—— 按台账配置真取一次数，回前几行 */
+  const [dryResult, setDryResult] = useState<Awaited<ReturnType<typeof dryRunLedgers>> | null>(null);
+  const [drying, setDrying] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const loadFields = useMemo(() => createFieldLoader(profile, definitions), [profile, definitions]);
+  const [testedDraft, setTestedDraft] = useState<Ledger[]>();
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    fetchLedgers(profile)
+      .then((r) => {
+        if (cancelled) return;
+        setData(r);
+        setDrafts(r.ledgers);
+        setDirty(false);
+      })
+      .catch((e: any) => {
+        if (cancelled) return;
+        setData(null);
+        setDrafts([]);
+        message.error(`加载台账失败：${e.message}`);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [profile]);
+
+  const metricOptions = useMemo(
+    () => metrics.map((m) => ({ value: m.id, label: m.module ? `${m.id} · ${m.module}` : m.id })),
+    [metrics]
+  );
+
+  /** 改一个台账的某个字段。只碰这一层，别的台账不动。 */
+  const patchLedger = (li: number, patch: Partial<Ledger>) => {
+    setDrafts((prev) => prev.map((l, i) => (i === li ? { ...l, ...patch } : l)));
+    setDirty(true);
+  };
+
+  const patchSheet = (li: number, si: number, patch: Partial<LedgerSheet>) => {
+    setDrafts((prev) =>
+      prev.map((l, i) =>
+        i === li
+          ? { ...l, sheets: l.sheets.map((s, j) => (j === si ? { ...s, ...patch } : s)) }
+          : l
+      )
+    );
+    setDirty(true);
+  };
+
+  const patchColumn = (li: number, si: number, ci: number, patch: Partial<LedgerColumn>) => {
+    setDrafts((prev) =>
+      prev.map((l, i) =>
+        i === li
+          ? {
+              ...l,
+              sheets: l.sheets.map((s, j) =>
+                j === si
+                  ? {
+                      ...s,
+                      columns: s.columns.map((c, k) => (k === ci ? { ...c, ...patch } : c)),
+                    }
+                  : s
+              ),
+            }
+          : l
+      )
+    );
+    setDirty(true);
+  };
+
+  const addLedger = () => {
+    const taken = new Set(drafts.map((d) => d.key));
+    setDrafts((prev) => [...prev, blankLedger(taken)]);
+    setDirty(true);
+  };
+
+  const removeLedger = (li: number) => {
+    const target = drafts[li];
+    if (!target) return;
+    const name = target.key.trim() || "（未命名）";
+    const sheets = target.sheets.length;
+    const metric = target.metric.trim();
+    const sharedWith = drafts
+      .filter((d, i) => i !== li && metric && d.metric.trim() === metric)
+      .map((d) => d.key.trim() || "（未命名）");
+    const parts = [`台账「${name}」及其 ${sheets} 张工作表配置会一起删除。`];
+    if (metric) {
+      parts.push(
+        sharedWith.length
+          ? `指标「${metric}」还被台账 ${sharedWith.join("、")} 使用，那份不受影响。`
+          : `指标「${metric}」只被这一个台账使用，删掉后这张表不再产出。`,
+      );
+    }
+    Modal.confirm({
+      title: "删除台账？",
+      content: parts.join(" "),
+      okText: "删除",
+      okButtonProps: { danger: true },
+      cancelText: "取消",
+      onOk: () => {
+        setDrafts((prev) => prev.filter((_, i) => i !== li));
+        setDirty(true);
+      },
+    });
+  };
+
+  const addSheet = (li: number) => {
+    setDrafts((prev) =>
+      prev.map((l, i) =>
+        i === li
+          ? {
+              ...l,
+              sheets: [
+                ...l.sheets,
+                blankSheet(`Sheet${l.sheets.length + 1}`),
+              ],
+            }
+          : l
+      )
+    );
+    setDirty(true);
+  };
+
+  const removeSheet = (li: number, si: number) => {
+    setDrafts((prev) =>
+      prev.map((l, i) =>
+        i === li ? { ...l, sheets: l.sheets.filter((_, j) => j !== si) } : l
+      )
+    );
+    setDirty(true);
+  };
+
+  const addColumn = (li: number, si: number) => {
+    setDrafts((prev) =>
+      prev.map((l, i) =>
+        i === li
+          ? {
+              ...l,
+              sheets: l.sheets.map((s, j) =>
+                j === si ? { ...s, columns: [...s.columns, blankColumn()] } : s
+              ),
+            }
+          : l
+      )
+    );
+    setDirty(true);
+  };
+
+  const removeColumn = (li: number, si: number, ci: number) => {
+    setDrafts((prev) =>
+      prev.map((l, i) =>
+        i === li
+          ? {
+              ...l,
+              sheets: l.sheets.map((s, j) =>
+                j === si ? { ...s, columns: s.columns.filter((_, k) => k !== ci) } : s
+              ),
+            }
+          : l
+      )
+    );
+    setDirty(true);
+  };
+
+  const applyProposal = () => {
+    if (!proposal) return;
+    const incoming = ledgerFromConfig(proposal.ledgerKey, proposal.config);
+    setDrafts((prev) => {
+      const at = prev.findIndex((d) => d.key.trim() === proposal.ledgerKey.trim());
+      if (at < 0) return [...prev, incoming];
+      const next = [...prev];
+      next[at] = incoming;
+      return next;
+    });
+    setDirty(true);
+    onProposalDone?.();
+    message.success(
+      proposal.isNew
+        ? `已加入台账「${proposal.ledgerKey}」，记得点保存`
+        : `已覆盖台账「${proposal.ledgerKey}」，记得点保存`,
+    );
+  };
+
+  const dismissProposal = () => onProposalDone?.();
+
+  useEffect(() => {
+    onDraftState({ dirty, saving });
+  }, [dirty, saving, onDraftState]);
+
+  const confirmReset = () => Modal.confirm({
+    title: "放弃台账的全部未保存改动？",
+    content: "将恢复到上次保存的内容，此后做的修改会丢失。",
+    okText: "放弃改动",
+    okButtonProps: { danger: true },
+    cancelText: "继续编辑",
+    onOk: reset,
+  });
+
+  const reset = () => {
+    setDrafts(data?.ledgers ?? []);
+    setDirty(false);
+  };
+
+  const save = async () => {
+    if (saving) return;
+    try {
+      const config = ledgerConfig(drafts);
+      setSaving(true);
+      const r = await saveLedgers(profile, config);
+      message.success(`已保存 ${r.count} 个台账`);
+      const fresh = await fetchLedgers(profile);
+      setData(fresh);
+      setDrafts(fresh.ledgers);
+      setDirty(false);
+    } catch (e: any) {
+      message.error(`保存失败：${e.message}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  /**
+   * 试跑：按当前草稿跑一遍取数。
+   *
+   * 台账的列绑定（`rows` 取哪个数组、`columns` 取哪些字段）对不对，
+   * 光看配置看不出来 —— 得真拿到数据。这个按钮就是干这个的，
+   * 不用先保存。
+   */
+  const dryRun = async () => {
+    setDrying(true);
+    try {
+      const r = await dryRunLedgers(profile, ledgerConfig(drafts) as Record<string, unknown>, 5);
+      setTestedDraft(drafts);
+      setDryResult(r);
+      const errCount = r.sheets.filter((x) => x.error).length;
+      if (errCount) {
+        message.warning(`${errCount} 个工作表取数有问题，见下方结果`);
+      }
+    } catch (e: any) {
+      message.error(`试跑失败：${e.message}`);
+      setDryResult(null);
+    } finally {
+      setDrying(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="ledgers-view">
+        <Spin />
+      </div>
+    );
+  }
+
+  return (
+    <div className="ledgers-view">
+      {proposal ? (
+        <div className="ledger-proposal">
+          <div className="ledger-proposal-head">
+            <strong>
+              AI 建议{proposal.isNew ? "新增" : "修改"}台账「{proposal.ledgerKey}」
+            </strong>
+            <span className="ledger-proposal-sub">
+              应用到草稿后，仍需点「保存」才写入磁盘
+            </span>
+          </div>
+          <div className="ledger-proposal-body">
+            {proposal.config.sheets ? (
+              <span>
+                {Array.isArray(proposal.config.sheets)
+                  ? `${(proposal.config.sheets as unknown[]).length} 张工作表`
+                  : ""}
+                {proposal.config.metric ? ` · 指标 ${String(proposal.config.metric)}` : ""}
+              </span>
+            ) : (
+              <span>{proposal.summary}</span>
+            )}
+          </div>
+          <div className="ledger-proposal-actions">
+            <Button size="small" type="primary" onClick={applyProposal}>
+              应用到草稿
+            </Button>
+            <Button size="small" onClick={dismissProposal}>
+              忽略
+            </Button>
+          </div>
+        </div>
+      ) : null}
+      <header className="ledgers-header">
+        <h2>台账（XLSX）</h2>
+        <p className="ledgers-sub">
+          {profile} · {drafts.length} 个台账
+          <HintIcon
+            text={
+              <>
+                这里配的是<b>怎么出表</b>，不是数据本身。真实内容要跑完报告链才生成。
+              </>
+            }
+          />
+        </p>
+        <div className="ledgers-actions">
+          <Button size="small" icon={<PlusOutlined />} onClick={addLedger}>
+            新增台账
+          </Button>
+          <Button
+            size="small"
+            icon={<UndoOutlined />}
+            danger onClick={confirmReset}
+            disabled={!dirty || saving}
+          >
+            放弃未保存改动
+          </Button>
+          <Button
+            size="small"
+            icon={<PlayCircleOutlined />}
+            onClick={dryRun}
+            loading={drying}
+            disabled={drafts.length === 0}
+          >
+            试跑看前 5 行
+          </Button>
+          <Button
+            type="primary"
+            size="small"
+            icon={<SaveOutlined />}
+            ref={saveRef}
+            onClick={save}
+            loading={saving}
+            disabled={!dirty}
+          >
+            保存台账
+          </Button>
+        </div>
+      </header>
+
+      {/*
+        试跑结果。
+        每个 sheet 一张小卡：表头 + 前 5 行 + 总数。数据源不可达时明确标 mock，
+        别让人把这几行当成真实台账。
+      */}
+      {dryResult && testedDraft === drafts && (
+        <section className="dry-run-result">
+          <div className="dry-run-head">
+            <span>
+              试跑结果 · 每个工作表前 {dryResult.limit} 行
+            </span>
+            <Button size="small" type="text" onClick={() => setDryResult(null)}>
+              收起
+            </Button>
+          </div>
+          {dryResult.sheets.map((sh, i) => (
+            <div key={i} className="dry-run-sheet">
+              <div className="dry-run-sheet-head">
+                <b>{sh.sheetName || `工作表 ${i + 1}`}</b>
+                <span className="dry-run-meta">
+                  {sh.ledger} · {sh.metric}
+                  {typeof sh.totalRows === "number" && ` · 共 ${sh.totalRows} 行`}
+                </span>
+                {sh.mock && <Tag color="warning">mock 数据</Tag>}
+              </div>
+              {sh.error ? (
+                <div className="dry-run-error">{sh.error}</div>
+              ) : (
+                <>
+                  {sh.mock && sh.mockReason && (
+                    <div className="dry-run-note">{sh.mockReason}</div>
+                  )}
+                  <table className="dry-run-table">
+                    <thead>
+                      <tr>
+                        {(sh.header || []).map((h, j) => (
+                          <th key={j}>{h}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(sh.rows || []).map((row, r) => (
+                        <tr key={r}>
+                          {row.map((cell, c) => (
+                            <td key={c}>{String(cell ?? "")}</td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  {sh.truncated && (
+                    <div className="dry-run-more">
+                      只显示前 {dryResult.limit} 行，完整内容生成 xlsx 时才是全部
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          ))}
+        </section>
+      )}
+
+      {drafts.length === 0 ? (
+        <Empty
+          description={
+            <span>
+              <b>{profile}</b> 没有配置台账
+              <br />
+              <HintIcon
+                text={
+                  <>
+                    台账和正文是分开配置的：正文管报告里的章节，台账管导出的 Excel 表格。
+                    点上面的「新增台账」加一个。
+                  </>
+                }
+              />
+            </span>
+          }
+        />
+      ) : (
+        <div className="ledgers-list">
+          {drafts.map((l, li) => (
+            <section key={li} className="ledger-card">
+              <div className="ledger-head">
+                <Input
+                  size="small"
+                  className="ledger-key-input"
+                  value={l.key}
+                  onChange={(e) => patchLedger(li, { key: e.target.value })}
+                  placeholder="台账键名"
+                />
+                <Select
+                  size="small"
+                  className="ledger-metric-select"
+                  value={l.metric || undefined}
+                  onChange={(v) => patchLedger(li, { metric: v })}
+                  options={metricOptions}
+                  placeholder="选指标"
+                  showSearch
+                  optionFilterProp="label"
+                  style={{ minWidth: 180 }}
+                />
+                <span className="ledger-sheet-count">{l.sheets.length} 个工作表</span>
+                <Button
+                  size="small"
+                  danger
+                  type="text"
+                  icon={<DeleteOutlined />}
+                  onClick={() => removeLedger(li)}
+                />
+              </div>
+
+              {l.sheets.map((s, si) => (
+                <div key={si} className="ledger-sheet">
+                  <div className="ledger-sheet-head">
+                    <Input
+                      size="small"
+                      className="ledger-sheet-name-input"
+                      value={s.sheetName}
+                      onChange={(e) => patchSheet(li, si, { sheetName: e.target.value })}
+                      placeholder="工作表名"
+                    />
+                    <span className="ledger-rows">
+                      取{" "}
+                      <Input
+                        size="small"
+                        style={{ width: 110 }}
+                        value={s.rows}
+                        onChange={(e) => patchSheet(li, si, { rows: e.target.value })}
+                        placeholder="数据组，如 items"
+                      />
+                    </span>
+                    <Button
+                      size="small"
+                      type="text"
+                      danger
+                      icon={<DeleteOutlined />}
+                      onClick={() => removeSheet(li, si)}
+                    />
+                  </div>
+
+                  {l.metric && (
+                    <LedgerFields
+                      key={l.metric}
+                      metric={l.metric}
+                      auto={data?.ledgers[li]?.metric !== l.metric || !data?.ledgers[li]?.sheets[si]}
+                      load={loadFields}
+                      sheet={s}
+                      patch={(changes) => patchSheet(li, si, changes)}
+                    />
+                  )}
+                  <table className="ledger-cols">
+                    <thead>
+                      <tr>
+                        <th>对应字段</th>
+                        <th>显示名称</th>
+                        <th className="ledger-move">
+                          <span className="sr-only">调整顺序</span>
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {s.columns.map((c, ci) => (
+                        <tr key={ci}>
+                          <td>
+                            <Input
+                              size="small"
+                              value={c.key}
+                              onChange={(e) => patchColumn(li, si, ci, { key: e.target.value })}
+                              placeholder="如 count"
+                            />
+                          </td>
+                          <td>
+                            <Input
+                              size="small"
+                              value={c.label}
+                              onChange={(e) => patchColumn(li, si, ci, { label: e.target.value })}
+                              placeholder="如 借阅量"
+                            />
+                          </td>
+                          <td className="ledger-move">
+                            {([-1, 1] as const).map(step => (
+                              <Button key={step} size="small" type="text"
+                                aria-label={(step < 0 ? "上移 " : "下移 ") + (c.label || c.key)}
+                                disabled={ci + step < 0 || ci + step >= s.columns.length}
+                                icon={step < 0 ? <ArrowUpOutlined /> : <ArrowDownOutlined />}
+                                onClick={() => {
+                                  const columns = s.columns.slice();
+                                  [columns[ci], columns[ci + step]] = [columns[ci + step], columns[ci]];
+                                  patchSheet(li, si, {columns});
+                                }} />
+                            ))}
+                            <Button
+                              size="small"
+                              type="text"
+                              danger
+                              icon={<DeleteOutlined />}
+                              onClick={() => removeColumn(li, si, ci)}
+                            />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <div className="ledger-sheet-foot">
+                    <Button
+                      size="small"
+                      type="text"
+                      icon={<PlusOutlined />}
+                      onClick={() => addColumn(li, si)}
+                    >
+                      加一列
+                    </Button>
+                  </div>
+                </div>
+              ))}
+
+              <div className="ledger-card-foot">
+                <Button size="small" type="text" icon={<PlusOutlined />} onClick={() => addSheet(li)}>
+                  加一个工作表
+                </Button>
+                {!l.metric && (
+                  <Tag color="warning" className="ledger-warn">
+                    请先选择指标
+                  </Tag>
+                )}
+              </div>
+            </section>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

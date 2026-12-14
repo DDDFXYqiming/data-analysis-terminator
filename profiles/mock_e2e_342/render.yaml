@@ -1,0 +1,89 @@
+# #342 端到端验收（虚构）。
+#
+# `blocks` 必须写：只写 `renderer: table_section` 不写块，产物只有标题、
+# 表格一片空白，而日志一条错都不报（#341 那轮踩过）。
+theme:
+  name: mock_e2e_342
+  primary_color: '#7c3aed'
+  font_family: 微软雅黑
+components: []
+content_templates:
+  report_title: 直接标准化率验收（虚构）
+  chapter_guides:
+    summary: 本期概览（虚构测试数据）。
+    detail: 逐层明细与对照组。
+  chapter_summaries:
+    summary:
+    # 正文把两种率并列写出来 —— issue 明确要求，只报粗率会得出相反结论
+    - metric: e2e_std_ontime
+      text: 粗率与标准化率并列：按共同结构（简单单、复杂单各占一半）重新加权后，名次与粗率不同
+  sections:
+    summary_sec:
+      renderer: table_section
+      blocks:
+      - type: text
+        text: "本报告全部为虚构测试数据，用于验证 #342 直接标准化率模块。"
+      - type: table
+        metric: e2e_std_ontime
+        rows: rows
+        title: 粗率与标准化率
+        columns:
+        - key: group
+          label: 门店
+        - key: successes
+          label: 成功数
+        - key: denominator
+          label: 分母
+        - key: crude_rate
+          label: 粗率
+        - key: standardized_rate
+          label: 标准化率
+        - key: status
+          label: 状态
+        numeric_columns:
+        - successes
+        - denominator
+        - crude_rate
+        - standardized_rate
+    detail_sec:
+      renderer: table_section
+      blocks:
+      - type: table
+        metric: e2e_std_ontime
+        rows: strata
+        title: 逐层明细（甲、乙）
+        columns:
+        - key: group
+          label: 门店
+        - key: stratum
+          label: 分层
+        - key: successes
+          label: 成功数
+        - key: denominator
+          label: 分母
+        - key: rate
+          label: 层内率
+        - key: weight
+          label: 权重
+        - key: contribution
+          label: 加权贡献
+        numeric_columns:
+        - successes
+        - denominator
+        - rate
+        - weight
+        - contribution
+      - type: table
+        metric: e2e_std_flat
+        rows: rows
+        title: 对照组（结构一致，不应反转）
+        columns:
+        - key: group
+          label: 门店
+        - key: crude_rate
+          label: 粗率
+        - key: standardized_rate
+          label: 标准化率
+        numeric_columns:
+        - crude_rate
+        - standardized_rate

@@ -1,0 +1,548 @@
+from __future__ import annotations
+
+import json
+import re
+from collections import Counter, defaultdict
+from typing import Any
+
+from terminator.analysis.metrics.standalone._record_scan import label_map, scan_query
+from terminator.analysis.metrics.standalone.top_topics import _meanings
+from terminator.config.schema import MetricDefinition
+from terminator.llm_client import get_llm_client
+from terminator.logger import get_logger
+
+_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE)
+
+
+def _clean(text: str) -> str:
+    return " ".join(_UUID.sub("", str(text or "")).split())
+
+
+logger = get_logger()
+
+
+class Module:
+    module = "duplicate_groups"
+    # 统计始终可预览，两个可选提示词仅在正式运行时生效。
+    PARAM_SCHEMA = {
+        "content_field": {"type": "string", "desc": "正文匹配字段"},
+        "fallback_labels": {"type": "array", "itemType": "string", "desc": "兜底主题"},
+        "fallback_objects": {"type": "array", "itemType": "string", "desc": "兜底对象"},
+        "grid_field": {"type": "string", "desc": "分组实体字段"},
+        "meaning_prompt": {"type": "string", "desc": "主题释义提示词（正式运行时生成）"},
+        "min_chars": {"type": "integer", "desc": "最短正文长度"},
+        "similar_bucket": {"type": "integer", "desc": "每组相似文本上限"},
+        "similar_limit": {"type": "integer", "desc": "相似文本总量上限"},
+        "similarity_threshold": {"type": "number", "desc": "相似度阈值"},
+        "theme_field": {"type": "string", "desc": "主题字段"},
+        "top_size": {"type": "integer", "desc": "重复明细展示条数"},
+    }
+    PARAM_KEYS = (
+        "unit_text",
+        "record_field",
+        "time_field",
+        "region_header",
+        "content_field",
+        "fallback_labels",
+        "fallback_objects",
+        "grid_field",
+        "meaning_prompt",
+        "min_chars",
+        "reason_prompt",
+        "object_field",
+        "province_field",
+        "similar_bucket",
+        "similar_limit",
+        "similarity_threshold",
+        "theme_field",
+        "theme_top_n",
+        "top_size",
+    )
+
+    def build_query(self, definition: MetricDefinition, context: dict[str, Any]) -> dict[str, Any]:
+        return scan_query(context, self._source(definition))
+
+    def _source(self, definition: MetricDefinition) -> list[str]:
+        return [
+            definition.text_param("content_field", default="content"),
+            definition.text_param("grid_field", default="entity_id"),
+            definition.text_param("theme_field", default="topic"),
+            definition.text_param("object_field", default="object"),
+            definition.text_param("province_field", default="region"),
+            definition.text_param("time_field", default="created_at"),
+            definition.text_param("record_field", default="record_id"),
+        ]
+
+    def normalize(self, definition: MetricDefinition, response: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
+        return self._build(definition, self._collect(definition, [response["hits"]["hits"]]), context)
+
+    def normalize_pages(self, definition: MetricDefinition, pages, context: dict[str, Any]) -> dict[str, Any]:
+        return self._build(definition, self._collect(definition, pages), context)
+
+    def _collect(self, definition: MetricDefinition, pages) -> dict[str, Any]:
+        params = definition.params
+        content_field = str(params.get("content_field", "content"))
+        grid_field = str(params.get("grid_field", "entity_id"))
+        theme_field = str(params.get("theme_field", "topic"))
+        object_field = str(params.get("object_field", "object"))
+        province_field = str(params.get("province_field", "region"))
+        fallback_labels = set(params.get("fallback_labels") or [])
+        fallback_objects = set(params.get("fallback_objects") or [])
+        min_chars = int(params.get("min_chars", 4))
+        theme_buckets: dict[tuple, list[list[Any]]] = {}
+        bucket_cap = int(params.get("similar_bucket", 40))
+        similar_budget = int(params.get("similar_limit", 400000))
+        kept = 0
+        counts: dict[int, int] = {}
+        details: dict[int, list[Any]] = {}
+        pending: dict[int, tuple[Any, ...]] = {}
+        semantic: dict[tuple, dict[str, Any]] = {}
+        theme_totals: Counter[str] = Counter()
+        theme_provinces: dict[str, Counter[str]] = defaultdict(Counter)
+        time_field = definition.text_param("time_field", default="created_at")
+        record_field = definition.text_param("record_field", default="record_id")
+        province_totals: Counter[str] = Counter()
+        total = 0
+        for page in pages:
+            for hit in page:
+                src = hit.get("_source") or {}
+                total += 1
+                content = "".join(str(src.get(content_field) or "").split())
+                grid = str(src.get(grid_field) or "")
+                province = str(src.get(province_field) or "")
+                day = str(src.get(time_field) or "")[:10]
+                order = str(src.get(record_field) or "")
+                theme = str(src.get(theme_field) or "")
+                obj = str(src.get(object_field) or "")
+                if theme:
+                    theme_totals[theme] += 1
+                    if province:
+                        theme_provinces[theme][province] += 1
+                if province:
+                    province_totals[province] += 1
+                if len(content) >= min_chars and content.strip("*＊"):
+                    key = hash((grid, content))
+                    count = counts.get(key, 0) + 1
+                    counts[key] = count
+                    item = details.get(key)
+                    if item is None:
+                        first = pending.pop(key, None)
+                        if first is not None:
+                            seen: Counter[str] = Counter({first[0]: 1})
+                            seen[province] += 1
+                            details[key] = [
+                                count,
+                                content[:160],
+                                seen,
+                                {first[1], day},
+                                {first[2], order},
+                                theme,
+                                obj,
+                                grid,
+                            ]
+                        else:
+                            pending[key] = (province, day, order)
+                    else:
+                        item[0] = count
+                        item[2][province] += 1
+                        item[3].add(day)
+                        item[4].add(order)
+                if len(content) >= min_chars and theme and kept < similar_budget:
+                    tkey = (grid, theme)
+                    bucket = theme_buckets.get(tkey)
+                    if bucket is None:
+                        if len(theme_buckets) < 20000:
+                            theme_buckets[tkey] = [[content, province, order, obj]]
+                            kept += 1
+                    elif len(bucket) < bucket_cap:
+                        bucket.append([content, province, order, obj])
+                        kept += 1
+                if theme and theme not in fallback_labels and obj not in fallback_objects:
+                    skey = (grid, theme, obj)
+                    bucket = semantic.get(skey)
+                    if bucket is None:
+                        semantic[skey] = {
+                            "count": 1,
+                            "provinces": {province},
+                            "dates": {day},
+                            "sample": content[:160],
+                        }
+                    else:
+                        bucket["count"] += 1
+                        bucket["provinces"].add(province)
+                        bucket["dates"].add(day)
+        return {
+            "details": details,
+            "semantic": semantic,
+            "total": total,
+            "buckets": theme_buckets,
+            "theme_totals": theme_totals,
+            "theme_provinces": theme_provinces,
+            "province_totals": province_totals,
+        }
+
+    def _build(
+        self,
+        definition: MetricDefinition,
+        state: dict[str, Any],
+        context: dict[str, Any],
+    ) -> dict[str, Any]:
+        params = definition.params
+        kinds = label_map(context, "duplicate_types")
+        reasons = label_map(context, "duplicate_reasons")
+        judgements = label_map(context, "duplicate_judgements")
+        top_size = int(params.get("top_size", 30))
+        rows = []
+        for count, sample, provinces, dates, orders, theme, obj, grid in state["details"].values():
+            if count < 2:
+                continue
+            clean = sorted(name for name in provinces if name)
+            days = sorted(day for day in dates if day)
+            rows.append(
+                {
+                    "type": str(kinds.get("exact") or "exact"),
+                    "type_id": "exact",
+                    "reason": str(reasons.get("exact") or ""),
+                    "judgement": str(judgements.get("same_day") or "")
+                    if len(days) <= 1
+                    else (str(judgements["cross_day"]) % len(days) if judgements.get("cross_day") else ""),
+                    "theme": theme,
+                    "business_object": obj,
+                    "grid": grid,
+                    "count": count,
+                    "reducible": count - 1,
+                    "order_count": len(orders),
+                    "provinces": "、".join(clean),
+                    "sample": sample,
+                }
+            )
+        for (grid, theme, obj), bucket in state["semantic"].items():
+            if bucket["count"] < 2:
+                continue
+            clean = sorted(name for name in bucket["provinces"] if name)
+            days = sorted(day for day in bucket["dates"] if day)
+            rows.append(
+                {
+                    "type": str(kinds.get("semantic") or "semantic"),
+                    "type_id": "semantic",
+                    "reason": str(reasons.get("semantic") or ""),
+                    "judgement": str(judgements.get("same_day") or "")
+                    if len(days) <= 1
+                    else (str(judgements["cross_day"]) % len(days) if judgements.get("cross_day") else ""),
+                    "theme": theme,
+                    "business_object": obj,
+                    "count": bucket["count"],
+                    "reducible": bucket["count"] - 1,
+                    "order_count": bucket["count"],
+                    "provinces": "、".join(clean),
+                    "sample": bucket["sample"],
+                }
+            )
+        similar_rows, similar_province = self._similar(state["buckets"], params, kinds, reasons)
+        similar_province_rows = []
+        for province, stat in similar_province.items():
+            province_total = int((state.get("province_totals") or {}).get(province, 0))
+            similar_province_rows.append({
+                "province": province,
+                "group_count": stat["group_count"],
+                "count": stat["count"],
+                "reducible": stat["reducible"],
+                "max_group_count": stat["max_group_count"],
+                "max_group_grid": stat["max_group_grid"],
+                "total": province_total,
+                "share_pct": round(stat["count"] / province_total * 100, 2) if province_total else 0,
+            })
+        similar_province_rows.sort(key=lambda row: (-row["reducible"], -row["count"], row["province"]))
+        rows.sort(key=lambda row: (-row["reducible"], -row["count"]))
+        summary: dict[tuple, dict[str, Any]] = {}
+        for row in rows:
+            key = (row["type_id"], row["theme"], row["business_object"], row["judgement"])
+            bucket = summary.setdefault(
+                key,
+                {
+                    "type": row["type"],
+                    "type_id": row["type_id"],
+                    "reason": row["reason"],
+                    "judgement": row["judgement"],
+                    "theme": row["theme"],
+                    "business_object": row["business_object"],
+                    "group_count": 0,
+                    "count": 0,
+                    "reducible": 0,
+                    "provinces": [],
+                    "sample": row.get("sample", ""),
+                },
+            )
+            bucket["group_count"] += 1
+            bucket["count"] += row["count"]
+            bucket["reducible"] += row["reducible"]
+            bucket["provinces"] = sorted(set(bucket["provinces"]) | set(filter(None, row["provinces"].split("、"))))
+        theme_limit = max(0, definition.int_param("theme_top_n", default=15))
+        theme_rows, group_rows = self._theme_rows(rows, state, params, context)
+        display_theme_rows = [row for row in theme_rows if row["fallback"] == "否" and row["theme"]]
+        fallback_theme_rows = [row for row in theme_rows if row["fallback"] == "是"]
+        actions = label_map(context, "duplicate_actions")
+        fallback_action = dict(actions.get("default") or {})
+        summary_rows = []
+        for bucket in summary.values():
+            bucket["provinces"] = "、".join(bucket["provinces"])
+            matched = dict(actions.get(str(bucket.get("type_id"))) or fallback_action)
+            bucket["action"] = str(matched.get("action") or "")
+            bucket["basis"] = str(matched.get("basis") or "")
+            summary_rows.append(bucket)
+        summary_rows.sort(key=lambda row: (-row["reducible"], -row["group_count"]))
+        exact_reducible = sum(row["reducible"] for row in rows if row["type_id"] == "exact")
+        meanings = {row["theme"]: row["meaning"] for row in theme_rows}
+        fallback_labels = set(params.get("fallback_labels") or [])
+        province_theme: dict[str, Counter[str]] = defaultdict(Counter)
+        province_theme_reducible: dict[str, Counter[str]] = defaultdict(Counter)
+        province_theme_groups: dict[str, Counter[str]] = defaultdict(Counter)
+        province_samples: dict[tuple[str, str], str] = {}
+        province_groups: Counter[str] = Counter()
+        province_counts: Counter[str] = Counter()
+        province_reducible: Counter[str] = Counter()
+        province_max: dict[str, tuple[int, str]] = {}
+        for count, sample, provinces, dates, orders, theme, obj, grid in state["details"].values():
+            if not theme:
+                continue
+            for province in provinces:
+                if not province:
+                    continue
+                province_theme[province][theme] += int(provinces[province])
+                province_theme_reducible[province][theme] += max(int(count) - 1, 0)
+                province_theme_groups[province][theme] += 1
+                province_groups[province] += 1
+                province_samples.setdefault((province, theme), sample)
+                province_counts[province] += int(provinces[province])
+                province_reducible[province] += max(int(count) - 1, 0)
+                best = province_max.get(province)
+                if best is None or int(count) > best[0]:
+                    province_max[province] = (int(count), str(grid))
+        province_rows = []
+        fallback_provinces: list[str] = []
+        for province, province_total in (state.get("province_totals") or {}).items():
+            counter = province_theme.get(province) or Counter()
+            usable = Counter({key: value for key, value in counter.items() if key not in fallback_labels})
+            if not usable:
+                fallback_provinces.append(province)
+                continue
+            theme, repeated = max(usable.items(), key=lambda item: (item[1], item[0]))
+            province_rows.append({
+                "province": province,
+                "theme": theme,
+                "theme_label": f"{theme}：{meanings[theme]}" if meanings.get(theme) else theme,
+                "meaning": str(meanings.get(theme) or ""),
+                "count": repeated,
+                "group_count": province_theme_groups[province].get(theme, 0),
+                "reducible": province_theme_reducible[province].get(theme, 0),
+                "max_group_count": province_max.get(province, (0, ""))[0],
+                "max_group_grid": province_max.get(province, (0, ""))[1],
+                "total": province_total,
+                "share_pct": round(repeated / province_total * 100, 2) if province_total else 0,
+                "reason": str(reasons.get("exact") or ""),
+                "example": _clean(province_samples.get((province, theme), "")),
+            })
+        province_rows.sort(key=lambda row: (-row["count"], row["province"]))
+        province_summary_rows = []
+        for province, province_total in (state.get("province_totals") or {}).items():
+            if not province_groups.get(province):
+                continue
+            involved = province_counts.get(province, 0)
+            province_summary_rows.append({
+                "province": province,
+                "group_count": province_groups.get(province, 0),
+                "count": involved,
+                "reducible": province_reducible.get(province, 0),
+                "max_group_count": province_max.get(province, (0, ""))[0],
+                "max_group_grid": province_max.get(province, (0, ""))[1],
+                "total": province_total,
+                "share_pct": round(involved / province_total * 100, 2) if province_total else 0,
+            })
+        province_summary_rows.sort(key=lambda row: (-row["reducible"], -row["count"], row["province"]))
+        reason_prompt = definition.text_param("reason_prompt")
+        llm = get_llm_client() if reason_prompt and province_rows and not context.get("skip_llm") else None
+        if llm and llm.is_available:
+            payload = [
+                {"province": row["province"], "theme": row["theme"], "meaning": row["meaning"],
+                 "count": row["count"], "group_count": row["group_count"], "example": row["example"]}
+                for row in province_rows
+            ]
+            try:
+                text = llm.chat(reason_prompt.replace("{payload}", json.dumps(payload, ensure_ascii=False)))
+                generated = {}
+                for line in text.replace("｜", "|").splitlines():
+                    cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+                    if len(cells) >= 2 and cells[1] and cells[0] not in {definition.text_param("region_header", default="区域"), "---"} and "---" not in cells[1]:
+                        generated[cells[0]] = cells[1]
+                for row in province_rows:
+                    if generated.get(row["province"]):
+                        row["reason"] = generated[row["province"]]
+            except Exception as exc:
+                logger.warning("duplicate reason LLM failed: %s", exc)
+        semantic_reducible = sum(row["reducible"] for row in rows if row["type_id"] == "semantic")
+        sample_size = state["total"]
+        return {
+            "id": definition.id,
+            "rows": rows[:top_size],
+            "summary_rows": summary_rows[:top_size],
+            "exact_summary_rows": [row for row in summary_rows if row["type_id"] == "exact"][:top_size],
+            "similar_rows": similar_rows[:top_size],
+            "similar_group_count": len(similar_rows),
+            "similar_reducible": sum(row["reducible"] for row in similar_rows),
+            "similarity_threshold": float(params.get("similarity_threshold", 0.9)),
+            "group_count": sum(1 for row in rows if row["type_id"] == "exact"),
+            "semantic_group_count": sum(1 for row in rows if row["type_id"] == "semantic"),
+            "exact_reducible": exact_reducible,
+            "semantic_reducible": semantic_reducible,
+            "semantic_covered": semantic_reducible + sum(1 for row in rows if row["type_id"] == "semantic"),
+            "reduction_pct": round(exact_reducible / sample_size * 100, 2) if sample_size else 0,
+            "sample_size": sample_size,
+            "province_rows": province_rows,
+            "province_count": len(province_rows),
+            "province_summary_rows": province_summary_rows,
+            "province_summary_count": len(province_summary_rows),
+            "province_group_total": sum(row["group_count"] for row in province_summary_rows),
+            "province_reducible_total": sum(row["reducible"] for row in province_summary_rows),
+            "province_max_group_count": max((row["max_group_count"] for row in province_summary_rows), default=0),
+            "similar_province_rows": similar_province_rows,
+            "similar_province_count": len(similar_province_rows),
+            "fallback_provinces": fallback_provinces,
+            "fallback_count": len(fallback_provinces),
+            "province_repeat_total": sum(row["count"] for row in province_rows),
+            "province_top": province_rows[0] if province_rows else {},
+            "theme_rows": theme_rows[: theme_limit],
+            "display_theme_rows": display_theme_rows[: theme_limit],
+            "all_theme_rows": sorted(theme_rows, key=lambda row: (row["fallback"] == "是", -row["count"], -row["group_count"], row["theme"])),
+            "group_rows": group_rows,
+            "theme_count": len(display_theme_rows),
+            "total_theme_count": len(theme_rows),
+            "fallback_theme_count": len(fallback_theme_rows),
+            "fallback_covered_count": sum(row["count"] for row in fallback_theme_rows),
+            "fallback_reducible": sum(row["reducible"] for row in fallback_theme_rows),
+            "covered_count": sum(row["count"] for row in rows if row["type_id"] == "exact"),
+            "reducible": exact_reducible,
+            "min_repeat": 2,
+            "theme_display": theme_limit,
+        }
+
+    def _theme_rows(self, rows, state, params, context):
+        unit = str(params.get("unit_text", "条"))
+        fallback_labels = set(params.get("fallback_labels") or [])
+        grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for row in rows:
+            if row["type_id"] == "exact":
+                grouped[row["theme"]].append(row)
+        theme_rows = []
+        group_rows = []
+        for theme, groups in grouped.items():
+            groups.sort(key=lambda row: (-row["count"], row["sample"]))
+            total = int(state["theme_totals"].get(theme, 0))
+            count = sum(row["count"] for row in groups)
+            reducible = sum(row["reducible"] for row in groups)
+            provinces = sorted({name for row in groups for name in row["provinces"].split("、") if name})
+            top_provinces = [
+                f"%s（%s{unit}）" % (name, "{:,}".format(value))
+                for name, value in state["theme_provinces"].get(theme, Counter()).most_common(5)
+            ]
+            theme_rows.append({
+                "theme": theme,
+                "business_object": groups[0].get("business_object", ""),
+                "count": count,
+                "group_count": len(groups),
+                "reducible": reducible,
+                "theme_count": total,
+                "share_pct": round(count / total * 100, 2) if total else 0,
+                "repeat_pct": round(reducible / count * 100, 2) if count else 0,
+                "repeat_times": max(row["count"] for row in groups),
+                "province_count": len(provinces),
+                "provinces": "、".join(provinces),
+                "top_provinces": "、".join(top_provinces),
+                "sample": groups[0]["sample"],
+                "fallback": "是" if theme in fallback_labels else "否",
+            })
+            for row in groups:
+                group_rows.append({
+                    "theme": theme,
+                    "grid": row.get("grid", ""),
+                    "province": row["provinces"],
+                    "count": row["count"],
+                    "reducible": row["reducible"],
+                    "sample": row["sample"],
+                })
+        theme_rows.sort(key=lambda row: (-row["count"], -row["group_count"], row["theme"]))
+        order = {row["theme"]: index for index, row in enumerate(theme_rows)}
+        group_rows.sort(key=lambda row: (row["theme"] in fallback_labels, order[row["theme"]], -row["count"]))
+        prompt = "" if context.get("skip_llm") else str(params.get("meaning_prompt") or "")
+        meanings = _meanings(prompt, theme_rows, (context.get("data_profile") or {}).get("theme_meanings"))
+        for row in theme_rows:
+            row["meaning"] = meanings.get(row["theme"], "")
+        return theme_rows, group_rows
+
+    def _similar(
+        self,
+        theme_buckets: dict[tuple, list[list[Any]]],
+        params: dict[str, Any],
+        kinds: dict[str, Any],
+        reasons: dict[str, Any],
+    ) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+        from difflib import SequenceMatcher
+
+        threshold = float(params.get("similarity_threshold", 0.9))
+        result = []
+        province_stats: dict[str, dict[str, Any]] = {}
+        for (grid, theme), items in theme_buckets.items():
+            if len(items) < 2:
+                continue
+            clusters: list[list[list[Any]]] = []
+            for item in items:
+                placed = False
+                for cluster in clusters:
+                    if item[0] == cluster[0][0]:
+                        break
+                    matcher = SequenceMatcher(None, item[0], cluster[0][0])
+                    if matcher.quick_ratio() < threshold:
+                        continue
+                    if matcher.ratio() >= threshold:
+                        cluster.append(item)
+                        placed = True
+                        break
+                if not placed:
+                    clusters.append([item])
+            for cluster in clusters:
+                if len(cluster) < 2:
+                    continue
+                members = Counter(str(member[1]) for member in cluster if str(member[1]))
+                provinces = sorted(members)
+                for province, value in members.items():
+                    stat = province_stats.setdefault(
+                        province,
+                        {"group_count": 0, "count": 0, "reducible": 0, "max_group_count": 0, "max_group_grid": ""},
+                    )
+                    stat["group_count"] += 1
+                    stat["count"] += value
+                    stat["reducible"] += max(value - 1, 0)
+                    if value > stat["max_group_count"]:
+                        stat["max_group_count"] = value
+                        stat["max_group_grid"] = str(grid)
+                score = min(
+                    SequenceMatcher(None, cluster[0][0], member[0]).ratio() for member in cluster[1:]
+                )
+                result.append(
+                    {
+                        "type": str(kinds.get("similar") or "similar"),
+                        "type_id": "similar",
+                        "reason": str(reasons["similar"]) % threshold if reasons.get("similar") else "",
+                        "theme": theme,
+                        "business_object": str(cluster[0][3]),
+                        "count": len(cluster),
+                        "group_count": 1,
+                        "reducible": len(cluster) - 1,
+                        "order_count": len({str(member[2]) for member in cluster}),
+                        "similarity": round(score, 3),
+                        "grid": grid,
+                        "provinces": "、".join(provinces),
+                        "sample": cluster[0][0][:160],
+                    }
+                )
+        result.sort(key=lambda row: (-row["reducible"], -row["similarity"]))
+        return result, province_stats

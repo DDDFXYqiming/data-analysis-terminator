@@ -1,0 +1,485 @@
+
+import { useEffect, useState } from "react";
+import { Alert, Button, Empty, Input, Modal, Select, Tag, message } from "antd";
+import { ArrowDownOutlined, ArrowUpOutlined, DeleteOutlined, DownloadOutlined, PlusOutlined, ReloadOutlined } from "@ant-design/icons";
+import { fetchFieldImpact, humanError, saveProfileFields } from "../api";
+import { HintIcon } from "./HintIcon";
+import { fieldTypes as TYPES } from "../fieldTypes";
+
+/** 角色推导：数值类算度量，其余算维度。与后端 `semantic_fields` 一致。 */
+function roleForType(type: string): "measure" | "dimension" {
+  return ["number", "integer", "float"].includes(type) ? "measure" : "dimension";
+}
+
+export type FieldDef = {
+  name: string;
+  type: string;
+  role: "dimension" | "measure";
+  required: boolean;
+  alias?: string;
+  format?: string;
+  stable?: string;
+  default?: string;
+  sample?: string;
+  notEmpty?: boolean;
+};
+
+/**
+ * 日期格式白名单，与后端 `FIELD_DATE_FORMATS` 逐条对齐。
+ *
+ * 不让用户手打 strftime 串：pandas 的 format 语法和 strftime 不完全一样
+ * （`%f`、`%z` 的边界差很多），让业务用户自己填只是把错误往后推。
+ */
+const DATE_FORMATS = [
+  { value: "", label: "自动识别" },
+  { value: "%Y-%m-%d", label: "2026-12-13" },
+  { value: "%Y/%m/%d", label: "2026/12/13" },
+  { value: "%Y年%m月%d日", label: "2026年12月13日" },
+  { value: "%Y-%m", label: "2026-12" },
+  { value: "%Y/%m", label: "2026/12" },
+  { value: "%Y年%m月", label: "2026年12月" },
+  { value: "%d/%m/%Y", label: "13/12/2026" },
+  { value: "%m/%d/%Y", label: "12/13/2026" },
+];
+
+/** `date` 和 `datetime` 都是日期型：日期格式与格式选择器对两者都适用。 */
+function isDateType(type: string): boolean {
+  return type === "date" || type === "datetime";
+}
+
+function losingByTypeChange(row: Draft, nextType: string): string | null {
+  if (row.type === nextType) return null;
+  const lost: string[] = [];
+  const isDate = (t: string) => t === "datetime" || t === "date";
+  if (isDate(row.type) && !isDate(nextType) && row.format) {
+    lost.push("日期格式");
+  }
+  if (!lost.length) return null;
+  return `改成「${TYPES.find((t) => t.value === nextType)?.label ?? nextType}」会清掉${lost.join("、")}。继续吗？`;
+}
+
+type Draft = FieldDef & { key: string };
+
+let seq = 0;
+const nextKey = () => `f${++seq}`;
+
+function toDraft(fields: FieldDef[]): Draft[] {
+  return fields.map((f) => ({
+    ...f,
+    alias: f.alias ?? "",
+    format: f.format ?? "",
+    stable: stableKey(f),
+    default: f.default ?? "",
+    sample: f.sample ?? "",
+    notEmpty: f.notEmpty ?? false,
+    key: nextKey(),
+  }));
+}
+
+function stableKey(field: FieldDef & { key?: string }): string {
+  return field.stable ?? field.key ?? "";
+}
+
+export default function FieldsTab({
+  onDraftState,
+  saveRef,
+  profile,
+  fields,
+  onSaved,
+  onImport,
+  disabled,
+}: {
+  onDraftState: (state: { dirty: boolean; saving: boolean }) => void;
+  saveRef: React.Ref<HTMLButtonElement>;
+  profile: string;
+  /** 从 `GET /api/profiles/{name}` 读到的当前字段定义 */
+  fields: FieldDef[];
+  /** 保存成功后把新定义回传给上层，避免整页重取 */
+  onSaved: (fields: FieldDef[]) => void;
+  onImport: () => void;
+  disabled?: boolean;
+}) {
+  const [draft, setDraft] = useState<Draft[]>(() => toDraft(fields));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [shownFor, setShownFor] = useState(profile);
+
+  // 切换档案时重建草稿。不这么写会看到上一个档案的字段停在屏幕上。
+  if (shownFor !== profile) {
+    setShownFor(profile);
+    setDraft(toDraft(fields));
+    setError("");
+  }
+
+  const dirty =
+    draft.length !== fields.length ||
+    draft.some((d, i) => {
+      const o = fields[i];
+      return (
+        !o ||
+        d.name !== o.name ||
+        d.type !== o.type ||
+        d.required !== o.required ||
+        (d.alias ?? "") !== (o.alias ?? "") ||
+        (d.format ?? "") !== (o.format ?? "") ||
+        d.stable !== stableKey(o) ||
+        (d.default ?? "") !== (o.default ?? "") ||
+        (d.sample ?? "") !== (o.sample ?? "") ||
+        // 「不许为空」也是新列，漏进 dirty 判定就会变成「勾了保存不了」。
+        (d.notEmpty ?? false) !== (o.notEmpty ?? false)
+      );
+    });
+
+  const patch = (key: string, changes: Partial<Draft>) =>
+    setDraft((rows) => rows.map((r) => (r.key === key ? { ...r, ...changes } : r)));
+
+  const move = (index: number, delta: number) =>
+    setDraft((rows) => {
+      const next = [...rows];
+      const to = index + delta;
+      if (to < 0 || to >= next.length) return rows;
+      [next[index], next[to]] = [next[to], next[index]];
+      return next;
+    });
+
+  const addRow = () =>
+    setDraft((rows) => [
+      ...rows,
+      { key: nextKey(), name: "", type: "string", role: "dimension", required: false, alias: "", format: "", stable: "", default: "", sample: "" },
+    ]);
+
+  const removeRow = async (key: string) => {
+    const row = draft.find((r) => r.key === key);
+    const onDisk = row && fields.some((f) => f.name === row.name);
+    if (onDisk && row?.name.trim()) {
+      try {
+        const impact = await fetchFieldImpact(profile, row.name, "delete");
+        if (impact.count > 0) {
+          const owners = impact.byOwner.map((g) => `· ${g.owner}：${g.count} 处`).join("\n");
+          const lines = [
+            `「${row.name}」还被 ${impact.count} 处引用：`,
+            owners,
+            "",
+            "删掉之后这些地方取数会失效（不报错，只是数字变空）。",
+            "如果只是想改名字，请直接改「字段名」——保存时会自动同步所有引用。",
+            "",
+            "确定要删吗？",
+          ];
+          if (!window.confirm(lines.join("\n"))) return;
+        }
+      } catch {
+        /* 查不到影响就不拦：网络抖动不该挡着删一行 */
+      }
+    }
+    setDraft((rows) => rows.filter((r) => r.key !== key));
+  };
+
+  useEffect(() => {
+    onDraftState({ dirty, saving });
+  }, [dirty, saving, onDraftState]);
+
+  const confirmReset = () => Modal.confirm({
+    title: "放弃数据结构的全部未保存改动？",
+    content: "将恢复到上次保存的内容，此后做的修改会丢失。",
+    okText: "放弃改动",
+    okButtonProps: { danger: true },
+    cancelText: "继续编辑",
+    onOk: reset,
+  });
+
+  const reset = () => {
+    setDraft(toDraft(fields));
+    setError("");
+  };
+
+  const save = async () => {
+    setSaving(true);
+    setError("");
+    try {
+      // 提交前把 `stable` 映射成后端的 `key`：前端这个字段叫 stable 是为了
+      // 不和 React 列表用的 `key` 撞名，后端那边它就是稳定标识本身。
+      const saved = await saveProfileFields(
+        profile,
+        draft.map(({ key: _key, stable, ...rest }) => ({ ...rest, key: stable ?? "" })),
+      );
+      // 用后端回传的字段重建草稿：那是落盘后重新读出来的样子，
+      // 与「下次打开这一屏会看到什么」一致。
+      setDraft(toDraft(saved.fields));
+      onSaved(saved.fields);
+      message.success("字段定义已保存");
+    } catch (e) {
+      setError(humanError(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  /**
+   * 导出空白填报模板。未保存时先拦住 —— 见按钮上的注释。
+   */
+  const exportTemplate = () => {
+    if (dirty) {
+      message.warning("字段定义有未保存的改动，请先保存再导出");
+      return;
+    }
+    // 走后端 GET，直接让浏览器按 Content-Disposition 下载。
+    // 不用 fetch + blob：中文文件名靠服务端的 RFC 5987 头，前端再拼一遍容易错。
+    const url = `/api/profiles/${encodeURIComponent(profile)}/template`;
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  };
+
+  if (!fields.length && !draft.length) {
+    return (
+      <div className="fields-tab">
+        <Empty
+          image={Empty.PRESENTED_IMAGE_SIMPLE}
+          description={
+            <div className="fields-empty">
+              <div>这份档案还没有字段定义。</div>
+              <div className="fields-empty-hint">
+                可以手动加第一个字段，或在新建时从 Excel / CSV 读表提取。
+              </div>
+            </div>
+          }
+        >
+          <Button icon={<PlusOutlined />} onClick={addRow}>
+            手动添加字段
+          </Button>
+          <Button onClick={onImport} disabled={disabled}>导入数据</Button>
+        </Empty>
+      </div>
+    );
+  }
+
+  return (
+    <div className="fields-tab">
+      <div className="fields-head">
+        <div className="fields-title">
+          <b>字段定义</b>
+          <span className="fields-count">
+            {draft.length} 个字段
+            {dirty && <Tag color="warning" className="fields-dirty">未保存</Tag>}
+          </span>
+        </div>
+        <div className="fields-actions">
+          <Button size="small" disabled={saving || disabled || dirty} onClick={onImport}>
+            {dirty ? "请先保存字段再导入" : "导入数据"}
+          </Button>
+          <Button size="small" icon={<PlusOutlined />} onClick={addRow} disabled={saving || disabled}>
+            加一行
+          </Button>
+          <Button size="small" icon={<ReloadOutlined />} danger onClick={confirmReset} disabled={!dirty || saving || disabled}>
+            放弃未保存改动
+          </Button>
+          <Button
+            size="small"
+            icon={<DownloadOutlined />}
+            onClick={exportTemplate}
+            disabled={saving || disabled || dirty}
+            title={dirty ? "先保存字段定义，导出的模板才会一致" : "按当前字段定义导出一张空白 Excel"}
+          >
+            {dirty ? "保存后可导出模板" : "导出模板"}
+          </Button>
+          <Button
+            size="small"
+            type="primary"
+            ref={saveRef}
+            onClick={save}
+            loading={saving}
+            disabled={!dirty || disabled}
+          >
+            保存字段
+          </Button>
+        </div>
+      </div>
+
+      <p className="fields-note fields-note-hint">
+        <HintIcon
+          placement="right"
+          text="这里的字段会被导入、指标和模板共用。改顺序会改变表格默认列序，但不会改变已有引用。"
+        />
+      </p>
+
+      {error && <Alert type="error" showIcon message={error} className="fields-error" />}
+
+      <table className="fields-table">
+        <thead>
+          <tr>
+            <th className="fields-col-name">字段名</th>
+            <th className="fields-col-alias">来源表头</th>
+            <th className="fields-col-type">类型</th>
+            <th className="fields-col-fmt">日期格式</th>
+            <th className="fields-col-req">必填</th>
+            <th className="fields-col-default">默认值</th>
+            <th className="fields-col-sample">示例（仅说明用）</th>
+            <th className="fields-col-nonempty" title="勾上之后，导入时这些列不允许有空单元格">
+              不许空
+            </th>
+            <th className="fields-col-order">
+              <span className="sr-only">调整顺序</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {draft.map((row, index) => (
+            <tr key={row.key}>
+              <td>
+                <Input
+                  size="small"
+                  value={row.name}
+                  disabled={saving || disabled}
+                  placeholder="如 借阅量"
+                  onChange={(e) => patch(row.key, { name: e.target.value })}
+                />
+              </td>
+              <td>
+                {/*
+                  「来源表头」与「字段名」分开：Excel 里的列名常常是英文或带空格，
+                  而报告里要显示中文。两者都要能改，且不能互相覆盖。
+                  留空表示与字段名相同。
+                */}
+                <Input
+                  size="small"
+                  value={row.alias ?? ""}
+                  disabled={saving || disabled}
+                  placeholder="留空同上"
+                  onChange={(e) => patch(row.key, { alias: e.target.value })}
+                />
+              </td>
+              <td>
+                <Select
+                  size="small"
+                  value={row.type}
+                  disabled={saving || disabled}
+                  style={{ width: "100%" }}
+                  options={TYPES}
+                  onChange={(value) => {
+                    // 类型改了，角色要跟着走：数值默认能被求和，文本默认用来分组。
+                    // 不跟着走的话，会出现「文本 + 度量」这种自相矛盾的行。
+                    const warning = losingByTypeChange(row, value);
+                    if (warning && !window.confirm(warning)) return;
+                    patch(row.key, {
+                      type: value,
+                      role: roleForType(value),
+                      // 离开日期类型时清掉格式 —— 留着它就是一个永远不生效的字段
+                      format: value === "datetime" || value === "date" ? row.format : "",
+                    });
+                  }}
+                />
+              </td>
+              <td>
+                {isDateType(row.type) ? (
+                  <Select
+                    size="small"
+                    value={row.format || ""}
+                    disabled={saving || disabled}
+                    style={{ width: "100%" }}
+                    options={DATE_FORMATS}
+                    onChange={(value) => patch(row.key, { format: value })}
+                  />
+                ) : (
+                  <span className="fields-fmt-na" title="只有日期类型需要格式">
+                    —
+                  </span>
+                )}
+              </td>
+              <td style={{ textAlign: "center" }}>
+                <input
+                  type="checkbox"
+                  checked={row.required}
+                  disabled={saving || disabled}
+                  aria-label={`${row.name || "该字段"}是否必填`}
+                  onChange={(e) =>
+                    patch(row.key, {
+                      required: e.target.checked,
+                      // 勾上必填就清掉默认值：两者在语义上互斥（必填 = 源数据
+                      // 必须有这一列，给默认值等于把缺失悄悄补上）。前端先清，
+                      // 后端也会拒，双保险。
+                      ...(e.target.checked ? { default: "" } : {}),
+                    })
+                  }
+                />
+              </td>
+              <td>
+                <Input
+                  size="small"
+                  value={row.default ?? ""}
+                  disabled={saving || disabled || row.required}
+                  placeholder={row.required ? "必填项不可设" : "留空表示不补"}
+                  title={
+                    row.required
+                      ? "必填字段不能配默认值：会把缺失悄悄补上，掩盖源数据不全"
+                      : "导入时缺这一列就写这个值；留空表示缺失即缺失"
+                  }
+                  onChange={(e) => patch(row.key, { default: e.target.value })}
+                />
+              </td>
+              <td>
+                <Input
+                  size="small"
+                  value={row.sample ?? ""}
+                  disabled={saving || disabled}
+                  placeholder="仅说明用"
+                  title="只用于说明这一列大概长什么样，永远不会写进数据"
+                  onChange={(e) => patch(row.key, { sample: e.target.value })}
+                />
+              </td>
+              <td style={{ textAlign: "center" }}>
+                <input
+                  type="checkbox"
+                  checked={row.notEmpty ?? false}
+                  // 必填和「不许空」互不依赖：必填只保证列在，不保证格子有值。
+                  disabled={saving || disabled}
+                  aria-label={`${row.name || "该字段"}是否禁止空单元格`}
+                  title="勾上之后，导入时这一列不允许有空单元格"
+                  onChange={(e) => patch(row.key, { notEmpty: e.target.checked })}
+                />
+              </td>
+              <td className="fields-col-order">
+                <Button
+                  size="small"
+                  type="text"
+                  aria-label="上移"
+                  disabled={index === 0 || saving || disabled}
+                  icon={<ArrowUpOutlined />}
+                  onClick={() => move(index, -1)}
+                />
+                <Button
+                  size="small"
+                  type="text"
+                  aria-label="下移"
+                  disabled={index === draft.length - 1 || saving || disabled}
+                  icon={<ArrowDownOutlined />}
+                  onClick={() => move(index, 1)}
+                />
+                <Button
+                  size="small"
+                  type="text"
+                  danger
+                  aria-label="删除"
+                  disabled={saving || disabled}
+                  icon={<DeleteOutlined />}
+                  onClick={() => removeRow(row.key)}
+                />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      {draft.length === 0 && (
+        <div className="fields-empty-inline">
+          <span>至少要保留一个字段。</span>
+          <Button size="small" icon={<ReloadOutlined />} danger onClick={confirmReset}>
+            放弃未保存改动
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}

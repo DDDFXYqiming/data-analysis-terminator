@@ -1,0 +1,112 @@
+# issue #193 兼容性验证档案的版式层（最小可用）。
+# 注意：preview 的 blocks 从这里读 —— `content_templates.sections.<section id>.blocks`，
+# 不是 report.yaml（report 只管章节/小节的 id 与 renderer）。
+theme:
+  name: mock_compat193
+  primary_color: '#0e7490'
+  font_family: 微软雅黑
+components: []
+content_templates:
+  report_title: 兼容模块验证（虚构样例）
+  sections:
+    compat_tables:
+      intro: 4 个新移植模块的真实运行结果（虚构借阅样例，2400 行）。
+      blocks:
+      - type: table
+        title: 品类地区当月分布
+        metric: c193_province_month
+        rows: rows
+        columns:
+        - {key: key, label: 品类}
+        - {key: count, label: 单量}
+        - {key: top_province, label: 最大地区}
+        - {key: share_pct, label: 占比%}
+      - type: table
+        title: 分类月度走势
+        metric: c193_l2_series
+        rows: series_rows
+        columns:
+        - {key: month, label: 月份}
+        - {key: group, label: 分类}
+        - {key: count, label: 单量}
+      - type: table
+        title: 品类下逾期类型占比
+        metric: c193_group_share
+        rows: rows
+        columns:
+        - {key: level1, label: 品类}
+        - {key: theme, label: 逾期类型}
+        - {key: count, label: 单量}
+        - {key: share_in_group_pct, label: 组内占比%}
+      - type: table
+        title: 四维交叉明细
+        metric: c193_cross_four
+        rows: detail_rows
+        columns:
+        - {key: level1, label: 品类}
+        - {key: province, label: 地区}
+        - {key: time_slot, label: 读者}
+        - {key: count, label: 单量}
+        - {key: share_pct, label: 占比%}
+      # region_flags 的输出是「checks.<name>.*」+ 摊平键。
+      # 表格的 rows 支持点路径（table_section 里按 "." 逐段取），所以直接指到嵌套层。
+      # #196：表前引导 / 表后说明。两句都引用**本块指标自己的字段**，
+      # 其中 {low_volume_min_key} 是真实存在的摊平键，{not_exist_count} 是故意的
+      # —— 后者必须渲染成「—」而不是把花括号漏进成品。
+      - type: table
+        title: 分馆借阅量（低量检查明细）
+        metric: c193_province_flags
+        lead: '本期参与统计的分馆中，低于阈值的 {low_volume_count} 个；最低的是 {low_volume_min_key}（{low_volume_min_value} 单），最高的是 {low_volume_max_key}（{low_volume_max_value} 单）。'
+        tail: '补充：不存在的字段应显示为 {not_exist_count}，而不是花括号。'
+        rows: checks.low_volume.rows
+        columns:
+        - {key: key, label: 分馆}
+        - {key: count, label: 单量}
+        - {key: value, label: 判定值}
+      # #196：pairs_long 的分层限行。上游有 8 个分馆 × 3 个逾期类型 = 24 行，
+      # 限成 outer_limit=3 × inner_limit=2 = 6 行。两组都不要出现第 4 个分馆 /
+      # 第 3 个逾期类型，否则说明限行没生效。
+      - type: pairs_long
+        title: 分馆逾期类型（限前 3 馆 × 前 2 类）
+        metric: c193_branch_overdue
+        sub_name: by_value
+        outer_label: 分馆
+        sub_label: 逾期类型
+        share_label: 馆内占比
+        outer_limit: 3
+        inner_limit: 2
+        limit: 100
+      # #193：章节摘要。`summary` 块读的是 data.text —— 模型产出的那一段。
+      # 没有这个块，指标算出来也不会进正文（实测产物 8277 字符里一个摘要段都没有）。
+      # #196：ledger_only —— 这个块不进正文，只在 Excel 里成一张 sheet。
+      # 正文把分馆限到前 3（上面 enum 的 limit: 3），台账要全量 8 个。
+      - type: table
+        title: 分馆全量（仅台账）
+        metric: c193_branch_terms
+        rows: items
+        ledger_only: true
+        ledger_sheet: 分馆全量清单
+        outer_limit: 200
+        columns:
+          - {key: key, label: 分馆}
+          - {key: count, label: 借阅量, format: int}
+          - {key: share_pct, label: 占比, format: percent}
+      # #196：enum —— 把 8 个分馆压成一句话，而不是再摆一张表。
+      - type: enum
+        title: 分馆清单（压平成叙述）
+        metric: c193_branch_terms
+        rows: items
+        template: '{key} {count} 单'
+        prefixes: ['① ', '② ', '③ ']
+        limit: 3
+        separator: '、'
+        lead: 借阅量前三的分馆是
+        tail: ，其余略。
+      - type: summary
+        title: 章节摘要（模型产出）
+        metric: c193_chapter_summary
+        empty_text: 摘要为空（模型未产出或指标未绑定章节）。
+      - type: template
+        title: 阈值标记汇总
+        metric: c193_province_flags
+        text: '低于 300 单：{low_volume_count} 个（{low_volume_names}）；高于 320 单：{high_volume_count} 个（{high_volume_names}）；未超期占比低于 70%：{timely_share_count} 个。最高 {low_volume_max_key} {low_volume_max_value} 单，最低 {low_volume_min_key} {low_volume_min_value} 单。'

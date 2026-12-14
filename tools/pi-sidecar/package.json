@@ -1,0 +1,13 @@
+{
+  "name": "dat-pi-sidecar",
+  "private": true,
+  "type": "module",
+  "version": "1.0.0",
+  "description": "Pi agent sidecar for data-analysis-terminator AI chat",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "^1.9.1"
+  }
+}

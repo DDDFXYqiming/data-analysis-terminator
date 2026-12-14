@@ -1,0 +1,33 @@
+# #337 / #341 端到端验收（虚构）。
+#
+# 两个指标都用 issue 里给的虚构样例当上游行，**故意不查 ES** ——
+# 这样验的是「模块算得对不对」，不掺 ES 索引和环境的影响。
+metrics:
+- id: e2e_decomp
+  module: period_decomposition
+  group_key: group
+  count_key: count
+  before:
+  - group: 甲
+    count: 60
+  - group: 乙
+    count: 40
+  after:
+  - group: 甲
+    count: 85
+  - group: 丙
+    count: 15
+
+- id: e2e_corr
+  module: pairwise_correlation
+  field_x: wait
+  field_y: score
+  rows:
+  - wait: 0
+    score: 4
+  - wait: 1
+    score: 4
+  - wait: 2
+    score: 4
+  - wait: 3
+    score: null

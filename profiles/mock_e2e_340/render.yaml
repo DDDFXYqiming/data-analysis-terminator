@@ -1,0 +1,101 @@
+# #340 端到端验收（虚构）：只有两节、三张表，够验「算出来的数对」即可。
+#
+# 注意 `blocks` 是必须的：只写 `renderer: table_section` 不写块，产物里
+# 只有标题、表格一片空白，而日志一条错都不报（#341 那轮踩过）。
+theme:
+  name: mock_e2e_340
+  primary_color: '#0f766e'
+  font_family: 微软雅黑
+components: []
+content_templates:
+  report_title: 目标达成验收（虚构）
+  chapter_guides:
+    summary: 本期概览（虚构测试数据）。
+    detail: 逐店缺口与上限指标。
+  chapter_summaries:
+    summary:
+    # 正文里同时写出两个缺口口径 —— 只报一个必然误导：
+    # 「总缺口 10」会让人以为整体只差 10 单，而甲实际还差 20 单。
+    - metric: e2e_target_sales
+      text: 总目标还差 {totals.total_gap} 单，逐店缺口之和 {totals.per_group_gap} 单，总达成率 {totals.total_rate}
+  sections:
+    summary_sec:
+      renderer: table_section
+      blocks:
+      - type: text
+        text: "本报告全部为虚构测试数据，用于验证 #340 目标达成模块。"
+      - type: table
+        metric: e2e_target_sales
+        rows: rows
+        title: 各店达成情况
+        columns:
+        - key: group
+          label: 门店
+        - key: actual
+          label: 实际
+        - key: target
+          label: 目标
+        - key: gap
+          label: 缺口
+        - key: rate
+          label: 达成率
+        - key: status
+          label: 状态
+        numeric_columns:
+        - actual
+        - target
+        - gap
+        - rate
+    detail_sec:
+      renderer: table_section
+      blocks:
+      - type: table
+        metric: e2e_target_sales
+        rows: rows
+        title: 逐店缺口（下限指标）
+        columns:
+        - key: group
+          label: 门店
+        - key: gap
+          label: 缺口
+        - key: ok
+          label: 达标
+        numeric_columns:
+        - gap
+      - type: table
+        metric: e2e_target_duration
+        rows: rows
+        title: 耗时超限（上限指标）
+        columns:
+        - key: group
+          label: 门店
+        - key: actual
+          label: 实际
+        - key: target
+          label: 上限
+        - key: gap
+          label: 超限
+        - key: status
+          label: 状态
+        numeric_columns:
+        - actual
+        - target
+        - gap
+      - type: table
+        metric: e2e_target_zero
+        rows: rows
+        title: 零目标场景
+        columns:
+        - key: group
+          label: 门店
+        - key: actual
+          label: 实际
+        - key: target
+          label: 目标
+        - key: ok
+          label: 达标
+        - key: status
+          label: 状态
+        numeric_columns:
+        - actual
+        - target

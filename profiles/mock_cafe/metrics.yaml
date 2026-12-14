@@ -1,0 +1,362 @@
+# 仅用于前端渲染与编辑测试，不承载任何真实业务。
+metrics:
+- id: cafe_total
+  module: count_total
+- id: cafe_date_range
+  module: date_range
+  field: order_date
+# 月度趋势/环比看的是全期，不是本月：必须显式 `scope: all`，
+# 否则 execution 只取 target_month，趋势退化成单点。
+- id: cafe_month_trend
+  module: date_histogram
+  field: order_date
+  calendar_interval: month
+  scope: all
+- id: cafe_month_grouped
+  module: date_histogram_nested
+  scope: all
+  field: order_date
+  calendar_interval: month
+  sub_agg:
+    type: terms
+    field: store_name
+    size: 10
+  sub_agg_name: by_store
+- id: cafe_month_stats
+  module: trend_stats
+  field: order_date
+  calendar_interval: month
+  scope: all
+  growth_threshold: 30
+  anomaly_threshold: 20
+- id: cafe_monthly_compare
+  module: monthly_comparison
+  field: order_date
+  scope: all
+- id: cafe_store_dist
+  module: terms_distribution
+  field: store_name
+  size: 20
+- id: cafe_store_nested
+  module: terms_nested
+  field: store_name
+  size: 20
+  sub_agg:
+    type: terms
+    field: drink_category
+    size: 10
+  sub_agg_name: by_category
+# `month_field` 必须显式写成日期字段：缺省会回退 `created_at`（本索引没有），
+# 月度桶数恒为 1，分层口径就退化成「不分月」。
+- id: cafe_store_scale
+  module: entity_scale
+  field: store_code
+  month_field: order_date
+  province_field: city_name
+  # 分层阈值按本 mock 的实际体量给（单月每店 279-331 单），沿用 10 万/2 万
+  # 会让 4 档全部落进最低档。
+  tiers:
+  - - 320
+    - '>320单'
+  - - 300
+    - 300-320单
+  - - 280
+    - 280-300单
+  - - 0
+    - <280单
+- id: cafe_city_catalog
+  module: region_catalog
+  catalog_field: store_name
+  province_field: city_name
+  size: 20
+- id: cafe_low_volume
+  module: low_volume_catalog
+  catalog_field: store_name
+  province_field: city_name
+  size: 20
+  # 阈值是口径：库内单店单月最多 331 单，写 8000 等于「永远没有低活跃」。
+  threshold: 300
+- id: cafe_store_records
+  module: sample_records
+  size: 30
+  fields:
+  - store_name
+  - city_name
+  - order_num
+  - amount
+  - drink_category
+  sort:
+  - amount:
+      order: desc
+- id: cafe_category_dist
+  module: terms_distribution
+  field: drink_category
+  size: 15
+- id: cafe_category_classified
+  module: terms_distribution
+  field: drink_category
+  size: 15
+- id: cafe_category_two
+  module: terms_nested
+  field: drink_category
+  size: 15
+  sub_agg:
+    type: terms
+    field: drink_subcategory
+    size: 10
+  sub_agg_name: by_second
+- id: cafe_category_nested
+  module: terms_distribution
+  field: drink_subcategory
+  size: 50
+- id: cafe_top_hits
+  module: top_hits_by_term
+  group_field: drink_category
+  source_fields:
+  - order_num
+  - store_name
+  - amount
+  top_size: 3
+- id: cafe_hour_dist
+  module: terms_distribution
+  field: order_hour
+  size: 24
+- id: cafe_hour_nested
+  module: terms_nested
+  field: order_hour
+  size: 24
+  sub_agg:
+    type: terms
+    field: store_name
+    size: 5
+  sub_agg_name: by_store
+- id: cafe_period_quality
+  module: period_quality
+  field: order_date
+  calendar_interval: day
+  # `labels` 是 {timely: [命中值, 未命中值], solve: [...]} 的字典，写成中文列表
+  # 会让解决率整列算不出来。
+  hours_field: wait_minutes
+  satisf_field: satisf
+  satisf_filter:
+    range:
+      satisf:
+        gte: 0
+        lte: 5
+  solve_field: solve_label
+  labels:
+    solve:
+    - 当天解决
+    - 未解决
+- id: cafe_over24
+  module: time_slot_distribution
+  day_field: order_date
+  # 需索引侧新补 `weekday_name`（keyword，值周一…周日）；字段缺失时该子聚合
+  # 只回空桶，不会报错，补上即生效。
+  weekday_field: weekday_name
+  weekday_names:
+  - 周一
+  - 周二
+  - 周三
+  - 周四
+  - 周五
+  - 周六
+  - 周日
+  period_labels:
+    early: 上旬
+    middle: 中旬
+    late: 下旬
+  top_days: 5
+- id: cafe_wait_stats
+  module: duration_percentiles
+  field: wait_minutes
+  percents:
+  - 50
+  - 95
+- id: cafe_wait_range
+  module: stats_range
+  field: wait_minutes
+  ranges:
+  - to: 2
+  - from: 2
+    to: 5
+  - from: 5
+- id: cafe_satisf_dist
+  module: terms_distribution
+  field: satisf
+  size: 10
+  base_filter:
+    range:
+      satisf:
+        gte: 0
+        lte: 5
+- id: cafe_satisf_nested
+  module: terms_nested
+  field: store_name
+  size: 20
+  sub_agg:
+    type: stats
+    field: satisf
+  sub_agg_name: score
+- id: cafe_complaint_dist
+  module: terms_distribution
+  field: complaint_type
+  size: 15
+- id: cafe_cross_quality
+  module: group_quality
+  outer_field: city_name
+  inner_field: store_name
+  hours_field: wait_minutes
+  solve_field: solve_label
+  labels:
+    solve:
+    - 当天解决
+    - 未解决
+  # `bad_rate` 是百分数阈值（默认 95），不是 0-1 小数。
+  bad_rate: 95
+- id: cafe_matrix
+  module: classification_matrix
+  # `outer_field` 不能省：为空时 terms 聚合的字段名是空串，整条指标报错。
+  outer_field: city_name
+  inner_field: drink_category
+  hit_fields:
+  - complaint_type
+  hit_size: 10
+- id: cafe_duplicates
+  module: duplicate_groups
+  content_field: order_content
+  province_field: city_name
+  grid_field: store_code
+  min_chars: 20
+- id: cafe_history_compare
+  module: history_compare
+  source_path: profiles/_mock_assets/mock_cafe_history.xlsx
+  content_field: order_content
+  province_field: city_name
+  theme_field: complaint_type
+  # 业务对象字段：`match_phrase` 靠它把历史短语对到具体对象上，不配时退化成
+  # text 上的通配匹配，成品里恒为空。
+  object_field: store_name
+  # 历史表头是「匹配短语｜省份｜主题」，短语列要显式指过去。
+  top_count: 10
+- id: cafe_anomaly_board
+  module: multi_level_anomaly
+  scope: all
+  field: order_date
+  province_field: city_name
+  category_field: drink_category
+  grid_field: store_code
+  calendar_interval: month
+  anomaly_threshold: 20
+- id: cafe_anomaly_province
+  module: terms_distribution
+  field: city_name
+  size: 50
+  anomaly_flag: {high_share: 40}
+- id: cafe_anomaly_warning
+  module: daily_anomaly_warning
+  date_field: order_date
+  label_field: complaint_type
+  growth_threshold_pct: 50
+  min_growth_count: 5
+- id: cafe_sliding_window
+  module: sliding_window_warning
+  time_field: order_time
+  label_field: complaint_type
+  window_minutes: 60
+  top_n: 10
+- id: cafe_trend_grouped
+  module: trend_stats
+  field: order_date
+  calendar_interval: month
+  scope: all
+  group_field: store_name
+  group_size: 20
+  growth_threshold: 30
+- id: cafe_count_complaint
+  module: filter_count
+  field: complaint_type
+  operator: exists
+- id: cafe_count_good
+  module: filter_count
+  field: satisf
+  operator: range
+  range: {gte: 4, lte: 5}
+- id: cafe_filters
+  module: filters
+  # `filters` 模块吃原始 ES 过滤子句（`name` + `filter`），写成
+  # `field/operator/value` 三元组时每项都退化成 match_all 且都落在 `unknown`。
+  filters:
+  - name: has_complaint
+    filter:
+      bool:
+        must_not:
+          term:
+            complaint_type: 无
+  - name: long_wait
+    filter:
+      range:
+        wait_minutes:
+          gte: 20
+- id: cafe_checklist
+  module: terms_distribution
+  size: 10
+  field: complaint_type
+- id: cafe_theme_facts
+  module: topic_facts
+  object_field: store_name
+  theme_field: complaint_type
+  province_field: city_name
+  category_field: drink_category
+  category_two_field: drink_subcategory
+  content_field: order_content
+- id: cafe_theme_assessment
+  module: topic_assessment
+  inputs:
+    facts: cafe_theme_facts
+  evidence_limit: 12
+  prompt: '下面是咖啡门店反馈中出现最多的主题问题。请为每个问题给出治理建议。
+
+    只输出Markdown表格，表头固定为“问题｜原因类别｜原因分析｜处置建议｜预期收益｜责任建议”，每个问题一行。
+
+    原因类别只能从“流程断点、系统缺陷、权限设计、规则不清、能力不足”里选一个。
+
+    处置建议只能从“批量处理、自动审批、流程优化、系统打通、知识库问答”里选，可用顿号组合。
+
+    原因分析按“现象→原因”写一句话，正文看不出原因的写“需结合处理记录核查”，不要编造。
+
+    预期收益写“覆盖X条记录”，X用给定count。
+
+    数据：{payload}'
+- id: cafe_issues
+  module: issue_summary
+  inputs:
+    facts: cafe_theme_facts
+    assessment: cafe_theme_assessment
+  candidate_top_n: 15
+- id: cafe_emotion
+  module: terms_distribution
+  field: solve_label
+  size: 12
+- id: cafe_theme_coverage
+  module: topic_coverage
+  inputs:
+    facts: cafe_theme_facts
+  display_top_n: 12
+  emerging_top_n: 10
+  emerge_min: 20
+- id: cafe_summary
+  module: period_summary
+  max_total: 400
+  first_paragraph: '本期统计（ES 聚合）覆盖 {active_grids} 家门店，共 {sample_total} 笔订单，平均等待 {avg_hours} 分钟，平均满意度 {satisf_avg} 分。'
+  grid_field: store_code
+  solve_field: solve_label
+  category_field: drink_category
+  theme_field: complaint_type
+  province_field: city_name
+  time_field: order_date
+  hours_field: wait_minutes
+  satisf_field: satisf
+  prompt: '你是测试台的报告撰写助手。请根据给定虚构咖啡连锁数据写 200 字以内摘要。总数为订单数，等待时长单位为分钟。仅按有数据的字段撰写，不推测未采集的指标。
+
+    数据：{payload}'

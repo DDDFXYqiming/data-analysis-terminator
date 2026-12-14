@@ -1,0 +1,319 @@
+from __future__ import annotations
+
+import json
+import os
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from terminator.config.schema import (
+    ChapterSpec,
+    MetricRequirements,
+    NarrativeDefinition,
+    NarrativeSpec,
+    NavLink,
+    OutputSpec,
+    RenderComponentSpec,
+    RenderRuntime,
+    ReportSpec,
+    SectionSpec,
+)
+
+
+class ProfileError(Exception):
+    pass
+
+
+def _resolve_profile_path(profile_path: str | None = None) -> Path:
+    if profile_path:
+        p = Path(profile_path)
+    elif env := os.environ.get("REPORT_PROFILE"):
+        p = Path(env)
+    else:
+        p = Path(__file__).parent.parent.parent.parent / "profiles" / "mock_library"
+
+    if not p.exists():
+        raise ProfileError(f"Profile directory not found: {p}")
+    return p.resolve()
+
+
+def _find_config_file(profile_dir: Path, part_name: str) -> Path | None:
+    for ext in (".yaml", ".yml", ".json"):
+        candidate = profile_dir / f"{part_name}{ext}"
+        if candidate.exists():
+            return candidate
+    return None
+
+
+def _load_config_file(path: Path) -> dict[str, Any]:
+    text = path.read_text(encoding="utf-8")
+    if path.suffix in (".yaml", ".yml"):
+        return yaml.safe_load(text) or {}
+    else:
+        return json.loads(text)
+
+
+@lru_cache(maxsize=8)
+def load_profile(profile_path: str | None = None) -> dict[str, Any]:
+    return read_profile(profile_path)
+
+
+def read_profile(profile_path: str | None = None) -> dict[str, Any]:
+    """Read current profile files without invalidating shared caches."""
+    profile_dir = _resolve_profile_path(profile_path)
+    result: dict[str, Any] = {"_dir": profile_dir}
+
+    for part_name in ("data", "metrics", "report", "render", "narrative"):
+        config_file = _find_config_file(profile_dir, part_name)
+        if config_file:
+            result[part_name] = _load_config_file(config_file)
+
+    for required in ("data", "metrics", "report"):
+        if required not in result:
+            raise ProfileError(f"Missing required profile part: {required}.json")
+
+    if "corrections" in result.get("metrics", {}):
+        result["data"]["_corrections"] = result["metrics"]["corrections"]
+
+    return result
+
+
+def data_profile(profile_path: str | None = None) -> dict[str, Any]:
+    return load_profile(profile_path).get("data", {})
+
+
+def metrics_profile(profile_path: str | None = None) -> dict[str, Any]:
+    return load_profile(profile_path).get("metrics", {})
+
+
+def render_profile(profile_path: str | None = None) -> dict[str, Any]:
+    return load_profile(profile_path).get("render", {})
+
+
+def narrative_profile(profile_path: str | None = None) -> dict[str, Any]:
+    return load_profile(profile_path).get("narrative", {})
+
+
+@lru_cache(maxsize=8)
+def load_report_spec(profile_path: str | None = None) -> ReportSpec:
+    profile = load_profile(profile_path)
+    report_config = profile.get("report", {})
+
+    chapters = []
+    for ch in report_config.get("chapters", []):
+        sections = []
+        for sec in ch.get("sections", []):
+            sections.append(
+                SectionSpec(
+                    id=sec["id"],
+                    title=sec.get("title", ""),
+                    renderer=sec.get("renderer", "placeholder"),
+                    metrics=tuple(sec.get("metrics", [])),
+                )
+            )
+        chapters.append(
+            ChapterSpec(
+                id=ch["id"],
+                number=ch.get("number", 0),
+                title=ch.get("title", ""),
+                sections=tuple(sections),
+            )
+        )
+
+    outputs = report_config.get("outputs", {})
+    markdown_outputs = []
+    for out in outputs.get("markdown", []):
+        markdown_outputs.append(
+            OutputSpec(
+                target="markdown",
+                filename=out["filename"],
+                key=out.get("key", ""),
+                chapter_id=out.get("chapter"),
+            )
+        )
+
+    html_outputs = []
+    for out in outputs.get("html", []):
+        html_outputs.append(
+            OutputSpec(
+                target="html",
+                filename=out["filename"],
+                key=out.get("key", ""),
+                chapter_id=out.get("chapter"),
+            )
+        )
+
+    docx_outputs = []
+    for out in outputs.get("docx", []):
+        docx_outputs.append(
+            OutputSpec(
+                target="docx",
+                filename=out["filename"],
+                key=out.get("key", ""),
+                chapter_id=out.get("chapter"),
+            )
+        )
+
+    return ReportSpec(
+        id=profile.get("_dir", Path(".")).name,
+        chapters=tuple(chapters),
+        markdown_outputs=tuple(markdown_outputs),
+        html_outputs=tuple(html_outputs),
+        docx_outputs=tuple(docx_outputs),
+    )
+
+
+@lru_cache(maxsize=8)
+def load_metric_requirements(profile_path: str | None = None) -> MetricRequirements:
+    profile = load_profile(profile_path)
+    render = profile.get("render") or {}
+    templates = render.get("content_templates") or {}
+    chapter_summaries = templates.get("chapter_summaries") or {}
+    by_chapter = {}
+    for chapter in load_report_spec(profile_path).chapters:
+        by_chapter[chapter.id] = tuple(dict.fromkeys(
+            [mid for section in chapter.sections for mid in section.metrics]
+            + [item["metric"] for item in chapter_summaries.get(chapter.id, ()) if item.get("metric")]
+        ))
+    return MetricRequirements(
+        by_chapter=by_chapter,
+        report=tuple(profile["report"].get("metrics") or ()),
+        narrative=tuple((profile.get("narrative") or {}).get("metrics") or ()),
+        ledger=tuple(spec["metric"] for spec in (render.get("ledgers") or {}).values()),
+    )
+
+
+@lru_cache(maxsize=8)
+def load_render_runtime(profile_path: str | None = None) -> RenderRuntime:
+    profile = load_profile(profile_path)
+    render_config = profile.get("render", {})
+
+    components = []
+    for comp in render_config.get("components", []):
+        components.append(
+            RenderComponentSpec(
+                type=comp["type"],
+                bind=comp.get("bind", ""),
+                targets=tuple(comp.get("targets", [])),
+            )
+        )
+
+    html_nav = {}
+    for page, links in render_config.get("html_nav", {}).items():
+        html_nav[page] = tuple(NavLink(href=link["href"], label=link.get("label", "")) for link in links)
+
+    return RenderRuntime(
+        id=render_config.get("theme", {}).get("name", "default"),
+        theme=render_config.get("theme", {}),
+        components=tuple(components),
+        html_nav=html_nav,
+        content_templates=render_config.get("content_templates", {}),
+    )
+
+
+@lru_cache(maxsize=8)
+def load_narrative_spec(profile_path: str | None = None) -> NarrativeSpec:
+    profile = load_profile(profile_path)
+    narrative_config = profile.get("narrative", {})
+
+    if not narrative_config:
+        return NarrativeSpec()
+
+    chapters = {}
+    for ch_id, ch_config in narrative_config.get("chapters", {}).items():
+        chapters[ch_id] = NarrativeDefinition(
+            id=ch_id,
+            prompt_path=ch_config.get("prompt_path", ""),
+            fields=tuple(ch_config.get("fields", [])),
+            fallback_path=ch_config.get("fallback_path"),
+        )
+
+    extras = []
+    for _ch_id, ch_config in narrative_config.get("chapters", {}).items():
+        for extra in ch_config.get("extra_narratives", []):
+            extras.append(
+                NarrativeDefinition(
+                    id=extra["id"],
+                    prompt_path=extra.get("prompt_path", ""),
+                    fields=tuple(extra.get("fields", [])),
+                    fallback_path=extra.get("fallback_path"),
+                    for_each=extra.get("for_each"),
+                    is_extra=True,
+                )
+            )
+
+    age_buckets = tuple(narrative_config.get("age_buckets", []))
+
+    return NarrativeSpec(
+        common_rules_path=narrative_config.get("common_rules_path"),
+        chapters=chapters,
+        extras=tuple(extras),
+        business_category_keywords=narrative_config.get("business_category_keywords", {}),
+        age_buckets=age_buckets,
+        llm=narrative_config.get("llm", {}),
+    )
+
+
+def clear_profile_caches() -> None:
+    for fn in (
+        load_profile,
+        load_report_spec,
+        load_metric_requirements,
+        load_render_runtime,
+        load_narrative_spec,
+    ):
+        fn.cache_clear()
+
+    try:
+        from terminator.api import preview_cache
+
+        preview_cache.clear()
+    except Exception:  # noqa: BLE001
+        # 预览缓存只是优化，清不掉不该让「保存 profile」这件事失败
+        pass
+
+
+def validate_profile(profile_path: str | None = None) -> list[str]:
+    errors = []
+    try:
+        profile = load_profile(profile_path)
+    except ProfileError as e:
+        return [str(e)]
+
+    data = profile.get("data", {})
+    metrics = profile.get("metrics", {})
+    report = profile.get("report", {})
+
+    if not data.get("required_fields"):
+        errors.append("data.json: missing required_fields")
+    if not data.get("field_aliases"):
+        errors.append("data.json: missing field_aliases")
+
+    metric_ids: set[str] = set()
+    for m in metrics.get("metrics", []):
+        mid = m.get("id")
+        if not mid:
+            errors.append(f"metrics: metric missing id: {m}")
+        elif mid in metric_ids:
+            errors.append(f"metrics: duplicate metric {mid}")
+        else:
+            metric_ids.add(mid)
+        if "module" not in m:
+            errors.append(f"metrics: metric {mid} missing module")
+
+    if not report.get("outputs", {}).get("markdown"):
+        errors.append("report.json: missing outputs.markdown")
+
+    try:
+        required = load_metric_requirements(profile_path)
+    except KeyError as exc:
+        errors.append(f"metric consumer is missing {exc}")
+    else:
+        for mid in required.ids:
+            if mid not in metric_ids:
+                errors.append(f"metric consumer references unknown metric {mid}")
+
+    return errors
+

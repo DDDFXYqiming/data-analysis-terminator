@@ -1,0 +1,526 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Alert, Button, Empty, Select, Spin, Tag, message } from "antd";
+import { HintIcon } from "./HintIcon";
+import {
+  adoptHistoryReport,
+  fetchHistoryFiles,
+  fetchProfiles,
+  fetchReportHistory,
+  historyFileUrl,
+  importHistoryReport,
+} from "../api";
+import type { HistoryEntry, HistoryFiles } from "../api";
+
+const FORMAT_LABEL: Record<string, string> = {
+  markdown: "Markdown",
+  html: "HTML",
+  docx: "DOCX",
+  ledger: "台账 XLSX",
+};
+
+function formatSize(n: number): string {
+  if (n >= 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  return `${(n / 1024).toFixed(1)} KB`;
+}
+
+/**
+ * 从 `ApiError` 里取出后端给的 `detail`。
+ *
+ * `jsonFetch` 抛出来的是 `` `${status} ${statusText} ${原始body}` `` ——
+ * 用来排查够了，但直接显示给用户会是一行
+ * `409 Conflict {"detail":"outputs/ 里已经有同名目录: …"}`。
+ * 这里只挑出那句人能读的；解析不出来就退回原消息。
+ */
+function humanError(e: unknown): string {
+  const raw = String((e as any)?.message ?? e);
+  const start = raw.indexOf('{"detail"');
+  if (start >= 0) {
+    try {
+      const parsed = JSON.parse(raw.slice(start));
+      const detail = parsed?.detail;
+      if (typeof detail === "string" && detail) return detail;
+      if (Array.isArray(detail) && detail[0]?.msg) return String(detail[0].msg);
+    } catch {
+      /* 不是完整 JSON（被截断了），走下面的兜底 */
+    }
+  }
+  return raw;
+}
+
+export function HistoryReports({ profile }: { profile?: string }) {
+  const [entries, setEntries] = useState<HistoryEntry[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [openName, setOpenName] = useState<string | null>(null);
+  const [onlyMine, setOnlyMine] = useState(false);
+  /** 正在给哪一份补归属（null = 没在补） */
+  const [adopting, setAdopting] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [profileOptions, setProfileOptions] = useState<string[]>([]);
+
+  // 可选的归属只能来自**真实存在的 profile** —— 写一个不存在的名字，
+  // 下次按 profile 筛选会看到「属于某个不存在的配置」的报告。
+  useEffect(() => {
+    fetchProfiles()
+      .then((d) => setProfileOptions(d.profiles.map((p) => p.name)))
+      .catch(() => setProfileOptions([]));
+  }, []);
+
+  const load = useCallback(() => {
+    setEntries(null);
+    setErr(null);
+    fetchReportHistory()
+      .then((d) => setEntries(d.entries))
+      .catch((e: any) => setErr(String(e?.message || e)));
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const shown = useMemo(() => {
+    const list = entries ?? [];
+    // 不勾选时全部显示（含归属未知的）；勾选时只留当前 profile 的
+    if (!onlyMine || !profile) return list;
+    return list.filter((e) => e.profile === profile);
+  }, [entries, onlyMine, profile]);
+
+  if (err) {
+    return (
+      <Alert
+        type="error"
+        showIcon
+        message={`读不到历史产物：${err}`}
+        action={
+          <Button size="small" onClick={load}>
+            重试
+          </Button>
+        }
+      />
+    );
+  }
+
+  if (entries === null) {
+    return (
+      <div className="artifact-frame-loading">
+        <Spin />
+      </div>
+    );
+  }
+
+  const unknown = entries.filter((e) => !e.profile).length;
+
+  return (
+    <div className="history-reports">
+      <div className="artifact-subline">
+        <span>共 {entries.length} 份</span>
+        {unknown > 0 && <span>{unknown} 份未关联</span>}
+        {profile && (
+          <label className="history-filter">
+            <input
+              type="checkbox"
+              checked={onlyMine}
+              onChange={(e) => setOnlyMine(e.target.checked)}
+            />
+            只看当前配置（{profile}）
+          </label>
+        )}
+        <Button size="small" onClick={load}>
+          刷新
+        </Button>
+        <Button size="small" onClick={() => setImporting((v) => !v)}>
+          {importing ? "取消导入" : "导入报告"}
+        </Button>
+      </div>
+
+      {importing && (
+        <ImportForm
+          profiles={profileOptions}
+          onDone={() => {
+            setImporting(false);
+            setOnlyMine(false);
+            load();
+          }}
+          onCancel={() => setImporting(false)}
+        />
+      )}
+
+      {shown.length === 0 ? (
+        <Empty
+          image={Empty.PRESENTED_IMAGE_SIMPLE}
+          description={
+            <div className="artifact-empty">
+              {entries.length === 0 ? (
+                "还没有历史报告。可以运行报告，或点击上方的「导入报告」。"
+              ) : (
+                <>
+                  <div>没有属于 {profile} 的历史报告。</div>
+                  <Button size="small" onClick={() => setOnlyMine(false)}>
+                    查看全部 {entries.length} 份
+                  </Button>
+                </>
+              )}
+            </div>
+          }
+        />
+      ) : (
+        <ul className="history-list">
+          {shown.map((entry) => (
+            <li key={entry.name} className="history-item">
+              <div className="history-head">
+                <div className="history-title">
+                  <b>{entry.title || entry.name}</b>
+                  {entry.title && entry.title !== entry.name && (
+                    <code className="history-dir">{entry.name}</code>
+                  )}
+                </div>
+                <div className="history-badges">
+                  {entry.formats.map((f) => (
+                    <Tag key={f}>{FORMAT_LABEL[f] ?? f}</Tag>
+                  ))}
+                </div>
+              </div>
+              <div className="history-meta">
+                <span>
+                  归属：
+                  {entry.profile ? (
+                    <b>{entry.profile}</b>
+                  ) : adopting === entry.name ? (
+                    <AdoptForm
+                      name={entry.name}
+                      profiles={profileOptions}
+                      onCancel={() => setAdopting(null)}
+                      onDone={() => {
+                        setAdopting(null);
+                        load();
+                      }}
+                    />
+                  ) : (
+                    <>
+                      <span className="history-unknown">未关联</span>
+                      <HintIcon
+                        text="可直接查看和下载。关联后可按配置筛选。"
+                        placement="left"
+                      />
+                      {!entry.has_manifest && (
+                        <Button
+                          size="small"
+                          type="link"
+                          disabled={!profileOptions.length}
+                          onClick={() => setAdopting(entry.name)}
+                        >
+                          关联配置
+                        </Button>
+                      )}
+                    </>
+                  )}
+                </span>
+                {entry.generated_at_source === "mtime" ? (
+                  <span title="这是目录的最后修改时间，不是报告的生成时间">
+                    目录修改时间 {String(entry.generated_at).replace("T", " ")}
+                  </span>
+                ) : (
+                  <span>生成于 {String(entry.generated_at).replace("T", " ")}</span>
+                )}
+                <Button
+                  size="small"
+                  type="link"
+                  onClick={() =>
+                    setOpenName(openName === entry.name ? null : entry.name)
+                  }
+                >
+                  {openName === entry.name ? "收起" : "查看文件"}
+                </Button>
+              </div>
+              {openName === entry.name && <HistoryFileList name={entry.name} />}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function ImportForm({
+  profiles,
+  onDone,
+  onCancel,
+}: {
+  profiles: string[];
+  onDone: () => void;
+  onCancel: () => void;
+}) {
+  const [source, setSource] = useState("");
+  const [profile, setProfile] = useState<string | undefined>(undefined);
+  const [title, setTitle] = useState("");
+  const [rename, setRename] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  const submit = () => {
+    setBusy(true);
+    setErr(null);
+    importHistoryReport({
+      source: source.trim(),
+      profile,
+      title: profile ? title.trim() : "",
+      on_conflict: rename ? "rename" : "reject",
+    })
+      .then((entry) => {
+        message.success(`已导入：${entry.name}`);
+        onDone();
+      })
+      .catch((e: any) => {
+        setErr(humanError(e));
+        setBusy(false);
+      });
+  };
+
+  return (
+    <div className="history-import">
+      <Alert
+        type="info"
+        showIcon
+        message="导入的是磁盘上已有的产物目录"
+        description="请填写服务端 import/ 或其他允许目录下的绝对路径。只复制 markdown、html、docx 和 ledger 子目录，保留原件。"
+      />
+      <label className="history-import-row">
+        <span>来源目录（绝对路径）</span>
+        <input
+          className="history-import-input"
+          value={source}
+          onChange={(e) => setSource(e.target.value)}
+          /* 用表达式而不是字符串字面量：`\r` 在 JSX 属性里会被当成回车 */
+          placeholder={"例如 D:\\归档\\report_20261126_143107"}
+        />
+      </label>
+      <label className="history-import-row">
+        <span>归属档案（可不选）</span>
+        <Select
+          size="small"
+          style={{ minWidth: 200 }}
+          allowClear
+          placeholder="留空表示归属未知"
+          value={profile}
+          onChange={setProfile}
+          options={profiles.map((p) => ({ value: p, label: p }))}
+          showSearch
+        />
+      </label>
+      <label className="history-import-row">
+        <span>标题（可留空）</span>
+        <input
+          className="history-import-input"
+          value={title}
+          disabled={!profile}
+          placeholder={profile ? "" : "选定归属后可填写标题"}
+          onChange={(e) => setTitle(e.target.value)}
+        />
+      </label>
+      <label className="history-import-row">
+        <span>同名时</span>
+        <label className="history-filter">
+          <input
+            type="checkbox"
+            checked={rename}
+            onChange={(e) => setRename(e.target.checked)}
+          />
+          自动加 -2 后缀（不勾则拒绝）
+        </label>
+      </label>
+      {err && <Alert type="error" showIcon message={err} />}
+      <div className="history-import-actions">
+        <Button
+          size="small"
+          type="primary"
+          loading={busy}
+          disabled={!source.trim()}
+          onClick={submit}
+        >
+          导入
+        </Button>
+        <Button size="small" onClick={onCancel}>
+          取消
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 给一份归属未知的产物选 profile。
+ *
+ * **不预选任何值**。默认选中的那一项会被顺手点掉，而这里点错的后果是
+ * 「这份报告属于别人」—— 用户之后按 profile 筛选就会把它当成自己的。
+ * 宁可多点一下，也不默认。
+ */
+function AdoptForm({
+  name,
+  profiles,
+  onCancel,
+  onDone,
+}: {
+  name: string;
+  profiles: string[];
+  onCancel: () => void;
+  onDone: () => void;
+}) {
+  const [picked, setPicked] = useState<string | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+
+  const submit = () => {
+    if (!picked) return;
+    setBusy(true);
+    adoptHistoryReport(name, picked)
+      .then(() => {
+        message.success(`已登记归属：${picked}`);
+        onDone();
+      })
+      .catch((e: any) => {
+        // 409 是设计的一部分（已有归属不能改），不是意外
+        message.error(humanError(e));
+        setBusy(false);
+      });
+  };
+
+  return (
+    <span className="history-adopt">
+      <Select
+        size="small"
+        style={{ minWidth: 180 }}
+        placeholder="选择这份产物的 profile"
+        value={picked}
+        onChange={setPicked}
+        options={profiles.map((p) => ({ value: p, label: p }))}
+        showSearch
+      />
+      <Button size="small" type="primary" loading={busy} disabled={!picked} onClick={submit}>
+        确定
+      </Button>
+      <Button size="small" onClick={onCancel}>
+        取消
+      </Button>
+    </span>
+  );
+}
+
+function HistoryFileList({ name }: { name: string }) {
+  const [data, setData] = useState<HistoryFiles | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [preview, setPreview] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    setData(null);
+    setErr(null);
+    fetchHistoryFiles(name)
+      .then((d) => alive && setData(d))
+      .catch((e: any) => alive && setErr(String(e?.message || e)));
+    return () => {
+      alive = false;
+    };
+  }, [name]);
+
+  if (err) {
+    return <Alert type="error" showIcon message={`读不到文件清单：${err}`} />;
+  }
+  if (!data) return <Spin />;
+  if (!data.files.length) {
+    return (
+      <Empty
+        image={Empty.PRESENTED_IMAGE_SIMPLE}
+        description="这份产物里没有可展示的文件"
+      />
+    );
+  }
+
+  return (
+    <div className="history-files">
+      {data.files.map((file) => {
+        const canPreview = file.format === "html" || file.format === "markdown";
+        return (
+          <div key={file.rel} className="history-file">
+            <div className="history-file-row">
+              <span className="history-file-name">{file.name}</span>
+              <span className="history-file-size">
+                {formatSize(file.size)}
+              </span>
+              {canPreview && (
+                <Button
+                  size="small"
+                  type="link"
+                  onClick={() =>
+                    setPreview(preview === file.rel ? null : file.rel)
+                  }
+                >
+                  {preview === file.rel ? "收起预览" : "预览"}
+                </Button>
+              )}
+              <a
+                className="artifact-download"
+                href={historyFileUrl(name, file.rel)}
+                download={file.name}
+              >
+                下载
+              </a>
+            </div>
+            {preview === file.rel && (
+              <HistoryPreview name={name} rel={file.rel} kind={file.format} />
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * 预览一个历史文件。
+ *
+ * HTML 走 `fetch` + `srcDoc`（和「产物预览」里 `HtmlArtifact` 同一做法）：
+ * 下载端点默认是 `attachment`，直接把 URL 给 iframe 会是空白框 ——
+ * 接口 200、文件几十 KB 都看不出来，只有框里真的出现标题和表格才知道成了。
+ *
+ * Markdown 拉文本按等宽显示。历史产物没有对应的渲染器配置，
+ * 硬套渲染反而会显示成和成品不一样的样子。
+ */
+function HistoryPreview({
+  name,
+  rel,
+  kind,
+}: {
+  name: string;
+  rel: string;
+  kind: string;
+}) {
+  const [text, setText] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    setText(null);
+    setErr(null);
+    fetch(historyFileUrl(name, rel))
+      .then((r) =>
+        r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`))
+      )
+      .then((t) => alive && setText(t))
+      .catch((e: any) => alive && setErr(String(e?.message || e)));
+    return () => {
+      alive = false;
+    };
+  }, [name, rel]);
+
+  if (err) return <Alert type="error" showIcon message={`读取失败：${err}`} />;
+  if (text === null) return <Spin />;
+  if (kind === "html") {
+    return (
+      <iframe
+        className="history-frame"
+        title={rel}
+        srcDoc={text}
+        sandbox="allow-scripts"
+      />
+    );
+  }
+  return <pre className="history-source">{text}</pre>;
+}

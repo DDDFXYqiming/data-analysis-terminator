@@ -1,0 +1,744 @@
+# DAT 报告服务接入规范
+
+**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.13　｜　适用版本 v1.6.100　｜　2026-12-14　｜　[下载 Word 版](integration.docx)
+
+## 文档变更记录
+
+| 序号 | 变更内容说明 | 版本号 | 版本日期 | 起草方 |
+|---|---|---|---|---|
+| 1 | 首版。涵盖字段探查、档案管理、指标和台账、报告交付及对话接入 | V1.0 | 2026-12-12 | DAT 项目组 |
+| 2 | 补充文件取回示例、任务与流式事件字段，明确建档和导入的区别 | V1.1 | 2026-12-12 | DAT 项目组 |
+| 3 | 核对 v1.5.50 的 22 个 HTTP 操作，补充表头探查字段表和任务查询中断处理 | V1.2 | 2026-12-12 | DAT 项目组 |
+| 4 | 补充指标创建接口，覆盖 23 个 HTTP 操作。更新预览回退、任务过期及台账替换规则 | V1.3 | 2026-12-12 | DAT 项目组 |
+| 5 | 新增历史报告检索、文件清单与下载，补充模块输出结构和上游依赖，共 26 个 HTTP 操作 | V1.4 | 2026-12-12 | DAT 项目组 |
+| 6 | 增加历史报告导入、确认归属和档案数据导入。更新建档流程，共 29 个 HTTP 操作 | V1.5 | 2026-12-13 | DAT 项目组 |
+| 7 | 补充运行前检查、任务找回、模板、字段管理与导入映射，更新重建保护，共 37 个 HTTP 操作 | V1.6 | 2026-12-13 | DAT 项目组 |
+| 8 | 补充结构模式、版式示意和 AI 草稿提案的审阅流程，仍为 37 个 HTTP 操作 | V1.7 | 2026-12-14 | DAT 项目组 |
+| 9 | 补充单指标试跑的依赖范围、模型用量确认、变更冲突和降级处理 | V1.8 | 2026-12-14 | DAT 项目组 |
+| 10 | 补充对话工具步骤、脱敏目标和草稿审阅回执 | V1.9 | 2026-12-14 | DAT 项目组 |
+| 11 | 新增指标及建档方案预检，补充任务阶段、报告期和提案处理，共 39 个 HTTP 操作 | V1.10 | 2026-12-14 | DAT 项目组 |
+| 12 | 统一建档和预检的字段类型，补充精确匹配分组及空列处理 | V1.11 | 2026-12-14 | DAT 项目组 |
+| 13 | 统一导入与表头检查的文件上限，补充字段显示名和必填列检查 | V1.12 | 2026-12-14 | DAT 项目组 |
+| 14 | 改用虚构示例和通用模块名，补充对话历史与连接测试，共 41 个 HTTP 操作 | V1.13 | 2026-12-14 | DAT 项目组 |
+
+**目录**　[1 概述](#1-概述) · [2 接入流程](#2-接入流程) · [3 报告交付](#3-报告交付) · [4 数据和档案](#4-数据和档案) · [5 指标和台账](#5-指标和台账) · [6 对话](#6-对话) · [7 运维接口](#7-运维接口) · [8 异常处理与验收](#8-异常处理与验收)
+
+## 1 概述
+
+本规范供调用 DAT 的业务系统和联调人员使用。若部署方已提供报告档案（Profile）和数据，只需确认档案标识，再按第 3 章提交任务、查进度和取文件。自建档案从第 4 章开始。进程内调用见 [Python SDK 与运行配置](interfaces.md)。档案分段、指标依赖与渲染规则见[开发与维护指南](architecture.md)。
+
+| 对接事项 | 约定 |
+|---|---|
+| 服务地址 | 由部署方提供 `BASE`，示例采用 `http://127.0.0.1:8010`。下文路径均相对 `BASE`，含 `/api` |
+| 身份与权限 | 应用路由未定义统一登录或签名协议。上线前与部署方确认网关鉴权、TLS 和允许的路径。仅取报告的系统无需开放配置写入和管理接口 |
+| 报文 | UTF-8。请求体默认 `application/json`，上传用 `multipart/form-data`。响应默认 JSON，文件和逐行事件流另述。成功通常为 HTTP 200，各接口直接返回对象 |
+| 标识 | `profile` 与 `{name}` 使用档案的技术标识。历史报告路径中的 `{name}` 例外，取 3.6 的产物目录名。路径按段编码，查询参数单独编码。显示名可改，不作关联键 |
+| 读表 | Y 必填，N 可省略。`[]` 表示数组元素，`—` 表示根对象。可空字段可能明确返回 `null`，可选字段也可能完全缺省 |
+| 版本 | 运行版本取 `GET /api/health` 的 `version`。可从部署服务 `/openapi.json` 或仓库 [web/openapi.json](../web/openapi.json) 获取结构定义。业务限制及流式结束条件见下文 |
+
+## 2 接入流程
+
+### 2.1 已有档案生成报告
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as 业务前端
+    participant B as 接入方服务
+    participant D as DAT 接口
+    participant W as 报告任务
+    U->>B: 选择档案和统计日期
+    B->>D: GET /api/profiles
+    D-->>B: 返回技术标识和显示名
+    B->>D: POST /api/reports/run
+    D->>W: 提交后台任务
+    D-->>B: jobId
+    loop 只在 queued 或 running 时轮询
+        B->>D: GET /api/reports/jobs/{job_id}
+        D-->>B: status、progress、outputs、error
+    end
+    alt done 且文件可用
+        B->>D: 按 outputs 中的文件名取回成品
+        D-->>B: 文件字节流
+        B-->>U: 展示或下载
+    else error、过期或没有文件
+        B-->>U: 返回原因和下一步操作
+    end
+```
+
+**图 1　提交、轮询与取回成品**
+
+接入前请向部署方确认服务地址 `BASE`、已备好数据的档案标识 `profile` 和预期交付的文件格式。将 `jobId` 与业务单号一起保存。多人同时生成报告时，始终按本次 `jobId` 取文件，`latest` 仅供找回最近成品。
+
+### 2.2 从表格建立新档案
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant A as 接入方
+    participant D as DAT 接口
+    participant E as Elasticsearch
+    A->>D: 上传表头样例 /api/data/inspect
+    D-->>A: 字段名、推断类型、样例值
+    A->>D: 提交选中列和分组字段 /api/profiles
+    D-->>A: 返回 name
+    Note over A,D: 此时仅有配置，索引尚未导入本批数据
+    A->>D: 上传工作簿 /api/profiles/{name}/import
+    D->>E: 按档案映射写入索引
+    E-->>D: 返回写入结果
+    D-->>A: 核对 total、success、failed
+    A->>D: 请求结构预览并检查 mock 标记
+    D-->>A: 章节、内容块和数据来源提示
+    A->>D: 确认数据后按图 1 运行报告
+```
+
+**图 2　字段探查、建档与数据导入**
+
+探查接口只读表头和样例，建档接口只写配置。建档后按 4.4 导入 Excel 工作簿，核对成功和失败行数，再用 `mock=false` 预览并确认数据来源。若部署方已通过命令行导入，避免重复上传。只看版式可用 `mock=true` 预览，提交报告任务时没有同名开关。
+
+## 3 报告交付
+
+### 3.1 提交报告任务
+
+**请求信息**　`POST /api/reports/run`，`Content-Type: application/json`。每次提交都会新建任务。请求超时后先核实是否已受理，避免重复生成。
+
+**请求参数**
+
+| 父元素 | 元素名称 | 类型 | 必选 | 参数说明 | 示例 |
+|---|---|---|---|---|---|
+| — | profile | string | N | 目标档案，省略时为 `mock_library`。建议总是显式传入 | `demo_sales_01` |
+| — | startDate | string 或 null | N | 起始日，建议 `YYYY-MM-DD`，含当日 | `2026-11-01` |
+| — | endDate | string 或 null | N | 截止日，按日期传入时，实际查询小于次日零点 | `2026-11-30` |
+
+**请求示例**　示例档案只包含分组列与数值列，所以查询全部记录。只有档案中配置了可用的日期字段时才建议传入日期范围。
+
+```bash
+BASE=http://127.0.0.1:8010
+curl -sS -X POST "$BASE/api/reports/run" \
+  -H 'Content-Type: application/json' \
+  -d '{"profile":"demo_sales_01"}'
+```
+
+**响应参数**　`jobId` 为字符串。收到它代表任务已受理，完成状态需另查。
+
+**响应示例**　下文沿用该示例 ID，联调时替换为本次返回值。
+
+```json
+{"jobId":"acd1837a05ea"}
+```
+
+### 3.2 查询任务
+
+**请求信息**　`GET /api/reports/jobs/{job_id}`。`job_id` 为必填路径参数，取上一步的 `jobId`。建议每 2 秒轮询一次并设置业务等待上限。查询超时或连接中断时，后台可能仍在生成文件。保留原 `jobId`，恢复连接后继续查询同一任务。重新提交会创建另一个任务。
+
+**请求示例**
+
+```bash
+JOB=acd1837a05ea
+curl -sS "$BASE/api/reports/jobs/$JOB"
+```
+
+**响应参数**　排队时可能还没有阶段和计时信息。任务是否结束以 `status` 为准。
+
+| 父元素 | 元素名称 | 类型 | 参数说明 | 示例 |
+|---|---|---|---|---|
+| — | id | string | 与提交响应的 `jobId` 相同 | `acd1837a05ea` |
+| — | profile | string | 所属档案的技术标识 | `demo_sales_01` |
+| — | status | string | `queued` 排队、`running` 运行、`done` 完成、`error` 失败。后两者停止轮询 | `done` |
+| — | progress | integer | 阶段进度，0 至 100。结束条件取 `status` | `100` |
+| — | stage | string，可省略 | 当前阶段标识。失败时可保留最后一个阶段 | `metrics` |
+| — | stageLabel | string，可省略 | 阶段显示名 | `数据分析` |
+| — | done、total | integer，可省略 | 当前阶段的完成数和总数。总数为 0 时不计算比例 | `2、5` |
+| — | message | string，可省略 | 当前工作提示，可能为空 | `加载示例数据` |
+| — | startedAt、updatedAt | number，可省略 | 开始时间和最后进度更新时间，Unix 秒 | `1797054901` |
+| — | logs | string[] | 记录各阶段及示例数据回退情况 | `["加载 profile"]` |
+| — | error | string 或 null | 任务失败时的原因 | `null` |
+| — | createdAt | number | 提交时间，Unix 秒 | `1797054900.0` |
+| — | finishedAt | number 或 null | 任务结束时间，Unix 秒。尚未结束时为空 | `1797054914.7184336` |
+| — | stale | boolean | 仅对已完成任务判断。文件缺失或配置与提交时的快照不同则为真，不判断索引更新 | `false` |
+| — | staleReason | string 或 null | 过期原因 | `null` |
+| — | outputs | object[] | 实际产物列表，可能为空 | 见 3.3 |
+| outputs[] | name | string | 下载时使用此值，重名文件可能带前缀 | `index.html` |
+| outputs[] | size | integer | 文件长度，单位为字节 | `14726` |
+| outputs[] | path | string | 服务端文件路径，仅供诊断 | `/srv/dat/outputs/demo/html/index.html` |
+| outputs[] | rel | string | 相对输出目录的路径 | `html/index.html` |
+
+**任务响应节选**　同一任务的日志说明本次使用了虚构数据。文件名、大小和任务号可以与 3.3 的清单交叉核对。
+
+```json
+{
+  "id":"acd1837a05ea", "profile":"demo_sales_01", "status":"done", "progress":100,
+  "logs":["ES 不可达 → 走 mock 数据（产物结构与真实跑一致，内容为虚构）"],
+  "error":null, "stale":false, "staleReason":null,
+  "outputs":[{"name":"index.html","size":14726,"rel":"html/index.html"}]
+}
+```
+
+**交付判断**　确认 `status=done`、`stale=false` 且 `outputs` 含目标文件。当前任务对象没有独立的 `mock` 字段。ES 不可达时仍可用模拟数据产生成品，须检查 `logs` 和数据来源。仅允许真实数据的系统若无法确认来源，应暂停发送。
+
+### 3.3 找回最近成品
+
+**请求信息**　`GET /api/reports/latest?profile=demo_sales_01`。查询参数 `profile` 必填。按完成时间选择该档案最近一次已完成且有产物的任务，返回简版清单。
+
+```json
+{
+  "id":"acd1837a05ea", "profile":"demo_sales_01",
+  "finishedAt":1797054914.7184336, "stale":false, "staleReason":null,
+  "outputs":[{"name":"index.html","size":14726},{"name":"demo_sales_01.md","size":133}]
+}
+```
+
+`latest` 省略日志、进度和磁盘路径。需要确认模拟回退时，用 `id` 查 3.2。任务表保存在 API 进程内，进程重启会丢失记录，多进程部署须让提交、查询和下载落到同一进程。重启后可按 3.6 从磁盘找回仍保留的文件。业务系统应自行归档需要长期保存的文件。
+
+### 3.4 下载或在线预览
+
+**请求信息**　`GET /api/reports/jobs/{job_id}/files/{filename}`。两个路径参数必填，依次取任务 `id` 和 `outputs[].name`。查询参数 `inline` 为可选布尔值。
+
+| 使用场景 | 请求示例 | 响应 |
+|---|---|---|
+| 保存文件 | `GET /api/reports/jobs/acd1837a05ea/files/index.html` | 二进制内容，`Content-Disposition: attachment` |
+| 内嵌 HTML | `GET /api/reports/jobs/acd1837a05ea/files/index.html?inline=1` | `Content-Disposition: inline`，由浏览器按媒体类型展示 |
+
+**请求示例**　确认文件名来自本次任务清单后，保存到接入方指定的路径。中文文件名按 UTF-8 编码一次。
+
+```bash
+curl -fS "$BASE/api/reports/jobs/$JOB/files/index.html" -o report.html
+```
+
+**响应说明**　成功时直接返回文件内容。内嵌 HTML 时使用 `inline=1`，检查页面中的报告标题和正文。文件接口仅检查任务及文件是否存在，接入方仍需先判断 `stale`。
+
+### 3.5 结构预览
+
+**请求信息**　`GET /api/reports/preview?profile=demo_sales_01&structure=true`。打开档案和保存后重读用结构模式。查看实际成品请用 3.3 和 3.4。
+
+| 查询参数 | 类型 | 默认值 | 参数说明 |
+|---|---|---|---|
+| profile | string | `mock_library` | 建议指定档案标识 |
+| mock | boolean | `false` | `true` 显式使用示例数据，不读取真实分析缓存 |
+| refresh | boolean | `false` | 在计算模式下传 `true` 可清除该档案的预览缓存并重新取数 |
+| structure | boolean | `false` | `true` 只读结构，跳过分析。与 `mock=true` 同传时优先使用模拟模式 |
+
+**响应参数**　读取 `profile`、`title`、`theme` 和 `chapters`。这里的 `outputs` 是输出配置，文件清单请查 3.2。
+
+| 父元素 | 元素名称 | 类型 | 接入说明 |
+|---|---|---|---|
+| — | mock / mock_reason | boolean / string 或 null | 发生整体回退时，展示示例数据标记和原因 |
+| chapters[] | sections | object[] | 按返回顺序展示小节 |
+| sections[] | blocks | object[] | 按 `type` 选择渲染方式，用 `metric` 核对指标 ID |
+| blocks[] | config | object | 渲染参数，如 `rows` 和 `columns` |
+| blocks[] | data | object 或 null | 按模块读取结果。存在 `_error` 时显示原因 |
+| blocks[] | sample | boolean 或 null，可缺省 | 仅 `true` 表示版式示意，禁止用于统计或交付 |
+
+结构模式下 `mock=false` 仍可能看到 `sample=true` 的版式示意，须明确标注。禁止将示意值或运行时标记写回配置。计算预览跳过 `REQUIRES_LLM` 指标及其下游，缺失值不得补零。单指标试跑见 5.1。
+
+### 3.6 从磁盘找回历史报告
+
+服务重启后，或需要查找命令行生成的报告时，按下面三步取回文件。历史接口扫描服务端 `outputs/report_*` 目录，不重新生成报告，也不恢复任务日志。部署方应限制可访问的档案和文件，`profile` 筛选不能代替授权。
+
+| 请求信息 | 参数 | 返回内容 |
+|---|---|---|
+| `GET /api/reports/history` | 可选查询参数 `profile`（string） | `entries[]` 按时间倒序排列。指定非空档案标识后只返回归属匹配的记录 |
+| `GET /api/reports/history/{name}/list` | 必填路径参数 `name`，取 `entries[].name` | `name` 和 `files[]`。每项含相对路径 `rel`、文件名 `name`、格式 `format` 和字节数 `size` |
+| `GET /api/reports/history/{name}/files` | 沿用目录名。查询参数 `path`（string）必填，取 `files[].rel`。`inline`（boolean）默认 `false` | 返回文件流。默认下载，在线预览传 `inline=1`。文件或目录已移除时返回 404 |
+
+**历史记录示例**　`name` 是产物目录名。`profile` 为空值时归属未知，不能按标题推断。`title` 可能为空字符串。
+
+```json
+{"entries":[{"name":"report_20261212_090000","profile":"demo_sales_01",
+ "title":"区域月报","generated_at":"2026-12-12T09:00:00",
+ "generated_at_source":"manifest","formats":["html"],
+ "file_counts":{"html":1},"has_manifest":true}]}
+```
+
+`has_manifest` 表示能否读取清单对象。`generated_at` 为服务端本地时间字符串，来源 `manifest` 表示清单记录，`mtime` 表示目录修改时间。`formats` 按磁盘上的 `markdown`、`html`、`docx`、`ledger` 子目录列出格式，`file_counts` 按格式给出文件数。目录可能为空，实际下载以文件清单为准。
+
+**文件清单示例**　下例中 `path` 应传 `html/index.html`，只传文件名会丢失子目录。
+
+```json
+{"name":"report_20261212_090000","files":[
+ {"rel":"html/index.html","name":"index.html","format":"html","size":14726}]}
+```
+
+```bash
+H="$BASE/api/reports/history"
+curl -fsS "$H?profile=demo_sales_01"
+curl -fsS "$H/report_20261212_090000/list"
+curl -fsSG "$H/report_20261212_090000/files" \
+  --data-urlencode 'path=html/index.html' -o report.html
+```
+
+历史清单不提供 `stale` 或数据来源证明。交付前仍应核对报告期间、来源和实际内容。
+
+### 3.7 导入旧报告与确认归属
+
+这两个写接口仅供获授权的档案管理员使用。返回值均为 3.6 的单条历史记录。操作前先核对目录和档案标识，已经登记的归属不能通过这两个接口修改。
+
+**导入旧报告**　`POST /api/reports/history/import`。先由部署方将目录放在服务器允许的导入目录中。默认根目录为项目的 `import/`，可用 `TERMINATOR_IMPORT_ROOTS` 追加目录，Windows 用分号分隔，Linux 用冒号分隔。
+
+```json
+{"source":"/srv/dat/import/report_demo","on_conflict":"reject"}
+```
+
+| 字段 | 类型 | 必选 | 说明 |
+|---|---|---|---|
+| source | string | Y | 服务器上的绝对目录路径。仅复制 markdown、html、docx、ledger 子目录，至少有一类。请使用普通目录和文件，移除链接 |
+| profile | string 或 null | N | 填已有档案的技术标识。省略或留空时归属未知，之后可确认 |
+| title | string | N | 随归属写入。未指定档案时请在确认归属时填写 |
+| on_conflict | string | N | 默认 reject，同名返回 409。rename 在重名时依次加 -2、-3 后缀 |
+
+使用返回的 `name` 查询文件。来源目录名不以 `report_` 开头时，服务端会按目录时间生成新名称。导入只复制文件，不会重新计算指标。目录时间只能用于估计，不能证明业务期间。
+
+**确认归属**　`POST /api/reports/history/{name}/adopt`。路径取历史记录的目录名。请求体中 `profile` 为必填字符串，`title` 为可选字符串，省略时为空。下例将上一份报告归入示例档案。
+
+```json
+{"profile":"demo_sales_01","title":"区域月报"}
+```
+
+成功后按档案筛选并核对标题、文件和原目录时间。目录不存在返回 404，档案无效返回 400。清单已存在时返回 409，请先重新查询。清单损坏时请联系部署方核查，切勿直接覆盖。
+
+### 3.8 运行前检查与任务找回
+
+**数据源检查**　`GET /api/profiles/{name}/source-check`。路径取档案技术标识。此操作不生成报告。响应 `ok` 只说明检查请求完成，调用方仍需核对以下结果。
+
+| 返回字段 | 类型 | 使用说明 |
+|---|---|---|
+| profile、index | string | 本次检查的档案和配置中的索引名 |
+| reachable、indexExists | boolean，后者可为 null | 前者表示服务地址可达。后者为 false 表示索引不存在，为 null 表示未检查或未能确认，请核对权限和连接 |
+| reportPeriod | string | 标题含 `{report_period}` 时按日期边界估算。空字符串表示未取得估值，以成品为准 |
+| requiredFields、missingFields、typesDeclared | string[]、string[]、boolean | 必填列、类型声明中缺失的必填列、是否声明了类型。未声明时不能凭空列表判定文件完整 |
+| llmMetrics、llmModel | string[]、string 或 null | 标记为需要模型的指标及配置的模型名。实际调用情况以任务日志为准 |
+
+**指标检查**　`GET /api/profiles/{name}/metric-check`。读取 `ok`、`checked` 和 `findings[]`。`checked` 中的 `metrics`、`referenced`、`fields` 描述检查范围。每项发现包含 `kind`、`severity`、`target`、`message`、`fix`。遇到 `blocking` 先修正引用。`check_failed` 表示预检未完成，不能据此判断可运行。
+
+**找回任务**　`GET /api/reports/jobs`。查询参数 `profile` 必填且非空，`limit` 为可选整数，默认 5，服务端限制在 1 至 20。返回 `ok` 和按创建时间倒序的 `jobs[]`。
+
+```bash
+curl -fsSG "$BASE/api/reports/jobs" \
+  --data-urlencode 'profile=demo_sales_01' --data-urlencode 'limit=5'
+```
+
+摘要含 `id`、`profile`、`status`、`progress`、`createdAt`、`finishedAt`、`outputs`、`error`。这里的 `outputs` 是文件数量。核对原任务号后用 3.2 取详情与文件清单。列表只覆盖当前进程，服务重启后先查 3.6，避免重复生成和重复计费。
+
+## 4 数据和档案
+
+### 4.1 探查表头
+
+**请求信息**　`POST /api/data/inspect`，`multipart/form-data`。表单字段 `file` 必填，文件上限 20 MiB。支持 `.xlsx`、`.xlsm`、`.xls` 和 UTF-8 CSV（可带 BOM）。Excel 取第一张表。字段名不得为空、包含空字符或去掉首尾空格后重复。
+
+```bash
+BASE=http://127.0.0.1:8010
+curl -F 'file=@sales.csv' "$BASE/api/data/inspect"
+```
+
+**响应示例**　输入 CSV 为 `region,orders` 两列，数据行为 `East,16` 和 `West,9`。
+
+```json
+{
+  "ok":true, "filename":"sales.csv", "sheets":[], "activeSheet":null, "rowSampleCount":2,
+  "fields":[{"name":"region","type":"string","sample":["East","West"]},
+            {"name":"orders","type":"number","sample":["16","9"]}]
+}
+```
+
+**响应参数**　成功时下列字段均返回。建档前请核对推断类型，例如带前导零的订单编号应保留为字符串。
+
+| 父元素 | 元素名称 | 类型 | 参数说明 | 示例 |
+|---|---|---|---|---|
+| — | ok | boolean | 读取成功 | `true` |
+| — | filename | string | 上传文件的名称 | `sales.csv` |
+| — | sheets | string[] | Excel 工作表名列表，CSV 返回空数组 | `[]` |
+| — | activeSheet | string 或 null | Excel 首张工作表名，CSV 返回 `null` | `null` |
+| — | rowSampleCount | integer | 参与探查的数据行数，不含表头，最多 20 行 | `2` |
+| — | fields | object[] | 按原表列顺序返回的字段列表 | 见上例 |
+| fields[] | name | string | 原始表头，建档时按原名提交 | `orders` |
+| fields[] | type | string | 推断为 `number`、`datetime`、`string` 或 `empty` | `number` |
+| fields[] | sample | string[] | 最多 3 个非空样例，每个保留前 40 个字符。数值也返回字符串 | `["16","9"]` |
+
+### 4.2 创建或复制档案
+
+**请求信息**　`POST /api/profiles`。未提供设计方案时，字段池默认按第一个可展示的字符串列分组，没有合适列时统计总条数。复制时只传 `from`、新名称和可选的 `title`。未知顶层字段返回 422。
+
+| 父元素 | 元素名称 | 类型 | 必选 | 参数说明 | 示例 |
+|---|---|---|---|---|---|
+| — | name | string | Y | 2 至 49 位，匹配 `^[a-z_][a-z0-9_-]{1,48}$` | `demo_sales_01` |
+| — | from | string | N | 仅复制时传已有档案标识，来源须为普通目录 | `demo_sales_template` |
+| — | title | string | N | 新建时默认使用 `name`，复制时省略则沿用原标题 | `Sales overview` |
+| — | fields | object[] | N | 省略时可建空白档案。传入时须为非空数组，不能为 `null` | 见下例 |
+| fields[] | name | string | Y | 指标使用的字段名。未传别名时与表头一致 | `region` |
+| fields[] | type | string | Y | string、keyword、text、number、integer、float、datetime、date、boolean、string_list。兼容 empty，预检和创建时转为 string | `string` |
+| fields[] | role | string | N | `display` 展示（默认）或 `calculate` 计算 | `display` |
+| fields[] | alias | string | N | 来源表头，留空时采用字段名。表头不得重复 | `区域` |
+| — | group_field | string | N | 仅自动建档时指定，须为 display 用途的 string 或 keyword 列 | `region` |
+| — | metrics | object[] | N | 按方案建档时与以下两项一起提交 | 见 4.2.1 |
+| — | chapters | object[] | N | 章节、小节、渲染器和指标引用 | 见 4.2.1 |
+| — | sections | object | N | 以小节 id 为键的内容块配置 | 见 4.2.1 |
+
+```json
+{
+  "name":"demo_sales_01", "title":"Sales overview",
+  "fields":[{"name":"region","type":"string"},
+            {"name":"orders","type":"number","role":"calculate"}],
+  "group_field":"region"
+}
+```
+
+**响应示例**　`{"ok":true,"name":"demo_sales_01","from":null}`。同名技术标识返回 409。复制档案后检查目标索引配置，复制操作不会另建数据副本。
+
+#### 4.2.1 预检并按方案建档
+
+**指标预检**　`POST /api/metrics/plan-check` 接收 `metrics` 数组。可附字段名数组 `fields` 和字段类型映射 `fieldTypes`。省略字段池时不判字段是否存在。返回 `ok`、`findings`、`metric_count`、依赖顺序 `order` 和循环提示 `cycle`。仅在 `ok=true` 时使用执行顺序。
+
+**整份方案预检**　`POST /api/profiles/plan-check` 接收下例对象。字段使用 4.2 的对象数组。每个指标至少有 `id` 和 `module`，上游依赖 `inputs` 是槽位到指标 ID 的映射。标识与引用须为非空字符串，首尾不留空格。内容块引用的指标须列入所属小节的 `metrics`。
+
+```json
+{
+  "name":"demo_branch", "title":"分馆概览",
+  "fields":[{"name":"branch","type":"string","alias":"馆舍名称"}],
+  "metrics":[{"id":"groups","module":"terms_distribution","field":"branch"}],
+  "chapters":[{"id":"c1","number":1,"title":"分馆概览","sections":[
+    {"id":"s1","title":"分馆统计","renderer":"table_section","metrics":["groups"]}
+  ]}],
+  "sections":{"s1":{"blocks":[{"type":"table","metric":"groups","rows":"items"}]}}
+}
+```
+
+**读取结果**　两项预检都不创建档案。HTTP 200 仍须检查 `ok`。失败时按 `findings[]` 的 `kind`、`where` 和 `hint` 定位问题，指标预检另含 `metric`。整份方案还返回名称、标题、字段、指标、章节和小节，以及 `metric_count`、`chapter_count`、`section_count`。
+
+**确认创建**　用户审阅后将方案提交给 `POST /api/profiles`。仅发送请求表中的字段，省略 `from`、`group_field` 和空字段池。服务端再次校验。预检不保留名称，遇到 409 时保留编辑内容并更换名称。
+
+### 4.3 查询与修改档案
+
+| 请求信息 | 请求参数 | 响应参数与注意事项 |
+|---|---|---|
+| `GET /api/profiles` | 无 | `profiles[]` 含 `name` 和 `description`，后者用于显示 |
+| `GET /api/profiles/{name}` | 路径 `name` 必填 | `name`、解析后的 `parts`、原文 `raw` 和文件名 `files`。配置了字段角色时还可返回可选分组列 `groupFields` |
+| `PUT /api/profiles/{name}/title` | `{"title":"区域月报"}` | `ok`、`title`，另有 `unchanged` 或 `written`。显示名须非空、最多 50 字，忽略大小写判重。目录和 URL 不变 |
+| `PUT /api/profiles/{name}/group-field` | `metric_id`、`old_field`、`field` 均为必填字符串 | `metric_id` 须唯一匹配一个 `terms_distribution` 指标，`old_field` 为当前列，`field` 取自 `groupFields`。返回 `ok` 和文件名数组 `written`。旧列不匹配或该档案有排队、运行中的任务时返回 409 |
+| `PUT /api/profiles/{name}` | `parts` 中放要更新的完整配置分段 | 返回 `ok`、`written`、`reloadedParts`。缺省或 `null` 分段跳过。每个提交的分段整体覆盖，修改前先读最新内容 |
+
+**改名示例**　若当前显示名为 `Sales overview`，向 `/api/profiles/demo_sales_01/title` 提交 `{"title":"Sales overview"}`，返回 `{"ok":true,"title":"Sales overview","unchanged":true}`。实际修改时返回 `written` 文件名数组。名称中不可含控制字符、`..`、`{report_period}` 或 `/ \ : * ? " < > |`。服务端会保留原有日期前后缀。
+
+**分组示例**　先读 `groupFields`。若只有 `region`，可用下面的原值请求确认无需修改。若另有 `channel`，可将 `field` 改为 `channel`。服务端会检查当前列并同步仍使用默认文案的分组小节和表头。
+
+```json
+{"metric_id":"group_distribution","old_field":"region","field":"region"}
+```
+
+原值响应为 `{"ok":true,"written":[]}`。遇到 409，先确认该档案是否还有运行中的报告，再重新读取当前列。
+
+**整段写入**　仅改标题或分组应使用专用接口。通用写入会整体覆盖提交的分段，只传 `report.title` 会丢失同段中的章节和输出配置。
+
+### 4.4 将数据写入档案索引
+
+**请求信息**　`POST /api/profiles/{name}/import`。路径参数 `name` 取 4.2 返回的技术标识。以 `multipart/form-data` 提交必填文件字段 `file`。文件不能为空，最大 100 MiB。为字段池档案准备表头包含全部所选列的 Excel 工作簿，推荐 .xlsx。探查可用 CSV，当前字段池导入器按 Excel 解析，请先转换工作簿。
+
+```bash
+curl -fsS -F 'file=@sales.xlsx' \
+  "$BASE/api/profiles/demo_sales_01/import?recreate=false"
+```
+
+**本次映射**　可在表单中追加字符串字段 `mapping`，值为 JSON 对象，例如 `{"区域":"region","订单量":"orders"}`。先按 4.6 核对必填列。仅本次使用，保存长期别名需另行确认。
+
+**重建风险**　查询参数 `recreate` 默认 `false`。普通导入按文档 ID 更新，同一文件原样重试可复用 ID。没有业务主键时，内容变化可能新增记录。传 `true` 会整份替换，请先备份并暂停对同一索引的其他写入。重建先写临时索引，零成功或有拒写行时放弃替换。转换提示仍需单独核对。
+
+| 返回字段 | 类型 | 核对方法 |
+|---|---|---|
+| ok | boolean | 调用是否完成，仍需检查失败行数 |
+| filename、index | string | 原始文件名和实际写入的索引名 |
+| total、success、failed | integer | 总行数、成功行数、失败行数。确认与预期相符再运行报告 |
+| recreated | boolean | 请求是否启用了重建选项 |
+| conversionIssues | object 或 null，可省略 | 读取 total、examples 和 message，核对无法转换的值。即使 failed 为 0，仍可能存在空值 |
+
+**响应示例**　以下索引名仅作示例，以实际返回为准。
+
+```json
+{"ok":true,"filename":"sales.xlsx","index":"demo_sales_01",
+ "total":2,"success":2,"failed":0,"recreated":false}
+```
+
+档案不存在返回 404，文件预检不通过返回 400，连接不到 Elasticsearch 返回 503。发生超时、部分失败或服务异常时先查索引，避免重复写入或重复重建。
+
+### 4.5 字段定义与变更影响
+
+先按 4.3 读取档案。响应可包含 `fields[]`、维度 `dimensions[]`、度量 `measures[]` 和可分组列 `groupFields[]`。空白档案可只传名称创建，再配置字段。
+
+**变更前查询**　`GET /api/profiles/{name}/field-impact`。查询参数 `field` 必填，`change` 默认 `delete`，改名传 `rename`，变更类型传 `retype` 并附 `newType`。字段不存在返回 404。响应包含 `field`、`change`、`currentType`、引用列表 `references[]`、总数 `count`、分组统计 `byOwner[]` 和阻碍项 `blockers[]`。先处理受影响的指标和模板。
+
+**保存字段**　`PUT /api/profiles/{name}/fields`。提交完整的非空 `fields` 数组，保留仍需使用的列及属性。下面示例假定该档案只有两列。
+
+```json
+{"fields":[
+ {"name":"region","type":"string","role":"display","required":true},
+ {"name":"orders","type":"number","role":"calculate","required":true}
+]}
+```
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| name、type | string | 列名去除首尾空格后不可重复。保留原有数值类型 number、integer 或 float，改名前先查引用 |
+| key、alias | string | 保留已有稳定标识。alias 为源文件表头 |
+| role | string | 响应中的 dimension 和 measure 表示维度和度量。字段池写入沿用 display 和 calculate |
+| required、notEmpty | boolean | 分别表示要求存在该列、要求单元格非空 |
+| format、default、sample | string | 日期格式、默认值与示例值。日期格式可用 %Y-%m-%d |
+
+响应含 `ok`、`written`、`fields` 和可选的 `renamedRefs`。有任务正在运行或配置发生冲突时返回 409。请重新读取档案并核对引用后再提交。
+
+### 4.6 填报模板、表头检查与长期别名
+
+**下载模板**　`GET /api/profiles/{name}/template`。返回 Excel 附件，首张工作表用于填报，列名优先采用别名，说明和示例不写入数据行。请在填报后按下述步骤核对文件。
+
+**检查表头**　`POST /api/profiles/{name}/import/headers`。使用 `multipart/form-data` 传必填字段 `file`，上限 100 MiB。读取 Excel 或 UTF-8 CSV 的表头和前 5 行样例。返回 `filename`、`headers`、`mapping`、`check`。`mapping.fieldLabels` 按内部名提供已配置别名的显示文本。请按当前映射核对 `mapping.required`，补齐必填列后再导入。此操作不写入索引。
+
+| 返回字段 | 核对方法 |
+|---|---|
+| mapping.rows[] | 对照 source、target、status、candidates、samples、sampleType。候选不唯一时手动指定目标列 |
+| mapping.required、mapping.missingRequired | 核对必填清单和缺失项。调整映射后按实际选择重新检查 |
+| mapping.extraColumns、mapping.unusedFields | 核对没有匹配的源列和未使用的档案字段 |
+| check.problems[] | 对照 severity、message 和 fix 处理空表、多表或表头异常。优先处理 blocking 项 |
+
+**保存长期别名**　`POST /api/profiles/{name}/field-aliases`。经用户确认后提交 `aliases` 对象。仅移除别名时传空对象和可选的 `remove` 数组。下例假定已有别名与新映射无冲突。
+
+```json
+{"aliases":{"区域":"region","订单量":"orders"},"remove":[]}
+```
+
+返回 `ok`、改动的表头 `changed[]` 和最终映射 `fieldAliases`。目标字段不存在或多个源表头指向同一字段时返回 400。变更前请核对旧映射。导入时按 4.4 再次上传工作簿。
+
+## 5 指标和台账
+
+### 5.1 模块目录与试跑
+
+`GET /api/modules` 无参数。响应 `modules[]` 中的 `name` 是模块名，`params[]` 描述参数（`key`、`type`、`desc`、`required`），`requires_llm` 表示模块是否标记为需要模型。指标 ID 标识档案中的一次配置。
+
+`output_shape`（string）说明如何解读 `output_fields`（string[]）。`declared` 表示已声明输出字段，`dynamic` 表示部分或全部字段由参数决定，`undeclared` 表示尚未声明。即使字段列表为空，也不能据此认定模块没有输出。
+
+`upstream_inputs`（string[]）列出模块需要的上游输入名。比如 `facts` 对应档案 `inputs` 中的别名，实际指标 ID 要从该映射读取。返回 `checks[].source` 时逐项读取检查配置中的 `source`。
+
+`POST /api/metrics/preview` 接收 `profile` 和 `metric`。`profile` 默认 `mock_library`，`metric.module` 必填，其余参数按模块目录填写。
+
+```json
+{"profile":"demo_sales_01","metric":{"id":"group_distribution","module":"terms_distribution","field":"region"}}
+```
+
+**响应处理**　按下表顺序判断。试跑只执行目标及必要上游，共享依赖去重。只有最后一行可用于更新真实数据。
+
+| 返回条件 | 字段类型与含义 | 接入方处理 |
+|---|---|---|
+| `requiresLLM=true` | `module`、`reason` 和范围对象 `scope` | 展示范围，按 5.1.1 获取确认 |
+| `data._error` 有值 | 结果降级或未执行，可能仍有固定统计段 | 说明原因，保留原画布内容 |
+| `mock=true` | `error` 为失败原因，`data` 为示例对象 | 标明示例，只供检查格式，保留原结果 |
+| `mock=false` 且 `data.derived=true` | `data.note` 为字符串，说明本指标不直接查询 | 通过完整分析查结果 |
+| `mock=false` 且有实际结果 | `data` 为模块结果对象 | 分组统计读取 `data.items[]`，按 `key` 和 `count` 取分组名与行数 |
+
+**响应示例**　即使分组只有两行，数量也按记录条数计算。下例的两个区域各有一条记录，`orders` 列的数值不参与计数。
+
+```json
+{"mock":false,"data":{"id":"group_distribution","total":2,"buckets":[{"key":"East","doc_count":1},{"key":"West","doc_count":1}],"items":[{"key":"East","count":1,"share_pct":50.0},{"key":"West","count":1,"share_pct":50.0}]}}
+```
+
+#### 5.1.1 确认模型试跑范围
+
+**首次请求**　`POST /api/metrics/preview`。传入档案标识与当前目标指标的完整定义，参数和提示词直接放在 `metric` 中。`inputs` 按别名映射到档案内的上游指标 ID。省略 `allowLLM` 或传布尔值 `false`。普通统计直接返回结果，目标或必要上游可能使用模型时先返回 `requiresLLM=true`。
+
+```json
+{"profile":"demo_sales_01","allowLLM":false,
+ "metric":{"id":"review","module":"topic_assessment",
+ "inputs":{"facts":"sales_facts"},"prompt":"根据以下材料评估主题：{payload}"}}
+```
+
+上例要求档案中已配置 `sales_facts`。高频场景模块 `topic_hotspots` 的单项试跑只取 `facts` 统计，不执行原因评估。校验未通过时先修正模块、缺失依赖或循环引用，不能退回整份报告替代试跑。
+
+| scope 字段 | 类型 | 说明 |
+|---|---|---|
+| profile、metricId、module | string | 本次档案、目标指标和模块 |
+| model、note | string | 模型名称和提示。先说明可能产生模型用量 |
+| llmCalls | integer | 可能使用模型的去重指标数。每个指标可能不调用或调用多次，实际以服务用量为准 |
+| items[] | object | id、module、role 和 requiresLLM。role 为 target、upstream 或 missing |
+| complete、revision | boolean、string | 范围是否完整及其版本标识，未完整时不能确认 |
+
+**确认与取消**　取消时不再发请求。用户明确同意后，按原请求提交 `allowLLM=true` 并将 `scope.revision` 原样填到顶层 `scopeRevision`。旧客户端可省略版本字段，但此时无法检测两次请求间的范围变化。收到 409 时重新获取范围并再次确认，禁止自动重试。
+
+试跑不创建报告任务、不保存草稿。切换档案、内容块或修改参数后忽略旧结果。确认只对本次生效，不能作为后续试跑的默认选项。
+
+### 5.2 向已有档案新增指标
+
+**请求信息**　`POST /api/profiles/{name}/metrics`。路径 `name` 必填。先在模块目录确认参数，再按 5.1 试跑。创建时把模块参数放进 `params`。本操作只追加指标定义，不自动生成正文块。
+
+| 父元素 | 元素名称 | 类型 | 必选 | 参数说明 | 示例 |
+|---|---|---|---|---|---|
+| — | id | string | Y | 档案内唯一，匹配 `^[a-z_][a-z0-9_-]{1,48}$` | `orders_by_region` |
+| — | module | string | Y | 模块目录中的名称 | `terms_distribution` |
+| — | params | object | N | 默认 `{}`，仅接收声明过的参数，值为字符串、数字、布尔值或其一维数组 | 见下例 |
+| params | field | string | 条件必填 | 模块声明 `field` 时须填写。已配置字段池时选用池内字段 | `region` |
+| params | size | integer | N | 本例限制最多返回的分组数 | `10` |
+
+**请求示例**　向 `/api/profiles/demo_sales_01/metrics` 提交以下对象。
+
+```json
+{"id":"orders_by_region","module":"terms_distribution","params":{"field":"region","size":10}}
+```
+
+**响应示例**　HTTP 201。`ok` 表示写入成功，`id` 用于后续引用，`written` 列出写入的文件名。
+
+```json
+{"ok":true,"id":"orders_by_region","written":["metrics.yaml"]}
+```
+
+遇到 409，检查指标重名、正在排队或运行的报告以及配置是否被修改。请求中断后先按 4.3 读取 `parts.metrics.metrics`，核对同名定义再决定是否重试。
+
+### 5.3 台账配置和试跑
+
+| 请求信息 | 入参 | 返回结构 |
+|---|---|---|
+| `GET /api/profiles/{name}/ledgers` | 档案标识 | `profile`、`count`、`ledgers[]`。每项有 `key`、`metric`、`sheets[]`；工作表含 `sheetName`、`rows` 和 `columns[]` |
+| `POST /api/profiles/{name}/ledgers/dry-run` | `config` 必填，按台账键组织。`limit` 默认 5，建议传 1 至 50 | `profile`、`limit`、`sheets[]`。逐表读 `error` 或 `header`、`rows`、`totalRows`、`truncated`。若有 `mock` 和 `mockReason`，显示模拟提示 |
+| `PUT /api/profiles/{name}/ledgers` | `ledgers` 必填。传 `replace:true` 时按完整映射替换 | `ok`、`written`、`count`。省略 `replace` 会沿用按位置补旧字段的行为 |
+
+**试跑报文**　每个台账指定一个 `metric` 和至少一张工作表，`rows` 指向指标结果数组。列 `key` 为取值路径，`label` 为表头。
+
+```json
+{"limit":5,"config":{"summary":{"metric":"group_distribution","sheets":[
+  {"sheet_name":"区域","rows":"items","columns":[{"key":"key","label":"区域"},{"key":"count","label":"数量"}]}
+]}}}
+```
+
+保存前把查询结果中的台账数组按 `key` 转为映射，逐层展开台账、工作表和列的 `options`，将 `sheetName` 转为 `sheet_name`。试跑通过后，提交 `replace:true` 和完整的 `ledgers` 映射。默认兼容模式只更新台账顶层的 `metric` 和 `sheets`，其余顶层选项沿用旧值。只提交一项可能移除其他台账。
+
+## 6 对话
+
+`POST /api/chat` 返回单个 JSON 对象，`POST /api/chat/stream` 返回 `application/x-ndjson`。两者均需部署对话服务，使用相同请求结构。
+
+`GET /api/chat/history` 按必填查询参数 `conversationId` 读取记录。标识限 1 至 120 个英文字母、数字、点、下划线或短横线。响应含 `conversationId` 和 `messages[]`。用户消息读 `text`，助手回复读 `content`，两者均含 `role` 和 `at`。无记录时返回空数组，无效标识返回 400。
+
+| 父元素 | 元素名称 | 类型 | 必选 | 参数说明 | 示例 |
+|---|---|---|---|---|---|
+| — | conversationId | string | Y | 接入方生成的非空会话标识，同一轮次序列复用，不同用户或新会话应更换 | `demo-thread-01` |
+| — | text | string | Y | 非空问题 | `这份报告有哪些章节？` |
+| — | profile | string | N | 工具查询的档案标识 | `demo_sales_01` |
+| — | context | object | N | 可传当前章节与选中内容块，只传必要字段 | `{"sectionId":"group_summary"}` |
+
+**请求示例**　`context` 仅附带本次提问需要的信息。切换用户或档案时，建议生成新的 `conversationId`，避免把上一轮内容带入当前对话。
+
+```json
+{
+  "conversationId":"demo-thread-01", "profile":"demo_sales_01",
+  "text":"这份报告有哪些章节？",
+  "context":{"sectionId":"group_summary","sectionTitle":"按region统计","metricCount":1}
+}
+```
+
+**普通响应示例**　`model`、`thinking_level` 允许为 `null`。若返回 `model_fallback=true`，仅当 `requested_model` 存在且非空时，才可据此对照实际模型。
+
+```json
+{"conversationId":"demo-thread-01","content":"报告包含数据概览。","toolsUsed":["get_report_structure"],"model":"demo-model","thinking_level":null}
+```
+
+**流式交互**　代理应关闭响应缓冲。前端可逐段显示内容，只有收到成功结束事件才将回复标记为完整。
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as 业务前端
+    participant B as 接入方服务
+    participant D as DAT 接口
+    U->>B: 提交问题和当前档案
+    B->>D: POST /api/chat/stream
+    D-->>B: HTTP 200 + NDJSON
+    loop 逐行解析事件
+        D-->>B: tool 或 delta
+        B-->>U: 更新进度或追加文字
+    end
+    alt 收到 done 为 true
+        D-->>B: content 和 toolsUsed
+        B-->>U: 用完整回复替换临时文本
+    else 收到 error 或提前断流
+        B-->>U: 标记本次回复未完成
+    end
+```
+
+**图 3　流式问答与终态处理**
+
+**流式响应示意**　每行一个 JSON 对象，按换行拆分。一次网络读取可能只有半行，也可能包含多行。
+
+```jsonl
+{"tool":"get_report_structure","stepId":"s1","stepState":"running"}
+{"tool":"get_report_structure","stepId":"s1","stepState":"done","stepMs":18}
+{"delta":"报告包含"}
+{"delta":"数据概览。"}
+{"done":true,"content":"报告包含数据概览。","toolsUsed":["get_report_structure"],"model":"demo-model","thinking_level":null}
+```
+
+| 事件字段 | 类型 | 接入方处理 |
+|---|---|---|
+| `tool` | string | 显示工具调用进度，可出现多次或不出现 |
+| `stepId`、`stepState` | string | 同一轮按步骤 ID 更新。状态为 running、done 或 failed。校验被拒也会失败 |
+| `stepMs`、`stepError` | number、string | 可选的耗时（毫秒）和失败原因 |
+| `toolSteps` | object[] | 结束事件可携带步骤列表，每项含 id、tool、state |
+| `delta` | string | 按到达顺序追加到当前回复 |
+| `done`、`content` | boolean、string | `done=true` 时以 `content` 为最终全文，避免追加两次 |
+| `toolsUsed` | string[] | 成功时记录实际工具名单，失败事件中也可能出现 |
+| `error` | string | 终止本轮，展示失败原因。即使 HTTP 状态为 200 也要处理此事件 |
+
+主动停止时中断流式请求并保留已显示的内容。上一轮仍在收尾时，同一会话可能收到包含 409 的错误事件。等待收尾后再发送，先核对已收到的提案。步骤完成不代表提案已经保存。
+
+### 6.1 审阅 AI 草稿提案
+
+工具事件可带 stepId、stepState（running、done、failed）、stepMs、stepTarget、stepSummary 和 stepError。按轮次和 stepId 合并事件，停止时只标记未结束的步骤。draftOp.stepId 可关联提案与工具，工具完成不代表提案已应用。
+
+context.draftReceipts 可传最近 30 条操作回执。每条含 id、kind、targetId、source（ai 或 manual）、status（待审、已应用、已拒绝、已撤销或无变化），可带 title。以当前草稿的对象 ID 为准，不按同名推断来源。
+
+需要编辑建议时使用 `POST /api/chat/stream`。同一会话一次只发送一条请求。每轮在 `context` 中附上 `draftDirty` 和 `draftChapters`。章节和小节使用稳定的 `id`、`title`，小节的 `blocks` 只传数量。显式空数组代表空草稿。不要在上下文中附带原始明细和凭据。
+
+```json
+{"conversationId":"demo-edit-01","profile":"demo_sales_01",
+ "text":"把区域分布改名为各区订单量",
+ "context":{"draftDirty":true,"draftChapters":[
+  {"id":"overview","title":"概览","sections":[
+   {"id":"region","title":"区域分布","blocks":1}]}]}}
+```
+
+**提案事件示例**　流中出现 `draftOp` 时先展示待审项。`done` 表示回复结束，草稿是否生效、配置是否写入分别由接受操作和保存回执确认。
+
+```json
+{"draftOp":{"kind":"renameNode","targetType":"section",
+ "chapterId":"overview","sectionId":"region","key":"sec:overview:region",
+ "title":"各区订单量","summary":"将区域分布改为各区订单量"}}
+```
+
+| kind | 目标与主要字段 | 审阅要点 |
+|---|---|---|
+| renameNode | key、title | 章节键为 ch:章节ID，小节键为 sec:章节ID:小节ID。当前标题变化时保留手改 |
+| addChapter、addSection | title，新增小节还需 chapterId | 独立分配新标识，逐项核对父章节和顺序 |
+| deleteChapter、deleteSection | chapterId，删除小节还需 sectionId | 确认影响范围。目标或内容已变化时重新审阅 |
+| addBlock | sectionId、blockType、metric、title | 核对目标小节和指标，接受时不自动生成报告 |
+| moveSection | chapterId、sectionId、position | 核对所属章节和目标位置 |
+| moveBlock、duplicateBlock | sectionId、blockIndex | 块序号从 1 开始。移动另含目标位置 position |
+| updateBlock | sectionId、blockIndex、metric、patch | 核对新指标和配置差异。换绑后重新取数 |
+| ledgerProposal | ledgerKey、config、isNew | 在台账中独立审阅和保存 |
+| profilePlan | plan、summary | 展示待审方案。按 4.2.1 确认创建后再打开 |
+
+接入方应隔离会话、档案和草稿，忽略已切换档案的迟到事件。流中断后核对已有待审项，避免重复应用。全部接受时顺序计算，任一冲突均不提交该批。遇到手改或其他轮次阻隔，先逐步撤销或仅拒绝待审项，不要覆盖较新的编辑。保存方法见 4.3。
+
+## 7 运维接口
+
+| 请求信息 | 请求参数 | 响应参数 |
+|---|---|---|
+| `GET /api/health` | 无 | `ok`、`version`、`repo`（服务端路径）、`profiles`（档案目录是否存在）。另行确认数据源和模型可用性 |
+| `GET /api/settings` | 无 | `settings` 为配置项，`groups` 为分组，`effective` 反映部分运行值。敏感项只用脱敏提示 |
+| `PUT /api/settings` | `{"settings":{"LLM_TIMEOUT_SECONDS":"120"}}` | 管理端写入并触发重载，返回 `ok`、`written`（数量）、`applied`（提交的键名）。调用后读回实际生效值 |
+| `POST /api/settings/test-connection` | `kind` 为 `es` 或 `model`，可传 `settings` 临时覆盖配置 | 返回 `ok`、`kind`、`message`，成功时含 `latency_ms`。`es` 检查端口可达性，`model` 实际发起一次请求。测试不写盘 |
+
+只读写 `groups` 列出的选项。已有模型密钥时，测试或保存新模型地址须同时提供该地址的密钥。
+
+## 8 异常处理与验收
+
+| HTTP 或业务信号 | 接入方处理 |
+|---|---|
+| 400 | 读取 `detail`，修正业务参数、字段名或文件格式。例 `{"detail":"显示名不能为空"}` |
+| 404 | 区分档案不存在、没有已完成的成品、任务号失效或文件已移除。例 `{"detail":"job 不存在"}` |
+| 409 | 名称占用或分组更新冲突。重新读取档案并确认当前状态后再操作 |
+| 422 | 请求结构不符，按 `detail[].loc` 定位字段，读取 `msg` 和 `type` |
+| 500 / 502 / 503 / 504 | 记录时间、接口和任务号。写入失败先读回；普通对话依次检查上游错误、服务可用性和超时 |
+| 200 且业务未完成 | 检查 `mock`、`stale`、逐表 `error`、任务 `status` 或流式结束事件。避免重复提交已受理的任务 |
+
+联调验收至少覆盖一次从 `jobId` 到实际文件的取回、一次未知任务号、一次模拟回退识别。接入在线预览时检查浏览器中可见的文件内容。接入配置写入时，只用隔离测试档案，重新读取并核对未编辑字段。

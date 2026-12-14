@@ -1,0 +1,147 @@
+# issue #193：4 个新兼容模块的真实运行测试。
+# 参数都用 mock_library_loans 里真实存在的字段：
+#   book_category / book_subcategory / branch_name / district_name (keyword)
+#   loan_date / loan_time (date)
+#   overdue_type / reader_type / solve_label (keyword)
+metrics:
+  # region_month：最新月份下，品类 × 地区 的两层分布
+  - id: c193_province_month
+    module: region_month
+    title: 各品类在地区上的当月分布
+    category_field: book_category
+    province_field: branch_name
+    field: loan_date
+    outer_size: 10
+    inner_size: 40
+    province_top: 3
+
+  # subcategory_series（实现文件名 subcategory_month_series）：按月 × 分类的时间序列
+  - id: c193_l2_series
+    module: subcategory_series
+    title: 分类月度走势
+    field: loan_date
+    group_field: reader_type
+    calendar_interval: month
+    group_size: 20
+
+  # group_share：一级分组内的主题占比，带排除项与示例
+  - id: c193_group_share
+    module: group_share
+    title: 各品类下的逾期类型占比
+    level1_field: book_category
+    theme_field: overdue_type
+    example_field: loan_content
+    outer_size: 10
+    inner_size: 50
+    top_n: 3
+    top_share_n: 3
+    example_limit: 60
+
+  # 上游 A：分馆借阅量（terms 聚合）—— 给 province_flags 的 count / field 模式用
+  - id: c193_branch_terms
+    module: terms_distribution
+    title: 分馆借阅量
+    field: branch_name
+    size: 40
+
+  # upstream 的顶层键与 terms_distribution 的输出对齐（items / total）
+  - id: c193_overdue_type
+    module: terms_distribution
+    title: 逾期类型分布
+    field: overdue_type
+    size: 20
+
+  # 上游 B：分馆 × 逾期类型（terms_nested，子聚合名 by_value）—— 给 share 模式用
+  - id: c193_branch_overdue
+    module: terms_nested
+    title: 分馆逾期类型交叉
+    field: branch_name
+    size: 40
+    sub_agg:
+      type: terms
+      field: overdue_type
+      size: 5
+    sub_agg_name: by_value
+    scope: all
+
+  # region_flags：不查 ES，全部来自上面两个上游 + checks 声明
+  - id: c193_province_flags
+    module: region_flags
+    title: 分馆口径检查（阈值标记）
+    top_n: 3
+    inputs:
+      volume: c193_branch_terms
+      overdue: c193_branch_overdue
+    checks:
+    # count 模式：直接拿上游每行的 count，低于 300 的标出来
+    - name: low_volume
+      source: volume
+      mode: count
+      threshold: 300
+      direction: below
+    # field 模式：上游行里没有 per_capita 字段 → 整组应判为空（不猜、不填 0）
+    - name: per_capita
+      source: volume
+      mode: field
+      value_field: per_capita
+    # share 模式：从 by_value 子桶里取「未超期」在分馆内的占比。
+    # 实测区间是 63.41%~72.46%，所以阈值取 70 —— 让「有标记」和「没标记」两种
+    # 结果都真的出现过一次，而不是靠 0 个标记反推「应该是对的」。
+    - name: timely_share
+      source: overdue
+      mode: share
+      sub_name: by_value
+      sub_key: 未超期
+      threshold: 70
+      direction: below
+    # direction: above 也要有一次命中，否则这条分支从未被执行过
+    - name: high_volume
+      source: volume
+      mode: count
+      threshold: 320
+      direction: above
+
+  # multidimensional_breakdown：四维交叉（品类 × 地区 × 时段 × 月）
+  - id: c193_cross_four
+    module: multidimensional_breakdown
+    title: 品类地区时段月度四维交叉
+    category_field: book_category
+    province_field: branch_name
+    slot_field: reader_type
+    month_field: loan_date
+    calendar_interval: month
+    category_size: 10
+    province_size: 40
+    slot_size: 10
+    month_size: 24
+    top_province_n: 3
+  # #193 最后一种模块的验证指标：把两个上游压平成一段正文。
+  # `verify_terms` 故意不配 —— 主线没有移植 terminology_check，
+  # 那条路径要验的是「配了也能安全降级」。
+  - id: c193_chapter_summary
+    module: chapter_summary
+    chapter_id: demo
+    max_chars: 300
+    min_numbers: 3
+    max_depth: 3
+    inner_limit: 2
+    nested_rows: true
+    row_keys: [key, count, share_pct, by_value]
+    display_units:
+      count: 单
+      doc_count: 单
+    inputs:
+      分馆借阅: c193_branch_terms
+      分馆逾期: c193_branch_overdue
+    # `buckets` 是 `_SKIP_KEYS` 里的名字 —— pick 它等于把整个上游压成空 {}
+    # （实测 payload 只剩「分馆借阅」，LLM 回答「未提供逾期类型数据」）。
+    # `items` 是摊平后的形状：{key, count, by_value_未超期, ...}，正好被 _list_text 吃。
+    pick:
+      分馆借阅: [items]
+      分馆逾期: [items]
+    prompt: |-
+      你是图书馆运营分析人员。下面是分馆借阅与逾期数据（JSON）。
+      请写一段 120 至 200 字的中文核心发现，一段到底，不分点。
+      必须写清：①借阅量靠前的分馆及其借阅量和占比；②逾期类型的分布。
+      只用给定数据，不推测原因、不编造数字。
+      数据：{payload}

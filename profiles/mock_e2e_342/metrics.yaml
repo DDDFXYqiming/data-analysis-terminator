@@ -1,0 +1,60 @@
+# #342 端到端验收（虚构）。
+#
+# 两个指标都用 issue 里给的虚构样例当上游行，**故意不查 ES** ——
+# 验的是「模块算得对不对」，不掺索引和环境的影响。
+metrics:
+# issue 原样样例：粗率甲 86% > 乙 64%，标准化后甲 70% < 乙 80%（排序反转）
+- id: e2e_std_ontime
+  module: direct_standardization
+  group_field: store
+  stratum_field: stratum
+  success_field: successes
+  denominator_field: denominator
+  weights:
+    简单单: 0.5
+    复杂单: 0.5
+  rows:
+  - store: 甲
+    stratum: 简单单
+    successes: 81
+    denominator: 90
+  - store: 甲
+    stratum: 复杂单
+    successes: 5
+    denominator: 10
+  - store: 乙
+    stratum: 简单单
+    successes: 10
+    denominator: 10
+  - store: 乙
+    stratum: 复杂单
+    successes: 54
+    denominator: 90
+
+# 对照组：结构一致时粗率与标准化率同序，不该报反转
+- id: e2e_std_flat
+  module: direct_standardization
+  group_field: store
+  stratum_field: stratum
+  success_field: successes
+  denominator_field: denominator
+  weights:
+    简单单: 0.5
+    复杂单: 0.5
+  rows:
+  - store: 甲
+    stratum: 简单单
+    successes: 90
+    denominator: 100
+  - store: 甲
+    stratum: 复杂单
+    successes: 90
+    denominator: 100
+  - store: 乙
+    stratum: 简单单
+    successes: 10
+    denominator: 100
+  - store: 乙
+    stratum: 复杂单
+    successes: 10
+    denominator: 100

@@ -1,0 +1,131 @@
+# 运行与配置指南
+
+准备 Python 3.10+ 和 Elasticsearch 8.x（ES）。在仓库根目录执行 `python -m pip install -e .`。
+指标与渲染见[技术与维护](architecture.md)。请求和响应格式见[对接方接口规范](integration.md)。
+
+## 1. 命令行与服务启动
+
+用 `terminator <命令>` 或 `python -m terminator <命令>` 运行。用 `terminator <命令> --help` 查看[参数](../src/terminator/cli/commands.py)。
+
+| 命令 | 用途 | 可选参数 |
+|---|---|---|
+| `import --input <路径>` | 将 Excel 文件或目录导入 ES | `--profile`、`--recreate-index` |
+| `report` | 用已有索引重出报告 | `--profile`、`--start-date`、`--end-date`、`--no-timestamp` |
+| `run --input <路径>` | 导入后生成报告 | `--profile`、`--start-date`、`--end-date`、`--recreate-index` |
+| `watch` | 递归扫描、导入、生成并按配置推送 | `--scan-dir`、`--interval`、`--state-file`、`--log-dir`、`--once`、`--recreate-index` |
+
+日期按 `YYYY-MM-DD` 传入，起止日都计入。CLI 接收字符串，请先校验日期。`report` 和 `run` 默认写入项目的 `outputs/report_YYYYMMDD_HHMMSS/`，`report --no-timestamp` 直接写入 `outputs/`。同一批数据改版后运行 `report` 即可。日志默认在当前工作目录的 `logs/terminator.log`。
+
+### 启动网页和对话服务
+
+各进程分开启动。先在项目环境执行 `python -m pip install fastapi uvicorn python-multipart ruamel.yaml`。
+
+| 服务 | 工作目录 | 启动方式 |
+|---|---|---|
+| [API](../src/terminator/api/app.py) | 仓库根目录 | `python -m uvicorn terminator.api.app:app --port 8010`。用 `GET /api/health` 核对版本和档案目录 |
+| [网页](../web/package.json) | `web/` | 首次执行 `pnpm install`。开发用 `pnpm dev`，部署时先 `pnpm build` 再 `pnpm serve` |
+| [对话服务](../tools/pi-sidecar/server.mjs) | `tools/pi-sidecar/` | 需要网页问答时执行 `npm install` 和 `node server.mjs`。默认端口 `8791`，健康检查用 `GET /health` |
+
+[网页开发服务器](../web/vite.config.ts)和[静态服务器](../scripts/serve_dist.mjs)默认监听 `5180`，把 `/api` 转发到 `8010`。
+
+- `POST /api/reports/run` 返回 `jobId`。用 `GET /api/reports/jobs/{job_id}` 查看 `logs` 和 `outputs`。任务记录随 API 进程退出而丢失。
+- 网页报告的 ES 前置探测只检查 TCP 连接。探测失败会用示例数据生成文件，章节叙事仍可能调用模型。探测通过后，认证、索引或查询错误仍可能导致任务失败。交付前核对任务日志和数据来源。
+- `GET /api/reports/preview` 返回 `mock` 和 `mock_reason`，加 `refresh=true` 可跳过指标缓存。真实预览缺失的块数据保留为空。单指标试跑另有自己的 `mock` 标记。
+
+## 2. Python SDK
+
+`terminator.profiles()` 跳过名称以 `.` 或 `_` 开头的目录。已知名称的下划线档案可用 `open_profile(name)` 直接打开。先按[借阅示例](architecture.md#1-配置一份-profile)建档并导入数据，再运行以下代码。每次选择独立输出目录。
+
+```python
+from pathlib import Path
+import terminator
+
+with terminator.open_profile("demo_loans") as profile:
+    print(profile.preview_metric("by_kind"))
+    job = profile.start_report(Path("outputs/demo_loans_sdk_001"))
+try:
+    outputs = job.wait(timeout=60)
+except TimeoutError:
+    outputs = job.wait()
+for key, path in outputs.items():
+    print(key, path)
+```
+
+- [指标试跑](../src/terminator/analysis/metrics/execution.py)执行目标指标及其依赖，返回结果字典。遇到标有 `REQUIRES_LLM` 的目标或依赖时会抛出 `AnalysisError`。未标记的模块仍可能调用模型。只需统计时可选 `count_total` 或 `terms_distribution`。
+- `profile.analyze()` 返回 `ReportData`，不写文件。`profile.generate_report(output_dir)` 同步写报告。两者和 `start_report()` 均接受 `start_date`、`end_date`。
+- [SDK](../src/terminator/sdk.py) 在当前进程内串行执行后台报告。`start_report()` 返回 `ReportJob`，退出 `with` 后任务继续。进程重启后任务丢失。
+- 用 `job.done()` 轮询。`job.status` 依次为 `queued`、`running`，最终为 `succeeded` 或 `failed`。`wait()` 与同步生成均返回 `dict[str, Path]`。
+- 等待超时抛出 `TimeoutError`，任务继续，可再次 `wait()`。生成失败时 `wait()` 抛出 `AnalysisError`。
+- `open_profile(name, settings=...)` 可传入 `Settings` 配置本次 ES 和章节叙事客户端。自行读取全局模型配置的指标仍沿用进程设置。
+
+## 3. 环境变量
+
+[Settings](../src/terminator/config/settings.py) 按字段取值，优先级从高到低为构造参数、进程环境、项目 `.env`、上级目录 `.env`、代码默认值。
+`PUT /api/settings` 仅接受设置页列出的键。已有密钥时，更换模型地址需同时提交新地址对应的密钥。校验通过后写入项目 `.env`，重载当前 API 进程的设置并重置模型客户端。用 `GET /api/settings` 的 `effective` 核对模型配置。单独运行的监听器需重启。
+
+| 配置项 | 取值与作用范围 |
+|---|---|
+| `REPORT_PROFILE` | [档案加载器](../src/terminator/config/profile.py)依次取 `--profile` 目录、进程环境、内置默认目录。`watch` 用进程环境指定档案 |
+| `TERMINATOR_PROFILES_DIR` | SDK 优先用进程指定的根目录，否则选包内 `profiles/`，不存在时用仓库 `profiles/`。选定目录后找不到档案会报错。API 固定使用仓库 `profiles/` |
+| `ES_URL`、`ES_VERIFY_CERTS` | 客户端读 `Settings`，默认 `http://localhost:9200`，证书校验默认开启。网页[前置探测](../src/terminator/api/modules.py)也使用同一份 `Settings` 中的 `es_url` |
+| `ES_USERNAME`、`ES_USER`、`ES_PASSWORD` | 用户名优先取 `ES_USERNAME`，兼容 `ES_USER`。用户名和密码齐全时启用基本认证 |
+| `ES_INDEX` | 导入和分析优先取档案 `data.yaml` 的 `es_index`，缺省时用 `ES_INDEX` |
+| `OUTPUTS_DIR` | 监听报告根目录，默认 `outputs`。手动命令和网页报告使用项目 `outputs/` |
+| `WATCH_SCAN_DIR`、`WATCH_STATE_FILE`、`WATCH_LOG_DIR` | 直接读进程环境。`--scan-dir`、`--state-file`、`--log-dir` 分别覆盖对应值 |
+| `PI_SIDECAR_URL`、`PI_SIDECAR_PORT`、`PI_SIDECAR_API` | API 用第一个变量定位对话服务。后两个变量设置对话服务的监听端口和回调 API 地址 |
+
+## 4. 模型与提示词
+
+[报告客户端](../src/terminator/llm_client.py)在 `LLM_BASE_URL` 和 `LLM_API_KEY` 都有值时启用。基础地址保留服务要求的版本前缀，去掉末尾斜杠。`LLM_MODEL` 填服务支持的模型 ID。
+
+| `LLM_PROTOCOL` | 自动追加的路径 | 默认认证头 |
+|---|---|---|
+| `openai-chat`（默认，未知值也走此协议） | `/chat/completions` | `Authorization`（Bearer） |
+| `openai-responses` | `/responses` | `Authorization`（Bearer） |
+| `anthropic-messages` | `/messages` | `x-api-key` 和 `anthropic-version` |
+
+- `LLM_AUTH_TYPE` 默认 `bearer`。网关要求专用认证时设为 `x-server-param`，优先使用 `X-Server-Param` 头。
+- `LLM_TIMEOUT_SECONDS` 默认 120 秒，分别约束连接和读写。超时或传输异常会重试一次。`LLM_STREAM` 默认关闭，仅 `openai-chat` 支持 SSE，按 `delta.content` 拼接正文。
+- `openai-chat` 可用 `LLM_REASONING_EFFORT` 指定推理档位。未指定档位和模板参数时，`LLM_DISABLE_THINKING=true` 默认传入 `enable_thinking=false`。
+- [章节叙事](../src/terminator/narrative/builder.py)从 `narrative.yaml` 读取 `prompt_path`。`fields` 填 `ReportData` 顶层属性名，新增指标 ID 不会自动变成同名属性。`extra_narratives` 的 ID 以章 ID 开头，`for_each` 可遍历顶层字典属性。
+- `llm.max_attempts` 默认 3 轮，`llm.retry_payload_variants` 默认每轮 2 种。第一种显式关闭思考，第二种省略模板参数，这项差异仅对 `openai-chat` 生效。`llm.validator` 可指定校验脚本。
+- 提示词为空、模型不可用或重试耗尽时读取 `fallback_path`，读取失败则返回空串。路径相对档案目录。指标自己的提示词和兜底由各模块处理。
+- 网页问答经对话服务转发。API 随请求传入模型 ID 和推理档位。日志可能包含提示词、原始数据和模型回复，分享前先脱敏。
+
+## 5. 导入、监听与推送
+
+[导入器](../src/terminator/data/importer.py)按 `data.yaml` 的 `identity_fields` 顺序取值并计算摘要作为 `_id`。未指定或有任一键缺失时使用整行内容摘要。批次内相同键按出现次序加后缀。同一文件原样重试可更新同一批记录，修改无主键行的内容可能新增记录。
+
+**`--recreate-index` 会整份替换。** 先备份，暂停同一索引的其他写入。重建先写临时索引，零成功或存在拒写行时不替换。已有索引在副本核对完成后才进入替换阶段。若恢复未完成，保留副本并按日志核查，切勿直接重试。`watch` 对每个待导入文件分别执行，需要保留历史数据时请省略该选项。
+
+[常规查询](../src/terminator/agent_core.py)同时应用日期范围和 `data.yaml` 的 `target_month`。`scope: all` 使用全索引查询。`terms_distribution.size` 控制分组桶数，ES 查询顶层的 `size` 控制单批文档数。全量明细可用 `__scroll__` 分页。
+[日期窗口](../src/terminator/analysis/metrics/standalone/configurable_daily_common.py)依次取 `report_date`、查询起日、明细最新日。`window_days` 控制当期和前期长度，`cumulative_start_date` 指定累计起点。
+
+1. [监听器](../src/terminator/watchers/final_output_watcher.py)在 `WATCH_SCAN_DIR` 下递归查找进程变量 `WATCH_FILENAME` 指定的文件，默认 `final.xlsx`。CLI 的 `--interval` 默认 600 秒，会覆盖 `WATCH_INTERVAL`。`--once` 只扫一轮，仍会导入和推送。
+2. 监听器按绝对路径、大小和修改时间去重。手动导入跳过这项检查。状态文件和日志默认为 `logs/watcher_state.json` 和 `logs/terminator_watcher.log`，相对路径从 `OUTPUTS_DIR` 的父目录起算。
+3. 监听导入有失败行时跳过生成和推送。导入或生成失败的文件下轮重试。手动 `run` 收到部分失败结果后仍会生成报告。
+4. 只有 `watch` 自动[推送](../src/terminator/upload/pipeline.py)。`UPLOAD_REPORT_ENABLED` 默认关闭，设为 `true` 才启用。缺少 `SFTP_HOST` 或没有 HTML 时跳过推送。
+5. [打包器](../src/terminator/upload/packer.py)选取本次首份 HTML，默认不附加工作簿。如需附件，设置 `SFTP_TRACE_GLOB` 或 `SFTP_STATS_GLOB`，每项只取输入目录中按名称排序的首个匹配文件。Word 和台账留在本地。
+6. 用 `SFTP_USER`、`SFTP_PASSWORD` 登录，`SFTP_PORT` 默认 `22`。`SFTP_FILENAME_PREFIX` 默认为 `report`。在 `SFTP_UPLOAD_DIR` 中查找推送当天的最大序号，加一后用于 [ZIP 文件名](../src/terminator/upload/naming.py)，从 `001` 起。
+7. [上传器](../src/terminator/upload/sftp_uploader.py)先写带 `.sftptempfile` 后缀的文件，完成后改为正式名。**推送失败仍标记为已处理。** 本地报告保留，后续扫描不会自动补推。
+
+## 6. 本机邮件订阅
+
+[订阅服务](../src/terminator/subscriptions.py)默认关闭，独立于编辑器和 `watch`。它按档案原有范围重新生成报告，把 SDK 返回的全部产物作为附件发送。不会导入数据或切换账期。先核对正式报告的内容，再为每份档案指定允许接收全部附件的邮箱。
+
+在仓库外创建仅管理员可读写的 `mail.yaml`。示例指向不向外转发的本机测试接收器。
+
+```yaml
+enabled: false
+host: 127.0.0.1
+port: 8125
+sender: reports@example.test
+recipients:
+  mock_library: [reader@example.test]
+```
+
+- 准备好接收器后改为 `enabled: true`，执行 `python -m terminator.subscriptions --config /path/to/mail.yaml`。仅 `127.0.0.1` 走明文且不登录。远端需 STARTTLS 和可信证书，默认端口 587，需要登录时由进程环境提供 `DAT_SMTP_USER` 和 `DAT_SMTP_PASSWORD`。
+- 打开[本机管理页](http://127.0.0.1:8176/)，可用 `--port` 改端口。仅供可信单用户电脑使用，本机其他用户也可操作，勿转发。每份配置只开一个进程，改配置后按 Ctrl+C 等任务结束再重启。
+- 选择档案和邮箱，按本机时间每天、周一至周五或每周指定日执行。同一订阅同一分钟最多自动执行一次，创建或恢复恰逢目标分钟也可能触发。关闭页面不影响调度，停机不补跑。
+- 暂停后仍可手动发送。执行或排队期间需等任务结束再操作。退订保留历史。页面显示最近 50 次运行，耗时包括排队。“已交给邮件服务器”仅表示 SMTP 接受，失败或中断后先核实再重发。
+- 配置旁的 `mail.subscriptions/` 保存订阅、运行记录及 `reports/` 下的报告副本。限制访问权限，按需清理过期副本。

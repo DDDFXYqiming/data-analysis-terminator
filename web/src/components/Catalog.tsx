@@ -1,0 +1,599 @@
+import { useEffect, useMemo, useState } from "react";
+import { Alert, Button, Empty, Input, Radio, Spin, Tooltip } from "antd";
+import { CloseCircleOutlined, SearchOutlined } from "@ant-design/icons";
+import type { ModuleSchema, ParamSpec, Section } from "../types";
+import {
+  moduleRestriction,
+  requiredParam,
+  usableModule,
+  DISPLAY_LABELS,
+  DISPLAY_ORDER,
+  PURPOSE_HINTS,
+  PURPOSE_LABELS,
+  PURPOSE_ORDER,
+  SEARCH_SYNONYMS,
+  actualInputs,
+  aliasOf,
+  buildInfo,
+  downstreamOf,
+  type DisplayForm,
+  type ModuleInfo,
+  type Purpose,
+} from "../catalogInfo";
+import { HintIcon } from "./HintIcon";
+import type { FieldDef } from "./FieldsTab";
+import { AreaChartOutlined, PieChartOutlined, AlertOutlined, EditOutlined, FilterOutlined } from "@ant-design/icons";
+
+const tasks = [
+  ["trend", "看趋势", "按时间看变化，对比两个时段", AreaChartOutlined],
+  ["distribution", "看分布", "统计总量、分组和占比", PieChartOutlined],
+  ["anomaly", "找异常", "定位波动、重复和超时", AlertOutlined],
+  ["narrative", "写结论", "整理发现，生成摘要与建议", EditOutlined],
+] as const;
+const starters = new Set(["count_total", "terms_distribution", "date_histogram", "date_range", "monthly_comparison", "period_summary"]);
+const typeNames: Record<string, string> = {
+  string: "文本", integer: "整数", number: "数值", boolean: "是或否",
+  enum: "选项", array: "列表", object: "组合条件", any: "按用途填写",
+};
+
+function profileTerms(fields: FieldDef[], sections: Section[], definitions: Record<string, Record<string, unknown>>) {
+  const terms = new Map<string, Set<string>>();
+  const aliases = new Map(fields.map(f => [f.name, f.alias]));
+  for (const [id, def] of Object.entries(definitions)) {
+    if (typeof def.module !== "string") continue;
+    const keys = terms.get(def.module) ?? new Set<string>();
+    terms.set(def.module, keys);
+    keys.add(id);
+    if (typeof def.title === "string") keys.add(def.title);
+    for (const [key, value] of Object.entries(def)) {
+      if (!/(^|_)fields?$/.test(key)) continue;
+      for (const field of Array.isArray(value) ? value : [value]) {
+        if (typeof field !== "string") continue;
+        keys.add(field);
+        const alias = aliases.get(field);
+        if (alias) keys.add(alias);
+      }
+    }
+  }
+  for (const section of sections) {
+    for (const id of section.metrics) {
+      const name = definitions[id]?.module;
+      if (typeof name === "string") terms.get(name)?.add(section.title);
+    }
+    for (const block of section.blocks) {
+      const name = definitions[block.metric]?.module;
+      if (typeof name !== "string") continue;
+      const keys = terms.get(name);
+      keys?.add(section.title);
+      if (typeof block.config.title === "string") keys?.add(block.config.title);
+    }
+  }
+  return terms;
+}
+
+type ModelFilter = "any" | "no-llm" | "llm";
+type ParamsFilter = "any" | "has" | "none";
+
+type DependencyFilter = "any" | "standalone" | "upstream";
+
+const MODEL_OPTIONS: { value: ModelFilter; label: string }[] = [
+  { value: "any", label: "不限" },
+  { value: "no-llm", label: "无需 AI 模型" },
+  { value: "llm", label: "需要 AI 模型" },
+];
+
+const PARAMS_OPTIONS: { value: ParamsFilter; label: string }[] = [
+  { value: "any", label: "不限" },
+  { value: "has", label: "有" },
+  { value: "none", label: "无" },
+];
+
+const DEPENDENCY_OPTIONS: { value: DependencyFilter; label: string }[] = [
+  { value: "any", label: "不限" },
+  { value: "standalone", label: "可直接用" },
+  { value: "upstream", label: "需上游" },
+];
+
+function ParamRow({ p }: { p: ParamSpec }) {
+  return (
+    <tr>
+      <td className="param-key">
+        <code>{p.key}</code>
+      </td>
+      <td className="param-type">{typeNames[p.type] || "按用途填写"}</td>
+      <td className="param-req">
+        {requiredParam(p) ? (
+          <span className="pill pill-required">必填</span>
+        ) : (
+          <span className="pill">可选</span>
+        )}
+      </td>
+      <td className="param-desc">
+        {p.desc}
+      </td>
+    </tr>
+  );
+}
+
+function MultiToggle<T extends string>({
+  label,
+  hint,
+  options,
+  selected,
+  onToggle,
+  render,
+}: {
+  label: string;
+  hint: string;
+  options: T[];
+  selected: T[];
+  onToggle: (value: T) => void;
+  render: (value: T) => string;
+}) {
+  if (!options.length) return null;
+  return (
+    <div className="catalog-filter-group" role="group" aria-label={label}>
+      <span className="catalog-filter-label">
+        {label}
+        <HintIcon text={hint} />
+      </span>
+      <div className="catalog-multi">
+        {options.map((value) => (
+          <button
+            type="button"
+            key={value}
+            aria-pressed={selected.includes(value)}
+            onClick={() => onToggle(value)}
+          >
+            {render(value)}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export default function Catalog({
+  modules,
+  profile,
+  definitions = {},
+  title,
+  sections,
+  fields,
+  status,
+  onRetry,
+  onCreate,
+  onQuote,
+}: {
+  modules: ModuleSchema[];
+  status: "ready" | "error" | "loading";
+  onRetry: () => void;
+  onCreate: (name: string) => void;
+  title: string;
+  fields: FieldDef[];
+  sections: Section[];
+  onQuote: (value: string) => void;
+  /** 当前 profile 名，仅用于说明「依赖引用来自哪份档案」；未选 profile 也能浏览 */
+  profile?: string;
+  /** 当前 profile 的指标定义，用于把模块模板依赖与实际引用分开显示 */
+  definitions?: Record<string, Record<string, unknown>>;
+}) {
+  const [q, setQ] = useState("");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [browseAll, setBrowseAll] = useState(false);
+  const terms = useMemo(() => profileTerms(fields, sections, definitions), [fields, sections, definitions]);
+  const [model, setModel] = useState<ModelFilter>("any");
+  const [params, setParams] = useState<ParamsFilter>("any");
+  const [dependency, setDependency] = useState<DependencyFilter>("any");
+  const [purposes, setPurposes] = useState<Purpose[]>([]);
+  const [forms, setForms] = useState<DisplayForm[]>([]);
+  const [expanded, setExpanded] = useState<string | null>(null);
+
+  useEffect(() => {
+    setExpanded(null);
+  }, [profile]);
+
+  const infos = useMemo<ModuleInfo[]>(() => modules.map(buildInfo), [modules]);
+  const refs = useMemo(() => actualInputs(definitions), [definitions]);
+
+  const list = useMemo(() => {
+    const kw = q.trim().toLowerCase();
+    // 中文说法 → 模块名。没有这层，「按月趋势」搜不到 date_histogram。
+    const synced = new Set<string>();
+    if (kw) {
+      for (const rule of SEARCH_SYNONYMS) {
+        if (rule.match.test(kw)) rule.names.forEach((n) => synced.add(n));
+      }
+    }
+
+    const matchingFields = kw ? fields.filter(f =>
+      f.name.toLowerCase().includes(kw) || f.alias?.toLowerCase().includes(kw)
+    ) : [];
+    return infos.filter((info) => {
+      const m = info.schema;
+      if (kw) {
+        const hitName = m.name.toLowerCase().includes(kw);
+        const hitParam = m.params.some((p) => p.key.toLowerCase().includes(kw));
+        const hitDesc = m.params.some((p) => (p.desc || "").toLowerCase().includes(kw));
+        const hitAlias = aliasOf(m.name).includes(kw);
+        const hitPurpose = PURPOSE_LABELS[info.purpose].includes(kw);
+        const hitSynonym = synced.has(m.name);
+        const refs = terms.get(m.name);
+        const hitProfile = refs && (title.toLowerCase().includes(kw) || [...refs].some(key => key.toLowerCase().includes(kw)));
+        const hitField = matchingFields.length > 0 && usableModule(m) && m.params.some(p =>
+          p.key === "field" && matchingFields.some(f => {
+            const date = f.type === "datetime" || f.type === "date";
+            return p.fieldType === "datetime" ? date : p.fieldType !== "not_datetime" || !date;
+          })
+        );
+        if (!hitProfile && !hitField && !hitName && !hitParam && !hitDesc && !hitAlias && !hitPurpose && !hitSynonym) {
+          return false;
+        }
+      }
+      // 两个维度各自判定后取交集；任一维度为「不限」就不参与过滤。
+      if (model === "no-llm" && m.requires_llm) return false;
+      if (model === "llm" && !m.requires_llm) return false;
+      if (params === "has" && m.params.length === 0) return false;
+      if (params === "none" && m.params.length > 0) return false;
+      if (dependency === "standalone" && info.needsUpstream.length > 0) return false;
+      if (dependency === "upstream" && info.needsUpstream.length === 0) return false;
+      // 多值组：同组任一匹配即可
+      if (purposes.length && !purposes.includes(info.purpose)) return false;
+      if (forms.length && !forms.some((f) => info.forms.includes(f))) return false;
+      return true;
+    });
+  }, [infos, q, model, params, dependency, purposes, forms, terms, title, fields]);
+
+  const active: string[] = [];
+  if (model !== "any") active.push(model === "llm" ? "需要 AI 模型" : "无需 AI 模型");
+  if (params !== "any") active.push(params === "has" ? "有参数" : "无参数");
+  if (dependency !== "any") active.push(dependency === "upstream" ? "需上游" : "可直接用");
+  purposes.forEach((p) => active.push(PURPOSE_LABELS[p]));
+  forms.forEach((f) => active.push(DISPLAY_LABELS[f]));
+
+  const recommended = !browseAll && !active.length && !q.trim();
+  const groups = recommended
+    ? [{ purpose: null, items: list.filter(info => starters.has(info.schema.name)) }]
+    : PURPOSE_ORDER.map(purpose => ({ purpose, items: list.filter(info => info.purpose === purpose) }))
+        .filter(g => g.items.length);
+  const reset = () => {
+    setBrowseAll(false);
+    setQ("");
+    setModel("any");
+    setParams("any");
+    setDependency("any");
+    setPurposes([]);
+    setForms([]);
+  };
+
+  /**
+   * 多值维度切换。写成两个具体函数而不是泛型：泛型在这里推不出 `T`，
+   * `(p) => ...` 的参数会退化成隐式 any（tsc 直接报 TS7006）。
+   */
+  const togglePurpose = (value: Purpose) => {
+    setPurposes((prev) =>
+      prev.includes(value) ? prev.filter((x) => x !== value) : [...prev, value]
+    );
+  };
+  const toggleForm = (value: DisplayForm) => {
+    setForms((prev) =>
+      prev.includes(value) ? prev.filter((x) => x !== value) : [...prev, value]
+    );
+  };
+
+  if (status === "loading") return <div className="catalog-page" role="status"><Spin /> 正在加载模块…</div>;
+  if (status === "error") return (
+    <div className="catalog-page">
+      <Alert type="error" showIcon title="模块库加载失败" description="请检查与报告服务的连接，再试一次。"
+        action={<Button onClick={onRetry}>重新加载模块</Button>} />
+    </div>
+  );
+  if (!modules.length) return <div className="catalog-page"><Empty description="当前服务没有可用模块" /></div>;
+
+  return (
+    <div className="catalog-page">
+      <div className="catalog-tasks">
+        {tasks.map(([value, label, hint, Icon]) => (
+          <button key={value} type="button" aria-pressed={purposes.includes(value)}
+            onClick={() => setPurposes(purposes.length === 1 && purposes[0] === value ? [] : [value])}>
+            <Icon /><strong>{label}</strong><span>{hint}</span>
+          </button>
+        ))}
+      </div>
+      <div className="catalog-toolbar">
+        <Input
+          allowClear
+          prefix={<SearchOutlined />}
+          aria-label="搜索模块" placeholder="搜索用途、模块、档案字段或标题"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          style={{ maxWidth: 380 }}
+        />
+        <Button icon={<FilterOutlined />} aria-expanded={filtersOpen} onClick={() => setFiltersOpen(!filtersOpen)}>
+          {filtersOpen ? "收起筛选" : "筛选"}
+        </Button>
+        <span className="catalog-count">
+          {recommended ? `共 ${modules.length} 个模块` : `匹配 ${list.length} / ${modules.length} 个模块`}
+        </span>
+        <Button type="link" onClick={() => { reset(); setBrowseAll(recommended); }}>
+          {recommended ? "查看全部模块" : "返回常用模块"}
+        </Button>
+      </div>
+      {filtersOpen && <div className="catalog-filters">
+      <div className="catalog-toolbar">
+        <div className="catalog-filter-group" role="group" aria-label="模型调用">
+          <span className="catalog-filter-label">
+            模型调用
+            <HintIcon text="需要 AI 模型的模块会在运行时花时间和额度。" />
+          </span>
+          <Radio.Group
+            size="small"
+            optionType="button"
+            buttonStyle="solid"
+            value={model}
+            onChange={(e) => setModel(e.target.value)}
+            options={MODEL_OPTIONS}
+          />
+        </div>
+        <div className="catalog-filter-group" role="group" aria-label="参数">
+          <span className="catalog-filter-label">
+            参数
+            <HintIcon text="有无参数与是否调模型互不影响：两个条件同时生效时取交集，不会互相取消。" />
+          </span>
+          <Radio.Group
+            size="small"
+            optionType="button"
+            buttonStyle="solid"
+            value={params}
+            onChange={(e) => setParams(e.target.value)}
+            options={PARAMS_OPTIONS}
+          />
+        </div>
+        <div className="catalog-filter-group" role="group" aria-label="依赖">
+          <span className="catalog-filter-label">
+            依赖
+            <HintIcon text="可直接用：不需要其他指标的结果。需上游：先配好它依赖的指标。具体依赖哪个指标，在模块详情里看。" />
+          </span>
+          <Radio.Group
+            size="small"
+            optionType="button"
+            buttonStyle="solid"
+            value={dependency}
+            onChange={(e) => setDependency(e.target.value)}
+            options={DEPENDENCY_OPTIONS}
+          />
+        </div>
+      </div>
+
+      {/* 多值维度单独一行：用途、展示形式都能多选，同组任一匹配 */}
+      <div className="catalog-toolbar catalog-toolbar-sub">
+        <MultiToggle
+          label="分析用途"
+          hint="一个模块只归一个主要用途；多个都想要就都勾上（任一匹配）。"
+          options={PURPOSE_ORDER}
+          selected={purposes}
+          onToggle={togglePurpose}
+          render={(p) => PURPOSE_LABELS[p]}
+        />
+        <MultiToggle
+          label="展示形式"
+          hint="按模块真实声明的输出字段推出来，不是按名字猜。一个分布结果通常既能出表也能出图。"
+          options={DISPLAY_ORDER}
+          selected={forms}
+          onToggle={toggleForm}
+          render={(f) => DISPLAY_LABELS[f]}
+        />
+      </div>
+
+      </div>}
+      {/*
+        当前条件单独一行：勾了什么必须写在界面上，不能只靠按钮的高亮
+        让人回忆。每个条件都能单独撤销，另有「重置筛选」一键清空。
+      */}
+      {(active.length > 0 || q.trim()) && (
+        <div className="catalog-active">
+          <span className="muted">当前条件</span>
+          {q.trim() && (
+            <button type="button" className="catalog-chip" onClick={() => setQ("")}>
+              搜索「{q.trim()}」
+              <CloseCircleOutlined />
+            </button>
+          )}
+          {model !== "any" && (
+            <button type="button" className="catalog-chip" onClick={() => setModel("any")}>
+              {model === "llm" ? "需要 AI 模型" : "无需 AI 模型"}
+              <CloseCircleOutlined />
+            </button>
+          )}
+          {params !== "any" && (
+            <button type="button" className="catalog-chip" onClick={() => setParams("any")}>
+              {params === "has" ? "有参数" : "无参数"}
+              <CloseCircleOutlined />
+            </button>
+          )}
+          {dependency !== "any" && (
+            <button type="button" className="catalog-chip" onClick={() => setDependency("any")}>
+              {dependency === "upstream" ? "需上游" : "可直接用"}
+              <CloseCircleOutlined />
+            </button>
+          )}
+          {purposes.map((p) => (
+            <button
+              type="button"
+              key={p}
+              className="catalog-chip"
+              onClick={() => setPurposes(purposes.filter((x) => x !== p))}
+            >
+              {PURPOSE_LABELS[p]}
+              <CloseCircleOutlined />
+            </button>
+          ))}
+          {forms.map((f) => (
+            <button
+              type="button"
+              key={f}
+              className="catalog-chip"
+              onClick={() => setForms(forms.filter((x) => x !== f))}
+            >
+              {DISPLAY_LABELS[f]}
+              <CloseCircleOutlined />
+            </button>
+          ))}
+          <Button type="link" size="small" onClick={reset}>
+            重置筛选
+          </Button>
+        </div>
+      )}
+
+      {list.length === 0 ? (
+        /*
+         * 空结果**不放宽条件**，也不说「没有这个模块」—— 条件还在，
+         * 只是没有同时满足的。得让人看见是什么条件卡住了，并能就地解除。
+         */
+        <Empty
+          style={{ marginTop: 72 }}
+          description={
+            <span>
+              当前条件没有匹配的模块
+              {active.length > 0 && `（${active.join(" · ")}）`}
+              {q.trim() && `（搜索「${q.trim()}」）`}
+              <br />
+              <Button type="link" onClick={reset}>
+                清除全部条件
+              </Button>
+            </span>
+          }
+        />
+      ) : (
+        groups.map(({ purpose, items }) => (
+          <section className="catalog-group" key={purpose ?? "popular"} aria-label={purpose ? PURPOSE_LABELS[purpose] : "常用模块"}>
+            <h3 className="catalog-group-head">
+              {purpose ? PURPOSE_LABELS[purpose] : "常用模块"}
+              <span className="catalog-group-count">{items.length}</span>
+              {purpose && <HintIcon text={PURPOSE_HINTS[purpose]} placement="top" />}
+            </h3>
+            <div className="catalog-grid">
+              {items.map((info) => {
+                const m = info.schema;
+                const open = expanded === m.name;
+                const instances = refs.get(m.name) ?? [];
+                const documented = m.params.filter(p => p.desc?.trim());
+                const usable = usableModule(m);
+                const label = aliasOf(m.name) || PURPOSE_LABELS[info.purpose];
+                return (
+                  <div className={"catalog-card" + (open ? " open" : "")} key={m.name}>
+                    <button type="button" aria-expanded={open}
+                      className="catalog-card-head"
+                      onClick={() => setExpanded(open ? null : m.name)}
+                    >
+                      <span className="catalog-title">
+                        <span className="catalog-alias">{label}</span>
+                        <code className="catalog-name">{m.name}</code>
+                      </span>
+                      <span className="catalog-badges">
+                        {m.requires_llm && <span className="pill pill-llm">需要 AI 模型</span>}
+                        {info.needsUpstream.length > 0 && (
+                          <Tooltip title={`需要上游结果：${info.needsUpstream.join("、")}`}>
+                            <span className="pill pill-upstream">需上游</span>
+                          </Tooltip>
+                        )}
+                      </span>
+                    </button>
+
+                    {/* 卡片上直接写「能做什么」与「能出什么」，不用展开 */}
+                    <div className="catalog-card-brief">
+                      {info.forms.length > 0 ? (
+                        info.forms.map((f) => (
+                          <span key={f} className="form-chip">
+                            {DISPLAY_LABELS[f]}
+                          </span>
+                        ))
+                      ) : (
+                        <span className="muted">
+                          {info.dynamic ? "展示形式随参数变化" : "展示形式未声明"}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="catalog-actions">
+                      {usable ? (
+                        <Button size="small" disabled={!profile} aria-label={`用它建指标 · ${label}`} onClick={() => onCreate(m.name)}>用它建指标</Button>
+                      ) : (
+                        <span className="catalog-limit">{moduleRestriction(m)}，暂不支持表单创建</span>
+                      )}
+                      <Button type="link" size="small" onClick={() => onQuote("module:" + m.name)}>引用到对话</Button>
+                    </div>
+                    {open && (
+                      <div className="catalog-detail">
+                        <div className="catalog-facts">
+                          <span>
+                            <b>用途</b>
+                            {PURPOSE_LABELS[info.purpose]}
+                            <HintIcon text={PURPOSE_HINTS[info.purpose]} placement="left" />
+                          </span>
+                          <span>
+                            <b>输出</b>
+                            {m.output_shape === "dynamic"
+                              ? "随参数变化（未声明固定字段）"
+                              : m.output_fields.length
+                                ? m.output_fields.join("、")
+                                : "未声明"}
+                          </span>
+                          <span>
+                            <b>依赖</b>
+                            {info.needsUpstream.length
+                              ? `模块模板需要：${info.needsUpstream.join("、")}`
+                              : "不需要上游结果"}
+                          </span>
+                          {profile && (instances.length ? (
+                            <details className="catalog-refs" open={instances.length <= 3}>
+                              <summary style={{ cursor: "pointer" }}>本档案引用 · {instances.length} 个指标</summary>
+                              {instances.map(({ id, dependsOn }) => {
+                                const downstream = downstreamOf(id, definitions);
+                                return (
+                                  <div key={id} style={{ overflowWrap: "anywhere", marginTop: 6 }}>
+                                    <code>{id}</code>
+                                    <Button type="link" size="small" aria-label={`引用指标 ${id}`}
+                                      onClick={() => onQuote("metric:" + id)}>引用到对话</Button>
+                                    <div>上游　{dependsOn.map(d => d.slot + "=" + d.metric).join("、") || "无"}</div>
+                                    <div>下游　{downstream.join("、") || "无"}</div>
+                                  </div>
+                                );
+                              })}
+                            </details>
+                          ) : <span className="muted">本档案引用 · 0 个指标</span>)}
+                        </div>
+
+                        {!m.params.length && <div>这个模块不用填参数，选中就能用。</div>}
+                        {documented.length < m.params.length && (
+                          <div className="muted">部分参数缺少说明，可引用到对话，请 AI 帮你确认填法。</div>
+                        )}
+                        {documented.length > 0 && (
+                          <table className="param-table">
+                            <thead>
+                              <tr>
+                                <th>参数</th>
+                                <th>类型</th>
+                                <th>必填</th>
+                                <th>说明</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {documented.map((p) => (
+                                <ParamRow key={p.key} p={p} />
+                              ))}
+                            </tbody>
+                          </table>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        ))
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,51 @@
+# 从仓库根目录执行 python scripts/gen_mock_samples.py 准备两个月的专用模拟索引。
+adapter: excel
+es_index: mock_cafe_orders
+target_month: '202606'
+date_field: order_date
+month_field: order_month
+labeled_result: profiles/_mock_assets/mock_cafe
+input_glob: '*_202606.xlsx'
+required_fields:
+- amount
+- city_name
+- complaint_type
+- drink_category
+- drink_subcategory
+- order_content
+- order_date
+- order_hour
+- order_month
+- order_num
+- order_time
+- satisf
+- solve_label
+- store_code
+- store_name
+- wait_minutes
+- weekday_name
+field_types:
+  amount: float
+  city_name: keyword
+  complaint_type: keyword
+  drink_category: keyword
+  drink_subcategory: keyword
+  order_content: text
+  order_date: date
+  order_hour: integer
+  order_month: keyword
+  order_num: integer
+  order_time: date
+  satisf: float
+  solve_label: keyword
+  store_code: keyword
+  store_name: keyword
+  wait_minutes: float
+  weekday_name: keyword
+
+labels:
+  coverage_rows: {hit: 已覆盖, miss: 未覆盖}
+  anomaly_board:
+    nationwide: 全部
+    levels: {total: 总体, category: 类别, province: 地区, grid: 网点}
+    kinds: {rise: 增长, fall: 下降, high: 偏高, low: 偏低}
