@@ -1,6 +1,6 @@
 # DAT 报告服务接入规范
 
-**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.17　｜　适用版本 v1.6.119　｜　2026-12-15　｜　[下载 Word 版](integration.docx)
+**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.18　｜　适用版本 v1.6.122　｜　2026-12-15　｜　[下载 Word 版](integration.docx)
 
 ## 文档变更记录
 
@@ -24,6 +24,7 @@
 | 16 | 补充试跑摘要的会话绑定、有效期、截断判断和已保存回执 | V1.15 | 2026-12-15 | DAT 项目组 |
 | 17 | 增加台账预览和运行前匹配记录数、耗时估计，共 43 个 HTTP 操作 | V1.16 | 2026-12-15 | DAT 项目组 |
 | 18 | 补充建档预检、独立对话模型、思考档位和本轮上下文 | V1.17 | 2026-12-15 | DAT 项目组 |
+| 19 | 增加操作确认、状态查询、对话补充与恢复，共 48 个 HTTP 操作 | V1.18 | 2026-12-15 | DAT 项目组 |
 
 **目录**　[1 概述](#1-概述) · [2 接入流程](#2-接入流程) · [3 报告交付](#3-报告交付) · [4 数据和档案](#4-数据和档案) · [5 指标和台账](#5-指标和台账) · [6 对话](#6-对话) · [7 运维接口](#7-运维接口) · [8 异常处理与验收](#8-异常处理与验收)
 
@@ -646,6 +647,18 @@ curl -fsS -F 'file=@sales.xlsx' \
 用户的 `text` 保持原文。`context` 中的 `referenceLabel`、`metricReference`、`moduleReference` 及草稿、回执和获准引用的试跑摘要只作为本轮系统背景。切换模型或思考档位后，仍在使用的同一会话保留历史。
 
 通过设置接口修改 `LLM_REASONING_EFFORT` 时，`off` 表示请求关闭思考，空字符串表示采用对话服务默认值。其他可选值为 `minimal`、`low`、`medium`、`high`、`xhigh` 和 `max`。同一模型从下一轮起使用新档位。请以响应中的 `thinking_level` 核对 Pi 会话采用的档位，供应商是否执行还取决于模型支持。
+
+正式操作由用户审阅。Pi 的 `request_operation` 只发核对请求，不接触确认凭据。`POST /api/operations/review` 接收 `requestId`（32 位小写十六进制）、`profile`、`revision` 和 `kind`。从最新档案详情或对应编辑接口取版本。生成报告用 `generate`，正文覆盖用 `body` 并提供 `parts`，台账替换用 `ledgers` 并提供完整的 `ledgers` 对象。
+
+导入用 `import`，需附 `filename`、`sha256`、`mapping` 和 `recreate`。从表头预检响应取文件摘要与版本。审核响应含 `id`、`impact`、`proof` 和以秒计的 `expiresAt`，有效期 5 分钟。确认凭据仅留在当前页面，禁止写入模型消息、日志或历史。
+
+`POST /api/operations/{op}/confirm` 使用表单提交 `proof` 与原请求的 JSON 字符串 `request`，导入同时提交原文件 `file`。拒绝用 `POST /api/operations/{op}/reject`，JSON 仅需 `proof`。参数变化、版本变化和过期均须重新核对。重复确认只查原回执。
+
+断线用 `GET /api/operations/{op}` 核实。`review` 等待确认，`running` 执行中，报告进度沿用 `result.jobId`。`done` 和 `failed` 表示已完成和失败，`expired`、`changed`、`rejected` 均不执行。`unknown` 表示原服务已中断，应先核对原索引、档案或成品。不要自动重发。
+
+运行中的流式请求在 `context.controlId` 绑定 32 位随机小写十六进制标识。`POST /api/chat/queue` 提交同一 `conversationId`、`controlId`、`action` 和 `text`。`steer` 在工具批结束后补充，`followUp` 排队追问，`clear` 清空尚未投递的消息。流中 `queue` 是待投递列表，`supplement` 表示已投递。`settled` 表示模型停止工作，仍需 `done` 确认传输完成。
+
+`GET /api/chat/history` 可按 `profile` 过滤。服务重启后，从同会话、同档案恢复最近 32 轮以内、累计不超过 48 000 字的已完成问答。旧版无归属历史只展示。未完成轮次和附带试跑引用的轮次不用于恢复模型上下文，不重放提案或确认。
 
 **普通响应示例**　`model`、`thinking_level` 允许为 `null`。若返回 `model_fallback=true`，仅当 `requested_model` 存在且非空时，才可据此对照实际模型。
 
