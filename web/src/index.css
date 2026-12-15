@@ -2543,6 +2543,38 @@ body {
   font-size: 11px;
   color: var(--ink-tertiary);
 }
+/* #65：ES 配置区顶部「当前生效」一行 —— .env 可空，输入框全空会被误以为没配。 */
+.settings-effective {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: -2px 0 8px;
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+}
+
+.settings-effective-tag {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--ink-tertiary);
+}
+
+.settings-effective code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-primary);
+  background: var(--surface-sunken);
+  border-radius: 3px;
+  padding: 1px 6px;
+}
+
+.settings-effective-note {
+  font-size: 11px;
+  color: var(--warn);
+}
+
 
 .settings-advanced-toggle {
   border: 0;

@@ -5026,6 +5026,39 @@
               }
             ],
             "title": "Llm Api Key"
+          },
+          "ES_URL": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Es Url"
+          },
+          "ES_INDEX": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Es Index"
+          },
+          "ES_VERIFY_CERTS": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Es Verify Certs"
           }
         },
         "additionalProperties": true,
