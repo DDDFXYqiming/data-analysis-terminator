@@ -41,6 +41,7 @@ import {
   MessageOutlined,
   CloudUploadOutlined,
   EditOutlined,
+  PlusOutlined,
   PlusSquareOutlined,
 } from "@ant-design/icons";
 import {
@@ -102,6 +103,8 @@ function App() {
     metricDefs, groupFields, poolFields, fields, applyProfileMetrics, applyProfileFields, switchProfile } = source;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  /** #42：运行确认窗的「去配置输出格式」→ 切到正文页并打开正文输出设置（信号 +1） */
+  const [outputSettingsSignal, setOutputSettingsSignal] = useState(0);
   const [runDetail, setRunDetail] = useState<ProfileDetail | null>(null);
   /** 全屏视图：指标库是主工作台，不做弹窗 */
   const [view, setView] = useState<"editor" | "catalog">("editor");
@@ -399,6 +402,11 @@ function App() {
     view === "editor" && layout.right !== "hidden" && layout.right !== "inspector-empty",
   );
 
+  /*
+   * #71：右栏常驻标签只留「属性 / 对话」。原来还有第三个「添加块」——
+   * 画布底部已经有一个带画布上下文的「+ 添加块」，右栏这个只是切走视角。
+   * 添加块面板（picker）仍在，从画布底部或小节标题旁的加号打开。
+   */
   const rightTabs = useMemo<RightPanelTab[]>(
     () => [
       {
@@ -411,14 +419,8 @@ function App() {
         label: "对话",
         icon: <MessageOutlined style={{ fontSize: 11 }} />,
       },
-      {
-        key: "picker",
-        label: "添加块",
-        icon: <PlusSquareOutlined style={{ fontSize: 11 }} />,
-        disabledHint: activeSec ? undefined : "先在画布里选中一个章节",
-      },
     ],
-    [!!activeSec]
+    []
   );
 
   const rightActiveTab =
@@ -951,7 +953,7 @@ function App() {
             setEditorTab(next);
           }}
           outputSettings={<>
-            <OutputSettings key={profile} profile={profile} disabled={loading || refreshing || saving || running || dirty} onSaved={handleRefreshPreview} />
+            <OutputSettings key={profile} profile={profile} disabled={loading || refreshing || saving || running || dirty} onSaved={handleRefreshPreview} openSignal={outputSettingsSignal} />
             {dirty && <div className="output-lock">请先保存，再修改正文输出设置。</div>}
           </>}
           onOpenSettings={() => setSettingsOpen(true)}
@@ -1130,7 +1132,15 @@ function App() {
                     </span>
                   </div>
                   {!!blocksOf(activeSec.section).length && (
-                    <Button size="small" aria-label="在本节添加块" onClick={() => onRightTabChange("picker")}>＋ 添加块</Button>
+                    /* #71：小节标题旁只留一个轻量加号图标（主入口是画布底部那个带上下文的「+ 添加块」） */
+                    <Button
+                      size="small"
+                      type="text"
+                      icon={<PlusOutlined />}
+                      aria-label="在本节添加块"
+                      title="在本节添加块"
+                      onClick={() => onRightTabChange("picker")}
+                    />
                   )}
                 </div>
               </header>
@@ -1444,6 +1454,11 @@ function App() {
         submitting={running && runJob === null}
         onCancel={cancelConfirm}
         onConfirm={submitRun}
+        onOpenOutputSettings={() => {
+          cancelConfirm();
+          setEditorTab("body");
+          setOutputSettingsSignal((n) => n + 1);
+        }}
       />
 
       {/*

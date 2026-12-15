@@ -2109,6 +2109,15 @@ body {
   color: #0e9384;
 }
 
+/* #42：输出格式没配时的说明——不是报错，是「按当前配置不生成文件」 */
+.run-confirm-empty-outputs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 4px;
+  color: var(--ink-secondary);
+}
+
 .run-confirm-bad {
   color: #c2410c;
   font-weight: 500;
