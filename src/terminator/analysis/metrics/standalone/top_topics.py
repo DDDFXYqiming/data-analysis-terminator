@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from terminator.analysis.metrics.standalone.topic_facts import matched_count
 from terminator.config.schema import MetricDefinition
 from terminator.llm_client import get_llm_client
 from terminator.logger import get_logger
@@ -73,6 +74,7 @@ class Module:
         inputs = context["metric_inputs"]
         facts = inputs["facts"]
         assessment = inputs["assessment"]["by_problem"]
+        matched = matched_count(facts)
         issues = facts["ranked"][:definition.int_param("top_n", default=15)]
         meanings, placeholders = topic_meanings(definition, issues, context, "themes")
         per_topic = definition.int_param("composition_per_topic", default=3)
@@ -83,6 +85,7 @@ class Module:
             "issues": issues,
             "themes": [
                 {"theme": row["problem"], "count": row["count"], "share_pct": row["share_pct"],
+                 "share_hit_pct": round(row["count"] / matched * 100, 2) if matched else 0,
                  "business_object": row["business_object"], "example": row["example"],
                  "meaning": meanings.get(row["problem"], "")}
                 for row in issues

@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from terminator.analysis.metrics.standalone._record_scan import label_map
+from terminator.analysis.metrics.standalone.topic_facts import matched_count
 from terminator.config.schema import MetricDefinition
 
 
@@ -21,7 +22,7 @@ class Module:
         facts = context["metric_inputs"]["facts"]
         total = facts["sample_size"]
         covered = sum(item["count"] for item in facts["ranked"][:definition.int_param("display_top_n", default=15)])
-        matched = sum(item["count"] for item in facts["ranked"])
+        matched = matched_count(facts)
         counts = facts["label_counts"]
         names = label_map(context, "coverage_rows")
         pending = label_map(context, "pending")
