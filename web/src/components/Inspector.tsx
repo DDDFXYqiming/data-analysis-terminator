@@ -182,7 +182,7 @@ export default function Inspector({
   const invalidKeys = rows.length
     ? valueKeys.filter((k) => !numericOptions.some((f) => f.key === k))
     : [];
-  const invalidLabel = rows.length && labelKey && !fieldOptions.some((f) => f.key === labelKey);
+  const invalidLabel = Boolean(rows.length && labelKey && !fieldOptions.some((f) => f.key === labelKey));
 
   const changeRows = (key: string) => {
     const fields = fieldsFor(chartRows(block.data, key));
@@ -377,7 +377,7 @@ export default function Inspector({
           )}
           {/* 常驻提示：当前配置里就已经对不上的映射（不是切换时才出现）。
               换行集算一次、之后一直看得见，用户随时知道哪条序列是空的。 */}
-          {(invalidKeys.length > 0 || invalidLabel) && (
+          {Boolean(invalidKeys.length > 0 || invalidLabel) && (
             <div className="ins-mapping-warning">
               <span aria-hidden="true">⚠</span>
               <span>
