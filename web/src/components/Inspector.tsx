@@ -42,6 +42,10 @@ interface Props {
   onSelectBlock?: (index: number) => void;
   /** #21：本会话里还没保存的改动步数（顶部显示「待保存 N 处」） */
   unsavedCount?: number;
+  /** #181：当前块在本节里的序号（1-based）——没有标题时用它区分同类块 */
+  blockIndex?: number;
+  /** #181：当前块的中文类型名（表格/图表/摘要/文字…） */
+  blockTypeName?: string;
 }
 
 function Group({
@@ -145,6 +149,8 @@ export default function Inspector({
   sectionBlocks,
   onSelectBlock,
   unsavedCount = 0,
+  blockIndex,
+  blockTypeName,
 }: Props) {
   if (!block) {
     const list = sectionBlocks ?? [];
@@ -330,8 +336,16 @@ export default function Inspector({
     >
         <div className="ins-block-info">
           {isChart ? <RiseOutlined /> : <SettingOutlined />}
-          <span>{isChart ? "图表" : isTable ? "表格" : isCatalog ? "条目" : "内容块"}</span>
-          <span className="ins-type">{block.type}</span>
+          {/* #181：用中文类型 + 当前标题定位这个块；没有标题就用「本节第 N 块」区分同类。
+              技术类型（summary/table…）不再占标题，挪到「显示」组里一行详情。 */}
+          <span className="ins-block-kind">{blockTypeName || (isChart ? "图表" : isTable ? "表格" : isCatalog ? "条目" : "内容块")}</span>
+          {String(cfg.title ?? "").trim() ? (
+            <span className="ins-block-title" title={String(cfg.title ?? "")}>{String(cfg.title ?? "").trim()}</span>
+          ) : (
+            <span className="ins-block-ord" title="这一块还没起标题，用它在当前小节里的序号区分">
+              第 {blockIndex ?? 1} 块
+            </span>
+          )}
           {/* #21：改一下就生效，用户不知道存没存 —— 顶部直接给待保存处数 */}
           {unsavedCount > 0 && (
             <span className="ins-unsaved" role="status">待保存 {unsavedCount} 处</span>
@@ -430,6 +444,8 @@ export default function Inspector({
               onChange={(e) => onUpdate({ title: e.target.value })}
             />
           </Field>
+          {/* #181：技术类型降到详情里，想核对配置时还能看到 */}
+          <div className="ins-tech">技术类型：<code>{block.type}</code></div>
           {isChart && (
             <Field label="图表类型">
               <Segmented

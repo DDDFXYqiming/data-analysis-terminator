@@ -1154,10 +1154,24 @@ body {
   white-space: nowrap;
 }
 
+/* #182：编辑器菜单（章节/小节/内容块）共用一套中性线性图标：
+ * 普通项图标用三级墨色，危险项沿用 antd 的红，别让每一项都顶着高饱和色。 */
+.ant-dropdown-menu .ant-dropdown-menu-item .anticon {
+  color: var(--ink-tertiary, #868a97);
+}
+.ant-dropdown-menu .ant-dropdown-menu-item.ant-dropdown-menu-item-danger .anticon {
+  color: inherit;
+}
+.ant-dropdown-menu .ant-dropdown-menu-item.ant-dropdown-menu-item-disabled .anticon {
+  color: var(--ink-tertiary, #868a97);
+  opacity: 0.5;
+}
+
 .ins-block-info {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
   padding-top: 12px;
   font-size: 13px;
   font-weight: 600;
@@ -1173,6 +1187,46 @@ body {
   border-radius: 3px;
   padding: 2px 6px;
   font-family: var(--font-mono);
+}
+
+/* #181：标题化的块定位 —— 中文类型 + 当前标题（无标题则本节第 N 块） */
+.ins-block-info .ins-block-kind {
+  flex: 0 0 auto;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.ins-block-info .ins-block-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.ins-block-info .ins-block-ord {
+  flex: 0 0 auto;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--ink-tertiary);
+}
+
+.ins-tech {
+  margin: 6px 0 2px;
+  font-size: 11px;
+  color: var(--ink-tertiary);
+}
+
+.ins-tech code {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--ink-tertiary);
+  background: var(--surface-sunken);
+  border-radius: 3px;
+  padding: 1px 5px;
 }
 
 .inspector-body {

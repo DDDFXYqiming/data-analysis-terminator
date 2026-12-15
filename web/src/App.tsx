@@ -49,6 +49,10 @@ import {
   EditOutlined,
   PlusOutlined,
   PlusSquareOutlined,
+  ArrowUpOutlined,
+  ArrowDownOutlined,
+  CopyOutlined,
+  DeleteOutlined,
 } from "@ant-design/icons";
 import {
   renameProfile,
@@ -1407,12 +1411,12 @@ function App() {
                         </span>
                         <span className="block-tools" onClick={e => e.stopPropagation()}>
                           <Dropdown trigger={["click"]} menu={{ items: [
-                            ...(block.sample === true && refreshPreview ? [{ key: "refresh", label: "取真实数据", onClick: () => refreshPreview() }] : []),
-                            { key: "up", label: "上移", disabled: idx === 0, onClick: () => moveBlockTo(idx, idx - 1) },
-                            { key: "down", label: "下移", disabled: idx === blocksOf(activeSec.section).length - 1, onClick: () => moveBlockTo(idx, idx + 1) },
-                            { key: "copy", label: "复制", onClick: () => duplicateBlock(idx) },
+                            ...(block.sample === true && refreshPreview ? [{ key: "refresh", label: "取真实数据", icon: <ReloadOutlined />, onClick: () => refreshPreview() }] : []),
+                            { key: "up", label: "上移", icon: <ArrowUpOutlined />, disabled: idx === 0, onClick: () => moveBlockTo(idx, idx - 1) },
+                            { key: "down", label: "下移", icon: <ArrowDownOutlined />, disabled: idx === blocksOf(activeSec.section).length - 1, onClick: () => moveBlockTo(idx, idx + 1) },
+                            { key: "copy", label: "复制", icon: <CopyOutlined />, onClick: () => duplicateBlock(idx) },
                             { type: "divider" },
-                            { key: "remove", label: "删除内容块", danger: true, onClick: () => deleteBlock(idx) },
+                            { key: "remove", label: "删除内容块", icon: <DeleteOutlined />, danger: true, onClick: () => deleteBlock(idx) },
                           ] }}>
                             <Button type="text" size="small" icon={<MoreOutlined />} aria-label={`第 ${idx + 1} 块菜单`} />
                           </Dropdown>
@@ -1597,6 +1601,8 @@ function App() {
           <ErrorBoundary level="block" label="属性面板">
             <Inspector
               block={currentBlock}
+              blockIndex={selected ? selected.idx + 1 : 1}
+              blockTypeName={blockNames[currentBlock?.type ?? ""] || "内容块"}
               metrics={profileMetrics}
               /* #25：指标下拉把指标绑定字段显示成中文名，靠字段池的别名 */
               fieldDefs={fields}
