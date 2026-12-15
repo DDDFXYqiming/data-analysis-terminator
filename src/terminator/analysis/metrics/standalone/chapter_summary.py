@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import json
 import re
+from contextlib import nullcontext
 from typing import Any
 
+from terminator.analysis.metrics.standalone.configurable_daily_common import as_bool
 from terminator.config.schema import MetricDefinition
 from terminator.llm_client import get_llm_client
 from terminator.logger import get_logger
@@ -462,7 +464,7 @@ class Module:
             logger.warning("chapter summary skipped: %s has only %d numbers", definition.id, numbers)
             return result
         text = self._llm(str(definition.params.get("prompt") or ""), payload, definition.int_param("max_chars", default=220))
-        if definition.params.get("verify_terms"):
+        if as_bool(definition.params.get("verify_terms")):
             text = self._verified(text, context, definition)
         result["text"] = text
         return result
@@ -470,26 +472,44 @@ class Module:
     def _verified(self, text: str, context: dict[str, Any], definition: MetricDefinition) -> str:
         if not text:
             return text
-        index = str(context.get("es_index") or "")
+
+        def unverified(reason: str, body: str = text) -> str:
+            # 不把模型原文、ES 地址或异常消息写进报告/日志。
+            logger.warning(
+                "本节术语校验未完成：指标 %s，章节 %s，%s",
+                definition.id, definition.text_param("chapter_id") or "未指定", reason,
+            )
+            return body + "（本节术语校验未完成）"
+
+        index = str(context.get("es_index") or "").strip()
         if not index:
-            return text
+            return unverified("未提供索引")
         try:
             from terminator.analysis.metrics.standalone import terminology_check as checker
         except ImportError:
-            logger.warning("chapter summary: verify_terms 已配置，但 terminology_check 未移植，跳过术语校验")
-            return text
-        from terminator.data.es_client import create_es_client
+            return unverified("术语校验组件不可用")
         try:
-            es = context.get("es") or create_es_client()
-            outcome = checker.check_terminology(
-                text, es, index, known=checker._known(context),
-                field=definition.text_param("content_field", default="content"),
-                tag_fields=definition.text_list_param("tag_fields") or checker.DEFAULT_TAG_FIELDS,
-            )
+            from terminator.data.es_client import create_es_client
+
+            shared = context.get("es")
+            with (nullcontext(shared) if shared is not None else create_es_client()) as es:
+                outcome = checker.check_terminology(
+                    text, es, index, known=checker._known(context),
+                    field=definition.text_param("content_field", default="content"),
+                    tag_fields=definition.text_list_param("tag_fields") or checker.DEFAULT_TAG_FIELDS,
+                )
         except Exception as exc:
-            logger.warning("terminology check failed: %s", exc)
-            return text
-        return str(outcome.get("text") or text)
+            return unverified("校验调用失败（%s）" % type(exc).__name__)
+        if not isinstance(outcome, dict) or outcome.get("ok") is False or outcome.get("error"):
+            return unverified("校验未返回有效结果")
+        checked = outcome.get("text")
+        if not isinstance(checked, str) or not checked.strip():
+            return unverified("校验未返回正文")
+        errors = outcome.get("query_errors", 0)
+        skipped = outcome.get("skipped_terms", 0)
+        if errors or skipped:
+            return unverified(f"查询异常 {errors} 项，原文查询限额跳过 {skipped} 项", checked)
+        return checked
 
     def _llm(self, template: str, payload: dict[str, Any], max_chars: int) -> str:
         if not template:
