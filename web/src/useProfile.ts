@@ -15,6 +15,39 @@ type ProfileData = Awaited<ReturnType<typeof fetchProfile>>;
  * `groupFields` 单独给。
  */
 export type PoolField = { name: string; type: string; alias?: string };
+export type PreviewRefreshResult = {
+  ok: boolean;
+  kind: "real" | "fallback" | "error";
+  preview?: ReportPreview;
+  error?: string;
+  lastSuccessAt?: string;
+};
+
+type RealPreviewCache = {
+  data: ReportPreview;
+  lastSuccessAt: string;
+  stale: boolean;
+};
+
+const REAL_PREVIEW_CACHE_KEY = "dat.realPreviewCache.v1";
+
+function loadRealPreviews() {
+  try {
+    const raw = sessionStorage.getItem(REAL_PREVIEW_CACHE_KEY);
+    const values = raw ? JSON.parse(raw) as [string, RealPreviewCache][] : [];
+    return new Map(values.filter(([, value]) => Boolean(value?.data?.chapters)));
+  } catch {
+    return new Map<string, RealPreviewCache>();
+  }
+}
+
+function saveRealPreviews(cache: Map<string, RealPreviewCache>) {
+  try {
+    const entries = [...cache.entries()].slice(-3);
+    sessionStorage.setItem(REAL_PREVIEW_CACHE_KEY, JSON.stringify(entries));
+  } catch {
+  }
+}
 
 function poolFields(full: ProfileData | null): PoolField[] {
   const data = full?.parts.data as { required_fields?: unknown; field_types?: unknown } | null | undefined;
@@ -132,6 +165,18 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
   const [mockPreview, setMockPreviewState] = useState<boolean>(() => {
     try { return localStorage.getItem("dat.mockPreview") === "1"; } catch { return false; }
   });
+  const realPreviews = useRef<Map<string, RealPreviewCache>>(loadRealPreviews());
+  const previewRequest = useRef(0);
+  const [previewMode, setPreviewMode] = useState<"structure" | "real" | "mock" | "fallback">("structure");
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewStale, setPreviewStale] = useState(false);
+  const [lastRealSuccessAt, setLastRealSuccessAt] = useState<string | null>(null);
+  const [refreshFeedback, setRefreshFeedback] = useState<"idle" | "updated">("idle");
+  useEffect(() => {
+    if (refreshFeedback !== "updated") return;
+    const timer = window.setTimeout(() => setRefreshFeedback("idle"), 2400);
+    return () => window.clearTimeout(timer);
+  }, [refreshFeedback]);
   const setMockPreview = (on: boolean) => {
     setMockPreviewState(on);
     try { localStorage.setItem("dat.mockPreview", on ? "1" : "0"); } catch { /* ignore */ }
@@ -141,6 +186,7 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
   useEffect(() => {
     if (!profile) return;
     let cancelled = false;
+    const requestId = ++previewRequest.current;
     fetchProfile(profile).then((full) => {
       if (!cancelled) dispatch({ type: "metrics", full });
     }).catch(() => {
@@ -148,24 +194,136 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
       dispatch({ type: "fieldsError" });
       message.warning("未能加载指标定义，暂时无法浏览候选");
     });
-    fetchPreview(profile, false, !mockPreview, mockPreview).then((data) => {
-      if (cancelled) return;
+    const cached = mockPreview ? undefined : realPreviews.current.get(profile);
+    if (!mockPreview && cached) {
       dispatch({ type: "loadError", message: null });
-      dispatch({ type: "preview", value: data });
+      dispatch({ type: "preview", value: cached.data });
+      setPreviewMode("real");
+      setPreviewError(null);
+      setPreviewStale(cached.stale);
+      setLastRealSuccessAt(cached.lastSuccessAt);
+      select({ type: "profile", first: cached.data.chapters.flatMap((c) => c.sections)[0]?.id ?? "" });
+      dispatch({ type: "loaded" });
+    } else {
+      setPreviewMode(mockPreview ? "mock" : "structure");
+      setPreviewStale(false);
+      fetchPreview(profile, false, !mockPreview, mockPreview).then((data) => {
+      if (cancelled || requestId !== previewRequest.current) return;
+      if (mockPreview) {
+        dispatch({ type: "loadError", message: null });
+        dispatch({ type: "preview", value: data });
+        setPreviewMode("mock");
+        setPreviewError(null);
+      } else {
+        dispatch({ type: "loadError", message: null });
+        dispatch({ type: "preview", value: data });
+        setPreviewMode(data.mock ? "fallback" : "structure");
+        setPreviewError(data.mock ? data.mock_reason || "真实取数未成功，当前显示示例" : null);
+      }
       select({ type: "profile", first: data.chapters.flatMap((c) => c.sections)[0]?.id ?? "" });
-    }).catch((e) => {
-      if (cancelled) return;
+      }).catch((e) => {
+      if (cancelled || requestId !== previewRequest.current) return;
       dispatch({ type: "loadError", message: e.message });
-    }).finally(() => {
-      if (!cancelled) dispatch({ type: "loaded" });
-    });
+      }).finally(() => {
+      if (!cancelled && requestId === previewRequest.current) dispatch({ type: "loaded" });
+      });
+    }
     return () => { cancelled = true; };
   }, [profile, select, reloadTick, mockPreview]);
+
+  const refreshRealPreview = async (force = true): Promise<PreviewRefreshResult> => {
+    if (!profile) return { ok: false, kind: "error", error: "尚未选择档案" };
+    const requestId = ++previewRequest.current;
+    setPreviewError(null);
+    try {
+      const fresh = await fetchPreview(profile, force, false, false);
+      if (profile !== currentProfile.current || requestId !== previewRequest.current) {
+        return { ok: false, kind: "error", error: "预览请求已过期" };
+      }
+      if (!fresh.mock) {
+        const lastSuccessAt = new Date().toISOString();
+        realPreviews.current.set(profile, { data: fresh, lastSuccessAt, stale: false });
+        saveRealPreviews(realPreviews.current);
+        dispatch({ type: "loadError", message: null });
+        dispatch({ type: "preview", value: fresh });
+        setPreviewMode("real");
+        setPreviewError(null);
+        setPreviewStale(false);
+        setLastRealSuccessAt(lastSuccessAt);
+        setRefreshFeedback("updated");
+        setMockPreviewState(false);
+        try { localStorage.setItem("dat.mockPreview", "0"); } catch { /* ignore */ }
+        return { ok: true, kind: "real", preview: fresh, lastSuccessAt };
+      }
+      const error = fresh.mock_reason || "真实取数失败，当前显示示例数据";
+      const cached = realPreviews.current.get(profile);
+      if (cached) {
+        dispatch({ type: "loadError", message: null });
+        if (!mockPreview) dispatch({ type: "preview", value: cached.data });
+        setPreviewMode(mockPreview ? "mock" : "real");
+        setPreviewError(error);
+        setPreviewStale(cached.stale);
+        setLastRealSuccessAt(cached.lastSuccessAt);
+        return { ok: false, kind: "fallback", preview: cached.data, error, lastSuccessAt: cached.lastSuccessAt };
+      }
+      if (mockPreview) {
+        setPreviewMode("mock");
+        setPreviewError(error);
+        return { ok: false, kind: "fallback", preview: fresh, error };
+      }
+      dispatch({ type: "loadError", message: null });
+      dispatch({ type: "preview", value: fresh });
+      setPreviewMode("fallback");
+      setPreviewError(error);
+      return { ok: false, kind: "fallback", preview: fresh, error };
+    } catch (e) {
+      const error = e instanceof Error ? e.message : String(e);
+      if (profile === currentProfile.current && requestId === previewRequest.current) {
+        const cached = realPreviews.current.get(profile);
+        setPreviewError(error);
+        if (!mockPreview && cached) {
+          dispatch({ type: "loadError", message: null });
+          dispatch({ type: "preview", value: cached.data });
+          setPreviewMode("real");
+          setLastRealSuccessAt(cached.lastSuccessAt);
+          setPreviewStale(cached.stale);
+        } else {
+          setPreviewMode(mockPreview ? "mock" : "fallback");
+          setPreviewStale(false);
+        }
+      }
+      return { ok: false, kind: "error", error };
+    }
+  };
+
+  const rememberRealPreview = (value: ReportPreview) => {
+    if (value.mock) return;
+    const lastSuccessAt = new Date().toISOString();
+    realPreviews.current.set(profile, { data: value, lastSuccessAt, stale: false });
+    saveRealPreviews(realPreviews.current);
+    setPreviewMode("real");
+    setPreviewError(null);
+    setPreviewStale(false);
+    setLastRealSuccessAt(lastSuccessAt);
+  };
+
+  const invalidateRealPreview = () => {
+    const cached = realPreviews.current.get(profile);
+    if (cached) {
+      realPreviews.current.set(profile, { ...cached, stale: true });
+      saveRealPreviews(realPreviews.current);
+      setLastRealSuccessAt(cached.lastSuccessAt);
+    }
+    setPreviewError(null);
+    setPreviewMode(mockPreview ? "mock" : "structure");
+    setPreviewStale(Boolean(cached));
+  };
 
   return {
     ...state, profiles, setProfiles, currentProfile, modules, moduleStatus,
     listStatus, retryList: () => setListAttempt(n => n + 1),
-    mockPreview, setMockPreview,
+    mockPreview, setMockPreview, previewMode, previewError, previewStale, lastRealSuccessAt, refreshFeedback,
+    refreshRealPreview, rememberRealPreview, invalidateRealPreview,
     retryModules: () => setModuleAttempt(n => n + 1),
     retryLoad: () => setReloadTick((tick) => tick + 1),
     setPreview: (value: SetStateAction<State["preview"]>) => dispatch({ type: "preview", value }),

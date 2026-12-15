@@ -5,7 +5,7 @@ import { confirmAction } from "./operations";
 import { useDraftOps } from "./useDraftOps";
 import { message, Modal } from "antd";
 import { fetchPreview, fetchProfile, humanError, previewMetric, saveGroupField, saveProfile } from "./api";
-import type { Block, BlockData, Chapter, MetricPreviewResult, Section } from "./types";
+import type { Block, BlockData, Chapter, MetricPreviewResult, ReportPreview, Section } from "./types";
 import { blockId, patchBlock, type useEditorSelection } from "./useEditorSelection";
 import type { useProfile } from "./useProfile";
 import { TrialResultView } from "./components/TrialResultView";
@@ -112,7 +112,8 @@ export function useEditorStructure(
   chatBusy: boolean,
   conversation: string,
 ) {
-  const { profile, currentProfile, preview, setPreview, loading, metricDefs, applyProfileMetrics, clearMetrics, mockPreview } = source;
+  const { profile, currentProfile, preview, setPreview, loading, metricDefs, applyProfileMetrics, clearMetrics, mockPreview,
+    refreshRealPreview, rememberRealPreview, invalidateRealPreview } = source;
   const { activeSection, selected, dispatch, selectBlock } = selection;
   const { running, resetRunState } = run;
   const [saving, setSaving] = useState(false);
@@ -1346,9 +1347,11 @@ export function useEditorStructure(
       }
       written = true;
       if (!isCurrent()) return false;
-      const fresh = await fetchPreview(profile, false, !mockPreview, mockPreview);
+      invalidateRealPreview();
+      const fresh = await fetchPreview(profile, false, false, mockPreview);
       if (!isCurrent()) return false;
       setPreview(fresh);
+      rememberRealPreview(fresh);
       commitWritten(submitted);
       message.success(`已保存「${fresh.title || profile}」的正文`);
       const sections = fresh.chapters.flatMap((c) => c.sections);
@@ -1412,10 +1415,12 @@ export function useEditorStructure(
       setLocalBlocks({});
       clearMetrics();
       message.success("共享指标分组已保存");
-      const [full, fresh] = await Promise.all([fetchProfile(profile), fetchPreview(profile, false, !mockPreview, mockPreview)]);
+      invalidateRealPreview();
+      const [full, fresh] = await Promise.all([fetchProfile(profile), fetchPreview(profile, false, false, mockPreview)]);
       if (profile !== currentProfile.current) return;
       applyProfileMetrics(full);
       setPreview(fresh);
+      rememberRealPreview(fresh);
       if (!fresh.chapters.some((chapter) => chapter.sections.some((section) => section.id === activeSection))) {
         dispatch({ type: "profile", first: fresh.chapters.flatMap((c) => c.sections)[0]?.id ?? "" });
       }
@@ -1556,15 +1561,23 @@ export function useEditorStructure(
     }
   };
 
-  /** 取数是否成功由返回值告诉调用方 —— App 的「数据已更新」提示条只在成功后才亮（#70）。 */
   const handleRefreshPreview = async (force = false): Promise<boolean> => {
     if (!profile || profile !== currentProfile.current || loading || saving || refreshing || regrouping || trialBusy) return false;
     setTrialRef(null);
     setRefreshing(true);
     try {
-      const fresh = await fetchPreview(profile, force, false, mockPreview);
+      let fresh: ReportPreview;
+      if (force) {
+        const result = await refreshRealPreview(true);
+        if (!result.ok || !result.preview) return false;
+        fresh = result.preview;
+      } else {
+        invalidateRealPreview();
+        fresh = await fetchPreview(profile, false, false, mockPreview);
+        setPreview(fresh);
+        rememberRealPreview(fresh);
+      }
       if (profile !== currentProfile.current) return false;
-      setPreview(fresh);
       if (force && fresh.mock === false) {
         const results = new Map<string, BlockData>();
         for (const chapter of fresh.chapters) {
@@ -1585,12 +1598,10 @@ export function useEditorStructure(
       if (!dirty && !fresh.chapters.some((c) => c.sections.some((s) => s.id === activeSection))) {
         dispatch({ type: "profile", first: fresh.chapters.flatMap((c) => c.sections)[0]?.id ?? "" });
       }
-      /* #59：开关开着时 mock 是用户自己要的，不能报「取数失败」。 */
-      if (force && fresh.mock && !mockPreview) message.warning("取数失败，当前显示示例数据");
-      else message.success(force ? (mockPreview ? "已按示例数据重新取数" : "已重新读取画布数据") : "已重新读取报告配置");
       return true;
     } catch (e: any) {
-      message.error(`预览失败：${e.message}`);
+      if (force) return false;
+      message.error(`报告配置读取失败：${e.message}`);
       return false;
     } finally {
       setRefreshing(false);
