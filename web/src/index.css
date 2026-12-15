@@ -4789,7 +4789,7 @@ body {
 }
 
 .import-backup-hint {
-  color: var(--ink-tertiary, #868a97);
+  color: var(--ink-secondary, #0d162f);
 }
 
 .import-check {
@@ -5731,4 +5731,128 @@ body {
   white-space: pre-wrap;
   max-height: 200px;
   overflow: auto;
+}
+
+/* #165 导入弹窗：标题带档案显示名 + 目标索引；上传区中性图标；导入方式分组 */
+.import-modal-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.import-modal-index {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--ink-secondary, #0d162f);
+}
+
+.import-modal-index code {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11px;
+  color: var(--ink-secondary, #0d162f);
+}
+
+.import-upload.ant-upload-wrapper .ant-upload-drag p.ant-upload-drag-icon .anticon {
+  color: var(--ink-tertiary, #868a97);
+}
+
+.import-upload.ant-upload-wrapper .ant-upload-drag:hover {
+  border-color: var(--ink-tertiary, #868a97);
+}
+
+.import-method {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.import-method-title {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-secondary, #0d162f);
+}
+
+.import-method-option {
+  border: 1px solid var(--hairline, #e6e7ea);
+  border-radius: 6px;
+  padding: 8px 10px;
+  transition: border-color 0.15s cubic-bezier(0.4, 0, 0.2, 1), background 0.15s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.import-method-option.is-selected {
+  border-color: var(--primary-deep, #3b32f9);
+  background: var(--primary-soft, rgba(96, 86, 255, 0.1));
+}
+
+.import-method-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ink-secondary, #0d162f);
+  cursor: pointer;
+}
+
+.import-method-desc {
+  margin: 2px 0 0 27px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-secondary, #0d162f);
+}
+
+.import-replace-risk {
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 12px;
+}
+
+.import-replace-risk-head {
+  font-weight: 500;
+  color: #b91c1c;
+}
+
+.import-replace-risk-list {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  line-height: 1.6;
+  color: var(--ink-secondary, #0d162f);
+}
+
+/* #50 表头映射：需要确认的行在前；已按推荐选好的折叠 */
+.import-map-group {
+  margin-top: 6px;
+}
+
+.import-map-group-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: var(--ink-secondary, #0d162f);
+}
+
+.import-map-auto {
+  margin-top: 8px;
+  font-size: 12px;
+}
+
+.import-map-auto > summary {
+  cursor: pointer;
+  color: var(--ink-secondary, #0d162f);
+  font-size: 12px;
+  padding: 4px 0;
+}
+
+.import-map-auto > summary:hover {
+  color: var(--primary-deep, #3b32f9);
+}
+
+.import-map-badge.recommend {
+  margin-right: 4px;
+  color: var(--primary-deep, #3b32f9);
+  background: var(--primary-soft, rgba(96, 86, 255, 0.1));
 }

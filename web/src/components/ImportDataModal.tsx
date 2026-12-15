@@ -3,9 +3,10 @@ import { Button, Modal, Upload, message } from "antd";
 import { DownloadOutlined, InboxOutlined } from "@ant-design/icons";
 import type { UploadFile } from "antd";
 import { confirmAction } from "../operations";
-import { readImportHeaders, saveFieldAliases, testConnection } from "../api";
+import { fetchProfile, readImportHeaders, saveFieldAliases, testConnection } from "../api";
 import type { ConnectionTestResult } from "../api";
-import type { DataImported, HeaderPreview } from "../api";
+import type { DataImported, HeaderMatchRow, HeaderPreview } from "../api";
+import { splitMappingRows } from "../importMapping";
 
 const importLimitMB = 100;
 
@@ -34,6 +35,23 @@ export default function ImportDataModal({
   const [saving, setSaving] = useState(false);
   /** #51：弹窗一打开就探活，别等导入时才报「先启动 ES」 */
   const [esCheck, setEsCheck] = useState<ConnectionTestResult | null>(null);
+  /** #165：标题用档案的显示名，旁边保留可核对的目标索引 */
+  const [targetInfo, setTargetInfo] = useState<{ title: string; index: string }>({ title: "", index: "" });
+  useEffect(() => {
+    let alive = true;
+    setTargetInfo({ title: "", index: "" });
+    fetchProfile(profile).then((detail) => {
+      if (!alive) return;
+      const parts = (detail.parts ?? {}) as {
+        data?: Record<string, unknown> | null;
+        report?: Record<string, unknown> | null;
+      };
+      const title = typeof parts.report?.title === "string" ? parts.report.title.trim() : "";
+      const index = typeof parts.data?.es_index === "string" ? parts.data.es_index.trim() : "";
+      setTargetInfo({ title, index });
+    }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [profile]);
 
   const saveMapping = async () => {
     if (!preview || saving) return;
@@ -121,6 +139,8 @@ export default function ImportDataModal({
     claimed.add(target);
   }
   const missing = mapping?.required.filter((field) => !claimed.has(field)) ?? [];
+  // #50：有推荐值的行已经按推荐选好，不必逐行过目 —— 只把要人确认的行摆到前面。
+  const { needsConfirm, autoMatched } = splitMappingRows(mapping?.rows, overrides);
   const problems = (preview?.check?.problems ?? []).filter((item) => item.kind !== "missing_required");
   const canImport = file && preview && !result && !reading && !saving && !busy &&
     !missing.length && !duplicates.size && !problems.some((item) => item.severity === "blocking");
@@ -162,7 +182,12 @@ export default function ImportDataModal({
 
   return (
     <Modal
-      title={`导入数据到 ${profile}`}
+      title={
+        <div className="import-modal-title">
+          <span>导入数据到 {targetInfo.title || profile}</span>
+          <span className="import-modal-index">目标索引 <code>{targetInfo.index || "（未配置）"}</code></span>
+        </div>
+      }
       open
       onCancel={busy ? undefined : onClose}
       closable={!busy}
@@ -203,6 +228,7 @@ export default function ImportDataModal({
         </div>
       )}
       <Upload.Dragger
+        className="import-upload"
         accept=".xlsx,.xlsm,.xls,.csv"
         maxCount={1}
         fileList={fileList}
@@ -233,30 +259,64 @@ export default function ImportDataModal({
         <p className="ant-upload-hint">单文件上限 {importLimitMB} MB，CSV 需 UTF-8 编码</p>
       </Upload.Dragger>
 
-      <label className="import-recreate">
-        <input
-          type="checkbox"
-          checked={recreate}
-          disabled={busy}
-          onChange={(e) => setRecreate(e.target.checked)}
-        />
-        <span>
-          重建索引，整份替换现有数据
-          <em>替换会影响共用此索引的所有档案。请先备份，确认没有其他写入。</em>
-        </span>
-      </label>
-      {/* #52：原来只说「请先备份」却没有地方点。这里给一个真能点的「导出备份」：
-          GET /api/profiles/{name}/backup → 索引里全部记录流成 JSONL 下载。 */}
-      <div className="import-backup-row">
-        <a
-          className="import-backup-link"
-          href={`/api/profiles/${encodeURIComponent(profile)}/backup`}
-          download
-          onClick={(e) => { if (busy) e.preventDefault(); }}
-        >
-          <DownloadOutlined /> 先导出一次备份（JSONL）
-        </a>
-        <span className="import-backup-hint">把当前索引里的全部记录下载到本机。重建前建议先点一次。</span>
+      {/* #165：导入方式独立成组 —— 默认合并更新；整份替换单独一组，选中后才摆出影响范围、确认和备份入口 */}
+      <div className="import-method" role="radiogroup" aria-label="导入方式">
+        <div className="import-method-title">导入方式</div>
+        <div className={`import-method-option${!recreate ? " is-selected" : ""}`}>
+          <label className="import-method-label">
+            <input
+              type="radio"
+              name="import-method"
+              checked={!recreate}
+              disabled={busy}
+              aria-describedby={`import-method-merge-${profile}`}
+              onChange={() => setRecreate(false)}
+            />
+            <span>合并更新（默认）</span>
+          </label>
+          <p className="import-method-desc" id={`import-method-merge-${profile}`}>
+            保留索引里已有的其他记录，相同记录会更新。日常补数据选这个。
+          </p>
+        </div>
+        <div className={`import-method-option import-recreate${recreate ? " is-selected" : ""}`}>
+          <label className="import-method-label">
+            <input
+              type="radio"
+              name="import-method"
+              checked={recreate}
+              disabled={busy}
+              aria-describedby={`import-method-replace-${profile}`}
+              onChange={() => setRecreate(true)}
+            />
+            <span>重建索引，整份替换现有数据</span>
+          </label>
+          <p className="import-method-desc" id={`import-method-replace-${profile}`}>
+            删除整个索引后重建，只保留这次导入的记录。
+          </p>
+        </div>
+        {recreate && (
+          <div className="import-replace-risk" role="alert">
+            <div className="import-replace-risk-head">整份替换会删掉目标索引里的全部旧记录</div>
+            <ul className="import-replace-risk-list">
+              <li>影响范围：共用这个索引的所有档案都会看到替换后的数据。</li>
+              <li>这次导入没带上的记录会被删除，且不能撤销。</li>
+              <li>点「开始导入」后还会再弹一次确认；建议先导出一次备份。</li>
+            </ul>
+            {/* #52：原来只说「请先备份」却没有地方点。这里给一个真能点的「导出备份」：
+                GET /api/profiles/{name}/backup → 索引里全部记录流成 JSONL 下载。 */}
+            <div className="import-backup-row">
+              <a
+                className="import-backup-link"
+                href={`/api/profiles/${encodeURIComponent(profile)}/backup`}
+                download
+                onClick={(e) => { if (busy) e.preventDefault(); }}
+              >
+                <DownloadOutlined /> 先导出一次备份（JSONL）
+              </a>
+              <span className="import-backup-hint">把当前索引里的全部记录下载到本机。重建前建议先点一次。</span>
+            </div>
+          </div>
+        )}
       </div>
 
       {reading && <p className="import-note">正在读表头…</p>}
@@ -298,87 +358,122 @@ export default function ImportDataModal({
           <div className="import-map-head">
             <span className="import-map-title">表头映射</span>
             <span className="import-map-hint">
-              文件里的列名 → 档案字段。没对上的可以手动指，选「不使用」则不导入这一列。
+              文件里的列名 → 档案字段。有推荐值的已经选好，只需要确认标出来的行；没对上的可以手动指，选「不使用」则不导入这一列。
             </span>
           </div>
-          <table className="import-map-table">
-            <thead>
-              <tr>
-                <th>文件里的列</th>
-                <th>样例</th>
-                <th>对应字段</th>
-                <th>状态</th>
-              </tr>
-            </thead>
-            <tbody>
-              {preview.mapping.rows.map((row) => {
-                const chosen = overrides[row.source] ?? "";
-                const ambiguous = duplicates.has(chosen);
-                return (
-                  <tr key={row.source} className={ambiguous ? "import-map-ambiguous" : undefined}>
-                    <td title={row.source}>{row.source || "（空表头）"}</td>
-                    <td className="import-map-sample" title={(row.samples ?? []).join(" / ")}>
-                      {(row.samples ?? []).length ? (
-                        <>
-                          <span className="import-map-sample-v">{row.samples?.[0]}</span>
-                          {row.sampleType && row.sampleType !== "text" && (
-                            <span className={`import-map-type ${row.sampleType}`}>
-                              {row.sampleType === "datetime"
-                                ? "日期"
-                                : row.sampleType === "number"
-                                  ? "数字"
-                                  : row.sampleType === "mixed"
-                                    ? "混合"
-                                    : row.sampleType === "empty"
-                                      ? "空"
-                                      : row.sampleType}
-                            </span>
-                          )}
-                        </>
-                      ) : (
-                        <span className="import-map-badge dim">空</span>
-                      )}
-                    </td>
-                    <td>
-                      <select
-                        value={chosen}
-                        aria-label={`${row.source || "该列"}对应的字段`}
-                        disabled={busy || !row.source.trim()}
-                        onChange={(e) => {
-                          const target = e.target.value;
-                          setOverrides((prev) => ({ ...prev, [row.source]: target }));
-                          setError("");
-                          setResult(null);
-                        }}
-                      >
-                        <option value="">（不使用这一列）</option>
-                        {preview.mapping.fields.map((f) => (
-                          <option key={f} value={f}>
-                            {fieldLabel(f)}
-                            {preview.mapping.required.includes(f) ? "（必填）" : ""}
-                          </option>
-                        ))}
-                      </select>
-                    </td>
-                    <td>
-                      {ambiguous ? (
-                        <span className="import-map-badge warn">有冲突，请确认</span>
-                      ) : chosen ? (
+          {(() => {
+            const renderRow = (row: HeaderMatchRow) => {
+              const chosen = overrides[row.source] ?? "";
+              const ambiguous = Boolean(chosen) && duplicates.has(chosen);
+              const recommended = chosen === row.target && row.status !== "ambiguous";
+              return (
+                <tr key={row.source} className={ambiguous ? "import-map-ambiguous" : undefined}>
+                  <td title={row.source}>{row.source || "（空表头）"}</td>
+                  <td className="import-map-sample" title={(row.samples ?? []).join(" / ")}>
+                    {(row.samples ?? []).length ? (
+                      <>
+                        <span className="import-map-sample-v">{row.samples?.[0]}</span>
+                        {row.sampleType && row.sampleType !== "text" && (
+                          <span className={`import-map-type ${row.sampleType}`}>
+                            {row.sampleType === "datetime"
+                              ? "日期"
+                              : row.sampleType === "number"
+                                ? "数字"
+                                : row.sampleType === "mixed"
+                                  ? "混合"
+                                  : row.sampleType === "empty"
+                                    ? "空"
+                                    : row.sampleType}
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <span className="import-map-badge dim">空</span>
+                    )}
+                  </td>
+                  <td>
+                    <select
+                      value={chosen}
+                      aria-label={`${row.source || "该列"}对应的字段`}
+                      disabled={busy || !row.source.trim()}
+                      onChange={(e) => {
+                        const target = e.target.value;
+                        setOverrides((prev) => ({ ...prev, [row.source]: target }));
+                        setError("");
+                        setResult(null);
+                      }}
+                    >
+                      <option value="">（不使用这一列）</option>
+                      {preview.mapping.fields.map((f) => (
+                        <option key={f} value={f}>
+                          {fieldLabel(f)}
+                          {preview.mapping.required.includes(f) ? "（必填）" : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td>
+                    {ambiguous ? (
+                      <span className="import-map-badge warn">有冲突，请确认</span>
+                    ) : chosen ? (
+                      <>
+                        {recommended && <span className="import-map-badge recommend" title="按列名、别名或写法对应自动推荐，已默认选好">推荐</span>}
                         <span className="import-map-badge ok">
                           {chosen !== row.target ? "手动指定" :
                             row.status === "exact" ? "同名" :
                             row.status === "alias" ? "别名" :
                             row.status === "normalized" ? "写法不同" : "手动指定"}
                         </span>
-                      ) : (
-                        <span className="import-map-badge dim">未对应</span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                      </>
+                    ) : (
+                      <span className="import-map-badge dim">未对应</span>
+                    )}
+                  </td>
+                </tr>
+              );
+            };
+            return (
+              <>
+                {needsConfirm.length > 0 && (
+                  <div className="import-map-group import-map-group-confirm">
+                    <div className="import-map-group-title">
+                      <span className="import-map-badge warn">需要确认</span>
+                      <span>{needsConfirm.length} 列需要你确认</span>
+                    </div>
+                    <table className="import-map-table">
+                      <thead>
+                        <tr>
+                          <th>文件里的列</th>
+                          <th>样例</th>
+                          <th>对应字段</th>
+                          <th>状态</th>
+                        </tr>
+                      </thead>
+                      <tbody>{needsConfirm.map(renderRow)}</tbody>
+                    </table>
+                  </div>
+                )}
+                {autoMatched.length > 0 && (
+                  <details className="import-map-auto">
+                    <summary>
+                      已按推荐选好 {autoMatched.length} 列，点开核对或修改
+                    </summary>
+                    <table className="import-map-table">
+                      <thead>
+                        <tr>
+                          <th>文件里的列</th>
+                          <th>样例</th>
+                          <th>对应字段</th>
+                          <th>状态</th>
+                        </tr>
+                      </thead>
+                      <tbody>{autoMatched.map(renderRow)}</tbody>
+                    </table>
+                  </details>
+                )}
+              </>
+            );
+          })()}
           <div className="import-map-save">
             <Button size="small" disabled={busy || saving || duplicates.size > 0} onClick={saveMapping}>
               {saving ? "保存中…" : "把这套映射存进档案"}
