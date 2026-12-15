@@ -263,6 +263,7 @@ def _check_blocks(
     if sections is not None and not isinstance(sections, dict):
         findings.append(_finding("bad_payload", "sections", "sections 必须是对象（键是小节 id）"))
         return
+    from terminator.config.profile import section_renderer
     from terminator.render.table_section import TABLE_BLOCK_TYPES
 
     definitions = {m.get("id"): m for m in raw.get("metrics") or []
@@ -288,6 +289,7 @@ def _check_blocks(
             findings.append(_finding("bad_payload", where, "blocks 必须是数组"))
             continue
 
+        renderer = section_renderer(declared[sid], body)
         allowed = {mid for mid in declared[sid]["metrics"] if valid_reference(mid)}
 
         for bindex, block in enumerate(blocks):
@@ -296,7 +298,7 @@ def _check_blocks(
                 findings.append(_finding("bad_payload", bwhere, "块必须是对象"))
                 continue
             kind = block.get("type", "table")
-            if declared[sid].get("renderer") == "table_section":
+            if renderer == "table_section":
                 if not isinstance(kind, str) or kind not in TABLE_BLOCK_TYPES:
                     findings.append(_finding("bad_block_type", bwhere + ".type", f"table_section 不支持内容块 {kind}，可用类型为 {', '.join(sorted(TABLE_BLOCK_TYPES))}"))
                     continue
