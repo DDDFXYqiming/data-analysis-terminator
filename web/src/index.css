@@ -1920,9 +1920,13 @@ body {
   line-height: 1;
 }
 
+/* #86：次级入口不用主色，改墨色 —— 主色只留给主 CTA 和激活态 */
 .outline-new, .block-sample-badge button {
-  color: var(--primary-deep);
+  color: var(--ink-secondary);
   font-weight: 500;
+}
+.outline-new:hover, .block-sample-badge button:hover {
+  color: var(--ink-primary);
 }
 
 .outline-new:hover, .outline-more:hover, .outline-fold:hover {
@@ -3140,16 +3144,17 @@ body {
 }
 
 .right-panel-tab:hover:not(:disabled) {
-  background: var(--primary-soft);
-  color: var(--primary-deep);
+  /* #86：hover 加深阴影不改颜色（DESIGN.md） */
+  background: var(--surface-sunken);
+  color: var(--ink-primary);
 }
 
 .right-panel-tab.active {
-  /* #81：回到 1.6.100 的清爽选中态——主色文字为主，淡紫底够了，
-     不要描边色块。描边是 #66 加的，视觉太重。 */
-  background: var(--primary-soft);
+  /* #86：按 DESIGN.md 选中态规范 —— 主色 1.5px 边 + rgba(96,86,255,0.10) 外扩 3px 光环，
+     不做大面积主色填充。inset 画边不改尺寸，外圈 spread 画光环。 */
   color: var(--primary-deep);
   font-weight: 500;
+  box-shadow: 0 0 0 3px rgba(96, 86, 255, 0.10), inset 0 0 0 1.5px var(--primary);
 }
 
 .right-panel-tab:disabled {
@@ -3203,17 +3208,18 @@ body {
   transition: background 0.15s ease, color 0.15s ease;
 }
 
-/* #81：选中以主色文字 + 粗字为主，不要描边色块。
-   两按钮统一 padding / border-radius，高亮范围一致。 */
+/* #86：hover 加深阴影不改颜色；选中态按 DESIGN.md 细边 + 光环 */
 .empty-rail-main:hover,
 .empty-rail-btn:hover {
   background: var(--surface-sunken);
-  color: var(--primary-deep);
+  color: var(--ink-primary);
 }
 .empty-rail-main.is-active,
 .empty-rail-btn.is-active {
   color: var(--primary-deep);
   font-weight: 600;
+  box-shadow: 0 0 0 3px rgba(96, 86, 255, 0.10), inset 0 0 0 1.5px var(--primary);
+  border-radius: var(--radius-sm);
 }
 
 /*

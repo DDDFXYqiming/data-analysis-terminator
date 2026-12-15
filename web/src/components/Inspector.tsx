@@ -244,8 +244,8 @@ export default function Inspector({
         </Button>
       }
       footer={
+        /* #86：试跑是次级操作，不能比顶部「运行报告」更醒目 —— 改 ghost 不用 primary */
         <Button
-          type="primary"
           size="small"
           icon={<PlayCircleOutlined />}
           onClick={onPreviewMetric}
