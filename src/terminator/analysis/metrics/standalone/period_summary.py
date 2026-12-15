@@ -230,10 +230,15 @@ class Module:
                 "reducible_count": duplicates["exact_reducible"],
                 "reduction_pct": duplicates["reduction_pct"],
             }
-        text = self._llm(definition.text_param("prompt"), payload)
+        prompt = definition.text_param("prompt")
+        text = self._llm(prompt, payload) if prompt.strip() else ""
         first = definition.text_param("first_paragraph")
         unit = definition.text_param("unit_text", default="条")
-        if definition.param("max_total", "max_paragraph") is None:
+        if prompt.strip() and not text.strip():
+            # 无配置、请求中断或清理后空回复都只能证实“未生成”，不能断言服务宕机。
+            rendered = self._fill(first, payload, unit) if first else ""
+            text = self._missing_analysis(rendered, definition)
+        elif definition.param("max_total", "max_paragraph") is None:
             # 未配置新参数时保留原有首段替换和长度分配。
             text = self._override_first(self._limit(text, 500), first, payload, unit)
         else:
@@ -248,6 +253,24 @@ class Module:
                     parts.insert(0, rendered)
             text = self._bounded_text(parts, paragraph_limit, total_limit)
         return {"id": definition.id, "text": text, "payload": payload}
+
+    def _missing_analysis(self, rendered: str, definition: MetricDefinition) -> str:
+        """优先保留一条完整的状态提示，正文沿用现有限长和数字截断规则。"""
+        total = max(0, definition.int_param("max_total", default=500))
+        bounded = definition.param("max_total", "max_paragraph") is not None
+        paragraph = max(0, definition.int_param("max_paragraph", default=160 if bounded else 500))
+        notices = ("本期摘要的模型分析未生成。", "模型分析未生成", "未生成")
+        available = [item for item in notices if len(item) <= min(total, paragraph)]
+        # 原本一整段统计和较短的提示能同时放下时，不为长版提示裁掉统计。
+        for item in available:
+            if rendered and len(rendered) <= paragraph and len(rendered) + 2 + len(item) <= total:
+                return f"{rendered}\n\n{item}"
+        notice = available[0] if available else ""
+        if not notice:
+            # 不突破显式关闭或过小的长度限制，也不输出半截提示。
+            return self._bounded_text([rendered], paragraph, total)
+        first = self._bounded_text([rendered], paragraph, total - len(notice) - 2)
+        return "\n\n".join(filter(None, (first, notice)))
 
     def _override_first(self, text: str, template: str, payload: dict[str, Any], unit: str = "条") -> str:
         if not template or not text:
