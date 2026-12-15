@@ -13,6 +13,7 @@ import { blockId, useEditorSelection } from "./useEditorSelection";
 import { ChatPanel } from "./chat/ChatPanel";
 import PaneSplitter from "./components/PaneSplitter";
 import { RightPanelEmpty } from "./components/RightPanel";
+import { paneLayout } from "./paneLayout";
 import { usePaneWidth } from "./usePaneWidth";
 import type { RightPanelTab } from "./components/RightPanel";
 import { useCanvas } from "./useCanvas";
@@ -170,7 +171,8 @@ function App() {
     nextTurn, draftContext, receipts, getPending,
   } = useEditorStructure(source, selection, run, chat.busy, chat.conversation);
 
-  const bodyView = view === "editor" && editorTab === "body";
+  const layout = paneLayout({ view, editorTab, rightPane, manual, hasSection: Boolean(activeSec) });
+  const { bodyView } = layout;
   /**
    * 接受 AI 改动后高亮的那一块（issue #9）。值是「落点的 sectionId:idx」，
    * 约 1.6 秒后自动清掉 —— 高亮是「刚才改了这里」的指路牌，不是选中态。
@@ -466,19 +468,7 @@ function App() {
    */
   const renameInFlight = useRef(false);
 
-  const layout = {
-    /* issue #532：右栏在任何编辑视图都可用 —— 台账 / 数据结构页也要能开对话。
-     * 唯一保留的限制是「添加块」面板（picker）：它往画布小节里加块，
-     * 离开画布页没有意义，切走时落回收起竖条。 */
-    right: view !== "editor" ? "hidden"
-      : !manual && rightPane !== "chat" ? "inspector-empty"
-      : rightPane === "picker" && (!activeSec || !bodyView) ? "inspector-empty"
-      : rightPane,
-  };
-
-  const paneWidth = usePaneWidth(
-    layout.right !== "hidden" && layout.right !== "inspector-empty", !manual,
-  );
+  const paneWidth = usePaneWidth(layout.expanded, !manual);
 
   /*
    * #71：右栏常驻标签只留「属性 / 对话」。原来还有第三个「添加块」——
@@ -1476,7 +1466,7 @@ function App() {
           「该显示什么」的判断在 `layout` 里，这里只负责把对应的东西挂上去 ——
           每种用途不再各写一套条件。
         */}
-        {layout.right !== "inspector-empty" && layout.right !== "hidden" && paneWidth.canSideBySide && (
+        {layout.expanded && paneWidth.canSideBySide && (
           <PaneSplitter
             width={paneWidth.width}
             minWidth={paneWidth.minWidth}

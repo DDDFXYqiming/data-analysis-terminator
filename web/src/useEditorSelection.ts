@@ -1,7 +1,7 @@
 import { useReducer } from "react";
 import type { Block } from "./types";
 
-type Panel = "picker" | "inspector" | "inspector-empty" | "chat";
+export type Panel = "picker" | "inspector" | "inspector-empty" | "chat";
 interface State {
   section: string;
   selections: Map<string, number>;
