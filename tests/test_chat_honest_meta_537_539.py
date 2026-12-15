@@ -108,10 +108,11 @@ def test_flag_is_emitted_in_done():
     assert "...(entry.restarted ? { restarted: true } : {})" in src
 
 
-def test_fallback_flag_still_emitted():
-    """降级信息本来就在，别在改这一处时弄丢（#539 也靠它）。"""
-    src = _read(SIDECAR)
-    assert "entry.fellBack ? { model_fallback: true, requested_model: entry.requestedKey }" in src
+def test_legacy_fallback_flag_still_forwarded():
+    src = _read(ROOT / "src" / "terminator" / "api" / "app.py")
+    assert 'if data.get("model_fallback"):' in src
+    assert 'out["model_fallback"] = True' in src
+    assert 'out["requested_model"]' in src
 
 
 # ------------------------------------------------------------------ #539 前端
@@ -126,7 +127,7 @@ def test_message_carries_the_facts():
 
 def test_reply_accepts_meta():
     src = _read(USE_CHAT)
-    assert 'Pick<ChatMessage, "model" | "modelFallback" | "requestedModel" | "restarted">' in src
+    assert 'Pick<ChatMessage, "model" | "thinkingLevel" | "modelFallback" | "requestedModel" | "restarted">' in src
 
 
 def test_ondone_forwards_the_facts_instead_of_dropping_them():
@@ -135,7 +136,7 @@ def test_ondone_forwards_the_facts_instead_of_dropping_them():
     m = re.search(r"onDone: \(final\) => reply\((.*?)\),\n", src, re.S)
     assert m, "没找到 onDone"
     body = m.group(1)
-    for f in ("final.model", "final.modelFallback", "final.requestedModel", "final.restarted"):
+    for f in ("final.thinkingLevel", "final.model", "final.modelFallback", "final.requestedModel", "final.restarted"):
         assert f in body, f"`onDone` 没把 `{f}` 交出去"
 
 
@@ -149,7 +150,7 @@ def test_api_parses_restarted():
 def test_badge_only_for_mismatch():
     """正常一轮不显示角标 —— 每句话底下挂个型号是噪音。"""
     src = _read(PANEL)
-    m = re.search(r"\{\(m\.modelFallback \|\| m\.restarted\) && \((.*?)\n                \)\}", src, re.S)
+    m = re.search(r"\{\(m\.thinkingLevel \|\| m\.modelFallback \|\| m\.restarted\) && \((.*?)\n                \)\}", src, re.S)
     assert m, "没找到角标渲染条件"
     body = m.group(1)
     assert "m.modelFallback && (" in body

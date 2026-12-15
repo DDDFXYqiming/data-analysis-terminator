@@ -850,7 +850,7 @@ export async function chatWithAIStream(
   if (!resp.ok) {
     let detail = "";
     try {
-      detail = await resp.text();
+      detail = humanError(await resp.text());
     } catch {
       /* 读不出来就算了，下面用状态码 */
     }

@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useChat } from "./chat/useChat";
 import { usePlanReview } from "./usePlanReview";
+import { aliasOf } from "./catalogInfo";
+import { descriptions } from "./components/blockChoices";
 import { storeDesign } from "./planDraft";
 import RunProgress from "./components/RunProgress";
 import { useReportRun } from "./useReportRun";
@@ -303,12 +305,13 @@ function App() {
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  const warnOnExit = dirty || fieldDraft.dirty || ledgerDraft.dirty || !!(reviewing && (unavailable || reviewing.open));
   useEffect(() => {
-    if (!anyDirty) return;
+    if (!warnOnExit) return;
     const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = true; };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [anyDirty]);
+  }, [warnOnExit]);
 
   /*
    * 接受 AI 改动后把用户带到改动的落脚点（issue #9）。
@@ -482,24 +485,34 @@ function App() {
   const blockRefs = useMemo(() => flatSections.flatMap((sec) =>
     blocksOf(sec.section).map((block, idx) => ({
       value: blockId(block), sec, block, idx,
-      label: [sec.section.title, `第${idx + 1}块`, block.type, block.metric].filter(Boolean).join(" · "),
+      label: `${sec.section.title || "未命名小节"} · 第${idx + 1}块（${blockNames[block.type] || "内容块"}）`,
     }))), [flatSections, blocksOf]);
   const autoBlock = currentBlock && blockRefs.find((item) => item.block === currentBlock && item.sec === activeSec);
-  /* 引用下拉分组（issue #555）：把整篇报告的块平铺成一个长列表根本选不动。
-   * 按小节分组、当前小节置顶，「跟随选区 / 不引用」固定在最上面；
-   * 搜索仍跨组过滤。`refOptions` 保持平铺用于取值查找，`refGroups` 给下拉渲染。 */
+  const refs = useMemo(() => {
+    const sectionRefs = flatSections.map(({ section }) => ({
+      value: "section:" + section.id, label: "小节 · " + (section.title || "未命名小节"),
+    }));
+    const metricRefs = profileMetrics.map(({ id, module }, index) => {
+      const title = metricDefs[id]?.title;
+      const name = typeof title === "string" && title.trim() ? title : descriptions[module ?? ""] || aliasOf(module ?? "");
+      return { value: "metric:" + id, label: `指标 ${index + 1}${name ? " · " + name : ""}` };
+    });
+    const moduleRefs = modules.map(({ name }, index) => ({
+      value: "module:" + name, label: descriptions[name] || aliasOf(name) || `分析模块 ${index + 1}`,
+    }));
+    return { sectionRefs, metricRefs, moduleRefs };
+  }, [profileMetrics, metricDefs, modules, flatSections]);
   const refOptions = useMemo(() => [
-    { value: "auto", label: "跟随选区 · " + (autoBlock?.label ?? activeSec?.section.title ?? "未选择") },
-    { value: "none", label: "不引用选区" },
+    { value: "auto", label: autoBlock ? `聚焦选中块 · ${autoBlock.label}`
+      : activeSec ? `当前小节 · ${activeSec.section.title || "未命名小节"}` : "当前报告结构" },
+    { value: "none", label: "不关注当前选区" },
     planOption,
-    ...blockRefs.map(({ value, label }) => ({ value, label: "块 · " + label })),
-    ...flatSections.map(({ section }) => ({ value: "section:" + section.id, label: "小节 · " + section.title + " · " + section.id })),
-    ...profileMetrics.map(({ id }) => ({ value: "metric:" + id, label: "指标 · " + id })),
-    ...modules.map(({ name }) => ({ value: "module:" + name, label: "模块模板 · " + name })),
-  ], [autoBlock, activeSec, blockRefs, flatSections, profileMetrics, modules, planOption]);
+    ...blockRefs.map(({ value, label }) => ({ value, label })),
+    ...refs.sectionRefs, ...refs.metricRefs, ...refs.moduleRefs,
+  ], [autoBlock, activeSec, blockRefs, refs, planOption]);
   const refGroups = useMemo(() => {
     const blockItems = (pred: (r: (typeof blockRefs)[number]) => boolean) =>
-      blockRefs.filter(pred).map(({ value, label }) => ({ value, label: "块 · " + label }));
+      blockRefs.filter(pred).map(({ value, label }) => ({ value, label }));
     const sectionGroups = flatSections
       .filter(({ section }) => section !== activeSec?.section)
       .map(({ section }) => ({
@@ -508,9 +521,9 @@ function App() {
       }))
       .filter((g) => g.options.length);
     return [
-      { value: "auto", label: refOptions[0].label },
+      { value: "auto", label: "自动跟随选区" },
       planOption,
-      { value: "none", label: "不引用选区" },
+      { value: "none", label: "不关注当前选区" },
       {
         label: "当前小节" + (activeSec ? ` · ${activeSec.section.title}` : ""),
         options: activeSec
@@ -520,14 +533,11 @@ function App() {
           : [{ value: "__empty__", label: "（先在画布里选中小节）", disabled: true }],
       },
       ...sectionGroups,
-      {
-        label: "整节引用",
-        options: flatSections.map(({ section }) => ({ value: "section:" + section.id, label: "小节 · " + section.title + " · " + section.id })),
-      },
-      { label: "指标", options: profileMetrics.map(({ id }) => ({ value: "metric:" + id, label: "指标 · " + id })) },
-      { label: "模块模板", options: modules.map(({ name }) => ({ value: "module:" + name, label: "模块模板 · " + name })) },
+      { label: "整节引用", options: refs.sectionRefs },
+      { label: "指标", options: refs.metricRefs },
+      { label: "模块模板", options: refs.moduleRefs },
     ];
-  }, [refOptions, activeSec, blockRefs, flatSections, profileMetrics, modules, planOption]);
+  }, [activeSec, blockRefs, flatSections, refs, planOption]);
   const resolveReference = (value: string) => {
     const matches = refOptions.filter(item => item.value === value);
     return matches.length === 1 ? matches[0] : undefined;
@@ -604,6 +614,8 @@ function App() {
     const requestDraft = draftContext().draftId;
     nextTurn();
     const context: Record<string, unknown> = { profile };
+    if (target.startsWith("module:")) context.moduleReference = target.slice(7);
+    if (target.startsWith("metric:")) context.metricReference = target.slice(7);
     if (activeSec) {
       context.sectionId = activeSec.section.id;
       context.sectionTitle = activeSec.section.title;
@@ -655,7 +667,15 @@ function App() {
      * 前端不知道自己序列化后有多长，硬算一遍等于把同一件事做两遍。条数在
      * 这边定，字节在那边兜，一处一个职责。
      */
-    context.draftReceipts = receipts.slice(-RECEIPT_CONTEXT_MAX);
+    const stepByOp = new Map<string, string>();
+    for (const msg of chat.messages) {
+      for (const step of msg.steps ?? []) {
+        if (step.operationId) stepByOp.set(step.operationId, step.stepId);
+      }
+    }
+    context.draftReceipts = receipts.slice(-RECEIPT_CONTEXT_MAX).map(r => ({
+      ...r, stepId: stepByOp.get(r.id),
+    }));
     const applyDraftOp = (op: DraftOp): string | undefined => {
       if (source.currentProfile.current !== profile || draftContext().draftId !== requestDraft) {
         return "草稿已切换（档案或草稿版本变了），这条提案没有落到当前草稿上";
@@ -1025,7 +1045,7 @@ function App() {
                   : `${planReview.plan.fields?.length ?? 0} 字段 · ${planReview.plan.metrics?.length ?? 0} 指标`}
               </span>
               {!planReview.created && <span className="plan-banner-meta">
-                {unavailable ? "暂存不可用，请勿刷新" : planReview.restored ? "上次暂存 · 未创建" : "本标签页暂存 24 小时"}
+                {unavailable ? "暂存不可用，请勿刷新" : planReview.restored ? "上次暂存 · 未创建" : "刷新可恢复 · 暂存 24 小时，关闭标签页清除"}
               </span>}
               <span className="plan-banner-actions">
                 <Button size="small" onClick={showPlan}>
@@ -1386,7 +1406,8 @@ function App() {
               onAccept={acceptChange}
               onReject={rejectChange}
               onUndo={undoAccepted}
-              selectedBlock={bodyView && currentBlock && selected ? selected.idx + 1 : undefined}
+              focusLabel={reference === "plan" ? (reviewing ? "继续设计 · " + (reviewing.plan.title || "待审方案") : "从零设计新报告")
+                : !profile ? "还未选择报告" : resolveReference(reference)?.label ?? "请重新选择关注内容"}
               onClose={closePanel}
               rightTabs={rightTabs}
               rightActiveTab={rightActiveTab}

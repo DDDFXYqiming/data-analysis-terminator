@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Button, Input, InputNumber, Select, Spin, Switch, message } from "antd";
 import { fetchSettings, saveSettings, testConnection, type ConnectionTestResult } from "../api";
 import { HintIcon } from "./HintIcon";
@@ -69,7 +69,8 @@ const FIELD_META: Record<string, { label: string; hint: string; advanced?: boole
   ES_VERIFY_CERTS: { label: "校验 HTTPS 证书", hint: "默认校验；内网自签证书时可关闭" },
   LLM_PROTOCOL: { label: "接口协议", hint: "模型服务走哪种协议，默认 OpenAI Chat" },
   LLM_BASE_URL: { label: "模型地址", hint: "如 https://api.deepseek.com/v1（到 /v1 为止）" },
-  LLM_MODEL: { label: "模型名", hint: "如 deepseek-chat" },
+  LLM_MODEL: { label: "报告模型名", hint: "如 deepseek-chat" },
+  PI_CHAT_MODEL: { label: "Pi 对话模型", hint: "填写 Pi 已注册的模型标识，保留服务商前缀" },
   LLM_API_KEY: { label: "API 密钥", hint: "服务商给的 API Key" },
   LLM_AUTH_TYPE: { label: "鉴权方式", hint: "默认 bearer；特殊网关用 x-server-param", advanced: true },
   LLM_TIMEOUT_SECONDS: { label: "超时（秒）", hint: "单次请求最长等待时间，默认 120", advanced: true },
@@ -119,11 +120,14 @@ export default function SettingsForm() {
     }
   };
 
+  const readVersion = useRef(0);
   const load = async () => {
+    const version = ++readVersion.current;
     setLoading(true);
     setError(null);
     try {
       const data = await fetchSettings();
+      if (version !== readVersion.current) return;
       setPayload(data);
       const init: Record<string, FieldVal> = {};
       for (const [k, v] of Object.entries(data.settings)) {
@@ -132,14 +136,15 @@ export default function SettingsForm() {
       }
       setDraft(init);
     } catch (e: any) {
-      setError(e.message || String(e));
+      if (version === readVersion.current) setError(e.message || String(e));
     } finally {
-      setLoading(false);
+      if (version === readVersion.current) setLoading(false);
     }
   };
 
   useEffect(() => {
     load();
+    return () => { readVersion.current++; };
   }, []);
 
   const dirtyKeys = useMemo(() => {
@@ -172,7 +177,14 @@ export default function SettingsForm() {
         return;
       }
       const res = await saveSettings(settings);
-      message.success(`已写入 .env（${res.written} 项），部分配置需重启后端生效`);
+      const changes = Object.keys(settings);
+      const notices = [`已写入 ${res.written} 项并重载当前 API 配置。`];
+      if (changes.some(k => ["LLM_MODEL", "PI_CHAT_MODEL", "LLM_REASONING_EFFORT"].includes(k))) {
+        notices.push("现有回复不中断，下轮对话读取新配置。");
+      }
+      if (changes.includes("LOGS_DIR")) notices.push("日志目录需重启服务后使用。");
+      notices.push("其他已启动的服务需分别重载。");
+      message.success(notices.join(""), 6);
       await load();
     } catch (e: any) {
       message.error(`保存失败：${e.message}`);
@@ -261,6 +273,7 @@ export default function SettingsForm() {
             />
           ) : (
             <Input
+              aria-label={label}
               type={meta.masked ? "password" : "text"}
               value={String(val ?? "")}
               placeholder={
@@ -272,6 +285,17 @@ export default function SettingsForm() {
               }
               onChange={(e) => setDraft((p) => ({ ...p, [k]: e.target.value }))}
             />
+          )}
+          {k === "PI_CHAT_MODEL" && (
+            <div className="settings-hint">
+              {String(val ?? "").trim()
+                ? "右栏对话使用 Pi 中的此模型，找不到时停止。报告地址和密钥不会传给 Pi。"
+                : String(draft.LLM_BASE_URL ?? "").trim()
+                  ? "已设置报告模型地址。右栏对话需另填 Pi 模型，未填写时不会发送消息。"
+                  : String(draft.LLM_MODEL ?? "").trim()
+                    ? `将从 Pi 查找 ${draft.LLM_MODEL}，找不到时停止。`
+                    : "留空使用 Pi 对话服务默认模型。"}
+            </div>
           )}
           {/* #57：敏感项「已配置，留空不改」常驻显示，不只藏在占位符和「?」里 */}
           {meta.masked && meta.filled && (
@@ -313,7 +337,7 @@ export default function SettingsForm() {
                 disabled={saving || testing === (g.key === "es" ? "model" : "es")}
                 onClick={() => runTest(g.key === "es" ? "es" : "model")}
               >
-                {g.key === "es" ? "测试 ES 连接" : "测试模型连接"}
+                {g.key === "es" ? "测试 ES 连接" : "测试报告模型连接"}
               </Button>
               {testResult && testResult.kind === (g.key === "es" ? "es" : "model") && (
                 <span

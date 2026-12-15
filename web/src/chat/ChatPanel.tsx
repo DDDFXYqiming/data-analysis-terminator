@@ -39,7 +39,7 @@ interface Props {
   onAccept: (id: string) => void;
   onReject: (id: string) => void;
   onUndo: (id: string) => void;
-  selectedBlock?: number;
+  focusLabel: string;
   onClose: () => void;
   /** 右栏可切换的内容—— 由 App 统一定义，两种内容共用同一组标签 */
   rightTabs?: import("../components/RightPanel").RightPanelTab[];
@@ -72,7 +72,7 @@ export function ChatPanel({
   onStop,
   busy = false,
   steps = [], receipts, pending, undoableIds, trial,
-  onAccept, onReject, onUndo, selectedBlock,
+  onAccept, onReject, onUndo, focusLabel,
   onClose,
   rightTabs,
   rightActiveTab,
@@ -80,6 +80,7 @@ export function ChatPanel({
 }: Props) {
   const [draft, setDraft] = useState(() => savedDraft.current.text);
   const [shareTrial, setShareTrial] = useState(false);
+  const [showFocus, setShowFocus] = useState(false);
   useEffect(() => { setShareTrial(false); }, [trial?.id, reference]);
   const onDraftChange = (text: string) => {
     savedDraft.current.text = text;
@@ -274,33 +275,35 @@ export function ChatPanel({
       }
       footer={
         <div className="chat-input-wrap">
-          {selectedBlock !== undefined && (
-            <div className="chat-selection">
-              <span>已选中第 {selectedBlock} 块</span>
-              <Button type="link" size="small" onClick={() => onRightTabChange?.("inspector")}>切到属性</Button>
-            </div>
-          )}
+          <div className="chat-focus" role="status">
+            <span title={focusLabel}>{reference === "plan" ? "AI 设计" : "AI 视野"} · {focusLabel}</span>
+            <button type="button" aria-expanded={showFocus || invalidReference}
+              onClick={() => setShowFocus(!showFocus)} disabled={busy}>
+              {showFocus ? "收起" : "调整"}
+            </button>
+          </div>
           {trial && (
             <Checkbox checked={shareTrial} disabled={busy} onChange={e => setShareTrial(e.target.checked)}>
-              本轮引用 {trial.metric} 试跑摘要（分组时可含首项，不含明细）
+              本轮引用当前指标的试跑摘要（分组时可含首项，不含明细）
             </Checkbox>
           )}
-          {reference === "plan" && (
-            <div className="plan-scope">只设计新档案。已有修改会保留，新增内容需你确认。</div>
+          {(showFocus || invalidReference) && (
+            <div className="chat-reference">
+              <Select
+                aria-label="对话引用" size="small" showSearch optionFilterProp="label"
+                popupMatchSelectWidth={false} disabled={busy}
+                style={{ minWidth: 0, flex: 1 }}
+                status={invalidReference ? "error" : undefined}
+                value={invalidReference ? undefined : reference}
+                placeholder="引用失效，请重选" options={options}
+                onChange={value => { onReference(value); setShowFocus(false); }}
+              />
+              {reference !== "none" && reference !== "plan" && (
+                <Button size="small" type="text" disabled={busy}
+                  onClick={() => { onReference("none"); setShowFocus(false); }}>取消关注</Button>
+              )}
+            </div>
           )}
-          <div className="chat-reference">
-            <Select
-              aria-label="对话引用" size="small" showSearch optionFilterProp="label"
-              popupMatchSelectWidth={false} disabled={busy}
-              style={{ minWidth: 0, flex: 1 }}
-              status={invalidReference ? "error" : undefined}
-              value={invalidReference ? undefined : reference}
-              placeholder="引用失效，请重选" options={options} onChange={onReference}
-            />
-            {reference !== "none" && (
-              <Button size="small" type="text" disabled={busy} onClick={() => onReference("none")}>移除</Button>
-            )}
-          </div>
           {interrupted && !busy && !draft.trim() && (
             <Button type="link" size="small" onClick={resume}>继续上次任务并补充条件</Button>
           )}

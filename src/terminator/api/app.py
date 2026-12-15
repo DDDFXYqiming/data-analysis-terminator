@@ -511,6 +511,17 @@ class ChatRequest(BaseModel):
     )
 
 
+def _chat_service_error(resp: httpx.Response) -> str:
+    try:
+        payload = resp.json()
+    except ValueError:
+        payload = None
+    detail = payload.get("error") if isinstance(payload, dict) else None
+    if isinstance(detail, str) and detail.strip():
+        return detail.strip()[:400]
+    return f"对话服务返回 {resp.status_code}，请检查 Pi 对话服务日志"
+
+
 def _chat_payload(req: ChatRequest) -> dict[str, Any]:
     if not req.text.strip():
         raise HTTPException(400, "text 不能为空")
@@ -518,12 +529,20 @@ def _chat_payload(req: ChatRequest) -> dict[str, Any]:
         raise HTTPException(400, "conversationId 必填")
 
     live = runtime_settings.get_settings()
+    chat_model = (live.pi_chat_model or "").strip()
+    if not chat_model:
+        if (live.llm_base_url or "").strip():
+            raise HTTPException(
+                400, "已配置报告模型地址。请到系统配置填写独立的 Pi 对话模型标识。消息未发送，报告密钥不会交给对话服务。",
+            )
+        if "llm_model" in live.model_fields_set:
+            chat_model = live.llm_model.strip()
     return {
         "conversationId": req.conversationId,
         "text": req.text,
         "profile": req.profile,
         "context": trial_context.resolve(req.profile, req.conversationId, req.context, PROFILES_DIR, live),
-        "model": live.llm_model,
+        "model": chat_model or None,
         "provider": "magpie",
         "thinkingLevel": live.llm_reasoning_effort or None,
         "timeoutSeconds": float(live.llm_timeout_seconds or 120),
@@ -1820,8 +1839,7 @@ def create_app() -> FastAPI:
 
         if resp.status_code >= 400:
             # 把 sidecar 的原话带出去 —— 它知道是模型名错了还是 key 错了
-            detail = resp.text[:400]
-            raise HTTPException(502, f"对话服务返回 {resp.status_code}: {detail}")
+            raise HTTPException(502, _chat_service_error(resp))
 
         data = resp.json()
         out = {
@@ -1854,7 +1872,11 @@ def create_app() -> FastAPI:
 
         # 按会话落盘（issue #536）：用户行现在就记；助手行等 done 事件的全文。
         try:
-            _chat_history.append_user(req.conversationId, req.text)
+            label = (req.context or {}).get("referenceLabel")
+            text = req.text
+            if isinstance(label, str) and label and "\n" not in label and "】" not in label:
+                text = f"【{label[:240]}】\n{text}"
+            _chat_history.append_user(req.conversationId, text)
         except Exception:
             pass  # 落盘失败不拦对话
 
@@ -1876,9 +1898,9 @@ def create_app() -> FastAPI:
                         if resp.status_code >= 400:
                             # sidecar 还没开始流就失败了（参数错、会话建不了），
                             # 这种情况它回的是普通 JSON，读出来原样转给前端。
-                            detail = (await resp.aread()).decode("utf-8", "replace")[:400]
+                            await resp.aread()
                             yield json.dumps(
-                                {"error": f"对话服务返回 {resp.status_code}: {detail}"},
+                                {"error": _chat_service_error(resp)},
                                 ensure_ascii=False,
                             ) + "\n"
                             return
@@ -2497,6 +2519,8 @@ def create_app() -> FastAPI:
             "effective": {
                 "LLM_BASE_URL": yaml_io.safe_endpoint(live.llm_base_url),
                 "LLM_MODEL": live.llm_model,
+                "PI_CHAT_MODEL": live.pi_chat_model or "",
+                "LLM_REASONING_EFFORT": live.llm_reasoning_effort or "",
                 "LLM_TIMEOUT_SECONDS": live.llm_timeout_seconds,
                 "LLM_API_KEY": (
                     f"***（{len(live.llm_api_key)} 字符）" if live.llm_api_key else None

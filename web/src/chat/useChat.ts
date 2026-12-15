@@ -110,8 +110,7 @@ export function useChat(scope: string) {
     );
     try {
       await chatWithAIStream(
-        { conversationId: conversation, text: `【${referenceLabel}】
-${text}`, profile: profile || undefined, context },
+        { conversationId: conversation, text, profile: profile || undefined, context: { ...context, referenceLabel } },
         {
           onDelta: (delta) => {
             streamed += delta;
