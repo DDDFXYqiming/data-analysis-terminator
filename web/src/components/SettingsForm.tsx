@@ -46,6 +46,36 @@ const NUM_KEYS = new Set([
   "IMPORT_BATCH_SIZE",
 ]);
 
+/**
+ * #56：设置项的中文名 + 一句「填什么」+ 是否高级项。
+ *
+ * 标签不再直接裸露环境变量名（ES_URL、LLM_PROTOCOL 这种），
+ * 而是中文名为主、原变量名缩成旁边的小字，让不懂开发的人也能看懂。
+ * advanced=true 的项默认折叠，点开才显示。
+ */
+const FIELD_META: Record<string, { label: string; hint: string; advanced?: boolean }> = {
+  ES_URL: { label: "数据源地址", hint: "Elasticsearch 的地址，如 http://127.0.0.1:9200" },
+  ES_INDEX: { label: "默认索引", hint: "数据所在的索引名，如 djs_workorders" },
+  ES_VERIFY_CERTS: { label: "校验 HTTPS 证书", hint: "默认校验；内网自签证书时可关闭" },
+  LLM_PROTOCOL: { label: "接口协议", hint: "模型服务走哪种协议，默认 OpenAI Chat" },
+  LLM_BASE_URL: { label: "模型地址", hint: "如 https://api.deepseek.com/v1（到 /v1 为止）" },
+  LLM_MODEL: { label: "模型名", hint: "如 deepseek-chat" },
+  LLM_API_KEY: { label: "API 密钥", hint: "服务商给的 API Key" },
+  LLM_AUTH_TYPE: { label: "鉴权方式", hint: "默认 bearer；特殊网关用 x-server-param", advanced: true },
+  LLM_TIMEOUT_SECONDS: { label: "超时（秒）", hint: "单次请求最长等待时间，默认 120", advanced: true },
+  LLM_MAX_RETRIES: { label: "重试次数", hint: "请求失败后重试的次数", advanced: true },
+  LLM_REASONING_EFFORT: { label: "思考档位", hint: "low / medium / high；留空用模型默认", advanced: true },
+  LLM_REPORT_ENABLED: { label: "启用报告模型", hint: "是否为报告单独配一套模型，默认关", advanced: true },
+  LLM_REPORT_TIMEOUT_SECONDS: { label: "报告超时（秒）", hint: "报告生成时的单次请求超时", advanced: true },
+  LLM_REPORT_MAX_RETRIES: { label: "报告重试次数", hint: "报告生成失败后的重试次数", advanced: true },
+  LLM_REPORT_MAX_TOKENS: { label: "报告最大输出", hint: "报告模型单次最多输出的 token 数", advanced: true },
+  IMPORT_BATCH_SIZE: { label: "导入批量大小", hint: "每批写入多少条文档", advanced: true },
+  OUTPUTS_DIR: { label: "输出目录", hint: "报告产物落盘位置，默认 outputs" },
+  LOGS_DIR: { label: "日志目录", hint: "日志文件位置，默认 logs" },
+  UPLOAD_REPORT_ENABLED: { label: "启用报告上传", hint: "是否把报告推送到 SFTP，默认关" },
+  SFTP_UPLOAD_DIR: { label: "上传目录", hint: "SFTP 上的目标目录，如 /incoming/reports", advanced: true },
+};
+
 function asBool(v: FieldVal): boolean {
   if (typeof v === "boolean") return v;
   return String(v ?? "").toLowerCase() === "true";
@@ -59,6 +89,8 @@ export default function SettingsForm() {
   const [draft, setDraft] = useState<Record<string, FieldVal>>({});
   const [testing, setTesting] = useState<"" | "es" | "model">("");
   const [testResult, setTestResult] = useState<ConnectionTestResult | null>(null);
+  // #56：高级项默认折叠，按组记录是否展开
+  const [advancedOpen, setAdvancedOpen] = useState<Record<string, boolean>>({});
 
   const runTest = async (kind: "es" | "model") => {
     setTesting(kind);
@@ -165,89 +197,101 @@ export default function SettingsForm() {
 
   if (!payload) return null;
 
+  const renderRow = (k: string) => {
+    const meta = payload.settings[k] ?? {
+      masked: false,
+      filled: false,
+      value: "",
+    };
+    const val = draft[k];
+    const changed = dirtyKeys.includes(k);
+    const fm = FIELD_META[k];
+    const label = fm?.label ?? k;
+    return (
+      <div className="settings-row" key={k}>
+        <label className="settings-key">
+          <span className="settings-label">{label}</span>
+          <code className="settings-env-key" title={k}>{k}</code>
+          {changed && (
+            <span className="settings-dirty" title="有未保存的修改">
+              ●
+            </span>
+          )}
+          {fm?.hint && (
+            <HintIcon text={fm.hint} placement="left" />
+          )}
+        </label>
+        <div className="settings-control">
+          {SELECT_KEYS[k] ? (
+            <div>
+              <Select
+                value={String(val ?? SELECT_KEYS[k][0].value)}
+                onChange={(v) => setDraft((p) => ({ ...p, [k]: v }))}
+                style={{ width: 260 }}
+                options={SELECT_KEYS[k].map((o) => ({
+                  value: o.value,
+                  label: o.label,
+                }))}
+              />
+              <div className="settings-hint">
+                {SELECT_KEYS[k].find((o) => o.value === String(val))?.hint}
+              </div>
+            </div>
+          ) : BOOL_KEYS.has(k) ? (
+            <Switch
+              checked={asBool(val)}
+              onChange={(c) => setDraft((p) => ({ ...p, [k]: c }))}
+            />
+          ) : NUM_KEYS.has(k) ? (
+            <InputNumber
+              value={val === "" || val === undefined ? undefined : Number(val)}
+              onChange={(n) => setDraft((p) => ({ ...p, [k]: n ?? "" }))}
+              style={{ width: 200 }}
+            />
+          ) : (
+            <Input
+              type={meta.masked ? "password" : "text"}
+              value={String(val ?? "")}
+              placeholder={
+                meta.masked
+                  ? meta.filled
+                    ? `${meta.preview || "已设置"} — 留空保持不变`
+                    : "未设置"
+                  : fm?.hint ?? ""
+              }
+              onChange={(e) => setDraft((p) => ({ ...p, [k]: e.target.value }))}
+            />
+          )}
+          {/* #57：敏感项「已配置，留空不改」常驻显示，不只藏在占位符和「?」里 */}
+          {meta.masked && meta.filled && (
+            <div className="settings-masked-note">已配置，留空不改</div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="settings-form">
-      {payload.groups.map((g) => (
+      {payload.groups.map((g) => {
+        const basic = g.fields.filter((k) => !FIELD_META[k]?.advanced);
+        const advanced = g.fields.filter((k) => FIELD_META[k]?.advanced);
+        const isOpen = advancedOpen[g.key] === true;
+        return (
         <div className="settings-group" key={g.key}>
           <div className="settings-group-label">{g.label}</div>
-          {g.fields
-            .map((k) => {
-              const meta = payload.settings[k] ?? {
-                masked: false,
-                filled: false,
-                value: "",
-              };
-              const val = draft[k];
-              const changed = dirtyKeys.includes(k);
-              return (
-                <div className="settings-row" key={k}>
-                  <label className="settings-key">
-                    <code>{k}</code>
-                    {changed && (
-                      <span className="settings-dirty" title="有未保存的修改">
-                        ●
-                      </span>
-                    )}
-                    {/* 只有真已设置（`filled`）的隐藏项才挂问号。
-                        未设置时挂一个「已设置」的说明是误报 —— 那比不解释更糟。 */}
-                    {meta.masked && meta.filled && (
-                      <HintIcon
-                        text={
-                          <>
-                            已设置，原值已隐藏。
-                            <br />
-                            留空保持不变，填入新值并保存后才会替换。
-                          </>
-                        }
-                        placement="left"
-                      />
-                    )}
-                  </label>
-                  <div className="settings-control">
-                    {SELECT_KEYS[k] ? (
-                      <div>
-                        <Select
-                          value={String(val ?? SELECT_KEYS[k][0].value)}
-                          onChange={(v) => setDraft((p) => ({ ...p, [k]: v }))}
-                          style={{ width: 260 }}
-                          options={SELECT_KEYS[k].map((o) => ({
-                            value: o.value,
-                            label: o.label,
-                          }))}
-                        />
-                        <div className="settings-hint">
-                          {SELECT_KEYS[k].find((o) => o.value === String(val))?.hint}
-                        </div>
-                      </div>
-                    ) : BOOL_KEYS.has(k) ? (
-                      <Switch
-                        checked={asBool(val)}
-                        onChange={(c) => setDraft((p) => ({ ...p, [k]: c }))}
-                      />
-                    ) : NUM_KEYS.has(k) ? (
-                      <InputNumber
-                        value={val === "" || val === undefined ? undefined : Number(val)}
-                        onChange={(n) => setDraft((p) => ({ ...p, [k]: n ?? "" }))}
-                        style={{ width: 200 }}
-                      />
-                    ) : (
-                      <Input
-                        type={meta.masked ? "password" : "text"}
-                        value={String(val ?? "")}
-                        placeholder={
-                          meta.masked
-                            ? meta.filled
-                              ? `${meta.preview || "已设置"} — 留空保持不变`
-                              : "未设置"
-                            : ""
-                        }
-                        onChange={(e) => setDraft((p) => ({ ...p, [k]: e.target.value }))}
-                      />
-                    )}
-                  </div>
-                </div>
-              );
-            })}
+          {basic.map(renderRow)}
+          {advanced.length > 0 && (
+            <button
+              type="button"
+              className="settings-advanced-toggle"
+              onClick={() => setAdvancedOpen((p) => ({ ...p, [g.key]: !isOpen }))}
+              aria-expanded={isOpen}
+            >
+              {isOpen ? "▾" : "▸"} 高级设置（{advanced.length} 项）
+            </button>
+          )}
+          {isOpen && advanced.map(renderRow)}
           {/* #83：测试按钮放进对应配置区块底部，改完即可就地测试 */}
           {(g.key === "es" || g.key === "llm") && (
             <div className="settings-test-row">
@@ -273,7 +317,8 @@ export default function SettingsForm() {
             </div>
           )}
         </div>
-      ))}
+        );
+      })}
       <div className="settings-actions">
         <Button onClick={load} disabled={saving}>
           重新读取
