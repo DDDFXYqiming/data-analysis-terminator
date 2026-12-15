@@ -3222,11 +3222,11 @@ body {
 }
 
 .right-panel-tab.active {
-  /* #86：按 DESIGN.md 选中态规范 —— 主色 1.5px 边 + rgba(96,86,255,0.10) 外扩 3px 光环，
-     不做大面积主色填充。inset 画边不改尺寸，外圈 spread 画光环。 */
+  /* #81（第二次）：右栏竖排标签按钮的选中态「只变色、不加框」——
+     DESIGN.md「主色 1.5px 边 + 外扩光环」的选中态只适用于画布中被选中的内容块，
+     不适用于右栏这类竖排标签按钮。参照未选中同栏按钮的形态：小图标 + 竖排文字、
+     无外框、无底色块；选中只把图标和文字换成主色，按钮大小/内边距不变。 */
   color: var(--primary-deep);
-  font-weight: 500;
-  box-shadow: 0 0 0 3px rgba(96, 86, 255, 0.10), inset 0 0 0 1.5px var(--primary);
 }
 
 .right-panel-tab:disabled {
@@ -3280,7 +3280,7 @@ body {
   transition: background 0.15s ease, color 0.15s ease;
 }
 
-/* #86：hover 加深阴影不改颜色；选中态按 DESIGN.md 细边 + 光环 */
+/* #86：hover 加深阴影不改颜色；#81 第二次：选中态只变色、不加框（见 .right-panel-tab.active） */
 .empty-rail-main:hover,
 .empty-rail-btn:hover {
   background: var(--surface-sunken);
@@ -3288,10 +3288,8 @@ body {
 }
 .empty-rail-main.is-active,
 .empty-rail-btn.is-active {
+  /* #81（第二次）：只变色不加框 —— 去掉 font-weight 变化，避免切换选中时文字宽高跳动 */
   color: var(--primary-deep);
-  font-weight: 600;
-  box-shadow: 0 0 0 3px rgba(96, 86, 255, 0.10), inset 0 0 0 1.5px var(--primary);
-  border-radius: var(--radius-sm);
 }
 
 /*
