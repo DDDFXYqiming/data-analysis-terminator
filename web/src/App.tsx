@@ -117,7 +117,8 @@ function App() {
   const source = useProfile(dispatch);
   const { profiles, setProfiles, profile, preview, setPreview, loading, modules, profileMetrics,
     metricDefs, groupFields, poolFields, fields, applyProfileMetrics, applyProfileFields, switchProfile,
-    mockPreview, setMockPreview } = source;
+    mockPreview, setMockPreview, previewMode, previewError, previewStale, refreshFeedback, lastRealSuccessAt,
+    invalidateRealPreview } = source;
   const [home, setHome] = useState(!profile);
   const [guide, setGuide] = useState("");
   const [importVersion, setImportVersion] = useState(0);
@@ -192,16 +193,6 @@ function App() {
    */
   const [locateFlash, setLocateFlash] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
-  /**
-   * #70：取数完成后的临时提示条。取一次数就亮 3 秒，自己消失 ——
-   * 它说的是「数据刚更新过」，和「草稿存没保存」是两件事。
-   */
-  const [dataNotice, setDataNotice] = useState<string | null>(null);
-  useEffect(() => {
-    if (!dataNotice) return;
-    const timer = window.setTimeout(() => setDataNotice(null), 3000);
-    return () => window.clearTimeout(timer);
-  }, [dataNotice]);
   const [ledgerDraft, setLedgerDraft] = useState(cleanDraft);
   const [fieldDraft, setFieldDraft] = useState(cleanDraft);
   const ledgerSave = useRef<() => Promise<boolean>>(null);
@@ -323,15 +314,30 @@ function App() {
       setSavingAll(false);
     }
   };
-  /*
-   * #70：取数完成后亮一下「数据已更新」提示条。refreshPreview 是所有取数入口
-   * （顶栏按钮、MockNotice 的「取真实数据」、空态的重取）共用的那份，所以
-   * 提示条只在这里亮一次，每条入口都管得到。
-   */
+  const dataLabel = refreshing
+    ? "取数中…"
+    : refreshFeedback === "updated"
+      ? "已更新"
+      : previewMode === "mock"
+        ? "示例数据"
+        : previewMode === "real" && previewStale
+          ? "待更新"
+        : previewError || previewMode === "fallback"
+          ? "更新失败"
+          : previewMode === "structure"
+            ? "未取数"
+            : "数据";
+  const successLabel = lastRealSuccessAt
+    ? `上次成功 ${new Date(lastRealSuccessAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}`
+    : "";
+  const dataTitle = [
+    previewError || (previewMode === "structure"
+      ? "尚未获取真实数据"
+      : previewStale ? "统计配置已变化，结果待更新" : "画布预览来源"),
+    successLabel,
+  ].filter(Boolean).join(" · ");
   const refreshPreview = !profile || loading || editingBusy || refreshing || regrouping || trialBusy ||
-    Object.values(blockLoading).some(Boolean) ? undefined : async () => {
-      if (await handleRefreshPreview(true)) setDataNotice("数据已更新");
-    };
+    Object.values(blockLoading).some(Boolean) ? undefined : () => handleRefreshPreview(true);
   const startChapter = () => {
     setEditorTab("body");
     setEditing("ch:" + addChapter());
@@ -1093,6 +1099,10 @@ function App() {
                     icon: <CloudUploadOutlined />,
                     disabled: !profile || editingBusy || refreshing || loading || fieldDraft.dirty,
                     onClick: () => setImportOpen(true) },
+                  { key: "refresh", label: previewMode === "structure" ? "获取真实数据" : "重新取数",
+                    icon: <ReloadOutlined />, title: "只更新画布数据，不生成报告文件",
+                    disabled: !bodyView || !profile || loading || refreshing || editingBusy || regrouping || !refreshPreview,
+                    onClick: () => refreshPreview?.() },
                   { type: "divider" },
                   { type: "group", label: "画布预览来源" },
                   { key: "real", label: <span className="data-source-option"><span>真实数据</span>{!activePreviewMock && <CheckOutlined />}</span>,
@@ -1102,14 +1112,15 @@ function App() {
                     disabled: !profile || loading || refreshing || editingBusy || regrouping,
                     onClick: () => setMockPreview(true) },
                   { type: "divider" },
-                  { key: "note", label: <span className="data-source-note">仅影响画布预览</span>, disabled: true },
+                  { key: "note", label: <span className="data-source-note">仅切换来源不计算</span>, disabled: true },
                 ],
               }}
             >
               <Button className="toolbar-btn data-source-trigger" size="small"
                 disabled={!profile || loading || refreshing || editingBusy || regrouping}
+                title={dataTitle}
                 icon={<DatabaseOutlined />}>
-                {activePreviewMock ? "示例数据" : "数据"} <DownOutlined />
+                {dataLabel} <DownOutlined />
               </Button>
             </Dropdown>
             <Button className="toolbar-btn" size="small" icon={<PlayCircleOutlined />}
@@ -1397,25 +1408,13 @@ function App() {
                 } as React.CSSProperties
               }
             >
-              {/*
-                mock 提示。放在标题之上：这一屏的数据真不真，
-                比「这是哪一节」更要紧，用户第一眼就该看见。
-                真实分析成功时它自己返回 null，不占位置。
-              */}
-              <MockNotice preview={preview} samples={hasSamples} refreshing={refreshing} onRefresh={refreshPreview} />
-
-              {/* #70：取数完成后的临时提示条。几秒后自己消失，不常驻。 */}
-              {dataNotice && (
-                <div className="data-notice" role="status" aria-live="polite">
-                  <span className="data-notice-dot" aria-hidden="true" />
-                  {dataNotice}
-                </div>
-              )}
-
               {/* 页面头部：eyebrow（报告名）→ 大标题 → 元数据行 */}
               <header className="canvas-head">
                 <div className="canvas-eyebrow">
                   {preview?.title && <span>{preview.title}</span>}
+                  <MockNotice preview={preview} samples={hasSamples} refreshing={refreshing}
+                    mode={previewMode} error={previewError} feedback={refreshFeedback}
+                    stale={previewStale} lastSuccessAt={lastRealSuccessAt} onRefresh={refreshPreview} />
                   {manual && <>
                   {preview?.title && <span className="dot">·</span>}
                   <span className="mono">{activeSec.section.renderer}</span>
@@ -1741,6 +1740,7 @@ function App() {
           onClose={() => setImportOpen(false)}
           onImported={() => {
             setImportVersion(v => v + 1);
+            invalidateRealPreview();
             void handleRefreshPreview(false);
             // #53：导入后字段池可能被后端回填，把 profile 重读一遍让字段/指标列表跟上
             void fetchProfile(profile).then((full) => {
