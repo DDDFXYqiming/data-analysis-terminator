@@ -503,6 +503,48 @@ export default function OutputSettings({
               )}
             </>
           )}
+          {/*
+           * #38：保存前先看清这份设置会产出哪些文件。
+           *
+           * 原来只能保存 → 重新运行 → 打开产物预览，三步之后才知道文件名对不对、
+           * 章的归属对不对。这里提前：三种格式各自的文件清单一次列全，空的那格
+           * 明确写「不产出」，而不是让用户以为已经配好了。
+           */}
+          {draft && (
+            <div className="output-manifest">
+              <div className="output-manifest-head">
+                <strong>保存后会产出这些文件</strong>
+                <span>运行报告时按这份清单生成，改完记得「保存设置」</span>
+              </div>
+              <ul>
+                {kinds.map((k) => {
+                  const list = draft.report.outputs?.[k] ?? [];
+                  return (
+                    <li key={k} className={list.length ? "" : "is-empty"}>
+                      <span className="output-manifest-format">{formats[k]}</span>
+                      {list.length === 0 ? (
+                        <span className="output-manifest-none">不产出</span>
+                      ) : (
+                        <span className="output-manifest-files">
+                          {list.map((f, i) => {
+                            const chapter = f.chapter
+                              ? (draft.report.chapters ?? []).find((c) => c.id === f.chapter)?.title || f.chapter
+                              : "全文";
+                            return (
+                              <span key={i} className="output-manifest-file">
+                                <code>{f.filename}</code>
+                                <em>{chapter}</em>
+                              </span>
+                            );
+                          })}
+                        </span>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
         </div>
       </Modal>
     </>

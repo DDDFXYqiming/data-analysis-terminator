@@ -112,3 +112,98 @@
   display: flex;
   gap: 8px;
 }
+
+/*
+ * #38：保存前的「会产出什么」清单。
+ * 三种格式各占一行，空的那行压低存在感并明说「不产出」——
+ * 用颜色差表达「这格还没有」，而不是让三行长得一样、让人以为都配好了。
+ */
+.output-manifest {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+}
+
+.output-manifest-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.output-manifest-head strong {
+  font-size: 12.5px;
+  color: var(--ink-primary);
+}
+
+.output-manifest-head span {
+  font-size: 11.5px;
+  color: var(--ink-tertiary);
+}
+
+.output-manifest ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.output-manifest li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.output-manifest li.is-empty {
+  color: var(--ink-tertiary);
+}
+
+.output-manifest-format {
+  flex: none;
+  width: 68px;
+  font-weight: 600;
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  padding-top: 1px;
+}
+
+.output-manifest li.is-empty .output-manifest-format {
+  color: var(--ink-tertiary);
+  font-weight: 500;
+}
+
+.output-manifest-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.output-manifest-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+}
+
+.output-manifest-file code {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--ink-primary);
+}
+
+.output-manifest-file em {
+  font-style: normal;
+  font-size: 11px;
+  color: var(--ink-tertiary);
+}
+
+.output-manifest-none {
+  font-size: 11.5px;
+}
