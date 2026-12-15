@@ -4,6 +4,7 @@ import { fetchModules, fetchPreview, fetchProfile, fetchProfiles } from "./api";
 import type { ModuleSchema, ProfileMeta, ReportPreview } from "./types";
 import type { FieldDef } from "./components/FieldsTab";
 import type { useEditorSelection } from "./useEditorSelection";
+import type { PreviewMode } from "./previewStatus";
 
 type ProfileData = Awaited<ReturnType<typeof fetchProfile>>;
 
@@ -167,7 +168,7 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
   });
   const realPreviews = useRef<Map<string, RealPreviewCache>>(loadRealPreviews());
   const previewRequest = useRef(0);
-  const [previewMode, setPreviewMode] = useState<"structure" | "real" | "mock" | "fallback">("structure");
+  const [previewMode, setPreviewMode] = useState<PreviewMode>("structure");
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [previewStale, setPreviewStale] = useState(false);
   const [lastRealSuccessAt, setLastRealSuccessAt] = useState<string | null>(null);
@@ -177,6 +178,8 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
     const timer = window.setTimeout(() => setRefreshFeedback("idle"), 2400);
     return () => window.clearTimeout(timer);
   }, [refreshFeedback]);
+  // 手选来源在下方清提示；示例页主动取数成功后自动切回真实，不应立刻吞掉“已更新”。
+  useEffect(() => { setRefreshFeedback("idle"); }, [profile, reloadTick]);
   const setMockPreview = (on: boolean) => {
     if (on === mockPreview) return;
     setRefreshFeedback("idle");
@@ -198,7 +201,6 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
     const cached = realPreviews.current.get(profile);
     setLastRealSuccessAt(cached?.lastSuccessAt ?? null);
     setPreviewStale(cached?.stale ?? false);
-    setRefreshFeedback("idle");
     setPreviewError(null);
     if (!mockPreview && cached) {
       dispatch({ type: "loadError", message: null });
@@ -290,8 +292,9 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
           setLastRealSuccessAt(cached.lastSuccessAt);
           setPreviewStale(cached.stale);
         } else {
-          setPreviewMode(mockPreview ? "mock" : "fallback");
-          setPreviewStale(false);
+          // 请求中断不代表后端已经返回示例。沿用实际画布，不伪造一次回退。
+          if (mockPreview) setPreviewMode("mock");
+          setPreviewStale(cached?.stale ?? false);
         }
       }
       return { ok: false, kind: "error", error };

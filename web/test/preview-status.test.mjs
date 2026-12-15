@@ -1,0 +1,50 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { previewStatus } from "../src/previewStatus.ts";
+
+const initial = {
+  previewMode: "structure", previewError: null, previewStale: false,
+  lastRealSuccessAt: null, refreshing: false, refreshFeedback: "idle",
+};
+const real = { ...initial, previewMode: "real", lastRealSuccessAt: "2026-06-22T03:04:05Z" };
+
+test("未取数和主动选择示例都不产生真实取数时间", () => {
+  const before = previewStatus(initial);
+  assert.equal(before.dataLabel, "未取数");
+  assert.equal(before.successLabel, "暂无");
+  assert.equal(before.dataAction, "获取真实数据");
+  const sample = previewStatus({ ...initial, previewMode: "mock" });
+  assert.equal(sample.dataLabel, "示例数据");
+  assert.equal(sample.successLabel, "暂无");
+  assert.doesNotMatch(sample.dataNote, /恢复|失败/);
+});
+
+test("示例、重试、待更新沿用上次成功，未失败时不诱导重试", () => {
+  const ready = previewStatus(real);
+  assert.equal(ready.dataLabel, "真实数据");
+  assert.equal(ready.dataAction, "重新取数");
+  assert.notEqual(ready.successLabel, "暂无");
+  const sample = previewStatus({ ...real, previewMode: "mock" });
+  assert.match(sample.dataNote, /恢复/);
+  const stale = previewStatus({ ...real, previewStale: true, refreshFeedback: "updated" });
+  assert.equal(stale.dataLabel, "待更新");
+  const failed = previewStatus({ ...real, previewStale: true, previewError: "不可用" });
+  assert.equal(failed.dataLabel, "更新失败");
+  assert.equal(failed.dataAction, "重试取数");
+  assert.match(failed.dataNote, /上次真实结果/);
+  for (const state of [sample, stale, failed]) assert.equal(state.successLabel, ready.successLabel);
+  assert.equal(previewStatus({ ...real, refreshing: true, previewStale: true }).dataLabel, "取数中…");
+  assert.equal(previewStatus({ ...real, refreshFeedback: "updated" }).dataLabel, "已更新");
+});
+
+test("区分实际回退、仍在看示例和没有示例可回退的请求错误", () => {
+  for (const [previewMode, note] of [
+    ["fallback", "已回退到示例数据"], ["mock", "仍在预览示例数据"], ["structure", "未获取真实结果"],
+  ]) {
+    const status = previewStatus({ ...initial, previewMode, previewError: "取数失败" });
+    assert.equal(status.dataNote, note);
+    assert.equal(status.successLabel, "暂无");
+    assert.equal(status.dataAction, "重试取数");
+    assert.equal(status.dataLabel, "更新失败");
+  }
+});

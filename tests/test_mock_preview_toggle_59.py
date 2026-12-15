@@ -1,14 +1,5 @@
-"""顶栏「示例数据预览」开关（issue #59）。
+"""#59 / #205：选择示例不触发真实计算，显式取数不受预览来源限制。"""
 
-现象：后端支持 `?mock=true`，但前端从不发送，没有一键切换真实/模拟数据的入口；
-数据源没准备好时用户想先看版式做不到。
-
-改法：
-- 顶栏加「示例数据预览」checkbox，状态落 localStorage（`dat.mockPreview`）；
-- 打开时所有 preview 请求带 `mock=true`（fetchPreview 第 4 参），整份响应用示例数据、不碰 ES；
-- 关闭回到正常模式（结构预览 structure=true / 真实取数）；
-- mock 提示条区分「用户自己开的开关」和「取数失败降级」，前者不显示「取数失败」、不显示「取真实数据」。
-"""
 
 from __future__ import annotations
 
@@ -43,29 +34,37 @@ def test_toggle_state_persists_in_localstorage() -> None:
     assert "fetchPreview(profile, false, !mockPreview, mockPreview)" in prof
 
 
-def test_header_has_mock_toggle_wired_to_preview() -> None:
+def test_data_menu_has_one_selection_and_two_explicit_choices() -> None:
     app = _read(APP)
-    assert 'className="mock-preview-toggle"' in app
-    assert 'aria-label="用示例数据预览"' in app
-    assert "checked={mockPreview}" in app
-    assert "setMockPreview(e.target.checked)" in app
+    menu = app.split('overlayClassName="data-source-menu"', 1)[1].split("</Dropdown>", 1)[0]
+    assert 'selectedKeys: [mockPreview ? "sample" : "real"]' in menu
+    assert "onClick: () => setMockPreview(false)" in menu
+    assert "onClick: () => setMockPreview(true)" in menu
+    assert "autoFocus" in app.split('overlayClassName="data-source-menu"', 1)[0].rsplit("<Dropdown", 1)[1]
+    assert "最近成功 · {successLabel}" in menu and "{dataLabel}" in menu
 
 
-def test_preview_refresh_uses_mock_flag() -> None:
-    ed = _read(EDITOR)
-    assert "fetchPreview(profile, force, false, mockPreview)" in ed
-    assert "!mockPreview" in ed, "关掉开关要回到 structure=true"
+def test_explicit_refresh_is_real_but_sample_preview_never_overwrites_cache() -> None:
+    editor = _read(EDITOR)
+    assert "refreshRealPreview(true)" in editor
+    assert "fetchPreview(profile, false, false, mockPreview)" in editor
+    profile = _read(PROFILE)
+    refresh = profile.split("const refreshRealPreview =", 1)[1].split("const rememberRealPreview =", 1)[0]
+    assert "fetchPreview(profile, force, false, false)" in refresh
+    remember = profile.split("const rememberRealPreview =", 1)[1].split("const invalidateRealPreview =", 1)[0]
+    assert remember.index("if (value.mock) return") < remember.index("realPreviews.current.set(")
 
 
 def test_notice_distinguishes_user_chosen_mock_from_failure() -> None:
-    notice = _read(NOTICE)
-    assert "请求显式要求 mock" in notice
-    assert "isMockChosen" in notice
-    assert "当前是示例数据预览" in notice
-    assert "onRefresh && !isMockChosen" in notice, "用户自己开的 mock 不显示「取真实数据」"
+    src = _read(NOTICE)
+    chosen, fallback = src.split('if (mode === "mock")', 1)[1].split('if (mode === "fallback")', 1)
+    assert 'error ? "取数失败 · 当前为示例" : "示例 · 仅供排版"' in chosen
+    assert "取真实数据" in chosen and "onClick={onRefresh}" in chosen
+    fallback = fallback.split('if (mode === "real"', 1)[0]
+    assert "取数失败 · 当前为示例" in fallback and "重试" in fallback
+    assert "仍显示上次真实结果" in src
 
 
-def test_toggle_css_defined() -> None:
-    css = _read(CSS)
-    assert ".mock-preview-toggle {" in css
-    assert ".mock-preview-toggle input {" in css
+def test_source_trigger_does_not_shift_toolbar_when_status_changes() -> None:
+    rule = _read(CSS).split(".app-header .data-source-trigger {", 1)[1].split("}", 1)[0]
+    assert "width: 126px" in rule and "flex: 0 0 126px" in rule

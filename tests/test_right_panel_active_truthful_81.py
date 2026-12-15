@@ -93,30 +93,19 @@ def test_css_active_has_soft_fill_but_no_box_or_bold():
 # ---------------------------------------------------------------------------
 
 
-def test_hover_and_active_share_same_rail_box():
-    """窄轨上「属性」主入口与「对话」次入口共用同一套盒尺寸规则，不再一个 43px 一个 28px。"""
-    css = _read(CSS)
-    at = css.find(".empty-rail-main,\n.empty-rail-btn {")
-    assert at >= 0, "窄轨两个按钮要共用同一条盒规则"
-    block = css[at:css.find("}", at)]
-    assert "width: 34px" in block
-    assert "padding: 8px 0" in block
+def test_property_rail_keeps_hit_area():
+    """对话入口已移到顶栏，属性入口仍保留原来的盒尺寸。"""
+    block = _read(CSS).split(".empty-rail-main {", 1)[1].split("}", 1)[0]
+    assert "width: 34px" in block and "padding: 8px 0" in block
     assert "border-radius: var(--radius-sm)" in block
-    # 旧写法（一个 100%、一个 28px）不许回潮
-    assert "width: 100%;\n  transition: background" not in css
-    assert "width: 28px;" not in css
+    assert "align-items: center" in block
 
 
-def test_rail_icons_unified_size():
-    """图标槽要同尺寸（统一由 CSS 的 .anticon 规则给出，JSX 里不再写死 fontSize）。"""
-    css = _read(CSS)
-    at = css.find(".empty-rail-main .anticon,\n.empty-rail-btn .anticon {")
-    assert at >= 0
-    block = css[at:css.find("}", at)]
-    assert "font-size: 13px" in block
-    app = _read(APP)
-    assert 'style={{ fontSize: 13 }} />}\n            label="属性"' not in app
-    assert "MessageOutlined style={{ fontSize: 12 }}" not in app, "对话入口图标字号也要交给 CSS 统一"
+def test_rail_icon_size_is_controlled_by_css():
+    block = _read(CSS).split(".empty-rail-main .anticon {", 1)[1].split("}", 1)[0]
+    assert "font-size: 13px" in block and "line-height: 1" in block
+    rail = _read(PANEL).split("function RightPanelEmpty(", 1)[1].split("</button>", 1)[0]
+    assert "<SettingOutlined />" in rail and "fontSize" not in rail
 
 
 def test_active_is_stronger_than_hover():
@@ -134,33 +123,21 @@ def test_active_is_stronger_than_hover():
     assert "color: var(--primary-deep)" in block
 
 
-def test_rail_hover_is_lighter_than_active():
+def test_rail_hover_is_lighter_than_expanded_chat_button():
     css = _read(CSS)
-    at = css.find(".empty-rail-main:hover,\n.empty-rail-btn:hover {")
-    assert at >= 0
-    hover = css[at:css.find("}", at)]
-    assert "background: var(--hairline-soft)" in hover
-    assert "var(--primary-soft)" not in hover
-    # 两者叠加时 is-active 优先（active:hover 也声明进同一条规则）
-    at2 = css.find(".empty-rail-main.is-active,\n.empty-rail-btn.is-active,")
-    assert at2 >= 0, "叠态要进同一条规则（is-active / is-active:hover 写在一起）"
-    block = css[at2:css.find("}", at2)]
-    assert "var(--primary-soft)" in block and "var(--primary-deep)" in block
-    assert ".empty-rail-main.is-active:hover" in css
+    hover = css.split(".empty-rail-main:hover {", 1)[1].split("}", 1)[0]
+    assert "background: var(--hairline-soft)" in hover and "var(--selection)" not in hover
+    active = css.split(".app-header .toolbar-btn.ant-btn.is-active:not(:disabled) {", 1)[1].split("}", 1)[0]
+    assert "var(--selection)" in active and "var(--primary-deep)" in active
+    button = _read(APP).split("toolbar-btn chat-switch", 1)[1].split("</Button>", 1)[0]
+    assert 'layout.right === "chat" ? " is-active" : ""' in button
+    assert 'aria-expanded={layout.right === "chat"}' in button
 
 
 def test_rail_entry_has_no_duplicate_tooltip():
-    """#117：窄轨入口按钮本身已有竖排文字，不再套 Tooltip（气泡重复同一句话，还挡画布）。"""
-    src = _read(PANEL)
-    entries_at = src.find("empty-rail-entries")
-    assert entries_at >= 0
-    # 只取 empty-rail-entries 这一个 div（到其闭合标签为止），别切到后面的标签栏
-    end = src.find("</div>", entries_at)
-    assert end > entries_at
-    snippet = src[entries_at:end]
-    # 先证这段切到了我们的按钮（不然 slice 落空也会假通过）
-    assert "empty-rail-btn" in snippet
-    assert "<Tooltip" not in snippet, "empty-rail-entries 里不许再套 Tooltip"
-    assert "title={e.label}" not in snippet
-    assert 'aria-label={e.label}' in snippet, "去掉气泡后 aria-label 要还在（读屏仍能读）"
-    assert 'className={"empty-rail-btn"' in snippet
+    """#117：按钮不再套重复提示；解释性问号单独可用。"""
+    rail = _read(PANEL).split("function RightPanelEmpty(", 1)[1].split("</div>", 1)[0]
+    button, rest = rail.split("</button>", 1)
+    assert 'className="empty-rail-main"' in button and 'aria-label="属性"' in button
+    assert "<Tooltip" not in button and "title=" not in button
+    assert '<span className="empty-rail-help">' in rest and "<HintIcon" in rest

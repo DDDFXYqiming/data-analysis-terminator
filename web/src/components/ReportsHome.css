@@ -2,7 +2,7 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  background: var(--surface);
+  background-color: var(--surface);
 }
 .reports-home .app-header { color: var(--ink-secondary); font-weight: 500; }
 .reports-main {
@@ -84,7 +84,7 @@
   height: 40px;
   border-radius: 9px;
   background: var(--primary-soft);
-  color: var(--primary);
+  color: var(--ink-secondary);
   font-size: 21px;
 }
 .report-card strong, .report-id, .report-link { grid-column: 1 / -1; overflow-wrap: anywhere; }

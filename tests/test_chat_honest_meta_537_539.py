@@ -133,11 +133,13 @@ def test_reply_accepts_meta():
 def test_ondone_forwards_the_facts_instead_of_dropping_them():
     """原来只取 `final.content`，其余全丢 —— 这就是 #539。"""
     src = _read(USE_CHAT)
-    m = re.search(r"onDone: \(final\) => reply\((.*?)\),\n", src, re.S)
-    assert m, "没找到 onDone"
-    body = m.group(1)
-    for f in ("final.thinkingLevel", "final.model", "final.modelFallback", "final.requestedModel", "final.restarted"):
-        assert f in body, f"`onDone` 没把 `{f}` 交出去"
+    # onDone 还可能先记录试跑回执；只在成功回复的元数据实参中找这些字段。
+    callback = re.search(r"onDone:\s*\(final\)\s*=>\s*\{(.*?)\},\s*onError:", src, re.S)
+    assert callback
+    reply = re.search(r'reply\(.*?,\s*"ok",\s*\{(.*?)\}\s*\)', callback.group(1), re.S)
+    assert reply
+    for field in ("thinkingLevel", "model", "modelFallback", "requestedModel", "restarted"):
+        assert re.search(rf"\b{field}:\s*final\.{field}\b", reply.group(1)), field
 
 
 def test_api_parses_restarted():

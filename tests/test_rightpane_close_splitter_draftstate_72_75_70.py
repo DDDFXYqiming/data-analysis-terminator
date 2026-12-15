@@ -16,7 +16,7 @@
 
 `saveReason` 原来末尾挂着「已是最新」，被顶栏保存按钮当作文案和 title 渲染，
 按钮变成灰色、写着状态 —— 既像按钮又不是操作，还分不清「最新」指草稿还是数据。
-拆开：草稿保存态（标题旁小字 `已保存/未保存`）+ 取数后临时提示条 `数据已更新`。
+拆开：草稿保存态（标题旁小字 `已保存/未保存`）+ 取数后短暂状态 `已更新`。
 """
 
 from __future__ import annotations
@@ -161,19 +161,23 @@ def test_ledgers_and_fields_share_the_same_draft_state() -> None:
 
 
 def test_refresh_success_shows_transient_data_notice() -> None:
-    src = _read(APP_TSX)
-    assert 'setDataNotice("数据已更新")' in src
-    assert "data-notice" in src
-    assert "window.setTimeout(() => setDataNotice(null), 3000)" in src, "提示条要自己消失，不常驻"
-    # 取数成功后 hook 必须回报「成了」
-    hook = _read(STRUCT)
-    assert "Promise<boolean>" in hook.split("const handleRefreshPreview")[1][:120]
-    assert "return true;" in hook
+    app = _read(APP_TSX)
+    assert "previewStatus({" in app
+    assert 'refreshFeedback === "updated" ? "已更新"' in _read(APP_TSX.parent / "previewStatus.ts")
+    assert "feedback={refreshFeedback}" in app
+    hook = _read(APP_TSX.parent / "useProfile.ts")
+    refresh = hook.split("const refreshRealPreview =", 1)[1].split("const rememberRealPreview =", 1)[0]
+    assert refresh.index("if (!fresh.mock)") < refresh.index('setRefreshFeedback("updated")') < refresh.index("return { ok: true")
+    assert refresh.count('setRefreshFeedback("updated")') == 1
+    assert 'window.setTimeout(() => setRefreshFeedback("idle"), 2400)' in hook
+    assert "window.clearTimeout(timer)" in hook
 
 
-def test_data_notice_styled_and_respects_reduced_motion() -> None:
+def test_success_status_is_accessible_and_does_not_require_animation() -> None:
+    notice = _read(APP_TSX.parent / "components" / "MockNotice.tsx")
+    success = notice.split('if (feedback === "updated")', 1)[1].split("return (", 1)[1].split(");", 1)[0]
+    assert 'className="mock-notice is-update-ok" role="status"' in success
+    assert "已更新" in success and "button" not in success
     css = _read(CSS)
-    assert ".data-notice" in css
-    assert ".data-notice-dot" in css
-    assert "data-notice-fade" in css
-    assert "prefers-reduced-motion" in css[css.find(".data-notice"):]
+    for selector in (".mock-notice", ".mock-notice.is-update-ok"):
+        assert "animation" not in _css_block(css, selector)

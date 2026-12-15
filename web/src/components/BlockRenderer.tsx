@@ -15,13 +15,13 @@ echarts.use([
   TooltipComponent,
   SVGRenderer,
 ]);
-import { palette, alpha } from "../palette";
+import { palette, reportPalette, alpha } from "../palette";
 import { HintIcon } from "./HintIcon";
 
 const SERIES = [
-  palette.primaryDeep,
-  palette.primary,
-  palette.inkTertiary,
+  reportPalette.primaryDeep,
+  reportPalette.primary,
+  reportPalette.inkTertiary,
   "#B4B8C1",
   "#D8DAE0",
 ];
@@ -38,15 +38,8 @@ const C = {
   hairlineSoft: palette.hairlineSoft,
   ink: palette.ink,
   inkSecondary: palette.inkSecondary,
-  inkTertiary: palette.inkTertiary,
-  /*
-   * 主色用 `primaryDeep`：这里的用途是柱状/折线的**填充**，会挨着白色背景。
-   * 更深的那支对比度更稳；`primary` 留给大面积背景与渐变（见 palette 注释）。
-   */
-  primary: palette.primaryDeep,
-  primarySoft: alpha(palette.primary, 0.14),
-  warn: palette.warn,
-  teal: palette.teal,
+  inkTertiary: reportPalette.inkTertiary,
+  primarySoft: alpha(reportPalette.primary, 0.14),
 };
 
 function fmt(value: unknown, format?: string): string {

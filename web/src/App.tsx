@@ -93,6 +93,7 @@ import { ProfilePlanReview } from "./components/ProfilePlanReview";
 import OutputSettings from "./components/OutputSettings";
 import Catalog from "./components/Catalog";
 import SettingsForm from "./components/SettingsForm";
+import { previewStatus } from "./previewStatus";
 import { MockNotice } from "./components/MockNotice";
 
 /**
@@ -137,6 +138,7 @@ function App() {
   const designChat = useChat(profile, true, designing);
   const chat = designing ? designChat : reportChat;
   const chatBusy = reportChat.busy || designChat.busy;
+  const dataButton = useRef<HTMLButtonElement | HTMLAnchorElement>(null);
   const chatButton = useRef<HTMLButtonElement | HTMLAnchorElement>(null);
   const closeChat = () => {
     closePanel();
@@ -324,25 +326,9 @@ function App() {
       setSavingAll(false);
     }
   };
-  const updateFailed = Boolean(previewError || previewMode === "fallback");
-  const dataLabel = refreshing ? "取数中…"
-    : updateFailed ? "更新失败"
-    : previewMode === "mock" ? "示例数据"
-    : previewStale ? "待更新"
-    : previewMode === "structure" ? "未取数"
-    : refreshFeedback === "updated" ? "已更新" : "真实数据";
-  const successLabel = lastRealSuccessAt
-    ? new Date(lastRealSuccessAt).toLocaleString("zh-CN", {
-        month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
-      })
-    : "暂无";
-  const dataAction = updateFailed ? "重试取数" : lastRealSuccessAt ? "重新取数" : "获取真实数据";
-  const dataNote = updateFailed
-    ? previewMode === "fallback" && preview?.mock ? "已回退到示例数据"
-      : previewMode === "mock" ? "仍在预览示例数据" : lastRealSuccessAt ? "仍显示上次真实结果" : "未获取真实结果"
-    : previewStale ? "数据或配置已变化，请重新取数"
-    : mockPreview && lastRealSuccessAt ? "切回真实数据可恢复上次结果"
-    : "切换来源不计算，示例仅用于画布";
+  const { dataLabel, dataAction, dataNote, successLabel } = previewStatus({
+    previewMode, previewError, previewStale, lastRealSuccessAt, refreshing, refreshFeedback,
+  });
   const dataTitle = [dataNote, previewError, `最近成功：${successLabel}`].filter(Boolean).join(" · ");
   const refreshPreview = !profile || loading || editingBusy || refreshing || regrouping || trialBusy ||
     Object.values(blockLoading).some(Boolean) ? undefined : () => handleRefreshPreview(true);
@@ -1101,8 +1087,20 @@ function App() {
           <div className="toolbar-cluster">
             <Dropdown
               trigger={["click"]}
+              autoFocus
               overlayClassName="data-source-menu"
               menu={{
+                onKeyDown: e => {
+                  if (e.key === "Escape") dataButton.current?.focus({ preventScroll: true });
+                },
+                onClick: ({ key }) => {
+                  // 等菜单自己的键盘处理完成，避免 Enter 把焦点留在已隐藏的选项上。
+                  if (key !== "import") requestAnimationFrame(() => {
+                    if (document.activeElement?.closest(".data-source-menu") || document.activeElement === document.body) {
+                      dataButton.current?.focus({ preventScroll: true });
+                    }
+                  });
+                },
                 selectedKeys: [mockPreview ? "sample" : "real"],
                 items: [
                   { key: "import", label: fieldDraft.dirty ? "请先保存字段再导入" : "导入数据",
@@ -1132,7 +1130,7 @@ function App() {
                 ],
               }}
             >
-              <Button className="toolbar-btn data-source-trigger" size="small"
+              <Button ref={dataButton} className="toolbar-btn data-source-trigger" size="small" aria-haspopup="menu"
                 disabled={!profile || loading || editingBusy || regrouping}
                 title={dataTitle}
                 icon={<DatabaseOutlined />}>

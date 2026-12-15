@@ -89,6 +89,9 @@ class Module:
         marks = labels(context)
         board = dict(marks.get("anomaly_board") or {})
         levels = dict(board.get("levels") or {})
+        sources = dict(board.get("sources") or {})
+        sources["province"] = str(sources.get("province") or "地区反馈")
+        board["sources"] = sources
         feedback = self._feedback(definition, board)
         rows: list[dict[str, Any]] = []
         series_rows: list[dict[str, Any]] = []
@@ -134,7 +137,7 @@ class Module:
             "series_rows": series_rows,
             "totals": totals,
             "threshold": threshold,
-            "feedback_count": len([row for row in rows if row.get("cause_source") == str((board.get("sources") or {}).get("province") or "")]),
+            "feedback_count": sum(row["cause_source"] == sources["province"] for row in rows),
             "level_count": len({row["level"] for row in rows}),
         }
 
@@ -176,13 +179,13 @@ class Module:
                     "count": value,
                     "previous": None,
                     "mom_pct": round((ratio - 1) * 100, 2),
-                    "amplitude": str(shapes.get("province") or "") % ratio,
+                    "amplitude": str(shapes.get("province") or "%.2f 倍") % ratio,
                     "kind": kind,
                     "province": key,
                     "category": "",
                     "cause": cause or str(causes.get("province_missing") or ""),
                     "cause_type": _cause_type(cause, board),
-                    "cause_source": str(sources.get("province") or "") if cause else str(sources.get("pending") or ""),
+                    "cause_source": sources["province"] if cause else str(sources.get("pending") or ""),
                 })
         categories = level_series.get(levels.get("category", ""), {})
         totals = {key: sum(item["count"] for item in series) for key, series in categories.items()}
@@ -200,8 +203,8 @@ class Module:
                     "count": value,
                     "previous": None,
                     "mom_pct": None,
-                    "amplitude": str(shapes.get("category") or "") % share,
-                    "kind": str(kinds.get("structure") or ""),
+                    "amplitude": str(shapes.get("category") or "%.2f%%") % share,
+                    "kind": str(kinds.get("structure") or "占比集中"),
                     "province": str(board.get("nationwide") or ""),
                     "category": key,
                     "cause": str(causes.get("structure") or ""),
@@ -258,7 +261,7 @@ class Module:
                 "category": category,
                 "cause": cause or str(causes.get("province_missing") or ""),
                 "cause_type": _cause_type(cause, board),
-                "cause_source": str(sources.get("province") or "") if cause else str(sources.get("pending") or ""),
+                "cause_source": sources["province"] if cause else str(sources.get("pending") or ""),
             })
         return rows
 
