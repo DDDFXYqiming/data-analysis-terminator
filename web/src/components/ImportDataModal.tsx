@@ -395,6 +395,11 @@ export default function ImportDataModal({
             {result.failed > 0 && <> ，失败 <strong>{result.failed}</strong> 条</>}
           </div>
           {result.recreated && <div className="import-note">索引已按勾选重建</div>}
+          {(result.fieldsRecognized?.length ?? 0) > 0 && (
+            <div className="import-note">
+              已识别 {result.fieldsRecognized!.length} 个字段：{result.fieldsRecognized!.join("、")}。可到「数据结构」页查看或修改。
+            </div>
+          )}
           {result.conversionIssues && (
             <div className="import-conv">
               <div className="import-conv-head">

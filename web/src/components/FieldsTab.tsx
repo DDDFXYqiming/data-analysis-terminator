@@ -105,12 +105,19 @@ export default function FieldsTab({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [shownFor, setShownFor] = useState(profile);
+  // #53：导入数据后后端可能把字段池补上（草稿此前是空的），这里跟上外部来的新定义。
+  const [syncedFrom, setSyncedFrom] = useState(fields);
 
   // 切换档案时重建草稿。不这么写会看到上一个档案的字段停在屏幕上。
   if (shownFor !== profile) {
     setShownFor(profile);
     setDraft(toDraft(fields));
+    setSyncedFrom(fields);
     setError("");
+  } else if (fields !== syncedFrom && !draft.length && fields.length) {
+    // 本地还没有字段草稿（空白档案）→ 接受后端回填；有草稿时不抢用户的编辑。
+    setSyncedFrom(fields);
+    setDraft(toDraft(fields));
   }
 
   const dirty =

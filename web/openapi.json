@@ -1657,6 +1657,25 @@
         }
       }
     },
+    "/api/reports/history/import-candidates": {
+      "get": {
+        "summary": "List History Import Candidates",
+        "description": "#48：列出允许导入目录下可选的报告目录，替代手填服务器绝对路径。\n\n只扫「允许的导入目录」本身和它下一层子目录 —— 和 `import_history_report`\n的校验同一张允许表（`_import_roots`）。带可识别产物（markdown/html/docx/ledger\n任一子目录）的目录才列出，并标出名字与大致时间，供前端直接选择。",
+        "operationId": "list_history_import_candidates_api_reports_history_import_candidates_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistoryImportCandidatesResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/reports/history/import": {
       "post": {
         "summary": "Import History Report",
@@ -2599,6 +2618,13 @@
               }
             ],
             "title": "Conversionissues"
+          },
+          "fieldsRecognized": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Fieldsrecognized"
           }
         },
         "type": "object",
@@ -3035,6 +3061,79 @@
           "files"
         ],
         "title": "HistoryFilesResponse"
+      },
+      "HistoryImportCandidateModel": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "formats": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Formats"
+          },
+          "generated_at": {
+            "type": "string",
+            "title": "Generated At"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "name",
+          "formats",
+          "generated_at",
+          "title",
+          "profile"
+        ],
+        "title": "HistoryImportCandidateModel",
+        "description": "#48：允许导入目录下可选的一份报告目录，前端直接选，不手填绝对路径。"
+      },
+      "HistoryImportCandidatesResponse": {
+        "properties": {
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/HistoryImportCandidateModel"
+            },
+            "type": "array",
+            "title": "Candidates"
+          },
+          "roots": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Roots"
+          }
+        },
+        "type": "object",
+        "required": [
+          "candidates",
+          "roots"
+        ],
+        "title": "HistoryImportCandidatesResponse"
       },
       "HistoryImportRequest": {
         "properties": {

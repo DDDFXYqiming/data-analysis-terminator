@@ -647,6 +647,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/reports/history/import-candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List History Import Candidates
+         * @description #48：列出允许导入目录下可选的报告目录，替代手填服务器绝对路径。
+         *
+         *     只扫「允许的导入目录」本身和它下一层子目录 —— 和 `import_history_report`
+         *     的校验同一张允许表（`_import_roots`）。带可识别产物（markdown/html/docx/ledger
+         *     任一子目录）的目录才列出，并标出名字与大致时间，供前端直接选择。
+         */
+        get: operations["list_history_import_candidates_api_reports_history_import_candidates_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/reports/history/import": {
         parameters: {
             query?: never;
@@ -1048,6 +1072,8 @@ export interface components {
             conversionIssues?: {
                 [key: string]: unknown;
             } | null;
+            /** Fieldsrecognized */
+            fieldsRecognized?: string[];
         };
         /**
          * FieldImpact
@@ -1225,6 +1251,31 @@ export interface components {
             name: string;
             /** Files */
             files: components["schemas"]["HistoryFileModel"][];
+        };
+        /**
+         * HistoryImportCandidateModel
+         * @description #48：允许导入目录下可选的一份报告目录，前端直接选，不手填绝对路径。
+         */
+        HistoryImportCandidateModel: {
+            /** Path */
+            path: string;
+            /** Name */
+            name: string;
+            /** Formats */
+            formats: string[];
+            /** Generated At */
+            generated_at: string;
+            /** Title */
+            title: string;
+            /** Profile */
+            profile: string | null;
+        };
+        /** HistoryImportCandidatesResponse */
+        HistoryImportCandidatesResponse: {
+            /** Candidates */
+            candidates: components["schemas"]["HistoryImportCandidateModel"][];
+            /** Roots */
+            roots: string[];
         };
         /**
          * HistoryImportRequest
@@ -3360,6 +3411,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_history_import_candidates_api_reports_history_import_candidates_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryImportCandidatesResponse"];
                 };
             };
         };

@@ -584,6 +584,13 @@ export function fetchSheet(file: WorkbookFile, sheet: number, signal: AbortSigna
 export type ReportHistory = components["schemas"]["ReportHistoryResponse"];
 export type HistoryEntry = components["schemas"]["HistoryEntryModel"];
 export type HistoryFiles = components["schemas"]["HistoryFilesResponse"];
+export type HistoryImportCandidates = components["schemas"]["HistoryImportCandidatesResponse"];
+export type HistoryImportCandidate = components["schemas"]["HistoryImportCandidateModel"];
+
+/** #48：允许导入目录下可选的报告目录（后端扫 `import/` 与 TERMINATOR_IMPORT_ROOTS）。 */
+export function fetchHistoryImportCandidates(): Promise<HistoryImportCandidates> {
+  return jsonFetch(`/api/reports/history/import-candidates`);
+}
 
 /**
  * `outputs/` 下的历史产物。
