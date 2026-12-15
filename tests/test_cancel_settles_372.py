@@ -87,10 +87,11 @@ def test_settle_timeout_is_bounded():
 def test_busy_error_explains_it_is_settling():
     """停过之后收到 409 的用户需要知道「在收尾」，不是「停止没生效」。"""
     src = _src()
-    idx = src.index('send(res, 409')
-    chunk = src[idx: idx + 500]
-    assert "收尾" in chunk
-    assert "reason" in chunk
+    # 队列控制也会返回 409，限定到会话仍忙的分支。
+    start = src.index("if (busy.has(conversationId))")
+    chunk = src[start:src.index("busy.add(conversationId)", start)]
+    assert "send(res, 409" in chunk and "收尾" in chunk
+    assert 'reason: "busy"' in chunk
 
 
 # ---------------------------------------------------- 不改变正常完成路径

@@ -62,7 +62,11 @@ def test_history_endpoint_exists_and_validates(store):
         assert client.get("/api/chat/history", params={"conversationId": "../invalid"}).status_code == 400
 
 
-@pytest.mark.parametrize("target", ["web/test/chat-state.test.mjs", "tools/pi-sidecar/test/turn-context.test.mjs"])
+@pytest.mark.parametrize("target", [
+    "web/test/chat-state.test.mjs",
+    "tools/pi-sidecar/test/turn-context.test.mjs",
+    "tools/pi-sidecar/test/tool-visibility.test.mjs",
+])
 def test_chat_node_regressions(target):
     node = shutil.which("node")
     if not node:
