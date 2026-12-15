@@ -4500,7 +4500,34 @@ body {
   color: var(--ink-tertiary, #868a97);
 }
 
-.import-check {
+.import-backup-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  padding-left: 22px;
+  font-size: 12px;
+}
+
+.import-backup-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--primary-deep, #3b32f9);
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.import-backup-link:hover {
+  text-decoration: underline;
+}
+
+.import-backup-hint {
+  color: var(--ink-tertiary, #868a97);
+}
+
+.import-check {
   margin-top: 10px;
   display: flex;
   flex-direction: column;

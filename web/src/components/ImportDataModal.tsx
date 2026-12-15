@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, Modal, Upload, message } from "antd";
-import { InboxOutlined } from "@ant-design/icons";
+import { DownloadOutlined, InboxOutlined } from "@ant-design/icons";
 import type { UploadFile } from "antd";
 import { confirmAction } from "../operations";
 import { readImportHeaders, saveFieldAliases, testConnection } from "../api";
@@ -245,6 +245,19 @@ export default function ImportDataModal({
           <em>替换会影响共用此索引的所有档案。请先备份，确认没有其他写入。</em>
         </span>
       </label>
+      {/* #52：原来只说「请先备份」却没有地方点。这里给一个真能点的「导出备份」：
+          GET /api/profiles/{name}/backup → 索引里全部记录流成 JSONL 下载。 */}
+      <div className="import-backup-row">
+        <a
+          className="import-backup-link"
+          href={`/api/profiles/${encodeURIComponent(profile)}/backup`}
+          download
+          onClick={(e) => { if (busy) e.preventDefault(); }}
+        >
+          <DownloadOutlined /> 先导出一次备份（JSONL）
+        </a>
+        <span className="import-backup-hint">把当前索引里的全部记录下载到本机。重建前建议先点一次。</span>
+      </div>
 
       {reading && <p className="import-note">正在读表头…</p>}
       {(problems.length > 0 || missing.length > 0 || duplicates.size > 0) && (

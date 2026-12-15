@@ -361,6 +361,44 @@
         }
       }
     },
+    "/api/profiles/{name}/backup": {
+      "get": {
+        "summary": "Export Backup",
+        "description": "导出档案索引里的全部记录为 JSONL（每行 {\"_id\", \"_source\"}），供「重建索引」前备份。只读 ES，不改任何数据。索引不存在返回 404，ES 连不上返回 503。",
+        "operationId": "export_backup_api_profiles__name__backup_get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/profiles/{name}/ledgers": {
       "get": {
         "summary": "Get Ledgers",
