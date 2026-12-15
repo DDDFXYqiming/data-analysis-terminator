@@ -60,6 +60,20 @@ function losingByTypeChange(row: Draft, nextType: string): string | null {
 
 type Draft = FieldDef & { key: string };
 
+function ruleSummary(row: Draft): string {
+  const name = row.alias || row.name || "当前字段";
+  if (row.required && row.notEmpty) {
+    return `「${name}」：源文件必须包含这一列，并且每个单元格都不能为空。`;
+  }
+  if (row.required) {
+    return `「${name}」：源文件必须包含这一列，已提供但未填写的单元格允许留空。`;
+  }
+  if (row.notEmpty) {
+    return `「${name}」：源文件可以没有这一列，如果存在，这一列的空单元格会被拦截。`;
+  }
+  return `「${name}」：源文件可以没有这一列，也不检查这一列的单元格是否为空。`;
+}
+
 let seq = 0;
 const nextKey = () => `f${++seq}`;
 
@@ -105,6 +119,7 @@ export default function FieldsTab({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [advanced, setAdvanced] = useState(false);
+  const [focusedRule, setFocusedRule] = useState<string | null>(null);
   const [shownFor, setShownFor] = useState(profile);
   // #53：导入数据后后端可能把字段池补上（草稿此前是空的），这里跟上外部来的新定义。
   const [syncedFrom, setSyncedFrom] = useState(fields);
@@ -113,6 +128,7 @@ export default function FieldsTab({
   if (shownFor !== profile) {
     setShownFor(profile);
     setAdvanced(false);
+    setFocusedRule(null);
     setDraft(toDraft(fields));
     setSyncedFrom(fields);
     setError("");
@@ -343,6 +359,12 @@ export default function FieldsTab({
           text="这里的字段会被导入、指标和模板共用。改顺序会改变表格默认列序，但不会改变已有引用。"
         />
       </p>
+      <div className="fields-rule-hint" role="status">
+        {(() => {
+          const row = draft.find((item) => item.key === focusedRule);
+          return row ? ruleSummary(row) : "「必须有此列」检查表头，「单元格非空」检查内容。两者可以分别设置。";
+        })()}
+      </div>
 
       {error && <Alert type="error" showIcon message={error} className="fields-error" />}
 
@@ -353,7 +375,10 @@ export default function FieldsTab({
             <th className="fields-col-alias">来源表头</th>
             <th className="fields-col-type">类型</th>
             <th hidden={!advanced} className="fields-col-fmt">日期格式</th>
-            <th className="fields-col-req">必填</th>
+            <th className="fields-col-req">
+              必须有此列
+              <HintIcon placement="bottom" text="只检查源文件是否包含这一列，不要求该列每个单元格都有值。" />
+            </th>
             <th hidden={!advanced} className="fields-col-default">
               默认值
               <HintIcon
@@ -364,8 +389,9 @@ export default function FieldsTab({
             <th hidden={!advanced} className="fields-col-sample" title="只用于说明这一列大概长什么样，永远不会写进数据">
               示例
             </th>
-            <th hidden={!advanced} className="fields-col-nonempty" title="勾上之后，导入时这些列不允许有空单元格">
-              不能为空
+            <th hidden={!advanced} className="fields-col-nonempty">
+              单元格非空
+              <HintIcon placement="bottom" text="只在列存在时检查空单元格。源文件没有这一列时，不会因此额外报空值。" />
             </th>
             <th className="fields-col-order">
               <span className="sr-only">调整顺序</span>
@@ -374,7 +400,10 @@ export default function FieldsTab({
         </thead>
         <tbody>
           {draft.map((row, index) => (
-            <tr key={row.key}>
+            <tr key={row.key} onFocusCapture={() => setFocusedRule(row.key)}
+              onBlurCapture={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocusedRule(null);
+              }}>
               <td>
                 <Input
                   size="small"
@@ -440,8 +469,8 @@ export default function FieldsTab({
                   type="checkbox"
                   checked={row.required}
                   disabled={saving || disabled}
-                  aria-label={`${row.name || "该字段"}是否必填`}
-                  title="勾上后，源数据里必须有这一列"
+                  aria-label={`${row.name || "该字段"}是否要求源文件包含此列`}
+                  title={ruleSummary(row)}
                   onChange={(e) => {
                     if (e.target.checked && row.default && !advanced &&
                       !window.confirm("设为必填会清除该字段的默认值，是否继续？")) return;
@@ -481,8 +510,8 @@ export default function FieldsTab({
                   checked={row.notEmpty ?? false}
                   // 必填和「不能为空」互不依赖：必填只保证列在，不保证格子有值。
                   disabled={saving || disabled}
-                  aria-label={`${row.name || "该字段"}是否禁止空单元格`}
-                  title="勾上之后，导入时这一列不允许有空单元格"
+                  aria-label={`${row.name || "该字段"}是否要求单元格非空`}
+                  title={ruleSummary(row)}
                   onChange={(e) => patch(row.key, { notEmpty: e.target.checked })}
                 />
               </td>

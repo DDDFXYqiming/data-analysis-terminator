@@ -5,7 +5,7 @@
 .output-settings {
   max-height: 68vh;
   overflow: auto;
-  padding: 0 6px 6px 0;
+  padding: 0 6px 20px 0;
 }
 .output-settings p,
 .ledger-fields small {
@@ -205,6 +205,36 @@
 
 .output-manifest-none {
   font-size: 11.5px;
+}
+.output-word-empty,
+.output-word-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: var(--surface-sunken);
+}
+.output-word-empty {
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+}
+.output-word-empty span,
+.output-word-summary span {
+  color: var(--ink-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.output-word-summary > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
 }
 .output-quick {
   display: grid;

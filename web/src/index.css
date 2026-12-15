@@ -3589,6 +3589,41 @@ body {
   margin-bottom: 4px;
 }
 
+.chat-trial-pending,
+.chat-trial-receipt {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ink-tertiary);
+}
+
+.chat-trial-receipt {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-bottom: 5px;
+}
+
+.chat-trial-receipt.is-attached {
+  color: #3d7a58;
+}
+
+.chat-trial-receipt.is-not_attached,
+.chat-trial-receipt.is-not_sent,
+.chat-trial-receipt.is-unconfirmed {
+  color: #a35c20;
+}
+
+.chat-trial-receipt button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 .chat-input-wrap {
   flex: 0 0 auto;
 }
@@ -4760,6 +4795,17 @@ body {
   line-height: 1;
 }
 
+.fields-rule-hint {
+  min-height: 30px;
+  margin-bottom: 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--surface-sunken);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 .fields-error {
   margin-bottom: 10px;
 }
@@ -4793,10 +4839,10 @@ body {
 .fields-col-alias { width: 16%; }
 .fields-col-type { width: 13%; }
 .fields-col-fmt { width: 14%; }
-.fields-col-req { width: 6%; text-align: center; }
+.fields-col-req { width: 12%; text-align: center; white-space: nowrap; }
 .fields-col-default { width: 13%; }
 .fields-col-sample { width: 11%; }
-.fields-col-nonempty { width: 6%; text-align: center; }
+.fields-col-nonempty { width: 11%; text-align: center; white-space: nowrap; }
 .fields-col-order { width: 7%; white-space: nowrap; text-align: right; }
 
 .fields-table th.fields-col-req,

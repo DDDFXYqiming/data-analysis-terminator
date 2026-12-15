@@ -16,7 +16,8 @@ type Action =
   | { type: "step"; conversation: string; step: ChatStep }
   | { type: "receipt"; conversation: string; stepId: string; operationId: string }
   | { type: "finish"; conversation: string; stopped: boolean }
-  | { type: "hydrate"; conversation: string; messages: ChatMessage[] };
+  | { type: "hydrate"; conversation: string; messages: ChatMessage[] }
+  | { type: "trialReceipt"; conversation: string; id: string; receipt: NonNullable<ChatMessage["trialReceipt"]> };
 
 export const emptyChat = (conversation: string): Chat => ({
   conversation, messages: [], busy: false, steps: [],
@@ -30,6 +31,10 @@ export function reduceChat(state: Chat, action: Action): Chat {
       if (state.messages.length) return state;
       return { ...state, messages: action.messages };
     }
+    case "trialReceipt":
+      if (action.conversation !== state.conversation) return state;
+      return { ...state, messages: state.messages.map((m) =>
+        m.id === action.id && m.role === "user" ? { ...m, trialReceipt: action.receipt } : m) };
     case "send":
       return { ...state, messages: [...state.messages, action.message], busy: true, steps: [] };
     case "step": {

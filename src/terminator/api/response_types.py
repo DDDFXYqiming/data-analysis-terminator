@@ -195,6 +195,7 @@ class ChatResponse(TypedDict):
     conversationId: str
     model_fallback: NotRequired[bool]
     requested_model: NotRequired[str | None]
+    trialReceipt: NotRequired[dict[str, str]]
 
 
 class JobArtifact(TypedDict):

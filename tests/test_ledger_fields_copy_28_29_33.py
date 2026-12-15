@@ -72,7 +72,10 @@ def test_short_placeholders() -> None:
 
 def test_required_checkbox_says_what_it_means() -> None:
     src = _read(FIELDS)
-    assert 'title="勾上后，源数据里必须有这一列"' in src
+    assert "必须有此列" in src
+    assert "单元格非空" in src
+    assert "检查表头" in src
+    assert "检查内容" in src
 
 
 # ---------------------------------------------------------------- #28 台账
