@@ -9,6 +9,7 @@ import {
 import { fetchLedgers, saveLedgers, dryRunLedgers } from "../api";
 import type { LedgersResult, Ledger, LedgerSheet, LedgerColumn } from "../api";
 import { HintIcon } from "./HintIcon";
+import { metricOptions as metricSelectOptions } from "../metricLabels";
 
 import LedgerFields, { createFieldLoader } from "./LedgerFields";
 import { ArrowDownOutlined, ArrowUpOutlined } from "@ant-design/icons";
@@ -107,7 +108,7 @@ export default function Ledgers({
   profile: string;
   definitions: Record<string, Record<string, unknown>>;
   /** 当前 profile 的指标清单，用于「指标」下拉（与 Inspector 同源） */
-  metrics?: { id: string; module?: string }[];
+  metrics?: { id: string; module?: string; title?: string; field?: string }[];
   proposal?: {
     ledgerKey: string;
     config: Record<string, unknown>;
@@ -152,10 +153,8 @@ export default function Ledgers({
     };
   }, [profile]);
 
-  const metricOptions = useMemo(
-    () => metrics.map((m) => ({ value: m.id, label: m.module ? `${m.id} · ${m.module}` : m.id })),
-    [metrics]
-  );
+  /* #25：台账的「选指标」原来也是 `id · module` 拼接，和属性面板同一处毛病 */
+  const metricOptions = useMemo(() => metricSelectOptions(metrics), [metrics]);
 
   /** 改一个台账的某个字段。只碰这一层，别的台账不动。 */
   const patchLedger = (li: number, patch: Partial<Ledger>) => {
@@ -562,7 +561,10 @@ export default function Ledgers({
                   options={metricOptions}
                   placeholder="选指标"
                   showSearch
-                  optionFilterProp="label"
+                  optionFilterProp="search"
+                  optionRender={(option) => (
+                    <div title={String(option.data.title ?? "")}>{option.data.label}</div>
+                  )}
                   style={{ minWidth: 180 }}
                 />
                 <span className="ledger-sheet-count">{l.sheets.length} 个工作表</span>

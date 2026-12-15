@@ -3266,6 +3266,11 @@ body {
   color: var(--primary-deep);
 }
 
+/* #81（第三次）：面板在、但里面没有内容（如属性面板没选中块）→ 激活态降为普通墨色 */
+.right-panel-tab.active.muted {
+  color: var(--ink-secondary);
+}
+
 .right-panel-tab:disabled {
   opacity: 0.4;
   cursor: not-allowed;

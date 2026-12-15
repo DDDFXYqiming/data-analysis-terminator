@@ -31,6 +31,15 @@
 .output-files-head {
   justify-content: space-between;
 }
+/* #36：解释长句换成三步路线，问号挂着原来的说明 */
+.output-steps {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 0 10px;
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
 .output-grid,
 .output-file {
   display: grid;
@@ -84,4 +93,22 @@
   .output-grid.theme {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+/* #37：「保存设置」灰着时，把禁用原因摆出来，别让用户猜 */
+.output-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.output-save-reason {
+  margin-right: auto;
+  font-size: 12px;
+  color: var(--ink-tertiary);
+}
+.output-modal-actions {
+  display: flex;
+  gap: 8px;
 }

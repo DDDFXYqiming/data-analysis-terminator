@@ -13,6 +13,7 @@ import {
 } from "antd";
 import { DeleteOutlined, PlusOutlined, SettingOutlined } from "@ant-design/icons";
 import { fetchProfile, saveProfile } from "../api";
+import { HintIcon } from "./HintIcon";
 import "./OutputSettings.css";
 
 const formats = { markdown: "Markdown", html: "HTML", docx: "DOCX" };
@@ -348,16 +349,40 @@ export default function OutputSettings({
         title="正文输出设置"
         open={open}
         width={750}
-        okText="保存设置"
-        cancelText="取消"
-        onOk={save}
-        confirmLoading={saving}
-        okButtonProps={{ disabled: !dirty || !!invalid }}
+        /* #37：footer 自绘 —— 「保存设置」灰着时把原因摆出来，别让用户猜 */
+        footer={() => (
+          <div className="output-modal-footer">
+            {!saving && (invalid || !dirty) && (
+              <span className="output-save-reason" role="status">
+                {invalid || "没有改动，改完任意一项后「保存设置」才可用"}
+              </span>
+            )}
+            <div className="output-modal-actions">
+              <Button onClick={() => !saving && setOpen(false)}>取消</Button>
+              <Button
+                type="primary"
+                onClick={save}
+                loading={saving}
+                disabled={!dirty || !!invalid}
+              >
+                保存设置
+              </Button>
+            </div>
+          </div>
+        )}
         onCancel={() => !saving && setOpen(false)}
         destroyOnHidden
       >
         <div className="output-settings">
-          <p>各格式共用正文结构、指标和叙事。保存后重新运行报告，才能预览新成品。</p>
+          {/* #36：原来这里是一整句解释（「各格式共用正文结构、指标和叙事…」），用户不会读。
+              改成三步行进路线，解释性文字收进问号，需要时再看。 */}
+          <p className="output-steps">
+            选格式 → 添加文件 → 保存设置
+            <HintIcon
+              text="各格式共用同一份正文结构、指标和叙事，只是生成的文件类型不同。保存后重新运行报告，才能预览新成品。"
+              placement="bottom"
+            />
+          </p>
           {error && <Alert type="error" message={error} />}
           {invalid && <Alert type="warning" message={invalid} />}
           {!draft && !error && <Spin />}
