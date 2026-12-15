@@ -29,16 +29,35 @@ def _meanings(template: str, rows: list[dict[str, Any]], overrides: dict[str, st
         try:
             text = llm.chat(template.replace("{payload}", json.dumps(payload, ensure_ascii=False)))
         except Exception as exc:
-            logger.warning("theme meaning LLM failed: %s", exc)
+            logger.warning("theme meaning LLM failed: %s", type(exc).__name__)
             continue
-        for line in text.replace("```", "").replace("｜", "|").splitlines():
+        requested = {item["theme"] for item in payload}
+        for line in (text or "").replace("```", "").replace("｜", "|").splitlines():
             line = line.strip().strip("|")
             if "|" not in line or "---" in line:
                 continue
             cells = [cell.strip() for cell in line.split("|")]
-            if len(cells) >= 2 and cells[0] and cells[0] != "主题":
+            if len(cells) >= 2 and cells[0] in requested and cells[0] != "主题":
                 mapping[cells[0]] = cells[1]
     return mapping
+
+
+def topic_meanings(
+    definition: MetricDefinition, rows: list[dict[str, Any]], context: dict[str, Any], source: str,
+) -> tuple[dict[str, str], dict[str, Any]]:
+    existing = (context.get("data_profile") or {}).get("theme_meanings") or {}
+    meanings = {k: v for k, v in existing.items() if isinstance(v, str) and v.strip() not in ("", "—", "-")}
+    prompt = definition.text_param("meaning_prompt").strip()
+    if not prompt or context.get("skip_llm"):
+        return meanings, {}
+    meanings = _meanings(prompt, rows, meanings)
+    missing = {row["problem"] for row in rows if str(meanings.get(row["problem"]) or "").strip() in ("", "—", "-")}
+    if not missing:
+        return meanings, {}
+    for key in missing:
+        meanings.pop(key, None)
+    notice = "模型未生成，含义待补" if get_llm_client().is_available else "模型不可用，含义待补"
+    return meanings, {"_column_placeholders": {source: {"meaning": notice}}}
 
 
 class Module:
@@ -55,11 +74,12 @@ class Module:
         facts = inputs["facts"]
         assessment = inputs["assessment"]["by_problem"]
         issues = facts["ranked"][:definition.int_param("top_n", default=15)]
-        meanings = _meanings(definition.text_param("meaning_prompt"), issues)
+        meanings, placeholders = topic_meanings(definition, issues, context, "themes")
         per_topic = definition.int_param("composition_per_topic", default=3)
         composition = [row for item in issues for row in facts["composition"][item["problem"]][:per_topic]]
         return {
             "id": definition.id,
+            **placeholders,
             "issues": issues,
             "themes": [
                 {"theme": row["problem"], "count": row["count"], "share_pct": row["share_pct"],

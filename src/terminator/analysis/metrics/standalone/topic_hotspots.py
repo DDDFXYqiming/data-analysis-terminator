@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from terminator.analysis.metrics.standalone.top_topics import topic_meanings
 from terminator.config.schema import MetricDefinition
 
 
@@ -34,7 +35,7 @@ class Module:
         ranked = [row for row in facts.get("ranked") or [] if row.get("problem")]
         national_top_n = definition.int_param("national_top_n", default=10)
         lead = ranked[:national_top_n]
-        meanings = dict((context.get("data_profile") or {}).get("theme_meanings") or {})
+        meanings, placeholders = topic_meanings(definition, lead, context, "national_rows")
 
         def cause(theme: str) -> tuple[str, str]:
             item = assessment.get(theme) or {}
@@ -95,6 +96,7 @@ class Module:
         low_row = min(themed_rows, key=lambda row: float(row.get("share_pct") or 0)) if themed_rows else {}
         return {
             "id": definition.id,
+            **placeholders,
             "national_rows": national_rows,
             "national_count": len(national_rows),
             "province_rows": province_rows,

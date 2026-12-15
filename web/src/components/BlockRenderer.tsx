@@ -165,6 +165,7 @@ function TableBlock({ block }: { block: Block }) {
   const cfg = block.config as any;
   const table = tableData(block);
   const { columns } = table;
+  if (table.invalidFilter) return <div role="alert">表格筛选条件无效，请检查 row_filter 的列名、运算符和取值。</div>;
   const rows = columns.length ? table.rows.slice(0, Number(cfg.limit ?? 200)) : [];
   return (
     <>

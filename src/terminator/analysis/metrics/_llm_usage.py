@@ -29,6 +29,8 @@ def metric_uses_llm(metric: dict[str, Any]) -> bool:
             and as_bool((metric.get("group") or {}).get("llm_enrich", True))
             and bool((metric.get("row_llm") or {}).get("prompt"))
         )
+    if name == "topic_hotspots":
+        return bool(str(metric.get("meaning_prompt") or "").strip())
     if name == "duplicate_groups":
         return bool(metric.get("meaning_prompt")) or metric.get("reason_prompt") not in (None, "")
     return False

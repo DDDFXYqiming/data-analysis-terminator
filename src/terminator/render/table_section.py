@@ -310,6 +310,7 @@ def _table(data: dict[str, Any], block: dict[str, Any]) -> list[str]:
         columns = [c for c in raw if isinstance(c, dict) and isinstance(c.get("key"), str)
                    and c["key"].strip()] if isinstance(raw, list) else []
     rows = rows[: int(block.get("limit", 200))]
+    placeholders = (data.get("_column_placeholders") or {}).get(str(key), {})
     lines: list[str] = []
     lines.extend(render_block_title(block, data))
     if not rows or not columns:
@@ -322,7 +323,9 @@ def _table(data: dict[str, Any], block: dict[str, Any]) -> list[str]:
         for column in columns:
             key = column["key"]
             value = table_cell(row, key)
-            if column.get("threshold") is not None:
+            if key in placeholders and value in (None, ""):
+                value = placeholders[key]
+            elif column.get("threshold") is not None:
                 try:
                     hit = float(value) < float(column["threshold"])
                 except (TypeError, ValueError, OverflowError):
@@ -531,7 +534,12 @@ def _findings(report_data: dict[str, Any], block: dict[str, Any]) -> list[str]:
     for item in block.get("items", []):
         metric_id = str(item.get("metric") or default_metric)
         data = _find_metric_result(report_data, metric_id)
-        text = _render_text(str(item.get("text", "")), data).strip()
+        if data.get("_finding_notice") and not data.get("text"):
+            data = {**data, "text": data["_finding_notice"]}
+        if "text" in item:
+            text = _render_text(str(item["text"] or ""), data).strip()
+        else:
+            text = str(data.get("text") or "").strip()
         if text:
             rendered.append(text)
     if not rendered:
