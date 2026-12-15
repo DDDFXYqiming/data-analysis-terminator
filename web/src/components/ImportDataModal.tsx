@@ -3,7 +3,8 @@ import { Button, Modal, Upload, message } from "antd";
 import { InboxOutlined } from "@ant-design/icons";
 import type { UploadFile } from "antd";
 import { confirmAction } from "../operations";
-import { readImportHeaders, saveFieldAliases } from "../api";
+import { readImportHeaders, saveFieldAliases, testConnection } from "../api";
+import type { ConnectionTestResult } from "../api";
 import type { DataImported, HeaderPreview } from "../api";
 
 const importLimitMB = 100;
@@ -13,10 +14,13 @@ export default function ImportDataModal({
   profile,
   onClose,
   onImported,
+  onOpenSettings,
 }: {
   profile: string;
   onClose: () => void;
   onImported: () => void;
+  /** #51：ES 连不上时给一个「去设置里检查数据源」的入口 */
+  onOpenSettings?: () => void;
 }) {
   const [file, setFile] = useState<File | null>(null);
   const [recreate, setRecreate] = useState(false);
@@ -28,6 +32,8 @@ export default function ImportDataModal({
   const [overrides, setOverrides] = useState<Record<string, string>>({});
   const [reading, setReading] = useState(false);
   const [saving, setSaving] = useState(false);
+  /** #51：弹窗一打开就探活，别等导入时才报「先启动 ES」 */
+  const [esCheck, setEsCheck] = useState<ConnectionTestResult | null>(null);
 
   const saveMapping = async () => {
     if (!preview || saving) return;
@@ -69,6 +75,16 @@ export default function ImportDataModal({
     setPreview(null);
     setOverrides({});
   }, [profile]);
+
+  // #51：弹窗一打开就探活 ES —— 等到点「开始导入」才 503「先启动 ES」太晚
+  useEffect(() => {
+    let alive = true;
+    setEsCheck(null);
+    testConnection("es", {})
+      .then((r) => { if (alive) setEsCheck(r); })
+      .catch((e) => { if (alive) setEsCheck({ ok: false, kind: "es", message: e instanceof Error ? e.message : String(e) }); });
+    return () => { alive = false; };
+  }, []);
 
   const readHeaders = async (picked: File) => {
     const request = ++headerRequest.current;
@@ -169,6 +185,23 @@ export default function ImportDataModal({
       <p className="inspect-note">
         先核对表头映射。默认保留其他数据，相同记录会更新。导入后请核对成功、失败行数和转换提示。
       </p>
+      {esCheck && !esCheck.ok && (
+        <div className="import-check" role="alert">
+          <div className="import-check-item blocking">
+            <div className="import-check-msg">
+              <span className="import-check-dot">✕</span>
+              数据源（Elasticsearch）连不上，现在导入会失败。
+            </div>
+            <div className="import-check-fix">
+              它是一台能按订单号/字段查询的数据库服务，档案的统计和报告都从这个地址取数。检查数据源地址（默认 http://127.0.0.1:9200）是否写对、ES 是否已启动，再回来重试。
+              {esCheck.message ? <div>诊断：{esCheck.message}</div> : null}
+            </div>
+            {onOpenSettings && (
+              <Button size="small" className="import-es-settings-btn" onClick={onOpenSettings}>去设置里检查数据源</Button>
+            )}
+          </div>
+        </div>
+      )}
       <Upload.Dragger
         accept=".xlsx,.xlsm,.xls,.csv"
         maxCount={1}
