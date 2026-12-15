@@ -123,7 +123,6 @@ export default function Outline({
           </button>
         ))}
       </div>
-      {manual && editorTab === "body" && outputSettings}
       <div className="outline-scroll">
         <SortableList disabled={!manual} ids={chapters.map(c => c.id)} onMove={(a,b) => onReorderChapters(move(chapters,a,b).map(c => c.id))}>
           {chapters.map((ch,i) => {
@@ -179,6 +178,7 @@ export default function Outline({
           <SettingOutlined />
           <span>系统配置</span>
         </button>
+        {manual && editorTab === "body" && outputSettings}
       </div>
     </div>
   );

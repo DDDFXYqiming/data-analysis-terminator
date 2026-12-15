@@ -6,8 +6,7 @@ const MIN_WIDTH = 300;
 /** 收起后的竖条宽度。与 CSS 的 `.pane-inspector-empty` 一致。 */
 export const COLLAPSED_WIDTH = 44;
 const CENTER_RESERVE = 598;
-/** 左栏固定占位（`.pane-outline` 的 248px）。 */
-const OUTLINE_WIDTH = 248;
+const OUTLINE_WIDTH = 268;
 /** 分隔线自身宽度。 */
 const SPLITTER_WIDTH = 8;
 /** 拖到最小宽度之后再往右拖这么多，提示可以收起。 */
@@ -33,7 +32,7 @@ export function maxWidthFor(viewportWidth: number, outlineWidth = OUTLINE_WIDTH)
   return Math.min(byPercent, byReserve);
 }
 
-export function usePaneWidth(expanded: boolean, reading = false) {
+export function usePaneWidth(expanded: boolean) {
   const [preference, setPreference] = useState<number>(() => readPreference());
   /**
    * 拖动中的临时宽度。
@@ -57,7 +56,7 @@ export function usePaneWidth(expanded: boolean, reading = false) {
    * 判据是「上限还够不够 MIN_WIDTH」—— 不是「窗口小于某个数」。
    * 写成固定阈值的话，左栏改宽度或者中栏预留变了就会不同步。
    */
-  const outlineWidth = reading ? Math.round(Math.max(206, Math.min(248, viewport * 0.18))) : OUTLINE_WIDTH;
+  const outlineWidth = Math.round(Math.max(248, Math.min(OUTLINE_WIDTH, viewport * 0.2)));
   const maximum = maxWidthFor(viewport, outlineWidth);
   const canSideBySide = maximum >= MIN_WIDTH;
 
@@ -123,13 +122,12 @@ export function usePaneWidth(expanded: boolean, reading = false) {
   const overlayMax = Math.max(MIN_WIDTH, Math.round(viewport - outlineWidth - 24));
   const overlayWidth = expanded ? Math.min(Math.max(preference, MIN_WIDTH), overlayMax) : COLLAPSED_WIDTH;
 
-  const collapsed = reading ? 0 : COLLAPSED_WIDTH;
-  const dockSpace = viewport - outlineWidth - (expanded ? overlayWidth : collapsed) - 32;
+  const dockSpace = viewport - outlineWidth - (expanded ? overlayWidth : COLLAPSED_WIDTH) - 32;
   const dockFits = dockSpace >= 160;
 
   return {
     outlineWidth,
-    width: !expanded ? collapsed : canSideBySide ? width : overlayWidth,
+    width: !expanded ? COLLAPSED_WIDTH : canSideBySide ? width : overlayWidth,
     dockFits,
     /**
      * 这一屏该用覆盖式面板吗。

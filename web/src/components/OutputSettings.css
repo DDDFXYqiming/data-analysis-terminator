@@ -1,7 +1,6 @@
-.pane-outline .output-trigger {
-  margin: 6px 12px 10px;
-  align-self: stretch;
-  flex-shrink: 0;
+.outline-footer .output-trigger {
+  margin-left: auto;
+  font-size: 12px;
 }
 .output-settings {
   max-height: 68vh;
