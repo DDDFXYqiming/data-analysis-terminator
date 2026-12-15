@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button, Checkbox, Tag } from "antd";
 import { previewMetric } from "../api";
+import { columnLabelFor } from "../ledgerLabels";
 import type { LedgerSheet } from "../api";
 
 type Choices = { groups: Map<string, string[]>; mock?: boolean; note?: string };
@@ -126,13 +127,14 @@ export default function LedgerFields({
                     columns: e.target.checked
                       ? [
                           ...sheet.columns.filter((c) => c.key.trim() || c.label.trim()),
-                          { key, label: key, options: {} },
+                          { key, label: columnLabelFor(key), options: {} },
                         ]
                       : sheet.columns.filter((c) => c.key !== key),
                   })
                 }
               >
                 {key}
+                {columnLabelFor(key) !== key && <small className="ledger-key-cn">{columnLabelFor(key)}</small>}
               </Checkbox>
             ))
           ) : (

@@ -318,10 +318,18 @@ export default function FieldsTab({
             <th className="fields-col-type">类型</th>
             <th className="fields-col-fmt">日期格式</th>
             <th className="fields-col-req">必填</th>
-            <th className="fields-col-default">默认值</th>
-            <th className="fields-col-sample">示例（仅说明用）</th>
+            <th className="fields-col-default">
+              默认值
+              <HintIcon
+                placement="bottom"
+                text="导入时缺这一列就补上这个值；留空表示缺失即缺失。必填项不能配默认值——把缺失悄悄补上会掩盖源数据不全。"
+              />
+            </th>
+            <th className="fields-col-sample" title="只用于说明这一列大概长什么样，永远不会写进数据">
+              示例
+            </th>
             <th className="fields-col-nonempty" title="勾上之后，导入时这些列不允许有空单元格">
-              不许空
+              不能为空
             </th>
             <th className="fields-col-order">
               <span className="sr-only">调整顺序</span>
@@ -397,6 +405,7 @@ export default function FieldsTab({
                   checked={row.required}
                   disabled={saving || disabled}
                   aria-label={`${row.name || "该字段"}是否必填`}
+                  title="勾上后，源数据里必须有这一列"
                   onChange={(e) =>
                     patch(row.key, {
                       required: e.target.checked,
@@ -413,12 +422,8 @@ export default function FieldsTab({
                   size="small"
                   value={row.default ?? ""}
                   disabled={saving || disabled || row.required}
-                  placeholder={row.required ? "必填项不可设" : "留空表示不补"}
-                  title={
-                    row.required
-                      ? "必填字段不能配默认值：会把缺失悄悄补上，掩盖源数据不全"
-                      : "导入时缺这一列就写这个值；留空表示缺失即缺失"
-                  }
+                  placeholder={row.required ? "必填项不可设" : "留空不补"}
+                  title={row.required ? "必填项不能配默认值" : "导入时缺这一列就写这个值；留空表示缺失即缺失"}
                   onChange={(e) => patch(row.key, { default: e.target.value })}
                 />
               </td>
@@ -427,7 +432,7 @@ export default function FieldsTab({
                   size="small"
                   value={row.sample ?? ""}
                   disabled={saving || disabled}
-                  placeholder="仅说明用"
+                  placeholder="举例"
                   title="只用于说明这一列大概长什么样，永远不会写进数据"
                   onChange={(e) => patch(row.key, { sample: e.target.value })}
                 />
@@ -436,7 +441,7 @@ export default function FieldsTab({
                 <input
                   type="checkbox"
                   checked={row.notEmpty ?? false}
-                  // 必填和「不许空」互不依赖：必填只保证列在，不保证格子有值。
+                  // 必填和「不能为空」互不依赖：必填只保证列在，不保证格子有值。
                   disabled={saving || disabled}
                   aria-label={`${row.name || "该字段"}是否禁止空单元格`}
                   title="勾上之后，导入时这一列不允许有空单元格"

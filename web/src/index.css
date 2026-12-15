@@ -1783,6 +1783,14 @@ body {
   font-size: 12px;
 }
 
+/* #28：台账名不再让人填，直接显示自动生成的名字（等宽小字） */
+.ledger-key-label {
+  min-width: 120px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
 .ledger-metric-select {
   min-width: 190px;
 }
@@ -1976,6 +1984,13 @@ body {
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--ink-primary);
+}
+
+/* #29：勾选字段时键名旁边的中文默认名（count → 数量） */
+.ledger-key-cn {
+  margin-left: 4px;
+  font-size: 10.5px;
+  color: var(--ink-tertiary);
 }
 
 .inspect-block {

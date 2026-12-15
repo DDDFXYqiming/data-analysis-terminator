@@ -11,6 +11,7 @@ import { fetchLedgers, dryRunLedgers } from "../api";
 import type { LedgersResult, Ledger, LedgerSheet, LedgerColumn } from "../api";
 import { HintIcon } from "./HintIcon";
 import { metricOptions as metricSelectOptions } from "../metricLabels";
+import { COLUMN_KEY_LABELS, columnLabelFor } from "../ledgerLabels";
 
 import LedgerFields, { createFieldLoader } from "./LedgerFields";
 import { ArrowDownOutlined, ArrowUpOutlined } from "@ant-design/icons";
@@ -19,8 +20,8 @@ function ledgerConfig(drafts: Ledger[]): Record<string, unknown> {
   const entries = new Map<string, unknown>();
   for (const ledger of drafts) {
     const key = ledger.key.trim();
-    if (!key) throw new Error("台账键名不能为空");
-    if (entries.has(key)) throw new Error(`台账键名「${key}」重复`);
+    if (!key) throw new Error("台账名不能为空");
+    if (entries.has(key)) throw new Error(`台账名「${key}」重复`);
     for (const sheet of ledger.sheets) {
       if (!sheet.rows.trim()) throw new Error(`请为「${sheet.sheetName || key}」选择取数来源`);
       if (!sheet.columns.some(c => c.key.trim())) throw new Error(`请为「${sheet.sheetName || key}」至少选择一列`);
@@ -38,7 +39,8 @@ function ledgerConfig(drafts: Ledger[]): Record<string, unknown> {
           .map((column) => ({
             ...column.options,
             key: column.key.trim(),
-            label: column.label.trim() || column.key.trim(),
+            // #29：没填显示名称时用中文默认名（数量 / 占比(%)…），不要回退成 count 这种键名
+            label: column.label.trim() || columnLabelFor(column.key),
           })),
       })),
     });
@@ -138,7 +140,9 @@ function SheetPreviewTable({
   });
   const unnamed = (mine.header ?? []).filter((h, i) => {
     const col = sheet.columns.find((c) => c.key === h) ?? sheet.columns[i];
-    return !String(col?.label ?? "").trim();
+    /* #29：已知键（count→数量）保存时会自动补中文名，不算「没填显示名」 */
+    const key = String(col?.key ?? "").trim();
+    return !String(col?.label ?? "").trim() && columnLabelFor(key) === key;
   });
   return (
     <div className="sheet-preview">
@@ -220,6 +224,8 @@ export default function Ledgers({
   const [dirty, setDirty] = useState(false);
   const loadFields = useMemo(() => createFieldLoader(profile, definitions), [profile, definitions]);
   const [testedDraft, setTestedDraft] = useState<Ledger[]>();
+  /** #28：台账名默认自动生成，只有点「改名」才展开输入框 */
+  const [renaming, setRenaming] = useState<number | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -290,6 +296,21 @@ export default function Ledgers({
     const taken = new Set(drafts.map((d) => d.key));
     setDrafts((prev) => [...prev, blankLedger(taken)]);
     setDirty(true);
+  };
+
+  /** #28：改名提交：不许空、不许重名 */
+  const commitRename = (li: number, raw: string) => {
+    const clean = raw.trim();
+    if (!clean || clean === drafts[li]?.key.trim()) {
+      setRenaming(null);
+      return;
+    }
+    if (drafts.some((d, i) => i !== li && d.key.trim() === clean)) {
+      message.error(`台账名「${clean}」重复`);
+      return;
+    }
+    patchLedger(li, { key: clean });
+    setRenaming(null);
   };
 
   const removeLedger = (li: number) => {
@@ -643,13 +664,36 @@ export default function Ledgers({
           {drafts.map((l, li) => (
             <section key={li} className="ledger-card">
               <div className="ledger-head">
-                <Input
-                  size="small"
-                  className="ledger-key-input"
-                  value={l.key}
-                  onChange={(e) => patchLedger(li, { key: e.target.value })}
-                  placeholder="台账键名"
-                />
+                {/* #28：台账名是配置里的内部标识，自动生成就行；不再摆一个输入框让用户填。
+                    需要改名时用右边的「改名」按钮。 */}
+                {renaming === li ? (
+                  <Input
+                    size="small"
+                    autoFocus
+                    className="ledger-key-input"
+                    defaultValue={l.key}
+                    aria-label="台账名"
+                    onBlur={(e) => commitRename(li, e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") commitRename(li, (e.target as HTMLInputElement).value);
+                      else if (e.key === "Escape") setRenaming(null);
+                    }}
+                  />
+                ) : (
+                  <>
+                    <span className="ledger-key-label" title="台账名只在本档案的配置里用，用来区分不同台账；Excel 里的工作表名由下面的「工作表名」决定">
+                      {l.key}
+                    </span>
+                    <Button
+                      size="small"
+                      type="text"
+                      aria-label="改台账名"
+                      onClick={() => setRenaming(li)}
+                    >
+                      改名
+                    </Button>
+                  </>
+                )}
                 <Select
                   size="small"
                   className="ledger-metric-select"
@@ -685,13 +729,14 @@ export default function Ledgers({
                       placeholder="工作表名"
                     />
                     <span className="ledger-rows">
-                      取{" "}
+                      数据来源{" "}
                       <Input
                         size="small"
                         style={{ width: 110 }}
                         value={s.rows}
                         onChange={(e) => patchSheet(li, si, { rows: e.target.value })}
-                        placeholder="数据组，如 items"
+                        placeholder="如 items"
+                        title="取指标结果里的哪一段：选了指标后，点下面的「选择指标字段」会列出来，点一下就能选"
                       />
                     </span>
                     <Button
@@ -732,6 +777,7 @@ export default function Ledgers({
                               value={c.key}
                               onChange={(e) => patchColumn(li, si, ci, { key: e.target.value })}
                               placeholder="如 count"
+                              title="指标结果里的字段键名；从上面勾选会自动填"
                             />
                           </td>
                           <td>
@@ -739,7 +785,7 @@ export default function Ledgers({
                               size="small"
                               value={c.label}
                               onChange={(e) => patchColumn(li, si, ci, { label: e.target.value })}
-                              placeholder="如 借阅量"
+                              placeholder={COLUMN_KEY_LABELS[c.key.trim()] ? `默认 ${COLUMN_KEY_LABELS[c.key.trim()]}` : "如 借阅量"}
                             />
                           </td>
                           <td className="ledger-move">
