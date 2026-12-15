@@ -4,6 +4,7 @@ import * as echarts from "echarts/core";
 import { BarChart, HeatmapChart, LineChart, PieChart, ScatterChart } from "echarts/charts";
 import { GridComponent, TooltipComponent, VisualMapComponent } from "echarts/components";
 import { SVGRenderer } from "echarts/renderers";
+import { chartAvailability, chartShapeOf } from "../chartCapabilities";
 import { chartCell, chartNumber, chartRows, chartRowsKey } from "../chartData";
 import { tableData } from "../tableData";
 import type { Block } from "../types";
@@ -455,6 +456,18 @@ function ChartBlock({
 }) {
   const cfg = block.config as any;
   const data = (block.data ?? {}) as any;
+  const currentShape = chartShapeOf(block);
+  const availability = chartAvailability(block)[currentShape];
+  if (!availability.enabled) {
+    return (
+      <div className="chart-unavailable" role="status">
+        {cfg.title && <div className="block-subtitle">{cfg.title}</div>}
+        <div className="chart-unavailable-title">当前图表形态不可用</div>
+        <div className="chart-unavailable-reason">{availability.reason}</div>
+        <div className="chart-unavailable-help">可切回表格，或在“换展示形态”里选择当前数据支持的图形。</div>
+      </div>
+    );
+  }
   if (String(cfg.chart_type ?? "bar") === "heat") return <HeatBlock block={block} theme={theme} />;
   if (String(cfg.chart_type ?? "bar") === "stack") return <StackBlock block={block} theme={theme} />;
   const blockColor = typeof cfg.color === "string" ? cfg.color.trim() : "";

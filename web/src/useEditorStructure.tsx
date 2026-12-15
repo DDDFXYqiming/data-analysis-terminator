@@ -5,7 +5,7 @@ import { confirmAction } from "./operations";
 import { useDraftOps } from "./useDraftOps";
 import { message, Modal } from "antd";
 import { fetchPreview, fetchProfile, humanError, previewMetric, saveGroupField, saveProfile } from "./api";
-import { chartToTablePatch, tableToChartPatch, type ChartShape } from "./chartCapabilities";
+import { chartAvailability, chartShapes, chartToTablePatch, tableToChartPatch, type ChartShape } from "./chartCapabilities";
 import type { Block, BlockData, Chapter, MetricPreviewResult, ReportPreview, Section } from "./types";
 import { blockId, patchBlock, type useEditorSelection } from "./useEditorSelection";
 import type { useProfile } from "./useProfile";
@@ -450,6 +450,25 @@ export function useEditorStructure(
     const list = [...blocksOf(sec)];
     const block = list[index];
     if (!block) return;
+    if (shape !== "table") {
+      const candidate = {
+        ...block,
+        config: {
+          ...(block.config as any),
+          chart_type: shape === "barh" ? "bar" : shape,
+          chart_options: {
+            ...((block.config as any).chart_options ?? {}),
+            vertical: shape === "barh",
+          },
+        },
+      } as Block;
+      const state = chartAvailability(candidate)[shape];
+      if (!state.enabled) {
+        const label = chartShapes.find((item) => item.value === shape)?.label ?? shape;
+        message.warning(`当前数据不能切换为${label}：${state.reason}`);
+        return;
+      }
+    }
     let patch: Record<string, unknown>;
     if (block.type === "chart" && shape === "table") {
       patch = chartToTablePatch(block);

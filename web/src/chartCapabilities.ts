@@ -21,6 +21,11 @@ function hasField(rows: Row[], key: unknown): boolean {
   return Boolean(name) && rows.some((row) => name in row);
 }
 
+function comparableValueField(key: string): boolean {
+  const name = key.trim().toLowerCase().replace(/[\s_-]/g, "");
+  return !["count", "sharepct", "percent", "ratio", "占比"].includes(name);
+}
+
 export function chartShapeOf(block: Block): ChartShape {
   const cfg = block.config as any;
   const raw = String(cfg.chart_type ?? "bar");
@@ -43,19 +48,21 @@ export function chartAvailability(block: Block): ShapeAvailability {
   const basic = hasLabel && hasValue;
   const group = String(cfg.group ?? "").trim();
   const grouped = Boolean(group) && hasField(rows, group);
-  const heat = hasField(rows, cfg.row_key) && hasField(rows, cfg.col_key);
+  const comparable = fields.some((field) => field.numeric && comparableValueField(field.key));
+  const heat = hasField(rows, cfg.row_key) && hasField(rows, cfg.col_key) && hasValue;
   const anomalyRows = (data.anomaly_rows ?? data.rows ?? []) as unknown[];
-  const anomaly = Array.isArray(anomalyRows) && anomalyRows.some((row) => isRow(row) && row.kind);
+  const anomaly = basic && Array.isArray(anomalyRows) && anomalyRows.some((row) => isRow(row) && row.kind);
   const basicReason = "需要一个分类字段和一个数值字段";
+  const stackReason = !grouped ? "需要分组字段" : !hasValue ? "需要数值字段" : !comparable ? "需要可比较的数值字段，不能只用计数或占比" : "";
   return {
     bar: { enabled: basic, reason: basic ? "" : basicReason },
     barh: { enabled: basic, reason: basic ? "" : basicReason },
     line: { enabled: basic, reason: basic ? "" : basicReason },
     pie: { enabled: basic, reason: basic ? "" : basicReason },
     area: { enabled: basic, reason: basic ? "" : basicReason },
-    stack: { enabled: grouped, reason: grouped ? "" : "需要分组字段" },
-    heat: { enabled: heat, reason: heat ? "" : "需要两个维度" },
-    line_anomaly: { enabled: anomaly, reason: anomaly ? "" : "需要异常标记数据" },
+    stack: { enabled: !stackReason, reason: stackReason },
+    heat: { enabled: heat, reason: heat ? "" : "需要两个维度和一个数值字段" },
+    line_anomaly: { enabled: anomaly, reason: anomaly ? "" : "需要分类、数值和异常标记数据" },
   };
 }
 
