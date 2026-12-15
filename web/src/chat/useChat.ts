@@ -4,8 +4,8 @@ import { changeQueue, chatWithAIStream, fetchChatHistory } from "../api";
 import type { DraftOp } from "../api";
 import type { ChatMessage } from "./types";
 import { conversationFor, rememberTask, recoverTask, unfinishedTask, type Task } from "./task";
-import { emptyChat, reduceChat } from "./state";
-import { replaceNotice, settleNotices, type ChatNotice } from "./notices";
+import { emptyChat, reduceChat, replyDetails, type ReplyDetails } from "./state";
+import { finalNotices, replaceNotice, settleNotices, type ChatNotice } from "./notices";
 
 export function useChat(profile: string, design = false, enabled = true) {
   const scope = design ? `design/${profile}` : profile;
@@ -20,7 +20,6 @@ export function useChat(profile: string, design = false, enabled = true) {
   const [delivered, setDelivered] = useState<string[]>([]);
   const [settled, setSettled] = useState(false);
   const [notices, setNotices] = useState<ChatNotice[]>([]);
-  const noticesRef = useRef<ChatNotice[]>([]);
   const inFlight = useRef<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -35,7 +34,6 @@ export function useChat(profile: string, design = false, enabled = true) {
     setQueue({ steering: [], followUp: [] });
     setDelivered([]);
     setNotices([]);
-    noticesRef.current = [];
     dispatch({ type: "reset", conversation: active.current });
   }, [scope]);
 
@@ -68,11 +66,9 @@ export function useChat(profile: string, design = false, enabled = true) {
             messages.push({
               id: `t-a-${i}`, role: "assistant", content: row.content || "",
               createdAt, status: "ok",
-              model: row.model, modelFallback: row.modelFallback, thinkingLevel: row.thinkingLevel,
+              ...replyDetails(row),
               supplements: row.supplements,
               steps: row.steps?.map(s => ({ stepId: s.id, tool: s.tool, state: s.state })),
-              requestedModel: row.requestedModel, restarted: row.restarted,
-              notices: row.notices,
             });
           }
         });
@@ -107,7 +103,7 @@ export function useChat(profile: string, design = false, enabled = true) {
     setDelivered([]);
     setSettled(false);
     setNotices([]);
-    noticesRef.current = [];
+    let turnNotices: ChatNotice[] = [];
     const task: Task = {
       conversation, at: now, text, reference, referenceLabel,
       phase: "running", completed: 0, proposed: 0,
@@ -130,8 +126,7 @@ export function useChat(profile: string, design = false, enabled = true) {
     const reply = (
       content: string,
       status: ChatMessage["status"],
-      /** 这一轮的后端事实：实际模型、降级、会话是否新建（#539 / #537）。 */
-      meta?: Pick<ChatMessage, "model" | "thinkingLevel" | "modelFallback" | "requestedModel" | "restarted" | "notices">,
+      meta?: ReplyDetails,
     ) => {
       if (active.current !== conversation) return;
       if (status === "ok") rememberTask(scope, null);
@@ -148,8 +143,8 @@ export function useChat(profile: string, design = false, enabled = true) {
           onSettled: () => { if (control.current === controlId) setSettled(true); },
           onNotice: notice => {
             if (control.current !== controlId) return;
-            noticesRef.current = replaceNotice(noticesRef.current, notice);
-            setNotices(noticesRef.current);
+            turnNotices = replaceNotice(turnNotices, notice);
+            setNotices(turnNotices);
           },
           onSupplement: text => {
             if (control.current !== controlId) return;
@@ -194,35 +189,21 @@ export function useChat(profile: string, design = false, enabled = true) {
           },
           onDone: (final) => {
             if (requestedTrial) markTrial(final.trialReceipt ?? { status: "unconfirmed", reason: "missing_receipt" });
-            reply(blocked.size ? Array.from(new Set(blocked.values())).join("；")
-            : final.content || streamed || "（模型返回了空内容）", "ok", {
-            /*
-             * 把后端已经算好的事实带进消息（issue #539 / #537）。
-             *
-             * 这些字段一直都在流里（`model`、`model_fallback`、
-             * `requested_model`、`restarted`），`api.ts` 也解析好了，只是
-             * 这里原先只取 `final.content`，其余全丢 —— 回答变差时用户
-             * 只能怪「AI 笨」，会话被回收时用户以为模型还记得。
-             */
-            model: final.model,
-            thinkingLevel: final.thinkingLevel,
-            modelFallback: final.modelFallback,
-            requestedModel: final.requestedModel,
-            restarted: final.restarted,
-            notices: final.notices ?? settleNotices(noticesRef.current),
-          });
+            const content = blocked.size ? Array.from(new Set(blocked.values())).join("；")
+              : final.content || streamed || "（模型返回了空内容）";
+            reply(content, "ok", replyDetails(final, turnNotices));
           },
           onError: (msg) => {
             if (requestedTrial) markTrial({ status: streamed ? "unconfirmed" : "not_sent", reason: "request_failed" });
             reply(streamed ? `${streamed}\n\n（中断：${msg}）` : `请求失败：${msg}`, "error", {
-              notices: settleNotices(noticesRef.current),
+              notices: finalNotices(turnNotices),
             });
           },
           signal: controller.signal,
           onAborted: () => {
             if (requestedTrial) markTrial({ status: "unconfirmed", reason: "cancelled" });
             reply(streamed ? `${streamed}\n\n（已停止，上面是中断前的内容）` : "（已停止）", "stopped", {
-              notices: settleNotices(noticesRef.current),
+              notices: settleNotices(turnNotices),
             });
           },
         },
@@ -232,11 +213,13 @@ export function useChat(profile: string, design = false, enabled = true) {
       if (requestedTrial) markTrial({ status: streamed ? "unconfirmed" : "not_sent", reason: "request_failed" });
       const msg = /"detail"\s*:\s*"([^"]*)"/.exec(raw)?.[1] ?? raw;
       reply(streamed ? `${streamed}\n\n（中断：${msg}）` : `请求失败：${msg}`, "error", {
-        notices: settleNotices(noticesRef.current),
+        notices: finalNotices(turnNotices),
       });
     } finally {
-      if (control.current === controlId) control.current = "";
-      setNotices([]);
+      if (control.current === controlId) {
+        control.current = "";
+        setNotices([]);
+      }
       if (abortRef.current === controller) abortRef.current = null;
       if (inFlight.current === conversation) inFlight.current = null;
       dispatch({ type: "finish", conversation, stopped: controller.signal.aborted });

@@ -2093,9 +2093,9 @@ def create_app() -> FastAPI:
         try:
             chat_store.append_user(req.conversationId, req.text, scope=req.profile or "", turn=turn,
                                    sensitive=bool((req.context or {}).get("trialId")))
-            chat_store.append_assistant(req.conversationId, out["content"], scope=req.profile or "", turn=turn,
-                                        model=out.get("model"), thinkingLevel=out.get("thinking_level"),
-                                        trialReceipt=trial_receipt)
+            chat_store.record_reply(
+                req.conversationId, data, scope=req.profile or "", turn=turn, trial_receipt=trial_receipt,
+            )
         except OSError:
             logger.warning("chat history unavailable turn=%s", turn)
         return out
@@ -2160,20 +2160,11 @@ def create_app() -> FastAPI:
                                         evt["trialReceipt"] = trial_receipt
                                         line = json.dumps(evt, ensure_ascii=False)
                                     try:
-                                        chat_store.append_assistant(
-                                            req.conversationId,
-                                            str(evt.get("content") or ""),
-                                            model=evt.get("model"),
-                                            scope=scope, turn=turn, thinkingLevel=evt.get("thinking_level"),
-                                            supplements=evt.get("supplements", []), steps=evt.get("toolSteps", []),
-                                            notices=evt.get("notices", []),
-                                            modelFallback=evt.get("model_fallback"),
-                                            requestedModel=evt.get("requested_model"),
-                                            restarted=evt.get("restarted"),
-                                            trialReceipt=evt.get("trialReceipt"),
+                                        chat_store.record_reply(
+                                            req.conversationId, evt, scope=scope, turn=turn, trial_receipt=trial_receipt,
                                         )
-                                    except Exception:
-                                        pass
+                                    except OSError:
+                                        logger.warning("chat history unavailable turn=%s", turn)
                                 yield line + "\n"
                         return
                 except httpx.ConnectError:
