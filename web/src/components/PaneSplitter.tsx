@@ -226,6 +226,7 @@ export default function PaneSplitter({
     };
   }, []);
 
+  /* #153：收起预警的红只在 ::before / ::after（见 .will-collapse），不再给整块 8px 热区铺蓝底 */
   return (
     <div
       className={`pane-splitter${collapsing ? " will-collapse" : ""}${dragging ? " is-dragging" : ""}`}
@@ -242,13 +243,8 @@ export default function PaneSplitter({
       onPointerCancel={onPointerCancel}
       onKeyDown={onKeyDown}
       onDoubleClick={() => onCommit(360)}
-      style={{
-        /* 收起提示时变红，给一个「松手就收」的视觉预告 */
-        background: collapsing ? "var(--primary)" : undefined,
-      }}
       title={collapsing ? "松手收起右栏" : "拖动调整宽度，双击复位"}
     >
-      <span className="pane-splitter-grip" aria-hidden="true" />
     </div>
   );
 }

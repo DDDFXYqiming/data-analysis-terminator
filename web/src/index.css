@@ -4228,6 +4228,17 @@ body {
   gap: 8px;
 }
 
+/* #48：目录候选默认给，手填绝对路径退到次要入口 */
+.history-import-toggle {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--primary-deep, #1d4ed8);
+  font-size: 12px;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
 .fields-tab {
   padding: 18px 22px;
 }
@@ -4559,26 +4570,25 @@ body {
 }
 
 /*
- * 抓取热区：视觉上只是一根线，但 8px 宽的整块都算点击区。
- * ::after 把可抓区向两侧各扩 4px —— 原来 8px 已经够宽，这里保留并强调
- * 整块 hover 时的淡底色，让人一眼看出「这里是个把手」。
+ * #153：分隔条改成「淡然」的三层状态 —— 不再变主题蓝粗竖线。
+ *
+ * 常态：1px 发丝线，没有握把点；
+ * 悬停 / 聚焦 / 拖拽：淡灰、中间稍粗、向上下两端渐隐到看不见（用 mask 实现渐隐），
+ *   不加两侧淡紫底；热区仍是 8px（.pane-splitter 的 flex: 0 0 8px）。
+ * 拖过收起阈值的那一档仍保留红色警示（will-collapse）。
  */
 .pane-splitter::after {
   content: "";
   position: absolute;
   top: 0;
   bottom: 0;
-  left: -4px;
-  right: -4px;
+  left: 0;
+  right: 0;
   background: transparent;
-  transition: background 120ms ease;
   pointer-events: none;
 }
 
-/*
- * 可见的那条线。用伪元素画，这样 8px 的命中区里只有 2px 是可见的，
- * 鼠标扫过去不会觉得「右边怎么有道墙」。
- */
+/* 可见的那条线：常态 1px 发丝线，两端用 mask 让边缘消失不留硬头 */
 .pane-splitter::before {
   content: "";
   position: absolute;
@@ -4587,65 +4597,51 @@ body {
   left: 3.5px;
   width: 1px;
   background: var(--hairline, #e6e7ea);
-  transition: background 120ms ease, width 120ms ease, left 120ms ease;
+  transition: background 140ms ease, width 140ms ease, left 140ms ease;
   z-index: 1;
 }
 
-/* 悬停/聚焦：1px 细线 → 2px 主题色，整块热区也给一层淡底 —— 明确可抓 */
+/* 悬停 / 聚焦：淡灰、中间稍粗、向两端渐细到看不见 —— 不换主题色，不铺底。
+ * 渐隐用 mask；「中间粗两端细」用 clip-path 把左右两边削成锥形（中间宽 2px → 两端 0）。 */
 .pane-splitter:hover::before,
 .pane-splitter:focus-visible::before {
-  background: var(--primary, #6056ff);
   width: 2px;
   left: 3px;
-}
-.pane-splitter:hover::after,
-.pane-splitter:focus-visible::after {
-  background: var(--primary-soft, rgba(96, 86, 255, 0.1));
+  background: var(--ink-tertiary, #868a97);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 22%, #000 78%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 22%, #000 78%, transparent 100%);
+  -webkit-clip-path: polygon(50% 0%, 100% 22%, 100% 78%, 50% 100%, 0% 78%, 0% 22%);
+  clip-path: polygon(50% 0%, 100% 22%, 100% 78%, 50% 100%, 0% 78%, 0% 22%);
 }
 
-/* 拖拽中：全程主题色，热区底色加深，和 hover 分得开 */
+/* 拖拽中：比 hover 稍深一点的淡灰（ink-tertiary 混一点 ink），同样的锥形渐隐 — 和 hover 分得开但不刺眼 */
 .pane-splitter.is-dragging::before {
-  background: var(--primary, #6056ff);
   width: 2px;
   left: 3px;
-}
-.pane-splitter.is-dragging::after {
-  background: var(--primary-halo, rgba(96, 86, 255, 0.14));
+  background: color-mix(in srgb, var(--ink-tertiary, #868a97) 78%, var(--ink, #000));
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 18%, #000 82%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 18%, #000 82%, transparent 100%);
+  -webkit-clip-path: polygon(50% 0%, 100% 18%, 100% 82%, 50% 100%, 0% 82%, 0% 18%);
+  clip-path: polygon(50% 0%, 100% 18%, 100% 82%, 50% 100%, 0% 82%, 0% 18%);
 }
 
 /*
- * 拖过收起阈值时的预告：整条变红。松手才真的收起 ——
+ * 拖过收起阈值时的预告：整条变红（保留）。松手才真的收起 ——
  * 拖动中途就收起会让「回拖取消」变得不可能。
  */
 .pane-splitter.will-collapse::before {
   background: var(--destructive, #d4380d);
   width: 3px;
   left: 2.5px;
+  -webkit-mask-image: none;
+  mask-image: none;
+  -webkit-clip-path: none;
+  clip-path: none;
 }
 .pane-splitter.will-collapse::after {
   background: color-mix(in srgb, var(--destructive, #d4380d) 14%, transparent);
 }
 
-/* 中间的握把点，告诉用户「这里可以拖」 */
-.pane-splitter-grip {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  width: 2px;
-  height: 22px;
-  border-radius: 1px;
-  background: var(--ink-tertiary, #868a97);
-  opacity: 0.55;
-  transition: opacity 120ms ease, background 120ms ease;
-  z-index: 2;
-}
-.pane-splitter:hover .pane-splitter-grip,
-.pane-splitter:focus-visible .pane-splitter-grip,
-.pane-splitter.is-dragging .pane-splitter-grip {
-  opacity: 1;
-  background: var(--primary, #6056ff);
-}
 
 .app-body[data-pane-overlay] .pane-inspector {
   position: absolute;

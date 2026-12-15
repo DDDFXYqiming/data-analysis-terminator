@@ -5,12 +5,13 @@ import { HintIcon } from "./HintIcon";
 import {
   adoptHistoryReport,
   fetchHistoryFiles,
+  fetchHistoryImportCandidates,
   fetchProfiles,
   fetchReportHistory,
   historyFileUrl,
   importHistoryReport,
 } from "../api";
-import type { HistoryEntry, HistoryFiles } from "../api";
+import type { HistoryEntry, HistoryFiles, HistoryImportCandidate } from "../api";
 
 const FORMAT_LABEL: Record<string, string> = {
   markdown: "Markdown",
@@ -248,11 +249,29 @@ function ImportForm({
   onCancel: () => void;
 }) {
   const [source, setSource] = useState("");
+  const [candidates, setCandidates] = useState<HistoryImportCandidate[] | null>(null);
+  const [roots, setRoots] = useState<string[]>([]);
+  const [manual, setManual] = useState(false);
   const [profile, setProfile] = useState<string | undefined>(undefined);
   const [title, setTitle] = useState("");
   const [rename, setRename] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+
+  // #48：别让用户对着「服务器绝对路径」发呆 —— 先把 import/ 下能导的目录列出来直接选。
+  useEffect(() => {
+    let alive = true;
+    fetchHistoryImportCandidates()
+      .then((data) => {
+        if (!alive) return;
+        setCandidates(data.candidates);
+        setRoots(data.roots);
+      })
+      .catch(() => {
+        if (alive) setCandidates([]);
+      });
+    return () => { alive = false; };
+  }, []);
 
   const submit = () => {
     setBusy(true);
@@ -273,24 +292,58 @@ function ImportForm({
       });
   };
 
+  const options = (candidates ?? []).map((item) => ({
+    value: item.path,
+    label: `${item.name}${item.profile ? `（${item.profile}）` : ""}${item.title ? ` · ${item.title}` : ""}${item.formats?.length ? ` · ${item.formats.join("/")}` : ""}`,
+  }));
+  const loadingCandidates = candidates === null;
+
   return (
     <div className="history-import">
       <Alert
         type="info"
         showIcon
         message="导入的是磁盘上已有的产物目录"
-        description="请填写服务端 import/ 或其他允许目录下的绝对路径。只复制 markdown、html、docx 和 ledger 子目录，保留原件。"
+        description={`从服务端 import/ 里已有的目录中选一个。只复制 markdown、html、docx 和 ledger 子目录，保留原件。${roots.length ? `允许的导入目录：${roots.join("、")}` : ""}`}
       />
-      <label className="history-import-row">
-        <span>来源目录（绝对路径）</span>
-        <input
-          className="history-import-input"
-          value={source}
-          onChange={(e) => setSource(e.target.value)}
-          /* 用表达式而不是字符串字面量：`\r` 在 JSX 属性里会被当成回车 */
-          placeholder={"例如 D:\\归档\\report_20261126_143107"}
-        />
-      </label>
+      {!manual && (
+        <label className="history-import-row">
+          <span>选择报告目录</span>
+          <Select
+            size="small"
+            style={{ minWidth: 320, maxWidth: 460 }}
+            loading={loadingCandidates}
+            value={source || undefined}
+            onChange={(value) => { setSource(value); setErr(null); }}
+            placeholder={loadingCandidates ? "正在查找可导入的目录…" : (options.length ? "选一个服务端 import/ 下的报告目录" : "import/ 下没有可导入的报告目录")}
+            options={options}
+            showSearch
+            allowClear
+            optionFilterProp="label"
+          />
+        </label>
+      )}
+      {manual && (
+        <label className="history-import-row">
+          <span>来源目录（绝对路径）</span>
+          <input
+            className="history-import-input"
+            value={source}
+            onChange={(e) => setSource(e.target.value)}
+            /* 用表达式而不是字符串字面量：`` 在 JSX 属性里会被当成回车 */
+            placeholder={"例如 D:\归档\report_20261126_143107"}
+          />
+        </label>
+      )}
+      <div className="history-import-row">
+        <button
+          type="button"
+          className="history-import-toggle"
+          onClick={() => { setManual((v) => !v); setSource(""); setErr(null); }}
+        >
+          {manual ? "← 回到目录选择" : "找不到？手动填写服务器绝对路径"}
+        </button>
+      </div>
       <label className="history-import-row">
         <span>归属档案（可不选）</span>
         <Select

@@ -117,6 +117,59 @@ def _read_header_and_rows(
     return headers, rows, sheet_names, active_sheet
 
 
+def _backfill_field_pool(target: Path, headers: list[str], mapping: dict[str, str],
+                         sample_rows: list[list[str]]) -> list[str]:
+    """#53：空白档案导完数据后字段池还是空的 —— 导入成功后按文件表头把字段池补上。
+
+    只在字段池为空时回填（已有字段的档案不动）。字段名取映射后的目标名，
+    没映射的列按原表头；类型按前五行样例推断（日期 / 数字 / 文本），
+    和新建档案读表那一步同一套判断。用户仍可在「数据结构」页改。
+    """
+    from terminator.api.header_map import guess_type
+    from terminator.config.profile import clear_profile_caches, read_profile
+    from terminator.api.profiles_io import write_profile
+
+    try:
+        cfg = read_profile(str(target))
+    except ProfileError:
+        return []
+    data = {k: v for k, v in (cfg.get("data") or {}).items() if not str(k).startswith("_")}
+    if data.get("field_types"):
+        return []
+
+    names: list[str] = []
+    types: dict[str, str] = {}
+    aliases: dict[str, str] = dict(data.get("field_aliases") or {})
+    for index, header in enumerate(headers):
+        if not str(header).strip():
+            continue
+        name = str(mapping.get(header) or header).strip()
+        if not name or name in types:
+            continue
+        values = [str(row[index]) if index < len(row) else "" for row in sample_rows]
+        guess = guess_type(values)
+        kind = {"datetime": "datetime", "number": "number"}.get(guess, "string")
+        names.append(name)
+        types[name] = kind
+        aliases[str(header)] = name
+    if not names:
+        return []
+
+    data["adapter"] = "field_pool"
+    data["required_fields"] = names
+    data["field_types"] = types
+    data["field_roles"] = {
+        name: ("calculate" if types[name] == "number" else "display") for name in names
+    }
+    data["field_aliases"] = aliases
+    try:
+        write_profile(target, {"data": data})
+    except ValueError:
+        return []
+    clear_profile_caches()
+    return names
+
+
 def _import_roots() -> list[Path]:
     roots = [REPO_ROOT / "import"]
     extra = os.environ.get("TERMINATOR_IMPORT_ROOTS", "")
@@ -776,6 +829,22 @@ class HistoryFilesResponse(BaseModel):
     files: list[HistoryFileModel]
 
 
+class HistoryImportCandidateModel(BaseModel):
+    """#48：允许导入目录下可选的一份报告目录，前端直接选，不手填绝对路径。"""
+
+    path: str
+    name: str
+    formats: list[str]
+    generated_at: str
+    title: str
+    profile: str | None
+
+
+class HistoryImportCandidatesResponse(BaseModel):
+    candidates: list[HistoryImportCandidateModel]
+    roots: list[str]
+
+
 class HistoryImportRequest(BaseModel):
     """将允许的来源目录复制到报告目录，按 on_conflict 处理重名。"""
 
@@ -1355,6 +1424,9 @@ def create_app() -> FastAPI:
             # 特别处理 —— `load_excel_files` 只处理 `field_types` 里有的列，
             # 多余列本来就不会入库。留着它是给界面回显的。
             overrides = {"field_aliases": applied["field_aliases"]}
+            applied_mapping = resolution
+        else:
+            applied_mapping = None
 
         suffix = ".csv" if lowered.endswith(".csv") else ".xlsx"
         try:
@@ -1380,6 +1452,18 @@ def create_app() -> FastAPI:
             logger.exception("import failed for profile %s", name)
             raise HTTPException(500, f"导入失败：{exc}") from exc
 
+        # #53：空白档案导完数据后字段池别还是空的 —— 按这次的表头把字段补上。
+        # 回填失败不影响已经写进索引的数据，只在返回里少一个字段。
+        fields_recognized: list[str] = []
+        try:
+            file.file.seek(0)
+            headers_for_pool, sample_rows, _, _ = _read_header_and_rows(file.file, lowered)
+            fields_recognized = _backfill_field_pool(
+                target, headers_for_pool, applied_mapping or {}, sample_rows
+            )
+        except Exception:  # noqa: BLE001 — 辅助步骤，不推翻已完成的导入
+            logger.warning("回填字段池失败: %s", name, exc_info=True)
+
         return {
             "ok": True,
             "filename": shown,
@@ -1389,6 +1473,7 @@ def create_app() -> FastAPI:
             "failed": int(result.get("failed") or 0),
             "recreated": bool(recreate),
             "conversionIssues": result.get("conversionIssues"),
+            "fieldsRecognized": fields_recognized,
         }
 
     @app.get("/api/profiles/{name}/template")
@@ -2513,6 +2598,48 @@ def create_app() -> FastAPI:
             raise HTTPException(400, f"档案不存在或无法读取: {name}") from exc
         return name
 
+    @app.get("/api/reports/history/import-candidates", response_model=HistoryImportCandidatesResponse)
+    def list_history_import_candidates() -> dict[str, Any]:
+        """#48：列出允许导入目录下可选的报告目录，替代手填服务器绝对路径。
+
+        只扫「允许的导入目录」本身和它下一层子目录 —— 和 `import_history_report`
+        的校验同一张允许表（`_import_roots`）。带可识别产物（markdown/html/docx/ledger
+        任一子目录）的目录才列出，并标出名字与大致时间，供前端直接选择。
+        """
+        from terminator.report_history import FORMAT_DIRS, describe_report_dir
+
+        candidates: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for root in _import_roots():
+            base = root.resolve()
+            if not base.is_dir():
+                continue
+            dirs = [base] + sorted(p for p in base.iterdir() if p.is_dir())
+            for item in dirs:
+                try:
+                    resolved = item.resolve()
+                except OSError:
+                    continue
+                if not resolved.is_dir() or str(resolved) in seen:
+                    continue
+                if not any((resolved / name).is_dir() for name in FORMAT_DIRS):
+                    continue
+                seen.add(str(resolved))
+                info = describe_report_dir(resolved)
+                candidates.append({
+                    "path": str(resolved),
+                    "name": resolved.name,
+                    "formats": info.get("formats") or [],
+                    "generated_at": info.get("generated_at") or "",
+                    "title": info.get("title") or "",
+                    "profile": info.get("profile"),
+                })
+        candidates.sort(key=lambda item: str(item.get("generated_at") or ""), reverse=True)
+        return {
+            "candidates": candidates,
+            "roots": [str(root.resolve()) for root in _import_roots()],
+        }
+
     @app.post("/api/reports/history/import", response_model=HistoryEntryModel)
     def import_history_report(req: HistoryImportRequest) -> dict[str, Any]:
         """从项目 import 目录或 TERMINATOR_IMPORT_ROOTS 指定的目录复制历史报告。重名时默认返回 409，on_conflict=rename 时自动追加序号，不覆盖已有报告。"""
@@ -2776,7 +2903,7 @@ def create_app() -> FastAPI:
             return schedule_report(ReportRunRequest(profile=spec.profile), op)
         if isinstance(spec, operations.ImportRows) and file is not None:
             stats = import_profile_data(spec.profile, file, spec.recreate, json.dumps(spec.mapping))
-            return {k: stats[k] for k in ("total", "success", "failed", "recreated", "index", "conversionIssues")}
+            return {k: stats[k] for k in ("total", "success", "failed", "recreated", "index", "conversionIssues", "fieldsRecognized")}
         if isinstance(spec, operations.SaveBody):
             return {"written": put_profile(spec.profile, spec.parts)["written"]}
         if isinstance(spec, operations.SaveLedgers):

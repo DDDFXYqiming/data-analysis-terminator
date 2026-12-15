@@ -5,11 +5,11 @@
 在「添加块」面板里点 ×：有选中块时 `onClose` 把右栏切回 `inspector`（属性），
 要点第二次才关。改成直接落 `inspector-empty`，和其他面板的 `closePanel` 同口径。
 
-## #75 —— 分隔条没有 hover 反馈、指针闪、线太细
+## #75 —— 分隔条没有 hover 反馈、指针闪、线太细（视觉口径已被 #153 取代）
 
 - 平时 1px 发丝线（`--hairline`），可抓热区 8px（`.pane-splitter` 的 `flex: 0 0 8px`）
-- hover：线变 2px 主题色 + 整块热区淡底
-- 拖拽中：`.is-dragging` 全程主题色
+- hover / 聚焦 / 拖拽：淡灰、中间稍粗、上下两端渐隐（#153 改；不再主题蓝、不铺淡紫底）
+- 常态不要握把点；拖到收起阈值时可保留红色警示
 - 指针：自带 SVG 左右箭头（data URI），而不是会让系统来回换色的 `col-resize`
 
 ## #70 —— 「已是最新」长得像按钮、含义不明
@@ -69,6 +69,7 @@ def test_picker_close_matches_other_panels() -> None:
 # ---------------------------------------------------------------- #75
 
 def test_splitter_visual_line_is_hairline_one_px_and_hover_two_px() -> None:
+    """#153：平时 1px 发丝线；hover 变成淡灰、2px、两端渐隐 —— 不再主题蓝。"""
     css = _read(CSS)
     base = _css_block(css, ".pane-splitter::before")
     assert "width: 1px" in base, "平时必须是 1px 细线"
@@ -78,7 +79,14 @@ def test_splitter_visual_line_is_hairline_one_px_and_hover_two_px() -> None:
     assert i > 0, "hover 没有换色/加粗规则"
     hover = css[i:css.find("}", i) + 1]
     assert "width: 2px" in hover, "hover 要变 2px"
-    assert "var(--primary" in hover, "hover 要换成主题色"
+    assert "var(--primary" not in hover, "hover 不能再换成主题蓝（#153）"
+    assert "mask-image" in hover, "hover 要两端渐隐（#153）"
+    assert "var(--ink-tertiary" in hover, "hover 要是淡灰"
+
+    # 整块热区不许再铺淡紫底
+    after = _css_block(css, ".pane-splitter:hover::after") if ".pane-splitter:hover::after" in css else ""
+    assert "var(--primary-soft" not in after
+    assert "var(--primary-halo" not in after
 
 
 def test_splitter_hit_area_stays_at_least_8px() -> None:
@@ -89,12 +97,18 @@ def test_splitter_hit_area_stays_at_least_8px() -> None:
 
 
 def test_splitter_dragging_state_is_distinct_from_hover() -> None:
+    """#153：拖拽态仍是独立状态，但也是淡灰渐隐，不再主题蓝。"""
     tsx = _read(SPLITTER)
     css = _read(CSS)
     assert "dragging" in tsx, "拖拽中要有独立状态"
     assert "is-dragging" in tsx
-    assert ".pane-splitter.is-dragging::before" in css
-    assert "var(--primary" in css[css.find(".pane-splitter.is-dragging::before"):][:200]
+    i = css.find(".pane-splitter.is-dragging::before")
+    assert i > 0
+    drag = css[i:css.find("}", i) + 1]
+    assert "var(--primary" not in drag, "拖拽中不能再变主题蓝（#153）"
+    assert "var(--ink-" in drag, "拖拽中应为淡灰"
+    assert "mask-image" in drag, "拖拽中也应两端渐隐"
+    assert ".pane-splitter.is-dragging::after" not in css, "拖拽中不再铺淡紫底"
 
 
 def test_splitter_pointer_is_custom_svg_not_plain_col_resize() -> None:
@@ -107,11 +121,12 @@ def test_splitter_pointer_is_custom_svg_not_plain_col_resize() -> None:
     assert ", col-resize;" in base, "SVG 加载不出来时要有兜底"
 
 
-def test_splitter_grip_is_visible_enough_to_invite_dragging() -> None:
+def test_splitter_has_no_grip_dot_by_default() -> None:
+    """#153：常态就是一条普通分区细线，不要中间那个握把小点。"""
+    tsx = _read(SPLITTER)
     css = _read(CSS)
-    grip = _css_block(css, ".pane-splitter-grip")
-    opacity_line = [ln.strip() for ln in grip.splitlines() if "opacity:" in ln][0]
-    assert "opacity: 0;" not in opacity_line, "握把不能默认完全看不见（那样 hover 前就是个普通边框）"
+    assert "pane-splitter-grip" not in tsx, "分隔条已不再渲染握把点（#153）"
+    assert ".pane-splitter-grip" not in css, "握把样式也应清掉（#153）"
 
 
 # ---------------------------------------------------------------- #70

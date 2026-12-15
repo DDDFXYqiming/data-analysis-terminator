@@ -133,6 +133,7 @@ class DataImported(TypedDict):
     failed: int
     recreated: bool
     conversionIssues: NotRequired[dict[str, Any] | None]
+    fieldsRecognized: NotRequired[list[str]]
 
 
 class LedgerColumn(TypedDict):
