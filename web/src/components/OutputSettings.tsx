@@ -348,11 +348,27 @@ export default function OutputSettings({
         title="正文输出设置"
         open={open}
         width={750}
-        okText="保存设置"
-        cancelText="取消"
-        onOk={save}
-        confirmLoading={saving}
-        okButtonProps={{ disabled: !dirty || !!invalid }}
+        /* #37：footer 自绘 —— 「保存设置」灰着时把原因摆出来，别让用户猜 */
+        footer={() => (
+          <div className="output-modal-footer">
+            {!saving && (invalid || !dirty) && (
+              <span className="output-save-reason" role="status">
+                {invalid || "没有改动，改完任意一项后「保存设置」才可用"}
+              </span>
+            )}
+            <div className="output-modal-actions">
+              <Button onClick={() => !saving && setOpen(false)}>取消</Button>
+              <Button
+                type="primary"
+                onClick={save}
+                loading={saving}
+                disabled={!dirty || !!invalid}
+              >
+                保存设置
+              </Button>
+            </div>
+          </div>
+        )}
         onCancel={() => !saving && setOpen(false)}
         destroyOnHidden
       >
