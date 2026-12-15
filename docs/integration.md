@@ -1,6 +1,6 @@
 # DAT 报告服务接入规范
 
-**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.19　｜　适用版本 v1.6.137　｜　2026-12-15　｜　[下载 Word 版](integration.docx)
+**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.19　｜　适用版本 v1.6.138　｜　2026-12-15　｜　[下载 Word 版](integration.docx)
 
 ## 文档变更记录
 
@@ -25,7 +25,7 @@
 | 17 | 增加台账预览和运行前匹配记录数、耗时估计，共 43 个 HTTP 操作 | V1.16 | 2026-12-15 | DAT 项目组 |
 | 18 | 补充建档预检、独立对话模型、思考档位和本轮上下文 | V1.17 | 2026-12-15 | DAT 项目组 |
 | 19 | 增加操作确认、状态查询、对话补充与恢复，共 48 个 HTTP 操作 | V1.18 | 2026-12-15 | DAT 项目组 |
-| 20 | 补充地址与凭据校验，修正 CSV 导入说明 | V1.19 | 2026-12-15 | DAT 项目组 |
+| 20 | 凭据校验、导入选项与回填，共 49 个 HTTP 操作 | V1.19 | 2026-12-15 | DAT 项目组 |
 
 **目录**　[1 概述](#1-概述) · [2 接入流程](#2-接入流程) · [3 报告交付](#3-报告交付) · [4 数据和档案](#4-数据和档案) · [5 指标和台账](#5-指标和台账) · [6 对话](#6-对话) · [7 运维接口](#7-运维接口) · [8 异常处理与验收](#8-异常处理与验收)
 
@@ -281,7 +281,9 @@ curl -fsSG "$H/report_20261212_090000/files" \
 
 ### 3.7 导入旧报告与确认归属
 
-这两个写接口仅供获授权的档案管理员使用。返回值均为 3.6 的单条历史记录。操作前先核对目录和档案标识，已经登记的归属不能通过这两个接口修改。
+导入和确认归属仅供获授权的档案管理员使用，均返回 3.6 的单条历史记录。请先核对目录和档案标识，已登记的归属不能通过这两个接口修改。
+
+**选择目录**　`GET /api/reports/history/import-candidates`。无需参数。返回允许的根目录 `roots` 和候选目录 `candidates`。只检查根目录及其下一层，按生成时间倒序列出有报告产物的目录。每项含 `path、name、formats、generated_at、title、profile`，其中 `profile` 可为 null。把所选项的 `path` 原样传给下方的 `source`。
 
 **导入旧报告**　`POST /api/reports/history/import`。先由部署方将目录放在服务器允许的导入目录中。默认根目录为项目的 `import/`，可用 `TERMINATOR_IMPORT_ROOTS` 追加目录，Windows 用分号分隔，Linux 用冒号分隔。
 
@@ -462,6 +464,7 @@ curl -fsS -F 'file=@sales.xlsx' \
 | total、success、failed | integer | 总行数、成功行数、失败行数。确认与预期相符再运行报告 |
 | recreated | boolean | 请求是否启用了重建选项 |
 | conversionIssues | object 或 null，可省略 | 读取 total、examples 和 message，核对无法转换的值。即使 failed 为 0，仍可能存在空值 |
+| fieldsRecognized | string[]，可省略 | 空字段池按本次映射和表头回填的字段名。空数组表示未回填，请按需核对数据结构 |
 
 **响应示例**　以下索引名仅作示例，以实际返回为准。
 
