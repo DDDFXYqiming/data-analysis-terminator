@@ -13,6 +13,7 @@ export function switchTemplateMode(editing: boolean, change: () => void) {
   root.dataset.templateTransition = editing ? "enter" : "exit";
   const transition = document.startViewTransition(() => flushSync(change));
   active = transition;
+  void transition.ready.catch(() => {});
   void transition.finished.finally(() => {
     if (active !== transition) return;
     delete root.dataset.templateTransition;

@@ -111,8 +111,10 @@
 
 @media (prefers-reduced-motion: no-preference) {
   :root[data-template-transition] {
+    view-transition-name: none;
     --sweep-axis: to bottom left;
     --sweep-time: 480ms;
+    --sweep-ease: cubic-bezier(.26, .16, .6, .96);
     --sweep-direction: normal;
   }
 
@@ -122,34 +124,59 @@
     --sweep-direction: reverse;
   }
 
+  :root[data-template-transition] .app-body {
+    view-transition-name: report-workspace;
+  }
+
+  :root[data-template-transition] .app-header::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(to left, transparent 43%, color-mix(in srgb, var(--primary) 7%, transparent), transparent 57%) no-repeat;
+    background-size: 500% 100%;
+    animation: template-header var(--sweep-time) var(--sweep-ease) var(--sweep-direction) both;
+  }
+
+  .app-header .save-all {
+    transition: opacity 150ms var(--ease), visibility 150ms;
+  }
+
+  .app-header .save-all[hidden] { opacity: 0; }
+
   :root[data-template-transition]::view-transition {
     pointer-events: none;
   }
 
-  :root[data-template-transition]::view-transition-group(root) {
+  :root[data-template-transition]::view-transition-group(report-workspace) {
     animation: none;
   }
 
-  :root[data-template-transition]::view-transition-image-pair(root) {
+  :root[data-template-transition]::view-transition-image-pair(report-workspace) {
     isolation: isolate;
     background: color-mix(in srgb, var(--primary) 28%, var(--canvas));
   }
 
-  :root[data-template-transition]::view-transition-old(root),
-  :root[data-template-transition]::view-transition-new(root) {
+  :root[data-template-transition]::view-transition-old(report-workspace),
+  :root[data-template-transition]::view-transition-new(report-workspace) {
     mix-blend-mode: normal;
     mask-size: 250% 250%;
     mask-repeat: no-repeat;
-    animation: template-sweep var(--sweep-time) cubic-bezier(.26, .16, .6, .96) var(--sweep-direction) both;
+    animation: template-sweep var(--sweep-time) var(--sweep-ease) var(--sweep-direction) both;
   }
 
-  :root[data-template-transition]::view-transition-old(root) {
+  :root[data-template-transition]::view-transition-old(report-workspace) {
     mask-image: linear-gradient(var(--sweep-axis), transparent 43%, black 57%);
   }
 
-  :root[data-template-transition]::view-transition-new(root) {
+  :root[data-template-transition]::view-transition-new(report-workspace) {
     mask-image: linear-gradient(var(--sweep-axis), black 43%, transparent 57%);
   }
+}
+
+@keyframes template-header {
+  from { background-position: 25% 0%; }
+  to { background-position: 100% 0%; }
 }
 
 @keyframes template-sweep {
