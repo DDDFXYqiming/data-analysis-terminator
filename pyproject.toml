@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "terminator"
-version = "1.6.128"
+version = "1.6.129"
 description = "统一报告生成系统 - 配置驱动的模块化分析与报告渲染引擎"
 readme = "README.md"
 license = "MIT"

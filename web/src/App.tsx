@@ -155,7 +155,7 @@ function App() {
     summary: string;
   } | null>(null);
   const { scrollRef, canvasZoom, setCanvasZoom, effectiveZoom, stepZoom, ZOOM_MIN, ZOOM_MAX, ZOOM_STEP } = useCanvas(view === "editor");
-  const { chapters, flatSections, activeSec, blocksOf, currentBlock, dirty, saving, refreshing, trialBusy,
+  const { chapters, flatSections, activeSec, blocksOf, currentBlock, dirty, saving, refreshing, trialBusy, changeCount,
     regrouping, groupDraft, setGroupDraft, groupMetric, groupKey, groupDisabled, blockLoading, resetEditor,
     addChapter, addSection, addBlock, renameNode, deleteChapter, deleteSection, deleteBlock, duplicateBlock, updateBlock,
     reorderChapters, reorderSections, moveBlockTo, handleSave, handleRefreshPreview, handleGroupSave, handlePreviewMetric,
@@ -1490,6 +1490,7 @@ function App() {
               onPreviewMetric={handlePreviewMetric}
               trialBusy={trialBusy}
               theme={preview?.theme}
+              unsavedCount={changeCount}
               groupEditor={currentBlock && groupFields.length > 0 && groupMetric?.module === "terms_distribution" && typeof groupMetric.field === "string" ? (
                 <GroupFieldEditor key={groupKey}
                   draft={groupDraft?.key === groupKey && groupFields.includes(groupDraft.value) ? groupDraft.value : groupMetric.field}

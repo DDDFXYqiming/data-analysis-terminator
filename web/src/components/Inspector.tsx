@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import { RightPanel } from "./RightPanel";
 import {
   DeleteOutlined,
@@ -40,6 +40,8 @@ interface Props {
   /** #20：没选中块时，直接列出本节可以点的块，点一下就选中 */
   sectionBlocks?: { label: string; sample?: boolean }[];
   onSelectBlock?: (index: number) => void;
+  /** #21：本会话里还没保存的改动步数（顶部显示「待保存 N 处」） */
+  unsavedCount?: number;
 }
 
 function Group({
@@ -47,21 +49,45 @@ function Group({
   icon,
   hint,
   children,
+  collapsible = false,
+  defaultOpen = true,
 }: {
   title: string;
   icon?: React.ReactNode;
   /** 这一组「是干什么的」。给了就挂在标题旁的问号里，不铺在组内占一行。 */
   hint?: React.ReactNode;
   children: React.ReactNode;
+  /** #21：常改组不折叠；其余组默认收起，点标题展开 */
+  collapsible?: boolean;
+  defaultOpen?: boolean;
 }) {
+  const [open, setOpen] = useState(defaultOpen);
+  if (!collapsible) {
+    return (
+      <div className="ins-group">
+        <div className="ins-group-title">
+          {icon}
+          {title}
+          {hint ? <HintIcon text={hint} placement="left" /> : null}
+        </div>
+        {children}
+      </div>
+    );
+  }
   return (
-    <div className="ins-group">
-      <div className="ins-group-title">
+    <div className={"ins-group ins-group-collapsible" + (open ? " is-open" : "")}>
+      <button
+        type="button"
+        className="ins-group-title ins-group-toggle"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className="ins-group-caret" aria-hidden="true">{open ? "▾" : "▸"}</span>
         {icon}
         {title}
         {hint ? <HintIcon text={hint} placement="left" /> : null}
-      </div>
-      {children}
+      </button>
+      {open && children}
     </div>
   );
 }
@@ -118,6 +144,7 @@ export default function Inspector({
   theme,
   sectionBlocks,
   onSelectBlock,
+  unsavedCount = 0,
 }: Props) {
   if (!block) {
     const list = sectionBlocks ?? [];
@@ -305,6 +332,10 @@ export default function Inspector({
           {isChart ? <RiseOutlined /> : <SettingOutlined />}
           <span>{isChart ? "图表" : isTable ? "表格" : isCatalog ? "条目" : "内容块"}</span>
           <span className="ins-type">{block.type}</span>
+          {/* #21：改一下就生效，用户不知道存没存 —— 顶部直接给待保存处数 */}
+          {unsavedCount > 0 && (
+            <span className="ins-unsaved" role="status">待保存 {unsavedCount} 处</span>
+          )}
         </div>
         <Group title="数据源" icon={<DownOutlined style={{ fontSize: 9 }} />}>
           <Field label="指标" required={block.type !== "text" && block.type !== "catalog"}>
@@ -416,6 +447,8 @@ export default function Inspector({
           <>
             <Group
               title="字段映射"
+              collapsible
+              defaultOpen={false}
               icon={<DownOutlined style={{ fontSize: 9 }} />}
               hint="这里选择指标结果中的字段，不是原始数据列。"
             >
@@ -519,6 +552,8 @@ export default function Inspector({
             </Group>
             <Group
               title="图表选项"
+              collapsible
+              defaultOpen={false}
               icon={<DownOutlined style={{ fontSize: 9 }} />}
             >
               <Field label="显示数值标签">
@@ -581,6 +616,8 @@ export default function Inspector({
         {isTable && (
           <Group
             title="列定义"
+            collapsible
+            defaultOpen={false}
             icon={<DownOutlined style={{ fontSize: 9 }} />}
           >
             {columns.length === 0 && (
@@ -676,6 +713,8 @@ export default function Inspector({
         {isCatalog && (
           <Group
             title="条目"
+            collapsible
+            defaultOpen={false}
             icon={<DownOutlined style={{ fontSize: 9 }} />}
           >
             {/* 条目是「名称 + 说明」两张卡片，直接给输入框改。 */}
