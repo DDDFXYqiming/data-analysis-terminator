@@ -419,17 +419,22 @@ export default function Inspector({
               icon={<DownOutlined style={{ fontSize: 9 }} />}
               hint="这里选择指标结果中的字段，不是原始数据列。"
             >
+              {/* #24：标签选文字、数值选数字 —— 数值列不能再当标签（禁用），选项旁说清 */}
+              <div className="ins-hint">
+                标签字段选文字字段，数值字段选数字字段（可多选，图上每条线/每根柱一个数值）。
+              </div>
               <Field label="标签字段">
                 {fieldOptions.length > 0 ? (
                   <Select
                     size="small"
                     value={fieldOptions.some((f) => f.key === labelKey) ? labelKey : undefined}
-                    placeholder="请选择有效标签字段"
+                    placeholder="请选择文字字段"
                     showSearch
                     onChange={(v) => onUpdate({ label: v })}
                     options={fieldOptions.map((f) => ({
                       value: f.key,
-                      label: f.numeric ? `${f.key}（数值）` : f.key,
+                      label: f.numeric ? `${f.key}（数值，不能当标签）` : f.key,
+                      disabled: f.numeric,
                     }))}
                     style={{ width: "100%" }}
                   />
@@ -447,7 +452,7 @@ export default function Inspector({
                     size="small"
                     mode="multiple"
                     value={valueKeys}
-                    placeholder={numericOptions.length ? "请选择数值字段" : "这组数据没有数值字段"}
+                    placeholder={numericOptions.length ? "选数值字段（可多选）" : "这组数据没有数值字段"}
                     showSearch
                     onChange={(v: string[]) => {
                       /*
