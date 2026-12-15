@@ -531,7 +531,12 @@ def _findings(report_data: dict[str, Any], block: dict[str, Any]) -> list[str]:
     for item in block.get("items", []):
         metric_id = str(item.get("metric") or default_metric)
         data = _find_metric_result(report_data, metric_id)
-        text = _render_text(str(item.get("text", "")), data).strip()
+        if data.get("_finding_notice") and not data.get("text"):
+            data = {**data, "text": data["_finding_notice"]}
+        if "text" in item:
+            text = _render_text(str(item["text"] or ""), data).strip()
+        else:
+            text = str(data.get("text") or "").strip()
         if text:
             rendered.append(text)
     if not rendered:

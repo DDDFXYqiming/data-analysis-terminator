@@ -12,7 +12,7 @@ from terminator.logger import get_logger
 
 logger = get_logger()
 
-_SKIP_KEYS = frozenset({"payload", "id", "buckets", "raw", "debug", "query"})
+_SKIP_KEYS = frozenset({"payload", "id", "buckets", "raw", "debug", "query", "_finding_notice", "_meaning_notice"})
 _TEXT_LIMIT = 80
 _NAME_KEYS = ("key", "name", "topic", "label", "theme", "month", "value", "content")
 _NAME_KEYS_NESTED = _NAME_KEYS + ("group", "province", "level2", "problem", "catalog", "outer", "type")
@@ -462,8 +462,20 @@ class Module:
         }
         if numbers < minimum:
             logger.warning("chapter summary skipped: %s has only %d numbers", definition.id, numbers)
+            result["_finding_notice"] = "本节可用数据不足，未生成核心发现。"
             return result
-        text = self._llm(str(definition.params.get("prompt") or ""), payload, definition.int_param("max_chars", default=220))
+        prompt = str(definition.params.get("prompt") or "").strip()
+        if not prompt:
+            result["_finding_notice"] = "本节未配置分析提示词，未生成核心发现。"
+            return result
+        text = self._llm(prompt, payload, definition.int_param("max_chars", default=220))
+        if not text:
+            result["_finding_notice"] = (
+                "本期模型服务不可用，核心发现暂缺。"
+                if text is None
+                else "模型未返回有效内容，核心发现暂缺。"
+            )
+            return result
         if as_bool(definition.params.get("verify_terms")):
             text = self._verified(text, context, definition)
         result["text"] = text
@@ -511,20 +523,18 @@ class Module:
             return unverified(f"查询异常 {errors} 项，原文查询限额跳过 {skipped} 项", checked)
         return checked
 
-    def _llm(self, template: str, payload: dict[str, Any], max_chars: int) -> str:
-        if not template:
-            return ""
+    def _llm(self, template: str, payload: dict[str, Any], max_chars: int) -> str | None:
         llm = get_llm_client()
         if not llm.is_available:
-            return ""
+            return None
         prompt = template.replace("{payload}", json.dumps(payload, ensure_ascii=False, default=str))
         prompt = prompt.replace("{max_chars}", str(max_chars))
         for attempt in range(2):
             try:
                 return self._limit(llm.chat(prompt).strip(), max_chars)
             except Exception as exc:
-                logger.warning("chapter summary LLM failed (attempt %d): %s", attempt + 1, exc)
-        return ""
+                logger.warning("chapter summary LLM failed (attempt %d): %s", attempt + 1, type(exc).__name__)
+        return None
 
     def _limit(self, text: str, max_chars: int) -> str:
         text = re.sub(r"^\s*[#*\->]+\s*", "", str(text or ""))
