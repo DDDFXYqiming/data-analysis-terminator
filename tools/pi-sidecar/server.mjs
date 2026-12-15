@@ -15,6 +15,30 @@ import {
  * `registerTool` 的 `parameters` 要的是 JSON Schema（TypeBox 的 `Type.Object`
  * 运行时生成的就是这个形状），所以直接写字面量就够 —— 少一个运行时依赖。
  */
+function structureTotals(chapters) {
+  let sections = 0;
+  let blocks = 0;
+  let complete = true;
+  for (const chapter of chapters) {
+    if (!Array.isArray(chapter?.sections)) return { chapters: chapters.length };
+    sections += chapter.sections.length;
+    for (const section of chapter.sections) {
+      const raw = section?.blocks;
+      if (Array.isArray(raw)) blocks += raw.length;
+      else if (Number.isSafeInteger(raw) && raw >= 0) blocks += raw;
+      else complete = false;
+    }
+  }
+  return { chapters: chapters.length, sections, ...(complete ? { blocks } : {}) };
+}
+
+function totalText({ chapters, sections, blocks }) {
+  const text = [`${chapters} 章`];
+  text.push(sections == null ? "小节总数未知" : `${sections} 节`);
+  text.push(blocks == null ? "内容块总数未知" : `${blocks} 块`);
+  return text.join("、");
+}
+
 function blockCount(sec) {
   const b = sec?.blocks;
   if (Array.isArray(b)) return b.length;
@@ -90,6 +114,7 @@ const schema = {
     type: "object",
     properties: {
       sectionId: { type: "string", description: "只查某个小节（section id），不传就列全部章节" },
+      countsOnly: { type: "boolean", description: "只问全篇有几章、几节或几块时设为 true，只返回程序汇总。" },
     },
     additionalProperties: false,
   },
@@ -610,15 +635,18 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
           details: { rejected: true },
         };
       }
-      const lines = chapters.map((ch) => {
+      const totals = structureTotals(chapters);
+      const source = Array.isArray(draftRef.value) ? "本轮画布" : "已保存档案";
+      const heading = `${source}合计（由程序统计，直接引用）：${totalText(totals)}`;
+      const lines = params?.countsOnly ? [] : chapters.map((ch) => {
         const secs = (ch.sections ?? []).map(
           (s) => `  - ${s.title}（${s.id}）${blockCount(s)} 块`
         );
         return [`${ch.title}（${ch.id}）`, ...secs].join(String.fromCharCode(10));
       });
       return {
-        content: [{ type: "text", text: lines.join("\n") || "（没有章节）" }],
-        details: { chapters: chapters.length },
+        content: [{ type: "text", text: [heading, ...lines].join("\n") }],
+        details: totals,
       };
     },
   });
@@ -2123,6 +2151,7 @@ function buildContextBlock(context, decisions) {
         context.draftDirty ? "，有未保存修改" : "，与磁盘一致"
       }）：`
     );
+    lines.push(`本轮画布合计（由程序统计，直接引用）：${totalText(structureTotals(context.draftChapters))}`);
     if (!context.draftChapters.length) lines.push("  （没有章节）");
     for (const ch of context.draftChapters) {
       lines.push(`  · ${ch.title}（${ch.id}）`);
@@ -2380,7 +2409,7 @@ const server = http.createServer(async (req, res) => {
             : tool === "get_metric_definition" ? "已读取指标定义"
             : tool === "list_metrics" && Number.isInteger(details?.count) ? details.count + " 个指标"
             : tool === "list_modules" && Number.isInteger(details?.count) ? details.count + " 个模块"
-            : tool === "get_report_structure" && Number.isInteger(details?.chapters) ? details.chapters + " 章"
+            : tool === "get_report_structure" && Number.isInteger(details?.chapters) ? totalText(details)
             : "";
           const step = toolSteps.find((s) => s.id === stepId);
           if (step) step.state = failed ? "failed" : "done";
