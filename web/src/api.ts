@@ -497,7 +497,7 @@ export function fetchJob(jobId: string): Promise<ReportJob> {
 export type SourceCheck = Schemas["SourceCheck"];
 
 export function checkProfileSource(profile: string): Promise<SourceCheck> {
-  return jsonFetch(`/api/profiles/${encodeURIComponent(profile)}/source-check`);
+  return jsonFetch(`/api/profiles/${encodeURIComponent(profile)}/source-check?includeStats=true`);
 }
 
 export interface MetricFinding {
@@ -548,6 +548,19 @@ export function fetchRecentJobs(profile: string, limit = 5): Promise<{ ok: boole
 
 export function fetchLatestReport(profile: string): Promise<LatestReport> {
   return jsonFetch(`/api/reports/latest?profile=${encodeURIComponent(profile)}`);
+}
+
+export type WorkbookPreview = Schemas["WorkbookPreview"];
+export type WorkbookFile = { jobId: string; filename: string } | { directory: string; path: string };
+
+export function fetchSheet(file: WorkbookFile, sheet: number, signal: AbortSignal): Promise<WorkbookPreview> {
+  const query = new URLSearchParams({ sheet: String(sheet) });
+  if ("jobId" in file) {
+    query.set("filename", file.filename);
+    return jsonFetch(`/api/reports/jobs/${encodeURIComponent(file.jobId)}/sheets?${query}`, { signal });
+  }
+  query.set("path", file.path);
+  return jsonFetch(`/api/reports/history/${encodeURIComponent(file.directory)}/sheets?${query}`, { signal });
 }
 
 export type ReportHistory = components["schemas"]["ReportHistoryResponse"];

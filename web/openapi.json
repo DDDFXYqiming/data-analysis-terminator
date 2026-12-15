@@ -3,7 +3,7 @@
   "info": {
     "title": "Terminator Report API",
     "description": "Profile 驱动的报告生成引擎的 HTTP 薄壳",
-    "version": "1.6.105"
+    "version": "1.6.108"
   },
   "paths": {
     "/api/modules": {
@@ -1220,7 +1220,7 @@
     "/api/profiles/{name}/source-check": {
       "get": {
         "summary": "Check Profile Source",
-        "description": "检查数据源可达性、索引、必填字段和可能调用模型的指标。标题使用报告期时可聚合日期边界，不读取明细、不调用模型。",
+        "description": "检查数据源可达性、索引、必填字段和可能调用模型的指标。标题使用报告期时可聚合日期边界。includeStats 可选计数并估计耗时，不读取明细、不调用模型。",
         "operationId": "check_profile_source_api_profiles__name__source_check_get",
         "parameters": [
           {
@@ -1230,6 +1230,16 @@
             "schema": {
               "type": "string",
               "title": "Name"
+            }
+          },
+          {
+            "name": "includeStats",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Includestats"
             }
           }
         ],
@@ -1491,6 +1501,64 @@
         }
       }
     },
+    "/api/reports/jobs/{job_id}/sheets": {
+      "get": {
+        "summary": "Get Job Sheet",
+        "operationId": "get_job_sheet_api_reports_jobs__job_id__sheets_get",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "filename",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Filename"
+            }
+          },
+          {
+            "name": "sheet",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "title": "Sheet"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkbookPreview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/reports/history/{name}/list": {
       "get": {
         "summary": "List History Files",
@@ -1663,6 +1731,64 @@
                 "schema": {
                   "type": "string",
                   "format": "binary"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/reports/history/{name}/sheets": {
+      "get": {
+        "summary": "Get History Sheet",
+        "operationId": "get_history_sheet_api_reports_history__name__sheets_get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Path"
+            }
+          },
+          {
+            "name": "sheet",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "title": "Sheet"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkbookPreview"
                 }
               }
             }
@@ -4396,6 +4522,32 @@
             "type": "string",
             "title": "Reportperiod"
           },
+          "matchedRows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matchedrows"
+          },
+          "estimatedSeconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimatedseconds"
+          },
+          "timingSamples": {
+            "type": "integer",
+            "title": "Timingsamples"
+          },
           "requiredFields": {
             "items": {
               "type": "string"
@@ -4528,6 +4680,48 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "WorkbookPreview": {
+        "properties": {
+          "sheets": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sheets"
+          },
+          "sheet": {
+            "type": "integer",
+            "title": "Sheet"
+          },
+          "rows": {
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "title": "Rows"
+          },
+          "moreRows": {
+            "type": "boolean",
+            "title": "Morerows"
+          },
+          "moreColumns": {
+            "type": "boolean",
+            "title": "Morecolumns"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sheets",
+          "sheet",
+          "rows",
+          "moreRows",
+          "moreColumns"
+        ],
+        "title": "WorkbookPreview"
       },
       "WriteResult": {
         "properties": {

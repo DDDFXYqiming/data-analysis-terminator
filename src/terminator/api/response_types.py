@@ -16,6 +16,9 @@ class SourceCheck(TypedDict):
     reachable: bool
     indexExists: bool | None
     reportPeriod: str
+    matchedRows: NotRequired[int | None]
+    estimatedSeconds: NotRequired[int | None]
+    timingSamples: NotRequired[int]
     requiredFields: list[str]
     missingFields: list[str]
     typesDeclared: bool

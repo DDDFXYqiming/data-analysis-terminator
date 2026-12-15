@@ -336,7 +336,7 @@ export function useEditorStructure(
       const data = trialData(res);
       if (!data) message.warning(res.mock
         ? "取数失败，仅返回示例数据，未回填画布"
-        : "没有可回填的数据，点击「取真实数据」查看完整分析");
+        : "没有可回填的数据，在「更多」中点击「重新取数」查看完整分析");
       return data;
     } catch (e: any) {
       if (isCurrent()) message.warning(`「${metricName}」取数失败：${e.message}`);
@@ -1208,8 +1208,8 @@ export function useEditorStructure(
   };
 
   // 原始配置保留扩展字段。只提交实际编辑过的配置分段。
-  const handleSave = async () => {
-    if (!profile || !dirty || loading || refreshing || saving || chatBusy || draftOps.getPending().length) return;
+  const handleSave = async (): Promise<boolean> => {
+    if (!profile || !dirty || loading || refreshing || saving || chatBusy || draftOps.getPending().length) return false;
     const draftId = draftIdRef.current;
     const isCurrent = () => draftIdRef.current === draftId && profile === currentProfile.current;
     const submitted = snapshot();
@@ -1218,13 +1218,13 @@ export function useEditorStructure(
       .map(({ section }) => section.id)
       .filter((id) => Object.prototype.hasOwnProperty.call(submitted.blocks, id));
     const hasStructure = Object.keys(submittedStructure).length > 0;
-    if (sectionsToSave.length === 0 && !hasStructure) return;
+    if (sectionsToSave.length === 0 && !hasStructure) return false;
     setSaving(true);
     // 写盘成功之后才置 true：catch 里靠它区分「没写进去」和「写进去了没读回来」
     let written = false;
     try {
       const full = await fetchProfile(profile);
-      if (!isCurrent()) return;
+      if (!isCurrent()) return false;
       const parts = full.parts as Record<string, any>;
       const changes: Record<string, unknown> = {};
 
@@ -1334,9 +1334,9 @@ export function useEditorStructure(
 
       await saveProfile(profile, changes);
       written = true;
-      if (!isCurrent()) return;
+      if (!isCurrent()) return false;
       const fresh = await fetchPreview(profile, false, true);
-      if (!isCurrent()) return;
+      if (!isCurrent()) return false;
       setPreview(fresh);
       commitWritten(submitted);
       message.success(`已保存「${fresh.title || profile}」的正文`);
@@ -1344,14 +1344,16 @@ export function useEditorStructure(
       if (!sections.some((s) => s.id === activeSection)) {
         dispatch({ type: "section", id: sections[0]?.id ?? "" });
       }
+      return true;
     } catch (e: any) {
-      if (!isCurrent()) return;
+      if (!isCurrent()) return false;
       if (written) {
         commitWritten(submitted);
-        message.warning(`已保存，但画布没能重新读取：${e.message}。点顶栏「取真实数据」重试`);
+        message.warning(`已保存，但画布没能重新读取：${e.message}。在「更多」中点「重新取数」重试`);
       } else {
         message.error(`保存失败：${e.message}`);
       }
+      return false;
     } finally {
       setSaving(false);
     }
@@ -1531,7 +1533,7 @@ export function useEditorStructure(
         content: <>
           {res.mock && <p>真实取数失败，以下示例仅供查看格式。{res.error}</p>}
           {degraded && <p>模型试跑已降级，未回填画布。{degraded}</p>}
-          {!res.mock && !payload && !degraded && <p>没有可回填的数据，点击「取真实数据」查看完整分析。</p>}
+          {!res.mock && !payload && !degraded && <p>没有可回填的数据，在「更多」中点击「重新取数」查看完整分析。</p>}
           {res.trialId && payload && <p>切到对话后可勾选本次试跑摘要。仅分享统计范围和总数，分组指标还可包含组数与首项，不附明细。</p>}
           <TrialResultView data={res.data ?? {}} />
         </>,

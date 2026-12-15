@@ -9,6 +9,10 @@ DEFINITION_KEYS = (
     "required_fields",
     "field_aliases",
     "field_formats",
+    "field_keys",
+    "field_samples",
+    "field_defaults",
+    "no_empty_fields",
 )
 
 SCAN_PARTS = ("data", "metrics", "render", "report", "narrative")

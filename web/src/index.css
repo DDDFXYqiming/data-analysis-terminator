@@ -4932,3 +4932,52 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .data-notice { animation: none; }
 }
+
+.workbook-preview {
+  min-width: 0;
+  max-width: 100%;
+  padding: 12px 0;
+  color: var(--ink-secondary);
+  font-size: 13px;
+}
+.workbook-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-bottom: 10px;
+}
+.workbook-tools .ant-select { width: min(280px, 100%); }
+.workbook-scroll {
+  overflow: auto;
+  max-height: min(54vh, 480px);
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+}
+.workbook-scroll table {
+  width: 100%;
+  border-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+.workbook-scroll th, .workbook-scroll td {
+  padding: 7px 12px;
+  border-right: 1px solid var(--hairline-soft);
+  border-bottom: 1px solid var(--hairline-soft);
+  max-width: 340px;
+  min-width: 70px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.workbook-scroll th, .workbook-scroll tr:first-child td {
+  position: sticky;
+  background: var(--surface);
+  font-weight: 600;
+}
+.workbook-scroll th { left: 0; min-width: 32px; }
+.workbook-scroll tr:first-child > * { top: 0; }
+.workbook-scroll tr:first-child th { z-index: 1; }
+
+.run-report-title { margin: 0 0 10px; font-size: 16px; overflow-wrap: anywhere; }
+.run-check-details { margin: 12px 0; }
+.run-check-details > summary { cursor: pointer; color: var(--ink-secondary); }
+.run-check-details .ant-alert { margin-top: 6px; }

@@ -1,6 +1,6 @@
 # DAT 报告服务接入规范
 
-**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.15　｜　适用版本 v1.6.105　｜　2026-12-15　｜　[下载 Word 版](integration.docx)
+**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.16　｜　适用版本 v1.6.111　｜　2026-12-15　｜　[下载 Word 版](integration.docx)
 
 ## 文档变更记录
 
@@ -22,6 +22,7 @@
 | 14 | 改用虚构示例和通用模块名，补充对话历史与连接测试，共 41 个 HTTP 操作 | V1.13 | 2026-12-14 | DAT 项目组 |
 | 15 | 补充新建报告、续写待审方案和人工采纳的流程 | V1.14 | 2026-12-15 | DAT 项目组 |
 | 16 | 补充试跑摘要的会话绑定、有效期、截断判断和已保存回执 | V1.15 | 2026-12-15 | DAT 项目组 |
+| 17 | 增加台账预览和运行前匹配记录数、耗时估计，共 43 个 HTTP 操作 | V1.16 | 2026-12-15 | DAT 项目组 |
 
 **目录**　[1 概述](#1-概述) · [2 接入流程](#2-接入流程) · [3 报告交付](#3-报告交付) · [4 数据和档案](#4-数据和档案) · [5 指标和台账](#5-指标和台账) · [6 对话](#6-对话) · [7 运维接口](#7-运维接口) · [8 异常处理与验收](#8-异常处理与验收)
 
@@ -209,6 +210,10 @@ curl -fS "$BASE/api/reports/jobs/$JOB/files/index.html" -o report.html
 
 **响应说明**　成功时直接返回文件内容。内嵌 HTML 时使用 `inline=1`，检查页面中的报告标题和正文。文件接口仅检查任务及文件是否存在，接入方仍需先判断 `stale`。
 
+在线查看 XLSX 时，任务文件用 `GET /api/reports/jobs/{job_id}/sheets`，传 `filename`（取 `outputs[].name`）。历史文件用 `GET /api/reports/history/{name}/sheets`，传 `path`（取 `files[].rel`）。两个接口都可用查询参数 `sheet` 选择可见工作表，从 0 开始，默认 0。
+
+响应含可见表名 `sheets`、当前序号 `sheet` 和字符串二维数组 `rows`。最多返回前 20 行、40 列，每格超过 500 字符时截短并加省略号。`moreRows`、`moreColumns` 分别提示还有行或列。非 XLSX 或负序号返回 400，文件或表不存在返回 404，解压后超过 128 MiB 返回 413，无法读取工作簿返回 422。
+
 ### 3.5 结构预览
 
 **请求信息**　`GET /api/reports/preview?profile=demo_sales_01&structure=true`。打开档案和保存后重读用结构模式。查看实际成品请用 3.3 和 3.4。
@@ -301,6 +306,8 @@ curl -fsSG "$H/report_20261212_090000/files" \
 ### 3.8 运行前检查与任务找回
 
 **数据源检查**　`GET /api/profiles/{name}/source-check`。路径取档案技术标识。此操作不生成报告。响应 `ok` 只说明检查请求完成，调用方仍需核对以下结果。
+
+在运行确认时加 `includeStats=true`（默认关闭），按档案月份过滤后统计 `matchedRows`。无法计数时返回 `null`，不能当作零条。`estimatedSeconds` 取本进程同档案最近至多五次非模拟成功运行耗时的中位数，`timingSamples` 为样本数。无样本时耗时为空。单个指标另设筛选时，以实际结果为准。
 
 | 返回字段 | 类型 | 使用说明 |
 |---|---|---|

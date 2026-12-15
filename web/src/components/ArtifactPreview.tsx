@@ -8,6 +8,7 @@ import {
   fetchLatestReport,
 } from "../api";
 import type { LatestReport } from "../api";
+import WorkbookArtifact from "./WorkbookArtifact";
 
 const MarkdownArtifact = lazy(() => import("./MarkdownArtifact"));
 const DocxArtifact = lazy(() => import("./DocxArtifact"));
@@ -17,6 +18,7 @@ type Props = {
   jobId?: string | null;
   /** 打开时默认停在哪个 tab */
   defaultKind?: string;
+  filename?: string;
   onHistory?: () => void;
 };
 
@@ -75,7 +77,7 @@ function describeStale(reason: string | null | undefined): {
   };
 }
 
-export function ArtifactPreview({ profile, jobId, defaultKind, onHistory }: Props) {
+export function ArtifactPreview({ profile, jobId, defaultKind, filename, onHistory }: Props) {
   const [loaded, setLoaded] = useState<LatestReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [notRun, setNotRun] = useState(false);
@@ -136,32 +138,19 @@ export function ArtifactPreview({ profile, jobId, defaultKind, onHistory }: Prop
     [loaded]
   );
 
-  const [active, setActive] = useState("html");
-  const [picked, setPicked] = useState("");
+  const [active, setActive] = useState<string>(() => filename ? artifactKind(filename) : defaultKind ?? "html");
+  const [picked, setPicked] = useState(filename ?? "");
   const [mdSource, setMdSource] = useState(false);
 
   const effectiveActive = groups.some((g) => g.kind === active)
     ? active
     : (groups[0]?.kind ?? "html");
 
-  /*
-   * 换 profile、换任务、切 tab 都把选中项收回第一份。
-   * 不重置的话，React 会复用 iframe / 阅读区，停留在上一次的文件上。
-   */
   useEffect(() => {
-    const first = groups.find((g) => g.kind === effectiveActive)?.items[0];
-    setPicked(first?.name ?? "");
+    setActive(filename ? artifactKind(filename) : defaultKind ?? "html");
+    setPicked(filename ?? "");
     setMdSource(false);
-  }, [loaded, effectiveActive]);
-
-  useEffect(() => {
-    if (!loaded) return;
-    const preferred =
-      defaultKind && groups.some((g) => g.kind === defaultKind)
-        ? defaultKind
-        : (groups[0]?.kind ?? "html");
-    setActive(preferred);
-  }, [loaded, defaultKind]);
+  }, [profile, jobId, filename, defaultKind]);
 
   if (loading) {
     return (
@@ -258,7 +247,11 @@ export function ArtifactPreview({ profile, jobId, defaultKind, onHistory }: Prop
       <Tabs
         size="small"
         activeKey={effectiveActive}
-        onChange={setActive}
+        onChange={kind => {
+          setActive(kind);
+          setPicked(kind === (filename && artifactKind(filename)) ? filename ?? "" : "");
+          setMdSource(false);
+        }}
         items={groups.map((g) => ({
           key: g.kind,
           label: `${KIND_LABEL[g.kind] ?? g.kind} (${g.items.length})`,
@@ -337,6 +330,9 @@ export function ArtifactPreview({ profile, jobId, defaultKind, onHistory }: Prop
                 name={pickedItem.name}
               />
             </Suspense>
+          ) : effectiveActive === "xlsx" ? (
+            <WorkbookArtifact key={`${loaded.id}:${pickedItem.name}`}
+              file={{ jobId: loaded.id, filename: pickedItem.name }} />
           ) : (
             <div className="artifact-binary">
               这类产物不能在浏览器里预览。

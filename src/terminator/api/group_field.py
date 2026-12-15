@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 from shutil import copy2
 from tempfile import TemporaryDirectory
@@ -47,6 +48,9 @@ def semantic_fields(data: dict[str, Any]) -> list[dict[str, str]]:
             continue
         type_name = str(raw_type or "").lower()
         declared = roles.get(name)
+        stable = str(keys.get(name) or "")
+        if stable == name and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", stable):
+            stable = ""
         role = "measure" if declared in ("calculate", "measure") or type_name in NUMERIC_TYPES else "dimension"
         out.append(
             {
@@ -58,7 +62,7 @@ def semantic_fields(data: dict[str, Any]) -> list[dict[str, str]]:
                 # 和字段名分开，两者都要能改。
                 "alias": aliases.get(name, "") if aliases.get(name) != name else "",
                 "format": str(formats.get(name) or ""),
-                "key": str(keys.get(name) or ""),
+                "key": stable,
                 # 默认值 / 示例值。**空串表示没配**，和 `0` / `false` 不同 ——
                 # 后两者都是合法取值，所以这里必须原样带出字符串，不能 falsy 判断。
                 "default": "" if name not in defaults else str(defaults.get(name)),
