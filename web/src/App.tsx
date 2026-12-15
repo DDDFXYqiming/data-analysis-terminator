@@ -1266,13 +1266,15 @@ function App() {
             >
               +
             </Button>
-            <Button
-              size="small"
-              type={canvasZoom === "fit" ? "primary" : "text"}
-              onClick={() => setCanvasZoom("fit")}
-            >
-              适宽
-            </Button>
+            <Tooltip title="缩放到能看全整页（当前 100% 是像素保真）">
+              <Button
+                size="small"
+                type={canvasZoom === "fit" ? "primary" : "text"}
+                onClick={() => setCanvasZoom("fit")}
+              >
+                适宽
+              </Button>
+            </Tooltip>
           </div>
         )}
 

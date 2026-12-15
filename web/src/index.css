@@ -3145,13 +3145,11 @@ body {
 }
 
 .right-panel-tab.active {
-  /* #66：选中态整块高亮 = 底色 + 主色描边 + 加粗字，与未选中标签拉开块级对比，
-     不是只给图标和文字上色（原 10% 淡紫底几乎看不见）。
-     描边用 inset 阴影画，不改 border 宽度，标签尺寸不跳。 */
+  /* #81：回到 1.6.100 的清爽选中态——主色文字为主，淡紫底够了，
+     不要描边色块。描边是 #66 加的，视觉太重。 */
   background: var(--primary-soft);
   color: var(--primary-deep);
-  font-weight: 600;
-  box-shadow: inset 0 0 0 1px var(--primary);
+  font-weight: 500;
 }
 
 .right-panel-tab:disabled {
@@ -3164,8 +3162,9 @@ body {
 }
 
 .empty-rail-main {
-  padding: 0;
+  padding: 6px 0;
   border: none;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: inherit;
   font: inherit;
@@ -3175,6 +3174,7 @@ body {
   align-items: center;
   gap: 14px;
   width: 100%;
+  transition: background 0.15s ease, color 0.15s ease;
 }
 
 .empty-rail-entries {
@@ -3203,16 +3203,17 @@ body {
   transition: background 0.15s ease, color 0.15s ease;
 }
 
-/* #66：选中/悬停都是整块圆角高亮（底色+主色描边），不只给图标和文字上色。
-   描边用 inset 阴影画，按钮尺寸不跳。 */
+/* #81：选中以主色文字 + 粗字为主，不要描边色块。
+   两按钮统一 padding / border-radius，高亮范围一致。 */
 .empty-rail-main:hover,
-.empty-rail-btn:hover,
+.empty-rail-btn:hover {
+  background: var(--surface-sunken);
+  color: var(--primary-deep);
+}
 .empty-rail-main.is-active,
 .empty-rail-btn.is-active {
-  background: var(--primary-soft);
   color: var(--primary-deep);
-  box-shadow: inset 0 0 0 1px var(--primary);
-  border-radius: var(--radius-sm);
+  font-weight: 600;
 }
 
 /*
