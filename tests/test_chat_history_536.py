@@ -1,21 +1,13 @@
-"""对话按会话落盘（issue #536）的合同与存储行为。
-
-## 为什么
-
-刷新页面即失忆：会话 ID 每次挂载都是新的（`newConversation()`），
-消息只活在前端 reducer 内存里。改法：
-- ID 落 localStorage，跨刷新认回同一段会话；
-- 消息由 API 侧按会话落盘（JSONL），前端刷新后回读水合。
-"""
-
 from __future__ import annotations
 
-import importlib
-import re
+import shutil
+import subprocess
 
 import pytest
+from fastapi.testclient import TestClient
 
-chat_history = importlib.import_module("terminator.chat_history")
+from terminator import chat_history
+from terminator.api.app import app
 
 
 @pytest.fixture()
@@ -61,32 +53,30 @@ def test_corrupt_lines_skipped_not_fatal(store):
     assert [r["text"] for r in rows] == ["第一条", "第三条"]
 
 
-# ------------------------------------------------------ 接线合同（代码面）
+def test_history_endpoint_exists_and_validates(store):
+    store.append_user("reader", "最初的问题")
+    with TestClient(app) as client:
+        result = client.get("/api/chat/history", params={"conversationId": "reader"})
+        assert result.status_code == 200
+        assert result.json() == {"conversationId": "reader", "messages": store.read_history("reader")}
+        assert client.get("/api/chat/history", params={"conversationId": "../invalid"}).status_code == 400
 
 
-def test_stream_tees_both_roles():
-    src = (chat_history.REPO_ROOT / "src" / "terminator" / "api" / "app.py").read_text(
-        encoding="utf-8"
-    )
-    assert "append_user(req.conversationId, req.text)" in src
-    assert 'evt.get("done")' in src and "append_assistant(" in src
-
-
-def test_history_endpoint_exists_and_validates():
-    src = (chat_history.REPO_ROOT / "src" / "terminator" / "api" / "app.py").read_text(
-        encoding="utf-8"
-    )
-    assert '@app.get("/api/chat/history")' in src
-    assert "read_history(conversationId)" in src
-
-
-def test_frontend_restores_on_mount():
-    root = chat_history.REPO_ROOT
-    uc = (root / "web" / "src" / "chat" / "useChat.ts").read_text(encoding="utf-8")
-    api = (root / "web" / "src" / "api.ts").read_text(encoding="utf-8")
-    assert "terminator.chat.conversation" in uc, "会话 ID 必须落 localStorage"
-    assert "savedConversation()" in uc, "挂载用存下的 ID，不再 newConversation()"
-    assert 'type: "hydrate"' in uc
-    assert "fetchChatHistory" in api and "fetchChatHistory(conversation)" in uc
-    # reset 走新会话并落盘
-    assert re.search(r"active\.current = newConversation\(\);\s*\n\s*saveConversation\(", uc)
+@pytest.mark.parametrize("target", ["web/test/chat-state.test.mjs", "tools/pi-sidecar/test/turn-context.test.mjs"])
+def test_chat_node_regressions(target):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("对话行为测试需要 Node.js")
+    script = chat_history.REPO_ROOT / target
+    flags = []
+    if target.startswith("web/"):
+        supports_ts = subprocess.check_output(
+            [node, "-p", "process.allowedNodeEnvironmentFlags.has('--experimental-strip-types')"],
+            text=True, timeout=10,
+        )
+        if supports_ts.strip() != "true":
+            pytest.skip("前端对话测试需要支持 TypeScript 的 Node.js")
+        flags.append("--experimental-strip-types")
+    elif not (script.parents[1] / "node_modules/@earendil-works/pi-coding-agent").is_dir():
+        pytest.skip("需先安装 tools/pi-sidecar 依赖")
+    subprocess.run([node, *flags, "--test", str(script)], check=True, timeout=110)

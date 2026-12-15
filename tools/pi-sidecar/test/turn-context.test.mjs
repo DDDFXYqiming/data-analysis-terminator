@@ -1,0 +1,100 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+test("试跑摘要只参与授权轮及该轮的工具调用，普通对话历史保留", { timeout: 90000 }, async (t) => {
+  const agentDir = await mkdtemp(join(tmpdir(), "dat-turn-"));
+  const requests = [];
+  let child;
+  const local = createServer(async (req, res) => {
+    if (req.url === "/api/profiles/library") {
+      res.end(JSON.stringify({ parts: { metrics: { metrics: [] } } }));
+      return;
+    }
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    const { messages } = JSON.parse(raw);
+    requests.push(messages);
+    const useTool = requests.length === 1;
+    const delta = useTool
+      ? { tool_calls: [{ index: 0, id: "call_list", type: "function", function: { name: "list_metrics", arguments: "{}" } }] }
+      : { content: "已收到" };
+    const event = (part, finish_reason) => "data: " + JSON.stringify({
+      id: "chatcmpl-local", model: "local-check", object: "chat.completion.chunk",
+      choices: [{ index: 0, delta: part, finish_reason }],
+    }) + "\n\n";
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.end(event({ role: "assistant", ...delta }, null) + event({}, useTool ? "tool_calls" : "stop") + "data: [DONE]\n\n");
+  });
+  t.after(async () => {
+    if (child && child.exitCode === null && child.signalCode === null) {
+      const exited = once(child, "exit");
+      child.kill();
+      await exited;
+    }
+    local.close();
+    await rm(agentDir, { recursive: true, maxRetries: 3 });
+  });
+  local.listen(0, "127.0.0.1");
+  await once(local, "listening");
+  const endpoint = "http://127.0.0.1:" + local.address().port;
+  await writeFile(join(agentDir, "models.json"), JSON.stringify({
+    providers: { magpie: {
+      baseUrl: endpoint + "/v1", api: "openai-completions", apiKey: "local-only",
+      models: [{ id: "local-check", name: "Local", input: ["text", "image"], contextWindow: 500000, maxTokens: 4096 }],
+    } },
+  }));
+  const script = fileURLToPath(new URL("../server.mjs", import.meta.url));
+  child = spawn(process.execPath, [script], {
+    cwd: agentDir, windowsHide: true, stdio: ["ignore", "pipe", "inherit"],
+    env: {
+      PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: agentDir, USERPROFILE: agentDir,
+      PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1",
+      PI_SIDECAR_API: endpoint, PI_SIDECAR_MODEL: "local-check", PI_SIDECAR_PORT: "0",
+    },
+  });
+  const output = createInterface({ input: child.stdout, signal: t.signal });
+  let url;
+  for await (const line of output) {
+    const ready = line.match(/listening on (127[.]0[.]0[.]1:[0-9]+)/);
+    if (ready) {
+      url = "http://" + ready[1];
+      break;
+    }
+  }
+  assert.ok(url, "Pi 对话服务在开始监听前就已退出");
+  async function ask(path, text, trialSummary) {
+    const res = await fetch(url + path, {
+      signal: t.signal, method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        conversationId: "review", profile: "library", text,
+        context: { blockMetric: "loans", trialSummary },
+      }),
+    });
+    const body = await res.text();
+    assert.equal(res.status, 200, body);
+    assert.match(body, /已收到/);
+  }
+  const trial = { metric: "loans", recordCount: 73159 };
+  await ask("/chat/stream", "第一问", trial);
+  await ask("/chat", "第二问");
+  await ask("/chat/stream", "第三问", { expired: true });
+  await ask("/chat", "第四问", { metric: "loans", recordCount: 58261 });
+  await ask("/chat/stream", "第五问");
+  assert.equal(requests.length, 6);
+  assert.equal(requests[1].at(-1).role, "tool");
+  const occurrences = value => requests.map(r => JSON.stringify(r).split(value).length - 1);
+  assert.deepEqual(occurrences("73159"), [1, 1, 0, 0, 0, 0]);
+  assert.deepEqual(occurrences("58261"), [0, 0, 0, 0, 1, 0]);
+  assert.deepEqual(occurrences("当前编辑器上下文"), [1, 1, 1, 1, 1, 1]);
+  assert.match(JSON.stringify(requests[3]), /试跑引用已失效/);
+  assert.match(JSON.stringify(requests[3]), /第一问/);
+  assert.match(JSON.stringify(requests[3]), /第二问/);
+});

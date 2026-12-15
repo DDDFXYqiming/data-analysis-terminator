@@ -26,27 +26,29 @@ from typing import Any, BinaryIO, Literal
 import httpx
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field, StrictBool
 
 from terminator import __version__
+from terminator.analysis.metrics._registry import UNIVERSAL_PARAMS, metric_module
+from terminator.api import mock_data, modules, preview_cache, profiles_io, trial_context, yaml_io
+from terminator.api import response_types as responses
+from terminator.api.field_impact import describe_impact
+from terminator.api.fields_io import FieldsConflict, write_fields
+from terminator.api.group_field import GroupConflict, change_group_field, group_fields, semantic_fields
+from terminator.config import settings as runtime_settings
 from terminator.config.profile import (
     ProfileError,
     _find_config_file,
-    _resolve_profile_path,
     clear_profile_caches,
+    load_metric_requirements,
     load_profile,
     load_report_spec,
     read_profile,
 )
-from terminator.api import response_types as responses
-from terminator.api.field_impact import delete_blockers, describe_impact, field_references
-from terminator.api.fields_io import FieldsConflict, write_fields
-from terminator.api.group_field import GroupConflict, change_group_field, group_fields, semantic_fields
-from terminator.analysis.metrics._registry import UNIVERSAL_PARAMS, metric_module
-from terminator.data.field_pool import PoolFieldType, check_field_names as _check_field_names, selected_fields
+from terminator.data.field_pool import PoolFieldType, selected_fields
+from terminator.data.field_pool import check_field_names as _check_field_names
 from terminator.logger import get_logger, setup_logger
-from terminator.api import mock_data, modules, preview_cache, profiles_io, trial_context, yaml_io
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 PROFILES_DIR = REPO_ROOT / "profiles"
@@ -506,6 +508,25 @@ class ChatRequest(BaseModel):
     context: dict[str, Any] | None = Field(
         None, description="编辑器上下文（当前小节、选中的块等）"
     )
+
+
+def _chat_payload(req: ChatRequest) -> dict[str, Any]:
+    if not req.text.strip():
+        raise HTTPException(400, "text 不能为空")
+    if not req.conversationId.strip():
+        raise HTTPException(400, "conversationId 必填")
+
+    live = runtime_settings.get_settings()
+    return {
+        "conversationId": req.conversationId,
+        "text": req.text,
+        "profile": req.profile,
+        "context": trial_context.resolve(req.profile, req.conversationId, req.context, PROFILES_DIR, live),
+        "model": live.llm_model,
+        "provider": "magpie",
+        "thinkingLevel": live.llm_reasoning_effort or None,
+        "timeoutSeconds": float(live.llm_timeout_seconds or 120),
+    }
 
 
 class ThemeSpec(BaseModel):
@@ -1042,6 +1063,7 @@ def create_app() -> FastAPI:
             raise HTTPException(400, "文件超过 20MB，请先在本地裁剪")
 
         import datetime as dt
+
         import pandas as pd
 
         sheet_names = []
@@ -1630,11 +1652,16 @@ def create_app() -> FastAPI:
                 }
 
         try:
-            result = modules.run_metric_preview(req.profile, metric, allow_llm=req.allowLLM, plan=plan)
+            live = runtime_settings.get_settings()
+            result = modules.run_metric_preview(
+                req.profile, metric, allow_llm=req.allowLLM, plan=plan, settings=live,
+            )
         except Exception as exc:  # noqa: BLE001
             return {"mock": True, "error": str(exc), "data": mock_data.metric_preview(module_name, metric)}
         coverage = result.pop("_preview_coverage", None) if module_name == "terms_distribution" else None
-        trial_id = trial_context.record(req.profile, req.trialFor, plan, result, coverage) if req.trialFor else None
+        trial_id = trial_context.record(
+            req.profile, req.trialFor, plan, result, coverage, live,
+        ) if req.trialFor else None
         return {"mock": False, "data": result, "trialId": trial_id}
 
     @app.post("/api/profiles/{name}/ledgers/dry-run", response_model=responses.LedgerPreview)
@@ -1765,34 +1792,8 @@ def create_app() -> FastAPI:
     @app.post("/api/chat", response_model=responses.ChatResponse)
     def chat_completion(req: ChatRequest) -> dict[str, Any]:
         """使用 conversationId 关联会话，返回完整回复、工具列表和模型信息。需要逐步接收提案时使用 /api/chat/stream。"""
-        if not req.text.strip():
-            raise HTTPException(400, "text 不能为空")
-        if not req.conversationId.strip():
-            raise HTTPException(400, "conversationId 必填")
-
-        from terminator.config.settings import get_settings as _live_settings
-
-        live = _live_settings()
-        payload = {
-            "conversationId": req.conversationId,
-            "text": req.text,
-            "profile": req.profile,
-            "context": trial_context.resolve(req.profile, req.conversationId, req.context, PROFILES_DIR),
-            "model": live.llm_model,
-            # provider 恒为 `magpie`：它是模型网关，所有模型都在它下面统一管理，
-            # 对 Pi 暴露成一个普通 OpenAI Chat 端点。模型名里的
-            # `kimi-coding/` 这类前缀是网关内部命名，不是 Pi 的 provider。
-            "provider": "magpie",
-            # 思考等级也来自设置（`LLM_REASONING_EFFORT`）。
-            # 不传的话 Pi 会用全局默认（这台机器上是 high），
-            # 便宜的模型在 high 上会烧掉几倍于需要的 token。
-            "thinkingLevel": live.llm_reasoning_effort or None,
-            # 超时口径统一（issue #540）：sidecar 的执行计时器用这个值，
-            # 不再各留一套默认（原先 sidecar 90 秒、后端 130 秒）。
-            "timeoutSeconds": float(live.llm_timeout_seconds or 120),
-        }
-
-        chat_timeout = float(live.llm_timeout_seconds or 120)
+        payload = _chat_payload(req)
+        chat_timeout = payload["timeoutSeconds"]
 
         try:
             resp = httpx.post(
@@ -1844,26 +1845,8 @@ def create_app() -> FastAPI:
     )
     def chat_stream(req: ChatRequest) -> StreamingResponse:
         """逐行返回 NDJSON 工具事件、草稿提案和回复增量。收到 done=true 才表示回复完成。响应建立后仍可能返回 error 事件。"""
-        if not req.text.strip():
-            raise HTTPException(400, "text 不能为空")
-        if not req.conversationId.strip():
-            raise HTTPException(400, "conversationId 必填")
-
-        from terminator.config.settings import get_settings as _live_settings
-
-        live = _live_settings()
-        payload = {
-            "conversationId": req.conversationId,
-            "text": req.text,
-            "profile": req.profile,
-            "context": trial_context.resolve(req.profile, req.conversationId, req.context, PROFILES_DIR),
-            "model": live.llm_model,
-            "provider": "magpie",
-            "thinkingLevel": live.llm_reasoning_effort or None,
-            # 超时口径统一（issue #540）：sidecar 的执行计时器用这个值。
-            "timeoutSeconds": float(live.llm_timeout_seconds or 120),
-        }
-        chat_timeout = float(live.llm_timeout_seconds or 120)
+        payload = _chat_payload(req)
+        chat_timeout = payload["timeoutSeconds"]
         upstream = f"{_pi_sidecar_url()}/chat/stream"
 
         from terminator import chat_history as _chat_history
@@ -2487,8 +2470,8 @@ def create_app() -> FastAPI:
         if not isinstance(values, dict):
             raise HTTPException(400, "settings 必须是对象")
 
+        from terminator.config.settings import get_settings as _current_settings
         from terminator.config.settings import (
-            get_settings as _current_settings,
             reload_settings,
             validate_env_candidate,
         )
@@ -2622,11 +2605,7 @@ def _build_mock_report_data(profile_path: str):
 
     cfg = load_profile(profile_path)
     metric_results = mock_data.profile_metrics(cfg)
-    try:
-        required = load_metric_requirements(profile_path)
-        by_chapter = required.by_chapter
-    except Exception:  # noqa: BLE001
-        by_chapter = {}
+    by_chapter = load_metric_requirements(profile_path).by_chapter
     return normalize_aggregations(metric_results, by_chapter)
 
 
