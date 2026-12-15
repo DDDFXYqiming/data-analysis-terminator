@@ -221,6 +221,37 @@ def _check_binding(metric, location, metric_ids, allowed, sid, findings):
         findings.append(_finding("unbound_block_metric", location, f"请把指标 {metric} 加入小节 {sid} 的 metrics"))
 
 
+_TREND_TABLES = {
+    "series_rows": {"month", "group", "count", "share_pct", "rank"},
+    "growth_top_rows": {"key", "previous", "count", "growth_pct"},
+    "growth_rows": {"key", "previous", "count", "growth_pct"},
+}
+
+
+def _check_trend_table(block, definition, where, findings):
+    rows = block.get("rows")
+    if rows is None:
+        return
+    if not valid_reference(rows) or rows not in {*_TREND_TABLES, "rows", "group_summary_rows", "anomaly_rows"}:
+        findings.append(_finding("bad_rows", where + ".rows", "请指定趋势明细，如按月汇总 rows、分组 series_rows 或增幅排行 growth_top_rows"))
+        return
+    if rows not in _TREND_TABLES:
+        return
+    if not valid_reference(definition.get("group_field")):
+        findings.append(_finding("missing_field", where + ".metric", "分组趋势和增长排行需要在指标中指定 group_field"))
+    columns = block.get("columns")
+    if columns is None:
+        return
+    if not isinstance(columns, list):
+        findings.append(_finding("bad_column", where + ".columns", "columns 必须是列数组"))
+        return
+    for index, col in enumerate(columns):
+        key = col.get("key") if isinstance(col, dict) else None
+        if not valid_reference(key) or key not in _TREND_TABLES[rows]:
+            choices = "、".join(sorted(_TREND_TABLES[rows]))
+            findings.append(_finding("bad_column", f"{where}.columns[{index}].key", f"{rows} 的可用列为 {choices}"))
+
+
 def _check_blocks(
     raw: dict[str, Any],
     declared: dict[str, dict[str, Any]],
@@ -234,7 +265,7 @@ def _check_blocks(
         return
     from terminator.render.table_section import TABLE_BLOCK_TYPES
 
-    modules = {m.get("id"): m.get("module") for m in raw.get("metrics") or []
+    definitions = {m.get("id"): m for m in raw.get("metrics") or []
                if isinstance(m, dict) and isinstance(m.get("id"), str)}
     for sid, body in (sections or {}).items():
         where = "sections.%s" % sid
@@ -288,7 +319,10 @@ def _check_blocks(
             _check_binding(metric, bwhere + ".metric", metric_ids, allowed, sid, findings)
             if not valid_reference(metric):
                 continue
-            module = modules.get(metric)
+            definition = definitions.get(metric, {})
+            module = definition.get("module")
+            if module == "trend_stats" and kind == "table":
+                _check_trend_table(block, definition, bwhere, findings)
             if module == "count_total":
                 if kind == "table":
                     findings.append(_finding(
@@ -388,7 +422,7 @@ def validate_profile_plan(plan: Any, profiles_dir: Path | None = None) -> dict[s
         )
 
     if metric_list:
-        report = validate_metric_plan(metric_list, field_names or None, field_types or None)
+        report = validate_metric_plan(metric_list, field_names, field_types)
         for item in report["findings"]:
             metric_id = str(item.get("metric") or "")
             hint = item.get("hint") or item.get("kind")

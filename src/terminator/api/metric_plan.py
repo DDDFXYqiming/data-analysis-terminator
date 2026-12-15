@@ -18,7 +18,38 @@ _FIELD_PARAMS = (
     "time_field",
     "entity_key",
     "time_key",
+    "stats_field",
+    "parent_field",
+    "province_field",
+    "object_field",
+    "theme_field",
+    "category_field",
+    "category_two_field",
 )
+
+_FACT_CONSUMERS = frozenset({"topic_coverage", "topic_assessment", "top_topics", "issue_summary", "subcategory_topics"})
+
+
+def _check_inputs(metric_id, item, by_id, findings):
+    inputs = item.get("inputs", {})
+    if not isinstance(inputs, dict):
+        return
+    module = item["module"]
+    if module in _FACT_CONSUMERS:
+        if "facts" not in inputs:
+            findings.append(_finding("missing_input", metric_id, "inputs.facts", "请选择 topic_facts 生成的上游指标"))
+        elif isinstance(inputs["facts"], str) and inputs["facts"] in by_id:
+            if by_id[inputs["facts"]].get("module") != "topic_facts":
+                findings.append(_finding("input_type", metric_id, "inputs.facts", "这个槽位需要 topic_facts 的主题统计结果"))
+    if module == "period_decomposition" and (inputs or item.get("before_metric") or item.get("after_metric")):
+        for phase in ("before", "after"):
+            if item.get(phase) is not None:
+                continue
+            slot = item.get(phase + "_metric", phase)
+            if not valid_reference(slot) or slot not in inputs:
+                findings.append(_finding("missing_input", metric_id, f"inputs.{slot}", f"请为 {phase} 指定分组计数的上游指标"))
+            elif isinstance(inputs[slot], str) and by_id.get(inputs[slot], {}).get("module") == "count_total":
+                findings.append(_finding("input_type", metric_id, f"inputs.{slot}", "总数没有分组行，请改用分组计数指标"))
 
 
 def valid_reference(value: Any) -> bool:
@@ -139,6 +170,13 @@ def validate_metric_plan(metrics, available_fields=None, field_types=None):
                                      "没有这个模块，检查拼写或换一个已注册的模块"))
             continue
 
+        _check_inputs(metric_id, item, by_id, findings)
+        if module_name == "trend_stats":
+            if field_pool is not None and "field" not in item and "created_at" not in field_pool:
+                findings.append(_finding("missing_field", metric_id, "field", "请指定趋势分析使用的时间列"))
+            for key in ("growth_top_n", "group_size"):
+                if key in item and (type(item[key]) is not int or item[key] < (1 if key == "group_size" else 0)):
+                    findings.append(_finding("bad_limit", metric_id, key, "请使用有效的整数条数，分组上限至少为 1，排行条数不能为负"))
         allowed = set(getattr(module, "PARAM_KEYS", ())) | set(UNIVERSAL_PARAMS)
         for key in item:
             if key in _META_KEYS or key in allowed:

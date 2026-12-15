@@ -105,6 +105,8 @@ class OpenAICompatibleClient:
         }
         if system:
             out["system"] = system
+        if payload.get("thinking") == {"type": "disabled"}:
+            out["thinking"] = {"type": "disabled"}
         if payload.get("temperature") is not None:
             out["temperature"] = payload["temperature"]
         return out
@@ -119,6 +121,8 @@ class OpenAICompatibleClient:
             "model": payload.get("model"),
             "input": payload.get("messages") or [],
         }
+        if payload.get("thinking") == {"type": "disabled"}:
+            out["reasoning"] = {"effort": "none"}
         if payload.get("temperature") is not None:
             out["temperature"] = payload["temperature"]
         return out
@@ -261,7 +265,12 @@ class OpenAICompatibleClient:
                 chat_template_kwargs = {"enable_thinking": False}
             if chat_template_kwargs:
                 payload["chat_template_kwargs"] = chat_template_kwargs
-            if reasoning_effort:
+            if (reasoning_effort or "").strip().lower() == "off":
+                if "deepseek" in self._model.lower() or self.protocol != "openai-chat":
+                    payload["thinking"] = {"type": "disabled"}
+                else:
+                    payload["chat_template_kwargs"] = {**(chat_template_kwargs or {}), "enable_thinking": False}
+            elif reasoning_effort:
                 payload["reasoning_effort"] = reasoning_effort
             for attempt in range(2):
                 try:

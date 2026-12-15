@@ -96,7 +96,7 @@ export function useChat(scope: string) {
       content: string,
       status: ChatMessage["status"],
       /** 这一轮的后端事实：实际模型、降级、会话是否新建（#539 / #537）。 */
-      meta?: Pick<ChatMessage, "model" | "modelFallback" | "requestedModel" | "restarted">,
+      meta?: Pick<ChatMessage, "model" | "thinkingLevel" | "modelFallback" | "requestedModel" | "restarted">,
     ) => {
       if (active.current !== conversation) return;
       if (status === "ok") rememberTask(scope, null);
@@ -110,8 +110,7 @@ export function useChat(scope: string) {
     );
     try {
       await chatWithAIStream(
-        { conversationId: conversation, text: `【${referenceLabel}】
-${text}`, profile: profile || undefined, context },
+        { conversationId: conversation, text, profile: profile || undefined, context: { ...context, referenceLabel } },
         {
           onDelta: (delta) => {
             streamed += delta;
@@ -161,6 +160,7 @@ ${text}`, profile: profile || undefined, context },
              * 只能怪「AI 笨」，会话被回收时用户以为模型还记得。
              */
             model: final.model,
+            thinkingLevel: final.thinkingLevel,
             modelFallback: final.modelFallback,
             requestedModel: final.requestedModel,
             restarted: final.restarted,

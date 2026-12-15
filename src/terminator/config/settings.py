@@ -23,6 +23,7 @@ class Settings(BaseSettings):
 
     llm_base_url: str | None = Field(default=None, alias="LLM_BASE_URL")
     llm_model: str = Field(default="mimo-v2.5", alias="LLM_MODEL")
+    pi_chat_model: str | None = Field(default=None, alias="PI_CHAT_MODEL")
     llm_api_key: str | None = Field(default=None, alias="LLM_API_KEY")
     llm_protocol: str = Field(default="openai-chat", alias="LLM_PROTOCOL")
     llm_auth_type: str = Field(default="bearer", alias="LLM_AUTH_TYPE")

@@ -3023,6 +3023,29 @@ body {
 
 /* ---- 输入区 ---- */
 
+.chat-focus {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--ink-secondary);
+  background: var(--surface-alt, #f5f6f8);
+  padding: 5px 9px;
+  margin-bottom: 4px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+.chat-focus span { white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.chat-focus button {
+  padding: 1px 3px;
+  border: 0;
+  font: inherit;
+  background: none;
+  color: var(--primary, #324a79);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.chat-focus button:disabled { opacity: .6; cursor: default; }
 .chat-reference {
   display: flex;
   align-items: center;
@@ -5115,3 +5138,8 @@ body {
 .run-check-details { margin: 12px 0; }
 .run-check-details > summary { cursor: pointer; color: var(--ink-secondary); }
 .run-check-details .ant-alert { margin-top: 6px; }
+
+.plan-validation { margin-block: 10px; font-size: 13px; line-height: 1.6; }
+.plan-validation ul { margin: 0; padding-left: 18px; overflow-wrap: anywhere; max-height: 160px; overflow: auto; }
+.plan-input-binding { display: flex; gap: 12px; align-items: center; margin-block: 8px; }
+.plan-input-binding .ant-select { flex: 1; min-width: 0; }

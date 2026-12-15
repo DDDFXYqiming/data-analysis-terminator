@@ -168,13 +168,14 @@ ENV_GROUPS: list[dict[str, Any]] = [
     },
     {
         "key": "llm",
-        "label": "问答模型",
+        "label": "模型服务",
         "fields": [
             # 协议排第一：它决定了下面 base_url 该填什么、key 怎么带。
             # 顺序照用户的实际决策顺序来，不是照代码里字段的声明顺序。
             "LLM_PROTOCOL",
             "LLM_BASE_URL",
             "LLM_MODEL",
+            "PI_CHAT_MODEL",
             "LLM_API_KEY",
             "LLM_AUTH_TYPE",
             "LLM_TIMEOUT_SECONDS",
