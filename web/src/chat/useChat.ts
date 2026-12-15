@@ -5,6 +5,7 @@ import type { DraftOp } from "../api";
 import type { ChatMessage } from "./types";
 import { conversationFor, rememberTask, recoverTask, unfinishedTask, type Task } from "./task";
 import { emptyChat, reduceChat } from "./state";
+import { replaceNotice, settleNotices, type ChatNotice } from "./notices";
 
 export function useChat(profile: string, design = false, enabled = true) {
   const scope = design ? `design/${profile}` : profile;
@@ -18,6 +19,8 @@ export function useChat(profile: string, design = false, enabled = true) {
   const [queue, setQueue] = useState({ steering: [] as string[], followUp: [] as string[] });
   const [delivered, setDelivered] = useState<string[]>([]);
   const [settled, setSettled] = useState(false);
+  const [notices, setNotices] = useState<ChatNotice[]>([]);
+  const noticesRef = useRef<ChatNotice[]>([]);
   const inFlight = useRef<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -31,6 +34,8 @@ export function useChat(profile: string, design = false, enabled = true) {
     control.current = "";
     setQueue({ steering: [], followUp: [] });
     setDelivered([]);
+    setNotices([]);
+    noticesRef.current = [];
     dispatch({ type: "reset", conversation: active.current });
   }, [scope]);
 
@@ -67,6 +72,7 @@ export function useChat(profile: string, design = false, enabled = true) {
               supplements: row.supplements,
               steps: row.steps?.map(s => ({ stepId: s.id, tool: s.tool, state: s.state })),
               requestedModel: row.requestedModel, restarted: row.restarted,
+              notices: row.notices,
             });
           }
         });
@@ -100,6 +106,8 @@ export function useChat(profile: string, design = false, enabled = true) {
     setQueue({ steering: [], followUp: [] });
     setDelivered([]);
     setSettled(false);
+    setNotices([]);
+    noticesRef.current = [];
     const task: Task = {
       conversation, at: now, text, reference, referenceLabel,
       phase: "running", completed: 0, proposed: 0,
@@ -123,7 +131,7 @@ export function useChat(profile: string, design = false, enabled = true) {
       content: string,
       status: ChatMessage["status"],
       /** 这一轮的后端事实：实际模型、降级、会话是否新建（#539 / #537）。 */
-      meta?: Pick<ChatMessage, "model" | "thinkingLevel" | "modelFallback" | "requestedModel" | "restarted">,
+      meta?: Pick<ChatMessage, "model" | "thinkingLevel" | "modelFallback" | "requestedModel" | "restarted" | "notices">,
     ) => {
       if (active.current !== conversation) return;
       if (status === "ok") rememberTask(scope, null);
@@ -132,15 +140,17 @@ export function useChat(profile: string, design = false, enabled = true) {
         id: `a-${now}`, role: "assistant", content, createdAt: Date.now(), status, supplements: [...supplements], ...meta,
       } });
     };
-    const interrupted = (msg: string) => reply(
-      streamed ? `${streamed}\n\n（中断：${msg}）` : `请求失败：${msg}`, "error",
-    );
     try {
       await chatWithAIStream(
         { conversationId: conversation, text, profile: profile || undefined, context: { ...context, referenceLabel, controlId } },
         {
           onQueue: q => { if (control.current === controlId) setQueue(q); },
           onSettled: () => { if (control.current === controlId) setSettled(true); },
+          onNotice: notice => {
+            if (control.current !== controlId) return;
+            noticesRef.current = replaceNotice(noticesRef.current, notice);
+            setNotices(noticesRef.current);
+          },
           onSupplement: text => {
             if (control.current !== controlId) return;
             supplements.push(text);
@@ -199,25 +209,34 @@ export function useChat(profile: string, design = false, enabled = true) {
             modelFallback: final.modelFallback,
             requestedModel: final.requestedModel,
             restarted: final.restarted,
+            notices: final.notices ?? settleNotices(noticesRef.current),
           });
           },
           onError: (msg) => {
             if (requestedTrial) markTrial({ status: streamed ? "unconfirmed" : "not_sent", reason: "request_failed" });
-            interrupted(msg);
+            reply(streamed ? `${streamed}\n\n（中断：${msg}）` : `请求失败：${msg}`, "error", {
+              notices: settleNotices(noticesRef.current),
+            });
           },
           signal: controller.signal,
           onAborted: () => {
             if (requestedTrial) markTrial({ status: "unconfirmed", reason: "cancelled" });
-            reply(streamed ? `${streamed}\n\n（已停止，上面是中断前的内容）` : "（已停止）", "stopped");
+            reply(streamed ? `${streamed}\n\n（已停止，上面是中断前的内容）` : "（已停止）", "stopped", {
+              notices: settleNotices(noticesRef.current),
+            });
           },
         },
       );
     } catch (error) {
       const raw = error instanceof Error ? error.message : String(error);
       if (requestedTrial) markTrial({ status: streamed ? "unconfirmed" : "not_sent", reason: "request_failed" });
-      interrupted(/"detail"\s*:\s*"([^"]*)"/.exec(raw)?.[1] ?? raw);
+      const msg = /"detail"\s*:\s*"([^"]*)"/.exec(raw)?.[1] ?? raw;
+      reply(streamed ? `${streamed}\n\n（中断：${msg}）` : `请求失败：${msg}`, "error", {
+        notices: settleNotices(noticesRef.current),
+      });
     } finally {
       if (control.current === controlId) control.current = "";
+      setNotices([]);
       if (abortRef.current === controller) abortRef.current = null;
       if (inFlight.current === conversation) inFlight.current = null;
       dispatch({ type: "finish", conversation, stopped: controller.signal.aborted });
@@ -229,7 +248,7 @@ export function useChat(profile: string, design = false, enabled = true) {
   };
 
   return {
-    ...state, send, draft, cancel, queue, settled, delivered,
+    ...state, send, draft, cancel, queue, settled, delivered, notices,
     enqueue: (action: "steer" | "followUp" | "clear", text: string) => {
       if (!control.current || active.current !== conversation) throw new Error("当前任务已结束");
       return changeQueue(conversation, control.current, action, text);

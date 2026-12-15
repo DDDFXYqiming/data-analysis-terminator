@@ -1,5 +1,7 @@
 /** 对话消息的类型定义。 */
 
+import type { ChatNotice } from "./notices";
+
 export type ChatRole = "user" | "assistant";
 
 export type TrialReceipt = {
@@ -40,4 +42,5 @@ export interface ChatMessage {
    * 还挂着，模型却已经不记得了，接着问就得到莫名其妙的回答。
    */
   restarted?: boolean;
+  notices?: ChatNotice[];
 }

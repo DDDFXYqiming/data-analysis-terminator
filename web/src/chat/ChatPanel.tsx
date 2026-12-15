@@ -10,6 +10,7 @@ import {
 import { RightPanel } from "../components/RightPanel";
 import { ChatMarkdown } from "./ChatMarkdown";
 import type { ChatMessage } from "./types";
+import { noticeText, type ChatNotice } from "./notices";
 import { ChangeDiff } from "../components/PendingChanges";
 import type { PendingChange, Receipt } from "../useDraftOps";
 import type { ChatStep } from "./state";
@@ -24,6 +25,7 @@ interface Props {
   queue: { steering: string[]; followUp: string[] };
   delivered: string[];
   settled: boolean;
+  notices?: ChatNotice[];
   enqueue: (action: "steer" | "followUp" | "clear", text: string) => Promise<{ok: boolean}>;
   operation: "generate" | "import" | "save" | null;
   onOperation: (proceed: boolean) => void;
@@ -90,7 +92,7 @@ const BOTTOM_THRESHOLD = 80;
 
 export function ChatPanel({
   messages,
-  savedDraft, operation, onOperation, queue, delivered, settled, enqueue,
+  savedDraft, operation, onOperation, queue, delivered, settled, notices = [], enqueue,
   onSend, reference, options, onReference, invalidReference, designLabel, onDesign, onReturn, hasProfile,
   onRetryTrial,
   onReset,
@@ -438,6 +440,11 @@ export function ChatPanel({
                 {m.role === "assistant" ? (
                   <>
                     {m.supplements?.map((text, i) => <div key={i} className="chat-reference-label">已投递 · {text}</div>)}
+                    {m.notices?.map((notice, i) => (
+                      <div key={i} className={`chat-notice is-${notice.kind}-${notice.state}`} role="status">
+                        {noticeText(notice)}
+                      </div>
+                    ))}
                     <ChatMarkdown text={m.content} />
                   </>
                 ) : (
@@ -514,6 +521,11 @@ export function ChatPanel({
         {(steps.length > 0 || busy) && (
           <div className="chat-msg chat-msg-assistant">
             <div className="chat-bubble chat-typing">
+              {notices.map((notice, i) => (
+                <div key={i} className={`chat-notice is-${notice.kind}-${notice.state}`} role="status">
+                  {noticeText(notice)}
+                </div>
+              ))}
               {steps.length ? (
                 <ul className="chat-steps">
                   {steps.map(renderStep)}

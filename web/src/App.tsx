@@ -1636,7 +1636,7 @@ function App() {
         {layout.right === "chat" && (
           <ErrorBoundary level="block" label="对话面板">
             <ChatPanel
-              queue={chat.queue} delivered={chat.delivered} settled={chat.settled} enqueue={chat.enqueue}
+              queue={chat.queue} delivered={chat.delivered} settled={chat.settled} notices={chat.notices} enqueue={chat.enqueue}
               operation={requested}
               onOperation={proceed => {
                 if (!requested) return;

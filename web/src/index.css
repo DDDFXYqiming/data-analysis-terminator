@@ -3327,8 +3327,26 @@ body {
 .chat-typing {
   color: var(--ink-tertiary);
   display: inline-flex;
-  align-items: center;
   gap: 6px;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.chat-notice {
+  width: 100%;
+  padding: 6px 8px;
+  border-left: 2px solid var(--hairline);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.chat-notice.is-retry-waiting,
+.chat-notice.is-compact-running {
+  border-left-color: var(--accent);
+}
+.chat-notice.is-retry-exhausted,
+.chat-notice.is-compact-failed {
+  border-left-color: var(--danger);
 }
 
 /*
