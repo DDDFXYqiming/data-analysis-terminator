@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.mark.parametrize("target", [
+    "web/test/backup.test.mjs",
     "web/test/chat-state.test.mjs",
     "web/test/field-labels.test.mjs",
     "web/test/preview-status.test.mjs",

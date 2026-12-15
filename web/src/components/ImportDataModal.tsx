@@ -6,6 +6,7 @@ import { confirmAction } from "../operations";
 import { fetchProfile, readImportHeaders, saveFieldAliases, testConnection } from "../api";
 import type { ConnectionTestResult } from "../api";
 import type { DataImported, HeaderMatchRow, HeaderPreview } from "../api";
+import { readBackup } from "../backup";
 import { splitMappingRows } from "../importMapping";
 
 const importLimitMB = 100;
@@ -26,6 +27,9 @@ export default function ImportDataModal({
   const [file, setFile] = useState<File | null>(null);
   const [recreate, setRecreate] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [backingUp, setBackingUp] = useState(false);
+  const [backupHint, setBackupHint] = useState("");
+  const backupRequest = useRef<AbortController | null>(null);
   const [error, setError] = useState("");
   const [result, setResult] = useState<DataImported | null>(null);
   const [preview, setPreview] = useState<HeaderPreview | null>(null);
@@ -92,6 +96,12 @@ export default function ImportDataModal({
     setError("");
     setPreview(null);
     setOverrides({});
+    setBackupHint("");
+    setBackingUp(false);
+    return () => {
+      backupRequest.current?.abort();
+      backupRequest.current = null;
+    };
   }, [profile]);
 
   // #51：弹窗一打开就探活 ES —— 等到点「开始导入」才 503「先启动 ES」太晚
@@ -103,6 +113,35 @@ export default function ImportDataModal({
       .catch((e) => { if (alive) setEsCheck({ ok: false, kind: "es", message: e instanceof Error ? e.message : String(e) }); });
     return () => { alive = false; };
   }, []);
+
+  const exportBackup = async () => {
+    if (backupRequest.current || submitting.current) return;
+    const request = new AbortController();
+    backupRequest.current = request;
+    setBackingUp(true);
+    setBackupHint("正在核对记录，请稍候…");
+    try {
+      const response = await fetch(`/api/profiles/${encodeURIComponent(profile)}/backup`, { signal: request.signal });
+      const { file, count, filename } = await readBackup(response);
+      if (request.signal.aborted) return;
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(file);
+      link.download = filename;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 30_000);
+      setBackupHint(`已生成 ${count} 条记录的备份，请确认文件已下载。`);
+    } catch (err) {
+      if (request.signal.aborted) return;
+      const reason = err instanceof Error && !(err instanceof TypeError) ? err.message : "下载中断，请重新导出。";
+      setBackupHint(reason);
+      message.error(reason);
+    } finally {
+      if (backupRequest.current === request) {
+        backupRequest.current = null;
+        setBackingUp(false);
+      }
+    }
+  };
 
   const readHeaders = async (picked: File) => {
     const request = ++headerRequest.current;
@@ -142,11 +181,11 @@ export default function ImportDataModal({
   // #50：有推荐值的行已经按推荐选好，不必逐行过目 —— 只把要人确认的行摆到前面。
   const { needsConfirm, autoMatched } = splitMappingRows(mapping?.rows, overrides);
   const problems = (preview?.check?.problems ?? []).filter((item) => item.kind !== "missing_required");
-  const canImport = file && preview && !result && !reading && !saving && !busy &&
+  const canImport = file && preview && !result && !reading && !saving && !busy && !backingUp &&
     !missing.length && !duplicates.size && !problems.some((item) => item.severity === "blocking");
 
   const submit = async () => {
-    if (submitting.current || !canImport || !file) return;
+    if (submitting.current || backupRequest.current || !canImport || !file) return;
     submitting.current = true;
     setBusy(true);
     setError("");
@@ -160,6 +199,7 @@ export default function ImportDataModal({
       if (!done) return;
       const stats = { ...done, ok: true, filename: preview.filename } as DataImported;
       setResult(stats);
+      setBackupHint("");
       if (stats.total === 0) {
         message.warning("导入完成，但一条记录都没读到 —— 检查表头是否与所选字段一致");
       } else if (stats.failed > 0) {
@@ -268,7 +308,7 @@ export default function ImportDataModal({
               type="radio"
               name="import-method"
               checked={!recreate}
-              disabled={busy}
+              disabled={busy || backingUp}
               aria-describedby={`import-method-merge-${profile}`}
               onChange={() => setRecreate(false)}
             />
@@ -302,18 +342,21 @@ export default function ImportDataModal({
               <li>这次导入没带上的记录会被删除，且不能撤销。</li>
               <li>点「开始导入」后还会再弹一次确认；建议先导出一次备份。</li>
             </ul>
-            {/* #52：原来只说「请先备份」却没有地方点。这里给一个真能点的「导出备份」：
-                GET /api/profiles/{name}/backup → 索引里全部记录流成 JSONL 下载。 */}
             <div className="import-backup-row">
-              <a
+              <Button
+                type="link"
+                size="small"
                 className="import-backup-link"
-                href={`/api/profiles/${encodeURIComponent(profile)}/backup`}
-                download
-                onClick={(e) => { if (busy) e.preventDefault(); }}
+                icon={<DownloadOutlined />}
+                disabled={busy}
+                loading={backingUp}
+                onClick={() => void exportBackup()}
               >
-                <DownloadOutlined /> 先导出一次备份（JSONL）
-              </a>
-              <span className="import-backup-hint">把当前索引里的全部记录下载到本机。重建前建议先点一次。</span>
+                先导出一次备份（JSONL）
+              </Button>
+              <span className="import-backup-hint" role="status">
+                {backupHint || "把当前索引里的全部记录下载到本机。"}
+              </span>
             </div>
           </div>
         )}

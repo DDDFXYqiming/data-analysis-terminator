@@ -36,6 +36,7 @@ from terminator import chat_history as chat_store
 from terminator.analysis.metrics._registry import UNIVERSAL_PARAMS, metric_module
 from terminator.api import mock_data, modules, operations, preview_cache, profiles_io, trial_context, yaml_io
 from terminator.api import response_types as responses
+from terminator.api.backup import BackupDownload, export_index
 from terminator.api.field_impact import describe_impact
 from terminator.api.fields_io import FieldsConflict, write_fields
 from terminator.api.group_field import GroupConflict, change_group_field, group_fields, semantic_fields
@@ -126,8 +127,8 @@ def _backfill_field_pool(target: Path, headers: list[str], mapping: dict[str, st
     和新建档案读表那一步同一套判断。用户仍可在「数据结构」页改。
     """
     from terminator.api.header_map import guess_type
-    from terminator.config.profile import clear_profile_caches, read_profile
     from terminator.api.profiles_io import write_profile
+    from terminator.config.profile import clear_profile_caches, read_profile
 
     try:
         cfg = read_profile(str(target))
@@ -1545,63 +1546,35 @@ def create_app() -> FastAPI:
             io.BytesIO(payload), media_type=media, headers={"Content-Disposition": disposition}
         )
 
-    @app.get("/api/profiles/{name}/backup")
-    def export_backup(name: str) -> StreamingResponse:
-        """导出档案索引里的全部记录为 JSONL（每行 {"_id", "_source"}），供「重建索引」前备份。
-
-        只读 ES，不改任何数据。索引不存在返回 404，ES 连不上返回 503。
-        """
+    @app.get(
+        "/api/profiles/{name}/backup",
+        response_class=StreamingResponse,
+        responses={
+            200: {
+                "content": {"application/x-ndjson": {"schema": {"type": "string", "format": "binary"}}},
+                "headers": {"X-Backup-Records": {"schema": {"type": "integer", "minimum": 0}}},
+            },
+            400: {"description": "档案配置无效"},
+            404: {"description": "档案或索引不存在"},
+            503: {"description": "无法完整导出备份"},
+        },
+    )
+    def export_backup(name: str) -> BackupDownload:
+        """导出索引记录为 JSONL，每行含 _id 和 _source。核对同一次查询的总数后才开始下载。"""
         target = PROFILES_DIR / name
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {name}")
-
-        from terminator.config.profile import read_profile
-        from terminator.config.settings import get_settings
-
         try:
             cfg = read_profile(str(target))
         except ProfileError as exc:
             raise HTTPException(400, str(exc)) from exc
-
-        data = cfg.get("data") or {}
-        index = str(data.get("es_index") or get_settings().es_index or "").strip()
+        settings = runtime_settings.get_settings()
+        index = str((cfg.get("data") or {}).get("es_index") or settings.es_index or "").strip()
         if not index:
             raise HTTPException(400, "这个档案没有配置索引名（data.es_index），不知道要备份哪个索引")
-
-        from terminator.api.modules import es_reachable
-
-        if not es_reachable(cfg):
+        if not modules.es_reachable(cfg):
             raise HTTPException(503, "Elasticsearch 连不上，无法导出备份。先确认数据源可用再试。")
-
-        from elasticsearch import NotFoundError
-        from elasticsearch.helpers import scan
-
-        from terminator.data.es_client import create_es_client
-
-        es = create_es_client()
-        if not es.indices.exists(index=index):
-            raise HTTPException(404, f"索引 {index} 不存在，没有可备份的数据。")
-
-        import time as _time
-
-        stamp = _time.strftime("%Y%m%d_%H%M%S")
-        filename = f"{name}_backup_{stamp}.jsonl"
-        from urllib.parse import quote
-
-        disposition = f"attachment; filename*=UTF-8''{quote(filename)}"
-
-        def lines():
-            try:
-                for hit in scan(es, index=index, query={"query": {"match_all": {}}}):
-                    yield json.dumps({"_id": hit.get("_id"), "_source": hit.get("_source")}, ensure_ascii=False) + chr(10)
-            except NotFoundError:
-                logger.warning("backup scan: index %s disappeared", index)
-
-        return StreamingResponse(
-            lines(),
-            media_type="application/x-ndjson",
-            headers={"Content-Disposition": disposition},
-        )
+        return export_index(name, index, settings)
 
     # ---------- 台账 ----------
 

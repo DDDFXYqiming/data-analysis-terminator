@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import closing
 from dataclasses import dataclass
 from typing import Any
 
@@ -14,6 +15,7 @@ from terminator.analysis.metrics._query_plan import (
 )
 from terminator.analysis.metrics._registry import metric_module
 from terminator.config.schema import MetricDefinition
+from terminator.data.es_client import check_search_result, scroll_pages
 from terminator.logger import get_logger
 from terminator.progress import ProgressCallback, emit
 
@@ -46,57 +48,12 @@ def _request(definition: MetricDefinition, context: dict[str, Any]) -> _Request:
     return _Request(definition, module, metric_context, body, standalone, scroll)
 
 
-def _check(response: Any) -> None:
-    if error := response.get("error"):
-        raise RuntimeError(str(error))
-    if response.get("timed_out") or response.get("_shards", {}).get("failed"):
-        raise RuntimeError("Elasticsearch returned incomplete search results")
-
-
 def _scroll(es: Elasticsearch, index: str, body: dict[str, Any]) -> dict[str, Any]:
-    page = es.search(index=index, body=body, scroll="2m")
-    scroll_id = page.get("_scroll_id")
-    try:
-        _check(page)
-        result = dict(page.body)
-        hits = result["hits"]["hits"]
-        while scroll_id and hits:
-            page = es.scroll(scroll_id=scroll_id, scroll="2m")
-            scroll_id = page.get("_scroll_id") or scroll_id
-            _check(page)
-            batch = page["hits"]["hits"]
-            if not batch:
-                break
-            hits.extend(batch)
+    with closing(scroll_pages(es, index, body)) as pages:
+        result = next(pages)
+        for page in pages:
+            result["hits"]["hits"].extend(page["hits"]["hits"])
         return result
-    finally:
-        if scroll_id:
-            try:
-                es.clear_scroll(scroll_id=scroll_id)
-            except Exception as exc:
-                logger.warning("Could not clear metric scroll: %s", exc)
-
-
-def _scroll_pages(es: Elasticsearch, index: str, body: dict[str, Any]):
-    page = es.search(index=index, body=body, scroll="2m")
-    scroll_id = page.get("_scroll_id")
-    try:
-        _check(page)
-        yield page["hits"]["hits"]
-        while scroll_id:
-            page = es.scroll(scroll_id=scroll_id, scroll="2m")
-            scroll_id = page.get("_scroll_id") or scroll_id
-            _check(page)
-            batch = page["hits"]["hits"]
-            if not batch:
-                break
-            yield batch
-    finally:
-        if scroll_id:
-            try:
-                es.clear_scroll(scroll_id=scroll_id)
-            except Exception as exc:
-                logger.warning("Could not clear metric scroll: %s", exc)
 
 
 def execute_metrics(
@@ -137,7 +94,7 @@ def execute_metrics(
         replies = es.msearch(index=index, searches=searches)["responses"]
         if len(replies) != len(batch):
             raise RuntimeError("Elasticsearch did not return all metric responses")
-        for req, reply in zip(batch, replies):
+        for req, reply in zip(batch, replies, strict=True):
             responses[req.definition.id] = reply
         emit(on_progress, "query", 1, 1, f"批量查询返回 {len(replies)} 份结果")
 
@@ -184,9 +141,10 @@ def execute_metrics(
             streaming = req.scroll and hasattr(req.module, "normalize_pages")
             if streaming:
                 inputs = {name: results[dep] for name, dep in req.definition.inputs.items()}
-                results[mid] = req.module.normalize_pages(
-                    req.definition, _scroll_pages(es, index, req.body), {**req.context, "metric_inputs": inputs}
-                )
+                with closing(scroll_pages(es, index, req.body)) as pages:
+                    results[mid] = req.module.normalize_pages(
+                        req.definition, (page["hits"]["hits"] for page in pages), {**req.context, "metric_inputs": inputs}
+                    )
                 continue
             if req.body is None:
                 response = {}
@@ -196,7 +154,7 @@ def execute_metrics(
                 response = es.search(index=index, body=req.body)
             else:
                 response = responses[mid]
-            _check(response)
+            check_search_result(response)
             inputs = {name: results[dep] for name, dep in req.definition.inputs.items()}
             metric_context = {**req.context, "metric_inputs": inputs}
             results[mid] = req.module.normalize(req.definition, response, metric_context)
