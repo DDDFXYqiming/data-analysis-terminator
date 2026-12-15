@@ -31,7 +31,7 @@ export function MockNotice({ preview, samples, refreshing, onRefresh }: {
   const isMockFail = preview?.mock === true && !(preview.mock_reason || "").includes("请求显式要求 mock");
   const isMockChosen = preview?.mock === true && !isMockFail;
   const shortText = isMockChosen
-    ? "当前是示例数据预览（由顶栏「示例数据预览」开关开启），不代表真实数据"
+    ? "当前画布使用示例数据，不代表真实数据"
     : isMockFail
       ? "取数失败，当前显示示例数据"
       : "示例数据仅供排版，勿用于汇报；取数仅更新预览，不生成报告";

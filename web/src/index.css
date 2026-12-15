@@ -232,6 +232,193 @@ body {
   background: linear-gradient(90deg, var(--primary), var(--primary-deep));
 }
 
+.app-header .toolbar-btn.ant-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 34px;
+  height: 34px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: #19233a;
+  font-family: var(--font-ui);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  transition: color 0.15s var(--ease), background 0.15s var(--ease);
+}
+
+.app-header .toolbar-btn.ant-btn > .anticon {
+  font-size: 16px;
+}
+
+.app-header .toolbar-btn.ant-btn:hover:not(:disabled) {
+  background: #f5f7fb;
+  color: #19233a;
+}
+
+.app-header .toolbar-btn.ant-btn:active:not(:disabled) {
+  background: #edf0f5;
+}
+
+.app-header .toolbar-btn.ant-btn:focus-visible {
+  outline: 2px solid #5549d8;
+  outline-offset: 2px;
+}
+
+.app-header .toolbar-btn.ant-btn:disabled,
+.app-header .toolbar-btn.ant-btn[disabled] {
+  background: transparent;
+  color: #a8afbd;
+  opacity: 1;
+}
+
+.toolbar-actions,
+.toolbar-cluster {
+  display: flex;
+  align-items: center;
+}
+
+.toolbar-actions {
+  gap: 8px;
+  min-width: 0;
+}
+
+.toolbar-cluster {
+  gap: 4px;
+}
+
+.toolbar-separator {
+  width: 1px;
+  height: 22px;
+  margin: 0 7px;
+  background: var(--hairline);
+  flex: 0 0 auto;
+}
+
+.data-source-trigger {
+  min-width: 82px;
+}
+
+.save-state,
+.save-action {
+  min-width: 88px;
+}
+
+.save-state {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 10px;
+  color: #7b8291;
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.save-state .anticon {
+  font-size: 15px;
+}
+
+.save-action.is-dirty {
+  background: #f1efff;
+  color: #5549d8;
+}
+
+.save-action.is-error {
+  color: #b42318;
+}
+
+.save-action.is-error:hover:not(:disabled) {
+  background: #fff1f0;
+  color: #b42318;
+}
+
+.template-switch,
+.chat-switch {
+  min-width: 96px;
+}
+
+.toolbar-btn.is-active {
+  background: #f1efff;
+  color: #5549d8;
+}
+
+.chat-switch {
+  position: relative;
+}
+
+.chat-busy-dot {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 5px;
+  height: 5px;
+  border-radius: 9999px;
+  background: #5549d8;
+}
+
+.data-source-menu .ant-dropdown-menu-item-group-title {
+  color: #7b8291;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.data-source-menu .ant-dropdown-menu-item-selected,
+.data-source-menu .ant-dropdown-menu-item-selected:hover {
+  background: #f1efff;
+  color: #5549d8;
+}
+
+.data-source-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  min-width: 156px;
+}
+
+.data-source-note {
+  color: #7b8291;
+  font-size: 12px;
+}
+
+@media (max-width: 1320px) {
+  .app-header {
+    gap: 8px;
+    padding-inline: 12px;
+  }
+
+  .app-header .profile-switch {
+    max-width: 190px;
+  }
+
+  .toolbar-actions {
+    gap: 2px;
+  }
+
+  .toolbar-separator {
+    margin-inline: 3px;
+  }
+
+  .app-header .toolbar-btn.ant-btn {
+    padding-inline: 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-header .toolbar-btn.ant-btn {
+    transition: none;
+  }
+}
+
 /* ============================================================
    主体 · 三栏
    ============================================================ */
@@ -5634,24 +5821,6 @@ body {
 .chat-input-bar {
   flex-wrap: wrap;
   gap: 4px;
-}
-
-/* #59：顶栏「示例数据预览」开关 —— 跟顶栏的小按钮等高 */
-.mock-preview-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 12px;
-  color: var(--ink-secondary);
-  white-space: nowrap;
-  cursor: pointer;
-  padding: 0 2px;
-  user-select: none;
-}
-
-.mock-preview-toggle input {
-  margin: 0;
-  cursor: pointer;
 }
 
 /* #61：待审方案的「报告结构」结构化编辑器（章节/小节不再直接编 JSON） */
