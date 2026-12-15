@@ -301,8 +301,10 @@ body {
   flex: 0 0 auto;
 }
 
-.data-source-trigger {
-  min-width: 82px;
+.app-header .data-source-trigger {
+  width: 126px;
+  flex: 0 0 126px;
+  justify-content: space-between;
 }
 
 .save-state,
@@ -386,9 +388,17 @@ body {
 }
 
 .data-source-note {
-  color: #7b8291;
+  display: grid;
+  gap: 4px;
+  width: min(228px, 64vw);
+  color: var(--ink-secondary);
   font-size: 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
 }
+.data-source-note strong { color: var(--ink); font-weight: 500; }
+.data-source-error { color: var(--danger); max-height: 5em; overflow: auto; }
 
 @media (max-width: 1320px) {
   .app-header {
@@ -3877,12 +3887,7 @@ body {
   opacity: 0.85;
 }
 
-/* #81（第四次）：窄轨上「属性」主入口与「对话」次入口统一成一枚同宽同高的按钮块：
-   都是 34px 宽，内边距、图标槽、竖排文字字号一致，水平居中。
-   hover 只做极淡底色，选中态用主色文字 + 主色淡底，比 hover 更明确；
-   两者叠加时不出现第三种样式（is-active 优先）。 */
-.empty-rail-main,
-.empty-rail-btn {
+.empty-rail-main {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -3905,45 +3910,12 @@ body {
   line-height: 1;
 }
 
-.empty-rail-entries {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  width: 100%;
-  align-items: center;
-  padding-top: 8px;
-  border-top: 1px solid var(--hairline);
-}
-
-.empty-rail-btn {
-  font-size: 10.5px;
-  line-height: 1;
-}
-
-/* #81（第四次）：hover 只做轻微反馈（极淡底色），选中态用主色淡底 + 主色文字，
-   比 hover 更明确。 */
-.empty-rail-main:hover,
-.empty-rail-btn:hover {
+.empty-rail-main:hover {
   background: var(--hairline-soft);
   color: var(--ink-secondary);
 }
-.empty-rail-main.is-active,
-.empty-rail-btn.is-active,
-.empty-rail-main.is-active:hover,
-.empty-rail-btn.is-active:hover {
-  background: var(--primary-soft);
-  color: var(--primary-deep);
-}
 
-.empty-rail-btn .ins-empty-text {
-  font-size: 10.5px;
-  letter-spacing: 0.12em;
-}
-
-/* #81（第四次）：窄轨两个入口的图标一律同尺寸 —— 之前「属性」13px、「对话」12px，
-   加上字号差，两枚按钮高度差 3px（65 vs 51 / 61 vs 58）。统一图标槽后两者等高。 */
-.empty-rail-main .anticon,
-.empty-rail-btn .anticon {
+.empty-rail-main .anticon {
   font-size: 13px;
   line-height: 1;
 }

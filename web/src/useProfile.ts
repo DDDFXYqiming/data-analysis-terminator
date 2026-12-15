@@ -178,9 +178,10 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
     return () => window.clearTimeout(timer);
   }, [refreshFeedback]);
   const setMockPreview = (on: boolean) => {
+    if (on === mockPreview) return;
+    setRefreshFeedback("idle");
     setMockPreviewState(on);
     try { localStorage.setItem("dat.mockPreview", on ? "1" : "0"); } catch { /* ignore */ }
-    setReloadTick((t) => t + 1);
   };
 
   useEffect(() => {
@@ -194,19 +195,19 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
       dispatch({ type: "fieldsError" });
       message.warning("未能加载指标定义，暂时无法浏览候选");
     });
-    const cached = mockPreview ? undefined : realPreviews.current.get(profile);
+    const cached = realPreviews.current.get(profile);
+    setLastRealSuccessAt(cached?.lastSuccessAt ?? null);
+    setPreviewStale(cached?.stale ?? false);
+    setRefreshFeedback("idle");
+    setPreviewError(null);
     if (!mockPreview && cached) {
       dispatch({ type: "loadError", message: null });
       dispatch({ type: "preview", value: cached.data });
       setPreviewMode("real");
-      setPreviewError(null);
-      setPreviewStale(cached.stale);
-      setLastRealSuccessAt(cached.lastSuccessAt);
       select({ type: "profile", first: cached.data.chapters.flatMap((c) => c.sections)[0]?.id ?? "" });
       dispatch({ type: "loaded" });
     } else {
       setPreviewMode(mockPreview ? "mock" : "structure");
-      setPreviewStale(false);
       fetchPreview(profile, false, !mockPreview, mockPreview).then((data) => {
       if (cancelled || requestId !== previewRequest.current) return;
       if (mockPreview) {
@@ -234,6 +235,7 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
   const refreshRealPreview = async (force = true): Promise<PreviewRefreshResult> => {
     if (!profile) return { ok: false, kind: "error", error: "尚未选择档案" };
     const requestId = ++previewRequest.current;
+    setRefreshFeedback("idle");
     setPreviewError(null);
     try {
       const fresh = await fetchPreview(profile, force, false, false);
@@ -315,7 +317,8 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
       setLastRealSuccessAt(cached.lastSuccessAt);
     }
     setPreviewError(null);
-    setPreviewMode(mockPreview ? "mock" : "structure");
+    setRefreshFeedback("idle");
+    setPreviewMode(mockPreview ? "mock" : cached ? "real" : "structure");
     setPreviewStale(Boolean(cached));
   };
 

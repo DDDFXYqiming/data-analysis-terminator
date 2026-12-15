@@ -6,7 +6,9 @@ import type { ChatMessage } from "./types";
 import { conversationFor, rememberTask, recoverTask, unfinishedTask, type Task } from "./task";
 import { emptyChat, reduceChat } from "./state";
 
-export function useChat(scope: string) {
+export function useChat(profile: string, design = false, enabled = true) {
+  const scope = design ? `design/${profile}` : profile;
+  const historyProfile = design ? "" : profile;
   const [state, dispatch] = useReducer(reduceChat, undefined, () => emptyChat(conversationFor(scope)));
   const { conversation } = state;
   // 草稿跨面板卸载保留，打字只更新 ChatPanel。
@@ -33,12 +35,12 @@ export function useChat(scope: string) {
   }, [scope]);
 
   useEffect(() => {
-    if (conversation !== active.current) return;
+    if (!enabled || conversation !== active.current) return;
     let alive = true;
     const task = unfinishedTask(scope, conversation);
     (async () => {
       const messages: ChatMessage[] = [];
-      const rows = await fetchChatHistory(conversation, scope).catch(() => []);
+      const rows = await fetchChatHistory(conversation, historyProfile).catch(() => []);
       if (!alive || active.current !== conversation) return;
       if (rows.length) {
         let previousUser: ChatMessage | undefined;
@@ -50,7 +52,7 @@ export function useChat(scope: string) {
             const userMessage: ChatMessage = {
               id: `t-u-${i}`, role: "user",
               referenceLabel: row.referenceLabel ?? m?.[1],
-              reference: m ? "auto" : undefined,
+              reference: design ? "plan" : m ? "auto" : undefined,
               content: m ? m[2] : row.text || "",
               createdAt, status: "ok",
             };
@@ -73,7 +75,7 @@ export function useChat(scope: string) {
       if (messages.length) dispatch({ type: "hydrate", conversation, messages });
     })();
     return () => { alive = false; };
-  }, [scope, conversation]);
+  }, [scope, conversation, enabled, historyProfile, design]);
 
   /**
    * `onDraftOp` 由调用方提供（App 层），因为只有它拿得到编辑器的 `renameNode`。

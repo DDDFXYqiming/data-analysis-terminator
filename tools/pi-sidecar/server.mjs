@@ -343,6 +343,10 @@ const schema = {
  * 配置
  * ------------------------------------------------------------------ */
 
+function endpointUnreachable(message) {
+  return /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|fetch failed|connection (?:error|refused|failed)|could not connect|unable to connect/i.test(String(message ?? ""));
+}
+
 const PORT = Number(process.env.PI_SIDECAR_PORT || 8791);
 const MODEL_PROVIDER = process.env.PI_SIDECAR_PROVIDER || "magpie";
 const MODEL_ID = process.env.PI_SIDECAR_MODEL || "opencode-go/deepseek-v4.1-flash";
@@ -2450,6 +2454,9 @@ const server = http.createServer(async (req, res) => {
         control.aborted || entry.session.isStreaming ||
         (last?.role === "assistant" && ["error", "aborted"].includes(last.stopReason))
       ) {
+        if (!control.aborted && last?.stopReason === "error" && endpointUnreachable(last.errorMessage)) {
+          throw new Error("对话模型服务不可达，请检查 Pi 中的服务地址和运行状态。");
+        }
         throw new Error("模型调用出错或已中止");
       }
       const result = {
@@ -2478,7 +2485,9 @@ const server = http.createServer(async (req, res) => {
         send(res, 400, { error: e.message });
         return;
       }
-      const error = entry ? `模型调用失败: ${e.message}` : `创建会话失败: ${e.message}`;
+      const error = entry && endpointUnreachable(e.message)
+        ? "对话模型服务不可达，请检查 Pi 中的服务地址和运行状态。"
+        : entry ? `模型调用失败: ${e.message}` : `创建会话失败: ${e.message}`;
       if (res.headersSent) {
         // 超时后只允许这条错误记录收尾，不再转发 SDK 事件。
         res.end(JSON.stringify({ error, toolsUsed }) + "\n");
