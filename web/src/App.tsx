@@ -1542,6 +1542,7 @@ function App() {
           profile={profile}
           onClose={() => setImportOpen(false)}
           onImported={() => void handleRefreshPreview(false)}
+          onOpenSettings={() => { setImportOpen(false); setSettingsOpen(true); }}
         />
       )}
 
