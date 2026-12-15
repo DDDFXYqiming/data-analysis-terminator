@@ -31,12 +31,13 @@ def _meanings(template: str, rows: list[dict[str, Any]], overrides: dict[str, st
         except Exception as exc:
             logger.warning("theme meaning LLM failed: %s", type(exc).__name__)
             continue
+        requested = {item["theme"] for item in payload}
         for line in (text or "").replace("```", "").replace("｜", "|").splitlines():
             line = line.strip().strip("|")
             if "|" not in line or "---" in line:
                 continue
             cells = [cell.strip() for cell in line.split("|")]
-            if len(cells) >= 2 and cells[0] and cells[0] != "主题":
+            if len(cells) >= 2 and cells[0] in requested and cells[0] != "主题":
                 mapping[cells[0]] = cells[1]
     return mapping
 
