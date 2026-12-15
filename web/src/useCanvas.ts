@@ -33,12 +33,24 @@ export function useCanvas(visible: boolean) {
   useEffect(() => {
     const el = scrollRef.current;
     if (!visible || !el) return;
-    const measure = () => setCanvasBox({ w: el.clientWidth, h: el.clientHeight });
+    /*
+     * #105：只有「适宽」档才需要画布尺寸 —— 100%/缩放档下 `effectiveZoom` 直接用
+     * `canvasZoom`，canvasBox 根本不参与。拖动右栏分隔条时 `.pane-center` 的宽度
+     * 每帧都在变，若在这里无条件 setState，就会每帧重渲染整棵 App 树（和
+     * usePaneWidth 的 setLive 同一个病）。所以非 fit 档不观察、不 setState。
+     */
+    if (canvasZoom !== "fit") return;
+    const measure = () =>
+      setCanvasBox((prev) =>
+        prev.w === el.clientWidth && prev.h === el.clientHeight
+          ? prev
+          : { w: el.clientWidth, h: el.clientHeight },
+      );
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     measure();
     return () => ro.disconnect();
-  }, [visible]);
+  }, [visible, canvasZoom]);
 
   /**
    * 实际缩放系数。
