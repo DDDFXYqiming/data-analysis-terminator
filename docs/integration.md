@@ -1,6 +1,6 @@
 # DAT 报告服务接入规范
 
-**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.16　｜　适用版本 v1.6.111　｜　2026-12-15　｜　[下载 Word 版](integration.docx)
+**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.17　｜　适用版本 开发版　｜　2026-12-15　｜　[下载 Word 版](integration.docx)
 
 ## 文档变更记录
 
@@ -23,6 +23,7 @@
 | 15 | 补充新建报告、续写待审方案和人工采纳的流程 | V1.14 | 2026-12-15 | DAT 项目组 |
 | 16 | 补充试跑摘要的会话绑定、有效期、截断判断和已保存回执 | V1.15 | 2026-12-15 | DAT 项目组 |
 | 17 | 增加台账预览和运行前匹配记录数、耗时估计，共 43 个 HTTP 操作 | V1.16 | 2026-12-15 | DAT 项目组 |
+| 18 | 补充新档案的字段、依赖和趋势表校验，说明对话思考档位的切换方式 | V1.17 | 2026-12-15 | DAT 项目组 |
 
 **目录**　[1 概述](#1-概述) · [2 接入流程](#2-接入流程) · [3 报告交付](#3-报告交付) · [4 数据和档案](#4-数据和档案) · [5 指标和台账](#5-指标和台账) · [6 对话](#6-对话) · [7 运维接口](#7-运维接口) · [8 异常处理与验收](#8-异常处理与验收)
 
@@ -413,6 +414,8 @@ curl -F 'file=@sales.csv' "$BASE/api/data/inspect"
 
 **读取结果**　两项预检都不创建档案。HTTP 200 仍须检查 `ok`。失败时按 `findings[]` 的 `kind`、`where` 和 `hint` 定位问题，指标预检另含 `metric`。整份方案还返回名称、标题、字段、指标、章节和小节，以及 `metric_count`、`chapter_count`、`section_count`。
 
+整份新档案方案以 `fields` 为准。没有声明字段时，引用原始列的指标不能通过预检。`inputs` 的键为上游槽位，值为同一方案内的指标标识。例如 `topic_coverage` 的 `inputs.facts` 应指向 `topic_facts`。按月比较分组增幅时，`trend_stats` 的 `field` 要用日期列，`group_field` 指定分组列。表格的 `rows` 取 `series_rows` 或 `growth_top_rows`，后者使用 `key`、`previous`、`count` 和 `growth_pct` 列。
+
 **确认创建**　用户审阅后将方案提交给 `POST /api/profiles`。仅发送请求表中的字段，省略 `from`、`group_field` 和空字段池。服务端再次校验。预检不保留名称，遇到 409 时保留编辑内容并更换名称。
 
 ### 4.3 查询与修改档案
@@ -637,6 +640,8 @@ curl -fsS -F 'file=@sales.xlsx' \
   "context":{"sectionId":"group_summary","sectionTitle":"按region统计","metricCount":1}
 }
 ```
+
+通过设置接口修改 `LLM_REASONING_EFFORT` 时，`off` 表示请求关闭思考，空字符串表示采用对话服务默认值。其他可选值为 `minimal`、`low`、`medium`、`high`、`xhigh` 和 `max`。同一模型从下一轮起使用新档位。请以响应中的 `thinking_level` 核对 Pi 会话采用的档位，供应商是否执行还取决于模型支持。
 
 **普通响应示例**　`model`、`thinking_level` 允许为 `null`。若返回 `model_fallback=true`，仅当 `requested_model` 存在且非空时，才可据此对照实际模型。
 

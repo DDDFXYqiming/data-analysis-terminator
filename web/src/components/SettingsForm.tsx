@@ -19,6 +19,16 @@ const BOOL_KEYS = new Set(["ES_VERIFY_CERTS", "LLM_REPORT_ENABLED", "UPLOAD_REPO
  * 这两件事不该让用户自己去猜。
  */
 const SELECT_KEYS: Record<string, { value: string; label: string; hint?: string }[]> = {
+  LLM_REASONING_EFFORT: [
+    { value: "", label: "使用默认档位", hint: "跟随对话服务或模型设置，留空不等于关闭。" },
+    { value: "off", label: "关闭思考（off）", hint: "从下一轮对话生效。实际档位取决于模型支持情况。" },
+    { value: "minimal", label: "最低（minimal）" },
+    { value: "low", label: "低（low）" },
+    { value: "medium", label: "中（medium）" },
+    { value: "high", label: "高（high）" },
+    { value: "xhigh", label: "更高（xhigh）" },
+    { value: "max", label: "最高（max）" },
+  ],
   LLM_PROTOCOL: [
     {
       value: "openai-chat",
@@ -64,7 +74,7 @@ const FIELD_META: Record<string, { label: string; hint: string; advanced?: boole
   LLM_AUTH_TYPE: { label: "鉴权方式", hint: "默认 bearer；特殊网关用 x-server-param", advanced: true },
   LLM_TIMEOUT_SECONDS: { label: "超时（秒）", hint: "单次请求最长等待时间，默认 120", advanced: true },
   LLM_MAX_RETRIES: { label: "重试次数", hint: "请求失败后重试的次数", advanced: true },
-  LLM_REASONING_EFFORT: { label: "思考档位", hint: "low / medium / high；留空用模型默认", advanced: true },
+  LLM_REASONING_EFFORT: { label: "思考档位", hint: "保存后从下一轮对话生效，支持的档位因模型而异。可在回复下方查看 Pi 使用的档位。" },
   LLM_REPORT_ENABLED: { label: "启用报告模型", hint: "是否为报告单独配一套模型，默认关", advanced: true },
   LLM_REPORT_TIMEOUT_SECONDS: { label: "报告超时（秒）", hint: "报告生成时的单次请求超时", advanced: true },
   LLM_REPORT_MAX_RETRIES: { label: "报告重试次数", hint: "报告生成失败后的重试次数", advanced: true },
@@ -225,6 +235,7 @@ export default function SettingsForm() {
           {SELECT_KEYS[k] ? (
             <div>
               <Select
+                aria-label={fm?.label ?? k}
                 value={String(val ?? SELECT_KEYS[k][0].value)}
                 onChange={(v) => setDraft((p) => ({ ...p, [k]: v }))}
                 style={{ width: 260 }}

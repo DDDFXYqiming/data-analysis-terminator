@@ -21,6 +21,7 @@ export interface ChatMessage {
    * 其实是换了模型。
    */
   model?: string | null;
+  thinkingLevel?: string | null;
   /** 这一轮是否发生了降级（请求的模型没用上）。 */
   modelFallback?: boolean;
   /** 降级前原本要用的模型。 */

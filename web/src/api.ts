@@ -135,7 +135,7 @@ export function createProfile(
   });
 }
 
-export function createProfileFromPlan(plan: ProfilePlan): Promise<Schemas["ProfileCreated"]> {
+function profilePlanBody(plan: ProfilePlan) {
   const body: Record<string, unknown> = { name: plan.name.trim() };
   const title = (plan.title ?? "").trim();
   if (title) body.title = title;
@@ -152,9 +152,18 @@ export function createProfileFromPlan(plan: ProfilePlan): Promise<Schemas["Profi
     body.chapters = plan.chapters ?? [];
     body.sections = plan.sections ?? {};
   }
+  return body;
+}
+
+export function checkProfilePlan(plan: ProfilePlan, signal: AbortSignal): Promise<Schemas["ProfilePlanCheck"]> {
+  return jsonFetch("/api/profiles/plan-check", {
+    method: "POST", body: JSON.stringify(profilePlanBody(plan)), signal,
+  });
+}
+
+export function createProfileFromPlan(plan: ProfilePlan): Promise<Schemas["ProfileCreated"]> {
   return jsonFetch("/api/profiles", {
-    method: "POST",
-    body: JSON.stringify(body),
+    method: "POST", body: JSON.stringify(profilePlanBody(plan)),
   });
 }
 

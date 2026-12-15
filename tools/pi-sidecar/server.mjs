@@ -1840,12 +1840,12 @@ async function createSession(conversationId, resolved, thinkingLevel) {
   const { session } = await createAgentSession({
     modelRuntime,
     ...(model ? { model } : {}),
-    /* 思考等级来自设置（LLM_REASONING_EFFORT），不传就用 Pi 的全局默认 */
-    ...(thinkingLevel ? { thinkingLevel } : {}),
     sessionManager: SessionManager.inMemory(),
     resourceLoader,
     tools: allowedTools,
   });
+  const defaultThinking = session.thinkingLevel;
+  if (thinkingLevel) session.setThinkingLevel(thinkingLevel, { persist: false });
   const active = session.getActiveToolNames();
   if (active.length !== allowedTools.length || allowedTools.some((name) => !active.includes(name))) {
     session.dispose();
@@ -1868,7 +1868,9 @@ async function createSession(conversationId, resolved, thinkingLevel) {
      */
     modelKey: picked ? picked.key : resolved.key,
     /* 实际用的思考等级；Pi 可能按模型能力钳过，读回来的是真实值 */
-    thinkingLevel: session.thinkingLevel ?? thinkingLevel ?? null,
+    defaultThinking,
+    requestedThinking: thinkingLevel,
+    thinkingLevel: session.thinkingLevel ?? null,
     /* 请求的是哪个（回退发生时和 modelKey 不同，前端据此提示用户） */
     requestedKey,
     /* 是否发生了回退 —— 模型名写错时前端不该以为自己在用新模型 */
@@ -1915,6 +1917,11 @@ async function getOrCreate(conversationId, resolved, thinkingLevel, signal) {
     if (resolved.key && existing.modelKey && resolved.key !== existing.modelKey) {
       discard(existing);
     } else {
+      if (existing.requestedThinking !== thinkingLevel) {
+        existing.session.setThinkingLevel(thinkingLevel ?? existing.defaultThinking, { persist: false });
+        existing.requestedThinking = thinkingLevel;
+        existing.thinkingLevel = existing.session.thinkingLevel ?? null;
+      }
       existing.lastUsed = Date.now();
       // 接上了真会话：那就不算「重建」，别再冤枉它（#537）
       // 原地改，不能返回副本 —— 下面还要往 `entry.profileRef` 里写引用，

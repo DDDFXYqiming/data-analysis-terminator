@@ -392,18 +392,13 @@ export function ChatPanel({
                     </ul>
                   </details>
                 ) : null}
-                {/*
-                  这一轮的实情（issue #539 / #537）。
-
-                  两个都是「界面在骗人」的老问题：
-                  - 请求的模型不可用、实际换了别的，回答变差时用户只会怪 AI 笨；
-                  - 会话空闲 30 分钟被回收，旧消息还挂着，模型其实已经不记得了。
-
-                  所以只在**与预期不符**时才出现：降级了、或会话被重建。正常
-                  一轮什么都不显示 —— 每句话底下挂个型号反而是噪音。
-                */}
-                {(m.modelFallback || m.restarted) && (
+                {(m.thinkingLevel || m.modelFallback || m.restarted) && (
                   <div className="chat-msg-meta">
+                    {m.thinkingLevel && (
+                      <span className="chat-msg-meta-tag" title={m.model ? `Pi · ${m.model}` : "Pi 会话"}>
+                        {m.thinkingLevel === "off" ? "思考已关闭" : `思考档位 · ${m.thinkingLevel}`}
+                      </span>
+                    )}
                     {m.modelFallback && (
                       <span className="chat-msg-meta-tag chat-msg-meta-warn">
                         实际用 {m.model || "其他模型"}

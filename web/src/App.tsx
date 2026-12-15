@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useChat } from "./chat/useChat";
+import { usePlanReview } from "./usePlanReview";
+import { storeDesign } from "./planDraft";
 import RunProgress from "./components/RunProgress";
 import { useReportRun } from "./useReportRun";
 import { classifyRunError } from "./runError";
@@ -57,7 +59,6 @@ import {
   artifactUrl,
   humanError,
   type DraftOp,
-  type ProfilePlan,
 } from "./api";
 import NewProfileModal from "./components/NewProfileModal";
 import ImportDataModal from "./components/ImportDataModal";
@@ -187,16 +188,8 @@ function App() {
   const fieldSave = useRef<() => Promise<boolean>>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
   const unsaved = { body: dirty, ledgers: ledgerDraft.dirty, fields: fieldDraft.dirty };
-  const [planReview, setPlanReview] = useState<{
-    plan: ProfilePlan;
-    summary: string;
-    open: boolean;
-    touched: boolean;
-    created: string | null;
-    invalid?: boolean;
-    supplement?: { plan: ProfilePlan; summary: string };
-  } | null>(null);
-
+  const { planReview, setPlanReview, unavailable } = usePlanReview(profile);
+  const showPlan = () => setPlanReview(cur => cur && { ...cur, open: true, restored: false });
   const livePlan = useRef(planReview);
   livePlan.current = planReview;
   const reviewing = planReview && !planReview.created ? planReview : null;
@@ -364,6 +357,7 @@ function App() {
     setFieldDraft(cleanDraft);
     setLedgerDraft(cleanDraft);
     setLedgerProposal(null);
+    storeDesign(profile, null);
     setPlanReview(null);
     setReference("auto");
     if (name === profile) chat.reset();
@@ -543,6 +537,10 @@ function App() {
   };
 
   const continuePlan = () => {
+    if (reviewing?.restored || reviewing?.supplement || reviewing?.invalid) {
+      showPlan();
+      return;
+    }
     setPlanReview(cur => cur && { ...cur, open: false });
     quoteCatalog("plan");
   };
@@ -552,6 +550,11 @@ function App() {
   const handleChatSend = (text: string, target = reference, resuming = false, trialId?: string) => {
     if (chat.busy || saving || loading) return false;
     if (target === "plan") {
+      if (reviewing?.restored) {
+        message.info("请先核对上次暂存的设计，继续发送时才会引用它。");
+        showPlan();
+        return false;
+      }
       if (reviewing?.supplement || reviewing?.invalid) {
         message.info(reviewing.supplement ? "请先审阅上一轮补充内容" : "请先修正方案中的 JSON 错误");
         setPlanReview(cur => cur && { ...cur, open: true });
@@ -1000,6 +1003,13 @@ function App() {
               <Button size="small" onClick={() => onRightTabChange("chat")}>查看并继续</Button>
             </div>
           )}
+          {!profile && !loading && !planReview && (
+            <div className="plan-banner" role="region" aria-label="从零开始">
+              <b>还没有档案</b>
+              <span>用一句话描述报告和统计口径，审阅方案后再创建。</span>
+              <Button type="primary" size="small" disabled={chat.busy} onClick={continuePlan}>AI 设计新报告</Button>
+            </div>
+          )}
           {planReview && (
             <div className={"plan-banner" + (planReview.created ? " is-created" : "")} role="region" aria-label="待审新档案方案">
               <b>{planReview.created ? `已创建 ${planReview.created}` : `待审新档案：${planReview.plan.name}`}</b>
@@ -1008,9 +1018,12 @@ function App() {
                   ? "当前档案的草稿没有动"
                   : `${planReview.plan.fields?.length ?? 0} 字段 · ${planReview.plan.metrics?.length ?? 0} 指标`}
               </span>
+              {!planReview.created && <span className="plan-banner-meta">
+                {unavailable ? "暂存不可用，请勿刷新" : planReview.restored ? "上次暂存 · 未创建" : "本标签页暂存 24 小时"}
+              </span>}
               <span className="plan-banner-actions">
-                <Button size="small" onClick={() => setPlanReview((cur) => (cur ? { ...cur, open: true } : cur))}>
-                  {planReview.supplement ? "审阅补充" : "查看方案"}
+                <Button size="small" onClick={showPlan}>
+                  {planReview.restored ? "恢复并审阅" : planReview.supplement ? "审阅补充" : "查看方案"}
                 </Button>
                 <Button size="small" onClick={() => {
                   if (!planReview.touched || planReview.created) setPlanReview(null);
@@ -1035,6 +1048,7 @@ function App() {
           )}
           {planReview && (
             <ProfilePlanReview
+              key={profile}
               plan={planReview.plan}
               summary={planReview.summary}
               open={planReview.open && !planReview.supplement}
@@ -1042,6 +1056,7 @@ function App() {
               waiting={chat.busy}
               created={planReview.created}
               profiles={profiles}
+              initialErrors={planReview.invalid}
               onChange={(plan, invalid) => setPlanReview(cur => cur && { ...cur, plan, invalid, touched: true, summary: "" })}
               onClose={() => setPlanReview((cur) => (cur ? { ...cur, open: false } : cur))}
               onCreated={(name) => {
