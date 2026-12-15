@@ -11,7 +11,7 @@
 `analyze()` / `generate_report()` 的时候。
 """
 
-__version__ = "1.6.125"
+__version__ = "1.6.126"
 
 # 惰性导出：`from terminator import profiles` 第一次访问时才 import sdk。
 #
