@@ -29,6 +29,9 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
   const [group, setGroup] = useState<string>();
   const [reading, setReading] = useState(false);
   const [error, setError] = useState("");
+  /** #54：读表时告诉用户读的是哪张工作表（多表时别猜错） */
+  const [sheets, setSheets] = useState<string[]>([]);
+  const [activeSheet, setActiveSheet] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const inspection = useRef<AbortController | null>(null);
   const submitting = useRef(false);
@@ -42,6 +45,8 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
     setError("");
     setFields([]);
     setGroup(undefined);
+    setSheets([]);
+    setActiveSheet(null);
   };
 
   const readFile = async (file?: File) => {
@@ -54,6 +59,8 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
       const result = await inspectData(file, controller.signal);
       if (controller.signal.aborted) return;
       if (!result.fields.length) throw new Error("没有可用表头");
+      setSheets(result.sheets ?? []);
+      setActiveSheet(result.activeSheet ?? null);
       // 用途给一个**能直接用的默认值**：不选就谁也不给 role，`picked` 会
       // 一直是空的，而 `ready` 要求 `picked.length === selected.length`——
       // 结果是「创建」按钮永远禁用，界面上又没有任何提示说明缺什么。
@@ -184,6 +191,13 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
             <p className="inspect-note">只读表头和前 20 行样例，不导入数据。CSV 仅供选字段；创建后需另行导入含所选列的 Excel，首张统计表才会有数据。</p>
             {reading && <p role="status">正在读取…</p>}
             {error && <p role="alert">{error}</p>}
+            {!reading && !error && activeSheet && (
+              <p className="inspect-note inspect-sheet-note">
+                {sheets.length > 1
+                  ? `这个文件有 ${sheets.length} 个工作表，读的是「${activeSheet}」。需要别的工作表，先在 Excel 里把它挪到第一张。`
+                  : `读的是工作表「${activeSheet}」。`}
+              </p>
+            )}
             {fields.length > 0 && (
               <div className="inspect-result">
                 <div className="pool-actions">
