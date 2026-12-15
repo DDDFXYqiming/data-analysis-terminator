@@ -1134,6 +1134,7 @@ function App() {
               waiting={chat.busy}
               created={planReview.created}
               profiles={profiles}
+              modules={modules}
               initialErrors={planReview.invalid}
               onChange={(plan, invalid) => setPlanReview(cur => cur && { ...cur, plan, invalid, touched: true, summary: "" })}
               onClose={() => setPlanReview((cur) => (cur ? { ...cur, open: false } : cur))}

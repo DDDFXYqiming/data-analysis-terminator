@@ -53,6 +53,7 @@ class ProfilePlanCheck(TypedDict):
     metric_count: int
     chapter_count: int
     section_count: int
+    renderers: list[str]
 
 
 class SemanticField(TypedDict):

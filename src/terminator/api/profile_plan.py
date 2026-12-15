@@ -474,4 +474,6 @@ def validate_profile_plan(plan: Any, profiles_dir: Path | None = None) -> dict[s
         "metric_count": len(metric_ids),
         "chapter_count": len(chapters) if isinstance(chapters, list) else 0,
         "section_count": len(declared),
+        # #61：渲染器白名单 —— 待审方案的小节 renderer 下拉用，别在前端另抄一份。
+        "renderers": sorted(known_renderers()),
     }
