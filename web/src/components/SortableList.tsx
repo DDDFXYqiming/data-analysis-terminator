@@ -27,7 +27,7 @@ export function SortableList({ ids, onMove, children, disabled = false }: ListPr
   const position = (id: string | number) => ids.indexOf(String(id)) + 1;
   return (
     <DndContext
-      sensors={disabled ? [] : sensors}
+      sensors={sensors}
       collisionDetection={collision}
       autoScroll={{ canScroll: (node) => node.matches(".outline-scroll, .pane-center") }}
       accessibility={{
