@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef } from "react";
 import { message } from "antd";
-import { fetchJob, fetchRecentJobs, runReport, type ReportJob } from "./api";
+import { fetchJob, fetchRecentJobs, type ReportJob } from "./api";
 import { classifyRunError } from "./runError";
 
 interface RunState {
@@ -161,7 +161,7 @@ export function useReportRun(profile: string) {
     dispatch({ type: "confirm" });
   };
 
-  const submitRun = async () => {
+  const submitRun = async (start: () => Promise<string>) => {
     if (submitLock.current) return;
     if (running) return;
     submitLock.current = true;
@@ -177,7 +177,8 @@ export function useReportRun(profile: string) {
       submitLock.current = false;
     };
     try {
-      const { jobId } = await runReport(profile);
+      const jobId = await start();
+      if (current !== epoch.current) return;
       recordSubmitted(profile, jobId);
       const tick = async () => {
         if (current !== epoch.current) return;

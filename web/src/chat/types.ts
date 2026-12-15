@@ -6,6 +6,7 @@ export interface ChatMessage {
   id: string;
   role: ChatRole;
   content: string;
+  supplements?: string[];
   reference?: string;
   referenceLabel?: string;
   /** 毫秒时间戳 */

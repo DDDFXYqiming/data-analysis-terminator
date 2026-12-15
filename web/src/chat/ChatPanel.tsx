@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Button, Checkbox, Empty, Select, Tooltip } from "antd";
+import { humanError } from "../api";
+import { Button, Checkbox, Empty, Select, Tooltip, message } from "antd";
 import {
   ClearOutlined,
   LoadingOutlined,
@@ -19,6 +20,12 @@ const CHAT_INPUT_MAX = 240;
 
 interface Props {
   messages: ChatMessage[];
+  queue: { steering: string[]; followUp: string[] };
+  delivered: string[];
+  settled: boolean;
+  enqueue: (action: "steer" | "followUp" | "clear", text: string) => Promise<{ok: boolean}>;
+  operation: "generate" | "import" | "save" | null;
+  onOperation: (proceed: boolean) => void;
   savedDraft: React.RefObject<{ text: string; resuming: boolean }>;
   onSend: (text: string, target?: string, resuming?: boolean, trialId?: string) => boolean;
   trial: { id: string; metric: string } | null;
@@ -66,7 +73,7 @@ const BOTTOM_THRESHOLD = 80;
 
 export function ChatPanel({
   messages,
-  savedDraft,
+  savedDraft, operation, onOperation, queue, delivered, settled, enqueue,
   onSend, reference, options, onReference, invalidReference,
   onReset,
   onStop,
@@ -86,6 +93,20 @@ export function ChatPanel({
     savedDraft.current.text = text;
     if (!text.trim()) savedDraft.current.resuming = false;
     setDraft(text);
+  };
+  const [queueBusy, setQueueBusy] = useState(false);
+  const queueMessage = async (action: "steer" | "followUp" | "clear") => {
+    if (queueBusy || !busy || settled) return;
+    setQueueBusy(true);
+    try {
+      await enqueue(action, draft.trim());
+      if (action !== "clear" && savedDraft.current.text === draft) onDraftChange("");
+      if (action === "clear") message.info("已清空尚未投递的消息");
+    } catch (e) {
+      message.warning(humanError(e));
+    } finally {
+      setQueueBusy(false);
+    }
   };
   const listRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
@@ -237,7 +258,7 @@ export function ChatPanel({
     return (
       <li key={step.stepId} data-step-id={step.stepId} data-operation-id={step.operationId}
         className={`chat-step is-${step.state}`}>
-        <span className="chat-step-tool">{step.tool === "extend_profile_plan" ? "校验补充方案"
+        <span className="chat-step-tool">{step.tool === "request_operation" ? "请求人工核对" : step.tool === "extend_profile_plan" ? "校验补充方案"
           : step.tool === "preview_profile_plan" ? "校验新档案方案" : step.tool}</span>
         <span className="chat-step-note">{label}{step.ms != null && ` · ${step.ms} ms`}</span>
         {(step.target || receipt) && <span className="chat-target">
@@ -304,23 +325,41 @@ export function ChatPanel({
               )}
             </div>
           )}
+          {operation && <div className="operation-proposal">
+            <strong>等待你核对 · 尚未执行</strong>
+            <div>{operation === "generate" ? "按当前档案生成新报告，可能调用模型。" :
+              operation === "import" ? "请亲自选择文件，核对列映射和目标索引。" : "将已接受的更改写入当前档案。"}</div>
+            <Button type="primary" size="small" disabled={busy} onClick={() => onOperation(true)}>
+              {operation === "generate" ? "核对生成报告" : operation === "import" ? "选择导入文件" : "核对保存"}
+            </Button>
+            <Button size="small" onClick={() => onOperation(false)}>拒绝操作</Button>
+          </div>}
           {interrupted && !busy && !draft.trim() && (
             <Button type="link" size="small" onClick={resume}>继续上次任务并补充条件</Button>
           )}
+        {busy && <div className="chat-queue">
+          {queue.steering.map((text, i) => <div key={"s"+i}>待补充 · {text}</div>)}
+          {queue.followUp.map((text, i) => <div key={"f"+i}>待追问 · {text}</div>)}
+          {delivered.map((text, i) => <div key={"d"+i}>已投递 · {text}</div>)}
+          {queue.steering.length + queue.followUp.length > 0 &&
+            <Button size="small" type="link" disabled={queueBusy || settled} onClick={() => void queueMessage("clear")}>清空未投递消息</Button>}
+        </div>}
         <textarea
           ref={taRef}
           className="chat-input"
           value={draft}
-          placeholder={reference === "plan" ? "描述报告需求或要补充的内容" : "Enter 发送，Shift+Enter 换行"}
+          placeholder={busy ? "补充条件或排队追问" : reference === "plan" ? "描述报告需求或要补充的内容" : "Enter 发送，Shift+Enter 换行"}
           onChange={(e) => onDraftChange(e.target.value)}
           onKeyDown={handleKeyDown}
           rows={1}
         />
         <div className="chat-input-bar">
           {busy && onStop ? (
-            <Button size="small" danger icon={<StopOutlined />} onClick={onStop}>
-              停止
-            </Button>
+            <>
+              <Button size="small" disabled={!draft.trim() || queueBusy || settled} onClick={() => void queueMessage("steer")}>中途补充</Button>
+              <Button size="small" disabled={!draft.trim() || queueBusy || settled} onClick={() => void queueMessage("followUp")}>排队追问</Button>
+              <Button size="small" danger icon={<StopOutlined />} onClick={onStop}>停止</Button>
+            </>
           ) : (
             <Button
               type="primary"
@@ -375,7 +414,10 @@ export function ChatPanel({
             >
               <div className="chat-bubble">
                 {m.role === "assistant" ? (
-                  <ChatMarkdown text={m.content} />
+                  <>
+                    {m.supplements?.map((text, i) => <div key={i} className="chat-reference-label">已投递 · {text}</div>)}
+                    <ChatMarkdown text={m.content} />
+                  </>
                 ) : (
                   // 用户消息按纯文本渲染：不解释他打的 Markdown，原样显示
                   <div className="chat-user-text">

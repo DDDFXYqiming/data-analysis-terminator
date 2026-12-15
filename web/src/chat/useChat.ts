@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useReducer, useRef } from "react";
+import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { chatWithAIStream, fetchChatHistory } from "../api";
+import { changeQueue, chatWithAIStream, fetchChatHistory } from "../api";
 import type { DraftOp } from "../api";
 import type { ChatMessage } from "./types";
 import { conversationFor, rememberTask, recoverTask, unfinishedTask, type Task } from "./task";
@@ -12,6 +12,10 @@ export function useChat(scope: string) {
   // 草稿跨面板卸载保留，打字只更新 ChatPanel。
   const draft = useRef({ text: "", resuming: false });
   const active = useRef(conversation);
+  const control = useRef("");
+  const [queue, setQueue] = useState({ steering: [] as string[], followUp: [] as string[] });
+  const [delivered, setDelivered] = useState<string[]>([]);
+  const [settled, setSettled] = useState(false);
   const inFlight = useRef<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -22,6 +26,9 @@ export function useChat(scope: string) {
     abortRef.current?.abort();
     draft.current = { text: "", resuming: false };
     active.current = conversationFor(scope);
+    control.current = "";
+    setQueue({ steering: [], followUp: [] });
+    setDelivered([]);
     dispatch({ type: "reset", conversation: active.current });
   }, [scope]);
 
@@ -31,17 +38,17 @@ export function useChat(scope: string) {
     const task = unfinishedTask(scope, conversation);
     (async () => {
       const messages: ChatMessage[] = [];
-      const rows = await fetchChatHistory(conversation).catch(() => []);
+      const rows = await fetchChatHistory(conversation, scope).catch(() => []);
       if (!alive || active.current !== conversation) return;
       if (rows.length) {
         rows.forEach((row, i) => {
           const createdAt = row.at ? Date.parse(row.at) || Date.now() : Date.now();
           if (row.role === "user") {
             // 发送时把引用拼成了「【label】\n正文」，这里按同一切法拆回去
-            const m = /^【([^】]*)】\n([\s\S]*)$/.exec(row.text || "");
+            const m = row.referenceLabel ? null : /^【([^】]*)】\n([\s\S]*)$/.exec(row.text || "");
             messages.push({
               id: `t-u-${i}`, role: "user",
-              referenceLabel: m ? m[1] : undefined,
+              referenceLabel: row.referenceLabel ?? m?.[1],
               reference: m ? "auto" : undefined,
               content: m ? m[2] : row.text || "",
               createdAt, status: "ok",
@@ -50,7 +57,9 @@ export function useChat(scope: string) {
             messages.push({
               id: `t-a-${i}`, role: "assistant", content: row.content || "",
               createdAt, status: "ok",
-              model: row.model, modelFallback: row.modelFallback,
+              model: row.model, modelFallback: row.modelFallback, thinkingLevel: row.thinkingLevel,
+              supplements: row.supplements,
+              steps: row.steps?.map(s => ({ stepId: s.id, tool: s.tool, state: s.state })),
               requestedModel: row.requestedModel, restarted: row.restarted,
             });
           }
@@ -79,6 +88,12 @@ export function useChat(scope: string) {
     const controller = new AbortController();
     abortRef.current = controller;
     const now = Date.now();
+    const controlId = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, "0")).join("");
+    control.current = controlId;
+    const supplements: string[] = [];
+    setQueue({ steering: [], followUp: [] });
+    setDelivered([]);
+    setSettled(false);
     const task: Task = {
       conversation, at: now, text, reference, referenceLabel,
       phase: "running", completed: 0, proposed: 0,
@@ -102,7 +117,7 @@ export function useChat(scope: string) {
       if (status === "ok") rememberTask(scope, null);
       if (status === "error" || status === "stopped") rememberTask(scope, { ...task, phase: status });
       dispatch({ type: "reply", conversation, message: {
-        id: `a-${now}`, role: "assistant", content, createdAt: Date.now(), status, ...meta,
+        id: `a-${now}`, role: "assistant", content, createdAt: Date.now(), status, supplements: [...supplements], ...meta,
       } });
     };
     const interrupted = (msg: string) => reply(
@@ -110,8 +125,15 @@ export function useChat(scope: string) {
     );
     try {
       await chatWithAIStream(
-        { conversationId: conversation, text, profile: profile || undefined, context: { ...context, referenceLabel } },
+        { conversationId: conversation, text, profile: profile || undefined, context: { ...context, referenceLabel, controlId } },
         {
+          onQueue: q => { if (control.current === controlId) setQueue(q); },
+          onSettled: () => { if (control.current === controlId) setSettled(true); },
+          onSupplement: text => {
+            if (control.current !== controlId) return;
+            supplements.push(text);
+            setDelivered([...supplements]);
+          },
           onDelta: (delta) => {
             streamed += delta;
             flushSync(() => reply(streamed, "pending"));
@@ -175,6 +197,7 @@ export function useChat(scope: string) {
       const raw = error instanceof Error ? error.message : String(error);
       interrupted(/"detail"\s*:\s*"([^"]*)"/.exec(raw)?.[1] ?? raw);
     } finally {
+      if (control.current === controlId) control.current = "";
       if (abortRef.current === controller) abortRef.current = null;
       if (inFlight.current === conversation) inFlight.current = null;
       dispatch({ type: "finish", conversation, stopped: controller.signal.aborted });
@@ -186,7 +209,11 @@ export function useChat(scope: string) {
   };
 
   return {
-    ...state, send, draft, cancel,
+    ...state, send, draft, cancel, queue, settled, delivered,
+    enqueue: (action: "steer" | "followUp" | "clear", text: string) => {
+      if (!control.current || active.current !== conversation) throw new Error("当前任务已结束");
+      return changeQueue(conversation, control.current, action, text);
+    },
     reset: () => {
       draft.current = { text: "", resuming: false };
       abortRef.current?.abort();

@@ -1,3 +1,4 @@
+import { registeredTools, turnPolicy, stageLabels } from "./turn-policy.mjs";
 
 import http from "node:http";
 import { designPrompt, extendPlan } from "./plan-extension.mjs";
@@ -411,6 +412,49 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
     return { messages: updated };
   });
 
+  pi.on("tool_call", event => {
+    if (!profileRef.signal || profileRef.signal.aborted) return { block: true, reason: "本轮操作已终止" };
+    if (!draftRef.permits?.(event.toolName)) return { block: true, reason: "本轮不能使用该工具" };
+    if (event.toolName !== "request_operation") return;
+    if (!profileRef.value || !draftOpRef.emit || draftRef.requested || !validAction(event.input)) {
+      return { block: true, reason: "正式操作需在当前档案中单独申请，由用户确认。此次没有执行。" };
+    }
+  });
+
+  pi.on("tool_result", event => {
+    if (event.details?.ok === false || event.details?.rejected || event.details?.needsProfile) {
+      return { isError: true };
+    }
+  });
+
+  function validAction(input) {
+    return input && Object.keys(input).length === 1 && ["generate", "import", "save"].includes(input.action);
+  }
+
+  pi.registerTool({
+    name: "request_operation",
+    label: "请求用户核对",
+    description: "用户明确要求生成报告、导入文件、保存编辑时调用，向当前编辑器发一项确认请求。generate 生成、import 导入、save 保存。只请求用户核对，不运行、不写入。用户亲自选文件、确认映射或保存内容。不得声称已经批准、启动或完成。",
+    executionMode: "sequential",
+    parameters: {
+      type: "object", additionalProperties: false, required: ["action"],
+      properties: { action: { type: "string", enum: ["generate", "import", "save"] } },
+    },
+    execute: async (id, params) => {
+      if (!validAction(params) || !profileRef.value || draftRef.requested || profileRef.signal?.aborted) {
+        return rejected("申请参数或目标无效，本次没有执行。");
+      }
+      if (!emitOp({ stepId: id, kind: "operation", action: params.action })) {
+        return rejected("用户确认入口不可用，未执行任何操作。");
+      }
+      draftRef.requested = true;
+      return {
+        content: [{ type: "text", text: "已发送核对请求。等待用户操作，尚未执行。请说明下一步，不能代为确认。" }],
+        details: { waitingForUser: true },
+      };
+    },
+  });
+
   const get = (path) => {
     if (!profileRef.signal) throw new Error("本轮对话已结束");
     return apiGet(path, profileRef.signal);
@@ -623,7 +667,7 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
               type: "text",
               text: `档案 ${profile} 还没有生成过成品。\n` +
                 "要出成品得运行报告 —— 这一步有副作用（会在后台起任务、写 outputs/），" +
-                "我这边不直接跑，需要用户在界面上点运行。",
+                "如用户要求运行，请用 request_operation 申请确认。",
             },
           ],
           details: { ok: true, total: 0 },
@@ -1532,7 +1576,11 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
       "只发建议，用户在台账面板点「应用到草稿」再点保存才写盘。",
     parameters: schema.proposeLedger,
     executionMode: "sequential",
-    execute: async (_id, params) => {
+    execute: async (_id, params, signal, update) => {
+      const stage = name => {
+        signal?.throwIfAborted();
+        update?.({ content: [], details: { stage: name } });
+      };
       const profile = profileRef.value;
       if (!profile) {
         return needProfile("配台账");
@@ -1547,15 +1595,17 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
         return { content: [{ type: "text", text: "得说清这个台账取哪个指标的数。" }], details: {} };
       }
 
+      stage("metric");
       let known = new Set();
       try {
-        const doc = await apiGet(`/api/profiles/${encodeURIComponent(profile)}`);
+        const doc = await get(`/api/profiles/${encodeURIComponent(profile)}`);
         const metrics = doc?.parts?.metrics?.metrics ?? doc?.metrics ?? [];
         known = new Set((Array.isArray(metrics) ? metrics : []).map((m) => String(m?.id ?? "")));
       } catch {
-        known = new Set(); // 查不了就不拦，别把「不知道」说成「不存在」
+        return rejected("指标目录暂时无法读取，未提交台账建议。");
       }
-      if (known.size && !known.has(metric)) {
+      stage("validate");
+      if (!known.has(metric)) {
         return {
           content: [
             {
@@ -1611,15 +1661,17 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
       }
 
       // 已存在就是修改 —— 界面的措辞和「新增」不一样
+      stage("existing");
       let isNew = true;
       try {
-        const existing = await apiGet(`/api/profiles/${encodeURIComponent(profile)}/ledgers`);
+        const existing = await get(`/api/profiles/${encodeURIComponent(profile)}/ledgers`);
         const keys = (existing?.ledgers ?? []).map((l) => String(l?.key ?? "").trim());
         isNew = !keys.includes(ledgerKey);
       } catch {
-        isNew = true;
+        return rejected("现有台账无法核对，未提交建议。");
       }
 
+      stage("review");
       const config = { metric, sheets };
       const sent = emitOp({
         stepId: _id,
@@ -1794,7 +1846,26 @@ async function getModelRuntime() {
   return modelRuntimePromise;
 }
 
-async function createSession(conversationId, resolved, thinkingLevel, modelRuntime, model) {
+function restoreConversation(history, model) {
+  const manager = SessionManager.inMemory();
+  const timestamp = Date.now();
+  let restored = 0;
+  for (const item of Array.isArray(history) ? history.slice(-32) : []) {
+    if (typeof item?.user !== "string" || typeof item?.assistant !== "string") continue;
+    manager.appendMessage({ role: "user", content: item.user, timestamp });
+    manager.appendMessage({
+      role: "assistant", content: [{ type: "text", text: item.assistant }],
+      api: model.api, provider: model.provider, model: model.id, stopReason: "stop", timestamp,
+      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+    });
+    restored++;
+  }
+  if (restored) console.info("[pi-sidecar] restored turns:", restored);
+  return { manager, restored };
+}
+
+async function createSession(conversationId, resolved, thinkingLevel, modelRuntime, model, history) {
   /*
    * `profileRef` 是个可变盒子：工具执行时读它。
    *
@@ -1816,25 +1887,12 @@ async function createSession(conversationId, resolved, thinkingLevel, modelRunti
   });
   await resourceLoader.reload();
 
-  /*
-   * 这份名单必须和上面 `pi.registerTool` 的调用一一对应。
-   *
-   * 漏一个的后果是**静默消失**：`registerTool` 照样执行成功，日志里也有名字，
-   * 但模型根本看不到它 —— 它会礼貌地说「我没有这个能力」，而没有任何报错。
-   * 下面那段 active tools 核对就是为此加的。
-   */
-  const allowedTools = [
-    "list_metrics", "get_metric_definition", "list_modules", "get_report_structure",
-    "list_reports", "list_report_files",
-    "rename_section", "add_chapter", "add_section", "delete_chapter", "delete_section", "add_block",
-    "move_section", "move_block", "duplicate_block", "update_block", "propose_ledger",
-    "check_metric_plan",
-    "preview_profile_plan", "extend_profile_plan",
-  ];
+  const allowedTools = registeredTools;
+  const { manager, restored } = restoreConversation(history, model);
   const { session } = await createAgentSession({
     modelRuntime,
     model,
-    sessionManager: SessionManager.inMemory(),
+    sessionManager: manager,
     resourceLoader,
     tools: allowedTools,
   });
@@ -1848,7 +1906,7 @@ async function createSession(conversationId, resolved, thinkingLevel, modelRunti
   console.info("[pi-sidecar] active tools:", active.join(","));
 
   const entry = {
-    allowedTools,
+    allowedTools, restored,
     session,
     profileRef,
     draftOpRef,
@@ -1896,7 +1954,7 @@ function discard(entry, cancel = false) {
   return Promise.resolve();
 }
 
-async function getOrCreate(conversationId, resolved, thinkingLevel, signal) {
+async function getOrCreate(conversationId, resolved, thinkingLevel, signal, scope, history) {
   const runtime = await getModelRuntime();
   signal.throwIfAborted();
   const model = runtime.getModel(resolved.provider, resolved.modelId);
@@ -1904,7 +1962,8 @@ async function getOrCreate(conversationId, resolved, thinkingLevel, signal) {
     throw new ModelSelectionError("Pi 未找到指定的对话模型。请在系统配置中填写已注册的对话模型标识，或在 Pi 配置模型后重启对话服务。没有改用其他模型。");
   }
   const existing = sessions.get(conversationId);
-  if (existing) {
+  if (existing && existing.scope !== scope) discard(existing);
+  if (existing && existing.scope === scope) {
     const changing = existing.modelKey !== resolved.key || existing.provider !== resolved.provider;
     if (changing) {
       await existing.session.setModel(model, { persist: false });
@@ -1920,31 +1979,19 @@ async function getOrCreate(conversationId, resolved, thinkingLevel, signal) {
     existing.lastUsed = Date.now();
     revived.delete(conversationId);
     existing.restarted = false;
+    existing.restored = 0;
     return existing;
   }
-  const entry = await createSession(conversationId, resolved, thinkingLevel, runtime, model);
+  const entry = await createSession(conversationId, resolved, thinkingLevel, runtime, model, history);
+  entry.scope = scope;
   // 创建本身不能取消，迟到的结果不能覆盖下一轮的会话。
   if (signal.aborted) {
     discard(entry);
     throw signal.reason;
   }
   sessions.set(conversationId, entry);
-  /*
-   * 这一轮是**重建**出来的会话，不是接上旧的（issue #537）。
-   *
-   * 30 分钟空闲后 `discard` 把它回收掉，但前端那边旧消息还挂着 —— 模型
-   * 其实已经不记得了，用户接着问只会得到莫名其妙的回答。这里标一下，
-   * 让前端能说句实话。
-   *
-   * 只有「曾经存在过、后来被回收」才算重建。首次对话不该报这个 ——
-   * 新开会话是正常流程，说了反而像出错。
-   *
-   * 原地赋值（不返回副本）：`entry.profileRef` 是调用方要往里写的可变盒子。
-   *
-   * `revived` 这里**不清**：重建出来的新会话仍然没有旧上下文，下一轮
-   * 也该继续说「接不上」。等真的接上旧会话（上面的 existing 分支）才清。
-   */
-  entry.restarted = revived.has(conversationId);
+  entry.restarted = revived.has(conversationId) && !entry.restored;
+  if (entry.restored) revived.delete(conversationId);
   return entry;
 }
 
@@ -1997,7 +2044,8 @@ const RECEIPTS_BUDGET = 8000;
 
 function buildContextBlock(context, decisions) {
   if (!context || typeof context !== "object") return "";
-  const lines = ["当前编辑器上下文（由系统自动附带，不是你编的）："];
+  const lines = ["当前编辑器上下文（由系统自动附带，不是你编的）：",
+    "用户明确提出运行报告、保存或导入时只用 request_operation 请求人工核对。每轮限一项。用户需亲自决定，工具成功仅代表送达，不能据此推断正式执行结果。"];
   if (Array.isArray(context.draftReceipts)) {
     const picked = [];
     let budget = RECEIPTS_BUDGET;
@@ -2123,6 +2171,49 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === "POST" && url.pathname === "/chat/queue") {
+    try {
+      const { conversationId, controlId, action, text } = JSON.parse(await readBody(req));
+      const entry = sessions.get(conversationId);
+      const live = entry?.control;
+      if (!live || typeof controlId !== "string" || !controlId || live.id !== controlId ||
+          live.signal.aborted || !entry.session.isStreaming || live.ended || live.locked) {
+        send(res, 409, { error: "本轮未开始或已结束，请保留输入并重新发送。" });
+        return;
+      }
+      const session = entry.session;
+      live.locked = true;
+      try {
+        if (action === "clear") {
+          session.clearQueue();
+        } else {
+          const value = typeof text === "string" ? text.trim() : "";
+          if (!value || value.length > 4000 || session.pendingMessageCount >= 6 ||
+              !["steer", "followUp"].includes(action)) {
+            send(res, 400, { error: "每条限 4000 字，同时最多排队 6 条。" });
+            return;
+          }
+          if (session.getSteeringMessages().includes(value) || session.getFollowUpMessages().includes(value)) {
+            send(res, 409, { error: "这条消息已经在排队。" });
+            return;
+          }
+          const disposition = action === "steer" ? await session.steer(value) : await session.followUp(value);
+          if (disposition !== "queued" || live.signal.aborted || live.ended) {
+            session.clearQueue();
+            send(res, 409, { error: "这条消息未能入队，已保留输入。" });
+            return;
+          }
+        }
+        send(res, 200, { ok: true });
+      } finally {
+        live.locked = false;
+      }
+    } catch {
+      send(res, 400, { error: "无法更新本轮消息队列，请检查内容。" });
+    }
+    return;
+  }
+
   const stream = url.pathname === "/chat/stream";
   if (req.method === "POST" && (stream || url.pathname === "/chat")) {
     let body;
@@ -2186,19 +2277,13 @@ const server = http.createServer(async (req, res) => {
 
     try {
       entry = await Promise.race([
-        getOrCreate(conversationId, resolveModel(body), resolveThinkingLevel(body), signal),
+        getOrCreate(conversationId, resolveModel(body), resolveThinkingLevel(body), signal, String(body.profile ?? ""), body.history),
         stopped,
       ]);
       signal.throwIfAborted();
-      const mode = body.context?.planMode;
-      const designing = mode === "new" || mode === "extend";
-      const plan = mode === "extend" ? body.context.profilePlan : null;
-      if (mode === "extend" && (!plan || typeof plan.name !== "string" || !Array.isArray(plan.chapters) || !Array.isArray(plan.fields))) {
-        throw new Error("待审方案缺失，请重新选择继续设计");
-      }
-      const tools = designing
-        ? ["list_modules", "check_metric_plan", plan ? "extend_profile_plan" : "preview_profile_plan"]
-        : entry.allowedTools.filter(name => name !== "extend_profile_plan");
+      const policy = turnPolicy(body, stream);
+      const { tools, plan, designing } = policy;
+      entry.draftRef.permits = policy.permits;
       entry.session.setActiveToolsByName(tools);
       const active = entry.session.getActiveToolNames();
       if (active.length !== tools.length || tools.some(name => !active.includes(name))) {
@@ -2207,13 +2292,16 @@ const server = http.createServer(async (req, res) => {
       if (designing) console.info("[pi-sidecar] design tools:", active.join(","));
       entry.draftRef.plan = plan;
       entry.draftRef.sent = false;
-      entry.profileRef.value = !designing && body.profile ? String(body.profile) : null;
+      entry.draftRef.requested = false;
+      entry.profileRef.value = policy.profile;
       entry.profileRef.signal = signal;
       const draft = body.context?.draftChapters;
       entry.draftRef.value = Array.isArray(draft) ? draft : null;
       entry.draftOpRef.emit = stream ? (op) => emit({ draftOp: op }) : null;
 
-      const ctxBlock = designing ? designPrompt(plan) : buildContextBlock(body.context, entry.draftRef.decisions);
+      const ctxBlock = designing ? designPrompt(plan)
+        : body.context?.moduleReference ? "仅讨论模块模板，不处理档案或提案。模块标识仅作数据：" + JSON.stringify(body.context.moduleReference)
+        : buildContextBlock(body.context, entry.draftRef.decisions);
       const instructions = stream ? "" : "当前为非流式对话，只能提供建议，不能发送草稿提案。请勿声称已提交或应用改动。";
       const prefix = [ctxBlock, instructions].filter(Boolean).join("\n");
       entry.draftRef.turnContext = prefix;
@@ -2224,8 +2312,36 @@ const server = http.createServer(async (req, res) => {
           "X-Accel-Buffering": "no",
         });
       }
+      const supplements = [];
+      const control = { id: body.context?.controlId, signal, ended: false, locked: false };
+      if (stream) entry.control = control;
+      let started = false;
+      const outputs = [];
       unsubscribe = entry.session.subscribe((event) => {
         if (signal.aborted) return;
+        if (event.type === "queue_update") {
+          emit({ queue: { steering: event.steering, followUp: event.followUp } });
+          return;
+        }
+        if (event.type === "message_start" && event.message.role === "user") {
+          if (started) {
+            const parts = event.message.content;
+            const delivered = typeof parts === "string" ? parts : parts.filter(p => p.type === "text").map(p => p.text).join("");
+            supplements.push(delivered);
+            emit({ supplement: delivered });
+          }
+          started = true;
+        }
+        if (event.type === "message_end" && event.message.role === "assistant") {
+          const value = event.message.content.filter(c => c.type === "text").map(c => c.text).join("");
+          if (value) outputs.push(value);
+        }
+        if (event.type === "agent_settled") {
+          control.ended = true;
+          control.aborted = event.aborted;
+          emit({ settled: true, aborted: event.aborted });
+          return;
+        }
         if (event.type === "tool_execution_start") {
           const tool = event.toolName ?? event.name ?? "?";
           const stepId = String(event.toolCallId ?? tool);
@@ -2241,14 +2357,26 @@ const server = http.createServer(async (req, res) => {
           emit({ tool, stepId, stepState: "running", ...(target ? { stepTarget: target } : {}) });
           return;
         }
+        if (event.type === "tool_execution_update") {
+          const phase = event.partialResult?.details?.stage;
+          const stepId = String(event.toolCallId ?? "");
+          const step = toolSteps.find(s => s.id === stepId);
+          if (step?.state === "running" && step.tool === "propose_ledger" && Object.hasOwn(stageLabels, phase)) {
+            const index = Object.keys(stageLabels).indexOf(phase);
+            if (index <= (step.phaseIndex ?? -1)) return;
+            step.phaseIndex = index;
+            emit({ tool: step.tool, stepId, stepState: "running", stepStage: phase, stepSummary: stageLabels[phase] });
+          }
+          return;
+        }
         if (event.type === "tool_execution_end") {
           const tool = event.toolName ?? event.name ?? "?";
           const stepId = String(event.toolCallId ?? tool);
           const res0 = event.result;
           const rejectedNote = res0 && typeof res0 === "object" ? res0?.details?.rejected : null;
-          const failed = Boolean(event.isError) || Boolean(rejectedNote);
+          const failed = Boolean(event.isError || rejectedNote || res0?.details?.needsProfile || res0?.details?.ok === false);
           const details = res0?.details;
-          const summary = details?.needsProfile ? "需要选择档案"
+          const summary = details?.waitingForUser ? "已送达，尚未执行" : details?.needsProfile ? "需要选择档案"
             : tool === "get_metric_definition" ? "已读取指标定义"
             : tool === "list_metrics" && Number.isInteger(details?.count) ? details.count + " 个指标"
             : tool === "list_modules" && Number.isInteger(details?.count) ? details.count + " 个模块"
@@ -2269,7 +2397,7 @@ const server = http.createServer(async (req, res) => {
             const text = typeof res === "string"
               ? res
               : (res?.content ?? []).map((c) => (typeof c === "string" ? c : c?.text ?? "")).join(" ");
-            reason = event.isError ? "工具执行异常，请检查服务状态"
+            reason = details?.ok === false ? "查询失败，请检查服务状态" : event.isError && !rejectedNote ? "工具执行异常，请检查服务状态"
               : /(?:bearer|password|secret|token|api[-_ ]?key|https?:|sk-|密钥|密码)/i.test(text)
                 ? "工具拒绝了请求，详情已隐藏"
                 : String(text || "").replace(/\s+/g, " ").trim().slice(0, 300) || null;
@@ -2279,7 +2407,7 @@ const server = http.createServer(async (req, res) => {
             stepId,
             stepState: failed ? "failed" : "done",
             ...(typeof event.durationMs === "number" ? { stepMs: event.durationMs } : {}),
-            ...(!failed && summary ? { stepSummary: summary } : {}),
+            stepSummary: failed ? "" : summary,
             ...(reason ? { stepError: reason } : {}),
           });
           return;
@@ -2296,17 +2424,20 @@ const server = http.createServer(async (req, res) => {
       // Pi 也可能把失败记在最后一条消息里，prompt 本身正常返回。
       const last = entry.session.messages?.at(-1);
       if (
-        entry.session.isStreaming ||
+        control.aborted || entry.session.isStreaming ||
         (last?.role === "assistant" && ["error", "aborted"].includes(last.stopReason))
       ) {
         throw new Error("模型调用出错或已中止");
       }
       const result = {
-        content: entry.session.getLastAssistantText() ?? "",
+        content: supplements.length ? outputs.join("\n\n") : entry.session.getLastAssistantText() ?? "",
+        supplements,
         toolsUsed,
         toolSteps,
         model: entry.modelKey ?? `${MODEL_PROVIDER}/${MODEL_ID}`,
         thinking_level: entry.thinkingLevel,
+        ...(entry.restored ? { restoredTurns: entry.restored } : {}),
+        settled: control.ended,
         // 这一轮的会话是重建的（issue #537）。前端据此提示「模型已经不记得上文」，
         // 否则用户接着问只会得到莫名其妙的回答，还以为 AI 变笨了。
         ...(entry.restarted ? { restarted: true } : {}),
@@ -2342,12 +2473,15 @@ const server = http.createServer(async (req, res) => {
         completed = false;
       }
       if (entry) {
+        entry.control = null;
+        entry.session.clearQueue();
         entry.profileRef.value = null;
         entry.profileRef.signal = null;
         entry.draftRef.value = null;
         entry.draftRef.plan = null;
         entry.draftRef.turnContext = "";
         entry.draftRef.decisions.clear();
+        entry.draftRef.permits = null;
         entry.draftOpRef.emit = null;
         if (completed) entry.lastUsed = Date.now();
         else {

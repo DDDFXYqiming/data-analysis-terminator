@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { DraftSnapshot, OpSource, PendingChange } from "./useDraftOps";
+import { confirmAction } from "./operations";
 import { useDraftOps } from "./useDraftOps";
 import { message, Modal } from "antd";
 import { fetchPreview, fetchProfile, humanError, previewMetric, saveGroupField, saveProfile } from "./api";
@@ -1208,7 +1209,7 @@ export function useEditorStructure(
   };
 
   // 原始配置保留扩展字段。只提交实际编辑过的配置分段。
-  const handleSave = async (): Promise<boolean> => {
+  const handleSave = async (review = false): Promise<boolean> => {
     if (!profile || !dirty || loading || refreshing || saving || chatBusy || draftOps.getPending().length) return false;
     const draftId = draftIdRef.current;
     const isCurrent = () => draftIdRef.current === draftId && profile === currentProfile.current;
@@ -1332,7 +1333,17 @@ export function useEditorStructure(
         }
       }
 
-      await saveProfile(profile, changes);
+      const removals = submittedStructure.removed;
+      const destructive = !!removals && (removals.chapters.length || Object.values(removals.sections).some(ids => ids.length));
+      if (review || destructive || draftOps.receipts.some(r => r.source === "ai" && r.status === "已应用")) {
+        const saved = await confirmAction({
+          kind: "body", profile, revision: full.revision,
+          parts: changes as Record<string, Record<string, unknown>>,
+        }, () => isCurrent() && sameDraft(submitted, snapshot()));
+        if (!saved) return false;
+      } else {
+        await saveProfile(profile, changes);
+      }
       written = true;
       if (!isCurrent()) return false;
       const fresh = await fetchPreview(profile, false, true);

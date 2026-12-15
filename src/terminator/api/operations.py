@@ -1,0 +1,274 @@
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import logging
+import re
+import secrets
+import sqlite3
+import time
+from contextlib import closing
+from pathlib import Path
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+
+from terminator.config.profile import read_profile
+from terminator.config.settings import get_settings
+
+log = logging.getLogger("terminator.api")
+TTL = 300
+OWNER = secrets.token_hex(12)
+TERMINAL = ("done", "failed", "rejected", "expired", "changed", "unknown")
+
+
+class RequestBase(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+    requestId: str = Field(pattern=r"^[a-f0-9]{32}$")
+    profile: str = Field(min_length=1, max_length=128)
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class Generate(RequestBase):
+    kind: Literal["generate"]
+
+
+class ImportRows(RequestBase):
+    kind: Literal["import"]
+    filename: str = Field(min_length=1, max_length=512)
+    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    recreate: bool
+    mapping: dict[str, str]
+
+
+class SaveBody(RequestBase):
+    kind: Literal["body"]
+    parts: dict[Literal["report", "render"], dict[str, Any]] = Field(min_length=1)
+
+
+class SaveLedgers(RequestBase):
+    kind: Literal["ledgers"]
+    ledgers: dict[str, dict[str, Any]]
+
+
+Spec = Annotated[Generate | ImportRows | SaveBody | SaveLedgers, Field(discriminator="kind")]
+adapter = TypeAdapter(Spec)
+
+
+class Rejection(BaseModel):
+    proof: str
+
+
+class Receipt(BaseModel):
+    id: str
+    requestId: str
+    profile: str
+    kind: Literal["generate", "import", "body", "ledgers"]
+    status: Literal["review", "running", "done", "failed", "rejected", "expired", "changed", "unknown"]
+    expiresAt: float
+    revision: str
+    result: dict[str, Any] | None = None
+
+
+class Review(Receipt):
+    proof: str
+    impact: list[str]
+
+
+def digest(data: Any) -> str:
+    try:
+        raw = json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(400, "无法核对操作参数，请检查数据格式") from exc
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def file_digest(upload: UploadFile) -> str:
+    sha = hashlib.sha256()
+    upload.file.seek(0)
+    for part in iter(lambda: upload.file.read(1024 * 1024), b""):
+        sha.update(part)
+    upload.file.seek(0)
+    return sha.hexdigest()
+
+
+def target_for(root: Path, name: str) -> Path:
+    if name in {".", ".."} or re.search(r'[/\:\x00-\x1f]', name) or name.strip() != name:
+        raise HTTPException(400, "档案标识无效")
+    target = root / name
+    if not target.is_dir() or target.resolve() != root.resolve() / name:
+        raise HTTPException(404, "未找到可用档案")
+    return target
+
+
+def impact_of(spec: Spec, target: Path) -> list[str]:
+    cfg = read_profile(str(target))
+    data = cfg.get("data") or {}
+    report = cfg.get("report") or {}
+    render = cfg.get("render") or {}
+    lines = [f"档案　{report.get('title') or spec.profile}（{spec.profile}）"]
+    if isinstance(spec, (Generate, ImportRows)):
+        lines.append(f"索引　{data.get('es_index') or get_settings().es_index}")
+    if isinstance(spec, Generate):
+        lines.append("统计月份　" + str(data.get("target_month") or "不限定"))
+        lines.append("按已保存配置生成一份新报告，可能调用模型并产生费用。")
+    if isinstance(spec, ImportRows):
+        lines += [f"文件　{spec.filename}", f"文件摘要　{spec.sha256[:12]}",
+                  f"列映射　采用 {sum(bool(v) for v in spec.mapping.values())} 列，忽略 {sum(not v for v in spec.mapping.values())} 列",
+                  "将重建索引并替换原有记录，请先确认已有备份。" if spec.recreate else "保留其他记录，按当前档案的记录标识写入或更新。"]
+    if isinstance(spec, SaveLedgers):
+        old = set(render.get("ledgers") or {})
+        lines.append(f"台账　由 {len(old)} 份更新为 {len(spec.ledgers)} 份")
+        if old - spec.ledgers.keys():
+            lines.append("将移除　" + "、".join(sorted(old - spec.ledgers.keys())))
+    if isinstance(spec, SaveBody):
+        new = spec.parts.get("report", report)
+        def nodes(r):
+            return {str(item["id"]): item.get("title") or str(item["id"])
+                    for chapter in r.get("chapters", [])
+                    for item in [chapter, *chapter.get("sections", [])]}
+        try:
+            before, after = nodes(report), nodes(new)
+        except (TypeError, KeyError, AttributeError) as exc:
+            raise HTTPException(400, "章节配置格式错误，请修正后再提交") from exc
+        lines.append("将覆盖　" + "、".join("正文结构" if k == "report" else "排版配置" for k in spec.parts))
+        if before.keys() - after.keys():
+            lines.append("将移除　" + "、".join(str(before[k]) for k in before if k not in after))
+        if after.keys() - before.keys():
+            lines.append("将新增　" + "、".join(str(after[k]) for k in after if k not in before))
+        for k in before.keys() & after.keys():
+            if before[k] != after[k]:
+                lines.append(f"改名　{before[k]} → {after[k]}")
+    return lines
+
+class Operations:
+    def __init__(self, path: Path):
+        self.path = path
+
+    def connect(self):
+        self.path.parent.mkdir(exist_ok=True, parents=True)
+        db = sqlite3.connect(self.path, timeout=8)
+        db.row_factory = sqlite3.Row
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS actions (
+              id TEXT PRIMARY KEY, request_id TEXT UNIQUE NOT NULL, kind TEXT NOT NULL,
+              profile TEXT NOT NULL, revision TEXT NOT NULL, params TEXT NOT NULL,
+              proof TEXT NOT NULL, status TEXT NOT NULL, expires REAL NOT NULL,
+              owner TEXT NOT NULL, result TEXT
+            )
+        """)
+        return db
+
+    def create(self, spec: Spec, impact: list[str]) -> dict:
+        op = secrets.token_hex(16)
+        proof = secrets.token_urlsafe(32)
+        expires = time.time() + TTL
+        try:
+            with closing(self.connect()) as db, db:
+                db.execute("INSERT INTO actions VALUES(?,?,?,?,?,?,?,'review',?,?,NULL)",
+                           (op, spec.requestId, spec.kind, spec.profile, spec.revision,
+                            digest(spec.model_dump()), digest(proof), expires, OWNER))
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(409, "此请求已登记，请先核对原操作状态") from exc
+        log.info("operation=%s request=%s action=%s revision=%.12s state=review", op, spec.requestId, spec.kind, spec.revision)
+        return {**self.read(op), "proof": proof, "impact": impact}
+
+    def row(self, op: str) -> sqlite3.Row:
+        with closing(self.connect()) as db, db:
+            record = db.execute("SELECT * FROM actions WHERE id=?", (op,)).fetchone()
+        if record is None:
+            raise HTTPException(404, "未找到操作记录，请核对档案与历史记录，切勿重复提交")
+        return record
+
+    def read(self, op: str) -> dict:
+        row = self.row(op)
+        if row["status"] == "review" and row["expires"] <= time.time():
+            self.change(op, "expired")
+            row = self.row(op)
+        status = row["status"]
+        if status == "running" and row["owner"] != OWNER:
+            status = "unknown"
+        return {"id": op, "requestId": row["request_id"], "profile": row["profile"],
+                "kind": row["kind"], "revision": row["revision"], "status": status,
+                "expiresAt": row["expires"], "result": json.loads(row["result"]) if row["result"] else None}
+
+    def change(self, op: str, status: str, result: dict | None = None, previous: str = "review") -> bool:
+        with closing(self.connect()) as db, db:
+            extra = " AND expires>?" if status == "running" else ""
+            args = (status, json.dumps(result) if result is not None else None, OWNER, op, previous)
+            changed = db.execute(
+                "UPDATE actions SET status=?,result=?,owner=? WHERE id=? AND status=?" + extra,
+                args + ((time.time(),) if extra else ()),
+            ).rowcount
+        if changed:
+            log.info("operation=%s state=%s", op, status)
+        return bool(changed)
+
+    def checked(self, op: str, proof: str) -> sqlite3.Row:
+        row = self.row(op)
+        if not hmac.compare_digest(row["proof"], digest(proof)):
+            raise HTTPException(403, "无法核对确认凭据，请重新审阅")
+        return row
+
+    def reject(self, op: str, body: Rejection) -> dict:
+        self.checked(op, body.proof)
+        self.change(op, "rejected")
+        return self.read(op)
+
+    def confirm(self, op: str, proof: str, request: str, file: UploadFile | None,
+                prepare, execute) -> dict:
+        row = self.checked(op, proof)
+        try:
+            spec = adapter.validate_json(request)
+            same = hmac.compare_digest(row["params"], digest(spec.model_dump()))
+            if not same or isinstance(spec, ImportRows) != (file is not None):
+                raise HTTPException(409, "操作参数已变化，原确认失效，请重新审阅")
+            if row["status"] != "review":
+                return self.read(op)
+            if row["expires"] <= time.time():
+                return self.read(op)
+            if isinstance(spec, ImportRows):
+                if file.filename != spec.filename or file_digest(file) != spec.sha256:
+                    raise HTTPException(409, "文件与预检时不一致，请重新选择")
+            prepare(spec, file)
+        except (ValidationError, HTTPException) as exc:
+            self.change(op, "changed")
+            if isinstance(exc, ValidationError):
+                raise HTTPException(400, "执行参数无效，请重新审阅") from exc
+            raise
+        job = {"jobId": op[:12]} if isinstance(spec, Generate) else None
+        if not self.change(op, "running", job):
+            return self.read(op)
+        try:
+            result = execute(spec, file, op)
+        except Exception:
+            self.change(op, "failed", job, "running")
+            raise
+        if not job:
+            self.change(op, "done", {k: v for k, v in result.items() if k != "conversionIssues"}, "running")
+            return {**self.read(op), "result": result}
+        return self.read(op)
+
+    def router(self, prepare, execute):
+        router = APIRouter(prefix="/api/operations")
+
+        @router.post("/review", response_model=Review)
+        def review(spec: Spec):
+            target = prepare(spec, None)
+            return self.create(spec, impact_of(spec, target))
+
+        @router.get("/{op}", response_model=Receipt)
+        def receipt(op: str):
+            return self.read(op)
+
+        @router.post("/{op}/reject", response_model=Receipt)
+        def reject(op: str, body: Rejection):
+            return self.reject(op, body)
+
+        @router.post("/{op}/confirm", response_model=Receipt)
+        def confirm(op: str, proof: str = Form(...), request: str = Form(...), file: UploadFile | None = File(None)):
+            return self.confirm(op, proof, request, file, prepare, execute)
+
+        return router

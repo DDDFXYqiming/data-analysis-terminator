@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Button, Modal, Upload, message } from "antd";
 import { InboxOutlined } from "@ant-design/icons";
 import type { UploadFile } from "antd";
-import { importProfileData, readImportHeaders, saveFieldAliases } from "../api";
+import { confirmAction } from "../operations";
+import { readImportHeaders, saveFieldAliases } from "../api";
 import type { DataImported, HeaderPreview } from "../api";
 
 const importLimitMB = 100;
@@ -43,6 +44,10 @@ export default function ImportDataModal({
     setSaving(true);
     try {
       const out = await saveFieldAliases(profile, Object.fromEntries(changed));
+      if (file) {
+        const head = await readImportHeaders(profile, file);
+        setPreview(head);
+      }
       message.success(`已存 ${out.changed.length} 条映射到档案`);
     } catch (err) {
       message.error(err instanceof Error ? err.message : String(err));
@@ -101,7 +106,7 @@ export default function ImportDataModal({
   }
   const missing = mapping?.required.filter((field) => !claimed.has(field)) ?? [];
   const problems = (preview?.check?.problems ?? []).filter((item) => item.kind !== "missing_required");
-  const canImport = file && preview && !reading && !saving && !busy &&
+  const canImport = file && preview && !result && !reading && !saving && !busy &&
     !missing.length && !duplicates.size && !problems.some((item) => item.severity === "blocking");
 
   const submit = async () => {
@@ -111,10 +116,13 @@ export default function ImportDataModal({
     setError("");
     setResult(null);
     try {
-      const stats = await importProfileData(profile, file, {
-        recreate,
-        mapping: overrides,
-      });
+      const version = headerRequest.current;
+      const done = await confirmAction({
+        kind: "import", profile, revision: preview.revision, filename: preview.filename,
+        sha256: preview.sha256, recreate, mapping: overrides,
+      }, () => version === headerRequest.current, file);
+      if (!done) return;
+      const stats = { ...done, ok: true, filename: preview.filename } as DataImported;
       setResult(stats);
       if (stats.total === 0) {
         message.warning("导入完成，但一条记录都没读到 —— 检查表头是否与所选字段一致");
@@ -140,10 +148,11 @@ export default function ImportDataModal({
     <Modal
       title={`导入数据到 ${profile}`}
       open
-      onCancel={onClose}
+      onCancel={busy ? undefined : onClose}
+      closable={!busy}
       width={520}
       footer={[
-        <Button key="cancel" onClick={onClose}>
+        <Button key="cancel" disabled={busy} onClick={onClose}>
           关闭
         </Button>,
         <Button

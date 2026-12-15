@@ -5161,3 +5161,45 @@ body {
 .plan-validation ul { margin: 0; padding-left: 18px; overflow-wrap: anywhere; max-height: 160px; overflow: auto; }
 .plan-input-binding { display: flex; gap: 12px; align-items: center; margin-block: 8px; }
 .plan-input-binding .ant-select { flex: 1; min-width: 0; }
+
+.operation-impact {
+  display: grid;
+  gap: 7px;
+  max-height: 52vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.operation-impact small {
+  color: var(--ink-muted, #667085);
+}
+.operation-recovery, .operation-proposal {
+  padding: 9px 12px;
+  background: var(--bg-soft, #f2f5fc);
+  color: var(--ink, #202b44);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.operation-proposal {
+  border-radius: 9px;
+  margin-bottom: 8px;
+}
+.operation-proposal button {
+  margin: 6px 7px 0 0;
+}
+.operation-recovery {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.chat-queue {
+  max-height: 16vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.chat-input-bar {
+  flex-wrap: wrap;
+  gap: 4px;
+}

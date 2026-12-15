@@ -291,6 +291,8 @@ export interface FileCheck {
 }
 
 export interface HeaderPreview {
+  revision: string;
+  sha256: string;
   filename: string;
   headers: string[];
   mapping: HeaderMapping;
@@ -643,6 +645,10 @@ export function chatWithAI(payload: Schemas["ChatRequest"]): Promise<Schemas["Ch
 
 /** 服务端按会话落盘的对话行（issue #536：刷新页面后恢复历史用）。 */
 export type ChatHistoryRow = {
+  referenceLabel?: string;
+  thinkingLevel?: string;
+  supplements?: string[];
+  steps?: {id: string; tool: string; state: "done" | "failed"}[];
   role: "user" | "assistant";
   at?: string;
   text?: string;
@@ -653,8 +659,8 @@ export type ChatHistoryRow = {
   restarted?: boolean;
 };
 
-export async function fetchChatHistory(conversationId: string): Promise<ChatHistoryRow[]> {
-  const res = await fetch(`/api/chat/history?conversationId=${encodeURIComponent(conversationId)}`);
+export async function fetchChatHistory(conversationId: string, profile: string): Promise<ChatHistoryRow[]> {
+  const res = await fetch(`/api/chat/history?conversationId=${encodeURIComponent(conversationId)}&profile=${encodeURIComponent(profile)}`);
   if (!res.ok) throw new Error(`对话历史回读失败（${res.status}）`);
   const data = await res.json();
   return Array.isArray(data?.messages) ? data.messages : [];
@@ -677,6 +683,7 @@ export type ProfilePlan = {
 };
 
 export type DraftOp = { stepId?: string } & (
+  | { kind: "operation"; action: "generate" | "import" | "save" }
   | {
       kind: "profilePlan";
       plan: ProfilePlan;
@@ -784,6 +791,12 @@ export type DraftOp = { stepId?: string } & (
     }
 );
 
+export function changeQueue(conversationId: string, controlId: string, action: "steer" | "followUp" | "clear", text: string) {
+  return jsonFetch<{ok: boolean}>("/api/chat/queue", {
+    method: "POST", body: JSON.stringify({ conversationId, controlId, action, text }),
+  });
+}
+
 export type ToolStep = {
   summary?: string;
   target?: string;
@@ -809,6 +822,9 @@ export async function chatWithAIStream(
     onTool?: (tool: string) => void;
     onToolStep?: (step: ToolStep) => void;
     onDraftOp?: (op: DraftOp) => void;
+    onQueue?: (queue: { steering: string[]; followUp: string[] }) => void;
+    onSupplement?: (text: string) => void;
+    onSettled?: () => void;
     signal?: AbortSignal;
     /** 用户主动取消（不是故障）。上层据此保留已出的内容并标记中断。 */
     onAborted?: () => void;
@@ -880,7 +896,11 @@ export async function chatWithAIStream(
         if (line) {
           try {
             const obj = JSON.parse(line);
-            if (typeof obj.delta === "string") handlers.onDelta?.(obj.delta);
+            if (obj.queue && Array.isArray(obj.queue.steering) && Array.isArray(obj.queue.followUp)) {
+              handlers.onQueue?.(obj.queue);
+            } else if (obj.settled && !obj.done) handlers.onSettled?.();
+            else if (typeof obj.supplement === "string") handlers.onSupplement?.(obj.supplement);
+            else if (typeof obj.delta === "string") handlers.onDelta?.(obj.delta);
             else if (obj.draftOp && typeof obj.draftOp === "object") {
               handlers.onDraftOp?.(obj.draftOp as DraftOp);
             }
