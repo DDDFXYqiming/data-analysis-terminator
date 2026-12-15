@@ -36,10 +36,15 @@ export function maxWidthFor(viewportWidth: number): number {
 export function usePaneWidth(expanded: boolean) {
   const [preference, setPreference] = useState<number>(() => readPreference());
   /**
-   * 拖动中的临时宽度。`null` = 没在拖，用偏好算出来的值。
+   * 拖动中的临时宽度。
    *
-   * 为什么要单开一个 state 而不是直接改 preference：拖动中不能写偏好
-   * （那样窗口变窄时的「临时夹紧」会被误记成用户的选择），但界面得跟手。
+   * #105：拖动预览不走 React state —— 每帧 setState 会让整棵 App 树（上千节点、
+   * 几十个 useState）60fps 全量重渲染，拖动直接卡死。
+   * 改为 `preview()` 直接写 `.app-body` 上的 `--right-pane-w` CSS 变量（右栏宽度、
+   * 缩放坞偏移都从它派生），松手时 `commit()` 一次性落 state + 写偏好。
+   * 这里仍保留一个 state 只在「commit 时确实需要重渲染」用 —— 但拖动过程不碰它。
+   *
+   * `null` = 没在拖，用偏好算出来的值。
    */
   const [live, setLive] = useState<number | null>(null);
   const [viewport, setViewport] = useState<number>(() =>
@@ -60,16 +65,44 @@ export function usePaneWidth(expanded: boolean) {
     ? Math.min(Math.max(live ?? capped, MIN_WIDTH), maxWidthFor(viewport))
     : COLLAPSED_WIDTH;
 
+  /**
+   * #105：拖动预览直接改 CSS 变量，不触发 React 重渲染。
+   * 变量挂在 `.app-body` 上（App.tsx 的 style 里），所有读 `--right-pane-w`
+   * 的地方（`.pane-inspector` 宽度、`.zoom-dock` 偏移）立即跟着变。
+   */
+  const applyPreviewVar = useCallback((next: number) => {
+    if (typeof document === "undefined") return;
+    const body = document.querySelector<HTMLElement>(".app-body");
+    if (body) body.style.setProperty("--right-pane-w", `${next}px`);
+  }, []);
+
   useEffect(() => {
     const onResize = () => setViewport(window.innerWidth);
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
-  /** 拖动中的实时预览。只改显示，不落盘。 */
-  const preview = useCallback((next: number) => setLive(next), []);
-  /** 结束预览，回到偏好（取消或收起时用）。 */
-  const endPreview = useCallback(() => setLive(null), []);
+  /** 拖动中的实时预览。只改 CSS 变量，不落盘，不触发 React 渲染（#105）。 */
+  const preview = useCallback(
+    (next: number) => {
+      const clamped = canSideBySide
+        ? Math.min(Math.max(next, MIN_WIDTH), maxWidthFor(viewport))
+        : next;
+      applyPreviewVar(clamped);
+    },
+    [applyPreviewVar, canSideBySide, viewport],
+  );
+  /**
+   * 结束预览，回到当前 state 算出来的宽度。
+   * 取消（Esc/失焦）或收起时用 —— 把被 preview 改掉的 CSS 变量写回 state 值。
+   */
+  const endPreview = useCallback(() => {
+    const w = canSideBySide
+      ? Math.min(Math.max(live ?? capped, MIN_WIDTH), maxWidthFor(viewport))
+      : COLLAPSED_WIDTH;
+    applyPreviewVar(w);
+    setLive(null);
+  }, [applyPreviewVar, canSideBySide, capped, live, viewport]);
 
   /** 写偏好。只在「用户明确定了这个宽度」时调 —— 拖拽松手、双击复位、方向键。 */
   const commit = useCallback((next: number) => {
