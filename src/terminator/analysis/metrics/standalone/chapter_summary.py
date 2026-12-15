@@ -12,7 +12,7 @@ from terminator.logger import get_logger
 
 logger = get_logger()
 
-_SKIP_KEYS = frozenset({"payload", "id", "buckets", "raw", "debug", "query", "_finding_notice", "_meaning_notice"})
+_SKIP_KEYS = frozenset({"payload", "id", "buckets", "raw", "debug", "query", "_finding_notice", "_column_placeholders"})
 _TEXT_LIMIT = 80
 _NAME_KEYS = ("key", "name", "topic", "label", "theme", "month", "value", "content")
 _NAME_KEYS_NESTED = _NAME_KEYS + ("group", "province", "level2", "problem", "catalog", "outer", "type")

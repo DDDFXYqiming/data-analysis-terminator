@@ -407,8 +407,6 @@ def preview_plan(
         if item is None:
             plan.missing.append(mid)
             continue
-        if metric_uses_llm(item):
-            plan.llm_ids.add(mid)
         inputs = item.get("inputs", {})
         if not isinstance(inputs, dict) or any(
             not isinstance(value, str) or not value.strip()
@@ -421,7 +419,9 @@ def preview_plan(
             if not facts or (facts in saved and saved[facts].get("module") != "topic_facts"):
                 raise ValueError("高频场景试跑需要绑定主题事实指标")
             inputs = {"facts": facts}
-            item = {**item, "inputs": inputs}
+            item = {**item, "inputs": inputs, "meaning_prompt": ""}
+        if metric_uses_llm(item):
+            plan.llm_ids.add(mid)
         plan.metrics.append(item)
         graph.add(mid, *inputs.values())
         pending.extend(inputs.values())
