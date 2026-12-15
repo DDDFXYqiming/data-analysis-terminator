@@ -38,7 +38,10 @@ import {
   message,
 } from "antd";
 import {
+  CheckOutlined,
+  DatabaseOutlined,
   EyeOutlined,
+  ExclamationCircleOutlined,
   HistoryOutlined,
   PlayCircleOutlined,
   ReloadOutlined,
@@ -239,6 +242,16 @@ function App() {
     : chat.busy ? "等待本轮对话结束"
     : running && fieldDraft.dirty ? "报告生成后可保存字段"
     : "";
+  const activePreviewMock = preview ? preview.mock : mockPreview;
+  const saveFailed = !!saveIncomplete && !!incompleteDirty;
+  const saveTitle = editingBusy
+    ? `正在保存${unsavedNames.length ? `：${unsavedNames.join("、")}` : ""}`
+    : saveFailed
+      ? `${tabNames[saveIncomplete!]}保存失败，当前修改仍保留`
+      : changedTabs.length
+        ? `保存${unsavedNames.join("、")}（Ctrl+S）`
+        : "全部改动已保存";
+  const saveLabel = editingBusy ? "保存中…" : saveFailed ? "失败重试" : changedTabs.length ? "保存修改" : "已保存";
   const [approval, setApproval] = useState<Approval | null>(null);
   const [approvalError, setApprovalError] = useState("");
   const [intent, setIntent] = useState<{ action: "generate" | "import" | "save"; conversation: string } | null>(null);
@@ -269,13 +282,13 @@ function App() {
       return result.jobId;
     });
   };
-  const saveCurrent = async (andRun = false, explicit = false) => {
-    if (saveLock.current) return;
-    if (saveBlocked) { message.info(saveBlocked); return; }
+  const saveCurrent = async (andRun = false, explicit = false): Promise<boolean> => {
+    if (saveLock.current) return false;
+    if (saveBlocked) { message.info(saveBlocked); return false; }
     if (!changedTabs.length) {
       if (andRun) await startApproved();
       else message.info("全部改动已保存");
-      return;
+      return true;
     }
     setSaveIncomplete(null);
     saveLock.current = true;
@@ -285,10 +298,10 @@ function App() {
     try {
       for (const key of ["fields", "ledgers", "body"] as const) {
         if (!unsaved[key]) continue;
-        if (!live()) return;
+        if (!live()) return false;
         const save = key === "fields" ? fieldSave.current : key === "ledgers" ? ledgerSave.current : () => handleSave(explicit);
         const ok = await save?.();
-        if (!live()) return;
+        if (!live()) return false;
         if (!ok) {
           if (andRun) cancelConfirm();
           setView("editor");
@@ -296,7 +309,7 @@ function App() {
           setSaveIncomplete(key);
           const completed = saved.length ? `已保存${saved.join("、")}。` : "";
           message.warning(`${completed}请检查${tabNames[key]}，剩余操作已停止${andRun ? "，没有生成报告" : ""}。`);
-          return;
+          return false;
         }
         saved.push(tabNames[key]);
       }
@@ -304,6 +317,7 @@ function App() {
         setCheckAttempt(n => n + 1);
         message.info("已保存。请核对保存后的实际配置，再确认运行。");
       }
+      return true;
     } finally {
       saveLock.current = false;
       setSavingAll(false);
@@ -930,13 +944,36 @@ function App() {
     }
   };
 
-  const toggleTemplate = () => switchTemplateMode(!manual, () => {
+  const applyTemplateMode = (next: boolean) => switchTemplateMode(next, () => {
     setEditing(null);
     setOutputSettingsSignal(0);
-    if (manual && layout.expanded && rightPane !== "chat") onRightTabChange("chat");
+    if (next && layout.expanded && rightPane !== "chat") onRightTabChange("chat");
     else if (!layout.expanded && rightPane !== "inspector-empty") closePanel();
-    setManual(!manual);
+    setManual(next);
   });
+  const toggleTemplate = () => {
+    if (!manual) {
+      applyTemplateMode(true);
+      return;
+    }
+    if (editingBusy) {
+      message.info("正在保存，请稍候再完成编辑");
+      return;
+    }
+    if (!changedTabs.length) {
+      applyTemplateMode(false);
+      return;
+    }
+    Modal.confirm({
+      title: "保存修改并完成编辑？",
+      content: "保存成功后返回展示模式。保存失败会留在编辑模式，当前修改继续保留。",
+      okText: "保存并完成",
+      cancelText: "继续编辑",
+      onOk: async () => {
+        if (await saveCurrent()) applyTemplateMode(false);
+      },
+    });
+  };
 
   const changeProfile = (next: string) => {
     if (editingBusy || refreshing || regrouping || trialBusy) return;
@@ -1019,14 +1056,11 @@ function App() {
               setRenameDraft(profileTitle);
               setRenameOpen(true);
             } },
-          { key: "import", label: fieldDraft.dirty ? "请先保存字段再导入" : "导入数据（Excel / CSV）",
-            icon: <CloudUploadOutlined />, disabled: !profile || editingBusy || refreshing || loading || fieldDraft.dirty,
-            onClick: () => setImportOpen(true) },
           ...(manual || view === "catalog" ? [{ type: "divider" as const },
           { key: "metric", label: "新建指标", icon: <PlusSquareOutlined />,
             disabled: !profile || loading || editingBusy || running, onClick: () => openCreator() }] : []),
         ] }}>
-          <Button ref={profileMenu} size="small">档案 <DownOutlined /></Button>
+          <Button ref={profileMenu} className="toolbar-btn" size="small">档案 <DownOutlined /></Button>
         </Dropdown>
         {/* #13：顶栏只留核心操作（运行报告 + 保存），其余收进「更多」分组菜单 */}
         <Dropdown trigger={["click"]} menu={{ items: [
@@ -1044,43 +1078,74 @@ function App() {
           { key: "history", label: "历史报告（查找以前的文件）", icon: <HistoryOutlined />,
             disabled: loading || !profile, onClick: () => setHistoryOpen(true) },
         ] }}>
-          <Button size="small" disabled={loading} icon={<MoreOutlined />}>更多 <DownOutlined /></Button>
+          <Button className="toolbar-btn" size="small" disabled={loading} icon={<MoreOutlined />}>更多 <DownOutlined /></Button>
         </Dropdown>
         <div className="spacer" />
-        {view === "editor" && (
-          <Button ref={saveButton} className="save-all" size="small"
-            hidden={!manual && !changedTabs.length && !editingBusy} type={saveBlocked ? "default" : "primary"}
-            icon={<SaveOutlined />} loading={editingBusy}
-            title={saveBlocked || (unsavedNames.length ? `保存${unsavedNames.join("、")}（Ctrl+S）` : "全部保存（Ctrl+S）")}
-            onClick={() => void saveCurrent()}>
-            {editingBusy ? "保存中…" : changedTabs.length ? `全部保存（${changedTabs.length}）` : "全部保存"}
-          </Button>
-        )}
-        {view === "editor" && (
-          <Button className="import-shortcut" size="small" icon={<CloudUploadOutlined />}
-            disabled={!profile || editingBusy || refreshing || loading || fieldDraft.dirty}
-            onClick={() => setImportOpen(true)}>导入数据</Button>
-        )}
-        {/* #59：用示例数据预览 —— 打开后 preview 请求带 mock=true，不碰 ES。 */}
-        <label className="mock-preview-toggle" title="打开后画布用示例数据，不查询 Elasticsearch，适合数据源没准备好时先看版式">
-          <input
-            type="checkbox"
-            aria-label="用示例数据预览"
-            checked={mockPreview}
-            onChange={(e) => setMockPreview(e.target.checked)}
-          />
-          示例数据预览
-        </label>
-        <Button size="small" icon={<PlayCircleOutlined />} disabled={!profile || running || editingBusy || loading || refreshing || regrouping}
-          onClick={handleRun}>生成报告</Button>
-        {view === "editor" && <>
-          <Button size="small" className="template-switch" aria-pressed={manual} disabled={editingBusy || loading}
-            onClick={toggleTemplate}>{manual ? "完成编辑" : "编辑模板"}</Button>
-          <Button size="small" className="chat-switch" aria-expanded={layout.right === "chat"}
-            icon={<MessageOutlined />} onClick={() => layout.right === "chat" ? closePanel() : onRightTabChange("chat")}>
-            AI 对话{chat.busy && " ···"}
-          </Button>
-        </>}
+        <div className="toolbar-actions">
+          <div className="toolbar-cluster">
+            <Dropdown
+              trigger={["click"]}
+              overlayClassName="data-source-menu"
+              menu={{
+                selectedKeys: [activePreviewMock ? "sample" : "real"],
+                items: [
+                  { key: "import", label: fieldDraft.dirty ? "请先保存字段再导入" : "导入数据",
+                    icon: <CloudUploadOutlined />,
+                    disabled: !profile || editingBusy || refreshing || loading || fieldDraft.dirty,
+                    onClick: () => setImportOpen(true) },
+                  { type: "divider" },
+                  { type: "group", label: "画布预览来源" },
+                  { key: "real", label: <span className="data-source-option"><span>真实数据</span>{!activePreviewMock && <CheckOutlined />}</span>,
+                    disabled: !profile || loading || refreshing || editingBusy || regrouping,
+                    onClick: () => setMockPreview(false) },
+                  { key: "sample", label: <span className="data-source-option"><span>示例数据</span>{activePreviewMock && <CheckOutlined />}</span>,
+                    disabled: !profile || loading || refreshing || editingBusy || regrouping,
+                    onClick: () => setMockPreview(true) },
+                  { type: "divider" },
+                  { key: "note", label: <span className="data-source-note">仅影响画布预览</span>, disabled: true },
+                ],
+              }}
+            >
+              <Button className="toolbar-btn data-source-trigger" size="small"
+                disabled={!profile || loading || refreshing || editingBusy || regrouping}
+                icon={<DatabaseOutlined />}>
+                {activePreviewMock ? "示例数据" : "数据"} <DownOutlined />
+              </Button>
+            </Dropdown>
+            <Button className="toolbar-btn" size="small" icon={<PlayCircleOutlined />}
+              disabled={!profile || running || editingBusy || loading || refreshing || regrouping}
+              onClick={handleRun}>生成报告</Button>
+          </div>
+          <span className="toolbar-separator" aria-hidden="true" />
+          <div className="toolbar-cluster">
+            {view === "editor" && (editingBusy || saveFailed || changedTabs.length ? (
+              <Tooltip title={saveBlocked || saveTitle}>
+                <Button ref={saveButton}
+                  className={`toolbar-btn save-action ${editingBusy ? "is-saving" : saveFailed ? "is-error" : "is-dirty"}`}
+                  size="small" disabled={!!saveBlocked}
+                  icon={saveFailed ? <ExclamationCircleOutlined /> : <SaveOutlined />}
+                  onClick={() => void saveCurrent()}>
+                  {saveLabel}
+                </Button>
+              </Tooltip>
+            ) : (
+              <span className="save-state is-saved" role="status" title={saveTitle}>
+                <CheckOutlined /> 已保存
+              </span>
+            ))}
+            {view === "editor" && <>
+              <Button className={`toolbar-btn template-switch${manual ? " is-active" : ""}`} size="small"
+                aria-pressed={manual} disabled={editingBusy || loading} onClick={toggleTemplate}>
+                {manual ? "完成编辑" : "编辑模板"}
+              </Button>
+              <Button className={`toolbar-btn chat-switch${layout.right === "chat" ? " is-active" : ""}`} size="small"
+                aria-expanded={layout.right === "chat"} icon={<MessageOutlined />}
+                onClick={() => layout.right === "chat" ? closePanel() : onRightTabChange("chat")}>
+                AI 对话{chat.busy && <span className="chat-busy-dot" aria-hidden="true" />}
+              </Button>
+            </>}
+          </div>
+        </div>
       </div>
       {saveIncomplete && incompleteDirty && (
         <div className="report-status" role="status">
