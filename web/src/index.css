@@ -5347,3 +5347,21 @@ body {
   flex-wrap: wrap;
   gap: 4px;
 }
+
+/* #59：顶栏「示例数据预览」开关 —— 跟顶栏的小按钮等高 */
+.mock-preview-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  cursor: pointer;
+  padding: 0 2px;
+  user-select: none;
+}
+
+.mock-preview-toggle input {
+  margin: 0;
+  cursor: pointer;
+}

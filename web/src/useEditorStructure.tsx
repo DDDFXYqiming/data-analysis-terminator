@@ -112,7 +112,7 @@ export function useEditorStructure(
   chatBusy: boolean,
   conversation: string,
 ) {
-  const { profile, currentProfile, preview, setPreview, loading, metricDefs, applyProfileMetrics, clearMetrics } = source;
+  const { profile, currentProfile, preview, setPreview, loading, metricDefs, applyProfileMetrics, clearMetrics, mockPreview } = source;
   const { activeSection, selected, dispatch, selectBlock } = selection;
   const { running, resetRunState } = run;
   const [saving, setSaving] = useState(false);
@@ -1346,7 +1346,7 @@ export function useEditorStructure(
       }
       written = true;
       if (!isCurrent()) return false;
-      const fresh = await fetchPreview(profile, false, true);
+      const fresh = await fetchPreview(profile, false, !mockPreview, mockPreview);
       if (!isCurrent()) return false;
       setPreview(fresh);
       commitWritten(submitted);
@@ -1412,7 +1412,7 @@ export function useEditorStructure(
       setLocalBlocks({});
       clearMetrics();
       message.success("共享指标分组已保存");
-      const [full, fresh] = await Promise.all([fetchProfile(profile), fetchPreview(profile, false, true)]);
+      const [full, fresh] = await Promise.all([fetchProfile(profile), fetchPreview(profile, false, !mockPreview, mockPreview)]);
       if (profile !== currentProfile.current) return;
       applyProfileMetrics(full);
       setPreview(fresh);
@@ -1562,7 +1562,7 @@ export function useEditorStructure(
     setTrialRef(null);
     setRefreshing(true);
     try {
-      const fresh = await fetchPreview(profile, force);
+      const fresh = await fetchPreview(profile, force, false, mockPreview);
       if (profile !== currentProfile.current) return false;
       setPreview(fresh);
       if (force && fresh.mock === false) {
@@ -1585,8 +1585,9 @@ export function useEditorStructure(
       if (!dirty && !fresh.chapters.some((c) => c.sections.some((s) => s.id === activeSection))) {
         dispatch({ type: "profile", first: fresh.chapters.flatMap((c) => c.sections)[0]?.id ?? "" });
       }
-      if (force && fresh.mock) message.warning("取数失败，当前显示示例数据");
-      else message.success(force ? "已重新读取画布数据" : "已重新读取报告配置");
+      /* #59：开关开着时 mock 是用户自己要的，不能报「取数失败」。 */
+      if (force && fresh.mock && !mockPreview) message.warning("取数失败，当前显示示例数据");
+      else message.success(force ? (mockPreview ? "已按示例数据重新取数" : "已重新读取画布数据") : "已重新读取报告配置");
       return true;
     } catch (e: any) {
       message.error(`预览失败：${e.message}`);

@@ -123,6 +123,18 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
   }, []);
 
   const [reloadTick, setReloadTick] = useState(0);
+  /*
+   * #59：顶栏「用示例数据预览」开关。打开时 preview 请求带 mock=true ——
+   * 后端整份返回示例数据，不碰 ES；状态落 localStorage，刷新后还在。
+   */
+  const [mockPreview, setMockPreviewState] = useState<boolean>(() => {
+    try { return localStorage.getItem("dat.mockPreview") === "1"; } catch { return false; }
+  });
+  const setMockPreview = (on: boolean) => {
+    setMockPreviewState(on);
+    try { localStorage.setItem("dat.mockPreview", on ? "1" : "0"); } catch { /* ignore */ }
+    setReloadTick((t) => t + 1);
+  };
 
   useEffect(() => {
     if (!profile) return;
@@ -134,7 +146,7 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
       dispatch({ type: "fieldsError" });
       message.warning("未能加载指标定义，暂时无法浏览候选");
     });
-    fetchPreview(profile, false, true).then((data) => {
+    fetchPreview(profile, false, !mockPreview, mockPreview).then((data) => {
       if (cancelled) return;
       dispatch({ type: "loadError", message: null });
       dispatch({ type: "preview", value: data });
@@ -146,10 +158,11 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
       if (!cancelled) dispatch({ type: "loaded" });
     });
     return () => { cancelled = true; };
-  }, [profile, select, reloadTick]);
+  }, [profile, select, reloadTick, mockPreview]);
 
   return {
     ...state, profiles, setProfiles, currentProfile, modules, moduleStatus,
+    mockPreview, setMockPreview,
     retryModules: () => setModuleAttempt(n => n + 1),
     retryLoad: () => setReloadTick((tick) => tick + 1),
     setPreview: (value: SetStateAction<State["preview"]>) => dispatch({ type: "preview", value }),

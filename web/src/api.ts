@@ -54,18 +54,25 @@ export function fetchProfiles(): Promise<Schemas["ProfilesResponse"]> {
   return jsonFetch("/api/profiles");
 }
 
-/** 结构模式只读配置，sample=true 的块含版式示意。主动取数使用默认模式。 */
+/**
+ * 结构模式只读配置，sample=true 的块含版式示意。主动取数使用默认模式。
+ *
+ * #59：`mock=true` 是「用示例数据预览」开关 —— 整份响应用示例数据，不碰 ES。
+ * 与 structure 互斥时 mock 优先（后端 `structure_only = structure and not mock`）。
+ */
 export function fetchPreview(
   profile: string,
   refresh = false,
   structure = false,
+  mock = false,
 ): Promise<ReportPreview> {
   const query = new URLSearchParams({ profile });
   if (refresh) query.set("refresh", "true");
   if (structure) query.set("structure", "true");
+  if (mock) query.set("mock", "true");
   return jsonFetch(
     `/api/reports/preview?${query}`,
-    refresh || structure ? { cache: "no-store" } : undefined,
+    refresh || structure || mock ? { cache: "no-store" } : undefined,
   );
 }
 
