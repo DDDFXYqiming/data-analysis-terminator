@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.sidecar_policy import active_tools
+
 ROOT = Path(__file__).resolve().parents[1]
 SERVER = ROOT / "tools" / "pi-sidecar" / "server.mjs"
 
@@ -34,10 +36,10 @@ def test_update_block_is_registered():
 
 def test_update_block_is_whitelisted():
     """白名单漏一个 = 模型看不见它，且没有任何报错。"""
-    src = _source()
-    match = re.search(r"const allowedTools = \[(.*?)\];", src, re.S)
-    assert match
-    assert '"update_block"' in match.group(1)
+    tools = active_tools()
+    assert "update_block" in tools["registered"] and "update_block" in tools["edit"]
+    for mode in ("read", "none", "reference", "design", "extend"):
+        assert "update_block" not in tools[mode]
 
 
 # ------------------------------------------------------------------ schema
@@ -77,7 +79,6 @@ def test_block_index_is_documented_as_1_based():
 
 def test_metric_change_clears_data():
     """换指标必须清 `data`，否则旧数值会配新字段名。"""
-    src = _source()
     # 前端那条路径
     front = (ROOT / "web" / "src" / "useEditorStructure.tsx").read_text(encoding="utf-8")
     assert "metricChanged ? { data: null, sample: false }" in front or (
