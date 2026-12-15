@@ -2010,6 +2010,12 @@ export interface components {
             LLM_TIMEOUT_SECONDS?: number | null;
             /** Llm Api Key */
             LLM_API_KEY?: string | null;
+            /** Es Url */
+            ES_URL?: string | null;
+            /** Es Index */
+            ES_INDEX?: string | null;
+            /** Es Verify Certs */
+            ES_VERIFY_CERTS?: boolean | null;
         } & {
             [key: string]: unknown;
         };

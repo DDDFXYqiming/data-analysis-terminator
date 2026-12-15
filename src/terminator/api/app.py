@@ -838,6 +838,10 @@ class SettingsEffectiveModel(BaseModel):
     LLM_MODEL: str | None = None
     LLM_TIMEOUT_SECONDS: float | None = None
     LLM_API_KEY: str | None = None
+    # #65：ES 的实际生效值（地址 / 默认索引 / 是否校验证书）
+    ES_URL: str | None = None
+    ES_INDEX: str | None = None
+    ES_VERIFY_CERTS: bool | None = None
 
 
 class SettingsResponse(BaseModel):
@@ -2617,6 +2621,11 @@ def create_app() -> FastAPI:
                 "LLM_API_KEY": (
                     f"***（{len(live.llm_api_key)} 字符）" if live.llm_api_key else None
                 ),
+                # #65：ES 的实际生效值。.env 里可能没写（靠进程环境变量提供），输入框会全空，
+                # 用户以为数据源没配 —— 把当前进程真正连的地址/索引带回来给人看。
+                "ES_URL": yaml_io.safe_endpoint(live.es_url),
+                "ES_INDEX": live.es_index,
+                "ES_VERIFY_CERTS": live.es_verify_certs,
             },
         }
 

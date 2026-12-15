@@ -315,6 +315,23 @@ export default function SettingsForm() {
         return (
         <div className="settings-group" key={g.key}>
           <div className="settings-group-label">{g.label}</div>
+          {/* #65：.env 可以是空的（靠进程环境变量提供），输入框全空会被误以为没配。
+              把当前进程真正在用的值摆出来。 */}
+          {g.key === "es" && payload.effective && (() => {
+            const eff = payload.effective as Record<string, unknown>;
+            const url = String(eff.ES_URL ?? "").trim();
+            const idx = String(eff.ES_INDEX ?? "").trim();
+            const verify = eff.ES_VERIFY_CERTS;
+            if (!url && !idx) return null;
+            return (
+              <div className="settings-effective" role="status">
+                <span className="settings-effective-tag">当前生效</span>
+                <code>{url || "（未设置）"}</code>
+                {idx && <code>{idx}</code>}
+                {verify === false && <span className="settings-effective-note">不校验 HTTPS 证书</span>}
+              </div>
+            );
+          })()}
           {basic.map(renderRow)}
           {advanced.length > 0 && (
             <button
