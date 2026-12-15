@@ -1,6 +1,6 @@
 # DAT 报告服务接入规范
 
-**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.20　｜　适用版本 v1.6.149　｜　2026-12-16　｜　[下载 Word 版](integration.docx)
+**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.21　｜　适用版本 v1.6.151　｜　2026-12-16　｜　[下载 Word 版](integration.docx)
 
 ## 文档变更记录
 
@@ -27,6 +27,7 @@
 | 19 | 增加操作确认、状态查询、对话补充与恢复，共 48 个 HTTP 操作 | V1.18 | 2026-12-15 | DAT 项目组 |
 | 20 | 凭据校验、导入选项与回填，共 49 个 HTTP 操作 | V1.19 | 2026-12-15 | DAT 项目组 |
 | 21 | 对话发送前校验严格选模协议，保留完整服务商和模型标识 | V1.20 | 2026-12-16 | DAT 项目组 |
+| 22 | 对话回执明确试跑摘要是否经服务端核验并随历史保留 | V1.21 | 2026-12-16 | DAT 项目组 |
 
 **目录**　[1 概述](#1-概述) · [2 接入流程](#2-接入流程) · [3 报告交付](#3-报告交付) · [4 数据和档案](#4-数据和档案) · [5 指标和台账](#5-指标和台账) · [6 对话](#6-对话) · [7 运维接口](#7-运维接口) · [8 异常处理与验收](#8-异常处理与验收)
 
@@ -628,7 +629,7 @@ curl -fsS -F 'file=@sales.xlsx' \
 
 `POST /api/chat` 返回单个 JSON 对象，`POST /api/chat/stream` 返回 `application/x-ndjson`。两者均需部署对话服务，使用相同请求结构。
 
-`GET /api/chat/history` 按必填查询参数 `conversationId` 读取记录。标识限 1 至 120 个英文字母、数字、点、下划线或短横线。响应含 `conversationId` 和 `messages[]`。用户消息读 `text`，助手回复读 `content`，两者均含 `role` 和 `at`。无记录时返回空数组，无效标识返回 400。
+`GET /api/chat/history` 按必填查询参数 `conversationId` 读取记录。标识限 1 至 120 个英文字母、数字、点、下划线或短横线。响应含 `conversationId` 和 `messages[]`。用户消息读 `text`，助手回复读 `content`，两者均含 `role` 和 `at`。助手消息可带 `trialReceipt`，其 `status` 为 `attached` 或 `not_attached`；`not_attached` 时 `reason` 可为 `expired`、`stale`、`mismatch` 或 `invalid`。回执不含试跑标识或统计明细。无记录时返回空数组，无效标识返回 400。
 
 | 父元素 | 元素名称 | 类型 | 必选 | 参数说明 | 示例 |
 |---|---|---|---|---|---|
@@ -728,6 +729,8 @@ sequenceDiagram
 设计新报告时，在 `context` 中设置 `planMode` 为 `new`，省略 `profile`。要继续补充，在 `planMode` 填 `extend`，并用 `profilePlan` 传入用户刚审阅的完整方案（见 4.2.1）。只传设计配置，勿附数据行、凭据或正式报告。服务端合并新增项并预检，仍用 `profilePlan` 提案返回完整候选方案。收到后核对会话与原草稿是否仍一致。用户可保留原方案或采纳补充，采纳后仍需手动确认创建。
 
 用户选择引用后，只在本轮传 `context.trialId` 和对应的 `context.blockMetric`。服务端核对会话、档案、指标和配置版本。引用失效时请重新试跑。模型只收到统计范围、命中记录数、分组覆盖情况和可确认的首项，不附明细。分组截断时只能报告返回组数，不能推断全部组数。追问不触发取数。
+
+`POST /api/chat` 的响应和 `POST /api/chat/stream` 的 `done` 事件仅在请求携带 `trialId` 时返回 `trialReceipt`。`status` 为 `attached` 表示本轮实际附加经核验的摘要；`not_attached` 表示未附加，`reason` 可为 `expired`、`stale`、`mismatch` 或 `invalid`。未携带 `trialId` 不返回该字段。客户端应在收到该回执前显示待核验，不将请求失败或中断标为已附。
 
 context.draftReceipts 可传最近 30 条操作回执。每条含 id、kind、targetId、source（ai 或 manual）、status（待审、已应用、已拒绝、已撤销、已保存或无变化），可带 title。以当前草稿的对象 ID 为准，不按同名推断来源。
 

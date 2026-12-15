@@ -1031,6 +1031,10 @@ export interface components {
             model_fallback?: boolean;
             /** Requested Model */
             requested_model?: string | null;
+            /** Trialreceipt */
+            trialReceipt?: {
+                [key: string]: string;
+            };
         };
         /**
          * ConnectionTest

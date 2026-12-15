@@ -612,16 +612,22 @@ def _chat_payload(req: ChatRequest) -> dict[str, Any]:
             )
         if "llm_model" in live.model_fields_set:
             chat_model = live.llm_model.strip()
-    return {
+    resolved_context, trial_receipt = trial_context.resolve_with_receipt(
+        req.profile, req.conversationId, req.context, PROFILES_DIR, live
+    )
+    payload = {
         "conversationId": req.conversationId,
         "text": req.text,
         "history": history,
         "profile": req.profile,
-        "context": trial_context.resolve(req.profile, req.conversationId, req.context, PROFILES_DIR, live),
+        "context": resolved_context,
         "model": chat_model or None,
         "thinkingLevel": live.llm_reasoning_effort or None,
         "timeoutSeconds": float(live.llm_timeout_seconds or 120),
     }
+    if trial_receipt is not None:
+        payload["trialReceipt"] = trial_receipt
+    return payload
 
 
 def _require_strict_model_selection(payload: dict[str, Any]) -> None:
@@ -2038,6 +2044,7 @@ def create_app() -> FastAPI:
         """使用 conversationId 关联会话，返回完整回复、工具列表和模型信息。需要逐步接收提案时使用 /api/chat/stream。"""
         payload = _chat_payload(req)
         _require_strict_model_selection(payload)
+        trial_receipt = payload.pop("trialReceipt", None)
         chat_timeout = payload["timeoutSeconds"]
 
         try:
@@ -2080,12 +2087,15 @@ def create_app() -> FastAPI:
         if data.get("model_fallback"):
             out["model_fallback"] = True
             out["requested_model"] = data.get("requested_model")
+        if trial_receipt is not None:
+            out["trialReceipt"] = trial_receipt
         turn = secrets.token_hex(16)
         try:
             chat_store.append_user(req.conversationId, req.text, scope=req.profile or "", turn=turn,
                                    sensitive=bool((req.context or {}).get("trialId")))
             chat_store.append_assistant(req.conversationId, out["content"], scope=req.profile or "", turn=turn,
-                                        model=out.get("model"), thinkingLevel=out.get("thinking_level"))
+                                        model=out.get("model"), thinkingLevel=out.get("thinking_level"),
+                                        trialReceipt=trial_receipt)
         except OSError:
             logger.warning("chat history unavailable turn=%s", turn)
         return out
@@ -2099,6 +2109,7 @@ def create_app() -> FastAPI:
         """逐行返回 NDJSON 工具事件、草稿提案和回复增量。收到 done=true 才表示回复完成。响应建立后仍可能返回 error 事件。"""
         payload = _chat_payload(req)
         _require_strict_model_selection(payload)
+        trial_receipt = payload.pop("trialReceipt", None)
         chat_timeout = payload["timeoutSeconds"]
         upstream = f"{_pi_sidecar_url()}/chat/stream"
 
@@ -2145,6 +2156,9 @@ def create_app() -> FastAPI:
                                 except (ValueError, TypeError):
                                     evt = None
                                 if isinstance(evt, dict) and evt.get("done"):
+                                    if trial_receipt is not None:
+                                        evt["trialReceipt"] = trial_receipt
+                                        line = json.dumps(evt, ensure_ascii=False)
                                     try:
                                         chat_store.append_assistant(
                                             req.conversationId,
@@ -2155,6 +2169,7 @@ def create_app() -> FastAPI:
                                             modelFallback=evt.get("model_fallback"),
                                             requestedModel=evt.get("requested_model"),
                                             restarted=evt.get("restarted"),
+                                            trialReceipt=evt.get("trialReceipt"),
                                         )
                                     except Exception:
                                         pass

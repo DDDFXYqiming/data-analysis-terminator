@@ -2,6 +2,11 @@
 
 export type ChatRole = "user" | "assistant";
 
+export type TrialReceipt = {
+  status: "pending" | "attached" | "not_attached" | "not_sent" | "unconfirmed";
+  reason?: string;
+};
+
 export interface ChatMessage {
   id: string;
   role: ChatRole;
@@ -9,6 +14,7 @@ export interface ChatMessage {
   supplements?: string[];
   reference?: string;
   referenceLabel?: string;
+  trialReceipt?: TrialReceipt;
   /** 毫秒时间戳 */
   createdAt: number;
   /** `pending` = 已经发出去、还没回；只在请求飞行期间出现 */

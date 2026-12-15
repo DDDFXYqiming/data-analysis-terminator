@@ -6,6 +6,7 @@ import type {
 } from "./types";
 
 import type { components } from "./api-types.gen";
+import type { ChatMessage } from "./chat/types";
 
 type Schemas = components["schemas"];
 
@@ -660,6 +661,7 @@ export function chatWithAI(payload: Schemas["ChatRequest"]): Promise<Schemas["Ch
 /** 服务端按会话落盘的对话行（issue #536：刷新页面后恢复历史用）。 */
 export type ChatHistoryRow = {
   referenceLabel?: string;
+  trialReceipt?: ChatMessage["trialReceipt"];
   thinkingLevel?: string;
   supplements?: string[];
   steps?: {id: string; tool: string; state: "done" | "failed"}[];
@@ -852,6 +854,7 @@ export async function chatWithAIStream(
       requestedModel?: string | null;
       /** sidecar 这一轮新建了会话（旧会话已被回收）—— issue #537。 */
       restarted?: boolean;
+      trialReceipt?: ChatMessage["trialReceipt"];
     }) => void;
     onError?: (message: string) => void;
   },
@@ -948,6 +951,9 @@ export async function chatWithAIStream(
                 modelFallback: Boolean(obj.model_fallback),
                 requestedModel: obj.requested_model ?? null,
                 restarted: Boolean(obj.restarted),
+                trialReceipt: obj.trialReceipt && (obj.trialReceipt.status === "attached" || obj.trialReceipt.status === "not_attached")
+                  ? { status: obj.trialReceipt.status, reason: typeof obj.trialReceipt.reason === "string" ? obj.trialReceipt.reason : undefined }
+                  : undefined,
               });
               return;
             }

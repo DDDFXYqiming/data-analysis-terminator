@@ -28,6 +28,7 @@ interface Props {
   onOperation: (proceed: boolean) => void;
   savedDraft: React.RefObject<{ text: string; resuming: boolean }>;
   onSend: (text: string, target?: string, resuming?: boolean, trialId?: string) => boolean;
+  onRetryTrial?: (message: ChatMessage) => void;
   trial: { id: string; metric: string } | null;
   reference: string;
   /** 平铺项或分组（issue #555：按小节分组，当前小节置顶）。 */
@@ -63,6 +64,18 @@ const HINTS = [
   "报告里有哪些章节？",
 ];
 
+function trialReceiptText(receipt: NonNullable<ChatMessage["trialReceipt"]>) {
+  if (receipt.status === "pending") return "试跑摘要待服务端核验";
+  if (receipt.status === "attached") return "已附试跑摘要 · 服务端已核验";
+  if (receipt.status === "not_sent") return "本轮请求未发送成功，试跑摘要未附";
+  if (receipt.status === "unconfirmed") return "本轮回复未确认完成，试跑摘要未附";
+  if (receipt.reason === "expired") return "本轮未附 · 试跑摘要已过期";
+  if (receipt.reason === "stale") return "本轮未附 · 统计条件或档案已变化";
+  if (receipt.reason === "mismatch") return "本轮未附 · 试跑摘要与当前选区不匹配";
+  if (receipt.reason === "invalid") return "本轮未附 · 试跑摘要引用无效";
+  return "本轮未附 · 试跑摘要不可用";
+}
+
 /**
  * 「算不算在底部」的阈值（px）。
  *
@@ -75,6 +88,7 @@ export function ChatPanel({
   messages,
   savedDraft, operation, onOperation, queue, delivered, settled, enqueue,
   onSend, reference, options, onReference, invalidReference,
+  onRetryTrial,
   onReset,
   onStop,
   busy = false,
@@ -308,8 +322,11 @@ export function ChatPanel({
           </div>
           {trial && (
             <Checkbox checked={shareTrial} disabled={busy} onChange={e => setShareTrial(e.target.checked)}>
-              本轮引用当前指标的试跑摘要（分组时可含首项，不含明细）
+              本轮引用当前指标的试跑摘要（发送时固定目标，由服务端核验）
             </Checkbox>
+          )}
+          {trial && shareTrial && (
+            <div className="chat-trial-pending" role="status">已选试跑摘要 · 尚未发送，等待服务端核验</div>
           )}
           {(showFocus || invalidReference) && (
             <div className="chat-reference">
@@ -421,6 +438,14 @@ export function ChatPanel({
                   // 用户消息按纯文本渲染：不解释他打的 Markdown，原样显示
                   <div className="chat-user-text">
                     {m.referenceLabel && <div className="chat-reference-label">{m.referenceLabel}</div>}
+                    {m.trialReceipt && (
+                      <div className={`chat-trial-receipt is-${m.trialReceipt.status}`} role="status">
+                        <span>{trialReceiptText(m.trialReceipt)}</span>
+                        {m.trialReceipt.status === "not_attached" && onRetryTrial && (
+                          <button type="button" onClick={() => onRetryTrial(m)}>重新试跑</button>
+                        )}
+                      </div>
+                    )}
                     {m.content}
                   </div>
                 )}

@@ -266,6 +266,7 @@ export default function OutputSettings({
   const [original, setOriginal] = useState<Draft>();
   const [draft, setDraft] = useState<Draft>();
   const [advanced, setAdvanced] = useState(false);
+  const [docxOpen, setDocxOpen] = useState(false);
   const [kind, setKind] = useState<Format>("markdown");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -276,6 +277,7 @@ export default function OutputSettings({
   const show = async () => {
     setError("");
     setAdvanced(false);
+    setDocxOpen(false);
     setOriginal(undefined);
     setDraft(undefined);
     setOpen(true);
@@ -310,7 +312,10 @@ export default function OutputSettings({
       });
   };
   const add = () => {
-    if (draft) setDraft(withFormat(draft, kind));
+    if (draft) {
+      if (kind === "docx" && !files.length) setDocxOpen(false);
+      setDraft(withFormat(draft, kind));
+    }
   };
   const save = async () => {
     if (!draft || !original || invalid || saving) return;
@@ -394,6 +399,7 @@ export default function OutputSettings({
                           setDraft({ ...draft, report: { ...draft.report, outputs: { ...draft.report.outputs, [k]: [] } } });
                           return;
                         }
+                        if (k === "docx") setDocxOpen(false);
                         const saved = original?.report.outputs?.[k];
                         if (saved?.length) {
                           setDraft({ ...draft, report: { ...draft.report, outputs: { ...draft.report.outputs, [k]: saved } } });
@@ -429,7 +435,17 @@ export default function OutputSettings({
                   添加文件
                 </Button>
               </div>
-              {files.length === 0 && <p>尚未启用 {formats[kind]}，添加文件即可生成。</p>}
+              {files.length === 0 && kind !== "docx" && <p>尚未启用 {formats[kind]}，添加文件即可生成。</p>}
+              {files.length === 0 && kind === "docx" && (
+                <div className="output-word-empty">
+                  <strong>当前不生成 Word 文件</strong>
+                  <span>
+                    {(draft.render.docx?.template || draft.render.docx?.page || draft.render.docx?.fonts)
+                      ? "已有排版配置仍保留，添加 Word 文件后会继续使用。"
+                      : "添加 Word 文件后再设置纸张、边距、字体和表格样式。"}
+                  </span>
+                </div>
+              )}
               {files.map((file, i) => {
                 const patch = (change: Partial<Output>) =>
                   updateFiles(files.map((f, j) => (i === j ? { ...f, ...change } : f)));
@@ -517,8 +533,19 @@ export default function OutputSettings({
                   </div>
                 </>
               )}
-              {kind === "docx" && (
-                <WordOptions
+              {kind === "docx" && files.length > 0 && <>
+                <div className="output-word-summary">
+                  <div>
+                    <strong>排版摘要</strong>
+                    <span>
+                      {(draft.render.docx?.page?.size ?? "A4")} · 页边距 {(draft.render.docx?.page?.margin_cm ?? [2.5, 2.5, 2.5, 2]).join(" / ")} cm · 正文 {draft.render.docx?.fonts?.body?.asiatype ?? "宋体"} {draft.render.docx?.fonts?.body?.size ?? 10.5} 磅
+                    </span>
+                  </div>
+                  <Button size="small" type="link" aria-expanded={docxOpen} onClick={() => setDocxOpen(!docxOpen)}>
+                    {docxOpen ? "收起排版设置" : "展开排版设置"}
+                  </Button>
+                </div>
+                {docxOpen && <WordOptions
                   value={draft.render.docx ?? {}}
                   change={(patch) =>
                     setDraft({
@@ -526,8 +553,8 @@ export default function OutputSettings({
                       render: { ...draft.render, docx: { ...draft.render.docx, ...patch } },
                     })
                   }
-                />
-              )}
+                />}
+              </>}
             </>
           )}
           {/*

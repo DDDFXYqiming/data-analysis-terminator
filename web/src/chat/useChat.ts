@@ -41,19 +41,23 @@ export function useChat(scope: string) {
       const rows = await fetchChatHistory(conversation, scope).catch(() => []);
       if (!alive || active.current !== conversation) return;
       if (rows.length) {
+        let previousUser: ChatMessage | undefined;
         rows.forEach((row, i) => {
           const createdAt = row.at ? Date.parse(row.at) || Date.now() : Date.now();
           if (row.role === "user") {
             // 发送时把引用拼成了「【label】\n正文」，这里按同一切法拆回去
             const m = row.referenceLabel ? null : /^【([^】]*)】\n([\s\S]*)$/.exec(row.text || "");
-            messages.push({
+            const userMessage: ChatMessage = {
               id: `t-u-${i}`, role: "user",
               referenceLabel: row.referenceLabel ?? m?.[1],
               reference: m ? "auto" : undefined,
               content: m ? m[2] : row.text || "",
               createdAt, status: "ok",
-            });
+            };
+            messages.push(userMessage);
+            previousUser = userMessage;
           } else {
+            if (row.trialReceipt && previousUser) previousUser.trialReceipt = row.trialReceipt;
             messages.push({
               id: `t-a-${i}`, role: "assistant", content: row.content || "",
               createdAt, status: "ok",
@@ -100,7 +104,13 @@ export function useChat(scope: string) {
     };
     rememberTask(scope, task);
     const completed = new Set<string>();
-    dispatch({ type: "send", message: { id: `u-${now}`, role: "user", referenceLabel, reference, content: text, createdAt: now, status: "ok" } });
+    const requestedTrial = typeof context.trialId === "string" && Boolean(context.trialId);
+    const markTrial = (receipt: NonNullable<ChatMessage["trialReceipt"]>) =>
+      dispatch({ type: "trialReceipt", conversation, id: `u-${now}`, receipt });
+    dispatch({ type: "send", message: {
+      id: `u-${now}`, role: "user", referenceLabel, reference, content: text, createdAt: now, status: "ok",
+      trialReceipt: requestedTrial ? { status: "pending" } : undefined,
+    } });
     let streamed = "";
     const blocked = new Map<string, string>();
     const proposals = new Map<string, string>();
@@ -170,8 +180,9 @@ export function useChat(scope: string) {
             dispatch({ type: "step", conversation, step: refusal !== undefined
               ? { ...entry, state: "failed", error: refusal } : entry });
           },
-          onDone: (final) => reply(blocked.size
-            ? Array.from(new Set(blocked.values())).join("；")
+          onDone: (final) => {
+            if (requestedTrial) markTrial(final.trialReceipt ?? { status: "unconfirmed", reason: "missing_receipt" });
+            reply(blocked.size ? Array.from(new Set(blocked.values())).join("；")
             : final.content || streamed || "（模型返回了空内容）", "ok", {
             /*
              * 把后端已经算好的事实带进消息（issue #539 / #537）。
@@ -186,15 +197,22 @@ export function useChat(scope: string) {
             modelFallback: final.modelFallback,
             requestedModel: final.requestedModel,
             restarted: final.restarted,
-          }),
-          onError: interrupted,
+          });
+          },
+          onError: (msg) => {
+            if (requestedTrial) markTrial({ status: streamed ? "unconfirmed" : "not_sent", reason: "request_failed" });
+            interrupted(msg);
+          },
           signal: controller.signal,
-          onAborted: () =>
-            reply(streamed ? `${streamed}\n\n（已停止，上面是中断前的内容）` : "（已停止）", "stopped"),
+          onAborted: () => {
+            if (requestedTrial) markTrial({ status: "unconfirmed", reason: "cancelled" });
+            reply(streamed ? `${streamed}\n\n（已停止，上面是中断前的内容）` : "（已停止）", "stopped");
+          },
         },
       );
     } catch (error) {
       const raw = error instanceof Error ? error.message : String(error);
+      if (requestedTrial) markTrial({ status: streamed ? "unconfirmed" : "not_sent", reason: "request_failed" });
       interrupted(/"detail"\s*:\s*"([^"]*)"/.exec(raw)?.[1] ?? raw);
     } finally {
       if (control.current === controlId) control.current = "";

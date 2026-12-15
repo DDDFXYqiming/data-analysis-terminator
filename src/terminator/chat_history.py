@@ -56,7 +56,7 @@ def append_user(conversation_id: str, text: str, **meta) -> None:
 
 def append_assistant(conversation_id: str, content: str, **meta) -> None:
     row = {"role": "assistant", "content": content}
-    for key in ("model", "modelFallback", "requestedModel", "restarted", "scope", "turn", "thinkingLevel", "supplements", "steps"):
+    for key in ("model", "modelFallback", "requestedModel", "restarted", "trialReceipt", "scope", "turn", "thinkingLevel", "supplements", "steps"):
         if meta.get(key) is not None:
             row[key] = meta[key]
     append_row(conversation_id, row)

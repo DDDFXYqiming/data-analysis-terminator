@@ -158,3 +158,51 @@ def test_stream_history_keeps_dialogue_without_trial_payload(editor):
     assert assistant["role"] == "assistant" and assistant["content"] == "ok"
     raw = json.dumps(history)
     assert all(value not in raw for value in (token, "trialSummary", "recordCount", "firstReturned"))
+
+
+@pytest.mark.parametrize("route", ["chat", "chat/stream"])
+def test_chat_receipt_only_attaches_after_confirmed_current_trial(editor, route, monkeypatch):
+    client, _, _ = editor
+    token = preview(client)["trialId"]
+    body = {
+        "profile": "library", "conversationId": "reader", "text": "统计结果",
+        "context": {"blockMetric": "branches", "trialId": token},
+    }
+    attached = client.post(f"/api/{route}", json=body)
+    assert attached.status_code == 200
+    assert attached.json()["trialReceipt"] == {"status": "attached"}
+
+    monkeypatch.setattr(
+        trial_context, "time",
+        SimpleNamespace(monotonic=lambda: trial_context._trials[token].expires + 1),
+    )
+    expired = client.post(f"/api/{route}", json=body)
+    assert expired.status_code == 200
+    assert expired.json()["trialReceipt"] == {"status": "not_attached", "reason": "expired"}
+
+    history = client.get("/api/chat/history", params={"conversationId": "reader"}).json()
+    assistants = [row for row in history["messages"] if row["role"] == "assistant"]
+    assert assistants[0]["trialReceipt"] == {"status": "attached"}
+    assert assistants[1]["trialReceipt"] == {"status": "not_attached", "reason": "expired"}
+    assert token not in json.dumps(history)
+
+
+@pytest.mark.parametrize("route", ["chat", "chat/stream"])
+def test_chat_receipt_distinguishes_rejection_and_missing_reference(editor, route):
+    client, _, _ = editor
+    result = preview(client)
+    token = result["trialId"]
+    cases = [
+        ({"trialId": "unknown", "blockMetric": "branches"}, {"conversationId": "reader"}, "expired"),
+        ({"trialId": token, "blockMetric": "branches"}, {"conversationId": "other"}, "mismatch"),
+        ({"trialId": token, "blockMetric": "loans"}, {"conversationId": "reader"}, "mismatch"),
+        ({"trialId": 7, "blockMetric": "branches"}, {"conversationId": "reader"}, "invalid"),
+        ({"blockMetric": "branches"}, {"conversationId": "reader"}, None),
+    ]
+    for context, extra, reason in cases:
+        response = client.post(f"/api/{route}", json={
+            "profile": "library", "text": "统计结果", "context": context, **extra,
+        })
+        assert response.status_code == 200
+        receipt = response.json().get("trialReceipt")
+        assert receipt == ({"status": "not_attached", "reason": reason} if reason else None)

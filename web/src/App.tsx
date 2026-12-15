@@ -894,7 +894,7 @@ function App() {
         return { refusal };
       }
       return getPending()[before]?.id;
-    }, label + instruction + (trialId ? " · 已附试跑引用" : ""), target === "auto" ? originalTarget : target);
+    }, label + instruction, target === "auto" ? originalTarget : target);
     setReference("auto");
     return true;
   };
@@ -1639,6 +1639,18 @@ function App() {
               key={chat.conversation}
               savedDraft={chat.draft}
               onSend={handleChatSend}
+              onRetryTrial={(trialMessage) => {
+                const found = blockRefs.find(item => item.value === trialMessage.reference)
+                  ?? blockRefs.find(item => item.label === trialMessage.referenceLabel);
+                if (!found) {
+                  message.info("原选区已不存在，请在要引用的内容块上重新试跑。");
+                  return;
+                }
+                applyTemplateMode(true);
+                selectBlock(found.sec.section.id, found.idx);
+                onRightTabChange("inspector");
+                message.info("已定位原内容块，请在属性栏重新试跑后再引用。");
+              }}
               reference={reference}
               options={refGroups}
               onReference={changeReference}
