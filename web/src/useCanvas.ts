@@ -7,8 +7,11 @@ export function useCanvas(visible: boolean) {
    * `fit` = 按可用宽度自动缩放到能看全，`1` = 100% 像素保真。
    * 用 CSS `zoom` 而不是 `transform: scale()` —— zoom 会参与布局，
    * 缩放后不溢出、滚动条按实际内容算。
+   *
+   * #18：默认 100%（像素保真），不再默认「适宽」——「适宽」在窄栏下把纸缩得很小，
+   * 用户不知道为什么纸小。想看全貌可以点「适宽」。
    */
-  const [canvasZoom, setCanvasZoom] = useState<number | "fit">("fit");
+  const [canvasZoom, setCanvasZoom] = useState<number | "fit">(1);
 
   /** 缩放边界与步长。上下限跟控件绑在一起，别散落在 JSX 里。 */
   const ZOOM_MIN = 0.5;
