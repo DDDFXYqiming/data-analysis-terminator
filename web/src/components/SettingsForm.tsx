@@ -248,37 +248,32 @@ export default function SettingsForm() {
                 </div>
               );
             })}
+          {/* #83：测试按钮放进对应配置区块底部，改完即可就地测试 */}
+          {(g.key === "es" || g.key === "llm") && (
+            <div className="settings-test-row">
+              <Button
+                size="small"
+                type="default"
+                loading={testing === (g.key === "es" ? "es" : "model")}
+                disabled={saving || testing === (g.key === "es" ? "model" : "es")}
+                onClick={() => runTest(g.key === "es" ? "es" : "model")}
+              >
+                {g.key === "es" ? "测试 ES 连接" : "测试模型连接"}
+              </Button>
+              {testResult && testResult.kind === (g.key === "es" ? "es" : "model") && (
+                <span
+                  role="status"
+                  className={"settings-test-result " + (testResult.ok ? "ok" : "bad")}
+                >
+                  {testResult.ok ? "✓ " : "✗ "}
+                  {testResult.message}
+                  {testResult.latency_ms != null ? `（${testResult.latency_ms}ms）` : ""}
+                </span>
+              )}
+            </div>
+          )}
         </div>
       ))}
-
-      <div className="settings-test-row">
-        <Button
-          size="small"
-          loading={testing === "es"}
-          disabled={saving || testing === "model"}
-          onClick={() => runTest("es")}
-        >
-          测试 ES 连接
-        </Button>
-        <Button
-          size="small"
-          loading={testing === "model"}
-          disabled={saving || testing === "es"}
-          onClick={() => runTest("model")}
-        >
-          测试模型连接
-        </Button>
-        {testResult && (
-          <span
-            role="status"
-            className={"settings-test-result " + (testResult.ok ? "ok" : "bad")}
-          >
-            {testResult.ok ? "✓ " : "✗ "}
-            {testResult.message}
-            {testResult.latency_ms != null ? `（${testResult.latency_ms}ms）` : ""}
-          </span>
-        )}
-      </div>
       <div className="settings-actions">
         <Button onClick={load} disabled={saving}>
           重新读取
