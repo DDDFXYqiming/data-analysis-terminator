@@ -1665,6 +1665,8 @@ export interface components {
             chapter_count: number;
             /** Section Count */
             section_count: number;
+            /** Renderers */
+            renderers: string[];
         };
         /** ProfileRenamed */
         ProfileRenamed: {

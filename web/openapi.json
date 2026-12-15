@@ -4157,6 +4157,13 @@
           "section_count": {
             "type": "integer",
             "title": "Section Count"
+          },
+          "renderers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Renderers"
           }
         },
         "type": "object",
@@ -4171,7 +4178,8 @@
           "sections",
           "metric_count",
           "chapter_count",
-          "section_count"
+          "section_count",
+          "renderers"
         ],
         "title": "ProfilePlanCheck"
       },

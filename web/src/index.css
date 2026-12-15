@@ -5365,3 +5365,82 @@ body {
   margin: 0;
   cursor: pointer;
 }
+
+/* #61：待审方案的「报告结构」结构化编辑器（章节/小节不再直接编 JSON） */
+.plan-structure {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.plan-chapter {
+  border: 1px solid var(--hairline, #e6e7ea);
+  border-radius: 6px;
+  padding: 8px 10px;
+  background: var(--panel-pure, #fff);
+}
+
+.plan-chapter-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.plan-chapter-no {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--ink-tertiary);
+  white-space: nowrap;
+}
+
+.plan-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+  padding-left: 12px;
+}
+
+.plan-section-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.plan-section-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.plan-section-main code {
+  font-size: 11px;
+  color: var(--ink-tertiary);
+  flex: 0 0 auto;
+}
+
+.plan-section-metrics {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.plan-section-metrics-label {
+  font-size: 11px;
+  color: var(--ink-tertiary);
+  white-space: nowrap;
+}
+
+.plan-json-view {
+  margin: 4px 0 0;
+  padding: 8px;
+  background: var(--surface-sunken, #f5f6f8);
+  border-radius: 4px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  max-height: 200px;
+  overflow: auto;
+}
