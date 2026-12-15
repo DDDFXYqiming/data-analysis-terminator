@@ -17,6 +17,8 @@ export interface RunConfirmProps {
   submitting: boolean;
   onCancel: () => void;
   onConfirm: () => void;
+  /** #42：输出格式没配时「去配置输出格式」的入口（打开正文输出设置弹窗） */
+  onOpenOutputSettings?: () => void;
 }
 
 /** 从 data part 里取一个字符串字段，取不到给空串。 */
@@ -29,6 +31,7 @@ function pick(data: Record<string, unknown> | null | undefined, key: string): st
 
 export default function RunConfirmModal({
   open, profile, detail, source, metrics, dirty, submitting, onCancel, onConfirm, checkError, onRetry,
+  onOpenOutputSettings,
 }: RunConfirmProps) {
   const data = useMemo(() => {
     const parts = detail?.parts as Record<string, Record<string, unknown> | null> | undefined;
@@ -72,7 +75,9 @@ export default function RunConfirmModal({
     if (Object.keys(render?.ledgers ?? {}).length || Object.values(templates?.sections ?? {}).some(
       section => Array.isArray(section?.blocks) && section.blocks.some(b => b?.ledger_only && b.ledger_sheet && b.metric)
     )) out.push("Excel 台账");
-    return out.length ? out : [detail ? "未配置" : "读取中…"];
+    // #42：没配任何输出格式时不再显示「未配置」——那看着像报错，用户不敢点确认。
+    // 返回空数组，由渲染处换成「按当前配置不运行不会生成文件」+ 配置入口。
+    return out;
   }, [detail]);
 
   // 关窗时把「刚刚确认过」的状态清掉，下次打开重新看。
@@ -149,9 +154,26 @@ export default function RunConfirmModal({
 
             <dt>输出格式</dt>
             <dd>
-              {outputs.map((name) => (
-                <Tag key={name}>{name}</Tag>
-              ))}
+              {outputs.length ? (
+                outputs.map((name) => <Tag key={name}>{name}</Tag>)
+              ) : detail === null ? (
+                <span className="run-confirm-unknown">读取中…</span>
+              ) : (
+                /* #42：「未配置」像报错 → 说清楚是「按当前配置不生成文件」，并给去改配置的入口 */
+                <span className="run-confirm-empty-outputs">
+                  按当前配置不生成文件（只跑数，不写 Markdown / HTML / Word）
+                  <Button
+                    type="link"
+                    size="small"
+                    onClick={() => {
+                      onCancel();
+                      onOpenOutputSettings?.();
+                    }}
+                  >
+                    去配置输出格式
+                  </Button>
+                </span>
+              )}
             </dd>
 
             <dt>数据源状态</dt>

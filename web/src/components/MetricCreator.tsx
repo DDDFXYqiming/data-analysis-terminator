@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Button, Input, InputNumber, Modal, Select, message } from "antd";
+import { Button, Input, InputNumber, Modal, Select, Tooltip, message } from "antd";
 import { ApiError, createMetric, humanError, previewMetric } from "../api";
 import { classifyRunError } from "../runError";
 import type { PoolField } from "../useProfile";
@@ -7,6 +7,7 @@ import type { MetricPreviewResult, ModuleSchema } from "../types";
 
 import { aliasOf, formModule, moduleRestriction, requiredParam, usableModule } from "../catalogInfo";
 import { TrialResultView } from "./TrialResultView";
+import { HintIcon } from "./HintIcon";
 
 const optionNames: Record<string, string> = {
   line: "折线图", bar: "柱状图", pie: "饼图", area: "面积图",
@@ -297,7 +298,16 @@ export default function MetricCreator({
       styles={{ body: { maxHeight: "72dvh", overflowY: "auto" } }}>
       <div className="metric-form">
           <div>保存到 · {profileLabel}</div>
-          <label htmlFor="metric-module">模块</label>
+          {/* #69：小白用户看不懂「模块」「指标 ID」——顶部先说一句这个弹窗在干什么 */}
+          <p className="metric-intro">
+            指标就是一个分析问题的答案。选一种计算方式（模块），配置好要看的数据字段，系统就能算出结果放到报告里。
+          </p>
+          <label htmlFor="metric-module">
+            模块
+            <HintIcon
+              text="选一种计算方法的模板。比如「按字段分组统计」或「按时间画趋势线」。同一个模块换不同参数，就是不同的指标。"
+            />
+          </label>
           <Select
             id="metric-module"
             disabled={!!busy}
@@ -313,9 +323,15 @@ export default function MetricCreator({
             })}
             onChange={chooseModule}
           />
+          {/* #69：原来这里是一长串「N 个模块参数可用表单填写。另有 M 个暂不支持…」——
+              太技术了，收进 ? 气泡，外面只留一句「还有别的」的入口。 */}
           <p className="metric-note">
-            {usable.length} 个模块参数可用表单填写
-            {skipped > 0 && `。另有 ${skipped} 个暂不支持，可在模块库引用到对话，了解配置方式。`}
+            {usable.length} 种算法可以直接在这里配置
+            {skipped > 0 && (
+              <HintIcon
+                text={`另有 ${skipped} 种算法暂时不能在这里用表单配置，可以在「模块库」里引用到对话，了解配置方式。`}
+              />
+            )}
           </p>
           {schema?.name === "terms_distribution" && <p className="metric-note">按所选字段分组统计，使用档案的统计范围。额外的高级过滤条件暂不支持。</p>}
           {schema?.params.map((param) => (
@@ -330,7 +346,12 @@ export default function MetricCreator({
           {missing.length > 0 && (
             <p className="metric-note">请先填写必填参数：{missing.map((param) => param.desc || param.key).join("、")}</p>
           )}
-          <label htmlFor="metric-id">指标 ID</label>
+          <label htmlFor="metric-id">
+            指标 ID
+            <HintIcon
+              text="给这个指标起个内部名字，只用来在系统里区分它，不用写成中文。留空点「自动生成」就行。"
+            />
+          </label>
           <div className="metric-id-row">
             <Input
               id="metric-id"
@@ -353,12 +374,21 @@ export default function MetricCreator({
           {trial && <ResultView result={trial} />}
           {error && <p role="alert" className="metric-error">{error}</p>}
           <div className="metric-actions">
-            <Button size="small" loading={busy === "trial"} disabled={!canTrial} onClick={runTrial}>
-              试跑
-            </Button>
-            <Button size="small" type="primary" loading={busy === "save"} disabled={!canSave} onClick={save}>
-              保存指标
-            </Button>
+            {/* antd Tooltip 对 disabled 按钮不触发 hover —— 外面包一层 span 让停用时也能看到说明 */}
+            <Tooltip title="先算一遍看看结果对不对，不会保存。">
+              <span>
+                <Button size="small" block loading={busy === "trial"} disabled={!canTrial} onClick={runTrial}>
+                  试跑
+                </Button>
+              </span>
+            </Tooltip>
+            <Tooltip title="保存后可以放到报告的图表或表格里。">
+              <span>
+                <Button size="small" block type="primary" loading={busy === "save"} disabled={!canSave} onClick={save}>
+                  保存指标
+                </Button>
+              </span>
+            </Tooltip>
           </div>
       </div>
     </Modal>

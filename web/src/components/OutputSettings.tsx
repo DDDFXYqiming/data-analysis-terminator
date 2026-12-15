@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Alert,
   Button,
@@ -240,10 +240,13 @@ export default function OutputSettings({
   profile,
   disabled,
   onSaved,
+  openSignal,
 }: {
   profile: string;
   disabled: boolean;
   onSaved: () => void;
+  /** #42：外部要求打开（每次数字变化触发一次，来自运行确认窗的「去配置输出格式」） */
+  openSignal?: number;
 }) {
   const [open, setOpen] = useState(false);
   const [original, setOriginal] = useState<Draft>();
@@ -268,6 +271,20 @@ export default function OutputSettings({
       setError(String(e));
     }
   };
+  // #42：运行确认窗里点了「去配置输出格式」→ 这里的信号 +1 → 打开弹窗。
+  // 用 ref 记住处理过的信号值，避免无关重渲染重复触发。
+  // 初值写 0 而不是 openSignal：从台账/数据结构页切回正文时组件是刚挂载的，
+  // 这时 openSignal 已经是 1，得让它触发一次。
+  const handledSignal = useRef(0);
+  useEffect(() => {
+    const sig = openSignal ?? 0;
+    if (sig !== handledSignal.current) {
+      handledSignal.current = sig;
+      void show();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openSignal]);
+
   const updateFiles = (values: Output[]) => {
     if (draft)
       setDraft({
