@@ -595,7 +595,7 @@ export default function Ledgers({
             loading={drying}
             disabled={drafts.length === 0}
           >
-            试跑看前 5 行
+            预览整份台账
           </Button>
         </div>
       </header>
@@ -609,7 +609,7 @@ export default function Ledgers({
         <section className="dry-run-result">
           <div className="dry-run-head">
             <span>
-              试跑结果 · 每个工作表前 {dryResult.limit} 行
+              整份台账预览 · 每张工作表前 {dryResult.limit} 行
             </span>
             <Button size="small" type="text" onClick={() => setDryResult(null)}>
               收起
@@ -693,8 +693,9 @@ export default function Ledgers({
       ) : (
         <div className="ledgers-list">
           {drafts.map((l, li) => (
-            <section key={li} className="ledger-card">
+            <section key={li} className="ledger-card" aria-label={`台账 ${l.key.trim() || `第 ${li + 1} 个`}`}>
               <div className="ledger-head">
+                <span className="ledger-level" aria-hidden="true">台账</span>
                 {/* #28：台账名是配置里的内部标识，自动生成就行；不再摆一个输入框让用户填。
                     需要改名时用右边的「改名」按钮。 */}
                 {renaming === li ? (
@@ -752,13 +753,17 @@ export default function Ledgers({
                 />
               </div>
 
-              {l.sheets.map((s, si) => (
-                <div key={si} className="ledger-sheet">
+              {l.sheets.map((s, si) => {
+                const sheetNo = l.sheets.length === 1 ? "工作表" : `工作表 ${si + 1}/${l.sheets.length}`;
+                return (
+                <div key={si} className="ledger-sheet" role="group" aria-label={`${sheetNo}：${s.sheetName.trim() || `Sheet${si + 1}`}`}>
                   <div className="ledger-sheet-head">
+                    <span className="ledger-level" aria-hidden="true">{sheetNo}</span>
                     <Input
                       size="small"
                       className="ledger-sheet-name-input"
                       value={s.sheetName}
+                      aria-label={`${sheetNo} 工作表名`}
                       onChange={(e) => patchSheet(li, si, { sheetName: e.target.value })}
                       placeholder="工作表名"
                     />
@@ -795,7 +800,12 @@ export default function Ledgers({
                       patch={(changes) => patchSheet(li, si, changes)}
                     />
                   )}
-                  <table className="ledger-cols">
+                  <div className="ledger-cols-head">
+                    <span className="ledger-level" aria-hidden="true">列定义</span>
+                    <span className="ledger-cols-count">{s.columns.length} 列</span>
+                    <span className="ledger-cols-hint">字段键从上方勾选自动填；改显示名称只影响表头</span>
+                  </div>
+                  <table className="ledger-cols" aria-label={`列定义（${s.columns.length} 列）`}>
                     <thead>
                       <tr>
                         <th>对应字段</th>
@@ -879,7 +889,8 @@ export default function Ledgers({
                     stale={testedDraft !== drafts}
                   />
                 </div>
-              ))}
+                );
+              })}
 
               <div className="ledger-card-foot">
                 <Button size="small" type="text" icon={<PlusOutlined />} onClick={() => addSheet(li)}>
