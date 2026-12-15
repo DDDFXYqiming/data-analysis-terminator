@@ -619,10 +619,39 @@ def _chat_payload(req: ChatRequest) -> dict[str, Any]:
         "profile": req.profile,
         "context": trial_context.resolve(req.profile, req.conversationId, req.context, PROFILES_DIR, live),
         "model": chat_model or None,
-        "provider": "magpie",
         "thinkingLevel": live.llm_reasoning_effort or None,
         "timeoutSeconds": float(live.llm_timeout_seconds or 120),
     }
+
+
+def _require_strict_model_selection(payload: dict[str, Any]) -> None:
+    if not payload.get("model"):
+        return
+    try:
+        resp = httpx.get(f"{_pi_sidecar_url()}/health", timeout=3.0)
+    except httpx.ConnectError as exc:
+        raise HTTPException(
+            503, f"AI 对话服务没有启动，暂时不能对话。{_SIDECAR_DOWN_HINT}"
+        ) from exc
+    except httpx.TimeoutException as exc:
+        raise HTTPException(
+            503, "AI 对话服务响应超时，无法确认能否严格使用所选模型。消息未发送，请检查服务状态后重试。"
+        ) from exc
+    data: Any = None
+    try:
+        data = resp.json()
+    except ValueError:
+        pass
+    if (
+        resp.status_code != 200
+        or not isinstance(data, dict)
+        or data.get("strictModelSelection") is not True
+        or data.get("modelSelectionProtocol") != 2
+    ):
+        raise HTTPException(
+            503,
+            "AI 对话服务版本过旧或选模协议不兼容，无法保证按指定模型回答。消息未发送，请更新并重启对话服务后重试。",
+        )
 
 
 class ThemeSpec(BaseModel):
@@ -2008,6 +2037,7 @@ def create_app() -> FastAPI:
     def chat_completion(req: ChatRequest) -> dict[str, Any]:
         """使用 conversationId 关联会话，返回完整回复、工具列表和模型信息。需要逐步接收提案时使用 /api/chat/stream。"""
         payload = _chat_payload(req)
+        _require_strict_model_selection(payload)
         chat_timeout = payload["timeoutSeconds"]
 
         try:
@@ -2068,6 +2098,7 @@ def create_app() -> FastAPI:
     def chat_stream(req: ChatRequest) -> StreamingResponse:
         """逐行返回 NDJSON 工具事件、草稿提案和回复增量。收到 done=true 才表示回复完成。响应建立后仍可能返回 error 事件。"""
         payload = _chat_payload(req)
+        _require_strict_model_selection(payload)
         chat_timeout = payload["timeoutSeconds"]
         upstream = f"{_pi_sidecar_url()}/chat/stream"
 

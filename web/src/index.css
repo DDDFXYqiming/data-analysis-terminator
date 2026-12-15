@@ -1579,6 +1579,7 @@ body {
   flex: 1;
   min-width: 0;
   overflow: auto;
+  scrollbar-gutter: stable;
   padding: 28px 40px 96px;
   background: var(--canvas);
 }

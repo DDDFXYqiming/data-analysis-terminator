@@ -1184,6 +1184,7 @@ function App() {
         className="app-body"
         inert={loading || editingBusy}
         data-pane-overlay={paneWidth.overlay ? "" : undefined}
+        data-read-edge={!manual && layout.right === "inspector-empty" ? "" : undefined}
         style={{
           "--right-pane-w": `${paneWidth.width}px`,
           "--outline-width": `${paneWidth.outlineWidth}px`,
@@ -1717,7 +1718,7 @@ function App() {
               },
             ]}
           />
-        ) : <div className="pane-inspector-empty" aria-hidden="true" />)}
+        ) : null)}
         </div>
       </div>
 

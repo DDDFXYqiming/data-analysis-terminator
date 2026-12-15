@@ -41,8 +41,13 @@
   flex-shrink: 0;
 }
 
-.pane-inspector-empty[aria-hidden="true"] {
-  visibility: hidden;
+.app-body[data-read-edge] .pane-center {
+  padding-right: calc(clamp(24px, 3vw, 48px) + var(--right-pane-w, 44px));
+}
+
+.app-body[data-read-edge] .zoom-dock {
+  right: 20px;
+  max-width: calc(100% - 260px - 20px);
 }
 
 .pane-outline .outline-head {
