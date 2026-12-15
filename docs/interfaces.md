@@ -61,7 +61,7 @@ for key, path in outputs.items():
 ## 3. 环境变量
 
 [Settings](../src/terminator/config/settings.py) 按字段取值，优先级从高到低为构造参数、进程环境、项目 `.env`、上级目录 `.env`、代码默认值。
-`PUT /api/settings` 仅接受设置页列出的键。已有密钥时，更换模型地址需同时提交新地址对应的密钥。校验通过后写入项目 `.env`，重载当前 API 进程的设置并重置模型客户端。用 `GET /api/settings` 的 `effective` 核对模型配置。单独运行的监听器需重启。
+`PUT /api/settings` 仅接受设置页列出的键。已有密钥时，更换模型地址需同时提交新地址对应的密钥。若进程变量覆盖了提交的服务地址或密钥，需先在部署端调整。Elasticsearch 已配置账号和密码时，也请在部署端一并更换地址与凭据。校验通过后原子替换项目 `.env`，重载当前 API 进程的设置并重置模型客户端。用 `GET /api/settings` 的 `effective` 核对模型配置。单独运行的监听器需重启。
 
 | 配置项 | 取值与作用范围 |
 |---|---|

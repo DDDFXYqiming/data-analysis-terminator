@@ -15,8 +15,8 @@ import io
 import json
 import os
 import re
-import shutil
 import secrets
+import shutil
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -31,15 +31,16 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field, StrictBool
 
-from terminator import __version__, chat_history as chat_store
+from terminator import __version__
+from terminator import chat_history as chat_store
 from terminator.analysis.metrics._registry import UNIVERSAL_PARAMS, metric_module
 from terminator.api import mock_data, modules, operations, preview_cache, profiles_io, trial_context, yaml_io
 from terminator.api import response_types as responses
 from terminator.api.field_impact import describe_impact
 from terminator.api.fields_io import FieldsConflict, write_fields
 from terminator.api.group_field import GroupConflict, change_group_field, group_fields, semantic_fields
-from terminator.config import settings as runtime_settings
 from terminator.api.workbook_preview import WorkbookPreview, preview_workbook
+from terminator.config import settings as runtime_settings
 from terminator.config.profile import (
     ProfileError,
     _find_config_file,
@@ -2763,31 +2764,15 @@ def create_app() -> FastAPI:
         if not isinstance(values, dict):
             raise HTTPException(400, "settings 必须是对象")
 
-        from terminator.config.settings import get_settings as _current_settings
-        from terminator.config.settings import (
-            reload_settings,
-            validate_env_candidate,
-        )
+        from terminator.config.settings import reload_settings
         from terminator.llm_client import reset_llm_client
-
-        # 先在副本上验一遍，别把坏值写进真正被读的文件
-        if values.keys() - yaml_io.SETTING_KEYS:
-            raise HTTPException(400, "只允许修改设置页列出的选项")
-        if any(c in yaml_io.setting_value(v) for v in values.values() for c in (chr(10), chr(13), chr(0))):
-            raise HTTPException(400, "配置值必须为单行")
-        if "LLM_BASE_URL" in values:
-            live = _current_settings()
-            changed = yaml_io.setting_value(values["LLM_BASE_URL"]).strip().rstrip("/") != (live.llm_base_url or "").rstrip("/")
-            if changed and live.llm_api_key and not yaml_io.setting_value(values.get("LLM_API_KEY")).strip():
-                raise HTTPException(400, "变更模型地址时请同时填写对应的密钥")
-        problem = validate_env_candidate(values)
-        if problem:
-            raise HTTPException(400, f"配置值不合法，未保存：{problem}")
 
         try:
             written = yaml_io.write_env(values)
-        except Exception as exc:  # noqa: BLE001
-            raise HTTPException(400, f"写入失败: {exc}") from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except OSError as exc:
+            raise HTTPException(400, "配置文件写入失败，请检查目录权限和占用情况") from exc
 
         reload_settings()
         reset_llm_client()
@@ -2812,8 +2797,10 @@ def create_app() -> FastAPI:
 
         live = get_settings()
 
+        submitted = runtime_settings.env_changes(overrides)
+
         def pick(env_name: str, current: str | None) -> str | None:
-            value = yaml_io.setting_value(overrides.get(env_name)).strip()
+            value = submitted.get(env_name, "").strip()
             return value or current
 
         started = time.perf_counter()
@@ -2845,7 +2832,7 @@ def create_app() -> FastAPI:
 
         model_url = pick("LLM_BASE_URL", live.llm_base_url)
         if (model_url or "").rstrip("/") != (live.llm_base_url or "").rstrip("/") and live.llm_api_key:
-            if not yaml_io.setting_value(overrides.get("LLM_API_KEY")).strip():
+            if not submitted.get("LLM_API_KEY", "").strip():
                 raise HTTPException(400, "测试其他模型地址时请填写该地址的密钥")
         candidate = live.model_copy(update={
             "llm_base_url": model_url,
