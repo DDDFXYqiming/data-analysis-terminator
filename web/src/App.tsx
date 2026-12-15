@@ -14,6 +14,7 @@ import { ChatPanel } from "./chat/ChatPanel";
 import PaneSplitter from "./components/PaneSplitter";
 import { RightPanelEmpty } from "./components/RightPanel";
 import { paneLayout } from "./paneLayout";
+import { switchTemplateMode } from "./switchTemplateMode";
 import { usePaneWidth } from "./usePaneWidth";
 import type { RightPanelTab } from "./components/RightPanel";
 import { useCanvas } from "./useCanvas";
@@ -486,7 +487,7 @@ function App() {
    */
   const renameInFlight = useRef(false);
 
-  const paneWidth = usePaneWidth(layout.expanded, !manual);
+  const paneWidth = usePaneWidth(layout.expanded);
 
   /*
    * #71：右栏常驻标签只留「属性 / 对话」。原来还有第三个「添加块」——
@@ -929,15 +930,13 @@ function App() {
     }
   };
 
-  const toggleTemplate = () => {
+  const toggleTemplate = () => switchTemplateMode(!manual, () => {
     setEditing(null);
     setOutputSettingsSignal(0);
-    if (rightPane !== "chat") {
-      if (!manual && bodyView && currentBlock) onRightTabChange("inspector");
-      else closePanel();
-    }
+    if (manual && layout.expanded && rightPane !== "chat") onRightTabChange("chat");
+    else if (!layout.expanded && rightPane !== "inspector-empty") closePanel();
     setManual(!manual);
-  };
+  });
 
   const changeProfile = (next: string) => {
     if (editingBusy || refreshing || regrouping || trialBusy) return;
@@ -1049,6 +1048,15 @@ function App() {
         </Dropdown>
         <div className="spacer" />
         {view === "editor" && (
+          <Button ref={saveButton} className="save-all" size="small"
+            hidden={!manual && !changedTabs.length && !editingBusy} type={saveBlocked ? "default" : "primary"}
+            icon={<SaveOutlined />} loading={editingBusy}
+            title={saveBlocked || (unsavedNames.length ? `保存${unsavedNames.join("、")}（Ctrl+S）` : "全部保存（Ctrl+S）")}
+            onClick={() => void saveCurrent()}>
+            {editingBusy ? "保存中…" : changedTabs.length ? `全部保存（${changedTabs.length}）` : "全部保存"}
+          </Button>
+        )}
+        {view === "editor" && (
           <Button className="import-shortcut" size="small" icon={<CloudUploadOutlined />}
             disabled={!profile || editingBusy || refreshing || loading || fieldDraft.dirty}
             onClick={() => setImportOpen(true)}>导入数据</Button>
@@ -1065,14 +1073,6 @@ function App() {
         </label>
         <Button size="small" icon={<PlayCircleOutlined />} disabled={!profile || running || editingBusy || loading || refreshing || regrouping}
           onClick={handleRun}>生成报告</Button>
-        {view === "editor" && (manual || changedTabs.length > 0 || editingBusy) && (
-          <Button ref={saveButton} size="small" type={saveBlocked ? "default" : "primary"}
-            icon={<SaveOutlined />} loading={editingBusy}
-            title={saveBlocked || (unsavedNames.length ? `保存${unsavedNames.join("、")}（Ctrl+S）` : "全部保存（Ctrl+S）")}
-            onClick={() => void saveCurrent()}>
-            {editingBusy ? "保存中…" : changedTabs.length ? `全部保存（${changedTabs.length}）` : "全部保存"}
-          </Button>
-        )}
         {view === "editor" && <>
           <Button size="small" className="template-switch" aria-pressed={manual} disabled={editingBusy || loading}
             onClick={toggleTemplate}>{manual ? "完成编辑" : "编辑模板"}</Button>
@@ -1121,7 +1121,7 @@ function App() {
         data-pane-overlay={paneWidth.overlay ? "" : undefined}
         style={{
           "--right-pane-w": `${paneWidth.width}px`,
-          "--read-outline-width": `${paneWidth.outlineWidth}px`,
+          "--outline-width": `${paneWidth.outlineWidth}px`,
         } as React.CSSProperties}
       >
         {view === "catalog" && (
@@ -1634,7 +1634,7 @@ function App() {
             />
           </ErrorBoundary>
         )}
-        {manual && layout.right === "inspector-empty" && (
+        {layout.right === "inspector-empty" && (manual ? (
           <RightPanelEmpty
             icon={<SettingOutlined />}
             label="属性"
@@ -1652,7 +1652,7 @@ function App() {
               },
             ]}
           />
-        )}
+        ) : <div className="pane-inspector-empty" aria-hidden="true" />)}
         </div>
       </div>
 
