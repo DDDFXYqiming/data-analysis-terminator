@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import csv
 import hashlib
 import io
@@ -15,6 +16,7 @@ import json
 import os
 import re
 import shutil
+import secrets
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -26,12 +28,12 @@ from typing import Any, BinaryIO, Literal
 import httpx
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field, StrictBool
 
-from terminator import __version__
+from terminator import __version__, chat_history as chat_store
 from terminator.analysis.metrics._registry import UNIVERSAL_PARAMS, metric_module
-from terminator.api import mock_data, modules, preview_cache, profiles_io, trial_context, yaml_io
+from terminator.api import mock_data, modules, operations, preview_cache, profiles_io, trial_context, yaml_io
 from terminator.api import response_types as responses
 from terminator.api.field_impact import describe_impact
 from terminator.api.fields_io import FieldsConflict, write_fields
@@ -154,6 +156,12 @@ def _profile_config_snapshot(profile_path: str) -> dict[str, tuple[str, int, int
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         snapshot[part] = (path.name, stat.st_mtime_ns, stat.st_size, digest)
     return snapshot
+
+
+def _operation_version(target: Path) -> str:
+    live = runtime_settings.get_settings()
+    return operations.digest([target.name, _profile_config_snapshot(str(target)),
+                              live.model_dump(mode="json")])
 
 
 def _job_staleness(job: dict[str, Any]) -> tuple[bool, str | None]:
@@ -500,6 +508,13 @@ def _pi_sidecar_url() -> str:
 _SIDECAR_DOWN_HINT = "请确认 AI 对话服务已经启动（见部署说明），或者先联系管理员。"
 
 
+class ChatQueue(BaseModel):
+    conversationId: str = Field(min_length=1, max_length=120)
+    controlId: str = Field(pattern=r"^[a-f0-9]{32}$")
+    action: Literal["steer", "followUp", "clear"]
+    text: str = Field(default="", max_length=4000)
+
+
 class ChatRequest(BaseModel):
     """同一对话复用 conversationId。切换用户或档案时更换标识，按需提供编辑上下文。"""
 
@@ -528,6 +543,12 @@ def _chat_payload(req: ChatRequest) -> dict[str, Any]:
     if not req.conversationId.strip():
         raise HTTPException(400, "conversationId 必填")
 
+    try:
+        history = chat_store.completed_turns(req.conversationId, req.profile or "")
+    except chat_store.ChatHistoryError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except OSError:
+        history = []
     live = runtime_settings.get_settings()
     chat_model = (live.pi_chat_model or "").strip()
     if not chat_model:
@@ -540,6 +561,7 @@ def _chat_payload(req: ChatRequest) -> dict[str, Any]:
     return {
         "conversationId": req.conversationId,
         "text": req.text,
+        "history": history,
         "profile": req.profile,
         "context": trial_context.resolve(req.profile, req.conversationId, req.context, PROFILES_DIR, live),
         "model": chat_model or None,
@@ -936,6 +958,27 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
+    receipts = operations.Operations(REPO_ROOT / "data" / "operation-receipts.sqlite3")
+    mutation_lock = asyncio.Lock()
+
+    @app.middleware("http")
+    async def lock_operation(request: Request, call_next):
+        path = request.url.path
+        write = request.method == "PUT" or (request.method == "POST" and (
+            path == "/api/reports/run" or path.startswith("/api/operations/") or
+            re.fullmatch(r"/api/profiles/[^/]+/(import|field-aliases|metrics)", path)
+        ))
+        if not write:
+            return await call_next(request)
+        async with mutation_lock:
+            if path.startswith("/api/profiles/") or path == "/api/settings":
+                with _jobs_lock:
+                    guarded = [j["profile"] for j in _jobs.values() if j.get("operationId")
+                               and j["status"] in ("queued", "running")]
+                if guarded and (path == "/api/settings" or path.split("/")[3] in guarded):
+                    return JSONResponse({"detail": "报告正在生成，请完成后再修改档案或设置"}, status_code=409)
+            return await call_next(request)
+
     @app.middleware("http")
     async def log_requests(request: Request, call_next):
         """一次请求一行日志：方法、路径、状态码、耗时。
@@ -1180,6 +1223,8 @@ def create_app() -> FastAPI:
         return {
             "filename": shown,
             "headers": headers,
+            "sha256": operations.file_digest(file),
+            "revision": _operation_version(target),
             "mapping": suggest(headers, data, sample_rows),
             "check": diagnose(
                 filename=shown,
@@ -1425,7 +1470,8 @@ def create_app() -> FastAPI:
                 }
             )
 
-        return {"profile": name, "count": len(ledgers), "ledgers": ledgers}
+        return {"profile": name, "count": len(ledgers), "ledgers": ledgers,
+                "revision": _operation_version(target)}
 
     @app.put("/api/profiles/{name}/ledgers", response_model=responses.LedgersSaved)
     def put_ledgers(name: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -1493,6 +1539,7 @@ def create_app() -> FastAPI:
         except ProfileError as exc:
             raise HTTPException(400, str(exc)) from exc
         payload = profiles_io.profile_to_json(cfg, target)
+        payload["revision"] = _operation_version(target)
         try:
             fields = semantic_fields(cfg["data"])
         except ValueError:
@@ -1855,6 +1902,14 @@ def create_app() -> FastAPI:
         if data.get("model_fallback"):
             out["model_fallback"] = True
             out["requested_model"] = data.get("requested_model")
+        turn = secrets.token_hex(16)
+        try:
+            chat_store.append_user(req.conversationId, req.text, scope=req.profile or "", turn=turn,
+                                   sensitive=bool((req.context or {}).get("trialId")))
+            chat_store.append_assistant(req.conversationId, out["content"], scope=req.profile or "", turn=turn,
+                                        model=out.get("model"), thinkingLevel=out.get("thinking_level"))
+        except OSError:
+            logger.warning("chat history unavailable turn=%s", turn)
         return out
 
     @app.post(
@@ -1868,17 +1923,15 @@ def create_app() -> FastAPI:
         chat_timeout = payload["timeoutSeconds"]
         upstream = f"{_pi_sidecar_url()}/chat/stream"
 
-        from terminator import chat_history as _chat_history
-
-        # 按会话落盘（issue #536）：用户行现在就记；助手行等 done 事件的全文。
+        turn = secrets.token_hex(16)
+        scope = req.profile or ""
         try:
             label = (req.context or {}).get("referenceLabel")
-            text = req.text
-            if isinstance(label, str) and label and "\n" not in label and "】" not in label:
-                text = f"【{label[:240]}】\n{text}"
-            _chat_history.append_user(req.conversationId, text)
-        except Exception:
-            pass  # 落盘失败不拦对话
+            chat_store.append_user(req.conversationId, req.text, scope=scope, turn=turn,
+                                   referenceLabel=label[:240] if isinstance(label, str) else None,
+                                   sensitive=bool((req.context or {}).get("trialId")))
+        except OSError:
+            logger.warning("chat history unavailable turn=%s", turn)
 
         async def relay():
             """把 sidecar 的 NDJSON 一行一行转给浏览器。
@@ -1914,12 +1967,14 @@ def create_app() -> FastAPI:
                                     evt = None
                                 if isinstance(evt, dict) and evt.get("done"):
                                     try:
-                                        _chat_history.append_assistant(
+                                        chat_store.append_assistant(
                                             req.conversationId,
                                             str(evt.get("content") or ""),
                                             model=evt.get("model"),
-                                            modelFallback=evt.get("modelFallback"),
-                                            requestedModel=evt.get("requestedModel"),
+                                            scope=scope, turn=turn, thinkingLevel=evt.get("thinking_level"),
+                                            supplements=evt.get("supplements", []), steps=evt.get("toolSteps", []),
+                                            modelFallback=evt.get("model_fallback"),
+                                            requestedModel=evt.get("requested_model"),
                                             restarted=evt.get("restarted"),
                                         )
                                     except Exception:
@@ -1963,8 +2018,18 @@ def create_app() -> FastAPI:
             },
         )
 
+    @app.post("/api/chat/queue")
+    def change_queue(request: ChatQueue) -> dict[str, bool]:
+        try:
+            res = httpx.post(f"{_pi_sidecar_url()}/chat/queue", json=request.model_dump(), timeout=8)
+        except httpx.HTTPError as exc:
+            raise HTTPException(503, "暂时无法核对消息队列，恢复连接后请先查看当前进度") from exc
+        if res.status_code >= 400:
+            raise HTTPException(res.status_code, _chat_service_error(res))
+        return {"ok": True}
+
     @app.get("/api/chat/history")
-    def chat_history(conversationId: str) -> dict[str, Any]:
+    def chat_history(conversationId: str, profile: str | None = None) -> dict[str, Any]:
         """按会话回读对话记录（issue #536：刷新页面后前端恢复历史用）。
 
         行形状：{role: user, text, at} / {role: assistant, content, model?, ...meta?, at}。
@@ -1974,6 +2039,8 @@ def create_app() -> FastAPI:
 
         try:
             rows = _chat_history.read_history(conversationId)
+            if profile is not None:
+                rows = [row for row in rows if row.get("scope", profile) == profile]
         except _chat_history.ChatHistoryError as exc:
             raise HTTPException(400, str(exc)) from exc
         return {"conversationId": conversationId, "messages": rows}
@@ -2128,14 +2195,23 @@ def create_app() -> FastAPI:
 
     @app.post("/api/reports/run", response_model=ReportRunResponse)
     def run_report(req: ReportRunRequest) -> dict[str, Any]:
+        return schedule_report(req)
+
+    def schedule_report(req: ReportRunRequest, operation: str | None = None) -> dict[str, Any]:
         target = PROFILES_DIR / req.profile
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {req.profile}")
         import uuid
 
-        job_id = uuid.uuid4().hex[:12]
+        job_id = operation[:12] if operation else uuid.uuid4().hex[:12]
         with _jobs_lock:
+            if job_id in _jobs or any(
+                j["profile"] == req.profile and j["status"] in ("queued", "running")
+                and (operation or j.get("operationId")) for j in _jobs.values()
+            ):
+                raise HTTPException(409, "该档案已有任务，请查看进度")
             _jobs[job_id] = {
+                "operationId": operation,
                 "id": job_id,
                 "profile": req.profile,
                 "status": "queued",
@@ -2147,7 +2223,23 @@ def create_app() -> FastAPI:
                 "finishedAt": None,
                 "configStamp": _profile_config_snapshot(str(target)),
             }
-        _execd.submit(_run_report_job, job_id, str(target), req.startDate, req.endDate)
+        def run_once():
+            try:
+                _run_report_job(job_id, str(target), req.startDate, req.endDate)
+            finally:
+                if operation:
+                    with _jobs_lock:
+                        job = _jobs[job_id]
+                        finished = job["status"] == "done"
+                        result = {"jobId": job_id, "outputs": len(job["outputs"]), "mock": job.get("mock", False)}
+                    receipts.change(operation, "done" if finished else "failed", result, "running")
+
+        try:
+            _execd.submit(run_once)
+        except Exception:
+            with _jobs_lock:
+                _jobs.pop(job_id, None)
+            raise
         return {"jobId": job_id}
 
     @app.get("/api/reports/latest", response_model=ReportLatestResponse)
@@ -2657,6 +2749,46 @@ def create_app() -> FastAPI:
             "profiles": PROFILES_DIR.is_dir(),
         }
 
+    def prepare_action(spec: operations.Spec, file: UploadFile | None) -> Path:
+        target = operations.target_for(PROFILES_DIR, spec.profile)
+        if _operation_version(target) != spec.revision:
+            raise HTTPException(409, "档案或运行配置已变化，请重新读取后再确认")
+        with _jobs_lock:
+            if any(j["profile"] == spec.profile and j["status"] in ("queued", "running")
+                   for j in _jobs.values()):
+                raise HTTPException(409, "当前档案正在生成报告，请先核对任务进度")
+        if isinstance(spec, operations.ImportRows):
+            from terminator.api.header_map import apply
+            try:
+                data = read_profile(str(target)).get("data") or {}
+                headers = list(spec.mapping)
+                if file is not None:
+                    _, lower = _check_import_file(file)
+                    headers, *_ = _read_header_and_rows(file.file, lower, sample=0)
+                    file.file.seek(0)
+                    if set(headers) != set(spec.mapping) or len(headers) != len(set(headers)):
+                        raise ValueError("表头发生变化或有重复，请重新检查映射")
+                apply(spec.mapping, headers, data)
+                if set(data.get("required_fields") or []) - set(spec.mapping.values()):
+                    raise ValueError("仍有必填字段未映射，请重新检查")
+            except (ValueError, ProfileError) as exc:
+                raise HTTPException(400, str(exc)) from exc
+        return target
+
+    def execute_action(spec: operations.Spec, file: UploadFile | None, op: str) -> dict:
+        if isinstance(spec, operations.Generate):
+            return schedule_report(ReportRunRequest(profile=spec.profile), op)
+        if isinstance(spec, operations.ImportRows) and file is not None:
+            stats = import_profile_data(spec.profile, file, spec.recreate, json.dumps(spec.mapping))
+            return {k: stats[k] for k in ("total", "success", "failed", "recreated", "index", "conversionIssues")}
+        if isinstance(spec, operations.SaveBody):
+            return {"written": put_profile(spec.profile, spec.parts)["written"]}
+        if isinstance(spec, operations.SaveLedgers):
+            report = put_ledgers(spec.profile, {"ledgers": spec.ledgers, "replace": True})
+            return {"count": report["count"]}
+        raise HTTPException(400, "不支持此操作")
+
+    app.include_router(receipts.router(prepare_action, execute_action))
     return app
 
 

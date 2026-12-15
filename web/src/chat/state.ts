@@ -36,6 +36,7 @@ export function reduceChat(state: Chat, action: Action): Chat {
       if (action.conversation !== state.conversation) return state;
       const steps = state.steps.slice();
       const at = steps.findIndex((s) => s.stepId === action.step.stepId);
+      if (at >= 0 && steps[at].state !== "running") return state;
       if (at < 0) steps.push(action.step);
       else steps[at] = { ...steps[at], ...action.step };
       return { ...state, steps };

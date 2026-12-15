@@ -22,6 +22,12 @@ def _engine() -> str | None:
     return "calamine"
 
 
+def read_sheet(path: Path, *, sheet_name=0, engine=None, **kwargs) -> pd.DataFrame:
+    if path.suffix.lower() == ".csv":
+        return pd.read_csv(path, encoding="utf-8-sig", **kwargs)
+    return pd.read_excel(path, sheet_name=sheet_name, engine=engine, **kwargs)
+
+
 def _clean_datetime_string(val: Any) -> Any:
     if pd.isna(val):
         return val
@@ -125,7 +131,7 @@ def validate_excel_source(
 
     try:
         rows = max(1, sample_rows) if no_empty_fields else 1
-        df = pd.read_excel(files[0], sheet_name=sheet_name or 0, nrows=rows)
+        df = read_sheet(files[0], sheet_name=sheet_name or 0, nrows=rows)
         scanned_rows = len(df)
         columns = set(df.columns)
 
@@ -185,7 +191,7 @@ def load_excel_files(
     def iter_records() -> Iterable[dict[str, Any]]:
         for f in files:
             logger.info(f"Loading {f}")
-            df = pd.read_excel(
+            df = read_sheet(
                 f,
                 sheet_name=sheet_name or 0,
                 engine=_engine(),
@@ -254,7 +260,7 @@ def load_excel_files(
 
     total = 0
     for f in files:
-        df = pd.read_excel(f, sheet_name=sheet_name or 0, usecols=[0], engine=_engine())
+        df = read_sheet(f, sheet_name=sheet_name or 0, usecols=[0], engine=_engine())
         total += len(df)
 
     return total, iter_records()

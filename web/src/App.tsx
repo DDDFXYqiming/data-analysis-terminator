@@ -1,3 +1,4 @@
+import { execute, prepare, reject, OperationRecovery, type Approval } from "./operations";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useChat } from "./chat/useChat";
 import { usePlanReview } from "./usePlanReview";
@@ -219,11 +220,41 @@ function App() {
     : chat.busy ? "等待本轮对话结束"
     : running && fieldDraft.dirty ? "报告生成后可保存字段"
     : "";
-  const saveCurrent = async (andRun = false) => {
+  const [approval, setApproval] = useState<Approval | null>(null);
+  const [approvalError, setApprovalError] = useState("");
+  const [intent, setIntent] = useState<{ action: "generate" | "import" | "save"; conversation: string } | null>(null);
+  const requested = intent?.conversation === chat.conversation ? intent.action : null;
+  useEffect(() => {
+    let active = true;
+    let ticket: Approval | undefined;
+    setApproval(null);
+    setApprovalError("");
+    if (!confirmOpen || !runDetail || runDetail.name !== profile || dirty || fieldDraft.dirty || ledgerDraft.dirty || savingAll) return;
+    void prepare({ kind: "generate", profile, revision: runDetail.revision }).then(value => {
+      if (!active) { void reject(value).catch(() => {}); return; }
+      ticket = value;
+      setApproval(value);
+    }).catch(err => { if (active) setApprovalError(humanError(err)); });
+    return () => {
+      active = false;
+      if (ticket && !consumed.current.has(ticket.ticket.id)) void reject(ticket).catch(() => {});
+    };
+  }, [confirmOpen, runDetail, profile, dirty, fieldDraft.dirty, ledgerDraft.dirty, savingAll]);
+  const consumed = useRef(new Set<string>());
+  const startApproved = async () => {
+    if (!approval || approval.ticket.profile !== profile || consumed.current.has(approval.ticket.id)) return;
+    consumed.current.add(approval.ticket.id);
+    await submitRun(async () => {
+      const result = await execute(approval);
+      if (typeof result.jobId !== "string") throw new Error("任务号缺失，请先查看历史报告");
+      return result.jobId;
+    });
+  };
+  const saveCurrent = async (andRun = false, explicit = false) => {
     if (saveLock.current) return;
     if (saveBlocked) { message.info(saveBlocked); return; }
     if (!changedTabs.length) {
-      if (andRun) await submitRun();
+      if (andRun) await startApproved();
       else message.info("全部改动已保存");
       return;
     }
@@ -235,7 +266,7 @@ function App() {
       for (const key of ["fields", "ledgers", "body"] as const) {
         if (!unsaved[key]) continue;
         if (!live()) return;
-        const save = key === "fields" ? fieldSave.current : key === "ledgers" ? ledgerSave.current : handleSave;
+        const save = key === "fields" ? fieldSave.current : key === "ledgers" ? ledgerSave.current : () => handleSave(explicit);
         const ok = await save?.();
         if (!live()) return;
         if (!ok) {
@@ -248,7 +279,10 @@ function App() {
         }
         saved.push(tabNames[key]);
       }
-      if (andRun && live()) await submitRun();
+      if (andRun && live()) {
+        setCheckAttempt(n => n + 1);
+        message.info("已保存。请核对保存后的实际配置，再确认运行。");
+      }
     } finally {
       saveLock.current = false;
       setSavingAll(false);
@@ -354,6 +388,8 @@ function App() {
   }, [locateSignal]);
 
   const openProfile = (name: string) => {
+    setIntent(null);
+    setImportOpen(false);
     resetRunState();
     resetEditor();
     setEditing(null);
@@ -692,6 +728,10 @@ function App() {
         return;
       }
       switch (op.kind) {
+        case "operation":
+          if (!["import", "generate", "save"].includes(op.action)) return "无法识别这项操作";
+          setIntent({ action: op.action, conversation: chat.conversation });
+          return;
         case "renameNode":
           if (!op.key || typeof op.title !== "string") {
             return "改标题缺少目标节点或标题文本，未提交";
@@ -976,6 +1016,7 @@ function App() {
         </div>
       )}
 
+      <OperationRecovery profile={profile} onHistory={() => setHistoryOpen(true)} />
       {/* 主体 */}
       <div
         className="app-body"
@@ -1387,6 +1428,21 @@ function App() {
         {layout.right === "chat" && (
           <ErrorBoundary level="block" label="对话面板">
             <ChatPanel
+              queue={chat.queue} delivered={chat.delivered} settled={chat.settled} enqueue={chat.enqueue}
+              operation={requested}
+              onOperation={proceed => {
+                if (!requested) return;
+                if (proceed && (chat.busy || editingBusy || running || loading)) return;
+                if (proceed && (pendingChanges.length || ledgerProposal)) {
+                  message.info("请先处理待审提案，再核对正式操作。");
+                  return;
+                }
+                setIntent(null);
+                if (!proceed) { message.info("已拒绝，没有执行。"); return; }
+                if (requested === "generate") handleRun();
+                if (requested === "import") setImportOpen(true);
+                if (requested === "save") void saveCurrent(false, true);
+              }}
               messages={chat.messages}
               key={chat.conversation}
               savedDraft={chat.draft}
@@ -1535,11 +1591,11 @@ function App() {
         profile={profile}
         detail={runDetail}
         source={runSource}
-        checkError={runCheckError}
+        checkError={runCheckError || approvalError}
         onRetry={() => setCheckAttempt(n => n + 1)}
         metrics={runMetrics}
         changed={unsavedNames}
-        blockedReason={saveBlocked}
+        blockedReason={saveBlocked || (!changedTabs.length && !approval ? "正在核对执行版本" : "")}
         submitting={savingAll || (running && runJob === null)}
         onCancel={cancelConfirm}
         onConfirm={() => void saveCurrent(true)}

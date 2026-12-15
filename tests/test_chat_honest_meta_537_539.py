@@ -77,7 +77,7 @@ def test_recycled_ids_are_remembered():
 def test_rebuild_is_flagged_but_first_session_is_not():
     """只有「回收过又重建」才算重建；首次对话不该报。"""
     src = _read(SIDECAR)
-    assert "entry.restarted = revived.has(conversationId);" in src
+    assert "entry.restarted = revived.has(conversationId) && !entry.restored;" in src
 
 
 def test_attached_session_clears_the_flag():
@@ -98,7 +98,7 @@ def test_get_or_create_still_returns_the_entry():
     断言就是那次事故的护栏。
     """
     src = _read(SIDECAR)
-    m = re.search(r"entry\.restarted = revived\.has\(conversationId\);(.*?)\n\}", src, re.S)
+    m = re.search(r"entry\.restarted = revived\.has\(conversationId\) && !entry\.restored;(.*?)\n\}", src, re.S)
     assert m, "没找到新建分支的收尾"
     assert "return entry;" in m.group(1), "新建分支丢了 `return entry`"
 

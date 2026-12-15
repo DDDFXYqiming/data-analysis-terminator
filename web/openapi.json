@@ -979,6 +979,48 @@
         }
       }
     },
+    "/api/chat/queue": {
+      "post": {
+        "summary": "Change Queue",
+        "operationId": "change_queue_api_chat_queue_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatQueue"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "type": "object",
+                  "title": "Response Change Queue Api Chat Queue Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/chat/history": {
       "get": {
         "summary": "Chat History",
@@ -992,6 +1034,22 @@
             "schema": {
               "type": "string",
               "title": "Conversationid"
+            }
+          },
+          {
+            "name": "profile",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Profile"
             }
           }
         ],
@@ -1922,6 +1980,204 @@
           }
         }
       }
+    },
+    "/api/operations/review": {
+      "post": {
+        "summary": "Review",
+        "operationId": "review_api_operations_review_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Generate"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ImportRows"
+                  },
+                  {
+                    "$ref": "#/components/schemas/SaveBody"
+                  },
+                  {
+                    "$ref": "#/components/schemas/SaveLedgers"
+                  }
+                ],
+                "title": "Spec",
+                "discriminator": {
+                  "propertyName": "kind",
+                  "mapping": {
+                    "generate": "#/components/schemas/Generate",
+                    "import": "#/components/schemas/ImportRows",
+                    "body": "#/components/schemas/SaveBody",
+                    "ledgers": "#/components/schemas/SaveLedgers"
+                  }
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Review"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/operations/{op}": {
+      "get": {
+        "summary": "Receipt",
+        "operationId": "receipt_api_operations__op__get",
+        "parameters": [
+          {
+            "name": "op",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Op"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/operations/{op}/reject": {
+      "post": {
+        "summary": "Reject",
+        "operationId": "reject_api_operations__op__reject_post",
+        "parameters": [
+          {
+            "name": "op",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Op"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Rejection"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/operations/{op}/confirm": {
+      "post": {
+        "summary": "Confirm",
+        "operationId": "confirm_api_operations__op__confirm_post",
+        "parameters": [
+          {
+            "name": "op",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Op"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_confirm_api_operations__op__confirm_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1990,10 +2246,42 @@
         "title": "BlockModel",
         "description": "一个渲染块。`type` 决定前端用哪个组件画。"
       },
+      "Body_confirm_api_operations__op__confirm_post": {
+        "properties": {
+          "proof": {
+            "type": "string",
+            "title": "Proof"
+          },
+          "request": {
+            "type": "string",
+            "title": "Request"
+          },
+          "file": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "binary",
+                "contentMediaType": "application/octet-stream"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "proof",
+          "request"
+        ],
+        "title": "Body_confirm_api_operations__op__confirm_post"
+      },
       "Body_import_profile_data_api_profiles__name__import_post": {
         "properties": {
           "file": {
             "type": "string",
+            "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "File"
           },
@@ -2019,6 +2307,7 @@
         "properties": {
           "file": {
             "type": "string",
+            "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "File"
           }
@@ -2033,6 +2322,7 @@
         "properties": {
           "file": {
             "type": "string",
+            "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "File"
           }
@@ -2087,6 +2377,43 @@
         ],
         "title": "ChapterModel",
         "description": "一章节，含若干小节。"
+      },
+      "ChatQueue": {
+        "properties": {
+          "conversationId": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Conversationid"
+          },
+          "controlId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Controlid"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "steer",
+              "followUp",
+              "clear"
+            ],
+            "title": "Action"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Text",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "conversationId",
+          "controlId",
+          "action"
+        ],
+        "title": "ChatQueue"
       },
       "ChatRequest": {
         "properties": {
@@ -2475,6 +2802,40 @@
         "title": "FindingsModel",
         "description": "小节顶部的速览信息，由标题和指标条目组成。"
       },
+      "Generate": {
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Requestid"
+          },
+          "profile": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Profile"
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Revision"
+          },
+          "kind": {
+            "type": "string",
+            "const": "generate",
+            "title": "Kind"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "requestId",
+          "profile",
+          "revision",
+          "kind"
+        ],
+        "title": "Generate"
+      },
       "GroupFieldRequest": {
         "properties": {
           "metric_id": {
@@ -2710,6 +3071,66 @@
         "title": "HistoryImportRequest",
         "description": "将允许的来源目录复制到报告目录，按 on_conflict 处理重名。"
       },
+      "ImportRows": {
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Requestid"
+          },
+          "profile": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Profile"
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Revision"
+          },
+          "kind": {
+            "type": "string",
+            "const": "import",
+            "title": "Kind"
+          },
+          "filename": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Filename"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Sha256"
+          },
+          "recreate": {
+            "type": "boolean",
+            "title": "Recreate"
+          },
+          "mapping": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Mapping"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "requestId",
+          "profile",
+          "revision",
+          "kind",
+          "filename",
+          "sha256",
+          "recreate",
+          "mapping"
+        ],
+        "title": "ImportRows"
+      },
       "InspectField": {
         "properties": {
           "name": {
@@ -2937,6 +3358,10 @@
       },
       "LedgersResult": {
         "properties": {
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          },
           "profile": {
             "type": "string",
             "title": "Profile"
@@ -2955,6 +3380,7 @@
         },
         "type": "object",
         "required": [
+          "revision",
           "profile",
           "count",
           "ledgers"
@@ -3579,6 +4005,10 @@
       },
       "ProfileDetail": {
         "properties": {
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          },
           "name": {
             "type": "string",
             "title": "Name"
@@ -3643,6 +4073,7 @@
         },
         "type": "object",
         "required": [
+          "revision",
           "name",
           "parts",
           "raw",
@@ -3818,6 +4249,90 @@
         ],
         "title": "ProfilesResponse",
         "description": "/api/profiles 的响应。"
+      },
+      "Receipt": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "requestId": {
+            "type": "string",
+            "title": "Requestid"
+          },
+          "profile": {
+            "type": "string",
+            "title": "Profile"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "generate",
+              "import",
+              "body",
+              "ledgers"
+            ],
+            "title": "Kind"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "review",
+              "running",
+              "done",
+              "failed",
+              "rejected",
+              "expired",
+              "changed",
+              "unknown"
+            ],
+            "title": "Status"
+          },
+          "expiresAt": {
+            "type": "number",
+            "title": "Expiresat"
+          },
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "requestId",
+          "profile",
+          "kind",
+          "status",
+          "expiresAt",
+          "revision"
+        ],
+        "title": "Receipt"
+      },
+      "Rejection": {
+        "properties": {
+          "proof": {
+            "type": "string",
+            "title": "Proof"
+          }
+        },
+        "type": "object",
+        "required": [
+          "proof"
+        ],
+        "title": "Rejection"
       },
       "ReportArtifactModel": {
         "properties": {
@@ -4137,6 +4652,183 @@
         ],
         "title": "ReportRunResponse",
         "description": "后台任务已受理。使用 jobId 查询生成进度和产物。"
+      },
+      "Review": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "requestId": {
+            "type": "string",
+            "title": "Requestid"
+          },
+          "profile": {
+            "type": "string",
+            "title": "Profile"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "generate",
+              "import",
+              "body",
+              "ledgers"
+            ],
+            "title": "Kind"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "review",
+              "running",
+              "done",
+              "failed",
+              "rejected",
+              "expired",
+              "changed",
+              "unknown"
+            ],
+            "title": "Status"
+          },
+          "expiresAt": {
+            "type": "number",
+            "title": "Expiresat"
+          },
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
+          },
+          "proof": {
+            "type": "string",
+            "title": "Proof"
+          },
+          "impact": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Impact"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "requestId",
+          "profile",
+          "kind",
+          "status",
+          "expiresAt",
+          "revision",
+          "proof",
+          "impact"
+        ],
+        "title": "Review"
+      },
+      "SaveBody": {
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Requestid"
+          },
+          "profile": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Profile"
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Revision"
+          },
+          "kind": {
+            "type": "string",
+            "const": "body",
+            "title": "Kind"
+          },
+          "parts": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "propertyNames": {
+              "enum": [
+                "report",
+                "render"
+              ]
+            },
+            "type": "object",
+            "minProperties": 1,
+            "title": "Parts"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "requestId",
+          "profile",
+          "revision",
+          "kind",
+          "parts"
+        ],
+        "title": "SaveBody"
+      },
+      "SaveLedgers": {
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Requestid"
+          },
+          "profile": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Profile"
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Revision"
+          },
+          "kind": {
+            "type": "string",
+            "const": "ledgers",
+            "title": "Kind"
+          },
+          "ledgers": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "object",
+            "title": "Ledgers"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "requestId",
+          "profile",
+          "revision",
+          "kind",
+          "ledgers"
+        ],
+        "title": "SaveLedgers"
       },
       "SectionModel": {
         "properties": {

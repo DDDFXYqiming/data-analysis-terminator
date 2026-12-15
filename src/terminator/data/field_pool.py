@@ -68,26 +68,25 @@ class FieldPoolExcelAdapter:
         return files
 
     def _read(self, path: Path, fields: list[str], *, header_only: bool = False):
-        import pandas as pd
-        from terminator.data.excel_loader import _engine
+        from terminator.data.excel_loader import _engine, read_sheet
 
-        with pd.ExcelFile(path, engine=_engine()) as book:
-            options = dict(sheet_name=self.data.get("sheet_name") or 0, header=None, dtype=object, keep_default_na=False)
-            header = book.parse(**options, nrows=1)
-            names = [] if header.empty else [str(v) for v in header.iloc[0]]
-            check_field_names(names)
-            aliases = self.data.get("field_aliases") or {}
-            mapped = [aliases.get(name, name) for name in names]
-            check_field_names(mapped)
-            missing = [name for name in fields if name not in mapped]
-            if missing:
-                raise ValueError(f"{path.name} 缺少所选列：{', '.join(missing)}")
-            if header_only:
-                return
-            indices = sorted(mapped.index(name) for name in fields)
-            frame = book.parse(**options, usecols=indices)
-            frame.columns = [mapped[i] for i in indices]
-            return frame.iloc[1:].loc[:, fields]
+        options = dict(sheet_name=self.data.get("sheet_name") or 0, engine=_engine(),
+                       header=None, dtype=object, keep_default_na=False)
+        header = read_sheet(path, **options, nrows=1)
+        names = [] if header.empty else [str(v) for v in header.iloc[0]]
+        check_field_names(names)
+        aliases = self.data.get("field_aliases") or {}
+        mapped = [aliases.get(name, name) for name in names]
+        check_field_names(mapped)
+        missing = [name for name in fields if name not in mapped]
+        if missing:
+            raise ValueError(f"{path.name} 缺少所选列：{', '.join(missing)}")
+        if header_only:
+            return
+        indices = sorted(mapped.index(name) for name in fields)
+        frame = read_sheet(path, **options, usecols=indices)
+        frame.columns = [mapped[i] for i in indices]
+        return frame.iloc[1:].loc[:, fields]
 
     def validate_source(self, path_or_dir: Path) -> ValidationResult:
         try:
@@ -100,11 +99,11 @@ class FieldPoolExcelAdapter:
 
     def load(self, path_or_dir: Path) -> tuple[int, Iterable[dict[str, Any]]]:
         import pandas as pd
-        from terminator.data.excel_loader import _engine, _clean_datetime_string
+        from terminator.data.excel_loader import _engine, _clean_datetime_string, read_sheet
 
         fields = selected_fields(self.data)
         files = self._files(path_or_dir)
-        total = sum(len(pd.read_excel(path, sheet_name=self.data.get("sheet_name") or 0, usecols=[0], engine=_engine())) for path in files)
+        total = sum(len(read_sheet(path, sheet_name=self.data.get("sheet_name") or 0, usecols=[0], engine=_engine())) for path in files)
 
         def records():
             for path in files:

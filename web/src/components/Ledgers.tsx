@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useMemo, useState } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { Button, Empty, Input, Modal, Select, Spin, Tag, message } from "antd";
 import {
   DeleteOutlined,
@@ -6,7 +6,8 @@ import {
   UndoOutlined,
   PlayCircleOutlined,
 } from "@ant-design/icons";
-import { fetchLedgers, saveLedgers, dryRunLedgers } from "../api";
+import { confirmAction } from "../operations";
+import { fetchLedgers, dryRunLedgers } from "../api";
 import type { LedgersResult, Ledger, LedgerSheet, LedgerColumn } from "../api";
 import { HintIcon } from "./HintIcon";
 import { metricOptions as metricSelectOptions } from "../metricLabels";
@@ -118,6 +119,12 @@ export default function Ledgers({
   /** 建议处理完（应用或丢弃）后通知外层清掉，避免重复提示 */
   onProposalDone?: () => void;
 }) {
+  const activeProfile = useRef(profile);
+  activeProfile.current = profile;
+  useEffect(() => {
+    activeProfile.current = profile;
+    return () => { activeProfile.current = ""; };
+  }, [profile]);
   const [data, setData] = useState<LedgersResult | null>(null);
   const [drafts, setDrafts] = useState<Ledger[]>([]);
   const [loading, setLoading] = useState(false);
@@ -332,7 +339,12 @@ export default function Ledgers({
     try {
       const config = ledgerConfig(drafts);
       setSaving(true);
-      const r = await saveLedgers(profile, config);
+      if (!data) return false;
+      const r = await confirmAction({
+        profile, kind: "ledgers", revision: data.revision,
+        ledgers: config as Record<string, Record<string, unknown>>,
+      }, () => activeProfile.current === profile);
+      if (!r) return false;
       const fresh = await fetchLedgers(profile);
       setData(fresh);
       setDrafts(fresh.ledgers);

@@ -71,6 +71,7 @@ class SemanticField(TypedDict):
 
 
 class ProfileDetail(TypedDict):
+    revision: str
     name: str
     parts: dict[str, dict[str, Any] | None]
     raw: dict[str, str]
@@ -154,6 +155,7 @@ class Ledger(TypedDict):
 
 
 class LedgersResult(TypedDict):
+    revision: str
     profile: str
     count: int
     ledgers: list[Ledger]

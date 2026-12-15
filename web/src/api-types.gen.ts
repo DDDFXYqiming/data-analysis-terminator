@@ -372,6 +372,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat/queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Change Queue */
+        post: operations["change_queue_api_chat_queue_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/history": {
         parameters: {
             query?: never;
@@ -768,6 +785,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/operations/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Review */
+        post: operations["review_api_operations_review_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/operations/{op}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Receipt */
+        get: operations["receipt_api_operations__op__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/operations/{op}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reject */
+        post: operations["reject_api_operations__op__reject_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/operations/{op}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm */
+        post: operations["confirm_api_operations__op__confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -799,21 +884,39 @@ export interface components {
             /** Sample */
             sample?: boolean | null;
         };
+        /** Body_confirm_api_operations__op__confirm_post */
+        Body_confirm_api_operations__op__confirm_post: {
+            /** Proof */
+            proof: string;
+            /** Request */
+            request: string;
+            /** File */
+            file?: string | null;
+        };
         /** Body_import_profile_data_api_profiles__name__import_post */
         Body_import_profile_data_api_profiles__name__import_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /** Mapping */
             mapping?: string | null;
         };
         /** Body_inspect_data_api_data_inspect_post */
         Body_inspect_data_api_data_inspect_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** Body_read_import_headers_api_profiles__name__import_headers_post */
         Body_read_import_headers_api_profiles__name__import_headers_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /**
@@ -842,6 +945,23 @@ export interface components {
             guide: string;
             /** Sections */
             sections?: components["schemas"]["SectionModel"][];
+        };
+        /** ChatQueue */
+        ChatQueue: {
+            /** Conversationid */
+            conversationId: string;
+            /** Controlid */
+            controlId: string;
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "steer" | "followUp" | "clear";
+            /**
+             * Text
+             * @default
+             */
+            text: string;
         };
         /**
          * ChatRequest
@@ -1006,6 +1126,20 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** Generate */
+        Generate: {
+            /** Requestid */
+            requestId: string;
+            /** Profile */
+            profile: string;
+            /** Revision */
+            revision: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "generate";
+        };
         /** GroupFieldRequest */
         GroupFieldRequest: {
             /** Metric Id */
@@ -1112,6 +1246,30 @@ export interface components {
              */
             on_conflict: string;
         };
+        /** ImportRows */
+        ImportRows: {
+            /** Requestid */
+            requestId: string;
+            /** Profile */
+            profile: string;
+            /** Revision */
+            revision: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "import";
+            /** Filename */
+            filename: string;
+            /** Sha256 */
+            sha256: string;
+            /** Recreate */
+            recreate: boolean;
+            /** Mapping */
+            mapping: {
+                [key: string]: string;
+            };
+        };
         /** InspectField */
         InspectField: {
             /** Name */
@@ -1198,6 +1356,8 @@ export interface components {
         };
         /** LedgersResult */
         LedgersResult: {
+            /** Revision */
+            revision: string;
             /** Profile */
             profile: string;
             /** Count */
@@ -1440,6 +1600,8 @@ export interface components {
         };
         /** ProfileDetail */
         ProfileDetail: {
+            /** Revision */
+            revision: string;
             /** Name */
             name: string;
             /** Parts */
@@ -1531,6 +1693,38 @@ export interface components {
         ProfilesResponse: {
             /** Profiles */
             profiles: components["schemas"]["ProfileMetaModel"][];
+        };
+        /** Receipt */
+        Receipt: {
+            /** Id */
+            id: string;
+            /** Requestid */
+            requestId: string;
+            /** Profile */
+            profile: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "generate" | "import" | "body" | "ledgers";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "review" | "running" | "done" | "failed" | "rejected" | "expired" | "changed" | "unknown";
+            /** Expiresat */
+            expiresAt: number;
+            /** Revision */
+            revision: string;
+            /** Result */
+            result?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /** Rejection */
+        Rejection: {
+            /** Proof */
+            proof: string;
         };
         /**
          * ReportArtifactModel
@@ -1657,6 +1851,77 @@ export interface components {
         ReportRunResponse: {
             /** Jobid */
             jobId: string;
+        };
+        /** Review */
+        Review: {
+            /** Id */
+            id: string;
+            /** Requestid */
+            requestId: string;
+            /** Profile */
+            profile: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "generate" | "import" | "body" | "ledgers";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "review" | "running" | "done" | "failed" | "rejected" | "expired" | "changed" | "unknown";
+            /** Expiresat */
+            expiresAt: number;
+            /** Revision */
+            revision: string;
+            /** Result */
+            result?: {
+                [key: string]: unknown;
+            } | null;
+            /** Proof */
+            proof: string;
+            /** Impact */
+            impact: string[];
+        };
+        /** SaveBody */
+        SaveBody: {
+            /** Requestid */
+            requestId: string;
+            /** Profile */
+            profile: string;
+            /** Revision */
+            revision: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "body";
+            /** Parts */
+            parts: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        /** SaveLedgers */
+        SaveLedgers: {
+            /** Requestid */
+            requestId: string;
+            /** Profile */
+            profile: string;
+            /** Revision */
+            revision: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "ledgers";
+            /** Ledgers */
+            ledgers: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
         };
         /**
          * SectionModel
@@ -2628,10 +2893,46 @@ export interface operations {
             };
         };
     };
+    change_queue_api_chat_queue_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatQueue"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: boolean;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     chat_history_api_chat_history_get: {
         parameters: {
             query: {
                 conversationId: string;
+                profile?: string | null;
             };
             header?: never;
             path?: never;
@@ -3297,6 +3598,140 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthResponse"];
+                };
+            };
+        };
+    };
+    review_api_operations_review_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Generate"] | components["schemas"]["ImportRows"] | components["schemas"]["SaveBody"] | components["schemas"]["SaveLedgers"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Review"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    receipt_api_operations__op__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                op: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Receipt"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reject_api_operations__op__reject_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                op: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Rejection"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Receipt"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_api_operations__op__confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                op: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_confirm_api_operations__op__confirm_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Receipt"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
