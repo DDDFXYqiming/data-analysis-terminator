@@ -1,5 +1,6 @@
 import { registeredTools, turnPolicy, stageLabels } from "./turn-policy.mjs";
 import { MODEL_SELECTION_PROTOCOL, ModelSelectionError, resolveModel } from "./model-selection.mjs";
+import { recordedNotice, sessionNotice } from "./session-notices.mjs";
 
 import http from "node:http";
 import { designPrompt, extendPlan } from "./plan-extension.mjs";
@@ -2344,8 +2345,16 @@ const server = http.createServer(async (req, res) => {
       if (stream) entry.control = control;
       let started = false;
       const outputs = [];
+      const notices = [];
       unsubscribe = entry.session.subscribe((event) => {
         if (signal.aborted) return;
+        const notice = sessionNotice(event);
+        if (notice) {
+          const recorded = recordedNotice(notice);
+          if (recorded) notices.push(recorded);
+          emit({ notice });
+          return;
+        }
         if (event.type === "queue_update") {
           emit({ queue: { steering: event.steering, followUp: event.followUp } });
           return;
@@ -2464,6 +2473,7 @@ const server = http.createServer(async (req, res) => {
         supplements,
         toolsUsed,
         toolSteps,
+        notices,
         model: entry.modelKey ?? `${MODEL_PROVIDER}/${MODEL_ID}`,
         thinking_level: entry.thinkingLevel,
         ...(entry.restored ? { restoredTurns: entry.restored } : {}),

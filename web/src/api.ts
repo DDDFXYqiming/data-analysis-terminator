@@ -7,6 +7,7 @@ import type {
 
 import type { components } from "./api-types.gen";
 import type { ChatMessage } from "./chat/types";
+import { isChatNotice, type ChatNotice } from "./chat/notices";
 
 type Schemas = components["schemas"];
 
@@ -673,6 +674,7 @@ export type ChatHistoryRow = {
   modelFallback?: boolean;
   requestedModel?: string | null;
   restarted?: boolean;
+  notices?: ChatNotice[];
 };
 
 export async function fetchChatHistory(conversationId: string, profile: string): Promise<ChatHistoryRow[]> {
@@ -841,6 +843,7 @@ export async function chatWithAIStream(
     onQueue?: (queue: { steering: string[]; followUp: string[] }) => void;
     onSupplement?: (text: string) => void;
     onSettled?: () => void;
+    onNotice?: (notice: ChatNotice) => void;
     signal?: AbortSignal;
     /** 用户主动取消（不是故障）。上层据此保留已出的内容并标记中断。 */
     onAborted?: () => void;
@@ -854,6 +857,7 @@ export async function chatWithAIStream(
       requestedModel?: string | null;
       /** sidecar 这一轮新建了会话（旧会话已被回收）—— issue #537。 */
       restarted?: boolean;
+      notices?: ChatNotice[];
       trialReceipt?: ChatMessage["trialReceipt"];
     }) => void;
     onError?: (message: string) => void;
@@ -915,6 +919,8 @@ export async function chatWithAIStream(
             const obj = JSON.parse(line);
             if (obj.queue && Array.isArray(obj.queue.steering) && Array.isArray(obj.queue.followUp)) {
               handlers.onQueue?.(obj.queue);
+            } else if (isChatNotice(obj.notice)) {
+              handlers.onNotice?.(obj.notice);
             } else if (obj.settled && !obj.done) handlers.onSettled?.();
             else if (typeof obj.supplement === "string") handlers.onSupplement?.(obj.supplement);
             else if (typeof obj.delta === "string") handlers.onDelta?.(obj.delta);

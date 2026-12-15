@@ -2166,6 +2166,7 @@ def create_app() -> FastAPI:
                                             model=evt.get("model"),
                                             scope=scope, turn=turn, thinkingLevel=evt.get("thinking_level"),
                                             supplements=evt.get("supplements", []), steps=evt.get("toolSteps", []),
+                                            notices=evt.get("notices", []),
                                             modelFallback=evt.get("model_fallback"),
                                             requestedModel=evt.get("requested_model"),
                                             restarted=evt.get("restarted"),
