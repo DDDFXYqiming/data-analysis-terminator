@@ -6,6 +6,7 @@ from typing import Any
 from terminator.logger import get_logger
 from terminator.render.markdown import _report_data_to_dict
 from terminator.render.renderers_core import _find_metric_result
+from terminator.render.table_rows import filter_rows, table_cell
 
 logger = get_logger()
 
@@ -39,9 +40,16 @@ def _resolve(rows: list[dict[str, Any]], columns: list[dict[str, Any]]) -> list[
 
 def _sheet_from_block(data: dict[str, Any], block: dict[str, Any]) -> tuple[list[str], list[list[Any]]]:
     rows_key = str(block.get("rows", "items"))
-    rows = data.get(rows_key) or data.get("items") or data.get("rows") or []
+    if "row_filter" in block and block.get("nested"):
+        raise ValueError("row_filter 仅支持普通工作表，不能与 nested 合用")
+    if "row_filter" in block and block.get("rows") is not None:
+        rows = table_cell(data, rows_key) or []
+    else:
+        rows = data.get(rows_key) or data.get("items") or data.get("rows") or []
     if isinstance(rows, dict):
         rows = [{"key": key, "count": value} for key, value in rows.items()]
+    if "row_filter" in block:
+        rows = filter_rows(rows if isinstance(rows, list) else [], block["row_filter"])
     limit = int(block.get("limit", 500))
     rows = list(rows)[:limit]
     columns = block.get("columns") or []
@@ -54,10 +62,14 @@ def _sheet_from_block(data: dict[str, Any], block: dict[str, Any]) -> tuple[list
                         keys.append(key)
         columns = [{"key": key, "label": key} for key in keys]
     header = [str(column.get("label", column.get("key", ""))) for column in columns]
+    if "row_filter" in block:
+        return header, [[_cell(table_cell(row, str(col.get("key", "")))) for col in columns] for row in rows]
     return header, _resolve([row for row in rows if isinstance(row, dict)], columns)
 
 
 def _nested_sheet(data: dict[str, Any], block: dict[str, Any]) -> tuple[list[str], list[list[Any]]]:
+    if "row_filter" in block:
+        raise ValueError("row_filter 仅支持普通工作表，不能与 nested 合用")
     nested_key = str(block.get("nested"))
     outer_key = str(block.get("rows", "items"))
     limit = int(block.get("outer_limit", 200))

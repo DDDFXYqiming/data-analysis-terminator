@@ -265,6 +265,7 @@ def _check_blocks(
         return
     from terminator.config.profile import section_renderer
     from terminator.render.table_section import TABLE_BLOCK_TYPES
+    from terminator.render.table_rows import row_predicate
 
     definitions = {m.get("id"): m for m in raw.get("metrics") or []
                if isinstance(m, dict) and isinstance(m.get("id"), str)}
@@ -302,6 +303,13 @@ def _check_blocks(
                 if not isinstance(kind, str) or kind not in TABLE_BLOCK_TYPES:
                     findings.append(_finding("bad_block_type", bwhere + ".type", f"table_section 不支持内容块 {kind}，可用类型为 {', '.join(sorted(TABLE_BLOCK_TYPES))}"))
                     continue
+            if "row_filter" in block:
+                try:
+                    if kind != "table" or block.get("nested"):
+                        raise ValueError("row_filter 仅支持普通 table 块")
+                    row_predicate(block["row_filter"])
+                except ValueError as exc:
+                    findings.append(_finding("bad_row_filter", bwhere + ".row_filter", str(exc)))
             metric = block.get("metric")
             if kind in ("findings", "catalog"):
                 items = block.get("items", [])

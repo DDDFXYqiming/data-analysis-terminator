@@ -5,6 +5,8 @@ import re
 from typing import Any
 
 from terminator.render.renderers_core import _escape_table, _find_metric_result
+from terminator.render.table_rows import filter_rows, table_cell
+from terminator.render.table_rows import path_value as _value
 
 
 class TableNumbering:
@@ -167,22 +169,6 @@ def render_block_title(
     return [f"**{text}**", ""]
 
 
-def _value(row: Any, key: str) -> Any:
-    current = row
-    for part in key.split("."):
-        if isinstance(current, dict):
-            current = current.get(part)
-        elif isinstance(current, (list, tuple)) and part.isdigit():
-            try:
-                index = int(part)
-            except ValueError:
-                return None
-            current = current[index] if index < len(current) else None
-        else:
-            return None
-    return current
-
-
 def _template_value(data: dict, match: Any) -> str:
     value = _value(data, match.group(1))
     if value is None or value == "":
@@ -305,7 +291,8 @@ def _table(data: dict[str, Any], block: dict[str, Any]) -> list[str]:
     source = _value(data, str(key)) if "." in str(key) else data.get(str(key))
     if source is None:
         source = data.get(str(key))
-    if source is None:
+    # 显式指定来源的条件表不能在缺失时从别的数组中筛出貌似正确的行。
+    if source is None and not ("row_filter" in block and block.get("rows") is not None):
         for fallback in ("rows", "items", "points"):
             if isinstance(data.get(fallback), (list, dict)):
                 source = data.get(fallback)
@@ -314,6 +301,8 @@ def _table(data: dict[str, Any], block: dict[str, Any]) -> list[str]:
         rows = [{"key": k, "count": v} for k, v in source.items()]
     else:
         rows = [r for r in source if isinstance(r, dict)] if isinstance(source, list) else []
+    if "row_filter" in block:
+        rows = filter_rows(rows, block["row_filter"])
     raw = block.get("columns", [])
     if isinstance(raw, list) and not raw:
         columns = [{"key": k} for k in _table_fields(rows)]
@@ -332,7 +321,7 @@ def _table(data: dict[str, Any], block: dict[str, Any]) -> list[str]:
         cells = []
         for column in columns:
             key = column["key"]
-            value = row[key] if key in row else _value(row, key)
+            value = table_cell(row, key)
             if column.get("threshold") is not None:
                 try:
                     hit = float(value) < float(column["threshold"])
@@ -699,6 +688,8 @@ def render_table_section(report_data: dict, narratives: dict, section: Any, prof
     for block in config.get("blocks", []):
         block = {"count_label": (profile_config or {}).get("count_label", "数量"), **block}
         kind = str(block.get("type", "table"))
+        if "row_filter" in block and (kind != "table" or block.get("nested")):
+            raise ValueError("row_filter 仅支持普通 table 块")
         if block.get("ledger_only"):
             continue
         # 本块渲染前的行数：块结束时用 `lines[block_start:]` 认表头

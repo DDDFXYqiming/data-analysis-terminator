@@ -72,6 +72,27 @@ ledgers:
 `narrative.yaml` 用顶层 `metrics` 声明所需指标。在 `chapters.<章 ID>` 下填 `prompt_path`、`fields` 和 `fallback_path`。
 路径相对 Profile 目录。`fields: [total]` 让[叙事引擎](../src/terminator/narrative/builder.py)用 `ReportData.total` 替换提示词中的 `{total}`。模型不可用或重试耗尽时读取兜底文本。
 
+### 只在子表中筛选行
+
+同一指标可以同时输出全表和条件子表。在 `render.yaml` 的 `content_templates.sections.kinds.blocks` 中追加下面的块，保留前面的全表：
+
+```yaml
+- type: table
+  metric: by_kind
+  rows: items
+  title: 占比至少四成的类别
+  row_filter: {key: share_pct, op: gte, value: 40}
+  limit: 5
+  columns: [{key: key, label: 类别}, {key: share_pct, label: 占比, format: percent}]
+  empty_text: 没有达到四成的类别。
+```
+
+按原顺序先筛选指标已返回的行，再取 `limit`，最后格式化；不重算分母、不扩大指标的 `size`，也不改变其他表。示例在三条借阅中只显示文学（66.67%）。普通台账工作表可独立配置同样的条件，不支持与 `nested` 合用。
+
+- `key` 是原始列名，可不显示；先按完整列名匹配，再按点路径读取（如 `top.0.share_pct`）。
+- 数值比较用 `gt`、`gte`、`lt`、`lte`（大于、大于等于、小于、小于等于）。阈值与数据同单位：0–100 的 `share_pct` 用 40，0–1 的比值用 0.4。数字字符串可比较；布尔、缺失值、非有限数和带百分号的字符串不当作数值。
+- 文本用 `row_filter: {key: key, op: contains, value: "文学"}`，按原文匹配子串，区分大小写，不解释正则。缺列或类型不符的行不入选。无匹配时正文沿用 `empty_text`；条件格式错误会报错，不退回全表。
+
 ## 2. 输入与样本范围
 
 - [`--input`](../src/terminator/data/excel_loader.py) 指向单文件时直接读取。目录默认选 `.xlsx` 和 `.xlsm`，跳过 `~$` 临时文件。`excel` 可用 `input_glob` 筛选目录。`sheet_name` 省略时读首张表。
