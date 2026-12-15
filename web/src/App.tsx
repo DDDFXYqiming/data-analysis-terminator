@@ -855,30 +855,31 @@ function App() {
           { key: "import", label: fieldDraft.dirty ? "请先保存字段再导入" : "导入数据（Excel / CSV）",
             icon: <CloudUploadOutlined />, disabled: !profile || editingBusy || refreshing || loading || fieldDraft.dirty,
             onClick: () => setImportOpen(true) },
+          { type: "divider" },
+          { key: "metric", label: "新建指标", icon: <PlusSquareOutlined />,
+            disabled: !profile || loading || editingBusy || running, onClick: () => openCreator() },
         ] }}>
           <Button size="small">档案 <DownOutlined /></Button>
         </Dropdown>
-        <Button size="small" disabled={!profile || loading || editingBusy || running} onClick={() => openCreator()}>新建指标</Button>
-        {bodyView && (canUndo || canRedo) && (
-          <Dropdown trigger={["click"]} menu={{ items: [
-            { key: "back", label: "退回上一步　Ctrl+Z", title: nextUndo?.summary, disabled: !canUndo, onClick: undo },
-            { key: "forward", label: "恢复刚才的修改　Ctrl+Shift+Z", title: nextRedo?.summary, disabled: !canRedo, onClick: redo },
-          ] }}>
-            <Button size="small" disabled={editingBusy} icon={<HistoryOutlined />}>编辑历史 <DownOutlined /></Button>
-          </Dropdown>
-        )}
-        <div className="spacer" />
-        {bodyView && <Button size="small" icon={<ReloadOutlined />} loading={refreshing}
-          disabled={!refreshPreview} title="重新取数，保留未保存的编辑，不生成报告文件"
-          onClick={refreshPreview}>
-          取真实数据
-        </Button>}
+        {/* #13：顶栏只留核心操作（运行报告 + 保存），其余收进「更多」分组菜单 */}
         <Dropdown trigger={["click"]} menu={{ items: [
-          { key: "latest", label: "最近生成的成品", icon: <EyeOutlined />, onClick: () => showArtifact(null) },
-          { key: "history", label: "历史报告（含以前保存的文件）", icon: <HistoryOutlined />, onClick: () => setHistoryOpen(true) },
+          { key: "refresh", label: "取真实数据", icon: <ReloadOutlined />,
+            title: "重新取数，保留未保存的编辑，不生成报告文件",
+            disabled: !bodyView || refreshing || !refreshPreview, onClick: () => refreshPreview?.() },
+          { type: "divider" },
+          { key: "back", label: "退回上一步　Ctrl+Z", title: nextUndo?.summary,
+            disabled: !bodyView || !canUndo || editingBusy, onClick: undo },
+          { key: "forward", label: "恢复刚才的修改　Ctrl+Shift+Z", title: nextRedo?.summary,
+            disabled: !bodyView || !canRedo || editingBusy, onClick: redo },
+          { type: "divider" },
+          { key: "latest", label: "最近生成的成品", icon: <EyeOutlined />,
+            disabled: loading || !profile, onClick: () => showArtifact(null) },
+          { key: "history", label: "历史报告（含以前保存的文件）", icon: <HistoryOutlined />,
+            disabled: loading || !profile, onClick: () => setHistoryOpen(true) },
         ] }}>
-          <Button size="small" disabled={loading || !profile}>成品 <DownOutlined /></Button>
+          <Button size="small" disabled={loading} icon={<MoreOutlined />}>更多 <DownOutlined /></Button>
         </Dropdown>
+        <div className="spacer" />
         <Button size="small" icon={<PlayCircleOutlined />} disabled={!profile || running || editingBusy || loading}
           onClick={handleRun}>运行报告</Button>
         {view === "editor" && (
@@ -1461,9 +1462,17 @@ function App() {
         open={runOpen}
         onCancel={closeRun}
         footer={
-          <Button onClick={closeRun}>
-            {running ? "后台继续" : "关闭"}
-          </Button>
+          /* #15：异常态弹窗里给「知道了」，点了清掉异常状态；「关闭」只收起弹窗，状态条留着 */
+          runError || runJob?.status === "error" ? (
+            <>
+              <Button type="primary" onClick={resetRunState}>知道了</Button>
+              <Button onClick={closeRun}>关闭</Button>
+            </>
+          ) : (
+            <Button onClick={closeRun}>
+              {running ? "后台继续" : "关闭"}
+            </Button>
+          )
         }
         width={640}
       >
