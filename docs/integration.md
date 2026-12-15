@@ -1,6 +1,6 @@
 # DAT 报告服务接入规范
 
-**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.18　｜　适用版本 v1.6.122　｜　2026-12-15　｜　[下载 Word 版](integration.docx)
+**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.19　｜　适用版本 v1.6.137　｜　2026-12-15　｜　[下载 Word 版](integration.docx)
 
 ## 文档变更记录
 
@@ -25,6 +25,7 @@
 | 17 | 增加台账预览和运行前匹配记录数、耗时估计，共 43 个 HTTP 操作 | V1.16 | 2026-12-15 | DAT 项目组 |
 | 18 | 补充建档预检、独立对话模型、思考档位和本轮上下文 | V1.17 | 2026-12-15 | DAT 项目组 |
 | 19 | 增加操作确认、状态查询、对话补充与恢复，共 48 个 HTTP 操作 | V1.18 | 2026-12-15 | DAT 项目组 |
+| 20 | 补充地址与凭据校验，修正 CSV 导入说明 | V1.19 | 2026-12-15 | DAT 项目组 |
 
 **目录**　[1 概述](#1-概述) · [2 接入流程](#2-接入流程) · [3 报告交付](#3-报告交付) · [4 数据和档案](#4-数据和档案) · [5 指标和台账](#5-指标和台账) · [6 对话](#6-对话) · [7 运维接口](#7-运维接口) · [8 异常处理与验收](#8-异常处理与验收)
 
@@ -443,7 +444,7 @@ curl -F 'file=@sales.csv' "$BASE/api/data/inspect"
 
 ### 4.4 将数据写入档案索引
 
-**请求信息**　`POST /api/profiles/{name}/import`。路径参数 `name` 取 4.2 返回的技术标识。以 `multipart/form-data` 提交必填文件字段 `file`。文件不能为空，最大 100 MiB。为字段池档案准备表头包含全部所选列的 Excel 工作簿，推荐 .xlsx。探查可用 CSV，当前字段池导入器按 Excel 解析，请先转换工作簿。
+**请求信息**　`POST /api/profiles/{name}/import`。路径参数 `name` 取 4.2 返回的技术标识。以 `multipart/form-data` 提交必填文件字段 `file`。文件不能为空，最大 100 MiB。字段池档案可导入 Excel 工作簿或 UTF-8 CSV（可带 BOM），表头须包含全部所选列。
 
 ```bash
 curl -fsS -F 'file=@sales.xlsx' \
@@ -765,7 +766,7 @@ context.draftReceipts 可传最近 30 条操作回执。每条含 id、kind、ta
 | `PUT /api/settings` | `{"settings":{"LLM_TIMEOUT_SECONDS":"120"}}` | 管理端写入并触发重载，返回 `ok`、`written`（数量）、`applied`（提交的键名）。调用后读回实际生效值 |
 | `POST /api/settings/test-connection` | `kind` 为 `es` 或 `model`，可传 `settings` 临时覆盖配置 | 返回 `ok`、`kind`、`message`，成功时含 `latency_ms`。`es` 检查端口可达性，`model` 实际发起一次请求。测试不写盘 |
 
-只读写 `groups` 列出的选项。已有模型密钥时，测试或保存新模型地址须同时提供该地址的密钥。
+只读写 `groups` 列出的选项。更换或测试模型地址时，若已有密钥，请同时提供新地址的密钥。设置值须为单行文本，不能引用环境变量。进程环境覆盖提交的地址或密钥时，API 拒绝保存。Elasticsearch 已启用账号密码时，请在部署端一并更换地址和凭据。
 
 ## 8 异常处理与验收
 
