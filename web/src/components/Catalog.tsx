@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Button, Empty, Input, Radio, Spin, Tooltip } from "antd";
 import { CloseCircleOutlined, SearchOutlined } from "@ant-design/icons";
 import type { ModuleSchema, ParamSpec, Section } from "../types";
@@ -21,6 +21,9 @@ import {
   type Purpose,
 } from "../catalogInfo";
 import { HintIcon } from "./HintIcon";
+import { descriptions } from "./blockChoices";
+import { depsMeta, expandScrollDelta, outputSummary, restoreScroll } from "../catalogDetail";
+import { outputSample } from "../catalogSample";
 import type { FieldDef } from "./FieldsTab";
 import { AreaChartOutlined, PieChartOutlined, AlertOutlined, EditOutlined, FilterOutlined } from "@ant-design/icons";
 
@@ -188,10 +191,58 @@ export default function Catalog({
   const [purposes, setPurposes] = useState<Purpose[]>([]);
   const [forms, setForms] = useState<DisplayForm[]>([]);
   const [expanded, setExpanded] = useState<string | null>(null);
+  /**
+   * #173：展开时先把标题与首段用途留在视口里，只在它真的看不见时才挪最少的一段；
+   * 收起时回到展开前的浏览位置（筛选和搜索条件本来就不随展开变化）。
+   */
+  const pageRef = useRef<HTMLDivElement | null>(null);
+  /** 展开前记账：卡片名 + 当时滚动量。收起时靠它还原。 */
+  const pendingReveal = useRef<{ name: string; saved: number } | null>(null);
+  const pendingRestore = useRef<{ name: string; saved: number } | null>(null);
 
   useEffect(() => {
     setExpanded(null);
   }, [profile]);
+
+  useEffect(() => {
+    const root = pageRef.current;
+    if (!root) return;
+    if (expanded === null) {
+      const restore = pendingRestore.current;
+      pendingRestore.current = null;
+      if (!restore) return;
+      root.scrollTop = restoreScroll(restore.saved, root.scrollHeight - root.clientHeight);
+      return;
+    }
+    const pending = pendingReveal.current;
+    if (!pending || pending.name !== expanded) return;
+    const card = root.querySelector<HTMLElement>(`.catalog-card[data-module="${pending.name}"]`);
+    const head = card?.querySelector<HTMLElement>(".catalog-card-head");
+    const purpose = card?.querySelector<HTMLElement>(".catalog-purpose");
+    const reveal = card?.querySelector<HTMLElement>(".catalog-sample");
+    if (!head) return;
+    const viewTop = root.getBoundingClientRect().top;
+    const delta = expandScrollDelta({
+      headTop: head.getBoundingClientRect().top,
+      purposeBottom: (purpose ?? head).getBoundingClientRect().bottom,
+      revealBottom: (reveal ?? purpose)?.getBoundingClientRect().bottom,
+      viewTop,
+      viewBottom: viewTop + root.clientHeight,
+    });
+    if (delta !== 0) root.scrollTop = Math.max(0, root.scrollTop + delta);
+  }, [expanded]);
+
+  const toggle = useCallback((name: string) => {
+    if (expanded === name) {
+      pendingRestore.current = pendingReveal.current;
+      pendingReveal.current = null;
+      setExpanded(null);
+      return;
+    }
+    const saved = pageRef.current ? pageRef.current.scrollTop : 0;
+    pendingReveal.current = { name, saved };
+    setExpanded(name);
+  }, [expanded]);
 
   const infos = useMemo<ModuleInfo[]>(() => modules.map(buildInfo), [modules]);
   const refs = useMemo(() => actualInputs(definitions), [definitions]);
@@ -291,7 +342,7 @@ export default function Catalog({
   if (!modules.length) return <div className="catalog-page"><Empty description="当前服务没有可用模块" /></div>;
 
   return (
-    <div className="catalog-page">
+    <div className="catalog-page" ref={pageRef}>
       <div className="catalog-tasks">
         {tasks.map(([value, label, hint, Icon]) => (
           <button key={value} type="button" aria-pressed={purposes.includes(value)}
@@ -480,11 +531,15 @@ export default function Catalog({
                 const documented = m.params.filter(p => p.desc?.trim());
                 const usable = usableModule(m);
                 const label = aliasOf(m.name) || PURPOSE_LABELS[info.purpose];
+                const sentence = descriptions[m.name] && descriptions[m.name] !== label
+                  ? descriptions[m.name]
+                  : PURPOSE_HINTS[info.purpose];
+                const sample = open ? outputSample(m.name, sections, definitions) : null;
                 return (
-                  <div className={"catalog-card" + (open ? " open" : "")} key={m.name}>
+                  <div className={"catalog-card" + (open ? " open" : "")} key={m.name} data-module={m.name}>
                     <button type="button" aria-expanded={open}
                       className="catalog-card-head"
-                      onClick={() => setExpanded(open ? null : m.name)}
+                      onClick={() => toggle(m.name)}
                     >
                       <span className="catalog-title">
                         <span className="catalog-alias">{label}</span>
@@ -501,6 +556,10 @@ export default function Catalog({
                     </button>
 
                     {/* 卡片上直接写「能做什么」与「能出什么」，不用展开 */}
+                    <p className="catalog-purpose">
+                      {sentence}
+                      <HintIcon text={PURPOSE_HINTS[info.purpose]} placement="left" />
+                    </p>
                     <div className="catalog-card-brief">
                       {info.forms.length > 0 ? (
                         info.forms.map((f) => (
@@ -517,74 +576,124 @@ export default function Catalog({
 
                     <div className="catalog-actions">
                       {usable ? (
-                        <Button size="small" disabled={!profile} aria-label={`用它建指标 · ${label}`} onClick={() => onCreate(m.name)}>用它建指标</Button>
+                        <>
+                          <Button size="small" onClick={() => onQuote("module:" + m.name)}>引用到对话</Button>
+                          <Button size="small" type="primary" disabled={!profile} aria-label={`用它建指标 · ${label}`} onClick={() => onCreate(m.name)}>用它建指标</Button>
+                        </>
                       ) : (
-                        <span className="catalog-limit">{moduleRestriction(m)}，暂不支持表单创建</span>
+                        <>
+                          <span className="catalog-limit">{moduleRestriction(m)}，当前仅支持从对话配置</span>
+                          <Button size="small" type="primary" onClick={() => onQuote("module:" + m.name)}>引用到对话</Button>
+                        </>
                       )}
-                      <Button type="link" size="small" onClick={() => onQuote("module:" + m.name)}>引用到对话</Button>
                     </div>
                     {open && (
                       <div className="catalog-detail">
-                        <div className="catalog-facts">
-                          <span>
-                            <b>用途</b>
-                            {PURPOSE_LABELS[info.purpose]}
-                            <HintIcon text={PURPOSE_HINTS[info.purpose]} placement="left" />
-                          </span>
-                          <span>
-                            <b>输出</b>
-                            {m.output_shape === "dynamic"
-                              ? "随参数变化（未声明固定字段）"
-                              : m.output_fields.length
-                                ? m.output_fields.join("、")
-                                : "未声明"}
-                          </span>
-                          <span>
-                            <b>依赖</b>
-                            {info.needsUpstream.length
-                              ? `模块模板需要：${info.needsUpstream.join("、")}`
-                              : "不需要上游结果"}
-                          </span>
-                          {profile && (instances.length ? (
-                            <details className="catalog-refs" open={instances.length <= 3}>
-                              <summary style={{ cursor: "pointer" }}>本档案引用 · {instances.length} 个指标</summary>
-                              {instances.map(({ id, dependsOn }) => {
-                                const downstream = downstreamOf(id, definitions);
-                                return (
-                                  <div key={id} style={{ overflowWrap: "anywhere", marginTop: 6 }}>
-                                    <code>{id}</code>
-                                    <Button type="link" size="small" aria-label={`引用指标 ${id}`}
-                                      onClick={() => onQuote("metric:" + id)}>引用到对话</Button>
-                                    <div>上游　{dependsOn.map(d => d.slot + "=" + d.metric).join("、") || "无"}</div>
-                                    <div>下游　{downstream.join("、") || "无"}</div>
-                                  </div>
-                                );
-                              })}
-                            </details>
-                          ) : <span className="muted">本档案引用 · 0 个指标</span>)}
+                        <div className="catalog-sample" aria-label="输出示意">
+                          <div className="catalog-sample-head">
+                            <span className="catalog-sample-title">输出示意</span>
+                            {sample && (
+                              <span className="catalog-sample-from">
+                                {sample.example ? "示例数据" : "当前档案输出"}
+                              </span>
+                            )}
+                          </div>
+                          {!sample && (
+                            <p className="catalog-sample-empty">
+                              当前档案还没有用到它。加上块并取数后，这里会显示前几行输出。
+                            </p>
+                          )}
+                          {sample?.kind === "ranked" && (
+                            <div className="catalog-sample-rows">
+                              {sample.rows.map((row, i) => (
+                                <div className="catalog-sample-row" key={i}>
+                                  <span className="catalog-sample-label">{row.label}</span>
+                                  <span className="catalog-sample-bar"><i style={{ width: `${row.weight}%` }} /></span>
+                                  <span className="catalog-sample-value">{row.value}</span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          {sample?.kind === "text" && <p className="catalog-sample-text">{sample.text}</p>}
+                          {sample?.kind === "scalar" && (
+                            <div className="catalog-sample-pairs">
+                              {sample.pairs.map((pair, i) => (
+                                <span className="catalog-sample-pair" key={i}>
+                                  <span>{pair.label}</span>
+                                  <b>{pair.value}</b>
+                                </span>
+                              ))}
+                            </div>
+                          )}
                         </div>
 
-                        {!m.params.length && <div>这个模块不用填参数，选中就能用。</div>}
-                        {documented.length < m.params.length && (
-                          <div className="muted">部分参数缺少说明，可引用到对话，请 AI 帮你确认填法。</div>
-                        )}
-                        {documented.length > 0 && (
-                          <table className="param-table">
-                            <thead>
-                              <tr>
-                                <th>参数</th>
-                                <th>类型</th>
-                                <th>必填</th>
-                                <th>说明</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {documented.map((p) => (
-                                <ParamRow key={p.key} p={p} />
-                              ))}
-                            </tbody>
-                          </table>
-                        )}
+                        <details className="catalog-deps">
+                          <summary>
+                            <span>参数与依赖</span>
+                            <span className="catalog-fold-meta">{depsMeta(m)}</span>
+                          </summary>
+                          <div className="catalog-deps-body">
+                            <div className="catalog-facts">
+                              <span>
+                                <b>用途</b>
+                                {PURPOSE_LABELS[info.purpose]}
+                              </span>
+                              <span>
+                                <b>输出</b>
+                                {outputSummary(m)}
+                              </span>
+                              <span>
+                                <b>依赖</b>
+                                {info.needsUpstream.length
+                                  ? `模块模板需要：${info.needsUpstream.join("、")}`
+                                  : "不需要上游结果"}
+                              </span>
+                            </div>
+
+                            {!m.params.length && <div>这个模块不用填参数，选中就能用。</div>}
+                            {documented.length < m.params.length && (
+                              <div className="muted">部分参数缺少说明，可引用到对话，请 AI 帮你确认填法。</div>
+                            )}
+                            {documented.length > 0 && (
+                              <table className="param-table">
+                                <thead>
+                                  <tr>
+                                    <th>参数</th>
+                                    <th>类型</th>
+                                    <th>必填</th>
+                                    <th>说明</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {documented.map((p) => (
+                                    <ParamRow key={p.key} p={p} />
+                                  ))}
+                                </tbody>
+                              </table>
+                            )}
+                          </div>
+                        </details>
+
+                        {profile && (instances.length ? (
+                          <details className="catalog-refs" open={instances.length <= 3}>
+                            <summary>
+                              <span>本档案引用</span>
+                              <span className="catalog-fold-meta">{instances.length} 个指标</span>
+                            </summary>
+                            {instances.map(({ id, dependsOn }) => {
+                              const downstream = downstreamOf(id, definitions);
+                              return (
+                                <div key={id} style={{ overflowWrap: "anywhere", marginTop: 6 }}>
+                                  <code>{id}</code>
+                                  <Button type="link" size="small" aria-label={`引用指标 ${id}`}
+                                    onClick={() => onQuote("metric:" + id)}>引用到对话</Button>
+                                  <div>上游　{dependsOn.map(d => d.slot + "=" + d.metric).join("、") || "无"}</div>
+                                  <div>下游　{downstream.join("、") || "无"}</div>
+                                </div>
+                              );
+                            })}
+                          </details>
+                        ) : <span className="muted">本档案引用 · 0 个指标</span>)}
                       </div>
                     )}
                   </div>

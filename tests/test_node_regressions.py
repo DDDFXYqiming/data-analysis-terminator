@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
     "web/test/pane-layout.test.mjs",
     "web/test/plan-draft.test.mjs",
     "web/test/import-mapping.test.mjs",
+    "web/test/catalog-detail.test.mjs",
     "tools/pi-sidecar/test/turn-context.test.mjs",
     "tools/pi-sidecar/test/tool-visibility.test.mjs",
 ])
