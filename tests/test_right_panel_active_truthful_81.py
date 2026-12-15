@@ -147,3 +147,20 @@ def test_rail_hover_is_lighter_than_active():
     block = css[at2:css.find("}", at2)]
     assert "var(--primary-soft)" in block and "var(--primary-deep)" in block
     assert ".empty-rail-main.is-active:hover" in css
+
+
+def test_rail_entry_has_no_duplicate_tooltip():
+    """#117：窄轨入口按钮本身已有竖排文字，不再套 Tooltip（气泡重复同一句话，还挡画布）。"""
+    src = _read(PANEL)
+    entries_at = src.find("empty-rail-entries")
+    assert entries_at >= 0
+    # 只取 empty-rail-entries 这一个 div（到其闭合标签为止），别切到后面的标签栏
+    end = src.find("</div>", entries_at)
+    assert end > entries_at
+    snippet = src[entries_at:end]
+    # 先证这段切到了我们的按钮（不然 slice 落空也会假通过）
+    assert "empty-rail-btn" in snippet
+    assert "<Tooltip" not in snippet, "empty-rail-entries 里不许再套 Tooltip"
+    assert "title={e.label}" not in snippet
+    assert 'aria-label={e.label}' in snippet, "去掉气泡后 aria-label 要还在（读屏仍能读）"
+    assert 'className={"empty-rail-btn"' in snippet
