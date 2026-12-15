@@ -23,10 +23,18 @@ export function MockNotice({ preview, samples, refreshing, onRefresh }: {
 
   if (!preview?.mock && !samples) return null;
 
-  const isMockFail = preview?.mock === true;
-  const shortText = isMockFail
-    ? "取数失败，当前显示示例数据"
-    : "示例数据仅供排版，勿用于汇报；取数仅更新预览，不生成报告";
+  /*
+   * #59：preview.mock 有两种来源 —— 取数失败降级，或用户自己开了「用示例数据预览」开关。
+   * 前者是「出事了」，后者是「你要的」，文案不能混：把开关打开说成「取数失败」是撒谎。
+   * 后端在显式 mock 时把原因写成 `请求显式要求 mock（?mock=true）`，按它区分。
+   */
+  const isMockFail = preview?.mock === true && !(preview.mock_reason || "").includes("请求显式要求 mock");
+  const isMockChosen = preview?.mock === true && !isMockFail;
+  const shortText = isMockChosen
+    ? "当前是示例数据预览（由顶栏「示例数据预览」开关开启），不代表真实数据"
+    : isMockFail
+      ? "取数失败，当前显示示例数据"
+      : "示例数据仅供排版，勿用于汇报；取数仅更新预览，不生成报告";
 
   // 收起态：正文角落小胶囊
   if (collapsed) {
@@ -55,7 +63,7 @@ export function MockNotice({ preview, samples, refreshing, onRefresh }: {
           {expandedDetail ? <UpOutlined /> : <DownOutlined />} 原因
         </button>
       )}
-      {onRefresh && (
+      {onRefresh && !isMockChosen && (
         <Button size="small" disabled={refreshing} loading={refreshing} onClick={onRefresh}>
           取真实数据
         </Button>

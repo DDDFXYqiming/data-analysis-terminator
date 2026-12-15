@@ -104,7 +104,8 @@ function App() {
   const { activeSection, selected, rightPane, dispatch, selectBlock, closePanel, onRightTabChange } = selection;
   const source = useProfile(dispatch);
   const { profiles, setProfiles, profile, preview, setPreview, loading, modules, profileMetrics,
-    metricDefs, groupFields, poolFields, fields, applyProfileMetrics, applyProfileFields, switchProfile } = source;
+    metricDefs, groupFields, poolFields, fields, applyProfileMetrics, applyProfileFields, switchProfile,
+    mockPreview, setMockPreview } = source;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   /** #42：运行确认窗的「去配置输出格式」→ 切到正文页并打开正文输出设置（信号 +1） */
@@ -981,6 +982,16 @@ function App() {
           <Button size="small" disabled={loading} icon={<MoreOutlined />}>更多 <DownOutlined /></Button>
         </Dropdown>
         <div className="spacer" />
+        {/* #59：用示例数据预览 —— 打开后 preview 请求带 mock=true，不碰 ES。 */}
+        <label className="mock-preview-toggle" title="打开后画布用示例数据，不查询 Elasticsearch，适合数据源没准备好时先看版式">
+          <input
+            type="checkbox"
+            aria-label="用示例数据预览"
+            checked={mockPreview}
+            onChange={(e) => setMockPreview(e.target.checked)}
+          />
+          示例数据预览
+        </label>
         <Button size="small" icon={<PlayCircleOutlined />} disabled={!profile || running || editingBusy || loading || refreshing || regrouping}
           onClick={handleRun}>生成报告</Button>
         {view === "editor" && (
