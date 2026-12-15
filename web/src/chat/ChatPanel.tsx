@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { humanError } from "../api";
-import { Button, Checkbox, Empty, Select, Tooltip, message } from "antd";
+import { Button, Checkbox, Empty, Tooltip, message } from "antd";
 import {
   ClearOutlined,
   LoadingOutlined,
@@ -14,6 +14,7 @@ import { ChangeDiff } from "../components/PendingChanges";
 import type { PendingChange, Receipt } from "../useDraftOps";
 import type { ChatStep } from "./state";
 import { retryRequest } from "./task";
+import { ReferencePicker, type ScopeItem } from "./ReferencePicker";
 
 const CHAT_INPUT_MIN = 37;
 const CHAT_INPUT_MAX = 240;
@@ -31,8 +32,11 @@ interface Props {
   onRetryTrial?: (message: ChatMessage) => void;
   trial: { id: string; metric: string } | null;
   reference: string;
-  /** 平铺项或分组（issue #555：按小节分组，当前小节置顶）。 */
-  options: import("antd").SelectProps["options"];
+  options: ScopeItem[];
+  designLabel: string;
+  onDesign: () => void;
+  onReturn: () => void;
+  hasProfile: boolean;
   onReference: (value: string) => void;
   invalidReference: boolean;
   /** 清空对话 */
@@ -87,7 +91,7 @@ const BOTTOM_THRESHOLD = 80;
 export function ChatPanel({
   messages,
   savedDraft, operation, onOperation, queue, delivered, settled, enqueue,
-  onSend, reference, options, onReference, invalidReference,
+  onSend, reference, options, onReference, invalidReference, designLabel, onDesign, onReturn, hasProfile,
   onRetryTrial,
   onReset,
   onStop,
@@ -102,6 +106,12 @@ export function ChatPanel({
   const [draft, setDraft] = useState(() => savedDraft.current.text);
   const [shareTrial, setShareTrial] = useState(false);
   const [showFocus, setShowFocus] = useState(false);
+  const adjustButton = useRef<HTMLButtonElement>(null);
+  const designing = reference === "plan";
+  const closePicker = () => {
+    setShowFocus(false);
+    requestAnimationFrame(() => adjustButton.current?.focus({ preventScroll: true }));
+  };
   useEffect(() => { setShareTrial(false); }, [trial?.id, reference]);
   const onDraftChange = (text: string) => {
     savedDraft.current.text = text;
@@ -310,16 +320,14 @@ export function ChatPanel({
       }
       footer={
         <div className="chat-input-wrap">
-          <div className="chat-focus" role="status">
-            <span title={focusLabel}>{reference === "none" ? "当前未引用选区" : reference === "plan" ? focusLabel : `正在引用 · ${focusLabel}`}</span>
-            {reference !== "none" && reference !== "plan" && (
-              <button type="button" onClick={() => { onReference("none"); setShowFocus(false); }} disabled={busy}>取消引用</button>
+          {!designing && <div className="chat-focus" role="status">
+            <span title={focusLabel}>{invalidReference ? "引用已失效，请重新选择" : reference === "none" ? "当前未引用选区" : `正在引用 · ${focusLabel}`}</span>
+            {reference !== "none" && (
+              <button type="button" onClick={() => onReference("none")} disabled={busy}>取消引用</button>
             )}
-            <button type="button" aria-expanded={showFocus || invalidReference}
-              onClick={() => setShowFocus(!showFocus)} disabled={busy}>
-              {showFocus ? "收起" : "调整"}
-            </button>
-          </div>
+            <button type="button" ref={adjustButton} aria-haspopup="dialog" aria-expanded={showFocus}
+              onClick={() => setShowFocus(true)} disabled={busy}>调整</button>
+          </div>}
           {trial && (
             <Checkbox checked={shareTrial} disabled={busy} onChange={e => setShareTrial(e.target.checked)}>
               本轮引用当前指标的试跑摘要（发送时固定目标，由服务端核验）
@@ -328,19 +336,8 @@ export function ChatPanel({
           {trial && shareTrial && (
             <div className="chat-trial-pending" role="status">已选试跑摘要 · 尚未发送，等待服务端核验</div>
           )}
-          {(showFocus || invalidReference) && (
-            <div className="chat-reference">
-              <Select
-                aria-label="对话引用" size="small" showSearch optionFilterProp="label"
-                popupMatchSelectWidth={false} disabled={busy}
-                style={{ minWidth: 0, flex: 1 }}
-                status={invalidReference ? "error" : undefined}
-                value={invalidReference ? undefined : reference}
-                placeholder="引用失效，请重选" options={options}
-                onChange={value => { onReference(value); setShowFocus(false); }}
-              />
-            </div>
-          )}
+          {showFocus && <ReferencePicker reference={reference} items={options} onCancel={closePicker}
+            onApply={value => { onReference(value); closePicker(); }} />}
           {operation && <div className="operation-proposal">
             <strong>等待你核对 · 尚未执行</strong>
             <div>{operation === "generate" ? "按当前档案生成新报告，可能调用模型。" :
@@ -392,13 +389,22 @@ export function ChatPanel({
         </div>
       }
     >
+      <div className={"chat-context-bar" + (designing ? " is-design" : "")}>
+        <strong>{designing ? "正在设计新报告" : "当前报告对话"}</strong>
+        <button type="button" onClick={designing ? onReturn : onDesign} disabled={busy}>
+          {designing ? hasProfile ? "返回当前档案" : "返回我的报告" : designLabel}
+        </button>
+      </div>
       <div className="chat-list" ref={listRef} onScroll={handleScroll}>
         {messages.length === 0 ? (
           <div className="chat-empty">
-            <Empty
+            {designing ? <div className="design-intro">
+              <strong>{focusLabel}</strong>
+              <p>说说数据来自哪里、希望回答什么问题。先审阅方案，确认后再创建档案。</p>
+            </div> : <Empty
               image={Empty.PRESENTED_IMAGE_SIMPLE}
               description={<span className="chat-empty-title">问点什么吧</span>}
-            />
+            />}
             <div className="chat-hints">
               {(reference === "plan" ? [
                 "设计一份图书馆月报，按借阅记录数统计各分馆的借阅量",

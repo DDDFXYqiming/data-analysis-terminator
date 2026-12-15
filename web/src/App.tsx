@@ -11,6 +11,7 @@ import { classifyRunError } from "./runError";
 import { SortableList, SortableRow, SortHandle } from "./components/SortableList";
 import { blockId, useEditorSelection } from "./useEditorSelection";
 import { ChatPanel } from "./chat/ChatPanel";
+import type { ScopeItem } from "./chat/ReferencePicker";
 import PaneSplitter from "./components/PaneSplitter";
 import { RightPanelEmpty } from "./components/RightPanel";
 import { paneLayout } from "./paneLayout";
@@ -129,8 +130,18 @@ function App() {
   const [runDetail, setRunDetail] = useState<ProfileDetail | null>(null);
   /** 全屏视图：指标库是主工作台，不做弹窗 */
   const [view, setView] = useState<"editor" | "catalog">("editor");
-  const chat = useChat(profile);
   const [reference, setReference] = useState("auto");
+  const designing = reference === "plan";
+  const previousReference = useRef("auto");
+  const reportChat = useChat(profile);
+  const designChat = useChat(profile, true, designing);
+  const chat = designing ? designChat : reportChat;
+  const chatBusy = reportChat.busy || designChat.busy;
+  const chatButton = useRef<HTMLButtonElement | HTMLAnchorElement>(null);
+  const closeChat = () => {
+    closePanel();
+    chatButton.current?.focus({ preventScroll: true });
+  };
   const run = useReportRun(profile);
   const {
     running, handleRun, submitRun, runJob, runOpen, runError, artifactOpen, artifactJobId, artifactFile,
@@ -183,7 +194,7 @@ function App() {
     proposeAddChapter, proposeAddSection, proposeDeleteChapter, proposeDeleteSection, proposeAddBlock,
     proposeMoveSection, proposeMoveBlock, proposeDuplicateBlock, proposeUpdateBlock,
     nextTurn, draftContext, receipts, getPending,
-  } = useEditorStructure(source, selection, run, chat.busy, chat.conversation);
+  } = useEditorStructure(source, selection, run, chatBusy, reportChat.conversation);
 
   const layout = paneLayout({ view, editorTab, rightPane, manual, hasSection: Boolean(activeSec) });
   const { bodyView } = layout;
@@ -230,10 +241,9 @@ function App() {
     : loading || refreshing || regrouping ? "正在读取档案"
     : !profile || source.loadError ? "档案不可用"
     : pendingChanges.length || ledgerProposal ? "请先处理待审提案"
-    : chat.busy ? "等待本轮对话结束"
+    : chatBusy ? "等待本轮对话结束"
     : running && fieldDraft.dirty ? "报告生成后可保存字段"
     : "";
-  const activePreviewMock = preview ? preview.mock : mockPreview;
   const saveFailed = !!saveIncomplete && !!incompleteDirty;
   const saveTitle = editingBusy
     ? `正在保存${unsavedNames.length ? `：${unsavedNames.join("、")}` : ""}`
@@ -314,28 +324,26 @@ function App() {
       setSavingAll(false);
     }
   };
-  const dataLabel = refreshing
-    ? "取数中…"
-    : refreshFeedback === "updated"
-      ? "已更新"
-      : previewMode === "mock"
-        ? "示例数据"
-        : previewMode === "real" && previewStale
-          ? "待更新"
-        : previewError || previewMode === "fallback"
-          ? "更新失败"
-          : previewMode === "structure"
-            ? "未取数"
-            : "数据";
+  const updateFailed = Boolean(previewError || previewMode === "fallback");
+  const dataLabel = refreshing ? "取数中…"
+    : updateFailed ? "更新失败"
+    : previewMode === "mock" ? "示例数据"
+    : previewStale ? "待更新"
+    : previewMode === "structure" ? "未取数"
+    : refreshFeedback === "updated" ? "已更新" : "真实数据";
   const successLabel = lastRealSuccessAt
-    ? `上次成功 ${new Date(lastRealSuccessAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}`
-    : "";
-  const dataTitle = [
-    previewError || (previewMode === "structure"
-      ? "尚未获取真实数据"
-      : previewStale ? "统计配置已变化，结果待更新" : "画布预览来源"),
-    successLabel,
-  ].filter(Boolean).join(" · ");
+    ? new Date(lastRealSuccessAt).toLocaleString("zh-CN", {
+        month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
+      })
+    : "暂无";
+  const dataAction = updateFailed ? "重试取数" : lastRealSuccessAt ? "重新取数" : "获取真实数据";
+  const dataNote = updateFailed
+    ? previewMode === "fallback" && preview?.mock ? "已回退到示例数据"
+      : previewMode === "mock" ? "仍在预览示例数据" : lastRealSuccessAt ? "仍显示上次真实结果" : "未获取真实结果"
+    : previewStale ? "数据或配置已变化，请重新取数"
+    : mockPreview && lastRealSuccessAt ? "切回真实数据可恢复上次结果"
+    : "切换来源不计算，示例仅用于画布";
+  const dataTitle = [dataNote, previewError, `最近成功：${successLabel}`].filter(Boolean).join(" · ");
   const refreshPreview = !profile || loading || editingBusy || refreshing || regrouping || trialBusy ||
     Object.values(blockLoading).some(Boolean) ? undefined : () => handleRefreshPreview(true);
   const startChapter = () => {
@@ -454,7 +462,11 @@ function App() {
     storeDesign(profile, null);
     setPlanReview(null);
     setReference("auto");
-    if (name === profile) chat.reset();
+    previousReference.current = "auto";
+    if (name === profile) {
+      reportChat.reset();
+      designChat.reset();
+    }
     switchProfile(name);
     route(name);
   };
@@ -575,56 +587,44 @@ function App() {
       label: `${sec.section.title || "未命名小节"} · 第${idx + 1}块（${blockNames[block.type] || "内容块"}）${block.config?.title || ""}`,
     }))), [flatSections, blocksOf]);
   const autoBlock = currentBlock && blockRefs.find((item) => item.block === currentBlock && item.sec === activeSec);
-  const refs = useMemo(() => {
-    const sectionRefs = flatSections.map(({ section }) => ({
-      value: "section:" + section.id, label: "小节 · " + (section.title || "未命名小节"),
-    }));
-    const metricRefs = profileMetrics.map(({ id, module }, index) => {
-      const title = metricDefs[id]?.title;
-      const name = typeof title === "string" && title.trim() ? title : descriptions[module ?? ""] || aliasOf(module ?? "");
-      return { value: "metric:" + id, label: `指标 ${index + 1}${name ? " · " + name : ""}` };
-    });
-    const moduleRefs = modules.map(({ name }, index) => ({
-      value: "module:" + name, label: descriptions[name] || aliasOf(name) || `分析模块 ${index + 1}`,
-    }));
-    return { sectionRefs, metricRefs, moduleRefs };
-  }, [profileMetrics, metricDefs, modules, flatSections]);
-  const refOptions = useMemo(() => [
+  const scopeItems = useMemo<ScopeItem[]>(() => {
+    const uses = new Map<string, (typeof blockRefs)[number]>();
+    for (const item of blockRefs) {
+      const id = item.block.metric;
+      if (id && (!uses.has(id) || item.sec === activeSec)) uses.set(id, item);
+    }
+    return [
+      ...flatSections.map(({ chapter, section }) => ({
+        kind: "section" as const, value: "section:" + section.id,
+        name: section.title || "未命名小节", detail: `${chapter} · ${section.id}`,
+        label: `小节 · ${chapter} · ${section.title || section.id}`,
+      })),
+      ...blockRefs.map(({ value, label, title, sec, idx, block }) => ({
+        kind: "block" as const, value, label, name: title || blockNames[block.type] || "内容块",
+        detail: [sec.chapter, sec.section.title, `第${idx + 1}块`, block.metric].filter(Boolean).join(" · "),
+      })),
+      ...profileMetrics.map(({ id, module }) => {
+        const title = metricDefs[id]?.title;
+        const use = uses.get(id);
+        const name = typeof title === "string" && title.trim() ? title.trim()
+          : use?.title || descriptions[module ?? ""] || aliasOf(module ?? "") || id;
+        return {
+          kind: "metric" as const, value: "metric:" + id, name, label: `指标 · ${name} · ${id}`,
+          detail: [use?.sec.section.title, id].filter(Boolean).join(" · "),
+        };
+      }),
+      ...modules.map(({ name: id }) => {
+        const name = descriptions[id] || aliasOf(id) || id;
+        return { kind: "module" as const, value: "module:" + id, name, detail: id, label: `模块 · ${name} · ${id}` };
+      }),
+    ];
+  }, [flatSections, activeSec, blockRefs, profileMetrics, metricDefs, modules]);
+  const refOptions = [
     { value: "auto", label: autoBlock ? `聚焦选中块 · ${autoBlock.label}`
       : activeSec ? `当前小节 · ${activeSec.section.title || "未命名小节"}` : "当前报告结构" },
     { value: "none", label: "不关注当前选区" },
-    planOption,
-    ...blockRefs.map(({ value, label }) => ({ value, label })),
-    ...refs.sectionRefs, ...refs.metricRefs, ...refs.moduleRefs,
-  ], [autoBlock, activeSec, blockRefs, refs, planOption]);
-  const refGroups = useMemo(() => {
-    const blockItems = (pred: (r: (typeof blockRefs)[number]) => boolean) =>
-      blockRefs.filter(pred).map(({ value, label }) => ({ value, label }));
-    const sectionGroups = flatSections
-      .filter(({ section }) => section !== activeSec?.section)
-      .map(({ section }) => ({
-        label: `小节 · ${section.title}`,
-        options: blockItems((r) => r.sec.section.id === section.id),
-      }))
-      .filter((g) => g.options.length);
-    return [
-      { value: "auto", label: "自动跟随选区" },
-      planOption,
-      { value: "none", label: "不关注当前选区" },
-      {
-        label: "当前小节" + (activeSec ? ` · ${activeSec.section.title}` : ""),
-        options: activeSec
-          ? (blockItems((r) => r.sec === activeSec).length
-            ? blockItems((r) => r.sec === activeSec)
-            : [{ value: "__empty__", label: "（本节暂无内容块）", disabled: true }])
-          : [{ value: "__empty__", label: "（先在画布里选中小节）", disabled: true }],
-      },
-      ...sectionGroups,
-      { label: "整节引用", options: refs.sectionRefs },
-      { label: "指标", options: refs.metricRefs },
-      { label: "模块模板", options: refs.moduleRefs },
-    ];
-  }, [activeSec, blockRefs, flatSections, refs, planOption]);
+    planOption, ...scopeItems,
+  ];
   const resolveReference = (value: string) => {
     const matches = refOptions.filter(item => item.value === value);
     return matches.length === 1 ? matches[0] : undefined;
@@ -633,15 +633,15 @@ function App() {
   liveBlocks.current = blockRefs;
   const selectionTarget = { activeSec, currentBlock, selected };
   const changeReference = (value: string) => {
-    if (value === "none") dispatch({ type: "clearSelection" });
     setReference(value);
   };
   const focusBlock = (index: number) => {
-    if (!activeSec || (!manual && window.getSelection()?.isCollapsed === false)) return;
+    if (!activeSec || (designing && designChat.busy) || (!manual && window.getSelection()?.isCollapsed === false)) return;
     setReference("auto");
     selectBlock(activeSec.section.id, index);
   };
   const quoteCatalog = (value: string) => {
+    if (designing && designChat.busy) return;
     setReference(value);
     setView("editor");
     setEditorTab("body");
@@ -653,14 +653,24 @@ function App() {
       showPlan();
       return;
     }
+    if (chatBusy) return;
+    if (!designing) previousReference.current = reference;
     setPlanReview(cur => cur && { ...cur, open: false });
     quoteCatalog("plan");
   };
 
+  const leaveDesign = () => {
+    if (designChat.busy) return;
+    setReference(previousReference.current);
+    if (!profile) {
+      closePanel();
+      setHome(true);
+    }
+  };
   const quotedTrial = currentTrial && autoBlock && (reference === "auto" || reference === autoBlock.value)
     ? currentTrial : null;
   const handleChatSend = (text: string, target = reference, resuming = false, trialId?: string) => {
-    if (chat.busy || saving || loading) return false;
+    if (chatBusy || saving || loading || (target === "plan") !== designing) return false;
     if (target === "plan") {
       if (reviewing?.restored) {
         message.info("请先核对上次暂存的设计，继续发送时才会引用它。");
@@ -901,7 +911,7 @@ function App() {
 
   const openNewProfile = () => {
     // 手动点「新建」不该带上上一次 AI 留下的设计
-    if (!anyDirty && !ledgerProposal && !pendingChanges.length && !chat.busy) {
+    if (!anyDirty && !ledgerProposal && !pendingChanges.length && !chatBusy) {
       setNewProfileOpen(true);
       return;
     }
@@ -990,7 +1000,7 @@ function App() {
       return;
     }
     const switchToProfile = () => openProfile(next);
-    if (!anyDirty && !ledgerProposal && !pendingChanges.length && !chat.busy) {
+    if (!anyDirty && !ledgerProposal && !pendingChanges.length && !chatBusy) {
       switchToProfile();
       return;
     }
@@ -1008,7 +1018,7 @@ function App() {
     <div className="app-shell" data-mode={manual ? "edit" : "read"} inert={regrouping}>
       {home && (
         <ReportsHome profiles={profiles} current={profile} status={source.listStatus}
-          unsaved={anyDirty || !!pendingChanges.length || !!ledgerProposal || chat.busy}
+          unsaved={anyDirty || !!pendingChanges.length || !!ledgerProposal || chatBusy}
           onOpen={changeProfile} onNew={openNewProfile} onRetry={source.retryList}
           onSettings={() => setSettingsOpen(true)}
           onDesign={() => { setHome(false); setView("editor"); route(profile); continuePlan(); }} />
@@ -1054,7 +1064,7 @@ function App() {
         />
         <Dropdown trigger={["click"]} menu={{ items: [
           { key: "design", label: reviewing ? "继续设计待审报告" : "AI 设计新报告", icon: <MessageOutlined />,
-            disabled: loading || editingBusy || chat.busy, onClick: continuePlan },
+            disabled: loading || editingBusy || chatBusy, onClick: continuePlan },
           { key: "create", label: "新建或复制档案", icon: <PlusSquareOutlined />,
             disabled: editingBusy || refreshing || regrouping || trialBusy || loading, onClick: openNewProfile },
           { key: "rename", label: "修改档案显示名", icon: <EditOutlined />,
@@ -1093,31 +1103,37 @@ function App() {
               trigger={["click"]}
               overlayClassName="data-source-menu"
               menu={{
-                selectedKeys: [activePreviewMock ? "sample" : "real"],
+                selectedKeys: [mockPreview ? "sample" : "real"],
                 items: [
                   { key: "import", label: fieldDraft.dirty ? "请先保存字段再导入" : "导入数据",
                     icon: <CloudUploadOutlined />,
                     disabled: !profile || editingBusy || refreshing || loading || fieldDraft.dirty,
                     onClick: () => setImportOpen(true) },
-                  { key: "refresh", label: previewMode === "structure" ? "获取真实数据" : "重新取数",
+                  { key: "refresh", label: dataAction,
                     icon: <ReloadOutlined />, title: "只更新画布数据，不生成报告文件",
                     disabled: !bodyView || !profile || loading || refreshing || editingBusy || regrouping || !refreshPreview,
                     onClick: () => refreshPreview?.() },
                   { type: "divider" },
                   { type: "group", label: "画布预览来源" },
-                  { key: "real", label: <span className="data-source-option"><span>真实数据</span>{!activePreviewMock && <CheckOutlined />}</span>,
+                  { key: "real", label: <span className="data-source-option"><span>真实数据</span>{!mockPreview && <CheckOutlined />}</span>,
                     disabled: !profile || loading || refreshing || editingBusy || regrouping,
                     onClick: () => setMockPreview(false) },
-                  { key: "sample", label: <span className="data-source-option"><span>示例数据</span>{activePreviewMock && <CheckOutlined />}</span>,
+                  { key: "sample", label: <span className="data-source-option"><span>示例数据</span>{mockPreview && <CheckOutlined />}</span>,
                     disabled: !profile || loading || refreshing || editingBusy || regrouping,
                     onClick: () => setMockPreview(true) },
                   { type: "divider" },
-                  { key: "note", label: <span className="data-source-note">仅切换来源不计算</span>, disabled: true },
+                  { key: "note", disabled: true, label: (
+                    <div className="data-source-note">
+                      <strong>最近成功 · {successLabel}</strong>
+                      <span>{dataNote}</span>
+                      {previewError && <span className="data-source-error">{previewError}</span>}
+                    </div>
+                  ) },
                 ],
               }}
             >
               <Button className="toolbar-btn data-source-trigger" size="small"
-                disabled={!profile || loading || refreshing || editingBusy || regrouping}
+                disabled={!profile || loading || editingBusy || regrouping}
                 title={dataTitle}
                 icon={<DatabaseOutlined />}>
                 {dataLabel} <DownOutlined />
@@ -1149,10 +1165,11 @@ function App() {
                 aria-pressed={manual} disabled={editingBusy || loading} onClick={toggleTemplate}>
                 {manual ? "完成编辑" : "编辑模板"}
               </Button>
-              <Button className={`toolbar-btn chat-switch${layout.right === "chat" ? " is-active" : ""}`} size="small"
+              <Button ref={chatButton} className={`toolbar-btn chat-switch${layout.right === "chat" ? " is-active" : ""}`} size="small"
                 aria-expanded={layout.right === "chat"} icon={<MessageOutlined />}
-                onClick={() => layout.right === "chat" ? closePanel() : onRightTabChange("chat")}>
-                AI 对话{chat.busy && <span className="chat-busy-dot" aria-hidden="true" />}
+                onKeyDown={e => { if (e.key === "Escape" && layout.right === "chat") closeChat(); }}
+                onClick={() => layout.right === "chat" ? closeChat() : onRightTabChange("chat")}>
+                AI 对话{chatBusy && <span className="chat-busy-dot" aria-hidden="true" />}
               </Button>
             </>}
           </div>
@@ -1241,7 +1258,7 @@ function App() {
         />
 
         <div className="pane-center" ref={scrollRef}>
-          {layout.right !== "chat" && !chat.busy && chat.messages[chat.messages.length - 1]?.status === "stopped" && (
+          {layout.right !== "chat" && !chatBusy && chat.messages[chat.messages.length - 1]?.status === "stopped" && (
             <div className="plan-banner" role="status">
               <b>有未完成的对话任务</b>
               <Button size="small" onClick={() => onRightTabChange("chat")}>查看并继续</Button>
@@ -1251,7 +1268,7 @@ function App() {
             <div className="plan-banner" role="region" aria-label="从零开始">
               <b>还没有档案</b>
               <span>用一句话描述报告和统计口径，审阅方案后再创建。</span>
-              <Button type="primary" size="small" disabled={chat.busy} onClick={continuePlan}>AI 设计新报告</Button>
+              <Button type="primary" size="small" disabled={chatBusy} onClick={continuePlan}>AI 设计新报告</Button>
             </div>
           )}
           {planReview && (
@@ -1297,7 +1314,7 @@ function App() {
               summary={planReview.summary}
               open={planReview.open && !planReview.supplement}
               onContinue={continuePlan}
-              waiting={chat.busy}
+              waiting={chatBusy}
               created={planReview.created}
               profiles={profiles}
               modules={modules}
@@ -1305,7 +1322,8 @@ function App() {
               onChange={(plan, invalid) => setPlanReview(cur => cur && { ...cur, plan, invalid, touched: true, summary: "" })}
               onClose={() => setPlanReview((cur) => (cur ? { ...cur, open: false } : cur))}
               onCreated={(name) => {
-                setReference("auto");
+                designChat.reset();
+                setReference(previousReference.current);
                 setPlanReview((cur) => (cur ? { ...cur, created: name, open: true } : cur));
                 fetchProfiles().then(({ profiles }) => setProfiles(profiles)).catch(() => message.warning("未能刷新档案列表"));
               }}
@@ -1624,7 +1642,7 @@ function App() {
               operation={requested}
               onOperation={proceed => {
                 if (!requested) return;
-                if (proceed && (chat.busy || editingBusy || running || loading)) return;
+                if (proceed && (chatBusy || editingBusy || running || loading)) return;
                 if (proceed && (pendingChanges.length || ledgerProposal)) {
                   message.info("请先处理待审提案，再核对正式操作。");
                   return;
@@ -1652,10 +1670,14 @@ function App() {
                 message.info("已定位原内容块，请在属性栏重新试跑后再引用。");
               }}
               reference={reference}
-              options={refGroups}
+              options={scopeItems}
+              designLabel={reviewing ? "继续设计" : "设计新报告"}
+              onDesign={continuePlan}
+              onReturn={leaveDesign}
+              hasProfile={!!profile}
               onReference={changeReference}
               invalidReference={!resolveReference(reference)}
-              onReset={() => { setReference("auto"); chat.reset(); }}
+              onReset={() => { if (!designing) setReference("auto"); chat.reset(); }}
               onStop={chat.cancel}
               busy={chat.busy}
               steps={chat.steps}
@@ -1669,7 +1691,7 @@ function App() {
               focusLabel={reference === "plan" ? (reviewing ? "继续设计 · " + (reviewing.plan.title || "待审方案") : "从零设计新报告")
                 : !profile ? "还未选择报告" : reference === "auto" && autoBlock?.title ? autoBlock.title
                 : resolveReference(reference)?.label ?? "请重新选择关注内容"}
-              onClose={closePanel}
+              onClose={closeChat}
               rightTabs={rightTabs}
               rightActiveTab={rightActiveTab}
               onRightTabChange={onRightTabChange}
@@ -1711,25 +1733,9 @@ function App() {
             />
           </ErrorBoundary>
         )}
-        {layout.right === "inspector-empty" && (manual ? (
-          <RightPanelEmpty
-            icon={<SettingOutlined />}
-            label="属性"
-            hint={
-              "选中画布中的内容块后，可查看和编辑它的属性"
-            }
-            onClick={() => onRightTabChange("inspector")}
-            activeKey={rightActiveTab}
-            entries={[
-              {
-                key: "chat",
-                label: "对话",
-                icon: <MessageOutlined />,
-                onClick: () => onRightTabChange("chat"),
-              },
-            ]}
-          />
-        ) : null)}
+        {manual && layout.right === "inspector-empty" && (
+          <RightPanelEmpty onClick={() => onRightTabChange("inspector")} />
+        )}
         </div>
       </div>
 
@@ -1753,7 +1759,6 @@ function App() {
           onImported={() => {
             setImportVersion(v => v + 1);
             invalidateRealPreview();
-            void handleRefreshPreview(false);
             // #53：导入后字段池可能被后端回填，把 profile 重读一遍让字段/指标列表跟上
             void fetchProfile(profile).then((full) => {
               if (source.currentProfile.current === profile) applyProfileMetrics(full);
