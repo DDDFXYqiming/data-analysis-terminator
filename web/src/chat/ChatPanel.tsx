@@ -297,7 +297,10 @@ export function ChatPanel({
       footer={
         <div className="chat-input-wrap">
           <div className="chat-focus" role="status">
-            <span title={focusLabel}>{reference === "plan" ? "AI 设计" : "AI 视野"} · {focusLabel}</span>
+            <span title={focusLabel}>{reference === "none" ? "当前未引用选区" : reference === "plan" ? focusLabel : `正在引用 · ${focusLabel}`}</span>
+            {reference !== "none" && reference !== "plan" && (
+              <button type="button" onClick={() => { onReference("none"); setShowFocus(false); }} disabled={busy}>取消引用</button>
+            )}
             <button type="button" aria-expanded={showFocus || invalidReference}
               onClick={() => setShowFocus(!showFocus)} disabled={busy}>
               {showFocus ? "收起" : "调整"}
@@ -319,10 +322,6 @@ export function ChatPanel({
                 placeholder="引用失效，请重选" options={options}
                 onChange={value => { onReference(value); setShowFocus(false); }}
               />
-              {reference !== "none" && reference !== "plan" && (
-                <Button size="small" type="text" disabled={busy}
-                  onClick={() => { onReference("none"); setShowFocus(false); }}>取消关注</Button>
-              )}
             </div>
           )}
           {operation && <div className="operation-proposal">

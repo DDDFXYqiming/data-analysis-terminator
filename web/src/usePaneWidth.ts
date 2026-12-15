@@ -27,13 +27,13 @@ function readPreference(): number {
 }
 
 /** 给定窗口宽度，这一屏最多能把右栏给到多宽。 */
-export function maxWidthFor(viewportWidth: number): number {
+export function maxWidthFor(viewportWidth: number, outlineWidth = OUTLINE_WIDTH): number {
   const byPercent = viewportWidth * 0.45;
-  const byReserve = viewportWidth - OUTLINE_WIDTH - SPLITTER_WIDTH - CENTER_RESERVE;
+  const byReserve = viewportWidth - outlineWidth - SPLITTER_WIDTH - CENTER_RESERVE;
   return Math.min(byPercent, byReserve);
 }
 
-export function usePaneWidth(expanded: boolean) {
+export function usePaneWidth(expanded: boolean, reading = false) {
   const [preference, setPreference] = useState<number>(() => readPreference());
   /**
    * 拖动中的临时宽度。
@@ -57,12 +57,14 @@ export function usePaneWidth(expanded: boolean) {
    * 判据是「上限还够不够 MIN_WIDTH」—— 不是「窗口小于某个数」。
    * 写成固定阈值的话，左栏改宽度或者中栏预留变了就会不同步。
    */
-  const canSideBySide = maxWidthFor(viewport) >= MIN_WIDTH;
+  const outlineWidth = reading ? Math.round(Math.max(206, Math.min(248, viewport * 0.18))) : OUTLINE_WIDTH;
+  const maximum = maxWidthFor(viewport, outlineWidth);
+  const canSideBySide = maximum >= MIN_WIDTH;
 
   /** 实际宽度：拖动中用临时值，否则偏好夹在当前上限内。 */
-  const capped = Math.min(Math.max(preference, MIN_WIDTH), maxWidthFor(viewport));
+  const capped = Math.min(Math.max(preference, MIN_WIDTH), maximum);
   const width = canSideBySide
-    ? Math.min(Math.max(live ?? capped, MIN_WIDTH), maxWidthFor(viewport))
+    ? Math.min(Math.max(live ?? capped, MIN_WIDTH), maximum)
     : COLLAPSED_WIDTH;
 
   /**
@@ -86,11 +88,11 @@ export function usePaneWidth(expanded: boolean) {
   const preview = useCallback(
     (next: number) => {
       const clamped = canSideBySide
-        ? Math.min(Math.max(next, MIN_WIDTH), maxWidthFor(viewport))
+        ? Math.min(Math.max(next, MIN_WIDTH), maximum)
         : next;
       applyPreviewVar(clamped);
     },
-    [applyPreviewVar, canSideBySide, viewport],
+    [applyPreviewVar, canSideBySide, maximum],
   );
   /**
    * 结束预览，回到当前 state 算出来的宽度。
@@ -98,11 +100,11 @@ export function usePaneWidth(expanded: boolean) {
    */
   const endPreview = useCallback(() => {
     const w = canSideBySide
-      ? Math.min(Math.max(live ?? capped, MIN_WIDTH), maxWidthFor(viewport))
+      ? Math.min(Math.max(live ?? capped, MIN_WIDTH), maximum)
       : COLLAPSED_WIDTH;
     applyPreviewVar(w);
     setLive(null);
-  }, [applyPreviewVar, canSideBySide, capped, live, viewport]);
+  }, [applyPreviewVar, canSideBySide, capped, live, maximum]);
 
   /** 写偏好。只在「用户明确定了这个宽度」时调 —— 拖拽松手、双击复位、方向键。 */
   const commit = useCallback((next: number) => {
@@ -118,14 +120,16 @@ export function usePaneWidth(expanded: boolean) {
 
   const reset = useCallback(() => commit(DEFAULT_WIDTH), [commit]);
 
-  const overlayMax = Math.max(MIN_WIDTH, Math.round(viewport - OUTLINE_WIDTH - 24));
+  const overlayMax = Math.max(MIN_WIDTH, Math.round(viewport - outlineWidth - 24));
   const overlayWidth = expanded ? Math.min(Math.max(preference, MIN_WIDTH), overlayMax) : COLLAPSED_WIDTH;
 
-  const dockSpace = viewport - OUTLINE_WIDTH - (expanded ? overlayWidth : COLLAPSED_WIDTH) - 32;
+  const collapsed = reading ? 0 : COLLAPSED_WIDTH;
+  const dockSpace = viewport - outlineWidth - (expanded ? overlayWidth : collapsed) - 32;
   const dockFits = dockSpace >= 160;
 
   return {
-    width: expanded && canSideBySide ? width : canSideBySide ? COLLAPSED_WIDTH : overlayWidth,
+    outlineWidth,
+    width: !expanded ? collapsed : canSideBySide ? width : overlayWidth,
     dockFits,
     /**
      * 这一屏该用覆盖式面板吗。
@@ -143,7 +147,7 @@ export function usePaneWidth(expanded: boolean) {
     endPreview,
     reset,
     minWidth: MIN_WIDTH,
-    maxWidth: maxWidthFor(viewport),
+    maxWidth: maximum,
     collapseOvershoot: COLLAPSE_OVERSHOOT,
     defaultWidth: DEFAULT_WIDTH,
   };
