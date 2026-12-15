@@ -1,5 +1,5 @@
 
-import { useEffect, useState } from "react";
+import { useEffect, useImperativeHandle, useState } from "react";
 import { Alert, Button, Empty, Input, Modal, Select, message } from "antd";
 import { ArrowDownOutlined, ArrowUpOutlined, DeleteOutlined, DownloadOutlined, PlusOutlined, ReloadOutlined } from "@ant-design/icons";
 import { fetchFieldImpact, humanError, saveProfileFields } from "../api";
@@ -90,7 +90,7 @@ export default function FieldsTab({
   disabled,
 }: {
   onDraftState: (state: { dirty: boolean; saving: boolean }) => void;
-  saveRef: React.Ref<HTMLButtonElement>;
+  saveRef: React.Ref<() => Promise<boolean>>;
   profile: string;
   /** 从 `GET /api/profiles/{name}` 读到的当前字段定义 */
   fields: FieldDef[];
@@ -193,6 +193,7 @@ export default function FieldsTab({
   };
 
   const save = async () => {
+    if (saving || disabled) return false;
     setSaving(true);
     setError("");
     try {
@@ -207,12 +208,16 @@ export default function FieldsTab({
       setDraft(toDraft(saved.fields));
       onSaved(saved.fields);
       message.success("字段定义已保存");
+      return true;
     } catch (e) {
       setError(humanError(e));
+      message.error(humanError(e));
+      return false;
     } finally {
       setSaving(false);
     }
   };
+  useImperativeHandle(saveRef, () => save);
 
   /**
    * 导出空白填报模板。未保存时先拦住 —— 见按钮上的注释。
@@ -292,16 +297,6 @@ export default function FieldsTab({
             title={dirty ? "先保存字段定义，导出的模板才会一致" : "按当前字段定义导出一张空白 Excel"}
           >
             {dirty ? "保存后可导出模板" : "导出模板"}
-          </Button>
-          <Button
-            size="small"
-            type="primary"
-            ref={saveRef}
-            onClick={save}
-            loading={saving}
-            disabled={!dirty || disabled}
-          >
-            保存字段
           </Button>
         </div>
       </div>

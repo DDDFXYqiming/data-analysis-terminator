@@ -24,7 +24,9 @@ export default function RunProgress({ job }: { job: ReportJob }) {
         {` · 已用时 ${duration((job.finishedAt ?? now) - start)}`}
       </div>
       {job.message && <div>{job.message}</div>}
-      {active && wait >= 30 && <div>本步已等待 {duration(wait)}，任务仍在运行</div>}
+      {active && <div className="run-confirm-dim">
+        距上次进度更新 {duration(wait)}{wait >= 30 ? " · 仍在等待本步完成" : ""}
+      </div>}
     </div>
   );
 }

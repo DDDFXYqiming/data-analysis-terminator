@@ -10,7 +10,7 @@ interface RunState {
   /** 进度弹窗开着没有 */
   open: boolean;
   confirm: boolean;
-  artifact: { jobId: string | null } | null;
+  artifact: { jobId: string | null; filename?: string } | null;
   recovered: { id: string; status: string; outputs: number } | null;
   lostJobId: string | null;
 }
@@ -52,7 +52,7 @@ function clearSubmitted(): void {
 type Action =
   | { type: "reset" | "start" | "close" | "closePreview" }
   | { type: "confirm" | "unconfirm" | "reopen" }
-  | { type: "preview"; jobId: string | null }
+  | { type: "preview"; jobId: string | null; filename?: string }
   | { type: "job"; job: ReportJob }
   /** 刷新后看到的「上一次已完成」的摘要：只记状态，**不打开弹窗** */
   | { type: "recovered"; job: { id: string; status: string; outputs: number } }
@@ -64,13 +64,13 @@ type Action =
 function reduce(state: RunState, action: Action): RunState {
   switch (action.type) {
     case "reset": return initial;
-    case "confirm": return { ...initial, confirm: true };
+    case "confirm": return { ...state, confirm: true };
     // 取消核对：不产生任何任务，状态回到干净。
     case "unconfirm": return { ...state, confirm: false };
     case "start": return { ...initial, phase: "submitting", open: true };
     case "close": return { ...state, open: false };
     case "reopen": return { ...state, open: true };
-    case "preview": return { ...state, artifact: { jobId: action.jobId } };
+    case "preview": return { ...state, artifact: { jobId: action.jobId, filename: action.filename } };
     case "closePreview": return { ...state, artifact: null };
     // 只记痕迹，open 保持 false —— 刷新不该弹窗。
     case "recovered": return { ...state, recovered: action.job };
@@ -221,7 +221,8 @@ export function useReportRun(profile: string) {
     closeRun: () => dispatch({ type: "close" }),
     /** 重开进度窗（不是再跑一次）—— 中断后看原因、跑着时回原任务都用它 */
     reopenRun: () => dispatch({ type: "reopen" }),
-    showArtifact: (jobId: string | null) => dispatch({ type: "preview", jobId }),
+    artifactFile: state.artifact?.filename,
+    showArtifact: (jobId: string | null, filename?: string) => dispatch({ type: "preview", jobId, filename }),
     closeArtifact: () => dispatch({ type: "closePreview" }),
   };
 }

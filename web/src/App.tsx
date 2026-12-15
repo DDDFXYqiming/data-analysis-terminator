@@ -112,7 +112,7 @@ function App() {
   const [reference, setReference] = useState("auto");
   const run = useReportRun(profile);
   const {
-    running, handleRun, submitRun, runJob, runOpen, runError, artifactOpen, artifactJobId,
+    running, handleRun, submitRun, runJob, runOpen, runError, artifactOpen, artifactJobId, artifactFile,
     confirmOpen, cancelConfirm, resetRunState, closeRun, showArtifact, closeArtifact,
     recovered, dismissRecovered, lostJobId, ackLost, reopenRun,
   } = run;
@@ -183,8 +183,8 @@ function App() {
   }, [dataNotice]);
   const [ledgerDraft, setLedgerDraft] = useState(cleanDraft);
   const [fieldDraft, setFieldDraft] = useState(cleanDraft);
-  const ledgerSave = useRef<HTMLButtonElement>(null);
-  const fieldSave = useRef<HTMLButtonElement>(null);
+  const ledgerSave = useRef<() => Promise<boolean>>(null);
+  const fieldSave = useRef<() => Promise<boolean>>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
   const unsaved = { body: dirty, ledgers: ledgerDraft.dirty, fields: fieldDraft.dirty };
   const [planReview, setPlanReview] = useState<{
@@ -206,28 +206,58 @@ function App() {
   }), [reviewing]);
 
   const anyDirty = dirty || ledgerDraft.dirty || fieldDraft.dirty || !!reviewing;
-  const editingBusy = saving || ledgerDraft.saving || fieldDraft.saving;
+  const [savingAll, setSavingAll] = useState(false);
+  const saveLock = useRef(false);
+  const editingBusy = savingAll || saving || ledgerDraft.saving || fieldDraft.saving;
+  const changedTabs = (Object.keys(unsaved) as Array<keyof typeof unsaved>).filter(key => unsaved[key]);
+  const unsavedNames = changedTabs.map(key => tabNames[key]);
   /*
    * #70：这个字符串只回答「为什么现在不能保存」。原来它末尾还挂着
    * 「已是最新」—— 那是**状态**，不是**原因**，被当成保存按钮的文案
    * 和 title 渲染后，按钮长得像可点的操作，用户也看不出「最新」指
    * 草稿还是数据。状态改由标题旁的小字和取数后的临时提示条表达。
    */
-  const saveBlocked = view === "catalog" ? "请回到编辑器保存"
-    : editingBusy ? "保存中…"
+  const saveBlocked = editingBusy ? "保存中…"
     : loading || refreshing || regrouping ? "正在读取档案"
     : !profile || source.loadError ? "档案不可用"
-    : bodyView && pendingChanges.length ? "请先处理待审提案"
-    : bodyView && chat.busy ? "等待本轮对话结束"
-    : editorTab === "fields" && running ? "报告生成后可保存字段"
+    : pendingChanges.length || ledgerProposal ? "请先处理待审提案"
+    : chat.busy ? "等待本轮对话结束"
+    : running && fieldDraft.dirty ? "报告生成后可保存字段"
     : "";
-  const saveCurrent = () => {
+  const saveCurrent = async (andRun = false) => {
+    if (saveLock.current) return;
     if (saveBlocked) { message.info(saveBlocked); return; }
-    /* #70：没什么可存的时候也要说一声。以前这句话由「已是最新」那个按钮文案代答。 */
-    if (!unsaved[editorTab] && !editing) { message.info(`${tabNames[editorTab]}已保存，没有需要保存的改动`); return; }
-    if (editorTab === "ledgers") ledgerSave.current?.click();
-    else if (editorTab === "fields") fieldSave.current?.click();
-    else void handleSave();
+    if (!changedTabs.length) {
+      if (andRun) await submitRun();
+      else message.info("全部改动已保存");
+      return;
+    }
+    saveLock.current = true;
+    setSavingAll(true);
+    const live = () => source.currentProfile.current === profile;
+    const saved: string[] = [];
+    try {
+      for (const key of ["fields", "ledgers", "body"] as const) {
+        if (!unsaved[key]) continue;
+        if (!live()) return;
+        const save = key === "fields" ? fieldSave.current : key === "ledgers" ? ledgerSave.current : handleSave;
+        const ok = await save?.();
+        if (!live()) return;
+        if (!ok) {
+          if (andRun) cancelConfirm();
+          setView("editor");
+          setEditorTab(key);
+          const completed = saved.length ? `已保存${saved.join("、")}。` : "";
+          message.warning(`${completed}请检查${tabNames[key]}，剩余操作已停止${andRun ? "，没有生成报告" : ""}。`);
+          return;
+        }
+        saved.push(tabNames[key]);
+      }
+      if (andRun && live()) await submitRun();
+    } finally {
+      saveLock.current = false;
+      setSavingAll(false);
+    }
   };
   /*
    * #70：取数完成后亮一下「数据已更新」提示条。refreshPreview 是所有取数入口
@@ -263,7 +293,7 @@ function App() {
         if (editing && el?.classList.contains("outline-rename")) {
           el.blur();
           requestAnimationFrame(() => saveButton.current?.click());
-        } else saveCurrent();
+        } else void saveCurrent();
         return;
       }
       if (key !== "z" || inDialog || el?.matches("input, textarea") || el?.isContentEditable) return;
@@ -865,7 +895,7 @@ function App() {
         </Dropdown>
         {/* #13：顶栏只留核心操作（运行报告 + 保存），其余收进「更多」分组菜单 */}
         <Dropdown trigger={["click"]} menu={{ items: [
-          { key: "refresh", label: "取真实数据", icon: <ReloadOutlined />,
+          { key: "refresh", label: "重新取数（不生成文件）", icon: <ReloadOutlined />,
             title: "重新取数，保留未保存的编辑，不生成报告文件",
             disabled: !bodyView || refreshing || !refreshPreview, onClick: () => refreshPreview?.() },
           { type: "divider" },
@@ -874,33 +904,37 @@ function App() {
           { key: "forward", label: "恢复刚才的修改　Ctrl+Shift+Z", title: nextRedo?.summary,
             disabled: !bodyView || !canRedo || editingBusy, onClick: redo },
           { type: "divider" },
-          { key: "latest", label: "最近生成的成品", icon: <EyeOutlined />,
+          { key: "latest", label: "查看上次成品", icon: <EyeOutlined />,
             disabled: loading || !profile, onClick: () => showArtifact(null) },
-          { key: "history", label: "历史报告（含以前保存的文件）", icon: <HistoryOutlined />,
+          { key: "history", label: "历史报告（查找以前的文件）", icon: <HistoryOutlined />,
             disabled: loading || !profile, onClick: () => setHistoryOpen(true) },
         ] }}>
           <Button size="small" disabled={loading} icon={<MoreOutlined />}>更多 <DownOutlined /></Button>
         </Dropdown>
         <div className="spacer" />
-        <Button size="small" icon={<PlayCircleOutlined />} disabled={!profile || running || editingBusy || loading}
-          onClick={handleRun}>运行报告</Button>
+        <Button size="small" icon={<PlayCircleOutlined />} disabled={!profile || running || editingBusy || loading || refreshing || regrouping}
+          onClick={handleRun}>生成报告</Button>
         {view === "editor" && (
           <Button ref={saveButton} size="small" type={saveBlocked ? "default" : "primary"}
             icon={<SaveOutlined />} loading={editingBusy}
-            title={saveBlocked || `保存${tabNames[editorTab]}（Ctrl+S）`} onClick={saveCurrent}>
-            {saveBlocked || `保存${tabNames[editorTab]}`}
+            title={saveBlocked || (unsavedNames.length ? `保存${unsavedNames.join("、")}（Ctrl+S）` : "全部保存（Ctrl+S）")}
+            onClick={() => void saveCurrent()}>
+            {saveBlocked || (changedTabs.length ? `全部保存（${changedTabs.length}）` : "全部保存")}
           </Button>
         )}
       </div>
-      {(running || runError || recovered || lostJobId) && (
+      {(running || runError || recovered || lostJobId || (runJob?.status === "done" && !runOpen)) && (
         <div className="report-status" role="status">
           {running ? <>
-            <span>报告生成中 {runJob && runJob.progress > 0 ? `${runJob.progress}%` : ""}</span>
+            <span>{runJob?.stageLabel || "正在提交报告"} {runJob && runJob.progress > 0 ? `${runJob.progress}%` : ""}</span>
             <Button size="small" type="link" onClick={reopenRun}>查看进度</Button>
           </> : runError ? <>
             <span>上次生成中断，尚未确认结果</span>
             <Button size="small" type="link" onClick={reopenRun}>查看原因</Button>
             <Button size="small" onClick={resetRunState}>知道了</Button>
+          </> : runJob?.status === "done" ? <>
+            <span>上次完成 · {runJob.outputs.length} 个文件</span>
+            <Button size="small" type="link" onClick={reopenRun}>回看结果</Button>
           </> : recovered ? <>
             <span>{recovered.status === "error" ? "上次生成失败" : `上次生成了 ${recovered.outputs} 个文件`}</span>
             <Button size="small" type="link" onClick={() => { showArtifact(recovered.id); dismissRecovered(); }}>查看结果</Button>
@@ -1454,10 +1488,11 @@ function App() {
         checkError={runCheckError}
         onRetry={() => setCheckAttempt(n => n + 1)}
         metrics={runMetrics}
-        dirty={dirty}
-        submitting={running && runJob === null}
+        changed={unsavedNames}
+        blockedReason={saveBlocked}
+        submitting={savingAll || (running && runJob === null)}
         onCancel={cancelConfirm}
-        onConfirm={submitRun}
+        onConfirm={() => void saveCurrent(true)}
         onOpenOutputSettings={() => {
           cancelConfirm();
           setEditorTab("body");
@@ -1489,7 +1524,7 @@ function App() {
             </>
           ) : (
             <Button onClick={closeRun}>
-              {running ? "后台继续" : "关闭"}
+              {running ? "关闭窗口，任务继续运行" : "关闭"}
             </Button>
           )
         }
@@ -1564,7 +1599,8 @@ function App() {
                         {runJob.outputs.length > 0 && (
                           <button
                             className="run-file-action"
-                            onClick={() => showArtifact(runJob.id)}
+                            aria-label={`预览 ${o.name}`}
+                            onClick={() => showArtifact(runJob.id, o.name)}
                           >
                             预览
                           </button>
@@ -1608,7 +1644,7 @@ function App() {
         width={960}
         destroyOnHidden
       >
-        <ArtifactPreview profile={profile} jobId={artifactJobId}
+        <ArtifactPreview key={JSON.stringify([profile, artifactJobId, artifactFile])} profile={profile} jobId={artifactJobId} filename={artifactFile}
           onHistory={() => { closeArtifact(); setHistoryOpen(true); }} />
       </Modal>
 

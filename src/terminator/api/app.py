@@ -37,6 +37,7 @@ from terminator.api.field_impact import describe_impact
 from terminator.api.fields_io import FieldsConflict, write_fields
 from terminator.api.group_field import GroupConflict, change_group_field, group_fields, semantic_fields
 from terminator.config import settings as runtime_settings
+from terminator.api.workbook_preview import WorkbookPreview, preview_workbook
 from terminator.config.profile import (
     ProfileError,
     _find_config_file,
@@ -2162,8 +2163,8 @@ def create_app() -> FastAPI:
         return {"entries": scan_history(REPO_ROOT / "outputs", profile=profile)}
 
     @app.get("/api/profiles/{name}/source-check", response_model=responses.SourceCheck)
-    def check_profile_source(name: str) -> dict[str, Any]:
-        """检查数据源可达性、索引、必填字段和可能调用模型的指标。标题使用报告期时可聚合日期边界，不读取明细、不调用模型。"""
+    def check_profile_source(name: str, includeStats: bool = False) -> dict[str, Any]:
+        """检查数据源可达性、索引、必填字段和可能调用模型的指标。标题使用报告期时可聚合日期边界。includeStats 可选计数并估计耗时，不读取明细、不调用模型。"""
         target = PROFILES_DIR / name
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {name}")
@@ -2189,12 +2190,23 @@ def create_app() -> FastAPI:
         reachable = es_reachable(cfg)
         index_exists: bool | None = None
         period = ""
+        matched = None
         if reachable and index_name:
             from terminator.data.es_client import create_es_client
 
             try:
                 with create_es_client() as es:
                     index_exists = bool(es.options(request_timeout=0.6, max_retries=0).indices.exists(index=index_name))
+                    if index_exists and includeStats:
+                        try:
+                            from terminator.data.query_scope import query_context
+
+                            query = query_context(None, None, data_cfg, index_name)["query"]
+                            counts = es.options(request_timeout=2, max_retries=0).count(index=index_name, query=query)
+                            if not counts.get("_shards", {}).get("failed") and not counts.get("terminated_early"):
+                                matched = int(counts["count"])
+                        except Exception as exc:
+                            logger.warning("匹配记录数暂不可用 profile=%s (%s)", name, type(exc).__name__)
                     if index_exists and "{report_period}" in str((cfg.get("report") or {}).get("title")):
                         try:
                             from terminator.api.report_period import estimate_period
@@ -2224,8 +2236,25 @@ def create_app() -> FastAPI:
             except Exception:  # noqa: BLE001
                 llm_model = None
 
+        stats = {}
+        if includeStats:
+            from statistics import median
+
+            with _jobs_lock:
+                completed = sorted(
+                    (j["finishedAt"], j["finishedAt"] - j["startedAt"]) for j in _jobs.values()
+                    if j.get("profile") == name and j.get("status") == "done" and not j.get("mock")
+                    and j.get("finishedAt") and j.get("startedAt") and j["finishedAt"] >= j["startedAt"]
+                )[-5:]
+            stats = {
+                "matchedRows": matched,
+                "estimatedSeconds": max(1, round(median(t for _, t in completed))) if completed else None,
+                "timingSamples": len(completed),
+            }
+
         return {
             "ok": True,
+            **stats,
             "profile": name,
             "index": index_name,
             "reachable": reachable,
@@ -2324,6 +2353,10 @@ def create_app() -> FastAPI:
     )
     def get_job_file(job_id: str, filename: str, inline: bool = False) -> FileResponse:
         """按任务标识和文件名取回产物。默认作为附件下载，inline=true 时供浏览器内嵌预览。"""
+        path = job_file_path(job_id, filename)
+        return FileResponse(path, filename=filename, content_disposition_type="inline" if inline else "attachment")
+
+    def job_file_path(job_id: str, filename: str) -> Path:
         with _jobs_lock:
             job = _jobs.get(job_id)
         if not job:
@@ -2332,12 +2365,12 @@ def create_app() -> FastAPI:
             if item.get("name") == filename:
                 path = Path(item["path"])
                 if path.is_file():
-                    return FileResponse(
-                        path,
-                        filename=filename,
-                        content_disposition_type="inline" if inline else "attachment",
-                    )
+                    return path
         raise HTTPException(404, "文件不存在")
+
+    @app.get("/api/reports/jobs/{job_id}/sheets", response_model=WorkbookPreview)
+    def get_job_sheet(job_id: str, filename: str, sheet: int = 0) -> WorkbookPreview:
+        return preview_workbook(job_file_path(job_id, filename), sheet)
 
     @app.get("/api/reports/history/{name}/list", response_model=HistoryFilesResponse)
     def list_history_files(name: str) -> dict[str, Any]:
@@ -2426,6 +2459,14 @@ def create_app() -> FastAPI:
     )
     def get_history_file(name: str, path: str, inline: bool = False) -> FileResponse:
         """按报告目录名和相对路径 path 取回文件。解析后的文件必须位于该报告目录内。"""
+        candidate = history_file_path(name, path)
+        return FileResponse(
+            candidate,
+            filename=candidate.name,
+            content_disposition_type="inline" if inline else "attachment",
+        )
+
+    def history_file_path(name: str, path: str) -> Path:
         base = (REPO_ROOT / "outputs").resolve()
         target_dir = (base / name).resolve()
         # name 里带 `..` 或指向别处，直接拒；不在 outputs 下的目录也拒
@@ -2436,11 +2477,11 @@ def create_app() -> FastAPI:
             raise HTTPException(400, "路径不合法")
         if not candidate.is_file():
             raise HTTPException(404, "文件不存在")
-        return FileResponse(
-            candidate,
-            filename=candidate.name,
-            content_disposition_type="inline" if inline else "attachment",
-        )
+        return candidate
+
+    @app.get("/api/reports/history/{name}/sheets", response_model=WorkbookPreview)
+    def get_history_sheet(name: str, path: str, sheet: int = 0) -> WorkbookPreview:
+        return preview_workbook(history_file_path(name, path), sheet)
 
     # ---------- 设置 ----------
 
@@ -2762,6 +2803,7 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
 
         with _jobs_lock:
             job["outputs"] = outputs
+            job["mock"] = use_mock
             job.update(progress=100, stage="done", stageLabel=stage_label("done"), message="", updatedAt=time.time())
             job["finishedAt"] = time.time()
             job["status"] = "done"

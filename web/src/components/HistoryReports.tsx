@@ -1,3 +1,4 @@
+import WorkbookArtifact from "./WorkbookArtifact";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, Button, Empty, Select, Spin, Tag, message } from "antd";
 import { HintIcon } from "./HintIcon";
@@ -214,13 +215,10 @@ export function HistoryReports({ profile }: { profile?: string }) {
                     </>
                   )}
                 </span>
-                {entry.generated_at_source === "mtime" ? (
-                  <span title="这是目录的最后修改时间，不是报告的生成时间">
-                    目录修改时间 {String(entry.generated_at).replace("T", " ")}
-                  </span>
-                ) : (
-                  <span>生成于 {String(entry.generated_at).replace("T", " ")}</span>
-                )}
+                <span>
+                  {entry.generated_at_source === "mtime" ? "生成时间未知 · 目录修改于 " : "报告生成于 "}
+                  {String(entry.generated_at).replace("T", " ")}
+                </span>
                 <Button
                   size="small"
                   type="link"
@@ -436,7 +434,8 @@ function HistoryFileList({ name }: { name: string }) {
   return (
     <div className="history-files">
       {data.files.map((file) => {
-        const canPreview = file.format === "html" || file.format === "markdown";
+        const workbook = file.name.toLowerCase().endsWith(".xlsx");
+        const canPreview = workbook || file.format === "html" || file.format === "markdown";
         return (
           <div key={file.rel} className="history-file">
             <div className="history-file-row">
@@ -463,8 +462,9 @@ function HistoryFileList({ name }: { name: string }) {
                 下载
               </a>
             </div>
-            {preview === file.rel && (
-              <HistoryPreview name={name} rel={file.rel} kind={file.format} />
+            {preview === file.rel && (workbook
+              ? <WorkbookArtifact key={file.rel} file={{ directory: name, path: file.rel }} />
+              : <HistoryPreview name={name} rel={file.rel} kind={file.format} />
             )}
           </div>
         );

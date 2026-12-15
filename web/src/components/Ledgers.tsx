@@ -1,9 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useImperativeHandle, useMemo, useState } from "react";
 import { Button, Empty, Input, Modal, Select, Spin, Tag, message } from "antd";
 import {
   DeleteOutlined,
   PlusOutlined,
-  SaveOutlined,
   UndoOutlined,
   PlayCircleOutlined,
 } from "@ant-design/icons";
@@ -104,7 +103,7 @@ export default function Ledgers({
   onProposalDone,
 }: {
   onDraftState: (state: { dirty: boolean; saving: boolean }) => void;
-  saveRef: React.Ref<HTMLButtonElement>;
+  saveRef: React.Ref<() => Promise<boolean>>;
   profile: string;
   definitions: Record<string, Record<string, unknown>>;
   /** 当前 profile 的指标清单，用于「指标」下拉（与 Inspector 同源） */
@@ -330,22 +329,25 @@ export default function Ledgers({
   };
 
   const save = async () => {
-    if (saving) return;
+    if (saving) return false;
     try {
       const config = ledgerConfig(drafts);
       setSaving(true);
       const r = await saveLedgers(profile, config);
-      message.success(`已保存 ${r.count} 个台账`);
       const fresh = await fetchLedgers(profile);
       setData(fresh);
       setDrafts(fresh.ledgers);
       setDirty(false);
+      message.success(`已保存 ${r.count} 个台账`);
+      return true;
     } catch (e: any) {
       message.error(`保存失败：${e.message}`);
+      return false;
     } finally {
       setSaving(false);
     }
   };
+  useImperativeHandle(saveRef, () => save);
 
   /**
    * 试跑：按当前草稿跑一遍取数。
@@ -457,17 +459,6 @@ export default function Ledgers({
             disabled={drafts.length === 0}
           >
             试跑看前 5 行
-          </Button>
-          <Button
-            type="primary"
-            size="small"
-            icon={<SaveOutlined />}
-            ref={saveRef}
-            onClick={save}
-            loading={saving}
-            disabled={!dirty}
-          >
-            保存台账
           </Button>
         </div>
       </header>

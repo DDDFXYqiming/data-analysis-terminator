@@ -252,7 +252,7 @@ export default function Inspector({
           loading={trialBusy}
           block
         >
-          试跑预览
+          试跑当前指标
         </Button>
       }
     >

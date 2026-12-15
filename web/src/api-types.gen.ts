@@ -485,7 +485,7 @@ export interface paths {
         };
         /**
          * Check Profile Source
-         * @description 检查数据源可达性、索引、必填字段和可能调用模型的指标。标题使用报告期时可聚合日期边界，不读取明细、不调用模型。
+         * @description 检查数据源可达性、索引、必填字段和可能调用模型的指标。标题使用报告期时可聚合日期边界。includeStats 可选计数并估计耗时，不读取明细、不调用模型。
          */
         get: operations["check_profile_source_api_profiles__name__source_check_get"];
         put?: never;
@@ -593,6 +593,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/reports/jobs/{job_id}/sheets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Job Sheet */
+        get: operations["get_job_sheet_api_reports_jobs__job_id__sheets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/reports/history/{name}/list": {
         parameters: {
             query?: never;
@@ -665,6 +682,23 @@ export interface paths {
          * @description 按报告目录名和相对路径 path 取回文件。解析后的文件必须位于该报告目录内。
          */
         get: operations["get_history_file_api_reports_history__name__files_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reports/history/{name}/sheets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get History Sheet */
+        get: operations["get_history_sheet_api_reports_history__name__sheets_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1787,6 +1821,12 @@ export interface components {
             indexExists: boolean | null;
             /** Reportperiod */
             reportPeriod: string;
+            /** Matchedrows */
+            matchedRows?: number | null;
+            /** Estimatedseconds */
+            estimatedSeconds?: number | null;
+            /** Timingsamples */
+            timingSamples?: number;
             /** Requiredfields */
             requiredFields: string[];
             /** Missingfields */
@@ -1822,6 +1862,19 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** WorkbookPreview */
+        WorkbookPreview: {
+            /** Sheets */
+            sheets: string[];
+            /** Sheet */
+            sheet: number;
+            /** Rows */
+            rows: string[][];
+            /** Morerows */
+            moreRows: boolean;
+            /** Morecolumns */
+            moreColumns: boolean;
         };
         /** WriteResult */
         WriteResult: {
@@ -2739,7 +2792,9 @@ export interface operations {
     };
     check_profile_source_api_profiles__name__source_check_get: {
         parameters: {
-            query?: never;
+            query?: {
+                includeStats?: boolean;
+            };
             header?: never;
             path: {
                 name: string;
@@ -2935,6 +2990,40 @@ export interface operations {
             };
         };
     };
+    get_job_sheet_api_reports_jobs__job_id__sheets_get: {
+        parameters: {
+            query: {
+                filename: string;
+                sheet?: number;
+            };
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkbookPreview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_history_files_api_reports_history__name__list_get: {
         parameters: {
             query?: never;
@@ -3055,6 +3144,40 @@ export interface operations {
                 };
                 content: {
                     "*/*": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_history_sheet_api_reports_history__name__sheets_get: {
+        parameters: {
+            query: {
+                path: string;
+                sheet?: number;
+            };
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkbookPreview"];
                 };
             };
             /** @description Validation Error */
