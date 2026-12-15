@@ -709,24 +709,19 @@ export default function BlockRenderer({
   block,
   theme,
   loading,
-  onRefresh,
 }: {
   block: Block;
   theme?: Theme;
   loading?: boolean;
+  /* #87：取真实数据已收进 ⋮ 菜单，此处保留 prop 以兼容调用方 */
   onRefresh?: () => void;
 }) {
   const inner = renderBlock(block, theme, loading);
   if (block.sample !== true) return inner;
   return (
     <div className="block-sample">
-      <div className="block-sample-badge">
-        示例
-        {onRefresh && <button type="button" onClick={e => {
-          e.stopPropagation();
-          onRefresh();
-        }}>取真实数据</button>}
-      </div>
+      {/* #87：示例胶囊只留状态，「取真实数据」收进 ⋮ 菜单 */}
+      <div className="block-sample-badge">示例</div>
       {inner}
     </div>
   );

@@ -1161,16 +1161,18 @@ function App() {
                       className={"block-card" + (isSel ? " selected" : "") + (isFlash ? " locate-flash" : "")}
                       onClick={() => selectBlock(activeSec.section.id, idx)}
                     >
+                      {/* #87：元信息一行灰字（类型 · 来源），标题独占下方 block-subtitle */}
                       <div className="block-tag">
                         <SortHandle className="drag-dots" label={`内容块 ${idx + 1}：${block.metric || block.type}`} />
                         <span className="type-name" title={[block.type, block.metric].filter(Boolean).join(" · ")}>
                           {blockNames[block.type] || "内容块"}
+                          {block.metric && block.metric !== (block.config?.title ?? "") && (
+                            <span className="metric-name"> · {block.metric}</span>
+                          )}
                         </span>
-                        {typeof block.config?.title === "string" && block.config.title !== block.metric && (
-                          <span className="metric-name" title={block.metric}>{block.config.title}</span>
-                        )}
                         <span className="block-tools" onClick={e => e.stopPropagation()}>
                           <Dropdown trigger={["click"]} menu={{ items: [
+                            ...(block.sample === true && refreshPreview ? [{ key: "refresh", label: "取真实数据", onClick: () => refreshPreview() }] : []),
                             { key: "up", label: "上移", disabled: idx === 0, onClick: () => moveBlockTo(idx, idx - 1) },
                             { key: "down", label: "下移", disabled: idx === blocksOf(activeSec.section).length - 1, onClick: () => moveBlockTo(idx, idx + 1) },
                             { key: "copy", label: "复制", onClick: () => duplicateBlock(idx) },
