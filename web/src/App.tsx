@@ -453,8 +453,14 @@ function App() {
     []
   );
 
+  /*
+   * #81（第三次）：高亮要反映右栏的真实状态 —— 只有右栏实际展开、且确实显示某个面板时，
+   * 那个面板的标签才点亮。收起（inspector-empty）或隐藏时不给任何标签点亮：
+   * 之前这里是「不是 chat 就是 inspector」，收起时也把 inspector 点亮，
+   * 制造了「属性面板已经打开、里面有东西」的假象。
+   */
   const rightActiveTab =
-    layout.right === "chat" ? "chat" : "inspector";
+    layout.right === "chat" ? "chat" : layout.right === "inspector" ? "inspector" : undefined;
 
   const [metricModule, setMetricModule] = useState<string | null>(null);
   const profileTitle = profiles.find(p => p.name === profile)?.description || preview?.title || profile;
