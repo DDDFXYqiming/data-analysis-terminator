@@ -1378,6 +1378,12 @@ function App() {
             <Inspector
               block={currentBlock}
               metrics={profileMetrics}
+              /* #20：没选中块时直接列出本节可点的块（标题 + 类型），点一下即选中 */
+              sectionBlocks={(activeSec ? blocksOf(activeSec.section) : []).map((b) => ({
+                label: [String(b.config?.title ?? ""), blockNames[b.type] || "内容块", b.metric].filter(Boolean).join(" · "),
+                sample: b.sample === true,
+              }))}
+              onSelectBlock={(index) => activeSec && selectBlock(activeSec.section.id, index)}
               onUpdate={updateBlock}
               onDelete={() => deleteBlock()}
               onClose={closePanel}
