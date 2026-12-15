@@ -12,6 +12,7 @@ import { HintIcon } from "./HintIcon";
 import { chartFields, chartRowOptions, chartRows, chartRowsKey } from "../chartData";
 import { metricOptions, fieldAliasMap, type MetricLike } from "../metricLabels";
 import { tableData } from "../tableData";
+import { mappingLabels, rowLabelFor, tableColumnName } from "../ledgerLabels";
 import type { Block } from "../types";
 
 /** profile 里一条指标定义，只取前端展示要用的几个字段 */
@@ -212,6 +213,7 @@ export default function Inspector({
   const fieldsFor = (result: typeof rows) => chartFields(result, [labelKey, valueKey]);
   const fieldOptions = fieldsFor(rows);
   const numericOptions = fieldOptions.filter((f) => f.numeric);
+  const fieldNames = mappingLabels(fieldOptions.map((f) => f.key), metrics.find((m) => m.id === block.metric)?.module);
   const invalidKeys = rows.length
     ? valueKeys.filter((k) => !numericOptions.some((f) => f.key === k))
     : [];
@@ -285,7 +287,7 @@ export default function Inspector({
     if (columns.length <= 1) return;
     Modal.confirm({
       title: "删除列？",
-      content: `「${String(columns[i].label ?? columns[i].key)}」将从表格移除。`,
+      content: `「${tableColumnName(columns[i], i)}」将从表格移除。`,
       okText: "删除",
       okButtonProps: { danger: true },
       cancelText: "取消",
@@ -392,10 +394,13 @@ export default function Inspector({
               {rowOptions.length > 0 ? (
                 <Select
                   size="small"
+                  aria-label="数据行"
                   value={isTable && !rowOptions.includes(rowsKey) ? undefined : rowsKey}
                   /* #23：原占位符「找不到 xxx，请选择数据行」读起来像报错，用户以为自己弄坏了 */
                   placeholder={`当前数据里没有 ${rowsKey}，换一组`}
-                  options={rowOptions.map((value) => ({ value, label: value }))}
+                  options={rowOptions.map((value) => ({
+                    value, label: isChart ? rowLabelFor(value) : value, title: value,
+                  }))}
                   onChange={isTable ? changeTableRows : changeRows}
                   style={{ width: "100%" }}
                 />
@@ -414,6 +419,7 @@ export default function Inspector({
               ) : (
                 <Input
                   size="small"
+                  aria-label="数据行"
                   value={rowsKey}
                   onChange={(e) => onUpdate({ rows: e.target.value })}
                 />
@@ -451,6 +457,7 @@ export default function Inspector({
               <Segmented
                 size="small"
                 block
+                aria-label="图表类型"
                 value={String(cfg.chart_type ?? "bar")}
                 options={chartTypeOptions}
                 onChange={(v) => onUpdate({ chart_type: String(v) })}
@@ -476,13 +483,16 @@ export default function Inspector({
                 {fieldOptions.length > 0 ? (
                   <Select
                     size="small"
-                    value={fieldOptions.some((f) => f.key === labelKey) ? labelKey : undefined}
+                    aria-label="标签字段"
+                    value={labelKey || undefined}
                     placeholder="请选择文字字段"
-                    showSearch
+                    showSearch={{ optionFilterProp: "search" }}
                     onChange={(v) => onUpdate({ label: v })}
                     options={fieldOptions.map((f) => ({
                       value: f.key,
-                      label: f.numeric ? `${f.key}（数值，不能当标签）` : f.key,
+                      label: f.numeric ? `${fieldNames.get(f.key)}（数值，不能当标签）` : fieldNames.get(f.key),
+                      title: f.key,
+                      search: `${fieldNames.get(f.key)} ${f.key}`,
                       disabled: f.numeric,
                     }))}
                     style={{ width: "100%" }}
@@ -490,6 +500,7 @@ export default function Inspector({
                 ) : (
                   <Input
                     size="small"
+                    aria-label="标签字段"
                     value={String(cfg.label ?? "key")}
                     onChange={(e) => onUpdate({ label: e.target.value })}
                   />
@@ -500,9 +511,10 @@ export default function Inspector({
                   <Select
                     size="small"
                     mode="multiple"
+                    aria-label="数值字段"
                     value={valueKeys}
                     placeholder={numericOptions.length ? "选数值字段（可多选）" : "这组数据没有数值字段"}
-                    showSearch
+                    showSearch={{ optionFilterProp: "search" }}
                     onChange={(v: string[]) => {
                       /*
                        * 只选一个时存回字符串，不是单元素数组。
@@ -514,18 +526,27 @@ export default function Inspector({
                     }}
                     options={numericOptions.map((f) => ({
                       value: f.key,
-                      label: f.key,
+                      label: fieldNames.get(f.key),
+                      title: f.key,
+                      search: `${fieldNames.get(f.key)} ${f.key}`,
                     }))}
                     style={{ width: "100%" }}
                   />
                 ) : (
                   <Input
                     size="small"
+                    aria-label="数值字段"
                     value={valueKeys.join(",")}
                     onChange={(e) => onUpdate({ value: e.target.value })}
                   />
                 )}
               </Field>
+              <details className="ins-mapping-keys">
+                <summary>核对原始键</summary>
+                <div>数据行：<code>{rowsKey}</code></div>
+                <div>标签字段：<code>{labelKey || "未选择"}</code></div>
+                <div>数值字段：<code>{valueKeys.join("、") || "未选择"}</code></div>
+              </details>
               {chartTypeOptions.some(({ value }) => value === (cfg.chart_type ?? "bar")) &&
                 !(cfg.chart_type === "area" && cfg.group) && (
                 <>
@@ -535,6 +556,7 @@ export default function Inspector({
                   >
                     <Segmented
                       className="chart-value-order"
+                      aria-label="数值排序"
                       size="small"
                       block
                       value={cfg.chart_options?.value_order ?? "default"}
@@ -572,9 +594,10 @@ export default function Inspector({
               defaultOpen={false}
               icon={<DownOutlined style={{ fontSize: 9 }} />}
             >
-              <Field label="显示数值标签">
+              <Field label="数值标签">
                 <Switch
                   size="small"
+                  aria-label="显示数值标签"
                   checked={Boolean(cfg.chart_options?.values)}
                   onChange={(v) =>
                     onUpdate({
@@ -586,6 +609,7 @@ export default function Inspector({
               <Field label="垂直排列">
                 <Switch
                   size="small"
+                  aria-label="垂直排列"
                   checked={Boolean(cfg.chart_options?.vertical)}
                   onChange={(v) =>
                     onUpdate({
@@ -645,72 +669,76 @@ export default function Inspector({
                     : "这组数据没有可选字段。换一组数据，或检查它的表头是否正常。"}
               </div>
             )}
-            <div className="ins-rows">
-              {columns.map((c, i) => (
-                <div className="ins-row ins-row-stack" key={i}>
-                  <div className="ins-row-line">
-                    {table?.rowOptions.length ? (
-                      <Select
-                        aria-label="列字段"
-                        size="small"
-                        showSearch
-                        value={c.key}
-                        options={options(fields)}
-                        onChange={(key) => updateColumn(i, { key })}
-                        className="ins-row-key"
+            <div className="ins-columns">
+              {columns.map((c, i) => {
+                const columnName = tableColumnName(c, i);
+                const removeLabel = `删除列 ${columnName}`;
+                return (
+                  <div className="ins-column" role="group" aria-label={columnName} key={i}>
+                    <div className="ins-column-head">
+                      <strong>{columnName}</strong>
+                      <Button
+                        aria-label={removeLabel}
+                        type="text"
+                        title={columns.length <= 1 ? "至少保留一列" : removeLabel}
+                        disabled={columns.length <= 1}
+                        icon={<DeleteOutlined />}
+                        onClick={() => removeColumn(i)}
                       />
-                    ) : (
+                    </div>
+                    <Field label="字段">
+                      {table?.rowOptions.length ? (
+                        <Select
+                          aria-label={`列字段 ${columnName}`}
+                          size="small"
+                          showSearch
+                          value={c.key}
+                          options={options(fields)}
+                          onChange={(key) => updateColumn(i, { key })}
+                        />
+                      ) : (
+                        <Input
+                          key={c.key}
+                          aria-label={`列字段 ${columnName}`}
+                          size="small"
+                          defaultValue={c.key}
+                          onBlur={(e) => {
+                            const key = e.currentTarget.value;
+                            if (key.trim() && key !== c.key) updateColumn(i, { key });
+                            else e.currentTarget.value = c.key;
+                          }}
+                          onPressEnter={(e) => e.currentTarget.blur()}
+                        />
+                      )}
+                    </Field>
+                    <Field label="显示名称">
                       <Input
-                        key={c.key}
-                        aria-label="列字段"
                         size="small"
-                        defaultValue={c.key}
-                        onBlur={(e) => {
-                          const key = e.currentTarget.value;
-                          if (key.trim() && key !== c.key) updateColumn(i, { key });
-                          else e.currentTarget.value = c.key;
-                        }}
-                        onPressEnter={(e) => e.currentTarget.blur()}
-                        className="ins-row-key"
+                        aria-label={`显示名称 ${columnName}`}
+                        value={String(c.label ?? c.key)}
+                        placeholder="列名"
+                        onChange={(e) => updateColumn(i, { label: e.target.value })}
                       />
-                    )}
-                    <Button
-                      aria-label="删除列"
-                      size="small"
-                      type="text"
-                      title={columns.length <= 1 ? "至少保留一列" : "删除列"}
-                      disabled={columns.length <= 1}
-                      icon={<DeleteOutlined />}
-                      onClick={() => removeColumn(i)}
-                    />
+                    </Field>
+                    <Field label="格式">
+                      <Select
+                        size="small"
+                        aria-label={`列格式 ${columnName}`}
+                        value={String(c.format ?? "")}
+                        onChange={(format) => updateColumn(i, { format })}
+                        options={[
+                          { value: "", label: "保留原值" },
+                          { value: "int", label: "整数" },
+                          { value: "float", label: "小数" },
+                          { value: "percent", label: "百分比（小数位自动）" },
+                          { value: "percent1", label: "百分比（1 位小数）" },
+                          { value: "hours", label: "小时" },
+                        ]}
+                      />
+                    </Field>
                   </div>
-                  <div className="ins-row-line">
-                    <Input
-                      size="small"
-                      aria-label="列名"
-                      value={String(c.label ?? c.key)}
-                      placeholder="列名"
-                      onChange={(e) => updateColumn(i, { label: e.target.value })}
-                      className="ins-row-label"
-                    />
-                    <Select
-                      size="small"
-                      aria-label="列格式"
-                      value={String(c.format ?? "")}
-                      onChange={(format) => updateColumn(i, { format })}
-                      options={[
-                        { value: "", label: "保留原值" },
-                        { value: "int", label: "整数" },
-                        { value: "float", label: "小数" },
-                        { value: "percent", label: "百分比（小数位自动）" },
-                        { value: "percent1", label: "百分比（1 位小数）" },
-                        { value: "hours", label: "小时" },
-                      ]}
-                      className="ins-row-fmt"
-                    />
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
             <Select
               aria-label="添加列"

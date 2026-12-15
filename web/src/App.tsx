@@ -27,6 +27,7 @@ import {
   Button,
   Dropdown,
   Input,
+  type InputRef,
   Modal,
   Progress,
   Select,
@@ -88,7 +89,6 @@ import OutputSettings from "./components/OutputSettings";
 import Catalog from "./components/Catalog";
 import SettingsForm from "./components/SettingsForm";
 import { MockNotice } from "./components/MockNotice";
-import { HintIcon } from "./components/HintIcon";
 
 /**
  * 每轮对话最多带多少条操作回执（issue #538）。
@@ -457,6 +457,9 @@ function App() {
   };
   const [importOpen, setImportOpen] = useState(false);
 
+  const profileMenu = useRef<HTMLButtonElement | HTMLAnchorElement>(null);
+  const renameInput = useRef<InputRef>(null);
+  const profileTitle = profiles.find((p) => p.name === profile)?.description || preview?.title || profile;
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameDraft, setRenameDraft] = useState("");
   const [renameBusy, setRenameBusy] = useState(false);
@@ -469,7 +472,7 @@ function App() {
     }
     const bad = [...new Set(t.split("").filter((c) => '/\\:*?"<>|'.includes(c) || c.charCodeAt(0) < 32))];
     if (bad.length) return `不能用这些字符：${bad.join(" ")}`;
-    if (t === (profiles.find((p) => p.name === profile)?.description || "")) return "";
+    if (t === profileTitle) return "";
     const lower = t.toLowerCase();
     const dup = profiles.find(
       (p) => p.name !== profile && (p.description || "").toLowerCase() === lower
@@ -516,7 +519,6 @@ function App() {
     layout.right === "chat" ? "chat" : layout.right === "inspector" ? "inspector" : undefined;
 
   const [metricModule, setMetricModule] = useState<string | null>(null);
-  const profileTitle = profiles.find(p => p.name === profile)?.description || preview?.title || profile;
   const openCreator = (name = "") => {
     if (source.moduleStatus !== "ready" || !modules.length) {
       setView("catalog");
@@ -901,7 +903,7 @@ function App() {
   };
 
   const submitRename = async () => {
-    if (!profile || renameInFlight.current || renameError) return;
+    if (!profile || renameInFlight.current || renameError || renameDraft.trim() === profileTitle) return;
     const title = renameDraft.trim();
     renameInFlight.current = true;
     setRenameBusy(true);
@@ -1015,7 +1017,7 @@ function App() {
             disabled: editingBusy || refreshing || regrouping || trialBusy || loading, onClick: openNewProfile },
           { key: "rename", label: "修改档案显示名", icon: <EditOutlined />,
             disabled: !profile || editingBusy || refreshing || loading, onClick: () => {
-              setRenameDraft(profiles.find(p => p.name === profile)?.description || profile || "");
+              setRenameDraft(profileTitle);
               setRenameOpen(true);
             } },
           { key: "import", label: fieldDraft.dirty ? "请先保存字段再导入" : "导入数据（Excel / CSV）",
@@ -1025,7 +1027,7 @@ function App() {
           { key: "metric", label: "新建指标", icon: <PlusSquareOutlined />,
             disabled: !profile || loading || editingBusy || running, onClick: () => openCreator() }] : []),
         ] }}>
-          <Button size="small">档案 <DownOutlined /></Button>
+          <Button ref={profileMenu} size="small">档案 <DownOutlined /></Button>
         </Dropdown>
         {/* #13：顶栏只留核心操作（运行报告 + 保存），其余收进「更多」分组菜单 */}
         <Dropdown trigger={["click"]} menu={{ items: [
@@ -1684,43 +1686,54 @@ function App() {
       )}
 
       <Modal
-        title="改显示名"
+        title="修改档案显示名"
         open={renameOpen}
-        onCancel={() => setRenameOpen(false)}
+        focusable={{ focusTriggerAfterClose: false }}
+        afterOpenChange={(open) => {
+          if (open) renameInput.current?.focus({ cursor: "all" });
+          else profileMenu.current?.focus();
+        }}
+        onCancel={() => { if (!renameInFlight.current) setRenameOpen(false); }}
         onOk={submitRename}
         okText={renameBusy ? "改名中…" : "确认改名"}
         cancelText="取消"
         confirmLoading={renameBusy}
-        okButtonProps={{ disabled: !!renameError }}
+        closable={!renameBusy}
+        cancelButtonProps={{ disabled: renameBusy }}
+        okButtonProps={{ disabled: !!renameError || renameDraft.trim() === profileTitle }}
         width={460}
       >
-        <div className="add-form">
-          <label>显示名</label>
+        <div className="rename-profile">
+          <label htmlFor="rename-profile-title">显示名</label>
           <Input
+            id="rename-profile-title"
+            ref={renameInput}
             value={renameDraft}
             placeholder="例如 云海市图书馆月报"
             maxLength={50}
-            showCount
+            disabled={renameBusy}
+            suffix={<span className="rename-count">{renameDraft.length} / 50</span>}
+            aria-invalid={!!renameError}
+            aria-describedby={renameError ? "rename-error rename-info" : "rename-info"}
             status={renameError ? "error" : undefined}
             onChange={(e) => setRenameDraft(e.target.value)}
+            onPressEnter={(e) => { if (!e.nativeEvent.isComposing) void submitRename(); }}
           />
-          {renameError && (
-            <p className="add-hint" style={{ color: "var(--danger, #cf1322)" }}>
-              {renameError}
-            </p>
-          )}
-          <p className="add-hint">
-            技术标识仍是 <code>{profile}</code>
-            <HintIcon
-              text={
-                <>
-                  改的只是报告标题，目录名和链接参数不变（
-                  <code>{profile}</code>），所以别人手里的分享链接照样能打开。
-                  历史产物里的旧名字也不会被改写。
-                </>
-              }
-            />
-          </p>
+          {renameError && <div id="rename-error" role="alert">{renameError}</div>}
+          <div className="rename-id">
+            <span>系统标识</span>
+            <code>{profile}</code>
+            <Button type="text" aria-label="复制系统标识" title="复制系统标识"
+              icon={<CopyOutlined />} onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(profile);
+                  message.success("已复制系统标识");
+                } catch {
+                  message.info("请选中系统标识后手动复制");
+                }
+              }} />
+          </div>
+          <div id="rename-info">改名只影响显示名，系统标识、分享链接和历史报告不变。</div>
         </div>
       </Modal>
 

@@ -44,17 +44,18 @@ export function useProfileIdentity(values: Identity, profiles: ProfileMeta[], cr
   };
 }
 
-export function ProfileIdentityFields({ prefix, identity, disabled, onChange }: {
+export function ProfileIdentityFields({ prefix, identity, disabled, onChange, showErrors = false }: {
   prefix: string;
   identity: ReturnType<typeof useProfileIdentity>;
   disabled: boolean;
+  showErrors?: boolean;
   onChange: (patch: Partial<Identity>) => void;
 }) {
   const { values, nameIssue, titleIssue, error, conflict } = identity;
   const [titleTouched, setTitleTouched] = useState(false);
   const [nameTouched, setNameTouched] = useState(false);
-  const titleError = (titleTouched || values.title) && titleIssue;
-  const nameError = (nameTouched || values.name) && nameIssue;
+  const titleError = (showErrors || titleTouched || values.title) && titleIssue;
+  const nameError = (showErrors || nameTouched || values.name) && nameIssue;
   const container = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (error || conflict) container.current?.scrollIntoView({ block: "nearest" });

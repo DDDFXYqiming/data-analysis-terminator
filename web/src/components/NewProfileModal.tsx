@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, Modal, Select } from "antd";
+import { CopyOutlined, FileAddOutlined, FileExcelOutlined, UploadOutlined } from "@ant-design/icons";
 import { createProfile, inspectData } from "../api";
 import { ProfileIdentityFields, useProfileIdentity } from "./ProfileIdentity";
 import { fieldTypes } from "../fieldTypes";
@@ -28,6 +29,9 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
   const [fields, setFields] = useState<Candidate[]>([]);
   const [group, setGroup] = useState<string>();
   const [reading, setReading] = useState(false);
+  const [fileName, setFileName] = useState("");
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [showErrors, setShowErrors] = useState(false);
   const [error, setError] = useState("");
   /** #54：读表时告诉用户读的是哪张工作表（多表时别猜错） */
   const [sheets, setSheets] = useState<string[]>([]);
@@ -36,6 +40,9 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
   const inspection = useRef<AbortController | null>(null);
   const submitting = useRef(false);
   useEffect(() => () => inspection.current?.abort(), []);
+  useEffect(() => {
+    if (identity.conflict && !creating) document.getElementById("profile-name")?.focus();
+  }, [identity.conflict, creating]);
 
   const clearInspection = () => {
     identity.clearError();
@@ -43,6 +50,7 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
     inspection.current = null;
     setReading(false);
     setError("");
+    setFileName("");
     setFields([]);
     setGroup(undefined);
     setSheets([]);
@@ -50,8 +58,9 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
   };
 
   const readFile = async (file?: File) => {
-    clearInspection();
     if (!file) return;
+    clearInspection();
+    setFileName(file.name);
     const controller = new AbortController();
     inspection.current = controller;
     setReading(true);
@@ -97,11 +106,16 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
   const picked: ProfileField[] = selected.map(({ name, type, role }) => ({
     name, type, role: role || (["number", "integer", "float", "datetime", "date"].includes(type) ? "calculate" : "display"),
   }));
-  const ready = identity.ready && !creating &&
+  const modeReady = !creating &&
     (mode === "blank" || (mode === "copy" ? !!source : !reading && picked.length > 0));
 
   const submit = async () => {
-    if (!ready || inspection.current || submitting.current) return;
+    if (!modeReady || inspection.current || submitting.current) return;
+    if (!identity.ready) {
+      setShowErrors(true);
+      document.getElementById(identity.titleIssue ? "profile-title" : "profile-name")?.focus();
+      return;
+    }
     submitting.current = true;
     setCreating(true);
     identity.clearError();
@@ -132,10 +146,10 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
         }
       }}
       onOk={submit} okText="创建" cancelText="取消" confirmLoading={creating}
-      okButtonProps={{ disabled: !ready }} cancelButtonProps={{ disabled: creating }}
+      okButtonProps={{ disabled: !modeReady }} cancelButtonProps={{ disabled: creating }}
     >
-      <div className="add-form">
-        <ProfileIdentityFields prefix="profile" identity={identity} disabled={creating}
+      <div className="add-form new-profile-form">
+        <ProfileIdentityFields prefix="profile" identity={identity} disabled={creating} showErrors={showErrors}
           onChange={(patch) => {
             identity.clearError();
             setValues((current) => ({ ...current, ...patch }));
@@ -143,10 +157,10 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
         <label>创建方式</label>
         <div className="new-profile-modes" role="radiogroup" aria-label="创建方式">
           {([
-            ["blank", "空白创建", "先编排章节，字段稍后再加"],
-            ["inspect", "从 Excel / CSV 提取字段", "读表头选列，不导入数据"],
-            ["copy", "复制已有档案", "沿用来源的字段与结构"],
-          ] as const).map(([value, label, hint]) => (
+            ["blank", FileAddOutlined, "空白创建", "先编排章节，稍后加字段"],
+            ["inspect", FileExcelOutlined, "提取字段", "从 Excel / CSV 选列，不导入数据"],
+            ["copy", CopyOutlined, "复制档案", "沿用来源的字段与结构"],
+          ] as const).map(([value, Icon, label, hint]) => (
             <label key={value} className={"new-profile-mode" + (mode === value ? " on" : "")}>
               <input
                 type="radio"
@@ -163,8 +177,9 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
                   setMode(value);
                 }}
               />
+              <Icon aria-hidden="true" />
               <b>{label}</b>
-              <span>{hint}</span>
+              <small>{hint}</small>
             </label>
           ))}
         </div>
@@ -172,10 +187,13 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
         {mode === "copy" && (
           <>
             <label htmlFor="profile-source">来源档案</label>
-            <Select id="profile-source" value={source} allowClear showSearch disabled={creating}
-              placeholder="选择要复制的档案"
-              options={profiles.map((p) => ({ value: p.name, label: p.name }))}
+            <Select id="profile-source" value={source} allowClear showSearch={{ optionFilterProp: "label" }}
+              disabled={creating} aria-describedby="profile-shared-index" placeholder="选择要复制的档案"
+              options={profiles.map((p) => ({ value: p.name, label: p.description ? p.description + " · " + p.name : p.name }))}
               onChange={(value) => { identity.clearError(); setSource(value); }} />
+            <div id="profile-shared-index">
+              <strong>与来源档案共用数据索引</strong>，在任一档案导入或替换数据，另一份也会受影响。
+            </div>
           </>
         )}
         {mode === "blank" && (
@@ -183,14 +201,23 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
             创建后直接进入新档案，可以先编排章节、保存草稿，再到「数据结构」页签加字段。
           </p>
         )}
-        {mode === "copy" ? <p className="add-hint">字段和报告结构沿用来源档案，数据索引与来源共用。</p> : mode === "inspect" ? (
+        {mode === "inspect" && (
           <div className="inspect-block">
-            <label htmlFor="pool-file">选择 Excel 或 UTF-8 CSV（可带 BOM）</label>
-            <input id="pool-file" type="file" accept=".xlsx,.xlsm,.xls,.csv" className="inspect-file"
-              disabled={creating} onChange={(e) => readFile(e.target.files?.[0])} />
-            <p className="inspect-note">只读表头和前 20 行样例，不导入数据。CSV 仅供选字段；创建后需另行导入含所选列的 Excel，首张统计表才会有数据。</p>
-            {reading && <p role="status">正在读取…</p>}
-            {error && <p role="alert">{error}</p>}
+            <input hidden ref={fileInput} type="file" accept=".xlsx,.xlsm,.xls,.csv"
+              disabled={creating} onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = ""; // 同名文件修正后也能重选
+                void readFile(file);
+              }} />
+            <div className="inspect-file">
+              <Button icon={<UploadOutlined />} disabled={creating} aria-describedby="inspect-tip"
+                onClick={() => fileInput.current?.click()}>
+                {fileName ? "更换文件" : "选择文件"}
+              </Button>
+              <span role="status">{reading ? "正在读取：" : ""}{fileName || "Excel 或 UTF-8 CSV"}</span>
+            </div>
+            <p className="inspect-note" id="inspect-tip">只读表头和前 20 行样例。创建后请另行导入包含所选列的 Excel。</p>
+            {error && <p className="add-error" role="alert">{error}，请更换或重新选择文件。</p>}
             {!reading && !error && activeSheet && (
               <p className="inspect-note inspect-sheet-note">
                 {sheets.length > 1
@@ -245,7 +272,7 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
               </div>
             )}
           </div>
-        ) : null}
+        )}
       </div>
     </Modal>
   );
