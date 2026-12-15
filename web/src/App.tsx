@@ -100,7 +100,8 @@ const tabNames = { body: "正文", ledgers: "台账", fields: "数据结构" };
 
 
 function App() {
-  const selection = useEditorSelection();
+  const [manual, setManual] = useState(false);
+  const selection = useEditorSelection(manual);
   const { activeSection, selected, rightPane, dispatch, selectBlock, closePanel, onRightTabChange } = selection;
   const source = useProfile(dispatch);
   const { profiles, setProfiles, profile, preview, setPreview, loading, modules, profileMetrics,
@@ -204,7 +205,12 @@ function App() {
 
   const anyDirty = dirty || ledgerDraft.dirty || fieldDraft.dirty || !!reviewing;
   const [savingAll, setSavingAll] = useState(false);
+  const [saveIncomplete, setSaveIncomplete] = useState<keyof typeof unsaved | null>(null);
   const saveLock = useRef(false);
+  const incompleteDirty = saveIncomplete && unsaved[saveIncomplete];
+  useEffect(() => {
+    if (!incompleteDirty) setSaveIncomplete(null);
+  }, [incompleteDirty]);
   const editingBusy = savingAll || saving || ledgerDraft.saving || fieldDraft.saving;
   const changedTabs = (Object.keys(unsaved) as Array<keyof typeof unsaved>).filter(key => unsaved[key]);
   const unsavedNames = changedTabs.map(key => tabNames[key]);
@@ -259,6 +265,7 @@ function App() {
       else message.info("全部改动已保存");
       return;
     }
+    setSaveIncomplete(null);
     saveLock.current = true;
     setSavingAll(true);
     const live = () => source.currentProfile.current === profile;
@@ -274,6 +281,7 @@ function App() {
           if (andRun) cancelConfirm();
           setView("editor");
           setEditorTab(key);
+          setSaveIncomplete(key);
           const completed = saved.length ? `已保存${saved.join("、")}。` : "";
           message.warning(`${completed}请检查${tabNames[key]}，剩余操作已停止${andRun ? "，没有生成报告" : ""}。`);
           return;
@@ -389,6 +397,11 @@ function App() {
   }, [locateSignal]);
 
   const openProfile = (name: string) => {
+    setManual(false);
+    setSaveIncomplete(null);
+    setEditorTab("body");
+    setOutputSettingsSignal(0);
+    closePanel();
     setIntent(null);
     setImportOpen(false);
     resetRunState();
@@ -413,7 +426,7 @@ function App() {
       openProfile(name);
       setPlanReview((cur) => (cur ? { ...cur, open: false } : cur));
     };
-    if (!anyDirty && !pendingChanges.length) {
+    if (!anyDirty && !ledgerProposal && !pendingChanges.length) {
       open();
       return;
     }
@@ -457,13 +470,14 @@ function App() {
     /* issue #532：右栏在任何编辑视图都可用 —— 台账 / 数据结构页也要能开对话。
      * 唯一保留的限制是「添加块」面板（picker）：它往画布小节里加块，
      * 离开画布页没有意义，切走时落回收起竖条。 */
-    right: view === "editor"
-      ? (rightPane === "picker" && (!activeSec || editorTab !== "body") ? "inspector-empty" : rightPane)
-      : "hidden",
+    right: view !== "editor" ? "hidden"
+      : !manual && rightPane !== "chat" ? "inspector-empty"
+      : rightPane === "picker" && (!activeSec || !bodyView) ? "inspector-empty"
+      : rightPane,
   };
 
   const paneWidth = usePaneWidth(
-    view === "editor" && layout.right !== "hidden" && layout.right !== "inspector-empty",
+    layout.right !== "hidden" && layout.right !== "inspector-empty", !manual,
   );
 
   /*
@@ -473,18 +487,18 @@ function App() {
    */
   const rightTabs = useMemo<RightPanelTab[]>(
     () => [
-      {
+      ...(manual ? [{
         key: "inspector",
         label: "属性",
         icon: <SettingOutlined style={{ fontSize: 11 }} />,
-      },
+      }] : []),
       {
         key: "chat",
         label: "对话",
         icon: <MessageOutlined style={{ fontSize: 11 }} />,
       },
     ],
-    []
+    [manual]
   );
 
   /*
@@ -522,7 +536,8 @@ function App() {
   const blockRefs = useMemo(() => flatSections.flatMap((sec) =>
     blocksOf(sec.section).map((block, idx) => ({
       value: blockId(block), sec, block, idx,
-      label: `${sec.section.title || "未命名小节"} · 第${idx + 1}块（${blockNames[block.type] || "内容块"}）`,
+      title: String(block.config?.title || "").trim(),
+      label: `${sec.section.title || "未命名小节"} · 第${idx + 1}块（${blockNames[block.type] || "内容块"}）${block.config?.title || ""}`,
     }))), [flatSections, blocksOf]);
   const autoBlock = currentBlock && blockRefs.find((item) => item.block === currentBlock && item.sec === activeSec);
   const refs = useMemo(() => {
@@ -582,6 +597,15 @@ function App() {
   const liveBlocks = useRef(blockRefs);
   liveBlocks.current = blockRefs;
   const selectionTarget = { activeSec, currentBlock, selected };
+  const changeReference = (value: string) => {
+    if (value === "none") dispatch({ type: "clearSelection" });
+    setReference(value);
+  };
+  const focusBlock = (index: number) => {
+    if (!activeSec || (!manual && window.getSelection()?.isCollapsed === false)) return;
+    setReference("auto");
+    selectBlock(activeSec.section.id, index);
+  };
   const quoteCatalog = (value: string) => {
     setReference(value);
     setView("editor");
@@ -842,7 +866,7 @@ function App() {
 
   const openNewProfile = () => {
     // 手动点「新建」不该带上上一次 AI 留下的设计
-    if (!anyDirty && !pendingChanges.length && !chat.busy) {
+    if (!anyDirty && !ledgerProposal && !pendingChanges.length && !chat.busy) {
       setNewProfileOpen(true);
       return;
     }
@@ -889,10 +913,20 @@ function App() {
     }
   };
 
+  const toggleTemplate = () => {
+    setEditing(null);
+    setOutputSettingsSignal(0);
+    if (rightPane !== "chat") {
+      if (!manual && bodyView && currentBlock) onRightTabChange("inspector");
+      else closePanel();
+    }
+    setManual(!manual);
+  };
+
   const changeProfile = (next: string) => {
     if (next === profile || editingBusy || refreshing || regrouping || trialBusy) return;
     const switchToProfile = () => openProfile(next);
-    if (!anyDirty && !pendingChanges.length && !chat.busy) {
+    if (!anyDirty && !ledgerProposal && !pendingChanges.length && !chat.busy) {
       switchToProfile();
       return;
     }
@@ -906,7 +940,7 @@ function App() {
   };
 
   return (
-    <div className="app-shell" inert={regrouping}>
+    <div className="app-shell" data-mode={manual ? "edit" : "read"} inert={regrouping}>
       {/* 顶部栏：65px，白底，发丝线。品牌 → 导航链接 → profile → 动作 */}
       <div className="app-header">
         <div className="brand">DAT</div>
@@ -932,7 +966,7 @@ function App() {
         <Select
           variant="borderless"
           value={profile}
-          style={{ width: 240 }}
+          className="profile-switch"
           aria-label="查找档案"
           popupMatchSelectWidth={false}
           showSearch={{ optionFilterProp: "label" }}
@@ -957,9 +991,9 @@ function App() {
           { key: "import", label: fieldDraft.dirty ? "请先保存字段再导入" : "导入数据（Excel / CSV）",
             icon: <CloudUploadOutlined />, disabled: !profile || editingBusy || refreshing || loading || fieldDraft.dirty,
             onClick: () => setImportOpen(true) },
-          { type: "divider" },
+          ...(manual || view === "catalog" ? [{ type: "divider" as const },
           { key: "metric", label: "新建指标", icon: <PlusSquareOutlined />,
-            disabled: !profile || loading || editingBusy || running, onClick: () => openCreator() },
+            disabled: !profile || loading || editingBusy || running, onClick: () => openCreator() }] : []),
         ] }}>
           <Button size="small">档案 <DownOutlined /></Button>
         </Dropdown>
@@ -982,6 +1016,11 @@ function App() {
           <Button size="small" disabled={loading} icon={<MoreOutlined />}>更多 <DownOutlined /></Button>
         </Dropdown>
         <div className="spacer" />
+        {view === "editor" && (
+          <Button className="import-shortcut" size="small" icon={<CloudUploadOutlined />}
+            disabled={!profile || editingBusy || refreshing || loading || fieldDraft.dirty}
+            onClick={() => setImportOpen(true)}>导入数据</Button>
+        )}
         {/* #59：用示例数据预览 —— 打开后 preview 请求带 mock=true，不碰 ES。 */}
         <label className="mock-preview-toggle" title="打开后画布用示例数据，不查询 Elasticsearch，适合数据源没准备好时先看版式">
           <input
@@ -994,15 +1033,30 @@ function App() {
         </label>
         <Button size="small" icon={<PlayCircleOutlined />} disabled={!profile || running || editingBusy || loading || refreshing || regrouping}
           onClick={handleRun}>生成报告</Button>
-        {view === "editor" && (
+        {view === "editor" && (manual || changedTabs.length > 0 || editingBusy) && (
           <Button ref={saveButton} size="small" type={saveBlocked ? "default" : "primary"}
             icon={<SaveOutlined />} loading={editingBusy}
             title={saveBlocked || (unsavedNames.length ? `保存${unsavedNames.join("、")}（Ctrl+S）` : "全部保存（Ctrl+S）")}
             onClick={() => void saveCurrent()}>
-            {saveBlocked || (changedTabs.length ? `全部保存（${changedTabs.length}）` : "全部保存")}
+            {editingBusy ? "保存中…" : changedTabs.length ? `全部保存（${changedTabs.length}）` : "全部保存"}
           </Button>
         )}
+        {view === "editor" && <>
+          <Button size="small" className="template-switch" aria-pressed={manual} disabled={editingBusy || loading}
+            onClick={toggleTemplate}>{manual ? "完成编辑" : "编辑模板"}</Button>
+          <Button size="small" className="chat-switch" aria-expanded={layout.right === "chat"}
+            icon={<MessageOutlined />} onClick={() => layout.right === "chat" ? closePanel() : onRightTabChange("chat")}>
+            AI 对话{chat.busy && " ···"}
+          </Button>
+        </>}
       </div>
+      {saveIncomplete && incompleteDirty && (
+        <div className="report-status" role="status">
+          <span>{tabNames[saveIncomplete]}尚未保存，草稿已保留。</span>
+          <Button size="small" type="link" onClick={() => void saveCurrent()}>重试保存</Button>
+          <Button size="small" type="text" onClick={() => setSaveIncomplete(null)}>收起</Button>
+        </div>
+      )}
       {(running || runError || recovered || lostJobId || (runJob?.status === "done" && !runOpen)) && (
         <div className="report-status" role="status">
           {running ? <>
@@ -1033,7 +1087,10 @@ function App() {
         className="app-body"
         inert={loading || editingBusy}
         data-pane-overlay={paneWidth.overlay ? "" : undefined}
-        style={{ "--right-pane-w": `${paneWidth.width}px` } as React.CSSProperties}
+        style={{
+          "--right-pane-w": `${paneWidth.width}px`,
+          "--read-outline-width": `${paneWidth.outlineWidth}px`,
+        } as React.CSSProperties}
       >
         {view === "catalog" && (
           <Catalog onQuote={quoteCatalog} modules={modules} profile={profile} definitions={metricDefs}
@@ -1041,7 +1098,7 @@ function App() {
             title={profileTitle} sections={catalogSections} onCreate={openCreator} />
         )}
         <div style={{ display: view === "editor" ? "contents" : "none" }}>
-        <Outline key={profile}
+        <Outline key={profile} manual={manual} ledgerPending={!!ledgerProposal}
           chapters={chapters}
           activeSection={activeSection}
           onSelect={(id) => {
@@ -1162,14 +1219,14 @@ function App() {
               {!profile ? <div role="status">请先选择档案</div>
                 : source.fieldsStatus !== "ready"
                   ? <div role="status">{source.fieldsStatus === "error" ? "字段读取失败，请重新打开档案" : "正在读取字段定义…"}</div>
-                  : <FieldsTab key={profile} profile={profile} fields={fields} onSaved={applyProfileFields}
+                  : <FieldsTab manual={manual} key={profile} profile={profile} fields={fields} onSaved={applyProfileFields}
                       onImport={() => setImportOpen(true)} onDraftState={setFieldDraft} saveRef={fieldSave}
                       disabled={running || saving} />}
             </div>
           )}
           {(editorTab === "ledgers" || ledgerDraft.dirty || ledgerDraft.saving) && (
             <div hidden={editorTab !== "ledgers"}>
-              <Ledgers key={profile} profile={profile} metrics={profileMetrics} definitions={metricDefs}
+              <Ledgers manual={manual} key={profile} profile={profile} metrics={profileMetrics} definitions={metricDefs}
                 proposal={ledgerProposal} onProposalDone={() => setLedgerProposal(null)}
                 onDraftState={setLedgerDraft} saveRef={ledgerSave} />
             </div>
@@ -1204,10 +1261,12 @@ function App() {
             <div className="empty-canvas">
               {!chapters.length ? <>
                 <strong>这份报告还没有章节</strong>
-                <Button type="primary" onClick={startChapter}>建立第一章</Button>
+                {manual ? <Button type="primary" onClick={startChapter}>建立第一章</Button>
+                : <Button onClick={() => onRightTabChange("chat")}>让 AI 规划章节</Button>}
               </> : !flatSections.length ? <>
                 <strong>已有章节，下一步请添加小节</strong>
-                <Button type="primary" onClick={() => startSection(chapters[0].id)}>在「{chapters[0].title}」添加小节</Button>
+                {manual ? <Button type="primary" onClick={() => startSection(chapters[0].id)}>在「{chapters[0].title}」添加小节</Button>
+                : <Button onClick={() => onRightTabChange("chat")}>让 AI 添加小节</Button>}
               </> : <Button onClick={() => dispatch({ type: "section", id: flatSections[0].section.id })}>打开第一个小节</Button>}
             </div>
           ) : (
@@ -1239,27 +1298,29 @@ function App() {
               <header className="canvas-head">
                 <div className="canvas-eyebrow">
                   {preview?.title && <span>{preview.title}</span>}
+                  {manual && <>
                   {preview?.title && <span className="dot">·</span>}
                   <span className="mono">{activeSec.section.renderer}</span>
                   <span className="dot">·</span>
                   <span className="mono">
                     {blocksOf(activeSec.section).length} 个块
                   </span>
+                  </>}
                 </div>
                 <div className="section-heading">
                   <div className="section-title-group">
                     <h1 className="canvas-title">{activeSec.section.title}</h1>
                     {/* #70：草稿保存态——标题旁的小字，像 Word 的「已保存/未保存」，不占按钮位 */}
-                    <span
+                    {(manual || dirty) && <span
                       className={"draft-state" + (dirty ? " is-dirty" : "")}
                       role="status"
                       aria-live="polite"
                       title={dirty ? "草稿有未保存的改动，按 Ctrl+S 保存" : "草稿已保存"}
                     >
                       {dirty ? "未保存" : "已保存"}
-                    </span>
+                    </span>}
                   </div>
-                  {!!blocksOf(activeSec.section).length && (
+                  {manual && !!blocksOf(activeSec.section).length && (
                     /* #71：小节标题旁只留一个轻量加号图标（主入口是画布底部那个带上下文的「+ 添加块」） */
                     <Button
                       size="small"
@@ -1275,7 +1336,7 @@ function App() {
 
               {/* 报告纸：块之间用发丝线连成一页纸，不是各自浮起来的卡 */}
               <div className="report-sheet">
-              <SortableList key={activeSec.section.id} ids={blocksOf(activeSec.section).map(blockId)} onMove={moveBlockTo}>
+              <SortableList disabled={!manual} key={activeSec.section.id} ids={blocksOf(activeSec.section).map(blockId)} onMove={moveBlockTo}>
               {blocksOf(activeSec.section).map((block, idx) => {
                 const isSel =
                   selected?.sectionId === activeSec.section.id &&
@@ -1287,10 +1348,10 @@ function App() {
                       id={blockId(block)}
                       zoom={effectiveZoom}
                       className={"block-card" + (isSel ? " selected" : "") + (isFlash ? " locate-flash" : "")}
-                      onClick={() => selectBlock(activeSec.section.id, idx)}
+                      onClick={() => focusBlock(idx)}
                     >
                       {/* #87：元信息一行灰字（类型 · 来源），标题独占下方 block-subtitle */}
-                      <div className="block-tag">
+                      {manual && <div className="block-tag">
                         <SortHandle className="drag-dots" label={`内容块 ${idx + 1}：${block.metric || block.type}`} />
                         <span className="type-name" title={[block.type, block.metric].filter(Boolean).join(" · ")}>
                           {blockNames[block.type] || "内容块"}
@@ -1310,7 +1371,7 @@ function App() {
                             <Button type="text" size="small" icon={<MoreOutlined />} aria-label={`第 ${idx + 1} 块菜单`} />
                           </Dropdown>
                         </span>
-                      </div>
+                      </div>}
                       <ErrorBoundary
                         level="block"
                         label={`${activeSec.section.title} · 块${idx + 1}`}
@@ -1331,10 +1392,12 @@ function App() {
               {!blocksOf(activeSec.section).length ? (
                 <div className="empty-section">
                   <strong>这个小节还没有内容</strong>
-                  <p>从现有指标中选择表格、图表或摘要，也可以先新建指标。</p>
+                  {manual ? <>
+                <p>从现有指标中选择表格、图表或摘要，也可以先新建指标。</p>
                   <Button type="primary" className="add-btn" onClick={() => onRightTabChange("picker")}>添加第一个块</Button>
+                </> : <Button onClick={() => onRightTabChange("chat")}>让 AI 补充内容</Button>}
                 </div>
-              ) : <div className="add-block-row">
+              ) : manual && <div className="add-block-row">
                 <span className="line" />
                 <button
                   className="add-btn"
@@ -1461,7 +1524,7 @@ function App() {
               onSend={handleChatSend}
               reference={reference}
               options={refGroups}
-              onReference={setReference}
+              onReference={changeReference}
               invalidReference={!resolveReference(reference)}
               onReset={() => { setReference("auto"); chat.reset(); }}
               onStop={chat.cancel}
@@ -1475,7 +1538,8 @@ function App() {
               onReject={rejectChange}
               onUndo={undoAccepted}
               focusLabel={reference === "plan" ? (reviewing ? "继续设计 · " + (reviewing.plan.title || "待审方案") : "从零设计新报告")
-                : !profile ? "还未选择报告" : resolveReference(reference)?.label ?? "请重新选择关注内容"}
+                : !profile ? "还未选择报告" : reference === "auto" && autoBlock?.title ? autoBlock.title
+                : resolveReference(reference)?.label ?? "请重新选择关注内容"}
               onClose={closePanel}
               rightTabs={rightTabs}
               rightActiveTab={rightActiveTab}
@@ -1516,7 +1580,7 @@ function App() {
             />
           </ErrorBoundary>
         )}
-        {layout.right === "inspector-empty" && (
+        {manual && layout.right === "inspector-empty" && (
           <RightPanelEmpty
             icon={<SettingOutlined />}
             label="属性"
@@ -1616,6 +1680,7 @@ function App() {
         onOpenOutputSettings={() => {
           cancelConfirm();
           setEditorTab("body");
+          setManual(true);
           setOutputSettingsSignal((n) => n + 1);
         }}
       />

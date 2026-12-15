@@ -81,6 +81,7 @@ function stableKey(field: FieldDef & { key?: string }): string {
 }
 
 export default function FieldsTab({
+  manual,
   onDraftState,
   saveRef,
   profile,
@@ -89,6 +90,7 @@ export default function FieldsTab({
   onImport,
   disabled,
 }: {
+  manual: boolean;
   onDraftState: (state: { dirty: boolean; saving: boolean }) => void;
   saveRef: React.Ref<() => Promise<boolean>>;
   profile: string;
@@ -237,6 +239,27 @@ export default function FieldsTab({
     a.click();
     a.remove();
   };
+
+  if (!manual) return (
+    <div className="fields-tab">
+      <div className="fields-head">
+        <h2>数据结构</h2>
+        <span className="fields-count">{draft.length} 个字段{dirty ? " · 未保存" : ""}</span>
+        <Button size="small" onClick={exportTemplate} disabled={dirty || disabled || !draft.length}>导出模板</Button>
+      </div>
+      {error && <Alert type="error" showIcon message={error} className="fields-error" />}
+      {draft.length ? <table className="block-table">
+        <thead><tr><th>字段</th><th>类型</th><th>要求</th></tr></thead>
+        <tbody>{draft.map(field => (
+          <tr key={field.key}>
+            <td>{field.alias || field.name || "未命名"}</td>
+            <td>{TYPES.find(t => t.value === field.type)?.label ?? field.type}</td>
+            <td>{field.required ? "必填" : "可选"}</td>
+          </tr>
+        ))}</tbody>
+      </table> : <Empty description="暂无字段定义" />}
+    </div>
+  );
 
   if (!fields.length && !draft.length) {
     return (

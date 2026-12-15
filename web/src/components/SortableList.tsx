@@ -13,12 +13,13 @@ const collision: CollisionDetection = (args) =>
   args.pointerCoordinates ? pointerWithin(args) : closestCenter(args);
 
 interface ListProps {
+  disabled?: boolean;
   ids: string[];
   onMove: (from: number, to: number) => void;
   children: ReactNode;
 }
 
-export function SortableList({ ids, onMove, children }: ListProps) {
+export function SortableList({ ids, onMove, children, disabled = false }: ListProps) {
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -26,7 +27,7 @@ export function SortableList({ ids, onMove, children }: ListProps) {
   const position = (id: string | number) => ids.indexOf(String(id)) + 1;
   return (
     <DndContext
-      sensors={sensors}
+      sensors={disabled ? [] : sensors}
       collisionDetection={collision}
       autoScroll={{ canScroll: (node) => node.matches(".outline-scroll, .pane-center") }}
       accessibility={{
@@ -41,13 +42,13 @@ export function SortableList({ ids, onMove, children }: ListProps) {
         },
       }}
       onDragEnd={({ active, over }) => {
-        if (!over || active.id === over.id) return;
+        if (disabled || !over || active.id === over.id) return;
         const from = ids.indexOf(String(active.id));
         const to = ids.indexOf(String(over.id));
         if (from >= 0 && to >= 0) onMove(from, to);
       }}
     >
-      <SortableContext items={ids} strategy={verticalListSortingStrategy}>
+      <SortableContext disabled={disabled} items={ids} strategy={verticalListSortingStrategy}>
         {children}
       </SortableContext>
     </DndContext>

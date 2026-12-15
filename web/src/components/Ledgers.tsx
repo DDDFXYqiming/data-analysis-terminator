@@ -184,7 +184,17 @@ function SheetPreviewTable({
   );
 }
 
+function SheetSummary({ sheet, index }: { sheet: LedgerSheet; index: number }) {
+  return (
+    <div className="ledger-sheet-summary">
+      <strong>{sheet.sheetName || `工作表 ${index + 1}`}</strong>
+      <span>{sheet.columns.filter(c => c.key).map(c => c.label || columnLabelFor(c.key)).join("、") || "暂无列"}</span>
+    </div>
+  );
+}
+
 export default function Ledgers({
+  manual,
   onDraftState,
   saveRef,
   profile,
@@ -193,6 +203,7 @@ export default function Ledgers({
   proposal,
   onProposalDone,
 }: {
+  manual: boolean;
   onDraftState: (state: { dirty: boolean; saving: boolean }) => void;
   saveRef: React.Ref<() => Promise<boolean>>;
   profile: string;
@@ -401,9 +412,9 @@ export default function Ledgers({
     setDirty(true);
   };
 
+  const incoming = proposal && ledgerFromConfig(proposal.ledgerKey, proposal.config);
   const applyProposal = () => {
-    if (!proposal) return;
-    const incoming = ledgerFromConfig(proposal.ledgerKey, proposal.config);
+    if (!proposal || !incoming) return;
     setDrafts((prev) => {
       const at = prev.findIndex((d) => d.key.trim() === proposal.ledgerKey.trim());
       if (at < 0) return [...prev, incoming];
@@ -505,30 +516,23 @@ export default function Ledgers({
         <div className="ledger-proposal">
           <div className="ledger-proposal-head">
             <strong>
-              AI 建议{proposal.isNew ? "新增" : "修改"}台账「{proposal.ledgerKey}」
+              AI 建议{proposal.isNew ? "新增" : "修改"}台账{(!proposal.isNew || manual) && `「${proposal.ledgerKey}」`}
             </strong>
             <span className="ledger-proposal-sub">
-              应用到草稿后，仍需点「保存」才写入磁盘
+              应用到草稿后，点「全部保存」才写入档案
             </span>
           </div>
           <div className="ledger-proposal-body">
-            {proposal.config.sheets ? (
-              <span>
-                {Array.isArray(proposal.config.sheets)
-                  ? `${(proposal.config.sheets as unknown[]).length} 张工作表`
-                  : ""}
-                {proposal.config.metric ? ` · 指标 ${String(proposal.config.metric)}` : ""}
-              </span>
-            ) : (
-              <span>{proposal.summary}</span>
-            )}
+            {incoming?.sheets.length ? incoming.sheets.map((sheet, index) => (
+              <SheetSummary key={index} sheet={sheet} index={index} />
+            )) : <span>{proposal.summary}</span>}
           </div>
           <div className="ledger-proposal-actions">
             <Button size="small" type="primary" onClick={applyProposal}>
               应用到草稿
             </Button>
             <Button size="small" onClick={dismissProposal}>
-              忽略
+              拒绝
             </Button>
           </div>
         </div>
@@ -537,17 +541,17 @@ export default function Ledgers({
         <div className="ledgers-title-group">
           <h2>台账（XLSX）</h2>
           {/* #70：草稿保存态用标题旁的小字，和正文/数据结构标题旁同一套 */}
-          <span
+          {(manual || dirty) && <span
             className={"draft-state" + (dirty ? " is-dirty" : "")}
             role="status"
             aria-live="polite"
             title={dirty ? "草稿有未保存的改动，按 Ctrl+S 保存" : "草稿已保存"}
           >
             {dirty ? "未保存" : "已保存"}
-          </span>
+          </span>}
         </div>
         <p className="ledgers-sub">
-          {profile} · {drafts.length} 个台账
+          {manual && `${profile} · `}{drafts.length} 个台账
           <HintIcon
             text={
               <>
@@ -557,17 +561,17 @@ export default function Ledgers({
           />
         </p>
         <div className="ledgers-actions">
-          <Button size="small" icon={<PlusOutlined />} onClick={addLedger}>
+          {manual && <Button size="small" icon={<PlusOutlined />} onClick={addLedger}>
             新增台账
-          </Button>
-          <Button
+          </Button>}
+          {(manual || dirty) && <Button
             size="small"
             icon={<UndoOutlined />}
             danger onClick={confirmReset}
             disabled={!dirty || saving}
           >
             放弃未保存改动
-          </Button>
+          </Button>}
           <Button
             size="small"
             icon={<PlayCircleOutlined />}
@@ -642,7 +646,18 @@ export default function Ledgers({
         </section>
       )}
 
-      {drafts.length === 0 ? (
+      {!manual ? (
+        drafts.length ? <div className="ledger-overview">
+          {drafts.map((ledger, i) => (
+            <section key={i}>
+              <h3>{ledger.sheets.length === 1 ? `台账 ${i + 1}` : ledger.key || "未命名台账"}</h3>
+              {ledger.sheets.map((sheet, j) => (
+                <SheetSummary key={j} sheet={sheet} index={j} />
+              ))}
+            </section>
+          ))}
+        </div> : <Empty description="尚无台账，可在 AI 对话中提出制表需求。" />
+      ) : drafts.length === 0 ? (
         <Empty
           description={
             <span>
