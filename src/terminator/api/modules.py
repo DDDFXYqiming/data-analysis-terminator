@@ -55,7 +55,7 @@ _TYPE_HINTS: dict[str, dict[str, Any]] = {
     "base_filter": {"type": "object", "desc": "额外 ES 过滤条件"},
     "anomaly_flag": {"type": "string", "desc": "异常标记字段值"},
     "top3_share_pct": {"type": "number", "desc": "前三占比阈值"},
-    "chart_type": {"type": "enum", "options": ["line", "bar", "pie", "area"], "default": "bar", "desc": "图表类型"},
+    "chart_type": {"type": "enum", "options": ["line", "bar", "pie", "area", "stack", "heat", "line_anomaly"], "default": "bar", "desc": "图表类型"},
     "sub_name": {"type": "string", "desc": "子聚合名称"},
     "sub_agg": {"type": "object", "desc": "子聚合配置"},
     "sub_agg_name": {"type": "string", "desc": "子聚合结果键"},

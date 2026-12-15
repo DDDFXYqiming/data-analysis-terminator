@@ -16,10 +16,11 @@ interface ListProps {
   disabled?: boolean;
   ids: string[];
   onMove: (from: number, to: number) => void;
+  onArrange?: (from: number, to: number, edge: "left" | "right") => void;
   children: ReactNode;
 }
 
-export function SortableList({ ids, onMove, children, disabled = false }: ListProps) {
+export function SortableList({ ids, onMove, onArrange, children, disabled = false }: ListProps) {
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -45,7 +46,15 @@ export function SortableList({ ids, onMove, children, disabled = false }: ListPr
         if (disabled || !over || active.id === over.id) return;
         const from = ids.indexOf(String(active.id));
         const to = ids.indexOf(String(over.id));
-        if (from >= 0 && to >= 0) onMove(from, to);
+        if (from < 0 || to < 0) return;
+        const rect = active.rect.current.translated ?? active.rect.current.initial;
+        const edgeWidth = Math.max(28, Math.min(88, over.rect.width * 0.22));
+        const center = rect ? rect.left + rect.width / 2 : over.rect.left + over.rect.width / 2;
+        const edge = center < over.rect.left + edgeWidth
+          ? "left"
+          : center > over.rect.right - edgeWidth ? "right" : null;
+        if (edge && onArrange) onArrange(from, to, edge);
+        else onMove(from, to);
       }}
     >
       <SortableContext disabled={disabled} items={ids} strategy={verticalListSortingStrategy}>

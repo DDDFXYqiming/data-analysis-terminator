@@ -303,6 +303,32 @@ def _check_blocks(
                 if not isinstance(kind, str) or kind not in TABLE_BLOCK_TYPES:
                     findings.append(_finding("bad_block_type", bwhere + ".type", f"table_section 不支持内容块 {kind}，可用类型为 {', '.join(sorted(TABLE_BLOCK_TYPES))}"))
                     continue
+            if kind == "row":
+                children = block.get("blocks")
+                ratios = block.get("ratios")
+                if not isinstance(children, list) or len(children) < 2:
+                    findings.append(_finding("bad_payload", bwhere + ".blocks", "并排组必须包含至少两个块"))
+                    continue
+                if ratios is not None and (not isinstance(ratios, list) or len(ratios) != len(children)):
+                    findings.append(_finding("bad_payload", bwhere + ".ratios", "ratios 数量必须与并排块数量一致"))
+                for child_index, child in enumerate(children):
+                    child_where = f"{bwhere}.blocks[{child_index}]"
+                    if not isinstance(child, dict):
+                        findings.append(_finding("bad_payload", child_where, "并排块必须是对象"))
+                        continue
+                    child_kind = child.get("type", "table")
+                    if child_kind == "row":
+                        findings.append(_finding("bad_block_type", child_where + ".type", "并排组里不能再嵌套并排组"))
+                        continue
+                    if renderer == "table_section" and child_kind not in TABLE_BLOCK_TYPES:
+                        findings.append(_finding("bad_block_type", child_where + ".type", f"table_section 不支持内容块 {child_kind}"))
+                        continue
+                    child_metric = child.get("metric")
+                    if child_metric:
+                        _check_binding(child_metric, child_where + ".metric", metric_ids, allowed, sid, findings)
+                    elif child_kind not in _NO_METRIC_BLOCKS:
+                        findings.append(_finding("missing_block_metric", child_where, f"{child_kind} 块没有绑指标，渲染出来是空的"))
+                continue
             if "row_filter" in block:
                 try:
                     if kind != "table" or block.get("nested"):

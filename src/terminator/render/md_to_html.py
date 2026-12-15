@@ -46,11 +46,39 @@ def _md_table_to_html(lines: list[str]) -> str:
 def _md_to_html(md: str) -> str:
     lines = md.split("\n")
     out = []
+    row_cell_open = False
     i = 0
     while i < len(lines):
         line = lines[i]
         stripped = line.strip()
         if not stripped:
+            i += 1
+            continue
+        if stripped.startswith("[并排开始]"):
+            raw = stripped.replace("[并排开始]", "", 1).strip()
+            ratios = []
+            for part in raw.split("|"):
+                try:
+                    ratios.append(max(0.1, float(part)))
+                except (TypeError, ValueError):
+                    ratios.append(1.0)
+            columns = " ".join("%gfr" % value for value in ratios) or "1fr"
+            out.append('<div class="block-row" style="grid-template-columns:%s">' % columns)
+            row_cell_open = False
+            i += 1
+            continue
+        if stripped == "[并排列]":
+            if row_cell_open:
+                out.append("</div>")
+            out.append('<div class="block-row-cell">')
+            row_cell_open = True
+            i += 1
+            continue
+        if stripped == "[并排结束]":
+            if row_cell_open:
+                out.append("</div>")
+            out.append("</div>")
+            row_cell_open = False
             i += 1
             continue
         if stripped.startswith("|") and i + 1 < len(lines) and lines[i + 1].strip().startswith("|"):

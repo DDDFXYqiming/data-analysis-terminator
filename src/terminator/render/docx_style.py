@@ -10,6 +10,7 @@ from terminator.render.blocks import (
     ALIGN_CENTER,
     ALIGN_RIGHT,
     Block,
+    BlockRow,
     BulletList,
     Callout,
     ChartPlaceholder,
@@ -338,11 +339,13 @@ def add_toc(doc) -> None:
 
 def render_blocks(doc, blocks: list[Block], cfg: DocxConfig, image_dir: Path | None = None) -> None:
     for block in blocks:
-        if isinstance(block, RawMarkdown):
+        if isinstance(block, BlockRow):
+            _write_block_row(doc, block, cfg, image_dir)
+        elif isinstance(block, RawMarkdown):
             logger.warning("docx sink 收到未迁移的 RawMarkdown，走 markdown_to_blocks 兜底")
             render_blocks(doc, markdown_to_blocks(block.text), cfg, image_dir)
         elif isinstance(block, Heading):
-            doc.add_heading(_plain(block.text), level=max(1, min(int(block.level), 4)))
+            _write_heading(doc, block, cfg)
         elif isinstance(block, Paragraph):
             _write_paragraph(doc, block, cfg)
         elif isinstance(block, BulletList):
@@ -358,6 +361,58 @@ def render_blocks(doc, blocks: list[Block], cfg: DocxConfig, image_dir: Path | N
             continue
         elif isinstance(block, PageBreak):
             continue
+
+
+def _write_heading(doc, block: Heading, cfg: DocxConfig) -> None:
+    if hasattr(doc, "add_heading"):
+        doc.add_heading(_plain(block.text), level=max(1, min(int(block.level), 4)))
+        return
+    paragraph = doc.add_paragraph()
+    run = paragraph.add_run(_plain(block.text))
+    run.font.bold = True
+    _apply_run_font(run, cfg, max(12.0, 18.0 - max(1, min(int(block.level), 4))))
+
+
+def _write_block_row(doc, block: BlockRow, cfg: DocxConfig, image_dir: Path | None = None) -> None:
+    from docx.enum.table import WD_CELL_VERTICAL_ALIGNMENT
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    from docx.shared import Cm
+
+    columns = tuple(column for column in block.columns if column)
+    if not columns:
+        return
+    if len(columns) == 1:
+        render_blocks(doc, list(columns[0]), cfg, image_dir)
+        return
+    ratios = tuple(block.ratios or ()) + tuple(1.0 for _ in columns)
+    ratios = tuple(max(0.1, float(value)) for value in ratios[: len(columns)])
+    text_width = _page_size(cfg.page_size)[0] / 360000 - cfg.margin_cm[2] - cfg.margin_cm[3]
+    total = sum(ratios) or 1.0
+    widths = [text_width * value / total for value in ratios]
+    table = doc.add_table(rows=1, cols=len(columns))
+    table.autofit = False
+    table.alignment = 1
+    for index, width in enumerate(widths):
+        table.columns[index].width = Cm(width)
+        table.rows[0].cells[index].width = Cm(width)
+        table.rows[0].cells[index].vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.TOP
+    tbl_pr = table._tbl.tblPr
+    borders = OxmlElement("w:tblBorders")
+    for edge in ("top", "left", "bottom", "right", "insideH", "insideV"):
+        element = OxmlElement("w:%s" % edge)
+        element.set(qn("w:val"), "nil")
+        borders.append(element)
+    for existing in tbl_pr.findall(qn("w:tblBorders")):
+        tbl_pr.remove(existing)
+    _pr_put(tbl_pr, borders, _TBLPR_ORDER)
+    _fixed_layout(table, widths)
+    _cell_margins(table, 0.12)
+    for cell, contents in zip(table.rows[0].cells, columns):
+        render_blocks(cell, list(contents), cfg, image_dir)
+        if len(cell.paragraphs) > 1 and not cell.paragraphs[0].text:
+            cell._element.remove(cell.paragraphs[0]._p)
+    doc.add_paragraph()
 
 def _set_first_line_chars(ppr, chars: float, size: float) -> None:
     from docx.oxml.ns import qn
@@ -454,8 +509,10 @@ def _write_table(doc, block: Table, cfg: DocxConfig) -> None:
     table.autofit = False
     style_name = "Table Grid"
     try:
-        table.style = doc.styles[style_name]
-    except KeyError:
+        styles = getattr(doc, "styles", None)
+        if styles is not None:
+            table.style = styles[style_name]
+    except (KeyError, AttributeError):
         pass
 
     aligns = list(block.align) + ["l"] * (cols - len(block.align))
@@ -687,9 +744,11 @@ def _write_figure(doc, block: Figure, cfg: DocxConfig) -> None:
             width = max_height * pixel_width / pixel_height
     except Exception:
         pass
-    doc.add_picture(str(path), width=Cm(width))
-    doc.paragraphs[-1].alignment = WD_ALIGN_PARAGRAPH.CENTER
-    _zero_indent(doc.paragraphs[-1]._p.get_or_add_pPr())
+    paragraph = doc.add_paragraph()
+    paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    run = paragraph.add_run()
+    run.add_picture(str(path), width=Cm(width))
+    _zero_indent(paragraph._p.get_or_add_pPr())
     if block.caption:
         caption = doc.add_paragraph()
         caption.alignment = WD_ALIGN_PARAGRAPH.CENTER
