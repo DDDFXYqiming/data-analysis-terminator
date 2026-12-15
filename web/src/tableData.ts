@@ -1,4 +1,4 @@
-import { chartRowOptions, chartRows, isRow } from "./chartData";
+import { chartCell, chartNumber, chartRowOptions, chartRows, isRow } from "./chartData";
 import type { Block } from "./types";
 
 type Column = Record<string, unknown> & { key: string };
@@ -35,6 +35,29 @@ function singleRow(data: Block["data"]): Record<string, unknown>[] {
   return scalars.length ? [data as Record<string, unknown>] : [];
 }
 
+function rowFilter(rule: unknown): ((row: Record<string, unknown>) => boolean) | null {
+  if (!isRow(rule) || Object.keys(rule).length !== 3) return null;
+  const { key, op, value } = rule;
+  if (typeof key !== "string" || !key || key.trim() !== key) return null;
+  if (op === "contains") {
+    if (typeof value !== "string" || !value.trim()) return null;
+    return row => {
+      const cell = chartCell(row, key);
+      return typeof cell === "string" && cell.includes(value);
+    };
+  }
+  const target = chartNumber(value);
+  if (target === null || typeof op !== "string" || !["gt", "gte", "lt", "lte"].includes(op)) return null;
+  return row => {
+    const number = chartNumber(chartCell(row, key));
+    if (number === null) return false;
+    if (op === "gte") return number >= target;
+    if (op === "gt") return number > target;
+    if (op === "lte") return number <= target;
+    return number < target;
+  };
+}
+
 export function tableData({ data, config }: Block) {
   const rowOptions = chartRowOptions(data, true);
   const legacyRows = ["items", "rows", String(config.rows ?? "items").trim()];
@@ -47,12 +70,16 @@ export function tableData({ data, config }: Block) {
     || rowOptions[0]
     || "items";
   // 数组取不到时，退回到「整份 data 就是一行」这条（见 singleRow 的说明）。
-  const rows = chartRows(data, rowsKey);
-  const effective = rows.length ? rows : singleRow(data);
-  const fields = fieldKeys(effective);
+  const filtered = "row_filter" in config;
+  const matches = filtered && !config.nested ? rowFilter(config.row_filter) : null;
+  const source = filtered && data && rowsKey.includes(".")
+    ? { [rowsKey]: chartCell(data, rowsKey) } : data;
+  const rows = chartRows(source, rowsKey);
+  const effective = filtered ? (matches ? rows.filter(matches) : []) : rows.length ? rows : singleRow(data);
+  const fields = fieldKeys(filtered ? rows : effective);
   const raw = config.columns;
   const auto = raw === undefined || (Array.isArray(raw) && !raw.length);
   const columns: Column[] = auto ? fields.map((key) => ({ key, label: key }))
     : Array.isArray(raw) ? raw.filter(isColumn) : [];
-  return { rowOptions, rowsKey, rows: effective, columns, fields, auto };
+  return { rowOptions, rowsKey, rows: effective, columns, fields, auto, invalidFilter: filtered && !matches };
 }
