@@ -35,7 +35,7 @@ type Metrics = {
   fields: FieldDef[];
   groupFields: string[];
   poolFields: PoolField[];
-  profileMetrics: { id: string; module?: string }[];
+  profileMetrics: { id: string; module?: string; title?: string; field?: string }[];
   metricDefs: Record<string, Record<string, unknown>>;
 };
 const emptyMetrics: Metrics = { fields: [], groupFields: [], poolFields: [], profileMetrics: [], metricDefs: {} };
@@ -70,7 +70,13 @@ function reduce(state: State, action: Action): State {
         ...state, fieldsStatus: "ready", groupFields: action.full.groupFields ?? [],
         fields: action.full.fields ?? [],
         poolFields: poolFields(action.full),
-        profileMetrics: list.map((m) => ({ id: String(m.id), module: typeof m.module === "string" ? m.module : undefined })),
+        /* #25：下拉要显示中文名 —— 带上 title（指标自己起的名）和 field（绑定的字段，用来区分同模块的多个指标） */
+        profileMetrics: list.map((m) => ({
+          id: String(m.id),
+          module: typeof m.module === "string" ? m.module : undefined,
+          title: typeof m.title === "string" ? m.title : undefined,
+          field: typeof m.field === "string" ? m.field : undefined,
+        })),
         metricDefs: Object.fromEntries(list.map((m) => [String(m.id), m])),
       };
     }

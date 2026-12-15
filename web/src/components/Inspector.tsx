@@ -10,12 +10,12 @@ import {
 import { Button, Input, InputNumber, Modal, Segmented, Select, Switch } from "antd";
 import { HintIcon } from "./HintIcon";
 import { chartFields, chartRowOptions, chartRows, chartRowsKey } from "../chartData";
+import { metricOptions, fieldAliasMap, type MetricLike } from "../metricLabels";
 import { tableData } from "../tableData";
 import type { Block } from "../types";
 
-/** profile 里一条指标定义，只取前端要用的两个字段 */
-export interface MetricOption {
-  id: string;
+/** profile 里一条指标定义，只取前端展示要用的几个字段 */
+export interface MetricOption extends MetricLike {
   module?: string;
 }
 
@@ -27,6 +27,8 @@ interface Props {
   block: Block | null;
   /** 当前 profile 的指标清单，用于「指标」下拉 */
   metrics: MetricOption[];
+  /** 字段池（含中文别名）：指标下拉用它把 `field` 显示成中文名（#25） */
+  fieldDefs?: { name: string; alias?: string }[];
   onUpdate: (patch: Record<string, unknown>) => void;
   onDelete: () => void;
   /** 只关闭属性栏，不碰块本身。 */
@@ -103,6 +105,7 @@ const chartTypeOptions = [
 export default function Inspector({
   block,
   metrics,
+  fieldDefs,
   onUpdate,
   onDelete,
   onClose,
@@ -161,6 +164,8 @@ export default function Inspector({
   const isChart = block.type === "chart";
   const isTable = block.type === "table";
   const isCatalog = block.type === "catalog";
+  /** #25：指标下拉里把 `field` 显示成字段中文名（档案没写别名就退回字段名） */
+  const aliasOfField = fieldAliasMap(fieldDefs);
 
   const table = isTable ? tableData(block) : null;
   const rowsKey = table?.rowsKey ?? chartRowsKey(block.data, cfg.rows);
@@ -308,17 +313,18 @@ export default function Inspector({
               否则 profile 里没有 metrics 的时候连手填都做不到，块就彻底绑不上指标。
             */}
             {metrics.length > 0 ? (
+              /* #25：不再拼 `id · module`，改为中文名 + tooltip 里的 id/模块名 */
               <Select
                 size="small"
                 value={block.metric || undefined}
                 placeholder="选择指标"
                 showSearch
-                optionFilterProp="label"
+                optionFilterProp="search"
                 onChange={(v) => onUpdate({ metric: v })}
-                options={metrics.map((m) => ({
-                  value: m.id,
-                  label: m.module ? `${m.id}  ·  ${m.module}` : m.id,
-                }))}
+                options={metricOptions(metrics, aliasOfField)}
+                optionRender={(option) => (
+                  <div title={String(option.data.title ?? "")}>{option.data.label}</div>
+                )}
                 style={{ width: "100%" }}
               />
             ) : (
@@ -342,7 +348,8 @@ export default function Inspector({
                 <Select
                   size="small"
                   value={isTable && !rowOptions.includes(rowsKey) ? undefined : rowsKey}
-                  placeholder={`找不到 ${rowsKey}，请选择数据行`}
+                  /* #23：原占位符「找不到 xxx，请选择数据行」读起来像报错，用户以为自己弄坏了 */
+                  placeholder={`当前数据里没有 ${rowsKey}，换一组`}
                   options={rowOptions.map((value) => ({ value, label: value }))}
                   onChange={isTable ? changeTableRows : changeRows}
                   style={{ width: "100%" }}
