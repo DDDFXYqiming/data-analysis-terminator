@@ -1618,7 +1618,13 @@ function App() {
         <ImportDataModal
           profile={profile}
           onClose={() => setImportOpen(false)}
-          onImported={() => void handleRefreshPreview(false)}
+          onImported={() => {
+            void handleRefreshPreview(false);
+            // #53：导入后字段池可能被后端回填，把 profile 重读一遍让字段/指标列表跟上
+            void fetchProfile(profile).then((full) => {
+              if (source.currentProfile.current === profile) applyProfileMetrics(full);
+            }).catch(() => undefined);
+          }}
           onOpenSettings={() => { setImportOpen(false); setSettingsOpen(true); }}
         />
       )}

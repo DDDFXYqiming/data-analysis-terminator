@@ -4228,6 +4228,17 @@ body {
   gap: 8px;
 }
 
+/* #48：目录候选默认给，手填绝对路径退到次要入口 */
+.history-import-toggle {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--primary-deep, #1d4ed8);
+  font-size: 12px;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
 .fields-tab {
   padding: 18px 22px;
 }
