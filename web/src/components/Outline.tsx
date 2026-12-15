@@ -1,7 +1,16 @@
 import { useState, type ReactNode } from "react";
 import { StructureLegend } from "./StructureLegend";
 import { Dropdown } from "antd";
-import { DownOutlined, RightOutlined, MoreOutlined, SettingOutlined } from "@ant-design/icons";
+import {
+  ArrowDownOutlined,
+  ArrowUpOutlined,
+  DeleteOutlined,
+  DownOutlined,
+  EditOutlined,
+  MoreOutlined,
+  RightOutlined,
+  SettingOutlined,
+} from "@ant-design/icons";
 import { SortHandle, SortableList, SortableRow } from "./SortableList";
 import type { Chapter, Section } from "../types";
 
@@ -83,13 +92,13 @@ export default function Outline({
     const kind = key.startsWith("ch:") ? "章节" : "小节";
     return (
       <Dropdown trigger={["click"]} menu={{ items: [
-        { key: "rename", label: "重命名", onClick: () => onEdit(key) },
-        { key: "up", label: "上移", disabled: index === 0,
+        { key: "rename", label: "重命名", icon: <EditOutlined />, onClick: () => onEdit(key) },
+        { key: "up", label: "上移", icon: <ArrowUpOutlined />, disabled: index === 0,
           onClick: () => reorder(move(list, index, index - 1).map(row => row.id)) },
-        { key: "down", label: "下移", disabled: index === list.length - 1,
+        { key: "down", label: "下移", icon: <ArrowDownOutlined />, disabled: index === list.length - 1,
           onClick: () => reorder(move(list, index, index + 1).map(row => row.id)) },
         { type: "divider" },
-        { key: "delete", label: "删除" + kind, danger: true, onClick: remove },
+        { key: "delete", label: "删除" + kind, icon: <DeleteOutlined />, danger: true, onClick: remove },
       ] }}>
         <button type="button" className="outline-more" aria-label={kind + "菜单 · " + text} title="重命名、排序或删除"><MoreOutlined /></button>
       </Dropdown>
