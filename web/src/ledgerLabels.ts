@@ -16,6 +16,7 @@ export const COLUMN_KEY_LABELS: Record<string, string> = {
   total: "合计",
   value: "数值",
   share_pct: "占比(%)",
+  share_hit_pct: "占已识别主题(%)",
   mom_pct: "环比(%)",
   month: "月份",
   rank: "排名",
