@@ -96,10 +96,24 @@ def narrative_profile(profile_path: str | None = None) -> dict[str, Any]:
     return load_profile(profile_path).get("narrative", {})
 
 
+def section_renderer(section: dict, template: dict | None) -> str:
+    renderer = section.get("renderer", "placeholder")
+    if renderer in ("section_overview", "daily_overview") and isinstance(template, dict):
+        blocks = template.get("blocks")
+        if isinstance(blocks, list) and any(
+            isinstance(block, dict) and block.get("metric") and block["metric"] in (section.get("metrics") or [])
+            for block in blocks
+        ):
+            return "table_section"
+    return renderer
+
+
 @lru_cache(maxsize=8)
 def load_report_spec(profile_path: str | None = None) -> ReportSpec:
     profile = load_profile(profile_path)
     report_config = profile.get("report", {})
+    templates = (profile.get("render") or {}).get("content_templates") or {}
+    bodies = templates.get("sections") or {}
 
     chapters = []
     for ch in report_config.get("chapters", []):
@@ -109,7 +123,7 @@ def load_report_spec(profile_path: str | None = None) -> ReportSpec:
                 SectionSpec(
                     id=sec["id"],
                     title=sec.get("title", ""),
-                    renderer=sec.get("renderer", "placeholder"),
+                    renderer=section_renderer(sec, bodies.get(sec["id"])),
                     metrics=tuple(sec.get("metrics", [])),
                 )
             )
