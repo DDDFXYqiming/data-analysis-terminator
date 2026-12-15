@@ -95,6 +95,91 @@ function ledgerFromConfig(key: string, config: Record<string, unknown>): Ledger 
   };
 }
 
+/**
+ * #31：一张工作表「长什么样」的就地预览。
+ *
+ * 试跑结果里每张表用 `ledger` + `sheetName` 定位 —— 与卡片上正在编辑的那一行对应。
+ * 表头用**显示名**（用户配的就是它），不拿原始字段名糊上去：预览的意义是提前看见导出长什么样。
+ * 没有试跑结果时给一句「还没试跑」，不编数据。
+ */
+function SheetPreviewTable({
+  ledger,
+  sheet,
+  dryResult,
+  stale,
+}: {
+  ledger: Ledger;
+  sheet: LedgerSheet;
+  dryResult: Awaited<ReturnType<typeof dryRunLedgers>> | null;
+  /** 试跑之后又改过配置：结果还留着，但要说明它不是这一版的 */
+  stale?: boolean;
+}) {
+  if (!dryResult) {
+    return (
+      <div className="sheet-preview-empty">
+        点「看这张表长什么样」，按当前列定义取一次数，看看导出后的样子。
+      </div>
+    );
+  }
+  const mine = dryResult.sheets.find(
+    (sh) => sh.ledger === ledger.key && (sh.sheetName ?? "") === (sheet.sheetName ?? ""),
+  );
+  if (!mine) {
+    return <div className="sheet-preview-empty">试跑结果里没有这张表（可能刚重命名，再点一次）。</div>;
+  }
+  if (mine.error) {
+    return <div className="sheet-preview-error">这张表取不到数：{mine.error}</div>;
+  }
+  /* 表头改成显示名：没填显示名的那一列退回原字段名，并提示缺显示名 */
+  const labels = (mine.header ?? []).map((h, i) => {
+    const col = sheet.columns.find((c) => c.key === h) ?? sheet.columns[i];
+    const label = String(col?.label ?? "").trim();
+    return label || h;
+  });
+  const unnamed = (mine.header ?? []).filter((h, i) => {
+    const col = sheet.columns.find((c) => c.key === h) ?? sheet.columns[i];
+    return !String(col?.label ?? "").trim();
+  });
+  return (
+    <div className="sheet-preview">
+      <div className="sheet-preview-head">
+        <span>
+          导出预览 · 前 {mine.rows?.length ?? 0} 行
+          {typeof mine.totalRows === "number" && ` · 共 ${mine.totalRows} 行`}
+        </span>
+        {mine.mock && <Tag color="warning">示例数据</Tag>}
+        {stale && <Tag>配置已改，点上面的按钮重新取一次</Tag>}
+      </div>
+      {mine.mock && mine.mockReason && (
+        <div className="sheet-preview-note">{mine.mockReason}</div>
+      )}
+      <table className="sheet-preview-table">
+        <thead>
+          <tr>
+            {labels.map((h, j) => (
+              <th key={j}>{h}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {(mine.rows ?? []).map((row, r) => (
+            <tr key={r}>
+              {row.map((cell, c) => (
+                <td key={c}>{String(cell ?? "")}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {unnamed.length > 0 && (
+        <div className="sheet-preview-note">
+          这些列还没填显示名，导出时会直接用字段名：{unnamed.join("、")}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function Ledgers({
   onDraftState,
   saveRef,
@@ -690,7 +775,23 @@ export default function Ledgers({
                     >
                       加一列
                     </Button>
+                    {/* #31：改完列定义就能看见这张表长什么样，不用先保存、也不用去顶部点试跑 */}
+                    <Button
+                      size="small"
+                      type="text"
+                      icon={<PlayCircleOutlined />}
+                      loading={drying}
+                      onClick={() => dryRun()}
+                    >
+                      看这张表长什么样
+                    </Button>
                   </div>
+                  <SheetPreviewTable
+                    ledger={l}
+                    sheet={s}
+                    dryResult={dryResult}
+                    stale={testedDraft !== drafts}
+                  />
                 </div>
               ))}
 
