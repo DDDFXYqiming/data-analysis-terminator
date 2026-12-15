@@ -1196,6 +1196,35 @@ body {
   align-items: center;
   gap: 5px;
 }
+.ins-group-toggle {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+.ins-group-toggle:hover { color: var(--ink-secondary); }
+.ins-group-toggle:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 3px; }
+.ins-group-caret {
+  width: 10px;
+  font-size: 10px;
+  line-height: 1;
+  flex: none;
+}
+.ins-group-collapsible:not(.is-open) .ins-group-title { margin-bottom: 0; }
+
+.ins-unsaved {
+  margin-left: auto;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--primary-deep);
+  background: var(--primary-soft);
+  border-radius: 999px;
+  padding: 1px 8px;
+  white-space: nowrap;
+}
 
 .ins-field {
   display: flex;

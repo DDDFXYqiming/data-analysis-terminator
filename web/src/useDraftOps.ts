@@ -74,6 +74,8 @@ export function useDraftOps(context: () => DraftContext) {
   const turn = useRef(0);
   const [nextUndo, setNextUndo] = useState<DraftOperation | null>(null);
   const [nextRedo, setNextRedo] = useState<DraftOperation | null>(null);
+  /** #21：属性面板顶部「待保存 N 处」——本会话里还没保存的改动步数 */
+  const [changeCount, setChangeCount] = useState(0);
   const [pending, setPending] = useState<PendingChange[]>([]);
   const pendingRef = useRef<PendingChange[]>([]);
 
@@ -87,6 +89,7 @@ export function useDraftOps(context: () => DraftContext) {
     const top = (stack: HistoryEntry[]) => stack[stack.length - 1]?.op ?? null;
     setNextUndo(top(undoStack.current));
     setNextRedo(top(redoStack.current));
+    setChangeCount(undoStack.current.length);
   }, []);
 
   const record = useCallback((entry: HistoryEntry) => {
@@ -218,7 +221,7 @@ export function useDraftOps(context: () => DraftContext) {
   );
   return {
     run, undo, redo, undoAccepted, undoableIds: undoable(), reset, nextTurn, context, nextUndo, nextRedo,
-    canUndo: Boolean(nextUndo), canRedo: Boolean(nextRedo),
+    canUndo: Boolean(nextUndo), canRedo: Boolean(nextRedo), changeCount,
     receipts, pending, getPending, propose, accept, reject, acceptTurn: accept, rejectTurn, undoRound, pendingTurns,
   };
 }
