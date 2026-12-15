@@ -1025,6 +1025,36 @@ body {
  * html_report.py: `.chart-container { width: 100% !important; height: 420px !important; }`
  * 前端只是把报告摆出来，尺寸不自己发明 —— 要改图高，改那份渲染器，两端一起变。
  */
+.chart-unavailable {
+  min-height: 180px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  padding: 28px 24px;
+  border: 1px solid var(--hairline, #e4e7f0);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface, #fff) 92%, var(--primary, #635bff) 8%);
+  text-align: center;
+}
+
+.chart-unavailable-title {
+  color: var(--ink-primary, #202938);
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.chart-unavailable-reason {
+  color: var(--primary, #635bff);
+  font-size: 13px;
+}
+
+.chart-unavailable-help {
+  color: var(--ink-secondary, #667085);
+  font-size: 12px;
+}
+
 .chart-legend {
   display: flex;
   flex-wrap: wrap;
