@@ -82,6 +82,37 @@ export function collectSamples(blocks: Block[]) {
   return { samples, titles };
 }
 
+/** #169/#170：某个指标在当前样例数据上适不适合某种块 —— 给卡片一个可判定的状态，而不是一句模糊提示。 */
+export type Fit = "ok" | "mismatch" | "unknown";
+
+export function fitFor(type: string, data: BlockData | undefined): Fit {
+  if (type === "catalog") return "ok";
+  if (!data || data._error) return "unknown";
+  const rows = chartRows(data, rowKey(data));
+  if (type === "table") return rows.length ? "ok" : "mismatch";
+  if (type === "fields") return cells(data).length ? "ok" : "mismatch";
+  if (type === "chart") {
+    const cfg = initialConfig(type, data);
+    return cfg.label && cfg.value ? "ok" : "mismatch";
+  }
+  if (type === "summary") return data.text ? "ok" : "mismatch";
+  const first = chartRows(data, "items")[0] ?? chartRows(data, "rows")[0];
+  return first && (first.key != null || first.name != null) && first.count != null ? "ok" : "mismatch";
+}
+
+/** #170：当前类型不适配时，推荐哪种类型（能展示这份数据）；没有就给空。 */
+export function recommendType(type: string, data: BlockData | undefined): "table" | "fields" | "chart" | "summary" | "ranked" | null {
+  if (fitFor(type, data) !== "mismatch") return null;
+  for (const candidate of ["table", "fields", "chart", "summary", "ranked"] as const) {
+    if (candidate !== type && fitFor(candidate, data) === "ok") return candidate;
+  }
+  return null;
+}
+
+export const FORMAT_NAMES: Record<string, string> = {
+  table: "表格", chart: "图表", fields: "字段组", ranked: "排行", summary: "摘要", catalog: "清单",
+};
+
 export function displayHint(type: string, data: BlockData | undefined) {
   if (type === "catalog") return "清单条目需在属性中填写";
   if (!data) return "";
