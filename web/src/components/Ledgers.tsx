@@ -372,12 +372,28 @@ export default function Ledgers({
   };
 
   const removeSheet = (li: number, si: number) => {
-    setDrafts((prev) =>
-      prev.map((l, i) =>
-        i === li ? { ...l, sheets: l.sheets.filter((_, j) => j !== si) } : l
-      )
-    );
-    setDirty(true);
+    const target = drafts[li];
+    const sheet = target?.sheets[si];
+    if (!target || !sheet) return;
+    const ledgerName = target.key.trim() || "（未命名）";
+    const sheetName = sheet.sheetName.trim() || `Sheet${si + 1}`;
+    const cols = sheet.columns.length;
+    const only = target.sheets.length <= 1;
+    Modal.confirm({
+      title: `删除工作表「${sheetName}」？`,
+      content: `会删除台账「${ledgerName}」里的这张工作表（${sheetName}），含 ${cols} 列定义。` + (only ? " 这是该台账唯一的工作表。" : ""),
+      okText: "删除",
+      okButtonProps: { danger: true },
+      cancelText: "取消",
+      onOk: () => {
+        setDrafts((prev) =>
+          prev.map((l, i) =>
+            i === li ? { ...l, sheets: l.sheets.filter((_, j) => j !== si) } : l
+          )
+        );
+        setDirty(true);
+      },
+    });
   };
 
   const addColumn = (li: number, si: number) => {
@@ -728,7 +744,10 @@ export default function Ledgers({
                   size="small"
                   danger
                   type="text"
+                  className="ledger-icon-btn"
                   icon={<DeleteOutlined />}
+                  aria-label={`删除台账 ${l.key.trim() || "（未命名）"}`}
+                  title={`删除台账 ${l.key.trim() || "（未命名）"}`}
                   onClick={() => removeLedger(li)}
                 />
               </div>
@@ -758,7 +777,10 @@ export default function Ledgers({
                       size="small"
                       type="text"
                       danger
+                      className="ledger-icon-btn"
                       icon={<DeleteOutlined />}
+                      aria-label={`删除工作表 ${s.sheetName.trim() || `Sheet${si + 1}`}`}
+                      title={`删除工作表 ${s.sheetName.trim() || `Sheet${si + 1}`}`}
                       onClick={() => removeSheet(li, si)}
                     />
                   </div>
@@ -819,7 +841,10 @@ export default function Ledgers({
                               size="small"
                               type="text"
                               danger
+                              className="ledger-icon-btn"
                               icon={<DeleteOutlined />}
+                              aria-label={`删除列 ${c.label.trim() || c.key.trim() || "（未命名）"}`}
+                              title={`删除列 ${c.label.trim() || c.key.trim() || "（未命名）"}`}
                               onClick={() => removeColumn(li, si, ci)}
                             />
                           </td>

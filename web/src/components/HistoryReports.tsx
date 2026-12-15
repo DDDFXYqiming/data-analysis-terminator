@@ -1,6 +1,12 @@
 import WorkbookArtifact from "./WorkbookArtifact";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, Button, Empty, Select, Spin, Tag, message } from "antd";
+import {
+  FileExcelOutlined,
+  FileMarkdownOutlined,
+  FileOutlined,
+  FileTextOutlined,
+} from "@ant-design/icons";
 import { HintIcon } from "./HintIcon";
 import {
   adoptHistoryReport,
@@ -19,6 +25,16 @@ const FORMAT_LABEL: Record<string, string> = {
   docx: "DOCX",
   ledger: "台账 XLSX",
 };
+
+/** #180：克制的文件类型图标（antd 线性图标，16px），辅助辨认文件名即可，不喧宾夺主。 */
+function historyFileIcon(kind: string, name: string) {
+  const ext = name.toLowerCase().split(".").pop() || "";
+  if (kind === "ledger" || ext === "xlsx" || ext === "xls") return <FileExcelOutlined />;
+  if (kind === "docx" || ext === "docx") return <FileTextOutlined />;
+  if (kind === "markdown" || ext === "md") return <FileMarkdownOutlined />;
+  if (kind === "html" || ext === "html" || ext === "htm") return <FileTextOutlined />;
+  return <FileOutlined />;
+}
 
 function formatSize(n: number): string {
   if (n >= 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
@@ -486,38 +502,63 @@ function HistoryFileList({ name }: { name: string }) {
 
   return (
     <div className="history-files">
+      {/* #180：共用列轨道 —— 文件/大小/操作各占固定列，名字再长也不推走操作列。 */}
+      <div className="history-file-row history-file-head" aria-hidden="true">
+        <span className="history-file-col-name">文件</span>
+        <span className="history-file-col-size">大小</span>
+        <span className="history-file-col-act" />
+      </div>
       {data.files.map((file) => {
         const workbook = file.name.toLowerCase().endsWith(".xlsx");
         const canPreview = workbook || file.format === "html" || file.format === "markdown";
+        const kind = file.format || (workbook ? "ledger" : "");
+        const open = preview === file.rel;
         return (
           <div key={file.rel} className="history-file">
-            <div className="history-file-row">
-              <span className="history-file-name">{file.name}</span>
-              <span className="history-file-size">
+            <div className={`history-file-row${open ? " is-open" : ""}`}>
+              <span className="history-file-col-name">
+                <span className={`history-file-icon history-file-icon-${kind || "file"}`} aria-hidden="true">
+                  {historyFileIcon(kind, file.name)}
+                </span>
+                <span className="history-file-name" title={file.name}>{file.name}</span>
+              </span>
+              <span className="history-file-col-size history-file-size" title={`${file.size} 字节`}>
                 {formatSize(file.size)}
               </span>
-              {canPreview && (
-                <Button
-                  size="small"
-                  type="link"
-                  onClick={() =>
-                    setPreview(preview === file.rel ? null : file.rel)
-                  }
+              <span className="history-file-col-act">
+                {canPreview && (
+                  <Button
+                    size="small"
+                    type="link"
+                    aria-label={`${open ? "收起预览" : "预览"} ${file.name}`}
+                    onClick={() =>
+                      setPreview(open ? null : file.rel)
+                    }
+                  >
+                    {open ? "收起预览" : "预览"}
+                  </Button>
+                )}
+                <a
+                  className="artifact-download"
+                  href={historyFileUrl(name, file.rel)}
+                  download={file.name}
+                  aria-label={`下载 ${file.name}`}
                 >
-                  {preview === file.rel ? "收起预览" : "预览"}
-                </Button>
-              )}
-              <a
-                className="artifact-download"
-                href={historyFileUrl(name, file.rel)}
-                download={file.name}
-              >
-                下载
-              </a>
+                  下载
+                </a>
+              </span>
             </div>
-            {preview === file.rel && (workbook
-              ? <WorkbookArtifact key={file.rel} file={{ directory: name, path: file.rel }} />
-              : <HistoryPreview name={name} rel={file.rel} kind={file.format} />
+            {open && (
+              <div className="history-file-preview">
+                <div className="history-file-preview-head">
+                  <span className="history-file-preview-name" title={file.name}>{file.name}</span>
+                  <Button size="small" type="link" onClick={() => setPreview(null)}>收起预览</Button>
+                </div>
+                {workbook
+                  ? <WorkbookArtifact key={file.rel} file={{ directory: name, path: file.rel }} />
+                  : <HistoryPreview name={name} rel={file.rel} kind={file.format} />
+                }
+              </div>
             )}
           </div>
         );

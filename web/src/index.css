@@ -1916,6 +1916,13 @@ body {
   border-bottom: none;
 }
 
+/* #176：图标按钮点击区至少 32×32（DESIGN.md 二三级界面验收），并且有可辨别的动作+对象名 */
+.ledger-icon-btn.ant-btn {
+  min-width: 32px;
+  min-height: 32px;
+  padding-inline: 6px;
+}
+
 .ledger-sheet-head {
   display: flex;
   align-items: baseline;
@@ -4142,12 +4149,46 @@ body {
   border-top: 1px dashed var(--hairline);
 }
 
+/* #180：共享列轨道 —— 文件/大小/操作固定列，操作列不再被长文件名推着走。 */
 .history-file-row {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 76px minmax(96px, auto);
   align-items: center;
-  gap: 10px;
+  gap: 8px 10px;
   font-size: 12px;
+  padding: 3px 0;
+}
+
+.history-file-head {
+  padding-bottom: 4px;
+  color: var(--ink-tertiary);
+  font-size: 11px;
+}
+
+.history-file-col-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.history-file-col-size {
+  text-align: right;
+}
+
+.history-file-col-act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.history-file-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  font-size: 16px;
+  color: var(--ink-tertiary);
 }
 
 .history-file-name {
@@ -4160,6 +4201,53 @@ body {
 .history-file-size {
   color: var(--ink-tertiary);
   font-variant-numeric: tabular-nums;
+}
+
+.history-file-row.is-open .history-file-name {
+  font-weight: 500;
+}
+
+.history-file-preview {
+  margin: 2px 0 8px;
+  padding: 6px 8px 8px;
+  border-left: 2px solid var(--hairline);
+}
+
+.history-file-preview-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.history-file-preview-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+@media (max-width: 560px) {
+  /* 窄屏：次要信息换到下一行（文件/操作先一行，大小另起）。 */
+  .history-file-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .history-file-col-size {
+    grid-column: 1 / 2;
+    text-align: left;
+    font-size: 11px;
+  }
+  .history-file-col-act {
+    grid-column: 2 / 3;
+    grid-row: 1 / span 2;
+  }
+  .history-file-head .history-file-col-size,
+  .history-file-head .history-file-col-act {
+    display: none;
+  }
 }
 
 .history-frame {
