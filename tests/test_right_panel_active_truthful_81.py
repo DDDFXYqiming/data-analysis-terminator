@@ -72,12 +72,78 @@ def test_css_muted_active_is_ink_not_primary():
     assert "primary" not in block, "降级态不能用主色"
 
 
-def test_css_active_still_color_only_no_box():
-    """#81 第二次的守护：active 只变色，不加框、不加底色、不加粗。"""
+def test_css_active_has_soft_fill_but_no_box_or_bold():
+    """#81 第四次的守护：active 用主色淡底 + 主色文字区分，但不加框（不套画布块的光环）、不加粗。
+
+    第二次要求「只变色、不加框」，第四次补充又说「选中态要比 hover 更明确」——
+    取两者交集：不加描边/光环/粗体，改用 “淡主色底 + 主色字”，比 hover 的 “极淡灰底” 更重一档。
+    """
     css = _read(CSS)
     at = css.find(".right-panel-tab.active {")
     assert at >= 0
     block = css[at:css.find("}", at)]
-    assert "box-shadow" not in block
-    assert "background" not in block
-    assert "font-weight" not in block
+    assert "box-shadow" not in block, "不许套画布块的「1.5px 边 + 光环」"
+    assert "font-weight" not in block, "不能加粗（会让文字宽高跳动）"
+    assert "var(--primary-soft)" in block, "选中态要有淡主色底（比 hover 的极淡灰底更明确）"
+    assert "var(--primary-deep)" in block, "选中态文字要是主色"
+
+
+# ---------------------------------------------------------------------------
+# #81 第四次补充：hover 与选中态的范围一致、层级正确
+# ---------------------------------------------------------------------------
+
+
+def test_hover_and_active_share_same_rail_box():
+    """窄轨上「属性」主入口与「对话」次入口共用同一套盒尺寸规则，不再一个 43px 一个 28px。"""
+    css = _read(CSS)
+    at = css.find(".empty-rail-main,\n.empty-rail-btn {")
+    assert at >= 0, "窄轨两个按钮要共用同一条盒规则"
+    block = css[at:css.find("}", at)]
+    assert "width: 34px" in block
+    assert "padding: 8px 0" in block
+    assert "border-radius: var(--radius-sm)" in block
+    # 旧写法（一个 100%、一个 28px）不许回潮
+    assert "width: 100%;\n  transition: background" not in css
+    assert "width: 28px;" not in css
+
+
+def test_rail_icons_unified_size():
+    """图标槽要同尺寸（统一由 CSS 的 .anticon 规则给出，JSX 里不再写死 fontSize）。"""
+    css = _read(CSS)
+    at = css.find(".empty-rail-main .anticon,\n.empty-rail-btn .anticon {")
+    assert at >= 0
+    block = css[at:css.find("}", at)]
+    assert "font-size: 13px" in block
+    app = _read(APP)
+    assert 'style={{ fontSize: 13 }} />}\n            label="属性"' not in app
+    assert "MessageOutlined style={{ fontSize: 12 }}" not in app, "对话入口图标字号也要交给 CSS 统一"
+
+
+def test_active_is_stronger_than_hover():
+    """hover 只能很淡，选中态必须更明确，且叠加不出现第三种样式。"""
+    css = _read(CSS)
+    hover = css[css.find(".right-panel-tab:hover:not(:disabled) {"):]
+    hover = hover[:hover.find("}")]
+    assert "background: var(--hairline-soft)" in hover, "hover 用极淡底色"
+    assert "var(--primary-soft)" not in hover, "hover 不能压过选中态（不能用主色底）"
+    # 叠加态：active:hover 仍是 active 那一份
+    at = css.find(".right-panel-tab.active:hover:not(:disabled) {")
+    assert at >= 0, "叠加态要显式钉住，不让它落到 hover 规则上"
+    block = css[at:css.find("}", at)]
+    assert "background: var(--primary-soft)" in block
+    assert "color: var(--primary-deep)" in block
+
+
+def test_rail_hover_is_lighter_than_active():
+    css = _read(CSS)
+    at = css.find(".empty-rail-main:hover,\n.empty-rail-btn:hover {")
+    assert at >= 0
+    hover = css[at:css.find("}", at)]
+    assert "background: var(--hairline-soft)" in hover
+    assert "var(--primary-soft)" not in hover
+    # 两者叠加时 is-active 优先（active:hover 也声明进同一条规则）
+    at2 = css.find(".empty-rail-main.is-active,\n.empty-rail-btn.is-active,")
+    assert at2 >= 0, "叠态要进同一条规则（is-active / is-active:hover 写在一起）"
+    block = css[at2:css.find("}", at2)]
+    assert "var(--primary-soft)" in block and "var(--primary-deep)" in block
+    assert ".empty-rail-main.is-active:hover" in css

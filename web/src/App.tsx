@@ -1449,7 +1449,7 @@ function App() {
         )}
         {layout.right === "inspector-empty" && (
           <RightPanelEmpty
-            icon={<SettingOutlined style={{ fontSize: 13 }} />}
+            icon={<SettingOutlined />}
             label="属性"
             hint={
               "选中画布中的内容块后，可查看和编辑它的属性"
@@ -1460,7 +1460,7 @@ function App() {
               {
                 key: "chat",
                 label: "对话",
-                icon: <MessageOutlined style={{ fontSize: 12 }} />,
+                icon: <MessageOutlined />,
                 onClick: () => onRightTabChange("chat"),
               },
             ]}
