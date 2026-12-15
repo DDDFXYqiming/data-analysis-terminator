@@ -1,4 +1,5 @@
 import { registeredTools, turnPolicy, stageLabels } from "./turn-policy.mjs";
+import { MODEL_SELECTION_PROTOCOL, ModelSelectionError, resolveModel } from "./model-selection.mjs";
 
 import http from "node:http";
 import { designPrompt, extendPlan } from "./plan-extension.mjs";
@@ -345,15 +346,6 @@ const schema = {
 const PORT = Number(process.env.PI_SIDECAR_PORT || 8791);
 const MODEL_PROVIDER = process.env.PI_SIDECAR_PROVIDER || "magpie";
 const MODEL_ID = process.env.PI_SIDECAR_MODEL || "opencode-go/deepseek-v4.1-flash";
-
-class ModelSelectionError extends Error {}
-
-function resolveModel(body) {
-  const selected = String(body.model ?? "").trim();
-  const raw = selected || MODEL_ID;
-  const modelId = raw.replace(/^magpie\//, "");
-  return { provider: selected ? "magpie" : MODEL_PROVIDER, modelId, key: modelId };
-}
 
 const THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 function resolveThinkingLevel(body) {
@@ -2196,6 +2188,8 @@ const server = http.createServer(async (req, res) => {
       model: `${MODEL_PROVIDER}/${MODEL_ID}`,
       models: live.map((e) => e.modelKey).filter(Boolean),
       fallbacks: [],
+      modelSelectionProtocol: MODEL_SELECTION_PROTOCOL,
+      strictModelSelection: true,
     });
     return;
   }
@@ -2306,7 +2300,7 @@ const server = http.createServer(async (req, res) => {
 
     try {
       entry = await Promise.race([
-        getOrCreate(conversationId, resolveModel(body), resolveThinkingLevel(body), signal, String(body.profile ?? ""), body.history),
+        getOrCreate(conversationId, resolveModel(body, MODEL_PROVIDER, MODEL_ID), resolveThinkingLevel(body), signal, String(body.profile ?? ""), body.history),
         stopped,
       ]);
       signal.throwIfAborted();
