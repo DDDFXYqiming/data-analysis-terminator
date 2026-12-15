@@ -1,0 +1,60 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DAT · 顶栏交互样稿</title><style>body{margin:0;background:#f5f7fb;color:#19233a;font:14px system-ui,"Microsoft YaHei"}main{max-width:1120px;margin:5vh auto;padding:0 16px}h1{font-size:22px}header,footer{display:flex;align-items:center;gap:20px;padding:0 3.2%;flex-wrap:wrap}header{margin-bottom:16px}#mode{margin-left:auto;color:#5549d8}svg{width:100%;height:auto}svg [data-act]{cursor:pointer}svg [data-act] rect{transition:fill .15s}svg [data-act]:hover rect[fill="#fff"]{fill:#eef1f7}button{font:inherit;background:white;border:1px solid #dfe3ef;border-radius:6px;padding:7px 13px;cursor:pointer}footer{margin-top:24px;color:#59657a}p{margin:18px 3.2%;color:#59657a}#note{color:#5549d8}</style><main><header><h1>DAT　顶栏交互样稿</h1><span id="mode"></span></header><div id="app"></div><footer>演示控制<button id="change" data-act="change">模拟修改</button><label><input type="checkbox" id="fail"> 下次保存失败</label><span id="note"></span></footer><p>点击编辑模板 → 模拟修改 → 保存修改或完成编辑。也可打开数据菜单、AI 对话和属性面板。</p></main><script>const ink='#19233a', gray='#59657a', light='#e3e7ef', purple='#5549d8', pale='#f1efff', white='#fff', bg='#f5f7fb', green='#247565', red='#aa352f'
+function rect(x,y,w,h,c=white,r=8,b='none'){return '<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="'+r+'" fill="'+c+'" stroke="'+b+'"/>'}
+function t(x,y,str,size=14,c=ink,w=400,anchor='start'){return '<text x="'+x+'" y="'+y+'" fill="'+c+'" font-size="'+size+'" font-weight="'+w+'" text-anchor="'+anchor+'">'+str+'</text>'}
+function line(x,y,x2,y2,c=light){return '<path d="M'+x+' '+y+' L'+x2+' '+y2+'" stroke="'+c+'"/>'}
+function g(x,y,s){return '<g transform="translate('+x+' '+y+')">'+s+'</g>'}
+const paths={db:'M3 6a9 3.5 0 1 0 18 0a9 3.5 0 1 0 -18 0M3 6v12a9 3.5 0 0 0 18 0V6M3 12a9 3.5 0 0 0 18 0',arrow:'M6 9l6 6 6-6',play:'M22 12a10 10 0 1 1 -20 0a10 10 0 1 1 20 0M10 8l6 4-6 4Z',edit:'M4 16L17 3l4 4-13 13-5 1Z M14 6l4 4',check:'M4 12l5 5L20 6',chat:'M8 20l-5 2 1-6A9.5 9.5 0 1 1 8 20M8 12h.2M12 12h.2M16 12h.2',save:'M4 3h12l5 5v13H3V3ZM8 3v6h8V3M8 21v-7h8v7',up:'M12 16V3M6 9l6-6 6 6M3 15v5h18v-5',wait:'M21 12a9 9 0 1 1 -9-9',retry:'M3 11A9 9 0 1 1 6 19M3 4v7h7',close:'M5 5l14 14M19 5L5 19',panel:'M3 4h18v16H3ZM14 4v16',send:'M5 11l7-7 7 7M12 4v16'}
+function ico(x,y,k,c=gray,n=16){return g(x,y,'<path transform="scale('+n/24+')" d="'+paths[k]+'" stroke="'+c+'" stroke-width="1.85" fill="none" stroke-linejoin="round" stroke-linecap="round"/>')}
+function action(k,s,label){return k?'<g role="button" tabindex="0" aria-label="'+label+'" data-act="'+k+'">'+s+'</g>':s}
+function btn(x,width,label,icon,k,on=false,col=ink,caret=false){
+let off=(width-23-[...label].reduce((a,v)=>a+(v.charCodeAt(0)>127?14:7),0)-(caret?20:0))/2
+return g(x,15,action(k,rect(0,0,width,34,on?pale:white,6)+ico(off,9,icon,on?purple:col)+t(off+23,22,label,14,on?purple:col,500)+(caret?ico(width-23,11,'arrow',gray,12):''),label))}
+function bar(s){
+let {edit,save,chat,mock,menu}=s
+let state=save==='dirty'?['保存修改','save','save',true]:save==='busy'?['保存中…','wait','',false,gray]:save==='error'?['失败重试','retry','save',false,red]:['已保存','check','',false,gray]
+return rect(0,0,936,64,white,9)+t(20,40,'DAT',21,ink,750)+line(80,22,80,42)+t(98,38,'星屿咖啡经营分析',14,ink,550)+ico(219,26,'arrow',gray,12)+btn(350,128,mock?'示例数据':'数据','db','menu',menu,ink,true)+btn(484,108,'生成报告','play','run')+line(602,21,602,43)+((edit||save!=='clean')?btn(614,98,...state):'')+btn(718,102,edit?'完成编辑':'编辑模板',edit?'check':'edit','edit')+btn(826,94,'AI 对话','chat','chat',chat)}
+function menu(mock){return rect(0,4,232,182,'#e7eaf2',10)+rect(0,0,232,182,white,10,light)+action('upload',rect(7,7,218,36,white,5)+ico(17,17,'up')+t(43,30,'导入数据'),'导入数据')+line(14,49,218,49)+t(17,72,'画布预览来源',12,gray,500)+[false,true].map((m,i)=>g(7,80+i*35,action(m?'mock':'real',rect(0,0,218,34,m===mock?pale:white,5)+t(12,22,m?'示例数据':'真实数据',14,m===mock?purple:ink,500)+(m===mock?ico(190,9,'check',purple):''),m?'示例数据':'真实数据'))).join('')+t(18,168,'仅影响画布预览',12,gray)}
+function canvas(s){
+let width=(s.chat||s.prop)?600:s.edit?835:888
+let a=rect(0,55,936,310,white,8)+bar(s)+line(0,64,936,64)+t(26,98,'二、门店经营   /   2.1 门店排行',12,gray)+t(26,137,'门店订单量',21,ink,650)+t(26,163,'2026 年上半年  ·  示例报告',13,gray)
+for(let i=0;i<4;i++)a+=t(26,201+i*42,['星河路店','云海中心店','南岸店','青川店'][i],13,gray)+rect(119,190+i*42,(width-207)*[1,.85,.73,.58][i],12,i?'#b9b8e8':'#7771cf',3)+t(width-70,201+i*42,['3,108','2,642','2,269','1,803'][i],13,gray)
+if(s.chat)a+=g(628,65,rect(0,0,308,299,'#fafbfe',6)+line(0,0,0,299)+t(20,31,'AI 对话',15,ink,650)+(s.edit?action('prop',t(104,31,'属性',14,gray),'属性'):'')+action('chat',ico(272,17,'close'),'关闭对话')+line(0,48,308,48)+rect(18,46,56,2,purple,1)+t(20,84,'当前小节 · 门店排行',12,gray)+t(20,116,'想了解这份报告的哪些内容？',15,ink,550)+rect(20,136,162,32,white,6,light)+t(32,157,'比较前两家门店的差距',13,gray)+rect(16,203,276,78,white,9,light)+t(29,228,'输入你的问题…',13,gray)+ico(258,250,'send',purple))
+else if(s.edit&&!s.prop)a+=line(886,65,886,360)+action('prop',ico(903,89,'panel')+t(911,128,'属',13,gray,500,'middle')+t(911,147,'性',13,gray,500,'middle'),'属性')
+if(s.prop)a+=g(628,65,rect(0,0,308,299,'#fafbfe',6)+line(0,0,0,299)+action('chat',t(20,31,'AI 对话',14,gray),'AI 对话')+t(104,31,'属性',15,ink,650)+action('hide',ico(272,17,'close'),'关闭属性')+line(0,48,308,48)+rect(102,46,36,2,purple,1)+t(20,90,'图表标题',13,gray)+rect(20,104,268,36,white,6,light)+t(32,127,'门店订单量'))
+if(s.menu)a+=g(351,55,menu(s.mock))
+if(s.confirm)a+=rect(260,99,416,150,white,12,light)+t(284,137,'还有未保存的修改',17,ink,650)+t(284,164,'保存后退出，或返回编辑继续修改。',14,gray)+g(287,182,btn(85,125,'继续编辑','edit','cancel')+btn(210,150,'保存并完成','save','finish',true))
+return a}
+function svg(h,s){return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 '+h+'" width="1000" height="'+h+'" font-family="Inter, Segoe UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">'+rect(0,0,1000,h,bg,12)+s+'</svg>'}
+(function demo(){
+const q=id=>document.getElementById(id)
+let s={edit:false,save:'clean',mock:false},app=q('app')
+function render(){
+app.innerHTML=svg(366,g(32,0,canvas(s)))
+q('mode').textContent=s.edit?'编辑模式':'展示模式'
+q('change').disabled=!s.edit||s.save==='busy'||s.confirm
+q('note').textContent=s.save==='error'?'保存失败，修改已保留。点击失败重试。':s.mock?'当前为示例数据预览':'仅演示交互，不连接实际服务。'
+}
+function go(k){
+if(s.confirm&&!['cancel','finish'].includes(k))return
+if(k!=='menu')s.menu=false
+if(k==='menu')s.menu=!s.menu
+if(['mock','real'].includes(k))s.mock=k==='mock'
+if(k==='chat'){s.chat=!s.chat;s.prop=false}
+if(k==='prop'){s.chat=false;s.prop=true}
+if(k==='hide')s.prop=false
+if(k==='cancel')s.confirm=false
+if(k==='edit'&&s.save!=='busy'){if(s.edit&&s.save!=='clean')s.confirm=true;else{s.edit=!s.edit;s.prop=false}}
+if(k==='change'&&s.edit&&s.save!=='busy')s.save='dirty'
+if(['finish','save'].includes(k)&&['error','dirty'].includes(s.save)){
+ s.confirm=false;s.save='busy'
+ setTimeout(()=>{s.save=q('fail').checked?'error':'clean';q('fail').checked=false;if(s.save==='clean'&&k==='finish'){s.edit=false;s.prop=false}render()},900)
+}
+render()
+if(k==='upload'||k==='run')q('note').textContent='演示到此为止，不实际导入或生成报告。'
+}
+document.addEventListener('click',e=>{let a=e.target.closest('[data-act]');if(a)go(a.dataset.act);else if(s.menu)go('hideMenu')})
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(s.confirm)go('cancel');else if(s.menu)go('hideMenu');else if(s.chat)go('chat');else go('hide')}
+if(e.ctrlKey&&e.key==='s'){e.preventDefault();go('save')}
+if(['Enter',' '].includes(e.key)&&e.target.closest('svg [data-act]')){e.preventDefault();go(e.target.closest('[data-act]').dataset.act)}})
+render()
+})();</script></html>
