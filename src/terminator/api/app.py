@@ -2326,32 +2326,46 @@ def create_app() -> FastAPI:
                     # ES 连不上：同样是暂时状态，短缓存避免每个请求都去等握手超时
                     preview_cache.put(target, metric_results, fallback=True, fingerprint=fingerprint)
 
+        def build_block_entry(block: dict[str, Any]) -> dict[str, Any]:
+            btype = str(block.get("type", "table"))
+            metric_id = str(block.get("metric") or "")
+            if btype == "row":
+                children = [build_block_entry(child) for child in block.get("blocks") or [] if isinstance(child, dict)]
+                entry = {
+                    "type": btype,
+                    "metric": "",
+                    "config": {
+                        "ratios": block.get("ratios") or [],
+                        "blocks": list(block.get("blocks") or []),
+                    },
+                    "data": {"children": children},
+                }
+                if any(child.get("sample") for child in children):
+                    entry["sample"] = True
+                return entry
+            data = metric_results.get(metric_id) if metric_id else None
+            if is_mock and data is None and metric_id:
+                data = mock_data.metric_by_id(metric_id)
+            is_sample = False
+            if structure_only and data is None and metric_id:
+                data = mock_data.metric_by_id(metric_id)
+                is_sample = data is not None
+            entry = {
+                "type": btype,
+                "metric": metric_id,
+                "config": {k: v for k, v in block.items() if k not in ("metric",)},
+                "data": data,
+            }
+            if is_sample:
+                entry["sample"] = True
+            return entry
+
         chapters = []
         for ch in spec.chapters:
             sections = []
             for sec in ch.sections:
                 sec_conf = section_cfg.get(sec.id) or {}
-                blocks = []
-                for block in sec_conf.get("blocks") or []:
-                    btype = str(block.get("type", "table"))
-                    metric_id = str(block.get("metric") or "")
-                    data = metric_results.get(metric_id) if metric_id else None
-                    # 真实分析缺少结果时保留空值，避免在同一份报告中混入示例数值。
-                    if is_mock and data is None and metric_id:
-                        data = mock_data.metric_by_id(metric_id)
-                    is_sample = False
-                    if structure_only and data is None and metric_id:
-                        data = mock_data.metric_by_id(metric_id)
-                        is_sample = data is not None
-                    entry = {
-                        "type": btype,
-                        "metric": metric_id,
-                        "config": {k: v for k, v in block.items() if k not in ("metric",)},
-                        "data": data,
-                    }
-                    if is_sample:
-                        entry["sample"] = True
-                    blocks.append(entry)
+                blocks = [build_block_entry(block) for block in sec_conf.get("blocks") or [] if isinstance(block, dict)]
                 sections.append(
                     {
                         "id": sec.id,

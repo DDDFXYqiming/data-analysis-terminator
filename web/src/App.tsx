@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useChat } from "./chat/useChat";
 import { usePlanReview } from "./usePlanReview";
 import { aliasOf } from "./catalogInfo";
+import { chartAvailability, chartShapeOf, chartShapes } from "./chartCapabilities";
 import { descriptions } from "./components/blockChoices";
 import { storeDesign } from "./planDraft";
 import RunProgress from "./components/RunProgress";
@@ -106,7 +107,7 @@ const RECEIPT_CONTEXT_MAX = 30;
 const blockNames: Record<string, string> = {
   fields: "字段", table: "表格", chart: "图表", catalog: "目录", ranked: "排名",
   summary: "摘要", template: "模板", text: "文字", pairs: "对照", pairs_long: "对照",
-  stats: "统计", findings: "分析发现",
+  stats: "统计", findings: "分析发现", row: "并排组",
 };
 const cleanDraft = { dirty: false, saving: false };
 const tabNames = { body: "正文", ledgers: "台账", fields: "数据结构" };
@@ -188,6 +189,7 @@ function App() {
   const { chapters, flatSections, activeSec, blocksOf, currentBlock, dirty, saving, refreshing, trialBusy, changeCount,
     regrouping, groupDraft, setGroupDraft, groupMetric, groupKey, groupDisabled, blockLoading, resetEditor,
     addChapter, addSection, addBlock, renameNode, deleteChapter, deleteSection, deleteBlock, duplicateBlock, updateBlock,
+    changeBlockShape, groupBlocks, setRowRatios, removeRowChild, ungroupRow,
     reorderChapters, reorderSections, moveBlockTo, handleSave, handleRefreshPreview, handleGroupSave, handlePreviewMetric,
     undo, redo, canUndo, canRedo, nextUndo, nextRedo,
     pendingChanges, pendingTurns, currentTrial, undoableIds, undoAccepted, acceptChange, rejectChange, acceptTurn, rejectTurn, undoRound,
@@ -1469,12 +1471,31 @@ function App() {
 
               {/* 报告纸：块之间用发丝线连成一页纸，不是各自浮起来的卡 */}
               <div className="report-sheet">
-              <SortableList disabled={!manual} key={activeSec.section.id} ids={blocksOf(activeSec.section).map(blockId)} onMove={moveBlockTo}>
+              <SortableList disabled={!manual} key={activeSec.section.id} ids={blocksOf(activeSec.section).map(blockId)}
+                onMove={moveBlockTo} onArrange={groupBlocks}>
               {blocksOf(activeSec.section).map((block, idx) => {
                 const isSel =
                   selected?.sectionId === activeSec.section.id &&
                   selected.idx === idx;
                 const isFlash = locateFlash === `${activeSec.section.id}:${idx}`;
+                const availability = block.type === "chart" || block.type === "table" ? chartAvailability(block) : null;
+                const currentShape = block.type === "chart" ? chartShapeOf(block) : null;
+                const shapeItems = availability ? [
+                  ...chartShapes.map((shape) => {
+                    const state = availability[shape.value];
+                    return {
+                      key: `shape-${shape.value}`,
+                      disabled: !state.enabled,
+                      title: state.enabled ? shape.label : state.reason,
+                      label: `${shape.label}${currentShape === shape.value ? " · 当前" : ""}${state.enabled ? "" : `（${state.reason}）`}`,
+                      onClick: () => changeBlockShape(idx, shape.value),
+                    };
+                  }),
+                  ...(block.type === "chart" ? [
+                    { type: "divider" as const },
+                    { key: "shape-table", label: "转为表格", onClick: () => changeBlockShape(idx, "table") },
+                  ] : []),
+                ] : [];
                 return (
                     <SortableRow
                       key={blockId(block)}
@@ -1495,6 +1516,18 @@ function App() {
                         <span className="block-tools" onClick={e => e.stopPropagation()}>
                           <Dropdown trigger={["click"]} menu={{ items: [
                             ...(block.sample === true && refreshPreview ? [{ key: "refresh", label: "取真实数据", icon: <ReloadOutlined />, onClick: () => refreshPreview() }] : []),
+                            ...(shapeItems.length ? [{ key: "shape", label: "换展示形态", children: shapeItems }] : []),
+                            ...(block.type === "row" ? [
+                              { key: "ungroup", label: "拆分并排", onClick: () => ungroupRow(idx) },
+                            ] : [
+                              ...(idx > 0 && blocksOf(activeSec.section)[idx - 1]?.type !== "row" ? [
+                                { key: "group-up", label: "与上一块并排", onClick: () => groupBlocks(idx, idx - 1, "right") },
+                              ] : []),
+                              ...(idx < blocksOf(activeSec.section).length - 1 && blocksOf(activeSec.section)[idx + 1]?.type !== "row" ? [
+                                { key: "group-down", label: "与下一块并排", onClick: () => groupBlocks(idx, idx + 1, "left") },
+                              ] : []),
+                            ]),
+                            { type: "divider" as const },
                             { key: "up", label: "上移", icon: <ArrowUpOutlined />, disabled: idx === 0, onClick: () => moveBlockTo(idx, idx - 1) },
                             { key: "down", label: "下移", icon: <ArrowDownOutlined />, disabled: idx === blocksOf(activeSec.section).length - 1, onClick: () => moveBlockTo(idx, idx + 1) },
                             { key: "copy", label: "复制", icon: <CopyOutlined />, onClick: () => duplicateBlock(idx) },
@@ -1514,6 +1547,9 @@ function App() {
                           theme={preview?.theme}
                           loading={blockLoading[blockId(block)]}
                           onRefresh={refreshPreview}
+                          interactive={manual}
+                          onRatiosChange={manual ? (ratios) => setRowRatios(idx, ratios) : undefined}
+                          onRemoveChild={manual ? (childIndex) => removeRowChild(idx, childIndex) : undefined}
                         />
                       </ErrorBoundary>
                     </SortableRow>

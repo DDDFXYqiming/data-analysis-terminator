@@ -57,6 +57,7 @@ def render_all_docx(
     content_templates["column_notes"] = dict(
         (profile.get("render", {}) or {}).get("column_notes") or {}
     )
+    content_templates["_output_target"] = "docx"
 
     cfg = DocxConfig.from_profile(profile)
 

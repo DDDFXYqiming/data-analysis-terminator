@@ -9,6 +9,7 @@ import {
 } from "@ant-design/icons";
 import { Button, Input, InputNumber, Modal, Segmented, Select, Switch } from "antd";
 import { HintIcon } from "./HintIcon";
+import { chartAvailability, chartShapeOf, chartShapes } from "../chartCapabilities";
 import { chartFields, chartRowOptions, chartRows, chartRowsKey } from "../chartData";
 import { metricOptions, fieldAliasMap, type MetricLike } from "../metricLabels";
 import { tableData } from "../tableData";
@@ -126,13 +127,6 @@ function Field({
   );
 }
 
-const chartTypeOptions = [
-  { value: "line", label: "折线" },
-  { value: "bar", label: "柱状" },
-  { value: "pie", label: "饼图" },
-  { value: "area", label: "面积" },
-];
-
 export default function Inspector({
   block,
   metrics,
@@ -198,6 +192,7 @@ export default function Inspector({
   const isChart = block.type === "chart";
   const isTable = block.type === "table";
   const isCatalog = block.type === "catalog";
+  const shapeAvailability = isChart ? chartAvailability(block) : null;
   /** #25：指标下拉里把 `field` 显示成字段中文名（档案没写别名就退回字段名） */
   const aliasOfField = fieldAliasMap(fieldDefs);
 
@@ -454,13 +449,26 @@ export default function Inspector({
           <div className="ins-tech">技术类型：<code>{block.type}</code></div>
           {isChart && (
             <Field label="图表类型">
-              <Segmented
-                size="small"
-                block
+              <Select
                 aria-label="图表类型"
-                value={String(cfg.chart_type ?? "bar")}
-                options={chartTypeOptions}
-                onChange={(v) => onUpdate({ chart_type: String(v) })}
+                value={chartShapeOf(block)}
+                options={chartShapes.map((shape) => {
+                  const state = shapeAvailability?.[shape.value];
+                  return {
+                    value: shape.value,
+                    label: state?.enabled === false ? `${shape.label}（${state.reason}）` : shape.label,
+                    disabled: state?.enabled === false,
+                    title: state?.reason || shape.label,
+                  };
+                })}
+                onChange={(value) => onUpdate({
+                  chart_type: value === "barh" ? "bar" : String(value),
+                  chart_options: {
+                    ...(cfg.chart_options ?? {}),
+                    vertical: value === "barh",
+                  },
+                })}
+                style={{ width: "100%" }}
               />
             </Field>
           )}
@@ -547,7 +555,7 @@ export default function Inspector({
                 <div>标签字段：<code>{labelKey || "未选择"}</code></div>
                 <div>数值字段：<code>{valueKeys.join("、") || "未选择"}</code></div>
               </details>
-              {chartTypeOptions.some(({ value }) => value === (cfg.chart_type ?? "bar")) &&
+              {chartShapes.some(({ value }) => value === chartShapeOf(block)) &&
                 !(cfg.chart_type === "area" && cfg.group) && (
                 <>
                   <Field

@@ -5,6 +5,7 @@ import { confirmAction } from "./operations";
 import { useDraftOps } from "./useDraftOps";
 import { message, Modal } from "antd";
 import { fetchPreview, fetchProfile, humanError, previewMetric, saveGroupField, saveProfile } from "./api";
+import { chartToTablePatch, tableToChartPatch, type ChartShape } from "./chartCapabilities";
 import type { Block, BlockData, Chapter, MetricPreviewResult, ReportPreview, Section } from "./types";
 import { blockId, patchBlock, type useEditorSelection } from "./useEditorSelection";
 import type { useProfile } from "./useProfile";
@@ -33,12 +34,38 @@ function fillBlock(block: Block, data: BlockData): Block {
  * 取数回填只换 `data`，不该让一笔已经存过的差量重新变成「未保存」。
  */
 function savedBlockShape(block: Block): Record<string, unknown> {
-  const { data: _data, config, type, metric, ...rest } = block as any;
+  const { data: _data, config, type, metric, children: _children, ...rest } = block as any;
   const out: Record<string, unknown> = { type };
   if (metric) out.metric = metric;
-  Object.assign(out, rest, config || {});
+  const saved = { ...(rest || {}), ...(config || {}) };
+  const nested = Array.isArray((block as any).children)
+    ? (block as any).children
+    : type === "row" && Array.isArray(saved.blocks) ? saved.blocks : [];
+  delete saved.sample;
+  delete saved.blocks;
+  delete saved.ratios;
+  Object.assign(out, saved);
+  if (type === "row") {
+    out.ratios = Array.isArray(config?.ratios) ? config.ratios : (rest as any).ratios ?? [];
+    out.blocks = nested.map((child: any) =>
+      child && typeof child === "object" && "config" in child
+        ? savedBlockShape(child as Block)
+        : { ...(child || {}) },
+    );
+  }
   delete out.sample;
   return out;
+}
+
+function restoredChild(raw: any, payload: any): Block {
+  const { type = "text", metric = "", data: _data, sample, ...config } = raw || {};
+  return {
+    type: String(type),
+    metric: String(metric || ""),
+    config,
+    data: payload?.data ?? null,
+    ...(sample === true ? { sample: true } : {}),
+  };
 }
 
 /** 草稿相等判断。都是 JSON 可序列化的普通对象，深比一份就够。 */
@@ -415,6 +442,176 @@ export function useEditorStructure(
       const cfg = cur.config ?? {};
       void loadBlock(sec.id, list[idx], Boolean(cfg.items || cfg.rows || cfg.label || cfg.value));
     }
+  };
+
+  const changeBlockShape = (index: number, shape: ChartShape | "table") => {
+    if (!activeSec) return;
+    const sec = activeSec.section;
+    const list = [...blocksOf(sec)];
+    const block = list[index];
+    if (!block) return;
+    let patch: Record<string, unknown>;
+    if (block.type === "chart" && shape === "table") {
+      patch = chartToTablePatch(block);
+    } else if (block.type === "table" && shape !== "table") {
+      patch = tableToChartPatch(block, shape);
+    } else if (block.type === "chart") {
+      patch = {
+        config: {
+          ...(block.config as any),
+          chart_type: shape === "barh" ? "bar" : shape,
+          chart_options: {
+            ...((block.config as any).chart_options ?? {}),
+            vertical: shape === "barh",
+          },
+        },
+      };
+    } else {
+      return;
+    }
+    const { type: nextType, config: nextConfig, ...rest } = patch as any;
+    list[index] = patchBlock(block, {
+      ...(nextType ? { type: String(nextType) } : {}),
+      ...(nextConfig ? { config: nextConfig } : {}),
+      ...rest,
+    });
+    const nextBlocks = { ...snapshotRef.current.blocks, [sec.id]: list };
+    draftOps.run(
+      { kind: "updateBlock", targetId: blockId(block), summary: `切换为${shape === "table" ? "表格" : shape}` },
+      () => {
+        setLocalBlocks((prev) => ({ ...prev, [sec.id]: list }));
+        return { blocks: nextBlocks as Record<string, Block[]>, structure: snapshotRef.current.structure };
+      },
+      snapshot,
+    );
+    selectBlock(sec.id, index);
+  };
+
+  const groupBlocks = (from: number, to: number, edge: "left" | "right") => {
+    if (!activeSec || from === to) return;
+    const sec = activeSec.section;
+    const list = [...blocksOf(sec)];
+    if (!list[from] || !list[to] || list[from].type === "row" || list[to].type === "row") return;
+    const dragged = list[from];
+    const target = list[to];
+    const first = edge === "left" ? dragged : target;
+    const second = edge === "left" ? target : dragged;
+    const row: Block = {
+      type: "row",
+      metric: "",
+      config: {
+        ratios: [1, 1],
+        blocks: [savedBlockShape(first), savedBlockShape(second)],
+      },
+      data: {
+        children: [
+          { data: first.data ?? null },
+          { data: second.data ?? null },
+        ],
+      },
+    };
+    const next = [...list];
+    const at = Math.min(from, to);
+    for (const index of [from, to].sort((a, b) => b - a)) next.splice(index, 1);
+    next.splice(at, 0, row);
+    const nextBlocks = { ...snapshotRef.current.blocks, [sec.id]: next };
+    draftOps.run(
+      {
+        kind: "updateBlock",
+        targetId: blockId(row),
+        summary: `把「${first.metric || first.type}」和「${second.metric || second.type}」并排`,
+      },
+      () => {
+        setLocalBlocks((prev) => ({ ...prev, [sec.id]: next }));
+        return { blocks: nextBlocks as Record<string, Block[]>, structure: snapshotRef.current.structure };
+      },
+      snapshot,
+    );
+    selectBlock(sec.id, at);
+  };
+
+  const setRowRatios = (index: number, ratios: number[]) => {
+    if (!activeSec) return;
+    const sec = activeSec.section;
+    const list = [...blocksOf(sec)];
+    const row = list[index];
+    if (!row || row.type !== "row") return;
+    list[index] = patchBlock(row, { config: { ...(row.config as any), ratios: ratios.map((v) => Math.max(0.1, v)) } });
+    const nextBlocks = { ...snapshotRef.current.blocks, [sec.id]: list };
+    draftOps.run(
+      { kind: "updateBlock", targetId: blockId(row), summary: "调整并排块宽度" },
+      () => {
+        setLocalBlocks((prev) => ({ ...prev, [sec.id]: list }));
+        return { blocks: nextBlocks as Record<string, Block[]>, structure: snapshotRef.current.structure };
+      },
+      snapshot,
+    );
+  };
+
+  const replaceRowChildren = (index: number, children: Block[], ratios?: number[]) => {
+    if (!activeSec) return;
+    const sec = activeSec.section;
+    const list = [...blocksOf(sec)];
+    const row = list[index];
+    if (!row || row.type !== "row") return;
+    if (!children.length) list.splice(index, 1);
+    else if (children.length === 1) list[index] = children[0];
+    else {
+      list[index] = patchBlock(row, {
+        config: {
+          ...(row.config as any),
+          ratios: ratios ?? (row.config as any)?.ratios ?? children.map(() => 1),
+          blocks: children.map(savedBlockShape),
+        },
+        data: { children: children.map((child) => ({ data: child.data ?? null })) },
+      });
+    }
+    const nextBlocks = { ...snapshotRef.current.blocks, [sec.id]: list };
+    draftOps.run(
+      { kind: "updateBlock", targetId: blockId(row), summary: children.length > 1 ? "调整并排组" : "拆开并排组" },
+      () => {
+        setLocalBlocks((prev) => ({ ...prev, [sec.id]: list }));
+        return { blocks: nextBlocks as Record<string, Block[]>, structure: snapshotRef.current.structure };
+      },
+      snapshot,
+    );
+    selectBlock(sec.id, Math.min(index, list.length - 1));
+  };
+
+  const rowChildrenOf = (row: Block): Block[] => {
+    const raw = Array.isArray((row.config as any)?.blocks) ? (row.config as any).blocks as any[] : [];
+    const payloads = Array.isArray((row.data as any)?.children) ? (row.data as any).children as any[] : [];
+    return raw.map((child, index) => restoredChild(child, payloads[index]));
+  };
+
+  const removeRowChild = (index: number, childIndex: number) => {
+    if (!activeSec) return;
+    const row = blocksOf(activeSec.section)[index];
+    if (!row || row.type !== "row") return;
+    const children = rowChildrenOf(row);
+    if (!children[childIndex]) return;
+    children.splice(childIndex, 1);
+    replaceRowChildren(index, children);
+  };
+
+  const ungroupRow = (index: number) => {
+    if (!activeSec) return;
+    const sec = activeSec.section;
+    const list = [...blocksOf(sec)];
+    const row = list[index];
+    if (!row || row.type !== "row") return;
+    const children = rowChildrenOf(row);
+    list.splice(index, 1, ...children);
+    const nextBlocks = { ...snapshotRef.current.blocks, [sec.id]: list };
+    draftOps.run(
+      { kind: "updateBlock", targetId: blockId(row), summary: "拆分并排块" },
+      () => {
+        setLocalBlocks((prev) => ({ ...prev, [sec.id]: list }));
+        return { blocks: nextBlocks as Record<string, Block[]>, structure: snapshotRef.current.structure };
+      },
+      snapshot,
+    );
+    selectBlock(sec.id, index);
   };
 
   const confirmDelete = (what: string, detail: string, onOk: () => void) => {
@@ -1663,6 +1860,7 @@ export function useEditorStructure(
     changeCount: draftOps.changeCount,
     regrouping, groupDraft, setGroupDraft, groupMetric, groupKey, groupDisabled, blockLoading, resetEditor,
     addChapter, addSection, addBlock, renameNode, deleteChapter, deleteSection, deleteBlock, duplicateBlock, updateBlock,
+    changeBlockShape, groupBlocks, setRowRatios, removeRowChild, ungroupRow,
     reorderChapters, reorderSections, moveBlockTo, handleSave, handleRefreshPreview, handleGroupSave, handlePreviewMetric,
     undo: () => { if (saving) return; const s = draftOps.undo(); if (s) restore(s); },
     redo: () => { if (saving) return; const s = draftOps.redo(); if (s) restore(s); },

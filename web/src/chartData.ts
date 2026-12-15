@@ -1,4 +1,4 @@
-type Row = Record<string, unknown>;
+export type Row = Record<string, unknown>;
 
 export function isRow(value: unknown): value is Row {
   return value !== null && typeof value === "object" && !Array.isArray(value);

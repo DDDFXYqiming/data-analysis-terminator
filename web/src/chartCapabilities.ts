@@ -1,0 +1,115 @@
+import { chartFields, chartRows, chartRowsKey, isRow, type Row } from "./chartData";
+import type { Block } from "./types";
+
+export type ChartShape = "line" | "bar" | "barh" | "pie" | "area" | "stack" | "heat" | "line_anomaly";
+
+export const chartShapes: { value: ChartShape; label: string }[] = [
+  { value: "bar", label: "柱状" },
+  { value: "barh", label: "条形" },
+  { value: "line", label: "折线" },
+  { value: "pie", label: "饼图" },
+  { value: "area", label: "面积" },
+  { value: "stack", label: "堆叠" },
+  { value: "heat", label: "热力" },
+  { value: "line_anomaly", label: "异常折线" },
+];
+
+export type ShapeAvailability = Record<ChartShape, { enabled: boolean; reason: string }>;
+
+function hasField(rows: Row[], key: unknown): boolean {
+  const name = String(key ?? "").trim();
+  return Boolean(name) && rows.some((row) => name in row);
+}
+
+export function chartShapeOf(block: Block): ChartShape {
+  const cfg = block.config as any;
+  const raw = String(cfg.chart_type ?? "bar");
+  if (raw === "bar" && ["true", "1", "yes"].includes(String(cfg.chart_options?.vertical ?? "").toLowerCase())) return "barh";
+  return (chartShapes.some((shape) => shape.value === raw) ? raw : "bar") as ChartShape;
+}
+
+export function chartAvailability(block: Block): ShapeAvailability {
+  const cfg = block.config as any;
+  const data = (block.data ?? {}) as Row;
+  const rowsKey = chartRowsKey(data, cfg.rows);
+  const rows = chartRows(data, rowsKey);
+  const fields = chartFields(rows, [String(cfg.label ?? ""), ...[].concat(cfg.value ?? []).map(String)]);
+  const label = String(cfg.label ?? "").trim();
+  const values = [].concat(cfg.value ?? []).map((value: unknown) => String(value ?? "").trim()).filter(Boolean);
+  const hasLabel = rows.length > 0 && (label ? fields.some((field) => field.key === label && !field.numeric) : fields.some((field) => !field.numeric));
+  const hasValue = rows.length > 0 && (values.length
+    ? values.some((value) => fields.some((field) => field.key === value && field.numeric))
+    : fields.some((field) => field.numeric));
+  const basic = hasLabel && hasValue;
+  const group = String(cfg.group ?? "").trim();
+  const grouped = Boolean(group) && hasField(rows, group);
+  const heat = hasField(rows, cfg.row_key) && hasField(rows, cfg.col_key);
+  const anomalyRows = (data.anomaly_rows ?? data.rows ?? []) as unknown[];
+  const anomaly = Array.isArray(anomalyRows) && anomalyRows.some((row) => isRow(row) && row.kind);
+  const basicReason = "需要一个分类字段和一个数值字段";
+  return {
+    bar: { enabled: basic, reason: basic ? "" : basicReason },
+    barh: { enabled: basic, reason: basic ? "" : basicReason },
+    line: { enabled: basic, reason: basic ? "" : basicReason },
+    pie: { enabled: basic, reason: basic ? "" : basicReason },
+    area: { enabled: basic, reason: basic ? "" : basicReason },
+    stack: { enabled: grouped, reason: grouped ? "" : "需要分组字段" },
+    heat: { enabled: heat, reason: heat ? "" : "需要两个维度" },
+    line_anomaly: { enabled: anomaly, reason: anomaly ? "" : "需要异常标记数据" },
+  };
+}
+
+export function chartToTablePatch(block: Block): Record<string, unknown> {
+  const cfg = block.config as any;
+  if (isRow(cfg.table_config) && cfg.table_config.type === "table") {
+    const { type: _type, metric: _metric, data: _data, sample: _sample, ...config } = cfg.table_config;
+    return { type: "table", config };
+  }
+  const data = (block.data ?? {}) as Row;
+  const rows = chartRows(data, chartRowsKey(data, cfg.rows));
+  const columns = Array.from(new Set(rows.flatMap((row) => Object.keys(row))))
+    .slice(0, 12)
+    .map((key) => ({ key }));
+  return {
+    type: "table",
+    config: {
+      ...cfg,
+      columns: columns.length ? columns : [{ key: "key" }, { key: "count" }],
+      chart_config: {
+        type: "chart",
+        metric: block.metric,
+        ...cfg,
+      },
+    },
+  };
+}
+
+export function tableToChartPatch(block: Block, shape: ChartShape): Record<string, unknown> {
+  const cfg = block.config as any;
+  const data = (block.data ?? {}) as Row;
+  const rowsKey = chartRowsKey(data, cfg.rows);
+  const rows = chartRows(data, rowsKey);
+  const fields = chartFields(rows, []);
+  const currentLabel = String(cfg.label ?? cfg.columns?.[0]?.key ?? "").trim();
+  const label = fields.some((field) => field.key === currentLabel && !field.numeric)
+    ? currentLabel
+    : fields.find((field) => !field.numeric)?.key ?? "key";
+  const numeric = fields.filter((field) => field.numeric).map((field) => field.key);
+  const value = numeric.includes("count") ? "count" : numeric[0] ?? "count";
+  const { columns: _columns, chart_config: _chart_config, ...rest } = cfg;
+  return {
+    type: "chart",
+    config: {
+      ...rest,
+      rows: rowsKey,
+      label,
+      value,
+      chart_type: shape === "barh" ? "bar" : shape,
+      chart_options: {
+        ...(cfg.chart_options ?? {}),
+        vertical: shape === "barh",
+      },
+      table_config: { type: "table", metric: block.metric, ...cfg },
+    },
+  };
+}
