@@ -982,7 +982,10 @@
     "/api/chat/history": {
       "get": {
         "summary": "Chat History",
-        "description": "按会话回读对话记录（issue #536：刷新页面后前端恢复历史用）。\n\n行形状：{role: user, text, at} / {role: assistant, content, model?, ...meta?, at}。\n会话不存在返回空列表（不报错——首次打开就是没有历史）。",
+        "description": "按会话回读对话记录（issue #536：刷新页面后前端恢复历史用）。
+
+行形状：{role: user, text, at} / {role: assistant, content, model?, ...meta?, at}。
+会话不存在返回空列表（不报错——首次打开就是没有历史）。",
         "operationId": "chat_history_api_chat_history_get",
         "parameters": [
           {
@@ -1024,7 +1027,11 @@
     "/api/reports/preview": {
       "get": {
         "summary": "Report Preview",
-        "description": "返回报告结构和预览块。\n\nstructure=true 只读配置，不执行指标。可提供版式示意的块带 sample=true，\n其余未计算的块 data 为空。mock=true 优先，整份响应使用示例数据。\n默认模式返回指标结果或带 mock 标记的回退数据。",
+        "description": "返回报告结构和预览块。
+
+structure=true 只读配置，不执行指标。可提供版式示意的块带 sample=true，
+其余未计算的块 data 为空。mock=true 优先，整份响应使用示例数据。
+默认模式返回指标结果或带 mock 标记的回退数据。",
         "operationId": "report_preview_api_reports_preview_get",
         "parameters": [
           {
@@ -3231,7 +3238,10 @@
           "key"
         ],
         "title": "ModuleParam",
-        "description": "一个 module 参数。\n\n`type` / `desc` / `required` 来自 `PARAM_SCHEMA`；具体 module 可能带\n额外键（比如 `options`、`itemType`），所以放行附加字段。"
+        "description": "一个 module 参数。
+
+`type` / `desc` / `required` 来自 `PARAM_SCHEMA`；具体 module 可能带
+额外键（比如 `options`、`itemType`），所以放行附加字段。"
       },
       "ModuleSchemaModel": {
         "properties": {
@@ -3279,7 +3289,10 @@
           "upstream_inputs"
         ],
         "title": "ModuleSchemaModel",
-        "description": "`/api/modules` 里的一条。\n\n`output_fields` 是模块产出的字段名，前端拿它判断「这个指标能出什么」——\n空的模块确实存在（`date_range` 就没有），所以不能设 required。"
+        "description": "`/api/modules` 里的一条。
+
+`output_fields` 是模块产出的字段名，前端拿它判断「这个指标能出什么」——
+空的模块确实存在（`date_range` 就没有），所以不能设 required。"
       },
       "ModulesResponse": {
         "properties": {
@@ -4032,7 +4045,10 @@
           "outputs"
         ],
         "title": "ReportLatestResponse",
-        "description": "/api/reports/latest 的响应。\n\n只返回打开预览需要的公开字段。日志、进度、磁盘路径、配置快照\n都留在任务表里，不给前端，也不出现在 OpenAPI。"
+        "description": "/api/reports/latest 的响应。
+
+只返回打开预览需要的公开字段。日志、进度、磁盘路径、配置快照
+都留在任务表里，不给前端，也不出现在 OpenAPI。"
       },
       "ReportPreviewResponse": {
         "properties": {
@@ -4089,7 +4105,11 @@
           "mock"
         ],
         "title": "ReportPreviewResponse",
-        "description": "/api/reports/preview 的响应。\n\n`mock` 是这份响应的诚信标记：为 true 时页面显示的是示例数据，\n不是真实分析结果。`mock_reason` 说明为什么降级 —— 后端把异常\n压成一句人话，前端直接显示，不自己猜。"
+        "description": "/api/reports/preview 的响应。
+
+`mock` 是这份响应的诚信标记：为 true 时页面显示的是示例数据，
+不是真实分析结果。`mock_reason` 说明为什么降级 —— 后端把异常
+压成一句人话，前端直接显示，不自己猜。"
       },
       "ReportRunRequest": {
         "properties": {
@@ -4339,7 +4359,10 @@
         "additionalProperties": true,
         "type": "object",
         "title": "SettingsEffectiveModel",
-        "description": "**进程内实际生效**的模型配置。\n\n与磁盘上的 `.env` 对照着看：设置页显示新值、而这里是旧值时，\n就说明保存了但还没生效。`LLM_API_KEY` 只回长度，不回原值。"
+        "description": "**进程内实际生效**的模型配置。
+
+与磁盘上的 `.env` 对照着看：设置页显示新值、而这里是旧值时，
+就说明保存了但还没生效。`LLM_API_KEY` 只回长度，不回原值。"
       },
       "SettingsGroupModel": {
         "properties": {
