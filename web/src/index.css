@@ -351,6 +351,10 @@ body {
   letter-spacing: 0.16em;
   font-weight: 600;
   text-transform: uppercase;
+  /* #144：竖排文字的 line box 宽度 = line-height。按钮上的 line-height: 1 只有 10.5px，
+     装不下 12.67px 宽的字形，墨迹被挤偏右 0.5~1px；用 normal 让行盒按字形宽度对称居中，
+     图标与竖排文字共用同一条中轴。 */
+  line-height: normal;
 }
 
 /* ============================================================
