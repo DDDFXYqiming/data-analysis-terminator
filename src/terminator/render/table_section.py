@@ -548,8 +548,11 @@ def _findings(report_data: dict[str, Any], block: dict[str, Any]) -> list[str]:
     if not rendered:
         return []
     lines.extend(["**%s**" % block.get("title", "核心发现"), ""])
-    for text in rendered:
-        lines.append("- %s" % text)
+    if block.get("paragraph") is True:
+        # Word 按 Markdown 行拆段；合并模板内部换行，保留各项原有标点。
+        lines.append(" ".join(line.strip() for text in rendered for line in text.splitlines() if line.strip()))
+    else:
+        lines.extend("- %s" % text for text in rendered)
     lines.append("")
     return lines
 
