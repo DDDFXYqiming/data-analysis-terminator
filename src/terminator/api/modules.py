@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from terminator.analysis.metrics._registry import metric_module
+from terminator.config.settings import Settings
 
 _FIELD_TYPE_RULES: dict[tuple[str, str], str] = {
     ("date_histogram", "field"): "datetime",
@@ -82,8 +83,6 @@ _TYPE_HINTS: dict[str, dict[str, Any]] = {
 
 
 from terminator.analysis.metrics._llm_usage import metric_uses_llm  # noqa: E402
-
-
 
 _OUTPUT_FIELDS: dict[str, list[str]] = {
     # 聚合类
@@ -438,6 +437,7 @@ def run_metric_preview(
     profile_config: dict[str, Any] | None = None,
     allow_llm: bool = False,
     plan: PreviewPlan | None = None,
+    settings: Settings | None = None,
 ) -> dict[str, Any]:
     """仅执行已核对的目标及其依赖。直接调用也必须显式放行模型。"""
     from terminator.agent_core import TerminatorAgent
@@ -449,7 +449,7 @@ def run_metric_preview(
     if plan.llm_ids and allow_llm is not True:
         raise ValueError("试跑指标或其上游可能调用大模型，需要确认")
 
-    agent = TerminatorAgent()
+    agent = TerminatorAgent(settings)
     ctx = agent._build_context(None, None, plan.data)  # noqa: SLF001
     ctx.update(
         es=agent.es, data_profile=plan.data, profile_path=str(plan.path),

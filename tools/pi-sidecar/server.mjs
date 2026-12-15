@@ -394,12 +394,20 @@ async function apiPost(path, body, signal) {
   return res.json();
 }
 
-/**
- * 注册进 Pi 的工具。
- *
- * `parameters` 用 TypeBox 描述 —— Pi 靠它生成 JSON Schema 给模型看。
- */
 function buildTools(pi, profileRef, draftOpRef, draftRef) {
+  pi.on("context", ({ messages }) => {
+    const prefix = draftRef.promptPrefix;
+    if (!prefix) return;
+    const index = messages.findLastIndex(m => m.role === "user");
+    if (index < 0) return;
+    const user = messages[index];
+    const content = typeof user.content === "string"
+      ? prefix + user.content
+      : [{ type: "text", text: prefix }, ...user.content];
+    messages[index] = { ...user, content };
+    return { messages };
+  });
+
   const get = (path) => {
     if (!profileRef.signal) throw new Error("本轮对话已结束");
     return apiGet(path, profileRef.signal);
@@ -1800,7 +1808,7 @@ async function createSession(conversationId, resolved, thinkingLevel) {
    * （用户切了项目再问同一个对话），盒子让工具跟着变。
    */
   const profileRef = { value: null, signal: null };
-  const draftRef = { value: null };
+  const draftRef = { value: null, promptPrefix: "" };
   const draftOpRef = { emit: null };
 
   const resourceLoader = new DefaultResourceLoader({
@@ -1987,12 +1995,6 @@ function send(res, code, payload) {
   res.end(body);
 }
 
-/**
- * 操作回执的上下文预算（issue #538）。
- *
- * 条数和字符数都要限 —— 只限条数管不住字节：30 条里只要有一条带着用户
- * 起的超长小节名，整段就能翻好几倍。
- */
 const RECEIPTS_MAX = 30;
 const RECEIPTS_BUDGET = 8000;
 
@@ -2000,17 +2002,6 @@ function buildContextBlock(context) {
   if (!context || typeof context !== "object") return "";
   const lines = ["当前编辑器上下文（由系统自动附带，不是你编的）："];
   if (Array.isArray(context.draftReceipts)) {
-    /*
-     * 回执也要有字符预算（issue #538）。
-     *
-     * 原来只按**条数**截 `slice(-30)` —— 30 条看着不多，但一条回执的
-     * `title` 里可能塞着用户自己起的超长小节名，30 条加起来能把 prompt
-     * 撑到几 MB。条数管不住字节，所以这里再套一层总字符预算：从**最新**
-     * 往回取，装不下就停，宁可少带几条也不让上下文无上限地涨。
-     *
-     * 实测（mock_library 5 章 19 节）：正常回执全部
-     * 加起来只有 1~2 KB，离预算很远 —— 这层是兜底，不是常态限流。
-     */
     const picked = [];
     let budget = RECEIPTS_BUDGET;
     for (let i = context.draftReceipts.length - 1; i >= 0 && picked.length < RECEIPTS_MAX; i -= 1) {
@@ -2218,7 +2209,7 @@ const server = http.createServer(async (req, res) => {
       const ctxBlock = designing ? designPrompt(plan) : buildContextBlock(body.context);
       const instructions = stream ? "" : "当前为非流式对话，只能提供建议，不能发送草稿提案。请勿声称已提交或应用改动。";
       const prefix = [ctxBlock, instructions].filter(Boolean).join("\n");
-      const prompt = prefix ? `${prefix}\n\n---\n\n${text}` : text;
+      entry.draftRef.promptPrefix = prefix ? prefix + "\n\n---\n\n" : "";
       if (stream) {
         res.writeHead(200, {
           "Content-Type": "application/x-ndjson; charset=utf-8",
@@ -2292,7 +2283,7 @@ const server = http.createServer(async (req, res) => {
         }
       });
 
-      await Promise.race([entry.session.prompt(prompt), stopped]);
+      await Promise.race([entry.session.prompt(text, { expandPromptTemplates: false }), stopped]);
       signal.throwIfAborted();
       if (!writable()) return;
       // Pi 也可能把失败记在最后一条消息里，prompt 本身正常返回。
@@ -2345,6 +2336,7 @@ const server = http.createServer(async (req, res) => {
         entry.profileRef.signal = null;
         entry.draftRef.value = null;
         entry.draftRef.plan = null;
+        entry.draftRef.promptPrefix = "";
         entry.draftOpRef.emit = null;
         if (completed) entry.lastUsed = Date.now();
         else {
@@ -2363,5 +2355,5 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, "127.0.0.1", () => {
-  console.log(`[pi-sidecar] listening on 127.0.0.1:${PORT} model=${MODEL_PROVIDER}/${MODEL_ID}`);
+  console.log(`[pi-sidecar] listening on 127.0.0.1:${server.address().port} model=${MODEL_PROVIDER}/${MODEL_ID}`);
 });

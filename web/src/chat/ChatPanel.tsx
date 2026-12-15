@@ -11,7 +11,8 @@ import { ChatMarkdown } from "./ChatMarkdown";
 import type { ChatMessage } from "./types";
 import { ChangeDiff } from "../components/PendingChanges";
 import type { PendingChange, Receipt } from "../useDraftOps";
-import type { ChatStep } from "./useChat";
+import type { ChatStep } from "./state";
+import { retryRequest } from "./task";
 
 const CHAT_INPUT_MIN = 37;
 const CHAT_INPUT_MAX = 240;
@@ -166,9 +167,10 @@ export function ChatPanel({
     taRef.current?.focus();
   };
   const retry = () => {
-    if (interrupted?.role !== "user" || busy) return;
-    onReference(interrupted.reference ?? "none");
-    onSend(interrupted.content, interrupted.reference ?? "none", true);
+    const request = retryRequest(interrupted, busy);
+    if (!request) return;
+    onReference(request.reference);
+    onSend(request.text, request.reference, true);
   };
 
   const send = () => {

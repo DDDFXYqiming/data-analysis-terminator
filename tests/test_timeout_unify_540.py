@@ -1,58 +1,50 @@
-"""超时口径统一 + 断流自动重试一次（issue #540）。
-
-## 现象
-
-sidecar 的执行计时器默认 90 秒（`PI_SIDECAR_TIMEOUT`），后端两处超时却是
-`LLM_TIMEOUT_SECONDS or 130`（设置默认 120）。慢模型下两层各掐各的：
-sidecar 先在 90 秒抛「对话超时」，用户以为模型死了，其实后端还愿意等。
-
-## 改法
-
-1. **单一口径**：后端把 `timeoutSeconds`（来自 `LLM_TIMEOUT_SECONDS`，默认 120）
-   随请求下发；sidecar 的每轮计时器优先用它，环境变量默认只作直接调用时的兜底。
-2. **兜底让位**：后端 HTTP 客户端超时 = 口径 + 10 秒 —— 真正的截止由 sidecar 计时，
-   超时报文统一从那边出，不让 httpx 抢先掐出另一句文案。
-3. **断流自动重试一次**：只在**还没转出任何一行**时重试；已吐出的内容不能撤，
-   重试会让模型答两遍、工具跑两遍。
-"""
-
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from terminator import chat_history
+from terminator.api.app import app
+from terminator.config import settings
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "src" / "terminator" / "api" / "app.py"
 SIDECAR = ROOT / "tools" / "pi-sidecar" / "server.mjs"
 
 
-def _read(p: Path) -> str:
-    if not p.exists():
-        import pytest
+@pytest.mark.parametrize("configured, expected", [(0, 120), (275, 275)])
+@pytest.mark.parametrize("route", ["chat", "chat/stream"])
+def test_timeout_is_shared_by_both_transports(monkeypatch, tmp_path, route, configured, expected):
+    live = settings.Settings(_env_file=None, LLM_TIMEOUT_SECONDS=configured)
+    monkeypatch.setattr(settings, "get_settings", lambda: live)
+    monkeypatch.setattr(chat_history, "CHAT_DIR", tmp_path)
+    captured = []
 
-        pytest.skip(f"{p.name} 不在这个检出里")
-    return p.read_text(encoding="utf-8")
+    def post(url, *, json, timeout):
+        captured.append((json["timeoutSeconds"], timeout))
+        return httpx.Response(200, json={"content": "ok"})
 
+    async def send(self, request, **kwargs):
+        payload = json.loads(request.content)
+        captured.append((payload["timeoutSeconds"], self.timeout.read))
+        return httpx.Response(200, json={"content": "ok", "done": True})
 
-# ------------------------------------------------------------ 单一口径
-
-
-def test_timeout_fallback_is_120_everywhere():
-    """`or 130` 这个游离兜底必须消失，两处都归 120（与设置默认一致）。"""
-    src = _read(APP)
-    assert "llm_timeout_seconds or 130" not in src
-    assert src.count("llm_timeout_seconds or 120") >= 2
-
-
-def test_backend_passes_timeout_to_sidecar():
-    """后端随请求下发 `timeoutSeconds`，sidecar 才有统一口径可用。"""
-    src = _read(APP)
-    assert src.count('"timeoutSeconds": float(live.llm_timeout_seconds or 120)') == 2
+    monkeypatch.setattr(httpx, "post", post)
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    with TestClient(app) as client:
+        response = client.post(f"/api/{route}", json={"conversationId": "clock", "text": "hi"})
+    assert response.status_code == 200 and response.json()["content"] == "ok"
+    assert captured == [(expected, expected + 10)]
 
 
 def test_sidecar_prefers_request_timeout():
     """sidecar 每轮计时器优先用请求里的 `timeoutSeconds`。"""
-    src = _read(SIDECAR)
+    src = SIDECAR.read_text(encoding="utf-8")
     m = re.search(
         r"const runTimeoutMs = Number\(body\.timeoutSeconds\) > 0\s*\n\s*\? Number\(body\.timeoutSeconds\) \* 1000\s*\n\s*: RUN_TIMEOUT_MS;",
         src,
@@ -63,7 +55,7 @@ def test_sidecar_prefers_request_timeout():
 
 def test_sidecar_env_default_still_fallback():
     """直接调用 sidecar（不经后端）时，环境变量默认仍然有效。"""
-    src = _read(SIDECAR)
+    src = SIDECAR.read_text(encoding="utf-8")
     assert "PI_SIDECAR_TIMEOUT" in src
     assert "90 * 1000" in src
 
@@ -71,16 +63,9 @@ def test_sidecar_env_default_still_fallback():
 # ------------------------------------------------------- 兜底让位 + 重试
 
 
-def test_http_timeout_leaves_grace_for_sidecar():
-    """HTTP 层比口径多 10 秒：超时报文统一从 sidecar 出。"""
-    src = _read(APP)
-    assert "timeout=chat_timeout + 10" in src
-    assert "timeout=chat_timeout," not in src, "还有不带兜底余量的 httpx 调用"
-
-
 def test_stream_relay_retries_once_on_empty_break():
     """断流自动重试一次，且只在零字节时。"""
-    src = _read(APP)
+    src = APP.read_text(encoding="utf-8")
     assert "for attempt in (1, 2):" in src
     # 三个异常分支都要先问「第一轮且还没吐过」才重试
     assert src.count("if attempt == 1 and not got_any:") == 3
@@ -93,7 +78,7 @@ def test_non_stream_error_texts_kept():
     其中「对话服务没启动」那句的措辞在 #7 改成面向界面用户的话
     （不再贴 `cd tools/pi-sidecar && node server.mjs`），守护点保留。
     """
-    src = _read(APP)
+    src = APP.read_text(encoding="utf-8")
     assert "_SIDECAR_DOWN_HINT" in src
     assert "AI 对话服务没有启动" in src
     assert "对话超时（模型超过 {int(chat_timeout)} 秒没回）" in src

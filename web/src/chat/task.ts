@@ -53,6 +53,11 @@ export function unfinishedTask(profile: string, conversation: string): Task | un
   rememberTask(profile, null);
 }
 
+export function retryRequest(message: ChatMessage | undefined, busy = false) {
+  if (busy || message?.role !== "user") return;
+  return { text: message.content, reference: message.reference ?? "none" };
+}
+
 export function recoverTask(messages: ChatMessage[], task: Task) {
   const last = messages[messages.length - 1];
   const user: ChatMessage = {

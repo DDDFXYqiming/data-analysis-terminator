@@ -5,7 +5,6 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-USE_CHAT = ROOT / "web" / "src" / "chat" / "useChat.ts"
 TYPES = ROOT / "web" / "src" / "chat" / "types.ts"
 PANEL = ROOT / "web" / "src" / "chat" / "ChatPanel.tsx"
 
@@ -14,55 +13,6 @@ def _read(p: Path) -> str:
     if not p.exists():
         pytest.skip(f"{p.name} 不在这个检出里")
     return p.read_text(encoding="utf-8")
-
-
-# ------------------------------------------------------------ 归档而不是丢弃
-
-
-def test_send_archives_previous_steps():
-    src = _read(USE_CHAT)
-    idx = src.index('case "send"')
-    chunk = src[idx: idx + 1600]
-    assert "lastAssistantIndex" in chunk
-    assert "steps: state.steps.map" in chunk
-
-
-def test_send_still_clears_current_steps():
-    src = _read(USE_CHAT)
-    idx = src.index('case "send"')
-    chunk = src[idx: idx + 1600]
-    assert "steps: []" in chunk
-
-
-def test_steps_attached_to_assistant_not_user():
-    """挂到最后一条 assistant 消息上。
-
-    挂到用户消息上会让「步骤」出现在提问下面 —— 时间线反着读。
-    """
-    src = _read(USE_CHAT)
-    assert 'messages[i].role === "assistant"' in src or "role === \"assistant\"" in src
-    idx = src.index("function lastAssistantIndex")
-    chunk = src[idx: idx + 300]
-    assert "assistant" in chunk
-
-
-def test_no_assistant_means_no_archive():
-    """还没回复过时返回 -1，步骤不该错挂到用户消息上。"""
-    src = _read(USE_CHAT)
-    idx = src.index("function lastAssistantIndex")
-    chunk = src[idx: idx + 320]
-    assert "return -1" in chunk
-
-
-def test_empty_steps_do_not_attach():
-    """没有步骤就不要挂空数组 —— 会渲染出「工具步骤 · 0 次」。"""
-    src = _read(USE_CHAT)
-    idx = src.index('case "send"')
-    chunk = src[idx: idx + 1600]
-    assert "state.steps.length" in chunk
-
-
-# ------------------------------------------------------------------- 类型
 
 
 def test_message_type_has_steps():

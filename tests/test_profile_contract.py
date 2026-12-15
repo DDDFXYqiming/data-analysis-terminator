@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import pytest
+
 from terminator.config.profile import (
     data_profile,
+    load_metric_requirements,
     load_narrative_spec,
     load_profile,
     load_report_spec,
@@ -84,3 +87,16 @@ class TestNarrativeSpec:
             for ch_id in narrative_spec.chapters:
                 assert ch_id in report_chapter_ids, f"narrative.json chapter {ch_id} not in report.json"
 
+
+@pytest.mark.parametrize("name", ["mock_library", "mock_cafe", "mock_gameops"])
+def test_sample_metrics_follow_report_chapters(name):
+    from terminator.api.app import PROFILES_DIR, _build_mock_report_data
+
+    path = str(PROFILES_DIR / name)
+    expected = load_metric_requirements(path).by_chapter
+    assert expected and any(expected.values())
+    report = _build_mock_report_data(path)
+    for chapter, metrics in expected.items():
+        assert tuple(report.raw[chapter]) == metrics
+        for metric in metrics:
+            assert report.raw[chapter][metric] == report.metric_results[metric]

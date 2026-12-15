@@ -4,79 +4,10 @@ import { chatWithAIStream, fetchChatHistory } from "../api";
 import type { DraftOp } from "../api";
 import type { ChatMessage } from "./types";
 import { conversationFor, rememberTask, recoverTask, unfinishedTask, type Task } from "./task";
-
-export type ChatStep = NonNullable<ChatMessage["steps"]>[number];
-
-interface Chat {
-  conversation: string;
-  messages: ChatMessage[];
-  busy: boolean;
-  /** 当前这一轮的工具步骤；新一轮开始时清空 */
-  steps: ChatStep[];
-}
-
-type Action =
-  | { type: "reset"; conversation: string }
-  | { type: "send"; message: ChatMessage }
-  | { type: "reply"; conversation: string; message: ChatMessage }
-  | { type: "step"; conversation: string; step: ChatStep }
-  | { type: "receipt"; conversation: string; stepId: string; operationId: string }
-  | { type: "finish"; conversation: string; stopped: boolean }
-  /** 刷新后从服务端落盘记录恢复（issue #536）；只在当前还空着时水合。 */
-  | { type: "hydrate"; conversation: string; messages: ChatMessage[] };
-
-const emptyChat = (conversation: string): Chat => ({
-  conversation, messages: [], busy: false, steps: [],
-});
-
-function reduce(state: Chat, action: Action): Chat {
-  switch (action.type) {
-    case "reset": return emptyChat(action.conversation);
-    case "hydrate": {
-      if (action.conversation !== state.conversation) return state;
-      // 已经有消息（用户先聊上了）就别用旧历史盖掉现场
-      if (state.messages.length) return state;
-      return { ...state, messages: action.messages };
-    }
-    case "send":
-      return { ...state, messages: [...state.messages, action.message], busy: true, steps: [] };
-    case "step": {
-      if (action.conversation !== state.conversation) return state;
-      const steps = state.steps.slice();
-      const at = steps.findIndex((s) => s.stepId === action.step.stepId);
-      if (at < 0) steps.push(action.step);
-      else steps[at] = { ...steps[at], ...action.step };
-      return { ...state, steps };
-    }
-    case "receipt":
-      if (state.conversation !== action.conversation) return state;
-      return { ...state, steps: state.steps.map((step) => step.stepId === action.stepId
-        ? { ...step, operationId: action.operationId } : step) };
-    case "finish": {
-      if (state.conversation !== action.conversation) return state;
-      const messages = state.messages.slice();
-      const last = messages[messages.length - 1];
-      if (last?.role === "assistant" && state.steps.length) {
-        messages[messages.length - 1] = {
-          ...last,
-          steps: state.steps.map(step => step.state === "running"
-            ? { ...step, state: action.stopped ? "stopped" : "failed" } : step),
-        };
-      }
-      return { ...state, messages, busy: false, steps: [] };
-    }
-    case "reply": {
-      if (action.conversation !== state.conversation) return state;
-      const messages = state.messages.slice();
-      const index = messages.findIndex((m) => m.id === action.message.id);
-      messages[index < 0 ? messages.length : index] = action.message;
-      return { ...state, messages };
-    }
-  }
-}
+import { emptyChat, reduceChat } from "./state";
 
 export function useChat(scope: string) {
-  const [state, dispatch] = useReducer(reduce, undefined, () => emptyChat(conversationFor(scope)));
+  const [state, dispatch] = useReducer(reduceChat, undefined, () => emptyChat(conversationFor(scope)));
   const { conversation } = state;
   // 草稿跨面板卸载保留，打字只更新 ChatPanel。
   const draft = useRef({ text: "", resuming: false });
