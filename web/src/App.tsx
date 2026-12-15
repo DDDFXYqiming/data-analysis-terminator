@@ -64,6 +64,8 @@ import {
   humanError,
   type DraftOp,
 } from "./api";
+import FirstReport from "./components/FirstReport";
+import ReportsHome from "./components/ReportsHome";
 import NewProfileModal from "./components/NewProfileModal";
 import ImportDataModal from "./components/ImportDataModal";
 import BlockPicker from "./components/BlockPicker";
@@ -108,6 +110,9 @@ function App() {
   const { profiles, setProfiles, profile, preview, setPreview, loading, modules, profileMetrics,
     metricDefs, groupFields, poolFields, fields, applyProfileMetrics, applyProfileFields, switchProfile,
     mockPreview, setMockPreview } = source;
+  const [home, setHome] = useState(!profile);
+  const [guide, setGuide] = useState("");
+  const [importVersion, setImportVersion] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   /** #42：运行确认窗的「去配置输出格式」→ 切到正文页并打开正文输出设置（信号 +1） */
@@ -157,7 +162,7 @@ function App() {
     isNew: boolean;
     summary: string;
   } | null>(null);
-  const { scrollRef, canvasZoom, setCanvasZoom, effectiveZoom, stepZoom, ZOOM_MIN, ZOOM_MAX, ZOOM_STEP } = useCanvas(view === "editor");
+  const { scrollRef, canvasZoom, setCanvasZoom, effectiveZoom, stepZoom, ZOOM_MIN, ZOOM_MAX, ZOOM_STEP } = useCanvas(!home && view === "editor");
   const { chapters, flatSections, activeSec, blocksOf, currentBlock, dirty, saving, refreshing, trialBusy, changeCount,
     regrouping, groupDraft, setGroupDraft, groupMetric, groupKey, groupDisabled, blockLoading, resetEditor,
     addChapter, addSection, addBlock, renameNode, deleteChapter, deleteSection, deleteBlock, duplicateBlock, updateBlock,
@@ -322,7 +327,7 @@ function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.isComposing || e.defaultPrevented) return;
+      if (home || !(e.ctrlKey || e.metaKey) || e.altKey || e.isComposing || e.defaultPrevented) return;
       const key = e.key.toLowerCase();
       const el = document.activeElement as HTMLElement | null;
       const inDialog = Array.from(document.querySelectorAll('[role="dialog"]')).some(node => node.getClientRects().length > 0);
@@ -398,7 +403,16 @@ function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [locateSignal]);
 
+  const route = (name: string) => {
+    const url = new URL(window.location.href);
+    if (name) url.searchParams.set("profile", name);
+    else url.searchParams.delete("profile");
+    window.history.replaceState(window.history.state, "", url);
+  };
+
   const openProfile = (name: string) => {
+    setHome(false);
+    setView("editor");
     setManual(false);
     setSaveIncomplete(null);
     setEditorTab("body");
@@ -417,10 +431,7 @@ function App() {
     setReference("auto");
     if (name === profile) chat.reset();
     switchProfile(name);
-    const url = new URL(window.location.href);
-    if (name) url.searchParams.set("profile", name);
-    else url.searchParams.delete("profile");
-    window.history.replaceState(window.history.state, "", url);
+    route(name);
   };
   const [newProfileOpen, setNewProfileOpen] = useState(false);
   const openCreatedProfile = (name: string) => {
@@ -521,6 +532,13 @@ function App() {
   const catalogSections = useMemo(() => flatSections.map(({ section }) => ({
     ...section, blocks: blocksOf(section),
   })), [flatSections, blocksOf]);
+
+  const hasContent = catalogSections.some(sec => sec.blocks.length > 0);
+  useEffect(() => {
+    if (loading || !profile || preview?.profile !== profile) return;
+    if (runJob?.status === "done") setGuide("");
+    else if (!hasContent) setGuide(profile);
+  }, [loading, profile, preview?.profile, hasContent, runJob?.status]);
 
   const hasSamples = catalogSections.some(sec => sec.blocks.some(b => b.sample === true));
   const blockRefs = useMemo(() => flatSections.flatMap((sec) =>
@@ -865,12 +883,14 @@ function App() {
       content: "创建成功后会切换档案，丢弃未保存的改动和待审提案，并结束当前对话。",
       okText: "继续新建",
       cancelText: "返回编辑",
+      onCancel: () => { if (home) changeProfile(profile); },
       onOk: () => setNewProfileOpen(true),
     });
   };
 
   const handleProfileCreated = (name: string) => {
     setNewProfileOpen(false);
+    setGuide(name);
     message.success(`已创建档案 ${name}`);
     fetchProfiles().then(({ profiles }) => setProfiles(profiles)).catch(() => message.warning("未能刷新档案列表"));
     openProfile(name);
@@ -914,7 +934,13 @@ function App() {
   };
 
   const changeProfile = (next: string) => {
-    if (next === profile || editingBusy || refreshing || regrouping || trialBusy) return;
+    if (editingBusy || refreshing || regrouping || trialBusy) return;
+    if (next === profile) {
+      setHome(false);
+      setView("editor");
+      route(profile);
+      return;
+    }
     const switchToProfile = () => openProfile(next);
     if (!anyDirty && !ledgerProposal && !pendingChanges.length && !chat.busy) {
       switchToProfile();
@@ -925,18 +951,28 @@ function App() {
       content: "切换后会丢弃未保存的改动和待审提案，并结束当前对话。",
       okText: "丢弃并切换",
       cancelText: "继续编辑",
+      onCancel: () => { if (home) changeProfile(profile); },
       onOk: switchToProfile,
     });
   };
 
   return (
     <div className="app-shell" data-mode={manual ? "edit" : "read"} inert={regrouping}>
-      {/* 顶部栏：65px，白底，发丝线。品牌 → 导航链接 → profile → 动作 */}
+      {home && (
+        <ReportsHome profiles={profiles} current={profile} status={source.listStatus}
+          unsaved={anyDirty || !!pendingChanges.length || !!ledgerProposal || chat.busy}
+          onOpen={changeProfile} onNew={openNewProfile} onRetry={source.retryList}
+          onSettings={() => setSettingsOpen(true)}
+          onDesign={() => { setHome(false); setView("editor"); route(profile); continuePlan(); }} />
+      )}
+      <div style={{ display: home ? "none" : "contents" }}>
       <div className="app-header">
         <div className="brand">DAT</div>
 
         {/* 视图切换：导航链接，不是 Segmented 灰色轨道 */}
         <nav className="nav-links">
+          <button className="nav-link" disabled={editingBusy || refreshing || trialBusy || loading || running}
+            onClick={() => { setHome(true); route(""); source.retryList(); }}>我的报告</button>
           <button
             className={"nav-link" + (view === "editor" ? " active" : "")}
             onClick={() => setView("editor")}
@@ -1192,6 +1228,26 @@ function App() {
               }}
               onOpenProfile={openCreatedProfile}
             />
+          )}
+          {!home && bodyView && profile && guide === profile && !loading && !source.loadError && (
+            <FirstReport key={profile} profile={profile} sample={mockPreview} importVersion={importVersion}
+              hasChapter={!!chapters.length} hasSection={!!flatSections.length} hasContent={hasContent}
+              disabled={editingBusy || trialBusy || refreshing || fieldDraft.dirty} running={running}
+              onImport={() => setImportOpen(true)}
+              onStructure={() => {
+                setManual(true);
+                if (!chapters.length) startChapter();
+                else if (!flatSections.length) startSection(chapters[0].id);
+                else dispatch({ type: "section", id: flatSections[0].section.id });
+              }}
+              onContent={() => {
+                const target = activeSec ?? flatSections[0];
+                if (!target) return;
+                setManual(true);
+                dispatch({ type: "section", id: target.section.id });
+                onRightTabChange("picker");
+              }}
+              onRun={handleRun} />
           )}
           {bodyView && pendingChanges.length > 0 && (
             <PendingChanges
@@ -1592,6 +1648,7 @@ function App() {
         </div>
       </div>
 
+      </div>
       {metricModule !== null && (
         <MetricCreator key={profile} profile={profile} profileLabel={profileTitle}
           initialModule={metricModule} modules={modules} poolFields={poolFields} metrics={profileMetrics}
@@ -1609,6 +1666,7 @@ function App() {
           profile={profile}
           onClose={() => setImportOpen(false)}
           onImported={() => {
+            setImportVersion(v => v + 1);
             void handleRefreshPreview(false);
             // #53：导入后字段池可能被后端回填，把 profile 重读一遍让字段/指标列表跟上
             void fetchProfile(profile).then((full) => {

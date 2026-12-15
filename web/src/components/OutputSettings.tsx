@@ -44,6 +44,19 @@ type Report = {
 type Render = { theme?: { primary_color?: string; font_family?: string }; docx?: Docx };
 type Draft = { report: Report; render: Render };
 
+function withFormat(draft: Draft, kind: Format): Draft {
+  const outputs = draft.report.outputs ?? {};
+  const all = kinds.flatMap(k => outputs[k] ?? []);
+  let n = 1;
+  const name = () => `report${n === 1 ? "" : "_" + n}.${extensions[kind]}`;
+  while (all.some(f => f.key === `${kind}_${n}` || f.filename.toLowerCase() === name())) n++;
+  const file = { key: `${kind}_${n}`, chapter: null, filename: name() };
+  return {
+    ...draft,
+    report: { ...draft.report, outputs: { ...outputs, [kind]: [...(outputs[kind] ?? []), file] } },
+  };
+}
+
 function readParts(parts: Record<string, unknown>): Draft {
   if (!parts.report || typeof parts.report !== "object") throw Error("找不到报告配置");
   const report = parts.report as Report;
@@ -252,6 +265,7 @@ export default function OutputSettings({
   const [open, setOpen] = useState(false);
   const [original, setOriginal] = useState<Draft>();
   const [draft, setDraft] = useState<Draft>();
+  const [advanced, setAdvanced] = useState(false);
   const [kind, setKind] = useState<Format>("markdown");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -261,13 +275,15 @@ export default function OutputSettings({
   const invalid = draft && problem(draft, original);
   const show = async () => {
     setError("");
+    setAdvanced(false);
     setOriginal(undefined);
     setDraft(undefined);
     setOpen(true);
     try {
       const parts = readParts((await fetchProfile(profile)).parts);
       setOriginal(parts);
-      setDraft(parts);
+      const configured = kinds.some(k => parts.report.outputs?.[k]?.length);
+      setDraft(configured ? parts : withFormat(withFormat(parts, "markdown"), "html"));
     } catch (e) {
       setError(String(e));
     }
@@ -294,21 +310,7 @@ export default function OutputSettings({
       });
   };
   const add = () => {
-    if (!draft) return;
-    const all = kinds.flatMap((k) => draft.report.outputs?.[k] ?? []);
-    let n = 1;
-    while (
-      all.some(
-        (f) =>
-          f.key === `${kind}_${n}` ||
-          f.filename.toLowerCase() === `report_${n}.${extensions[kind]}`,
-      )
-    )
-      n++;
-    updateFiles([
-      ...files,
-      { key: `${kind}_${n}`, chapter: null, filename: `report_${n}.${extensions[kind]}` },
-    ]);
+    if (draft) setDraft(withFormat(draft, kind));
   };
   const save = async () => {
     if (!draft || !original || invalid || saving) return;
@@ -374,19 +376,44 @@ export default function OutputSettings({
         destroyOnHidden
       >
         <div className="output-settings">
-          {/* #36：原来这里是一整句解释（「各格式共用正文结构、指标和叙事…」），用户不会读。
-              改成三步行进路线，解释性文字收进问号，需要时再看。 */}
-          <p className="output-steps">
-            选格式 → 添加文件 → 保存设置
-            <HintIcon
-              text="各格式共用同一份正文结构、指标和叙事，只是生成的文件类型不同。保存后重新运行报告，才能预览新成品。"
-              placement="bottom"
-            />
-          </p>
+          {draft && <>
+            <p className="output-steps">
+              {advanced ? "选格式 → 添加文件 → 保存设置" : "选择报告用途，自动生成完整报告并命名。保存后，下次运行生效。"}
+              <HintIcon text="已有的分章文件、文件名和排版保持不变。需要修改时，展开高级设置。" placement="bottom" />
+            </p>
+            {!advanced && (
+              <div className="output-quick">
+                {([["html", "网页浏览", "适合直接查看图表"], ["docx", "Word 文档", "适合编辑与打印"],
+                  ["markdown", "文字底稿", "保留报告结构，必需"]] as const).map(([k, label, hint]) => {
+                  const list = draft.report.outputs?.[k] ?? [];
+                  const custom = list.length > 1 || !!list[0]?.chapter;
+                  return (
+                    <Checkbox key={k} checked={!!list.length} disabled={saving || custom || (k === "markdown" && !!list.length)}
+                      onChange={e => {
+                        if (!e.target.checked) {
+                          setDraft({ ...draft, report: { ...draft.report, outputs: { ...draft.report.outputs, [k]: [] } } });
+                          return;
+                        }
+                        const saved = original?.report.outputs?.[k];
+                        if (saved?.length) {
+                          setDraft({ ...draft, report: { ...draft.report, outputs: { ...draft.report.outputs, [k]: saved } } });
+                        } else setDraft(withFormat(draft, k));
+                      }}>
+                      <strong>{label}</strong>
+                      <span>{custom ? "已分章配置，请在高级设置调整" : hint}</span>
+                    </Checkbox>
+                  );
+                })}
+              </div>
+            )}
+            <Button size="small" type="link" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>
+              {advanced ? "收起高级设置" : "高级设置 · 分章、文件名与样式"}
+            </Button>
+          </>}
           {error && <Alert type="error" message={error} />}
           {invalid && <Alert type="warning" message={invalid} />}
           {!draft && !error && <Spin />}
-          {draft && (
+          {draft && advanced && (
             <>
               <Tabs
                 activeKey={kind}

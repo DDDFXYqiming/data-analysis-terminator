@@ -50,7 +50,7 @@ type Action =
   | { type: "fields"; fields: FieldDef[] };
 
 function initial(profile: string): State {
-  return { profile, loading: true, fieldsStatus: "loading", preview: null, loadError: null, ...emptyMetrics };
+  return { profile, loading: !!profile, fieldsStatus: "loading", preview: null, loadError: null, ...emptyMetrics };
 }
 
 function reduce(state: State, action: Action): State {
@@ -89,6 +89,8 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
   const { profile } = state;
   const currentProfile = useRef(profile);
   currentProfile.current = profile;
+  const [listStatus, setListStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [listAttempt, setListAttempt] = useState(0);
   const [profiles, setProfiles] = useState<ProfileMeta[]>([]);
   const [modules, setModules] = useState<ModuleSchema[]>([]);
   const [moduleStatus, setModuleStatus] = useState<"loading" | "ready" | "error">("loading");
@@ -109,18 +111,18 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
 
   useEffect(() => {
     let cancelled = false;
+    setListStatus("loading");
     fetchProfiles().then(({ profiles }) => {
       if (cancelled) return;
       setProfiles(profiles);
-      if (!profiles.some((p) => p.name === currentProfile.current)) {
-        dispatch({ type: "switch", name: profiles[0]?.name ?? "" });
-        if (!profiles.length) dispatch({ type: "loaded" });
-      }
+      setListStatus("ready");
     }).catch(() => {
-      if (!cancelled) message.error("无法获取档案列表，请检查后端服务");
+      if (cancelled) return;
+      setListStatus("error");
+      if (currentProfile.current) message.error("无法获取档案列表，请检查后端服务");
     });
     return () => { cancelled = true; };
-  }, []);
+  }, [listAttempt]);
 
   const [reloadTick, setReloadTick] = useState(0);
   /*
@@ -162,6 +164,7 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
 
   return {
     ...state, profiles, setProfiles, currentProfile, modules, moduleStatus,
+    listStatus, retryList: () => setListAttempt(n => n + 1),
     mockPreview, setMockPreview,
     retryModules: () => setModuleAttempt(n => n + 1),
     retryLoad: () => setReloadTick((tick) => tick + 1),

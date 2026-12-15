@@ -104,6 +104,7 @@ export default function FieldsTab({
   const [draft, setDraft] = useState<Draft[]>(() => toDraft(fields));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [advanced, setAdvanced] = useState(false);
   const [shownFor, setShownFor] = useState(profile);
   // #53：导入数据后后端可能把字段池补上（草稿此前是空的），这里跟上外部来的新定义。
   const [syncedFrom, setSyncedFrom] = useState(fields);
@@ -111,6 +112,7 @@ export default function FieldsTab({
   // 切换档案时重建草稿。不这么写会看到上一个档案的字段停在屏幕上。
   if (shownFor !== profile) {
     setShownFor(profile);
+    setAdvanced(false);
     setDraft(toDraft(fields));
     setSyncedFrom(fields);
     setError("");
@@ -310,6 +312,10 @@ export default function FieldsTab({
           </span>
         </div>
         <div className="fields-actions">
+          <Button size="small" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}
+            title="日期格式、默认值、示例和空值要求">
+            {advanced ? "收起高级字段" : "高级字段"}
+          </Button>
           <Button size="small" disabled={saving || disabled || dirty} onClick={onImport}>
             {dirty ? "请先保存字段再导入" : "导入数据"}
           </Button>
@@ -346,19 +352,19 @@ export default function FieldsTab({
             <th className="fields-col-name">字段名</th>
             <th className="fields-col-alias">来源表头</th>
             <th className="fields-col-type">类型</th>
-            <th className="fields-col-fmt">日期格式</th>
+            <th hidden={!advanced} className="fields-col-fmt">日期格式</th>
             <th className="fields-col-req">必填</th>
-            <th className="fields-col-default">
+            <th hidden={!advanced} className="fields-col-default">
               默认值
               <HintIcon
                 placement="bottom"
                 text="导入时缺这一列就补上这个值；留空表示缺失即缺失。必填项不能配默认值——把缺失悄悄补上会掩盖源数据不全。"
               />
             </th>
-            <th className="fields-col-sample" title="只用于说明这一列大概长什么样，永远不会写进数据">
+            <th hidden={!advanced} className="fields-col-sample" title="只用于说明这一列大概长什么样，永远不会写进数据">
               示例
             </th>
-            <th className="fields-col-nonempty" title="勾上之后，导入时这些列不允许有空单元格">
+            <th hidden={!advanced} className="fields-col-nonempty" title="勾上之后，导入时这些列不允许有空单元格">
               不能为空
             </th>
             <th className="fields-col-order">
@@ -413,7 +419,7 @@ export default function FieldsTab({
                   }}
                 />
               </td>
-              <td>
+              <td hidden={!advanced}>
                 {isDateType(row.type) ? (
                   <Select
                     size="small"
@@ -436,18 +442,20 @@ export default function FieldsTab({
                   disabled={saving || disabled}
                   aria-label={`${row.name || "该字段"}是否必填`}
                   title="勾上后，源数据里必须有这一列"
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    if (e.target.checked && row.default && !advanced &&
+                      !window.confirm("设为必填会清除该字段的默认值，是否继续？")) return;
                     patch(row.key, {
                       required: e.target.checked,
                       // 勾上必填就清掉默认值：两者在语义上互斥（必填 = 源数据
                       // 必须有这一列，给默认值等于把缺失悄悄补上）。前端先清，
                       // 后端也会拒，双保险。
                       ...(e.target.checked ? { default: "" } : {}),
-                    })
-                  }
+                    });
+                  }}
                 />
               </td>
-              <td>
+              <td hidden={!advanced}>
                 <Input
                   size="small"
                   value={row.default ?? ""}
@@ -457,7 +465,7 @@ export default function FieldsTab({
                   onChange={(e) => patch(row.key, { default: e.target.value })}
                 />
               </td>
-              <td>
+              <td hidden={!advanced}>
                 <Input
                   size="small"
                   value={row.sample ?? ""}
@@ -467,7 +475,7 @@ export default function FieldsTab({
                   onChange={(e) => patch(row.key, { sample: e.target.value })}
                 />
               </td>
-              <td style={{ textAlign: "center" }}>
+              <td hidden={!advanced} style={{ textAlign: "center" }}>
                 <input
                   type="checkbox"
                   checked={row.notEmpty ?? false}
