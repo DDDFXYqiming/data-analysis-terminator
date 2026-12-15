@@ -3,8 +3,8 @@
 ## #555
 
 引用入口把整篇报告的块平铺成一个长列表，用户只能上下滚动碰运气。
-改法：按小节分组、当前小节置顶、「跟随选区/不引用」固定在最上面，
-搜索仍跨组过滤。取值查找仍用平铺表，渲染用分组表。
+现在由独立选择器按对象类型筛选；章节、名称和标识仍须可搜索，引用通过唯一值解析。
+
 
 ## #535
 
@@ -30,36 +30,43 @@ def _read(p: Path) -> str:
     return p.read_text(encoding="utf-8")
 
 
-# ------------------------------------------------------------ #555 分组
+PICKER = APP.parent / "chat" / "ReferencePicker.tsx"
 
 
-def test_ref_groups_put_current_section_first():
+def test_reference_modes_and_keyboard_selection():
+    src = _read(PICKER)
+    for mode in ("auto", "object", "none"):
+        assert f'value: "{mode}"' in src
+    assert 'role="listbox"' in src and 'role="option" aria-selected={i === selected}' in src
+    assert "ArrowDown:" in src and "ArrowUp:" in src
+    assert 'e.key === "Enter"' in src and "onApply(item.value)" in src
+
+
+def test_ref_objects_keep_chapter_and_section_searchable():
+    src = _read(APP).split("const scopeItems =", 1)[1].split("const refOptions =", 1)[0]
+    for kind in ("section", "block", "metric", "module"):
+        assert f'kind: "{kind}"' in src
+    assert "item.sec === activeSec" in src
+    assert "detail: [sec.chapter, sec.section.title," in src
+    picker = _read(PICKER)
+    assert "item.kind === kind" in picker
+    assert "[item.name, item.detail, item.value, item.label].some(" in picker
+
+
+def test_ref_flat_list_rejects_missing_or_ambiguous_values():
     src = _read(APP)
-    assert "refGroups" in src
-    assert "当前小节" in src
-    # 当前小节组排在其他小节组之前
-    assert src.index("当前小节") < src.index("sectionGroups")
+    assert "options={scopeItems}" in src
+    assert "planOption, ...scopeItems" in src
+    assert "refOptions.filter(item => item.value === value)" in src
+    assert "matches.length === 1 ? matches[0] : undefined" in src
+    assert "invalidReference={!resolveReference(reference)}" in src
 
 
-def test_ref_groups_group_by_section():
-    src = _read(APP)
-    assert "label: `小节 · ${section.title}`" in src
-    assert "整节引用" in src
-    # 其他小节按 section id 归组
-    assert 'r.sec.section.id === section.id' in src
-
-
-def test_ref_flat_list_still_used_for_lookup():
-    """取值查找保持平铺（matches/refTarget 的判据不能被分组结构弄坏）。"""
-    src = _read(APP)
-    assert re.search(r"const matches = refOptions\.filter", src)
-    assert "options={refGroups}" in src
-
-
-def test_ref_empty_current_section_has_placeholder():
-    """当前小节没有块时不能渲染空组头。"""
-    src = _read(APP)
-    assert "本节暂无内容块" in src
+def test_empty_or_filtered_out_ref_cannot_be_applied():
+    src = _read(PICKER)
+    assert "!rows.length" in src and "暂无可引用对象" in src and "没有匹配的" in src
+    assert 'mode === "object" ? rows[selected]?.value : mode' in src
+    assert "disabled={!target}" in src
 
 
 # --------------------------------------------------- #535 危险分级确认

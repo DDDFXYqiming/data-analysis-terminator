@@ -4,19 +4,6 @@
   flex: 0 1 240px;
 }
 
-.app-header .chat-switch {
-  color: var(--primary);
-  background: var(--primary-soft);
-  border-color: transparent;
-  font-weight: 600;
-}
-
-.app-header .chat-switch[aria-expanded="true"],
-.app-header .template-switch[aria-pressed="true"] {
-  color: var(--primary);
-  border-color: var(--primary);
-}
-
 @media (max-width: 1240px) {
   .app-header { gap: 8px; padding-inline: 14px; }
   .app-header .profile-switch { flex-basis: 180px; }

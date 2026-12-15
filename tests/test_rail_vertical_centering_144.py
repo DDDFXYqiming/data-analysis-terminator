@@ -50,10 +50,9 @@ def test_rail_buttons_still_keep_icon_line_height_tight() -> None:
     assert "line-height: 1;" in block, "按钮上的 line-height: 1 要保留"
 
 
-def test_both_rail_entries_share_one_text_rule() -> None:
-    """「属性」「对话」以及以后新增的入口都用同一个 .ins-empty-text 规则，不各写一份对齐。"""
-    panel = _read(PANEL)
-    assert panel.count('className="ins-empty-text"') == 2, "主入口与次入口都要用同一个类"
-    css = _read(CSS)
-    # 只允许「窄条竖排」这一处给 ins-empty-text 定对齐相关样式
-    assert css.count(".pane-inspector-empty .ins-empty-text") == 1
+def test_rail_property_label_keeps_the_shared_vertical_text_rule() -> None:
+    """对话入口已移至顶栏；窄轨只保留属性入口。"""
+    panel = _read(PANEL).split("function RightPanelEmpty(", 1)[1].split("</button>", 1)[0]
+    assert 'className="empty-rail-main"' in panel
+    assert '<span className="ins-empty-text">属性</span>' in panel
+    assert _read(CSS).count(".pane-inspector-empty .ins-empty-text") == 1

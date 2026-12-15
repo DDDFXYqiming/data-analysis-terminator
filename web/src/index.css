@@ -1,19 +1,13 @@
 /* ============================================================
    DAT · Violet Ledger
    规范源：DESIGN.md（Google Labs DESIGN.md alpha 格式）
-   纪律：白画布 / 发丝线 / 单一靛紫 / Sora 显示字 + Inter 正文
+   纪律：白画布 / 发丝线 / 低彩度交互 / Sora 显示字 + Inter 正文
    ============================================================ */
 
 :root {
 
-  /* 阴影：复合三层，内顶亮边是关键 */
-  --shadow-card: rgba(13, 22, 47, 0.06) 0px 1px 2px 0px,
-    rgba(13, 22, 47, 0.14) 0px 6px 18px -4px,
-    rgba(255, 255, 255, 0.9) 0px 1px 0px 0px inset;
-  --shadow-flat: rgba(255, 255, 255, 0.8) 0px 1px 0px 0px inset,
-    rgba(13, 22, 47, 0.07) 0px 2px 8px 0px;
-  --shadow-cta: var(--primary-deep-25) 0px 1.6px 6.4px 0px;
-  --shadow-cta-hover: var(--primary-deep-32) 0px 3.2px 12px 0px;
+  --shadow-card: 0 4px 16px rgb(13 22 47 / 8%);
+  --shadow-flat: 0 2px 8px rgb(13 22 47 / 7%);
 
   --ease: cubic-bezier(0.4, 0, 0.2, 1);
   --font-brand: Sora, "Source Han Sans SC", "Noto Sans SC", "PingFang SC",
@@ -99,27 +93,7 @@ body {
   flex-direction: column;
   height: 100vh;
   overflow: hidden;
-  /* 四角径向渐变晕染，各约 3% 面积，绝不整屏铺满 */
-  background-image: radial-gradient(
-      90% 80% at 12% 0%,
-      rgba(138, 105, 255, 0.06) 0%,
-      rgba(138, 105, 255, 0) 62%
-    ),
-    radial-gradient(
-      85% 75% at 92% 10%,
-      rgba(109, 74, 255, 0.055) 0%,
-      rgba(109, 74, 255, 0) 62%
-    ),
-    radial-gradient(
-      85% 85% at 82% 100%,
-      rgba(138, 105, 255, 0.045) 0%,
-      rgba(138, 105, 255, 0) 60%
-    ),
-    radial-gradient(
-      80% 70% at 22% 100%,
-      rgba(199, 207, 255, 0.06) 0%,
-      rgba(199, 207, 255, 0) 65%
-    );
+  background: var(--canvas);
 }
 
 /* 导航栏：65px，白底，底部发丝线 */
@@ -220,7 +194,7 @@ body {
   font-weight: 500;
 }
 
-/* 激活态的下划线：3px 主色短条，贴在文字下方 */
+/* 激活态的下划线：2px 主色短条，贴在文字下方 */
 .nav-link.active::after {
   content: "";
   position: absolute;
@@ -229,7 +203,7 @@ body {
   bottom: 1px;
   height: 2px;
   border-radius: 9999px;
-  background: linear-gradient(90deg, var(--primary), var(--primary-deep));
+  background: var(--primary);
 }
 
 .app-header .toolbar-btn.ant-btn {
@@ -257,24 +231,24 @@ body {
   font-size: 16px;
 }
 
-.app-header .toolbar-btn.ant-btn:hover:not(:disabled) {
-  background: #f5f7fb;
+.app-header .toolbar-btn.ant-btn:hover:not(:disabled, .is-active) {
+  background: var(--surface-sunken);
   color: #19233a;
 }
 
-.app-header .toolbar-btn.ant-btn:active:not(:disabled) {
-  background: #edf0f5;
+.app-header .toolbar-btn.ant-btn:active:not(:disabled, .is-active) {
+  background: var(--selection);
 }
 
 .app-header .toolbar-btn.ant-btn:focus-visible {
-  outline: 2px solid #5549d8;
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 
 .app-header .toolbar-btn.ant-btn:disabled,
 .app-header .toolbar-btn.ant-btn[disabled] {
   background: transparent;
-  color: #a8afbd;
+  color: var(--ink-tertiary);
   opacity: 1;
 }
 
@@ -319,7 +293,7 @@ body {
   gap: 6px;
   height: 34px;
   padding: 0 10px;
-  color: #7b8291;
+  color: var(--ink-tertiary);
   font-size: 14px;
   font-weight: 500;
   white-space: nowrap;
@@ -329,16 +303,16 @@ body {
   font-size: 15px;
 }
 
-.save-action.is-dirty {
-  background: #f1efff;
-  color: #5549d8;
+.app-header .toolbar-btn.save-action.is-dirty {
+  background: var(--selection);
+  color: var(--primary-deep);
 }
 
-.save-action.is-error {
+.app-header .toolbar-btn.save-action.is-error {
   color: #b42318;
 }
 
-.save-action.is-error:hover:not(:disabled) {
+.app-header .toolbar-btn.save-action.is-error:hover:not(:disabled) {
   background: #fff1f0;
   color: #b42318;
 }
@@ -348,9 +322,9 @@ body {
   min-width: 96px;
 }
 
-.toolbar-btn.is-active {
-  background: #f1efff;
-  color: #5549d8;
+.app-header .toolbar-btn.ant-btn.is-active:not(:disabled) {
+  background: var(--selection);
+  color: var(--primary-deep);
 }
 
 .chat-switch {
@@ -364,19 +338,20 @@ body {
   width: 5px;
   height: 5px;
   border-radius: 9999px;
-  background: #5549d8;
+  background: var(--primary-deep);
 }
 
 .data-source-menu .ant-dropdown-menu-item-group-title {
-  color: #7b8291;
+  color: var(--ink-tertiary);
   font-size: 12px;
   font-weight: 600;
 }
 
 .data-source-menu .ant-dropdown-menu-item-selected,
 .data-source-menu .ant-dropdown-menu-item-selected:hover {
-  background: #f1efff;
-  color: #5549d8;
+  font-weight: 600;
+  background: var(--selection);
+  color: var(--primary-deep);
 }
 
 .data-source-option {
@@ -819,15 +794,15 @@ body {
 }
 
 .mock-notice.is-update-ok {
-  color: #147d64;
+  color: var(--teal);
   background: #eefaf5;
   border-color: #b9e5d4;
 }
 
 .mock-notice.is-samples {
-  color: #62509a;
-  background: #f5f2ff;
-  border-color: #d9d1f2;
+  color: var(--primary-deep);
+  background: var(--selection);
+  border-color: var(--hairline);
 }
 
 .canvas-eyebrow {
@@ -894,13 +869,11 @@ body {
   box-shadow: none;
 }
 
-/* 选中：白卡 + 主色边 + 外扩光环，从纸面「拎起来」 */
+/* 选中态不叠加光晕，拖拽落点与键盘焦点单独提示。 */
 .report-sheet .block-card.selected {
   background: var(--canvas);
   border-color: var(--primary);
-  outline: 3px solid var(--primary-soft);
-  outline-offset: -1px;
-  box-shadow: var(--shadow-card);
+  box-shadow: none;
 }
 
 /* 接受 AI 改动后的短暂高亮（issue #9）：告诉用户「改的是这里」，1.6 秒后自己淡掉 */
@@ -928,7 +901,8 @@ body {
 
 .report-sheet .block-card.drop-target {
   border-color: var(--primary);
-  box-shadow: 0 0 0 2px var(--primary-halo) inset;
+  outline: 2px dashed var(--primary);
+  outline-offset: -3px;
 }
 
 .outline-chapter.dragging, .outline-section.dragging, .block-card.dragging {
@@ -1135,12 +1109,12 @@ body {
 
 /* 环比这类「值得看的变化」才用主色 */
 .kpi-cell .kpi-value.accent {
-  color: var(--primary-deep);
+  color: var(--report-primary-deep);
 }
 
 .kpi-cell .kpi-label {
   font-size: 12px;
-  color: var(--ink-tertiary);
+  color: var(--report-tertiary);
   margin-top: 4px;
   letter-spacing: 0;
 }
@@ -1212,12 +1186,12 @@ body {
 
 /* 阈值状态：土黄 / 青，不用纯橙纯红 */
 .th-bad {
-  color: var(--warn);
+  color: var(--report-warn);
   font-weight: 500;
 }
 
 .th-ok {
-  color: var(--teal);
+  color: var(--report-teal);
   font-weight: 500;
 }
 
@@ -1261,7 +1235,7 @@ body {
 
 .catalog-item .cat-desc {
   font-size: 12px;
-  color: var(--ink-tertiary);
+  color: var(--report-tertiary);
   margin-top: 2px;
   line-height: 1.5;
 }
@@ -1302,7 +1276,7 @@ body {
 .ranked-row .rank-bar > i {
   display: block;
   height: 100%;
-  background: linear-gradient(90deg, var(--primary), var(--primary-deep));
+  background: linear-gradient(90deg, var(--report-primary), var(--report-primary-deep));
   border-radius: 9999px;
   transition: width 0.25s var(--ease);
 }
@@ -1583,10 +1557,27 @@ body {
 .catalog-page {
   flex: 1;
   min-width: 0;
-  overflow: auto;
-  scrollbar-gutter: stable;
+  /* 固定滚动槽，避免局部背景在稳定留白处被裁出一条白边。 */
+  overflow: auto scroll;
   padding: 28px 40px 96px;
   background: var(--canvas);
+}
+
+/* 页首只画一层背景，随内容滚走；无额外定位层，控件和卡片保持实底。 */
+@media screen and (min-width: 1081px) and (forced-colors: none) {
+  .reports-home, .catalog-page {
+    background-image: radial-gradient(ellipse 340px 174px at right top, var(--mist), transparent);
+    background-position: right top;
+    background-size: 340px 174px;
+    background-repeat: no-repeat;
+    background-attachment: local;
+  }
+
+  .reports-home { background-position: right top 65px; }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .reports-home, .catalog-page { background-image: none; }
 }
 
 .catalog-page > * {
@@ -1790,7 +1781,7 @@ body {
 .catalog-card.open {
   grid-column: 1 / -1;
   border-color: var(--primary);
-  box-shadow: 0 0 0 3px var(--primary-soft);
+  box-shadow: none;
 }
 
 .catalog-card-head {
@@ -2664,7 +2655,7 @@ body {
 .new-profile-mode input:focus-visible { outline: none; }
 .new-profile-mode:has(:focus-visible) {
   outline: 2px solid var(--focus, var(--primary));
-  outline-offset: 1px;
+  outline-offset: 2px;
 }
 
 @media (max-width: 620px) {
@@ -2703,7 +2694,7 @@ body {
 }
 
 .run-confirm-ok {
-  color: #0e9384;
+  color: var(--teal);
 }
 
 /* #42：输出格式没配时的说明——不是报错，是「按当前配置不生成文件」 */
@@ -3038,34 +3029,26 @@ body {
    antd 覆盖 · 让默认蓝彻底消失
    ============================================================ */
 
-/* 主按钮：胶囊 + 渐变 + 渐变阴影，hover 只加深阴影不改色 */
-.ant-btn-primary {
-  background: radial-gradient(circle, var(--primary), var(--primary-deep));
-  border: none;
-  box-shadow: var(--shadow-cta);
-  border-radius: 9999px;
-  font-weight: 500;
-  transition: box-shadow 0.15s var(--ease);
+/* 颜色、禁用态和危险操作由同一套组件 token 决定。 */
+.ant-btn-primary { border-radius: 9999px; }
+.ant-btn-default { border-radius: 4.8px; }
+
+/* 使用独立焦点环，露出 2px 浅底间隔。组合输入只在最外层画一圈。 */
+:root .ant-btn:not(:disabled):focus-visible,
+:root .ant-modal-close:focus-visible,
+.ant-input-outlined:focus-visible,
+.ant-input-affix-wrapper:has(input:focus-visible),
+.ant-input-number:has(input:focus-visible),
+.ant-select:has(input:focus-visible),
+.ant-upload-drag:has(.ant-upload-btn:focus-visible),
+:where(.app-shell, .ant-modal) :is(button:not(.ant-btn), select, summary):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 
-.ant-btn-primary:not(:disabled):hover {
-  background: radial-gradient(circle, var(--primary), var(--primary-deep));
-  box-shadow: var(--shadow-cta-hover);
-}
-
-/* 次级按钮：绝不染紫，保持灰 */
-.ant-btn-default {
-  background: var(--canvas);
-  border: 1px solid var(--hairline);
-  color: var(--ink-secondary);
-  border-radius: 4.8px;
-  transition: border-color 0.15s var(--ease), color 0.15s var(--ease);
-}
-
-.ant-btn-default:not(:disabled):hover {
-  border-color: var(--ink-tertiary);
-  color: var(--ink);
-  background: var(--canvas);
+:root .data-source-menu .ant-dropdown-menu-item:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 
 /* 导航栏里的按钮：4.8px 方一点，不是胶囊 */
@@ -3079,7 +3062,7 @@ body {
   border-radius: 4.8px;
 }
 
-/* Segmented：米白底轨道，激活项白底 + 复合阴影 */
+/* Segmented：米白底轨道，激活项用实底和字重区分 */
 .ant-segmented {
   background: var(--surface-sunken);
   border-radius: 6px;
@@ -3094,39 +3077,22 @@ body {
 }
 
 .ant-segmented .ant-segmented-item-selected {
-  background: var(--canvas);
-  box-shadow: var(--shadow-flat);
-  color: var(--ink);
-  font-weight: 500;
+  background: var(--selection);
+  box-shadow: none;
+  color: var(--primary-deep);
+  font-weight: 600;
 }
 
 .ant-segmented .ant-segmented-item:hover:not(.ant-segmented-item-selected) {
   background: rgba(255, 255, 255, 0.6);
 }
 
-/* 输入框：扁平控件阴影，聚焦时主色边 */
+/* 不用 !important 改边框，保留校验错误、禁用和焦点状态。 */
 .ant-input,
 .ant-input-number,
 .ant-select-selector {
-  border-radius: 4.8px !important;
-  border-color: var(--hairline) !important;
   font-size: 12.5px;
   font-family: var(--font-ui);
-  transition: border-color 0.15s var(--ease), box-shadow 0.15s var(--ease);
-}
-
-.ant-input:hover,
-.ant-input-number:hover,
-.ant-select:hover .ant-select-selector {
-  border-color: #d8dae0 !important;
-}
-
-.ant-input:focus,
-.ant-input-focused,
-.ant-input-number-focused,
-.ant-select-focused .ant-select-selector {
-  border-color: var(--primary) !important;
-  box-shadow: 0 0 0 2px var(--primary-soft) !important;
 }
 
 /* Tag：方一点，灰度为主 */
@@ -3140,11 +3106,10 @@ body {
   font-family: var(--font-ui);
 }
 
-/* Modal：浮层面板，背景模糊 */
+/* Modal：实底浮层面板 */
 .ant-modal .ant-modal-content {
   border-radius: 12px;
-  box-shadow: rgba(13, 22, 47, 0.1) 0px 4px 12px 0px,
-    rgba(13, 22, 47, 0.18) 0px 24px 48px -12px;
+  box-shadow: var(--shadow-card);
   border: 1px solid var(--hairline);
   padding: 24px;
 }
@@ -3937,9 +3902,6 @@ body {
 /*
  * 解释性文字的收纳口（见 HintIcon.tsx）。
  *
- * 透明度压到 0.55：它是「可以看但不用一直看」的东西，该在视觉上退到后面。
- * 悬停时提回 1，给「我要读它」一个明确回应。
- *
  * 用 inline-flex 而不是 inline：图标和旁边的文字基线对齐会偏，
  * flex 让它在行内自己垂直居中。
  */
@@ -3949,13 +3911,12 @@ body {
   margin-left: 4px;
   font-size: 12px;
   color: var(--ink-muted);
-  opacity: 0.55;
   cursor: help;
-  transition: opacity 0.15s ease;
+  transition: color 0.15s ease;
 }
 
 .hint-icon:hover {
-  opacity: 1;
+  color: var(--ink-secondary);
 }
 
 /*
@@ -4720,7 +4681,7 @@ body {
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--primary-deep, #1d4ed8);
+  color: var(--primary-deep);
   font-size: 12px;
   cursor: pointer;
   text-decoration: underline;
@@ -4931,7 +4892,7 @@ body {
   border-radius: 3px;
 }
 
-.import-map-badge.ok { color: #0e9384; }
+.import-map-badge.ok { color: var(--teal); }
 .import-map-badge.warn { color: #c2410c; font-weight: 500; }
 .import-map-badge.dim { color: var(--ink-tertiary); }
 
@@ -5014,7 +4975,7 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  color: var(--primary-deep, #3b32f9);
+  color: var(--primary-deep);
   text-decoration: none;
   font-weight: 500;
 }
@@ -5693,7 +5654,7 @@ body {
   border-color: var(--primary);
 }
 
-.catalog-tasks .anticon { font-size: 18px; color: var(--primary); }
+.catalog-tasks .anticon { font-size: 18px; color: var(--ink-secondary); }
 .catalog-tasks strong { font-size: 15px; }
 .catalog-tasks button > span:last-child { grid-column: 1 / -1; font-size: 12px; color: var(--ink-secondary); }
 .catalog-filters { padding: 16px; margin-bottom: 16px; background: var(--surface); border-radius: 8px; }
@@ -6079,7 +6040,7 @@ body {
 }
 
 .import-upload.ant-upload-wrapper .ant-upload-drag p.ant-upload-drag-icon .anticon {
-  color: var(--ink-tertiary, #868a97);
+  color: var(--ink-secondary);
 }
 
 .import-upload.ant-upload-wrapper .ant-upload-drag:hover {
@@ -6106,10 +6067,16 @@ body {
   transition: border-color 0.15s cubic-bezier(0.4, 0, 0.2, 1), background 0.15s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-.import-method-option.is-selected {
-  border-color: var(--primary-deep, #3b32f9);
-  background: var(--primary-soft, rgba(96, 86, 255, 0.1));
+.import-method-option.is-selected { background: var(--selection); }
+.import-method-option.is-selected .import-method-label { font-weight: 600; }
+.import-method-label input { accent-color: var(--primary); }
+.import-method-label input:focus-visible { outline: none; }
+.import-method-option:has(:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
+
+.import-error { color: var(--danger); }
 
 .import-method-label {
   display: flex;
@@ -6137,7 +6104,7 @@ body {
 
 .import-replace-risk-head {
   font-weight: 500;
-  color: #b91c1c;
+  color: var(--danger);
 }
 
 .import-replace-risk-list {
@@ -6174,11 +6141,11 @@ body {
 }
 
 .import-map-auto > summary:hover {
-  color: var(--primary-deep, #3b32f9);
+  color: var(--primary-deep);
 }
 
 .import-map-badge.recommend {
   margin-right: 4px;
-  color: var(--primary-deep, #3b32f9);
-  background: var(--primary-soft, rgba(96, 86, 255, 0.1));
+  color: var(--primary-deep);
+  background: var(--selection);
 }
