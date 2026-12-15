@@ -705,6 +705,9 @@ function FindingsBlock({ block }: { block: Block }) {
   );
 }
 
+/* #22：这些块类型不靠 metric 取数（文字块用正文、条目块用 items），别误报「没选指标」 */
+const METRIC_OPTIONAL_TYPES = new Set(["text", "catalog"]);
+
 export default function BlockRenderer({
   block,
   theme,
@@ -716,6 +719,15 @@ export default function BlockRenderer({
   /* #87：取真实数据已收进 ⋮ 菜单，此处保留 prop 以兼容调用方 */
   onRefresh?: () => void;
 }) {
+  // #22：指标空着时别让块默默空着 —— 直接在块里说清楚要去右边选指标
+  if (!METRIC_OPTIONAL_TYPES.has(block.type) && !String(block.metric ?? "").trim()) {
+    return (
+      <div className="block-empty-metric">
+        <span>这个块还没有绑定指标。</span>
+        <span className="block-empty-metric-hint">选中这个块，在右侧「属性」里选一个指标。</span>
+      </div>
+    );
+  }
   const inner = renderBlock(block, theme, loading);
   if (block.sample !== true) return inner;
   return (

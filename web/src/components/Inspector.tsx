@@ -35,6 +35,9 @@ interface Props {
   trialBusy: boolean;
   groupEditor?: React.ReactNode;
   theme?: { primary_color?: string };
+  /** #20：没选中块时，直接列出本节可以点的块，点一下就选中 */
+  sectionBlocks?: { label: string; sample?: boolean }[];
+  onSelectBlock?: (index: number) => void;
 }
 
 function Group({
@@ -64,17 +67,25 @@ function Group({
 function Field({
   label,
   hint,
+  required,
   children,
 }: {
   label: string;
   /** 这个控件的行为细节（排序规则、取值含义…）。给了就挂问号，不铺一行说明。 */
   hint?: React.ReactNode;
+  /** #22：必填字段在标签上打个星号 —— 之前「指标」可以空着，用户以为不填也行 */
+  required?: boolean;
   children: React.ReactNode;
 }) {
   return (
     <div className="ins-field">
       <label>
         {label}
+        {required ? (
+          <span className="ins-required" aria-hidden="true" title="必填">
+            *
+          </span>
+        ) : null}
         {hint ? <HintIcon text={hint} placement="left" /> : null}
       </label>
       <div className="ins-control">{children}</div>
@@ -102,8 +113,11 @@ export default function Inspector({
   rightActiveTab,
   onRightTabChange,
   theme,
+  sectionBlocks,
+  onSelectBlock,
 }: Props) {
   if (!block) {
+    const list = sectionBlocks ?? [];
     return (
       <RightPanel
         tabs={rightTabs}
@@ -113,7 +127,29 @@ export default function Inspector({
       >
         <div className="ins-no-block">
           <p>还没选中内容块。</p>
-          <p className="ins-no-block-hint">在画布上点一个块，这里会显示它的属性。</p>
+          {list.length > 0 && onSelectBlock ? (
+            <>
+              {/* #20：别只说「没选中」—— 把本节可点的块直接摆出来 */}
+              <p className="ins-no-block-hint">在画布上点一个块，或直接点下面任意一个：</p>
+              <ul className="ins-no-block-list">
+                {list.map((b, i) => (
+                  <li key={i}>
+                    <button
+                      type="button"
+                      className="ins-no-block-item"
+                      onClick={() => onSelectBlock(i)}
+                    >
+                      <span className="ins-no-block-no">{i + 1}</span>
+                      <span className="ins-no-block-name">{b.label}</span>
+                      {b.sample === true && <span className="ins-no-block-tag">示例</span>}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : (
+            <p className="ins-no-block-hint">在画布上点一个块，这里会显示它的属性。</p>
+          )}
         </div>
       </RightPanel>
     );
@@ -231,29 +267,31 @@ export default function Inspector({
       activeTab={rightActiveTab}
       onTabChange={onRightTabChange}
       onClose={onClose}
-      actions={
-        <Button
-          type="text"
-          size="small"
-          danger
-          aria-label="删除内容块"
-          icon={<DeleteOutlined />}
-          onClick={onDelete}
-        >
-          删除
-        </Button>
-      }
       footer={
-        /* #86：试跑是次级操作，不能比顶部「运行报告」更醒目 —— 改 ghost 不用 primary */
-        <Button
-          size="small"
-          icon={<PlayCircleOutlined />}
-          onClick={onPreviewMetric}
-          loading={trialBusy}
-          block
-        >
-          试跑当前指标
-        </Button>
+        <>
+          {/* #86：试跑是次级操作，不能比顶部「运行报告」更醒目 —— 改 ghost 不用 primary */}
+          <Button
+            size="small"
+            icon={<PlayCircleOutlined />}
+            onClick={onPreviewMetric}
+            loading={trialBusy}
+            block
+          >
+            试跑当前指标
+          </Button>
+          {/* #27：删除从面板头部（紧挨关闭 ×）挪到底部，离 × 远一点，避免手滑 */}
+          <Button
+            type="text"
+            size="small"
+            danger
+            aria-label="删除内容块"
+            icon={<DeleteOutlined />}
+            className="ins-delete-btn"
+            onClick={onDelete}
+          >
+            删除这个块
+          </Button>
+        </>
       }
     >
         <div className="ins-block-info">
@@ -262,7 +300,7 @@ export default function Inspector({
           <span className="ins-type">{block.type}</span>
         </div>
         <Group title="数据源" icon={<DownOutlined style={{ fontSize: 9 }} />}>
-          <Field label="指标">
+          <Field label="指标" required={block.type !== "text" && block.type !== "catalog"}>
             {/*
               有清单时给下拉，清单为空时必须退回可编辑输入框 ——
               否则 profile 里没有 metrics 的时候连手填都做不到，块就彻底绑不上指标。
@@ -288,6 +326,11 @@ export default function Inspector({
                 placeholder="metric id"
                 onChange={(e) => onUpdate({ metric: e.target.value })}
               />
+            )}
+            {/* #22：指标空着时直接把后果说出来，而不是让块在画布上默默空着。
+                text / catalog 本来就不需要指标（文字块靠正文），不报这条。 */}
+            {block.type !== "text" && block.type !== "catalog" && !String(block.metric ?? "").trim() && (
+              <div className="ins-required-hint">还没选指标，这个块现在是空的。</div>
             )}
           </Field>
           {(isChart || isTable) && groupEditor}
