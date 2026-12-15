@@ -3276,21 +3276,31 @@ body {
 }
 
 .right-panel-tab:hover:not(:disabled) {
-  /* #86：hover 加深阴影不改颜色（DESIGN.md） */
-  background: var(--surface-sunken);
-  color: var(--ink-primary);
+  /* #86：hover 加深阴影不改颜色（DESIGN.md）；
+     #81（第四次）：hover 只做轻微反馈——极淡底色 + 文字略深，
+     选中态要比 hover 更明确，不能反过来。 */
+  background: var(--hairline-soft);
+  color: var(--ink-secondary);
 }
 
 .right-panel-tab.active {
-  /* #81（第二次）：右栏竖排标签按钮的选中态「只变色、不加框」——
-     DESIGN.md「主色 1.5px 边 + 外扩光环」的选中态只适用于画布中被选中的内容块，
-     不适用于右栏这类竖排标签按钮。参照未选中同栏按钮的形态：小图标 + 竖排文字、
-     无外框、无底色块；选中只把图标和文字换成主色，按钮大小/内边距不变。 */
+  /* #81（第四次）：选中态——主色文字 + 淡主色底，用色彩不用描边（不套画布块的「1.5px 边 + 光环」）。
+     与 hover 叠加时仍是这一份样式（选中优先），不产生第三种样子。 */
+  background: var(--primary-soft);
   color: var(--primary-deep);
 }
 
-/* #81（第三次）：面板在、但里面没有内容（如属性面板没选中块）→ 激活态降为普通墨色 */
-.right-panel-tab.active.muted {
+/* #81（第四次）：选中态 hover 也不偏移——叠加后不要出现第三种样子 */
+.right-panel-tab.active:hover:not(:disabled) {
+  background: var(--primary-soft);
+  color: var(--primary-deep);
+}
+
+/* #81（第三次）：面板在、但里面没有内容（如属性面板没选中块）→ 激活态降为普通墨色；
+   #81（第四次）：降级态也不能带主色淡底，否则看起来还是「有内容」的强调 */
+.right-panel-tab.active.muted,
+.right-panel-tab.active.muted:hover:not(:disabled) {
+  background: transparent;
   color: var(--ink-secondary);
 }
 
@@ -3303,20 +3313,32 @@ body {
   opacity: 0.85;
 }
 
-.empty-rail-main {
-  padding: 6px 0;
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
+/* #81（第四次）：窄轨上「属性」主入口与「对话」次入口统一成一枚同宽同高的按钮块：
+   都是 34px 宽，内边距、图标槽、竖排文字字号一致，水平居中。
+   hover 只做极淡底色，选中态用主色文字 + 主色淡底，比 hover 更明确；
+   两者叠加时不出现第三种样式（is-active 优先）。 */
+.empty-rail-main,
+.empty-rail-btn {
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 14px;
-  width: 100%;
+  justify-content: flex-start;
+  gap: 6px;
+  width: 34px;
+  padding: 8px 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-tertiary);
+  font-family: inherit;
+  cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease;
+}
+
+.empty-rail-main {
+  font-size: 10.5px;
+  line-height: 1;
 }
 
 .empty-rail-entries {
@@ -3330,40 +3352,36 @@ body {
 }
 
 .empty-rail-btn {
-  display: inline-flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 3px;
-  width: 28px;
-  padding: 6px 0;
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--ink-tertiary);
-  cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease;
+  font-size: 10.5px;
+  line-height: 1;
 }
 
-/* #86：hover 加深阴影不改颜色；#81 第二次：选中态只变色、不加框（见 .right-panel-tab.active） */
+/* #81（第四次）：hover 只做轻微反馈（极淡底色），选中态用主色淡底 + 主色文字，
+   比 hover 更明确。 */
 .empty-rail-main:hover,
 .empty-rail-btn:hover {
-  background: var(--surface-sunken);
-  color: var(--ink-primary);
+  background: var(--hairline-soft);
+  color: var(--ink-secondary);
 }
 .empty-rail-main.is-active,
-.empty-rail-btn.is-active {
-  /* #81（第二次）：只变色不加框 —— 去掉 font-weight 变化，避免切换选中时文字宽高跳动 */
+.empty-rail-btn.is-active,
+.empty-rail-main.is-active:hover,
+.empty-rail-btn.is-active:hover {
+  background: var(--primary-soft);
   color: var(--primary-deep);
 }
 
-/*
- * 按钮里的竖排文字比主入口略小一号：它是次级入口，
- * 不该和主入口的「属性」一样重。
- */
 .empty-rail-btn .ins-empty-text {
   font-size: 10.5px;
   letter-spacing: 0.12em;
+}
+
+/* #81（第四次）：窄轨两个入口的图标一律同尺寸 —— 之前「属性」13px、「对话」12px，
+   加上字号差，两枚按钮高度差 3px（65 vs 51 / 61 vs 58）。统一图标槽后两者等高。 */
+.empty-rail-main .anticon,
+.empty-rail-btn .anticon {
+  font-size: 13px;
+  line-height: 1;
 }
 
 /*

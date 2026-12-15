@@ -80,21 +80,21 @@ export function RightPanelEmpty({
       {entries && entries.length > 0 && (
         <div className="empty-rail-entries">
           {entries.map((e) => (
-            <Tooltip key={e.key} title={e.label} placement="left">
-              <button
-                type="button"
-                className={"empty-rail-btn" + (activeKey === e.key ? " is-active" : "")}
-                aria-label={e.label}
-                aria-current={activeKey === e.key ? "true" : undefined}
-                onClick={(ev) => {
-                  ev.stopPropagation();
-                  e.onClick();
-                }}
-              >
-                {e.icon}
-                <span className="ins-empty-text">{e.label}</span>
-              </button>
-            </Tooltip>
+            /* #117：按钮本身已有竖排文字标签，不再套 Tooltip —— 气泡只是把同一句话重复一遍，还挡住画布 */
+            <button
+              key={e.key}
+              type="button"
+              className={"empty-rail-btn" + (activeKey === e.key ? " is-active" : "")}
+              aria-label={e.label}
+              aria-current={activeKey === e.key ? "true" : undefined}
+              onClick={(ev) => {
+                ev.stopPropagation();
+                e.onClick();
+              }}
+            >
+              {e.icon}
+              <span className="ins-empty-text">{e.label}</span>
+            </button>
           ))}
         </div>
       )}
