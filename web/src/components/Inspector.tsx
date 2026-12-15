@@ -122,6 +122,8 @@ export default function Inspector({
       <RightPanel
         tabs={rightTabs}
         activeTab={rightActiveTab}
+        /* #81（第三次）：没选中块 → 属性面板里没有内容，激活态不给「有选中内容」的强调 */
+        mutedActive
         onTabChange={onRightTabChange}
         onClose={onClose}
       >

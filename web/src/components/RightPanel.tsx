@@ -32,6 +32,12 @@ export interface RightPanelProps {
   tabs?: RightPanelTab[];
   /** 当前激活的 tab key */
   activeTab?: string;
+  /**
+   * #81（第三次）：当前标签是「有内容的当前标签」还是「只是当前标签」。
+   * true 时激活态降为普通墨色（不点主色）—— 属性面板没选中块时里面没有内容，
+   * 不该给出「有选中内容」那种强调态。
+   */
+  mutedActive?: boolean;
   /** 切换 tab */
   onTabChange?: (key: string) => void;
   footer?: React.ReactNode;
@@ -101,6 +107,7 @@ export function RightPanel({
   actions,
   tabs,
   activeTab,
+  mutedActive,
   onTabChange,
   footer,
   children,
@@ -119,7 +126,7 @@ export function RightPanel({
                   role="tab"
                   aria-selected={active}
                   disabled={disabled}
-                  className={"right-panel-tab" + (active ? " active" : "")}
+                  className={"right-panel-tab" + (active ? " active" : "") + (active && mutedActive ? " muted" : "")}
                   onClick={() => onTabChange?.(tab.key)}
                 >
                   {tab.icon}
