@@ -1,7 +1,8 @@
+import { agentDir } from "./isolation.mjs";
 import { blockPatchProblem } from "./block-patch.mjs";
 import { replyTracker, verifiedReply } from "./turn-outcome.mjs";
 import { registeredTools, turnPolicy, stageLabels } from "./turn-policy.mjs";
-import { MODEL_SELECTION_PROTOCOL, ModelSelectionError, resolveModel } from "./model-selection.mjs";
+import { MODEL_SELECTION_PROTOCOL, ModelSelectionError, resolveModel, createModelRuntime, checkModel } from "./model-selection.mjs";
 import { catalogPage, CatalogQueryError } from "./catalog-query.mjs";
 import { randomBytes } from "node:crypto";
 import { draftViewLines } from "./context-view.mjs";
@@ -15,8 +16,7 @@ import { designPrompt, extendPlan } from "./plan-extension.mjs";
 import {
   createAgentSession,
   DefaultResourceLoader,
-  getAgentDir,
-  ModelRuntime,
+  SettingsManager,
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
 /*
@@ -427,12 +427,9 @@ function endpointUnreachable(message) {
 }
 
 const PORT = Number(process.env.PI_SIDECAR_PORT || 8791);
-const MODEL_PROVIDER = process.env.PI_SIDECAR_PROVIDER || "magpie";
-const MODEL_ID = process.env.PI_SIDECAR_MODEL || "opencode-go/deepseek-v4.1-flash";
-
 const THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 function resolveThinkingLevel(body) {
-  const raw = String(body.thinkingLevel || process.env.PI_SIDECAR_THINKING || "").trim().toLowerCase();
+  const raw = String(body.thinkingLevel || "").trim().toLowerCase();
   return THINKING_LEVELS.has(raw) ? raw : undefined;
 }
 
@@ -2174,14 +2171,8 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
  * 会话
  * ------------------------------------------------------------------ */
 
-let modelRuntimePromise = null;
-async function getModelRuntime() {
-  if (!modelRuntimePromise) modelRuntimePromise = ModelRuntime.create();
-  return modelRuntimePromise;
-}
-
 function restoreConversation(history, model) {
-  const manager = SessionManager.inMemory();
+  const manager = SessionManager.inMemory(agentDir);
   const timestamp = Date.now();
   let restored = 0;
   for (const item of Array.isArray(history) ? history.slice(-32) : []) {
@@ -2214,9 +2205,14 @@ async function createSession(conversationId, resolved, thinkingLevel, modelRunti
   };
   const draftOpRef = { emit: null };
 
+  const settingsManager = SettingsManager.inMemory();
   const resourceLoader = new DefaultResourceLoader({
-    cwd: process.cwd(),
-    agentDir: getAgentDir(),
+    cwd: agentDir,
+    agentDir,
+    settingsManager,
+    noThemes: true,
+    systemPrompt: "",
+    appendSystemPrompt: [],
     noExtensions: true,
     noSkills: true,
     noPromptTemplates: true,
@@ -2228,6 +2224,10 @@ async function createSession(conversationId, resolved, thinkingLevel, modelRunti
   const allowedTools = registeredTools;
   const { manager, restored } = restoreConversation(history, model);
   const { session } = await createAgentSession({
+    cwd: agentDir,
+    agentDir,
+    settingsManager,
+    thinkingLevel: "off",
     modelRuntime,
     model,
     sessionManager: manager,
@@ -2252,11 +2252,12 @@ async function createSession(conversationId, resolved, thinkingLevel, modelRunti
     lastUsed: Date.now(),
     conversationId,
     modelKey: resolved.key,
-    provider: resolved.provider,
+    api: resolved.api,
+    modelRuntime,
     /* 实际用的思考等级；Pi 可能按模型能力钳过，读回来的是真实值 */
     defaultThinking,
     requestedThinking: thinkingLevel,
-    thinkingLevel: session.thinkingLevel ?? null,
+    thinkingLevel: thinkingLevel ? session.thinkingLevel : null,
   };
   return entry;
 }
@@ -2293,26 +2294,14 @@ function discard(entry, cancel = false) {
 }
 
 async function getOrCreate(conversationId, resolved, thinkingLevel, signal, scope, history) {
-  const runtime = await getModelRuntime();
-  signal.throwIfAborted();
-  const model = runtime.getModel(resolved.provider, resolved.modelId);
-  if (!model) {
-    throw new ModelSelectionError("Pi 未找到指定的对话模型。请在系统配置中填写已注册的对话模型标识，或在 Pi 配置模型后重启对话服务。没有改用其他模型。");
-  }
   const existing = sessions.get(conversationId);
-  if (existing && existing.scope !== scope) discard(existing);
-  if (existing && existing.scope === scope) {
-    const changing = existing.modelKey !== resolved.key || existing.provider !== resolved.provider;
-    if (changing) {
-      await existing.session.setModel(model, { persist: false });
-      existing.modelKey = resolved.key;
-      existing.provider = resolved.provider;
-      existing.defaultThinking = existing.session.thinkingLevel;
-    }
-    if (changing || existing.requestedThinking !== thinkingLevel) {
+  if (existing && existing.scope === scope && existing.modelKey === resolved.key && existing.api === resolved.api) {
+    await existing.modelRuntime.setRuntimeApiKey("dat", resolved.token);
+    signal.throwIfAborted();
+    if (existing.requestedThinking !== thinkingLevel) {
       existing.session.setThinkingLevel(thinkingLevel ?? existing.defaultThinking, { persist: false });
       existing.requestedThinking = thinkingLevel;
-      existing.thinkingLevel = existing.session.thinkingLevel ?? null;
+      existing.thinkingLevel = thinkingLevel ? existing.session.thinkingLevel : null;
     }
     existing.lastUsed = Date.now();
     revived.delete(conversationId);
@@ -2320,6 +2309,9 @@ async function getOrCreate(conversationId, resolved, thinkingLevel, signal, scop
     existing.restored = 0;
     return existing;
   }
+  if (existing) discard(existing);
+  const { runtime, model } = await createModelRuntime(resolved, API_BASE);
+  signal.throwIfAborted();
   const entry = await createSession(conversationId, resolved, thinkingLevel, runtime, model, history);
   entry.scope = scope;
   // 创建本身不能取消，迟到的结果不能覆盖下一轮的会话。
@@ -2514,14 +2506,22 @@ const server = http.createServer(async (req, res) => {
     send(res, 200, {
       ok: true,
       sessions: sessions.size,
-      // `model` 是请求不带模型时用的默认值；`models` 是各会话**实际**在用的。
-      // 名字容易读混，但改字段名会破坏既有调用方，这里靠注释说清。
-      model: `${MODEL_PROVIDER}/${MODEL_ID}`,
+      model: null,
       models: live.map((e) => e.modelKey).filter(Boolean),
       fallbacks: [],
       modelSelectionProtocol: MODEL_SELECTION_PROTOCOL,
       strictModelSelection: true,
     });
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/check-model") {
+    try {
+      const body = JSON.parse(await readBody(req));
+      send(res, 200, await checkModel(body, API_BASE));
+    } catch (error) {
+      send(res, 400, { error: error instanceof ModelSelectionError ? error.message : "AI 对话连接失败，请检查模型服务。" });
+    }
     return;
   }
 
@@ -2592,7 +2592,7 @@ const server = http.createServer(async (req, res) => {
     if (res.destroyed) return;
     const mode = body.context?.planMode ? "design" : body.profile ? "edit" : "chat";
     console.info("[pi-sidecar] turn request=%s turn=%s phase=start mode=%s requested_model=%s thinking=%s",
-      requestId, turnId, mode, logToken(body.model, "sidecar-default"), logToken(body.thinkingLevel, "default"));
+      requestId, turnId, mode, logToken(body.model, "missing"), logToken(body.thinkingLevel, "default"));
     if (busy.has(conversationId)) {
       send(res, 409, {
         error: "上一轮还在收尾（可能刚点过停止），等它停下来再发。通常一两秒内就好",
@@ -2637,7 +2637,7 @@ const server = http.createServer(async (req, res) => {
 
     try {
       entry = await Promise.race([
-        getOrCreate(conversationId, resolveModel(body, MODEL_PROVIDER, MODEL_ID), resolveThinkingLevel(body), signal, String(body.profile ?? ""), body.history),
+        getOrCreate(conversationId, resolveModel(body), resolveThinkingLevel(body), signal, String(body.profile ?? ""), body.history),
         stopped,
       ]);
       signal.throwIfAborted();
@@ -2836,7 +2836,7 @@ const server = http.createServer(async (req, res) => {
         (last?.role === "assistant" && ["error", "aborted"].includes(last.stopReason))
       ) {
         if (!control.aborted && last?.stopReason === "error" && endpointUnreachable(last.errorMessage)) {
-          throw new Error("对话模型服务不可达，请检查 Pi 中的服务地址和运行状态。");
+          throw new Error("AI 对话连接失败，请检查系统配置中的模型服务和对话服务状态。");
         }
         throw new Error("模型调用出错或已中止");
       }
@@ -2846,7 +2846,7 @@ const server = http.createServer(async (req, res) => {
         toolsUsed,
         toolSteps,
         notices,
-        model: entry.modelKey ?? `${MODEL_PROVIDER}/${MODEL_ID}`,
+        model: entry.modelKey,
         thinking_level: entry.thinkingLevel,
         ...(entry.restored ? { restoredTurns: entry.restored } : {}),
         settled: control.ended,
@@ -2884,8 +2884,8 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       const error = entry && endpointUnreachable(e.message)
-        ? "对话模型服务不可达，请检查 Pi 中的服务地址和运行状态。"
-        : entry ? `模型调用失败: ${e.message}` : `创建会话失败: ${e.message}`;
+        ? "AI 对话连接失败，请检查系统配置中的模型服务和对话服务状态。"
+        : entry ? "模型调用失败，请在系统配置中测试模型连接并核对工具调用支持。" : "无法建立 AI 会话，请在系统配置中测试模型连接。";
       if (res.headersSent) {
         // 超时后只允许这条错误记录收尾，不再转发 SDK 事件。
         res.end(JSON.stringify({ error, toolsUsed, errorCode: code }) + "\n");
@@ -2933,5 +2933,5 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, "127.0.0.1", () => {
-  console.log(`[pi-sidecar] listening on 127.0.0.1:${server.address().port} model=${MODEL_PROVIDER}/${MODEL_ID}`);
+  console.log(`[pi-sidecar] listening on 127.0.0.1:${server.address().port} model=DAT`);
 });

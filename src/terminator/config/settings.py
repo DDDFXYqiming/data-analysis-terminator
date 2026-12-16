@@ -26,8 +26,7 @@ class Settings(BaseSettings):
     es_verify_certs: bool = Field(default=True, alias="ES_VERIFY_CERTS")
 
     llm_base_url: str | None = Field(default=None, alias="LLM_BASE_URL")
-    llm_model: str = Field(default="mimo-v2.5", alias="LLM_MODEL")
-    pi_chat_model: str | None = Field(default=None, alias="PI_CHAT_MODEL")
+    llm_model: str = Field(default="", alias="LLM_MODEL")
     llm_api_key: str | None = Field(default=None, alias="LLM_API_KEY")
     llm_protocol: str = Field(default="openai-chat", alias="LLM_PROTOCOL")
     llm_auth_type: str = Field(default="bearer", alias="LLM_AUTH_TYPE")
@@ -82,6 +81,32 @@ def env_changes(values: dict[str, object]) -> dict[str, str]:
     return changes
 
 
+def validate_model_connection(settings: Settings) -> None:
+    from urllib.parse import urlsplit
+
+    url = settings.llm_base_url or ""
+    if url:
+        try:
+            parsed = urlsplit(url)
+            port = parsed.port
+        except ValueError:
+            raise ValueError("请检查模型地址和端口") from None
+        if (
+            parsed.scheme not in {"https", "http"} or not parsed.hostname
+            or parsed.username is not None or parsed.password is not None
+            or parsed.query or parsed.fragment or any(ch.isspace() for ch in url)
+        ):
+            raise ValueError("请填写模型服务的 HTTP 或 HTTPS 地址，密钥请单独填写")
+        if port == 0:
+            raise ValueError("模型服务地址的端口无效")
+    if settings.llm_protocol not in {"openai-chat", "openai-responses", "anthropic-messages"}:
+        raise ValueError("请选择 OpenAI Chat、OpenAI Responses 或 Anthropic Messages 接口")
+    if settings.llm_auth_type not in {"", "bearer", "x-server-param"}:
+        raise ValueError("鉴权方式支持 bearer 或 x-server-param")
+    if settings.llm_model and (not settings.llm_model.strip() or any(ch in settings.llm_model for ch in "\r\n\0")):
+        raise ValueError("请填入模型服务提供的完整模型名")
+
+
 def _check_destinations(
     current: Settings, candidate: Settings, changes: dict[str, str], saved: dict[str, str | None],
 ) -> None:
@@ -91,6 +116,17 @@ def _check_destinations(
     for key, effective in (("ES_URL", candidate.es_url), ("LLM_BASE_URL", candidate.llm_base_url)):
         if key in changes and endpoint(changes[key]) != endpoint(effective):
             raise ValueError(f"{key} 由进程环境变量覆盖，请先核对启动配置")
+    for key, effective in (
+        ("LLM_MODEL", candidate.llm_model),
+        ("LLM_PROTOCOL", candidate.llm_protocol),
+        ("LLM_AUTH_TYPE", candidate.llm_auth_type),
+        ("LLM_REASONING_EFFORT", candidate.llm_reasoning_effort or ""),
+        ("LLM_TIMEOUT_SECONDS", str(candidate.llm_timeout_seconds)),
+    ):
+        if key in changes and changes[key] != effective:
+            raise ValueError(f"{key} 由进程环境变量覆盖，请先核对启动配置")
+    if any(k.startswith("LLM_") for k in changes):
+        validate_model_connection(candidate)
     if "LLM_API_KEY" in changes:
         if changes["LLM_API_KEY"] != (candidate.llm_api_key or ""):
             raise ValueError("模型密钥由进程环境变量覆盖，请先核对启动配置")

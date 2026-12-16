@@ -95,13 +95,13 @@ const BOTTOM_THRESHOLD = 80;
 function ReplyMeta({ message }: { message: ChatMessage }) {
   const outcome = replyStatus(message);
   const warnings = replyWarnings(message);
-  if (!message.thinkingLevel && !warnings.length && !outcome) return null;
+  if (!message.model && !message.thinkingLevel && !warnings.length && !outcome) return null;
   return (
     <div className="chat-msg-meta">
       {outcome && <span className="chat-msg-outcome">{outcome}</span>}
-      {message.thinkingLevel && (
-        <span className="chat-msg-meta-tag" title={message.model ? `Pi · ${message.model}` : "Pi 会话"}>
-          {message.thinkingLevel === "off" ? "思考已关闭" : `思考档位 · ${message.thinkingLevel}`}
+      {(message.model || message.thinkingLevel) && (
+        <span className="chat-msg-meta-tag" title={message.model ? `对话模型 · ${message.model}` : "AI 对话"}>
+          {!message.thinkingLevel ? "模型默认档位" : message.thinkingLevel === "off" ? "思考已关闭" : `思考档位 · ${message.thinkingLevel}`}
         </span>
       )}
       {warnings.map(text => (

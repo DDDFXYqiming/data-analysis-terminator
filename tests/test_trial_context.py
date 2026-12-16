@@ -30,8 +30,12 @@ def editor(tmp_path, monkeypatch):
     monkeypatch.setattr(api, "PROFILES_DIR", tmp_path)
     monkeypatch.setattr(chat_history, "CHAT_DIR", tmp_path / "chats")
     monkeypatch.setattr(trial_context, "_trials", OrderedDict())
-    live = settings.Settings(_env_file=None, ES_INDEX="default_loans", ES_URL="http://localhost:9200")
+    live = settings.Settings(_env_file=None, ES_INDEX="default_loans", ES_URL="http://localhost:9200",
+                             LLM_BASE_URL="https://test.invalid/v1", LLM_MODEL="name", LLM_API_KEY="stub")
     monkeypatch.setattr(settings, "get_settings", lambda: live)
+    monkeypatch.setattr(httpx, "get", lambda *a, **k: httpx.Response(200, json={
+        "strictModelSelection": True, "modelSelectionProtocol": 3,
+    }))
     seen = []
 
     def preview(profile, metric, **kwargs):

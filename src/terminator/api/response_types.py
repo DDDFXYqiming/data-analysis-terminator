@@ -287,7 +287,8 @@ class ConnectionTest(TypedDict):
     """数据源和模型服务的独立连接测试结果。"""
 
     ok: bool
-    kind: Literal["es", "model"]
+    kind: Literal["es", "model", "models"]
+    models: NotRequired[list[str]]
     message: str
     latency_ms: NotRequired[int]
 

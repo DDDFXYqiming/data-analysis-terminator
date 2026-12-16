@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,9 +17,8 @@ test("真实 Pi 请求限定本轮工具：历史只读、并发 409、拒绝编
   let resume;
   const firstRequest = new Promise(resolve => { started = resolve; });
   const gate = new Promise(resolve => { resume = resolve; });
-  // 只连接临时目录内声明的本地模型和模拟历史接口，绝不生成或保存报告。
   const fixture = createServer(async (req, res) => {
-    if (req.url !== "/v1/chat/completions") {
+    if (req.url !== "/internal/model/v1/chat/completions") {
       backend.push([req.method, req.url]);
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ entries: [], chapters: [] }));
@@ -61,16 +60,12 @@ test("真实 Pi 请求限定本轮工具：历史只读、并发 409、拒绝编
   fixture.listen(0, "127.0.0.1");
   await once(fixture, "listening");
   const api = "http://127.0.0.1:" + fixture.address().port;
-  await writeFile(join(dir, "models.json"), JSON.stringify({ providers: { magpie: {
-    baseUrl: api + "/v1", api: "openai-completions", apiKey: "fixture-only",
-    models: [{ id: "test-tools", name: "Local", input: ["text"], contextWindow: 100000, maxTokens: 1024 }],
-  } } }));
   child = spawn(process.execPath, [fileURLToPath(new URL("../server.mjs", import.meta.url))], {
     cwd: dir, stdio: ["ignore", "pipe", "inherit"], windowsHide: true,
     env: {
       PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: dir, USERPROFILE: dir,
       PI_CODING_AGENT_DIR: dir, PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1",
-      PI_SIDECAR_API: api, PI_SIDECAR_MODEL: "test-tools", PI_SIDECAR_PORT: "0",
+      PI_SIDECAR_API: api, PI_SIDECAR_MODEL: "unrelated", PI_SIDECAR_PORT: "0",
     },
   });
   let url;
@@ -84,7 +79,10 @@ test("真实 Pi 请求限定本轮工具：历史只读、并发 409、拒绝编
   assert.ok(url);
   const ask = (path, context) => fetch(url + path, {
     signal: t.signal, method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ conversationId: "tools", text: "测试请求", profile: "library", context }),
+    body: JSON.stringify({
+      model: "test-tools", protocol: "openai-chat", modelToken: "t".repeat(43),
+      conversationId: "tools", text: "测试请求", profile: "library", context,
+    }),
   });
   const first = ask("/chat/stream", { draftChapters: [] });
   // 等待模型收到第一轮后再发请求，不靠 sleep 猜测两轮是否重叠。

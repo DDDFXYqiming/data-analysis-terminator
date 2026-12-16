@@ -1270,7 +1270,9 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "es" | "model";
+            kind: "es" | "model" | "models";
+            /** Models */
+            models?: string[];
             /** Message */
             message: string;
             /** Latency Ms */
@@ -2398,6 +2400,12 @@ export interface components {
             LLM_BASE_URL?: string | null;
             /** Llm Model */
             LLM_MODEL?: string | null;
+            /** Llm Protocol */
+            LLM_PROTOCOL?: string | null;
+            /** Llm Auth Type */
+            LLM_AUTH_TYPE?: string | null;
+            /** Llm Reasoning Effort */
+            LLM_REASONING_EFFORT?: string | null;
             /** Llm Timeout Seconds */
             LLM_TIMEOUT_SECONDS?: number | null;
             /** Llm Api Key */

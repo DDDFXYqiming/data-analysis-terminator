@@ -1,6 +1,6 @@
 # DAT 报告服务接入规范
 
-**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.29　｜　适用版本 v1.6.176　｜　2026-12-16　｜　[下载 Word 版](integration.docx)
+**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.30　｜　适用版本 v1.6.178　｜　2026-12-16　｜　[下载 Word 版](integration.docx)
 
 ## 文档变更记录
 
@@ -36,6 +36,7 @@
 | 28 | 补充表下来源、统计期、筛选口径、补充说明与列注，不新增 HTTP 操作 | V1.27 | 2026-12-16 | DAT 项目组 |
 | 29 | 补充 AI 工具阶段、台账草稿快照、回执范围与短引用校验，不新增 HTTP 操作 | V1.28 | 2026-12-16 | DAT 项目组 |
 | 30 | 新增本地文件分析、数据版本与通用聚合参数，沿用原有 HTTP 操作 | V1.29 | 2026-12-16 | DAT 项目组 |
+| 31 | 报告和 AI 对话共用模型设置，增加可用模型列表与双路连接测试 | V1.30 | 2026-12-16 | DAT 项目组 |
 
 **目录**　[1 概述](#1-概述) · [2 接入流程](#2-接入流程) · [3 报告交付](#3-报告交付) · [4 数据和档案](#4-数据和档案) · [5 指标和台账](#5-指标和台账) · [6 对话](#6-对话) · [7 运维接口](#7-运维接口) · [8 异常处理与验收](#8-异常处理与验收)
 
@@ -703,13 +704,13 @@ curl -fsS -F 'file=@sales.xlsx' \
 }
 ```
 
-`PI_CHAT_MODEL` 指定 Pi 已注册的完整模型标识，格式为 `服务商/模型ID`，模型 ID 中的斜杠原样保留，不绑定特定网关。设置了 `LLM_BASE_URL` 时必须单独指定对话模型。未配置这两项时采用显式填写的 `LLM_MODEL` 或对话服务默认模型。指定模型不可用时停止请求，不切换到默认模型或其他服务商。报告地址和密钥不会转交给 Pi。
+报告生成和 AI 对话共用 `LLM_BASE_URL`、`LLM_MODEL`、`LLM_API_KEY`、`LLM_PROTOCOL` 和 `LLM_AUTH_TYPE`。按服务商提供的原名填写模型名，可包含斜杠。旧的 `PI_CHAT_MODEL` 和用户 Pi 配置不参与选模。缺少地址、模型名或密钥时，对话返回 400。
 
-显式指定对话模型时，DAT 在发送消息前读取对话服务的 `GET /health`，要求 `modelSelectionProtocol` 为 `2` 且 `strictModelSelection` 为 `true`。旧版、协议不兼容或无法确认能力的对话服务返回 503，消息不发送，也不写入对话历史。兼容服务按请求中的完整模型标识选择服务商和模型，响应的 `model` 返回相同的完整标识。同一会话切换模型从下一轮生效，思考档位继续按 `thinking_level` 核对。
+DAT 发送前检查 `GET /health`。对话服务须返回 `modelSelectionProtocol=3` 和 `strictModelSelection=true`。协议不兼容时返回 503，不发送消息、不写对话历史。对话服务仅取得本轮临时授权，真实密钥由 DAT API 使用。授权在请求结束或超时时失效。响应的 `model` 为所选模型名，失败时不自动换模型。
 
 用户的 `text` 保持原文。`context` 中的 `referenceLabel`、`metricReference`、`moduleReference` 及草稿、回执和获准引用的试跑摘要只作为本轮系统背景。切换模型或思考档位后，仍在使用的同一会话保留历史。
 
-通过设置接口修改 `LLM_REASONING_EFFORT` 时，`off` 表示请求关闭思考，空字符串表示采用对话服务默认值。其他可选值为 `minimal`、`low`、`medium`、`high`、`xhigh` 和 `max`。同一模型从下一轮起使用新档位。请以响应中的 `thinking_level` 核对 Pi 会话采用的档位，供应商是否执行还取决于模型支持。
+`LLM_REASONING_EFFORT` 为 `off` 时请求关闭思考。其他档位包括 `minimal`、`low`、`medium`、`high`、`xhigh` 和 `max`。留空采用默认行为。可用 `thinking_level` 核对对话档位，实际能力由模型服务决定。更新配置后下一轮对话和新报告使用新设置。
 
 正式操作由用户审阅。Pi 的 `request_operation` 只发核对请求，不接触确认凭据。`POST /api/operations/review` 接收 `requestId`（32 位小写十六进制）、`profile`、`revision` 和 `kind`。从最新档案详情或对应编辑接口取版本。生成报告用 `generate`，正文覆盖用 `body` 并提供 `parts`，台账替换用 `ledgers` 并提供完整的 `ledgers` 对象。
 
@@ -837,9 +838,9 @@ context.draftReceipts 最多传 30 条相关操作回执。每条含 id、kind�
 | `GET /api/health` | 无 | `ok`、`version`、`repo`（服务端路径）、`profiles`（档案目录是否存在）。另行确认数据源和模型可用性 |
 | `GET /api/settings` | 无 | `settings` 为配置项，`groups` 为分组，`effective` 反映部分运行值。敏感项只用脱敏提示 |
 | `PUT /api/settings` | `{"settings":{"LLM_TIMEOUT_SECONDS":"120"}}` | 管理端写入并触发重载，返回 `ok`、`written`（数量）、`applied`（提交的键名）。调用后读回实际生效值 |
-| `POST /api/settings/test-connection` | `kind` 为 `es` 或 `model`，可传 `settings` 临时覆盖配置 | 返回 `ok`、`kind`、`message`，成功时含 `latency_ms`。`es` 检查端口可达性，`model` 实际发起一次请求。测试不写盘 |
+| `POST /api/settings/test-connection` | `kind` 可选 `es`、`model` 或 `models`。`settings` 临时覆盖配置，不写盘 | 返回 `ok`、`kind`、`message`。`es` 探测端口。`models` 返回模型名列表 `models`。`model` 测试报告连接，附 `checkChat=true` 时另测带工具定义的流式对话。成功时返回 `latency_ms` |
 
-只读写 `groups` 列出的选项。更换或测试模型地址时，若已有密钥，请同时提供新地址的密钥。设置值须为单行文本，不能引用环境变量。进程环境覆盖提交的地址或密钥时，API 拒绝保存。Elasticsearch 已启用账号密码时，请在部署端一并更换地址和凭据。
+只读写 `groups` 列出的选项。已有密钥时，更换或测试其他模型地址须同时提供新密钥。设置值须为单行文本，不能引用环境变量。进程环境覆盖所提交的模型设置或数据源地址时，API 拒绝保存。Elasticsearch 已启用账号密码时，请在部署端一并更换地址和凭据。
 
 ## 8 异常处理与验收
 

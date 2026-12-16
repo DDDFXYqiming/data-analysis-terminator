@@ -25,10 +25,10 @@ def test_chat_and_stream_record_the_same_final_metadata(tmp_path, monkeypatch):
     from terminator.config import settings
 
     monkeypatch.setattr(chat_history, "CHAT_DIR", tmp_path)
-    live = settings.Settings(_env_file=None, LLM_BASE_URL="", PI_CHAT_MODEL="local/requested")
+    live = settings.Settings(_env_file=None, LLM_BASE_URL="https://test.invalid/v1", LLM_MODEL="local/requested", LLM_API_KEY="stub")
     monkeypatch.setattr(settings, "get_settings", lambda: live)
     monkeypatch.setattr(httpx, "get", lambda *a, **k: httpx.Response(200, json={
-        "strictModelSelection": True, "modelSelectionProtocol": 2,
+        "strictModelSelection": True, "modelSelectionProtocol": 3,
     }))
     recovered = {"kind": "retry", "state": "recovered", "attempt": 1}
     compacted = {"kind": "compact", "state": "done", "reason": "threshold", "willRetry": False}

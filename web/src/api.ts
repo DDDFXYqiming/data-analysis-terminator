@@ -505,19 +505,20 @@ export function saveSettings(
 
 export interface ConnectionTestResult {
   ok: boolean;
-  kind: "es" | "model";
+  kind: "es" | "model" | "models";
+  models?: string[];
   message: string;
   latency_ms?: number;
 }
 
 export function testConnection(
-  kind: "es" | "model",
+  kind: ConnectionTestResult["kind"],
   settings: Record<string, string>
 ): Promise<ConnectionTestResult> {
   return jsonFetch("/api/settings/test-connection", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ kind, settings }),
+    body: JSON.stringify({ kind, settings, checkChat: kind === "model" }),
   });
 }
 

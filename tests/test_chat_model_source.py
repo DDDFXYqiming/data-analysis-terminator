@@ -43,13 +43,14 @@ def test_chat_forwards_current_model_and_timeout(client, monkeypatch):
                 "status_code": 200,
                 "json": staticmethod(lambda: {
                     "strictModelSelection": True,
-                    "modelSelectionProtocol": 2,
+                    "modelSelectionProtocol": 3,
                 }),
             }
         )(),
     )
 
-    real = settings_module.get_settings()
+    real = settings_module.Settings(_env_file=None, LLM_BASE_URL="https://fake.invalid/v1",
+                                    LLM_MODEL="chat", LLM_API_KEY="stub")
     monkeypatch.setattr(
         settings_module,
         "get_settings",
@@ -96,13 +97,14 @@ def test_chat_timeout_follows_settings(client, monkeypatch):
                 "status_code": 200,
                 "json": staticmethod(lambda: {
                     "strictModelSelection": True,
-                    "modelSelectionProtocol": 2,
+                    "modelSelectionProtocol": 3,
                 }),
             }
         )(),
     )
 
-    real = settings_module.get_settings()
+    real = settings_module.Settings(_env_file=None, LLM_BASE_URL="https://fake.invalid/v1",
+                                    LLM_MODEL="chat", LLM_API_KEY="stub")
     monkeypatch.setattr(
         settings_module, "get_settings", lambda: real.model_copy(update={"llm_timeout_seconds": 45})
     )
@@ -150,13 +152,14 @@ def test_chat_forwards_thinking_level(client, monkeypatch):
                 "status_code": 200,
                 "json": staticmethod(lambda: {
                     "strictModelSelection": True,
-                    "modelSelectionProtocol": 2,
+                    "modelSelectionProtocol": 3,
                 }),
             }
         )(),
     )
 
-    real = settings_module.get_settings()
+    real = settings_module.Settings(_env_file=None, LLM_BASE_URL="https://fake.invalid/v1",
+                                    LLM_MODEL="chat", LLM_API_KEY="stub")
     monkeypatch.setattr(
         settings_module,
         "get_settings",

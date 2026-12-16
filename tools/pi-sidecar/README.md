@@ -4,37 +4,13 @@
 
 ## 配置对话模型
 
-需要 Node.js 22.19 或更高版本，以及支持工具调用的模型。DAT 的 API 传入模型 ID 和推理档位。Pi 从自己的配置读取服务地址和凭据，两者可以使用同一模型服务。
+报告和 AI 对话共用 DAT「系统配置 → 模型服务」中的地址、模型名、鉴权、密钥和思考档位。可在项目 `.env` 配置同一组 `LLM_*` 选项，见[运行配置](../../docs/interfaces.md#4-模型与提示词)。服务商返回的模型名原样填写，包括其中的斜杠。对话需要模型支持流式输出和工具调用。
 
-如果 Pi 已在 `magpie` 下配置了可用模型，直接使用它的 `id`。首次配置时，打开用户目录下的 `~/.pi/agent/models.json`。如果设置了 `PI_CODING_AGENT_DIR`，则使用该目录下的 `models.json`。文件已存在时，合并需要的条目，保留原有配置。
-
-下面以兼容 OpenAI Chat Completions 的服务为例。`magpie` 是 DAT 查找模型时使用的提供方名称。将 `baseUrl` 和 `your-model-id` 换成服务商提供的地址和模型 ID。
-
-```json
-{
-  "providers": {
-    "magpie": {
-      "baseUrl": "https://api.example.com/v1",
-      "api": "openai-completions",
-      "apiKey": "$DAT_CHAT_API_KEY",
-      "models": [{ "id": "your-model-id", "input": ["text", "image"] }]
-    }
-  }
-}
-```
-
-在启动本服务的终端设置环境变量 `DAT_CHAT_API_KEY`。例如在 Bash 中执行以下命令后输入密钥，按回车确认。请勿将真实密钥写入仓库。
-
-```bash
-read -rsp 'API Key > ' DAT_CHAT_API_KEY
-export DAT_CHAT_API_KEY
-```
-
-在 DAT 的 **系统配置 → 问答模型** 中保存同一个 `LLM_MODEL`。如果模型 ID 自带斜杠，保留完整 ID，无需额外加上 `magpie/`。其他协议和参数见 [Pi 模型配置](https://docs.pi.dev/latest/models-configuration)。
+升级后，旧的 `PI_CHAT_MODEL`、`PI_SIDECAR_PROVIDER`、`PI_SIDECAR_MODEL` 与 `PI_SIDECAR_THINKING` 不再参与选模。无需读写用户的 Pi 目录。若原先只在 Pi 配置过模型，请在 DAT 填写地址、模型名和密钥。点击「查看可用模型」读取服务提供的模型列表。服务不提供列表时可直接输入名称。
 
 ## 启动和检查
 
-在仓库根目录执行以下命令。运行环境需要能访问已配置的 Pi 模型。首次使用或依赖锁文件更新后执行 `npm ci`，平时在服务目录运行 `node server.mjs` 即可。
+使用 Node.js 22.19 或更高版本。在仓库根目录执行以下命令。首次运行或更新锁文件后执行 `npm ci`，日常可跳过安装。
 
 ```bash
 cd tools/pi-sidecar
@@ -42,24 +18,21 @@ npm ci
 node server.mjs
 ```
 
-服务默认监听 `127.0.0.1:8791`。FastAPI 通过 `PI_SIDECAR_URL` 连接它。访问 `GET /health` 可查看会话数量、默认模型、活跃会话的实际模型。
+升级时同步重启 DAT API 和对话服务。「测试报告与对话」会分别进行一次报告请求和一次带工具定义的流式请求，不写入对话历史，不会真的执行工具。修改设置后点「保存」，下一轮生效。
 
 | 环境变量 | 默认值 | 用途 |
 | --- | --- | --- |
-| `PI_SIDECAR_PORT` | `8791` | 监听端口 |
-| `PI_SIDECAR_API` | `http://127.0.0.1:8010` | 工具访问的 DAT API |
-| `PI_SIDECAR_PROVIDER` | `magpie` | 未指定模型时使用的提供方 |
-| `PI_SIDECAR_MODEL` | `opencode-go/deepseek-v4.1-flash` | 默认模型标识 |
-| `PI_SIDECAR_THINKING` | 继承 Pi 设置 | 请求未指定 `thinkingLevel` 时使用的推理档位 |
-| `PI_SIDECAR_TTL` | `1800000` | 空闲会话保留时间，毫秒 |
-| `PI_SIDECAR_TIMEOUT` | `90000` | 单轮对话超时，毫秒 |
-| `PI_SIDECAR_ABORT_SETTLE` | `3000` | 取消后等待会话停止的时间，毫秒 |
+| `PI_SIDECAR_PORT` | `8791` | 在 `127.0.0.1` 监听 |
+| `PI_SIDECAR_API` | `http://127.0.0.1:8010` | 对话工具与模型请求回到本次 DAT API 的地址 |
+| `PI_SIDECAR_TTL` | `1800000` | 会话空闲保留时间，毫秒 |
+| `PI_SIDECAR_TIMEOUT` | `90000` | 未提供单轮超时时的毫秒数 |
+| `PI_SIDECAR_ABORT_SETTLE` | `3000` | 取消后等待会话停止的毫秒数 |
 
-在 **系统配置 → 模型服务 → Pi 对话模型** 填写 Pi 已注册的完整模型标识（`PI_CHAT_MODEL`），格式为 `服务商/模型ID`，模型 ID 中的斜杠原样保留。报告模型地址与凭据不会交给 Pi。填写了 `LLM_BASE_URL` 时必须单独指定对话模型。没有填写地址和对话模型时，依次读取显式配置的 `LLM_MODEL` 或对话服务默认值。找不到指定模型会停止请求并提示修改配置，不会改用默认模型或其他服务商。
+DAT API 使用 `PI_SIDECAR_URL` 定位对话服务，默认 `http://127.0.0.1:8791`。每个 API 进程与一个对话服务配对，修改默认端口时要同时核对往返地址。回调必须到达签发本轮授权的同一个 API 进程，勿把回调随机分配给多个进程。
 
-新版 DAT API 会在发送消息前读取 `/health`，确认对话服务支持严格选模。`modelSelectionProtocol` 为 `2` 且 `strictModelSelection` 为 `true` 才会发送指定模型；旧版或协议不兼容的对话服务会返回 503，消息不会发送，也不会记入对话历史。更新 DAT 后需要重启正在运行的对话服务。
+`GET /health` 的 `modelSelectionProtocol` 应为 `3`，`strictModelSelection` 为 `true`。`models` 是活跃会话实际选用的模型，`model` 为 `null`，没有独立默认模型。旧版服务在提交消息前即被拦截。
 
-保存后，已有会话在下一轮切换模型和思考档位，保留对话历史。`LLM_REASONING_EFFORT=off` 请求关闭思考，留空使用默认档位。回复返回实际的 `model` 和 `thinking_level`。更改 Pi 注册表后需重新启动对话服务。
+服务按会话在内存中创建模型和凭据。每轮凭短时授权调用 DAT 的内部接口，由 DAT 按该轮配置访问模型。真实密钥保留在 API 进程内，授权在本轮结束或超时后失效。服务地址或密钥变化时不需要重启，使用新模型时从已完成的对话恢复历史。服务不可用时不切换到其他模型。
 
 `POST /chat` 返回 JSON，`POST /chat/stream` 返回逐行 JSON。两者都要求非空的 `conversationId` 和 `text`，同一会话已有请求在执行时返回 409。切换用户或档案时请更换会话标识。
 

@@ -1,47 +1,42 @@
 from __future__ import annotations
 
 import importlib
-import json
-import subprocess
-from pathlib import Path
+import pytest
 
 
-def test_provider_and_nested_model_id_are_preserved():
-    root = Path(__file__).resolve().parents[1] / "tools" / "pi-sidecar"
-    script = """
-import { resolveModel } from './model-selection.mjs';
-const selected = resolveModel({model:'private-gateway/team/group/deepseek'}, 'magpie', 'default/model');
-const fallback = resolveModel({}, 'local-provider', 'family/default');
-console.log(JSON.stringify({selected, fallback}));
-"""
-    raw = subprocess.check_output(["node", "--input-type=module", "-e", script], cwd=root, text=True)
-    result = json.loads(raw)
-    assert result["selected"] == {
-        "provider": "private-gateway",
-        "modelId": "team/group/deepseek",
-        "key": "private-gateway/team/group/deepseek",
-    }
-    assert result["fallback"] == {
-        "provider": "local-provider",
-        "modelId": "family/default",
-        "key": "local-provider/family/default",
-    }
+@pytest.mark.parametrize("name", ["deepseek", "group/deepseek", "private-gateway/team/group/deepseek"])
+def test_dat_model_is_the_only_source(monkeypatch, tmp_path, name):
+    from terminator import chat_history
+    from terminator.config import settings
+    import httpx
 
+    monkeypatch.setenv("PI_CHAT_MODEL", "user/unrelated")
+    monkeypatch.setattr(chat_history, "CHAT_DIR", tmp_path)
+    live = settings.Settings(_env_file=None, LLM_BASE_URL="https://example.invalid/v1",
+                             LLM_MODEL=name, LLM_API_KEY="private-credential")
+    monkeypatch.setattr(settings, "get_settings", lambda: live)
+    monkeypatch.setattr(httpx, "get", lambda *a, **k: httpx.Response(200, json={
+        "strictModelSelection": True, "modelSelectionProtocol": 3,
+    }))
+    seen = []
 
-def test_bare_requested_model_is_rejected_without_fallback():
-    root = Path(__file__).resolve().parents[1] / "tools" / "pi-sidecar"
-    script = """
-import { ModelSelectionError, resolveModel } from './model-selection.mjs';
-try {
-  resolveModel({model:'deepseek'});
-  console.log(JSON.stringify({rejected:false}));
-} catch (error) {
-  console.log(JSON.stringify({rejected:error instanceof ModelSelectionError, message:error.message}));
-}
-"""
-    result = json.loads(subprocess.check_output(["node", "--input-type=module", "-e", script], cwd=root, text=True))
-    assert result["rejected"] is True
-    assert "没有改用其他模型" in result["message"]
+    def sidecar(url, *, json, **kwargs):
+        seen.append(dict(json))
+        return httpx.Response(200, json={"content": "ok", "model": name})
+
+    monkeypatch.setattr(httpx, "post", sidecar)
+    client, app = _client_and_module()
+    response = client.post("/api/chat", json={"conversationId": "new", "text": "hello"})
+    assert response.status_code == 200 and response.json()["model"] == name
+    request, = seen
+    assert request["model"] == name and request["protocol"] == "openai-chat"
+    assert "private-credential" not in repr(request) and "example.invalid" not in repr(request)
+    assert request["modelToken"] not in response.text
+    assert request["modelToken"] not in client.get("/api/chat/history?conversationId=new").text
+    assert client.post("/internal/model/v1/chat/completions", headers={
+        "authorization": "Bearer " + request["modelToken"],
+    }, json={"model": name, "stream": True}).status_code == 403
+    assert "PI_CHAT_MODEL" not in client.get("/api/settings").text
 
 
 def _client_and_module():
@@ -56,11 +51,12 @@ def test_old_sidecar_is_blocked_before_message_or_history(monkeypatch):
     from terminator.config import settings as settings_module
 
     client, _ = _client_and_module()
-    real = settings_module.get_settings()
+    real = settings_module.Settings(_env_file=None, LLM_BASE_URL="https://example.invalid/v1",
+                                    LLM_MODEL="bare-id", LLM_API_KEY="stub")
     monkeypatch.setattr(
         settings_module,
         "get_settings",
-        lambda: real.model_copy(update={"pi_chat_model": "demo-provider/group/demo-model", "llm_base_url": ""}),
+        lambda: real,
     )
     monkeypatch.setattr(
         httpx,
@@ -68,7 +64,7 @@ def test_old_sidecar_is_blocked_before_message_or_history(monkeypatch):
         lambda url, timeout=None: type(
             "OldHealth", (), {
                 "status_code": 200,
-                "json": staticmethod(lambda: {"ok": True, "model": "legacy/model", "fallbacks": []}),
+                "json": staticmethod(lambda: {"ok": True, "strictModelSelection": True, "modelSelectionProtocol": 2}),
             }
         )(),
     )
@@ -89,11 +85,12 @@ def test_old_sidecar_is_blocked_for_stream(monkeypatch):
     from terminator.config import settings as settings_module
 
     client, _ = _client_and_module()
-    real = settings_module.get_settings()
+    real = settings_module.Settings(_env_file=None, LLM_BASE_URL="https://example.invalid/v1",
+                                    LLM_MODEL="bare-id", LLM_API_KEY="stub")
     monkeypatch.setattr(
         settings_module,
         "get_settings",
-        lambda: real.model_copy(update={"pi_chat_model": "demo-provider/group/demo-model", "llm_base_url": ""}),
+        lambda: real,
     )
     monkeypatch.setattr(
         httpx,
