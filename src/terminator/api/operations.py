@@ -17,6 +17,8 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from terminator.api.import_archive import ArchiveStore
 from terminator.config.profile import read_profile
+from terminator.data import dataset
+from terminator.data.source import local
 from terminator.config.settings import get_settings
 
 log = logging.getLogger("terminator.api")
@@ -116,7 +118,12 @@ def impact_of(spec: Spec, target: Path) -> list[str]:
     render = cfg.get("render") or {}
     lines = [f"档案　{report.get('title') or spec.profile}（{spec.profile}）"]
     if isinstance(spec, (Generate, ImportRows)):
-        lines.append(f"索引　{data.get('es_index') or get_settings().es_index}")
+        if local(data):
+            active = dataset.versions(target, data)
+            last = f"v{active[0].version} · {active[0].rows} 行" if active else "首次导入"
+            lines.append(f"本地数据集　{data['dataset_id']}（{last}）")
+        else:
+            lines.append(f"索引　{data.get('es_index') or get_settings().es_index}")
     if isinstance(spec, Generate):
         lines.append("统计月份　" + str(data.get("target_month") or "不限定"))
         lines.append("按已保存配置生成一份新报告，可能调用模型并产生费用。")
@@ -124,6 +131,9 @@ def impact_of(spec: Spec, target: Path) -> list[str]:
         lines += [f"文件　{spec.filename}", f"文件摘要　{spec.sha256[:12]}",
                   f"列映射　采用 {sum(bool(v) for v in spec.mapping.values())} 列，忽略 {sum(not v for v in spec.mapping.values())} 列",
                   "将重建索引并替换原有记录，请先确认已有备份。" if spec.recreate else "保留其他记录，按当前档案的记录标识写入或更新。"]
+        if local(data):
+            lines[-1] = ("替换全部明细，原版本保留。" if spec.recreate
+                         else "按明细行追加，保留原版本。重复批次或重复行标识会被拒绝。")
     if isinstance(spec, SaveLedgers):
         old = set(render.get("ledgers") or {})
         lines.append(f"台账　由 {len(old)} 份更新为 {len(spec.ledgers)} 份")

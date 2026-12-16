@@ -31,6 +31,8 @@ local/
 *.parquet
 *.ndjson
 *.db
+*.duckdb
+*.duckdb.wal
 *.doc
 *.ppt*
 *.tsbuildinfo

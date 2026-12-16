@@ -527,7 +527,9 @@ function App() {
       onOk: open,
     });
   };
-  const [importOpen, setImportOpen] = useState(false);
+  const [importDialog, setImportDialog] = useState<{ file?: File } | null>(null);
+  const importOpen = !!importDialog;
+  const setImportOpen = (open: boolean, file?: File) => setImportDialog(open ? { file } : null);
 
   const profileMenu = useRef<HTMLButtonElement | HTMLAnchorElement>(null);
   const renameInput = useRef<InputRef>(null);
@@ -989,12 +991,15 @@ function App() {
     });
   };
 
-  const handleProfileCreated = (name: string) => {
+  const handleProfileCreated = (name: string, file?: File) => {
     setNewProfileOpen(false);
     setGuide(name);
     message.success(`已创建档案 ${name}`);
     fetchProfiles().then(({ profiles }) => setProfiles(profiles)).catch(() => message.warning("未能刷新档案列表"));
     openProfile(name);
+    if (file) {
+      setImportOpen(true, file);
+    }
   };
 
   const submitRename = async () => {
@@ -1298,7 +1303,7 @@ function App() {
         } as React.CSSProperties}
       >
         {view === "catalog" && (
-          <Catalog onQuote={quoteCatalog} modules={modules} profile={profile} definitions={metricDefs}
+          <Catalog local={!!source.dataset} onQuote={quoteCatalog} modules={modules} profile={profile} definitions={metricDefs}
             status={moduleStatus} onRetry={retryModules} fields={fields}
             title={profileTitle} sections={catalogSections} onCreate={openCreator} />
         )}
@@ -1528,6 +1533,12 @@ function App() {
               <header className="canvas-head">
                 <div className="canvas-eyebrow">
                   {preview?.title && <span>{preview.title}</span>}
+                  {source.dataset && previewMode !== "mock" && <span className="dataset-version"
+                    title={`本地数据集 ${source.dataset.datasetId} · ${source.dataset.rowCount} 行`}>
+                    {previewMode === "real" && preview?.dataset && preview.dataset.version !== source.dataset.version
+                      ? `画布 v${preview.dataset.version} · 最新 v${source.dataset.version}，请重新取数`
+                      : source.dataset.version ? `本地数据 v${source.dataset.version} · ${source.dataset.rowCount} 行` : "本地文件 · 待导入"}
+                  </span>}
                   <MockNotice preview={preview} samples={hasSamples} refreshing={refreshing}
                     mode={previewMode} error={previewError} feedback={refreshFeedback}
                     stale={previewStale} lastSuccessAt={lastRealSuccessAt} onRefresh={refreshPreview} />
@@ -1880,7 +1891,7 @@ function App() {
           {candidateIssue.retry && <Button onClick={candidateIssue.retry}>重试</Button>}
         </Modal>
       ) : (
-        <MetricCreator key={profile} profile={profile} profileLabel={profileTitle}
+        <MetricCreator local={!!source.dataset} key={profile} profile={profile} profileLabel={profileTitle}
           initialModule={metricModule} modules={modules} poolFields={poolFields} metrics={profileMetrics}
           onClose={() => setMetricModule(null)} onCreated={refreshCreatedMetric} />
       ))}
@@ -1894,7 +1905,13 @@ function App() {
       {importOpen && profile && (
         <ImportDataModal
           profile={profile}
+          initialFile={importDialog?.file}
           onClose={() => setImportOpen(false)}
+          onPreview={() => {
+            setImportOpen(false);
+            setEditorTab("body");
+            void handleRefreshPreview(true);
+          }}
           onImported={() => {
             setImportVersion(v => v + 1);
             invalidateRealPreview();

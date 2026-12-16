@@ -127,7 +127,7 @@ export interface paths {
         put?: never;
         /**
          * Import Profile Data
-         * @description 导入 Excel / CSV（100 MiB）或包含 XLSX、CSV 的 ZIP（256 MiB）。仅本次映射，默认合并更新。
+         * @description 按当前方案导入 Excel、CSV 或 ZIP。本地默认追加，替换也保留以前的版本。
          */
         post: operations["import_profile_data_api_profiles__name__import_post"];
         delete?: never;
@@ -955,6 +955,63 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AnalysisSetup */
+        AnalysisSetup: {
+            /** Amount Field */
+            amount_field?: string | null;
+            /**
+             * Amount Label
+             * @default 合计
+             */
+            amount_label: string;
+            /**
+             * Unit
+             * @default
+             */
+            unit: string;
+            /** Distinct Field */
+            distinct_field?: string | null;
+            /**
+             * Distinct Label
+             * @default 去重数
+             */
+            distinct_label: string;
+            /** Time Field */
+            time_field?: string | null;
+            /** Group Label */
+            group_label?: string | null;
+            /**
+             * Timezone
+             * @default +08:00
+             */
+            timezone: string;
+            /** Filters */
+            filters?: components["schemas"]["Condition"][];
+            /** Identity Fields */
+            identity_fields?: string[];
+        };
+        /** AnalysisSpec */
+        AnalysisSpec: {
+            /**
+             * Dataset
+             * @default current
+             * @constant
+             */
+            dataset: "current";
+            /** Timezone */
+            timezone?: string | null;
+            /** Dimensions */
+            dimensions?: components["schemas"]["Dimension"][];
+            /** Measures */
+            measures: components["schemas"]["Measure"][];
+            /** Filters */
+            filters?: components["schemas"]["Condition"][];
+            period?: components["schemas"]["Period"] | null;
+            /** Sort */
+            sort?: components["schemas"]["Sort"][];
+            /** Limit */
+            limit?: number | null;
+        };
         /** ArchiveFile */
         ArchiveFile: {
             /** Name */
@@ -1190,6 +1247,18 @@ export interface components {
                 [key: string]: string;
             };
         };
+        /** Condition */
+        Condition: {
+            /** Field */
+            field: string;
+            /**
+             * Op
+             * @enum {string}
+             */
+            op: "eq" | "ne" | "in" | "gt" | "gte" | "lt" | "lte" | "is_null" | "not_null";
+            /** Value */
+            value?: string | number | boolean | (string | number | boolean)[] | null;
+        };
         /**
          * ConnectionTest
          * @description 数据源和模型服务的独立连接测试结果。
@@ -1207,11 +1276,9 @@ export interface components {
             /** Latency Ms */
             latency_ms?: number;
         };
-        /**
-         * DataImported
-         * @description 把选好字段的 Excel/CSV 真正导进 ES 之后返回的统计。
-         */
+        /** DataImported */
         DataImported: {
+            dataset?: components["schemas"]["DatasetVersion"];
             /** Ok */
             ok: boolean;
             /** Filename */
@@ -1233,6 +1300,50 @@ export interface components {
             /** Fieldsrecognized */
             fieldsRecognized?: string[];
             archive?: components["schemas"]["ArchiveSummary"];
+        };
+        /** DatasetState */
+        DatasetState: {
+            /** Datasetid */
+            datasetId: string;
+            /** Version */
+            version: number;
+            /** Rowcount */
+            rowCount: number;
+            /** Createdat */
+            createdAt: string | null;
+            /** Writable */
+            writable: boolean;
+            /** Versions */
+            versions: components["schemas"]["DatasetVersion"][];
+        };
+        /** DatasetVersion */
+        DatasetVersion: {
+            /** Datasetid */
+            datasetId: string;
+            /** Version */
+            version: number;
+            /** Rowcount */
+            rowCount: number;
+            /** Createdat */
+            createdAt: string;
+            /** Imported */
+            imported: number;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "initial" | "append" | "replace";
+        };
+        /** Dimension */
+        Dimension: {
+            /** Key */
+            key: string;
+            /** Field */
+            field: string;
+            /** Label */
+            label?: string | null;
+            /** Grain */
+            grain?: ("day" | "week" | "month" | "quarter" | "year") | null;
         };
         /**
          * FieldImpact
@@ -1586,6 +1697,30 @@ export interface components {
             /** Count */
             count: number;
         };
+        /** Measure */
+        Measure: {
+            /** Key */
+            key: string;
+            /** Label */
+            label?: string | null;
+            /**
+             * Op
+             * @enum {string}
+             */
+            op: "count" | "sum" | "avg" | "distinct";
+            /** Field */
+            field?: string | null;
+            /**
+             * Precision
+             * @default 2
+             */
+            precision: number;
+            /**
+             * Unit
+             * @default
+             */
+            unit: string;
+        };
         /** MetricCreateRequest */
         MetricCreateRequest: {
             /** Id */
@@ -1596,6 +1731,7 @@ export interface components {
             params?: {
                 [key: string]: string | number | boolean | (string | number | boolean)[];
             };
+            analysis?: components["schemas"]["AnalysisSpec"] | null;
         };
         /** MetricCreated */
         MetricCreated: {
@@ -1687,6 +1823,12 @@ export interface components {
             params: components["schemas"]["ModuleParam"][];
             /** Output Fields */
             output_fields: string[];
+            /**
+             * Execution
+             * @default elasticsearch
+             * @enum {string}
+             */
+            execution: "portable" | "derived" | "elasticsearch";
             /** Output Shape */
             output_shape: string;
             /** Requires Llm */
@@ -1701,6 +1843,15 @@ export interface components {
         ModulesResponse: {
             /** Modules */
             modules: components["schemas"]["ModuleSchemaModel"][];
+        };
+        /** Period */
+        Period: {
+            /** Field */
+            field: string;
+            /** Start */
+            start?: string | null;
+            /** End */
+            end?: string | null;
         };
         /** PlanFinding */
         PlanFinding: {
@@ -1777,6 +1928,9 @@ export interface components {
             title?: string | null;
             /** Fields */
             fields?: components["schemas"]["PoolField"][] | null;
+            /** Engine */
+            engine?: ("duckdb" | "elasticsearch") | null;
+            analysis?: components["schemas"]["AnalysisSetup"] | null;
             /** Group Field */
             group_field?: string | null;
             /**
@@ -1812,6 +1966,7 @@ export interface components {
         };
         /** ProfileDetail */
         ProfileDetail: {
+            dataset?: components["schemas"]["DatasetState"];
             /** Revision */
             revision: string;
             /** Name */
@@ -2049,6 +2204,9 @@ export interface components {
             mock: boolean;
             /** Mock Reason */
             mock_reason?: string | null;
+            dataset?: components["schemas"]["DatasetState"] | null;
+            /** Sourcerevision */
+            sourceRevision?: string | null;
             /**
              * Title
              * @default
@@ -2312,8 +2470,25 @@ export interface components {
             /** Error */
             error?: string;
         };
+        /** Sort */
+        Sort: {
+            /** Key */
+            key: string;
+            /**
+             * Order
+             * @default asc
+             * @enum {string}
+             */
+            order: "asc" | "desc";
+        };
         /** SourceCheck */
         SourceCheck: {
+            /**
+             * Engine
+             * @enum {string}
+             */
+            engine?: "duckdb" | "elasticsearch";
+            dataset?: components["schemas"]["DatasetState"];
             /** Ok */
             ok: boolean;
             /** Profile */

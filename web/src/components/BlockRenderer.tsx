@@ -318,7 +318,7 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
         </thead>
         <tbody>
           {!rows.length && (
-            <tr><td colSpan={columns.length || 1}>{cfg.empty_text ?? "暂无数据。"}</td></tr>
+            <tr><td colSpan={columns.length || 1}>{block.metric && block.data == null ? "尚未取数" : cfg.empty_text ?? "暂无数据。"}</td></tr>
           )}
           {rows.map((row, ri) => (
             <tr key={ri}>
@@ -770,7 +770,7 @@ function ChartBlock({
               取数中…
               <HintIcon text="这个指标要跑一次真实模块，可能需要十几秒。" />
             </>
-          ) : shown.length ? (
+          ) : block.metric && block.data == null ? "尚未取数" : shown.length ? (
             `请检查 ${rowsKey} 的标签和数值字段：没有可绘制的数据。`
           ) : (
             `数据行 ${rowsKey} 暂无数据`

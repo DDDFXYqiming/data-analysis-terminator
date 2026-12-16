@@ -204,7 +204,13 @@ export function ProfilePlanReview({
     };
   }, [open, eligible, plan, metrics.length, retry]);
   const current = check?.plan === plan ? check : null;
-  const ready = eligible && !busy && !waiting && (!metrics.length || current?.result?.ok === true);
+  const [local, setLocal] = useState(false);
+  const unsupported = metrics.find(m => {
+    const kind = modules.find(item => item.name === m.module)?.execution;
+    return m.module !== "aggregate" && kind !== "portable" && !(kind === "derived" && m.inputs);
+  });
+  const localIssue = local && (!rows.length || !!unsupported);
+  const ready = !localIssue && eligible && !busy && !waiting && (!metrics.length || current?.result?.ok === true);
   const changeIdFrom = useRef(new WeakMap<Metric, string>());
 
   const change = (patch: Partial<ProfilePlan>) => {
@@ -324,7 +330,7 @@ export function ProfilePlanReview({
         title: identity.title,
         fields: fieldsOf(rows),
         metrics,
-      });
+      }, local ? "duckdb" : undefined);
       onCreated(identity.name);
     } catch (e) {
       // 不关窗、不重置：失败方案要能就地改完再试。
@@ -370,6 +376,13 @@ export function ProfilePlanReview({
                     <li key={i}><code>{item.where}</code> {item.hint}</li>)}</ul>} />}
           </div>
         )}
+        <div className="file-source" role="group" aria-label="创建时的数据来源">
+          <label><input type="radio" checked={!local} onChange={() => setLocal(false)} disabled={busy || !!created} />Elasticsearch</label>
+          <label><input type="radio" checked={local} onChange={() => setLocal(true)} disabled={busy || !!created} />本地文件分析</label>
+        </div>
+        {localIssue && <p className="plan-error" role="alert">{unsupported
+          ? `「${text(unsupported.module)}」无法在当前本地方案执行，请改用通用聚合或补全上游结果。`
+          : "本地文件分析需要先定义字段。"}</p>}
         <ProfileIdentityFields prefix="plan" identity={identity} disabled={busy || !!created} onChange={change} />
 
         <section className="plan-section">

@@ -9,7 +9,27 @@ from typing_extensions import NotRequired, TypedDict
 ProfileCreated = TypedDict("ProfileCreated", {"ok": bool, "name": str, "from": str | None})
 
 
+class DatasetVersion(TypedDict):
+    datasetId: str
+    version: int
+    rowCount: int
+    createdAt: str
+    imported: int
+    mode: Literal["initial", "append", "replace"]
+
+
+class DatasetState(TypedDict):
+    datasetId: str
+    version: int
+    rowCount: int
+    createdAt: str | None
+    writable: bool
+    versions: list[DatasetVersion]
+
+
 class SourceCheck(TypedDict):
+    engine: NotRequired[Literal["duckdb", "elasticsearch"]]
+    dataset: NotRequired[DatasetState]
     ok: bool
     profile: str
     index: str
@@ -80,6 +100,7 @@ class ProfileEditorContext(TypedDict):
 
 
 class ProfileDetail(TypedDict):
+    dataset: NotRequired[DatasetState]
     revision: str
     name: str
     parts: dict[str, dict[str, Any] | None]
@@ -152,7 +173,7 @@ class ArchiveSummary(TypedDict):
 
 
 class DataImported(TypedDict):
-    """把选好字段的 Excel/CSV 真正导进 ES 之后返回的统计。"""
+    dataset: NotRequired[DatasetVersion]
 
     ok: bool
     filename: str

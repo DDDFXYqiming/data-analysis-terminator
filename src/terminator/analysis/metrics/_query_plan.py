@@ -65,6 +65,8 @@ def build_metric_query_plan(
             continue
         defn = metric_defs[mid]
         mod = metric_module(defn.module)
+        if hasattr(mod, "build_analysis"):
+            raise ValueError("通用聚合请用 execute_metrics 执行，不能合并到旧版 ES 查询")
         query = mod.build_query(defn, context)
 
         if query is None or is_standalone(query):

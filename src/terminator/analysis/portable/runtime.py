@@ -1,0 +1,54 @@
+from __future__ import annotations
+
+import time
+from pathlib import Path
+from typing import Any
+
+from terminator.analysis.portable.query import Query
+from terminator.data import dataset
+from terminator.data.source import engine_of
+from terminator.logger import get_logger
+
+logger = get_logger()
+DERIVED = frozenset({"period_decomposition", "target_attainment", "direct_standardization", "region_flags"})
+
+
+def execution_kind(name: str, module: Any) -> str:
+    if callable(getattr(module, "build_analysis", None)):
+        return "portable"
+    return "derived" if name in DERIVED else "elasticsearch"
+
+
+def local_support(name: str, inputs: dict | None, module: Any) -> None:
+    kind = execution_kind(name, module)
+    if kind == "portable" or kind == "derived" and inputs:
+        return
+    if kind == "derived":
+        raise ValueError(f"模块「{name}」需要指定上游结果，当前方案使用本地文件。请先配置上游指标")
+    raise ValueError(f"模块「{name}」需要 Elasticsearch，当前方案使用本地文件。请改用通用聚合指标")
+
+
+def run(query: Query, mid: str, context: dict[str, Any]) -> dict[str, Any]:
+    engine = engine_of(context["data_profile"])
+    started = time.monotonic()
+    if engine == "duckdb":
+        from terminator.analysis.portable.duckdb import execute
+
+        snap = context["snapshot"]
+        result = execute(query, mid, snap)
+    else:
+        result = context["engine_session"].execute(query, mid)
+    logger.info("analysis metric=%s engine=%s version=%s matched=%d groups=%d returned=%d ms=%d",
+                mid, engine, result.get("version"), result["total"], result["groups"], len(result["items"]),
+                (time.monotonic() - started) * 1000)
+    return result
+
+
+def pin(context: dict[str, Any]) -> dict[str, Any]:
+    data = context.get("data_profile") or {}
+    if engine_of(data) != "duckdb":
+        return context
+    snapshot = context.get("snapshot") or dataset.current(Path(context["profile_path"]), data)
+    if snapshot.dataset != data.get("dataset_id"):
+        raise ValueError("当前数据集与分析版本不符，请重新运行")
+    return {**context, "snapshot": snapshot, "es": None}
