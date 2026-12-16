@@ -8,8 +8,9 @@ type Recipient = { id:string; label:string; kind:string; parent?:string };
 type Options = { title:string; period:string; ready:boolean; version?:number; reason?:string; roles:Role[]; recipients:Recipient[] };
 type Item = { id:string; role:string; recipient:string; recipientPath:string[]; formats:string[]; coverage:number; rows:number;
   problems:string[]; fileNames?:{name:string;format:string}[]; blocks:{ id:string; label:string; kind:string; headers:string[]; rows:string[][]; values:number[] }[] };
-type Review = { entries: Item[]; count:number; recipientCount:number; fileCount:number; blockers:number; message?:string; token?:string };
-type Result = { batch:string; files:{ name:string; format:string; recipient:string; role:string }[] };
+type Review = { entries: Item[]; count:number; recipientCount:number; fileCount:number; blockers:number; message?:string; token?:string; version?:number; period?:string;
+  basis?:Record<string,{field:string;op:string;value?:unknown}[]> };
+type Result = { batch:string; version:number; period:string; entries:{id:string;status:string;reason?:string}[]; files:{ name:string; format:string; recipient:string; role:string }[] };
 type Picks = { roles:string[]; scope:string[]; blocks:Record<string,string[]>; tone:Record<string,string>; formats:Record<string,string[]>; names:Record<string,string>; display:Record<string,string> };
 
 async function query<T>(url: string, method = "GET", body?: unknown): Promise<T> {
@@ -30,6 +31,7 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
   const [at,setAt]=useState("");
   const [working,setWorking]=useState(false);
   const [submitting,setSubmitting]=useState(false);
+  const [showConfirm,setShowConfirm]=useState(false);
   const [attempt,setAttempt]=useState(0);
   useEffect(()=>{
     let live=true;
@@ -56,6 +58,7 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
   const confirm=async ()=>{
     if(!current?.token||current.blockers||working||dirty||submitting||result)return;
     setSubmitting(true);setError("");
+    setShowConfirm(false);
     try {setResult(await query<Result>(path+"/confirm","POST",{token:current.token}));}
     catch(e){setError(humanError(e));setReview(undefined);}
     finally {setSubmitting(false);}
@@ -64,7 +67,7 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
     footer={[
       <Button key="back" onClick={onClose} disabled={submitting}>返回当前报告</Button>,
       <Button key="apply" type="primary" disabled={!current?.token||!!current?.blockers||working||dirty||!!result}
-        loading={submitting} onClick={()=>void confirm()}>确认生成 {current?.count??0} 份</Button>,
+        loading={submitting} onClick={()=>setShowConfirm(true)}>确认生成 {current?.count??0} 份</Button>,
     ]}>
     <h3>{options?.title??profile}</h3>
     <p>{options?.period??"读取期间…"} · {options?.ready ? "本地数据 v"+options.version+" 已就绪":"待就绪"}</p>
@@ -141,8 +144,23 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
         <p>只生成本地文件，不发送。每份文件按其获准范围重新核算。</p>
       </section>
     </div>}
+    <Modal title="确认本批范围" open={showConfirm} onCancel={()=>setShowConfirm(false)}
+      okText="锁定范围并生成" cancelText="返回清单" destroyOnHidden
+      onOk={()=>void confirm()} okButtonProps={{disabled:!current?.token || !!current?.blockers || working}}>
+      <p>{current?.period} · 数据版本 v{current?.version}</p>
+      <p>{current?.count} 份报告 · {current?.recipientCount} 个接收对象 · {current?.fileCount} 个文件</p>
+      <p>只生成文件，不会发送。数据、定义或权限变化时必须重新核对。</p>
+      <details><summary>核对每份范围与规则</summary>
+        <ul>{current?.entries.map(e=><li key={e.id}>{e.role} · {e.recipientPath.join(" / ")} · {e.coverage} 家门店</li>)}</ul>
+        {Object.entries(current?.basis??{}).map(([mid,terms])=><p key={mid}>{mid}：{terms.map(t=>
+          `${t.field} ${t.op}${t.value===undefined?"":" "+JSON.stringify(t.value)}`).join("；")}</p>)}
+      </details>
+    </Modal>
     {result&&<section aria-label="完成的批量文件">
-      <Alert type="success" title={`已生成 ${result.files.length} 个文件，未发送`} showIcon/>
+      <Alert type={result.entries.some(e=>e.status!=="done")?"warning":"success"}
+        title={`已生成 ${result.files.length} 个文件，未发送`} showIcon/>
+      <p>{result.period} · 已锁定数据版本 v{result.version}</p>
+      {result.entries.filter(x=>x.status!=="done").map(e=><p key={e.id} role="alert">{e.id} · {e.reason}</p>)}
       <ul>{result.files.map(f=><li key={f.name}>
         <a download href={path+"/"+result.batch+"/files/"+encodeURIComponent(f.name)}>{f.role} · {f.recipient} · {formats[f.format]}</a>
       </li>)}</ul>
