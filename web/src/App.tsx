@@ -134,6 +134,7 @@ function App() {
   /** 全屏视图：指标库是主工作台，不做弹窗 */
   const [view, setView] = useState<"editor" | "catalog">("editor");
   const [reference, setReference] = useState("auto");
+  const [chatDraftSeed, setChatDraftSeed] = useState({ text: "", nonce: 0 });
   const designing = reference === "plan";
   const previousReference = useRef("auto");
   const reportChat = useChat(profile);
@@ -634,8 +635,11 @@ function App() {
     setReference("auto");
     selectBlock(activeSec.section.id, index);
   };
-  const quoteCatalog = (value: string) => {
+  const quoteCatalog = (value: string, starter?: string) => {
     if (designing && designChat.busy) return;
+    if (starter && !chat.draft.current.text.trim()) {
+      setChatDraftSeed(current => ({ text: starter, nonce: current.nonce + 1 }));
+    }
     setReference(value);
     setView("editor");
     setEditorTab("body");
@@ -1716,6 +1720,7 @@ function App() {
               messages={chat.messages}
               key={chat.conversation}
               savedDraft={chat.draft}
+              draftSeed={chatDraftSeed}
               onSend={handleChatSend}
               onRetryTrial={(trialMessage) => {
                 const found = blockRefs.find(item => item.value === trialMessage.reference)

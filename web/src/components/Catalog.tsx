@@ -3,7 +3,8 @@ import { Alert, Button, Empty, Input, Radio, Spin, Tooltip } from "antd";
 import { CloseCircleOutlined, SearchOutlined } from "@ant-design/icons";
 import type { ModuleSchema, ParamSpec, Section } from "../types";
 import {
-  moduleRestriction,
+  moduleEntryNotes,
+  moduleStarter,
   requiredParam,
   usableModule,
   DISPLAY_LABELS,
@@ -175,7 +176,7 @@ export default function Catalog({
   title: string;
   fields: FieldDef[];
   sections: Section[];
-  onQuote: (value: string) => void;
+  onQuote: (value: string, starter?: string) => void;
   /** 当前 profile 名，仅用于说明「依赖引用来自哪份档案」；未选 profile 也能浏览 */
   profile?: string;
   /** 当前 profile 的指标定义，用于把模块模板依赖与实际引用分开显示 */
@@ -531,6 +532,8 @@ export default function Catalog({
                 const documented = m.params.filter(p => p.desc?.trim());
                 const usable = usableModule(m);
                 const label = aliasOf(m.name) || PURPOSE_LABELS[info.purpose];
+                const entryNotes = moduleEntryNotes(m);
+                const starter = moduleStarter(label);
                 const sentence = descriptions[m.name] && descriptions[m.name] !== label
                   ? descriptions[m.name]
                   : PURPOSE_HINTS[info.purpose];
@@ -573,18 +576,20 @@ export default function Catalog({
                         </span>
                       )}
                     </div>
+                    {entryNotes.length > 0 && (
+                      <div className="catalog-entry-notes" aria-label="使用方式">
+                        {entryNotes.map(note => <span key={note}>{note}</span>)}
+                      </div>
+                    )}
 
                     <div className="catalog-actions">
                       {usable ? (
                         <>
-                          <Button size="small" onClick={() => onQuote("module:" + m.name)}>引用到对话</Button>
+                          <Button className="catalog-quote-button" size="small" onClick={() => onQuote("module:" + m.name, starter)}>引用到对话</Button>
                           <Button size="small" type="primary" disabled={!profile} aria-label={`用它建指标 · ${label}`} onClick={() => onCreate(m.name)}>用它建指标</Button>
                         </>
                       ) : (
-                        <>
-                          <span className="catalog-limit">{moduleRestriction(m)}，当前仅支持从对话配置</span>
-                          <Button size="small" type="primary" onClick={() => onQuote("module:" + m.name)}>引用到对话</Button>
-                        </>
+                        <Button className="catalog-quote-button" size="small" onClick={() => onQuote("module:" + m.name, starter)}>引用到对话</Button>
                       )}
                     </div>
                     {open && (

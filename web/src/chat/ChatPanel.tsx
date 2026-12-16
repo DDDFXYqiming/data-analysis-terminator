@@ -30,6 +30,7 @@ interface Props {
   operation: "generate" | "import" | "save" | null;
   onOperation: (proceed: boolean) => void;
   savedDraft: React.RefObject<{ text: string; resuming: boolean }>;
+  draftSeed?: { text: string; nonce: number };
   onSend: (text: string, target?: string, resuming?: boolean, trialId?: string) => boolean;
   onRetryTrial?: (message: ChatMessage) => void;
   trial: { id: string; metric: string } | null;
@@ -92,7 +93,7 @@ const BOTTOM_THRESHOLD = 80;
 
 export function ChatPanel({
   messages,
-  savedDraft, operation, onOperation, queue, delivered, settled, notices = [], enqueue,
+  savedDraft, draftSeed, operation, onOperation, queue, delivered, settled, notices = [], enqueue,
   onSend, reference, options, onReference, invalidReference, designLabel, onDesign, onReturn, hasProfile,
   onRetryTrial,
   onReset,
@@ -120,6 +121,10 @@ export function ChatPanel({
     if (!text.trim()) savedDraft.current.resuming = false;
     setDraft(text);
   };
+  useEffect(() => {
+    if (!draftSeed?.nonce || savedDraft.current.text.trim()) return;
+    onDraftChange(draftSeed.text);
+  }, [draftSeed?.nonce]);
   const [queueBusy, setQueueBusy] = useState(false);
   const queueMessage = async (action: "steer" | "followUp" | "clear") => {
     if (queueBusy || !busy || settled) return;

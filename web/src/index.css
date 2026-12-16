@@ -5714,8 +5714,32 @@ body {
   justify-content: flex-end;
   padding: 0 14px 12px;
   margin-top: auto;
+  min-height: 40px;
 }
-.catalog-limit { margin-right: auto; color: var(--ink-secondary); font-size: 12px; line-height: 1.6; }
+.catalog-entry-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 0 14px 8px;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.catalog-quote-button.ant-btn {
+  height: 28px;
+  border-color: var(--hairline);
+  border-radius: 6px;
+  background: var(--canvas);
+  color: var(--ink);
+}
+.catalog-quote-button.ant-btn:hover,
+.catalog-quote-button.ant-btn:focus-visible {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+.catalog-quote-button.ant-btn:focus-visible {
+  box-shadow: 0 0 0 2px var(--primary-soft);
+}
 /* #173 展开态：用途段、输出示意，参数与依赖收起 */
 .catalog-purpose {
   margin: 0;
