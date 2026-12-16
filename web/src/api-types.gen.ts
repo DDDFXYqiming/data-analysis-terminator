@@ -1742,6 +1742,10 @@ export interface components {
                 [key: string]: string | number | boolean | (string | number | boolean)[];
             };
             analysis?: components["schemas"]["AnalysisSpec"] | null;
+            /** Inputs */
+            inputs?: {
+                [key: string]: string;
+            };
         };
         /** MetricCreated */
         MetricCreated: {

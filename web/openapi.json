@@ -4584,6 +4584,13 @@
                 "type": "null"
               }
             ]
+          },
+          "inputs": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Inputs"
           }
         },
         "additionalProperties": false,

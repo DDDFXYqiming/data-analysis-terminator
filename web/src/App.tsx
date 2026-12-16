@@ -1971,7 +1971,7 @@ function App() {
         </Modal>
       ) : (
         <MetricCreator local={!!source.dataset} key={profile} profile={profile} profileLabel={profileTitle}
-          initialModule={metricModule} modules={modules} poolFields={poolFields} metrics={profileMetrics}
+          initialModule={metricModule} modules={modules} poolFields={poolFields} metrics={profileMetrics} definitions={metricDefs}
           onClose={() => setMetricModule(null)} onCreated={refreshCreatedMetric} />
       ))}
       {newProfileOpen && (

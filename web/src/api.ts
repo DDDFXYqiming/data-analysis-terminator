@@ -539,11 +539,12 @@ export function createMetric(
   profile: string,
   id: string,
   module: string,
-  params: Record<string, unknown>
+  params: Record<string, unknown>,
+  inputs?: Record<string, string>
 ): Promise<Schemas["MetricCreated"]> {
   return jsonFetch(`/api/profiles/${encodeURIComponent(profile)}/metrics`, {
     method: "POST",
-    body: JSON.stringify(module === "aggregate" ? { id, module, analysis: params } : { id, module, params }),
+    body: JSON.stringify(module === "aggregate" ? { id, module, analysis: params } : { id, module, params, ...(inputs ? { inputs } : {}) }),
   });
 }
 

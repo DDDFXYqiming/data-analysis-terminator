@@ -35,6 +35,13 @@ def _check_inputs(metric_id, item, by_id, findings):
     if not isinstance(inputs, dict):
         return
     module = item["module"]
+    if module == "result_projection":
+        from terminator.analysis.metrics.standalone.result_projection import check_binding
+
+        try:
+            check_binding(item, by_id)
+        except ValueError as exc:
+            findings.append(_finding("input_type", metric_id, "inputs.source", str(exc)))
     if module in _FACT_CONSUMERS:
         if "facts" not in inputs:
             findings.append(_finding("missing_input", metric_id, "inputs.facts", "请选择 topic_facts 生成的上游指标"))
@@ -185,7 +192,7 @@ def validate_metric_plan(metrics, available_fields=None, field_types=None):
             try:
                 if inputs:
                     raise ValueError("通用聚合只能从当前数据集取数")
-                spec = AnalysisSpec.model_validate({k: v for k, v in item.items() if k not in {"id", "module", "inputs"}})
+                spec = AnalysisSpec.model_validate({k: v for k, v in item.items() if k not in {"id", "module", "inputs", "title", "desc"}})
                 if field_pool is not None and not spec.fields() <= field_pool:
                     raise ValueError("字段不在当前方案中：" + "、".join(sorted(spec.fields() - field_pool)))
                 if field_types:
