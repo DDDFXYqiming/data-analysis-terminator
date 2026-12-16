@@ -1,7 +1,7 @@
 import { shareSurface } from "../switchTemplateMode";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Alert, Button, Empty, Input, Radio, Spin, Tooltip } from "antd";
-import { CloseCircleOutlined, SearchOutlined } from "@ant-design/icons";
+import { Alert, Button, Empty, Input, Radio, Spin, Tooltip, message } from "antd";
+import { AppstoreOutlined, TableOutlined, CopyOutlined, CloseCircleOutlined, SearchOutlined } from "@ant-design/icons";
 import type { ModuleSchema, ParamSpec, Section } from "../types";
 import { matchesFieldType } from "../fieldTypes";
 import {
@@ -345,7 +345,16 @@ export default function Catalog({
   if (!modules.length) return <div className="catalog-page"><Empty description="当前服务没有可用模块" /></div>;
 
   return (
-    <div className="catalog-page" ref={pageRef}>
+    <div className="catalog-page" ref={pageRef} onKeyDown={event => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
+      if (expanded) {
+        pageRef.current?.querySelector<HTMLButtonElement>(".catalog-card.open .catalog-card-head")?.focus({ preventScroll: true });
+        toggle(expanded);
+      } else if (filtersOpen) {
+        setFiltersOpen(false);
+        pageRef.current?.querySelector<HTMLButtonElement>(".catalog-toolbar [aria-expanded]")?.focus();
+      }
+    }}>
       <div className="catalog-tasks">
         {tasks.map(([value, label, hint, Icon]) => (
           <button key={value} type="button" aria-pressed={purposes.includes(value)}
@@ -358,7 +367,7 @@ export default function Catalog({
         <Input
           allowClear
           prefix={<SearchOutlined />}
-          aria-label="搜索模块" placeholder="搜索用途、模块、档案字段或标题"
+          aria-label="搜索模块" placeholder="搜索用途、模块、字段或标题"
           value={q}
           onChange={(e) => setQ(e.target.value)}
           style={{ maxWidth: 380 }}
@@ -530,6 +539,8 @@ export default function Catalog({
               {items.map((info) => {
                 const m = info.schema;
                 const open = expanded === m.name;
+                const Icon = tasks.find(([purpose]) => purpose === info.purpose)?.[3] ??
+                  (info.purpose === "cross" ? TableOutlined : AppstoreOutlined);
                 const instances = refs.get(m.name) ?? [];
                 const documented = m.params.filter(p => p.desc?.trim());
                 const blocked = sourceRestriction(m, local);
@@ -544,12 +555,13 @@ export default function Catalog({
                 return (
                   <div className={"catalog-card" + (open ? " open" : "")} key={m.name} data-module={m.name}>
                     <button type="button" aria-expanded={open}
-                      className="catalog-card-head"
+                      className="catalog-card-head" aria-label={`${label} ${m.name}`}
                       onClick={event => shareSurface("module", event.currentTarget.parentElement!, () => toggle(m.name))}
                     >
+                      <Icon className="catalog-symbol" />
                       <span className="catalog-title">
                         <span className="catalog-alias">{label}</span>
-                        <code className="catalog-name">{m.name}</code>
+
                       </span>
                       <span className="catalog-badges">
                         {m.execution === "portable" && <span className="pill">本地文件 / ES</span>}
@@ -565,7 +577,7 @@ export default function Catalog({
                     {/* 卡片上直接写「能做什么」与「能出什么」，不用展开 */}
                     <p className="catalog-purpose">
                       {sentence}
-                      <HintIcon text={PURPOSE_HINTS[info.purpose]} placement="left" />
+
                     </p>
                     <div className="catalog-card-brief">
                       {info.forms.length > 0 ? (
@@ -598,6 +610,14 @@ export default function Catalog({
                     </div>
                     {open && (
                       <div className="catalog-detail">
+                        <div className="module-identifier">
+                          <code className="catalog-name">{m.name}</code>
+                          <Button type="text" size="small" icon={<CopyOutlined />} aria-label={`复制模块标识 ${m.name}`}
+                            onClick={async () => {
+                              try { await navigator.clipboard.writeText(m.name); message.success("已复制模块标识"); }
+                              catch { message.info("请选择旁边的标识手动复制"); }
+                            }} />
+                        </div>
                         <div className="catalog-sample" aria-label="输出示意">
                           <div className="catalog-sample-head">
                             <span className="catalog-sample-title">输出示意</span>

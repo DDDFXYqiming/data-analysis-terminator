@@ -83,7 +83,7 @@ import {
   type DraftOp,
 } from "./api";
 import FirstReport from "./components/FirstReport";
-import ReportsHome from "./components/ReportsHome";
+import ReportsHome, { recordVisit } from "./components/ReportsHome";
 import NewProfileModal from "./components/NewProfileModal";
 import ImportDataModal from "./components/ImportDataModal";
 import BlockPicker from "./components/BlockPicker";
@@ -102,7 +102,8 @@ import OutputSettings from "./components/OutputSettings";
 import Catalog from "./components/Catalog";
 import SettingsForm from "./components/SettingsForm";
 import { previewStatus } from "./previewStatus";
-import { MockNotice } from "./components/MockNotice";
+import { ReadingTools } from "./components/ReadingTools";
+import { FullscreenExitOutlined, FullscreenOutlined, LoadingOutlined } from "@ant-design/icons";
 
 /**
  * 每轮对话最多带多少条操作回执（issue #538）。
@@ -130,6 +131,9 @@ function App() {
     metricDefs, groupFields, poolFields, fields, applyProfileMetrics, applyProfileFields, switchProfile,
     mockPreview, setMockPreview, previewMode, previewError, previewStale, refreshFeedback, lastRealSuccessAt,
     invalidateRealPreview } = source;
+  const shelf = useRef({ search: "", scroll: 0 });
+  const [immersive, setImmersive] = useState(false);
+  const [floatingChat, setFloatingChat] = useState(false);
   const [home, setHome] = useState(!profile);
   const [guide, setGuide] = useState("");
   const [importVersion, setImportVersion] = useState(0);
@@ -141,6 +145,9 @@ function App() {
   /** 全屏视图：指标库是主工作台，不做弹窗 */
   const [view, setView] = useState<"editor" | "catalog">("editor");
   const [reference, setReference] = useState("auto");
+  useEffect(() => {
+    if (!home && profile && preview?.profile === profile) recordVisit(profile, "open");
+  }, [home, profile, preview?.profile]);
   const [chatDraftSeed, setChatDraftSeed] = useState({ text: "", nonce: 0 });
   const designing = reference === "plan";
   const previousReference = useRef("auto");
@@ -356,6 +363,7 @@ function App() {
         }
         saved.push(tabNames[key]);
       }
+      recordVisit(profile, "save");
       setSaveReceipt(true);
       if (andRun && live()) {
         setCheckAttempt(n => n + 1);
@@ -367,10 +375,6 @@ function App() {
       setSavingAll(false);
     }
   };
-  const { dataLabel, dataAction, dataNote, successLabel } = previewStatus({
-    previewMode, previewError, previewStale, lastRealSuccessAt, refreshing, refreshFeedback,
-  });
-  const dataTitle = [dataNote, previewError, `最近成功：${successLabel}`].filter(Boolean).join(" · ");
   const refreshPreview = !profile || loading || editingBusy || refreshing || regrouping || trialBusy ||
     Object.values(blockLoading).some(Boolean) ? undefined : () => handleRefreshPreview(true);
   const startChapter = () => {
@@ -562,7 +566,20 @@ function App() {
    */
   const renameInFlight = useRef(false);
 
+  const focusMode = immersive && bodyView && !manual && !home;
+  const floating = layout.right === "chat" && (floatingChat || focusMode);
   const paneWidth = usePaneWidth(layout.expanded);
+  useEffect(() => {
+    if (!focusMode) return;
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented && !layout.expanded &&
+        !document.querySelector(".ant-modal-wrap:not([style*='display: none']), .ant-dropdown:not(.ant-dropdown-hidden)")) {
+        setImmersive(false);
+      }
+    };
+    window.addEventListener("keydown", escape);
+    return () => window.removeEventListener("keydown", escape);
+  }, [focusMode, layout.expanded]);
   const showPane = (name: string) => {
     if (layout.right !== name) switchPane(paneWidth.canSideBySide, () => onRightTabChange(name));
   };
@@ -620,6 +637,10 @@ function App() {
   }, [loading, profile, preview?.profile, hasContent, runJob?.status]);
 
   const hasSamples = catalogSections.some(sec => sec.blocks.some(b => b.sample === true));
+  const { dataLabel, dataAction, dataNote, successLabel, samplePage, mixed } = previewStatus({
+    previewMode, previewError, previewStale, lastRealSuccessAt, refreshing, refreshFeedback, hasSamples,
+  });
+  const dataTitle = [dataNote, previewError, `最近成功：${successLabel}`].filter(Boolean).join(" · ");
   const needBlockRefs = layout.right === "chat" || chatBusy;
   const blockRefs = useMemo(() => !needBlockRefs ? [] : flatSections.flatMap((sec) =>
     blocksOf(sec.section).map((block, idx) => ({
@@ -1038,6 +1059,7 @@ function App() {
     setOutputSettingsSignal(0);
     if (next && layout.expanded && rightPane !== "chat") onRightTabChange("chat");
     else if (!layout.expanded && rightPane !== "inspector-empty") closePanel();
+    setImmersive(false);
     setManual(next);
   });
   const toggleTemplate = () => {
@@ -1090,7 +1112,7 @@ function App() {
   return (
     <div className="app-shell" data-mode={manual ? "edit" : "read"} inert={regrouping}>
       {home && (
-        <ReportsHome profiles={profiles} current={profile} status={source.listStatus}
+        <ReportsHome memory={shelf} profiles={profiles} current={profile} status={source.listStatus}
           unsaved={anyDirty || !!pendingChanges.length || !!ledgerProposal || chatBusy}
           onOpen={changeProfile} onNew={openNewProfile} onRetry={source.retryList}
           onSettings={() => setSettingsOpen(true)}
@@ -1153,6 +1175,8 @@ function App() {
         </Dropdown>
         {/* #13：顶栏只留核心操作（运行报告 + 保存），其余收进「更多」分组菜单 */}
         <Dropdown trigger={["click"]} menu={{ items: [
+          ...(!manual && bodyView ? [{ key: "focus", label: focusMode ? "退出沉浸阅读" : "沉浸阅读",
+            icon: focusMode ? <FullscreenExitOutlined /> : <FullscreenOutlined />, onClick: () => setImmersive(!focusMode) }] : []),
           { key: "refresh", label: "重新取数（不生成文件）", icon: <ReloadOutlined />,
             title: "重新取数，保留未保存的编辑，不生成报告文件",
             disabled: !bodyView || refreshing || !refreshPreview, onClick: () => refreshPreview?.() },
@@ -1175,7 +1199,7 @@ function App() {
             <Dropdown
               trigger={["click"]}
               autoFocus
-              overlayClassName="data-source-menu"
+              classNames={{ root: "data-source-menu" }}
               menu={{
                 onKeyDown: e => {
                   if (e.key === "Escape") dataButton.current?.focus({ preventScroll: true });
@@ -1219,14 +1243,22 @@ function App() {
             >
               <Button ref={dataButton} className="toolbar-btn data-source-trigger" size="small" aria-haspopup="menu"
                 disabled={!profile || loading || editingBusy || regrouping}
-                title={dataTitle}
-                icon={<DatabaseOutlined />}>
-                {dataLabel} <DownOutlined />
+                title={dataTitle} aria-label={`数据来源 · ${dataLabel}`}
+                data-state={previewError || previewStale || previewMode === "fallback" ? "error" :
+                  samplePage || mixed ? "example" : previewMode}
+                icon={refreshing ? <LoadingOutlined /> : previewError || previewStale ? <ExclamationCircleOutlined /> : <DatabaseOutlined />}>
+                <span aria-live="polite"><span key={dataLabel}>{dataLabel}</span></span> <DownOutlined />
               </Button>
             </Dropdown>
+            {focusMode && <Button className="toolbar-btn is-active" icon={<FullscreenExitOutlined />}
+              onClick={() => setImmersive(false)}>退出沉浸</Button>}
             <Button className="toolbar-btn" size="small" icon={<PlayCircleOutlined />}
               disabled={!profile || running || editingBusy || loading || refreshing || regrouping}
               onClick={handleRun}>生成报告</Button>
+            {runJob?.status === "done" && <Tooltip title={`上次生成 ${runJob.outputs.length} 个文件 · 回看结果`}>
+              <Button className="toolbar-btn recent-result" aria-label="回看结果" type="text"
+                icon={<HistoryOutlined />} onClick={reopenRun}>{runJob.outputs.length}</Button>
+            </Tooltip>}
           </div>
           <span className="toolbar-separator" aria-hidden="true" />
           <div className="toolbar-cluster">
@@ -1235,7 +1267,7 @@ function App() {
                 <Button ref={saveButton}
                   className={`toolbar-btn save-action ${editingBusy ? "is-saving" : saveFailed ? "is-error" : "is-dirty"}`}
                   size="small" disabled={!!saveBlocked}
-                  icon={saveFailed ? <ExclamationCircleOutlined /> : <SaveOutlined />}
+                  icon={editingBusy ? <LoadingOutlined /> : saveFailed ? <ExclamationCircleOutlined /> : <SaveOutlined />}
                   onClick={() => void saveCurrent()}>
                   {saveLabel}
                 </Button>
@@ -1268,7 +1300,7 @@ function App() {
           <Button size="small" type="text" onClick={() => setSaveIncomplete(null)}>收起</Button>
         </div>
       )}
-      {(running || runError || recovered || lostJobId || (runJob?.status === "done" && !runOpen)) && (
+      {(running || runError || recovered || lostJobId) && (
         <div className="report-status" role="status">
           {running ? <>
             <span>{runJob?.stageLabel || "正在提交报告"} {runJob && runJob.progress > 0 ? `${runJob.progress}%` : ""}</span>
@@ -1277,9 +1309,6 @@ function App() {
             <span>上次生成中断，尚未确认结果</span>
             <Button size="small" type="link" onClick={reopenRun}>查看原因</Button>
             <Button size="small" onClick={resetRunState}>知道了</Button>
-          </> : runJob?.status === "done" ? <>
-            <span>上次完成 · {runJob.outputs.length} 个文件</span>
-            <Button size="small" type="link" onClick={reopenRun}>回看结果</Button>
           </> : recovered ? <>
             <span>{recovered.status === "error" ? "上次生成失败" : `上次生成了 ${recovered.outputs} 个文件`}</span>
             <Button size="small" type="link" onClick={() => { showArtifact(recovered.id); dismissRecovered(); }}>查看结果</Button>
@@ -1292,20 +1321,32 @@ function App() {
         </div>
       )}
 
-      <OperationRecovery profile={profile} onHistory={() => setHistoryOpen(true)} />
+      <OperationRecovery displayedJob={runJob?.status === "done" ? runJob.id : recovered?.id} profile={profile} onHistory={() => setHistoryOpen(true)} />
       {/* inert 不向辅助技术暴露画布内的提示。 */}
       {loading && <span className="sr-only" role="status">{canvasLoadingLabel}</span>}
       {/* 主体 */}
       <div
         className="app-body"
         inert={loading || editingBusy}
-        data-pane-overlay={paneWidth.overlay ? "" : undefined}
+        data-pane-overlay={paneWidth.overlay || floating ? "" : undefined}
+        data-focus-mode={focusMode ? "" : undefined}
+        data-sample-page={samplePage ? "" : undefined}
         data-read-edge={!manual && layout.right === "inspector-empty" ? "" : undefined}
         style={{
           "--right-pane-w": `${paneWidth.width}px`,
           "--outline-width": `${paneWidth.outlineWidth}px`,
         } as React.CSSProperties}
       >
+        {bodyView && !manual && !home && <ReadingTools root={scrollRef} key={activeSection}
+          onQuote={designing || chatBusy ? undefined : (id, text) => {
+            const idx = activeSec ? blocksOf(activeSec.section).findIndex(b => blockId(b) === id) : -1;
+            if (!activeSec || idx < 0) return;
+            selectBlock(activeSec.section.id, idx);
+            setReference(id);
+            const prefix = chat.draft.current.text;
+            setChatDraftSeed(cur => ({ text: `${prefix}${prefix ? "\n" : ""}「${text}」`, nonce: cur.nonce + 1 }));
+            showPane("chat");
+          }} />}
         {view === "catalog" && (
           <Catalog local={!!source.dataset} onQuote={quoteCatalog} modules={modules} profile={profile} definitions={metricDefs}
             status={moduleStatus} onRetry={retryModules} fields={fields}
@@ -1543,14 +1584,9 @@ function App() {
                       ? `画布 v${preview.dataset.version} · 最新 v${source.dataset.version}，请重新取数`
                       : source.dataset.version ? `本地数据 v${source.dataset.version} · ${source.dataset.rowCount} 行` : "本地文件 · 待导入"}
                   </span>}
-                  <MockNotice preview={preview} samples={hasSamples} refreshing={refreshing}
-                    mode={previewMode} error={previewError} feedback={refreshFeedback}
-                    stale={previewStale} lastSuccessAt={lastRealSuccessAt} onRefresh={refreshPreview} />
                   {manual && <>
                   {preview?.title && <span className="dot">·</span>}
-                  <span className="mono">{activeSec.section.renderer}</span>
-                  <span className="dot">·</span>
-                  <span className="mono">
+                  <span className="mono" title={activeSec.section.renderer}>
                     {blocksOf(activeSec.section).length} 个块
                   </span>
                   </>}
@@ -1558,15 +1594,6 @@ function App() {
                 <div className="section-heading">
                   <div className="section-title-group">
                     <h1 className="canvas-title">{activeSec.section.title}</h1>
-                    {/* #70：草稿保存态——标题旁的小字，像 Word 的「已保存/未保存」，不占按钮位 */}
-                    {(manual || dirty) && <span
-                      className={"draft-state" + (dirty ? " is-dirty" : "")}
-                      role="status"
-                      aria-live="polite"
-                      title={dirty ? "草稿有未保存的改动，按 Ctrl+S 保存" : "草稿已保存"}
-                    >
-                      {dirty ? "未保存" : "已保存"}
-                    </span>}
                   </div>
                   {manual && !!blocksOf(activeSec.section).length && (
                     /* #71：小节标题旁只留一个轻量加号图标（主入口是画布底部那个带上下文的「+ 添加块」） */
@@ -1787,7 +1814,7 @@ function App() {
           「该显示什么」的判断在 `layout` 里，这里只负责把对应的东西挂上去 ——
           每种用途不再各写一套条件。
         */}
-        {layout.expanded && paneWidth.canSideBySide && (
+        {layout.expanded && !floating && paneWidth.canSideBySide && (
           <PaneSplitter
             width={paneWidth.width}
             minWidth={paneWidth.minWidth}
@@ -1832,6 +1859,22 @@ function App() {
               messages={chat.messages}
               key={chat.conversation}
               savedDraft={chat.draft}
+              pinned={paneWidth.canSideBySide && !focusMode ? !floatingChat : undefined}
+              onPin={() => switchPane(paneWidth.canSideBySide, () => setFloatingChat(v => !v))}
+              onLocate={reference === "auto" && autoBlock || blockRefs.some(b => b.value === reference) ? () => {
+                const item = reference === "auto" ? autoBlock : blockRefs.find(b => b.value === reference);
+                if (!item) return;
+                setEditorTab("body");
+                selectBlock(item.sec.section.id, item.idx);
+                if (floating || paneWidth.overlay) closeChat();
+                requestAnimationFrame(() => {
+                  const node = scrollRef.current?.querySelector<HTMLElement>(`[data-sort-id="${item.value}"]`);
+                  node?.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "instant" : "smooth" });
+                  node?.classList.add("locate-flash");
+                  window.setTimeout(() => node?.classList.remove("locate-flash"), 1600);
+                });
+              } : undefined}
+              onSeedUsed={() => setChatDraftSeed({ text: "", nonce: 0 })}
               draftSeed={chatDraftSeed}
               onSend={handleChatSend}
               onRetryTrial={(trialMessage) => {
@@ -1878,6 +1921,7 @@ function App() {
         {layout.right === "inspector" && (
           <ErrorBoundary level="block" label="属性面板">
             <Inspector
+              key={currentBlock ? blockId(currentBlock) : "empty"}
               block={currentBlock}
               blockIndex={selected ? selected.idx + 1 : 1}
               blockTypeName={blockNames[currentBlock?.type ?? ""] || "内容块"}

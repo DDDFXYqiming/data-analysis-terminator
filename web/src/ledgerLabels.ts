@@ -31,6 +31,7 @@ export function columnLabelFor(key: string, fallback?: string): string {
 
 /** 数据来源是指标结果里的行组，不是原始表的字段。 */
 const ROW_LABELS = new Map([
+  ["series_rows", "分组逐期明细"], ["group_summary_rows", "分组汇总"],
   ["points", "趋势数据点"], ["buckets", "分组统计"],
   ["items", "明细项"], ["rows", "数据行"],
 ]);

@@ -135,8 +135,8 @@ export async function confirmAction(
   return execute(approval, file);
 }
 
-export function OperationRecovery({ profile, onHistory }: { profile: string; onHistory: () => void }) {
-  const [record, setRecord] = useState<{ id: string; text: string; dismiss: boolean; history: boolean }>();
+export function OperationRecovery({ profile, displayedJob, onHistory }: { profile: string; displayedJob?: string; onHistory: () => void }) {
+  const [record, setRecord] = useState<{ id: string; text: string; dismiss: boolean; history: boolean; complete?: boolean }>();
   const [attempt, refresh] = useState(0);
   useEffect(() => {
     let live = true;
@@ -154,12 +154,12 @@ export function OperationRecovery({ profile, onHistory }: { profile: string; onH
           const r = await receipt(id);
           if (!live || epoch !== generation || r.profile !== profile || r.id !== id) return;
           const pending = r.status === "running" || r.status === "review";
-          if (r.status !== "running" || r.kind !== "generate") {
+          if (r.kind !== "generate" || (r.status !== "running" && r.status !== "done")) {
             setRecord({ id, text: describe(r), dismiss: !pending, history: r.kind === "generate" });
           }
           if (pending) timer = window.setTimeout(poll, 2000);
           else if (r.kind === "generate" && r.status === "done" && remembered(profile) === id) {
-            setRecord({ id, text: describe(r), dismiss: true, history: true });
+            setRecord({ id, text: describe(r), dismiss: true, history: true, complete: true });
           }
         } catch {
           if (!live || epoch !== generation) return;
@@ -179,7 +179,7 @@ export function OperationRecovery({ profile, onHistory }: { profile: string; onH
       window.removeEventListener("online", check);
     };
   }, [profile, attempt]);
-  if (!record || record.id !== remembered(profile)) return null;
+  if (!record || record.id !== remembered(profile) || (record.complete && displayedJob && record.id.startsWith(displayedJob))) return null;
   return <div className="operation-recovery" role="status">
     <span>{record.text} · {record.id.slice(0, 8)}</span>
     {record.history && <Button type="link" size="small" onClick={onHistory}>历史报告</Button>}

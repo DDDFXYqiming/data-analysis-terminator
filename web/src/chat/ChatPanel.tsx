@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { humanError } from "../api";
-import { Button, Checkbox, Empty, Tooltip, message } from "antd";
+import { Button, Checkbox, Tooltip, message } from "antd";
 import {
-  ClearOutlined,
+  ClearOutlined, PushpinOutlined, PushpinFilled, MessageOutlined, ArrowRightOutlined, AimOutlined, CloseOutlined,
   LoadingOutlined,
   SendOutlined,
   StopOutlined,
@@ -56,6 +56,10 @@ interface Props {
   onReject: (id: string) => void;
   onUndo: (id: string) => void;
   focusLabel: string;
+  onSeedUsed: () => void;
+  onLocate?: () => void;
+  pinned?: boolean;
+  onPin: () => void;
   onClose: () => void;
   /** 右栏可切换的内容—— 由 App 统一定义，两种内容共用同一组标签 */
   rightTabs?: import("../components/RightPanel").RightPanelTab[];
@@ -98,11 +102,14 @@ function ReplyMeta({ message }: { message: ChatMessage }) {
   if (!message.model && !message.thinkingLevel && !warnings.length && !outcome) return null;
   return (
     <div className="chat-msg-meta">
-      {outcome && <span className="chat-msg-outcome">{outcome}</span>}
-      {(message.model || message.thinkingLevel) && (
-        <span className="chat-msg-meta-tag" title={message.model ? `对话模型 · ${message.model}` : "AI 对话"}>
-          {!message.thinkingLevel ? "模型默认档位" : message.thinkingLevel === "off" ? "思考已关闭" : `思考档位 · ${message.thinkingLevel}`}
-        </span>
+      {outcome && !message.historical && <span className="chat-msg-outcome">{outcome}</span>}
+      {(message.model || message.thinkingLevel || (message.historical && outcome)) && (
+        <details className="reply-details">
+          <summary>回复详情</summary>
+          {message.historical && outcome && <span>{outcome}</span>}
+          {message.model && <span>模型 · {message.model}</span>}
+          <span>{!message.thinkingLevel ? "模型默认档位" : message.thinkingLevel === "off" ? "思考已关闭" : `思考档位 · ${message.thinkingLevel}`}</span>
+        </details>
       )}
       {warnings.map(text => (
         <span key={text} className="chat-msg-meta-tag chat-msg-meta-warn">{text}</span>
@@ -120,7 +127,7 @@ export function ChatPanel({
   onStop,
   busy = false,
   steps = [], receipts, pending, undoableIds, trial,
-  onAccept, onReject, onUndo, focusLabel,
+  onAccept, onReject, onUndo, focusLabel, onSeedUsed, pinned, onPin, onLocate,
   onClose,
   rightTabs,
   rightActiveTab,
@@ -142,8 +149,10 @@ export function ChatPanel({
     setDraft(text);
   };
   useEffect(() => {
-    if (!draftSeed?.nonce || savedDraft.current.text.trim()) return;
+    if (!draftSeed?.nonce) return;
     onDraftChange(draftSeed.text);
+    onSeedUsed();
+    taRef.current?.focus({ preventScroll: true });
   }, [draftSeed?.nonce]);
   const [queueBusy, setQueueBusy] = useState(false);
   const queueMessage = async (action: "steer" | "followUp" | "clear") => {
@@ -331,7 +340,11 @@ export function ChatPanel({
       tabs={rightTabs}
       activeTab={rightActiveTab}
       onTabChange={onRightTabChange}
-      actions={
+      actions={<>
+        {pinned !== undefined && <Tooltip title={pinned ? "改为临时浮窗" : "固定到右侧"}>
+          <Button size="small" type="text" aria-label={pinned ? "改为临时浮窗" : "固定到右侧"}
+            aria-pressed={pinned} icon={pinned ? <PushpinFilled /> : <PushpinOutlined />} onClick={onPin} />
+        </Tooltip>}
         <Tooltip title="清空对话">
           <Button
             size="small"
@@ -340,17 +353,18 @@ export function ChatPanel({
             onClick={onReset}
             aria-label="清空对话"
             disabled={busy || messages.length === 0}
-          >
-            清空
-          </Button>
+          />
         </Tooltip>
-      }
+      </>}
       footer={
         <div className="chat-input-wrap">
           {!designing && <div className="chat-focus" role="status">
-            <span title={focusLabel}>{invalidReference ? "引用已失效，请重新选择" : reference === "none" ? "当前未引用选区" : `正在引用 · ${focusLabel}`}</span>
+            {onLocate && !invalidReference && <Tooltip title="回到引用位置">
+              <button type="button" aria-label="回到引用位置" onClick={onLocate}><AimOutlined /></button>
+            </Tooltip>}
+            <span title={focusLabel}>{invalidReference ? "引用已失效，请重新选择" : reference === "none" ? "当前未引用选区" : `引用 · ${focusLabel}`}</span>
             {reference !== "none" && (
-              <button type="button" onClick={() => onReference("none")} disabled={busy}>取消引用</button>
+              <button type="button" onClick={() => onReference("none")} disabled={busy} title="取消引用" aria-label="取消引用"><CloseOutlined /></button>
             )}
             <button type="button" ref={adjustButton} aria-haspopup="dialog" aria-expanded={showFocus}
               onClick={() => setShowFocus(true)} disabled={busy}>调整</button>
@@ -428,10 +442,10 @@ export function ChatPanel({
             {designing ? <div className="design-intro">
               <strong>{focusLabel}</strong>
               <p>说说数据来自哪里、希望回答什么问题。先审阅方案，确认后再创建档案。</p>
-            </div> : <Empty
-              image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description={<span className="chat-empty-title">问点什么吧</span>}
-            />}
+            </div> : <div className="chat-welcome">
+              <MessageOutlined />
+              <strong>想怎样调整报告？</strong>
+            </div>}
             <div className="chat-hints">
               {(reference === "plan" ? [
                 "设计一份图书馆月报，按借阅记录数统计各分馆的借阅量",
@@ -446,7 +460,7 @@ export function ChatPanel({
                     taRef.current?.focus();
                   }}
                 >
-                  {h}
+                  {h}<ArrowRightOutlined />
                 </button>
               ))}
             </div>

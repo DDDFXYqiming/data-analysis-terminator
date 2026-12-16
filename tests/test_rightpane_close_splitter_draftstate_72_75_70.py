@@ -77,14 +77,15 @@ def test_splitter_has_one_hairline_and_tapers_toward_both_ends() -> None:
     assert "border-left: 0" in _css_block(css, ".pane-inspector")
     assert ".pane-splitter:focus-visible::before" in hover
     assert "width: 8px" in hover and "left: 0" in hover
-    polygon = hover.split("clip-path: polygon(", 1)[1].split(")", 1)[0]
+    assert "clip-path: var(--pane-splitter-profile)" in hover
+    polygon = _css_block(css, ".pane-splitter").split("--pane-splitter-profile: polygon(", 1)[1].split(")", 1)[0]
     points = [(float(x), float(y)) for x, y in re.findall(r"([\d.]+)%\s+([\d.]+)%", polygon)]
     assert (50, 0) in points and (50, 100) in points, "两端须收到中线"
     right = sorted((y, x) for x, y in points if x >= 50 and y <= 50)
     assert len(right) >= 3 and right[-1][0] == 50
     assert all(x2 > x1 for (_, x1), (_, x2) in zip(right, right[1:], strict=False))
     assert all((100 - x, y) in points and (x, 100 - y) in points for x, y in points)
-    assert 2 < (right[-1][1] - 50) * 2 * 8 / 100 < 4, "中间可见线宽应为 2 至 4px"
+    assert round((right[-1][1] - 50) * 2 * 8 / 100, 2) == 1.70, "中央可见线宽应为 1.70px（#344）"
     assert "var(--primary" not in hover, "hover 不能再换成主题蓝（#153）"
     assert "mask-image" in hover, "hover 要两端渐隐（#153）"
     assert "var(--ink-tertiary" in hover, "hover 要是淡灰"
@@ -148,15 +149,12 @@ def test_save_reason_no_longer_carries_already_latest() -> None:
     assert "saveReason" not in src, "旧名 saveReason 已不再表达「原因」以外的含义"
 
 
-def test_draft_state_text_sits_next_to_title() -> None:
+def test_save_state_is_visible_once_in_the_toolbar() -> None:
     src = _read(APP_TSX)
-    assert 'className={"draft-state"' in src
-    assert '{dirty ? "未保存" : "已保存"}' in src
-    # 放在 .section-heading 里、canvas-title 附近
-    i = src.find('className="section-heading"')
-    assert 0 < i
-    chunk = src[i:i + 1200]
-    assert "canvas-title" in chunk and "draft-state" in chunk
+    assert 'className={`save-state is-saved' in src
+    assert 'role="status" title={saveTitle}' in src
+    assert "保存修改" in src and "失败重试" in src and "保存中…" in src
+    assert 'className={"draft-state"' not in src
 
 
 def test_ledgers_and_fields_share_the_same_draft_state() -> None:
@@ -170,7 +168,7 @@ def test_refresh_success_shows_transient_data_notice() -> None:
     app = _read(APP_TSX)
     assert "previewStatus({" in app
     assert 'refreshFeedback === "updated" ? "已更新"' in _read(APP_TSX.parent / "previewStatus.ts")
-    assert "feedback={refreshFeedback}" in app
+    assert "refreshFeedback, hasSamples" in app
     hook = _read(APP_TSX.parent / "useProfile.ts")
     refresh = hook.split("const refreshRealPreview =", 1)[1].split("const rememberRealPreview =", 1)[0]
     assert refresh.index("if (!fresh.mock)") < refresh.index('setRefreshFeedback("updated")') < refresh.index("return { ok: true")
@@ -180,10 +178,7 @@ def test_refresh_success_shows_transient_data_notice() -> None:
 
 
 def test_success_status_is_accessible_and_does_not_require_animation() -> None:
-    notice = _read(APP_TSX.parent / "components" / "MockNotice.tsx")
-    success = notice.split('if (feedback === "updated")', 1)[1].split("return (", 1)[1].split(");", 1)[0]
-    assert 'className="mock-notice is-update-ok" role="status"' in success
-    assert "已更新" in success and "button" not in success
-    css = _read(CSS)
-    for selector in (".mock-notice", ".mock-notice.is-update-ok"):
-        assert "animation" not in _css_block(css, selector)
+    app = _read(APP_TSX)
+    assert 'aria-live="polite"><span key={dataLabel}>{dataLabel}</span>' in app
+    assert 'aria-label={`数据来源 · ${dataLabel}`}' in app
+    assert "animation" not in _css_block(_read(CSS), ".app-header .data-source-trigger")

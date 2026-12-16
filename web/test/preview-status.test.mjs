@@ -29,7 +29,7 @@ test("示例、重试、待更新沿用上次成功，未失败时不诱导重�
   const stale = previewStatus({ ...real, previewStale: true, refreshFeedback: "updated" });
   assert.equal(stale.dataLabel, "待更新");
   const failed = previewStatus({ ...real, previewStale: true, previewError: "不可用" });
-  assert.equal(failed.dataLabel, "更新失败");
+  assert.match(failed.dataLabel, /^失败 · 旧值 [0-9]{2}:[0-9]{2}$/);
   assert.equal(failed.dataAction, "重试取数");
   assert.match(failed.dataNote, /上次真实结果/);
   for (const state of [sample, stale, failed]) assert.equal(state.successLabel, ready.successLabel);
@@ -45,6 +45,20 @@ test("区分实际回退、仍在看示例和没有示例可回退的请求错�
     assert.equal(status.dataNote, note);
     assert.equal(status.successLabel, "暂无");
     assert.equal(status.dataAction, "重试取数");
-    assert.equal(status.dataLabel, "更新失败");
+    assert.equal(status.dataLabel, previewMode === "structure" ? "更新失败" : "取数失败 · 示例");
   }
+});
+
+test("示例、局部混用与重试在同一入口有区别", () => {
+  const shell = previewStatus({ ...initial, hasSamples: true });
+  assert.equal(shell.dataLabel, "示例 · 未取数");
+  assert.equal(shell.samplePage, true);
+  assert.equal(shell.dataAction, "获取真实数据");
+  const mixed = previewStatus({ ...real, hasSamples: true });
+  assert.equal(mixed.samplePage, false);
+  assert.equal(mixed.mixed, true);
+  assert.match(mixed.dataLabel, /含示例/);
+  const retry = previewStatus({ ...initial, hasSamples: true, previewError: "索引不可用" });
+  assert.equal(retry.dataLabel, "取数失败 · 示例");
+  assert.equal(retry.dataAction, "重试取数");
 });

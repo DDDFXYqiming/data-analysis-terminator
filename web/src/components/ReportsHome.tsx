@@ -1,8 +1,8 @@
-import { useState } from "react";
-import { Button, Empty, Input, Spin } from "antd";
+import { useLayoutEffect, useRef, useState } from "react";
+import { Button, Dropdown, Empty, Input, message, Spin } from "antd";
 import {
   ArrowRightOutlined, FileTextOutlined, MessageOutlined, PlusOutlined,
-  SearchOutlined, SettingOutlined,
+  SearchOutlined, SettingOutlined, MoreOutlined, LinkOutlined, CopyOutlined,
 } from "@ant-design/icons";
 import { shareSurface } from "../switchTemplateMode";
 import type { ProfileMeta } from "../types";
@@ -10,6 +10,7 @@ import "./ReportsHome.css";
 
 type Props = {
   profiles: ProfileMeta[];
+  memory: React.MutableRefObject<{ search: string; scroll: number }>;
   status: "loading" | "ready" | "error";
   current: string;
   unsaved: boolean;
@@ -20,12 +21,36 @@ type Props = {
   onSettings: () => void;
 };
 
+export function recordVisit(name: string, kind: "open" | "save") {
+  if (!name) return;
+  try { localStorage.setItem(`dat.report.${kind}.${name}`, String(Date.now())); } catch {}
+}
+
+function recent(name: string, kind: "open" | "save") {
+  try {
+    const value = Number(localStorage.getItem(`dat.report.${kind}.${name}`));
+    return value > 0 && value <= Date.now() ? value : 0;
+  } catch { return 0; }
+}
+
 const example = (profile: ProfileMeta) => profile.name.startsWith("mock_");
 
 export default function ReportsHome({
-  profiles, status, current, unsaved, onRetry, onOpen, onNew, onDesign, onSettings,
+  profiles, memory, status, current, unsaved, onRetry, onOpen, onNew, onDesign, onSettings,
 }: Props) {
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(memory.current.search);
+  const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (root.current && status === "ready") root.current.scrollTop = memory.current.scroll;
+  }, [status, memory]);
+  const updateSearch = (query: string) => {
+    memory.current = { search: query, scroll: 0 };
+    setSearch(query);
+  };
+  const copy = async (text: string) => {
+    try { await navigator.clipboard.writeText(text); message.success("已复制"); }
+    catch { message.error("无法写入剪贴板，请检查浏览器权限"); }
+  };
   const term = search.trim().toLocaleLowerCase();
   const matches = profiles.filter(p => !term || [p.name, p.description].some(
     text => text?.toLocaleLowerCase().includes(term),
@@ -33,31 +58,48 @@ export default function ReportsHome({
   const create = <Button type="primary" icon={<PlusOutlined />} onClick={onNew}>新建报告</Button>;
 
   const group = (samples: boolean) => {
-    const rows = matches.filter(p => example(p) === samples);
+    const rows = matches.filter(p => example(p) === samples)
+      .sort((a, b) => Number(b.name === current) - Number(a.name === current) ||
+        recent(b.name, "open") - recent(a.name, "open"));
     if (!rows.length) return null;
     return (
       <section className="report-shelf" aria-label={samples ? "示例报告" : "报告档案"}>
         <h2>{samples ? "示例报告" : "报告档案"} <span>{rows.length}</span></h2>
-        {samples && <p>使用虚构数据，适合熟悉模板和编辑流程。</p>}
+        {samples && <p>仅含虚构数据</p>}
         <div className="report-grid">
           {rows.map(p => {
             const active = current === p.name;
             const title = p.description || p.name;
+            const touched = recent(p.name, "save");
+            const opened = recent(p.name, "open");
+            const stamp = touched || opened;
+            const url = new URL(location.href);
+            url.search = new URLSearchParams({ profile: p.name }).toString();
             return (
-              <button type="button" className="report-card" key={p.name}
+              <div className="report-entry" key={p.name} data-current={active || undefined}>
+              <button type="button" className="report-card"
                 onClick={event => {
                   if (unsaved && !active) onOpen(p.name);
                   else shareSurface("report", event.currentTarget, () => onOpen(p.name));
                 }} aria-label={`${active ? "继续" : "打开"}${title}（${p.name}）`}>
                 <span className="report-mark"><FileTextOutlined /></span>
-                {samples && <span className="report-sample">示例</span>}
+                {active && <span className="report-sample">当前报告</span>}
                 <strong>{title}</strong>
-                <span className="report-id">{p.name}</span>
+                <span className="report-id">{stamp ? <time dateTime={new Date(stamp).toISOString()}>
+                  {touched ? "本机保存" : "最近打开"} · {new Date(stamp).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+                </time> : p.name}</span>
                 <span className="report-link">
                   {active ? "继续编辑" : "打开报告"} <ArrowRightOutlined />
                   {active && unsaved && <em>未保存或待审</em>}
                 </span>
               </button>
+              <Dropdown trigger={["click"]} menu={{ items: [
+                { key: "copy", icon: <LinkOutlined />, label: "复制报告链接", onClick: () => void copy(url.href) },
+                { key: "id", icon: <CopyOutlined />, label: `复制标识 · ${p.name}`, onClick: () => void copy(p.name) },
+              ] }}>
+                <Button type="text" className="report-more" icon={<MoreOutlined />} aria-label={`更多操作 · ${title}`} />
+              </Dropdown>
+              </div>
             );
           })}
         </div>
@@ -66,7 +108,7 @@ export default function ReportsHome({
   };
 
   return (
-    <div className="reports-home">
+    <div className="reports-home" ref={root} onScroll={e => { memory.current.scroll = e.currentTarget.scrollTop; }}>
       <header className="app-header">
         <div className="brand">DAT</div>
         <span className="nav-divider" />
@@ -78,7 +120,7 @@ export default function ReportsHome({
         <div className="reports-intro">
           <div>
             <h1>我的报告</h1>
-            <p>选择要打开的报告，或从一份新报告开始。</p>
+
           </div>
           <div className="report-start">
             <Button onClick={onDesign} icon={<MessageOutlined />}>AI 设计新报告</Button>
@@ -99,9 +141,9 @@ export default function ReportsHome({
           <Empty description="还没有报告。可以新建空白报告，也可以从 Excel 或 CSV 提取字段。"/>
         ) : <>
           <Input className="report-search" prefix={<SearchOutlined />} allowClear
-            placeholder="搜索报告标题或档案标识" aria-label="搜索报告" value={search}
-            onChange={event => setSearch(event.target.value)} />
-          {!matches.length && <Empty description="没有匹配的报告"><Button onClick={() => setSearch("")}>显示全部</Button></Empty>}
+            placeholder="搜索标题或标识" aria-label="搜索报告" value={search}
+            onChange={event => updateSearch(event.target.value)} />
+          {!matches.length && <Empty description="没有匹配的报告"><Button onClick={() => updateSearch("")}>显示全部</Button></Empty>}
           {group(false)}
           {group(true)}
         </>}

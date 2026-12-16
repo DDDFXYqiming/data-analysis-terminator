@@ -366,7 +366,7 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
         </div>
       )}
       <div className="block-scroll">
-      <table className="block-table">
+      <table className="block-table" data-width={columns.length >= 6 ? "wide" : "compact"}>
         <thead>
           <tr>
             {columns.map((c, i) => (
@@ -376,7 +376,10 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
         </thead>
         <tbody>
           {!rows.length && (
-            <tr><td colSpan={columns.length || 1}>{block.metric && block.data == null ? "尚未取数" : cfg.empty_text ?? "暂无数据。"}</td></tr>
+            <tr><td colSpan={columns.length || 1}>{block.metric && block.data == null ? "尚未取数" :
+              typeof block.data?._error === "string" ? block.data._error :
+              cfg.empty_text ?? (cfg.rows && block.data && !(cfg.rows in block.data) ?
+                `未返回「${cfg.rows}」数据，请核对数据行映射。` : "当前范围没有符合条件的记录。")}</td></tr>
           )}
           {rows.map((row, ri) => (
             <tr key={ri}>
