@@ -7,11 +7,14 @@
 from __future__ import annotations
 
 import io
-import os
 from pathlib import Path
 from typing import Any
 
+from dotenv import dotenv_values
 from ruamel.yaml import YAML
+
+from terminator.config.settings import env_changes, staged_env
+
 
 def _represent_none(representer, data):
     return representer.represent_scalar("tag:yaml.org,2002:null", "null")
@@ -168,13 +171,14 @@ ENV_GROUPS: list[dict[str, Any]] = [
     },
     {
         "key": "llm",
-        "label": "问答模型",
+        "label": "模型服务",
         "fields": [
             # 协议排第一：它决定了下面 base_url 该填什么、key 怎么带。
             # 顺序照用户的实际决策顺序来，不是照代码里字段的声明顺序。
             "LLM_PROTOCOL",
             "LLM_BASE_URL",
             "LLM_MODEL",
+            "PI_CHAT_MODEL",
             "LLM_API_KEY",
             "LLM_AUTH_TYPE",
             "LLM_TIMEOUT_SECONDS",
@@ -206,12 +210,6 @@ ENV_GROUPS: list[dict[str, Any]] = [
 
 _SECRET_KEYS = {"LLM_API_KEY", "ES_PASSWORD", "SFTP_PASSWORD", "LLM_ALT_API_KEY"}
 SETTING_KEYS = frozenset(key for group in ENV_GROUPS for key in group["fields"])
-
-
-def setting_value(value: Any) -> str:
-    if isinstance(value, dict):
-        return "" if value.get("masked") else str(value.get("value") or "")
-    return str(value) if value is not None else ""
 
 
 def safe_endpoint(value: str | None) -> str:
@@ -246,13 +244,8 @@ def read_env_masked() -> dict[str, Any]:
     if not path.is_file():
         # 不读文件，但下面补默认值那段照样要跑
         return _env_with_defaults(out)
-    for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, _, value = line.partition("=")
-        key = key.strip()
-        value = value.strip().strip('"').strip("'")
+    for key, raw in dotenv_values(path, interpolate=False).items():
+        value = raw or ""
         if key not in SETTING_KEYS:
             continue
         if key in ("LLM_BASE_URL", "ES_URL"):
@@ -286,39 +279,12 @@ def _env_with_defaults(out: dict[str, Any]) -> dict[str, Any]:
 
 def write_env(values: dict[str, Any]) -> int:
     """把新值写回 .env，保留原有注释和未提及的键。"""
+    if values.keys() - SETTING_KEYS:
+        raise ValueError("只允许修改设置页列出的选项")
+    changes = env_changes(values)
+    if not changes:
+        return 0
     path = _env_path()
-    lines: list[str] = []
-    seen: set[str] = set()
-    if path.is_file():
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-
-    out: list[str] = []
-    for raw in lines:
-        stripped = raw.strip()
-        if stripped and not stripped.startswith("#") and "=" in stripped:
-            key = stripped.split("=", 1)[0].strip()
-            if key in values:
-                incoming = values[key]
-                if isinstance(incoming, dict):
-                    # 脱敏占位未改动，保持原值
-                    if incoming.get("masked"):
-                        out.append(raw)
-                        seen.add(key)
-                        continue
-                    incoming = incoming.get("value", "")
-                out.append(f"{key}={incoming}")
-                seen.add(key)
-                continue
-        out.append(raw)
-
-    for key, incoming in values.items():
-        if key in seen:
-            continue
-        if isinstance(incoming, dict):
-            if incoming.get("masked"):
-                continue
-            incoming = incoming.get("value", "")
-        out.append(f"{key}={incoming}")
-
-    path.write_text("\n".join(out).rstrip() + "\n", encoding="utf-8")
-    return len(values)
+    with staged_env(path, changes) as staged:
+        staged.replace(path)
+    return len(changes)

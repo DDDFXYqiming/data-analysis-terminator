@@ -12,6 +12,7 @@ from terminator.config.schema import ValidationResult
 from terminator.logger import get_logger
 
 logger = get_logger()
+ARCHIVE_PARTS = "part-*.csv"
 
 
 def _engine() -> str | None:
@@ -20,6 +21,12 @@ def _engine() -> str | None:
     except ImportError:
         return None
     return "calamine"
+
+
+def read_sheet(path: Path, *, sheet_name=0, engine=None, **kwargs) -> pd.DataFrame:
+    if path.suffix.lower() == ".csv":
+        return pd.read_csv(path, encoding="utf-8-sig", **kwargs)
+    return pd.read_excel(path, sheet_name=sheet_name, engine=engine, **kwargs)
 
 
 def _clean_datetime_string(val: Any) -> Any:
@@ -31,9 +38,18 @@ def _clean_datetime_string(val: Any) -> Any:
     return s
 
 
+def _archive_options(path: Path, pattern: str | None) -> dict[str, Any]:
+    # 分片由 DAT 自己生成。缺值只用空单元格，NA、NULL 等文本必须原样保留。
+    if path.is_dir() and pattern == ARCHIVE_PARTS:
+        return {"keep_default_na": False, "na_values": [""]}
+    return {}
+
+
 def _excel_files(path: Path, input_glob: str | None) -> list[Path]:
     if path.is_file():
         return [path]
+    if input_glob == ARCHIVE_PARTS:
+        return sorted(f for f in path.glob(input_glob) if f.is_file())
     patterns = (input_glob,) if input_glob else ("*.xlsx", "*.xlsm")
     return [
         file for pattern in patterns for file in sorted(path.glob(pattern))
@@ -125,7 +141,7 @@ def validate_excel_source(
 
     try:
         rows = max(1, sample_rows) if no_empty_fields else 1
-        df = pd.read_excel(files[0], sheet_name=sheet_name or 0, nrows=rows)
+        df = read_sheet(files[0], sheet_name=sheet_name or 0, nrows=rows, **_archive_options(path, input_glob))
         scanned_rows = len(df)
         columns = set(df.columns)
 
@@ -182,15 +198,19 @@ def load_excel_files(
     }
     read_dtype = dict.fromkeys(text_columns, str) if text_columns else None
 
+    options = _archive_options(path, input_glob)
+
     def iter_records() -> Iterable[dict[str, Any]]:
+        row_offset = 0
         for f in files:
             logger.info(f"Loading {f}")
-            df = pd.read_excel(
+            df = read_sheet(
                 f,
                 sheet_name=sheet_name or 0,
                 engine=_engine(),
                 # 按名字指定，不按位置 —— 表头顺序变了也照样对得上。
                 dtype=read_dtype,
+                **options,
             )
 
             rename_map = {}
@@ -233,28 +253,34 @@ def load_excel_files(
                         # 原始值已经在这一步被覆盖了，所以只报位置和原因 ——
                         # 不编一个「value」出来给用户看，那会误导。
                         for pos in lost[lost].index:
-                            report.note(field, reason, row=int(pos) + 2)
+                            report.note(field, reason, row=row_offset + int(pos) + 2)
 
+            if options:
+                row_offset += len(df)
             for _, row in df.iterrows():
                 record: dict[str, Any] = {}
                 for col in df.columns:
                     val = row[col]
-                    if pd.isna(val):
+                    if isinstance(val, list):
+                        record[col] = val
+                    elif pd.isna(val):
                         record[col] = None
+                    elif (options and field_types.get(col) == "integer"
+                          and isinstance(val, numbers.Real) and float(val).is_integer()):
+                        # 同一整型键不能因分片内有空值被推断成 7.0，导致与另一片的 7 生成不同 ID。
+                        record[col] = int(val)
                     elif isinstance(val, datetime):
                         if field_types.get(col) == "date":
                             record[col] = val.date().isoformat()
                         else:
                             record[col] = val.isoformat()
-                    elif isinstance(val, list):
-                        record[col] = val
                     else:
                         record[col] = val if isinstance(val, numbers.Number) else str(val)
                 yield record
 
     total = 0
     for f in files:
-        df = pd.read_excel(f, sheet_name=sheet_name or 0, usecols=[0], engine=_engine())
+        df = read_sheet(f, sheet_name=sheet_name or 0, usecols=[0], engine=_engine())
         total += len(df)
 
     return total, iter_records()

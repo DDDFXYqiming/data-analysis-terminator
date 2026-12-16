@@ -98,7 +98,7 @@ export default function RunConfirmModal({
         <Button key="cancel" onClick={onCancel} disabled={submitting}>取消</Button>,
         <Button key="run" type="primary" loading={submitting} disabled={blocked}
           onClick={() => { if (!blocked) onConfirm(); }}>
-          {changed.length ? "保存并运行" : "确认运行"}
+          {changed.length ? "先保存并重新核对" : "确认运行"}
         </Button>,
       ]}
     >
@@ -127,7 +127,7 @@ export default function RunConfirmModal({
         </dl>
         {!!changed.length && <Alert type="warning" showIcon
           title={`将先保存${changed.join("、")}`}
-          description="全部保存成功后才生成报告。中途失败时保留已保存的部分，其他改动可继续编辑。" />}
+          description="全部保存成功后再核对实际配置，确认后才生成报告。中途失败时保留已保存的部分，其他改动可继续编辑。" />}
         {loaded && !outputs.length && <div className="run-confirm-unknown">
           按当前配置不生成文件
           {onOpenOutputSettings && <Button type="link" disabled={submitting} onClick={onOpenOutputSettings}>配置输出格式</Button>}

@@ -53,6 +53,7 @@ class ProfilePlanCheck(TypedDict):
     metric_count: int
     chapter_count: int
     section_count: int
+    renderers: list[str]
 
 
 class SemanticField(TypedDict):
@@ -71,6 +72,7 @@ class SemanticField(TypedDict):
 
 
 class ProfileDetail(TypedDict):
+    revision: str
     name: str
     parts: dict[str, dict[str, Any] | None]
     raw: dict[str, str]
@@ -120,6 +122,27 @@ class InspectResult(TypedDict):
     fields: list[InspectField]
 
 
+class ArchiveFile(TypedDict):
+    name: str
+    status: Literal["full", "partial", "skipped"]
+    reason: NotRequired[str]
+    rows: NotRequired[int]
+    missing: NotRequired[list[str]]
+    extra: NotRequired[list[str]]
+
+
+class ArchiveSummary(TypedDict):
+    baseline: str
+    entries: int
+    tables: int
+    full: int
+    partial: int
+    skipped: int
+    rows: int
+    files: list[ArchiveFile]
+    updated: NotRequired[int]
+
+
 class DataImported(TypedDict):
     """把选好字段的 Excel/CSV 真正导进 ES 之后返回的统计。"""
 
@@ -131,6 +154,8 @@ class DataImported(TypedDict):
     failed: int
     recreated: bool
     conversionIssues: NotRequired[dict[str, Any] | None]
+    fieldsRecognized: NotRequired[list[str]]
+    archive: NotRequired[ArchiveSummary]
 
 
 class LedgerColumn(TypedDict):
@@ -154,6 +179,7 @@ class Ledger(TypedDict):
 
 
 class LedgersResult(TypedDict):
+    revision: str
     profile: str
     count: int
     ledgers: list[Ledger]
@@ -191,6 +217,7 @@ class ChatResponse(TypedDict):
     conversationId: str
     model_fallback: NotRequired[bool]
     requested_model: NotRequired[str | None]
+    trialReceipt: NotRequired[dict[str, str]]
 
 
 class JobArtifact(TypedDict):

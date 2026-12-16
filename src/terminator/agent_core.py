@@ -6,7 +6,7 @@ from typing import Any
 from terminator.analysis.metrics import param_warnings
 from terminator.analysis.metrics.execution import execute_metrics
 from terminator.analysis.normalize import normalize_aggregations
-from terminator.config.profile import load_metric_requirements, load_profile, load_report_spec
+from terminator.config.profile import load_metric_requirements, load_profile, load_report_spec, read_profile
 from terminator.config.schema import ReportData
 from terminator.config.settings import Settings, get_settings
 from terminator.data.es_client import create_es_client
@@ -32,7 +32,8 @@ class TerminatorAgent:
         profile_path: str | None = None,
         overrides: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        full_profile = load_profile(profile_path)
+        # 使用本轮磁盘上的配置；本次列映射和 ZIP 分片规则不能污染共享缓存。
+        full_profile = read_profile(profile_path)
         dp = full_profile.get("data", {})
         if overrides:
             dp.update(overrides)

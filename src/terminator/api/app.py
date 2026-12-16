@@ -8,12 +8,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import csv
 import hashlib
 import io
 import json
 import os
 import re
+import secrets
 import shutil
 import threading
 import time
@@ -26,18 +28,22 @@ from typing import Any, BinaryIO, Literal
 import httpx
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field, StrictBool
 
 from terminator import __version__
+from terminator import chat_history as chat_store
 from terminator.analysis.metrics._registry import UNIVERSAL_PARAMS, metric_module
-from terminator.api import mock_data, modules, preview_cache, profiles_io, trial_context, yaml_io
+from terminator.api import mock_data, modules, operations, preview_cache, profiles_io, trial_context, yaml_io
 from terminator.api import response_types as responses
+from terminator.api.backup import BackupDownload, export_index
 from terminator.api.field_impact import describe_impact
+from terminator.api.file_check import SUPPORTED_FORMATS
 from terminator.api.fields_io import FieldsConflict, write_fields
 from terminator.api.group_field import GroupConflict, change_group_field, group_fields, semantic_fields
-from terminator.config import settings as runtime_settings
+from terminator.api.import_archive import UPLOAD_MIB, Archive, read_archive
 from terminator.api.workbook_preview import WorkbookPreview, preview_workbook
+from terminator.config import settings as runtime_settings
 from terminator.config.profile import (
     ProfileError,
     _find_config_file,
@@ -46,6 +52,7 @@ from terminator.config.profile import (
     load_profile,
     load_report_spec,
     read_profile,
+    read_profile_listing,
 )
 from terminator.data.field_pool import PoolFieldType, selected_fields
 from terminator.data.field_pool import check_field_names as _check_field_names
@@ -62,14 +69,15 @@ IMPORT_LIMIT_MIB = 100
 def _check_import_file(file: UploadFile) -> tuple[str, str]:
     shown = (file.filename or "").strip()
     lowered = shown.lower()
-    if not lowered.endswith((".xlsx", ".xlsm", ".xls", ".csv")):
-        raise HTTPException(400, "请选择 Excel 或 UTF-8 CSV 文件")
+    if not lowered.endswith(SUPPORTED_FORMATS):
+        raise HTTPException(400, "请选择 Excel、UTF-8 CSV 或 ZIP 文件")
     size = file.file.seek(0, os.SEEK_END)
     file.file.seek(0)
     if not size:
         raise HTTPException(400, "文件是空的")
-    if size > IMPORT_LIMIT_MIB * 1024 * 1024:
-        raise HTTPException(400, f"文件超过 {IMPORT_LIMIT_MIB} MB，请先在本地拆分")
+    limit = UPLOAD_MIB if lowered.endswith(".zip") else IMPORT_LIMIT_MIB
+    if size > limit * 1024 * 1024:
+        raise HTTPException(400, f"文件超过 {limit} MiB，请先在本地拆分")
     return shown, lowered
 
 
@@ -114,6 +122,59 @@ def _read_header_and_rows(
     return headers, rows, sheet_names, active_sheet
 
 
+def _backfill_field_pool(target: Path, headers: list[str], mapping: dict[str, str],
+                         sample_rows: list[list[str]]) -> list[str]:
+    """#53：空白档案导完数据后字段池还是空的 —— 导入成功后按文件表头把字段池补上。
+
+    只在字段池为空时回填（已有字段的档案不动）。字段名取映射后的目标名，
+    没映射的列按原表头；类型按前五行样例推断（日期 / 数字 / 文本），
+    和新建档案读表那一步同一套判断。用户仍可在「数据结构」页改。
+    """
+    from terminator.api.header_map import guess_type
+    from terminator.api.profiles_io import write_profile
+    from terminator.config.profile import clear_profile_caches, read_profile
+
+    try:
+        cfg = read_profile(str(target))
+    except ProfileError:
+        return []
+    data = {k: v for k, v in (cfg.get("data") or {}).items() if not str(k).startswith("_")}
+    if data.get("field_types"):
+        return []
+
+    names: list[str] = []
+    types: dict[str, str] = {}
+    aliases: dict[str, str] = dict(data.get("field_aliases") or {})
+    for index, header in enumerate(headers):
+        if not str(header).strip():
+            continue
+        name = str(mapping.get(header) or header).strip()
+        if not name or name in types:
+            continue
+        values = [str(row[index]) if index < len(row) else "" for row in sample_rows]
+        guess = guess_type(values)
+        kind = {"datetime": "datetime", "number": "number"}.get(guess, "string")
+        names.append(name)
+        types[name] = kind
+        aliases[str(header)] = name
+    if not names:
+        return []
+
+    data["adapter"] = "field_pool"
+    data["required_fields"] = names
+    data["field_types"] = types
+    data["field_roles"] = {
+        name: ("calculate" if types[name] == "number" else "display") for name in names
+    }
+    data["field_aliases"] = aliases
+    try:
+        write_profile(target, {"data": data})
+    except ValueError:
+        return []
+    clear_profile_caches()
+    return names
+
+
 def _import_roots() -> list[Path]:
     roots = [REPO_ROOT / "import"]
     extra = os.environ.get("TERMINATOR_IMPORT_ROOTS", "")
@@ -154,6 +215,12 @@ def _profile_config_snapshot(profile_path: str) -> dict[str, tuple[str, int, int
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         snapshot[part] = (path.name, stat.st_mtime_ns, stat.st_size, digest)
     return snapshot
+
+
+def _operation_version(target: Path) -> str:
+    live = runtime_settings.get_settings()
+    return operations.digest([target.name, _profile_config_snapshot(str(target)),
+                              live.model_dump(mode="json")])
 
 
 def _job_staleness(job: dict[str, Any]) -> tuple[bool, str | None]:
@@ -500,6 +567,13 @@ def _pi_sidecar_url() -> str:
 _SIDECAR_DOWN_HINT = "请确认 AI 对话服务已经启动（见部署说明），或者先联系管理员。"
 
 
+class ChatQueue(BaseModel):
+    conversationId: str = Field(min_length=1, max_length=120)
+    controlId: str = Field(pattern=r"^[a-f0-9]{32}$")
+    action: Literal["steer", "followUp", "clear"]
+    text: str = Field(default="", max_length=4000)
+
+
 class ChatRequest(BaseModel):
     """同一对话复用 conversationId。切换用户或档案时更换标识，按需提供编辑上下文。"""
 
@@ -511,23 +585,84 @@ class ChatRequest(BaseModel):
     )
 
 
+def _chat_service_error(resp: httpx.Response) -> str:
+    try:
+        payload = resp.json()
+    except ValueError:
+        payload = None
+    detail = payload.get("error") if isinstance(payload, dict) else None
+    if isinstance(detail, str) and detail.strip():
+        return detail.strip()[:400]
+    return f"对话服务返回 {resp.status_code}，请检查 Pi 对话服务日志"
+
+
 def _chat_payload(req: ChatRequest) -> dict[str, Any]:
     if not req.text.strip():
         raise HTTPException(400, "text 不能为空")
     if not req.conversationId.strip():
         raise HTTPException(400, "conversationId 必填")
 
+    try:
+        history = chat_store.completed_turns(req.conversationId, req.profile or "")
+    except chat_store.ChatHistoryError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except OSError:
+        history = []
     live = runtime_settings.get_settings()
-    return {
+    chat_model = (live.pi_chat_model or "").strip()
+    if not chat_model:
+        if (live.llm_base_url or "").strip():
+            raise HTTPException(
+                400, "已配置报告模型地址。请到系统配置填写独立的 Pi 对话模型标识。消息未发送，报告密钥不会交给对话服务。",
+            )
+        if "llm_model" in live.model_fields_set:
+            chat_model = live.llm_model.strip()
+    resolved_context, trial_receipt = trial_context.resolve_with_receipt(
+        req.profile, req.conversationId, req.context, PROFILES_DIR, live
+    )
+    payload = {
         "conversationId": req.conversationId,
         "text": req.text,
+        "history": history,
         "profile": req.profile,
-        "context": trial_context.resolve(req.profile, req.conversationId, req.context, PROFILES_DIR, live),
-        "model": live.llm_model,
-        "provider": "magpie",
+        "context": resolved_context,
+        "model": chat_model or None,
         "thinkingLevel": live.llm_reasoning_effort or None,
         "timeoutSeconds": float(live.llm_timeout_seconds or 120),
     }
+    if trial_receipt is not None:
+        payload["trialReceipt"] = trial_receipt
+    return payload
+
+
+def _require_strict_model_selection(payload: dict[str, Any]) -> None:
+    if not payload.get("model"):
+        return
+    try:
+        resp = httpx.get(f"{_pi_sidecar_url()}/health", timeout=3.0)
+    except httpx.ConnectError as exc:
+        raise HTTPException(
+            503, f"AI 对话服务没有启动，暂时不能对话。{_SIDECAR_DOWN_HINT}"
+        ) from exc
+    except httpx.TimeoutException as exc:
+        raise HTTPException(
+            503, "AI 对话服务响应超时，无法确认能否严格使用所选模型。消息未发送，请检查服务状态后重试。"
+        ) from exc
+    data: Any = None
+    try:
+        data = resp.json()
+    except ValueError:
+        pass
+    if (
+        resp.status_code != 200
+        or not isinstance(data, dict)
+        or data.get("strictModelSelection") is not True
+        or data.get("modelSelectionProtocol") != 2
+    ):
+        raise HTTPException(
+            503,
+            "AI 对话服务版本过旧或选模协议不兼容，无法保证按指定模型回答。消息未发送，请更新并重启对话服务后重试。",
+        )
 
 
 class ThemeSpec(BaseModel):
@@ -734,6 +869,22 @@ class HistoryFilesResponse(BaseModel):
     files: list[HistoryFileModel]
 
 
+class HistoryImportCandidateModel(BaseModel):
+    """#48：允许导入目录下可选的一份报告目录，前端直接选，不手填绝对路径。"""
+
+    path: str
+    name: str
+    formats: list[str]
+    generated_at: str
+    title: str
+    profile: str | None
+
+
+class HistoryImportCandidatesResponse(BaseModel):
+    candidates: list[HistoryImportCandidateModel]
+    roots: list[str]
+
+
 class HistoryImportRequest(BaseModel):
     """将允许的来源目录复制到报告目录，按 on_conflict 处理重名。"""
 
@@ -797,6 +948,10 @@ class SettingsEffectiveModel(BaseModel):
     LLM_MODEL: str | None = None
     LLM_TIMEOUT_SECONDS: float | None = None
     LLM_API_KEY: str | None = None
+    # #65：ES 的实际生效值（地址 / 默认索引 / 是否校验证书）
+    ES_URL: str | None = None
+    ES_INDEX: str | None = None
+    ES_VERIFY_CERTS: bool | None = None
 
 
 class SettingsResponse(BaseModel):
@@ -917,6 +1072,27 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
+    receipts = operations.Operations(REPO_ROOT / "data" / "operation-receipts.sqlite3")
+    mutation_lock = asyncio.Lock()
+
+    @app.middleware("http")
+    async def lock_operation(request: Request, call_next):
+        path = request.url.path
+        write = request.method == "PUT" or (request.method == "POST" and (
+            path == "/api/reports/run" or path.startswith("/api/operations/") or
+            re.fullmatch(r"/api/profiles/[^/]+/(import|field-aliases|metrics)", path)
+        ))
+        if not write:
+            return await call_next(request)
+        async with mutation_lock:
+            if path.startswith("/api/profiles/") or path == "/api/settings":
+                with _jobs_lock:
+                    guarded = [j["profile"] for j in _jobs.values() if j.get("operationId")
+                               and j["status"] in ("queued", "running")]
+                if guarded and (path == "/api/settings" or path.split("/")[3] in guarded):
+                    return JSONResponse({"detail": "报告正在生成，请完成后再修改档案或设置"}, status_code=409)
+            return await call_next(request)
+
     @app.middleware("http")
     async def log_requests(request: Request, call_next):
         """一次请求一行日志：方法、路径、状态码、耗时。
@@ -961,7 +1137,7 @@ def create_app() -> FastAPI:
             if not entry.is_dir() or entry.name.startswith("."):
                 continue
             try:
-                cfg = load_profile(str(entry))
+                cfg = read_profile_listing(str(entry))
             except Exception:
                 continue
             items.append({"name": entry.name, "description": _profile_display_name(cfg, entry.name)})
@@ -1133,44 +1309,54 @@ def create_app() -> FastAPI:
 
     @app.post("/api/profiles/{name}/import/headers")
     def read_import_headers(name: str, file: UploadFile = File(...)) -> dict[str, Any]:
-        """检查不超过 100 MiB 的 Excel 或 UTF-8 CSV 文件，读取表头和前五行样例，返回字段映射和缺列提示。"""
+        """预检 Excel / CSV（100 MiB）或按列名合并的 ZIP（256 MiB），返回映射、缺列及跳过清单。"""
         target = PROFILES_DIR / name
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {name}")
 
+        from terminator.api.file_check import diagnose
+        from terminator.api.header_map import suggest
+
         shown, lowered = _check_import_file(file)
+        revision = _operation_version(target)
         try:
-            headers, sample_rows, sheet_names, active_sheet = _read_header_and_rows(file.file, lowered)
+            data = read_profile(str(target)).get("data") or {}
+        except ProfileError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+        archive = None
+        try:
+            if lowered.endswith(".zip"):
+                archive = read_archive(file.file, data)
+                headers, sample_rows, sheet_names, active_sheet = archive.headers, archive.samples, [], None
+            else:
+                headers, sample_rows, sheet_names, active_sheet = _read_header_and_rows(file.file, lowered)
+            digest = operations.file_digest(file)
+            preview = {
+                "filename": shown,
+                "headers": headers,
+                "sha256": digest,
+                "revision": revision,
+                "mapping": suggest(headers, data, sample_rows),
+                "check": diagnose(filename=shown, headers=headers, sample_rows=sample_rows,
+                                  sheet_names=sheet_names, active_sheet=active_sheet, data=data),
+            }
+            if archive:
+                if _operation_version(target) != revision:
+                    raise HTTPException(409, "预检时方案已变化，请重新选择 ZIP")
+                preview["archive"] = archive.summary
+                preview["archiveToken"] = receipts.archives.save((name, revision, shown, digest), archive)
+                archive = None  # 生命周期交给短期预检票据
+            return preview
         except UnicodeDecodeError as exc:
             raise HTTPException(400, "CSV 必须使用 UTF-8 编码（可带 BOM）") from exc
         except HTTPException:
             raise
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             raise HTTPException(400, f"读取失败: {exc}") from exc
-
-        from terminator.api.file_check import diagnose
-        from terminator.api.header_map import suggest
-        from terminator.config.profile import read_profile
-
-        try:
-            cfg = read_profile(str(target))
-        except ProfileError as exc:
-            raise HTTPException(400, str(exc)) from exc
-
-        data = cfg.get("data") or {}
-        return {
-            "filename": shown,
-            "headers": headers,
-            "mapping": suggest(headers, data, sample_rows),
-            "check": diagnose(
-                filename=shown,
-                headers=headers,
-                sample_rows=sample_rows,
-                sheet_names=sheet_names,
-                active_sheet=active_sheet,
-                data=data,
-            ),
-        }
+        finally:
+            if archive:
+                archive.stream.close()
 
     @app.post("/api/profiles/{name}/field-aliases")
     async def save_field_aliases(name: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -1239,6 +1425,45 @@ def create_app() -> FastAPI:
 
         return {"ok": True, "changed": changed, "fieldAliases": merged}
 
+    def import_archive_data(
+        target: Path, shown: str, archive: Archive, recreate: bool, mapping: dict[str, str] | None,
+        *, revision: str | None = None,
+    ) -> dict[str, Any]:
+        from terminator.agent_core import TerminatorAgent
+        from terminator.api.modules import es_reachable
+
+        with archive.stream, TemporaryDirectory(prefix="dat_zip_") as tmp:
+            try:
+                cfg = read_profile(str(target))
+                if not es_reachable(cfg):
+                    raise HTTPException(503, "Elasticsearch 连不上，先启动 ES 再导入")
+                overrides = archive.write_parts(Path(tmp), cfg.get("data") or {}, mapping)
+                if revision and _operation_version(target) != revision:
+                    raise HTTPException(409, "方案或运行配置已变化，请重新选择 ZIP")
+                result = TerminatorAgent().import_data(
+                    Path(tmp), recreate_index=recreate, profile_path=str(target), overrides=overrides,
+                )
+                clear_profile_caches()
+            except (ValueError, ProfileError) as exc:
+                raise HTTPException(400, f"导入失败：{exc}") from exc
+            except HTTPException:
+                raise
+            except Exception as exc:
+                logger.exception("ZIP import failed for profile %s", target.name)
+                raise HTTPException(500, "ZIP 导入失败，请核对服务日志与索引状态") from exc
+
+        recognized: list[str] = []
+        if result["success"]:
+            try:
+                recognized = _backfill_field_pool(target, archive.headers, mapping or {}, archive.samples)
+            except Exception:
+                logger.warning("回填字段池失败: %s", target.name, exc_info=True)
+        return {
+            "ok": True, "filename": shown, "recreated": recreate, "fieldsRecognized": recognized,
+            "archive": {**archive.summary, "updated": result.get("updated", 0)},
+            **{k: result.get(k) for k in ("index", "total", "success", "failed", "conversionIssues")},
+        }
+
     @app.post("/api/profiles/{name}/import", response_model=responses.DataImported)
     def import_profile_data(
         name: str,
@@ -1246,7 +1471,7 @@ def create_app() -> FastAPI:
         recreate: bool = False,
         mapping: str | None = Form(None),
     ) -> dict[str, Any]:
-        """将一个不超过 100 MiB 的 Excel 或 CSV 文件导入档案索引。mapping 仅用于本次导入，recreate 默认为 false。写入前检查索引服务，连接失败返回 503。"""
+        """导入 Excel / CSV（100 MiB）或包含 XLSX、CSV 的 ZIP（256 MiB）。仅本次映射，默认合并更新。"""
         target = PROFILES_DIR / name
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {name}")
@@ -1260,6 +1485,17 @@ def create_app() -> FastAPI:
             cfg = read_profile(str(target))
         except ProfileError as exc:
             raise HTTPException(400, str(exc)) from exc
+
+        if lowered.endswith(".zip"):
+            try:
+                resolved = json.loads(mapping) if mapping else None
+                if resolved is not None and (not isinstance(resolved, dict) or
+                                             any(not isinstance(v, str) for v in resolved.values())):
+                    raise ValueError("mapping 必须是 {源表头: 目标字段} 这样的对象")
+                archive = read_archive(file.file, cfg.get("data") or {})
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from exc
+            return import_archive_data(target, shown, archive, recreate, resolved)
 
         if not es_reachable(cfg):
             raise HTTPException(503, "Elasticsearch 连不上，先启动 ES 再导入")
@@ -1286,6 +1522,9 @@ def create_app() -> FastAPI:
             # 特别处理 —— `load_excel_files` 只处理 `field_types` 里有的列，
             # 多余列本来就不会入库。留着它是给界面回显的。
             overrides = {"field_aliases": applied["field_aliases"]}
+            applied_mapping = resolution
+        else:
+            applied_mapping = None
 
         suffix = ".csv" if lowered.endswith(".csv") else ".xlsx"
         try:
@@ -1311,6 +1550,18 @@ def create_app() -> FastAPI:
             logger.exception("import failed for profile %s", name)
             raise HTTPException(500, f"导入失败：{exc}") from exc
 
+        # #53：空白档案导完数据后字段池别还是空的 —— 按这次的表头把字段补上。
+        # 回填失败不影响已经写进索引的数据，只在返回里少一个字段。
+        fields_recognized: list[str] = []
+        try:
+            file.file.seek(0)
+            headers_for_pool, sample_rows, _, _ = _read_header_and_rows(file.file, lowered)
+            fields_recognized = _backfill_field_pool(
+                target, headers_for_pool, applied_mapping or {}, sample_rows
+            )
+        except Exception:  # noqa: BLE001 — 辅助步骤，不推翻已完成的导入
+            logger.warning("回填字段池失败: %s", name, exc_info=True)
+
         return {
             "ok": True,
             "filename": shown,
@@ -1320,6 +1571,7 @@ def create_app() -> FastAPI:
             "failed": int(result.get("failed") or 0),
             "recreated": bool(recreate),
             "conversionIssues": result.get("conversionIssues"),
+            "fieldsRecognized": fields_recognized,
         }
 
     @app.get("/api/profiles/{name}/template")
@@ -1355,6 +1607,36 @@ def create_app() -> FastAPI:
         return StreamingResponse(
             io.BytesIO(payload), media_type=media, headers={"Content-Disposition": disposition}
         )
+
+    @app.get(
+        "/api/profiles/{name}/backup",
+        response_class=StreamingResponse,
+        responses={
+            200: {
+                "content": {"application/x-ndjson": {"schema": {"type": "string", "format": "binary"}}},
+                "headers": {"X-Backup-Records": {"schema": {"type": "integer", "minimum": 0}}},
+            },
+            400: {"description": "档案配置无效"},
+            404: {"description": "档案或索引不存在"},
+            503: {"description": "无法完整导出备份"},
+        },
+    )
+    def export_backup(name: str) -> BackupDownload:
+        """导出索引记录为 JSONL，每行含 _id 和 _source。核对同一次查询的总数后才开始下载。"""
+        target = PROFILES_DIR / name
+        if not target.is_dir():
+            raise HTTPException(404, f"profile 不存在: {name}")
+        try:
+            cfg = read_profile(str(target))
+        except ProfileError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        settings = runtime_settings.get_settings()
+        index = str((cfg.get("data") or {}).get("es_index") or settings.es_index or "").strip()
+        if not index:
+            raise HTTPException(400, "这个档案没有配置索引名（data.es_index），不知道要备份哪个索引")
+        if not modules.es_reachable(cfg):
+            raise HTTPException(503, "Elasticsearch 连不上，无法导出备份。先确认数据源可用再试。")
+        return export_index(name, index, settings)
 
     # ---------- 台账 ----------
 
@@ -1406,7 +1688,8 @@ def create_app() -> FastAPI:
                 }
             )
 
-        return {"profile": name, "count": len(ledgers), "ledgers": ledgers}
+        return {"profile": name, "count": len(ledgers), "ledgers": ledgers,
+                "revision": _operation_version(target)}
 
     @app.put("/api/profiles/{name}/ledgers", response_model=responses.LedgersSaved)
     def put_ledgers(name: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -1474,6 +1757,7 @@ def create_app() -> FastAPI:
         except ProfileError as exc:
             raise HTTPException(400, str(exc)) from exc
         payload = profiles_io.profile_to_json(cfg, target)
+        payload["revision"] = _operation_version(target)
         try:
             fields = semantic_fields(cfg["data"])
         except ValueError:
@@ -1794,6 +2078,8 @@ def create_app() -> FastAPI:
     def chat_completion(req: ChatRequest) -> dict[str, Any]:
         """使用 conversationId 关联会话，返回完整回复、工具列表和模型信息。需要逐步接收提案时使用 /api/chat/stream。"""
         payload = _chat_payload(req)
+        _require_strict_model_selection(payload)
+        trial_receipt = payload.pop("trialReceipt", None)
         chat_timeout = payload["timeoutSeconds"]
 
         try:
@@ -1820,8 +2106,7 @@ def create_app() -> FastAPI:
 
         if resp.status_code >= 400:
             # 把 sidecar 的原话带出去 —— 它知道是模型名错了还是 key 错了
-            detail = resp.text[:400]
-            raise HTTPException(502, f"对话服务返回 {resp.status_code}: {detail}")
+            raise HTTPException(502, _chat_service_error(resp))
 
         data = resp.json()
         out = {
@@ -1837,6 +2122,17 @@ def create_app() -> FastAPI:
         if data.get("model_fallback"):
             out["model_fallback"] = True
             out["requested_model"] = data.get("requested_model")
+        if trial_receipt is not None:
+            out["trialReceipt"] = trial_receipt
+        turn = secrets.token_hex(16)
+        try:
+            chat_store.append_user(req.conversationId, req.text, scope=req.profile or "", turn=turn,
+                                   sensitive=bool((req.context or {}).get("trialId")))
+            chat_store.record_reply(
+                req.conversationId, data, scope=req.profile or "", turn=turn, trial_receipt=trial_receipt,
+            )
+        except OSError:
+            logger.warning("chat history unavailable turn=%s", turn)
         return out
 
     @app.post(
@@ -1847,16 +2143,20 @@ def create_app() -> FastAPI:
     def chat_stream(req: ChatRequest) -> StreamingResponse:
         """逐行返回 NDJSON 工具事件、草稿提案和回复增量。收到 done=true 才表示回复完成。响应建立后仍可能返回 error 事件。"""
         payload = _chat_payload(req)
+        _require_strict_model_selection(payload)
+        trial_receipt = payload.pop("trialReceipt", None)
         chat_timeout = payload["timeoutSeconds"]
         upstream = f"{_pi_sidecar_url()}/chat/stream"
 
-        from terminator import chat_history as _chat_history
-
-        # 按会话落盘（issue #536）：用户行现在就记；助手行等 done 事件的全文。
+        turn = secrets.token_hex(16)
+        scope = req.profile or ""
         try:
-            _chat_history.append_user(req.conversationId, req.text)
-        except Exception:
-            pass  # 落盘失败不拦对话
+            label = (req.context or {}).get("referenceLabel")
+            chat_store.append_user(req.conversationId, req.text, scope=scope, turn=turn,
+                                   referenceLabel=label[:240] if isinstance(label, str) else None,
+                                   sensitive=bool((req.context or {}).get("trialId")))
+        except OSError:
+            logger.warning("chat history unavailable turn=%s", turn)
 
         async def relay():
             """把 sidecar 的 NDJSON 一行一行转给浏览器。
@@ -1876,9 +2176,9 @@ def create_app() -> FastAPI:
                         if resp.status_code >= 400:
                             # sidecar 还没开始流就失败了（参数错、会话建不了），
                             # 这种情况它回的是普通 JSON，读出来原样转给前端。
-                            detail = (await resp.aread()).decode("utf-8", "replace")[:400]
+                            await resp.aread()
                             yield json.dumps(
-                                {"error": f"对话服务返回 {resp.status_code}: {detail}"},
+                                {"error": _chat_service_error(resp)},
                                 ensure_ascii=False,
                             ) + "\n"
                             return
@@ -1891,17 +2191,15 @@ def create_app() -> FastAPI:
                                 except (ValueError, TypeError):
                                     evt = None
                                 if isinstance(evt, dict) and evt.get("done"):
+                                    if trial_receipt is not None:
+                                        evt["trialReceipt"] = trial_receipt
+                                        line = json.dumps(evt, ensure_ascii=False)
                                     try:
-                                        _chat_history.append_assistant(
-                                            req.conversationId,
-                                            str(evt.get("content") or ""),
-                                            model=evt.get("model"),
-                                            modelFallback=evt.get("modelFallback"),
-                                            requestedModel=evt.get("requestedModel"),
-                                            restarted=evt.get("restarted"),
+                                        chat_store.record_reply(
+                                            req.conversationId, evt, scope=scope, turn=turn, trial_receipt=trial_receipt,
                                         )
-                                    except Exception:
-                                        pass
+                                    except OSError:
+                                        logger.warning("chat history unavailable turn=%s", turn)
                                 yield line + "\n"
                         return
                 except httpx.ConnectError:
@@ -1941,8 +2239,18 @@ def create_app() -> FastAPI:
             },
         )
 
+    @app.post("/api/chat/queue")
+    def change_queue(request: ChatQueue) -> dict[str, bool]:
+        try:
+            res = httpx.post(f"{_pi_sidecar_url()}/chat/queue", json=request.model_dump(), timeout=8)
+        except httpx.HTTPError as exc:
+            raise HTTPException(503, "暂时无法核对消息队列，恢复连接后请先查看当前进度") from exc
+        if res.status_code >= 400:
+            raise HTTPException(res.status_code, _chat_service_error(res))
+        return {"ok": True}
+
     @app.get("/api/chat/history")
-    def chat_history(conversationId: str) -> dict[str, Any]:
+    def chat_history(conversationId: str, profile: str | None = None) -> dict[str, Any]:
         """按会话回读对话记录（issue #536：刷新页面后前端恢复历史用）。
 
         行形状：{role: user, text, at} / {role: assistant, content, model?, ...meta?, at}。
@@ -1952,6 +2260,8 @@ def create_app() -> FastAPI:
 
         try:
             rows = _chat_history.read_history(conversationId)
+            if profile is not None:
+                rows = [row for row in rows if row.get("scope", profile) == profile]
         except _chat_history.ChatHistoryError as exc:
             raise HTTPException(400, str(exc)) from exc
         return {"conversationId": conversationId, "messages": rows}
@@ -2042,32 +2352,46 @@ def create_app() -> FastAPI:
                     # ES 连不上：同样是暂时状态，短缓存避免每个请求都去等握手超时
                     preview_cache.put(target, metric_results, fallback=True, fingerprint=fingerprint)
 
+        def build_block_entry(block: dict[str, Any]) -> dict[str, Any]:
+            btype = str(block.get("type", "table"))
+            metric_id = str(block.get("metric") or "")
+            if btype == "row":
+                children = [build_block_entry(child) for child in block.get("blocks") or [] if isinstance(child, dict)]
+                entry = {
+                    "type": btype,
+                    "metric": "",
+                    "config": {
+                        "ratios": block.get("ratios") or [],
+                        "blocks": list(block.get("blocks") or []),
+                    },
+                    "data": {"children": children},
+                }
+                if any(child.get("sample") for child in children):
+                    entry["sample"] = True
+                return entry
+            data = metric_results.get(metric_id) if metric_id else None
+            if is_mock and data is None and metric_id:
+                data = mock_data.metric_by_id(metric_id)
+            is_sample = False
+            if structure_only and data is None and metric_id:
+                data = mock_data.metric_by_id(metric_id)
+                is_sample = data is not None
+            entry = {
+                "type": btype,
+                "metric": metric_id,
+                "config": {k: v for k, v in block.items() if k not in ("metric",)},
+                "data": data,
+            }
+            if is_sample:
+                entry["sample"] = True
+            return entry
+
         chapters = []
         for ch in spec.chapters:
             sections = []
             for sec in ch.sections:
                 sec_conf = section_cfg.get(sec.id) or {}
-                blocks = []
-                for block in sec_conf.get("blocks") or []:
-                    btype = str(block.get("type", "table"))
-                    metric_id = str(block.get("metric") or "")
-                    data = metric_results.get(metric_id) if metric_id else None
-                    # 真实分析缺少结果时保留空值，避免在同一份报告中混入示例数值。
-                    if is_mock and data is None and metric_id:
-                        data = mock_data.metric_by_id(metric_id)
-                    is_sample = False
-                    if structure_only and data is None and metric_id:
-                        data = mock_data.metric_by_id(metric_id)
-                        is_sample = data is not None
-                    entry = {
-                        "type": btype,
-                        "metric": metric_id,
-                        "config": {k: v for k, v in block.items() if k not in ("metric",)},
-                        "data": data,
-                    }
-                    if is_sample:
-                        entry["sample"] = True
-                    blocks.append(entry)
+                blocks = [build_block_entry(block) for block in sec_conf.get("blocks") or [] if isinstance(block, dict)]
                 sections.append(
                     {
                         "id": sec.id,
@@ -2106,14 +2430,23 @@ def create_app() -> FastAPI:
 
     @app.post("/api/reports/run", response_model=ReportRunResponse)
     def run_report(req: ReportRunRequest) -> dict[str, Any]:
+        return schedule_report(req)
+
+    def schedule_report(req: ReportRunRequest, operation: str | None = None) -> dict[str, Any]:
         target = PROFILES_DIR / req.profile
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {req.profile}")
         import uuid
 
-        job_id = uuid.uuid4().hex[:12]
+        job_id = operation[:12] if operation else uuid.uuid4().hex[:12]
         with _jobs_lock:
+            if job_id in _jobs or any(
+                j["profile"] == req.profile and j["status"] in ("queued", "running")
+                and (operation or j.get("operationId")) for j in _jobs.values()
+            ):
+                raise HTTPException(409, "该档案已有任务，请查看进度")
             _jobs[job_id] = {
+                "operationId": operation,
                 "id": job_id,
                 "profile": req.profile,
                 "status": "queued",
@@ -2125,7 +2458,23 @@ def create_app() -> FastAPI:
                 "finishedAt": None,
                 "configStamp": _profile_config_snapshot(str(target)),
             }
-        _execd.submit(_run_report_job, job_id, str(target), req.startDate, req.endDate)
+        def run_once():
+            try:
+                _run_report_job(job_id, str(target), req.startDate, req.endDate)
+            finally:
+                if operation:
+                    with _jobs_lock:
+                        job = _jobs[job_id]
+                        finished = job["status"] == "done"
+                        result = {"jobId": job_id, "outputs": len(job["outputs"]), "mock": job.get("mock", False)}
+                    receipts.change(operation, "done" if finished else "failed", result, "running")
+
+        try:
+            _execd.submit(run_once)
+        except Exception:
+            with _jobs_lock:
+                _jobs.pop(job_id, None)
+            raise
         return {"jobId": job_id}
 
     @app.get("/api/reports/latest", response_model=ReportLatestResponse)
@@ -2394,6 +2743,48 @@ def create_app() -> FastAPI:
             raise HTTPException(400, f"档案不存在或无法读取: {name}") from exc
         return name
 
+    @app.get("/api/reports/history/import-candidates", response_model=HistoryImportCandidatesResponse)
+    def list_history_import_candidates() -> dict[str, Any]:
+        """#48：列出允许导入目录下可选的报告目录，替代手填服务器绝对路径。
+
+        只扫「允许的导入目录」本身和它下一层子目录 —— 和 `import_history_report`
+        的校验同一张允许表（`_import_roots`）。带可识别产物（markdown/html/docx/ledger
+        任一子目录）的目录才列出，并标出名字与大致时间，供前端直接选择。
+        """
+        from terminator.report_history import FORMAT_DIRS, describe_report_dir
+
+        candidates: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for root in _import_roots():
+            base = root.resolve()
+            if not base.is_dir():
+                continue
+            dirs = [base] + sorted(p for p in base.iterdir() if p.is_dir())
+            for item in dirs:
+                try:
+                    resolved = item.resolve()
+                except OSError:
+                    continue
+                if not resolved.is_dir() or str(resolved) in seen:
+                    continue
+                if not any((resolved / name).is_dir() for name in FORMAT_DIRS):
+                    continue
+                seen.add(str(resolved))
+                info = describe_report_dir(resolved)
+                candidates.append({
+                    "path": str(resolved),
+                    "name": resolved.name,
+                    "formats": info.get("formats") or [],
+                    "generated_at": info.get("generated_at") or "",
+                    "title": info.get("title") or "",
+                    "profile": info.get("profile"),
+                })
+        candidates.sort(key=lambda item: str(item.get("generated_at") or ""), reverse=True)
+        return {
+            "candidates": candidates,
+            "roots": [str(root.resolve()) for root in _import_roots()],
+        }
+
     @app.post("/api/reports/history/import", response_model=HistoryEntryModel)
     def import_history_report(req: HistoryImportRequest) -> dict[str, Any]:
         """从项目 import 目录或 TERMINATOR_IMPORT_ROOTS 指定的目录复制历史报告。重名时默认返回 409，on_conflict=rename 时自动追加序号，不覆盖已有报告。"""
@@ -2497,10 +2888,17 @@ def create_app() -> FastAPI:
             "effective": {
                 "LLM_BASE_URL": yaml_io.safe_endpoint(live.llm_base_url),
                 "LLM_MODEL": live.llm_model,
+                "PI_CHAT_MODEL": live.pi_chat_model or "",
+                "LLM_REASONING_EFFORT": live.llm_reasoning_effort or "",
                 "LLM_TIMEOUT_SECONDS": live.llm_timeout_seconds,
                 "LLM_API_KEY": (
                     f"***（{len(live.llm_api_key)} 字符）" if live.llm_api_key else None
                 ),
+                # #65：ES 的实际生效值。.env 里可能没写（靠进程环境变量提供），输入框会全空，
+                # 用户以为数据源没配 —— 把当前进程真正连的地址/索引带回来给人看。
+                "ES_URL": yaml_io.safe_endpoint(live.es_url),
+                "ES_INDEX": live.es_index,
+                "ES_VERIFY_CERTS": live.es_verify_certs,
             },
         }
 
@@ -2511,31 +2909,15 @@ def create_app() -> FastAPI:
         if not isinstance(values, dict):
             raise HTTPException(400, "settings 必须是对象")
 
-        from terminator.config.settings import get_settings as _current_settings
-        from terminator.config.settings import (
-            reload_settings,
-            validate_env_candidate,
-        )
+        from terminator.config.settings import reload_settings
         from terminator.llm_client import reset_llm_client
-
-        # 先在副本上验一遍，别把坏值写进真正被读的文件
-        if values.keys() - yaml_io.SETTING_KEYS:
-            raise HTTPException(400, "只允许修改设置页列出的选项")
-        if any(c in yaml_io.setting_value(v) for v in values.values() for c in (chr(10), chr(13), chr(0))):
-            raise HTTPException(400, "配置值必须为单行")
-        if "LLM_BASE_URL" in values:
-            live = _current_settings()
-            changed = yaml_io.setting_value(values["LLM_BASE_URL"]).strip().rstrip("/") != (live.llm_base_url or "").rstrip("/")
-            if changed and live.llm_api_key and not yaml_io.setting_value(values.get("LLM_API_KEY")).strip():
-                raise HTTPException(400, "变更模型地址时请同时填写对应的密钥")
-        problem = validate_env_candidate(values)
-        if problem:
-            raise HTTPException(400, f"配置值不合法，未保存：{problem}")
 
         try:
             written = yaml_io.write_env(values)
-        except Exception as exc:  # noqa: BLE001
-            raise HTTPException(400, f"写入失败: {exc}") from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except OSError as exc:
+            raise HTTPException(400, "配置文件写入失败，请检查目录权限和占用情况") from exc
 
         reload_settings()
         reset_llm_client()
@@ -2560,8 +2942,10 @@ def create_app() -> FastAPI:
 
         live = get_settings()
 
+        submitted = runtime_settings.env_changes(overrides)
+
         def pick(env_name: str, current: str | None) -> str | None:
-            value = yaml_io.setting_value(overrides.get(env_name)).strip()
+            value = submitted.get(env_name, "").strip()
             return value or current
 
         started = time.perf_counter()
@@ -2593,7 +2977,7 @@ def create_app() -> FastAPI:
 
         model_url = pick("LLM_BASE_URL", live.llm_base_url)
         if (model_url or "").rstrip("/") != (live.llm_base_url or "").rstrip("/") and live.llm_api_key:
-            if not yaml_io.setting_value(overrides.get("LLM_API_KEY")).strip():
+            if not submitted.get("LLM_API_KEY", "").strip():
                 raise HTTPException(400, "测试其他模型地址时请填写该地址的密钥")
         candidate = live.model_copy(update={
             "llm_base_url": model_url,
@@ -2633,6 +3017,64 @@ def create_app() -> FastAPI:
             "profiles": PROFILES_DIR.is_dir(),
         }
 
+    def prepare_action(spec: operations.Spec, file: UploadFile | None) -> Path:
+        target = operations.target_for(PROFILES_DIR, spec.profile)
+        if _operation_version(target) != spec.revision:
+            raise HTTPException(409, "档案或运行配置已变化，请重新读取后再确认")
+        with _jobs_lock:
+            if any(j["profile"] == spec.profile and j["status"] in ("queued", "running")
+                   for j in _jobs.values()):
+                raise HTTPException(409, "当前档案正在生成报告，请先核对任务进度")
+        if isinstance(spec, operations.ImportRows):
+            from terminator.api.header_map import apply
+            try:
+                data = read_profile(str(target)).get("data") or {}
+                headers = list(spec.mapping)
+                if spec.filename.lower().endswith(".zip") != bool(spec.archiveToken):
+                    raise ValueError("ZIP 需要有效的压缩包预检，请重新选择文件")
+                if spec.archiveToken:
+                    archive = receipts.archives.get(spec.archiveToken, spec.archive_binding)
+                    headers = archive.headers
+                    if set(headers) != set(spec.mapping):
+                        raise ValueError("ZIP 表头与预检不一致，请重新检查映射")
+                if file is not None:
+                    _, lower = _check_import_file(file)
+                    headers, *_ = _read_header_and_rows(file.file, lower, sample=0)
+                    file.file.seek(0)
+                    if set(headers) != set(spec.mapping) or len(headers) != len(set(headers)):
+                        raise ValueError("表头发生变化或有重复，请重新检查映射")
+                apply(spec.mapping, headers, data)
+                if set(data.get("required_fields") or []) - set(spec.mapping.values()):
+                    raise ValueError("仍有必填字段未映射，请重新检查")
+            except (ValueError, ProfileError) as exc:
+                raise HTTPException(400, str(exc)) from exc
+        return target
+
+    def execute_action(spec: operations.Spec, file: UploadFile | None, op: str) -> dict:
+        if isinstance(spec, operations.Generate):
+            return schedule_report(ReportRunRequest(profile=spec.profile), op)
+        if isinstance(spec, operations.ImportRows):
+            if spec.archiveToken:
+                try:
+                    archive = receipts.archives.get(spec.archiveToken, spec.archive_binding, take=True)
+                except ValueError as exc:
+                    raise HTTPException(409, str(exc)) from exc
+                stats = import_archive_data(PROFILES_DIR / spec.profile, spec.filename, archive,
+                                            spec.recreate, spec.mapping, revision=spec.revision)
+            elif file is not None:
+                stats = import_profile_data(spec.profile, file, spec.recreate, json.dumps(spec.mapping))
+            else:
+                raise HTTPException(400, "缺少待导入的文件")
+            return {k: stats[k] for k in ("total", "success", "failed", "recreated", "index",
+                                         "conversionIssues", "fieldsRecognized", "archive") if k in stats}
+        if isinstance(spec, operations.SaveBody):
+            return {"written": put_profile(spec.profile, spec.parts)["written"]}
+        if isinstance(spec, operations.SaveLedgers):
+            report = put_ledgers(spec.profile, {"ledgers": spec.ledgers, "replace": True})
+            return {"count": report["count"]}
+        raise HTTPException(400, "不支持此操作")
+
+    app.include_router(receipts.router(prepare_action, execute_action))
     return app
 
 

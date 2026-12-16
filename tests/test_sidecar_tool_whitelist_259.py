@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.sidecar_policy import active_tools
+
 ROOT = Path(__file__).resolve().parents[1]
 SERVER = ROOT / "tools" / "pi-sidecar" / "server.mjs"
 
@@ -21,10 +23,11 @@ def _registered_names(src: str) -> set[str]:
 
 
 def _allowed_names(src: str) -> set[str]:
-    """`const allowedTools = [ ... ];` 里的名字。"""
-    match = re.search(r"const allowedTools = \[(.*?)\];", src, re.S)
-    assert match, "找不到 allowedTools 白名单 —— 名字改了就要同步改这个测试"
-    return set(re.findall(r'"([a-z_]+)"', match.group(1)))
+    """实际导出的清单须接入 SDK，不能只改导出而忘了传给 session。"""
+    assert re.search(r'const allowedTools\s*=\s*registeredTools\s*;', src)
+    assert re.search(r'createAgentSession\(\{[^}]*tools:\s*allowedTools', src)
+    assert "setActiveToolsByName(tools)" in src
+    return set(active_tools()["registered"])
 
 
 def test_every_registered_tool_is_whitelisted():
@@ -51,6 +54,7 @@ def test_second_batch_tools_are_present():
     for name in ("move_section", "move_block", "duplicate_block"):
         assert name in _registered_names(src), f"{name} 没有被注册"
         assert name in _allowed_names(src), f"{name} 不在白名单里"
+        assert name in active_tools()["edit"] and name not in active_tools()["read"]
 
 
 def test_block_tools_use_1_based_index_not_id():

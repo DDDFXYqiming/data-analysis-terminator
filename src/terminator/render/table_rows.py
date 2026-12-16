@@ -1,0 +1,75 @@
+"""正文表格和普通台账工作表的原始行条件，不改变指标或计算口径。"""
+from __future__ import annotations
+
+import operator
+from collections.abc import Callable, Iterable
+from decimal import Decimal, InvalidOperation
+from typing import Any
+
+_COMPARISONS = {"gt": operator.gt, "gte": operator.ge, "lt": operator.lt, "lte": operator.le}
+
+
+def path_value(row: Any, key: str) -> Any:
+    current = row
+    for part in key.split("."):
+        if isinstance(current, dict):
+            current = current.get(part)
+        elif isinstance(current, (list, tuple)) and part.isdigit():
+            try:
+                index = int(part)
+            except ValueError:
+                return None
+            current = current[index] if index < len(current) else None
+        else:
+            return None
+    return current
+
+
+def table_cell(row: dict, key: str) -> Any:
+    # 跟正文展示一致：原始列名可以含点，只有找不到整列时才按路径解析。
+    return row[key] if key in row else path_value(row, key)
+
+
+def _number(value: Any) -> Decimal | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float, str, Decimal)):
+        return None
+    try:
+        number = Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        return None
+    return number if number.is_finite() else None
+
+
+def row_predicate(rule: Any) -> Callable[[dict], bool]:
+    """先校验整条配置，即使没有任何数据，也不能把配置错误伪装成空表。"""
+    if not isinstance(rule, dict) or set(rule) != {"key", "op", "value"}:
+        raise ValueError("row_filter 需要且只接受 key、op、value 三项")
+    key, op, target = rule["key"], rule["op"], rule["value"]
+    if not isinstance(key, str) or not key.strip() or key != key.strip():
+        raise ValueError("row_filter.key 必须是非空列名，首尾不能有空格")
+    if op == "contains":
+        if not isinstance(target, str) or not target.strip():
+            raise ValueError("row_filter.contains 的 value 必须是非空文本")
+
+        def contains(row: dict) -> bool:
+            cell = table_cell(row, key)
+            return isinstance(cell, str) and target in cell
+
+        return contains
+    if not isinstance(op, str) or op not in _COMPARISONS:
+        raise ValueError("row_filter.op 仅支持 gt、gte、lt、lte 和 contains")
+    compare = _COMPARISONS[op]
+    threshold = _number(target)
+    if threshold is None:
+        raise ValueError("row_filter.value 必须是有限数值，请用 40 表示 share_pct 的 40%")
+
+    def matches(row: dict) -> bool:
+        number = _number(table_cell(row, key))
+        return number is not None and compare(number, threshold)
+
+    return matches
+
+
+def filter_rows(rows: Iterable[Any], rule: Any) -> list[dict]:
+    matches = row_predicate(rule)
+    return [row for row in rows if isinstance(row, dict) and matches(row)]

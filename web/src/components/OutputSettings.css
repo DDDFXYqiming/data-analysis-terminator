@@ -1,12 +1,11 @@
-.pane-outline .output-trigger {
-  margin: 6px 12px 10px;
-  align-self: stretch;
-  flex-shrink: 0;
+.outline-footer .output-trigger {
+  margin-left: auto;
+  font-size: 12px;
 }
 .output-settings {
   max-height: 68vh;
   overflow: auto;
-  padding: 0 6px 6px 0;
+  padding: 0 6px 20px 0;
 }
 .output-settings p,
 .ledger-fields small {
@@ -30,6 +29,15 @@
 }
 .output-files-head {
   justify-content: space-between;
+}
+/* #36：解释长句换成三步路线，问号挂着原来的说明 */
+.output-steps {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 0 10px;
+  color: var(--ink-secondary);
+  font-size: 12px;
 }
 .output-grid,
 .output-file {
@@ -85,3 +93,162 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* #37：「保存设置」灰着时，把禁用原因摆出来，别让用户猜 */
+.output-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.output-save-reason {
+  margin-right: auto;
+  font-size: 12px;
+  color: var(--ink-tertiary);
+}
+.output-modal-actions {
+  display: flex;
+  gap: 8px;
+}
+
+/*
+ * #38：保存前的「会产出什么」清单。
+ * 三种格式各占一行，空的那行压低存在感并明说「不产出」——
+ * 用颜色差表达「这格还没有」，而不是让三行长得一样、让人以为都配好了。
+ */
+.output-manifest {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+}
+
+.output-manifest-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.output-manifest-head strong {
+  font-size: 12.5px;
+  color: var(--ink-primary);
+}
+
+.output-manifest-head span {
+  font-size: 11.5px;
+  color: var(--ink-tertiary);
+}
+
+.output-manifest ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.output-manifest li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.output-manifest li.is-empty {
+  color: var(--ink-tertiary);
+}
+
+.output-manifest-format {
+  flex: none;
+  width: 68px;
+  font-weight: 600;
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  padding-top: 1px;
+}
+
+.output-manifest li.is-empty .output-manifest-format {
+  color: var(--ink-tertiary);
+  font-weight: 500;
+}
+
+.output-manifest-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.output-manifest-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+}
+
+.output-manifest-file code {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--ink-primary);
+}
+
+.output-manifest-file em {
+  font-style: normal;
+  font-size: 11px;
+  color: var(--ink-tertiary);
+}
+
+.output-manifest-none {
+  font-size: 11.5px;
+}
+.output-word-empty,
+.output-word-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: var(--surface-sunken);
+}
+.output-word-empty {
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+}
+.output-word-empty span,
+.output-word-summary span {
+  color: var(--ink-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.output-word-summary > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.output-quick {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(168px, 1fr));
+  gap: 12px;
+  margin: 14px 0;
+}
+.output-quick .ant-checkbox-wrapper {
+  padding: 14px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  align-items: flex-start;
+  margin: 0;
+}
+.output-quick .ant-checkbox-wrapper-checked { background: var(--primary-soft); }
+.output-quick strong { color: var(--ink); display: block; margin-bottom: 4px; }
+.output-quick strong + span { font-size: 12px; color: var(--ink-secondary); }

@@ -4,7 +4,7 @@ from typing import Any
 
 #: 能导入的格式。**和 `import_profile_data` 的白名单保持一致** ——
 #: 两边各写一份，早晚会漂移，所以这里引用的就是那句提示的原文。
-SUPPORTED_FORMATS = (".xlsx", ".xlsm", ".xls", ".csv")
+SUPPORTED_FORMATS = (".xlsx", ".xlsm", ".xls", ".csv", ".zip")
 
 
 def _fills(cells: list[str]) -> int:

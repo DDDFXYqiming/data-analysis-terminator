@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Button, Checkbox, Empty, Select, Tooltip } from "antd";
+import { humanError } from "../api";
+import { Button, Checkbox, Empty, Tooltip, message } from "antd";
 import {
   ClearOutlined,
   LoadingOutlined,
@@ -9,22 +10,37 @@ import {
 import { RightPanel } from "../components/RightPanel";
 import { ChatMarkdown } from "./ChatMarkdown";
 import type { ChatMessage } from "./types";
+import { noticeText, type ChatNotice } from "./notices";
 import { ChangeDiff } from "../components/PendingChanges";
 import type { PendingChange, Receipt } from "../useDraftOps";
 import type { ChatStep } from "./state";
+import { replyStatus } from "./receipts";
 import { retryRequest } from "./task";
+import { ReferencePicker, type ScopeItem } from "./ReferencePicker";
 
 const CHAT_INPUT_MIN = 37;
 const CHAT_INPUT_MAX = 240;
 
 interface Props {
   messages: ChatMessage[];
+  queue: { steering: string[]; followUp: string[] };
+  delivered: string[];
+  settled: boolean;
+  notices?: ChatNotice[];
+  enqueue: (action: "steer" | "followUp" | "clear", text: string) => Promise<{ok: boolean}>;
+  operation: "generate" | "import" | "save" | null;
+  onOperation: (proceed: boolean) => void;
   savedDraft: React.RefObject<{ text: string; resuming: boolean }>;
+  draftSeed?: { text: string; nonce: number };
   onSend: (text: string, target?: string, resuming?: boolean, trialId?: string) => boolean;
+  onRetryTrial?: (message: ChatMessage) => void;
   trial: { id: string; metric: string } | null;
   reference: string;
-  /** 平铺项或分组（issue #555：按小节分组，当前小节置顶）。 */
-  options: import("antd").SelectProps["options"];
+  options: ScopeItem[];
+  designLabel: string;
+  onDesign: () => void;
+  onReturn: () => void;
+  hasProfile: boolean;
   onReference: (value: string) => void;
   invalidReference: boolean;
   /** 清空对话 */
@@ -39,7 +55,7 @@ interface Props {
   onAccept: (id: string) => void;
   onReject: (id: string) => void;
   onUndo: (id: string) => void;
-  selectedBlock?: number;
+  focusLabel: string;
   onClose: () => void;
   /** 右栏可切换的内容—— 由 App 统一定义，两种内容共用同一组标签 */
   rightTabs?: import("../components/RightPanel").RightPanelTab[];
@@ -56,6 +72,18 @@ const HINTS = [
   "报告里有哪些章节？",
 ];
 
+function trialReceiptText(receipt: NonNullable<ChatMessage["trialReceipt"]>) {
+  if (receipt.status === "pending") return "试跑摘要待服务端核验";
+  if (receipt.status === "attached") return "已附试跑摘要 · 服务端已核验";
+  if (receipt.status === "not_sent") return "本轮请求未发送成功，试跑摘要未附";
+  if (receipt.status === "unconfirmed") return "本轮回复未确认完成，试跑摘要未附";
+  if (receipt.reason === "expired") return "本轮未附 · 试跑摘要已过期";
+  if (receipt.reason === "stale") return "本轮未附 · 统计条件或档案已变化";
+  if (receipt.reason === "mismatch") return "本轮未附 · 试跑摘要与当前选区不匹配";
+  if (receipt.reason === "invalid") return "本轮未附 · 试跑摘要引用无效";
+  return "本轮未附 · 试跑摘要不可用";
+}
+
 /**
  * 「算不算在底部」的阈值（px）。
  *
@@ -64,15 +92,42 @@ const HINTS = [
  */
 const BOTTOM_THRESHOLD = 80;
 
+function ReplyMeta({ message }: { message: ChatMessage }) {
+  const outcome = replyStatus(message);
+  if (!message.thinkingLevel && !message.modelFallback && !message.restarted && !outcome) return null;
+  return (
+    <div className="chat-msg-meta">
+      {outcome && <span className="chat-msg-outcome">{outcome}</span>}
+      {message.thinkingLevel && (
+        <span className="chat-msg-meta-tag" title={message.model ? `Pi · ${message.model}` : "Pi 会话"}>
+          {message.thinkingLevel === "off" ? "思考已关闭" : `思考档位 · ${message.thinkingLevel}`}
+        </span>
+      )}
+      {message.modelFallback && (
+        <span className="chat-msg-meta-tag chat-msg-meta-warn">
+          实际用 {message.model || "其他模型"}
+          {message.requestedModel ? `（请求的 ${message.requestedModel} 不可用）` : ""}
+        </span>
+      )}
+      {message.restarted && (
+        <span className="chat-msg-meta-tag chat-msg-meta-warn">
+          会话已过期，模型不记得之前的对话
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function ChatPanel({
   messages,
-  savedDraft,
-  onSend, reference, options, onReference, invalidReference,
+  savedDraft, draftSeed, operation, onOperation, queue, delivered, settled, notices = [], enqueue,
+  onSend, reference, options, onReference, invalidReference, designLabel, onDesign, onReturn, hasProfile,
+  onRetryTrial,
   onReset,
   onStop,
   busy = false,
   steps = [], receipts, pending, undoableIds, trial,
-  onAccept, onReject, onUndo, selectedBlock,
+  onAccept, onReject, onUndo, focusLabel,
   onClose,
   rightTabs,
   rightActiveTab,
@@ -80,11 +135,36 @@ export function ChatPanel({
 }: Props) {
   const [draft, setDraft] = useState(() => savedDraft.current.text);
   const [shareTrial, setShareTrial] = useState(false);
+  const [showFocus, setShowFocus] = useState(false);
+  const adjustButton = useRef<HTMLButtonElement>(null);
+  const designing = reference === "plan";
+  const closePicker = () => {
+    setShowFocus(false);
+    requestAnimationFrame(() => adjustButton.current?.focus({ preventScroll: true }));
+  };
   useEffect(() => { setShareTrial(false); }, [trial?.id, reference]);
   const onDraftChange = (text: string) => {
     savedDraft.current.text = text;
     if (!text.trim()) savedDraft.current.resuming = false;
     setDraft(text);
+  };
+  useEffect(() => {
+    if (!draftSeed?.nonce || savedDraft.current.text.trim()) return;
+    onDraftChange(draftSeed.text);
+  }, [draftSeed?.nonce]);
+  const [queueBusy, setQueueBusy] = useState(false);
+  const queueMessage = async (action: "steer" | "followUp" | "clear") => {
+    if (queueBusy || !busy || settled) return;
+    setQueueBusy(true);
+    try {
+      await enqueue(action, draft.trim());
+      if (action !== "clear" && savedDraft.current.text === draft) onDraftChange("");
+      if (action === "clear") message.info("已清空尚未投递的消息");
+    } catch (e) {
+      message.warning(humanError(e));
+    } finally {
+      setQueueBusy(false);
+    }
   };
   const listRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
@@ -210,7 +290,7 @@ export function ChatPanel({
     const canUndo = receipt.status === "已应用" && id === undoableIds[0];
     return (
       <div key={id} className="chat-review" data-operation-id={id}>
-        <div className="chat-review-state">{receipt.status === "已应用" ? "已应用 · 未保存" : receipt.status}</div>
+        <div key={receipt.status} className="chat-review-state" role="status" data-receipt={receipt.status}>{receipt.status === "已应用" ? "已应用 · 未保存" : receipt.status}</div>
         <div className="pending-summary">{label}</div>
         {item && <>
           <ChangeDiff item={item} />
@@ -236,13 +316,13 @@ export function ChatPanel({
     return (
       <li key={step.stepId} data-step-id={step.stepId} data-operation-id={step.operationId}
         className={`chat-step is-${step.state}`}>
-        <span className="chat-step-tool">{step.tool === "extend_profile_plan" ? "校验补充方案"
+        <span className="chat-step-tool">{step.tool === "request_operation" ? "请求人工核对" : step.tool === "extend_profile_plan" ? "校验补充方案"
           : step.tool === "preview_profile_plan" ? "校验新档案方案" : step.tool}</span>
-        <span className="chat-step-note">{label}{step.ms != null && ` · ${step.ms} ms`}</span>
+        <span className="chat-step-note">{label}{step.stage ? ` · ${step.summary || step.stage}` : ""}{step.ms != null && ` · ${step.ms} ms`}</span>
         {(step.target || receipt) && <span className="chat-target">
           {[step.target, receipt?.title, receipt?.targetId].filter(Boolean).join(" · ")}
         </span>}
-        {step.summary && <span className="chat-target">{step.summary}</span>}
+        {!step.stage && step.summary && <span className="chat-target">{step.summary}</span>}
         {step.state === "failed" && <span className="chat-target">{step.error || "工具未正常完成"}</span>}
       </li>
     );
@@ -274,50 +354,59 @@ export function ChatPanel({
       }
       footer={
         <div className="chat-input-wrap">
-          {selectedBlock !== undefined && (
-            <div className="chat-selection">
-              <span>已选中第 {selectedBlock} 块</span>
-              <Button type="link" size="small" onClick={() => onRightTabChange?.("inspector")}>切到属性</Button>
-            </div>
-          )}
+          {!designing && <div className="chat-focus" role="status">
+            <span title={focusLabel}>{invalidReference ? "引用已失效，请重新选择" : reference === "none" ? "当前未引用选区" : `正在引用 · ${focusLabel}`}</span>
+            {reference !== "none" && (
+              <button type="button" onClick={() => onReference("none")} disabled={busy}>取消引用</button>
+            )}
+            <button type="button" ref={adjustButton} aria-haspopup="dialog" aria-expanded={showFocus}
+              onClick={() => setShowFocus(true)} disabled={busy}>调整</button>
+          </div>}
           {trial && (
             <Checkbox checked={shareTrial} disabled={busy} onChange={e => setShareTrial(e.target.checked)}>
-              本轮引用 {trial.metric} 试跑摘要（分组时可含首项，不含明细）
+              本轮引用当前指标的试跑摘要（发送时固定目标，由服务端核验）
             </Checkbox>
           )}
-          {reference === "plan" && (
-            <div className="plan-scope">只设计新档案。已有修改会保留，新增内容需你确认。</div>
+          {trial && shareTrial && (
+            <div className="chat-trial-pending" role="status">已选试跑摘要 · 尚未发送，等待服务端核验</div>
           )}
-          <div className="chat-reference">
-            <Select
-              aria-label="对话引用" size="small" showSearch optionFilterProp="label"
-              popupMatchSelectWidth={false} disabled={busy}
-              style={{ minWidth: 0, flex: 1 }}
-              status={invalidReference ? "error" : undefined}
-              value={invalidReference ? undefined : reference}
-              placeholder="引用失效，请重选" options={options} onChange={onReference}
-            />
-            {reference !== "none" && (
-              <Button size="small" type="text" disabled={busy} onClick={() => onReference("none")}>移除</Button>
-            )}
-          </div>
+          {showFocus && <ReferencePicker reference={reference} items={options} onCancel={closePicker}
+            onApply={value => { onReference(value); closePicker(); }} />}
+          {operation && <div className="operation-proposal">
+            <strong>等待你核对 · 尚未执行</strong>
+            <div>{operation === "generate" ? "按当前档案生成新报告，可能调用模型。" :
+              operation === "import" ? "请亲自选择文件，核对列映射和目标索引。" : "将已接受的更改写入当前档案。"}</div>
+            <Button type="primary" size="small" disabled={busy} onClick={() => onOperation(true)}>
+              {operation === "generate" ? "核对生成报告" : operation === "import" ? "选择导入文件" : "核对保存"}
+            </Button>
+            <Button size="small" onClick={() => onOperation(false)}>拒绝操作</Button>
+          </div>}
           {interrupted && !busy && !draft.trim() && (
             <Button type="link" size="small" onClick={resume}>继续上次任务并补充条件</Button>
           )}
+        {busy && <div className="chat-queue">
+          {queue.steering.map((text, i) => <div key={"s"+i}>待补充 · {text}</div>)}
+          {queue.followUp.map((text, i) => <div key={"f"+i}>待追问 · {text}</div>)}
+          {delivered.map((text, i) => <div key={"d"+i}>已投递 · {text}</div>)}
+          {queue.steering.length + queue.followUp.length > 0 &&
+            <Button size="small" type="link" disabled={queueBusy || settled} onClick={() => void queueMessage("clear")}>清空未投递消息</Button>}
+        </div>}
         <textarea
           ref={taRef}
           className="chat-input"
           value={draft}
-          placeholder={reference === "plan" ? "描述报告需求或要补充的内容" : "Enter 发送，Shift+Enter 换行"}
+          placeholder={busy ? "补充条件或排队追问" : reference === "plan" ? "描述报告需求或要补充的内容" : "Enter 发送，Shift+Enter 换行"}
           onChange={(e) => onDraftChange(e.target.value)}
           onKeyDown={handleKeyDown}
           rows={1}
         />
         <div className="chat-input-bar">
           {busy && onStop ? (
-            <Button size="small" danger icon={<StopOutlined />} onClick={onStop}>
-              停止
-            </Button>
+            <>
+              <Button size="small" disabled={!draft.trim() || queueBusy || settled} onClick={() => void queueMessage("steer")}>中途补充</Button>
+              <Button size="small" disabled={!draft.trim() || queueBusy || settled} onClick={() => void queueMessage("followUp")}>排队追问</Button>
+              <Button size="small" danger icon={<StopOutlined />} onClick={onStop}>停止</Button>
+            </>
           ) : (
             <Button
               type="primary"
@@ -334,13 +423,22 @@ export function ChatPanel({
         </div>
       }
     >
+      <div className={"chat-context-bar" + (designing ? " is-design" : "")}>
+        <strong>{designing ? "正在设计新报告" : "当前报告对话"}</strong>
+        <button type="button" onClick={designing ? onReturn : onDesign} disabled={busy}>
+          {designing ? hasProfile ? "返回当前档案" : "返回我的报告" : designLabel}
+        </button>
+      </div>
       <div className="chat-list" ref={listRef} onScroll={handleScroll}>
         {messages.length === 0 ? (
           <div className="chat-empty">
-            <Empty
+            {designing ? <div className="design-intro">
+              <strong>{focusLabel}</strong>
+              <p>说说数据来自哪里、希望回答什么问题。先审阅方案，确认后再创建档案。</p>
+            </div> : <Empty
               image={Empty.PRESENTED_IMAGE_SIMPLE}
               description={<span className="chat-empty-title">问点什么吧</span>}
-            />
+            />}
             <div className="chat-hints">
               {(reference === "plan" ? [
                 "设计一份图书馆月报，按借阅记录数统计各分馆的借阅量",
@@ -372,11 +470,27 @@ export function ChatPanel({
             >
               <div className="chat-bubble">
                 {m.role === "assistant" ? (
-                  <ChatMarkdown text={m.content} />
+                  <>
+                    {m.supplements?.map((text, i) => <div key={i} className="chat-reference-label">已投递 · {text}</div>)}
+                    {m.notices?.map((notice, i) => (
+                      <div key={i} className={`chat-notice is-${notice.kind}-${notice.state}`} role="status">
+                        {noticeText(notice)}
+                      </div>
+                    ))}
+                    <ChatMarkdown text={m.content} />
+                  </>
                 ) : (
                   // 用户消息按纯文本渲染：不解释他打的 Markdown，原样显示
                   <div className="chat-user-text">
                     {m.referenceLabel && <div className="chat-reference-label">{m.referenceLabel}</div>}
+                    {m.trialReceipt && (
+                      <div className={`chat-trial-receipt is-${m.trialReceipt.status}`} role="status">
+                        <span>{trialReceiptText(m.trialReceipt)}</span>
+                        {m.trialReceipt.status === "not_attached" && onRetryTrial && (
+                          <button type="button" onClick={() => onRetryTrial(m)}>重新试跑</button>
+                        )}
+                      </div>
+                    )}
                     {m.content}
                   </div>
                 )}
@@ -392,31 +506,7 @@ export function ChatPanel({
                     </ul>
                   </details>
                 ) : null}
-                {/*
-                  这一轮的实情（issue #539 / #537）。
-
-                  两个都是「界面在骗人」的老问题：
-                  - 请求的模型不可用、实际换了别的，回答变差时用户只会怪 AI 笨；
-                  - 会话空闲 30 分钟被回收，旧消息还挂着，模型其实已经不记得了。
-
-                  所以只在**与预期不符**时才出现：降级了、或会话被重建。正常
-                  一轮什么都不显示 —— 每句话底下挂个型号反而是噪音。
-                */}
-                {(m.modelFallback || m.restarted) && (
-                  <div className="chat-msg-meta">
-                    {m.modelFallback && (
-                      <span className="chat-msg-meta-tag chat-msg-meta-warn">
-                        实际用 {m.model || "其他模型"}
-                        {m.requestedModel ? `（请求的 ${m.requestedModel} 不可用）` : ""}
-                      </span>
-                    )}
-                    {m.restarted && (
-                      <span className="chat-msg-meta-tag chat-msg-meta-warn">
-                        会话已过期，模型不记得之前的对话
-                      </span>
-                    )}
-                  </div>
-                )}
+                <ReplyMeta message={m} />
                 {m.status === "error" && (
                   <div className="chat-msg-error-tag">
                     出错了
@@ -444,6 +534,11 @@ export function ChatPanel({
         {(steps.length > 0 || busy) && (
           <div className="chat-msg chat-msg-assistant">
             <div className="chat-bubble chat-typing">
+              {notices.map((notice, i) => (
+                <div key={i} className={`chat-notice is-${notice.kind}-${notice.state}`} role="status">
+                  {noticeText(notice)}
+                </div>
+              ))}
               {steps.length ? (
                 <ul className="chat-steps">
                   {steps.map(renderStep)}

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Generator
 from typing import Any
 
 from elasticsearch import Elasticsearch
@@ -74,3 +75,34 @@ def ensure_index(
         logger.error(f"Failed to create index {index}: {e}")
         raise
 
+
+
+class IncompleteSearch(RuntimeError):
+    pass
+
+
+def check_search_result(response: Any) -> None:
+    if error := response.get("error"):
+        raise IncompleteSearch(str(error))
+    if response.get("timed_out") or response.get("_shards", {}).get("failed"):
+        raise IncompleteSearch("Elasticsearch returned incomplete search results")
+
+
+def scroll_pages(es: Elasticsearch, index: str, body: dict[str, Any]) -> Generator[dict[str, Any], None, None]:
+    page = es.search(index=index, body=body, scroll="2m")
+    scroll_id = page.get("_scroll_id")
+    try:
+        check_search_result(page)
+        yield dict(page)
+        while scroll_id and page["hits"]["hits"]:
+            page = es.scroll(scroll_id=scroll_id, scroll="2m")
+            scroll_id = page.get("_scroll_id") or scroll_id
+            check_search_result(page)
+            if page["hits"]["hits"]:
+                yield dict(page)
+    finally:
+        if scroll_id:
+            try:
+                es.clear_scroll(scroll_id=scroll_id)
+            except Exception as exc:
+                logger.warning("清理 Elasticsearch 分页失败 (%s)", type(exc).__name__)

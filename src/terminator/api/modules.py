@@ -18,6 +18,8 @@ _FIELD_TYPE_RULES: dict[tuple[str, str], str] = {
     ("date_histogram", "field"): "datetime",
     ("date_histogram_nested", "field"): "datetime",
     ("date_range", "field"): "datetime",
+    ("trend_stats", "field"): "datetime",
+    ("period_decomposition", "time_field"): "datetime",
     ("terms_distribution", "field"): "not_datetime",
     ("classified_distribution", "field"): "not_datetime",
 }
@@ -53,7 +55,7 @@ _TYPE_HINTS: dict[str, dict[str, Any]] = {
     "base_filter": {"type": "object", "desc": "额外 ES 过滤条件"},
     "anomaly_flag": {"type": "string", "desc": "异常标记字段值"},
     "top3_share_pct": {"type": "number", "desc": "前三占比阈值"},
-    "chart_type": {"type": "enum", "options": ["line", "bar", "pie", "area"], "default": "bar", "desc": "图表类型"},
+    "chart_type": {"type": "enum", "options": ["line", "bar", "pie", "area", "stack", "heat", "line_anomaly"], "default": "bar", "desc": "图表类型"},
     "sub_name": {"type": "string", "desc": "子聚合名称"},
     "sub_agg": {"type": "object", "desc": "子聚合配置"},
     "sub_agg_name": {"type": "string", "desc": "子聚合结果键"},
@@ -405,8 +407,6 @@ def preview_plan(
         if item is None:
             plan.missing.append(mid)
             continue
-        if metric_uses_llm(item):
-            plan.llm_ids.add(mid)
         inputs = item.get("inputs", {})
         if not isinstance(inputs, dict) or any(
             not isinstance(value, str) or not value.strip()
@@ -419,7 +419,9 @@ def preview_plan(
             if not facts or (facts in saved and saved[facts].get("module") != "topic_facts"):
                 raise ValueError("高频场景试跑需要绑定主题事实指标")
             inputs = {"facts": facts}
-            item = {**item, "inputs": inputs}
+            item = {**item, "inputs": inputs, "meaning_prompt": ""}
+        if metric_uses_llm(item):
+            plan.llm_ids.add(mid)
         plan.metrics.append(item)
         graph.add(mid, *inputs.values())
         pending.extend(inputs.values())

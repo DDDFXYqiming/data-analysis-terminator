@@ -1,17 +1,3 @@
-"""对话按会话落盘（issue #536）。
-
-刷新页面即失忆的根因是消息只活在前端内存里。这里在 API 侧把每轮
-对话追加成 JSONL（`data/chats/<conversationId>.jsonl`），提供回读，
-前端刷新后按 conversationId 恢复。
-
-设计取舍：
-- 落盘在 API 进程（不是 sidecar）：转发层本来就能看到用户输入和
-  done 事件的全文，sidecar 那边的 Pi 会话有 TTL，落不住。
-- 只存用户消息和最终回复（含 #539/#537 的 meta）；工具步骤是过程态，
-  不进回执。流中断没走到 done 的一轮不落助手行，用户行保留（有发过就有记录）。
-- conversationId 必须过白名单（字母数字 . _ -），不允许路径穿越。
-"""
-
 from __future__ import annotations
 
 import json
@@ -60,16 +46,53 @@ def append_row(conversation_id: str, row: dict) -> None:
         f.write(line + "\n")
 
 
-def append_user(conversation_id: str, text: str) -> None:
-    append_row(conversation_id, {"role": "user", "text": text})
+def append_user(conversation_id: str, text: str, **meta) -> None:
+    row = {"role": "user", "text": text}
+    for key in ("scope", "turn", "referenceLabel", "sensitive"):
+        if meta.get(key) is not None:
+            row[key] = meta[key]
+    append_row(conversation_id, row)
 
 
 def append_assistant(conversation_id: str, content: str, **meta) -> None:
     row = {"role": "assistant", "content": content}
-    for key in ("model", "modelFallback", "requestedModel", "restarted"):
+    for key in ("model", "modelFallback", "requestedModel", "restarted", "trialReceipt", "scope", "turn", "thinkingLevel", "supplements", "steps", "notices"):
         if meta.get(key) is not None:
             row[key] = meta[key]
     append_row(conversation_id, row)
+
+
+def _final_notices(value: object) -> list[dict]:
+    result = []
+    if not isinstance(value, list):
+        return result
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        kind, state = item.get("kind"), item.get("state")
+        if kind == "retry" and state in ("recovered", "exhausted", "stopped"):
+            attempt = item.get("attempt")
+            if type(attempt) is int and attempt >= 0:
+                result.append({"kind": kind, "state": state, "attempt": attempt})
+        elif kind == "compact" and state in ("done", "failed", "stopped"):
+            reason = item.get("reason")
+            if reason in ("manual", "threshold", "overflow"):
+                notice = {"kind": kind, "state": state, "reason": reason}
+                if isinstance(item.get("willRetry"), bool):
+                    notice["willRetry"] = item["willRetry"]
+                result.append(notice)
+    return result
+
+
+def record_reply(conversation_id: str, response: dict, *, scope: str, turn: str, trial_receipt: dict | None) -> None:
+    append_assistant(
+        conversation_id, str(response.get("content") or ""),
+        scope=scope, turn=turn, trialReceipt=trial_receipt,
+        model=response.get("model"), thinkingLevel=response.get("thinking_level"),
+        modelFallback=response.get("model_fallback"), requestedModel=response.get("requested_model"),
+        restarted=response.get("restarted"), notices=_final_notices(response.get("notices")),
+        supplements=response.get("supplements"), steps=response.get("toolSteps"),
+    )
 
 
 def read_history(conversation_id: str) -> list[dict]:
@@ -90,3 +113,25 @@ def read_history(conversation_id: str) -> list[dict]:
             if isinstance(row, dict) and row.get("role") in ("user", "assistant"):
                 rows.append(row)
     return rows
+
+def completed_turns(conversation_id: str, scope: str) -> list[dict]:
+    rows = read_history(conversation_id)
+    users = {row["turn"]: row for row in rows if row.get("role") == "user"
+             and row.get("scope") == scope and row.get("turn") and not row.get("sensitive")}
+    result = []
+    remaining = 48000
+    for row in reversed(rows):
+        if row.get("role") != "assistant" or row.get("scope") != scope:
+            continue
+        user = users.get(row.get("turn"))
+        if not user or not user.get("text") or not row.get("content"):
+            continue
+        text = user["text"]
+        follow = [item for item in row.get("supplements", []) if isinstance(item, str)]
+        if follow:
+            text = "\n".join([text, *follow])
+        remaining -= len(text) + len(row["content"])
+        if remaining < 0 or len(result) >= 32:
+            break
+        result.append({"user": text, "assistant": row["content"]})
+    return result[::-1]

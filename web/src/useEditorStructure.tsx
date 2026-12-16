@@ -1,10 +1,13 @@
+import { savedBlockShape } from "./blockPersistence";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import type { DraftSnapshot, OpSource, PendingChange } from "./useDraftOps";
+import type { DraftSnapshot, OpSource, PendingChange, ReviewSignal, ReviewTarget } from "./useDraftOps";
+import { confirmAction } from "./operations";
 import { useDraftOps } from "./useDraftOps";
 import { message, Modal } from "antd";
 import { fetchPreview, fetchProfile, humanError, previewMetric, saveGroupField, saveProfile } from "./api";
-import type { Block, BlockData, Chapter, MetricPreviewResult, Section } from "./types";
+import { chartAvailability, chartShapePatch, chartShapes, chartToTablePatch, tableToChartPatch, type ChartShape } from "./chartCapabilities";
+import type { Block, BlockData, Chapter, MetricPreviewResult, ReportPreview, Section } from "./types";
 import { blockId, patchBlock, type useEditorSelection } from "./useEditorSelection";
 import type { useProfile } from "./useProfile";
 import { TrialResultView } from "./components/TrialResultView";
@@ -25,19 +28,15 @@ function fillBlock(block: Block, data: BlockData): Block {
   return patchBlock(block, { data, sample: false });
 }
 
-/**
- * 块的保存形状：剥掉运行时数据，只留 type / metric，config 展开回块自身。
- *
- * 写盘和「刚存进去的那笔改动是不是还一模一样」都按这个形状比 ——
- * 取数回填只换 `data`，不该让一笔已经存过的差量重新变成「未保存」。
- */
-function savedBlockShape(block: Block): Record<string, unknown> {
-  const { data: _data, config, type, metric, ...rest } = block as any;
-  const out: Record<string, unknown> = { type };
-  if (metric) out.metric = metric;
-  Object.assign(out, rest, config || {});
-  delete out.sample;
-  return out;
+function restoredChild(raw: any, payload: any): Block {
+  const { type = "text", metric = "", data: _data, sample, ...config } = raw || {};
+  return {
+    type: String(type),
+    metric: String(metric || ""),
+    config,
+    data: payload?.data ?? null,
+    ...(sample === true ? { sample: true } : {}),
+  };
 }
 
 /** 草稿相等判断。都是 JSON 可序列化的普通对象，深比一份就够。 */
@@ -45,60 +44,32 @@ function sameDraft(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-/**
- * 接受一项 AI 改动后该把用户带到哪（issue #9）。
- *
- * 用户点了「接受」，画布如果停在原来的小节，他看到的是「什么都没发生」。
- * 这里从 PendingChange 的 kind + targetId 推出要定位的落脚点：
- *   - sectionId：目标小节 id（拿得到就切过去）
- *   - blockIndex：目标块在节内的下标（拿得到就滚过去 + 短暂高亮）
- *
- * targetId 是各 propose 自己定的格式，这里只是**读**它们，不改格式：
- *   addBlock        → sectionId
- *   updateBlock/moveBlock/duplicateBlock → `${sectionId}:${index}`（index 是 0-based）
- *   renameNode      → `sec:${chapterId}:${sectionId}` 或 `ch:${chapterId}`
- *   addSection      → `${chapterId}:${id}`
- *   deleteChapter   → chapterId（被删了，没有可去的目标）
- *   deleteSection   → `${chapterId}:${sectionId}`（同上）
- *   reorder(sections) → `sections:${chapterId}`
- */
-export type LocateTarget = { sectionId: string | null; blockIndex: number | null };
-
-/** 从若干条待审项里挑第一个能定位的落脚点。 */
-export function locateOf(items: PendingChange[]): LocateTarget | null {
-  for (const it of items) {
-    const t = it.targetId ?? "";
-    if (it.kind === "deleteChapter" || it.kind === "deleteSection") continue;
-    if (it.kind === "addBlock") {
-      if (t) return { sectionId: t, blockIndex: null };
-      continue;
+export function locateOf(
+  items: PendingChange[],
+  blocks: (id: string) => { before: Block[]; after: Block[] },
+): ReviewTarget | undefined {
+  for (const item of items) {
+    const { kind, targetId } = item;
+    if (kind === "renameNode") {
+      const [type, chapterId, ...parts] = targetId.split(":");
+      return { chapterId, sectionId: type === "sec" ? parts.join(":") : undefined, title: true };
     }
-    if (it.kind === "updateBlock" || it.kind === "moveBlock" || it.kind === "duplicateBlock") {
-      const cut = t.lastIndexOf(":");
-      if (cut > 0) {
-        const idx = Number(t.slice(cut + 1));
-        return { sectionId: t.slice(0, cut), blockIndex: Number.isFinite(idx) ? idx : null };
-      }
-      continue;
+    if (kind === "addChapter" || kind === "deleteChapter") return { chapterId: targetId };
+    if (kind === "addSection" || kind === "deleteSection") {
+      const [chapterId, ...parts] = targetId.split(":");
+      return { chapterId, sectionId: parts.join(":") };
     }
-    if (it.kind === "renameNode") {
-      // `sec:${chapterId}:${sectionId}` 或 `ch:${chapterId}`
-      const parts = t.split(":");
-      if (parts[0] === "sec" && parts.length >= 3) {
-        return { sectionId: parts.slice(2).join(":"), blockIndex: null };
-      }
-      continue;
-    }
-    if (it.kind === "addSection") {
-      const cut = t.indexOf(":");
-      if (cut > 0) return { sectionId: t.slice(cut + 1), blockIndex: null };
-      continue;
-    }
-    if (it.kind === "reorder" && t.startsWith("sections:")) {
-      continue; // 章节顺序变了，没有单块落脚点
+    if (kind === "reorder" && item.movedSection) return { sectionId: item.movedSection };
+    if (kind === "addBlock" || kind === "updateBlock" || kind === "moveBlock" || kind === "duplicateBlock") {
+      const cut = targetId.lastIndexOf(":");
+      const sectionId = kind === "addBlock" ? targetId : targetId.slice(0, cut);
+      const { before, after } = blocks(sectionId);
+      const prior = new Set(before.map(blockId));
+      const block = kind === "addBlock" || kind === "duplicateBlock"
+        ? after.find(b => !prior.has(blockId(b))) : before[Number(targetId.slice(cut + 1))];
+      return { sectionId, blockId: block && blockId(block), title: item.fields?.some(f => f.key === "title") };
     }
   }
-  return null;
 }
 
 type NewSection = Pick<Section, "id" | "title">;
@@ -111,16 +82,13 @@ export function useEditorStructure(
   chatBusy: boolean,
   conversation: string,
 ) {
-  const { profile, currentProfile, preview, setPreview, loading, metricDefs, applyProfileMetrics, clearMetrics } = source;
+  const { profile, currentProfile, preview, setPreview, loading, metricDefs, applyProfileMetrics, clearMetrics, mockPreview,
+    refreshRealPreview, rememberRealPreview, invalidateRealPreview } = source;
   const { activeSection, selected, dispatch, selectBlock } = selection;
   const { running, resetRunState } = run;
   const [saving, setSaving] = useState(false);
   const [trialBusy, setTrialBusy] = useState(false);
-  /**
-   * 接受 AI 改动后要去的位置（issue #9）。每次 accept 递增 nonce，
-   * App 的 effect 看到新 nonce 就切小节 → 滚过去 → 短暂高亮。
-   */
-  const [locateSignal, setLocateSignal] = useState<{ target: LocateTarget; nonce: number } | null>(null);
+  const [locateSignal, setLocateSignal] = useState<ReviewSignal | null>(null);
   const [regrouping, setRegrouping] = useState(false);
   // 右栏切换时属性组件会卸载，未保存的分组随当前块保留。
   const [groupDraft, setGroupDraft] = useState<{ key: string; value: string } | null>(null);
@@ -164,7 +132,7 @@ export function useEditorStructure(
     profileId: profile,
     draftId: draftIdRef.current,
     baseRevision: baseRevisionRef.current,
-  }));
+  }), setLocateSignal);
 
   const runStructure = useCallback(
     (
@@ -413,6 +381,168 @@ export function useEditorStructure(
       const cfg = cur.config ?? {};
       void loadBlock(sec.id, list[idx], Boolean(cfg.items || cfg.rows || cfg.label || cfg.value));
     }
+  };
+
+  const changeBlockShape = (index: number, shape: ChartShape | "table") => {
+    if (!activeSec) return;
+    const sec = activeSec.section;
+    const list = [...blocksOf(sec)];
+    const block = list[index];
+    if (!block) return;
+    if (shape === "table") {
+      if (block.type !== "chart") return;
+      list[index] = patchBlock(block, chartToTablePatch(block));
+    } else {
+      if (block.type !== "chart" && block.type !== "table") return;
+      const patch = block.type === "table"
+        ? tableToChartPatch(block, shape)
+        : { config: { ...block.config, ...chartShapePatch(shape, block.config) } };
+      const candidate = patchBlock(block, patch);
+      const state = chartAvailability(candidate)[shape];
+      if (!state.enabled) {
+        const label = chartShapes.find((item) => item.value === shape)?.label ?? shape;
+        message.warning(`当前数据不能切换为${label}：${state.reason}`);
+        return;
+      }
+      list[index] = candidate;
+    }
+    const nextBlocks = { ...snapshotRef.current.blocks, [sec.id]: list };
+    draftOps.run(
+      { kind: "updateBlock", targetId: blockId(block), summary: `切换为${shape === "table" ? "表格" : shape}` },
+      () => {
+        setLocalBlocks((prev) => ({ ...prev, [sec.id]: list }));
+        return { blocks: nextBlocks as Record<string, Block[]>, structure: snapshotRef.current.structure };
+      },
+      snapshot,
+    );
+    selectBlock(sec.id, index);
+  };
+
+  const groupBlocks = (from: number, to: number, edge: "left" | "right") => {
+    if (!activeSec || from === to) return;
+    const sec = activeSec.section;
+    const list = [...blocksOf(sec)];
+    if (!list[from] || !list[to] || list[from].type === "row" || list[to].type === "row") return;
+    const dragged = list[from];
+    const target = list[to];
+    const first = edge === "left" ? dragged : target;
+    const second = edge === "left" ? target : dragged;
+    const row: Block = {
+      type: "row",
+      metric: "",
+      config: {
+        ratios: [1, 1],
+        blocks: [savedBlockShape(first), savedBlockShape(second)],
+      },
+      data: {
+        children: [
+          { data: first.data ?? null },
+          { data: second.data ?? null },
+        ],
+      },
+    };
+    const next = [...list];
+    const at = Math.min(from, to);
+    for (const index of [from, to].sort((a, b) => b - a)) next.splice(index, 1);
+    next.splice(at, 0, row);
+    const nextBlocks = { ...snapshotRef.current.blocks, [sec.id]: next };
+    draftOps.run(
+      {
+        kind: "updateBlock",
+        targetId: blockId(row),
+        summary: `把「${first.metric || first.type}」和「${second.metric || second.type}」并排`,
+      },
+      () => {
+        setLocalBlocks((prev) => ({ ...prev, [sec.id]: next }));
+        return { blocks: nextBlocks as Record<string, Block[]>, structure: snapshotRef.current.structure };
+      },
+      snapshot,
+    );
+    selectBlock(sec.id, at);
+  };
+
+  const setRowRatios = (index: number, ratios: number[]) => {
+    if (!activeSec) return;
+    const sec = activeSec.section;
+    const list = [...blocksOf(sec)];
+    const row = list[index];
+    if (!row || row.type !== "row") return;
+    list[index] = patchBlock(row, { config: { ...(row.config as any), ratios: ratios.map((v) => Math.max(0.1, v)) } });
+    const nextBlocks = { ...snapshotRef.current.blocks, [sec.id]: list };
+    draftOps.run(
+      { kind: "updateBlock", targetId: blockId(row), summary: "调整并排块宽度" },
+      () => {
+        setLocalBlocks((prev) => ({ ...prev, [sec.id]: list }));
+        return { blocks: nextBlocks as Record<string, Block[]>, structure: snapshotRef.current.structure };
+      },
+      snapshot,
+    );
+  };
+
+  const replaceRowChildren = (index: number, children: Block[], ratios?: number[]) => {
+    if (!activeSec) return;
+    const sec = activeSec.section;
+    const list = [...blocksOf(sec)];
+    const row = list[index];
+    if (!row || row.type !== "row") return;
+    if (!children.length) list.splice(index, 1);
+    else if (children.length === 1) list[index] = children[0];
+    else {
+      list[index] = patchBlock(row, {
+        config: {
+          ...(row.config as any),
+          ratios: ratios ?? (row.config as any)?.ratios ?? children.map(() => 1),
+          blocks: children.map(savedBlockShape),
+        },
+        data: { children: children.map((child) => ({ data: child.data ?? null })) },
+      });
+    }
+    const nextBlocks = { ...snapshotRef.current.blocks, [sec.id]: list };
+    draftOps.run(
+      { kind: "updateBlock", targetId: blockId(row), summary: children.length > 1 ? "调整并排组" : "拆开并排组" },
+      () => {
+        setLocalBlocks((prev) => ({ ...prev, [sec.id]: list }));
+        return { blocks: nextBlocks as Record<string, Block[]>, structure: snapshotRef.current.structure };
+      },
+      snapshot,
+    );
+    selectBlock(sec.id, Math.min(index, list.length - 1));
+  };
+
+  const rowChildrenOf = (row: Block): Block[] => {
+    const raw = Array.isArray((row.config as any)?.blocks) ? (row.config as any).blocks as any[] : [];
+    const payloads = Array.isArray((row.data as any)?.children) ? (row.data as any).children as any[] : [];
+    return raw.map((child, index) => restoredChild(child, payloads[index]));
+  };
+
+  const removeRowChild = (index: number, childIndex: number) => {
+    if (!activeSec) return;
+    const row = blocksOf(activeSec.section)[index];
+    if (!row || row.type !== "row") return;
+    const children = rowChildrenOf(row);
+    if (!children[childIndex]) return;
+    children.splice(childIndex, 1);
+    replaceRowChildren(index, children);
+  };
+
+  const ungroupRow = (index: number) => {
+    if (!activeSec) return;
+    const sec = activeSec.section;
+    const list = [...blocksOf(sec)];
+    const row = list[index];
+    if (!row || row.type !== "row") return;
+    const children = rowChildrenOf(row);
+    list.splice(index, 1, ...children);
+    const nextBlocks = { ...snapshotRef.current.blocks, [sec.id]: list };
+    draftOps.run(
+      { kind: "updateBlock", targetId: blockId(row), summary: "拆分并排块" },
+      () => {
+        setLocalBlocks((prev) => ({ ...prev, [sec.id]: list }));
+        return { blocks: nextBlocks as Record<string, Block[]>, structure: snapshotRef.current.structure };
+      },
+      snapshot,
+    );
+    selectBlock(sec.id, index);
   };
 
   const confirmDelete = (what: string, detail: string, onOk: () => void) => {
@@ -844,6 +974,7 @@ export function useEditorStructure(
     draftOps.propose({
       kind: "reorder",
       targetId: `sections:${chapterId}`,
+      movedSection: sectionId,
       summary: summary || `把「${title}」移到第 ${to + 1} 个`,
       before: order.map((id) => view.section(chapterId, id)?.title || id).join(" → "),
       after: (() => {
@@ -961,6 +1092,7 @@ export function useEditorStructure(
     sectionId: string,
     blockIndex: number,
     patch: Record<string, unknown>,
+    original: Block,
     summary?: string,
   ) => {
     const view = proposalView(snapshotRef.current);
@@ -976,6 +1108,7 @@ export function useEditorStructure(
     }
 
     const cur = list[at];
+    if (!cur || blockId(original) !== blockId(cur)) return "目标块已变化，请重新引用后再修改";
     const label = String((cur.config as any)?.title || cur.metric || cur.type || "内容块");
 
     /*
@@ -991,7 +1124,10 @@ export function useEditorStructure(
 
     const valueOf = (block: Block, key: string) => key === "metric"
       ? block.metric : (block.config as Record<string, unknown> | undefined)?.[key];
-    const fields = Object.entries(patch).map(([key, to]) => ({ key, from: valueOf(cur, key), to }));
+    const fields = Object.entries(patch).map(([key, to]) => ({ key, from: valueOf(original, key), to }));
+    if (fields.some(field => !sameDraft(valueOf(cur, field.key), field.from))) {
+      return "发送后目标字段已变化，请重新引用后再修改";
+    }
 
     draftOps.propose({
       kind: "updateBlock",
@@ -1006,6 +1142,12 @@ export function useEditorStructure(
         if (at >= blocks.length) throw new Error("块序号已越界（列表变短了）");
         if (blockId(blocks[at]) !== blockId(cur)) throw new Error("目标块已变化，请拒绝此提案并重新引用");
         const target = blocks[at];
+        for (const field of fields) {
+          const currentValue = valueOf(target, field.key);
+          if (!sameDraft(currentValue, field.from) && !sameDraft(currentValue, field.to)) {
+            throw new Error("同一内容块的目标字段已有其他改动，请逐项核对。未覆盖已有修改");
+          }
+        }
         blocks[at] = patchBlock(target, {
           ...(typeof nextMetric === "string" ? { metric: nextMetric } : {}),
           // 换指标必须丢旧数据，理由见上面的注释
@@ -1208,7 +1350,7 @@ export function useEditorStructure(
   };
 
   // 原始配置保留扩展字段。只提交实际编辑过的配置分段。
-  const handleSave = async (): Promise<boolean> => {
+  const handleSave = async (review = false): Promise<boolean> => {
     if (!profile || !dirty || loading || refreshing || saving || chatBusy || draftOps.getPending().length) return false;
     const draftId = draftIdRef.current;
     const isCurrent = () => draftIdRef.current === draftId && profile === currentProfile.current;
@@ -1332,12 +1474,24 @@ export function useEditorStructure(
         }
       }
 
-      await saveProfile(profile, changes);
+      const removals = submittedStructure.removed;
+      const destructive = !!removals && (removals.chapters.length || Object.values(removals.sections).some(ids => ids.length));
+      if (review || destructive || draftOps.receipts.some(r => r.source === "ai" && r.status === "已应用")) {
+        const saved = await confirmAction({
+          kind: "body", profile, revision: full.revision,
+          parts: changes as Record<string, Record<string, unknown>>,
+        }, () => isCurrent() && sameDraft(submitted, snapshot()));
+        if (!saved) return false;
+      } else {
+        await saveProfile(profile, changes);
+      }
       written = true;
       if (!isCurrent()) return false;
-      const fresh = await fetchPreview(profile, false, true);
+      invalidateRealPreview();
+      const fresh = await fetchPreview(profile, false, false, mockPreview);
       if (!isCurrent()) return false;
       setPreview(fresh);
+      rememberRealPreview(fresh);
       commitWritten(submitted);
       message.success(`已保存「${fresh.title || profile}」的正文`);
       const sections = fresh.chapters.flatMap((c) => c.sections);
@@ -1401,10 +1555,12 @@ export function useEditorStructure(
       setLocalBlocks({});
       clearMetrics();
       message.success("共享指标分组已保存");
-      const [full, fresh] = await Promise.all([fetchProfile(profile), fetchPreview(profile, false, true)]);
+      invalidateRealPreview();
+      const [full, fresh] = await Promise.all([fetchProfile(profile), fetchPreview(profile, false, false, mockPreview)]);
       if (profile !== currentProfile.current) return;
       applyProfileMetrics(full);
       setPreview(fresh);
+      rememberRealPreview(fresh);
       if (!fresh.chapters.some((chapter) => chapter.sections.some((section) => section.id === activeSection))) {
         dispatch({ type: "profile", first: fresh.chapters.flatMap((c) => c.sections)[0]?.id ?? "" });
       }
@@ -1545,15 +1701,23 @@ export function useEditorStructure(
     }
   };
 
-  /** 取数是否成功由返回值告诉调用方 —— App 的「数据已更新」提示条只在成功后才亮（#70）。 */
   const handleRefreshPreview = async (force = false): Promise<boolean> => {
     if (!profile || profile !== currentProfile.current || loading || saving || refreshing || regrouping || trialBusy) return false;
     setTrialRef(null);
     setRefreshing(true);
     try {
-      const fresh = await fetchPreview(profile, force);
+      let fresh: ReportPreview;
+      if (force) {
+        const result = await refreshRealPreview(true);
+        if (!result.ok || !result.preview) return false;
+        fresh = result.preview;
+      } else {
+        invalidateRealPreview();
+        fresh = await fetchPreview(profile, false, false, mockPreview);
+        setPreview(fresh);
+        rememberRealPreview(fresh);
+      }
       if (profile !== currentProfile.current) return false;
-      setPreview(fresh);
       if (force && fresh.mock === false) {
         const results = new Map<string, BlockData>();
         for (const chapter of fresh.chapters) {
@@ -1574,11 +1738,10 @@ export function useEditorStructure(
       if (!dirty && !fresh.chapters.some((c) => c.sections.some((s) => s.id === activeSection))) {
         dispatch({ type: "profile", first: fresh.chapters.flatMap((c) => c.sections)[0]?.id ?? "" });
       }
-      if (force && fresh.mock) message.warning("取数失败，当前显示示例数据");
-      else message.success(force ? "已重新读取画布数据" : "已重新读取报告配置");
       return true;
     } catch (e: any) {
-      message.error(`预览失败：${e.message}`);
+      if (force) return false;
+      message.error(`报告配置读取失败：${e.message}`);
       return false;
     } finally {
       setRefreshing(false);
@@ -1624,21 +1787,18 @@ export function useEditorStructure(
     }
   };
 
-  /**
-   * 接受一批 AI 改动，成功就把用户带到改动处（issue #9）。
-   *
-   * items 必须在 accept 之前取好 —— accept 会把它们从待审队列里摘掉，
-   * 之后再去查就查不到了。
-   */
-  const acceptWithLocate = (items: PendingChange[], action: () => DraftSnapshot | null) => {
-    if (!review(action)) return;
-    const target = locateOf(items);
-    if (target) setLocateSignal({ target, nonce: Date.now() });
-  };
+  const acceptWithLocate = (selection: string | number) => review(() =>
+    draftOps.accept(selection, snapshot, (items, before, after) => locateOf(items, (id) => {
+      const original = flatSections.find(entry => entry.section.id === id)?.section.blocks ?? [];
+      return { before: before.blocks[id] ?? original, after: after.blocks[id] ?? original };
+    })),
+  );
 
   return { chapters, flatSections, activeSec, blocksOf, currentBlock, dirty, saving, refreshing, trialBusy,
+    changeCount: draftOps.changeCount,
     regrouping, groupDraft, setGroupDraft, groupMetric, groupKey, groupDisabled, blockLoading, resetEditor,
     addChapter, addSection, addBlock, renameNode, deleteChapter, deleteSection, deleteBlock, duplicateBlock, updateBlock,
+    changeBlockShape, groupBlocks, setRowRatios, removeRowChild, ungroupRow,
     reorderChapters, reorderSections, moveBlockTo, handleSave, handleRefreshPreview, handleGroupSave, handlePreviewMetric,
     undo: () => { if (saving) return; const s = draftOps.undo(); if (s) restore(s); },
     redo: () => { if (saving) return; const s = draftOps.redo(); if (s) restore(s); },
@@ -1666,19 +1826,13 @@ export function useEditorStructure(
     acceptChange: (id: string) =>
       confirmDestructive(
         draftOps.pending.filter((it) => it.id === id),
-        () => acceptWithLocate(
-          draftOps.getPending().filter((it) => it.id === id),
-          () => draftOps.accept(id, snapshot),
-        ),
+        () => acceptWithLocate(id),
       ),
     rejectChange: draftOps.reject,
     acceptTurn: (turnNo: number) =>
       confirmDestructive(
         draftOps.pending.filter((it) => it.turn === turnNo),
-        () => acceptWithLocate(
-          draftOps.getPending().filter((it) => it.turn === turnNo),
-          () => draftOps.acceptTurn(turnNo, snapshot),
-        ),
+        () => acceptWithLocate(turnNo),
       ),
     locateSignal,
     rejectTurn: draftOps.rejectTurn,

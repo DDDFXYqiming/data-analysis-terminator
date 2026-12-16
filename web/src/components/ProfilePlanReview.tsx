@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Button, Input, Modal, Select } from "antd";
 import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
-import { createProfileFromPlan, type ProfilePlan, type PlanField } from "../api";
+import { rebindField, type InvalidEdits } from "../planDraft";
+import { checkProfilePlan, humanError, createProfileFromPlan, type ProfilePlan, type PlanField } from "../api";
 import { ProfileIdentityFields, useProfileIdentity } from "./ProfileIdentity";
 import { fieldTypes } from "../fieldTypes";
-import type { ProfileMeta } from "../types";
+import { aliasOf } from "../catalogInfo";
+import type { ModuleSchema, ProfileMeta } from "../types";
 
 type Metric = Record<string, unknown>;
 type Row = PlanField & { key: string; alias: string };
@@ -13,11 +15,6 @@ type JsonDraft = { raw: string; value?: unknown; error?: string };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
-}
-
-function isChapterList(value: unknown): value is Record<string, unknown>[] {
-  return Array.isArray(value) && value.every((c) => isRecord(c)
-    && Array.isArray(c.sections) && c.sections.every(isRecord));
 }
 
 let seq = 0;
@@ -70,15 +67,43 @@ function outline(chapters: unknown[] | undefined, sections: Record<string, unkno
   });
 }
 
+/** #61：章节/小节结构化编辑的纯函数 —— 改标题、改小节、改小节 renderer/metrics。
+ *  都以「重新生成完整的 chapters 数组」返回，交给 onChange 写回 plan。 */
+function chapterListOf(chapters: unknown): Record<string, unknown>[] {
+  return (Array.isArray(chapters) ? chapters : []) as Record<string, unknown>[];
+}
+
+function renameChapter(chapters: unknown, chapterIndex: number, title: string): Record<string, unknown>[] {
+  return chapterListOf(chapters).map((chapter, i) => (i === chapterIndex ? { ...chapter, title } : chapter));
+}
+
+function updateSection(
+  chapters: unknown, chapterIndex: number, sectionIndex: number, patch: Record<string, unknown>,
+): Record<string, unknown>[] {
+  return chapterListOf(chapters).map((chapter, i) => {
+    if (i !== chapterIndex) return chapter;
+    const secs = (Array.isArray(chapter.sections) ? chapter.sections : []) as Record<string, unknown>[];
+    return { ...chapter, sections: secs.map((s, j) => (j === sectionIndex ? { ...s, ...patch } : s)) };
+  });
+}
+
+/** 小节引用不了没定义的指标 —— 下拉里只给已定义的 id。 */
+function metricIdsOf(metrics: Metric[]): string[] {
+  return metrics.map((m) => text(m.id).trim()).filter(Boolean);
+}
+
 export function ProfilePlanReview({
-  plan, summary, open, created, profiles, onChange, onClose, onCreated, onOpenProfile, onContinue, waiting,
+  plan, summary, open, created, profiles, modules, initialErrors, onChange, onClose, onCreated, onOpenProfile, onContinue, waiting,
 }: {
   plan: ProfilePlan;
   summary: string;
   open: boolean;
   created: string | null;
   profiles: ProfileMeta[];
-  onChange: (plan: ProfilePlan, invalid?: boolean) => void;
+  /* #61：模块下拉的候选项 —— 不让用户手打英文模块名 */
+  modules: ModuleSchema[];
+  initialErrors?: InvalidEdits;
+  onChange: (plan: ProfilePlan, invalid?: InvalidEdits) => void;
   onContinue: () => void;
   waiting: boolean;
   onClose: () => void;
@@ -86,7 +111,14 @@ export function ProfilePlanReview({
   onOpenProfile: (name: string) => void;
 }) {
   const [rows, setRows] = useState<Row[]>(() => rowsOf(plan.fields));
-  const [jsonDrafts, setJsonDrafts] = useState<Record<string, JsonDraft>>({});
+  const [jsonDrafts, setJsonDrafts] = useState<Record<string, JsonDraft>>(initialErrors ?? {});
+  const edits = (drafts: Record<string, JsonDraft>) => {
+    const errors: InvalidEdits = {};
+    for (const [key, item] of Object.entries(drafts)) {
+      if (item.error) errors[key] = { raw: item.raw, error: item.error };
+    }
+    return Object.keys(errors).length ? errors : undefined;
+  };
   const jsonError = Object.values(jsonDrafts).some((d) => d.error);
   const [busy, setBusy] = useState(false);
 
@@ -105,6 +137,25 @@ export function ProfilePlanReview({
     [plan.chapters],
   );
   const tree = useMemo(() => outline(chapters, plan.sections as Record<string, unknown>), [chapters, plan.sections]);
+
+  /* #61：模块 select 的候选。中文别名摆在前面（和指标库同一套 aliasOf），英文名跟在括号里。
+   * 当前值万一不在 /api/modules 列表里（自定义/旧数据），也补进选项，不改动原值。 */
+  const moduleOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const opts = modules.map((m) => {
+      seen.add(m.name);
+      const alias = aliasOf(m.name);
+      return { value: m.name, label: alias ? `${alias}（${m.name}）` : m.name };
+    });
+    for (const m of Array.isArray(plan.metrics) ? (plan.metrics as Metric[]) : []) {
+      const name = text(m.module).trim();
+      if (!name || seen.has(name)) continue;
+      seen.add(name);
+      const alias = aliasOf(name);
+      opts.push({ value: name, label: alias ? `${alias}（${name}）` : name });
+    }
+    return opts;
+  }, [modules, plan.metrics]);
 
   const identity = useProfileIdentity({ name: text(plan.name), title: text(plan.title) }, profiles, created);
   const fieldNames = rows.map((r) => r.name.trim());
@@ -131,24 +182,81 @@ export function ProfilePlanReview({
   const structureIssue = !metrics.length && (chapters.length || Object.keys(plan.sections ?? {}).length)
     ? "有章节或小节时必须给出指标定义"
     : "";
-  const ready = identity.ready && !aliasIssue && !structureIssue && !jsonError && !busy && !created && !waiting;
+  const eligible = identity.ready && !aliasIssue && !structureIssue && !jsonError && !created;
+  const [retry, setRetry] = useState(0);
+  const [check, setCheck] = useState<{
+    plan: ProfilePlan; result?: Awaited<ReturnType<typeof checkProfilePlan>>; error?: string;
+  } | null>(null);
+  useEffect(() => {
+    setCheck(null);
+    if (!open || !eligible || !metrics.length) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      checkProfilePlan(plan, controller.signal).then(result => {
+        if (!controller.signal.aborted) setCheck({ plan, result });
+      }).catch(e => {
+        if (!controller.signal.aborted) setCheck({ plan, error: humanError(e) });
+      });
+    }, 350);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [open, eligible, plan, metrics.length, retry]);
+  const current = check?.plan === plan ? check : null;
+  const ready = eligible && !busy && !waiting && (!metrics.length || current?.result?.ok === true);
+  const changeIdFrom = useRef(new WeakMap<Metric, string>());
 
   const change = (patch: Partial<ProfilePlan>) => {
     identity.clearError();
-    onChange({ ...plan, ...patch }, jsonError);
+    onChange({ ...plan, ...patch }, edits(jsonDrafts));
   };
+
+  /* #61：结构化编辑章节/小节 —— 直接改 plan.chapters，不再让人去编辑 JSON。
+   * 如果 JSON 时代留下的 chapters/sections 草稿错误还在，改结构就等于改好了，清掉它。 */
+  const changeChapters = (nextChapters: Record<string, unknown>[]) => {
+    identity.clearError();
+    const next = { ...jsonDrafts };
+    delete next.chapters;
+    delete next.sections;
+    if (Object.keys(next).length !== Object.keys(jsonDrafts).length) setJsonDrafts(next);
+    onChange({ ...plan, chapters: nextChapters }, edits(next));
+  };
+  const sectionMetricOptions = metricIdsOf(metrics);
 
   const changeRows = (next: Row[]) => {
     setRows(next);
     change({ fields: fieldsOf(next) });
   };
-  const updateRow = (key: string, patch: Partial<Row>) =>
-    changeRows(rows.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  const renamedFrom = useRef(new Map<string, string>());
+  const updateRow = (key: string, patch: Partial<Row>) => {
+    const next = rows.map(r => r.key === key ? { ...r, ...patch } : r);
+    const old = renamedFrom.current.get(key) ?? rows.find(r => r.key === key)?.name.trim();
+    const name = patch.name?.trim();
+    if (!old || name === undefined) {
+      changeRows(next);
+      return;
+    }
+    if (!name || next.some(r => r.key !== key && r.name.trim() === name)) {
+      renamedFrom.current.set(key, old);
+      changeRows(next);
+      return;
+    }
+    renamedFrom.current.delete(key);
+    setRows(next);
+    change({ fields: fieldsOf(next), metrics: rebindField(metrics, old, name) });
+  };
 
   /** 改指标 id 时把章节里的引用一起改掉 —— 否则绑定当场断，用户还得逐节找。 */
   const renameMetric = (index: number, id: string) => {
-    const old = text(metrics[index]?.id);
+    const old = changeIdFrom.current.get(metrics[index]) ?? text(metrics[index]?.id);
     const next = metrics.map((m, i) => (i === index ? { ...m, id } : m));
+    changeIdFrom.current.delete(metrics[index]);
+    if (!old || !id.trim() || next.some((m, i) => i !== index && m.id === id)) {
+      if (old) changeIdFrom.current.set(next[index], old);
+      change({ metrics: next });
+      return;
+    }
     const moved = chapters.map((chapter) => ({
       ...chapter,
       sections: (Array.isArray(chapter.sections) ? chapter.sections : []).map((section) => {
@@ -184,7 +292,7 @@ export function ProfilePlanReview({
       let parsed: unknown;
       const fail = (error: string) => {
         setJsonDrafts((cur) => ({ ...cur, [key]: { raw, error } }));
-        onChange(plan, true);
+        onChange(plan, edits({ ...jsonDrafts, [key]: { raw, error } }));
       };
       try {
         parsed = JSON.parse(raw);
@@ -194,7 +302,7 @@ export function ProfilePlanReview({
       if (!valid(parsed)) return fail(label + " 必须是" + expected);
       setJsonDrafts((cur) => ({ ...cur, [key]: { raw, value: parsed } }));
       identity.clearError();
-      onChange({ ...plan, ...update(parsed) }, Object.entries(jsonDrafts).some(([k, d]) => k !== key && !!d.error));
+      onChange({ ...plan, ...update(parsed) }, edits({ ...jsonDrafts, [key]: { raw, value: parsed } }));
     };
     return <>
       <textarea className="plan-json" spellCheck={false} disabled={busy || !!created}
@@ -251,6 +359,17 @@ export function ProfilePlanReview({
           <Alert type="info" showIcon title="AI 只提方案，不会自己创建"
             description="手改后可以让 AI 继续补充。新增项需你审阅，原有内容会保留。点「确认创建」才会写入新档案。" />
         )}
+        {eligible && metrics.length > 0 && (
+          <div role="status" className="plan-validation">
+            {current?.error ? <Alert type="error" title="未能校验当前方案" description={current.error}
+              action={<Button size="small" onClick={() => setRetry(n => n + 1)}>重新检查</Button>} />
+              : !current?.result ? "正在检查当前字段、上游依赖与小节绑定…"
+              : current.result.ok ? `检查通过 · ${current.result.metric_count} 个指标 · ${current.result.section_count} 个小节 · 尚未创建`
+              : <Alert type="warning" showIcon title={`有 ${current.result.findings.length} 处需要修正`}
+                  description={<ul>{current.result.findings.map((item, i) =>
+                    <li key={i}><code>{item.where}</code> {item.hint}</li>)}</ul>} />}
+          </div>
+        )}
         <ProfileIdentityFields prefix="plan" identity={identity} disabled={busy || !!created} onChange={change} />
 
         <section className="plan-section">
@@ -269,7 +388,7 @@ export function ProfilePlanReview({
               <div className="plan-field-head"><span>字段名</span><span>类型</span><span>用途</span><span>来源表头（别名）</span><span /></div>
               {rows.map((row) => (
                 <div className="plan-field-row" key={row.key}>
-                  <Input value={row.name} disabled={busy || !!created} aria-label="字段名"
+                  <Input value={row.name} disabled={busy || !!created || jsonError} aria-label="字段名"
                     onChange={(e) => updateRow(row.key, { name: e.target.value })} />
                   <Select value={row.type} disabled={busy || !!created} aria-label="字段类型"
                     options={fieldTypes}
@@ -307,9 +426,18 @@ export function ProfilePlanReview({
                 <Input value={text(metric.id)} disabled={busy || !!created || jsonError} aria-label="指标 id" style={{ width: 190 }}
                   onClick={(e) => e.stopPropagation()}
                   onChange={(e) => renameMetric(index, e.target.value)} />
-                <Input value={text(metric.module)} disabled={busy || !!created || !!jsonDrafts[index]?.error} aria-label="指标模块" style={{ width: 220 }}
+                {/* #61：模块从下拉里选 —— 不再让用户手打英文模块名；中文别名在前，英文名在括号里 */}
+                <Select
+                  value={text(metric.module) || undefined}
+                  disabled={busy || !!created || !!jsonDrafts[index]?.error}
+                  aria-label="指标模块"
+                  style={{ width: 260 }}
+                  showSearch
+                  optionFilterProp="label"
+                  placeholder="选择模块"
+                  options={moduleOptions}
                   onClick={(e) => e.stopPropagation()}
-                  onChange={(e) => change({ metrics: metrics.map((m, i) => (i === index ? { ...m, module: e.target.value } : m)) })} />
+                  onChange={(value) => change({ metrics: metrics.map((m, i) => (i === index ? { ...m, module: value } : m)) })} />
                 <span className="plan-metric-label">{metricLabel(metric, index)}</span>
                 <Button type="text" size="small" danger icon={<DeleteOutlined />} disabled={busy || !!created}
                   aria-label={`删除指标 ${metricLabel(metric, index)}`}
@@ -322,9 +450,22 @@ export function ProfilePlanReview({
                     }
                     setJsonDrafts(next);
                     identity.clearError();
-                    onChange({ ...plan, metrics: metrics.filter((_, i) => i !== index) }, Object.values(next).some(d => !!d.error));
+                    onChange({ ...plan, metrics: metrics.filter((_, i) => i !== index) }, edits(next));
                   }} />
               </summary>
+              {isRecord(metric.inputs) && Object.entries(metric.inputs).map(([slot, upstream]) => (
+                <label key={slot} className="plan-input-binding">
+                  上游 · {slot}
+                  <Select aria-label={`${metricLabel(metric, index)} 的上游 ${slot}`} value={text(upstream)}
+                    disabled={busy || !!created || !!jsonDrafts[index]?.error}
+                    options={metrics.filter(m => m !== metric && text(m.id).trim()).map(m => ({
+                      value: text(m.id), label: `${text(m.id)} · ${text(m.module)}`,
+                    }))}
+                    onChange={value => change({ metrics: metrics.map(m => m !== metric ? m : {
+                      ...m, inputs: { ...m.inputs as Metric, [slot]: value },
+                    }) })} />
+                </label>
+              ))}
               {jsonEditor(String(index), "指标 " + metricLabel(metric, index) + " 的 JSON", metric, isRecord,
                 "对象", (value) => ({ metrics: metrics.map((m, i) => i === index ? value : m) }))}
             </details>
@@ -337,30 +478,51 @@ export function ProfilePlanReview({
           {tree.length === 0 ? (
             <p className="plan-empty">没有章节。创建后可以在编辑器里加。</p>
           ) : (
-            <ul className="plan-outline">
-              {tree.map((chapter, i) => (
-                <li key={i}>
-                  <b>{chapter.title}</b>
-                  <ul>
-                    {chapter.sections.map((section) => (
-                      <li key={section.id}>
-                        <code>{section.id}</code> {section.title} · {section.renderer}
-                        {section.metrics.length > 0 && <span className="plan-metrics-ref"> · {section.metrics.join(" / ")}</span>}
-                      </li>
+            <div className="plan-structure">
+              {tree.map((chapter, ci) => (
+                <div className="plan-chapter" key={ci}>
+                  <div className="plan-chapter-row">
+                    <span className="plan-chapter-no">第 {ci + 1} 章</span>
+                    <Input size="small" aria-label={`第 ${ci + 1} 章标题`} value={text(chapters[ci]?.title)}
+                      disabled={busy || !!created}
+                      onChange={(e) => changeChapters(renameChapter(chapters, ci, e.target.value))} />
+                  </div>
+                  <div className="plan-sections">
+                    {chapter.sections.map((section, si) => (
+                      <div className="plan-section-row" key={section.id || si}>
+                        <div className="plan-section-main">
+                          <code title="小节 id">{section.id || "（缺 id）"}</code>
+                          <Input size="small" aria-label={`小节 ${section.id} 标题`} value={text(((chapters[ci]?.sections as Record<string, unknown>[]) ?? [])[si]?.title)}
+                            disabled={busy || !!created}
+                            onChange={(e) => changeChapters(updateSection(chapters, ci, si, { title: e.target.value }))} />
+                          <Select size="small" aria-label={`小节 ${section.id} 渲染器`} value={section.renderer === "（缺 renderer）" ? undefined : section.renderer}
+                            disabled={busy || !!created} placeholder="（缺 renderer）" style={{ width: 160 }}
+                            /* #61：渲染器候选来自后端 known_renderers（plan-check 的 renderers 字段），
+                             * 不和渲染侧的白名单各抄一份；当前值万一不在表里也留着，不改原值。 */
+                            options={[...new Set([section.renderer === "（缺 renderer）" ? "" : section.renderer, ...(current?.result?.renderers ?? [])].filter(Boolean))].map((r) => ({ value: r, label: r }))}
+                            onChange={(value) => changeChapters(updateSection(chapters, ci, si, { renderer: value }))} />
+                        </div>
+                        <div className="plan-section-metrics">
+                          <span className="plan-section-metrics-label">用到的指标</span>
+                          <Select size="small" mode="multiple" aria-label={`小节 ${section.id} 用到的指标`}
+                            value={section.metrics} disabled={busy || !!created} style={{ minWidth: 200 }}
+                            placeholder={sectionMetricOptions.length ? "选择指标" : "先定义指标"}
+                            options={[...new Set([...section.metrics, ...sectionMetricOptions])].map((m) => ({ value: m, label: m }))}
+                            onChange={(value) => changeChapters(updateSection(chapters, ci, si, { metrics: value }))} />
+                        </div>
+                      </div>
                     ))}
-                  </ul>
-                </li>
+                  </div>
+                </div>
               ))}
-            </ul>
+            </div>
           )}
           <details className="plan-advanced">
-            <summary>高级 JSON（章节 / 小节）</summary>
+            <summary>查看 JSON（只读）</summary>
             <label>章节 chapters</label>
-            {jsonEditor("chapters", "章节 chapters", plan.chapters ?? [], isChapterList,
-              "章节数组，每章的 sections 应为小节对象数组", (value) => ({ chapters: value }))}
+            <pre className="plan-json-view" aria-label="章节 JSON（只读）">{JSON.stringify(plan.chapters ?? [], null, 2)}</pre>
             <label>小节内容 sections</label>
-            {jsonEditor("sections", "小节内容 sections", plan.sections ?? {}, isRecord,
-              "以小节 id 为键的对象", (value) => ({ sections: value }))}
+            <pre className="plan-json-view" aria-label="小节 JSON（只读）">{JSON.stringify(plan.sections ?? {}, null, 2)}</pre>
           </details>
           {jsonError && <p className="plan-error" role="alert">请先修正方案中的 JSON 错误，再确认创建。</p>}
         </section>

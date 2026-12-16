@@ -10,20 +10,24 @@ npm ci
 node server.mjs
 ```
 
-服务默认监听 `127.0.0.1:8791`。FastAPI 通过 `PI_SIDECAR_URL` 连接它。访问 `GET /health` 可查看会话数量、默认模型、活跃会话的实际模型和回退情况。
+服务默认监听 `127.0.0.1:8791`。FastAPI 通过 `PI_SIDECAR_URL` 连接它。访问 `GET /health` 可查看会话数量、默认模型、活跃会话的实际模型。
 
 | 环境变量 | 默认值 | 用途 |
 | --- | --- | --- |
 | `PI_SIDECAR_PORT` | `8791` | 监听端口 |
 | `PI_SIDECAR_API` | `http://127.0.0.1:8010` | 工具访问的 DAT API |
-| `PI_SIDECAR_PROVIDER` | `magpie` | 回退时使用的默认模型提供方 |
+| `PI_SIDECAR_PROVIDER` | `magpie` | 未指定模型时使用的提供方 |
 | `PI_SIDECAR_MODEL` | `opencode-go/deepseek-v4.1-flash` | 默认模型标识 |
 | `PI_SIDECAR_THINKING` | 继承 Pi 设置 | 请求未指定 `thinkingLevel` 时使用的推理档位 |
 | `PI_SIDECAR_TTL` | `1800000` | 空闲会话保留时间，毫秒 |
 | `PI_SIDECAR_TIMEOUT` | `90000` | 单轮对话超时，毫秒 |
 | `PI_SIDECAR_ABORT_SETTLE` | `3000` | 取消后等待会话停止的时间，毫秒 |
 
-新会话先在 `magpie` 查找请求的模型，未指定时使用默认模型标识。找不到时依次尝试配置的默认提供方与模型、内置备用模型。实际选择以 `/health` 的 `models` 和 `fallbacks` 为准。
+在 **系统配置 → 模型服务 → Pi 对话模型** 填写 Pi 已注册的完整模型标识（`PI_CHAT_MODEL`），格式为 `服务商/模型ID`，模型 ID 中的斜杠原样保留。报告模型地址与凭据不会交给 Pi。填写了 `LLM_BASE_URL` 时必须单独指定对话模型。没有填写地址和对话模型时，依次读取显式配置的 `LLM_MODEL` 或对话服务默认值。找不到指定模型会停止请求并提示修改配置，不会改用默认模型或其他服务商。
+
+新版 DAT API 会在发送消息前读取 `/health`，确认对话服务支持严格选模。`modelSelectionProtocol` 为 `2` 且 `strictModelSelection` 为 `true` 才会发送指定模型；旧版或协议不兼容的对话服务会返回 503，消息不会发送，也不会记入对话历史。更新 DAT 后需要重启正在运行的对话服务。
+
+保存后，已有会话在下一轮切换模型和思考档位，保留对话历史。`LLM_REASONING_EFFORT=off` 请求关闭思考，留空使用默认档位。回复返回实际的 `model` 和 `thinking_level`。更改 Pi 注册表后需重新启动对话服务。
 
 `POST /chat` 返回 JSON，`POST /chat/stream` 返回逐行 JSON。两者都要求非空的 `conversationId` 和 `text`，同一会话已有请求在执行时返回 409。切换用户或档案时请更换会话标识。
 

@@ -87,7 +87,7 @@ export interface paths {
         put?: never;
         /**
          * Read Import Headers
-         * @description 检查不超过 100 MiB 的 Excel 或 UTF-8 CSV 文件，读取表头和前五行样例，返回字段映射和缺列提示。
+         * @description 预检 Excel / CSV（100 MiB）或按列名合并的 ZIP（256 MiB），返回映射、缺列及跳过清单。
          */
         post: operations["read_import_headers_api_profiles__name__import_headers_post"];
         delete?: never;
@@ -127,7 +127,7 @@ export interface paths {
         put?: never;
         /**
          * Import Profile Data
-         * @description 将一个不超过 100 MiB 的 Excel 或 CSV 文件导入档案索引。mapping 仅用于本次导入，recreate 默认为 false。写入前检查索引服务，连接失败返回 503。
+         * @description 导入 Excel / CSV（100 MiB）或包含 XLSX、CSV 的 ZIP（256 MiB）。仅本次映射，默认合并更新。
          */
         post: operations["import_profile_data_api_profiles__name__import_post"];
         delete?: never;
@@ -148,6 +148,26 @@ export interface paths {
          * @description 按档案字段导出空白 Excel 模板。首张工作表使用来源表头，缺少别名时使用字段名。说明和示例不占用数据行。
          */
         get: operations["download_template_api_profiles__name__template_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/profiles/{name}/backup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export Backup
+         * @description 导出索引记录为 JSONL，每行含 _id 和 _source。核对同一次查询的总数后才开始下载。
+         */
+        get: operations["export_backup_api_profiles__name__backup_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -366,6 +386,23 @@ export interface paths {
          * @description 逐行返回 NDJSON 工具事件、草稿提案和回复增量。收到 done=true 才表示回复完成。响应建立后仍可能返回 error 事件。
          */
         post: operations["chat_stream_api_chat_stream_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Change Queue */
+        post: operations["change_queue_api_chat_queue_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -630,6 +667,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/reports/history/import-candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List History Import Candidates
+         * @description #48：列出允许导入目录下可选的报告目录，替代手填服务器绝对路径。
+         *
+         *     只扫「允许的导入目录」本身和它下一层子目录 —— 和 `import_history_report`
+         *     的校验同一张允许表（`_import_roots`）。带可识别产物（markdown/html/docx/ledger
+         *     任一子目录）的目录才列出，并标出名字与大致时间，供前端直接选择。
+         */
+        get: operations["list_history_import_candidates_api_reports_history_import_candidates_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/reports/history/import": {
         parameters: {
             query?: never;
@@ -768,10 +829,134 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/operations/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Review */
+        post: operations["review_api_operations_review_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/operations/discard-archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Discard Archive */
+        post: operations["discard_archive_api_operations_discard_archive_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/operations/{op}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Receipt */
+        get: operations["receipt_api_operations__op__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/operations/{op}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reject */
+        post: operations["reject_api_operations__op__reject_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/operations/{op}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm */
+        post: operations["confirm_api_operations__op__confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** ArchiveFile */
+        ArchiveFile: {
+            /** Name */
+            name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "full" | "partial" | "skipped";
+            /** Reason */
+            reason?: string;
+            /** Rows */
+            rows?: number;
+            /** Missing */
+            missing?: string[];
+            /** Extra */
+            extra?: string[];
+        };
+        /** ArchiveSummary */
+        ArchiveSummary: {
+            /** Baseline */
+            baseline: string;
+            /** Entries */
+            entries: number;
+            /** Tables */
+            tables: number;
+            /** Full */
+            full: number;
+            /** Partial */
+            partial: number;
+            /** Skipped */
+            skipped: number;
+            /** Rows */
+            rows: number;
+            /** Files */
+            files: components["schemas"]["ArchiveFile"][];
+            /** Updated */
+            updated?: number;
+        };
         /**
          * BlockDataModel
          * @description 块的数据。形状随 metric 而变，所以保留任意附加字段。
@@ -799,21 +984,44 @@ export interface components {
             /** Sample */
             sample?: boolean | null;
         };
+        /** Body_confirm_api_operations__op__confirm_post */
+        Body_confirm_api_operations__op__confirm_post: {
+            /** Proof */
+            proof: string;
+            /** Request */
+            request: string;
+            /** File */
+            file?: string | null;
+        };
+        /** Body_discard_archive_api_operations_discard_archive_post */
+        Body_discard_archive_api_operations_discard_archive_post: {
+            /** Token */
+            token: string;
+        };
         /** Body_import_profile_data_api_profiles__name__import_post */
         Body_import_profile_data_api_profiles__name__import_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /** Mapping */
             mapping?: string | null;
         };
         /** Body_inspect_data_api_data_inspect_post */
         Body_inspect_data_api_data_inspect_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** Body_read_import_headers_api_profiles__name__import_headers_post */
         Body_read_import_headers_api_profiles__name__import_headers_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /**
@@ -842,6 +1050,23 @@ export interface components {
             guide: string;
             /** Sections */
             sections?: components["schemas"]["SectionModel"][];
+        };
+        /** ChatQueue */
+        ChatQueue: {
+            /** Conversationid */
+            conversationId: string;
+            /** Controlid */
+            controlId: string;
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "steer" | "followUp" | "clear";
+            /**
+             * Text
+             * @default
+             */
+            text: string;
         };
         /**
          * ChatRequest
@@ -887,6 +1112,10 @@ export interface components {
             model_fallback?: boolean;
             /** Requested Model */
             requested_model?: string | null;
+            /** Trialreceipt */
+            trialReceipt?: {
+                [key: string]: string;
+            };
         };
         /**
          * ConnectionTest
@@ -928,6 +1157,9 @@ export interface components {
             conversionIssues?: {
                 [key: string]: unknown;
             } | null;
+            /** Fieldsrecognized */
+            fieldsRecognized?: string[];
+            archive?: components["schemas"]["ArchiveSummary"];
         };
         /**
          * FieldImpact
@@ -1005,6 +1237,20 @@ export interface components {
             items?: components["schemas"]["FindingItem"][];
         } & {
             [key: string]: unknown;
+        };
+        /** Generate */
+        Generate: {
+            /** Requestid */
+            requestId: string;
+            /** Profile */
+            profile: string;
+            /** Revision */
+            revision: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "generate";
         };
         /** GroupFieldRequest */
         GroupFieldRequest: {
@@ -1093,6 +1339,31 @@ export interface components {
             files: components["schemas"]["HistoryFileModel"][];
         };
         /**
+         * HistoryImportCandidateModel
+         * @description #48：允许导入目录下可选的一份报告目录，前端直接选，不手填绝对路径。
+         */
+        HistoryImportCandidateModel: {
+            /** Path */
+            path: string;
+            /** Name */
+            name: string;
+            /** Formats */
+            formats: string[];
+            /** Generated At */
+            generated_at: string;
+            /** Title */
+            title: string;
+            /** Profile */
+            profile: string | null;
+        };
+        /** HistoryImportCandidatesResponse */
+        HistoryImportCandidatesResponse: {
+            /** Candidates */
+            candidates: components["schemas"]["HistoryImportCandidateModel"][];
+            /** Roots */
+            roots: string[];
+        };
+        /**
          * HistoryImportRequest
          * @description 将允许的来源目录复制到报告目录，按 on_conflict 处理重名。
          */
@@ -1111,6 +1382,32 @@ export interface components {
              * @default reject
              */
             on_conflict: string;
+        };
+        /** ImportRows */
+        ImportRows: {
+            /** Requestid */
+            requestId: string;
+            /** Profile */
+            profile: string;
+            /** Revision */
+            revision: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "import";
+            /** Filename */
+            filename: string;
+            /** Sha256 */
+            sha256: string;
+            /** Recreate */
+            recreate: boolean;
+            /** Mapping */
+            mapping: {
+                [key: string]: string;
+            };
+            /** Archivetoken */
+            archiveToken?: string | null;
         };
         /** InspectField */
         InspectField: {
@@ -1198,6 +1495,8 @@ export interface components {
         };
         /** LedgersResult */
         LedgersResult: {
+            /** Revision */
+            revision: string;
             /** Profile */
             profile: string;
             /** Count */
@@ -1440,6 +1739,8 @@ export interface components {
         };
         /** ProfileDetail */
         ProfileDetail: {
+            /** Revision */
+            revision: string;
             /** Name */
             name: string;
             /** Parts */
@@ -1503,6 +1804,8 @@ export interface components {
             chapter_count: number;
             /** Section Count */
             section_count: number;
+            /** Renderers */
+            renderers: string[];
         };
         /** ProfileRenamed */
         ProfileRenamed: {
@@ -1531,6 +1834,38 @@ export interface components {
         ProfilesResponse: {
             /** Profiles */
             profiles: components["schemas"]["ProfileMetaModel"][];
+        };
+        /** Receipt */
+        Receipt: {
+            /** Id */
+            id: string;
+            /** Requestid */
+            requestId: string;
+            /** Profile */
+            profile: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "generate" | "import" | "body" | "ledgers";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "review" | "running" | "done" | "failed" | "rejected" | "expired" | "changed" | "unknown";
+            /** Expiresat */
+            expiresAt: number;
+            /** Revision */
+            revision: string;
+            /** Result */
+            result?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /** Rejection */
+        Rejection: {
+            /** Proof */
+            proof: string;
         };
         /**
          * ReportArtifactModel
@@ -1658,6 +1993,77 @@ export interface components {
             /** Jobid */
             jobId: string;
         };
+        /** Review */
+        Review: {
+            /** Id */
+            id: string;
+            /** Requestid */
+            requestId: string;
+            /** Profile */
+            profile: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "generate" | "import" | "body" | "ledgers";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "review" | "running" | "done" | "failed" | "rejected" | "expired" | "changed" | "unknown";
+            /** Expiresat */
+            expiresAt: number;
+            /** Revision */
+            revision: string;
+            /** Result */
+            result?: {
+                [key: string]: unknown;
+            } | null;
+            /** Proof */
+            proof: string;
+            /** Impact */
+            impact: string[];
+        };
+        /** SaveBody */
+        SaveBody: {
+            /** Requestid */
+            requestId: string;
+            /** Profile */
+            profile: string;
+            /** Revision */
+            revision: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "body";
+            /** Parts */
+            parts: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        /** SaveLedgers */
+        SaveLedgers: {
+            /** Requestid */
+            requestId: string;
+            /** Profile */
+            profile: string;
+            /** Revision */
+            revision: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "ledgers";
+            /** Ledgers */
+            ledgers: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+        };
         /**
          * SectionModel
          * @description 一个小节。
@@ -1745,6 +2151,12 @@ export interface components {
             LLM_TIMEOUT_SECONDS?: number | null;
             /** Llm Api Key */
             LLM_API_KEY?: string | null;
+            /** Es Url */
+            ES_URL?: string | null;
+            /** Es Index */
+            ES_INDEX?: string | null;
+            /** Es Verify Certs */
+            ES_VERIFY_CERTS?: boolean | null;
         } & {
             [key: string]: unknown;
         };
@@ -2174,6 +2586,59 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    export_backup_api_profiles__name__backup_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    "X-Backup-Records"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-ndjson": string;
+                };
+            };
+            /** @description 档案配置无效 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 档案或索引不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description 无法完整导出备份 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -2628,10 +3093,46 @@ export interface operations {
             };
         };
     };
+    change_queue_api_chat_queue_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatQueue"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: boolean;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     chat_history_api_chat_history_get: {
         parameters: {
             query: {
                 conversationId: string;
+                profile?: string | null;
             };
             header?: never;
             path?: never;
@@ -3055,6 +3556,26 @@ export interface operations {
             };
         };
     };
+    list_history_import_candidates_api_reports_history_import_candidates_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryImportCandidatesResponse"];
+                };
+            };
+        };
+    };
     import_history_report_api_reports_history_import_post: {
         parameters: {
             query?: never;
@@ -3297,6 +3818,173 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthResponse"];
+                };
+            };
+        };
+    };
+    review_api_operations_review_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Generate"] | components["schemas"]["ImportRows"] | components["schemas"]["SaveBody"] | components["schemas"]["SaveLedgers"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Review"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    discard_archive_api_operations_discard_archive_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/x-www-form-urlencoded": components["schemas"]["Body_discard_archive_api_operations_discard_archive_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    receipt_api_operations__op__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                op: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Receipt"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reject_api_operations__op__reject_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                op: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Rejection"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Receipt"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_api_operations__op__confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                op: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_confirm_api_operations__op__confirm_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Receipt"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

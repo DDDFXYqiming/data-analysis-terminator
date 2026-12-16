@@ -35,6 +35,10 @@ def _stage(theme: str, texts: list[str], marks: dict[str, Any], total: int) -> s
     return str(marks.get("stage_default") or "")
 
 
+def matched_count(facts: dict[str, Any]) -> int:
+    return sum(item["count"] for item in facts["ranked"])
+
+
 class Module:
     module = "topic_facts"
     PARAM_KEYS = ("unit_text", "region_unit", *_FIELDS, "fallback_labels", "fallback_objects")

@@ -1,7 +1,7 @@
 import { useReducer } from "react";
-import type { Block } from "./types";
+import type { Block, ReportPreview } from "./types";
 
-type Panel = "picker" | "inspector" | "inspector-empty" | "chat";
+export type Panel = "picker" | "inspector" | "inspector-empty" | "chat";
 interface State {
   section: string;
   selections: Map<string, number>;
@@ -11,7 +11,8 @@ interface State {
 type Action =
   | { type: "profile"; first: string }
   | { type: "section"; id: string }
-  | { type: "select"; id: string; index: number }
+  | { type: "select"; id: string; index: number; inspect: boolean }
+  | { type: "clearSelection" }
   | { type: "panel"; panel: Panel }
   | { type: "removeBlock"; id: string; index: number }
   | { type: "insertBlock"; id: string; index: number }
@@ -25,11 +26,16 @@ function reduce(state: State, action: Action): State {
       return { ...state, section: action.id };
     case "panel":
       return { ...state, panel: action.panel };
+    case "clearSelection": {
+      const selections = new Map(state.selections);
+      selections.delete(state.section);
+      return { ...state, selections };
+    }
     case "select":
       return {
         section: action.id,
         selections: new Map(state.selections).set(action.id, action.index),
-        panel: state.panel === "chat" ? "chat" : "inspector",
+        panel: action.inspect && state.panel !== "chat" ? "inspector" : state.panel,
       };
     case "removeBlock": {
       const selections = new Map(state.selections);
@@ -57,7 +63,7 @@ function reduce(state: State, action: Action): State {
   }
 }
 
-export function useEditorSelection() {
+export function useEditorSelection(manual: boolean) {
   const [state, dispatch] = useReducer(reduce, {
     section: "", selections: new Map<string, number>(), panel: "inspector-empty",
   });
@@ -67,7 +73,7 @@ export function useEditorSelection() {
     selected: idx === undefined ? null : { sectionId: state.section, idx },
     rightPane: state.panel,
     dispatch,
-    selectBlock: (id: string, index: number) => dispatch({ type: "select", id, index }),
+    selectBlock: (id: string, index: number) => dispatch({ type: "select", id, index, inspect: manual }),
     closePanel: () => dispatch({ type: "panel", panel: "inspector-empty" }),
     onRightTabChange: (key: string) =>
       dispatch({ type: "panel", panel: key === "chat" ? "chat" : key === "picker" ? "picker" : "inspector" }),
@@ -90,4 +96,22 @@ export function patchBlock(block: Block, patch: Partial<Block>): Block {
   const updated = { ...block, ...patch };
   ids.set(updated, blockId(block));
   return updated;
+}
+
+export function keepBlockIds(previous: ReportPreview | null, fresh: ReportPreview) {
+  if (!previous || previous.profile !== fresh.profile) return;
+  const old = new Map(previous.chapters.flatMap(c => c.sections.map(s => [s.id, s.blocks] as const)));
+  for (const chapter of fresh.chapters) {
+    for (const section of chapter.sections) {
+      const blocks = old.get(section.id);
+      if (!blocks || blocks.length !== section.blocks.length) continue;
+      section.blocks.forEach((block, i) => {
+        const prior = blocks[i];
+        if (block.metric === prior.metric && block.type === prior.type &&
+            JSON.stringify(block.config) === JSON.stringify(prior.config)) {
+          ids.set(block, blockId(prior));
+        }
+      });
+    }
+  }
 }

@@ -17,7 +17,6 @@ DEFAULT_TAG_FIELDS = ("topic", "object", "category", "subcategory")
 _MIN_KEEP = 20
 _MAX_TERMS = 8
 _MAX_RAW = 2
-_COUNT_CACHE: dict[tuple[str, str, str], bool] = {}
 
 
 def _accept(term: str, blocked: set[str]) -> bool:
@@ -82,27 +81,30 @@ def _known(context: dict[str, Any]) -> list[str]:
     return sorted({item for item in known if item})
 
 
-def _count(es: Any, index: str, query: dict[str, Any], key: str) -> bool:
-    cache_key = (index, key, str(query))
-    if cache_key in _COUNT_CACHE:
-        return _COUNT_CACHE[cache_key]
+def _count(es: Any, index: str, query: dict[str, Any]) -> bool:
+    # 同名索引可能已重建，不能让上次报告的命中掩盖本次查询失败。
     reply = es.count(index=index, query=query)
-    _COUNT_CACHE[cache_key] = int(reply.get("count") or 0) > 0
-    return _COUNT_CACHE[cache_key]
+    count = reply.get("count")
+    if (reply.get("timed_out") or reply.get("error") or (reply.get("_shards") or {}).get("failed")
+            or type(count) is not int or count < 0):
+        raise ValueError("术语计数结果不完整")
+    return count > 0
 
 
-def _tag_hit(es: Any, index: str, term: str, tag_fields) -> bool:
+def _tag_hit(es: Any, index: str, term: str, tag_fields) -> bool | None:
+    """任一字段命中即可确认；区分全部未命中和部分字段不可查。"""
+    complete = True
     for field in tag_fields:
         try:
-            if _count(es, index, {"term": {field: term}}, field):
+            if _count(es, index, {"term": {field: term}}):
                 return True
         except Exception:
-            continue
-    return False
+            complete = False
+    return False if complete else None
 
 
 def _raw_hit(es: Any, index: str, field: str, term: str) -> bool:
-    return _count(es, index, {"wildcard": {field: {"value": "*%s*" % term}}}, "%s:*%s*" % (field, term))
+    return _count(es, index, {"wildcard": {field: {"value": "*%s*" % term}}})
 
 
 def check_terminology(
@@ -117,28 +119,36 @@ def check_terminology(
     tag_fields: tuple[str, ...] | list[str] = DEFAULT_TAG_FIELDS,
 ) -> dict[str, Any]:
     original = str(text or "")
-    result: dict[str, Any] = {"text": original, "dropped_terms": [], "checked_terms": 0, "text_kept": False}
+    result: dict[str, Any] = {
+        "text": original, "dropped_terms": [], "checked_terms": 0, "text_kept": False,
+        "query_errors": 0, "skipped_terms": 0,
+    }
     terms = extract_candidates(original, known)[: max(1, min(int(max_terms or _MAX_TERMS), 20))]
-    if not original or not terms or es is None:
+    if es is None:
+        result["query_errors"] = len(terms)
         return result
     missing: list[str] = []
     raw_budget = max(0, int(max_raw or 0))
     for term in terms:
-        try:
-            tagged = _tag_hit(es, index, term, tag_fields)
-        except Exception:
-            continue
+        tagged = _tag_hit(es, index, term, tag_fields)
         if tagged:
+            result["checked_terms"] += 1
             continue
         if raw_budget <= 0:
+            result["query_errors" if tagged is None else "skipped_terms"] += 1
             continue
         raw_budget -= 1
         try:
-            if not _raw_hit(es, index, field, term):
-                missing.append(term)
+            found = _raw_hit(es, index, field, term)
         except Exception:
+            result["query_errors"] += 1
             continue
-    result["checked_terms"] = len(terms)
+        if not found and tagged is None:
+            result["query_errors"] += 1
+            continue
+        result["checked_terms"] += 1
+        if not found:
+            missing.append(term)
     if not missing:
         return result
     parts = _clauses(original)

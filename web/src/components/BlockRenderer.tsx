@@ -1,27 +1,52 @@
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import ReactEChartsCore from "echarts-for-react/lib/core";
 import * as echarts from "echarts/core";
-import { BarChart, LineChart, PieChart } from "echarts/charts";
-import { GridComponent, TooltipComponent } from "echarts/components";
+import { BarChart, HeatmapChart, LineChart, PieChart, ScatterChart } from "echarts/charts";
+import { GridComponent, TooltipComponent, VisualMapComponent } from "echarts/components";
 import { SVGRenderer } from "echarts/renderers";
+import { chartAvailability, chartShapeOf } from "../chartCapabilities";
 import { chartCell, chartNumber, chartRows, chartRowsKey } from "../chartData";
+import { reducedMotion, panelTime } from "../motion";
 import { tableData } from "../tableData";
 import type { Block } from "../types";
 
+function DataChart({ option, block }: { option: Record<string, any>; block: Block }) {
+  const { title: _title, ...shape } = block.config;
+  const series = option.series.map((s: { type: string; name?: string }) => [s.type, s.name]);
+  const motion = {
+    animation: !reducedMotion(),
+    animationDuration: panelTime,
+    animationDurationUpdate: panelTime,
+    animationEasing: "cubicInOut",
+    animationEasingUpdate: "cubicInOut",
+  };
+  return (
+    <ReactEChartsCore
+      key={JSON.stringify([block.metric, shape, series, option.yAxis?.length])}
+      echarts={echarts} option={{ ...option, ...motion }}
+      style={{ height: "100%", width: "100%" }} opts={{ renderer: "svg" }}
+    />
+  );
+}
+
 echarts.use([
   BarChart,
+  HeatmapChart,
   LineChart,
   PieChart,
+  ScatterChart,
   GridComponent,
   TooltipComponent,
+  VisualMapComponent,
   SVGRenderer,
 ]);
-import { palette, alpha } from "../palette";
+import { palette, reportPalette, alpha } from "../palette";
 import { HintIcon } from "./HintIcon";
 
 const SERIES = [
-  palette.primaryDeep,
-  palette.primary,
-  palette.inkTertiary,
+  reportPalette.primaryDeep,
+  reportPalette.primary,
+  reportPalette.inkTertiary,
   "#B4B8C1",
   "#D8DAE0",
 ];
@@ -38,16 +63,19 @@ const C = {
   hairlineSoft: palette.hairlineSoft,
   ink: palette.ink,
   inkSecondary: palette.inkSecondary,
-  inkTertiary: palette.inkTertiary,
-  /*
-   * 主色用 `primaryDeep`：这里的用途是柱状/折线的**填充**，会挨着白色背景。
-   * 更深的那支对比度更稳；`primary` 留给大面积背景与渐变（见 palette 注释）。
-   */
-  primary: palette.primaryDeep,
-  primarySoft: alpha(palette.primary, 0.14),
-  warn: palette.warn,
-  teal: palette.teal,
+  inkTertiary: reportPalette.inkTertiary,
+  primarySoft: alpha(reportPalette.primary, 0.14),
 };
+
+interface BlockRendererProps {
+  block: Block;
+  theme?: Theme;
+  loading?: boolean;
+  onRefresh?: () => void;
+  interactive?: boolean;
+  onRatiosChange?: (ratios: number[]) => void;
+  onRemoveChild?: (index: number) => void;
+}
 
 function fmt(value: unknown, format?: string): string {
   if (value === null || value === undefined || value === "") return "—";
@@ -121,6 +149,107 @@ function thresholdValue(raw: unknown): number {
   return Number(raw);
 }
 
+function BlockRowLayout({
+  block,
+  theme,
+  loading,
+  interactive,
+  onRatiosChange,
+  onRemoveChild,
+}: BlockRendererProps) {
+  const cfg = block.config as any;
+  const data = (block.data ?? {}) as any;
+  const rawChildren: any[] = Array.isArray(cfg.blocks) ? cfg.blocks : [];
+  const payloads: any[] = Array.isArray(data.children) ? data.children : [];
+  const children: Block[] = rawChildren.map((raw, index) => {
+    const { type = "text", metric = "", data: _data, sample, ...config } = raw || {};
+    return {
+      type: String(type),
+      metric: String(metric || ""),
+      config,
+      data: payloads[index]?.data ?? null,
+      ...(sample === true ? { sample: true } : {}),
+    };
+  });
+  const initial = Array.isArray(cfg.ratios) && cfg.ratios.length === children.length
+    ? cfg.ratios.map((value: unknown) => Math.max(0.1, Number(value) || 1))
+    : children.map(() => 1);
+  const [ratios, setRatios] = useState<number[]>(initial);
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    setRatios(initial);
+  }, [JSON.stringify(cfg.ratios ?? []), children.length]);
+  if (!children.length) return null;
+  const total = ratios.reduce((sum, value) => sum + value, 0) || 1;
+  const positions = ratios.slice(0, -1).map((_, index) =>
+    ratios.slice(0, index + 1).reduce((sum, value) => sum + value, 0) / total * 100,
+  );
+  const startDrag = (index: number, event: ReactPointerEvent) => {
+    if (!interactive || !onRatiosChange || !root.current) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const target = event.currentTarget as HTMLElement;
+    const width = root.current.getBoundingClientRect().width;
+    const startX = event.clientX;
+    const start = [...ratios];
+    target.setPointerCapture(event.pointerId);
+    const move = (moveEvent: PointerEvent) => {
+      const delta = (moveEvent.clientX - startX) / Math.max(width, 1) * start.reduce((sum, value) => sum + value, 0);
+      const next = [...start];
+      next[index] = Math.max(0.1, start[index] + delta);
+      next[index + 1] = Math.max(0.1, start[index + 1] - delta);
+      setRatios(next);
+    };
+    const end = () => {
+      target.removeEventListener("pointermove", move);
+      target.removeEventListener("pointerup", end);
+      target.removeEventListener("pointercancel", end);
+      setRatios((current) => {
+        onRatiosChange(current);
+        return current;
+      });
+    };
+    target.addEventListener("pointermove", move);
+    target.addEventListener("pointerup", end);
+    target.addEventListener("pointercancel", end);
+  };
+  return (
+    <div
+      ref={root}
+      className={"block-row-layout" + (interactive ? " interactive" : "")}
+      style={{ gridTemplateColumns: ratios.map((value) => `${value}fr`).join(" ") }}
+    >
+      {children.map((child, index) => (
+        <div className="block-row-cell" key={index}>
+          {interactive && onRemoveChild && children.length > 1 && (
+            <button
+              type="button"
+              className="block-row-remove"
+              aria-label={`移除并排第 ${index + 1} 块`}
+              title="移除此块，剩下的一块恢复独占一行"
+              onClick={(event) => { event.stopPropagation(); onRemoveChild(index); }}
+            >
+              ×
+            </button>
+          )}
+          {renderBlock(child, theme, loading)}
+        </div>
+      ))}
+      {interactive && onRatiosChange && positions.map((position, index) => (
+        <button
+          type="button"
+          key={`split-${index}`}
+          className="block-row-splitter"
+          style={{ left: `calc(${position}% - 3px)` }}
+          aria-label={`调整第 ${index + 1} 和第 ${index + 2} 块宽度`}
+          title="拖动调整宽度"
+          onPointerDown={(event) => startDrag(index, event)}
+        />
+      ))}
+    </div>
+  );
+}
+
 // ---------- fields（KPI 数字组） ----------
 function FieldsBlock({ block }: { block: Block }) {
   const cfg = block.config as any;
@@ -165,6 +294,7 @@ function TableBlock({ block }: { block: Block }) {
   const cfg = block.config as any;
   const table = tableData(block);
   const { columns } = table;
+  if (table.invalidFilter) return <div role="alert">表格筛选条件无效，请检查 row_filter 的列名、运算符和取值。</div>;
   const rows = columns.length ? table.rows.slice(0, Number(cfg.limit ?? 200)) : [];
   return (
     <>
@@ -214,6 +344,126 @@ function TableBlock({ block }: { block: Block }) {
   );
 }
 
+function HeatBlock({ block, theme }: { block: Block; theme?: Theme }) {
+  const cfg = block.config as any;
+  const data = (block.data ?? {}) as any;
+  const rows = Array.isArray(data[cfg.rows ?? "items"]) ? data[cfg.rows ?? "items"] : data.rows ?? [];
+  const rowKey = String(cfg.row_key ?? "");
+  const colKey = String(cfg.col_key ?? "");
+  const valueKey = String(cfg.value ?? "count");
+  const rowNames: string[] = [];
+  const colNames: string[] = [];
+  const lookup = new Map<string, number>();
+  for (const row of rows) {
+    const rowName = String(pick(row, rowKey) ?? "");
+    const cell = pick(row, colKey);
+    const pairs: [string, number][] = Array.isArray(cell)
+      ? cell.map((item: any) => [String(item?.key ?? ""), Number(item?.count ?? 0)])
+      : [[String(cell ?? ""), Number(pick(row, valueKey) ?? 0)]];
+    for (const [colName, raw] of pairs) {
+      if (!rowName || !colName) continue;
+      if (!rowNames.includes(rowName)) rowNames.push(rowName);
+      if (!colNames.includes(colName)) colNames.push(colName);
+      const value = Number(raw);
+      lookup.set(`${rowName}\u0000${colName}`, Number.isFinite(value) ? value : 0);
+    }
+  }
+  const values = rowNames.flatMap((rowName) => colNames.map((colName) => lookup.get(`${rowName}\u0000${colName}`) ?? 0));
+  const max = Math.max(...values, 1);
+  const primary = String(cfg.color || theme?.primary_color || SERIES[0]);
+  const option = {
+    grid: { left: 72, right: 28, top: 28, bottom: 58 },
+    tooltip: { position: "top" },
+    xAxis: { type: "category", data: colNames, splitArea: { show: true }, axisLabel: { fontSize: 11 } },
+    yAxis: { type: "category", data: rowNames, splitArea: { show: true }, axisLabel: { fontSize: 11 } },
+    visualMap: {
+      min: 0,
+      max,
+      calculable: true,
+      orient: "horizontal",
+      left: "center",
+      bottom: 4,
+      inRange: { color: ["#eef2ff", primary] },
+    },
+    series: [{
+      type: "heatmap",
+      data: rowNames.flatMap((rowName, y) => colNames.map((colName, x) => [x, y, lookup.get(`${rowName}\u0000${colName}`) ?? 0])),
+      label: { show: true, fontSize: 10 },
+      itemStyle: { borderColor: "#fff", borderWidth: 1 },
+    }],
+  };
+  return (
+    <>
+      {cfg.title && <div className="block-subtitle">{cfg.title}</div>}
+      {rowNames.length ? (
+        <div className="chart-frame">
+          <DataChart option={option} block={block} />
+        </div>
+      ) : (
+        <div className="muted" style={{ fontSize: 12, padding: "24px 0" }}>请配置两个维度字段。</div>
+      )}
+    </>
+  );
+}
+
+function StackBlock({ block, theme }: { block: Block; theme?: Theme }) {
+  const cfg = block.config as any;
+  const data = (block.data ?? {}) as any;
+  const rows = Array.isArray(data[cfg.rows ?? "items"]) ? data[cfg.rows ?? "items"] : data.rows ?? [];
+  const labelKey = String(cfg.label ?? "key");
+  const valueKey = String(cfg.value ?? "count");
+  const groupKey = String(cfg.group ?? "");
+  const labels: string[] = [];
+  const groups: string[] = [];
+  const values = new Map<string, Map<string, number>>();
+  for (const row of rows) {
+    const label = String(pick(row, labelKey) ?? "");
+    if (!label) continue;
+    if (!labels.includes(label)) labels.push(label);
+    const cell = groupKey ? pick(row, groupKey) : "数量";
+    const pairs: [string, number][] = Array.isArray(cell)
+      ? cell.map((item: any) => [String(item?.key ?? "数量"), Number(item?.count ?? 0)])
+      : [[String(cell ?? "数量"), Number(pick(row, valueKey) ?? 0)]];
+    for (const [group, raw] of pairs) {
+      const name = group || "数量";
+      if (!groups.includes(name)) groups.push(name);
+      const byLabel = values.get(name) ?? new Map<string, number>();
+      byLabel.set(label, (byLabel.get(label) ?? 0) + (Number.isFinite(Number(raw)) ? Number(raw) : 0));
+      values.set(name, byLabel);
+    }
+  }
+  const primary = String(cfg.color || theme?.primary_color || SERIES[0]);
+  const colors = [primary, ...SERIES];
+  const option = {
+    grid: { left: 58, right: 24, top: 34, bottom: 32 },
+    tooltip: { trigger: "axis" },
+    legend: groups.length > 1 ? { top: 0 } : undefined,
+    xAxis: { type: "category", data: labels, boundaryGap: false },
+    yAxis: { type: "value" },
+    series: groups.map((group, index) => ({
+      name: group,
+      type: "line",
+      stack: "total",
+      data: labels.map((label) => values.get(group)?.get(label) ?? 0),
+      areaStyle: { opacity: 0.18 },
+      itemStyle: { color: colors[index % colors.length] },
+      lineStyle: { color: colors[index % colors.length] },
+    })),
+  };
+  return (
+    <>
+      {cfg.title && <div className="block-subtitle">{cfg.title}</div>}
+      {labels.length ? (
+        <div className="chart-frame">
+          <DataChart option={option} block={block} />
+        </div>
+      ) : (
+        <div className="muted" style={{ fontSize: 12, padding: "24px 0" }}>请检查分组、标签和数值字段。</div>
+      )}
+    </>
+  );
+}
+
 // ---------- chart ----------
 function ChartBlock({
   block,
@@ -226,6 +476,20 @@ function ChartBlock({
 }) {
   const cfg = block.config as any;
   const data = (block.data ?? {}) as any;
+  const currentShape = chartShapeOf(block);
+  const availability = chartAvailability(block)[currentShape];
+  if (!availability.enabled) {
+    return (
+      <div className="chart-unavailable" role="status">
+        {cfg.title && <div className="block-subtitle">{cfg.title}</div>}
+        <div className="chart-unavailable-title">当前图表形态不可用</div>
+        <div className="chart-unavailable-reason">{availability.reason}</div>
+        <div className="chart-unavailable-help">可切回表格，或在“换展示形态”里选择当前数据支持的图形。</div>
+      </div>
+    );
+  }
+  if (String(cfg.chart_type ?? "bar") === "heat") return <HeatBlock block={block} theme={theme} />;
+  if (String(cfg.chart_type ?? "bar") === "stack") return <StackBlock block={block} theme={theme} />;
   const blockColor = typeof cfg.color === "string" ? cfg.color.trim() : "";
   const primary = blockColor || theme?.primary_color || SERIES[0];
   const series = [primary, ...SERIES.slice(1)];
@@ -331,6 +595,7 @@ function ChartBlock({
 
   const isLine = chartType === "line" || chartType === "line_anomaly" || chartType === "area";
   const isPie = chartType === "pie";
+  const isBarh = chartType === "bar" && ["true", "1", "yes"].includes(String(cfg.chart_options?.vertical ?? "").toLowerCase());
   const pct = valueKey === "share_pct" || Boolean(numerator) || ["1", "true", "yes"].includes(String(cfg.chart_options?.pct).toLowerCase());
   const unit = cfg.chart_options?.unit || cfg.unit || (pct ? "%" : "");
   const axisLabel = (!isLine && (cfg.chart_options?.xlabel || cfg.xlabel)) || cfg.chart_options?.ylabel || cfg.ylabel || cfg.chart_options?.unit || cfg.unit || (pct ? "占比(%)" : "");
@@ -349,7 +614,7 @@ function ChartBlock({
     }
   }
 
-  const option = isPie
+  const option: any = isPie
     ? {
         tooltip: {
           trigger: "item",
@@ -455,6 +720,32 @@ function ChartBlock({
         })),
       };
 
+  if (isBarh) {
+    const categoryAxis = option.xAxis;
+    option.xAxis = option.yAxis;
+    option.yAxis = categoryAxis;
+  }
+  if (chartType === "line_anomaly") {
+    const anomalyRows = (data.anomaly_rows ?? data.rows ?? []) as any[];
+    const anomalies = anomalyRows.filter((row) => row?.kind).map((row) => {
+      const label = String(row.month ?? row.key ?? "");
+      return {
+        name: `${row.kind}${row.amplitude ? ` ${row.amplitude}` : ""}`,
+        value: [label, Number(row.count ?? seriesTotals[0]?.get(label) ?? 0)],
+      };
+    }).filter((point) => labels.includes(String(point.value[0])));
+    if (anomalies.length) {
+      option.series.push({
+        type: "scatter",
+        name: "异常",
+        data: anomalies,
+        symbolSize: 12,
+        itemStyle: { color: "#dc2626" },
+        z: 5,
+      });
+    }
+  }
+
   return (
     <>
       {cfg.title && (
@@ -489,13 +780,7 @@ function ChartBlock({
             </div>
           )}
           <div className="chart-frame">
-            <ReactEChartsCore
-              echarts={echarts}
-              option={option}
-              notMerge
-              style={{ height: "100%", width: "100%" }}
-              opts={{ renderer: "svg" }}
-            />
+            <DataChart option={option} block={block} />
           </div>
         </>
       )}
@@ -706,19 +991,10 @@ function FindingsBlock({ block }: { block: Block }) {
 }
 
 /* #22：这些块类型不靠 metric 取数（文字块用正文、条目块用 items），别误报「没选指标」 */
-const METRIC_OPTIONAL_TYPES = new Set(["text", "catalog"]);
+const METRIC_OPTIONAL_TYPES = new Set(["text", "catalog", "row"]);
 
-export default function BlockRenderer({
-  block,
-  theme,
-  loading,
-}: {
-  block: Block;
-  theme?: Theme;
-  loading?: boolean;
-  /* #87：取真实数据已收进 ⋮ 菜单，此处保留 prop 以兼容调用方 */
-  onRefresh?: () => void;
-}) {
+export default function BlockRenderer(props: BlockRendererProps) {
+  const { block, theme, loading } = props;
   // #22：指标空着时别让块默默空着 —— 直接在块里说清楚要去右边选指标
   if (!METRIC_OPTIONAL_TYPES.has(block.type) && !String(block.metric ?? "").trim()) {
     return (
@@ -728,7 +1004,9 @@ export default function BlockRenderer({
       </div>
     );
   }
-  const inner = renderBlock(block, theme, loading);
+  const inner = block.type === "row"
+    ? <BlockRowLayout {...props} />
+    : renderBlock(block, theme, loading);
   if (block.sample !== true) return inner;
   return (
     <div className="block-sample">

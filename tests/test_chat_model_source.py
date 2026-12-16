@@ -35,6 +35,19 @@ def test_chat_forwards_current_model_and_timeout(client, monkeypatch):
         return _FakeResp()
 
     monkeypatch.setattr(httpx, "post", fake_post)
+    monkeypatch.setattr(
+        httpx,
+        "get",
+        lambda url, timeout=None: type(
+            "Health", (), {
+                "status_code": 200,
+                "json": staticmethod(lambda: {
+                    "strictModelSelection": True,
+                    "modelSelectionProtocol": 2,
+                }),
+            }
+        )(),
+    )
 
     real = settings_module.get_settings()
     monkeypatch.setattr(
@@ -52,7 +65,7 @@ def test_chat_forwards_current_model_and_timeout(client, monkeypatch):
     assert payload["model"] == "xiaomi-token-plan-cn/mimo-v2.6-pro", (
         "设置里的模型必须随请求带过去 —— 不带就是旧行为（对话另走一套常量）"
     )
-    assert payload["provider"] == "magpie"
+    assert "provider" not in payload
     # 超时来自配置 + 10 秒兜底（issue #540）：真正的截止由 sidecar 计时，
     # HTTP 层多留 10 秒，超时报文统一从 sidecar 出
     assert captured["timeout"] == 240.0 + 10, "超时要来自配置（+10 秒兜底），不能写死"
@@ -75,6 +88,19 @@ def test_chat_timeout_follows_settings(client, monkeypatch):
     monkeypatch.setattr(
         httpx, "post", lambda url, json=None, timeout=None, **kw: (captured.update(timeout=timeout), _FakeResp())[1]
     )
+    monkeypatch.setattr(
+        httpx,
+        "get",
+        lambda url, timeout=None: type(
+            "Health", (), {
+                "status_code": 200,
+                "json": staticmethod(lambda: {
+                    "strictModelSelection": True,
+                    "modelSelectionProtocol": 2,
+                }),
+            }
+        )(),
+    )
 
     real = settings_module.get_settings()
     monkeypatch.setattr(
@@ -94,8 +120,8 @@ def test_chat_forwards_model_fallback_fields():
     assert "model_fallback" in src, "转发层必须把 model_fallback 带出去"
     assert "requested_model" in src, "转发层必须把 requested_model 也带出去"
     # 必须是在 /chat 的返回里，不是只出现在别处
-    chat_seg = src[src.index('data = resp.json()'):]
-    assert "model_fallback" in chat_seg[:900], "要落在 /chat 的返回构造里"
+    chat_seg = src[src.index("def chat_completion"):src.index("def chat_stream")]
+    assert "model_fallback" in chat_seg, "要落在 /chat 的返回构造里"
 
 
 def test_chat_forwards_thinking_level(client, monkeypatch):
@@ -116,6 +142,19 @@ def test_chat_forwards_thinking_level(client, monkeypatch):
         return _FakeResp()
 
     monkeypatch.setattr(httpx, "post", fake_post)
+    monkeypatch.setattr(
+        httpx,
+        "get",
+        lambda url, timeout=None: type(
+            "Health", (), {
+                "status_code": 200,
+                "json": staticmethod(lambda: {
+                    "strictModelSelection": True,
+                    "modelSelectionProtocol": 2,
+                }),
+            }
+        )(),
+    )
 
     real = settings_module.get_settings()
     monkeypatch.setattr(
@@ -137,7 +176,7 @@ def test_chat_forwards_thinking_level_to_response():
     src = (Path(__file__).resolve().parents[1] / "src" / "terminator" / "api" / "app.py").read_text(
         encoding="utf-8"
     )
-    chat_seg = src[src.index("data = resp.json()"):]
-    assert "thinking_level" in chat_seg[:900], (
+    chat_seg = src[src.index("def chat_completion"):src.index("def chat_stream")]
+    assert "thinking_level" in chat_seg, (
         "转发层必须把 thinking_level 带出去，否则前端看不到实际跑的档位"
     )
