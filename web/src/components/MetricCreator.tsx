@@ -22,7 +22,8 @@ function fieldGroup(param: Param): "required" | "common" | "advanced" {
     "share_parent_field", "share_amount_field", "share_basis", "share_filter_field", "share_filter_values", "share_top_n",
     "conversion_group_field", "base_op", "base_value", "conversion_op", "conversion_value",
     "audit_source", "lookup_mode", "lookup_collision", "lookup_prefix", "lookup_group_column", "lookup_filter_column",
-    "lookup_filter_value", "lookup_amount_field", "lookup_limit"].includes(param.key)) return "common";
+    "lookup_filter_value", "lookup_amount_field", "lookup_limit", "revision_mode", "revision_keys", "revision_time",
+    "revision_version", "revision_amount", "revision_limit", "quality_source"].includes(param.key)) return "common";
   // 其余（排除值、阈值、标记位、区间、来源组）都属「过滤与阈值」高级组
   return "advanced";
 }
@@ -49,6 +50,7 @@ import { CalculationFields, calculationDefinition } from "./CalculationFields";
 import { HintIcon } from "./HintIcon";
 
 const optionNames: Record<string, string> = {
+  latest:"保留最新", earliest:"保留最早", keep_all:"关闭（保留全部）",
   primary:"当前主表", auxiliary:"当前辅助字典", left:"左关联（保留所有主表行）", inner:"内关联（只保留匹配行）",
   prefix:"为补充字段加前缀", reject_collision:"不加前缀，有重名就报错",
   share_all: "方案全体", share_parent: "同一父组", share_selected: "业务筛选后全体",
@@ -65,7 +67,7 @@ const optionNames: Record<string, string> = {
 };
 
 function isFieldParam(key: string) {
-  return key === "field" || key.endsWith("_field");
+  return key === "field" || key.endsWith("_field") || ["revision_time","revision_version","revision_amount"].includes(key);
 }
 
 function acceptsField(key: string, field: PoolField, declared?: unknown) {
@@ -113,7 +115,7 @@ function cleanParams(schema: ModuleSchema, draft: Draft) {
     if (value === undefined || value === null) continue;
     if (typeof value === "string" && !value.trim()) continue;
     if (Array.isArray(value) && !value.length) continue;
-    out[param.key] = isArrayParam(param)
+    out[param.key] = param.key === "quality_rules" ? JSON.stringify(value) : isArrayParam(param)
       ? (value as unknown[]).map((item) => (typeof item === "string" ? item.trim() : item)).filter((item) => item !== "")
       : value;
   }
@@ -227,7 +229,7 @@ export default function MetricCreator({
   const [linkedSources,setLinkedSources]=useState<LinkedSources>();
   const [linkedError,setLinkedError]=useState("");
   useEffect(()=>{
-    if (!["source_key_audit","lookup_reconcile"].includes(moduleName)) return;
+    if (!["source_key_audit","lookup_reconcile","column_quality"].includes(moduleName)) return;
     let live=true;
     fetchLinkedSources(profile).then(info=>{if(live)setLinkedSources(info)}).catch(e=>{
       if(live)setLinkedError(humanError(e));
@@ -274,7 +276,9 @@ export default function MetricCreator({
   const params = calc ? calc.params : portable ? aggregateParams(poolFields, draft) : schema ? cleanParams(schema, draft) : {};
   const missing = schema?.params.filter((param) => requiredParam(param) && !(param.key in params)) ?? [];
   const paramErrors = schema?.params.filter((param) => paramProblem(param, draft[param.key])) ?? [];
-  const canTrial = !!schema && !busy && !missing.length && !paramErrors.length && (!(projection || movement) || !!inputs) && (!calc || !!calc.ok);
+  const revisionReady = moduleName !== "latest_key_rows" || draft.revision_mode === "keep_all" ||
+    (Array.isArray(draft.revision_keys) && draft.revision_keys.length > 0 && typeof draft.revision_time === "string");
+  const canTrial = !!schema && revisionReady && !busy && !missing.length && !paramErrors.length && (!(projection || movement) || !!inputs) && (!calc || !!calc.ok);
   const canSave = canTrial && !!id && !idError;
 
   const changeParams = (next: Draft) => {
@@ -366,6 +370,41 @@ export default function MetricCreator({
       return <Select aria-label={param.key} style={{width:"100%"}} allowClear disabled={!!busy}
         value={typeof value==="string"?value:undefined} options={cols.map(key=>({value:key,label:key}))}
         onChange={next=>changeParams({...draft,[param.key]:next})}/>;
+    }
+    if (param.key === "revision_keys") {
+      return <Select mode="multiple" aria-label={param.key} style={{width:"100%"}} disabled={!!busy || draft.revision_mode==="keep_all"}
+        value={Array.isArray(value) ? value as string[] : []} placeholder="选择区分业务记录的列"
+        options={poolFields.map(f=>({value:f.name,label:f.alias || f.name}))}
+        onChange={next=>changeParams({...draft,[param.key]:next})}/>;
+    }
+    if (param.key === "quality_rules") {
+      type Rule={type:"text"|"integer"|"number"; min?:number; max?:number; values?:string[]};
+      const rules=(value ?? {}) as Record<string,Rule>;
+      const aux=draft.quality_source==="auxiliary";
+      const source=aux?linkedSources?.auxiliary:linkedSources?.primary;
+      const update=(key:string, rule:Rule)=>changeParams({...draft,quality_rules:{...rules,[key]:rule}});
+      return <>
+        <Select mode="multiple" aria-label="质量检查列" disabled={!!busy || !source} style={{width:"100%"}}
+          value={Object.keys(rules)} options={Object.keys(source?.fields ?? {}).map(key=>({value:key,
+            label:aux?key:poolFields.find(f=>f.name===key)?.alias||key}))} placeholder="选择一列或多列"
+          onChange={(fields:string[])=>changeParams({...draft,quality_rules:fields.length
+            ?Object.fromEntries(fields.map(key=>[key,rules[key] ?? {type:"text"}])):undefined})}/>
+        {Object.entries(rules).map(([key,rule])=><div key={key} className="metric-param" style={{marginTop:8}}>
+          <span>{key}</span>
+          <Select aria-label={key+"格式"} size="small" disabled={!!busy} style={{width:"100%"}} value={rule.type}
+            options={[{value:"text",label:"文本"},{value:"integer",label:"整数"},{value:"number",label:"数值"}]}
+            onChange={(type:Rule["type"])=>update(key,{type})}/>
+          {rule.type!=="text"&&<div style={{display:"flex",gap:8}}>
+            <InputNumber aria-label={key+"下界"} placeholder="含下界（可选）" disabled={!!busy} value={rule.min}
+              onChange={min=>update(key,{...rule,min:min??undefined})}/>
+            <InputNumber aria-label={key+"上界"} placeholder="含上界（可选）" disabled={!!busy} value={rule.max}
+              onChange={max=>update(key,{...rule,max:max??undefined})}/>
+          </div>}
+          <Select mode="tags" aria-label={key+"可选值"} value={rule.values??[]} disabled={!!busy}
+            placeholder="可选值（输入后回车，留空不限）" style={{width:"100%"}}
+            onChange={(values:string[])=>update(key,{...rule,values:values.length?values:undefined})}/>
+        </div>)}
+      </>;
     }
     if (isArrayParam(param)) {
       return (
@@ -497,7 +536,7 @@ export default function MetricCreator({
             </label>)}
             {!ranks.length && <p className="metric-note">先分别保存两期的「按组排名」指标。</p>}
           </fieldset>}
-          {linkedError && ["source_key_audit","lookup_reconcile"].includes(moduleName) &&
+          {linkedError && ["source_key_audit","lookup_reconcile","column_quality"].includes(moduleName) &&
             <p role="alert" className="metric-error">{linkedError}</p>}
           {calc ? <CalculationFields mode={moduleName} draft={draft} change={changeParams} defs={definitions}
             modules={modules} fields={poolFields} owner={id} busy={!!busy} local={local} /> : projection ? <ProjectionFields profile={profile} local={local} defs={definitions} modules={modules}

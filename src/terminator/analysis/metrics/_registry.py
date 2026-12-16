@@ -176,7 +176,10 @@ def _discover_modules() -> dict[str, Any]:
 
     from terminator.analysis.metrics.standalone.link_metrics import SourceKeyAudit, LookupReconcile
 
-    for link in (SourceKeyAudit(), LookupReconcile()):
+    from terminator.analysis.metrics.standalone.latest_key_rows import LatestKeyRows
+    from terminator.analysis.metrics.standalone.quality_columns import ColumnQuality
+
+    for link in (SourceKeyAudit(), LookupReconcile(), LatestKeyRows(), ColumnQuality()):
         modules[link.module] = link
 
     return modules

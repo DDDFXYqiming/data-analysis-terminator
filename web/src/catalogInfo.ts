@@ -294,6 +294,8 @@ export const PURPOSE_ALIASES: Record<string, string> = {
   rank_correlation: "Spearman 秩相关",
   within_group_rank: "按组排名",
   pivot_matrix: "行列透视与汇总",
+  latest_key_rows: "按业务键保留最新或最早",
+  column_quality: "按字段检查数据质量",
   source_key_audit: "检查候选主键",
   lookup_reconcile: "关联辅助字典与对账",
   scope_share: "按范围计算占比",
@@ -414,13 +416,13 @@ export function formModule(schema: ModuleSchema) {
 }
 
 export function sourceRestriction(schema: ModuleSchema, local: boolean) {
-  if (!local && ["source_key_audit","lookup_reconcile"].includes(schema.name)) return "只支持本地 DuckDB 数据源";
-  if (!local || schema.execution === "portable" || ["result_projection", "rank_movement", "metric_formula", "source_key_audit", "lookup_reconcile"].includes(schema.name)) return "";
+  if (!local && ["source_key_audit","lookup_reconcile","latest_key_rows","column_quality"].includes(schema.name)) return "只支持本地 DuckDB 数据源";
+  if (!local || schema.execution === "portable" || ["result_projection", "rank_movement", "metric_formula", "source_key_audit", "lookup_reconcile", "latest_key_rows", "column_quality"].includes(schema.name)) return "";
   return schema.execution === "derived" ? "本地文件需先绑定完整的上游结果" : "需要 Elasticsearch，当前方案使用本地文件";
 }
 
 export function usableModule(schema: ModuleSchema) {
-  if (["aggregate", "result_projection", "rank_movement", "metric_formula", "row_formula", "case_calculation"].includes(schema.name)) return true;
+  if (["aggregate", "result_projection", "rank_movement", "metric_formula", "row_formula", "case_calculation", "column_quality"].includes(schema.name)) return true;
   return !schema.requires_llm && !schema.upstream_inputs.length && formModule(schema).params.every(p =>
     ["string", "integer", "number", "enum", "boolean"].includes(p.type) || hasCategoryControl(schema, p) ||
     (p.type === "array" && p.itemType === "string")
