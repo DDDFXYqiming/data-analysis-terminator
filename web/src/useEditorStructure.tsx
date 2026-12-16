@@ -1,3 +1,4 @@
+import { savedBlockShape } from "./blockPersistence";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { DraftSnapshot, OpSource, PendingChange } from "./useDraftOps";
@@ -5,7 +6,7 @@ import { confirmAction } from "./operations";
 import { useDraftOps } from "./useDraftOps";
 import { message, Modal } from "antd";
 import { fetchPreview, fetchProfile, humanError, previewMetric, saveGroupField, saveProfile } from "./api";
-import { chartAvailability, chartShapes, chartToTablePatch, tableToChartPatch, type ChartShape } from "./chartCapabilities";
+import { chartAvailability, chartShapePatch, chartShapes, chartToTablePatch, tableToChartPatch, type ChartShape } from "./chartCapabilities";
 import type { Block, BlockData, Chapter, MetricPreviewResult, ReportPreview, Section } from "./types";
 import { blockId, patchBlock, type useEditorSelection } from "./useEditorSelection";
 import type { useProfile } from "./useProfile";
@@ -25,36 +26,6 @@ function trialData(result: MetricPreviewResult): BlockData | null {
 
 function fillBlock(block: Block, data: BlockData): Block {
   return patchBlock(block, { data, sample: false });
-}
-
-/**
- * 块的保存形状：剥掉运行时数据，只留 type / metric，config 展开回块自身。
- *
- * 写盘和「刚存进去的那笔改动是不是还一模一样」都按这个形状比 ——
- * 取数回填只换 `data`，不该让一笔已经存过的差量重新变成「未保存」。
- */
-function savedBlockShape(block: Block): Record<string, unknown> {
-  const { data: _data, config, type, metric, children: _children, ...rest } = block as any;
-  const out: Record<string, unknown> = { type };
-  if (metric) out.metric = metric;
-  const saved = { ...(rest || {}), ...(config || {}) };
-  const nested = Array.isArray((block as any).children)
-    ? (block as any).children
-    : type === "row" && Array.isArray(saved.blocks) ? saved.blocks : [];
-  delete saved.sample;
-  delete saved.blocks;
-  delete saved.ratios;
-  Object.assign(out, saved);
-  if (type === "row") {
-    out.ratios = Array.isArray(config?.ratios) ? config.ratios : (rest as any).ratios ?? [];
-    out.blocks = nested.map((child: any) =>
-      child && typeof child === "object" && "config" in child
-        ? savedBlockShape(child as Block)
-        : { ...(child || {}) },
-    );
-  }
-  delete out.sample;
-  return out;
 }
 
 function restoredChild(raw: any, payload: any): Block {
@@ -450,50 +421,23 @@ export function useEditorStructure(
     const list = [...blocksOf(sec)];
     const block = list[index];
     if (!block) return;
-    if (shape !== "table") {
-      const candidate = {
-        ...block,
-        config: {
-          ...(block.config as any),
-          chart_type: shape === "barh" ? "bar" : shape,
-          chart_options: {
-            ...((block.config as any).chart_options ?? {}),
-            vertical: shape === "barh",
-          },
-        },
-      } as Block;
+    if (shape === "table") {
+      if (block.type !== "chart") return;
+      list[index] = patchBlock(block, chartToTablePatch(block));
+    } else {
+      if (block.type !== "chart" && block.type !== "table") return;
+      const patch = block.type === "table"
+        ? tableToChartPatch(block, shape)
+        : { config: { ...block.config, ...chartShapePatch(shape, block.config) } };
+      const candidate = patchBlock(block, patch);
       const state = chartAvailability(candidate)[shape];
       if (!state.enabled) {
         const label = chartShapes.find((item) => item.value === shape)?.label ?? shape;
         message.warning(`当前数据不能切换为${label}：${state.reason}`);
         return;
       }
+      list[index] = candidate;
     }
-    let patch: Record<string, unknown>;
-    if (block.type === "chart" && shape === "table") {
-      patch = chartToTablePatch(block);
-    } else if (block.type === "table" && shape !== "table") {
-      patch = tableToChartPatch(block, shape);
-    } else if (block.type === "chart") {
-      patch = {
-        config: {
-          ...(block.config as any),
-          chart_type: shape === "barh" ? "bar" : shape,
-          chart_options: {
-            ...((block.config as any).chart_options ?? {}),
-            vertical: shape === "barh",
-          },
-        },
-      };
-    } else {
-      return;
-    }
-    const { type: nextType, config: nextConfig, ...rest } = patch as any;
-    list[index] = patchBlock(block, {
-      ...(nextType ? { type: String(nextType) } : {}),
-      ...(nextConfig ? { config: nextConfig } : {}),
-      ...rest,
-    });
     const nextBlocks = { ...snapshotRef.current.blocks, [sec.id]: list };
     draftOps.run(
       { kind: "updateBlock", targetId: blockId(block), summary: `切换为${shape === "table" ? "表格" : shape}` },

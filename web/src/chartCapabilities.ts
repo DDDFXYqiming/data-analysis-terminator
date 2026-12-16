@@ -1,4 +1,4 @@
-import { chartFields, chartRows, chartRowsKey, isRow, type Row } from "./chartData";
+import { chartFields, chartRows, chartRowsKey, isRow, type Row } from "./chartData.ts";
 import type { Block } from "./types";
 
 export type ChartShape = "line" | "bar" | "barh" | "pie" | "area" | "stack" | "heat" | "line_anomaly";
@@ -24,6 +24,14 @@ function hasField(rows: Row[], key: unknown): boolean {
 function comparableValueField(key: string): boolean {
   const name = key.trim().toLowerCase().replace(/[\s_-]/g, "");
   return !["count", "sharepct", "percent", "ratio", "占比"].includes(name);
+}
+
+export function chartShapePatch(shape: ChartShape, config: Block["config"]) {
+  const options = isRow(config.chart_options) ? config.chart_options : {};
+  return {
+    chart_type: shape === "barh" ? "bar" : shape,
+    chart_options: { ...options, vertical: shape === "barh" },
+  };
 }
 
 export function chartShapeOf(block: Block): ChartShape {
@@ -66,7 +74,7 @@ export function chartAvailability(block: Block): ShapeAvailability {
   };
 }
 
-export function chartToTablePatch(block: Block): Record<string, unknown> {
+export function chartToTablePatch(block: Block): Partial<Block> {
   const cfg = block.config as any;
   if (isRow(cfg.table_config) && cfg.table_config.type === "table") {
     const { type: _type, metric: _metric, data: _data, sample: _sample, ...config } = cfg.table_config;
@@ -82,16 +90,12 @@ export function chartToTablePatch(block: Block): Record<string, unknown> {
     config: {
       ...cfg,
       columns: columns.length ? columns : [{ key: "key" }, { key: "count" }],
-      chart_config: {
-        type: "chart",
-        metric: block.metric,
-        ...cfg,
-      },
+      chart_config: { ...cfg, type: "chart", metric: block.metric },
     },
   };
 }
 
-export function tableToChartPatch(block: Block, shape: ChartShape): Record<string, unknown> {
+export function tableToChartPatch(block: Block, shape: ChartShape): Partial<Block> {
   const cfg = block.config as any;
   const data = (block.data ?? {}) as Row;
   const rowsKey = chartRowsKey(data, cfg.rows);
@@ -103,7 +107,7 @@ export function tableToChartPatch(block: Block, shape: ChartShape): Record<strin
     : fields.find((field) => !field.numeric)?.key ?? "key";
   const numeric = fields.filter((field) => field.numeric).map((field) => field.key);
   const value = numeric.includes("count") ? "count" : numeric[0] ?? "count";
-  const { columns: _columns, chart_config: _chart_config, ...rest } = cfg;
+  const { type: _type, metric: _metric, columns: _columns, chart_config: _chart_config, ...rest } = cfg;
   return {
     type: "chart",
     config: {
@@ -111,12 +115,8 @@ export function tableToChartPatch(block: Block, shape: ChartShape): Record<strin
       rows: rowsKey,
       label,
       value,
-      chart_type: shape === "barh" ? "bar" : shape,
-      chart_options: {
-        ...(cfg.chart_options ?? {}),
-        vertical: shape === "barh",
-      },
-      table_config: { type: "table", metric: block.metric, ...cfg },
+      ...chartShapePatch(shape, cfg),
+      table_config: { ...cfg, type: "table", metric: block.metric },
     },
   };
 }

@@ -1,3 +1,4 @@
+import { blockPatchProblem } from "./block-patch.mjs";
 import { registeredTools, turnPolicy, stageLabels } from "./turn-policy.mjs";
 import { MODEL_SELECTION_PROTOCOL, ModelSelectionError, resolveModel } from "./model-selection.mjs";
 import { recordedNotice, sessionNotice } from "./session-notices.mjs";
@@ -1536,29 +1537,8 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
         metricInfo = `指标改为「${nextMetric}」（旧数据会清空，接受后需要重新取数）。`;
       }
 
-      const CHART_TYPE_VALUES = ["line", "bar", "pie", "area"];
-      const snakeOf = {
-        chartType: "chart_type",
-        chartOptions: "chart_options",
-        emptyText: "empty_text",
-      };
-      const badKeys = Object.keys(patch).filter((k) => k in snakeOf);
-      if (badKeys.length) {
-        const hint = badKeys.map((k) => `\`${k}\` → \`${snakeOf[k]}\``).join("、");
-        return rejected(
-          `这些配置键不会生效：${hint}。\n` +
-            "块的配置项是**蛇形命名**，驼峰写法渲染器和属性栏都读不到 —— " +
-            "写进去不报错，但界面完全不变（这也是「AI 说改了、图没动」的常见原因）。\n" +
-            `请改用蛇形键名重新提交。图表类型请用 \`chart_type\`，取值 ${CHART_TYPE_VALUES.join(" / ")}。`,
-        );
-      }
-      if ("chart_type" in patch && !CHART_TYPE_VALUES.includes(String(patch.chart_type))) {
-        return rejected(
-          `\`chart_type\` 的值「${String(patch.chart_type)}」不能识别。` +
-            `有效取值：${CHART_TYPE_VALUES.join(" / ")}。\n` +
-            "非法值不会报错，只会让图表回退成柱状 —— 你以为改了，其实没改。",
-        );
-      }
+      const problem = blockPatchProblem(patch);
+      if (problem) return rejected(problem);
 
       const patchText = Object.keys(patch).length
         ? `配置项 ${Object.keys(patch).join("、")} 一并更新。`
