@@ -10,9 +10,9 @@ from terminator.analysis.portable.query import MAX_COMPOSITE_KEYS, MAX_GROUPS, Q
 from terminator.data.es_client import IncompleteSearch, check_search_result
 
 ES_TYPES = {
-    "string": {"keyword", "constant_keyword"}, "keyword": {"keyword", "constant_keyword"},
-    "number": {"double", "integer", "short", "long", "byte", "scaled_float"},
-    "float": {"double", "float", "scaled_float"}, "integer": {"integer", "short", "long", "byte"},
+    "string": {"keyword"}, "keyword": {"keyword"},
+    "number": {"double", "integer", "short", "long", "byte"},
+    "float": {"double"}, "integer": {"integer", "short", "long", "byte"},
     "date": {"date"}, "datetime": {"date"}, "boolean": {"boolean"},
 }
 PAGE_SIZE = 1000
@@ -21,6 +21,9 @@ PAGE_SIZE = 1000
 def _check_mapping(mapping, query: Query) -> None:
     for name in query.fields:
         prop = mapping.get(name)
+        if not prop and "." in name:
+            parent, key = name.rsplit(".", 1)
+            prop = mapping.get(parent, {}).get("fields", {}).get(key)
         if not prop:
             raise ValueError(f"ES 未声明字段「{name}」，请检查数据映射")
         if prop.get("type") not in ES_TYPES.get(query.types[name], set()) or prop.get("doc_values") is False:
@@ -31,6 +34,8 @@ def _check_mapping(mapping, query: Query) -> None:
 
 def _filter(query: Query) -> dict:
     def encode(v):
+        if isinstance(v, Decimal):
+            return float(v)
         if isinstance(v, datetime):
             return v.isoformat(timespec="milliseconds") + "Z"
         return v.isoformat() if isinstance(v, date) else v
@@ -96,7 +101,11 @@ class ElasticAnalysis:
         if len(definitions) != 1:
             raise ValueError("通用分析只支持绑定单个 ES 索引")
         self.fields = next(iter(definitions.values())).get("mappings", {}).get("properties", {})
-        self.pit = self.client.open_point_in_time(index=self.index, keep_alive="2m")["id"]
+        reply = self.client.open_point_in_time(index=self.index, keep_alive="2m")
+        self.pit = reply["id"]
+        if reply.get("_shards", {}).get("failed"):
+            self.client.close_point_in_time(id=self.pit)
+            raise IncompleteSearch("未能建立完整的 Elasticsearch 数据快照")
         return self
 
     def __exit__(self, *_):
@@ -139,18 +148,26 @@ class ElasticAnalysis:
                 yield {}, total
             return
         seen = set()
+        previous = set()
         rows = 0
         keys = 0
         while rows < total:
             if time.monotonic() > deadline:
                 raise IncompleteSearch("ES 分组分页超时，未返回部分结果")
             count, aggs = self._search(query, {"groups": {"composite": composite}})
+            if time.monotonic() > deadline:
+                raise IncompleteSearch("ES 分组分页超时，未返回部分结果")
             if count != total:
                 raise IncompleteSearch("ES 分页匹配行数变化")
             buckets = aggs["groups"]["buckets"]
             if not buckets:
                 raise IncompleteSearch("ES 分桶未覆盖全部匹配记录")
+            page = set()
             for bucket in buckets:
+                entry = tuple(sorted(bucket["key"].items()))
+                if entry in page or entry in previous:
+                    raise IncompleteSearch("ES 分桶出现重复项，无法确认统计完整性")
+                page.add(entry)
                 keys += 1
                 if keys > MAX_COMPOSITE_KEYS:
                     raise ValueError(f"精确分析超过 {MAX_COMPOSITE_KEYS} 个组合键，请缩小范围")
@@ -159,12 +176,15 @@ class ElasticAnalysis:
                     raise IncompleteSearch("ES 分桶记录数无效")
                 rows += weight
                 yield bucket["key"], weight
+            previous = page
             after = aggs["groups"].get("after_key")
+            if after and tuple(sorted(after.items())) in seen:
+                raise IncompleteSearch("ES 分页游标重复")
             if rows == total:
                 break
-            if not after or tuple(after.items()) in seen:
-                raise IncompleteSearch("ES 分页中断或游标重复")
-            seen.add(tuple(after.items()))
+            if not after:
+                raise IncompleteSearch("ES 分页中断，缺少下一页游标")
+            seen.add(tuple(sorted(after.items())))
             composite["after"] = after
         if rows != total:
             raise IncompleteSearch("ES 分桶记录数与总数不符，请核对是否有多值字段")

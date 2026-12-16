@@ -15,6 +15,7 @@ from terminator.analysis.metrics._query_plan import (
 )
 from terminator.analysis.metrics._registry import metric_module
 from terminator.analysis.portable import runtime
+from terminator.analysis.portable.derived import check_inputs
 from terminator.analysis.portable.query import Query, bind
 from terminator.config.schema import MetricDefinition
 from terminator.data.source import local
@@ -92,6 +93,10 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
     # 可选模型增强（重复主题释义等）在预览中只算统计值，保留下游可用的数值。
     metric_context = runtime.pin({**context, "es": es, "skip_llm": skip_llm})
     requests = [_request(definitions[mid], metric_context) for mid in order]
+    portable = {req.definition.id for req in requests if req.analysis is not None}
+    for req in requests:
+        if portable.intersection(req.definition.inputs.values()) and req.body is not None:
+            raise ValueError(f"指标 {req.definition.id} 绑定通用分析后不能附带新的 ES 查询")
     batch = [req for req in requests if req.body is not None and not req.standalone]
     index = context.get("es_index", "")
     responses: dict[str, Any] = {}
@@ -166,9 +171,10 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
         else:
             emit(on_progress, "metrics", position, total_metrics, f"正在分析 {mid}")
         try:
+            inputs = {name: results[dep] for name, dep in req.definition.inputs.items()}
+            check_inputs(req.definition, inputs)
             streaming = req.scroll and hasattr(req.module, "normalize_pages")
             if streaming:
-                inputs = {name: results[dep] for name, dep in req.definition.inputs.items()}
                 with closing(scroll_pages(es, index, req.body)) as pages:
                     results[mid] = req.module.normalize_pages(
                         req.definition, (page["hits"]["hits"] for page in pages), {**req.context, "metric_inputs": inputs}
@@ -186,9 +192,6 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
                 response = responses[mid]
             if req.analysis is None:
                 check_search_result(response)
-            inputs = {name: results[dep] for name, dep in req.definition.inputs.items()}
-            if any(v.get("complete") is False or v.get("approximate") for v in inputs.values() if v.get("engine")):
-                raise ValueError("上游分析结果存在截断或近似，无法用作完整的派生输入")
             metric_context = {**req.context, "metric_inputs": inputs}
             results[mid] = req.module.normalize(req.definition, response, metric_context)
         except Exception as exc:

@@ -109,6 +109,15 @@ def finish(
         "id": metric_id,
         "sampleCounts": {m.key: [s[m.key] for s in samples] for m in spec.measures if m.op in {"avg", "sum"}},
         "items": result,
+        "dataset": spec.dataset,
+        "columns": [
+            {"key": d.key, "type": "string" if d.grain else query.types[d.field], "nullable": True}
+            for d in spec.dimensions
+        ] + [
+            {"key": m.key, "type": "integer" if m.op in {"count", "distinct"} else "number",
+             "nullable": m.op in {"sum", "avg"}}
+            for m in spec.measures
+        ],
         "total": total,
         "groups": len(rows),
         "complete": len(result) == len(rows),

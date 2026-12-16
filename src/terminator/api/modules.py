@@ -265,7 +265,8 @@ _DYNAMIC_OUTPUT_MODULES = frozenset({
 
 def get_output_fields(name: str) -> list[str] | None:
     if name == "aggregate":
-        return ["id", "items", "total", "groups", "complete", "approximate", "sampleCounts"]
+        return ["id", "items", "total", "groups", "columns", "complete", "approximate", "sampleCounts",
+                "dimensions", "measures", "units", "precision", "labels", "engine", "version", "timezone", "filtered"]
     fields = _OUTPUT_FIELDS.get(name)
     if fields is None:
         return None

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal, get_args
 
@@ -54,15 +55,16 @@ def selected_fields(data: dict[str, Any]) -> list[str]:
 
 
 def _typed_value(value: Any, kind: str, zone: str) -> Any:
-    from terminator.analysis.portable.definition import decimal_value, instant
+    from terminator.analysis.portable.definition import decimal_value, input_datetime, instant
     from terminator.data.excel_loader import _clean_datetime_string
 
     if value is None or not str(value).strip():
         return None
     if kind in ("date", "datetime"):
-        text = _clean_datetime_string(value)
+        text = input_datetime(_clean_datetime_string(value))
         if kind == "date":
-            return instant(text).date().isoformat()
+            instant(text)
+            return text[:10]
         return instant(text, zone).isoformat(timespec="milliseconds") + "Z"
     number = decimal_value(str(value).strip())
     if kind == "integer":
@@ -120,9 +122,10 @@ class FieldPoolExcelAdapter:
         import pandas as pd
         from terminator.data.excel_loader import _engine, _clean_datetime_string, read_sheet
 
-        from terminator.data.source import portable_import
+        from terminator.data.source import local, portable_import
 
         strict = portable_import(self.data)
+        es_portable = strict and not local(self.data)
         fields = selected_fields(self.data)
         files = self._files(path_or_dir)
         total = sum(len(read_sheet(path, sheet_name=self.data.get("sheet_name") or 0, usecols=[0], engine=_engine())) for path in files)
@@ -136,9 +139,13 @@ class FieldPoolExcelAdapter:
                         converted = []
                         for i, value in enumerate(frame[field], 2):
                             try:
-                                converted.append(_typed_value(value, kind, self.data.get("timezone") or "UTC"))
+                                parsed = _typed_value(value, kind, self.data.get("timezone") or "UTC")
+                                if es_portable and isinstance(parsed, Decimal) and Decimal(str(float(parsed))) != parsed:
+                                    raise ValueError("超出双精度数值范围")
+                                converted.append(parsed)
                             except (ValueError, OverflowError) as exc:
-                                raise ValueError(f"第 {i} 行「{field}」不能转为 {kind}，未写入本次数据") from exc
+                                reason = "未发布新版本" if not es_portable else "请核对索引中已写入的记录"
+                                raise ValueError(f"第 {i} 行「{field}」不能转为 {kind}，{reason}") from exc
                         frame[field] = pd.Series(converted, index=frame.index, dtype=object)
                     elif kind in ("datetime", "date"):
                         dates = pd.to_datetime(frame[field].map(_clean_datetime_string), format="mixed", errors="coerce")

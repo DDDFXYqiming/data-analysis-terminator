@@ -82,6 +82,8 @@ def import_excel_to_es(
     identity = config.get("identity_fields", [])
     if not isinstance(identity, list) or any(not isinstance(k, str) or not k.strip() for k in identity):
         raise ValueError("identity_fields 必须是字段名列表")
+    if config.get("portable"):
+        fields = {k: "number" if v == "float" else v for k, v in fields.items()}
     mapping = build_es_mapping(fields, config.get("keyword_subfields"))
     # 跨月 ZIP 有明确业务主键时沿用“后写更新”；普通文件和无主键重复行不改变。
     batch = {"updated": 0} if config.get("_archive_batch") and identity else None

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from terminator.config.profile import load_profile, load_report_spec
-from terminator.data.source import local
+from terminator.data.source import has_analysis, local
 
 
 def _is_field_param(key: str) -> bool:
@@ -172,9 +172,9 @@ def check_profile(profile_path: str | None = None) -> dict[str, Any]:
     is_local = local(data_cfg)
     es_fields = None if is_local else _es_mapping_fields(data_cfg, index)
     declared = data_cfg.get("field_types") or {}
-    if is_local or any(item.get("module") == "aggregate" for item in by_id.values()):
+    if is_local or has_analysis(list(by_id.values())):
         from terminator.analysis.metrics._registry import metric_module
-        from terminator.analysis.portable import AnalysisSpec
+        from terminator.analysis.metrics._query_plan import build_metric_definitions
         from terminator.analysis.portable.query import bind
         from terminator.analysis.portable.runtime import local_support
         from terminator.data import dataset
@@ -185,9 +185,10 @@ def check_profile(profile_path: str | None = None) -> dict[str, Any]:
                 name = metric["module"]
                 if is_local:
                     local_support(name, metric.get("inputs"), metric_module(name))
-                if name == "aggregate":
-                    params = {k: v for k, v in metric.items() if k not in {"id", "module", "inputs"}}
-                    bound = bind(AnalysisSpec.model_validate(params), {"data_profile": data_cfg})
+                module = metric_module(name)
+                if callable(getattr(module, "build_analysis", None)):
+                    definition = build_metric_definitions([metric])[mid]
+                    bound = bind(module.build_analysis(definition), {"data_profile": data_cfg})
                     if active and any(active[0].schema.get(k) != declared.get(k) for k in bound.fields):
                         raise ValueError("本地数据版本的列结构有变化，请重新导入匹配的文件")
             except (KeyError, ValueError, TypeError) as exc:
