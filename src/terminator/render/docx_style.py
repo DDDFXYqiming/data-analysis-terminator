@@ -504,7 +504,11 @@ def _write_table(doc, block: Table, cfg: DocxConfig) -> None:
         cap_run.font.bold = True
         _apply_run_font(cap_run, cfg)
 
-    table = doc.add_table(rows=(1 if headers else 0) + len(rows), cols=cols)
+    from .blocks import header_runs
+
+    groups = block.groups if len(block.groups) == cols and any(block.groups) else ()
+    offset = 2 if groups else int(bool(headers))
+    table = doc.add_table(rows=offset + len(rows), cols=cols)
     table.alignment = WD_TABLE_ALIGNMENT.CENTER
     table.autofit = False
     style_name = "Table Grid"
@@ -528,6 +532,8 @@ def _write_table(doc, block: Table, cfg: DocxConfig) -> None:
         for i in range(cols):
             value = values[i] if i < len(values) else ""
             cell = row_obj.cells[i]
+            if header and groups and not value:
+                continue
             cell.text = ""
             paragraph = cell.paragraphs[0]
             paragraph.paragraph_format.line_spacing = 1.0
@@ -541,14 +547,26 @@ def _write_table(doc, block: Table, cfg: DocxConfig) -> None:
             run.font.bold = bold
             _apply_run_font(run, cfg, cfg.table_font_size)
 
-    offset = 0
     if headers:
-        fill(0, table.rows[0], headers, bold=cfg.table_header_bold, header=True)
-        offset = 1
-        if cfg.repeat_header_row:
-            _repeat_header(table.rows[0])
+        repeat = block.repeat_headers if groups and isinstance(block.repeat_headers, bool) else cfg.repeat_header_row
+        if groups:
+            top = ["" for _ in headers]
+            for i, end, title in header_runs(groups):
+                top[i] = title or headers[i]
+            fill(0, table.rows[0], top, bold=cfg.table_header_bold, header=True)
+            headers = [h if g else "" for h, g in zip(headers, groups)]
+        fill(offset - 1, table.rows[offset - 1], headers, bold=cfg.table_header_bold, header=True)
+        for i in range(offset):
+            if repeat:
+                _repeat_header(table.rows[i])
+            if groups:
+                for cell in table.rows[i].cells:
+                    cell.paragraphs[0].paragraph_format.keep_with_next = True
     for idx, row in enumerate(rows):
         fill(idx + offset, table.rows[idx + offset], row)
+    for idx in block.keep_next:
+        for cell in table.rows[idx + offset].cells:
+            cell.paragraphs[0].paragraph_format.keep_with_next = True
 
     if widths:
         for i, width in enumerate(widths[:cols]):
@@ -575,6 +593,12 @@ def _write_table(doc, block: Table, cfg: DocxConfig) -> None:
         ))
         warn_run.font.bold = True
         _apply_run_font(warn_run, cfg, max(cfg.table_font_size - 0.5, 7.5))
+    if groups:
+        for i, end, title in header_runs(groups):
+            if not title:
+                table.cell(0, i).merge(table.cell(1, i))
+            elif end > i + 1:
+                table.cell(0, i).merge(table.cell(0, end - 1))
     if block.merges:
         _apply_vmerge(table, block.merges, offset)
     doc.add_paragraph()

@@ -10,6 +10,7 @@ import { chartAvailability, chartShapeOf } from "../chartCapabilities";
 import { longSeries } from "../longSeries";
 import { chartCell, chartNumber, chartRowOptions, chartRows, chartRowsKey } from "../chartData";
 import { reducedMotion, panelTime } from "../motion";
+import { TableHeaders } from "./TableHeaders";
 import { tableView } from "../tableViews";
 import { tableData } from "../tableData";
 import { mergeSpans } from "../tableMerge";
@@ -350,7 +351,7 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
   } catch (error) {
     return <div role="alert">{String(error instanceof Error ? error.message : error)}</div>;
   }
-  const columns: typeof table.columns = presentation?.columns ?? table.columns;
+  const columns: typeof table.columns = presentation?.columns ?? (block.data?.pivotSeries ? table.columns : table.columns.filter(c => !c.header_hidden));
   if (table.invalidFilter) return <div role="alert">表格筛选条件无效，请检查 row_filter 的列名、运算符和取值。</div>;
   const rows: typeof table.rows = presentation ? presentation.rows : !columns.length ? [] : block.data?.pivotSeries
     ? [...table.rows.filter(row => row.pivot_kind !== "汇总").slice(0, Number(cfg.limit ?? 2000)),
@@ -414,13 +415,7 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
       )}
       <div className="block-scroll">
       <table className="block-table" data-width={columns.length >= 6 ? "wide" : "compact"}>
-        <thead>
-          <tr>
-            {columns.map((c, i) => (
-              <th key={i}>{String(c.label ?? c.key)}</th>
-            ))}
-          </tr>
-        </thead>
+        <TableHeaders columns={columns}/>
         <tbody>
           {!rows.length && (
             <tr><td colSpan={columns.length || 1}>{block.metric && block.data == null ? "尚未取数" :
