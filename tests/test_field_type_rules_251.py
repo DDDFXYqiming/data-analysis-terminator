@@ -17,7 +17,7 @@ def _field_type(module: str) -> str | None:
 class TestDateAggregationsRequireDate:
     """ES 的日期聚合对非日期字段会直接抛异常 —— 这是 ES 的硬约束。"""
 
-    @pytest.mark.parametrize("module", ["date_histogram", "date_histogram_nested", "date_range"])
+    @pytest.mark.parametrize("module", ["date_histogram", "date_histogram_nested", "date_range", "monthly_comparison"])
     def test_declares_datetime(self, module: str) -> None:
         assert _field_type(module) == "datetime", f"{module}.field 必须是日期型"
 
@@ -73,9 +73,9 @@ class TestRulesCoverRealModules:
         assert not missing, f"规则表指向了不存在的模块：{missing}"
 
     def test_rule_values_are_known(self) -> None:
-        """只认这两种取值，别的地方没法解释第三种。"""
+        """只收指标计划校验和字段选择共同支持的取值。"""
         from terminator.api.modules import _FIELD_TYPE_RULES  # type: ignore[attr-defined]
 
-        allowed = {"datetime", "not_datetime"}
+        allowed = {"datetime", "not_datetime", "numeric"}
         bad = {v for v in _FIELD_TYPE_RULES.values() if v not in allowed}
         assert not bad, f"出现了解释不了的规则值：{bad}"

@@ -12,6 +12,21 @@ class Module:
         "sub_agg_name",
     )
 
+    PARAM_SCHEMA = {
+        "field": {"type": "string", "desc": "日期字段", "required": True},
+        "calendar_interval": {
+            "type": "enum", "desc": "时间间隔", "default": "day",
+            "options": ["day", "week", "month", "quarter", "year"],
+        },
+        "sub_agg": {
+            "type": "object", "desc": "子聚合配置", "formOmitChangesShape": True,
+            "formOmit": "不配置子聚合，只按时间统计，不返回每个时间段内的分类分组",
+        },
+        "sub_agg_name": {
+            "type": "string", "desc": "子聚合结果键", "formOmit": "仅在配置子聚合时生效",
+        },
+    }
+
     def build_query(self, definition: MetricDefinition, context: dict[str, Any]) -> dict[str, Any]:
         field = str(definition.params.get("field", "timestamp"))
         interval = str(definition.params.get("calendar_interval", "day"))

@@ -14,6 +14,13 @@ class Module:
         "top3_share_pct",
     )
 
+    PARAM_SCHEMA = {
+        "base_filter": {
+            "type": "object", "desc": "额外 ES 过滤条件",
+            "formOmit": "留空沿用方案统计范围；额外过滤条件用对话配置",
+        },
+    }
+
     def build_query(self, definition: MetricDefinition, context: dict[str, Any]) -> dict[str, Any]:
         field = str(definition.params.get("field", ""))
         size = int(definition.params.get("size", 50))

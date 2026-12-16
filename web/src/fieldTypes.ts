@@ -10,3 +10,11 @@ export const fieldTypes = [
   { value: "boolean", label: "是/否" },
   { value: "string_list", label: "文本列表" },
 ];
+
+export function matchesFieldType(actual: string, declared?: unknown): boolean {
+  const date = actual === "date" || actual === "datetime";
+  if (declared === "datetime") return date;
+  if (declared === "not_datetime") return !date;
+  if (declared === "numeric") return ["number", "integer", "float", "double", "long", "short", "byte", "scaled_float", "half_float", "unsigned_long"].includes(actual);
+  return true;
+}

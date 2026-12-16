@@ -25,10 +25,10 @@ test("对话入口分别表达模型成本和上游依赖", () => {
 test("复杂参数是表单能力说明，不冒充运行成本或依赖", () => {
   assert.deepEqual(moduleEntryNotes(schema({
     params: [{ key: "rows", type: "object" }],
-  })), ["配置项较多，用对话描述更快"]);
+  })), ["需要配置复杂参数，可用对话配置"]);
   assert.equal(moduleRestriction(schema({
     params: [{ key: "rows", type: "object" }],
-  })), "配置项较多，用对话描述更快");
+  })), "需要配置复杂参数，可用对话配置");
 });
 
 test("引用模块时给出可继续编辑的起始话术", () => {

@@ -2,11 +2,12 @@ import { useEffect, useMemo, useState } from "react";
 import { Button, Input, InputNumber, Modal, Select, Tooltip, message } from "antd";
 import { ApiError, createMetric, humanError, previewMetric } from "../api";
 import { classifyRunError } from "../runError";
+import { matchesFieldType } from "../fieldTypes";
 import type { PoolField } from "../useProfile";
 import type { MetricPreviewResult, ModuleSchema } from "../types";
 
 import { AggregateFields, aggregateParams } from "./AggregateFields";
-import { aliasOf, formModule, moduleRestriction, sourceRestriction, requiredParam, usableModule } from "../catalogInfo";
+import { aliasOf, formModule, moduleRestriction, omittedFormParams, sourceRestriction, requiredParam, usableModule } from "../catalogInfo";
 
 /** #168：参数分成「必填」「常用」「高级（折叠）」。必填永远排最前，不随 schema 顺序漂。 */
 function fieldGroup(param: Param): "required" | "common" | "advanced" {
@@ -34,6 +35,8 @@ import { HintIcon } from "./HintIcon";
 const optionNames: Record<string, string> = {
   line: "折线图", bar: "柱状图", pie: "饼图", area: "面积图",
   default: "默认范围", all: "全部数据", any: "不限",
+  missing: "统计缺失", exists: "统计有值", day: "按日", week: "按周", month: "按月",
+  quarter: "按季", year: "按年",
 };
 
 function isFieldParam(key: string) {
@@ -41,8 +44,7 @@ function isFieldParam(key: string) {
 }
 
 function acceptsField(key: string, field: PoolField, declared?: unknown) {
-  if (declared === "datetime") return field.type === "date" || field.type === "datetime";
-  if (declared === "not_datetime") return field.type !== "date" && field.type !== "datetime";
+  if (declared) return matchesFieldType(field.type, declared);
   // 没声明就退回按名字推断（保持原行为）。
   if (/date|time|month/.test(key)) return field.type === "datetime";
   if (/categor|group|label|topic|theme|province/.test(key)) return field.type !== "datetime";
@@ -196,6 +198,8 @@ export default function MetricCreator({
 
   const skipped = modules.length - usable.length;
   const schema = usable.find((m) => m.name === moduleName);
+  const originalSchema = modules.find(m => m.name === moduleName);
+  const omittedParams = originalSchema && schema ? omittedFormParams(originalSchema) : [];
   const requiredParams = schema?.params.filter((param) => fieldGroup(param) === "required") ?? [];
   const commonParams = schema?.params.filter((param) => fieldGroup(param) === "common") ?? [];
   const advancedParams = schema?.params.filter((param) => fieldGroup(param) === "advanced") ?? [];
@@ -378,7 +382,9 @@ export default function MetricCreator({
               />
             )}
           </p>
-          {schema?.name === "terms_distribution" && <p className="metric-note">按所选字段分组统计，使用档案的统计范围。额外的高级过滤条件暂不支持。</p>}
+          {!advancedOpen && omittedParams.filter(p => p.formOmitChangesShape === true).map(p => (
+            <p className="metric-note" key={p.key}>{String(p.formOmit)}</p>
+          ))}
           {portable ? (
             <AggregateFields fields={poolFields} draft={draft} change={changeParams} disabled={!!busy} />
           ) : schema?.params.length ? (() => {
@@ -400,7 +406,7 @@ export default function MetricCreator({
               <>
                 {requiredParams.map(renderOne)}
                 {commonParams.map(renderOne)}
-                {advancedParams.length > 0 && (
+                {(advancedParams.length > 0 || omittedParams.length > 0) && (
                   <div className={"metric-advanced" + (advancedOpen ? " is-open" : "")}>
                     <button
                       type="button"
@@ -411,15 +417,21 @@ export default function MetricCreator({
                       onClick={() => setAdvancedOpen((v) => !v)}
                     >
                       <span className="metric-advanced-caret" aria-hidden="true">{advancedOpen ? "▾" : "▸"}</span>
-                      过滤与阈值
+                      {omittedParams.length ? "高级" : "过滤与阈值"}
                       <span className="metric-advanced-meta">
-                        选填 · {advancedParams.length} 项
+                        {omittedParams.length ? "可留空" : "选填"} · {advancedParams.length + omittedParams.length} 项
                         {advancedError ? " · 有错误" : ""}
                       </span>
                     </button>
                     {advancedOpen && (
                       <div id="metric-advanced" className="metric-advanced-body">
                         {advancedParams.map(renderOne)}
+                        {omittedParams.map(p => (
+                          <div className="metric-param" key={p.key} data-omitted={p.key}>
+                            <strong>{p.desc || p.key}</strong>
+                            <p className="metric-note">{String(p.formOmit)}</p>
+                          </div>
+                        ))}
                       </div>
                     )}
                   </div>
