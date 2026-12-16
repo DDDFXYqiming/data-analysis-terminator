@@ -1643,6 +1643,7 @@ function App() {
                         <BlockRenderer
                           block={block}
                           theme={preview?.theme}
+                          columnNotes={preview?.columnNotes}
                           loading={blockLoading[blockId(block)]}
                           onRefresh={refreshPreview}
                           interactive={manual}

@@ -657,6 +657,54 @@ export default function Inspector({
 
         {isTable && (
           <Group
+            title="表下注释"
+            collapsible
+            defaultOpen={false}
+            icon={<DownOutlined style={{ fontSize: 9 }} />}
+          >
+            <Field label="来源显示名" hint="可公开的来源名称。留空时尝试使用本次结果声明的来源。">
+              <Input
+                size="small"
+                aria-label="表下来源"
+                value={String(cfg.source_note ?? "")}
+                placeholder="如：订单汇总"
+                onChange={(e) => onUpdate({ source_note: e.target.value })}
+              />
+            </Field>
+            <Field label="统计期" hint="留空时自动使用本次结果携带的月份或日期范围，手动填写会覆盖自动值。">
+              <Input
+                size="small"
+                aria-label="表下统计期"
+                value={String(cfg.period_note ?? "")}
+                placeholder="自动读取本次结果"
+                onChange={(e) => onUpdate({ period_note: e.target.value })}
+              />
+            </Field>
+            <Field label="筛选摘要" hint="只写读者需要知道的口径，不会读取或写入内部查询语句。">
+              <Input
+                size="small"
+                aria-label="表下筛选口径"
+                value={String(cfg.filter_note ?? "")}
+                placeholder="如：已支付"
+                onChange={(e) => onUpdate({ filter_note: e.target.value })}
+              />
+            </Field>
+            <Field label="补充说明">
+              <Input.TextArea
+                aria-label="表下补充说明"
+                autoSize={{ minRows: 2, maxRows: 4 }}
+                value={String(cfg.note ?? "")}
+                placeholder="如：已剔除取消订单"
+                maxLength={400}
+                onChange={(e) => onUpdate({ note: e.target.value })}
+              />
+            </Field>
+            <div className="ins-hint">列注在下方「列定义」中逐列填写，隐藏的列不会出现在表下注释里。</div>
+          </Group>
+        )}
+
+        {isTable && (
+          <Group
             title="列定义"
             collapsible
             defaultOpen={false}
@@ -736,6 +784,15 @@ export default function Inspector({
                           { value: "percent1", label: "百分比（1 位小数）" },
                           { value: "hours", label: "小时" },
                         ]}
+                      />
+                    </Field>
+                    <Field label="列注">
+                      <Input
+                        size="small"
+                        aria-label={`列注 ${columnName}`}
+                        value={String(c.note ?? "")}
+                        placeholder="口径或单位说明"
+                        onChange={(e) => updateColumn(i, { note: e.target.value })}
                       />
                     </Field>
                   </div>
