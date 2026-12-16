@@ -95,7 +95,7 @@ _PROFILE_METRICS: dict[str, Any] = {
     "cafe_total": {"id": "cafe_total", "total": 199970},
     "cafe_date_range": {"id": "cafe_date_range", "min": "2026-01-01", "max": "2026-06-30", "days": 181},
     "cafe_month_trend": {"id": "cafe_month_trend", "points": [{"key": "2026-01", "count": 29840}, {"key": "2026-02", "count": 28120}, {"key": "2026-03", "count": 32460}, {"key": "2026-04", "count": 33980}, {"key": "2026-05", "count": 36120}, {"key": "2026-06", "count": 39450}], "buckets": [{"key_as_string": "2026-01", "doc_count": 29840}, {"key_as_string": "2026-02", "doc_count": 28120}, {"key_as_string": "2026-03", "doc_count": 32460}, {"key_as_string": "2026-04", "doc_count": 33980}, {"key_as_string": "2026-05", "doc_count": 36120}, {"key_as_string": "2026-06", "doc_count": 39450}]},
-    "cafe_month_grouped": {"id": "cafe_month_grouped", "points": [{"key": "2026-01", "count": 29840, "by_store": [{"key": "星河路店", "count": 7460}, {"key": "云栖店", "count": 6266}, {"key": "湖畔店", "count": 5669}, {"key": "北风店", "count": 5371}, {"key": "港湾店", "count": 5072}]}, {"key": "2026-02", "count": 28120, "by_store": [{"key": "星河路店", "count": 7030}, {"key": "云栖店", "count": 5905}, {"key": "湖畔店", "count": 5342}, {"key": "北风店", "count": 5061}, {"key": "港湾店", "count": 4780}]}, {"key": "2026-03", "count": 32460, "by_store": [{"key": "星河路店", "count": 8115}, {"key": "云栖店", "count": 6816}, {"key": "湖畔店", "count": 6167}, {"key": "北风店", "count": 5842}, {"key": "港湾店", "count": 5518}]}, {"key": "2026-04", "count": 33980, "by_store": [{"key": "星河路店", "count": 8495}, {"key": "云栖店", "count": 7135}, {"key": "湖畔店", "count": 6456}, {"key": "北风店", "count": 6116}, {"key": "港湾店", "count": 5776}]}, {"key": "2026-05", "count": 36120, "by_store": [{"key": "星河路店", "count": 9030}, {"key": "云栖店", "count": 7585}, {"key": "湖畔店", "count": 6862}, {"key": "北风店", "count": 6501}, {"key": "港湾店", "count": 6140}]}, {"key": "2026-06", "count": 39450, "by_store": [{"key": "星河路店", "count": 9862}, {"key": "云栖店", "count": 8284}, {"key": "湖畔店", "count": 7495}, {"key": "北风店", "count": 7101}, {"key": "港湾店", "count": 6706}]}]},
+    "cafe_month_grouped": {"id": "cafe_month_grouped"},
     "cafe_month_stats": {"id": "cafe_month_stats", "rows": [{"month": "2026-01", "count": 29840, "mom_pct": None}, {"month": "2026-02", "count": 28120, "mom_pct": -5.76}, {"month": "2026-03", "count": 32460, "mom_pct": 15.43}, {"month": "2026-04", "count": 33980, "mom_pct": 4.68}, {"month": "2026-05", "count": 36120, "mom_pct": 6.3}, {"month": "2026-06", "count": 39450, "mom_pct": 9.22}], "total": 199970, "average": 33328, "month_count": 6, "peak": {"month": "2026-06", "count": 39450}, "valley": {"month": "2026-02", "count": 28120}, "latest": {"month": "2026-06", "count": 39450}, "mom_pct": 9.22},
     "cafe_monthly_compare": {"id": "cafe_monthly_compare", "rows": [{"month": "2026-05", "count": 36120}, {"month": "2026-06", "count": 39450}], "delta": 3330, "delta_pct": 9.22},
     "cafe_store_dist": {"id": "cafe_store_dist", "items": [{"key": "星河路店", "count": 42180, "share_pct": 21.09}, {"key": "云栖店", "count": 35640, "share_pct": 17.82}, {"key": "湖畔店", "count": 31250, "share_pct": 15.63}, {"key": "北风店", "count": 28930, "share_pct": 14.47}, {"key": "港湾店", "count": 24970, "share_pct": 12.49}, {"key": "望舒店", "count": 19340, "share_pct": 9.67}, {"key": "青岚店", "count": 15280, "share_pct": 7.64}, {"key": "朝雾店", "count": 10380, "share_pct": 5.19}], "total": 199970},
@@ -136,6 +136,39 @@ _PROFILE_METRICS: dict[str, Any] = {
     "cafe_theme_coverage": {"id": "cafe_theme_coverage", "items": [{"key": "等待时间过长", "count": 1284, "emerging": False}, {"key": "口味不符预期", "count": 862, "emerging": False}, {"key": "温度不合适", "count": 610, "emerging": False}, {"key": "服务态度", "count": 421, "emerging": True}, {"key": "环境嘈杂", "count": 296, "emerging": True}]},
     "cafe_summary": {"id": "cafe_summary", "text": "2026 年上半年，星屿咖啡八家门店累计出品 199,970 杯，6 月创半年新高（39,450 杯），环比增长 9.22%。经典拿铁占比最高，星河路店为销量第一门店。平均等待 3.8 分钟，P95 为 8.6 分钟；投诉集中在等待时间过长一项，建议优先优化早高峰出品节奏。"},
 }
+
+
+def _cafe_trends() -> None:
+    monthly = _PROFILE_METRICS["cafe_month_stats"]["rows"]
+    stores = _PROFILE_METRICS["cafe_store_dist"]["items"]
+    orders = [
+        [6222, 5333, 4877, 3697, 3453, 2751, 2115, 1392],
+        [5943, 4969, 4209, 4120, 3133, 2296, 1970, 1480],
+        [6679, 5649, 5174, 3986, 3927, 3035, 2110, 1900],
+        [7909, 6133, 5450, 4223, 3421, 3174, 2065, 1605],
+        [8149, 6931, 5063, 5035, 4090, 2775, 2135, 1942],
+        [7278, 6625, 6477, 5869, 4946, 3309, 2885, 2061],
+    ]
+    series, summaries, points = [], [], []
+    for period, values in zip(monthly, orders, strict=True):
+        parts = []
+        for i, count in enumerate(values):
+            name = stores[i]["key"]
+            parts.append({"key": name, "count": count})
+            series.append({"month": period["month"], "group": name, "count": count,
+                           "rank": 1 + sum(v > count for v in values), "share_pct": round(count * 100 / period["count"], 2)})
+        points.append({"key": period["month"], "count": period["count"], "by_store": parts})
+    for store, counts in zip(stores, zip(*orders), strict=True):
+        peak = counts.index(max(counts))
+        store.update(count=sum(counts), share_pct=round(sum(counts) * 100 / _PROFILE_METRICS["cafe_store_dist"]["total"], 2))
+        summaries.append({"group": store["key"], "total": sum(counts), "latest": counts[-1],
+                          "mom_pct": round((counts[-1] - counts[-2]) * 100 / counts[-2], 2),
+                          "peak_month": monthly[peak]["month"], "peak_count": counts[peak]})
+    _PROFILE_METRICS["cafe_month_grouped"]["points"] = points
+    _PROFILE_METRICS["cafe_trend_grouped"].update(group_summary_rows=summaries, series_rows=series)
+
+
+_cafe_trends()
 
 
 def profile_metrics(cfg: dict[str, Any] | None = None) -> dict[str, Any]:

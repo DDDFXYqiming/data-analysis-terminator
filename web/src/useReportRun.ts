@@ -187,7 +187,6 @@ export function useReportRun(profile: string) {
           if (current !== epoch.current) return;
           dispatch({ type: "job", job });
           if (job.status === "done") {
-            message.success(`生成完成，产物 ${job.outputs.length} 个`);
             submitLock.current = false; // 跑完了，可以再跑下一次
           } else if (job.status === "error") {
             message.error(`生成失败（${classifyRunError(job.error ?? "").title}）`);

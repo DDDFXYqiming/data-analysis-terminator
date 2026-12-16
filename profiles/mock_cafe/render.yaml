@@ -99,24 +99,45 @@ content_templates:
     trend_group:
       blocks:
       - type: table
-        metric: cafe_month_grouped
-        rows: items
-        title: 月份×门店构成
+        metric: cafe_trend_grouped
+        rows: group_summary_rows
+        title: 门店经营对比
+        empty_text: 当前结果没有门店维度，请核对门店字段与统计范围。
         columns:
-        - key: key
-          label: 月份
-        - key: count
-          label: 订单量
+        - key: group
+          label: 门店
+        - key: total
+          label: 累计订单
+          format: int
+        - key: latest
+          label: 末月订单
+          format: int
+        - key: mom_pct
+          label: 末月环比
+          format: percent
+        - key: peak_month
+          label: 高峰月
+        - key: peak_count
+          label: 峰值订单
           format: int
       - type: table
         metric: cafe_trend_grouped
-        rows: rows
-        title: 分门店趋势统计
+        rows: series_rows
+        title: 分月门店构成
+        empty_text: 当前结果没有分月门店记录，请核对日期和门店字段。
         columns:
         - key: month
           label: 月份
+        - key: group
+          label: 门店
         - key: count
           label: 订单量
+          format: int
+        - key: share_pct
+          label: 占当月订单
+          format: percent
+        - key: rank
+          label: 月内排名
           format: int
       - type: template
         metric: cafe_month_stats

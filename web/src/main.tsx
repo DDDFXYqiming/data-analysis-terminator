@@ -9,6 +9,7 @@ import { installFocusModality } from "./focusModality";
 import "./index.css";
 import "./canvasMode.css";
 import "./motion.css";
+import "./workspace.css";
 
 // 字体自托管（不依赖外网 CDN）：Sora 只负责展示，Inter 负责其他一切
 import "@fontsource/sora/400.css";

@@ -92,8 +92,7 @@ function Group({
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >
-        <span className="ins-group-caret" aria-hidden="true">{open ? "▾" : "▸"}</span>
-        {icon}
+        <DownOutlined className="ins-disclosure" />
         {title}
         {hint ? <HintIcon text={hint} placement="left" /> : null}
       </button>
@@ -372,7 +371,7 @@ export default function Inspector({
             <span className="ins-unsaved" role="status">待保存 {unsavedCount} 处</span>
           )}
         </div>
-        <Group title="数据源" icon={<DownOutlined style={{ fontSize: 9 }} />}>
+        <Group title="数据源">
           <Field label="指标" required={block.type !== "text" && block.type !== "catalog"}>
             {/*
               有清单时给下拉，清单为空时必须退回可编辑输入框 ——
@@ -460,7 +459,7 @@ export default function Inspector({
           )}
         </Group>
 
-        <Group title="显示" icon={<DownOutlined style={{ fontSize: 9 }} />}>
+        <Group title="显示">
           <Field label="标题">
             <Input
               size="small"
@@ -469,8 +468,10 @@ export default function Inspector({
               onChange={(e) => onUpdate({ title: e.target.value })}
             />
           </Field>
-          {/* #181：技术类型降到详情里，想核对配置时还能看到 */}
-          <div className="ins-tech">技术类型：<code>{block.type}</code></div>
+          <details className="ins-tech">
+            <summary>配置标识</summary>
+            类型 <code>{block.type}</code> {block.metric && <>指标 <code>{block.metric}</code></>}
+          </details>
           {isChart && (
             <Field label="图表类型">
               <Select

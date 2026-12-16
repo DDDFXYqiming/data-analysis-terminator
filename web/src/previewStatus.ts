@@ -1,6 +1,7 @@
 export type PreviewMode = "structure" | "real" | "mock" | "fallback";
 
 interface PreviewStatus {
+  hasSamples?: boolean;
   previewMode: PreviewMode;
   previewError: string | null;
   previewStale: boolean;
@@ -11,10 +12,10 @@ interface PreviewStatus {
 
 /** 来源只说明选择，不能证明取过数。时间、操作和提示必须来自同一份真实结果。 */
 export function previewStatus({
-  previewMode, previewError, previewStale, lastRealSuccessAt, refreshing, refreshFeedback,
+  previewMode, previewError, previewStale, lastRealSuccessAt, refreshing, refreshFeedback, hasSamples = false,
 }: PreviewStatus) {
   const failed = Boolean(previewError || previewMode === "fallback");
-  const dataLabel = refreshing ? "取数中…"
+  const status = refreshing ? "取数中…"
     : failed ? "更新失败"
     : previewMode === "mock" ? "示例数据"
     : previewStale ? "待更新"
@@ -36,5 +37,16 @@ export function previewStatus({
   } else if (previewMode === "mock" && lastRealSuccessAt) {
     dataNote = "切回真实数据可恢复上次结果";
   }
-  return { dataLabel, successLabel, dataAction, dataNote };
+  const samplePage = previewMode !== "real" && (hasSamples || previewMode === "mock" || previewMode === "fallback");
+  const mixed = hasSamples && previewMode === "real";
+  if (!failed && !previewStale && previewMode === "structure" && hasSamples) dataNote = "示例仅供排版，取数后查看实际结果";
+  if (mixed) dataNote += " · 标记为示例的块未使用真实结果";
+  const time = lastRealSuccessAt && successLabel !== "暂无" ? successLabel.slice(-8, -3) : "";
+  const dataLabel = refreshing ? status
+    : failed && samplePage ? "取数失败 · 示例"
+    : failed && previewMode === "real" ? `失败 · 旧值 ${time}`.trim()
+    : previewMode === "structure" && hasSamples ? "示例 · 未取数"
+    : failed || previewStale ? status
+    : mixed ? "真实 · 含示例" : status;
+  return { dataLabel, successLabel, dataAction, dataNote, samplePage, mixed };
 }

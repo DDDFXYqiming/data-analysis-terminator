@@ -1,11 +1,14 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
 import {
   DndContext, KeyboardSensor, PointerSensor, closestCenter, pointerWithin,
-  useSensor, useSensors, type CollisionDetection,
+  useDndContext, useSensor, useSensors, type CollisionDetection,
 } from "@dnd-kit/core";
 import {
   SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
+import type { Placement } from "../blockRows";
+import { Dropdown, type MenuProps } from "antd";
+import { startCanvasDrag } from "./canvasDrag";
 import { CSS } from "@dnd-kit/utilities";
 
 // 指针移到别章时取消落点。键盘没有指针坐标，按同列表的元素中心定位。
@@ -16,11 +19,18 @@ interface ListProps {
   disabled?: boolean;
   ids: string[];
   onMove: (from: number, to: number) => void;
-  onArrange?: (from: number, to: number, edge: "left" | "right") => void;
+  onArrange?: (from: number, to: number, position: Placement, child?: number) => void;
   children: ReactNode;
 }
 
 export function SortableList({ ids, onMove, onArrange, children, disabled = false }: ListProps) {
+  const finish = useRef<ReturnType<typeof startCanvasDrag> | null>(null);
+  const reset = () => {
+    const result = finish.current?.();
+    finish.current = null;
+    return result;
+  };
+  useEffect(() => () => { reset(); }, []);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -42,19 +52,28 @@ export function SortableList({ ids, onMove, onArrange, children, disabled = fals
           onDragCancel: () => "已取消排序",
         },
       }}
+      onDragStart={({ activatorEvent }) => {
+        if (!disabled && onArrange && activatorEvent instanceof PointerEvent) {
+          const source = (activatorEvent.target as Element).closest<HTMLElement>(".block-card");
+          if (source) finish.current = startCanvasDrag(activatorEvent, source);
+        }
+      }}
+      onDragCancel={reset}
       onDragEnd={({ active, over }) => {
-        if (disabled || !over || active.id === over.id) return;
+        const canvas = !!finish.current;
+        const drop = reset();
+        if (disabled) return;
         const from = ids.indexOf(String(active.id));
-        const to = ids.indexOf(String(over.id));
+        const target = canvas ? drop?.id : over?.id;
+        if (target == null) return;
+        const to = ids.indexOf(String(target));
         if (from < 0 || to < 0) return;
-        const rect = active.rect.current.translated ?? active.rect.current.initial;
-        const edgeWidth = Math.max(28, Math.min(88, over.rect.width * 0.22));
-        const center = rect ? rect.left + rect.width / 2 : over.rect.left + over.rect.width / 2;
-        const edge = center < over.rect.left + edgeWidth
-          ? "left"
-          : center > over.rect.right - edgeWidth ? "right" : null;
-        if (edge && onArrange) onArrange(from, to, edge);
-        else onMove(from, to);
+        if (drop && (drop.child !== undefined || (drop.position !== "before" && drop.position !== "after"))) {
+          onArrange?.(from, to, drop.position, drop.child);
+        } else {
+          const index = drop ? to + Number(drop.position === "after") - Number(from < to) : to;
+          if (index !== from) onMove(from, index);
+        }
       }}
     >
       <SortableContext disabled={disabled} items={ids} strategy={verticalListSortingStrategy}>
@@ -71,21 +90,27 @@ interface RowProps {
   className: string;
   onClick?: () => void;
   zoom?: number;
+  kind?: string;
+  label?: string;
   children: ReactNode;
 }
 
-export function SortableRow({ id, className, onClick, zoom = 1, children }: RowProps) {
+export function SortableRow({ id, className, onClick, zoom = 1, kind, label, children }: RowProps) {
   const row = useSortable({ id });
   const { transform, transition, isDragging, isOver } = row;
   // dnd-kit 测量的是视口像素。画布使用 CSS zoom，位移换回纸面坐标。
-  const translation = transform && { ...transform, x: 0, y: transform.y / zoom };
+  const { activatorEvent } = useDndContext();
+  const preview = kind && activatorEvent instanceof PointerEvent;
+  const translation = preview ? null : transform && { ...transform, x: 0, y: transform.y / zoom };
   return (
     <RowContext.Provider value={row}>
       <div
         ref={row.setNodeRef}
         data-sort-id={id}
-        className={className + (isDragging ? " dragging" : isOver ? " drop-target" : "")}
-        style={{ transform: CSS.Translate.toString(translation), transition }}
+        data-kind={kind}
+        data-label={label}
+        className={className + (isDragging ? " dragging" : isOver && !preview ? " drop-target" : "")}
+        style={{ transform: CSS.Translate.toString(translation), transition: preview ? undefined : transition }}
         onClick={onClick}
       >
         {children}
@@ -108,5 +133,18 @@ export function SortHandle({ label, className = "" }: { label: string; className
       className={`sort-handle ${className}`}
       onClick={(event) => event.stopPropagation()}
     >⠿</button>
+  );
+}
+
+export function ChildHandle({ index, label, items }: { index: number; label: string; items: MenuProps["items"] }) {
+  const row = useContext(RowContext);
+  if (!row) return null;
+  return (
+    <Dropdown trigger={["click"]} menu={{ items }}>
+      <button type="button" className="sort-handle row-child-handle" data-child={index} data-label={label}
+        aria-label={`移动第 ${index + 1} 块：${label}`} title="拖动此块，或点击选择放置位置"
+        onPointerDown={event => row.listeners?.onPointerDown?.(event)}
+        onClick={event => event.stopPropagation()}>⠿</button>
+    </Dropdown>
   );
 }

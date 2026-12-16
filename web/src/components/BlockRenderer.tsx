@@ -1,3 +1,4 @@
+import { rowChildrenOf, rowRatios } from "../blockRows";
 import { memo, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import ReactEChartsCore from "echarts-for-react/lib/core";
 import * as echarts from "echarts/core";
@@ -78,6 +79,7 @@ interface BlockRendererProps {
   loading?: boolean;
   interactive?: boolean;
   onRatiosChange?: (ratios: number[]) => void;
+  childHandle?: (index: number, label: string) => React.ReactNode;
   onRemoveChild?: (index: number) => void;
 }
 
@@ -160,63 +162,66 @@ function BlockRowLayout({
   interactive,
   onRatiosChange,
   onRemoveChild,
+  childHandle,
   columnNotes,
 }: BlockRendererProps) {
-  const cfg = block.config as any;
-  const data = (block.data ?? {}) as any;
-  const rawChildren: any[] = Array.isArray(cfg.blocks) ? cfg.blocks : [];
-  const payloads: any[] = Array.isArray(data.children) ? data.children : [];
-  const children: Block[] = rawChildren.map((raw, index) => {
-    const { type = "text", metric = "", data: _data, sample, ...config } = raw || {};
-    return {
-      type: String(type),
-      metric: String(metric || ""),
-      config,
-      data: payloads[index]?.data ?? null,
-      ...(sample === true ? { sample: true } : {}),
-    };
-  });
-  const initial = Array.isArray(cfg.ratios) && cfg.ratios.length === children.length
-    ? cfg.ratios.map((value: unknown) => Math.max(0.1, Number(value) || 1))
-    : children.map(() => 1);
-  const [ratios, setRatios] = useState<number[]>(initial);
+  const children = rowChildrenOf(block);
+  const initial = rowRatios(block, children.length);
+  const [preview, setPreview] = useState<number[] | null>(null);
+  const ratios = preview ?? initial;
   const root = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    setRatios(initial);
-  }, [JSON.stringify(cfg.ratios ?? []), children.length]);
+  const stopDrag = useRef<(() => void) | null>(null);
+  useEffect(() => () => stopDrag.current?.(), [block, interactive]);
   if (!children.length) return null;
-  const total = ratios.reduce((sum, value) => sum + value, 0) || 1;
+  const total = ratios.reduce((sum, value) => sum + value, 0);
   const positions = ratios.slice(0, -1).map((_, index) =>
-    ratios.slice(0, index + 1).reduce((sum, value) => sum + value, 0) / total * 100,
+    ratios.slice(0, index + 1).reduce((sum, value) => sum + value, 0) / total,
   );
+  const resize = (index: number, change: number) => {
+    const delta = Math.max(.1 - initial[index], Math.min(initial[index + 1] - .1, change));
+    const next = [...initial];
+    next[index] += delta;
+    next[index + 1] -= delta;
+    return next;
+  };
   const startDrag = (index: number, event: ReactPointerEvent) => {
-    if (!interactive || !onRatiosChange || !root.current) return;
+    if (!interactive || !onRatiosChange || !root.current || event.button !== 0 || stopDrag.current) return;
     event.preventDefault();
     event.stopPropagation();
     const target = event.currentTarget as HTMLElement;
-    const width = root.current.getBoundingClientRect().width;
-    const startX = event.clientX;
-    const start = [...ratios];
-    target.setPointerCapture(event.pointerId);
-    const move = (moveEvent: PointerEvent) => {
-      const delta = (moveEvent.clientX - startX) / Math.max(width, 1) * start.reduce((sum, value) => sum + value, 0);
-      const next = [...start];
-      next[index] = Math.max(0.1, start[index] + delta);
-      next[index + 1] = Math.max(0.1, start[index + 1] - delta);
-      setRatios(next);
+    const width = Array.from(root.current.querySelectorAll(".block-row-cell"))
+      .reduce((sum, el) => sum + el.getBoundingClientRect().width, 0);
+    const { clientX, pointerId } = event;
+    target.setPointerCapture(pointerId);
+    const update = (e: PointerEvent) => resize(index, (e.clientX - clientX) / Math.max(width, 1) * total);
+    const move = (e: PointerEvent) => setPreview(update(e));
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        cancel();
+      }
     };
-    const end = () => {
+    const cancel = () => {
       target.removeEventListener("pointermove", move);
       target.removeEventListener("pointerup", end);
-      target.removeEventListener("pointercancel", end);
-      setRatios((current) => {
-        onRatiosChange(current);
-        return current;
-      });
+      target.removeEventListener("lostpointercapture", cancel);
+      target.removeEventListener("pointercancel", cancel);
+      document.removeEventListener("keydown", key, true);
+      if (target.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId);
+      stopDrag.current = null;
+      setPreview(null);
     };
+    const end = (e: PointerEvent) => {
+      cancel();
+      const result = update(e);
+      if (result[index] !== initial[index]) onRatiosChange(result);
+    };
+    stopDrag.current = cancel;
     target.addEventListener("pointermove", move);
     target.addEventListener("pointerup", end);
-    target.addEventListener("pointercancel", end);
+    target.addEventListener("lostpointercapture", cancel);
+    target.addEventListener("pointercancel", cancel);
+    document.addEventListener("keydown", key, true);
   };
   return (
     <div
@@ -225,7 +230,8 @@ function BlockRowLayout({
       style={{ gridTemplateColumns: ratios.map((value) => `${value}fr`).join(" ") }}
     >
       {children.map((child, index) => (
-        <div className="block-row-cell" key={index}>
+        <div className="block-row-cell" key={index} data-column={index}>
+          {childHandle?.(index, String(child.config.title || child.metric || child.type))}
           {interactive && onRemoveChild && children.length > 1 && (
             <button
               type="button"
@@ -245,9 +251,17 @@ function BlockRowLayout({
           type="button"
           key={`split-${index}`}
           className="block-row-splitter"
-          style={{ left: `calc(${position}% - 3px)` }}
+          style={{ gridColumn: `${index + 1} / span 1`, gridRow: "1 / span 1", right: "-17px" }}
+          role="separator" aria-orientation="vertical" aria-valuenow={Math.round(position * 100)}
+          onClick={e => e.stopPropagation()}
+          onKeyDown={e => {
+            if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+            e.preventDefault();
+            e.stopPropagation();
+            onRatiosChange(resize(index, (e.key === "ArrowLeft" ? -1 : 1) * total * .02));
+          }}
           aria-label={`调整第 ${index + 1} 和第 ${index + 2} 块宽度`}
-          title="拖动调整宽度"
+          title="拖动或按左右方向键调整宽度"
           onPointerDown={(event) => startDrag(index, event)}
         />
       ))}
@@ -352,7 +366,7 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
         </div>
       )}
       <div className="block-scroll">
-      <table className="block-table">
+      <table className="block-table" data-width={columns.length >= 6 ? "wide" : "compact"}>
         <thead>
           <tr>
             {columns.map((c, i) => (
@@ -362,7 +376,10 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
         </thead>
         <tbody>
           {!rows.length && (
-            <tr><td colSpan={columns.length || 1}>{block.metric && block.data == null ? "尚未取数" : cfg.empty_text ?? "暂无数据。"}</td></tr>
+            <tr><td colSpan={columns.length || 1}>{block.metric && block.data == null ? "尚未取数" :
+              typeof block.data?._error === "string" ? block.data._error :
+              cfg.empty_text ?? (cfg.rows && block.data && !(cfg.rows in block.data) ?
+                `未返回「${cfg.rows}」数据，请核对数据行映射。` : "当前范围没有符合条件的记录。")}</td></tr>
           )}
           {rows.map((row, ri) => (
             <tr key={ri}>
