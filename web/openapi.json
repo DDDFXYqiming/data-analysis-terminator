@@ -4789,6 +4789,18 @@
             },
             "type": "object",
             "title": "Inputs"
+          },
+          "expected_cleaning": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 48000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Cleaning"
           }
         },
         "additionalProperties": false,

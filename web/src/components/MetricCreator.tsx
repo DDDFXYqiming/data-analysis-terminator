@@ -23,7 +23,8 @@ function fieldGroup(param: Param): "required" | "common" | "advanced" {
     "conversion_group_field", "base_op", "base_value", "conversion_op", "conversion_value",
     "audit_source", "lookup_mode", "lookup_collision", "lookup_prefix", "lookup_group_column", "lookup_filter_column",
     "lookup_filter_value", "lookup_amount_field", "lookup_limit", "revision_mode", "revision_keys", "revision_time",
-    "revision_version", "revision_amount", "revision_limit", "quality_source", "distinct_mode", "distinct_capacity"].includes(param.key)) return "common";
+    "revision_version", "revision_amount", "revision_limit", "quality_source", "distinct_mode", "distinct_capacity", "clean_source", "clean_active", "clean_trim",
+    "clean_aliases", "clean_fill", "clean_limit"].includes(param.key)) return "common";
   // 其余（排除值、阈值、标记位、区间、来源组）都属「过滤与阈值」高级组
   return "advanced";
 }
@@ -210,8 +211,10 @@ export default function MetricCreator({
   initialModule,
   profileLabel,
   local = false,
+  editId,
 }: {
   local?: boolean;
+  editId?: string;
   profile: string;
   modules: ModuleSchema[];
   poolFields: PoolField[];
@@ -227,13 +230,14 @@ export default function MetricCreator({
   const initial = usable.find(m => m.name === initialModule);
   const [error, setError] = useState("");
   const [reserved, setReserved] = useState<string[]>([]);
-  const [id, setId] = useState("");
+  const [id, setId] = useState(editId ?? "");
   const [moduleName, setModuleName] = useState(initialModule);
-  const [draft, setDraft] = useState<Draft>(() => initial ? buildDraft(initial) : {});
+  const [editingSnapshot] = useState(() => editId ? JSON.stringify(definitions[editId]) : undefined);
+  const [draft, setDraft] = useState<Draft>(() => ({...(initial ? buildDraft(initial) : {}),...(editId ? definitions[editId] : {})}));
   const [linkedSources,setLinkedSources]=useState<LinkedSources>();
   const [linkedError,setLinkedError]=useState("");
   useEffect(()=>{
-    if (!["source_key_audit","lookup_reconcile","column_quality"].includes(moduleName)) return;
+    if (!["source_key_audit","lookup_reconcile","column_quality","source_cleaning"].includes(moduleName)) return;
     let live=true;
     fetchLinkedSources(profile).then(info=>{if(live)setLinkedSources(info)}).catch(e=>{
       if(live)setLinkedError(humanError(e));
@@ -265,7 +269,7 @@ export default function MetricCreator({
   const commonParams = schema?.params.filter((param) => fieldGroup(param) === "common") ?? [];
   const advancedParams = schema?.params.filter((param) => fieldGroup(param) === "advanced") ?? [];
 
-  const used = new Set([...metrics.map((m) => m.id), ...reserved]);
+  const used = new Set([...metrics.map((m) => m.id).filter(mid=>mid!==editId), ...reserved]);
   const idError = idProblem(id, used);
   const portable = moduleName === "aggregate";
   const projection = moduleName === "result_projection";
@@ -283,7 +287,7 @@ export default function MetricCreator({
   const revisionReady = moduleName !== "latest_key_rows" || draft.revision_mode === "keep_all" ||
     (Array.isArray(draft.revision_keys) && draft.revision_keys.length > 0 && typeof draft.revision_time === "string");
   const canTrial = !!schema && revisionReady && !busy && !missing.length && !paramErrors.length && (!(projection || movement) || !!inputs) && (!calc || !!calc.ok);
-  const canSave = canTrial && !!id && !idError;
+  const canSave = canTrial && !!id && !idError && (!editId || !!editingSnapshot);
 
   const changeParams = (next: Draft) => {
     setDraft(next);
@@ -321,9 +325,9 @@ export default function MetricCreator({
     setBusy("save");
     setError("");
     try {
-      const res = await createMetric(profile, id, moduleName, params, inputs);
+      const res = await createMetric(profile, id, moduleName, params, inputs, editingSnapshot);
       setReserved((ids) => [...ids, res.id]);
-      message.success(`已新增指标 ${res.id}`);
+      message.success(editId ? "清洗规则已保存，请刷新真实取数。" : `已新增指标 ${res.id}`);
       await onCreated(res.id);
     } catch (e) {
       if (e instanceof ApiError && e.status === 409 && humanError(e).includes("指标 id 已存在")) {
@@ -338,6 +342,18 @@ export default function MetricCreator({
 
   const control = (param: Param) => {
     const value = draft[param.key];
+    if (param.key==="clean_input") {
+      const right=draft.clean_source==="auxiliary";
+      const fields=(right?linkedSources?.auxiliary:linkedSources?.primary)?.fields;
+      return <Select size="small" aria-label={param.key} style={{width:"100%"}} disabled={!!busy||!fields}
+        value={typeof value==="string"?value:undefined}
+        options={Object.keys(fields??{}).map(key=>({value:key,label:right?key:poolFields.find(f=>f.name===key)?.alias||key}))}
+        onChange={next=>changeParams({...draft,[param.key]:next})}/>;
+    }
+    if (param.key==="clean_aliases") {
+      return <Input.TextArea rows={3} aria-label={param.key} disabled={!!busy} placeholder="东部 => 华东"
+        value={typeof value==="string"?value:""} onChange={e=>changeParams({...draft,[param.key]:e.target.value})}/>;
+    }
     if (param.key==="distinct_capacity" && draft.distinct_mode!=="estimated") {
       return <span className="metric-note">精确模式不抽样，不使用样本容量。</span>;
     }
@@ -489,7 +505,7 @@ export default function MetricCreator({
   };
 
   return (
-    <Modal open title="新建指标" width={680} footer={null} onCancel={onClose}
+    <Modal open title={editId?"编辑清洗规则":"新建指标"} width={680} footer={null} onCancel={onClose}
       closable={!busy} keyboard={!busy} mask={{ closable: false }}
       styles={{ body: { maxHeight: "72dvh", overflowY: "auto" } }}>
       <div className="metric-form">
@@ -505,7 +521,7 @@ export default function MetricCreator({
             />
           </label>
           <Select
-            id="metric-module"
+            id="metric-module" aria-readonly={!!editId}
             disabled={!!busy}
             size="small"
             style={{ width: "100%" }}
@@ -518,7 +534,7 @@ export default function MetricCreator({
               const name = aliasOf(m.name) ? `${aliasOf(m.name)} · ${m.name}` : m.name;
               return { value: m.name, disabled, label: disabled ? `${name} · 暂不支持（${restriction || moduleRestriction(m)}）` : name };
             })}
-            onChange={chooseModule}
+            onChange={(name)=>{if(!editId)chooseModule(name)}}
           />
           {/* #69：原来这里是一长串「N 个模块参数可用表单填写。另有 M 个暂不支持…」——
               太技术了，收进 ? 气泡，外面只留一句「还有别的」的入口。 */}
@@ -544,7 +560,7 @@ export default function MetricCreator({
             </label>)}
             {!ranks.length && <p className="metric-note">先分别保存两期的「按组排名」指标。</p>}
           </fieldset>}
-          {linkedError && ["source_key_audit","lookup_reconcile","column_quality"].includes(moduleName) &&
+          {linkedError && ["source_key_audit","lookup_reconcile","column_quality","source_cleaning"].includes(moduleName) &&
             <p role="alert" className="metric-error">{linkedError}</p>}
           {calc ? <CalculationFields mode={moduleName} draft={draft} change={changeParams} defs={definitions}
             modules={modules} fields={poolFields} owner={id} busy={!!busy} local={local} /> : projection ? <ProjectionFields profile={profile} local={local} defs={definitions} modules={modules}
@@ -615,7 +631,7 @@ export default function MetricCreator({
           </label>
           <div className="metric-id-row">
             <Input
-              id="metric-id"
+              id="metric-id" readOnly={!!editId}
               size="small"
               disabled={!!busy}
               value={id}
@@ -625,7 +641,7 @@ export default function MetricCreator({
               placeholder="例如 lib_by_reader"
               onChange={(e) => changeId(e.target.value)}
             />
-            <Button size="small" disabled={!!busy} onClick={() => changeId(availableId(moduleName, used))}>
+            <Button size="small" disabled={!!busy || !!editId} onClick={() => changeId(availableId(moduleName, used))}>
               自动生成
             </Button>
           </div>
@@ -646,7 +662,7 @@ export default function MetricCreator({
             <Tooltip title={!id || idError ? "保存前请先填写指标 ID，或点上面的「自动生成」。" : "保存后可以放到报告的图表或表格里。"}>
               <span>
                 <Button size="small" block type="primary" loading={busy === "save"} disabled={!canSave} onClick={save}>
-                  保存指标
+                  {editId?"保存清洗规则":"保存指标"}
                 </Button>
               </span>
             </Tooltip>
