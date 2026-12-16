@@ -1,6 +1,7 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, Button, Checkbox, Input, Modal, Select, Space, Table, Tag } from "antd";
 import { ApiError, humanError } from "../api";
+import BatchProgress from "./BatchProgress";
 
 const DocxArtifact=lazy(()=>import("./DocxArtifact"));
 
@@ -13,8 +14,8 @@ type Item = { id:string; role:string; recipient:string; recipientPath:string[]; 
 type Review = { entries: Item[]; count:number; recipientCount:number; fileCount:number; blockers:number; message?:string; token?:string; version?:number; period?:string;
   basis?:Record<string,{field:string;op:string;value?:unknown}[]> };
 type Filed = {name:string;format:string;recipient:string;role:string;available?:boolean};
-type Result = { batch:string; version:number; period:string; createdAt?:string; limited?:boolean; selection?:Picks; basis?:Review["basis"]; entries:{id:string;status:string;recipient?:string;role?:string;reason?:string}[]; files:Filed[] };
-type HistoryRow = {batch:string;period:string;version:number;createdAt:string;count:number;files:number;limited:boolean};
+type Result = { batch:string; version:number; period:string; phase?:"running"|"settled"; createdAt?:string; limited?:boolean; selection?:Picks; basis?:Review["basis"]; entries:{id:string;status:string;recipient?:string;role?:string;reason?:string}[]; files:Filed[] };
+type HistoryRow = {batch:string;period:string;phase?:string;version:number;createdAt:string;count:number;files:number;limited:boolean};
 type PackagePlan = { token:string; label:string; count:number; files:string[]; excluded:{id:string;label:string;format?:string;reason:string}[]; tooLarge:boolean };
 type Picks = { roles:string[]; scope:string[]; blocks:Record<string,string[]>; tone:Record<string,string>; formats:Record<string,string[]>; names:Record<string,string>; display:Record<string,string> };
 
@@ -70,6 +71,14 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
   const [historyAttempt,setHistoryAttempt]=useState(0);
   const shown=past??result;
   const batchPath=shown ? path+"/"+shown.batch : "";
+  const refreshResult=useCallback(()=>{
+    if(!shown?.batch)return;
+    const id=shown.batch,history=!!past;
+    query<Result>(path+"/history/"+id).then(item=>{
+      const update=(v?:Result)=>v?.batch===id?item:v;
+      (history?setPast:setResult)(update);
+    }).catch(()=>{ /* last verified progress stays visible */ });
+  },[path,shown?.batch,!!past]);
   useEffect(()=>{
     if(!historyOpen)return;
     setHistory(undefined);setHistoryError("");
@@ -160,7 +169,10 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
     if(!current?.token||current.blockers||working||dirty||submitting||result)return;
     setSubmitting(true);setError("");
     setShowConfirm(false);
-    try {setResult(await query<Result>(path+"/confirm","POST",{token:current.token}));}
+    try {
+      const job=await query<Pick<Result,"batch"|"period"|"version"|"phase">>(path+"/confirm","POST",{token:current.token,background:true});
+      setResult({...job,entries:[],files:[]});
+    }
     catch(e){setError(humanError(e));setReview(undefined);}
     finally {setSubmitting(false);}
   };
@@ -194,7 +206,7 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
       {historyError?<><Alert type="warning" title={historyError}/><Button onClick={()=>setHistoryAttempt(x=>x+1)}>刷新历史</Button></>
         :history ? <ul aria-label="历史批次列表">{!history.items.length&&<li>没有匹配且仍可访问的批次</li>}
             {history.items.map(row=><li key={row.batch}><Button type="link" loading={pickedBatch===row.batch} onClick={()=>setPickedBatch(row.batch)}>
-              {row.period} · 数据 v{row.version} · {row.batch.slice(0,8)}
+              {row.period} · 数据 v{row.version} · {row.batch.slice(0,8)}{row.phase==="running"?" · 进行中":""}
             </Button><span>{new Date(row.createdAt).toLocaleString()} · {row.count} 份 · {row.files} 个可取文件{row.limited?" · 按当前权限筛选":""}</span></li>)}</ul>
           :<p>读取本地批次记录…</p>}
     </Modal>
@@ -297,7 +309,8 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
           `${t.field} ${t.op}${t.value===undefined?"":" "+JSON.stringify(t.value)}`).join("；")}</p>)}
       </details>
     </Modal>
-    {shown&&<section aria-label="完成的批量文件">
+    {shown?.phase&&<BatchProgress key={shown.batch} url={batchPath} onSettled={refreshResult}/>}
+    {shown&&shown.phase!=="running"&&<section aria-label="完成的批量文件">
       <Alert type={shown.entries.some(e=>e.status!=="done")?"warning":"success"}
         title={`已生成 ${shown.files.length} 个文件，未发送`} showIcon/>
       <p>{shown.period} · 已锁定数据版本 v{shown.version}</p>

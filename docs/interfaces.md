@@ -194,3 +194,7 @@ recipients:
 批量打包：`GET /api/batch-reports/{name}/{batch}/package?organization=…` 返回含未纳入项的文件清单；向相同路径 POST 预览令牌与组织生成 ZIP。按清单打包并二次核对访问，最多 64 MiB，不留压缩包副本、不发送。
 
 批次历史：`GET /api/batch-reports/{name}/history` 支持按期间、组织筛选和分页，`GET /api/batch-reports/{name}/history/{batch}` 读取指定结果及当批数据版本和规则；按当前权限筛选，缺失文件不补算，授权不完整时不返回早期完整规则与计划。新建批次必须重新核对范围和规则。
+
+批量任务：`POST /api/batch-reports/{name}/confirm` 的 `background: true` 在锁定原数据与规则后返回批次 ID，后台逐格式生成；旧同步调用兼容。用 `GET /api/batch-reports/{name}/{batch}/progress?q=…&status=…&offset=…&limit=…` 查看任务、分类汇总和最多 50 条分项，不打包正文。每个批次有独立可恢复的清单；刷新不会启动新批。服务中断后恢复读取会将未完成的分项明确标为中断，避免假报成功。
+
+向 `POST /api/batch-reports/{name}/{batch}/retry` 传空对象可重试获准的失败项，或传 `entry` 与可选 `format` 指定分项。任务只读原批渲染输入、重新检查当前权限，同批同时只能跑一个任务；成功文件和生成时间不变。原批输入丢失时必须新建。批次上限 384 份并保留 50,000 行上限，工作进程同时生成一批、最多接纳 4 批（含执行中的批）。

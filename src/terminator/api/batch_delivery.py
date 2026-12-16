@@ -9,7 +9,7 @@ import re
 import time
 
 import duckdb
-from contextlib import closing, contextmanager, ExitStack
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from html import escape
@@ -27,6 +27,7 @@ from terminator.analysis.portable.definition import AnalysisSpec, Measure, TEXT
 from terminator.analysis.portable.duckdb import execute
 from terminator.analysis.portable.query import bind
 from terminator.api.batch_naming import names
+from terminator.api.batch_jobs import Busy, Runner, dump, lease, reconcile
 from terminator.api.batch_receipt import signature, basis
 from terminator.config.profile import read_profile
 from terminator.data import dataset
@@ -36,7 +37,8 @@ from terminator.logger import get_logger
 logger = get_logger(__name__)
 _ID = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$")
 _BATCH = re.compile(r"^[a-f0-9]{32}$")
-MAX_OUTPUTS = 32
+MAX_ORGANIZATIONS = 384
+MAX_OUTPUTS = 384
 MAX_DETAIL_GROUPS = 10_000
 MAX_BATCH_ROWS = 50_000
 PREVIEW_ROWS = 16
@@ -48,7 +50,7 @@ FORMAT = {"html":"text/html; charset=utf-8",
 class Selection(BaseModel):
     model_config = ConfigDict(extra="forbid",strict=True)
     roles: list[str] = Field(max_length=16)
-    scope: list[str] = Field(max_length=32)
+    scope: list[str] = Field(max_length=MAX_ORGANIZATIONS)
     blocks: dict[str,list[str]] = Field(default_factory=dict,max_length=16)
     tone: dict[str,str] = Field(default_factory=dict,max_length=16)
     formats: dict[str,list[str]] = Field(default_factory=dict,max_length=16)
@@ -59,6 +61,13 @@ class Selection(BaseModel):
 class Confirmation(BaseModel):
     model_config=ConfigDict(extra="forbid",strict=True)
     token: str = Field(pattern=r"^[a-f0-9]{32}$")
+    background: bool=False
+
+
+class RetryFormats(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True)
+    entry: str | None=Field(None,max_length=98)
+    format: str | None=Field(None,max_length=4)
 
 
 @dataclass
@@ -132,7 +141,7 @@ def config(cfg):
     if not local(d) or not isinstance(opts,dict):
         raise ValueError("批量工作区当前只对配置了交付白名单的本地 DuckDB 方案开放")
     opts=deepcopy(opts)
-    org=_records(opts.get("recipients"),32,"需先配置获准接收的总部、区域和门店")
+    org=_records(opts.get("recipients"),MAX_ORGANIZATIONS,"需先配置获准接收的总部、区域和门店")
     roles=_records(opts.get("roles"),16,"需先配置可交付的角色版本")
     authorized=opts.get("allowed")
     if not isinstance(authorized,list) or any(x not in org for x in authorized):
@@ -265,48 +274,51 @@ def build(cfg, plan, snapshot, picks, start=None,end=None):
         raise ValueError("只能修改已选角色的内容与文风")
     total=sum(bool(scope.intersection(_lineage(plan["org"],oid))) for rid in role_ids for oid in plan["roles"][rid]["permitted"])
     if total>MAX_OUTPUTS:
-        raise ValueError("一批最多 32 份，请缩小范围后重新核对")
+        raise ValueError(f"一批最多 {MAX_OUTPUTS} 份，请缩小范围后重新核对")
     receipts=[]
-    scopes={}
     scoped_rows=0
-    with ExitStack() as resources:
-        for rid in role_ids:
-            role=plan["roles"][rid]
-            blocks=picks.blocks.get(rid,list(role["blocks"]))
-            if not set(blocks)<=role["blocks"].keys():
-                raise ValueError("该版本的内容范围已变化，请重新核对")
-            tone=picks.tone.get(rid,"brief" if role.get("summary_only") else "explain")
-            if tone not in {"brief","explain"}:
-                raise ValueError("不支持所选文风")
-            title_problem=None
-            try:
-                display=_title(picks.display.get(rid,role["label"]),role["label"])
-            except ValueError as exc:
-                display=role["label"]
-                title_problem=str(exc)
-            formats=list(dict.fromkeys(picks.formats.get(rid,role["formats"])))
-            format_problem=None
-            if not formats or not set(formats)<=set(role["formats"]):
-                format_problem="请选择至少一种该角色获准的输出格式"
-                formats=[]
-            for oid in role["permitted"]:
-                if not scope.intersection(_lineage(plan["org"],oid)):
-                    continue
-                obj=plan["org"][oid]
-                entry=dict(id=f"{rid}--{oid}",role=display,roleId=rid,recipient=obj["label"],objectId=oid,
-                           recipientPath=[plan["org"][x]["label"] for x in sorted(_lineage(plan["org"],oid),key=lambda x:["headquarters","region","store"].index(plan["org"][x]["kind"]))],
-                           formats=formats,tone=tone,blocks=[],coverage=0,rows=0,problems=[x for x in (title_problem,format_problem) if x])
-                if not blocks:
-                    entry["problems"].append("该版本没有选择内容")
-                try:
-                    if oid not in scopes:
-                        ctx,visible=_scope(cfg,plan,oid,start,end)
-                        locked=resources.enter_context(_authorized_db(snapshot,plan,visible))
-                        number,covered=_coverage(locked,ctx,plan)
-                        scopes[oid]=(ctx,locked,number,covered)
-                        logger.info("batch scope recipient=%s snapshot=%d authorized_rows=%d coverage=%d cache=none",
-                                    oid,snapshot.version,number,covered)
-                    ctx,locked,entry["rows"],entry["coverage"]=scopes[oid]
+    by_object={}
+    ranked={}
+    for rid in role_ids:
+        role=plan["roles"][rid]
+        blocks=picks.blocks.get(rid,list(role["blocks"]))
+        if not set(blocks)<=role["blocks"].keys():
+            raise ValueError("该版本的内容范围已变化，请重新核对")
+        tone=picks.tone.get(rid,"brief" if role.get("summary_only") else "explain")
+        if tone not in {"brief","explain"}:
+            raise ValueError("不支持所选文风")
+        title_problem=None
+        try:
+            display=_title(picks.display.get(rid,role["label"]),role["label"])
+        except ValueError as exc:
+            display=role["label"]
+            title_problem=str(exc)
+        formats=list(dict.fromkeys(picks.formats.get(rid,role["formats"])))
+        format_problem=None
+        if not formats or not set(formats)<=set(role["formats"]):
+            format_problem="请选择至少一种该角色获准的输出格式"
+            formats=[]
+        for oid in role["permitted"]:
+            if not scope.intersection(_lineage(plan["org"],oid)):
+                continue
+            obj=plan["org"][oid]
+            entry=dict(id=f"{rid}--{oid}",role=display,roleId=rid,recipient=obj["label"],objectId=oid,
+                       recipientPath=[plan["org"][x]["label"] for x in sorted(_lineage(plan["org"],oid),key=lambda x:["headquarters","region","store"].index(plan["org"][x]["kind"]))],
+                       formats=formats,tone=tone,blocks=[],coverage=0,rows=0,problems=[x for x in (title_problem,format_problem) if x])
+            if not blocks:
+                entry["problems"].append("该版本没有选择内容")
+            ranked[entry["id"]]=len(ranked)
+            by_object.setdefault(oid,[]).append((entry,role,blocks))
+
+    for oid,versions in by_object.items():
+        try:
+            ctx,visible=_scope(cfg,plan,oid,start,end)
+            with _authorized_db(snapshot,plan,visible) as locked:
+                number,covered=_coverage(locked,ctx,plan)
+                logger.info("batch scope recipient=%s snapshot=%d authorized_rows=%d coverage=%d cache=none",
+                            oid,snapshot.version,number,covered)
+                for entry,role,blocks in versions:
+                    entry["rows"],entry["coverage"]=number,covered
                     if not entry["rows"]:
                         entry["problems"].append("当前期间没有获准的真实数据")
                     for k in dict.fromkeys(blocks):
@@ -335,9 +347,11 @@ def build(cfg, plan, snapshot, picks, start=None,end=None):
                                 numberFormats=[measures.get(key) for key,_ in columns], values=[row[spec.measures[0].key] for row in value["items"]] if b.get("type")=="chart" else []))
                         except ValueError as exc:
                             entry["problems"].append(f"{b['label']}：{exc}")
-                except ValueError as exc:
-                    entry["problems"].append(str(exc))
-                receipts.append(entry)
+        except ValueError as exc:
+            for entry,_,_ in versions:
+                entry["problems"].append(str(exc))
+        receipts.extend(entry for entry,_,_ in versions)
+    receipts.sort(key=lambda entry:ranked[entry["id"]])
     names(receipts,_month(cfg),picks.names)
     return receipts
 
@@ -474,6 +488,7 @@ def batch_router(profiles: Path, output: Path):
     router=APIRouter(prefix="/api/batch-reports")
     guard=Lock()
     drafts={}
+    runner=Runner()
     renders={"html":_render_html,"docx":_render_docx,"xlsx":_render_xlsx}
 
     def load(name):
@@ -562,6 +577,111 @@ def batch_router(profiles: Path, output: Path):
                 return Response(_workbook_html(rendered,"仅预览，未生成正式文件"),media_type=FORMAT["html"],headers=headers)
             return Response(rendered.read_bytes(),media_type=FORMAT[kind],headers=headers)
 
+    def async_manifest(batch,draft):
+        access={e["id"]:{k:e[k] for k in ("id","roleId","objectId","formats")} |
+                {"blocks":[{"id":b["id"]} for b in e["blocks"]]} for e in draft.plan}
+        entries=[{k:e[k] for k in ("id","role","recipient","objectId","rows","coverage")} |
+                  {"formats":[{"format":fmt["format"],"status":"queued","attempts":0} for fmt in e["fileNames"]]}
+                  for e in draft.plan]
+        return reconcile(dict(batch=batch,version=draft.snapshot.version,period=draft.period,basis=draft.basis,
+                              createdAt=datetime.now(timezone.utc).isoformat(),selection=draft.selection.model_dump(),
+                              entries=entries,files=[],access=access,authorized=draft.authorized,stamp=draft.config,
+                              job=True))
+
+    def access_stamp(name):
+        target=profiles.resolve()/_id(name)
+        if target.resolve()!=target:
+            return None
+        # Hash the exact current policy inputs, not dataset or artifact bytes.
+        # No device-local profile is trusted merely because its mtime did not change.
+        parts=[]
+        for part in ("data","metrics","report"):
+            paths=[target/f"{part}.{ext}" for ext in ("yaml","yml","json")]
+            selected=next((p for p in paths if p.is_file()),None)
+            if selected is None:
+                return None
+            parts.append((selected.name,hashlib.sha256(selected.read_bytes()).hexdigest()))
+        return tuple(parts)
+
+    def authorized_now(name,raw,row,policy=None):
+        try:
+            key=access_stamp(name) if policy is not None else None
+            if key is not None and policy.get("key")==key:
+                cfg,plan=policy["parsed"]
+            else:
+                _,cfg,plan=load(name)
+                if key is not None:
+                    if key!=access_stamp(name):
+                        return False
+                    policy.update(key=key,parsed=(cfg,plan))
+        except (HTTPException,OSError):
+            return False
+        identity=row["id"]
+        approved=raw["authorized"].get(identity)
+        return bool(approved and signature(cfg,plan,raw["access"][identity],_lineage,_scope)==approved)
+
+    def work(name,folder,raw,recipe):
+        meta=folder/"manifest.json"
+        batch=raw["batch"]
+        policy={}
+        for row in raw["entries"]:
+            entry=recipe[row["id"]]
+            names={f["format"]:f["name"] for f in entry["fileNames"]}
+            for slot in row["formats"]:
+                if slot["status"]!="queued":
+                    continue
+                kind=slot["format"]
+                slot.update(status="running",attempts=slot["attempts"]+1,startedAt=datetime.now(timezone.utc).isoformat())
+                slot.pop("reason",None)
+                log=dict(number=slot["attempts"],startedAt=slot["startedAt"],status="running")
+                slot.setdefault("attemptLog",[]).append(log)
+                dump(meta,reconcile(raw))
+                logger.info("batch job batch=%s item=%s format=%s attempt=%d",batch,row["id"],kind,slot["attempts"])
+                destination=folder/names[kind]
+                if not authorized_now(name,raw,row,policy):
+                    slot.update(status="revoked",reason="当前授权已撤回，未生成该格式")
+                else:
+                    try:
+                        with TemporaryDirectory(prefix=".render-",dir=folder) as temp:
+                            temp_file=Path(temp)/destination.name
+                            renders[kind](entry,raw["period"],raw["version"],temp_file)
+                            if authorized_now(name,raw,row,policy):
+                                # Only formats without a successful manifest entry are rendered.
+                                temp_file.replace(destination)
+                                raw["files"].append(dict(name=destination.name,format=kind,recipient=row["recipient"],
+                                                          role=row["role"],objectId=row["objectId"],entryId=row["id"]))
+                                slot.update(status="done")
+                            else:
+                                slot.update(status="revoked",reason="生成时授权已撤回，未提供文件")
+                    except (OSError,RuntimeError,ValueError):
+                        slot.update(status="failed",reason="该格式生成失败；可按原批规则重试")
+                        logger.warning("batch job failed batch=%s item=%s format=%s",batch,row["id"],kind,exc_info=True)
+                slot["finishedAt"]=datetime.now(timezone.utc).isoformat()
+                log.update(status=slot["status"],finishedAt=slot["finishedAt"])
+                if slot.get("reason"):
+                    log["reason"]=slot["reason"]
+                dump(meta,reconcile(raw))
+        # Catch successful outputs from earlier slots if permission changed during this batch.
+        # Readers independently check real authorization on each open/ZIP, including later changes.
+        logger.info("batch job settled batch=%s reports=%d",batch,len(raw["entries"]))
+
+    def submit_first(name,folder,batch,draft):
+        folder.mkdir(mode=0o700,parents=True,exist_ok=False)
+        recipe={e["id"]:e for e in draft.plan}
+        ownership=lease(folder)
+        ownership.__enter__()
+        try:
+            raw=async_manifest(batch,draft)
+            dump(folder/".render-recipe.json",recipe)
+            dump(folder/"manifest.json",raw)
+            runner.submit_locked(ownership,lambda:work(name,folder,raw,recipe))
+        except Exception:
+            from shutil import rmtree
+            ownership.__exit__(None,None,None)
+            rmtree(folder)
+            raise
+        return {"batch":batch,"period":draft.period,"version":draft.snapshot.version,"phase":"running"}
+
     @router.post("/{name}/confirm")
     def confirm(name: str, body: Confirmation):
         target,cfg,defined=load(name)
@@ -577,6 +697,11 @@ def batch_router(profiles: Path, output: Path):
         folder=output/name/body.token
         if folder.resolve() != folder.absolute():
             raise HTTPException(409,"输出目录不能使用链接")
+        if body.background:
+            try:
+                return submit_first(name,folder,body.token,draft)
+            except Busy as exc:
+                raise HTTPException(429,"批量队列已满，请重新核对后再启动") from exc
         folder.mkdir(parents=True,exist_ok=False)
         lines=[]
         files=[]
@@ -646,6 +771,101 @@ def batch_router(profiles: Path, output: Path):
             raise HTTPException(503,"批次记录暂时无法读取") from exc
         return target,cfg,defined,folder,raw
 
+    def recover_interrupted(folder,raw):
+        changed=False
+        for row in raw["entries"]:
+            for slot in row["formats"]:
+                if slot["status"] in {"queued","running"}:
+                    slot.update(status="failed",reason="上次服务中断；可从同批失败项恢复")
+                    if slot.get("attemptLog") and slot["attemptLog"][-1]["status"]=="running":
+                        slot["attemptLog"][-1].update(status="interrupted",reason=slot["reason"],
+                                                      finishedAt=datetime.now(timezone.utc).isoformat())
+                    changed=True
+        if changed:
+            dump(folder/"manifest.json",reconcile(raw))
+        return raw
+
+    @router.get("/{name}/{batch}/progress")
+    def progress(name: str,batch: str,q: str=Query("",max_length=100),status: str="",
+                 offset: int=Query(0,ge=0),limit: int=Query(30,ge=1,le=50)):
+        profile=load(name)
+        _,_,_,folder,raw=read_manifest(name,batch,profile)
+        if not raw.get("job"):
+            raise HTTPException(404,"旧批次没有可恢复的分项进度")
+        if raw["phase"]=="running":
+            try:
+                with lease(folder):
+                    _,_,_,_,raw=read_manifest(name,batch,profile)
+                    raw=recover_interrupted(folder,raw)
+            except Busy:
+                pass
+        cfg,defined=profile[1:]
+        available=[r for r in raw["entries"] if
+                   signature(cfg,defined,raw["access"][r["id"]],_lineage,_scope)==raw["authorized"][r["id"]]]
+        if not available:
+            raise HTTPException(404,"当前没有可查看的分项")
+        counts={k:sum(r["status"]==k for r in available) for k in ("queued","running","done","partial","failed","revoked")}
+        by_role={}
+        for row in available:
+            counter=by_role.setdefault(row["role"],{"total":0,"done":0,"problems":0})
+            counter["total"]+=1
+            counter["done"]+=row["status"]=="done"
+            counter["problems"]+=row["status"] in ("failed","revoked","partial")
+        needle=q.strip().casefold()
+        filtered=[r for r in available if (not status or status==r["status"] or
+                    status=="problems" and r["status"] in ("failed","revoked","partial"))
+                   and needle in (r["recipient"]+" "+r["role"]+" "+r["id"]).casefold()]
+        return dict(batch=batch,period=raw["period"],version=raw["version"],phase=raw["phase"],counts=counts,
+                    total=len(available),selected=len(filtered),roles=by_role,entries=filtered[offset:offset+limit])
+
+    @router.post("/{name}/{batch}/retry")
+    def retry_formats(name: str,batch: str,body: RetryFormats):
+        _,_,_,folder,raw=read_manifest(name,batch)
+        if not raw.get("job") or (body.format and not body.entry):
+            raise HTTPException(409,"只能重试已锁定批次的失败格式")
+        ownership=lease(folder)
+        try:
+            ownership.__enter__()
+        except Busy as exc:
+            raise HTTPException(409,"此批次正在运行，不能重复执行") from exc
+        handed_off=False
+        try:
+            _,_,_,_,raw=read_manifest(name,batch)
+            raw=recover_interrupted(folder,raw)
+            previous=deepcopy(raw)
+            recipe=folder/".render-recipe.json"
+            if not recipe.is_file() or recipe.resolve()!=recipe.absolute():
+                raise HTTPException(409,"原批次输入不在，不能使用新数据重试")
+            try:
+                locked=json.loads(recipe.read_text(encoding="utf-8"))
+            except (OSError,ValueError) as exc:
+                raise HTTPException(409,"原批次输入无法读取，请新建批次") from exc
+            count=0
+            for row in raw["entries"]:
+                if body.entry and body.entry!=row["id"] or not authorized_now(name,raw,row):
+                    continue
+                for slot in row["formats"]:
+                    if slot["status"]!="failed" or body.format and slot["format"]!=body.format:
+                        continue
+                    if slot["attempts"]>=20:
+                        continue
+                    slot.update(status="queued")
+                    slot.pop("reason",None)
+                    count+=1
+            if not count:
+                raise HTTPException(409,"没有仍获准且可按原批输入重试的格式，或已达到该格式的尝试上限（20 次）")
+            dump(folder/"manifest.json",reconcile(raw))
+            try:
+                runner.submit_locked(ownership,lambda:work(name,folder,raw,locked))
+                handed_off=True
+            except Busy as exc:
+                dump(folder/"manifest.json",previous)
+                raise HTTPException(429,"批量队列已满，请稍后重试") from exc
+            return {"batch":batch,"phase":"running","count":count}
+        finally:
+            if not handed_off:
+                ownership.__exit__(None,None,None)
+
     def permitted(cfg,defined,raw,item):
         if defined is None:
             return False
@@ -706,7 +926,7 @@ def batch_router(profiles: Path, output: Path):
             if any(not f["available"] for f in items):
                 row={**row,"status":"missing","reason":"原成品缺失，不会补算或使用后续批次的文件"}
             entities.append(row)
-        return dict(batch=batch,version=raw["version"],period=raw["period"],
+        return dict(batch=batch,version=raw["version"],period=raw["period"],phase=raw.get("phase"),
                     createdAt=raw.get("createdAt") or datetime.fromtimestamp(folder.stat().st_mtime,timezone.utc).isoformat(),
                     entries=entities,files=files,
                     basis=raw.get("basis",{}) if complete else {},
@@ -744,7 +964,7 @@ def batch_router(profiles: Path, output: Path):
                 continue
             versions={e["id"] for e in visible}
             items.append(dict(batch=batch,period=result["period"],version=result["version"],createdAt=result["createdAt"],
-                              count=len(visible),files=sum(f["available"] for f in result["files"] if f["entryId"] in versions),
+                              phase=result["phase"],count=len(visible),files=sum(f["available"] for f in result["files"] if f["entryId"] in versions),
                               limited=result["limited"]))
             if len(items)>offset+limit:
                 break
