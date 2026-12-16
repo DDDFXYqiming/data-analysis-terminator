@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import math
 import re
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -142,11 +141,24 @@ def offset_minutes(offset: str) -> int:
     return (int(offset[1:3]) * 60 + int(offset[4:])) * (-1 if offset[0] == "-" else 1)
 
 
+def input_datetime(value: str) -> str:
+    match = re.fullmatch(
+        r"(\d{4})(?P<sep>[-/.])(\d{1,2})(?P=sep)(\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?", value
+    )
+    if not match:
+        return value
+    year, _, month, day, hour, minute, second = match.groups()
+    dt = datetime(int(year), int(month), int(day), int(hour or 0), int(minute or 0), int(second or 0))
+    return dt.isoformat() if hour else dt.date().isoformat()
+
+
 def instant(value: str, offset: str = "UTC") -> datetime:
     if not isinstance(value, str) or not re.fullmatch(
         r"\d{4}-\d\d-\d\d(?:[ T]\d\d:\d\d(?::\d\d(?:\.\d{1,6})?)?(?:Z|[+-]\d\d:\d\d)?)?", value
     ):
         raise ValueError("日期请用 YYYY-MM-DD 或带时间的 ISO 8601 格式")
+    if zone := re.search(r"[+-]\\d\\d:\\d\\d$", value):
+        offset_minutes(zone.group())
     parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     if parsed.microsecond % 1000:
         raise ValueError("通用日期最多支持毫秒精度")
@@ -164,9 +176,14 @@ def literal(value: Any, kind: str, offset: str = "UTC") -> Any:
             return dt.date()
         return dt
     if kind == "integer" and type(value) is int:
+        if not -(2**63) <= value < 2**63:
+            raise ValueError("整数过滤值超出支持范围")
         return value
-    if kind in {"number", "float"} and type(value) in (int, float) and math.isfinite(value):
-        return value
+    if kind in {"number", "float"} and type(value) in (int, float):
+        number = decimal_value(value)
+        if Decimal(str(float(number))) != number:
+            raise ValueError("数值过滤条件超出两端可共同表示的精度")
+        return number
     if kind == "boolean" and type(value) is bool:
         return value
     if kind in TEXT and isinstance(value, str):
@@ -179,9 +196,9 @@ def decimal_value(value: Any) -> Decimal:
         number = Decimal(str(value))
     except (InvalidOperation, ValueError) as exc:
         raise ValueError("无法读取数值") from exc
-    if not number.is_finite() or number.as_tuple().exponent < -12 or abs(number) >= Decimal("1e26"):
+    if not number.is_finite() or number.as_tuple().exponent < -12 or number.copy_abs() >= Decimal("1e26"):
         raise ValueError("数值超出通用分析支持的范围（最多 26 位整数、12 位小数）")
-    return number
+    return number if number else Decimal(0)
 
 
 def bucket_name(value: date | datetime, grain: str) -> str:

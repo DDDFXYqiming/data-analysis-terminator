@@ -4,13 +4,13 @@ import time
 from pathlib import Path
 from typing import Any
 
+from terminator.analysis.portable.derived import DERIVED
 from terminator.analysis.portable.query import Query
 from terminator.data import dataset
 from terminator.data.source import engine_of
 from terminator.logger import get_logger
 
 logger = get_logger()
-DERIVED = frozenset({"period_decomposition", "target_attainment", "direct_standardization", "region_flags"})
 
 
 def execution_kind(name: str, module: Any) -> str:

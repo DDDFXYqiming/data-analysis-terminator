@@ -18,12 +18,18 @@ def local(data: dict[str, Any]) -> bool:
     return engine_of(data) == "duckdb"
 
 
+def has_analysis(metrics: list[dict]) -> bool:
+    from terminator.analysis.metrics._registry import get_metric_modules
+
+    modules = get_metric_modules()
+    return any(callable(getattr(modules.get(m["module"]), "build_analysis", None))
+               for m in metrics if isinstance(m, dict) and isinstance(m.get("module"), str))
+
+
 def requires_real(profile: dict[str, Any]) -> bool:
     data = profile.get("data") or {}
-    return local(data) or bool(data.get("portable")) or any(
-        m.get("module") == "aggregate" for m in (profile.get("metrics") or {}).get("metrics", [])
-        if isinstance(m, dict)
-    )
+    return (local(data) or bool(data.get("portable") or data.get("row_filters"))
+            or has_analysis((profile.get("metrics") or {}).get("metrics") or []))
 
 
 def portable_import(data: dict[str, Any]) -> bool:

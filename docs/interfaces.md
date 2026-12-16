@@ -1,6 +1,6 @@
 # 运行与配置指南
 
-准备 Python 3.10+ 和 Elasticsearch 8.x（ES）。在仓库根目录执行 `python -m pip install -e .`。
+准备 Python 3.10+。本地文件分析使用内嵌 DuckDB，仅 ES 方案需要 Elasticsearch 8.x。在仓库根目录执行 `python -m pip install -e .`。
 指标与渲染见[技术与维护](architecture.md)。请求和响应格式见[对接方接口规范](integration.md)。
 
 ## 1. 命令行与服务启动
@@ -9,8 +9,8 @@
 
 | 命令 | 用途 | 可选参数 |
 |---|---|---|
-| `import --input <路径>` | 将 Excel 文件或目录导入 ES | `--profile`、`--recreate-index` |
-| `report` | 用已有索引重出报告 | `--profile`、`--start-date`、`--end-date`、`--no-timestamp` |
+| `import --input <路径>` | 按档案绑定将文件或目录导入本地数据集或 ES | `--profile`、`--recreate-index` |
+| `report` | 用当前数据版本或原有索引重出报告 | `--profile`、`--start-date`、`--end-date`、`--no-timestamp` |
 | `run --input <路径>` | 导入后生成报告 | `--profile`、`--start-date`、`--end-date`、`--recreate-index` |
 | `watch` | 递归扫描、导入、生成并按配置推送 | `--scan-dir`、`--interval`、`--state-file`、`--log-dir`、`--once`、`--recreate-index` |
 
@@ -29,7 +29,8 @@
 [网页开发服务器](../web/vite.config.ts)和[静态服务器](../scripts/serve_dist.mjs)默认监听 `5180`，把 `/api` 转发到 `8010`。
 
 - `POST /api/reports/run` 返回 `jobId`。用 `GET /api/reports/jobs/{job_id}` 查看 `logs` 和 `outputs`。任务记录随 API 进程退出而丢失。
-- 网页报告的 ES 前置探测只检查 TCP 连接。探测失败会用示例数据生成文件，章节叙事仍可能调用模型。探测通过后，认证、索引或查询错误仍可能导致任务失败。交付前核对任务日志和数据来源。
+- 从表格新建时选「本地文件分析」。导入沿用字段池映射，每批成功写入一个新版本。命令行默认追加，`--recreate-index` 在本地表示完整替换并保留先前版本。备份时暂停写入并一同复制档案与 `data/datasets/`。本地只支持[通用聚合和已适配的派生](architecture.md#通用指标与数据源)，不访问 ES。
+- 新建通用分析会在执行失败时停止并说明原因。传统网页报告的 ES 前置探测只检查 TCP 连接。探测失败会用示例数据生成文件，章节叙事仍可能调用模型。探测通过后，认证、索引或查询错误仍可能导致任务失败。交付前核对任务日志和数据来源。
 - `GET /api/reports/preview` 返回 `mock` 和 `mock_reason`，加 `refresh=true` 可跳过指标缓存。真实预览缺失的块数据保留为空。单指标试跑另有自己的 `mock` 标记。
 - 打开报告时先用 `GET /api/reports/preview?profile=<档案>&structure=true` 读取正文结构，再用 `GET /api/profiles/{name}/editor-context` 读取指标与字段候选。只查看时不用预读台账或模块目录，写入前仍须读取完整配置及版本。
 

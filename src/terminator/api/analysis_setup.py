@@ -124,15 +124,15 @@ def source_info(path: Path, data: dict) -> dict:
     }
 
 
-def validate_binding(path: Path, body: dict, previous: dict) -> None:
-    parts = body.get("parts", body)
-    if not isinstance(parts, dict) or "data" not in parts or parts["data"] is None:
+def validate_binding(body: dict, previous: dict) -> None:
+    parts = body["parts"] if isinstance(body.get("parts"), dict) else body
+    if "data" not in parts or parts["data"] is None:
         return
     updated = parts["data"]
     if not isinstance(updated, dict):
         raise ValueError("data 必须是对象")
     fixed = ("engine", "dataset_id", "portable", "row_filters")
-    if local(previous) or previous.get("portable"):
+    if local(previous) or previous.get("portable") or previous.get("row_filters"):
         fixed += ("es_index", "identity_fields", "timezone")
     if any(previous.get(key) != updated.get(key) for key in fixed):
         raise ValueError("直接写配置不能切换计算引擎、数据集或授权范围，请另建方案")

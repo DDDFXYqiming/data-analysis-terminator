@@ -23,8 +23,8 @@ def cli():
 
 
 @cli.command()
-@click.option("--input", "input_path", required=True, help="Path to Excel file(s)")
-@click.option("--recreate-index", is_flag=True, help="Delete and recreate ES index")
+@click.option("--input", "input_path", required=True, help="Path to an Excel or CSV file or directory")
+@click.option("--recreate-index", is_flag=True, help="Replace the local dataset (retain previous versions) or rebuild the ES index")
 @click.option("--profile", "profile_path", help="Profile directory path")
 def import_cmd(input_path: str, recreate_index: bool, profile_path: str | None):
     from terminator.agent_core import TerminatorAgent
@@ -52,11 +52,11 @@ def report(start_date: str | None, end_date: str | None, profile_path: str | Non
 
 
 @cli.command()
-@click.option("--input", "input_path", required=True, help="Path to Excel file(s)")
+@click.option("--input", "input_path", required=True, help="Path to an Excel or CSV file or directory")
 @click.option("--start-date", help="Start date (YYYY-MM-DD)")
 @click.option("--end-date", help="End date (YYYY-MM-DD)")
 @click.option("--profile", "profile_path", help="Profile directory path")
-@click.option("--recreate-index", is_flag=True, help="Delete and recreate ES index")
+@click.option("--recreate-index", is_flag=True, help="Replace the local dataset (retain previous versions) or rebuild the ES index")
 def run(
     input_path: str,
     start_date: str | None,

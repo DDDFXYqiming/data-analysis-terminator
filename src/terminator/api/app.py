@@ -38,13 +38,13 @@ from terminator.analysis.metrics._registry import UNIVERSAL_PARAMS, metric_modul
 from terminator.api import mock_data, modules, operations, preview_cache, profiles_io, trial_context, yaml_io
 from terminator.api import response_types as responses
 from terminator.api.request_log import RequestLogMiddleware, RequestTrace, safe_token
-from terminator.analysis.portable import AnalysisSpec
+from terminator.analysis.portable import AnalysisSpec, Measure
 from terminator.analysis.portable.query import bind
 from terminator.analysis.portable.runtime import local_support
 from terminator.api.analysis_setup import AnalysisSetup, source_info, starter, validate_binding
 from terminator.api.backup import BackupDownload, export_index
 from terminator.data import dataset
-from terminator.data.source import engine_of, local, requires_real
+from terminator.data.source import engine_of, has_analysis, local, requires_real
 from terminator.api.field_impact import describe_impact
 from terminator.api.file_check import SUPPORTED_FORMATS
 from terminator.api.fields_io import FieldsConflict, write_fields
@@ -240,6 +240,14 @@ def _operation_version(target: Path) -> str:
     live = runtime_settings.get_settings()
     return operations.digest([target.name, _profile_config_snapshot(str(target)),
                               live.model_dump(mode="json")])
+
+
+def _preview_version(target: Path, data: dict[str, Any]) -> str:
+    revision = _operation_version(target)
+    if local(data):
+        return revision
+    index = data.get("es_index") or runtime_settings.get_settings().es_index
+    return operations.digest([revision, preview_cache.es_revision(index)])
 
 
 def _job_staleness(job: dict[str, Any]) -> tuple[bool, str | None]:
@@ -1393,29 +1401,16 @@ def create_app() -> FastAPI:
         except Exception as exc:
             raise HTTPException(400, f"读取失败: {exc}") from exc
 
-        date_pattern = re.compile(
-            r"(\d{4})(?P<sep>[-/.])(\d{1,2})(?P=sep)(\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?"
-        )
+        from terminator.analysis.portable.definition import input_datetime, instant
 
         def is_datetime(value: Any) -> bool:
             if isinstance(value, dt.date):
                 return True
-            text = str(value).strip()
-            if re.match(r"^\d{4}-\d\d-\d\d[T ]", text):
-                try:
-                    dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
-                    return True
-                except ValueError:
-                    pass
-            match = date_pattern.fullmatch(text)
-            if not match:
-                return False
-            year, _, month, day, hour, minute, second = match.groups()
             try:
-                dt.datetime(int(year), int(month), int(day), int(hour or 0), int(minute or 0), int(second or 0))
-            except ValueError:
+                instant(input_datetime(str(value).strip()))
+                return True
+            except (ValueError, OverflowError):
                 return False
-            return True
 
         def infer(values: list[Any]) -> str:
             if not values:
@@ -1605,6 +1600,8 @@ def create_app() -> FastAPI:
 
         recognized: list[str] = []
         if result["success"]:
+            if not is_local:
+                preview_cache.mark_es_import(result["index"])
             try:
                 recognized = _backfill_field_pool(target, archive.headers, mapping or {}, archive.samples)
             except Exception:
@@ -1651,7 +1648,7 @@ def create_app() -> FastAPI:
                 archive = read_archive(file.file, cfg.get("data") or {})
             except ValueError as exc:
                 raise HTTPException(400, str(exc)) from exc
-            return import_archive_data(target, shown, archive, recreate, resolved)
+            return import_archive_data(target, shown, archive, recreate, resolved, revision=revision)
 
         is_local = local(cfg["data"])
         expected = source_info(target, cfg["data"])["version"] if is_local else None
@@ -1703,6 +1700,8 @@ def create_app() -> FastAPI:
                     overrides=overrides or None,
                     **({"expected_version": expected} if is_local else {}),
                 )
+            if not is_local and result.get("success"):
+                preview_cache.mark_es_import(result["index"])
             # 导入会改变索引内容，档案的预览缓存必须清掉，否则页面还是旧数。
             clear_profile_caches()
         except ValueError as exc:
@@ -1795,6 +1794,8 @@ def create_app() -> FastAPI:
         settings = runtime_settings.get_settings()
         if local(cfg["data"]):
             raise HTTPException(400, "本地数据集保留历史版本，不使用 ES 索引备份")
+        if cfg["data"].get("row_filters"):
+            raise HTTPException(400, "当前方案有行级筛选，不能导出完整索引")
         index = str((cfg.get("data") or {}).get("es_index") or settings.es_index or "").strip()
         if not index:
             raise HTTPException(400, "这个档案没有配置索引名（data.es_index），不知道要备份哪个索引")
@@ -2085,7 +2086,7 @@ def create_app() -> FastAPI:
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {name}")
         try:
-            validate_binding(target, body, read_profile(str(target))["data"])
+            validate_binding(body, read_profile(str(target))["data"])
             written = profiles_io.write_profile(target, body)
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(400, f"写入失败: {exc}") from exc
@@ -2132,7 +2133,7 @@ def create_app() -> FastAPI:
                 req.profile, metric, allow_llm=req.allowLLM, plan=plan, settings=live,
             )
         except Exception as exc:  # noqa: BLE001
-            if local(plan.data) or plan.data.get("portable") or any(m["module"] == "aggregate" for m in plan.metrics):
+            if local(plan.data) or plan.data.get("portable") or plan.data.get("row_filters") or has_analysis(plan.metrics):
                 raise HTTPException(400, f"真实试跑失败：{_describe_failure(exc)}") from exc
             return {"mock": True, "error": str(exc), "data": mock_data.metric_preview(module_name, metric)}
         coverage = result.pop("_preview_coverage", None) if module_name == "terms_distribution" else None
@@ -2524,7 +2525,7 @@ def create_app() -> FastAPI:
             raise HTTPException(400, str(exc)) from exc
 
         strict = requires_real(cfg)
-        source_revision = _operation_version(target) if strict else None
+        source_revision = _preview_version(target, cfg["data"]) if strict else None
         is_local = local(cfg["data"])
         info = source_info(target, cfg["data"]) if is_local else None
         snap = None
@@ -2536,10 +2537,8 @@ def create_app() -> FastAPI:
                     raise HTTPException(400, str(exc)) from exc
                 if info["version"] != snap.version:
                     raise HTTPException(409, "本地数据正在更新，请重新取数")
-            fingerprint = operations.digest([fingerprint, info["datasetId"], info["version"]])
-        elif strict:
-            live = runtime_settings.get_settings()
-            fingerprint = operations.digest([fingerprint, live.es_url, live.es_index, live.es_user, live.es_password])
+        if strict:
+            fingerprint = operations.digest([fingerprint, source_revision])
         spec = load_report_spec(str(target))
         render = cfg.get("render") or {}
         templates = render.get("content_templates") or {}
@@ -2666,7 +2665,7 @@ def create_app() -> FastAPI:
                 }
             )
 
-        if strict and source_revision != _operation_version(target):
+        if strict and source_revision != _preview_version(target, cfg["data"]):
             raise HTTPException(409, "数据或配置已更新，请重新取数")
         return {
             "profile": profile,
@@ -2805,22 +2804,30 @@ def create_app() -> FastAPI:
         if is_local:
             index_exists = bool(info["version"])
             if includeStats and index_exists:
-                from terminator.analysis.portable import AnalysisSpec, Measure
                 from terminator.analysis.portable.duckdb import execute
-                from terminator.analysis.portable.query import bind
 
                 snap = dataset.current(target, data_cfg)
                 if snap.version != info["version"]:
                     raise HTTPException(409, "本地数据正在更新，请重新核对")
                 spec = AnalysisSpec(measures=[Measure(key="records", op="count")])
-                matched = execute(bind(spec, {"data_profile": data_cfg}), "source_check", snap)["total"]
+                try:
+                    matched = execute(bind(spec, {"data_profile": data_cfg}), "source_check", snap)["total"]
+                except ValueError as exc:
+                    raise HTTPException(400, f"本地数据范围无法核对：{exc}") from exc
         elif reachable and index_name:
             from terminator.data.es_client import create_es_client
 
             try:
                 with create_es_client() as es:
                     index_exists = bool(es.options(request_timeout=0.6, max_retries=0).indices.exists(index=index_name))
-                    if index_exists and includeStats:
+                    if index_exists and includeStats and requires_real(cfg):
+                        from terminator.analysis.portable.elasticsearch import ElasticAnalysis
+
+                        spec = AnalysisSpec(measures=[Measure(key="records", op="count")])
+                        query = bind(spec, {"data_profile": data_cfg})
+                        with ElasticAnalysis(es.options(request_timeout=3, max_retries=0), index_name) as session:
+                            matched = session.execute(query, "source_check")["total"]
+                    elif index_exists and includeStats:
                         try:
                             from terminator.data.query_scope import query_context
 
@@ -2830,7 +2837,7 @@ def create_app() -> FastAPI:
                                 matched = int(counts["count"])
                         except Exception as exc:
                             logger.warning("匹配记录数暂不可用 profile=%s (%s)", name, type(exc).__name__)
-                    if index_exists and "{report_period}" in str((cfg.get("report") or {}).get("title")):
+                    if index_exists and not data_cfg.get("row_filters") and "{report_period}" in str((cfg.get("report") or {}).get("title")):
                         try:
                             from terminator.api.report_period import estimate_period
 

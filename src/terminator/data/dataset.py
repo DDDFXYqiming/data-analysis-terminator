@@ -10,6 +10,7 @@ from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -145,8 +146,11 @@ def _append(conn, records, schema: dict[str, str], identity: list[str]) -> tuple
             conn.unregister("input_batch")
         batch.clear()
 
+    def canonical(value):
+        return format(value, ".12f") if isinstance(value, Decimal) else value
+
     for row in records:
-        values = tuple(row.get(k) for k in schema)
+        values = tuple(canonical(row.get(k)) for k in schema)
         if any(row.get(key) in (None, "") for key in identity):
             raise ValueError("行标识列存在空值，不能合并")
         digest.update(json.dumps(values, separators=(",", ":"), ensure_ascii=False, default=str).encode())
