@@ -45,6 +45,15 @@ def describe(module, params=None, result=None):
                    "buckets": {**buckets, "key": column("integer", "ms", group=True), "key_as_string": column("string")}}
     elif module == "filters":
         status = "dynamic"
+    elif module == "scope_share":
+        number = column("number",nullable=True)
+        rowsets["rows"] = {"parent": column("scalar",nullable=True,group=True),"key": column("scalar",nullable=True,group=True),
+                          "numerator":number,"denominator":number,"pct":share,"basis":column("string"),"state":column("string")}
+        scalars = {"allTotal":number,"selectedTotal":number,"groups":count,"listed":count}
+    elif module == "object_conversion":
+        rowsets["rows"] = {"group":column("scalar",nullable=True,group=True),"scopeType":column("string"),
+                          "base":count,"converted":count,"only_conversion":count,"excluded":count,"pct":share,"state":column("string")}
+        scalars = {"baseObjects":count,"convertedObjects":count,"rate":share,"onlyConversion":count,"excluded":count}
     elif module == "within_group_rank":
         ranking = {"group": column("scalar", nullable=True, group=True), "key": label,
                    "rank": column("integer"), "value": column("number")}

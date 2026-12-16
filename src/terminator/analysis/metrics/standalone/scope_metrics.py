@@ -1,0 +1,252 @@
+"""Explicit denominators and exact object-set conversion on portable data."""
+from __future__ import annotations
+
+from collections import defaultdict
+from decimal import Decimal, localcontext
+import json
+
+from terminator.analysis.metrics.standalone.contributions import decimal, docs, numeric, ratio
+from terminator.analysis.portable import AnalysisSpec, Condition, Dimension, Measure
+
+SHARE_LABELS = dict(parent="父组", key="对象", numerator="分子", denominator="分母", pct="占比（%）",
+                    basis="分母范围", state="状态")
+CONVERSION_LABELS = dict(group="分组", scopeType="口径", base="基数对象数", converted="交集对象数",
+                         pct="对象转化率（%）", only_conversion="仅命中转化对象", excluded="排除空键记录", state="状态")
+
+
+def exact_key(x):
+    return (type(x).__name__,json.dumps(x,ensure_ascii=False,default=str,separators=(",",":")))
+
+
+def opt(desc, default, *choices):
+    return docs("enum",desc,default=default,options=list(choices))
+
+
+def complete(data):
+    return data.get("complete") is True and data.get("approximate") is False
+
+
+def total(xs):
+    values=[x for x in xs if x is not None]
+    return sum(values,Decimal(0)) if values else None
+
+
+def term(p,k):
+    return p.get(k) or None
+
+
+def top_n(p):
+    n=p.get("share_top_n")
+    if n is not None and (type(n) is not int or not 1<=n<=10_000):
+        raise ValueError("仅展示前 N 必须是 1–10000 的整数")
+    return n
+
+
+def share_scope(p):
+    basis=p.get("share_basis","share_all")
+    if basis not in {"share_all","share_parent","share_selected"}:
+        raise ValueError("占比分母只能选方案全体、对象父组或业务筛选范围")
+    if basis=="share_parent" and not p.get("share_parent_field"):
+        raise ValueError("选择父组分母必须指定父组字段")
+    top_n(p)
+    return basis
+
+
+def filter_plan(p):
+    field=term(p,"share_filter_field")
+    raw=term(p,"share_filter_values")
+    if bool(field)!=bool(raw):
+        raise ValueError("业务筛选须同时填写字段和精确值")
+    if not field:
+        return None,set()
+    if not isinstance(raw,str):
+        raise ValueError("业务筛选值得用文本填写")
+    values={x.strip() for x in raw.replace("，",",").split(",") if x.strip()}
+    if not values or len(values)>100:
+        raise ValueError("业务筛选须填写 1–100 个精确值，多个值以逗号分开")
+    return field,values
+
+
+class ScopeShare:
+    module="scope_share"
+    EXACT_RESULT_VALUES=True
+    PARAM_SCHEMA={
+        "share_key_field":docs("string","被比较的对象或明细分组",True,fieldType="not_datetime"),
+        "share_parent_field":docs("string","可选父组（同名对象按实际父组路径分开）",fieldType="not_datetime"),
+        "share_amount_field":docs("string","可加数值字段；留空使用记录数",fieldType="numeric"),
+        "share_basis":opt("分母基数","share_all","share_all","share_parent","share_selected"),
+        "share_filter_field":docs("string","业务筛选字段，不同于仅隐藏展示行",fieldType="not_datetime"),
+        "share_filter_values":docs("string","筛选字段精确值，多值用逗号分开"),
+        "share_top_n":docs("integer","按分子仅展示前 N，不改变分母"),
+    }
+    PARAM_KEYS=tuple(PARAM_SCHEMA)
+
+    def build_analysis(self,definition):
+        if definition.inputs:
+            raise ValueError("范围占比必须用完整原数据计算分母，不能绑定显示截断的结果")
+        p=definition.params
+        child,parent=term(p,"share_key_field"),term(p,"share_parent_field")
+        if not child or child==parent:
+            raise ValueError("对象和父组必须是不同字段")
+        share_scope(p)
+        f,_=filter_plan(p)
+        dims=[Dimension(key="item",field=child)]
+        if parent:
+            dims.append(Dimension(key="parent",field=parent))
+        if f and f not in {child,parent}:
+            dims.append(Dimension(key="filter_value",field=f))
+        field=term(p,"share_amount_field")
+        return AnalysisSpec(dimensions=dims,measures=[Measure(key="value",op="sum" if field else "count",field=field)])
+
+    def build_query(self,definition,context):
+        return None
+
+    def normalize(self,definition,response,context):
+        with localcontext() as ctx:
+            ctx.prec=52
+            return scope_share(definition.params,response)
+
+
+def token(x):
+    return ("true" if x else "false") if type(x) is bool else str(x) if x is not None else None
+
+
+def scope_share(p,data):
+    scope=share_scope(p)
+    f,allowed=filter_plan(p)
+    parent=term(p,"share_parent_field")
+    filter_key="item" if f==p.get("share_key_field") else "parent" if f==parent else "filter_value"
+    note={"share_all":"方案全体（仍受方案固定边界限制）",
+          "share_parent":"相同父组的全量数据（业务筛选前）",
+          "share_selected":"通过本指标业务筛选的所有对象"}[scope]
+    base=dict(scopeSeries=True,labels=SHARE_LABELS,scope=f"{note}；前 N 只限制展示，不影响分母。")
+    if not complete(data):
+        return dict(base,rows=[],status="incomplete",reason="来源不完整，不计算占比")
+    all_v=[]
+    parent_values=defaultdict(list)
+    selection={}
+    for fact in data.get("items",()):
+        child,group=fact.get("item"),fact.get("parent") if parent else "全部"
+        root_id,child_id=exact_key(group),exact_key(child)
+        value=decimal(fact.get("value"))
+        all_v.append(value)
+        parent_values[root_id].append(value)
+        if f and token(fact.get(filter_key)) not in allowed:
+            continue
+        entry=selection.setdefault((root_id,child_id),(group,child,[]))
+        entry[2].append(value)
+    all_value=total(all_v)
+    selected_value=total(v for _,_,values in selection.values() for v in values)
+    parent_totals={k:total(v) for k,v in parent_values.items()}
+    rows=[]
+    for (root_id,child_id),(group,child,values) in selection.items():
+        x=total(values)
+        d=all_value if scope=="share_all" else selected_value if scope=="share_selected" else parent_totals.get(root_id)
+        row=dict(parent=group,key=child,numerator=numeric(x),denominator=numeric(d),
+                 pct=ratio(x,d) if x is not None and d else None,basis=note,
+                 state="分子无有效值" if x is None else "分母无有效值" if d is None else "分母为零" if d==0 else "可算")
+        rows.append((x,root_id,child_id,row))
+    rows.sort(key=lambda x:(x[0] is None,x[0].copy_negate() if x[0] is not None else Decimal(0),x[1],x[2]))
+    limited=[x[3] for x in rows[:top_n(p)]]
+    return dict(base,rows=limited,status="ok" if limited else "empty",allTotal=numeric(all_value),
+                selectedTotal=numeric(selected_value),groups=len(rows),listed=len(limited))
+
+
+def condition_schema(prefix, label):
+    return {
+        f"{prefix}_field":docs("string",f"{label}条件字段",True),
+        f"{prefix}_op":opt(f"{label}条件的比较方式","eq","eq","ne","gt","gte","lt","lte","is_null","not_null"),
+        f"{prefix}_value":docs("string",f"{label}比较值；为空/非空不填"),
+    }
+
+
+def criterion(p,prefix,types):
+    field=term(p,f"{prefix}_field")
+    op=p.get(f"{prefix}_op","eq")
+    value=p.get(f"{prefix}_value")
+    if not field:
+        raise ValueError(f"请选择{'基数' if prefix=='base' else '转化'}条件字段")
+    if op in {"is_null","not_null"}:
+        return Condition(field=field,op=op)
+    if value is None or value=="":
+        raise ValueError(f"请填写{'基数' if prefix=='base' else '转化'}条件的比较值")
+    kind=types.get(field)
+    if kind=="boolean":
+        if isinstance(value,str) and value.lower() in {"true","false","是","否"}:
+            value=value.lower() in {"true","是"}
+        if type(value) is not bool:
+            raise ValueError("布尔比较值请用 true/false 或 是/否")
+    elif kind=="integer":
+        value=int(value)
+    elif kind in {"float","number"}:
+        value=float(value)
+    return Condition(field=field,op=op,value=value)
+
+
+class ObjectConversion:
+    module="object_conversion"
+    ANALYSIS_NEEDS_CONTEXT=True
+    PARAM_SCHEMA={
+        "conversion_object_field":docs("string","用来找同一对象的稳定键",True,fieldType="not_datetime"),
+        "conversion_group_field":docs("string","可选分组，各组分别求交，再按对象重算全体",fieldType="not_datetime"),
+        **condition_schema("base","基数"),
+        **condition_schema("conversion","转化"),
+    }
+    PARAM_KEYS=tuple(PARAM_SCHEMA)
+
+    def build_analysis(self,definition,context=None):
+        if definition.inputs:
+            raise ValueError("对象转化需要原始记录，不能使用已聚合的人数交集")
+        p=definition.params
+        key,group=term(p,"conversion_object_field"),term(p,"conversion_group_field")
+        if not key or key==group:
+            raise ValueError("对象键必须非空、与分组字段不同")
+        types=(context or {}).get("data_profile",{}).get("field_types",{})
+        d=[Dimension(key="object_key",field=key)]
+        if group:
+            d.append(Dimension(key="group",field=group))
+        return AnalysisSpec(dimensions=d,measures=[
+            Measure(key="records",op="count"),
+            Measure(key="base_hits",op="count",where=[criterion(p,"base",types)]),
+            Measure(key="conversion_hits",op="count",where=[criterion(p,"conversion",types)]),
+        ])
+
+    def build_query(self,definition,context):
+        return None
+
+    def normalize(self,definition,response,context):
+        return object_conversion(response,bool(definition.params.get("conversion_group_field")))
+
+
+def object_conversion(data,grouped):
+    base=dict(scopeSeries=True,labels=CONVERSION_LABELS,
+              scope="同一个对象可在不同记录命中两条件，不要求先后。分组内分别求交，全体跨组重新去重求交。")
+    if not complete(data):
+        return dict(base,rows=[],status="incomplete",reason="来源不完整，不计算对象交集")
+    global_set=(set(),set())
+    groups={}
+    missing=defaultdict(int)
+    for item in data.get("items",()):
+        group=item.get("group") if grouped else "全部"
+        group_id=exact_key(group)
+        pair=groups.setdefault(group_id,(group,set(),set()))
+        key=item.get("object_key")
+        if key is None or key=="":
+            missing[group_id]+=item["records"]
+            continue
+        identity=exact_key(key)
+        for i, name in enumerate(("base_hits","conversion_hits")):
+            if item[name]>0:
+                pair[1+i].add(identity)
+                global_set[i].add(identity)
+
+    def row(name, kind, left,right,excluded):
+        intersection=len(left & right)
+        return dict(group=name,scopeType=kind,base=len(left),converted=intersection,
+                    pct=ratio(Decimal(intersection),Decimal(len(left))),only_conversion=len(right-left),
+                    excluded=excluded,state="可算" if left else "基数为零")
+
+    whole=row("全部","全体",*global_set,sum(missing.values()))
+    rows=[whole] + [row(name,"组内",left,right,missing[key]) for key,(name,left,right) in sorted(groups.items())] if grouped else [whole]
+    return dict(base,rows=rows,status="ok",baseObjects=whole["base"],convertedObjects=whole["converted"],
+                rate=whole["pct"],onlyConversion=whole["only_conversion"],excluded=whole["excluded"])
