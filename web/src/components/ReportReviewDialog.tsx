@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Checkbox, Modal, Space, Spin, Typography } from "antd";
+import { Alert, Button, Modal, Space, Spin, Typography } from "antd";
 import { humanError } from "../api";
 import type { components } from "../api-types.gen";
 import "./ReportReviewDialog.css";
+import ReadingWorkspace from "./ReadingWorkspace";
 
 type Draft = components["schemas"]["ReportReview"];
 type Summary = components["schemas"]["ReadingSummary"];
@@ -21,9 +22,9 @@ export default function ReportReviewDialog({close}: {close: () => void}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [preview, setPreview] = useState(false);
-  const [current, setCurrent] = useState(0);
+  const [notes, setNotes] = useState<Record<number,string>>({});
   const material = useRef<HTMLInputElement>(null);
-  const source = useRef<HTMLDivElement>(null);
+
 
   useEffect(() => {
     if (!draft) read<Summary[]>().then(setList).catch(e => setError(humanError(e)));
@@ -55,18 +56,20 @@ export default function ReportReviewDialog({close}: {close: () => void}) {
     });
   }
 
-  function locate(index: number) {
-    setCurrent(index);
-    source.current?.children[index]?.scrollIntoView({block:"nearest"});
+  function leave(next: () => void) {
+    if (!Object.values(notes).some(Boolean) || window.confirm("暂记答案未提交，离开会丢弃这些答案。仍要离开吗？")) {
+      setNotes({});
+      next();
+    }
   }
 
   return <Modal open title={draft ? "核对草稿 · " + draft.name : "从已有报告创建"}
-    width={draft ? 1080 : 600} onCancel={close} closable={!busy} keyboard={!busy}
+    width={draft ? 1220 : 600} onCancel={() => leave(close)} closable={!busy} keyboard={!busy}
     mask={{closable:false}} footer={<Space wrap>
-      {draft && <Button disabled={busy} onClick={() => {
-        setDraft(undefined); setCurrent(0); setPreview(false); setError("");
-      }}>返回材料</Button>}
-      <Button disabled={busy} onClick={close}>{draft ? "关闭" : "取消"}</Button>
+      {draft && <Button disabled={busy} onClick={() => leave(() => {
+        setDraft(undefined); setPreview(false); setError("");
+      })}>返回材料</Button>}
+      <Button disabled={busy} onClick={() => leave(close)}>{draft ? "关闭" : "取消"}</Button>
       {draft ? <Button type="primary" disabled={busy || !draft.confirmed.length}
         onClick={() => setPreview(!preview)}>{preview ? "继续核对" : "预览已确认内容"}</Button>
         : <Button type="primary" loading={busy} disabled={!file} onClick={recognize}>开始识别</Button>}
@@ -101,31 +104,8 @@ export default function ReportReviewDialog({close}: {close: () => void}) {
       <p>来源 {draft.digest.slice(0,12)} · 已确认 {draft.confirmed.length} / {draft.blocks.length}
         {" · "}需人工处理 {draft.blocks.filter(b => b.note).length} · {busy ? "正在保存" : "草稿已保存"}</p>
       <Spin spinning={busy}>
-        <div className={"reading-grid" + (preview ? " reading-preview" : "")}>
-          <section hidden={preview}><h4>历史原文 · 只读摘录</h4>
-            <div ref={source}>{draft.blocks.map((b,i) =>
-              <article key={i} className={current === i ? "reading-current" : ""}>
-                <small>{b.position}</small>
-                {b.image && <img src={b.image} alt={b.original} loading="lazy"/>}
-                {b.original}
-              </article>)}</div>
-          </section>
-          <section><h4>{preview ? "已确认内容 · 统计未核实" : "识别内容"}</h4>
-            <div key={String(preview)}>{draft.blocks.map((b,i) => preview && !draft.confirmed.includes(i) ? null :
-              <article key={i}>
-                {!preview && <Space wrap>
-                  <Checkbox disabled={!!b.note || busy} checked={draft.confirmed.includes(i)}
-                    onChange={() => toggle(i)}>确认{b.kind}</Checkbox>
-                  <Button size="small" type="link" onClick={() => locate(i)}>{b.position}</Button>
-                </Space>}
-                {b.image && <img src={b.image} alt={b.text} loading="lazy"/>}
-                {b.rows.length ? <div className="reading-table"><table><tbody>{b.rows.map((row,j) =>
-                  <tr key={j}>{row.map((v,k) => <td key={k}>{v}</td>)}</tr>)}</tbody></table></div>
-                  : b.level ? <strong style={{fontSize: Math.max(15,21-b.level*2)}}>{b.text}</strong> : <div>{b.text}</div>}
-                {b.note && <div className="reading-note">{b.note}</div>}
-              </article>)}</div>
-          </section>
-        </div>
+        <ReadingWorkspace draft={draft} preview={preview} busy={busy} toggle={toggle} notes={notes}
+          update={(index,text) => setNotes(old => ({...old,[index]:text}))}/>
       </Spin>
     </>}
   </Modal>;
