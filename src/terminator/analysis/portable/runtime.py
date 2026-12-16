@@ -13,12 +13,19 @@ logger = get_logger()
 DERIVED = frozenset({"period_decomposition", "target_attainment", "direct_standardization", "region_flags"})
 
 
+def execution_kind(name: str, module: Any) -> str:
+    if callable(getattr(module, "build_analysis", None)):
+        return "portable"
+    return "derived" if name in DERIVED else "elasticsearch"
+
+
 def local_support(name: str, inputs: dict | None, module: Any) -> None:
-    if hasattr(module, "build_analysis"):
+    kind = execution_kind(name, module)
+    if kind == "portable" or kind == "derived" and inputs:
         return
-    if name in DERIVED and inputs:
-        return
-    raise ValueError(f"模块「{name}」需要 Elasticsearch 或指定上游结果，当前方案使用本地文件。请改用通用聚合指标")
+    if kind == "derived":
+        raise ValueError(f"模块「{name}」需要指定上游结果，当前方案使用本地文件。请先配置上游指标")
+    raise ValueError(f"模块「{name}」需要 Elasticsearch，当前方案使用本地文件。请改用通用聚合指标")
 
 
 def run(query: Query, mid: str, context: dict[str, Any]) -> dict[str, Any]:

@@ -38,6 +38,9 @@ from terminator.analysis.metrics._registry import UNIVERSAL_PARAMS, metric_modul
 from terminator.api import mock_data, modules, operations, preview_cache, profiles_io, trial_context, yaml_io
 from terminator.api import response_types as responses
 from terminator.api.request_log import RequestLogMiddleware, RequestTrace, safe_token
+from terminator.analysis.portable import AnalysisSpec
+from terminator.analysis.portable.query import bind
+from terminator.analysis.portable.runtime import local_support
 from terminator.api.analysis_setup import AnalysisSetup, source_info, starter, validate_binding
 from terminator.api.backup import BackupDownload, export_index
 from terminator.data import dataset
@@ -218,9 +221,10 @@ def _profile_config_snapshot(profile_path: str) -> dict[str, tuple[str, int, int
         if path is None:
             continue
         stat = path.stat()
-        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        raw = path.read_bytes()
+        digest = hashlib.sha256(raw).hexdigest()
         snapshot[part] = (path.name, stat.st_mtime_ns, stat.st_size, digest)
-        if part == "data":
+        if part == "data" and b"dataset_id" in raw:
             from terminator.config.profile import _load_config_file
 
             data = _load_config_file(path)
@@ -396,12 +400,18 @@ class MetricCreateRequest(BaseModel):
     # `params` 允许省略：`count_total` / `emotion_dist` 这类模块一个参数都没有，
     # 强制传 `{}` 只是让前端多写一次空对象。
     params: dict[str, ScalarParam | list[ScalarParam]] = Field(default_factory=dict)
+    analysis: AnalysisSpec | None = None
 
 
 def _append_metric(target: Path, req: MetricCreateRequest) -> list[str]:
     if modules.module_schema(req.module) is None:
         raise ValueError(f"未知模块：{req.module}")
     allowed = set(getattr(metric_module(req.module), "PARAM_KEYS", ())) | set(UNIVERSAL_PARAMS)
+    if req.module == "aggregate":
+        if req.params or req.analysis is None:
+            raise ValueError("通用聚合请用 analysis 提交统计定义，不能混用旧参数")
+    elif req.analysis is not None:
+        raise ValueError("只有通用聚合模块接受 analysis 定义")
     unknown = req.params.keys() - allowed
     if unknown:
         raise ValueError(f"含未声明参数：{', '.join(sorted(unknown))}")
@@ -431,7 +441,13 @@ def _append_metric(target: Path, req: MetricCreateRequest) -> list[str]:
             if pool and key.endswith("field"):
                 if any(v not in pool for v in (value if isinstance(value, list) else [value])):
                     raise ValueError(f"{key} 必须来自当前字段池")
-        metrics.append({"id": req.id, "module": req.module, **req.params})
+        if local(cfg["data"]):
+            local_support(req.module, None, metric_module(req.module))
+        params = req.params
+        if req.analysis is not None:
+            bind(req.analysis, {"data_profile": cfg["data"]})
+            params = req.analysis.model_dump(exclude_none=True)
+        metrics.append({"id": req.id, "module": req.module, **params})
         source = _find_config_file(original, "metrics")
         if source is None:
             raise ValueError("这个 profile 没有 metrics 配置，无法新增指标")
@@ -517,14 +533,13 @@ def _new_profile_parts(req: ProfileCreateRequest, name: str) -> dict[str, Any]:
         if plan and req.analysis is not None:
             raise ValueError("不能同时提交分析向导和完整指标设计")
         data["engine"] = req.engine or "duckdb"
-        if local_engine := data["engine"] == "duckdb":
+        if local(data):
+            data.update(portable=True, timezone="+08:00")
             data.pop("es_index", None)
             data["dataset_id"] = dataset.new_id()
         if not plan:
             return starter(name, title, data, group, req.analysis or AnalysisSetup(), outputs)
-        if local_engine:
-            from terminator.analysis.portable.runtime import local_support
-
+        if local(data):
             for item in metrics:
                 local_support(item["module"], item.get("inputs"), metric_module(item["module"]))
     if not plan and group is None and fields:
@@ -682,6 +697,20 @@ def _chat_payload(req: ChatRequest) -> dict[str, Any]:
     resolved_context, trial_receipt = trial_context.resolve_with_receipt(
         req.profile, req.conversationId, req.context, PROFILES_DIR, live
     )
+    resolved_context.pop("dataEngine", None)
+    if req.profile:
+        root = PROFILES_DIR.resolve()
+        target = root / req.profile
+        if target.parent == root and target.resolve() == target and target.is_dir():
+            path = _find_config_file(target, "data")
+            if path and not path.is_symlink():
+                from terminator.config.profile import _load_config_file
+
+                try:
+                    if local(_load_config_file(path)):
+                        resolved_context["dataEngine"] = "duckdb"
+                except (ValueError, ProfileError, OSError) as exc:
+                    raise HTTPException(400, "当前方案的数据源配置无法读取，请检查后再对话") from exc
     payload = {
         "conversationId": req.conversationId,
         "text": req.text,
@@ -891,6 +920,7 @@ class ModuleSchemaModel(BaseModel):
     # 只会让前端凭空多出一堆判空分支
     params: list[ModuleParam]
     output_fields: list[str]
+    execution: Literal["portable", "derived", "elasticsearch"] = "elasticsearch"
     output_shape: str
     requires_llm: bool
     upstream_inputs: list[str]

@@ -212,9 +212,9 @@ export function checkProfilePlan(plan: ProfilePlan, signal: AbortSignal): Promis
   });
 }
 
-export function createProfileFromPlan(plan: ProfilePlan): Promise<Schemas["ProfileCreated"]> {
+export function createProfileFromPlan(plan: ProfilePlan, engine?: "duckdb"): Promise<Schemas["ProfileCreated"]> {
   return jsonFetch("/api/profiles", {
-    method: "POST", body: JSON.stringify(profilePlanBody(plan)),
+    method: "POST", body: JSON.stringify({ ...profilePlanBody(plan), engine }),
   });
 }
 
@@ -542,7 +542,7 @@ export function createMetric(
 ): Promise<Schemas["MetricCreated"]> {
   return jsonFetch(`/api/profiles/${encodeURIComponent(profile)}/metrics`, {
     method: "POST",
-    body: JSON.stringify({ id, module, params }),
+    body: JSON.stringify(module === "aggregate" ? { id, module, analysis: params } : { id, module, params }),
   });
 }
 

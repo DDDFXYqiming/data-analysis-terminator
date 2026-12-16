@@ -4,7 +4,7 @@ import { Button, Input } from "antd";
 import type { Block, ModuleSchema } from "../types";
 import { AI_USAGE, aliasOf } from "../catalogInfo";
 import { RightPanel, type RightPanelTab } from "./RightPanel";
-import { collectSamples, descriptions, displayHint, fitFor, FORMAT_NAMES, initialConfig, recommendType, sample } from "./blockChoices";
+import { aggregateTitle, collectSamples, descriptions, displayHint, fitFor, FORMAT_NAMES, initialConfig, recommendType, sample } from "./blockChoices";
 import "./BlockPicker.css";
 
 const formats = [
@@ -50,7 +50,7 @@ export default function BlockPicker({
     if (filter === "有示例" && !samples.has(id)) return false;
     if (filter === "需要 AI 模型" && !schema?.requires_llm) return false;
     if (filter === "无需 AI 模型" && schema?.requires_llm !== false) return false;
-    return [id, module, aliasOf(module), descriptions[module], titles.get(id), definitions[id]?.field].join(" ").toLowerCase().includes(keyword);
+    return [id, module, aliasOf(module), descriptions[module], titles.get(id), aggregateTitle(definitions[id]), definitions[id]?.field].join(" ").toLowerCase().includes(keyword);
   });
   useEffect(() => {
     const cancel = (e: KeyboardEvent) => {
@@ -61,7 +61,7 @@ export default function BlockPicker({
   }, [onClose]);
   const add = (metric: string, asType: string = type) => {
     const data = samples.get(metric) ?? null;
-    onAdd({ type: asType, metric, data, config: initialConfig(asType, data) });
+    onAdd({ type: asType, metric, data, config: initialConfig(asType, data, definitions[metric]) });
   };
   if (status) return (
     <RightPanel onClose={onClose} tabs={rightTabs} activeTab="picker" onTabChange={onRightTabChange}>
@@ -122,7 +122,7 @@ export default function BlockPicker({
         {visible.map(({ id, module = "" }) => {
           const schema = schemas.get(module);
           const data = samples.get(id);
-          const title = titles.get(id) || descriptions[module] || aliasOf(module) || id;
+          const title = titles.get(id) || aggregateTitle(definitions[id]) || descriptions[module] || aliasOf(module) || id;
           const field = definitions[id]?.field;
           const output = sample(data ?? null);
           const fit = fitFor(type, data);

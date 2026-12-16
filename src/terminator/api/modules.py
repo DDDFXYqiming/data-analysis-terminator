@@ -13,6 +13,7 @@ from typing import Any
 
 from terminator.analysis.metrics._registry import get_metric_modules, metric_module
 from terminator.config.settings import Settings
+from terminator.analysis.portable.runtime import execution_kind, local_support
 from terminator.data.source import local
 
 _FIELD_TYPE_RULES: dict[tuple[str, str], str] = {
@@ -335,6 +336,7 @@ def module_schema(name: str) -> dict[str, Any] | None:
     return {
         "name": name,
         "params": params,
+        "execution": execution_kind(name, inst),
         "output_fields": get_output_fields(name) or [],
         "output_shape": output_shape(name),
         "requires_llm": metric_uses_llm({"module": name}),
@@ -365,6 +367,9 @@ class PreviewPlan:
     def require_complete(self) -> None:
         if self.missing:
             raise ValueError("试跑缺少上游指标: " + ", ".join(self.missing))
+        if local(self.data):
+            for item in self.metrics:
+                local_support(item["module"], item.get("inputs"), metric_module(item["module"]))
 
 
 def preview_plan(

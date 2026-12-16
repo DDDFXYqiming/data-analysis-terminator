@@ -35,6 +35,7 @@ export const descriptions: Record<string, string> = {
   classified_distribution: "按分类规则统计分布",
   configurable_daily_overall: "按配置汇总每日概况",
   configurable_ranked_group: "按指定分组生成排名",
+  aggregate: "按字段或时间分组，统计记录数、求和、均值与精确去重数",
   count_total: "统计记录总数",
   daily_anomaly_warning: "检查每日异常并生成预警",
   daily_top_problems: "列出当日高频问题",
@@ -149,7 +150,38 @@ export function displayHint(type: string, data: BlockData | undefined) {
   return first && (first.key != null || first.name != null) && first.count != null ? "按分组数量显示条形" : "示例缺少分组或计数，请改用其他指标";
 }
 
-export function initialConfig(type: string, data: BlockData | null): Block["config"] {
+type ResultField = { key: string; op?: string; grain?: string; label?: string; unit?: string };
+
+function aggregateColumns(definition: BlockData | undefined) {
+  if (definition?.module !== "aggregate" || !Array.isArray(definition.measures)) return null;
+  const dimensions: ResultField[] = Array.isArray(definition.dimensions) ? definition.dimensions : [];
+  const measures: ResultField[] = definition.measures;
+  return { dimensions, measures };
+}
+
+export function aggregateTitle(definition: BlockData | undefined) {
+  const fields = aggregateColumns(definition);
+  return fields && fields.measures.length === 1 ? fields.measures[0].label : undefined;
+}
+
+export function initialConfig(type: string, data: BlockData | null, definition?: BlockData): Block["config"] {
+  const fields = aggregateColumns(definition);
+  if (fields && (type === "table" || type === "chart")) {
+    const { dimensions, measures } = fields;
+    const title = aggregateTitle(definition) || "";
+    if (type === "table") {
+      const columns = [...dimensions, ...measures].map(field => ({
+        key: field.key,
+        label: (field.label || field.key) + (field.unit ? `（${field.unit}）` : ""),
+        ...(field.op === "count" || field.op === "distinct" ? { format: "int" } : {}),
+      }));
+      return { title, rows: "items", columns };
+    }
+    if (dimensions.length === 1 && measures.length) {
+      const value = measures.find(m => m.op === "sum") || measures[0];
+      return { title, rows: "items", label: dimensions[0].key, value: value.key, chart_type: dimensions[0].grain ? "line" : "bar" };
+    }
+  }
   const config: Block["config"] = { title: "" };
   if (!data) return config;
   if (type === "fields") {

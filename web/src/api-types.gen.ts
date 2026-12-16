@@ -990,6 +990,28 @@ export interface components {
             /** Identity Fields */
             identity_fields?: string[];
         };
+        /** AnalysisSpec */
+        AnalysisSpec: {
+            /**
+             * Dataset
+             * @default current
+             * @constant
+             */
+            dataset: "current";
+            /** Timezone */
+            timezone?: string | null;
+            /** Dimensions */
+            dimensions?: components["schemas"]["Dimension"][];
+            /** Measures */
+            measures: components["schemas"]["Measure"][];
+            /** Filters */
+            filters?: components["schemas"]["Condition"][];
+            period?: components["schemas"]["Period"] | null;
+            /** Sort */
+            sort?: components["schemas"]["Sort"][];
+            /** Limit */
+            limit?: number | null;
+        };
         /** ArchiveFile */
         ArchiveFile: {
             /** Name */
@@ -1311,6 +1333,17 @@ export interface components {
              * @enum {string}
              */
             mode: "initial" | "append" | "replace";
+        };
+        /** Dimension */
+        Dimension: {
+            /** Key */
+            key: string;
+            /** Field */
+            field: string;
+            /** Label */
+            label?: string | null;
+            /** Grain */
+            grain?: ("day" | "week" | "month" | "quarter" | "year") | null;
         };
         /**
          * FieldImpact
@@ -1664,6 +1697,30 @@ export interface components {
             /** Count */
             count: number;
         };
+        /** Measure */
+        Measure: {
+            /** Key */
+            key: string;
+            /** Label */
+            label?: string | null;
+            /**
+             * Op
+             * @enum {string}
+             */
+            op: "count" | "sum" | "avg" | "distinct";
+            /** Field */
+            field?: string | null;
+            /**
+             * Precision
+             * @default 2
+             */
+            precision: number;
+            /**
+             * Unit
+             * @default
+             */
+            unit: string;
+        };
         /** MetricCreateRequest */
         MetricCreateRequest: {
             /** Id */
@@ -1674,6 +1731,7 @@ export interface components {
             params?: {
                 [key: string]: string | number | boolean | (string | number | boolean)[];
             };
+            analysis?: components["schemas"]["AnalysisSpec"] | null;
         };
         /** MetricCreated */
         MetricCreated: {
@@ -1765,6 +1823,12 @@ export interface components {
             params: components["schemas"]["ModuleParam"][];
             /** Output Fields */
             output_fields: string[];
+            /**
+             * Execution
+             * @default elasticsearch
+             * @enum {string}
+             */
+            execution: "portable" | "derived" | "elasticsearch";
             /** Output Shape */
             output_shape: string;
             /** Requires Llm */
@@ -1779,6 +1843,15 @@ export interface components {
         ModulesResponse: {
             /** Modules */
             modules: components["schemas"]["ModuleSchemaModel"][];
+        };
+        /** Period */
+        Period: {
+            /** Field */
+            field: string;
+            /** Start */
+            start?: string | null;
+            /** End */
+            end?: string | null;
         };
         /** PlanFinding */
         PlanFinding: {
@@ -2392,6 +2465,17 @@ export interface components {
             mockReason?: string;
             /** Error */
             error?: string;
+        };
+        /** Sort */
+        Sort: {
+            /** Key */
+            key: string;
+            /**
+             * Order
+             * @default asc
+             * @enum {string}
+             */
+            order: "asc" | "desc";
         };
         /** SourceCheck */
         SourceCheck: {

@@ -8,6 +8,7 @@ import {
   moduleStarter,
   requiredParam,
   usableModule,
+  sourceRestriction,
   DISPLAY_LABELS,
   DISPLAY_ORDER,
   PURPOSE_HINTS,
@@ -162,6 +163,7 @@ export default function Catalog({
   modules,
   profile,
   definitions = {},
+  local = false,
   title,
   sections,
   fields,
@@ -182,6 +184,7 @@ export default function Catalog({
   profile?: string;
   /** 当前 profile 的指标定义，用于把模块模板依赖与实际引用分开显示 */
   definitions?: Record<string, Record<string, unknown>>;
+  local?: boolean;
 }) {
   const [q, setQ] = useState("");
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -531,9 +534,10 @@ export default function Catalog({
                 const open = expanded === m.name;
                 const instances = refs.get(m.name) ?? [];
                 const documented = m.params.filter(p => p.desc?.trim());
-                const usable = usableModule(m);
+                const blocked = sourceRestriction(m, local);
+                const usable = !blocked && usableModule(m);
                 const label = aliasOf(m.name) || PURPOSE_LABELS[info.purpose];
-                const entryNotes = moduleEntryNotes(m);
+                const entryNotes = blocked ? [blocked] : moduleEntryNotes(m);
                 const starter = moduleStarter(label);
                 const sentence = descriptions[m.name] && descriptions[m.name] !== label
                   ? descriptions[m.name]
@@ -550,6 +554,7 @@ export default function Catalog({
                         <code className="catalog-name">{m.name}</code>
                       </span>
                       <span className="catalog-badges">
+                        {m.execution === "portable" && <span className="pill">本地文件 / ES</span>}
                         {m.requires_llm && <span className="pill pill-llm">需要 AI 模型</span>}
                         {info.needsUpstream.length > 0 && (
                           <Tooltip title={`需要上游结果：${info.needsUpstream.join("、")}`}>
