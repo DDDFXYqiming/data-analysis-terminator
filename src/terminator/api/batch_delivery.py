@@ -17,7 +17,7 @@ from threading import Lock
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from terminator.analysis.portable.definition import AnalysisSpec, Measure, TEXT
@@ -185,8 +185,8 @@ def config(cfg):
             b["label"]=_title(b.get("label"),bid)
             if b.get("type","table") not in {"table","summary","chart"}:
                 raise ValueError(f"{rid} / {bid} 不支持该版式")
-            if b.get("detail") is not None and type(b["detail"]) is not bool:
-                raise ValueError(f"{rid} / {bid} 需明确是否允许明细")
+            if any(key in b and type(b[key]) is not bool for key in ("detail","allow_empty")):
+                raise ValueError(f"{rid} / {bid} 的明细或空态设置必须是开关")
             mid=b.get("metric")
             if mid not in metrics:
                 # A missing metric is surfaced on its individual manifest item.
@@ -324,8 +324,10 @@ def build(cfg, plan, snapshot, picks, start=None,end=None):
                             columns=[(col["key"],value["labels"][col["key"]]) for col in value["columns"]]
                             table=[[(_formatted(row[key],measures[key]) if key in measures else str(row[key] if row[key] is not None else "未标注"))
                                     for key,_ in columns] for row in value["items"]]
-                            if not table:
+                            if not table and not b.get("allow_empty"):
                                 raise ValueError("真实指标结果为空")
+                            if not table:
+                                table=[["当前范围无此类记录", *(["—"]*(len(columns)-1))]]
                             entry["blocks"].append(dict(id=k,label=b["label"],kind=b.get("type","table"),headers=[x[1] for x in columns],rows=table,rawRows=[[row[key] for key,_ in columns] for row in value["items"]],
                                 numberFormats=[measures.get(key) for key,_ in columns], values=[row[spec.measures[0].key] for row in value["items"]] if b.get("type")=="chart" else []))
                         except ValueError as exc:
@@ -497,6 +499,55 @@ def batch_router(profiles: Path, output: Path):
                 raise HTTPException(409,"有交付项缺少可确认的范围，请检查配置")
             drafts[(name,token)]=Draft(active,_stamp(cfg),picks,entries,now+480,_month(cfg),locked_basis,authorized)
         return dict(view,token=token,version=active.version,period=_month(cfg),basis=locked_basis)
+
+    @router.get("/{name}/preview/{token}/{entry_id}/{kind}")
+    def preview(name: str, token: str, entry_id: str, kind: str):
+        target,cfg,defined=load(name)
+        if defined is None or not _BATCH.fullmatch(token) or kind not in renders:
+            raise HTTPException(404,"这个交付项没有可查看的分项预览")
+        with guard:
+            draft=drafts.get((name,token))
+        if draft is None or draft.expires<=time.monotonic():
+            raise HTTPException(409,"清单已经过期或使用，请重新预览")
+        if _stamp(cfg)!=draft.config or dataset.current(target,cfg["data"])!=draft.snapshot:
+            raise HTTPException(409,"数据或规则已变化，请重新核对后再预览")
+        proof=next((e for e in draft.plan if e["id"]==entry_id and kind in e["formats"]),None)
+        if not proof or signature(cfg,defined,proof,_lineage,_scope)!=draft.authorized[entry_id]:
+            raise HTTPException(404,"此版本或格式不在本次授权范围")
+        subset=deepcopy(proof)
+        for block in subset["blocks"]:
+            for k in ("rows","rawRows","values"):
+                block[k]=block[k][:40]
+        headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
+                 "Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; sandbox"}
+        # This preview has no manifest or durable artifact; reuse the real renderer
+        # for the first 40 rows per block and preserve the locked denominator.
+        with TemporaryDirectory(prefix="dat-batch-preview-") as tmp:
+            rendered=Path(tmp)/("preview."+kind)
+            renders[kind](subset,draft.period,draft.snapshot.version,rendered)
+            current=read_profile(str(target))
+            if (_stamp(current)!=draft.config or dataset.current(target,current["data"])!=draft.snapshot
+                or signature(current,config(current),proof,_lineage,_scope)!=draft.authorized[entry_id]):
+                raise HTTPException(409,"生成预览时数据或权限已变化，请重新核对")
+            if kind=="xlsx":
+                from openpyxl import load_workbook
+                work=load_workbook(rendered,read_only=True)
+                try:
+                    ht=["<!doctype html><html lang=zh-CN><meta charset=utf-8><title>Excel 台账预览</title>",
+                        "<style>body{font:14px system-ui}th,td{padding:6px 10px;border:1px solid #d8e0eb}table{border-collapse:collapse}</style>",
+                        "<p>Excel 工作表 · 仅预览，未生成正式文件</p>"]
+                    for sheet in work:
+                        ht.append(f"<h3>{_cell(sheet.title)}</h3><table>")
+                        for row in sheet.iter_rows():
+                            cells=[f"{c.value:.2%}" if type(c.value) in (int,float) and "%" in c.number_format
+                                   else ("" if c.value is None else c.value) for c in row]
+                            ht.append("<tr>"+"".join(f"<td>{_cell(c)}</td>" for c in cells)+"</tr>")
+                        ht.append("</table>")
+                    data="".join(ht).encode()
+                finally:
+                    work.close()
+                return Response(data,media_type=FORMAT["html"],headers=headers)
+            return Response(rendered.read_bytes(),media_type=FORMAT[kind],headers=headers)
 
     @router.post("/{name}/confirm")
     def confirm(name: str, body: Confirmation):
