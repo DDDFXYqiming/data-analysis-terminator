@@ -1,15 +1,17 @@
 import { chartFields, chartRows, chartRowsKey, isRow, type Row } from "./chartData.ts";
 import type { Block } from "./types";
 
-export type ChartShape = "line" | "bar" | "barh" | "pie" | "area" | "stack" | "heat" | "line_anomaly";
+export type ChartShape = "line" | "bar" | "barh" | "pie" | "donut" | "area" | "stack" | "stack_pct" | "heat" | "line_anomaly";
 
 export const chartShapes: { value: ChartShape; label: string }[] = [
   { value: "bar", label: "柱状" },
   { value: "barh", label: "条形" },
   { value: "line", label: "折线" },
   { value: "pie", label: "饼图" },
+  { value: "donut", label: "环形图" },
   { value: "area", label: "面积" },
   { value: "stack", label: "堆叠" },
+  { value: "stack_pct", label: "百分比堆叠" },
   { value: "heat", label: "热力" },
   { value: "line_anomaly", label: "异常折线" },
 ];
@@ -67,8 +69,11 @@ export function chartAvailability(block: Block): ShapeAvailability {
     barh: { enabled: basic, reason: basic ? "" : basicReason },
     line: { enabled: basic, reason: basic ? "" : basicReason },
     pie: { enabled: basic, reason: basic ? "" : basicReason },
+    donut: { enabled: basic, reason: basic ? "" : basicReason },
     area: { enabled: basic, reason: basic ? "" : basicReason },
     stack: { enabled: !stackReason, reason: stackReason },
+    // Allow selecting this shape before choosing the series in its inspector.
+    stack_pct: { enabled: basic, reason: basic ? "" : basicReason },
     heat: { enabled: heat, reason: heat ? "" : "需要两个维度和一个数值字段" },
     line_anomaly: { enabled: anomaly, reason: anomaly ? "" : "需要分类、数值和异常标记数据" },
   };

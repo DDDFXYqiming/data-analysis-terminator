@@ -12,6 +12,7 @@ import { HintIcon } from "./HintIcon";
 import { chartAvailability, chartShapeOf, chartShapePatch, chartShapes } from "../chartCapabilities";
 import { seriesNames } from "../longSeries";
 import { kpiRowsKey, periodName } from "../kpiCard";
+import { isRow, chartNumber } from "../chartData";
 import { chartCell, chartFields, chartRowOptions, chartRows, chartRowsKey } from "../chartData";
 import { metricOptions, fieldAliasMap, type MetricLike } from "../metricLabels";
 import { tableData } from "../tableData";
@@ -224,6 +225,13 @@ export default function Inspector({
   const numericOptions = fieldOptions.filter((f) => f.numeric);
   const fieldNames = mappingLabels(fieldOptions.map((f) => f.key), metrics.find((m) => m.id === block.metric)?.module);
   const canSplit = isChart && ["line", "bar", "barh"].includes(chartShapeOf(block));
+  const shareShape = isChart ? chartShapeOf(block) : "";
+  const sharesByGroup = shareShape === "stack_pct";
+  const isDonut = shareShape === "donut";
+  const percentBasis = valueKey === "share_pct" || cfg.chart_options?.donut_basis === "percent";
+  const donutTotals = isDonut && isRow(block.data)
+    ? Object.entries(block.data).filter(([key, val]) => !key.startsWith("_") && chartNumber(val) !== null).map(([value]) => ({ value, label: value }))
+    : [];
   const splitField = canSplit ? String(cfg.chart_options?.series_field ?? "") : "";
   const byPeriod = Boolean(splitField && cfg.chart_type === "line");
   const invalidKeys = rows.length
@@ -555,7 +563,7 @@ export default function Inspector({
                     size="small"
                     mode="multiple"
                     aria-label="数值字段"
-                    maxCount={splitField ? 1 : undefined}
+                    maxCount={splitField || sharesByGroup || isDonut ? 1 : undefined}
                     value={valueKeys}
                     placeholder={numericOptions.length ? "选数值字段（可多选）" : "这组数据没有数值字段"}
                     showSearch={{ optionFilterProp: "search" }}
@@ -585,6 +593,36 @@ export default function Inspector({
                   />
                 )}
               </Field>
+              {(sharesByGroup || shareShape === "stack") && (
+                <Field label="堆叠系列" hint="先对同名类别的同一系列求和。百分比堆叠以每个类别自己的和为分母。">
+                  <Select size="small" aria-label="堆叠系列" value={cfg.group || undefined}
+                    placeholder="选择系列字段" options={fieldOptions.filter(f => f.key !== labelKey && f.key !== valueKey)
+                      .map(f => ({ value: f.key, label: fieldNames.get(f.key), title: f.key }))}
+                    onChange={group => onUpdate({ group })} style={{ width: "100%" }} />
+                </Field>
+              )}
+              {isDonut && <>
+                <Field label="数值口径" hint="只有全体占比时，用 100% 核对未展示份额，不倒推单量。">
+                  <Select size="small" aria-label="环形数值口径" value={percentBasis ? "percent" : "amount"}
+                    disabled={valueKey === "share_pct"}
+                    options={[{ value: "amount", label: "原始可加值" }, { value: "percent", label: "已知全体占比（0–100）" }]}
+                    onChange={donut_basis => onUpdate({ chart_options: { ...cfg.chart_options, donut_basis } })}
+                    style={{ width: "100%" }} />
+                </Field>
+                {!percentBasis && <>
+                  <Field label="全量字段" hint="只选与扇区数值同单位、同范围的总量。">
+                    <Select size="small" allowClear aria-label="环形全量字段" value={cfg.chart_options?.donut_total || undefined}
+                      options={donutTotals} placeholder="（可不填）"
+                      onChange={v => onUpdate({ chart_options: { ...cfg.chart_options, donut_total: v || "" } })}
+                      style={{ width: "100%" }} />
+                  </Field>
+                  {!cfg.chart_options?.donut_total && <Field label="确认结果包含全部分类"
+                    hint="数据本身提示已截断时，不会把已返回的分项当全量。">
+                    <Switch size="small" aria-label="确认结果包含全部分类" checked={cfg.chart_options?.donut_complete === true}
+                      onChange={donut_complete => onUpdate({ chart_options: { ...cfg.chart_options, donut_complete } })} />
+                  </Field>}
+                </>}
+              </>}
               {canSplit && (
                 <>
                   <Field label="按系列拆分" hint="同一个标签、同一个系列的数值相加。清空可回到原来的多列图。">
@@ -621,7 +659,7 @@ export default function Inspector({
                 <div>标签字段：<code>{labelKey || "未选择"}</code></div>
                 <div>数值字段：<code>{valueKeys.join("、") || "未选择"}</code></div>
               </details>
-              {!byPeriod && chartShapes.some(({ value }) => value === chartShapeOf(block)) &&
+              {!byPeriod && !sharesByGroup && !isDonut && chartShapes.some(({ value }) => value === chartShapeOf(block)) &&
                 !(cfg.chart_type === "area" && cfg.group) && (
                 <>
                   <Field
