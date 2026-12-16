@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 import { draftViewLines } from "./context-view.mjs";
 import { queryStructure } from "./structure-query.mjs";
 import { recordedNotice, sessionNotice } from "./session-notices.mjs";
-import { ledgerDirectoryLines, selectLedgerColumns } from "./ledger-selection.mjs";
+import { addLedgerSheet, ledgerDirectoryLines, selectLedgerColumns } from "./ledger-selection.mjs";
 import { bindShortEdit, resolveColumns, resolveMetric, resolveShortTarget, sealShortEdit, shortEditPrompt } from "./short-edit.mjs";
 
 import http from "node:http";
@@ -389,6 +389,21 @@ const schema = {
       },
     },
     required: ["ledgerKey", "sheetName", "columns"],
+    additionalProperties: false,
+  },
+  addLedgerSheet: {
+    type: "object",
+    properties: {
+      ledgerKey: { type: "string", description: "已有台账键名，新工作表追加到这个台账，不创建台账" },
+      sourceSheetName: { type: "string", description: "同一台账内要复制的已有工作表名，必须唯一匹配" },
+      sheetName: { type: "string", description: "新工作表名，不能与该台账已有表重名；最多 31 个字符" },
+      columns: {
+        type: "array", minItems: 1, uniqueItems: true,
+        description: "可选：从来源表保留的已有列键及顺序。省略则复制全部列，不能发明来源表中没有的列。",
+        items: { type: "string" },
+      },
+    },
+    required: ["ledgerKey", "sourceSheetName", "sheetName"],
     additionalProperties: false,
   },
 };
@@ -1775,6 +1790,38 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
   });
 
   /* ------------------------ 配置台账工作表及输出 ------------------------ */
+  pi.registerTool({
+    name: "add_ledger_sheet",
+    label: "给已有台账加一张工作表",
+    description:
+      "在同一台账里追加一张工作表，从已有表复制行来源、列标签和选项，另起表名并可选保留列。用户说「再加一张这样的表」「照明细表复制一张只要月份和借阅量」时用。" +
+      "只能选上下文里同台账的已有来源表和列键；不能换指标、编造字段、创建台账或改旧表。生成完整待审台账，不写盘。",
+    parameters: schema.addLedgerSheet,
+    executionMode: "sequential",
+    execute: async (_id, params) => {
+      if (!profileRef.value) return needProfile("增加工作表");
+      const snapshot = draftRef.ledger;
+      const added = addLedgerSheet(snapshot, params);
+      if (added.error) return rejected(added.error);
+      const summary = `台账「${added.ledgerKey}」新增工作表「${added.sheetName}」：从「${added.sourceSheetName}」复制 ${added.rows || "行来源"}，保留列 ${added.columns.join("、")}；原工作表和其他内容保留`;
+      const sent = emitOp({
+        stepId: _id,
+        kind: "ledgerProposal",
+        ledgerKey: added.ledgerKey,
+        config: added.config,
+        isNew: false,
+        baseText: snapshot.text,
+        baseRevision: snapshot.revision,
+        summary,
+      });
+      if (!sent) return unsentOp();
+      return {
+        content: [{ type: "text", text: `已提交建议：${summary}。请在台账面板核对并点「应用到草稿」，之后还要自己保存；现在没有写盘。` }],
+        details: { ledgerKey: added.ledgerKey, sheetName: added.sheetName, sourceSheetName: added.sourceSheetName, columns: added.columns, applied: false },
+      };
+    },
+  });
+
   pi.registerTool({
     name: "select_ledger_columns",
     label: "调整已有工作表的列",

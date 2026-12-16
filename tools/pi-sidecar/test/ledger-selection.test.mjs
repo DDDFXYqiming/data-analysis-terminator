@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ledgerDirectoryLines, selectLedgerColumns } from "../ledger-selection.mjs";
+import { addLedgerSheet, ledgerDirectoryLines, selectLedgerColumns } from "../ledger-selection.mjs";
 
 const config = {
   branch_monthly: {
@@ -77,5 +77,38 @@ test("模型目录只列定位信息，不含自由选项和数据行", () => {
   assert.match(text, /分馆明细/);
   assert.match(text, /借阅量/);
   assert.match(text, /select_ledger_columns/);
+  assert.match(text, /add_ledger_sheet/);
   assert.doesNotMatch(text, /freeze|#,##0|width|raw-secret-row/);
+});
+
+test("追加工作表复制来源行和选项、保留旧表并可按顺序选列", () => {
+  const result = addLedgerSheet(snapshot, {
+    ledgerKey: "branch_monthly", sourceSheetName: "分馆明细", sheetName: "精简明细", columns: ["branch", "total"],
+  });
+  assert.equal(result.error, undefined);
+  assert.equal(result.config.metric, config.branch_monthly.metric);
+  assert.equal(result.config.sheets.length, 3);
+  assert.deepEqual(result.config.sheets.slice(0, 2), config.branch_monthly.sheets);
+  assert.deepEqual(result.config.sheets[2], {
+    sheet_name: "精简明细", rows: "points", options: { freeze: true },
+    columns: [config.branch_monthly.sheets[1].columns[1], config.branch_monthly.sheets[1].columns[2]],
+  });
+  assert.deepEqual(result.columns, ["branch", "total"]);
+  assert.equal(config.branch_monthly.sheets.length, 2);
+  const all = addLedgerSheet(snapshot, { ledgerKey: "branch_monthly", sourceSheetName: "汇总", sheetName: "汇总副本" });
+  assert.equal(all.error, undefined);
+  assert.deepEqual(all.config.sheets[2].columns, config.branch_monthly.sheets[0].columns);
+  assert.deepEqual(all.config.sheets[2].options, { freeze: true });
+});
+
+test("追加工作表拒绝跨台账、未知列、重名与无效 Excel 表名并保留候选", () => {
+  const p = overrides => ({ ledgerKey: "branch_monthly", sourceSheetName: "分馆明细", sheetName: "新表", ...overrides });
+  assert.match(addLedgerSheet(snapshot, p({ ledgerKey: "other" })).error, /不能唯一确定.*数据/);
+  assert.match(addLedgerSheet(snapshot, p({ ledgerKey: "missing" })).error, /branch_monthly、other/);
+  assert.match(addLedgerSheet(snapshot, p({ sourceSheetName: "不存在" })).error, /汇总.*分馆明细/);
+  assert.match(addLedgerSheet(snapshot, p({ columns: ["month", "invented"] })).error, /invented.*月份（month）/);
+  assert.match(addLedgerSheet(snapshot, p({ sheetName: "分馆明细" })).error, /同名/);
+  assert.match(addLedgerSheet(snapshot, p({ sheetName: "a/b" })).error, /不能含/);
+  assert.match(addLedgerSheet(snapshot, p({ sheetName: "'名" })).error, /单引号/);
+  assert.match(addLedgerSheet(snapshot, p({ sheetName: "长".repeat(32) })).error, /31/);
 });
