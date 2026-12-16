@@ -1,0 +1,60 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>DAT · 数据预览状态</title><style>
+*{box-sizing:border-box}body{margin:6vh auto;max-width:960px;padding:16px;color:#0d162f;background:#f5f7fb;font:14px/1.6 system-ui}h1{font-size:22px}section{position:relative}svg{width:100%;height:auto;display:block}button{font:inherit;color:inherit;border:1px solid #dce2ed;border-radius:6px;background:white;padding:6px 12px;cursor:pointer}button:hover,button[aria-pressed=true]{background:#edeef6}button[aria-pressed=true]:after{content:" ✓"}#trigger{position:absolute;top:5%;left:57%;height:17%;width:15%;background:transparent;border:none}#trigger:hover{outline:1px solid #7a8192}#menu{position:absolute;right:27%;top:23%;width:260px;background:white;padding:10px;border:1px solid #dde1ea;border-radius:10px;box-shadow:0 4px 16px #0d162f14}#menu button{display:block;text-align:left;width:100%;border:0}#menu small{display:block;padding:6px 12px;color:#555b68}footer{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:24px 0;color:#555b68}p{color:#555b68}#direct{background:#565780;color:white}button:disabled{cursor:default;color:#687080}</style>
+<h1>DAT　数据预览状态</h1><p>演示步骤　获取真实数据 → 点顶栏来源切换示例 → 切回真实 → 核对取数次数。下方可模拟失败和条件变化。</p>
+<section><div id="canvas"></div><button id="trigger" aria-label="数据菜单"></button><div id="menu" hidden><button disabled>导入数据</button><button id="fetch">获取真实数据</button><small>画布预览来源</small><button id="real">真实数据</button><button id="example">示例数据</button><small id="time"></small><small>切换只影响画布预览</small></div></section>
+<footer><button id="direct">获取真实数据</button><label><input id="fail" type="checkbox"> 下次取数失败</label><button id="change">改变统计条件</button><button id="reset">重置演示</button><output id="reads"></output></footer>
+<p>仅演示来源菜单与状态变化。下方为样稿控制区，时间与数据均为模拟，不查询实际服务。</p>
+<script>const ink='#19233a', gray='#59657a', light='#e3e7ef', purple='#5549d8', pale='#f1efff', white='#fff', bg='#f5f7fb', green='#247565', red='#aa352f'
+function rect(x,y,w,h,c=white,r=8,b='none'){return '<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="'+r+'" fill="'+c+'" stroke="'+b+'"/>'}
+function t(x,y,str,size=14,c=ink,w=400,anchor='start'){return '<text x="'+x+'" y="'+y+'" fill="'+c+'" font-size="'+size+'" font-weight="'+w+'" text-anchor="'+anchor+'">'+str+'</text>'}
+function line(x,y,x2,y2,c=light){return '<path d="M'+x+' '+y+' L'+x2+' '+y2+'" stroke="'+c+'"/>'}
+function g(x,y,s){return '<g transform="translate('+x+' '+y+')">'+s+'</g>'}
+const paths={db:'M3 6a9 3.5 0 1 0 18 0a9 3.5 0 1 0 -18 0M3 6v12a9 3.5 0 0 0 18 0V6M3 12a9 3.5 0 0 0 18 0',arrow:'M6 9l6 6 6-6',play:'M22 12a10 10 0 1 1 -20 0a10 10 0 1 1 20 0M10 8l6 4-6 4Z',edit:'M4 16L17 3l4 4-13 13-5 1Z M14 6l4 4',check:'M4 12l5 5L20 6',chat:'M8 20l-5 2 1-6A9.5 9.5 0 1 1 8 20M8 12h.2M12 12h.2M16 12h.2',save:'M4 3h12l5 5v13H3V3ZM8 3v6h8V3M8 21v-7h8v7',up:'M12 16V3M6 9l6-6 6 6M3 15v5h18v-5',wait:'M21 12a9 9 0 1 1 -9-9',retry:'M3 11A9 9 0 1 1 6 19M3 4v7h7',close:'M5 5l14 14M19 5L5 19',panel:'M3 4h18v16H3ZM14 4v16',send:'M5 11l7-7 7 7M12 4v16'}
+function ico(x,y,k,c=gray,n=16){return g(x,y,'<path transform="scale('+n/24+')" d="'+paths[k]+'" stroke="'+c+'" stroke-width="1.85" fill="none" stroke-linejoin="round" stroke-linecap="round"/>')}
+const dark='#0D162F',muted='#555B68',brand='#565780',deep='#494B71',sel='#EDEEF6',surface='#F8FAFC',edge='#7A8192',amber='#815319',warm='#fff5e6',err='#9a4040'
+const svg=(w,h,s)=>'<svg xmlns="http://www.w3.org/2000/svg" width="'+w+'" height="'+h+'" viewBox="0 0 '+w+' '+h+'" font-family="Segoe UI, Microsoft YaHei, sans-serif">'+s+'</svg>'
+const cap=(x,y,a)=>t(x,y,a,13,muted),chip=(x,y,w,a,c=deep,b=sel)=>rect(x,y,w,28,b,6)+t(x+w/2,y+19,a,13,c,550,'middle')
+const names=['按需取数与可逆预览','刷新反馈不挤动画布','数据菜单与来源状态','示例与失败提示']
+const types=['未取数','真实数据','示例数据','正在取数…','更新失败','待更新','已更新','取数失败']
+function panel(i,menu=false,stamp='10:32',prior=false){
+let example=i===2,real=[1,4,6].includes(i)||(i===3&&prior),empty=!example&&!real,failed=[4,7].includes(i)
+let bar=rect(0,0,876,210,white,9,light)+t(22,34,'DAT',19,dark,700)+cap(94,33,'星屿咖啡经营分析')+chip(505,14,122,types[i]+'  ⌄',failed?err:example||i===5?amber:deep,failed?'#fceded':example||i===5?warm:surface)+cap(650,33,'生成报告')+cap(730,33,'编辑模板')+cap(810,33,'AI 对话')+line(0,55,876,55)
+let info=['尚未查询数据源','最近取数 '+stamp,'仅供排版 · 非真实数据',prior?'上次取数 '+stamp:'仅刷新画布，不生成文件','仍显示 '+stamp+' 的结果','统计条件已变化 · 需重新取数','最近取数 '+stamp,'取数失败 · 暂无真实结果'][i]
+bar+=t(23,88,'1.2  月度趋势',18,dark,650)+chip(190,66,245,info,failed?err:example||i===5?amber:muted,failed?'#fceded':example||i===5?warm:surface)+line(23,108,853,108)
+if(empty)bar+=cap(24,148,i===3?'':i===7?'数据源暂时不可用':'只显示报告结构')+ (i===3?rect(24,135,312,12,bg)+rect(24,163,220,12,bg):chip(24,162,122,failed?'重试':'获取真实数据'))
+else bar+=cap(24,139,'六月出品量')+t(24,177,example?'12,600 杯':'39,450 杯',25,dark,650)+[0,1,2].map(j=>line(211,135+j*24,848,135+j*24)).join('')+'<polyline points="'+(example?'213,165 327,143 451,153 571,174 695,151 844,157':'213,167 327,181 451,149 571,144 695,136 844,119')+'" stroke="'+(example?amber:brand)+'" stroke-width="2.4" fill="none"/>'
+if(menu)bar+=g(485,52,rect(1,4,290,253,'#0d162f0c',10)+rect(0,0,290,253,white,10,light)+ico(16,14,'up')+t(44,27,'导入数据',14,dark)+ico(16,49,'retry')+t(44,62,failed?'重试取数':i===0?'获取真实数据':'重新取数',14,dark)+line(14,77,276,77)+cap(16,99,'画布预览来源')+[false,true].map((ex,j)=>g(9,109+j*36,rect(0,0,272,34,ex===example?sel:white,6)+t(12,22,ex?'示例数据':'真实数据',14,dark)+(ex===example?ico(244,9,'check',deep):''))).join('')+line(14,189,276,189)+cap(16,213,'上次真实取数   '+(i===0?'暂无':stamp))+cap(16,236,'切换只影响画布预览'))
+return bar
+}
+
+(function live(){
+const q=id=>document.getElementById(id)
+let saved=false,sample=false,error=false,busy=false,stale=false,success=false,reads=0,timer,feedback,stamp='暂无'
+function render(){
+let i=busy?3:sample?2:error?saved?4:7:stale?5:success?6:saved?1:0
+q('canvas').innerHTML=panel(i,false,stamp,saved)
+q('trigger').setAttribute('aria-label','数据菜单 · '+types[i])
+q('real').ariaPressed=String(!sample)
+q('example').ariaPressed=String(sample)
+q('fetch').textContent=busy?'请稍候':error?'重试取数':saved?'重新取数':'获取真实数据'
+q('direct').textContent=q('fetch').textContent
+q('reads').textContent='模拟真实取数 '+reads+' 次'
+q('time').textContent='最近成功取数  '+stamp
+for(let id of ['example','real','fetch','direct','change'])q(id).disabled=busy
+}
+function menu(v){q('menu').hidden=!v;q('trigger').setAttribute('aria-expanded',String(v))}
+function refresh(){
+if(busy)return
+menu(false);clearTimeout(feedback);busy=true;sample=false;reads++;success=false
+let fail=q('fail').checked;q('fail').checked=false;render()
+timer=setTimeout(()=>{busy=false;error=fail;if(!fail){saved=true;stale=false;success=true;stamp='10:'+String(31+reads).padStart(2,'0');feedback=setTimeout(()=>{success=false;render()},1300)}render()},850)}
+function source(v){menu(false);sample=v;success=false;render()}
+q('trigger').onclick=()=>menu(q('menu').hidden)
+q('example').onclick=()=>source(true)
+q('real').onclick=()=>source(false)
+q('direct').onclick=q('fetch').onclick=refresh
+q('change').onclick=()=>{menu(false);stale=true;saved=sample=success=error=false;stamp='暂无';render()}
+q('reset').onclick=()=>{clearTimeout(timer);clearTimeout(feedback);menu(false);saved=sample=busy=error=stale=success=false;reads=0;stamp='暂无';q('fail').checked=false;render()}
+document.addEventListener('keydown',e=>{if(e.key==='Escape')menu(false)})
+render()
+})();</script></html>
