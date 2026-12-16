@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import html
+import json
 import re
 from typing import Any
 
@@ -9,7 +10,26 @@ def _e(value: Any) -> str:
     return html.escape(str(value), quote=True)
 
 
-def _md_table_to_html(lines: list[str]) -> str:
+def _bar_td(text: str, bar: Any) -> str:
+    if not isinstance(bar, list) or len(bar) != 4 or not isinstance(bar[3], bool):
+        return f"<td>{_e(text)}</td>"
+    zero, left, width, negative = bar
+    if any(type(n) not in (float, int) or not 0 <= n <= 100 for n in (zero, left, width)):
+        return f"<td>{_e(text)}</td>"
+    if left + width > 100.000001:
+        return f"<td>{_e(text)}</td>"
+    fill = ""
+    if width:
+        negative_class = " is-negative" if negative else ""
+        fill = f'<span aria-hidden="true" class="data-bar-fill{negative_class}" style="left:{left}%;width:{width}%"></span>'
+    return (
+        '<td class="data-bar-cell"><div class="data-bar-track">'
+        f'<span aria-hidden="true" class="data-bar-zero" style="left:{zero}%"></span>{fill}'
+        f'<span class="data-bar-value">{_e(text)}</span></div></td>'
+    )
+
+
+def _md_table_to_html(lines: list[str], bars: list | None = None) -> str:
     if len(lines) < 2:
         return ""
     headers = [h.strip() for h in lines[0].strip("|").split("|")]
@@ -37,8 +57,12 @@ def _md_table_to_html(lines: list[str]) -> str:
     html_out.append("<thead><tr>")
     html_out.append("".join(f"<th>{_e(h)}</th>" for h in headers))
     html_out.append("</tr></thead><tbody>")
-    for r in rows:
-        html_out.append("<tr>" + "".join(f"<td>{_e(c)}</td>" for c in r) + "</tr>")
+    for row_index, row in enumerate(rows):
+        layout = bars[row_index] if bars is not None and row_index < len(bars) else None
+        html_out.append("<tr>" + "".join(
+            _bar_td(c, layout[i] if isinstance(layout, list) and i < len(layout) else None)
+            for i, c in enumerate(row)
+        ) + "</tr>")
     html_out.append("</tbody></table>")
     return "".join(html_out)
 
@@ -47,6 +71,7 @@ def _md_to_html(md: str) -> str:
     lines = md.split("\n")
     out = []
     row_cell_open = False
+    bars = None
     i = 0
     while i < len(lines):
         line = lines[i]
@@ -81,6 +106,16 @@ def _md_to_html(md: str) -> str:
             row_cell_open = False
             i += 1
             continue
+        if stripped.startswith("[表格数据条] ") and i + 2 < len(lines) and all(
+            line.strip().startswith("|") for line in lines[i + 1:i + 3]
+        ):
+            try:
+                raw = json.loads(stripped[len("[表格数据条] "):])
+                bars = raw if isinstance(raw, list) else None
+            except (ValueError, RecursionError):
+                bars = None
+            i += 1
+            continue
         if stripped.startswith("|") and i + 1 < len(lines) and lines[i + 1].strip().startswith("|"):
             table_lines = []
             while i < len(lines):
@@ -96,7 +131,8 @@ def _md_to_html(md: str) -> str:
                     if table_lines:
                         table_lines[-1] = table_lines[-1].rstrip("|").rstrip() + " " + cur_s
                     i += 1
-            out.append(_md_table_to_html(table_lines))
+            out.append(_md_table_to_html(table_lines, bars))
+            bars = None
             continue
         if stripped.startswith("## "):
             out.append(f"<h3>{_e(stripped[3:])}</h3>")
