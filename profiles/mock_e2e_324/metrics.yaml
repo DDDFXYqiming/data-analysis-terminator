@@ -1,0 +1,46 @@
+# 合并与列宽验收（虚构测试）：sample_records 直接列出自导入的合成行。
+metrics:
+- id: e2e_seq
+  module: sample_records
+  scope: all
+  size: 50
+  fields: [seq, region, store, amount, mark]
+  filters:
+  - term:
+      kind: seq
+  sort:
+  - seq:
+      order: asc
+- id: e2e_break
+  module: sample_records
+  scope: all
+  size: 50
+  fields: [seq, region, store, amount]
+  filters:
+  - term:
+      kind: break
+  sort:
+  - seq:
+      order: asc
+- id: e2e_width
+  module: sample_records
+  scope: all
+  size: 50
+  fields: [store, order_date, amount, ratio, desc1, desc2]
+  filters:
+  - term:
+      kind: width
+  sort:
+  - seq:
+      order: asc
+- id: e2e_width12
+  module: sample_records
+  scope: all
+  size: 50
+  fields: [store, order_date, amount, ratio, desc1, desc2]
+  filters:
+  - term:
+      kind: width
+  sort:
+  - seq:
+      order: asc

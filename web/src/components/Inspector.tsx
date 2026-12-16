@@ -285,6 +285,8 @@ export default function Inspector({
     if ("format" in patch && !patch.format) delete next.format;
     if ("data_bar" in patch && !patch.data_bar) delete next.data_bar;
     if ("cell_mark" in patch && !patch.cell_mark) delete next.cell_mark;
+    if ("merge" in patch && !patch.merge) delete next.merge;
+    if ("width" in patch && !patch.width) delete next.width;
     onUpdate({ columns: columns.map((c, idx) => idx === i ? next : c) });
   };
   const updateSparkline = (i: number, rule: Sparkline | undefined) => {
@@ -886,6 +888,31 @@ export default function Inspector({
                     {c.threshold == null && c.data_bar == null && c.cell_mark == null &&
                       <TableSparkEditor name={columnName} fields={fields} rule={trend}
                         update={rule => updateSparkline(i, rule)} />}
+                    {!trend && (
+                      <Field label="合并同值" hint="只合并连续且同分组的相同值；勾选的合并列按从左到右作为分组层级，小计行是断点。">
+                        <Select
+                          size="small"
+                          aria-label={`合并同值 ${columnName}`}
+                          value={c.merge ? "merge" : ""}
+                          onChange={(mode: string) => updateColumn(i, { merge: mode === "merge" || undefined })}
+                          options={[
+                            { value: "", label: "逐行重复" },
+                            { value: "merge", label: "合并相邻同值" },
+                          ]}
+                        />
+                      </Field>
+                    )}
+                    <Field label="锁定宽度（厘米）" hint="留空按内容自动分配；锁定后该列不再被压缩或拉伸。">
+                      <InputNumber
+                        size="small"
+                        aria-label={`锁定宽度 ${columnName}`}
+                        min={0.8}
+                        max={20}
+                        step={0.1}
+                        value={typeof c.width === "number" ? c.width : null}
+                        onChange={(value) => updateColumn(i, { width: value ?? undefined })}
+                      />
+                    </Field>
                     <Field label="列注">
                       <Input
                         size="small"

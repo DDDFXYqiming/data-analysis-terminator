@@ -1,0 +1,101 @@
+# 合并与列宽验收（虚构测试）：#324 合并相邻同值、#329 宽表列宽。
+theme:
+  name: mock_e2e_324
+  primary_color: '#0e7490'
+  font_family: 微软雅黑
+components: []
+docx:
+  page:
+    size: A4
+    margin_cm: [2, 2, 2, 2]
+content_templates:
+  report_title: 合并与列宽验收（虚构测试）
+  sections:
+    seq:
+      blocks:
+      - type: table
+        metric: e2e_seq
+        rows: rows
+        title: 五行序列
+        columns:
+        - key: region
+          label: 区域
+          merge: true
+        - key: store
+          label: 门店
+          merge: true
+        - key: amount
+          label: 金额
+    filtered:
+      blocks:
+      - type: table
+        metric: e2e_seq
+        rows: rows
+        title: 筛掉第二行（row_filter 去掉 seq=2）
+        row_filter:
+          key: mark
+          op: contains
+          value: keep
+        columns:
+        - key: region
+          label: 区域
+          merge: true
+        - key: store
+          label: 门店
+          merge: true
+        - key: amount
+          label: 金额
+    break:
+      blocks:
+      - type: table
+        metric: e2e_break
+        rows: rows
+        title: 小计断点
+        columns:
+        - key: region
+          label: 区域
+          merge: true
+        - key: store
+          label: 门店
+          merge: true
+        - key: amount
+          label: 金额
+    w6:
+      blocks:
+      - type: table
+        metric: e2e_width
+        rows: rows
+        title: 六列
+        columns:
+        - key: store
+          label: 门店
+        - key: order_date
+          label: 日期
+        - key: amount
+          label: 实付（元）
+          width: 2.5
+        - key: ratio
+          label: 比例
+        - key: desc1
+          label: 说明一
+        - key: desc2
+          label: 说明二
+    w12:
+      blocks:
+      - type: table
+        metric: e2e_width12
+        rows: rows
+        title: 十二列锁定（每列 2 厘米）
+        columns:
+        - {key: store, label: 门店A, width: 2}
+        - {key: order_date, label: 日期A, width: 2}
+        - {key: amount, label: 金额A, width: 2}
+        - {key: ratio, label: 比例A, width: 2}
+        - {key: desc1, label: 说明A, width: 2}
+        - {key: desc2, label: 说明B, width: 2}
+        - {key: store, label: 门店B, width: 2}
+        - {key: order_date, label: 日期B, width: 2}
+        - {key: amount, label: 金额B, width: 2}
+        - {key: ratio, label: 比例B, width: 2}
+        - {key: desc1, label: 说明C, width: 2}
+        - {key: desc2, label: 说明D, width: 2}

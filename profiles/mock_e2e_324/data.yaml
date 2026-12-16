@@ -1,0 +1,30 @@
+# 合并与列宽验收（虚构测试数据）：issue #324 #329
+# 数据装载：在「档案 → 导入数据」选 profiles/_mock_assets/mock_e2e_324_202606.xlsx（合并更新）。
+adapter: excel
+es_index: mock_e2e_324
+target_month: 2026-06
+date_field: order_date
+month_field: order_month
+input_glob: '*_202606.xlsx'
+required_fields:
+- amount
+- desc1
+- desc2
+- kind
+- mark
+- order_date
+- ratio
+- region
+- seq
+- store
+field_types:
+  amount: keyword
+  desc1: text
+  desc2: text
+  kind: keyword
+  mark: keyword
+  order_date: keyword
+  ratio: keyword
+  region: keyword
+  seq: integer
+  store: keyword

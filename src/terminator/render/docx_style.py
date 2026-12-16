@@ -516,7 +516,13 @@ def _write_table(doc, block: Table, cfg: DocxConfig) -> None:
         pass
 
     aligns = list(block.align) + ["l"] * (cols - len(block.align))
-    widths = list(block.widths) if block.widths else _auto_widths(headers, rows, cfg)
+    # #329：锁定列宽优先，其余按「数值 / 日期 / 短标签 / 长说明」的宽度偏好分配；
+    # 最小宽度合计超限不再无限缩字，改为提示改布局。
+    if block.widths and len(block.widths) >= cols:
+        widths = list(block.widths)  # 保留旧表显式宽度
+        overflow_cm = max(0.0, sum(widths[:cols]) - _text_width(cfg))
+    else:
+        widths, overflow_cm = _auto_widths(headers, rows, cfg, block.lock_widths)
 
     def fill(cell_idx: int, row_obj, values: list[Any], bold: bool = False, header: bool = False) -> None:
         for i in range(cols):
@@ -558,6 +564,19 @@ def _write_table(doc, block: Table, cfg: DocxConfig) -> None:
         _zero_indent(note_para._p.get_or_add_pPr())
         note_run = note_para.add_run(_plain(block.note))
         _apply_run_font(note_run, cfg, max(cfg.table_font_size - 0.5, 7.5))
+    if overflow_cm > 0.05:
+        warn_para = doc.add_paragraph()
+        _zero_indent(warn_para._p.get_or_add_pPr())
+        warn_run = warn_para.add_run(_plain(
+            "列宽提示：本表列宽合计超出页面可用宽度约 %.1f 厘米，"
+            "已优先保住数值与日期列的完整显示，说明列按语义换行。"
+            "可选调整：减少列数、缩短长说明、缩小锁定列宽，或改横向排版后重新生成。"
+            % overflow_cm
+        ))
+        warn_run.font.bold = True
+        _apply_run_font(warn_run, cfg, max(cfg.table_font_size - 0.5, 7.5))
+    if block.merges:
+        _apply_vmerge(table, block.merges, offset)
     doc.add_paragraph()
 
 def _display_len(value: object) -> int:
@@ -591,34 +610,99 @@ def _fixed_layout(table, widths: list[float]) -> None:
             grid.append(col)
 
 
-def _auto_widths(headers: tuple, rows: tuple, cfg: DocxConfig) -> list[float]:
+def _text_width(cfg: DocxConfig) -> float:
     text_width = _page_size(cfg.page_size)[0] / 360000 - cfg.margin_cm[2] - cfg.margin_cm[3]
-    if text_width <= 0:
-        text_width = 16.0
+    return text_width if text_width > 0 else 16.0
+
+
+_NUMBER_SUFFIXES = ("%", "\uff05", "\u5143", "\u4e07\u5143", "\u4e07", "\u4eba", "\u6b21", "\u7b14", "\u5355", "\u5c0f\u65f6", "\u5206\u949f", "\u5929")
+
+
+def _number_like(value: object) -> bool:
+    text = str(value).strip().replace(",", "").replace("\uff0c", "")
+    if not text:
+        return False
+    for suffix in _NUMBER_SUFFIXES:
+        if text.endswith(suffix):
+            text = text[: -len(suffix)].strip()
+            break
+    if text.startswith("-"):
+        text = text[1:]
+    return bool(text) and text.replace(".", "", 1).isdigit() and text.count(".") <= 1
+
+
+def _date_like(value: object) -> bool:
+    text = str(value).strip()
+    if not text:
+        return False
+    for pattern in (r"^\d{4}[-/.\u5e74]\d{1,2}([-/.\u6708]\d{1,2}\u65e5?)?$", r"^\d{4}\u5e74\d{1,2}\u6708(\d{1,2}\u65e5)?$"):
+        if re.match(pattern, text):
+            return True
+    return False
+
+
+def _column_kind(header: object, values: list) -> str:
+    """#329 \uff1a\u6570\u503c / \u65e5\u671f / \u77ed\u6807\u7b7e / \u957f\u8bf4\u660e \u56db\u7c7b\u5bbd\u5ea6\u504f\u597d\uff0c\u6309\u5185\u5bb9\u5224\u5b9a\u3002"""
+    filled = [v for v in values if v.strip()]
+    header_text = str(header or "")
+    if filled:
+        numeric_hits = sum(1 for v in filled if _number_like(v))
+        if numeric_hits / len(filled) >= 0.6:
+            return "numeric"
+        date_hits = sum(1 for v in filled if _date_like(v))
+        if date_hits / len(filled) >= 0.6:
+            return "date"
+    longest = max((_display_len(v) for v in filled), default=0)
+    if longest and longest <= 6 and _display_len(header_text) <= 8:
+        return "short"
+    return "long"
+
+
+def _auto_widths(headers: tuple, rows: tuple, cfg: DocxConfig, locks: tuple = ()) -> tuple:
+    # #329\uff1a\u5148\u6263\u9875\u8fb9\u8ddd\u5f97\u5230\u53ef\u7528\u5bbd\u5ea6\uff0c\u518d\u6309\u5217\u7528\u9014\u5206\u914d\uff1b\u6570\u503c\u4e0e\u65e5\u671f\u5217\u4f18\u5148\u4fdd\u4f4f\u5b8c\u6574\u663e\u793a\uff0c
+    # \u957f\u8bf4\u660e\u5217\u8d1f\u8d23\u6362\u884c\u3002\u6700\u5c0f\u5bbd\u5ea6\u5408\u8ba1\u8d85\u9650\u65f6\u4e0d\u518d\u5168\u8868\u7f29\u5b57\uff0c\u8fd4\u56de\u6ea2\u51fa\u91cf\u7531\u8c03\u7528\u65b9\u63d0\u793a\u6539\u5e03\u5c40\u3002
+    text_width = _text_width(cfg)
     cols = len(headers) or 1
-    needs = []
-    for idx, header in enumerate(headers):
-        body = sorted(_display_len(row[idx]) for row in rows if idx < len(row))
-        p90 = body[min(len(body) - 1, int(len(body) * 0.9))] if body else 0
-        needs.append(max(_display_len(header), p90))
+    lock_list = list(locks) + [None] * max(0, cols - len(locks))
     unit = 0.19
     padding = 0.36
-    caps = [min(unit * need + padding, text_width * 0.40) for need in needs]
-    floors = [
-        min(max(unit * min(_display_len(header), 5) / 2.0 + padding, 1.05), text_width / cols)
-        for header in headers
-    ]
+    needs = []
+    floors = []
+    caps = []
+    for idx in range(cols):
+        header = headers[idx] if idx < len(headers) else ""
+        values = [str(row[idx]) if idx < len(row) else "" for row in rows]
+        kind = _column_kind(header, values)
+        body = sorted(_display_len(v) for v in values if v.strip())
+        widest = body[-1] if body else 0
+        p90 = body[min(len(body) - 1, int(len(body) * 0.9))] if body else 0
+        head_len = _display_len(header)
+        if kind in ("numeric", "date"):
+            need = max(head_len, widest)
+            floor = min(unit * max(widest, 6) + padding, text_width * 0.5)
+            cap = max(floor, unit * need + padding + 0.3)
+        elif kind == "short":
+            need = max(head_len, widest)
+            floor = min(unit * max(widest, 2) + padding, 2.2)
+            cap = max(floor, min(unit * need + padding, text_width * 0.3))
+        else:
+            need = max(head_len, p90)
+            floor = 1.5
+            cap = text_width * 0.55
+        lock = lock_list[idx] if idx < len(lock_list) else None
+        if isinstance(lock, (int, float)) and not isinstance(lock, bool) and lock > 0:
+            floor = cap = float(lock)
+        needs.append(max(need, 0.1))
+        floors.append(round(floor, 2))
+        caps.append(round(max(cap, floor), 2))
     pool = sum(needs) or 1.0
     widths = [text_width * need / pool for need in needs]
     for _ in range(12):
-        clamped = False
         for i in range(cols):
             if widths[i] > caps[i]:
                 widths[i] = caps[i]
-                clamped = True
             elif widths[i] < floors[i]:
                 widths[i] = floors[i]
-                clamped = True
         free = [i for i in range(cols) if floors[i] < widths[i] < caps[i] - 1e-6]
         remainder = text_width - sum(widths)
         if abs(remainder) < 0.01 or not free:
@@ -626,10 +710,56 @@ def _auto_widths(headers: tuple, rows: tuple, cfg: DocxConfig) -> list[float]:
         weight = sum(needs[i] for i in free) or 1.0
         for i in free:
             widths[i] += remainder * needs[i] / weight
-    if sum(widths) > 0:
-        scale = text_width / sum(widths)
-        widths = [w * scale for w in widths]
-    return [round(w, 2) for w in widths]
+    min_total = sum(floors)
+    if min_total > text_width + 1e-6:
+        return [round(w, 2) for w in floors], round(min_total - text_width, 2)
+    total = sum(widths)
+    if total > text_width + 1e-6:
+        excess = total - text_width
+        for i in range(cols):
+            if excess <= 1e-6:
+                break
+            take = min(excess, widths[i] - floors[i])
+            widths[i] -= take
+            excess -= take
+    total = sum(widths)
+    if total < text_width - 1e-6:
+        grow = [i for i in range(cols) if widths[i] < caps[i] - 1e-6]
+        room = text_width - total
+        weight = sum(needs[i] for i in grow) or 1.0
+        for i in grow:
+            add = min(room * needs[i] / weight, caps[i] - widths[i])
+            widths[i] += add
+    return [round(min(w, cap), 2) for w, cap in zip(widths, caps)], 0.0
+
+
+def _apply_vmerge(table, merges, offset: int) -> None:
+    """#324\uff1a\u6309 ((\u8d77\u59cb\u884c, \u8de8\u884c\u6570), ...) \u7ed9\u5217\u6302 w:vMerge\uff1b\u6570\u636e\u884c\u5e8f\u5373\u5408\u5e76\u533a\u6bb5\u884c\u5e8f\u3002"""
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    for col, runs in enumerate(merges):
+        if not runs:
+            continue
+        for run in runs:
+            try:
+                start, span = int(run[0]), int(run[1])
+            except (TypeError, ValueError, IndexError):
+                continue
+            if span < 2:
+                continue
+            for step in range(span):
+                row_index = offset + start + step
+                if row_index >= len(table.rows):
+                    break
+                cell = table.rows[row_index].cells[col]
+                tc_pr = cell._tc.get_or_add_tcPr()
+                for old in tc_pr.findall(qn("w:vMerge")):
+                    tc_pr.remove(old)
+                merge = OxmlElement("w:vMerge")
+                if step == 0:
+                    merge.set(qn("w:val"), "restart")
+                _pr_put(tc_pr, merge, _TCPR_ORDER)
 
 
 def _repeat_header(row) -> None:

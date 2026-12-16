@@ -10,6 +10,7 @@ import { longSeries } from "../longSeries";
 import { chartCell, chartNumber, chartRows, chartRowsKey } from "../chartData";
 import { reducedMotion, panelTime } from "../motion";
 import { tableData } from "../tableData";
+import { mergeSpans } from "../tableMerge";
 import { tableNotes } from "../tableNotes";
 import { barCell, barRange } from "../tableDataBars";
 import { directionLegend, directionRule, matchRange, rangeLegend, rangeRule, tableMark } from "../tableCellMarks";
@@ -335,6 +336,23 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
   const autoBars = columns.some((c, i) => ranges[i] && (c.data_bar as { mode: string }).mode === "auto");
   const marks = columns.map(c => c.threshold == null ? rangeRule(c.cell_mark) ?? directionRule(c.cell_mark) : null);
   const trends = columns.map(c => sparkColumn(c));
+  // #324：勾选「合并相邻同值」的列（趋势列除外）按从左到右作为分组层级算连续区段。
+  const mergeOn = columns.map((c, ci) => Boolean(c.merge) && !trends[ci]);
+  const mergeKeys = [...new Set(columns.filter((_, ci) => mergeOn[ci]).map((c) => c.key))];
+  const mergeMap = mergeKeys.length ? mergeSpans(rows, mergeKeys) : {};
+  const coveredRows = columns.map((_, ci) => {
+    if (!mergeOn[ci]) return null;
+    const spans = mergeMap[columns[ci].key] || {};
+    const covered = new Set<number>();
+    for (const start of Object.keys(spans)) {
+      const from = Number(start) + 1;
+      const to = Number(start) + spans[Number(start)];
+      for (let r = from; r < to; r += 1) covered.add(r);
+    }
+    return covered;
+  });
+  const spanOf = (ci: number, ri: number) =>
+    mergeOn[ci] ? (mergeMap[columns[ci].key] || {})[ri] : undefined;
   const sequences = trends.map(rule => rule ? rows.map(row => sparkValues(row, rule)) : []);
   const scales = trends.map((rule, i) => rule?.scale === "column" ? sparkExtent(sequences[i]) : null);
   const trendLegend = columns.flatMap((column, i) => {
@@ -385,22 +403,24 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
           {rows.map((row, ri) => (
             <tr key={ri}>
               {columns.map((c, ci) => {
+                if (coveredRows[ci]?.has(ri)) return null;
+                const mergeSpan = spanOf(ci, ri);
                 const rule = trends[ci];
                 if (rule) {
                   const seq = sequences[ci][ri];
                   const ends = sparkEnds(seq);
-                  if (!ends) return <td key={ci}>无趋势数据</td>;
+                  if (!ends) return <td key={ci} rowSpan={mergeSpan}>无趋势数据</td>;
                   const format = typeof c.format === "string" ? c.format : undefined;
                   const extent = rule.scale === "column" ? scales[ci] : sparkExtent([seq]);
                   const title = `首值 ${fmt(ends.firstValue, format)}（${rule.fields[ends.first]}）；末值 ${fmt(ends.lastValue, format)}（${rule.fields[ends.last]}）`;
-                  return <td key={ci}><TableSpark points={sparkPoints(seq, extent)} latest={fmt(ends.lastValue, format)} title={title} /></td>;
+                  return <td key={ci} rowSpan={mergeSpan}><TableSpark points={sparkPoints(seq, extent)} latest={fmt(ends.lastValue, format)} title={title} /></td>;
                 }
                 const raw = cellValue(row, c.key);
                 if (c.threshold !== undefined && c.threshold !== null) {
                   const n = thresholdValue(raw);
                   const bad = !Number.isNaN(n) && n < Number(c.threshold);
                   return (
-                    <td key={ci}>
+                    <td key={ci} rowSpan={mergeSpan}>
                       <span className={bad ? "th-bad" : "th-ok"}>
                         {bad
                           ? String(c.threshold_text ?? "异常")
@@ -414,8 +434,8 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
                 const shown = mark?.plus && !label.startsWith("+") ? `+${label}` : label;
                 const content = mark ? <>{shown}<span className={`data-mark is-${mark.tone}`}>{mark.text}</span></> : shown;
                 const cell = barCell(raw, ranges[ci]);
-                if (!cell) return <td key={ci}>{content}</td>;
-                return <td key={ci} className="data-bar-cell">
+                if (!cell) return <td key={ci} rowSpan={mergeSpan}>{content}</td>;
+                return <td key={ci} rowSpan={mergeSpan} className="data-bar-cell">
                   <div className="data-bar-track">
                     <span aria-hidden="true" className="data-bar-zero" style={{ left: `${cell.zero}%` }} />
                     {cell.width > 0 && <span aria-hidden="true" className={`data-bar-fill${cell.negative ? " is-negative" : ""}`}
