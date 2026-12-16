@@ -14,7 +14,7 @@ import { noticeText, type ChatNotice } from "./notices";
 import { ChangeDiff } from "../components/PendingChanges";
 import type { PendingChange, Receipt } from "../useDraftOps";
 import type { ChatStep } from "./state";
-import { replyStatus } from "./receipts";
+import { replyStatus, replyWarnings } from "./receipts";
 import { retryRequest } from "./task";
 import { ReferencePicker, type ScopeItem } from "./ReferencePicker";
 
@@ -94,7 +94,8 @@ const BOTTOM_THRESHOLD = 80;
 
 function ReplyMeta({ message }: { message: ChatMessage }) {
   const outcome = replyStatus(message);
-  if (!message.thinkingLevel && !message.modelFallback && !message.restarted && !outcome) return null;
+  const warnings = replyWarnings(message);
+  if (!message.thinkingLevel && !warnings.length && !outcome) return null;
   return (
     <div className="chat-msg-meta">
       {outcome && <span className="chat-msg-outcome">{outcome}</span>}
@@ -103,17 +104,9 @@ function ReplyMeta({ message }: { message: ChatMessage }) {
           {message.thinkingLevel === "off" ? "思考已关闭" : `思考档位 · ${message.thinkingLevel}`}
         </span>
       )}
-      {message.modelFallback && (
-        <span className="chat-msg-meta-tag chat-msg-meta-warn">
-          实际用 {message.model || "其他模型"}
-          {message.requestedModel ? `（请求的 ${message.requestedModel} 不可用）` : ""}
-        </span>
-      )}
-      {message.restarted && (
-        <span className="chat-msg-meta-tag chat-msg-meta-warn">
-          会话已过期，模型不记得之前的对话
-        </span>
-      )}
+      {warnings.map(text => (
+        <span key={text} className="chat-msg-meta-tag chat-msg-meta-warn">{text}</span>
+      ))}
     </div>
   );
 }

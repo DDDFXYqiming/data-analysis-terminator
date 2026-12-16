@@ -1,4 +1,4 @@
-import type { Panel } from "./useEditorSelection";
+import type { Panel } from "./selection";
 
 type PaneContext = {
   view: "editor" | "catalog";

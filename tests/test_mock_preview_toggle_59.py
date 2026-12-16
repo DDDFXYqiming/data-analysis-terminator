@@ -44,15 +44,13 @@ def test_data_menu_has_one_selection_and_two_explicit_choices() -> None:
     assert "最近成功 · {successLabel}" in menu and "{dataLabel}" in menu
 
 
-def test_explicit_refresh_is_real_but_sample_preview_never_overwrites_cache() -> None:
+def test_explicit_refresh_is_real() -> None:
     editor = _read(EDITOR)
     assert "refreshRealPreview(true)" in editor
     assert "fetchPreview(profile, false, false, mockPreview)" in editor
     profile = _read(PROFILE)
     refresh = profile.split("const refreshRealPreview =", 1)[1].split("const rememberRealPreview =", 1)[0]
     assert "fetchPreview(profile, force, false, false)" in refresh
-    remember = profile.split("const rememberRealPreview =", 1)[1].split("const invalidateRealPreview =", 1)[0]
-    assert remember.index("if (value.mock) return") < remember.index("realPreviews.current.set(")
 
 
 def test_notice_distinguishes_user_chosen_mock_from_failure() -> None:

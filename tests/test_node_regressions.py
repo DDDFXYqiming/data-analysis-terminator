@@ -7,22 +7,15 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 
 
-@pytest.mark.parametrize("target", [
-    "web/test/backup.test.mjs",
-    "web/test/chat-state.test.mjs",
-    "web/test/field-labels.test.mjs",
-    "web/test/preview-status.test.mjs",
-    "web/test/workbench-palette.test.mjs",
-    "web/test/pane-layout.test.mjs",
-    "web/test/chart-patch.test.mjs",
-    "web/test/plan-draft.test.mjs",
-    "web/test/import-mapping.test.mjs",
-    "web/test/catalog-detail.test.mjs",
-    "tools/pi-sidecar/test/turn-context.test.mjs",
-    "tools/pi-sidecar/test/tool-visibility.test.mjs",
-    "tools/pi-sidecar/test/session-notices.test.mjs",
-    "web/test/chat-reply.test.mjs",
-])
+def node_tests():
+    return [
+        path.relative_to(ROOT).as_posix()
+        for folder in ("web/test", "tools/pi-sidecar/test")
+        for path in sorted((ROOT / folder).glob("*.test.mjs"))
+    ]
+
+
+@pytest.mark.parametrize("target", node_tests())
 def test_node_regressions(target):
     node = shutil.which("node")
     if not node:

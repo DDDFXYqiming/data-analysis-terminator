@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { memo, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useMovingSelection, useSlidingSelection } from "../motion";
 import { StructureLegend } from "./StructureLegend";
 import { Dropdown } from "antd";
@@ -46,71 +46,14 @@ function move<T>(list: T[], from: number, to: number): T[] {
   return next;
 }
 
-export default function Outline({
-  manual, ledgerPending, chapters, activeSection, countBlocks, onSelect, onReorderChapters, onReorderSections,
-  onRenameNode, onDeleteChapter, onDeleteSection, onAddChapter, onAddSection, editing, onEdit,
-  outputSettings, editorTab, onEditorTab, unsaved, onOpenSettings,
-}: Props) {
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
-  const [selectedChapter, setSelectedChapter] = useState("");
-
+export default function Outline(props: Props) {
+  const { manual, ledgerPending, chapters, activeSection, countBlocks, onAddChapter,
+    editing, outputSettings, editorTab, onEditorTab, unsaved, onOpenSettings } = props;
+  const events = useRef(props);
+  useLayoutEffect(() => { events.current = props; });
+  const counts = manual ? chapters.map(ch => ch.sections.map(countBlocks)) : [];
   const panel = useRef<HTMLDivElement>(null);
-  const selection = useRef<HTMLSpanElement>(null);
   useMovingSelection(panel, ".editor-tab.active", editorTab);
-  const layoutKey = `${manual}:${JSON.stringify(collapsed)}:${chapters.map(ch =>
-    `${ch.id}:${ch.sections.map(sec => sec.id).join(",")}`).join("|")}`;
-  useSlidingSelection(panel, ".outline-section.active", activeSection, selection, layoutKey);
-
-  function title(key: string, text: string, select: () => void) {
-    if (!manual) return (
-      <button type="button" className="outline-title-text" title={text} onClick={select}
-        aria-current={key.endsWith(":" + activeSection) && key.startsWith("sec:") ? "location" : undefined}>
-        {text}
-      </button>
-    );
-    if (editing !== key) return (
-      <button type="button" className="outline-title-text" title={text} onClick={select}
-        onDoubleClick={() => onEdit(key)} onKeyDown={e => {
-          if (e.key === "F2") { e.preventDefault(); onEdit(key); }
-        }}>{text}</button>
-    );
-    return (
-      <input className="outline-rename" aria-label={key.startsWith("ch:") ? "章节名称" : "小节名称"}
-        defaultValue={text} autoFocus onFocus={e => e.target.select()}
-        onBlur={e => {
-          const next = e.target.value.trim();
-          if (next && next !== text) onRenameNode(key, next);
-          onEdit(null);
-        }}
-        onKeyDown={e => {
-          if (e.nativeEvent.isComposing) return;
-          if (e.key === "Escape") e.currentTarget.value = text;
-          if (e.key === "Enter" || e.key === "Escape") {
-            e.preventDefault();
-            e.stopPropagation();
-            e.currentTarget.blur();
-          }
-        }} />
-    );
-  }
-
-  function actions(key: string, text: string, index: number, list: { id: string }[],
-    reorder: (ids: string[]) => void, remove: () => void) {
-    const kind = key.startsWith("ch:") ? "章节" : "小节";
-    return (
-      <Dropdown trigger={["click"]} menu={{ items: [
-        { key: "rename", label: "重命名", icon: <EditOutlined />, onClick: () => onEdit(key) },
-        { key: "up", label: "上移", icon: <ArrowUpOutlined />, disabled: index === 0,
-          onClick: () => reorder(move(list, index, index - 1).map(row => row.id)) },
-        { key: "down", label: "下移", icon: <ArrowDownOutlined />, disabled: index === list.length - 1,
-          onClick: () => reorder(move(list, index, index + 1).map(row => row.id)) },
-        { type: "divider" },
-        { key: "delete", label: "删除" + kind, icon: <DeleteOutlined />, danger: true, onClick: remove },
-      ] }}>
-        <button type="button" className="outline-more" aria-label={kind + "菜单 · " + text} title="重命名、排序或删除"><MoreOutlined /></button>
-      </Dropdown>
-    );
-  }
 
   return (
     <div className="pane-outline" ref={panel}>
@@ -131,12 +74,91 @@ export default function Outline({
           </button>
         ))}
       </div>
-      <div className="outline-scroll">
+      <OutlineTree manual={manual} chapters={chapters} activeSection={activeSection}
+        editing={editing} counts={counts} events={events} />
+      <div className="outline-footer">
+        <button type="button" className="outline-settings" onClick={onOpenSettings} aria-label="系统配置">
+          <SettingOutlined />
+          <span>系统配置</span>
+        </button>
+        {manual && editorTab === "body" && outputSettings}
+      </div>
+    </div>
+  );
+}
+
+type TreeProps = Pick<Props, "manual" | "chapters" | "activeSection" | "editing"> & {
+  counts: number[][];
+  events: RefObject<Props>;
+};
+
+const OutlineTree = memo(function OutlineTree({ manual, chapters, activeSection, editing, counts, events }: TreeProps) {
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [selectedChapter, setSelectedChapter] = useState("");
+  const tree = useRef<HTMLDivElement>(null);
+  const selection = useRef<HTMLSpanElement>(null);
+  const layoutKey = `${manual}:${JSON.stringify(collapsed)}:${chapters.map(ch =>
+    `${ch.id}:${ch.sections.map(sec => sec.id).join(",")}`).join("|")}`;
+  useSlidingSelection(tree, ".outline-section.active", activeSection, selection, layoutKey);
+
+  function title(key: string, text: string, select: () => void) {
+    if (!manual) return (
+      <button type="button" className="outline-title-text" title={text} onClick={select}
+        aria-current={key.endsWith(":" + activeSection) && key.startsWith("sec:") ? "location" : undefined}>
+        {text}
+      </button>
+    );
+    if (editing !== key) return (
+      <button type="button" className="outline-title-text" title={text} onClick={select}
+        onDoubleClick={() => events.current.onEdit(key)} onKeyDown={e => {
+          if (e.key === "F2") { e.preventDefault(); events.current.onEdit(key); }
+        }}>{text}</button>
+    );
+    return (
+      <input className="outline-rename" aria-label={key.startsWith("ch:") ? "章节名称" : "小节名称"}
+        defaultValue={text} autoFocus onFocus={e => e.target.select()}
+        onBlur={e => {
+          const next = e.target.value.trim();
+          if (next && next !== text) events.current.onRenameNode(key, next);
+          events.current.onEdit(null);
+        }}
+        onKeyDown={e => {
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === "Escape") e.currentTarget.value = text;
+          if (e.key === "Enter" || e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            e.currentTarget.blur();
+          }
+        }} />
+    );
+  }
+
+  function actions(key: string, text: string, index: number, list: { id: string }[],
+    reorder: (ids: string[]) => void, remove: () => void) {
+    const kind = key.startsWith("ch:") ? "章节" : "小节";
+    return (
+      <Dropdown trigger={["click"]} menu={{ items: [
+        { key: "rename", label: "重命名", icon: <EditOutlined />, onClick: () => events.current.onEdit(key) },
+        { key: "up", label: "上移", icon: <ArrowUpOutlined />, disabled: index === 0,
+          onClick: () => reorder(move(list, index, index - 1).map(row => row.id)) },
+        { key: "down", label: "下移", icon: <ArrowDownOutlined />, disabled: index === list.length - 1,
+          onClick: () => reorder(move(list, index, index + 1).map(row => row.id)) },
+        { type: "divider" },
+        { key: "delete", label: "删除" + kind, icon: <DeleteOutlined />, danger: true, onClick: remove },
+      ] }}>
+        <button type="button" className="outline-more" aria-label={kind + "菜单 · " + text} title="重命名、排序或删除"><MoreOutlined /></button>
+      </Dropdown>
+    );
+  }
+
+  return (
+      <div className="outline-scroll" ref={tree}>
         <span ref={selection} className="outline-selection-surface selection-surface" aria-hidden="true" />
-        <SortableList disabled={!manual} ids={chapters.map(c => c.id)} onMove={(a,b) => onReorderChapters(move(chapters,a,b).map(c => c.id))}>
+        <SortableList disabled={!manual} ids={chapters.map(c => c.id)} onMove={(a,b) => events.current.onReorderChapters(move(chapters,a,b).map(c => c.id))}>
           {chapters.map((ch,i) => {
             const folded = collapsed[ch.id] && !editing?.startsWith("sec:" + ch.id + ":");
-            const reorder = (ids: string[]) => onReorderSections(ch.id, ids);
+            const reorder = (ids: string[]) => events.current.onReorderSections(ch.id, ids);
             return (
               <SortableRow className="outline-chapter" key={ch.id} id={ch.id}>
                 <div data-chapter={ch.id} className={"outline-chapter-title" + (manual && selectedChapter === ch.id ? " active" : "")}>
@@ -148,16 +170,16 @@ export default function Outline({
                   {title("ch:" + ch.id, ch.title, () => {
                     setSelectedChapter(ch.id);
                     if (folded) setCollapsed(prev => ({ ...prev, [ch.id]: false }));
-                    if (ch.sections.length) onSelect(ch.sections[0].id);
+                    if (ch.sections.length) events.current.onSelect(ch.sections[0].id);
                   })}
                   {manual && <>
                   <button type="button" className="outline-new" aria-label={"新增小节 · " + ch.title}
                     onClick={() => {
                       setCollapsed(prev => ({ ...prev, [ch.id]: false }));
                       setSelectedChapter("");
-                      onAddSection(ch.id);
+                      events.current.onAddSection(ch.id);
                     }}>＋ 小节</button>
-                  {actions("ch:" + ch.id, ch.title, i, chapters, onReorderChapters, () => onDeleteChapter(ch.id))}
+                  {actions("ch:" + ch.id, ch.title, i, chapters, ids => events.current.onReorderChapters(ids), () => events.current.onDeleteChapter(ch.id))}
                   </>}
                 </div>
                 <div className="outline-branch" inert={!!folded} aria-hidden={!!folded}>
@@ -170,10 +192,10 @@ export default function Outline({
                       <SortableRow key={sec.id} id={sec.id}
                         className={"outline-section" + (sec.id === activeSection ? " active" : "")}>
                         {manual && <SortHandle label={`小节：${sec.title}`} />}
-                        {title(key, sec.title, () => { setSelectedChapter(""); onSelect(sec.id); })}
+                        {title(key, sec.title, () => { setSelectedChapter(""); events.current.onSelect(sec.id); })}
                         {manual && <>
-                        <span className="outline-blocks">{countBlocks(sec)} 块</span>
-                        {actions(key, sec.title, j, ch.sections, reorder, () => onDeleteSection(ch.id, sec.id))}
+                        <span className="outline-blocks">{counts[i][j]} 块</span>
+                        {actions(key, sec.title, j, ch.sections, reorder, () => events.current.onDeleteSection(ch.id, sec.id))}
                         </>}
                       </SortableRow>
                     );
@@ -186,13 +208,7 @@ export default function Outline({
           })}
         </SortableList>
       </div>
-      <div className="outline-footer">
-        <button type="button" className="outline-settings" onClick={onOpenSettings} aria-label="系统配置">
-          <SettingOutlined />
-          <span>系统配置</span>
-        </button>
-        {manual && editorTab === "body" && outputSettings}
-      </div>
-    </div>
   );
-}
+}, (a, b) => a.chapters === b.chapters && a.manual === b.manual && a.events === b.events
+  && a.activeSection === b.activeSection && a.editing === b.editing
+  && a.counts.every((row, i) => row.every((n, j) => n === b.counts[i][j])));

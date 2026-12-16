@@ -69,3 +69,13 @@ export function replyStatus(message: ChatMessage) {
   if (steps.some(step => step.state === "failed")) return "工具未成功 · 未提交提案";
   return "仅查询 · 未提交提案";
 }
+
+export function replyWarnings(message: ChatMessage) {
+  const warnings: string[] = [];
+  if (message.modelFallback) {
+    const reason = message.requestedModel ? `（请求的 ${message.requestedModel} 不可用）` : "";
+    warnings.push(`实际用 ${message.model || "其他模型"}${reason}`);
+  }
+  if (message.restarted) warnings.push("会话已过期，模型不记得之前的对话");
+  return warnings;
+}

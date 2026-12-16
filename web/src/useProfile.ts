@@ -3,7 +3,9 @@ import { message } from "antd";
 import { fetchEditorContext, fetchOpeningPreview, fetchPreview, fetchProfiles, type ProfileDetail } from "./api";
 import type { ProfileMeta, ReportPreview } from "./types";
 import type { FieldDef } from "./components/FieldsTab";
-import { keepBlockIds, type useEditorSelection } from "./useEditorSelection";
+import { keepBlockIds } from "./selection";
+import type { useEditorSelection } from "./useEditorSelection";
+import { forgetRealPreview, loadRealPreviews, storeRealPreview } from "./previewStorage";
 import type { PreviewMode } from "./previewStatus";
 
 type ProfileData = Pick<ProfileDetail, "parts" | "fields" | "groupFields" | "dataset">;
@@ -23,32 +25,6 @@ export type PreviewRefreshResult = {
   error?: string;
   lastSuccessAt?: string;
 };
-
-type RealPreviewCache = {
-  data: ReportPreview;
-  lastSuccessAt: string;
-  stale: boolean;
-};
-
-const REAL_PREVIEW_CACHE_KEY = "dat.realPreviewCache.v1";
-
-function loadRealPreviews() {
-  try {
-    const raw = sessionStorage.getItem(REAL_PREVIEW_CACHE_KEY);
-    const values = raw ? JSON.parse(raw) as [string, RealPreviewCache][] : [];
-    return new Map(values.filter(([, value]) => Boolean(value?.data?.chapters)));
-  } catch {
-    return new Map<string, RealPreviewCache>();
-  }
-}
-
-function saveRealPreviews(cache: Map<string, RealPreviewCache>) {
-  try {
-    const entries = [...cache.entries()].slice(-3);
-    sessionStorage.setItem(REAL_PREVIEW_CACHE_KEY, JSON.stringify(entries));
-  } catch {
-  }
-}
 
 function poolFields(full: ProfileData | null): PoolField[] {
   const data = full?.parts.data as { required_fields?: unknown; field_types?: unknown } | null | undefined;
@@ -178,7 +154,7 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
   const [mockPreview, setMockPreviewState] = useState<boolean>(() => {
     try { return localStorage.getItem("dat.mockPreview") === "1"; } catch { return false; }
   });
-  const realPreviews = useRef<Map<string, RealPreviewCache>>(loadRealPreviews());
+  const [realPreviews] = useState(loadRealPreviews);
   const previewRequest = useRef(0);
   const [previewMode, setPreviewMode] = useState<PreviewMode>("structure");
   const [previewError, setPreviewError] = useState<string | null>(null);
@@ -207,7 +183,9 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
       if (state.preview) return;
       select({ type: "profile", first: preview.chapters.flatMap(c => c.sections)[0]?.id ?? "" });
     };
-    const cached = realPreviews.current.get(profile);
+    const cached = realPreviews.get(profile);
+    setLastRealSuccessAt(cached?.lastSuccessAt ?? null);
+    setPreviewStale(cached?.stale ?? false);
     setPreviewError(null);
     const load = async () => {
       const data = await fetchOpeningPreview(profile, mockPreview);
@@ -216,8 +194,7 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
         && cached.data.dataset?.datasetId === data.dataset?.datasetId
         && cached.data.dataset?.version === data.dataset?.version;
       if (cached && !compatible) {
-        realPreviews.current.delete(profile);
-        saveRealPreviews(realPreviews.current);
+        forgetRealPreview(realPreviews, profile);
       }
       const restore = !mockPreview && compatible;
       const preview = restore ? cached.data : data;
@@ -250,8 +227,7 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
       if (!fresh.mock) {
         keepBlockIds(state.preview, fresh);
         const lastSuccessAt = new Date().toISOString();
-        realPreviews.current.set(profile, { data: fresh, lastSuccessAt, stale: false });
-        saveRealPreviews(realPreviews.current);
+        storeRealPreview(realPreviews, profile, { data: fresh, lastSuccessAt, stale: false });
         dispatch({ type: "loadError", message: null });
         dispatch({ type: "preview", value: fresh });
         setPreviewMode("real");
@@ -264,7 +240,7 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
         return { ok: true, kind: "real", preview: fresh, lastSuccessAt };
       }
       const error = fresh.mock_reason || "真实取数失败，当前显示示例数据";
-      const cached = realPreviews.current.get(profile);
+      const cached = realPreviews.get(profile);
       if (cached) {
         dispatch({ type: "loadError", message: null });
         if (!mockPreview) dispatch({ type: "preview", value: cached.data });
@@ -287,7 +263,7 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
     } catch (e) {
       const error = e instanceof Error ? e.message : String(e);
       if (profile === currentProfile.current && requestId === previewRequest.current) {
-        const cached = realPreviews.current.get(profile);
+        const cached = realPreviews.get(profile);
         setPreviewError(error);
         if (!mockPreview && cached) {
           dispatch({ type: "loadError", message: null });
@@ -308,8 +284,7 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
   const rememberRealPreview = (value: ReportPreview) => {
     if (value.mock) return;
     const lastSuccessAt = new Date().toISOString();
-    realPreviews.current.set(profile, { data: value, lastSuccessAt, stale: false });
-    saveRealPreviews(realPreviews.current);
+    storeRealPreview(realPreviews, profile, { data: value, lastSuccessAt, stale: false });
     setPreviewMode("real");
     setPreviewError(null);
     setPreviewStale(false);
@@ -317,10 +292,9 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
   };
 
   const invalidateRealPreview = () => {
-    const cached = realPreviews.current.get(profile);
+    const cached = realPreviews.get(profile);
     if (cached) {
-      realPreviews.current.set(profile, { ...cached, stale: true });
-      saveRealPreviews(realPreviews.current);
+      storeRealPreview(realPreviews, profile, { ...cached, stale: true });
       setLastRealSuccessAt(cached.lastSuccessAt);
     }
     setPreviewError(null);
