@@ -12,8 +12,9 @@ type Item = { id:string; role:string; recipient:string; recipientPath:string[]; 
   problems:string[]; fileNames?:{name:string;format:string}[]; blocks:{ id:string; label:string; kind:string; headers:string[]; rows:string[][]; rowCount?:number; values:number[] }[] };
 type Review = { entries: Item[]; count:number; recipientCount:number; fileCount:number; blockers:number; message?:string; token?:string; version?:number; period?:string;
   basis?:Record<string,{field:string;op:string;value?:unknown}[]> };
-type Filed = {name:string;format:string;recipient:string;role:string};
-type Result = { batch:string; version:number; period:string; entries:{id:string;status:string;recipient?:string;role?:string;reason?:string}[]; files:Filed[] };
+type Filed = {name:string;format:string;recipient:string;role:string;available?:boolean};
+type Result = { batch:string; version:number; period:string; createdAt?:string; limited?:boolean; selection?:Picks; basis?:Review["basis"]; entries:{id:string;status:string;recipient?:string;role?:string;reason?:string}[]; files:Filed[] };
+type HistoryRow = {batch:string;period:string;version:number;createdAt:string;count:number;files:number;limited:boolean};
 type PackagePlan = { token:string; label:string; count:number; files:string[]; excluded:{id:string;label:string;format?:string;reason:string}[]; tooLarge:boolean };
 type Picks = { roles:string[]; scope:string[]; blocks:Record<string,string[]>; tone:Record<string,string>; formats:Record<string,string[]>; names:Record<string,string>; display:Record<string,string> };
 
@@ -58,7 +59,41 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
   const [packAttempt,setPackAttempt]=useState(0);
   const [packagePlan,setPackagePlan]=useState<PackagePlan>();
   const [packError,setPackError]=useState("");
-  const batchPath=result ? path+"/"+result.batch : "";
+  const [history,setHistory]=useState<{items:HistoryRow[];more:boolean}>();
+  const [historyOpen,setHistoryOpen]=useState(false);
+  const [past,setPast]=useState<Result>();
+  const [historyError,setHistoryError]=useState("");
+  const [historySearch,setHistorySearch]=useState("");
+  const [historyOrg,setHistoryOrg]=useState("");
+  const [historyPage,setHistoryPage]=useState(0);
+  const [pickedBatch,setPickedBatch]=useState("");
+  const [historyAttempt,setHistoryAttempt]=useState(0);
+  const shown=past??result;
+  const batchPath=shown ? path+"/"+shown.batch : "";
+  useEffect(()=>{
+    if(!historyOpen)return;
+    setHistory(undefined);setHistoryError("");
+    let live=true;
+    const params=new URLSearchParams({period:historySearch,organization:historyOrg,offset:String(historyPage*20)});
+    const timer=setTimeout(()=>query<{items:HistoryRow[];more:boolean}>(path+"/history?"+params)
+      .then(d=>live&&setHistory(d)).catch(e=>live&&setHistoryError(humanError(e))),175);
+    return ()=>{live=false;clearTimeout(timer)};
+  },[path,historyOpen,historySearch,historyOrg,historyPage,historyAttempt]);
+  useEffect(()=>{
+    if(!pickedBatch)return;
+    setHistoryError("");
+    let live=true;
+    query<Result>(path+"/history/"+pickedBatch).then(d=>{if(live){setPast(d);setHistoryOpen(false);setPickedBatch("");}})
+      .catch(e=>{if(live){setHistoryError(humanError(e));setPickedBatch("");}});
+    return ()=>{live=false};
+  },[path,pickedBatch]);
+  const newBatch=(from?:Picks)=>{
+    if(from&&options){
+      const allowed=new Set(options.recipients.map(r=>r.id)),roles=new Set(options.roles.map(r=>r.id));
+      setChoices({...from,scope:from.scope.filter(x=>allowed.has(x)),roles:from.roles.filter(x=>roles.has(x))});
+    }
+    setPast(undefined);setResult(undefined);setReview(undefined);setError("");setAttempt(x=>x+1);
+  };
   const actualUrl=batchPath&&file?batchPath+"/files/"+encodeURIComponent(file.name):"";
   useEffect(()=>{
     setCollectError("");setFileHtml("");
@@ -79,9 +114,9 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
     return ()=>{live=false};
   },[batchPath,packing,packOrg,packAttempt]);
   const downloadPackage=async()=>{
-    if(!packagePlan||!result||collecting)return;
+    if(!packagePlan||!shown||collecting)return;
     setCollecting(true);setPackError("");
-    try {await saveFile(batchPath+"/package",result.period+"-"+packagePlan.label+"-"+result.batch.slice(0,8)+".zip",
+    try {await saveFile(batchPath+"/package",shown.period+"-"+packagePlan.label+"-"+shown.batch.slice(0,8)+".zip",
       {token:packagePlan.token,organization:packOrg||null});}
     catch(e){setPackError(humanError(e));setPackagePlan(undefined);}
     finally{setCollecting(false);}
@@ -132,18 +167,42 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
   return <Modal title="批量报告工作区" width={1040} open onCancel={submitting?undefined:onClose} closable={!submitting}
     footer={[
       <Button key="back" onClick={onClose} disabled={submitting}>返回当前报告</Button>,
-      <Button key="apply" type="primary" disabled={!current?.token||!!current?.blockers||working||dirty||!!result}
+      <Button key="apply" type="primary" disabled={!current?.token||!!current?.blockers||working||dirty||!!shown}
         loading={submitting} onClick={()=>setShowConfirm(true)}>确认生成 {current?.count??0} 份</Button>,
     ]}>
     <h3>{options?.title??profile}</h3>
     <p>{options?.period??"读取期间…"} · {options?.ready ? "本地数据 v"+options.version+" 已就绪":"待就绪"}</p>
     {dirty&&<Alert type="warning" showIcon title="当前有未保存的编辑" description="批量报告只使用已保存方案。先返回当前报告保存，草稿不会被清空。"/>}
     {options?.reason&&<Alert type="info" title={options.reason} showIcon/>}
+    <Space wrap>
+      <Button onClick={()=>{setPickedBatch("");setHistoryOpen(true)}} disabled={submitting}>批次历史</Button>
+      {shown&&options?.ready&&<Button onClick={()=>newBatch(past?.selection)}>新建批次</Button>}
+      {past&&<Button onClick={()=>setPast(undefined)}>返回当前清单</Button>}
+    </Space>
+    <Modal title="批次历史" open={historyOpen} onCancel={()=>{setHistoryOpen(false);setPickedBatch("")}}
+      footer={<Space>
+        <Button disabled={!historyPage} onClick={()=>setHistoryPage(x=>x-1)}>上一页</Button>
+        <Button disabled={!history?.more} onClick={()=>setHistoryPage(x=>x+1)}>下一页</Button>
+        <Button onClick={()=>{setHistoryOpen(false);setPickedBatch("")}}>返回当前清单</Button>
+      </Space>}>
+      <Space wrap>
+        <Input aria-label="按期间筛选" placeholder="按期间筛选" value={historySearch} allowClear
+          onChange={e=>{setHistoryPage(0);setHistorySearch(e.target.value)}}/>
+        <Select aria-label="按组织筛选历史" value={historyOrg} onChange={v=>{setHistoryPage(0);setHistoryOrg(v)}} style={{minWidth:160}}
+          options={[{value:"",label:"所有获准组织"},...(options?.recipients??[]).map(r=>({value:r.id,label:r.label}))]}/>
+      </Space>
+      {historyError?<><Alert type="warning" title={historyError}/><Button onClick={()=>setHistoryAttempt(x=>x+1)}>刷新历史</Button></>
+        :history ? <ul aria-label="历史批次列表">{!history.items.length&&<li>没有匹配且仍可访问的批次</li>}
+            {history.items.map(row=><li key={row.batch}><Button type="link" loading={pickedBatch===row.batch} onClick={()=>setPickedBatch(row.batch)}>
+              {row.period} · 数据 v{row.version} · {row.batch.slice(0,8)}
+            </Button><span>{new Date(row.createdAt).toLocaleString()} · {row.count} 份 · {row.files} 个可取文件{row.limited?" · 按当前权限筛选":""}</span></li>)}</ul>
+          :<p>读取本地批次记录…</p>}
+    </Modal>
     {error&&<Alert type="error" title={error} showIcon/>}
       {(!options?.ready || error)&&<Button onClick={()=>{setOptions(undefined);setMetadataAttempt(x=>x+1)}} disabled={submitting}>重新检查</Button>}
-    {options?.ready&&!result&&<Button type="link" disabled={working||submitting||dirty}
+    {options?.ready&&!shown&&<Button type="link" disabled={working||submitting||dirty}
       onClick={()=>{setReview(undefined);setAttempt(x=>x+1)}}>重新核对范围</Button>}
-    {options?.ready&&!result&&<div style={{display:"grid",gridTemplateColumns:"minmax(280px, 1.2fr) minmax(250px, 1fr)",gap:24}}>
+    {options?.ready&&!shown&&<div style={{display:"grid",gridTemplateColumns:"minmax(280px, 1.2fr) minmax(250px, 1fr)",gap:24}}>
       <section aria-label="生成清单">
         <h4>生成清单</h4>
         <p role="status">{working?"核对范围和真实数据…":current ?
@@ -238,14 +297,20 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
           `${t.field} ${t.op}${t.value===undefined?"":" "+JSON.stringify(t.value)}`).join("；")}</p>)}
       </details>
     </Modal>
-    {result&&<section aria-label="完成的批量文件">
-      <Alert type={result.entries.some(e=>e.status!=="done")?"warning":"success"}
-        title={`已生成 ${result.files.length} 个文件，未发送`} showIcon/>
-      <p>{result.period} · 已锁定数据版本 v{result.version}</p>
-      {result.entries.filter(x=>x.status!=="done").map(e=><p key={e.id} role="alert">{e.role ? e.role+" · " : ""}{e.recipient??e.id} · {e.reason}</p>)}
+    {shown&&<section aria-label="完成的批量文件">
+      <Alert type={shown.entries.some(e=>e.status!=="done")?"warning":"success"}
+        title={`已生成 ${shown.files.length} 个文件，未发送`} showIcon/>
+      <p>{shown.period} · 已锁定数据版本 v{shown.version}</p>
+      {past&&<><p>历史批次 {past.batch.slice(0,8)} · {past.createdAt&&new Date(past.createdAt).toLocaleString()} · 只读</p>
+        {past.limited&&<Alert type="info" title="仅显示当前仍有权访问的条目；完整旧规则或选择不可用"/>}</>}
+      {Object.keys(shown.basis??{}).length>0&&<details><summary>查看本批使用的规则</summary>
+        {Object.entries(shown.basis??{}).map(([mid,terms])=><p key={mid}>{mid}：{terms.map(t=>
+          `${t.field} ${t.op}${t.value===undefined?"":" "+JSON.stringify(t.value)}`).join("；")}</p>)}</details>}
+      {shown.entries.filter(x=>x.status!=="done").map(e=><p key={e.id} role="alert">{e.role ? e.role+" · " : ""}{e.recipient??e.id} · {e.reason}</p>)}
       <Button onClick={()=>{setPackOrg("");setPacking(true)}}>打包已完成</Button>
-      <ul>{result.files.map(f=><li key={f.name}>
-        <a download href={path+"/"+result.batch+"/files/"+encodeURIComponent(f.name)}>{f.role} · {f.recipient} · {formats[f.format]}</a>
+      <ul>{shown.files.map(f=><li key={f.name}>
+        {f.available===false?<span>{f.role} · {f.recipient} · {formats[f.format]} · 原件缺失</span>
+        :<a download href={path+"/"+shown.batch+"/files/"+encodeURIComponent(f.name)}>{f.role} · {f.recipient} · {formats[f.format]}</a>}
         <Button type="link" aria-label={`查看成品：${f.role} · ${f.recipient} · ${formats[f.format]}`}
           onClick={()=>{setFileHtml("");setCollectError("");setFile(f)}}>查看成品</Button>
       </li>)}</ul>
@@ -257,8 +322,8 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
           try{await saveFile(actualUrl,file.name)}catch(e){setFileHtml("");setCollectError(humanError(e))}
           finally{setCollecting(false)}
         }}>下载本份文件</Button></Space>}>
-      {file&&<><p>{result?.period} · 数据 v{result?.version} · {file.role} · {file.recipient} · {formats[file.format]}</p>
-        <p>{file.name} · 批次 {result?.batch.slice(0,8)}</p>
+      {file&&<><p>{shown?.period} · 数据 v{shown?.version} · {file.role} · {file.recipient} · {formats[file.format]}</p>
+        <p>{file.name} · 批次 {shown?.batch.slice(0,8)}</p>
         {collectError?<Alert type="warning" title={collectError} showIcon/>
           :file.format==="docx"?<Suspense fallback={<p>读取真实 Word…</p>}><DocxArtifact key={actualUrl} sourceUrl={actualUrl+"?view=true"}/></Suspense>
           :fileHtml?<iframe key={actualUrl} title={formats[file.format]+" 成品"} sandbox="" srcDoc={fileHtml}
