@@ -1,6 +1,6 @@
 # DAT 报告服务接入规范
 
-**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.30　｜　适用版本 v1.6.178　｜　2026-12-16　｜　[下载 Word 版](integration.docx)
+**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.31　｜　适用版本 v1.6.184　｜　2026-12-16　｜　[下载 Word 版](integration.docx)
 
 ## 文档变更记录
 
@@ -37,6 +37,7 @@
 | 29 | 补充 AI 工具阶段、台账草稿快照、回执范围与短引用校验，不新增 HTTP 操作 | V1.28 | 2026-12-16 | DAT 项目组 |
 | 30 | 新增本地文件分析、数据版本与通用聚合参数，沿用原有 HTTP 操作 | V1.29 | 2026-12-16 | DAT 项目组 |
 | 31 | 报告和 AI 对话共用模型设置，增加可用模型列表与双路连接测试 | V1.30 | 2026-12-16 | DAT 项目组 |
+| 32 | 通用聚合增加有效率、条件统计、组合去重、分位数、离散程度及加权均值 | V1.31 | 2026-12-16 | DAT 项目组 |
 
 **目录**　[1 概述](#1-概述) · [2 接入流程](#2-接入流程) · [3 报告交付](#3-报告交付) · [4 数据和档案](#4-数据和档案) · [5 指标和台账](#5-指标和台账) · [6 对话](#6-对话) · [7 运维接口](#7-运维接口) · [8 异常处理与验收](#8-异常处理与验收)
 
@@ -573,6 +574,14 @@ curl -fsS -F 'file=@sales.xlsx' \
 `execution` 说明执行条件。`portable` 为通用计算，`derived` 可复用满足条件的上游结果，`elasticsearch` 需要 ES。支持范围由服务端按当前档案核对。引擎不兼容、字段缺失、分页未完成时显示原因，勿自动换源。
 
 试跑 `aggregate` 的 `metric` 示例为 `{"id":"sales","module":"aggregate","dimensions":[{"key":"area","field":"region"}],"measures":[{"key":"n","op":"sum","field":"orders","precision":2}]}`。维度可设 `grain`，支持日、周、月、季、年。`count` 不带字段统计行数，带字段统计非空数。`sum`、`avg` 按有效数值计算，`distinct` 精确去重。
+
+同一指标最多 24 个度量。各项可带 `where` 条件数组，与全局筛选同时生效，仅限制本项。例：`{"key":"paid","op":"sum","field":"amount","where":[{"field":"status","op":"eq","value":"已付"}]}`。扩展统计按结果行返回各项 `matchedCounts`（条件命中数）与 `sampleCounts`（有效数），无分组时还可引用 `values.paid`。
+
+`present`、`missing` 和 `valid_pct` 按行统计非空、空值和百分数，零值有效，无基数返回 null。`min`、`max`、`percentile` 使用数值字段，分位点 `percentile` 取 0 至 100，按 (N−1) × P/100 线性插值。`var_pop`、`stddev_pop` 使用总体口径，`var_samp`、`stddev_samp` 使用样本口径，不足两项时后者返回 null。
+
+组合键用 `keys` 指定 1 至 6 列，任一列为空或空白则排除。`key_count`、`key_missing`、`key_distinct`、`duplicate_groups` 分别返回有效行、排除行、唯一键和重复键组数。`extra_rows` 每组扣除首行，`duplicate_rows` 包含重复组全部行。`extra_pct`、`duplicate_pct` 均以有效行为分母，返回百分数。
+
+`weighted_sum`、`weight_total`、`weighted_avg`、`pair_missing` 使用 `field` 和 `weight`，仅成对有效时累计乘积和、权重和及加权均值，并另计排除行。负权重报错，权重和为零时均值为 null。
 
 `dataset` 仅接受 `current`。`filters` 与档案允许范围取交集，`period` 含起点、排除终点。先按 `sort` 排序再应用 `limit`。`data.items` 为结果行，`total` 为命中行数，`groups` 为截断前组数。核对 `columns`、`units`、`precision`、`sampleCounts`、`engine` 和 `version`。`complete=false` 或 `approximate=true` 时不能用作完整派生输入。
 

@@ -185,6 +185,7 @@ metrics:
 - 统一结果带 `engine`、`dataset`、`version`、`columns`、`labels` 和 `filtered`。本地另含 `datasetId`。ES 的 `version` 为空，执行快照只在本次通用指标运行中有效。数据源与行级约束由方案控制，接口不能用指标参数更改它们。历史 ES 方案仍用原来的 msearch、独立搜索、scroll 和派生顺序。
 - [DuckDB](../src/terminator/analysis/portable/duckdb.py) 只读本次固定的数据文件，外部文件和扩展自动加载均关闭。数值最多 26 位整数和 12 位小数，输入日期时间支持到毫秒。每次保存完整本地版本会使用额外磁盘空间。仅在同机、支持文件锁的本地文件系统使用。共享同一数据集的配置只读，更新由首个写入档案发起。备份和迁移需要同时保留档案与数据目录。
 - [Elasticsearch](../src/terminator/analysis/portable/elasticsearch.py) 使用单索引的时间点快照（PIT）。先核对映射、匹配总数和字段单值性，再用 composite 遍历维度与度量的组合键。每个非空值桶贡献一次精确去重，求和与均值按桶内记录数加权。文本使用未归一化的 keyword，数值使用 double 或兼容整数，日期使用 date。数值以引擎实际保存的值为准。禁止把估算的 cardinality 或部分分桶当成精确结果。每字段最多 100 万组合键、每指标最多 10 万组，分页预算 120 秒。超限、分片错误、超时或分页不完整均停止返回统计值。
+- 扩展度量由两端按维度和所需字段联合分桶，再用 [statistics.py](../src/terminator/analysis/portable/statistics.py) 按频次计算。每条查询最多 100 万个组合桶。先执行方案与指标筛选，再执行度量自身的 `where`。仅检查字段存在性时 ES 可按文档有无索引值统计多值字段。组合去重、分位数、方差和加权统计必须在目标粒度重算，不能累加分组结果。
 - [纯派生检查](../src/terminator/analysis/portable/derived.py)验证上游完整性、列和粒度。例如将两份按 `group` 分组、`count` 计行且区间不同的通用指标，传给 `period_decomposition` 的 `inputs.before` 和 `inputs.after`。两期各读一次，派生本身不再取数。`target_attainment`、`direct_standardization` 和 `region_flags` 只支持符合其输入形状的完整结果。接入新的派生时在同一处声明约束，缺少上游或不支持的参数必须报错。
 
 ### 原有接口与渲染扩展

@@ -35,7 +35,7 @@ export const descriptions: Record<string, string> = {
   classified_distribution: "按分类规则统计分布",
   configurable_daily_overall: "按配置汇总每日概况",
   configurable_ranked_group: "按指定分组生成排名",
-  aggregate: "按字段或时间分组，统计记录数、求和、均值与精确去重数",
+  aggregate: "按字段或时间分组，计算有效率、条件统计、重复率、分位数、离散程度和加权均值",
   count_total: "统计记录总数",
   daily_anomaly_warning: "检查每日异常并生成预警",
   daily_top_problems: "列出当日高频问题",
@@ -162,7 +162,10 @@ function aggregateColumns(definition: BlockData | undefined) {
 
 export function aggregateTitle(definition: BlockData | undefined) {
   const fields = aggregateColumns(definition);
-  return fields && fields.measures.length === 1 ? fields.measures[0].label : undefined;
+  if (!fields) return;
+  if (fields.measures.length === 1) return fields.measures[0].label;
+  const names = fields.measures.map(m => m.label || m.key);
+  return names.slice(0, 2).join("、") + (names.length > 2 ? `等 ${names.length} 项` : "");
 }
 
 export function initialConfig(type: string, data: BlockData | null, definition?: BlockData): Block["config"] {
@@ -174,7 +177,9 @@ export function initialConfig(type: string, data: BlockData | null, definition?:
       const columns = [...dimensions, ...measures].map(field => ({
         key: field.key,
         label: (field.label || field.key) + (field.unit ? `（${field.unit}）` : ""),
-        ...(field.op === "count" || field.op === "distinct" ? { format: "int" } : {}),
+        ...(field.op?.endsWith("_pct") ? { format: "percent" } :
+          field.op && ["count", "distinct", "present", "missing", "key_count", "key_missing", "key_distinct",
+            "duplicate_groups", "duplicate_rows", "extra_rows", "pair_missing"].includes(field.op) ? { format: "int" } : {}),
       }));
       return { title, rows: "items", columns };
     }

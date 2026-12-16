@@ -5,7 +5,7 @@ from datetime import date, timedelta
 from decimal import Decimal, localcontext, ROUND_HALF_UP
 from typing import Any
 
-from terminator.analysis.portable.definition import AnalysisSpec, Condition, literal, offset_minutes
+from terminator.analysis.portable.definition import INTEGER_OPS, AnalysisSpec, Condition, literal, offset_minutes
 
 MAX_GROUPS = 100_000
 MAX_COMPOSITE_KEYS = 1_000_000
@@ -99,7 +99,7 @@ def finish(
         ctx.prec = 50
         for row in result:
             for m in spec.measures:
-                if m.op in ("sum", "avg") and row[m.key] is not None:
+                if m.op not in INTEGER_OPS and row[m.key] is not None:
                     rounded = Decimal(row[m.key]).quantize(Decimal(1).scaleb(-m.precision), rounding=ROUND_HALF_UP)
                     if Decimal(str(float(rounded))) != rounded:
                         raise ValueError(f"度量 {m.key} 超出可精确显示范围，请换算单位")
@@ -107,15 +107,15 @@ def finish(
     samples = [row.pop("_samples", {}) for row in result]
     return {
         "id": metric_id,
-        "sampleCounts": {m.key: [s[m.key] for s in samples] for m in spec.measures if m.op in {"avg", "sum"}},
+        "sampleCounts": {m.key: [s.get(m.key, 0) for s in samples] for m in spec.measures if m.op in {"avg", "sum"} or any(m.key in s for s in samples)},
         "items": result,
         "dataset": spec.dataset,
         "columns": [
             {"key": d.key, "type": "string" if d.grain else query.types[d.field], "nullable": True}
             for d in spec.dimensions
         ] + [
-            {"key": m.key, "type": "integer" if m.op in {"count", "distinct"} else "number",
-             "nullable": m.op in {"sum", "avg"}}
+            {"key": m.key, "type": "integer" if m.op in INTEGER_OPS else "number",
+             "nullable": m.op not in INTEGER_OPS}
             for m in spec.measures
         ],
         "total": total,

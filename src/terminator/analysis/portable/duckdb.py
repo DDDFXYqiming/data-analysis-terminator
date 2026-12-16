@@ -6,6 +6,8 @@ from typing import Any
 
 from terminator.analysis.portable.definition import bucket_name, offset_minutes
 from terminator.analysis.portable.query import MAX_GROUPS, Query, finish
+from .statistics import columns, compute, extended
+from .query import MAX_COMPOSITE_KEYS
 from terminator.data.dataset import Snapshot, connect
 
 _OPERATORS = {"eq": "=", "ne": "<>", "gt": ">", "gte": ">=", "lt": "<", "lte": "<="}
@@ -25,8 +27,11 @@ def _statement(query: Query, snap: Snapshot) -> tuple[str, list]:
                 expression += f" + INTERVAL ({offset_minutes(query.timezone)}) MINUTE"
             expression = f"date_trunc('{dimension.grain}', {expression})"
         select.append(expression)
+    grouped = extended(query)
+    if grouped:
+        select.extend(names[name] for name in columns(query))
     select.append("count(*)")
-    for measure in query.spec.measures:
+    for measure in [] if grouped else query.spec.measures:
         field = names[measure.field] if measure.field else "*"
         if measure.op == "distinct":
             select.append(f"count(DISTINCT {field})")
@@ -47,6 +52,8 @@ def _statement(query: Query, snap: Snapshot) -> tuple[str, list]:
     sql = f"SELECT {', '.join(select)} FROM records"
     if filters:
         sql += " WHERE " + " AND ".join(filters)
+    if grouped:
+        return f"{sql} GROUP BY ALL LIMIT {MAX_COMPOSITE_KEYS + 1}", params
     if query.spec.dimensions:
         sql += " GROUP BY " + ", ".join(str(i + 1) for i in range(len(query.spec.dimensions)))
     return f"{sql} LIMIT {MAX_GROUPS + 1}", params
@@ -55,7 +62,20 @@ def _statement(query: Query, snap: Snapshot) -> tuple[str, list]:
 def execute(query: Query, metric_id: str, snap: Snapshot) -> dict[str, Any]:
     sql, params = _statement(query, snap)
     with closing(connect(snap.path)) as conn:
-        values = conn.execute(sql, params).fetchall()
+        cursor = conn.execute(sql, params)
+        if extended(query):
+            def source():
+                dimensions = query.spec.dimensions
+                while batch := cursor.fetchmany(4096):
+                    for parts in batch:
+                        group = tuple(bucket_name(v, d.grain) if d.grain and v is not None else v
+                                      for d, v in zip(dimensions, parts))
+                        yield group, parts[len(dimensions):-1], parts[-1]
+
+            result = compute(query, metric_id, source(), "duckdb", snap.version)
+            result["datasetId"] = snap.dataset
+            return result
+        values = cursor.fetchall()
     rows = []
     total = 0
     with localcontext() as ctx:

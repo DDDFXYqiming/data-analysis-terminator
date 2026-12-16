@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, localcontext
 from typing import Any
 
 from terminator.analysis.portable.definition import DATES, bucket_name, decimal_value, offset_minutes
-from terminator.analysis.portable.query import MAX_COMPOSITE_KEYS, MAX_GROUPS, Query, finish
+from terminator.analysis.portable.query import MAX_COMPOSITE_KEYS, MAX_GROUPS, Predicate, Query, finish
+from .statistics import columns, compute, extended, presence_only
 from terminator.data.es_client import IncompleteSearch, check_search_result
 
 ES_TYPES = {
@@ -58,7 +60,7 @@ def _filter(query: Query) -> dict:
     return {"bool": {"filter": clauses}} if clauses else {"match_all": {}}
 
 
-def _sources(query: Query, field: str | None) -> list[dict]:
+def _sources(query: Query, field: str | tuple[str, ...] | None) -> list[dict]:
     sources = []
     for i, dim in enumerate(query.spec.dimensions):
         opts = {"field": dim.field, "missing_bucket": True}
@@ -68,7 +70,10 @@ def _sources(query: Query, field: str | None) -> list[dict]:
         else:
             src = {"terms": opts}
         sources.append({f"d{i}": src})
-    if field is not None:
+    if isinstance(field, tuple):
+        for i, name in enumerate(field):
+            sources.append({f"f{i}": {"terms": {"field": name, "missing_bucket": True}}})
+    elif field is not None:
         sources.append({"value": {"terms": {"field": field, "missing_bucket": True}}})
     return sources
 
@@ -128,6 +133,7 @@ class ElasticAnalysis:
     def _validate(self, query: Query) -> int:
         _check_mapping(self.fields, query)
         tests = {}
+        flags = presence_only(query) if extended(query) and len(columns(query)) == 1 else set()
         for i, field in enumerate(sorted(query.fields)):
             tests[f"v{i}"] = {"value_count": {"field": field}}
             tests[f"n{i}"] = {"filter": {"exists": {"field": field}}}
@@ -135,13 +141,13 @@ class ElasticAnalysis:
             tests["ignored"] = {"filter": {"terms": {"_ignored": sorted(query.fields)}}}
         total, stats = self._search(query, tests)
         for i, field in enumerate(sorted(query.fields)):
-            if stats[f"v{i}"]["value"] != stats[f"n{i}"]["doc_count"]:
+            if field not in flags and stats[f"v{i}"]["value"] != stats[f"n{i}"]["doc_count"]:
                 raise ValueError(f"ES 字段「{field}」包含多值，不能按单值列聚合")
         if query.fields and stats["ignored"]["doc_count"]:
             raise ValueError("ES 忽略了参与统计的字段值，请核对映射和字段长度")
         return total
 
-    def _buckets(self, query: Query, field: str | None, total: int, deadline: float):
+    def _buckets(self, query: Query, field: str | tuple[str, ...] | None, total: int, deadline: float):
         composite = {"size": PAGE_SIZE, "sources": _sources(query, field)}
         if not composite["sources"]:
             if total:
@@ -189,9 +195,39 @@ class ElasticAnalysis:
         if rows != total:
             raise IncompleteSearch("ES 分桶记录数与总数不符，请核对是否有多值字段")
 
+    def _observations(self, query: Query, total: int, deadline: float):
+        names = columns(query)
+        if len(names) == 1 and presence_only(query):
+            for op, value in (("not_null", True), ("is_null", None)):
+                scoped = replace(query, where=(*query.where, Predicate(names[0], op, ())))
+                size, _ = self._search(scoped, {})
+                for keys, count in self._buckets(scoped, None, size, deadline):
+                    yield _dimension_key(query, keys), (value,), count
+            return
+        for keys, count in self._buckets(query, names, total, deadline):
+            values = []
+            for i, name in enumerate(names):
+                value = keys[f"f{i}"]
+                if value is not None:
+                    if query.types[name] in DATES:
+                        value = datetime.fromtimestamp(value / 1000, timezone.utc).replace(tzinfo=None)
+                        if query.types[name] == "date":
+                            value = value.date()
+                    elif query.types[name] == "boolean":
+                        value = bool(value)
+                    elif query.types[name] in {"number", "float"}:
+                        value = decimal_value(value)
+                values.append(value)
+            yield _dimension_key(query, keys), values, count
+
     def execute(self, query: Query, mid: str) -> dict[str, Any]:
         deadline = time.monotonic() + 120
         total = self._validate(query)
+        if extended(query):
+            result = compute(query, mid, self._observations(query, total, deadline), "elasticsearch")
+            if result["total"] != total:
+                raise IncompleteSearch("有效与缺失记录未覆盖所有匹配行")
+            return result
         fields = list(dict.fromkeys(m.field for m in query.spec.measures if m.field)) or [None]
         dims = [d.key for d in query.spec.dimensions]
         groups = {} if dims else {(): {}}

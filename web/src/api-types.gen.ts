@@ -1709,9 +1709,17 @@ export interface components {
              * Op
              * @enum {string}
              */
-            op: "count" | "sum" | "avg" | "distinct";
+            op: "count" | "sum" | "avg" | "distinct" | "min" | "max" | "present" | "missing" | "valid_pct" | "key_count" | "key_missing" | "key_distinct" | "duplicate_groups" | "extra_rows" | "duplicate_rows" | "extra_pct" | "duplicate_pct" | "percentile" | "var_pop" | "var_samp" | "stddev_pop" | "stddev_samp" | "weighted_sum" | "weight_total" | "weighted_avg" | "pair_missing";
             /** Field */
             field?: string | null;
+            /** Keys */
+            keys?: string[] | null;
+            /** Weight */
+            weight?: string | null;
+            /** Percentile */
+            percentile?: number | null;
+            /** Where */
+            where?: components["schemas"]["Condition"][] | null;
             /**
              * Precision
              * @default 2

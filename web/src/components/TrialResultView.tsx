@@ -166,12 +166,22 @@ export function TrialResultView({ data }: { data: unknown }) {
   const analysis = isPlainObject(data) && Array.isArray(data.measures) && data.engine ? data : null;
   const labels = isPlainObject(analysis?.labels) ? analysis.labels : {};
   const units = isPlainObject(analysis?.units) ? analysis.units : {};
+  const methods = new Map((Array.isArray(analysis?.measures) ? analysis.measures : []).map(m => [m.key, String(m.op)] as const));
   const columns = detected.columns.map((c) => ({
     title: String(labels[c] || c) + (units[c] ? `（${units[c]}）` : ""),
     dataIndex: c,
     key: c,
     ellipsis: true,
-    render: (_: unknown, row: Row) => analysis && row[c] === null ? "—" : renderValue(cellValue(row, c)),
+    render: (_: unknown, row: Row) => {
+      const op = methods.get(c) || "";
+      if (analysis && row[c] === null) {
+        if (op.endsWith("_pct")) return "无基数";
+        if (op.endsWith("_samp")) return "有效数不足 2";
+        if (op === "weighted_avg") return "有效权重和为零";
+        if (op) return "无有效值";
+      }
+      return renderValue(cellValue(row, c));
+    },
   }));
 
   return (

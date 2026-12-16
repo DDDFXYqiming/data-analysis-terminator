@@ -3,7 +3,7 @@
   "info": {
     "title": "Terminator Report API",
     "description": "Profile 驱动的报告生成引擎的 HTTP 薄壳",
-    "version": "1.6.183"
+    "version": "1.6.184"
   },
   "paths": {
     "/api/modules": {
@@ -4404,7 +4404,29 @@
               "count",
               "sum",
               "avg",
-              "distinct"
+              "distinct",
+              "min",
+              "max",
+              "present",
+              "missing",
+              "valid_pct",
+              "key_count",
+              "key_missing",
+              "key_distinct",
+              "duplicate_groups",
+              "extra_rows",
+              "duplicate_rows",
+              "extra_pct",
+              "duplicate_pct",
+              "percentile",
+              "var_pop",
+              "var_samp",
+              "stddev_pop",
+              "stddev_samp",
+              "weighted_sum",
+              "weight_total",
+              "weighted_avg",
+              "pair_missing"
             ],
             "title": "Op"
           },
@@ -4420,6 +4442,66 @@
               }
             ],
             "title": "Field"
+          },
+          "keys": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 255,
+                  "minLength": 1
+                },
+                "type": "array",
+                "maxItems": 6,
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keys"
+          },
+          "weight": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight"
+          },
+          "percentile": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Percentile"
+          },
+          "where": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Condition"
+                },
+                "type": "array",
+                "maxItems": 16,
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Where"
           },
           "precision": {
             "type": "integer",
