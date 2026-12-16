@@ -1,6 +1,6 @@
 # DAT 报告服务接入规范
 
-**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.24　｜　适用版本 v1.6.170　｜　2026-12-16　｜　[下载 Word 版](integration.docx)
+**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.25　｜　适用版本 v1.6.170　｜　2026-12-16　｜　[下载 Word 版](integration.docx)
 
 ## 文档变更记录
 
@@ -31,6 +31,7 @@
 | 23 | 流式对话补充模型自动重试与上下文压缩的实际状态和终态记录 | V1.22 | 2026-12-16 | DAT 项目组 |
 | 24 | 补充索引备份的完整性校验，共 50 个 HTTP 操作 | V1.23 | 2026-12-16 | DAT 项目组 |
 | 25 | 新增 ZIP 多表合并、预检与清理，共 51 个 HTTP 操作 | V1.24 | 2026-12-16 | DAT 项目组 |
+| 26 | 补充 AI 工具阶段、台账草稿校验与操作回执 | V1.25 | 2026-12-16 | DAT 项目组 |
 
 **目录**　[1 概述](#1-概述) · [2 接入流程](#2-接入流程) · [3 报告交付](#3-报告交付) · [4 数据和档案](#4-数据和档案) · [5 指标和台账](#5-指标和台账) · [6 对话](#6-对话) · [7 运维接口](#7-运维接口) · [8 异常处理与验收](#8-异常处理与验收)
 
@@ -625,7 +626,7 @@ curl -fsS -F 'file=@sales.xlsx' \
 
 | 请求信息 | 入参 | 返回结构 |
 |---|---|---|
-| `GET /api/profiles/{name}/ledgers` | 档案标识 | `profile`、`count`、`ledgers[]`。每项有 `key`、`metric`、`sheets[]`；工作表含 `sheetName`、`rows` 和 `columns[]` |
+| `GET /api/profiles/{name}/ledgers` | 档案标识 | `profile`、`revision`、`count`、`ledgers[]`。每项有 `key`、`metric`、`sheets[]`；工作表含 `sheetName`、`rows` 和 `columns[]` |
 | `POST /api/profiles/{name}/ledgers/dry-run` | `config` 必填，按台账键组织。`limit` 默认 5，建议传 1 至 50 | `profile`、`limit`、`sheets[]`。逐表读 `error` 或 `header`、`rows`、`totalRows`、`truncated`。若有 `mock` 和 `mockReason`，显示模拟提示 |
 | `PUT /api/profiles/{name}/ledgers` | `ledgers` 必填。传 `replace:true` 时按完整映射替换 | `ok`、`written`、`count`。省略 `replace` 会沿用按位置补旧字段的行为 |
 
@@ -741,7 +742,7 @@ sequenceDiagram
 
 ### 6.1 审阅 AI 草稿提案
 
-工具事件可带 stepId、stepState（running、done、failed）、stepMs、stepTarget、stepSummary 和 stepError。按轮次和 stepId 合并事件，停止时只标记未结束的步骤。draftOp.stepId 可关联提案与工具，工具完成不代表提案已应用。
+同一轮按 stepId 合并工具事件。stepState 为 running、done 或 failed，可带 stepTarget、stepSummary、stepMs 和 stepError。台账工具运行时可用 stepStage 报告进度（metric、validate、existing、review）。停止时只标记未结束的步骤。按 draftOp.stepId 关联提案，工具完成不代表已应用。
 
 设计新报告时，在 `context` 中设置 `planMode` 为 `new`，省略 `profile`。要继续补充，在 `planMode` 填 `extend`，并用 `profilePlan` 传入用户刚审阅的完整方案（见 4.2.1）。只传设计配置，勿附数据行、凭据或正式报告。服务端合并新增项并预检，仍用 `profilePlan` 提案返回完整候选方案。收到后核对会话与原草稿是否仍一致。用户可保留原方案或采纳补充，采纳后仍需手动确认创建。
 
@@ -749,7 +750,11 @@ sequenceDiagram
 
 `POST /api/chat` 的响应和 `POST /api/chat/stream` 的 `done` 事件仅在请求携带 `trialId` 时返回 `trialReceipt`。`status` 为 `attached` 表示本轮实际附加经核验的摘要；`not_attached` 表示未附加，`reason` 可为 `expired`、`stale`、`mismatch` 或 `invalid`。未携带 `trialId` 不返回该字段。客户端应在收到该回执前显示待核验，不将请求失败或中断标为已附。
 
-context.draftReceipts 可传最近 30 条操作回执。每条含 id、kind、targetId、source（ai 或 manual）、status（待审、已应用、已拒绝、已撤销、已保存或无变化），可带 title。以当前草稿的对象 ID 为准，不按同名推断来源。
+context.draftReceipts 最多传 30 条相关操作回执。每条含 id、kind、targetId、source（ai 或 manual）和 status（待审、已应用、已拒绝、已撤销、已保存或无变化），可带 title 和 stepId。同一操作或工具调用只保留最新状态。
+
+修改已有台账的列或追加工作表时，传 `context.ledgerSnapshot`。`profile` 须与请求一致。`status` 为 `ready` 时，`revision` 取自台账查询，`dirty` 表示有未保存的修改，`text` 是当前完整台账配置按台账名组织的 JSON 字符串。`loading` 或 `invalid` 时请先完成加载或修正草稿。
+
+收到带 `baseText` 和 `baseRevision` 的提案后，分别与当前草稿文本和版本逐项比对。任一不符都应保留现有草稿，重新请求建议。正文编辑器使用的 `context.shortEdit` 只在当前档案、本轮对话和对应草稿内有效，切换后不要复用。
 
 需要编辑建议时使用 `POST /api/chat/stream`。同一会话一次只发送一条请求。每轮在 `context` 中附上 `draftDirty` 和 `draftChapters`。章节和小节使用稳定的 `id`、`title`，小节的 `blocks` 可传数量，或按顺序传入仅含 `no`、`type`、`metric`、`title` 的块摘要数组。显式空数组代表空草稿。不要在上下文中附带原始明细和凭据。
 
@@ -778,7 +783,7 @@ context.draftReceipts 可传最近 30 条操作回执。每条含 id、kind、ta
 | moveSection | chapterId、sectionId、position | 核对所属章节和目标位置 |
 | moveBlock、duplicateBlock | sectionId、blockIndex | 块序号从 1 开始。移动另含目标位置 position |
 | updateBlock | sectionId、blockIndex、metric、patch | 核对新指标和配置差异。换绑后重新取数 |
-| ledgerProposal | ledgerKey、config、isNew | 在台账中独立审阅和保存 |
+| ledgerProposal | ledgerKey、config、isNew，可带 baseText 和 baseRevision | 在台账中独立审阅和保存 |
 | profilePlan | plan、summary | 展示待审方案。按 4.2.1 确认创建后再打开 |
 
 接入方应隔离会话、档案和草稿，忽略已切换档案的迟到事件。流中断后核对已有待审项，避免重复应用。全部接受时顺序计算，任一冲突均不提交该批。遇到手改或其他轮次阻隔，先逐步撤销或仅拒绝待审项，不要覆盖较新的编辑。保存方法见 4.3。
