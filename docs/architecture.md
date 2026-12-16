@@ -122,6 +122,8 @@ derived_fields:
 
 正文表格列可选 `data_bar: {mode: auto}` 或 `data_bar: {mode: fixed, min: -10, max: 20}`。固定范围包含零；自动范围只使用筛选和限行后的展示行（含展示的小计）。此项不改变指标或原始值。画布和 HTML 绘制共用零线，Word 与 Markdown 显示数值和超界说明，不绘制色条。
 
+正文表格列可选 `cell_mark`。区间模式 `{mode: ranges, cuts: [{at: 60, equal: upper}], levels: [{label: 提醒, tone: bad}, {label: 达标, tone: good}]}`；分界严格递增，每个边界只能归低档（`lower`）或高档（`upper`），各档保留文字。箭头模式 `{mode: direction, good: down, tolerance: 0.1}`；`good` 可为 `up`、`down` 或 `none`，原数值与容差比较（不先舍入）。真实零、容差内变化、无可比值分别显示。HTML 可着色，Word 和 Markdown 保留数值、方向及文字。旧列的 `threshold` 行为不变。
+
 ## 3. 指标依赖与结果
 
 模块库默认不假定复杂参数能省略。旧 ES 模块可在 `PARAM_SCHEMA` 用 `formOmit` 说明省略的后果；`formOmitChangesShape` 还会在卡片和表单上提示变化。省略项不会从表单写入方案，仍由原执行器处理。对需要复杂输入的枚举选项，可用 `formOptions` 限制表单范围，例如条件过滤计数只开放缺失或有值，原有精确匹配和范围配置不受影响。

@@ -10,6 +10,7 @@ import { reducedMotion, panelTime } from "../motion";
 import { tableData } from "../tableData";
 import { tableNotes } from "../tableNotes";
 import { barCell, barRange } from "../tableDataBars";
+import { directionLegend, directionRule, matchRange, rangeLegend, rangeRule, tableMark } from "../tableCellMarks";
 import type { Block } from "../types";
 
 function DataChart({ option, block }: { option: Record<string, any>; block: Block }) {
@@ -305,6 +306,22 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
   const ranges = columns.map(c => c.threshold == null && c.data_bar
     ? barRange(c.data_bar, rows.map(row => cellValue(row, c.key))) : null);
   const autoBars = columns.some((c, i) => ranges[i] && (c.data_bar as { mode: string }).mode === "auto");
+  const marks = columns.map(c => c.threshold == null ? rangeRule(c.cell_mark) ?? directionRule(c.cell_mark) : null);
+  const legends = columns.flatMap((column, i) => {
+    const rule = marks[i];
+    if (!rule) return [];
+    const title = String(column.label ?? column.key);
+    if (rule.mode === "direction") return [<p key={i}>{title}：{directionLegend(rule)}</p>];
+    return [<p key={i}>{title}区间（按原数值）：
+      {rangeLegend(rule).map((level, band) => {
+        const hit = rows.find(row => matchRange(rule, cellValue(row, column.key)) === band);
+        const sample = hit && fmt(cellValue(hit, column.key), typeof column.format === "string" ? column.format : undefined);
+        return <span key={band} className={`data-mark is-${level.tone}`}>
+          {level.bounds} {level.text}{sample ? `（例：${sample}）` : ""}
+        </span>;
+      })}
+    </p>];
+  });
   return (
     <>
       {cfg.title && (
@@ -343,14 +360,17 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
                   );
                 }
                 const label = fmt(raw, typeof c.format === "string" ? c.format : undefined);
+                const mark = tableMark(raw, marks[ci]);
+                const shown = mark?.plus && !label.startsWith("+") ? `+${label}` : label;
+                const content = mark ? <>{shown}<span className={`data-mark is-${mark.tone}`}>{mark.text}</span></> : shown;
                 const cell = barCell(raw, ranges[ci]);
-                if (!cell) return <td key={ci}>{label}</td>;
+                if (!cell) return <td key={ci}>{content}</td>;
                 return <td key={ci} className="data-bar-cell">
                   <div className="data-bar-track">
                     <span aria-hidden="true" className="data-bar-zero" style={{ left: `${cell.zero}%` }} />
                     {cell.width > 0 && <span aria-hidden="true" className={`data-bar-fill${cell.negative ? " is-negative" : ""}`}
                       style={{ left: `${cell.left}%`, width: `${cell.width}%` }} />}
-                    <span className="data-bar-value">{label}{cell.overflow && <small>（{cell.overflow}）</small>}</span>
+                    <span className="data-bar-value">{content}{cell.overflow && <small>（{cell.overflow}）</small>}</span>
                   </div>
                 </td>;
               })}
@@ -360,6 +380,7 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
       </table>
       </div>
       {autoBars && <p className="table-notes">数据条自动范围按本表当前显示的数值行计算（含显示的小计）。</p>}
+      {legends.length > 0 && <div className="table-notes" role="note">{legends}</div>}
       {notes.length > 0 && (
         <div className="table-notes" role="note">
           {notes.map((line, index) => <p key={index}>{line}</p>)}

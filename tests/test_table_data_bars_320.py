@@ -45,11 +45,11 @@ def test_html_export_draws_bar_and_other_formats_keep_exact_display_values():
     assert 'data-bar-fill is-negative' in html
     assert 'width:16.6666667%' in html
     assert '25（高于上界）' in html
-    assert '[表格数据条]' not in html
+    assert '[表格展示]' not in html
     for target in ("markdown", "docx"):
         text = _render(rows, config, target=target)
         assert "| 甲 | -10 |" in text and "| 戊 | 25（高于上界） |" in text
-        assert "不绘制色条" in text and "[表格数据条]" not in text
+        assert "不绘制色条" in text and "[表格展示]" not in text
     plain = _md_to_html(_render(rows, target="html"))
     assert "data-bar-cell" not in plain and "<td>25</td>" in plain
 

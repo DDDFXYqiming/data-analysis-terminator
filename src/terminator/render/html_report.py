@@ -1110,6 +1110,10 @@ table.data-table tr:hover { background: #f8fafc; }
 .data-bar-fill { background: #dce4ff; }
 .data-bar-fill.is-negative { background: #fce1e1; }
 .data-bar-value { position: relative; z-index: 2; font-variant-numeric: tabular-nums; }
+.data-mark { display: inline-block; margin-inline-start: .3em; padding: 0 .3em;
+  border-radius: 3px; font-size: .86em; white-space: nowrap; color: #273346; background: #e9edf2; }
+.data-mark.is-bad { background: #fce1e1; color: #792720; }
+.data-mark.is-good { background: #dff2e6; color: #163e2a; }
 .rank-cell { font-weight: 760; color: #1d4ed8; }
 .num-cell { text-align: right; white-space: nowrap; }
 .num-cell.emph { color: #dc2626; font-weight: 760; }

@@ -14,6 +14,7 @@ import { chartFields, chartRowOptions, chartRows, chartRowsKey } from "../chartD
 import { metricOptions, fieldAliasMap, type MetricLike } from "../metricLabels";
 import { tableData } from "../tableData";
 import { fixedBarRange } from "../tableDataBars";
+import { TableCellMarkEditor } from "./TableCellMarkEditor";
 import { mappingLabels, rowLabelFor, tableColumnName } from "../ledgerLabels";
 import type { Block } from "../types";
 
@@ -278,6 +279,7 @@ export default function Inspector({
     const next: Record<string, unknown> = { ...columns[i], ...patch };
     if ("format" in patch && !patch.format) delete next.format;
     if ("data_bar" in patch && !patch.data_bar) delete next.data_bar;
+    if ("cell_mark" in patch && !patch.cell_mark) delete next.cell_mark;
     onUpdate({ columns: columns.map((c, idx) => idx === i ? next : c) });
   };
   const removeColumn = (i: number) => {
@@ -822,6 +824,8 @@ export default function Inspector({
                         </Field>
                       </>}
                     </>}
+                    {c.threshold == null && <TableCellMarkEditor name={columnName} value={c.cell_mark}
+                      change={cell_mark => updateColumn(i, { cell_mark })} />}
                     <Field label="列注">
                       <Input
                         size="small"

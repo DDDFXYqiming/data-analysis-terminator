@@ -403,6 +403,18 @@ textarea,
 .data-bar-fill.is-negative { background: color-mix(in srgb, var(--danger) 20%, transparent); }
 .data-bar-value { position: relative; z-index: 2; color: var(--ink); font-variant-numeric: tabular-nums; }
 .data-bar-value small { margin-left: .2em; }
+.data-mark { display: inline-block; margin-inline-start: .3em; padding: 0 .3em;
+  border-radius: 3px; font-size: .86em; white-space: nowrap; color: var(--ink); background: var(--surface-sunken); }
+.data-mark.is-bad { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); }
+.data-mark.is-good { background: #dff2e6; color: #163e2a; }
+.ins-cell-mark { min-width: 0; border: 1px solid var(--hairline); padding: 6px;
+  margin: 6px 0; display: grid; gap: 5px; }
+.ins-cell-mark legend { color: var(--ink-secondary); padding: 0 3px; }
+.ins-cell-mark-row { display: flex; gap: 4px; align-items: center; }
+.ins-cell-mark-row > * { min-width: 0; flex: 1 1 auto; }
+.ins-cell-mark-row > button { flex: 0 0 auto; }
+.ins-cell-mark-level { display: grid; gap: 3px; justify-items: stretch; }
+.ins-cell-mark [role="alert"] { margin: 0; color: var(--danger); }
 
 .data-source-note strong { color: var(--ink); font-weight: 500; }
 .data-source-error { color: var(--danger); max-height: 5em; overflow: auto; }
