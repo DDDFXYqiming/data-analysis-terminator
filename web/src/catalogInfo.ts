@@ -293,6 +293,7 @@ export const PURPOSE_ALIASES: Record<string, string> = {
   cumulative_contribution: "累计覆盖贡献",
   rank_correlation: "Spearman 秩相关",
   within_group_rank: "按组排名",
+  pivot_matrix: "行列透视与汇总",
   rank_movement: "两期名次变化",
   calendar_series: "连续周期",
   calendar_comparison: "周期环比同比",

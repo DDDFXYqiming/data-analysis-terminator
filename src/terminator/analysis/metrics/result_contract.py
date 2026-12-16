@@ -71,7 +71,7 @@ def describe(module, params=None, result=None):
             scalars = {"values." + key: spec for key, spec in measures.items()}
         else:
             status = "dynamic"
-    elif module in {"result_projection", "aggregate"}:
+    elif module in {"result_projection", "aggregate", "pivot_matrix"}:
         status = "dynamic"
     elif module != "count_total":
         status = "unknown"

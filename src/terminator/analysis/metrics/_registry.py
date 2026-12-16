@@ -162,6 +162,9 @@ def _discover_modules() -> dict[str, Any]:
     for rank_module in (WithinGroupRank(), RankMovement()):
         modules[rank_module.module] = rank_module
 
+    from terminator.analysis.metrics.standalone import pivot_matrix
+
+    modules["pivot_matrix"] = pivot_matrix.Module()
     return modules
 
 

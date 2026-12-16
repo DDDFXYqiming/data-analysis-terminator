@@ -383,7 +383,15 @@ def _table(data: dict[str, Any], block: dict[str, Any], *, target: str = "markdo
     if "row_filter" in block:
         rows = filter_rows(rows, block["row_filter"])
     raw = block.get("columns", [])
-    if isinstance(raw, list) and not raw:
+    if data.get("pivotSeries"):
+        labels = (data.get("pivotLabels") or {}).get(key, {})
+        columns = [c for c in raw if isinstance(c, dict) and isinstance(c.get("key"), str) and c["key"].strip()] if isinstance(raw, list) else []
+        used_keys = {c["key"] for c in columns}
+        known = (block.get("pivot_known_columns") or {}).get(key, [])
+        if columns and isinstance(known, list):
+            used_keys.update(k for k in known if isinstance(k, str))
+        columns.extend({"key": k, "label": labels.get(k, k)} for k in _table_fields(rows) if k not in used_keys)
+    elif isinstance(raw, list) and not raw:
         labels = data.get("labels", {}) if data.get("calendarSeries") or data.get("rankSeries") else {}
         columns = [{"key": k, "label": labels.get(k, k)} for k in _table_fields(rows)]
     else:
@@ -391,7 +399,12 @@ def _table(data: dict[str, Any], block: dict[str, Any], *, target: str = "markdo
                    and c["key"].strip()] if isinstance(raw, list) else []
     trends = [spark_rule(column) for column in columns]
     ranking = next((rule for rule in trends if rule and rule.get("order") == "latest_desc"), None)
-    rows = sort_sparks(rows, ranking)[: int(block.get("limit", 200))]
+    ordered = sort_sparks(rows, ranking)
+    if data.get("pivotSeries"):
+        limit = int(block.get("limit", 2000))
+        rows = [r for r in ordered if r.get("pivot_kind") != "汇总"][:limit] + [r for r in ordered if r.get("pivot_kind") == "汇总"]
+    else:
+        rows = ordered[: int(block.get("limit", 200))]
     has_trends = any(trends)
     sequences = [[spark_values(row, rule) for row in rows] if rule else [] for rule in trends]
     scales = [spark_extent(series) if rule and rule["scale"] == "column" else None
@@ -922,7 +935,7 @@ def _render_block_lines(
         lines.extend([text.strip(), ""])
         return
     if kind == "table":
-        if (data.get("calendarSeries") or data.get("rankSeries")) and data.get("scope"):
+        if (data.get("calendarSeries") or data.get("rankSeries") or data.get("pivotSeries")) and data.get("scope"):
             lines.extend([_plain_mark(str(data["scope"]), markdown=True), ""])
         if data.get("groupCoverage"):
             from terminator.render.aggregate_coverage import aggregate_coverage
