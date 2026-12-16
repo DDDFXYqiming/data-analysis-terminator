@@ -30,6 +30,12 @@ export const reportPalette = {
   warn: "#b8791e",
 } as const;
 
+// 分类系列用不同色相，不复用旧图的同色渐变。和 chart_docx._GROUP_COLORS 对齐。
+export const groupColors = [
+  reportPalette.teal, reportPalette.warn, palette.danger, reportPalette.inkTertiary,
+  "#8147b5", "#217da8", "#61742a", "#c44882", "#735043", "#33475f", "#9b8319", "#527eb0",
+];
+
 export type PaletteKey = keyof typeof palette;
 
 export function alpha(hex: string, a: number): string {

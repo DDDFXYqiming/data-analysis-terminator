@@ -909,6 +909,10 @@ def _render_block_lines(
             str(block.get("value", "count")), str(chart_type), str(block.get("title", "")),
             str(block.get("limit", "")),
         ]
+        # Inspector saves multiple value fields as a list. The chart spec uses
+        # comma-separated keys; a Python list literal would lose both series.
+        if chart_type in ("line", "bar") and isinstance(block.get("value"), list):
+            parts[3] = ",".join(str(key) for key in block["value"])
         if block.get("group"):
             parts.append(str(block["group"]))
         if block.get("row_key") or block.get("col_key"):
@@ -921,11 +925,32 @@ def _render_block_lines(
             options["color"] = block["color"]
         if standard and block.get("rows") is not None:
             options["strict_rows"] = 1
+        split = chart_type in ("bar", "line") and options.get("series_field")
+        if split:
+            from urllib.parse import quote
+            from terminator.render.long_series import align, readable
+
+            labels, series, problem = align(
+                data.get(rows_key) or [], parts[2], split, parts[3], chart_type == "line",
+                int(parts[6]) if parts[6].isdigit() else 0, options.get("value_order"), options.get("sort_series"),
+            )
+            if split in (parts[2], parts[3]) or len(parts[3].split(",")) != 1:
+                problem = "请分别选择标签、系列和一个数值字段"
+            if problem:
+                lines.extend([problem, ""])
+            elif (profile_config or {}).get("_output_target", "markdown") == "markdown":
+                lines.extend(readable(labels, series, parts[5]))
+            for key in ("series_field", "sort_series"):
+                if key in options:
+                    options[key] = quote(str(options[key]), safe="")
         for key, value in options.items():
             parts.append("%s=%s" % (key, value))
         if isinstance(numbering, TableNumbering) and numbering.enabled and block.get("title"):
             lines.extend(render_block_title({**block, "kind": "figure"}, data))
-        lines.extend(["[图表] %s" % "|".join(parts), ""])
+        if not split or (not problem and (profile_config or {}).get("_output_target", "markdown") != "markdown"):
+            lines.extend(["[图表] %s" % "|".join(parts), ""])
+            if split and any(None in values for values in series.values()):
+                lines.extend(["缺失留空，不计为零；同一类别、同一系列的重复值相加。", ""])
     notes: list[str] = []
     if kind == "table":
         context = table_context_note(block, data)

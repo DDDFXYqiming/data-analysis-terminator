@@ -10,6 +10,7 @@ import {
 import { Button, Input, InputNumber, Modal, Segmented, Select, Switch } from "antd";
 import { HintIcon } from "./HintIcon";
 import { chartAvailability, chartShapeOf, chartShapePatch, chartShapes } from "../chartCapabilities";
+import { seriesNames } from "../longSeries";
 import { chartFields, chartRowOptions, chartRows, chartRowsKey } from "../chartData";
 import { metricOptions, fieldAliasMap, type MetricLike } from "../metricLabels";
 import { tableData } from "../tableData";
@@ -212,6 +213,9 @@ export default function Inspector({
   const fieldOptions = fieldsFor(rows);
   const numericOptions = fieldOptions.filter((f) => f.numeric);
   const fieldNames = mappingLabels(fieldOptions.map((f) => f.key), metrics.find((m) => m.id === block.metric)?.module);
+  const canSplit = isChart && ["line", "bar", "barh"].includes(chartShapeOf(block));
+  const splitField = canSplit ? String(cfg.chart_options?.series_field ?? "") : "";
+  const byPeriod = Boolean(splitField && cfg.chart_type === "line");
   const invalidKeys = rows.length
     ? valueKeys.filter((k) => !numericOptions.some((f) => f.key === k))
     : [];
@@ -539,6 +543,7 @@ export default function Inspector({
                     size="small"
                     mode="multiple"
                     aria-label="数值字段"
+                    maxCount={splitField ? 1 : undefined}
                     value={valueKeys}
                     placeholder={numericOptions.length ? "选数值字段（可多选）" : "这组数据没有数值字段"}
                     showSearch={{ optionFilterProp: "search" }}
@@ -568,13 +573,43 @@ export default function Inspector({
                   />
                 )}
               </Field>
+              {canSplit && (
+                <>
+                  <Field label="按系列拆分" hint="同一个标签、同一个系列的数值相加。清空可回到原来的多列图。">
+                    <Select size="small" aria-label="系列字段" allowClear
+                      placeholder={valueKeys.length === 1 ? "不拆分" : "请先只选一个数值字段"}
+                      disabled={!splitField && valueKeys.length !== 1}
+                      value={splitField || undefined}
+                      options={fieldOptions.filter((f) => f.key !== labelKey && !valueKeys.includes(f.key))
+                        .map((f) => ({ value: f.key, label: fieldNames.get(f.key), title: f.key }))}
+                      onChange={(field) => {
+                        const options = { ...cfg.chart_options };
+                        delete options.sort_series;
+                        if (field) options.series_field = field;
+                        else delete options.series_field;
+                        onUpdate({ chart_options: options });
+                      }} style={{ width: "100%" }} />
+                  </Field>
+                  {splitField && <div className="ins-hint">{byPeriod
+                    ? "按标签先后排列，缺期断开。上限只取最近几期。"
+                    : "同一类别内并排，缺失留空。上限按完整类别计算。"}同组重复值求和。</div>}
+                  {splitField && !byPeriod && (
+                    <Field label="排序依据" hint="选择升序或降序后生效，缺少指定系列的类别排在最后。">
+                      <Select size="small" aria-label="排序依据" value={cfg.chart_options?.sort_series || ""}
+                        options={[{ value: "", label: "各系列合计" }, ...seriesNames(rows, splitField).map((v) => ({ value: v, label: v }))]}
+                        onChange={(v) => onUpdate({ chart_options: { ...cfg.chart_options, sort_series: v } })}
+                        style={{ width: "100%" }} />
+                    </Field>
+                  )}
+                </>
+              )}
               <details className="ins-mapping-keys">
                 <summary>核对原始键</summary>
                 <div>数据行：<code>{rowsKey}</code></div>
                 <div>标签字段：<code>{labelKey || "未选择"}</code></div>
                 <div>数值字段：<code>{valueKeys.join("、") || "未选择"}</code></div>
               </details>
-              {chartShapes.some(({ value }) => value === chartShapeOf(block)) &&
+              {!byPeriod && chartShapes.some(({ value }) => value === chartShapeOf(block)) &&
                 !(cfg.chart_type === "area" && cfg.group) && (
                 <>
                   <Field
@@ -602,7 +637,7 @@ export default function Inspector({
                   </Field>
                 </>
               )}
-              <Field label="条数上限">
+              <Field label={byPeriod ? "最近几期" : splitField ? "类别上限" : "条数上限"}>
                 <InputNumber
                   aria-label="图表条数上限"
                   size="small"
