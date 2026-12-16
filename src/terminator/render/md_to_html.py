@@ -5,19 +5,25 @@ import json
 import re
 from typing import Any
 
+from terminator.render.table_cell_marks import TONES
+
 
 def _e(value: Any) -> str:
     return html.escape(str(value), quote=True)
 
 
-def _bar_td(text: str, bar: Any) -> str:
+def _styled_td(text: str, bar: Any, mark: Any) -> str:
+    content = _e(text)
+    if (isinstance(mark, list) and len(mark) == 2 and isinstance(mark[0], str) and
+            isinstance(mark[1], str) and mark[1] in TONES):
+        content += f'<span class="data-mark is-{mark[1]}">{_e(mark[0])}</span>'
     if not isinstance(bar, list) or len(bar) != 4 or not isinstance(bar[3], bool):
-        return f"<td>{_e(text)}</td>"
+        return f"<td>{content}</td>"
     zero, left, width, negative = bar
     if any(type(n) not in (float, int) or not 0 <= n <= 100 for n in (zero, left, width)):
-        return f"<td>{_e(text)}</td>"
+        return f"<td>{content}</td>"
     if left + width > 100.000001:
-        return f"<td>{_e(text)}</td>"
+        return f"<td>{content}</td>"
     fill = ""
     if width:
         negative_class = " is-negative" if negative else ""
@@ -25,11 +31,11 @@ def _bar_td(text: str, bar: Any) -> str:
     return (
         '<td class="data-bar-cell"><div class="data-bar-track">'
         f'<span aria-hidden="true" class="data-bar-zero" style="left:{zero}%"></span>{fill}'
-        f'<span class="data-bar-value">{_e(text)}</span></div></td>'
+        f'<span class="data-bar-value">{content}</span></div></td>'
     )
 
 
-def _md_table_to_html(lines: list[str], bars: list | None = None) -> str:
+def _md_table_to_html(lines: list[str], styles: dict | None = None) -> str:
     if len(lines) < 2:
         return ""
     headers = [h.strip() for h in lines[0].strip("|").split("|")]
@@ -57,10 +63,15 @@ def _md_table_to_html(lines: list[str], bars: list | None = None) -> str:
     html_out.append("<thead><tr>")
     html_out.append("".join(f"<th>{_e(h)}</th>" for h in headers))
     html_out.append("</tr></thead><tbody>")
+    def style_at(name: str, r: int, c: int):
+        group = (styles or {}).get(name)
+        if isinstance(group, list) and r < len(group) and isinstance(group[r], list) and c < len(group[r]):
+            return group[r][c]
+        return None
+
     for row_index, row in enumerate(rows):
-        layout = bars[row_index] if bars is not None and row_index < len(bars) else None
         html_out.append("<tr>" + "".join(
-            _bar_td(c, layout[i] if isinstance(layout, list) and i < len(layout) else None)
+            _styled_td(c, style_at("bars", row_index, i), style_at("marks", row_index, i))
             for i, c in enumerate(row)
         ) + "</tr>")
     html_out.append("</tbody></table>")
@@ -71,7 +82,7 @@ def _md_to_html(md: str) -> str:
     lines = md.split("\n")
     out = []
     row_cell_open = False
-    bars = None
+    styles = None
     i = 0
     while i < len(lines):
         line = lines[i]
@@ -106,14 +117,14 @@ def _md_to_html(md: str) -> str:
             row_cell_open = False
             i += 1
             continue
-        if stripped.startswith("[表格数据条] ") and i + 2 < len(lines) and all(
+        if stripped.startswith("[表格展示] ") and i + 2 < len(lines) and all(
             line.strip().startswith("|") for line in lines[i + 1:i + 3]
         ):
             try:
-                raw = json.loads(stripped[len("[表格数据条] "):])
-                bars = raw if isinstance(raw, list) else None
+                raw = json.loads(stripped[len("[表格展示] "):])
+                styles = raw if isinstance(raw, dict) else None
             except (ValueError, RecursionError):
-                bars = None
+                styles = None
             i += 1
             continue
         if stripped.startswith("|") and i + 1 < len(lines) and lines[i + 1].strip().startswith("|"):
@@ -131,8 +142,8 @@ def _md_to_html(md: str) -> str:
                     if table_lines:
                         table_lines[-1] = table_lines[-1].rstrip("|").rstrip() + " " + cur_s
                     i += 1
-            out.append(_md_table_to_html(table_lines, bars))
-            bars = None
+            out.append(_md_table_to_html(table_lines, styles))
+            styles = None
             continue
         if stripped.startswith("## "):
             out.append(f"<h3>{_e(stripped[3:])}</h3>")

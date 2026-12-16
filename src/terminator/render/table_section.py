@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import json
 import re
+from html import escape
 
 from typing import Any
 
 from terminator.render.renderers_core import _escape_table, _find_metric_result
+from terminator.render.table_cell_marks import cell_mark, mark_legend, mark_rule
 from terminator.render.table_data_bars import bar_cell, bar_range
 from terminator.render.table_rows import filter_rows, table_cell
 from terminator.render.table_rows import path_value as _value
@@ -346,7 +348,13 @@ def _table_fields(rows: list[dict]) -> list[str]:
     return list(keys)
 
 
-def _table(data: dict[str, Any], block: dict[str, Any], *, html_bars: bool = False) -> list[str]:
+def _plain_mark(value: str, *, markdown: bool = False) -> str:
+    value = value.replace("|", "｜")
+    return re.sub(r"([\\`*_\[\]~])", r"\\\1", escape(value, quote=False)) if markdown else value
+
+
+def _table(data: dict[str, Any], block: dict[str, Any], *, target: str = "markdown") -> list[str]:
+    html_bars = target == "html"
     key = block.get("rows")
     if key is None:
         def row_array(value: Any) -> bool:
@@ -382,6 +390,12 @@ def _table(data: dict[str, Any], block: dict[str, Any], *, html_bars: bool = Fal
         if c.get("data_bar") and c.get("threshold") is None else None
         for c in columns
     ]
+    rules = [mark_rule(c.get("cell_mark")) if c.get("threshold") is None else None for c in columns]
+    has_marks = any(rule is not None for rule in rules)
+    marked_cells = [
+        [cell_mark(table_cell(row, c["key"]), rule) for c, rule in zip(columns, rules)]
+        for row in rows
+    ] if has_marks else []
     has_bars = any(bounds is not None for bounds in ranges)
     if has_bars:
         cells_with_bars = [
@@ -396,9 +410,13 @@ def _table(data: dict[str, Any], block: dict[str, Any], *, html_bars: bool = Fal
     if not rows or not columns:
         lines.extend([str(block.get("empty_text", "暂无数据。")), ""])
         return lines
-    if html_bars and has_bars:
-        geometry = [[cell[0] if cell else None for cell in row] for row in cells_with_bars]
-        lines.append("[表格数据条] " + json.dumps(geometry, separators=(",", ":")))
+    if html_bars and (has_bars or has_marks):
+        styles = {}
+        if has_bars:
+            styles["bars"] = [[cell[0] if cell else None for cell in row] for row in cells_with_bars]
+        if has_marks:
+            styles["marks"] = [[list(cell[:2]) if cell else None for cell in row] for row in marked_cells]
+        lines.append("[表格展示] " + json.dumps(styles, separators=(",", ":")))
     lines.append("| " + " | ".join(_escape_table(column["key"] if column.get("label") is None else column["label"]) for column in columns) + " |")
     lines.append("| " + " | ".join("---:" if column.get("format") not in (None, "text") else "---" for column in columns) + " |")
     for row_index, row in enumerate(rows):
@@ -430,11 +448,22 @@ def _table(data: dict[str, Any], block: dict[str, Any], *, html_bars: bool = Fal
                 else:
                     value = text
             label = _format(value, str(column.get("format", "text")))
+            mark = marked_cells[row_index][column_index] if has_marks else None
+            if mark and mark[2] and not label.startswith("+"):
+                label = "+" + label
             if bar and bar[1]:
                 label += f"（{bar[1]}）"
+            if mark and not html_bars:
+                label += f"（{_plain_mark(mark[0], markdown=target == 'markdown')}）"
             cells.append(label)
         lines.append("| " + " | ".join(cells) + " |")
     lines.append("")
+    if has_marks:
+        for column, rule in zip(columns, rules):
+            if rule:
+                title = _escape_table(column["label"] if column.get("label") is not None else column["key"])
+                note = _plain_mark(mark_legend(rule), markdown=target == "markdown")
+                lines.extend([f"{title}标记：{note}", ""])
     if has_bars:
         if not html_bars:
             lines.extend(["数据条：本格式保留原数与正负方向，不绘制色条。", ""])
@@ -819,7 +848,7 @@ def _render_block_lines(
         lines.extend([text.strip(), ""])
         return
     if kind == "table":
-        lines.extend(_table(data, block, html_bars=(profile_config or {}).get("_output_target") == "html"))
+        lines.extend(_table(data, block, target=(profile_config or {}).get("_output_target", "markdown")))
     elif kind in _DATA_BLOCKS:
         lines.extend(_DATA_BLOCKS[kind](data, block))
     elif kind == "catalog":
