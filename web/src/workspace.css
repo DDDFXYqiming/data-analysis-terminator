@@ -8,6 +8,10 @@
   scroll-padding-block: 16px 76px;
 }
 .app-shell .app-header {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: 65px;
+  padding-block: 8px;
   border-bottom: 1px solid var(--hairline-soft);
   box-shadow: 0 1px 5px rgb(13 22 47 / 3%);
 }
@@ -198,14 +202,22 @@
 @media (prefers-reduced-transparency: reduce), (forced-colors: active), (update: slow) {
   .app-shell :is(.zoom-dock,.reading-tools) { background: Canvas; color: CanvasText; opacity: 1; backdrop-filter: none; }
 }
-@media (max-width: 1350px) {
+.app-shell .toolbar-actions {
+  margin-left: auto;
+  max-width: 100%;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+@media (max-width: 1480px) {
   .app-shell .app-header { gap: 8px; padding-inline: 14px; }
   .app-shell .app-header .profile-switch { width: 168px; flex-basis: 168px; }
   .app-shell .app-header .toolbar-btn.ant-btn { padding-inline: 7px; }
 }
-@media (max-width: 1240px) {
-  .app-shell .app-header { height: auto; min-height: 65px; flex-wrap: wrap; padding-block: 8px; }
-  .app-shell .toolbar-actions { margin-left: auto; flex-wrap: wrap; }
+@media (min-width: 1081px) and (max-width: 1320px) {
+  .app-shell .app-header .profile-switch { flex: 1 1 120px; max-width: 168px; }
+  .app-shell .app-header .nav-link { padding-inline: 8px; }
+  .app-shell .app-header .nav-link.active::after { inset-inline: 8px; }
+  .app-shell .app-header .toolbar-cluster { gap: 2px; }
 }
 @media (max-width: 760px) {
   .app-shell .toolbar-actions { margin: 0; gap: 4px; }
