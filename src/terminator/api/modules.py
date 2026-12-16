@@ -29,6 +29,13 @@ _FIELD_TYPE_RULES: dict[tuple[str, str], str] = {
     ("directional_contribution", "after_field"): "numeric",
     ("cumulative_contribution", "category_field"): "not_datetime",
     ("cumulative_contribution", "weight_field"): "numeric",
+    ("rank_correlation", "x_field"): "numeric",
+    ("rank_correlation", "y_field"): "numeric",
+    ("rank_correlation", "group_field"): "not_datetime",
+    ("monthly_target_comparison", "group_field"): "not_datetime",
+    ("monthly_target_comparison", "month_date_field"): "datetime",
+    ("monthly_target_comparison", "actual_field"): "numeric",
+    ("monthly_target_comparison", "target_field"): "numeric",
     ("terms_distribution", "field"): "not_datetime",
     ("classified_distribution", "field"): "not_datetime",
 }
@@ -108,6 +115,10 @@ _OUTPUT_FIELDS: dict[str, list[str]] = {
     "date_histogram_nested": ["items", "buckets"],
     "date_range": ["period_min", "period_max"],
     "monthly_comparison": ["buckets"],
+    "rank_correlation": [
+        "rows", "method", "status", "reason", "valid", "excluded", "total", "r", "tied_x", "tied_y", "grouped",
+    ],
+    "monthly_target_comparison": ["rows", "status", "reason", "scope", "excluded_key_rows"],
     "directional_contribution": [
         "rows", "status", "reason", "complete", "before_total", "after_total", "delta_total",
         "increase", "decrease", "group_count", "rows_omitted", "remainder_increase", "remainder_decrease", "remainder_net",

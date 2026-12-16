@@ -291,6 +291,8 @@ export const PURPOSE_ALIASES: Record<string, string> = {
   category_concentration: "集中度分析",
   directional_contribution: "两期增减贡献",
   cumulative_contribution: "累计覆盖贡献",
+  rank_correlation: "Spearman 秩相关",
+  monthly_target_comparison: "按店按月对照目标",
   multidimensional_breakdown: "四维交叉统计",
   group_share: "分组占比",
   topic_hotspots: "全国及分地区热点",
