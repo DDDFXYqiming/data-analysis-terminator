@@ -1806,6 +1806,8 @@ export interface components {
         };
         /** MetricCreateRequest */
         MetricCreateRequest: {
+            /** Expected Cleaning */
+            expected_cleaning?: string | null;
             /** Id */
             id: string;
             /** Module */

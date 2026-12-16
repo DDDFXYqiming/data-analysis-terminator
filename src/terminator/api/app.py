@@ -423,6 +423,7 @@ class MetricCreateRequest(BaseModel):
     params: dict[str, ScalarParam | list[ScalarParam] | TimeCategory] = Field(default_factory=dict)
     analysis: AnalysisSpec | None = None
     inputs: dict[str, str] = Field(default_factory=dict)
+    expected_cleaning: str | None = Field(None, max_length=48_000)
 
 
 def _append_metric(target: Path, req: MetricCreateRequest) -> list[str]:
@@ -455,7 +456,10 @@ def _append_metric(target: Path, req: MetricCreateRequest) -> list[str]:
                 shutil.copy2(path, original / path.name)
         cfg = read_profile(str(original))
         metrics = cfg["metrics"]["metrics"]
-        if any(m.get("id") == req.id for m in metrics):
+        existing = next((m for m in metrics if m.get("id")==req.id),None)
+        if req.expected_cleaning is not None and req.module!="source_cleaning":
+            raise ValueError("这个入口只支持编辑本地清洗规则")
+        if existing is not None and req.expected_cleaning is None:
             raise HTTPException(409, f"指标 id 已存在：{req.id}")
         try:
             pool = selected_fields(cfg["data"])
@@ -497,7 +501,15 @@ def _append_metric(target: Path, req: MetricCreateRequest) -> list[str]:
             from terminator.analysis.metrics.standalone.formulas import prepare
 
             prepare(req.module,params,{"data_profile":cfg["data"]})
-        metrics.append(definition)
+        if req.module=="source_cleaning":
+            from terminator.api.cleaning_edit import prepare_cleaning_change
+            if not local(cfg["data"]):
+                raise ValueError("清洗规则只支持本地 DuckDB 方案")
+            prepare_cleaning_change(existing,metrics,cfg.get("render") or {},definition,req.expected_cleaning)
+        if existing is None:
+            metrics.append(definition)
+        else:
+            metrics[metrics.index(existing)]=definition
         source = _find_config_file(original, "metrics")
         if source is None:
             raise ValueError("这个方案没有指标配置，无法新增指标")

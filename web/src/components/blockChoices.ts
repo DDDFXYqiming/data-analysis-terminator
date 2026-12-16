@@ -18,6 +18,7 @@ export const descriptions: Record<string, string> = {
   rank_correlation: "同一行配对，使用平均秩衡量单调关系",
   within_group_rank: "按组对比完整榜单，前 N 可含并列或严格限行",
   pivot_matrix: "互换行列，展示多个度量，用原始粒度重算小计与总计",
+  source_cleaning: "保留原列，按顺序去空白、映射别名、替代缺失并核对变化",
   explicit_distinct: "显式选择单字段精确去重或有样本预算的估算",
   latest_key_rows: "按业务键、时间与第二排序值保留记录，核对剔除前后的行数和金额",
   column_quality: "逐列区分未填、格式错误、业务越界及证据不足，汇总去重问题行",

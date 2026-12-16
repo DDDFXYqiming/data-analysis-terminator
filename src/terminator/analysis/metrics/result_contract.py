@@ -89,6 +89,19 @@ def describe(module, params=None, result=None):
             rowsets["items"] = {**dims, **measures}
         else:
             scalars = {"values." + key: spec for key, spec in measures.items()}
+    elif module == "source_cleaning":
+        if not params:
+            status = "dynamic"
+        else:
+            from .standalone.source_cleaning import output_key
+
+            named = output_key(params.get("clean_column"))
+            value = column("scalar", nullable=True, group=True)
+            derived = {named: value} if params.get("clean_active", True) else {}
+            evidence = {"original":value, "sourceRow":count, "changed":column("boolean"), **derived}
+            rowsets = {"rows":evidence, "groupRows":{**(derived or {"original":value}),"count":count},
+                       "auditRows":{**evidence,"rule":column("string")}}
+            scalars = dict.fromkeys(("totalRows","changedRows","trimHits","aliasHits","fillHits"),count)
     elif module == "explicit_distinct":
         scalars = {**dict.fromkeys(("distinct", "validRows", "skippedRows"), count),
                    "capacity": column("integer", nullable=True), "mode": label}

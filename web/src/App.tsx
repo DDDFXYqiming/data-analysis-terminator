@@ -249,6 +249,7 @@ function App() {
   const unsaved = { body: dirty, ledgers: ledgerDraft.dirty, fields: fieldDraft.dirty };
   const { planReview, setPlanReview, unavailable } = usePlanReview(profile);
   const [metricModule, setMetricModule] = useState<string | null>(null);
+  const [cleaningMetric, setCleaningMetric] = useState<string | null>(null);
   const { modules, status: moduleStatus, retry: retryModules } = useModuleCatalog(
     !home && (view === "catalog" || layout.right === "picker" || layout.right === "chat" ||
       Boolean(planReview?.open) || metricModule !== null),
@@ -627,9 +628,10 @@ function App() {
   const rightActiveTab =
     layout.right === "chat" ? "chat" : layout.right === "inspector" ? "inspector" : undefined;
 
-  const openCreator = (name = "") => setMetricModule(name);
+  const openCreator = (name = "") => {setCleaningMetric(null);setMetricModule(name)};
   const refreshCreatedMetric = async () => {
     setMetricModule(null);
+    setCleaningMetric(null);
     try {
       const full = await fetchProfile(profile);
       if (source.currentProfile.current === profile) applyProfileMetrics(full);
@@ -1971,7 +1973,11 @@ function App() {
               trialBusy={trialBusy}
               theme={preview?.theme}
               unsavedCount={changeCount}
-              groupEditor={currentBlock && groupFields.length > 0 && groupMetric?.module === "terms_distribution" && typeof groupMetric.field === "string" ? (
+              groupEditor={currentBlock?.metric && metricDefs[currentBlock.metric]?.module==="source_cleaning" ? (
+                <Button size="small" disabled={editingBusy || refreshing || running} onClick={()=>{
+                  setCleaningMetric(currentBlock.metric);setMetricModule("source_cleaning");
+                }}>编辑清洗规则</Button>
+              ) : currentBlock && groupFields.length > 0 && groupMetric?.module === "terms_distribution" && typeof groupMetric.field === "string" ? (
                 <GroupFieldEditor key={groupKey}
                   draft={groupDraft?.key === groupKey && groupFields.includes(groupDraft.value) ? groupDraft.value : groupMetric.field}
                   onDraftChange={(value) => setGroupDraft({ key: groupKey, value })}
@@ -1997,8 +2003,8 @@ function App() {
           {candidateIssue.retry && <Button onClick={candidateIssue.retry}>重试</Button>}
         </Modal>
       ) : (
-        <MetricCreator local={!!source.dataset} key={profile} profile={profile} profileLabel={profileTitle}
-          initialModule={metricModule} modules={modules} poolFields={poolFields} metrics={profileMetrics} definitions={metricDefs}
+        <MetricCreator local={!!source.dataset} key={profile+":"+(cleaningMetric??"new")} profile={profile} profileLabel={profileTitle}
+          editId={cleaningMetric??undefined} initialModule={metricModule} modules={modules} poolFields={poolFields} metrics={profileMetrics} definitions={metricDefs}
           onClose={() => setMetricModule(null)} onCreated={refreshCreatedMetric} />
       ))}
       {newProfileOpen && (
