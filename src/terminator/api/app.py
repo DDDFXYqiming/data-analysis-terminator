@@ -50,6 +50,7 @@ from terminator.config.profile import (
     load_profile,
     load_report_spec,
     read_profile,
+    read_profile_listing,
 )
 from terminator.data.field_pool import PoolFieldType, selected_fields
 from terminator.data.field_pool import check_field_names as _check_field_names
@@ -1133,7 +1134,7 @@ def create_app() -> FastAPI:
             if not entry.is_dir() or entry.name.startswith("."):
                 continue
             try:
-                cfg = load_profile(str(entry))
+                cfg = read_profile_listing(str(entry))
             except Exception:
                 continue
             items.append({"name": entry.name, "description": _profile_display_name(cfg, entry.name)})
