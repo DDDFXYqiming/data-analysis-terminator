@@ -33,6 +33,7 @@ import { useModuleCatalog } from "./useModuleCatalog";
 import { ArtifactPreview } from "./components/ArtifactPreview";
 import { HistoryReports } from "./components/HistoryReports";
 import RunConfirmModal from "./components/RunConfirmModal";
+import BatchDelivery from "./components/BatchDelivery";
 import {
   Alert,
   Button,
@@ -249,6 +250,7 @@ function App() {
   const unsaved = { body: dirty, ledgers: ledgerDraft.dirty, fields: fieldDraft.dirty };
   const { planReview, setPlanReview, unavailable } = usePlanReview(profile);
   const [metricModule, setMetricModule] = useState<string | null>(null);
+  const [batchProfile,setBatchProfile]=useState("");
   const [cleaningMetric, setCleaningMetric] = useState<string | null>(null);
   const { modules, status: moduleStatus, retry: retryModules } = useModuleCatalog(
     !home && (view === "catalog" || layout.right === "picker" || layout.right === "chat" ||
@@ -2090,6 +2092,8 @@ function App() {
         </div>
       </Modal>
 
+      {batchProfile && batchProfile===profile && <BatchDelivery key={profile} profile={profile}
+        dirty={!!changedTabs.length} onClose={()=>setBatchProfile("")} />}
       <RunConfirmModal
         open={confirmOpen}
         profile={profile}
@@ -2102,6 +2106,7 @@ function App() {
         blockedReason={saveBlocked || (!changedTabs.length && !approval ? "正在核对执行版本" : "")}
         submitting={savingAll || (running && runJob === null)}
         onCancel={cancelConfirm}
+        onOpenBatch={()=>{cancelConfirm();setBatchProfile(profile)}}
         onConfirm={() => void saveCurrent(true)}
         onOpenOutputSettings={() => {
           cancelConfirm();

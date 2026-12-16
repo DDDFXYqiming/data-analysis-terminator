@@ -1,0 +1,135 @@
+import { useEffect, useMemo, useState } from "react";
+import { Alert, Button, Checkbox, Modal, Select, Space, Table, Tag } from "antd";
+import { ApiError, humanError } from "../api";
+
+type Role = { id: string; label: string; kind: string; formats: string[];
+  blocks: {id:string; label:string; kind:string}[] };
+type Recipient = { id:string; label:string; kind:string; parent?:string };
+type Options = { title:string; period:string; ready:boolean; version?:number; reason?:string; roles:Role[]; recipients:Recipient[] };
+type Item = { id:string; role:string; recipient:string; recipientPath:string[]; formats:string[]; coverage:number; rows:number;
+  problems:string[]; blocks:{ id:string; label:string; kind:string; headers:string[]; rows:string[][]; values:number[] }[] };
+type Review = { entries: Item[]; count:number; recipientCount:number; fileCount:number; blockers:number; message?:string; token?:string };
+type Result = { batch:string; files:{ name:string; format:string; recipient:string; role:string }[] };
+type Picks = { roles:string[]; scope:string[]; blocks:Record<string,string[]>; tone:Record<string,string> };
+
+async function query<T>(url: string, method = "GET", body?: unknown): Promise<T> {
+  const r=await fetch(url,{method,headers:{"Content-Type":"application/json"},...(body ? {body:JSON.stringify(body)} : {})});
+  const j=await r.json();
+  if (!r.ok) throw new ApiError(r.status, typeof j.detail==="string" ? j.detail : "请刷新并检查批量配置。");
+  return j as T;
+}
+const formats: Record<string,string> = {html:"HTML",docx:"Word",xlsx:"Excel"};
+const kinds: Record<string,string> = {headquarters:"总部",region:"区域",store:"门店"};
+export default function BatchDelivery({profile,dirty,onClose}: {profile:string;dirty:boolean;onClose:()=>void}) {
+  const path="/api/batch-reports/"+encodeURIComponent(profile);
+  const [options,setOptions]=useState<Options>();
+  const [error,setError]=useState("");
+  const [choices,setChoices]=useState<Picks>({roles:[],scope:[],blocks:{},tone:{}});
+  const [review,setReview]=useState<{key:string;data:Review}>();
+  const [result,setResult]=useState<Result>();
+  const [at,setAt]=useState("");
+  const [working,setWorking]=useState(false);
+  const [submitting,setSubmitting]=useState(false);
+  const [attempt,setAttempt]=useState(0);
+  useEffect(()=>{
+    let live=true;
+    setError("");
+    query<Options>(path).then(value=>{if(!live)return;
+      setOptions(value);
+      const roots=value.recipients.filter(r=>r.kind==="headquarters");
+      setChoices({roles:value.roles.map(r=>r.id),scope:(roots.length?roots:value.recipients).map(r=>r.id),blocks:{},tone:{}});
+    }).catch(e=>live&&setError(humanError(e)));
+    return ()=>{live=false};
+  },[path,attempt]);
+  const key=useMemo(()=>JSON.stringify(choices),[choices]);
+  useEffect(()=>{
+    if(!options?.ready||dirty||result)return;
+    let live=true;
+    setWorking(true);setError("");
+    const job=setTimeout(()=>query<Review>(path+"/review","POST",JSON.parse(key)).then(d=>{
+      if(live){setReview({key,data:d});setAt(d.entries[0]?.id??"");}
+    }).catch(e=>live&&setError(humanError(e))).finally(()=>live&&setWorking(false)),200);
+    return ()=>{live=false;clearTimeout(job)};
+  },[options?.ready,dirty,path,key,result,attempt]);
+  const current=review?.key===key ? review.data : undefined;
+  const item=current?.entries.find(e=>e.id===at);
+  const confirm=async ()=>{
+    if(!current?.token||current.blockers||working||dirty||submitting||result)return;
+    setSubmitting(true);setError("");
+    try {setResult(await query<Result>(path+"/confirm","POST",{token:current.token}));}
+    catch(e){setError(humanError(e));setReview(undefined);}
+    finally {setSubmitting(false);}
+  };
+  return <Modal title="批量报告工作区" width={1040} open onCancel={submitting?undefined:onClose} closable={!submitting}
+    footer={[
+      <Button key="back" onClick={onClose} disabled={submitting}>返回当前报告</Button>,
+      <Button key="apply" type="primary" disabled={!current?.token||!!current?.blockers||working||dirty||!!result}
+        loading={submitting} onClick={()=>void confirm()}>确认生成 {current?.count??0} 份</Button>,
+    ]}>
+    <h3>{options?.title??profile}</h3>
+    <p>{options?.period??"读取期间…"} · {options?.ready ? "本地数据 v"+options.version+" 已就绪":"待就绪"}</p>
+    {dirty&&<Alert type="warning" showIcon title="当前有未保存的编辑" description="批量报告只使用已保存方案。先返回当前报告保存，草稿不会被清空。"/>}
+    {options?.reason&&<Alert type="info" title={options.reason} showIcon/>}
+    {error&&<Alert type="error" title={error} showIcon/>}
+    {(!options?.ready || error)&&<Button onClick={()=>{setOptions(undefined);setAttempt(x=>x+1)}} disabled={submitting}>重新检查</Button>}
+    {options?.ready&&!result&&<div style={{display:"grid",gridTemplateColumns:"minmax(280px, 1.2fr) minmax(250px, 1fr)",gap:24}}>
+      <section aria-label="生成清单">
+        <h4>生成清单</h4>
+        <p role="status">{working?"核对范围和真实数据…":current ?
+          `${current.count} 份 · ${current.recipientCount} 个接收对象 · ${current.fileCount} 个文件` : "请核对组织和版本"}</p>
+        {current?.message&&<Alert type="info" title={current.message}/>}
+        <ul style={{maxHeight:240,overflow:"auto",paddingInlineStart:16}}>
+          {current?.entries.map(e=><li key={e.id}>
+            <Button type="link" onClick={()=>setAt(e.id)}>{e.role} · {e.recipient}</Button>
+            <span>{e.coverage} 家门店 · {e.formats.map(f=>formats[f]).join(" / ")}</span>
+            {e.problems.map(p=><p key={p} role="alert">{p}</p>)}
+          </li>)}
+        </ul>
+        {item&&<section aria-label="所选预览">
+          <h4>{item.role} · {item.recipient}</h4>
+          <p>{item.recipientPath.join(" / ")} · {item.rows} 条获准记录</p>
+          {item.blocks.map((b,i)=><div key={b.id}><h5>{i+1}. {b.label}</h5>
+            {b.kind==="chart"&&<Space direction="vertical" style={{width:"100%"}}>{b.values.slice(0,12).map((v,j)=>
+              <div key={j}><span>{b.rows[j]?.[0]}</span><div aria-hidden="true"
+                style={{background:"var(--primary)",height:6,width:100*Math.abs(v??0)/(Math.max(1,...b.values.map(x=>Math.abs(x??0))))+"%"}}/></div>)}</Space>}
+            <Table rowKey={(_,idx)=>String(idx)} size="small" pagination={false} scroll={{x:true}}
+              dataSource={b.rows.slice(0,8)} columns={b.headers.map((header,j)=>({title:header,key:j,render:(_:unknown,row:string[])=>row[j]}))}/>
+            {b.rows.length>8&&<p>这里只展示前 8 行，实际文件仍包含已核对范围中的全部结果。</p>}
+          </div>)}
+        </section>}
+      </section>
+      <section aria-label="选择接收对象和版本">
+        <h4>接收对象</h4>
+        <Select mode="multiple" showSearch optionFilterProp="label" aria-label="接收对象范围" disabled={dirty||submitting}
+          value={choices.scope} onChange={scope=>setChoices(v=>({...v,scope}))} style={{width:"100%"}}
+          options={options.recipients.map(r=>({value:r.id,label:r.kind==="headquarters"?"全部获准对象":`${r.label} · ${r.parent} · ${kinds[r.kind]}`}))}/>
+        <h4>角色版本</h4>
+        {options.roles.map(r=>{
+          const enabled=choices.roles.includes(r.id);
+          return <section key={r.id} style={{marginBlock:12}} aria-label={r.label+"设置"}>
+            <Checkbox disabled={dirty||submitting} checked={enabled} onChange={e=>setChoices(v=>({
+              ...v,roles:e.target.checked?[...v.roles,r.id]:v.roles.filter(x=>x!==r.id),
+              blocks:Object.fromEntries(Object.entries(v.blocks).filter(([k])=>k!==r.id)),
+              tone:Object.fromEntries(Object.entries(v.tone).filter(([k])=>k!==r.id)),
+            }))}>{r.label}</Checkbox><Tag>{r.formats.map(f=>formats[f]).join(" / ")}</Tag>
+            {enabled&&<details><summary>内容与文风</summary>
+              <Checkbox.Group disabled={dirty||submitting} options={r.blocks.map(b=>({value:b.id,label:b.label}))}
+                value={choices.blocks[r.id]??r.blocks.map(b=>b.id)}
+                onChange={blocks=>setChoices(v=>({...v,blocks:{...v.blocks,[r.id]:blocks}}))}/>
+              <Select aria-label={r.label+"文风"} value={choices.tone[r.id]} placeholder="当前角色默认文风"
+                size="small" disabled={dirty||submitting} options={[{value:"brief",label:"简报"},{value:"explain",label:"带说明"}]}
+                onChange={value=>setChoices(v=>({...v,tone:{...v.tone,[r.id]:value}}))}/>
+            </details>}
+          </section>;
+        })}
+        <p>只生成本地文件，不发送。每份文件按其获准范围重新核算。</p>
+      </section>
+    </div>}
+    {result&&<section aria-label="完成的批量文件">
+      <Alert type="success" title={`已生成 ${result.files.length} 个文件，未发送`} showIcon/>
+      <ul>{result.files.map(f=><li key={f.name}>
+        <a download href={path+"/"+result.batch+"/files/"+encodeURIComponent(f.name)}>{f.role} · {f.recipient} · {formats[f.format]}</a>
+      </li>)}</ul>
+    </section>}
+  </Modal>;
+}
