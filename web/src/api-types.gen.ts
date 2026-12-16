@@ -22,6 +22,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/report-reviews/{key}/stores": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Stores */
+        get: operations["get_stores_api_report_reviews__key__stores_get"];
+        /** Adopt Stores */
+        put: operations["adopt_stores_api_report_reviews__key__stores_put"];
+        /** Run Stores */
+        post: operations["run_stores_api_report_reviews__key__stores_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/report-reviews/{key}/trial": {
         parameters: {
             query?: never;
@@ -1403,6 +1422,144 @@ export interface components {
             filters?: components["schemas"]["Condition"][];
             /** Identity Fields */
             identity_fields?: string[];
+        };
+        /** StoreRun */
+        StoreRun: {
+            /** Revision */
+            revision: number;
+            /** Original */
+            original: number;
+            /** Original Columns */
+            original_columns: {
+                [key: string]: number;
+            };
+            /** Original Month */
+            original_month: string;
+            /**
+             * Month
+             * @default
+             */
+            month: string;
+            mapping?: components["schemas"]["StoreMapping"] | null;
+            /**
+             * Sort
+             * @default orders
+             * @enum {string}
+             */
+            sort: "orders" | "days" | "store";
+        };
+        /** StoreRow */
+        StoreRow: {
+            /** Name */
+            name: string;
+            /** Orders */
+            orders: number;
+            /** Days */
+            days: number;
+        };
+        /** StoreReview */
+        StoreReview: {
+            /** Revision */
+            revision: number;
+            /** Sources */
+            sources: components["schemas"]["OriginalStoreTable"][];
+            /** Columns */
+            columns: string[];
+            /** Suggested */
+            suggested: {
+                [key: string]: string;
+            };
+            /** Periods */
+            periods: string[];
+            config?: components["schemas"]["StoreRun"] | null;
+            outcome?: components["schemas"]["StoreOutcome"] | null;
+            /**
+             * Adopted
+             * @default pending
+             * @enum {string}
+             */
+            adopted: "original" | "computed" | "pending";
+            /**
+             * Stale
+             * @default false
+             */
+            stale: boolean;
+        };
+        /** StoreProjection */
+        StoreProjection: {
+            /** Rows */
+            rows: components["schemas"]["StoreRow"][];
+            /** Totals */
+            totals: string[][];
+            /** Footnotes */
+            footnotes: string[];
+            /** Orders */
+            orders: number;
+        };
+        /** StoreOutcome */
+        StoreOutcome: {
+            original: components["schemas"]["StoreProjection"];
+            /**
+             * Computed
+             * @default []
+             */
+            computed: components["schemas"]["StoreRow"][];
+            /**
+             * Total
+             * @default 0
+             */
+            total: number;
+            /**
+             * Facts
+             * @default []
+             */
+            facts: string[];
+            /**
+             * Issues
+             * @default []
+             */
+            issues: string[];
+            /**
+             * Read
+             * @default 0
+             */
+            read: number;
+        };
+        /** StoreMapping */
+        StoreMapping: {
+            /** Store */
+            store: string;
+            /** Order */
+            order: string;
+            /** Days */
+            days: string;
+            /** Status */
+            status: string;
+            /** Cancelled */
+            cancelled: string;
+        };
+        /** StoreAdopt */
+        StoreAdopt: {
+            /** Revision */
+            revision: number;
+            /**
+             * Choice
+             * @enum {string}
+             */
+            choice: "original" | "computed" | "pending";
+        };
+        /** OriginalStoreTable */
+        OriginalStoreTable: {
+            /** Index */
+            index: number;
+            /** Position */
+            position: string;
+            /** Headers */
+            headers: string[];
+            /** Suggested */
+            suggested: {
+                [key: string]: number;
+            };
         };
         /** TrialReview */
         TrialReview: {
@@ -3625,6 +3782,107 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReadingSummary"][];
+                };
+            };
+        };
+    };
+    run_stores_api_report_reviews__key__stores_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StoreRun"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoreReview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    adopt_stores_api_report_reviews__key__stores_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StoreAdopt"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoreReview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_stores_api_report_reviews__key__stores_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoreReview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
