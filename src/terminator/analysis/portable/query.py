@@ -24,13 +24,14 @@ class Query:
     types: dict[str, str]
     where: tuple[Predicate, ...]
     timezone: str
+    preserve_measure_values: bool = False
 
     @property
     def fields(self) -> set[str]:
         return self.spec.fields() | {p.field for p in self.where}
 
 
-def bind(spec: AnalysisSpec, context: dict[str, Any]) -> Query:
+def bind(spec: AnalysisSpec, context: dict[str, Any], *, preserve_measure_values=False) -> Query:
     data = context["data_profile"]
     types = data.get("field_types") or {}
     spec.check_fields(types)
@@ -74,7 +75,7 @@ def bind(spec: AnalysisSpec, context: dict[str, Any]) -> Query:
             raise ValueError(f"筛选字段「{item.field}」没有声明类型")
         raw = item.value if isinstance(item.value, list) else ([] if item.value is None else [item.value])
         predicates.append(Predicate(item.field, item.op, tuple(literal(v, types[item.field], timezone) for v in raw)))
-    return Query(spec, types, tuple(predicates), timezone)
+    return Query(spec, types, tuple(predicates), timezone, preserve_measure_values)
 
 
 def finish(
@@ -99,7 +100,7 @@ def finish(
         ctx.prec = 50
         for row in result:
             for m in spec.measures:
-                if m.op not in INTEGER_OPS and row[m.key] is not None:
+                if not query.preserve_measure_values and m.op not in INTEGER_OPS and row[m.key] is not None:
                     rounded = Decimal(row[m.key]).quantize(Decimal(1).scaleb(-m.precision), rounding=ROUND_HALF_UP)
                     if Decimal(str(float(rounded))) != rounded:
                         raise ValueError(f"度量 {m.key} 超出可精确显示范围，请换算单位")

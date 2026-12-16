@@ -24,6 +24,11 @@ _FIELD_TYPE_RULES: dict[tuple[str, str], str] = {
     ("duration_percentiles", "field"): "numeric",
     ("trend_stats", "field"): "datetime",
     ("period_decomposition", "time_field"): "datetime",
+    ("directional_contribution", "group_field"): "not_datetime",
+    ("directional_contribution", "before_field"): "numeric",
+    ("directional_contribution", "after_field"): "numeric",
+    ("cumulative_contribution", "category_field"): "not_datetime",
+    ("cumulative_contribution", "weight_field"): "numeric",
     ("terms_distribution", "field"): "not_datetime",
     ("classified_distribution", "field"): "not_datetime",
 }
@@ -103,6 +108,14 @@ _OUTPUT_FIELDS: dict[str, list[str]] = {
     "date_histogram_nested": ["items", "buckets"],
     "date_range": ["period_min", "period_max"],
     "monthly_comparison": ["buckets"],
+    "directional_contribution": [
+        "rows", "status", "reason", "complete", "before_total", "after_total", "delta_total",
+        "increase", "decrease", "group_count", "rows_omitted", "remainder_increase", "remainder_decrease", "remainder_net",
+    ],
+    "cumulative_contribution": [
+        "rows", "status", "reason", "complete", "total_weight", "covered_weight", "covered_pct", "first_at",
+        "target_pct", "target_group_count", "target_in_visible", "rows_omitted", "negative_count", "missing_count",
+    ],
     "period_decomposition": [
         "rows",
         "before_total",
