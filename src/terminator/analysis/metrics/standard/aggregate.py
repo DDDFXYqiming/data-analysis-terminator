@@ -17,6 +17,7 @@ class Module:
         "period": {"type": "object", "desc": "日期范围，含起始值，不含结束值"},
         "sort": {"type": "array", "desc": "按结果字段排序，空值排在最后"},
         "limit": {"type": "integer", "desc": "排序后最多展示的分组数"},
+        "full_group_totals": {"type": "boolean", "desc": "按完整分组计算可加度量合计，独立于展示上限"},
     }
     PARAM_KEYS = tuple(PARAM_SCHEMA)
 

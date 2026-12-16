@@ -1,3 +1,4 @@
+import { aggregateCoverage } from "../aggregateCoverage";
 import { rowChildrenOf, rowRatios } from "../blockRows";
 import { memo, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import ReactEChartsCore from "echarts-for-react/lib/core";
@@ -1317,8 +1318,10 @@ function renderBlock(block: Block, theme?: Theme, loading?: boolean, columnNotes
       return <FieldsBlock block={block} />;
     case "kpi":
       return <KpiCard block={block} />;
-    case "table":
-      return <TableBlock block={block} columnNotes={columnNotes} />;
+    case "table": {
+      const coverage = aggregateCoverage(block.data);
+      return coverage ? <><p className="trial-result-note">{coverage}</p><TableBlock block={block} columnNotes={columnNotes} /></> : <TableBlock block={block} columnNotes={columnNotes} />;
+    }
     case "chart":
       return <ChartBlock block={block} theme={theme} loading={loading} />;
     case "catalog":

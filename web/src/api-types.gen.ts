@@ -1011,6 +1011,8 @@ export interface components {
             sort?: components["schemas"]["Sort"][];
             /** Limit */
             limit?: number | null;
+            /** Full Group Totals */
+            full_group_totals?: boolean | null;
         };
         /** ArchiveFile */
         ArchiveFile: {
