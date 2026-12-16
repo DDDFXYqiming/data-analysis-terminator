@@ -88,6 +88,11 @@ function renderValue(v: unknown): React.ReactNode {
   }
   if (typeof v === "boolean") return v ? "是" : "否";
   if (typeof v === "string") return v;
+  if (Array.isArray(v) && v.length && v.every(item => isPlainObject(item) &&
+      typeof item.doc_count === "number" && ["string", "number"].includes(typeof item.key) &&
+      Object.keys(item).length === 2)) {
+    return v.map(item => `${item.key}（${item.doc_count}）`).join("、");
+  }
   return JSON.stringify(v);
 }
 

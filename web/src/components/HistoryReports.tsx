@@ -361,7 +361,7 @@ function ImportForm({
         </button>
       </div>
       <label className="history-import-row">
-        <span>归属档案（可不选）</span>
+        <span>归属方案（可不选）</span>
         <Select
           size="small"
           style={{ minWidth: 200 }}

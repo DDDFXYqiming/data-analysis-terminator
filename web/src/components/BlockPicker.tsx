@@ -119,7 +119,7 @@ export default function BlockPicker({
             {moduleStatus.label} {moduleStatus.retry && <Button size="small" onClick={moduleStatus.retry}>重试</Button>}
           </p>}
         </div>
-        {!visible.length && (metrics.length ? <p>没有匹配的指标，请换个关键词或筛选条件</p> : <p>当前档案没有指标，请先点击上方的「新建指标」。</p>)}
+        {!visible.length && (metrics.length ? <p>没有匹配的指标，请换个关键词或筛选条件</p> : <p>当前方案没有指标，请先点击上方的「新建指标」。</p>)}
         {visible.map(({ id, module = "" }) => {
           const schema = schemas.get(module);
           const data = samples.get(id);

@@ -211,7 +211,7 @@ def check_profile(profile_path: str | None = None) -> dict[str, Any]:
                 "message": (
                     f"查不到索引「{index}」的字段表，字段引用这次没检查"
                     if index
-                    else "档案没有配 es_index，字段引用这次没检查"
+                    else "方案没有配 es_index，字段引用这次没检查"
                 ),
                 "fix": "确认 ES 在跑、索引已建好，再回来看这一项",
             }

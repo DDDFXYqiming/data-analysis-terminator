@@ -103,7 +103,7 @@ export default function ImportDataModal({
           row.source, row.status === "ambiguous" ? "" : row.target,
         ])));
       }
-      message.success(`已存 ${out.changed.length} 条映射到档案`);
+      message.success(`已存 ${out.changed.length} 条映射到方案`);
     } catch (err) {
       message.error(err instanceof Error ? err.message : String(err));
     } finally {
@@ -307,7 +307,7 @@ export default function ImportDataModal({
               数据源（Elasticsearch）连不上，现在导入会失败。
             </div>
             <div className="import-check-fix">
-              它是一台能按订单号/字段查询的数据库服务，档案的统计和报告都从这个地址取数。检查数据源地址（默认 http://127.0.0.1:9200）是否写对、ES 是否已启动，再回来重试。
+              它是一台能按订单号/字段查询的数据库服务，方案的统计和报告都从这个地址取数。检查数据源地址（默认 http://127.0.0.1:9200）是否写对、ES 是否已启动，再回来重试。
               {esCheck.message ? <div>诊断：{esCheck.message}</div> : null}
             </div>
             {onOpenSettings && (
@@ -405,7 +405,7 @@ export default function ImportDataModal({
           <div className="import-replace-risk" role="alert">
             <div className="import-replace-risk-head">整份替换会删掉目标索引里的全部旧记录</div>
             <ul className="import-replace-risk-list">
-              <li>影响范围：共用这个索引的所有档案都会看到替换后的数据。</li>
+              <li>影响范围：共用这个索引的所有方案都会看到替换后的数据。</li>
               <li>这次导入没带上的记录会被删除，且不能撤销。</li>
               <li>点「开始导入」后还会再弹一次确认；建议先导出一次备份。</li>
             </ul>
@@ -585,10 +585,10 @@ export default function ImportDataModal({
           })()}
           <div className="import-map-save">
             <Button size="small" disabled={busy || saving || Boolean(result) || duplicates.size > 0} onClick={saveMapping}>
-              {saving ? "保存中…" : preview.archive ? "保存映射并重新预检 ZIP" : "把这套映射存进档案"}
+              {saving ? "保存中…" : preview.archive ? "保存映射并重新预检 ZIP" : "把这套映射存进方案"}
             </Button>
             <span className="import-map-hint">
-              {preview.archive ? "会按新别名重新上传、对齐各表。" : "存了以后同名的列不用再指。只影响这个档案。"}
+              {preview.archive ? "会按新别名重新上传、对齐各表。" : "存了以后同名的列不用再指。只影响这个方案。"}
             </span>
           </div>
           {preview.mapping.rows.filter((r) => !(overrides[r.source] ?? "")).length > 0 && (

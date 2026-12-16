@@ -141,7 +141,7 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
     }).catch(() => {
       if (cancelled) return;
       setListStatus("error");
-      if (currentProfile.current) message.error("无法获取档案列表，请检查后端服务");
+      if (currentProfile.current) message.error("无法获取方案列表，请检查后端服务");
     });
     return () => { cancelled = true; };
   }, [listAttempt]);
@@ -215,7 +215,7 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
   }, [profile, select, reloadTick, mockPreview]);
 
   const refreshRealPreview = async (force = true): Promise<PreviewRefreshResult> => {
-    if (!profile) return { ok: false, kind: "error", error: "尚未选择档案" };
+    if (!profile) return { ok: false, kind: "error", error: "尚未选择方案" };
     const requestId = ++previewRequest.current;
     setRefreshFeedback("idle");
     setPreviewError(null);

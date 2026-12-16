@@ -341,10 +341,10 @@ export function ProfilePlanReview({
   };
 
   return (
-    <Modal open={open} centered width={880} title="待审的新档案方案"
+    <Modal open={open} centered width={880} title="待审的新方案草稿"
       onCancel={() => { if (!busy) onClose(); }}
       footer={created ? [
-        <Button key="open" type="primary" onClick={() => onOpenProfile(created)}>打开档案</Button>,
+        <Button key="open" type="primary" onClick={() => onOpenProfile(created)}>打开方案</Button>,
         <Button key="close" onClick={onClose}>关闭</Button>,
       ] : [
         <Button key="cancel" onClick={onClose} disabled={busy}>稍后再看</Button>,
@@ -360,10 +360,10 @@ export function ProfilePlanReview({
         {summary && <p className="plan-summary">{summary}</p>}
         {created ? (
           <Alert type="success" showIcon title={`已创建 ${created}`}
-            description="当前档案的未保存草稿和待审提案都还在原处。要看新档案请点「打开档案」。" />
+            description="当前方案的未保存草稿和待审提案都还在原处。要看新方案请点「打开方案」。" />
         ) : (
           <Alert type="info" showIcon title="AI 只提方案，不会自己创建"
-            description="手改后可以让 AI 继续补充。新增项需你审阅，原有内容会保留。点「确认创建」才会写入新档案。" />
+            description="手改后可以让 AI 继续补充。新增项需你审阅，原有内容会保留。点「确认创建」才会写入新方案。" />
         )}
         {eligible && metrics.length > 0 && (
           <div role="status" className="plan-validation">

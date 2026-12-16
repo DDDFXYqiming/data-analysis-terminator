@@ -182,7 +182,7 @@ function App() {
     let alive = true;
     fetchProfile(profile)
       .then((d) => { if (alive) setRunDetail(d); })
-      .catch(() => { if (alive) setRunCheckError("读取档案失败，请检查档案后重试"); });
+      .catch(() => { if (alive) setRunCheckError("读取方案失败，请检查方案后重试"); });
     // 体检只读，不取数不调模型 —— 它能回答「这个索引在不在」，
     // 免得用户点下去才发现失败。
     checkProfileSource(profile)
@@ -287,8 +287,8 @@ function App() {
    * 草稿还是数据。状态改由标题旁的小字和取数后的临时提示条表达。
    */
   const saveBlocked = editingBusy ? "保存中…"
-    : loading || refreshing || regrouping ? "正在读取档案"
-    : !profile || source.loadError ? "档案不可用"
+    : loading || refreshing || regrouping ? "正在读取方案"
+    : !profile || source.loadError ? "方案不可用"
     : pendingChanges.length || ledgerProposal ? "请先处理待审提案"
     : chatBusy ? "等待本轮对话结束"
     : running && fieldDraft.dirty ? "报告生成后可保存字段"
@@ -528,9 +528,9 @@ function App() {
     }
     Modal.confirm({
       title: `打开 ${name}？`,
-      content: "切换档案会丢弃当前未保存的改动和待审提案。原档案的磁盘内容不受影响。",
+      content: "切换方案会丢弃当前未保存的改动和待审提案。原方案的磁盘内容不受影响。",
       okText: "打开",
-      cancelText: "留在当前档案",
+      cancelText: "留在当前方案",
       onOk: open,
     });
   };
@@ -623,7 +623,7 @@ function App() {
       const full = await fetchProfile(profile);
       if (source.currentProfile.current === profile) applyProfileMetrics(full);
     } catch {
-      if (source.currentProfile.current === profile) message.warning("指标已保存，列表刷新失败，请重新打开档案。");
+      if (source.currentProfile.current === profile) message.warning("指标已保存，列表刷新失败，请重新打开方案。");
     }
   };
   const catalogSections = useMemo(() => flatSections.map(({ section }) => ({
@@ -762,7 +762,7 @@ function App() {
           return { refusal: "方案在本轮对话中已变化，已保留最新修改。请根据当前方案重新补充。" };
         }
         if (op.kind !== "profilePlan" || !op.plan?.name || (base && base.name !== op.plan.name)) {
-          return { refusal: "返回内容与本次建档目标不符，未修改当前方案。" };
+          return { refusal: "返回内容与本次方案设计目标不符，未修改当前方案。" };
         }
         delivered = true;
         if (trace) {
@@ -866,11 +866,11 @@ function App() {
     const applyDraftOp = (op: DraftOp, trace?: ChatTrace): string | undefined => {
       setProposalTrace(trace, op.stepId);
       if (source.currentProfile.current !== profile || draftContext().draftId !== requestDraft) {
-        return "草稿已切换（档案或草稿版本变了），这条提案没有落到当前草稿上";
+        return "草稿已切换（方案或草稿版本变了），这条提案没有落到当前草稿上";
       }
       if (op.kind === "profilePlan") {
         if (!op.plan || typeof op.plan.name !== "string" || !op.plan.name.trim()) {
-          return "建档方案缺少档案名，未提交";
+          return "方案草稿缺少名称，未提交";
         }
         if (livePlan.current && !livePlan.current.created) {
           return "已有待审方案，已保留内容。请从方案窗口点击「让 AI 继续补充」。";
@@ -1008,8 +1008,8 @@ function App() {
       return;
     }
     Modal.confirm({
-      title: "新建档案？",
-      content: "创建成功后会切换档案，丢弃未保存的改动和待审提案，并结束当前对话。",
+      title: "新建方案？",
+      content: "创建成功后会切换方案，丢弃未保存的改动和待审提案，并结束当前对话。",
       okText: "继续新建",
       cancelText: "返回编辑",
       onCancel: () => { if (home) changeProfile(profile); },
@@ -1020,8 +1020,8 @@ function App() {
   const handleProfileCreated = (name: string, file?: File) => {
     setNewProfileOpen(false);
     setGuide(name);
-    message.success(`已创建档案 ${name}`);
-    fetchProfiles().then(({ profiles }) => setProfiles(profiles)).catch(() => message.warning("未能刷新档案列表"));
+    message.success(`已创建方案 ${name}`);
+    fetchProfiles().then(({ profiles }) => setProfiles(profiles)).catch(() => message.warning("未能刷新方案列表"));
     openProfile(name);
     if (file) {
       setImportOpen(true, file);
@@ -1101,7 +1101,7 @@ function App() {
       return;
     }
     Modal.confirm({
-      title: "切换档案？",
+      title: "切换方案？",
       content: "切换后会丢弃未保存的改动和待审提案，并结束当前对话。",
       okText: "丢弃并切换",
       cancelText: "继续编辑",
@@ -1147,10 +1147,10 @@ function App() {
           variant="borderless"
           value={profile}
           className="profile-switch"
-          aria-label="查找档案"
+          aria-label="查找方案"
           popupMatchSelectWidth={false}
           showSearch={{ optionFilterProp: "label" }}
-          notFoundContent="未找到匹配的档案"
+          notFoundContent="未找到匹配的方案"
           options={profiles.map(({ name, description }) => ({
             value: name, label: description && description !== name ? `${description}（${name}）` : name,
           }))}
@@ -1161,9 +1161,9 @@ function App() {
         <Dropdown trigger={["click"]} menu={{ items: [
           { key: "design", label: reviewing ? "继续设计待审报告" : "AI 设计新报告", icon: <MessageOutlined />,
             disabled: loading || editingBusy || chatBusy, onClick: continuePlan },
-          { key: "create", label: "新建或复制档案", icon: <PlusSquareOutlined />,
+          { key: "create", label: "新建或复制方案", icon: <PlusSquareOutlined />,
             disabled: editingBusy || refreshing || regrouping || trialBusy || loading, onClick: openNewProfile },
-          { key: "rename", label: "修改档案显示名", icon: <EditOutlined />,
+          { key: "rename", label: "修改方案显示名", icon: <EditOutlined />,
             disabled: !profile || editingBusy || refreshing || loading, onClick: () => {
               setRenameDraft(profileTitle);
               setRenameOpen(true);
@@ -1172,7 +1172,7 @@ function App() {
           { key: "metric", label: "新建指标", icon: <PlusSquareOutlined />,
             disabled: !profile || loading || editingBusy || running, onClick: () => openCreator() }] : []),
         ] }}>
-          <Button ref={profileMenu} className="toolbar-btn" size="small">档案 <DownOutlined /></Button>
+          <Button ref={profileMenu} className="toolbar-btn" size="small">方案 <DownOutlined /></Button>
         </Dropdown>
         {/* #13：顶栏只留核心操作（运行报告 + 保存），其余收进「更多」分组菜单 */}
         <Dropdown trigger={["click"]} menu={{ items: [
@@ -1396,17 +1396,17 @@ function App() {
           )}
           {!profile && !loading && !planReview && (
             <div className="plan-banner" role="region" aria-label="从零开始">
-              <b>还没有档案</b>
+              <b>还没有方案</b>
               <span>用一句话描述报告和统计口径，审阅方案后再创建。</span>
               <Button type="primary" size="small" disabled={chatBusy} onClick={continuePlan}>AI 设计新报告</Button>
             </div>
           )}
           {planReview && (
-            <div className={"plan-banner" + (planReview.created ? " is-created" : "")} role="region" aria-label="待审新档案方案">
-              <b>{planReview.created ? `已创建 ${planReview.created}` : `待审新档案：${planReview.plan.name}`}</b>
+            <div className={"plan-banner" + (planReview.created ? " is-created" : "")} role="region" aria-label="待审新方案草稿">
+              <b>{planReview.created ? `已创建 ${planReview.created}` : `待审新方案：${planReview.plan.name}`}</b>
               <span className="plan-banner-meta">
                 {planReview.created
-                  ? "当前档案的草稿没有动"
+                  ? "当前方案的草稿没有动"
                   : `${planReview.plan.fields?.length ?? 0} 字段 · ${planReview.plan.metrics?.length ?? 0} 指标`}
               </span>
               {!planReview.created && <span className="plan-banner-meta">
@@ -1431,7 +1431,7 @@ function App() {
                 }}>{planReview.created ? "收起提示" : "放弃方案"}</Button>
                 {planReview.created && (
                   <Button size="small" type="primary" onClick={() => openCreatedProfile(planReview.created!)}>
-                    打开档案
+                    打开方案
                   </Button>
                 )}
               </span>
@@ -1472,7 +1472,7 @@ function App() {
                 designChat.reset();
                 setReference(previousReference.current);
                 setPlanReview((cur) => (cur ? { ...cur, created: name, open: true } : cur));
-                fetchProfiles().then(({ profiles }) => setProfiles(profiles)).catch(() => message.warning("未能刷新档案列表"));
+                fetchProfiles().then(({ profiles }) => setProfiles(profiles)).catch(() => message.warning("未能刷新方案列表"));
               }}
               onOpenProfile={openCreatedProfile}
             />
@@ -1510,7 +1510,7 @@ function App() {
           )}
           {(editorTab === "fields" || fieldDraft.dirty || fieldDraft.saving) && (
             <div hidden={editorTab !== "fields"}>
-              {!profile ? <div role="status">请先选择档案</div>
+              {!profile ? <div role="status">请先选择方案</div>
                 : source.fieldsStatus !== "ready"
                   ? <div role="status">
                       {source.fieldsStatus === "error"
@@ -1529,9 +1529,9 @@ function App() {
           </div>}
           {editorTab !== "body" ? null : source.loadError ? (
             <div className="empty-canvas load-error" role="alert">
-              <strong>加载档案失败</strong>
+              <strong>加载方案失败</strong>
               <span className="empty-hint">{source.loadError}</span>
-              <span className="empty-hint">可能是网络、后端服务或档案配置的问题。</span>
+              <span className="empty-hint">可能是网络、后端服务或方案配置的问题。</span>
               <div className="load-error-actions">
                 <Button size="small" type="primary" onClick={() => source.retryLoad()}>重试</Button>
                 <Dropdown
@@ -1544,7 +1544,7 @@ function App() {
                     onClick: ({ key }) => changeProfile(key),
                   }}
                 >
-                  <Button size="small">换一个档案</Button>
+                  <Button size="small">换一个方案</Button>
                 </Dropdown>
               </div>
             </div>
@@ -2004,7 +2004,7 @@ function App() {
       )}
 
       <Modal
-        title="修改档案显示名"
+        title="修改方案显示名"
         open={renameOpen}
         focusable={{ focusTriggerAfterClose: false }}
         afterOpenChange={(open) => {

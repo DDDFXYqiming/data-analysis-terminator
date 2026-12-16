@@ -83,7 +83,7 @@ function trialReceiptText(receipt: NonNullable<ChatMessage["trialReceipt"]>) {
   if (receipt.status === "not_sent") return "本轮请求未发送成功，试跑摘要未附";
   if (receipt.status === "unconfirmed") return "本轮回复未确认完成，试跑摘要未附";
   if (receipt.reason === "expired") return "本轮未附 · 试跑摘要已过期";
-  if (receipt.reason === "stale") return "本轮未附 · 统计条件或档案已变化";
+  if (receipt.reason === "stale") return "本轮未附 · 统计条件或方案已变化";
   if (receipt.reason === "mismatch") return "本轮未附 · 试跑摘要与当前选区不匹配";
   if (receipt.reason === "invalid") return "本轮未附 · 试跑摘要引用无效";
   return "本轮未附 · 试跑摘要不可用";
@@ -327,7 +327,7 @@ export function ChatPanel({
       <li key={step.stepId} data-step-id={step.stepId} data-operation-id={step.operationId}
         className={`chat-step is-${step.state}`}>
         <span className="chat-step-tool">{step.tool === "request_operation" ? "请求人工核对" : step.tool === "extend_profile_plan" ? "校验补充方案"
-          : step.tool === "preview_profile_plan" ? "校验新档案方案" : step.tool}</span>
+          : step.tool === "preview_profile_plan" ? "校验新方案草稿" : step.tool}</span>
         <span className="chat-step-note">{label}{step.stage ? ` · ${step.summary || step.stage}` : ""}{step.ms != null && ` · ${step.ms} ms`}</span>
         {(step.target || receipt) && <span className="chat-target">
           {[step.target, receipt?.title, receipt?.targetId].filter(Boolean).join(" · ")}
@@ -389,8 +389,8 @@ export function ChatPanel({
             onApply={value => { onReference(value); closePicker(); }} />}
           {operation && <div className="operation-proposal">
             <strong>等待你核对 · 尚未执行</strong>
-            <div>{operation === "generate" ? "按当前档案生成新报告，可能调用模型。" :
-              operation === "import" ? "请亲自选择文件，核对列映射和目标索引。" : "将已接受的更改写入当前档案。"}</div>
+            <div>{operation === "generate" ? "按当前方案生成新报告，可能调用模型。" :
+              operation === "import" ? "请亲自选择文件，核对列映射和目标索引。" : "将已接受的更改写入当前方案。"}</div>
             <Button type="primary" size="small" disabled={busy} onClick={() => onOperation(true)}>
               {operation === "generate" ? "核对生成报告" : operation === "import" ? "选择导入文件" : "核对保存"}
             </Button>
@@ -441,7 +441,7 @@ export function ChatPanel({
       <div className={"chat-context-bar" + (designing ? " is-design" : "")}>
         <strong>{designing ? "正在设计新报告" : "当前报告对话"}</strong>
         <button type="button" onClick={designing ? onReturn : onDesign} disabled={busy}>
-          {designing ? hasProfile ? "返回当前档案" : "返回我的报告" : designLabel}
+          {designing ? hasProfile ? "返回当前方案" : "返回我的报告" : designLabel}
         </button>
       </div>
       <div className="chat-list" aria-label="对话记录" role="region" ref={listRef} onScroll={handleScroll}>
@@ -449,7 +449,7 @@ export function ChatPanel({
           <div className="chat-empty">
             {designing ? <div className="design-intro">
               <strong>{focusLabel}</strong>
-              <p>说说数据来自哪里、希望回答什么问题。先审阅方案，确认后再创建档案。</p>
+              <p>说说数据来自哪里、希望回答什么问题。先审阅草稿，确认后再创建方案。</p>
             </div> : <div className="chat-welcome">
               <MessageOutlined />
               <strong>想怎样调整报告？</strong>

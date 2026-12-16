@@ -285,7 +285,7 @@ class Profile:
             raise AnalysisError(f"分析失败: {exc}") from exc
 
     def preview_metric(self, metric_id: str) -> dict[str, Any]:
-        """按档案执行一个指标和它的依赖，试跑跳过模型调用。"""
+        """按方案执行一个指标和它的依赖，试跑跳过模型调用。"""
         from terminator.analysis.metrics.execution import execute_metrics
 
         cfg = self.config

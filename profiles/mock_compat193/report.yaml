@@ -1,4 +1,4 @@
-# issue #193 兼容性验证档案的章节层。字段名按 load_report_spec：
+# issue #193 兼容性验证方案的章节层。字段名按 load_report_spec：
 # 章节/小节都用 `id`；块定义在 render.yaml 的 content_templates.sections 里。
 title: 兼容模块验证（虚构样例）
 outputs:

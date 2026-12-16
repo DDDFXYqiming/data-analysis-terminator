@@ -75,7 +75,7 @@ class TerminatorAgent:
         skip_llm: bool = False,
         on_progress: ProgressCallback | None = None,
     ) -> ReportData:
-        emit(on_progress, "profile", 0, 0, "加载档案")
+        emit(on_progress, "profile", 0, 0, "加载方案")
         profile = load_profile(profile_path)
         metrics_config = profile["metrics"].get("metrics", [])
         for warning in param_warnings(metrics_config):
@@ -92,7 +92,7 @@ class TerminatorAgent:
             context["snapshot"] = self.snapshot
 
         required = load_metric_requirements(profile_path)
-        emit(on_progress, "profile", 1, 1, f"档案就绪：{len(required.ids)} 个指标")
+        emit(on_progress, "profile", 1, 1, f"方案就绪：{len(required.ids)} 个指标")
         results = execute_metrics(
             context["es"],
             required.ids,
