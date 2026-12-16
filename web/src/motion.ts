@@ -39,20 +39,22 @@ export function useMovingSelection<T extends HTMLElement>(
 }
 
 export function useSlidingSelection<T extends HTMLElement, S extends HTMLElement>(
-  root: RefObject<T | null>, selector: string, value: string,
+  scrollerRef: RefObject<T | null>, selector: string, value: string,
   surface: RefObject<S | null>, layoutKey: string,
 ) {
   const previous = useRef<{ node: HTMLElement; rect: DOMRect } | null>(null);
   useLayoutEffect(() => {
-    const scroller = root.current?.querySelector<HTMLElement>(".outline-scroll");
+    // The owner supplies the actual scroll container, not an ancestor to query.
+    const scroller = scrollerRef.current;
     const layer = surface.current;
-    const next = root.current?.querySelector<HTMLElement>(selector) ?? null;
-    const rect = next?.getBoundingClientRect() ?? null;
+    const next = scroller?.querySelector<HTMLElement>(selector);
+    if (!scroller || !layer) return;
+    const rect = next && !next.closest("[inert]") ? next.getBoundingClientRect() : null;
     const old = previous.current;
     previous.current = next && rect ? { node: next, rect } : null;
-    if (!scroller || !layer) return;
-    layer.getAnimations().find(animation => animation.id === "dat-selection-surface")?.cancel();
-    if (!next || !rect) {
+    const stop = () => layer.getAnimations().find(animation => animation.id === "dat-selection-surface")?.cancel();
+    stop();
+    if (!next || !rect || !rect.width || !rect.height) {
       layer.style.opacity = "0";
       return;
     }
@@ -60,32 +62,51 @@ export function useSlidingSelection<T extends HTMLElement, S extends HTMLElement
     const scrollerStyle = getComputedStyle(scroller);
     const paddingLeft = parseFloat(scrollerStyle.paddingLeft) || 0;
     const paddingTop = parseFloat(scrollerStyle.paddingTop) || 0;
-    const local = (r: DOMRect) => ({
-      x: r.left - box.left - paddingLeft + scroller.scrollLeft,
-      y: r.top - box.top - paddingTop + scroller.scrollTop,
+    const local = (r: DOMRect, origin = box) => ({
+      x: r.left - origin.left - paddingLeft + scroller.scrollLeft,
+      y: r.top - origin.top - paddingTop + scroller.scrollTop,
     });
-    const to = local(rect);
-    const place = () => {
-      layer.style.width = `${rect.width}px`;
-      layer.style.height = `${rect.height}px`;
-      layer.style.transform = `translate(${to.x}px, ${to.y}px)`;
+    const place = (r: DOMRect, origin = box) => {
+      const to = local(r, origin);
+      const width = `${r.width}px`;
+      const height = `${r.height}px`;
+      const transform = `translate(${to.x}px, ${to.y}px)`;
+      if (layer.style.width === width && layer.style.height === height && layer.style.transform === transform) return;
+      stop();
+      Object.assign(layer.style, { width, height, transform });
     };
-    place();
+    place(rect);
     layer.style.opacity = "1";
-    if (!old || old.node === next || old.node.closest("[inert]")) return;
-    const fromRect = old.node.isConnected ? old.node.getBoundingClientRect() : old.rect;
-    const visible = (r: DOMRect) => r.width > 0 && r.height > 0 &&
-      r.top >= box.top - .5 && r.bottom <= box.bottom + .5;
-    if (!rect.width || !rect.height || !visible(rect) || !visible(fromRect)) {
-      animate(layer, [{ opacity: 0 }, { opacity: 1 }], 180, "dat-selection-surface", true);
-      return;
+    if (old && old.node !== next && !old.node.closest("[inert]")) {
+      const fromRect = old.node.isConnected ? old.node.getBoundingClientRect() : old.rect;
+      const visible = (r: DOMRect) => r.width > 0 && r.height > 0 &&
+        r.top >= box.top - .5 && r.bottom <= box.bottom + .5;
+      if (!visible(rect) || !visible(fromRect)) {
+        animate(layer, [{ opacity: 0 }, { opacity: 1 }], 180, "dat-selection-surface", true);
+      } else {
+        const from = local(fromRect);
+        const to = local(rect);
+        animate(layer, [
+          { transform: `translate(${from.x}px, ${from.y}px) scale(${fromRect.width / rect.width}, ${fromRect.height / rect.height})` },
+          { transform: `translate(${to.x}px, ${to.y}px)` },
+        ], panelTime, "dat-selection-surface", true);
+      }
     }
-    const from = local(fromRect);
-    animate(layer, [
-      { transform: `translate(${from.x}px, ${from.y}px) scale(${fromRect.width / rect.width}, ${fromRect.height / rect.height})` },
-      { transform: `translate(${to.x}px, ${to.y}px)` },
-    ], panelTime, "dat-selection-surface", true);
-  }, [root, selector, value, surface, layoutKey]);
+
+    // A preceding chapter can animate its height without resizing the active row
+    // or the scroll viewport. Follow the row while that layout is changing.
+    const observer = new ResizeObserver(() => {
+      const current = next.getBoundingClientRect();
+      place(current, scroller.getBoundingClientRect());
+      previous.current = { node: next, rect: current };
+    });
+    observer.observe(scroller);
+    observer.observe(next);
+    for (const child of scroller.children) {
+      if (child !== layer) observer.observe(child);
+    }
+    return () => observer.disconnect();
+  }, [scrollerRef, selector, value, surface, layoutKey]);
 }
 
 export function useWorkspaceMotion(
