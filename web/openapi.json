@@ -6,6 +6,205 @@
     "version": "1.6.187"
   },
   "paths": {
+    "/api/report-reviews": {
+      "get": {
+        "summary": "Reviews",
+        "operationId": "reviews_api_report_reviews_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ReadingSummary"
+                  },
+                  "type": "array",
+                  "title": "Response Reviews Api Report Reviews Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Recognize",
+        "operationId": "recognize_api_report_reviews_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_recognize_api_report_reviews_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/report-reviews/{key}": {
+      "get": {
+        "summary": "Review",
+        "operationId": "review_api_report_reviews__key__get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/report-reviews/{key}/materials": {
+      "post": {
+        "summary": "Supplement",
+        "operationId": "supplement_api_report_reviews__key__materials_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_supplement_api_report_reviews__key__materials_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/report-reviews/{key}/confirmed": {
+      "put": {
+        "summary": "Confirm",
+        "operationId": "confirm_api_report_reviews__key__confirmed_put",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                },
+                "title": "Confirmed"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/modules": {
       "get": {
         "summary": "List Modules",
@@ -2998,6 +3197,36 @@
         ],
         "title": "Body_read_import_headers_api_profiles__name__import_headers_post"
       },
+      "Body_recognize_api_report_reviews_post": {
+        "properties": {
+          "report": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "Report"
+          }
+        },
+        "type": "object",
+        "required": [
+          "report"
+        ],
+        "title": "Body_recognize_api_report_reviews_post"
+      },
+      "Body_supplement_api_report_reviews__key__materials_post": {
+        "properties": {
+          "material": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "Material"
+          }
+        },
+        "type": "object",
+        "required": [
+          "material"
+        ],
+        "title": "Body_supplement_api_report_reviews__key__materials_post"
+      },
       "Body_write_auxiliary_api_profiles__name__linked_sources_auxiliary_post": {
         "properties": {
           "file": {
@@ -5724,6 +5953,88 @@
         "title": "ProfilesResponse",
         "description": "/api/profiles 的响应。"
       },
+      "ReadingBlock": {
+        "properties": {
+          "position": {
+            "type": "string",
+            "title": "Position"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "original": {
+            "type": "string",
+            "title": "Original"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "rows": {
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "title": "Rows"
+          },
+          "image": {
+            "type": "string",
+            "title": "Image"
+          },
+          "level": {
+            "type": "integer",
+            "title": "Level"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "position",
+          "kind",
+          "original",
+          "text",
+          "rows",
+          "image",
+          "level",
+          "note"
+        ],
+        "title": "ReadingBlock"
+      },
+      "ReadingSummary": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "digest": {
+            "type": "string",
+            "title": "Digest"
+          },
+          "created": {
+            "type": "string",
+            "title": "Created"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "digest",
+          "created"
+        ],
+        "title": "ReadingSummary"
+      },
       "Receipt": {
         "properties": {
           "id": {
@@ -6107,6 +6418,58 @@
         ],
         "title": "ReportPreviewResponse",
         "description": "/api/reports/preview 的响应。\n\n`mock` 是这份响应的诚信标记：为 true 时页面显示的是示例数据，\n不是真实分析结果。`mock_reason` 说明为什么降级 —— 后端把异常\n压成一句人话，前端直接显示，不自己猜。"
+      },
+      "ReportReview": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "digest": {
+            "type": "string",
+            "title": "Digest"
+          },
+          "created": {
+            "type": "string",
+            "title": "Created"
+          },
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/ReadingBlock"
+            },
+            "type": "array",
+            "title": "Blocks"
+          },
+          "confirmed": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Confirmed"
+          },
+          "materials": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Materials"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "digest",
+          "created",
+          "blocks",
+          "confirmed",
+          "materials"
+        ],
+        "title": "ReportReview"
       },
       "ReportRunRequest": {
         "properties": {
