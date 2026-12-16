@@ -152,6 +152,11 @@ def _discover_modules() -> dict[str, Any]:
         instance = mod.Module()
         modules[instance.module] = instance
 
+    from terminator.analysis.metrics.standalone.calendar_series import CalendarSeries, MODES
+
+    for mode in MODES:
+        modules[mode] = CalendarSeries(mode)
+
     return modules
 
 

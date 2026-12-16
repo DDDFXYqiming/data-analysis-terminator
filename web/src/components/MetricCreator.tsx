@@ -13,7 +13,9 @@ import { aliasOf, formModule, moduleRestriction, omittedFormParams, sourceRestri
 function fieldGroup(param: Param): "required" | "common" | "advanced" {
   if (requiredParam(param)) return "required";
   // 常用：一条结果里最常要调的粒度与数量
-  if (["size", "sub_agg", "calendar_interval", "top_n", "top_size"].includes(param.key)) return "common";
+  if (["size", "sub_agg", "calendar_interval", "top_n", "top_size", "calendar_group_field", "calendar_measure", "calendar_value_field",
+    "calendar_timezone", "calendar_as_of", "calendar_gaps", "calendar_reset", "shown_start", "shown_end",
+    "reverse_display", "window_periods", "min_periods", "include_current"].includes(param.key)) return "common";
   // 其余（排除值、阈值、标记位、区间、来源组）都属「过滤与阈值」高级组
   return "advanced";
 }
@@ -39,6 +41,8 @@ import { ProjectionFields } from "./ProjectionFields";
 import { HintIcon } from "./HintIcon";
 
 const optionNames: Record<string, string> = {
+  count: "记录数", sum: "求和", avg: "均值", gap_auto: "按度量处理", gap_empty: "留空", gap_zero: "整期无记录补零",
+  reset_none: "连续累计", reset_year: "按年重置",
   line: "折线图", bar: "柱状图", pie: "饼图", area: "面积图",
   default: "默认范围", all: "全部数据", any: "不限",
   missing: "统计缺失", exists: "统计有值", day: "按日", week: "按周", month: "按月",
