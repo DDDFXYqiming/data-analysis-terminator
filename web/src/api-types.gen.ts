@@ -4,6 +4,75 @@
  */
 
 export interface paths {
+    "/api/report-reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Reviews */
+        get: operations["reviews_api_report_reviews_get"];
+        put?: never;
+        /** Recognize */
+        post: operations["recognize_api_report_reviews_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/report-reviews/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Review */
+        get: operations["review_api_report_reviews__key__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/report-reviews/{key}/materials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Supplement */
+        post: operations["supplement_api_report_reviews__key__materials_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/report-reviews/{key}/confirmed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Confirm */
+        put: operations["confirm_api_report_reviews__key__confirmed_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/modules": {
         parameters: {
             query?: never;
@@ -1181,6 +1250,22 @@ export interface components {
             /** Candidate */
             candidate: string;
         };
+        /** Body_recognize_api_report_reviews_post */
+        Body_recognize_api_report_reviews_post: {
+            /**
+             * Report
+             * Format: binary
+             */
+            report: string;
+        };
+        /** Body_supplement_api_report_reviews__key__materials_post */
+        Body_supplement_api_report_reviews__key__materials_post: {
+            /**
+             * Material
+             * Format: binary
+             */
+            material: string;
+        };
         /** Body_write_auxiliary_api_profiles__name__linked_sources_auxiliary_post */
         Body_write_auxiliary_api_profiles__name__linked_sources_auxiliary_post: {
             /**
@@ -2176,6 +2261,36 @@ export interface components {
             /** Profiles */
             profiles: components["schemas"]["ProfileMetaModel"][];
         };
+        /** ReadingBlock */
+        ReadingBlock: {
+            /** Position */
+            position: string;
+            /** Kind */
+            kind: string;
+            /** Original */
+            original: string;
+            /** Text */
+            text: string;
+            /** Rows */
+            rows: string[][];
+            /** Image */
+            image: string;
+            /** Level */
+            level: number;
+            /** Note */
+            note: string;
+        };
+        /** ReadingSummary */
+        ReadingSummary: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Digest */
+            digest: string;
+            /** Created */
+            created: string;
+        };
         /** Receipt */
         Receipt: {
             /** Id */
@@ -2320,6 +2435,23 @@ export interface components {
             };
             /** Chapters */
             chapters?: components["schemas"]["ChapterModel"][];
+        };
+        /** ReportReview */
+        ReportReview: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Digest */
+            digest: string;
+            /** Created */
+            created: string;
+            /** Blocks */
+            blocks: components["schemas"]["ReadingBlock"][];
+            /** Confirmed */
+            confirmed: number[];
+            /** Materials */
+            materials: string[];
         };
         /** ReportRunRequest */
         ReportRunRequest: {
@@ -2690,6 +2822,160 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    reviews_api_report_reviews_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadingSummary"][];
+                };
+            };
+        };
+    };
+    recognize_api_report_reviews_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_recognize_api_report_reviews_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportReview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    review_api_report_reviews__key__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportReview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    supplement_api_report_reviews__key__materials_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_supplement_api_report_reviews__key__materials_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportReview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_api_report_reviews__key__confirmed_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": number[];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportReview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_modules_api_modules_get: {
         parameters: {
             query?: never;

@@ -1,0 +1,106 @@
+import io
+import sqlite3
+
+import pytest
+from docx import Document
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from terminator.api.report_reading import review_router
+from terminator.report_reading import read_report
+
+
+def test_markdown_structure_and_original_lines():
+    blocks = read_report(
+        "report.md",
+        rb"""# June
+## Sales
+### Stores
+|Store|Orders|
+|---|---|
+|A\|B|12|
+
+- list
+
+> quoted
+
+~~~
+# example
+~~~
+
+![chart](missing.png)
+""",
+    )
+    assert [b["level"] for b in blocks if b["level"]] == [1, 2, 3]
+    assert blocks[3]["rows"][-1] == ["A|B", "12"]
+    assert [b["kind"] for b in blocks[4:7]] == ["列表", "引用", "代码示例"]
+    assert blocks[-1]["note"] and blocks[-1]["position"] == "行 16–16"
+    assert read_report("bad.md", b"|a|b|\n|--|--|\n|1|2|3|")[0]["note"]
+
+
+def test_static_html_skips_active_content():
+    blocks = read_report(
+        "report.html",
+        b"""<h1>June</h1>
+    <p>before<script>changeTitle()</script> after</p>
+    <form>private</form><img src="https://example.invalid/chart.png">
+    <table><tr><td>A</td><td>3</td></tr></table><canvas></canvas>""",
+    )
+    assert blocks[0]["level"] == 1
+    assert "changeTitle" not in str(blocks) and "private" not in str(blocks)
+    assert "example.invalid" not in str(blocks)
+    assert sum(bool(b["note"]) for b in blocks) == 4
+    assert any(b["rows"] == [["A", "3"]] for b in blocks)
+
+
+def test_docx_body_order_and_separate_header():
+    doc = Document()
+    doc.sections[0].header.paragraphs[0].text = "header"
+    doc.add_heading("June", 1)
+    table = doc.add_table(rows=1, cols=2)
+    table.cell(0, 0).merge(table.cell(0, 1)).text = "combined"
+    doc.add_paragraph("chart", style="Caption")
+    stream = io.BytesIO()
+    doc.save(stream)
+    blocks = read_report("report.docx", stream.getvalue())
+    assert [b["kind"] for b in blocks] == ["1 级标题", "表格", "图题", "页眉页脚"]
+    assert blocks[1]["note"] and blocks[1]["rows"] == [["combined"]]
+
+
+@pytest.fixture
+def api(tmp_path):
+    app = FastAPI()
+    app.include_router(review_router(tmp_path))
+    return TestClient(app)
+
+
+def test_review_independent_immutable_sources_and_confirmation(api, tmp_path):
+    path = "/api/report-reviews"
+    for data in (b"# June\n\n![img](missing)", b"# July"):
+        result = api.post(path, files={"report": ("same.md", data)})
+        assert result.status_code == 200
+    latest, first = api.get(path).json()
+    assert latest["digest"] != first["digest"]
+    key = path + "/" + first["id"]
+    assert api.put(key + "/confirmed", json=[1]).status_code == 422
+    assert api.put(key + "/confirmed", json=[0]).status_code == 200
+    assert api.get(key).json()["confirmed"] == [0]
+    assert api.get(path + "/" + latest["id"]).json()["confirmed"] == []
+    assert api.post(key + "/materials", files={"material": ("June.csv", b"x\n3")}).status_code == 200
+    assert len(api.get(key).json()["materials"]) == 1
+    assert not api.get(path + "/" + latest["id"]).json()["materials"]
+    assert api.put(key + "/confirmed", json=[]).json()["confirmed"] == []
+    with sqlite3.connect(tmp_path / "reviews.sqlite3") as db:
+        assert (
+            db.execute("SELECT original FROM reviews WHERE id=?", (first["id"],)).fetchone()[0]
+            == b"# June\n\n![img](missing)"
+        )
+
+
+@pytest.mark.parametrize(
+    ("name", "data"),
+    [("empty.md", b""), ("bad.docx", b"bad"), ("binary.md", b"\x00"), ("unknown.pdf", b"hello")],
+)
+def test_rejected_source_does_not_create_draft(api, name, data):
+    assert api.post("/api/report-reviews", files={"report": (name, data)}).status_code == 422
+    assert api.get("/api/report-reviews").json() == []

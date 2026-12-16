@@ -1266,7 +1266,10 @@ def create_app() -> FastAPI:
         description="Profile 驱动的报告生成引擎的 HTTP 薄壳",
         version=__version__,
     )
+    from terminator.api.report_reading import review_router
+
     app.include_router(model_service.router)
+    app.include_router(review_router(REPO_ROOT / "data" / "report_reviews"))
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:3000"],

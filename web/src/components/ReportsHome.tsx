@@ -1,3 +1,4 @@
+import ReportReviewDialog from "./ReportReviewDialog";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Button, Dropdown, Empty, Input, message, Spin } from "antd";
 import {
@@ -39,6 +40,7 @@ export default function ReportsHome({
   profiles, memory, status, current, unsaved, onRetry, onOpen, onNew, onDesign, onSettings,
 }: Props) {
   const [search, setSearch] = useState(memory.current.search);
+  const [review, setReview] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (root.current && status === "ready") root.current.scrollTop = memory.current.scroll;
@@ -57,6 +59,7 @@ export default function ReportsHome({
   ));
   const create = <Dropdown trigger={["click"]} placement="bottomRight" menu={{items:[
     {key:"new",icon:<FileTextOutlined/>,label:"从表格、空白或副本创建",onClick:onNew},
+    {key:"review",icon:<FileTextOutlined/>,label:"从已有报告创建",onClick:()=>setReview(true)},
     {key:"design",icon:<FileAddOutlined/>,label:"AI 设计新报告",onClick:onDesign},
   ]}}>
     <Button type="primary" aria-haspopup="menu" icon={<PlusOutlined />}>新建报告</Button>
@@ -114,6 +117,7 @@ export default function ReportsHome({
 
   return (
     <div className="reports-home" ref={root} onScroll={e => { memory.current.scroll = e.currentTarget.scrollTop; }}>
+      {review && <ReportReviewDialog close={() => setReview(false)} />}
       <header className="app-header">
         <div className="brand">DAT</div>
         <span className="nav-divider" />
