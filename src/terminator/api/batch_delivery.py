@@ -1,0 +1,520 @@
+"""On-device scoped batch reports. An explicit profile allowlist is required; nothing is sent."""
+from __future__ import annotations
+
+import hashlib
+from copy import deepcopy
+import json
+import re
+import time
+
+import duckdb
+from dataclasses import dataclass
+from html import escape
+from pathlib import Path
+from threading import Lock
+from uuid import uuid4
+
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, ConfigDict, Field
+
+from terminator.analysis.portable.definition import AnalysisSpec, Measure, TEXT
+from terminator.analysis.portable.duckdb import execute
+from terminator.analysis.portable.query import bind
+from terminator.config.profile import read_profile
+from terminator.data import dataset
+from terminator.data.source import local
+from terminator.logger import get_logger
+
+logger = get_logger(__name__)
+_ID = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$")
+_BATCH = re.compile(r"^[a-f0-9]{32}$")
+MAX_OUTPUTS = 32
+FORMAT = {"html":"text/html; charset=utf-8",
+          "docx":"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          "xlsx":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
+
+
+class Selection(BaseModel):
+    model_config = ConfigDict(extra="forbid",strict=True)
+    roles: list[str] = Field(max_length=16)
+    scope: list[str] = Field(max_length=32)
+    blocks: dict[str,list[str]] = Field(default_factory=dict,max_length=16)
+    tone: dict[str,str] = Field(default_factory=dict,max_length=16)
+
+
+class Confirmation(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True)
+    token: str = Field(pattern=r"^[a-f0-9]{32}$")
+
+
+@dataclass
+class Draft:
+    snapshot: dataset.Snapshot
+    config: str
+    selection: Selection
+    plan: list[dict]
+    expires: float
+
+
+def _id(raw):
+    if not isinstance(raw,str) or not _ID.fullmatch(raw):
+        raise ValueError("接收对象、版本和指标需有稳定标识")
+    return raw
+
+
+def _title(raw, default):
+    if not isinstance(raw,str):
+        return default
+    title=raw.strip()
+    if not title or len(title)>96 or any(ord(c)<32 for c in title):
+        raise ValueError("名称需为 1–96 个字符且不能含控制字符")
+    return title
+
+
+def _records(raw,n,message):
+    if not isinstance(raw,list) or not raw or len(raw)>n or any(not isinstance(x,dict) for x in raw):
+        raise ValueError(message)
+    result={}
+    for x in raw:
+        mid=_id(x.get("id"))
+        if mid in result:
+            raise ValueError(f"稳定标识重复：{mid}")
+        result[mid]=x
+    return result
+
+
+def _formatted(value, measure):
+    if value is None:
+        return "无可核实数值"
+    precision=measure.get("precision",0)
+    unit=measure.get("unit","")
+    return f"{value:.{precision}f}{unit}" if isinstance(value,(int,float)) else str(value)
+
+
+def _spec(raw):
+    if raw.get("module")!="aggregate" or raw.get("inputs"):
+        raise ValueError("批量工作区只接受使用当前数据范围的通用聚合指标；不复用模型、外部查询或缓存明细")
+    keys=set(AnalysisSpec.model_fields)
+    spec=AnalysisSpec.model_validate({k:v for k,v in raw.items() if k in keys})
+    if spec.limit is None or spec.limit>250:
+        spec=spec.model_copy(update={"limit":250})
+    return spec
+
+
+def _stamp(cfg):
+    return hashlib.sha256(json.dumps({"data":cfg["data"],"metrics":cfg["metrics"],"report":cfg["report"]},
+                                    sort_keys=True,default=str,ensure_ascii=False).encode()).hexdigest()
+
+
+def config(cfg):
+    d=cfg.get("data",{})
+    opts=d.get("batch_delivery")
+    if opts is None:
+        return None
+    if not local(d) or not isinstance(opts,dict):
+        raise ValueError("批量工作区当前只对配置了交付白名单的本地 DuckDB 方案开放")
+    opts=deepcopy(opts)
+    org=_records(opts.get("recipients"),32,"需先配置获准接收的总部、区域和门店")
+    roles=_records(opts.get("roles"),16,"需先配置可交付的角色版本")
+    authorized=opts.get("allowed")
+    if not isinstance(authorized,list) or any(x not in org for x in authorized):
+        raise ValueError("允许生成的接收对象必须属于当前交付白名单")
+    allowed_formats=opts.get("formats",["html"])
+    if not isinstance(allowed_formats,list) or not allowed_formats or any(f not in FORMAT for f in allowed_formats):
+        raise ValueError("交付输出只支持配置中开通的 HTML、Word 或 Excel")
+    keys=d.get("field_types",{})
+    region_field,store_field=opts.get("region_field"),opts.get("store_field")
+    if not isinstance(region_field,str) or not isinstance(store_field,str) or region_field==store_field or any(
+        keys.get(x) not in TEXT for x in (region_field,store_field)
+    ):
+        raise ValueError("需配置不同的区域标识列和门店标识列（文本）")
+    metrics={m["id"]:m for m in cfg["metrics"]["metrics"]}
+    tops=[]
+    for mid,x in org.items():
+        x["label"]=_title(x.get("label"),mid)
+        kind=x.get("kind")
+        if kind=="headquarters":
+            tops.append(mid)
+            if x.get("parent") or x.get("value") is not None:
+                raise ValueError("总部不使用父对象或筛选值")
+        elif kind in {"region","store"}:
+            if not isinstance(x.get("value"),str) or not x["value"].strip() or len(x["value"])>100:
+                raise ValueError("区域、门店需配置数据中实际的稳定组织标识")
+            parent=org.get(x.get("parent"),{})
+            if parent.get("kind")!=("headquarters" if kind=="region" else "region"):
+                raise ValueError("接收对象的层级与上级不一致")
+        else:
+            raise ValueError("只支持总部、区域、门店三类交付对象")
+    if len(tops)!=1:
+        raise ValueError("一个交付计划需要一个总部")
+    # The allowlist is pair-scoped by organization and version. A store's raw code
+    # is interpreted only together with its parent region, including duplicate labels/codes.
+    values=[(x["kind"],x.get("parent"),x.get("value")) for x in org.values()]
+    if len(set(values))!=len(values):
+        raise ValueError("同一上级下的组织标识不能重复")
+    for rid,r in roles.items():
+        r["label"]=_title(r.get("label"),rid)
+        if r.get("kind") not in {"headquarters","region","store"}:
+            raise ValueError(f"{rid} 角色没有可核对的组织范围")
+        fmts=r.get("formats",["html"])
+        if not isinstance(fmts,list) or not fmts or any(f not in allowed_formats for f in fmts):
+            raise ValueError(f"{rid} 使用了未开通的输出格式")
+        r["formats"]=list(dict.fromkeys(fmts))
+        raw_blocks=_records(r.get("blocks"),16,f"{rid} 需配置至少一个可交付的数据块")
+        r["blocks"]=raw_blocks
+        permitted=set(r.get("recipients", authorized))
+        if not permitted <= org.keys():
+            raise ValueError(f"{rid} 有未知接收对象")
+        r["permitted"]=sorted(permitted & set(authorized) & {m for m,o in org.items() if o["kind"]==r["kind"]})
+        for bid,b in raw_blocks.items():
+            b["label"]=_title(b.get("label"),bid)
+            if b.get("type","table") not in {"table","summary","chart"}:
+                raise ValueError(f"{rid} / {bid} 不支持该版式")
+            if b.get("detail") is not None and type(b["detail"]) is not bool:
+                raise ValueError(f"{rid} / {bid} 需明确是否允许明细")
+            mid=b.get("metric")
+            if mid not in metrics:
+                # A missing metric is surfaced on its individual manifest item.
+                continue
+            spec=_spec(metrics[mid])
+            # A summary may never emit grouped/detail records or fields.
+            if (b.get("type")=="summary" and spec.dimensions) or (r.get("summary_only") and (b.get("detail") or spec.dimensions)):
+                raise ValueError(f"{rid} / {bid} 不可向简报角色暴露分组或明细")
+    return dict(org=org,roles=roles,allowed=set(authorized),region=region_field,store=store_field,metrics=metrics)
+
+
+def _lineage(org,mid):
+    ids=[]
+    while mid and mid not in ids:
+        ids.append(mid)
+        mid=org[mid].get("parent")
+    return set(ids)
+
+
+def _scope(cfg,plan, recipient,start,end):
+    org=plan["org"]
+    ids=_lineage(org,recipient)
+    predicates=[]
+    for mid in ids:
+        node=org[mid]
+        if node["kind"] in {"region","store"}:
+            key=plan[node["kind"]]
+            predicates.append(dict(field=key,op="eq",value=node["value"]))
+    # Do not automatically include unknown or denied shops even for a headquarters or regional artifact.
+    visible=[(org[m]["parent"],org[m]["value"]) for m in sorted(plan["allowed"])
+             if org[m]["kind"]=="store" and recipient in _lineage(org,m)]
+    context=dict(data_profile={**cfg["data"],"row_filters":[*(cfg["data"].get("row_filters") or []),*predicates]},
+                 start_date=start,end_date=end)
+    return context,visible
+
+
+def _aggregate_all(spec, snapshot, ctx, plan, visible, metric):
+    """Exact associated (region,store) authorization via a strict subset view on the locked snapshot."""
+    from contextlib import closing
+    from tempfile import TemporaryDirectory
+
+    region,store=plan["region"],plan["store"]
+    positions={k:f"c{i}" for i,k in enumerate(snapshot.schema)}
+    if not visible:
+        raise ValueError("此接收对象没有获准的数据覆盖")
+    if not {region,store} <= positions.keys():
+        raise ValueError("数据版本没有已配置的区域或门店字段")
+    # Partition first, then run the existing exact aggregate (including distinct)
+    # once, not a post-filter of a whole-company result or a sum of store statistics.
+    marks=",".join("(?,?)" for _ in visible)
+    predicate=f"({positions[region]},{positions[store]}) IN (VALUES {marks})"
+    with TemporaryDirectory(prefix="dat-batch-scope-") as tmp:
+        scoped=Path(tmp)/"authorized.duckdb"
+        with closing(duckdb.connect(str(scoped),config={"threads":"1"})) as source:
+            uri=str(snapshot.path).replace(chr(39),chr(39)*2)
+            source.execute(f"ATTACH '{uri}' AS allowed_source (READ_ONLY)")
+            source.execute(f"CREATE TABLE records AS SELECT * FROM allowed_source.main.records WHERE {predicate}",
+                           [value for pair in visible for value in (plan["org"][pair[0]]["value"],pair[1])])
+        from dataclasses import replace
+        return execute(bind(spec,ctx),metric,replace(snapshot,path=scoped))
+
+
+def _coverage(snapshot,ctx, plan,visible):
+    from terminator.analysis.portable.definition import Dimension
+    probe=AnalysisSpec(dimensions=[Dimension(key="region_key",field=plan["region"]),Dimension(key="store_key",field=plan["store"])],
+                       measures=[Measure(key="records",op="count")],limit=MAX_OUTPUTS+1)
+    r=_aggregate_all(probe,snapshot,ctx,plan,visible,"batch_coverage")
+    return r["total"],r["groups"]
+
+
+def build(cfg, plan, snapshot, picks, start=None,end=None):
+    role_ids=list(dict.fromkeys(picks.roles)); scope=set(picks.scope)
+    if any(r not in plan["roles"] for r in role_ids) or not scope <= plan["allowed"]:
+        raise ValueError("接收对象或角色已失效或无权生成，请重新选择")
+    if set(picks.blocks)-set(role_ids) or set(picks.tone)-set(role_ids):
+        raise ValueError("只能修改已选角色的内容与文风")
+    total=sum(bool(scope.intersection(_lineage(plan["org"],oid))) for rid in role_ids for oid in plan["roles"][rid]["permitted"])
+    if total>MAX_OUTPUTS:
+        raise ValueError("一批最多 32 份，请缩小范围后重新核对")
+    receipts=[]
+    scopes={}
+    for rid in role_ids:
+        role=plan["roles"][rid]
+        blocks=picks.blocks.get(rid,list(role["blocks"]))
+        if not set(blocks)<=role["blocks"].keys():
+            raise ValueError("该版本的内容范围已变化，请重新核对")
+        tone=picks.tone.get(rid,"brief" if role.get("summary_only") else "explain")
+        if tone not in {"brief","explain"}:
+            raise ValueError("不支持所选文风")
+        for oid in role["permitted"]:
+            if not scope.intersection(_lineage(plan["org"],oid)):
+                continue
+            obj=plan["org"][oid]
+            entry=dict(id=f"{rid}--{oid}",role=role["label"],recipient=obj["label"],objectId=oid,
+                       recipientPath=[plan["org"][x]["label"] for x in sorted(_lineage(plan["org"],oid),key=lambda x:["headquarters","region","store"].index(plan["org"][x]["kind"]))],
+                       formats=role["formats"],tone=tone,blocks=[],coverage=0,rows=0,problems=[])
+            if not blocks:
+                entry["problems"].append("该版本没有选择内容")
+            try:
+                if oid not in scopes:
+                    ctx,visible=_scope(cfg,plan,oid,start,end)
+                    number,covered=_coverage(snapshot,ctx,plan,visible)
+                    scopes[oid]=(ctx,visible,number,covered)
+                ctx,visible,entry["rows"],entry["coverage"]=scopes[oid]
+                if not entry["rows"]:
+                    entry["problems"].append("当前期间没有获准的真实数据")
+                for k in dict.fromkeys(blocks):
+                    b=role["blocks"][k]
+                    try:
+                        if b.get("metric") not in plan["metrics"]:
+                            raise ValueError("缺少必要指标定义")
+                        spec=_spec(plan["metrics"][b["metric"]])
+                        if b.get("type","table")=="chart" and not (len(spec.dimensions)==1 and len(spec.measures)==1):
+                            raise ValueError("图表只支持单分类和单数值指标")
+                        value=_aggregate_all(spec,snapshot,ctx,plan,visible,b["metric"])
+                        if not value["complete"]:
+                            raise ValueError("结果超出该版展示范围，不能用截断结果交付")
+                        measures={m.key:m.model_dump() for m in spec.measures}
+                        columns=[(col["key"],value["labels"][col["key"]]) for col in value["columns"]]
+                        table=[[(_formatted(row[key],measures[key]) if key in measures else str(row[key] if row[key] is not None else "未标注"))
+                                for key,_ in columns] for row in value["items"]]
+                        if not table:
+                            raise ValueError("真实指标结果为空")
+                        entry["blocks"].append(dict(id=k,label=b["label"],kind=b.get("type","table"),headers=[x[1] for x in columns],rows=table,rawRows=[[row[key] for key,_ in columns] for row in value["items"]],
+                            numberFormats=[measures.get(key) for key,_ in columns], values=[row[spec.measures[0].key] for row in value["items"]] if b.get("type")=="chart" else []))
+                    except ValueError as exc:
+                        entry["problems"].append(f"{b['label']}：{exc}")
+            except ValueError as exc:
+                entry["problems"].append(str(exc))
+            receipts.append(entry)
+    return receipts
+
+
+def _caption(entry, period, version):
+    scope=" / ".join(entry["recipientPath"])
+    middle=f"{period} · 本地数据 v{version} · {entry['coverage']} 家门店 · {entry['rows']} 条获准记录"
+    return scope + " · " + middle
+
+
+def _cell(s):
+    return escape(str(s))
+
+
+def _chart(block):
+    pairs=[(row[0],value) for row,value in list(zip(block["rows"],block["values"],strict=True))[:24] if value is not None]
+    q=max((abs(v) for _,v in pairs),default=0) or 1
+    rects=[]
+    for j,(lab,val) in enumerate(pairs):
+        width=abs(val)/q*190
+        y=16+j*23
+        rects.append(f'<text x="4" y="{y}">{_cell(lab[:16])}</text>'
+                     f'<rect x="{320-width if val<0 else 320:.1f}" y="{y-12}" width="{width:.1f}" height="14" fill="#2a62a5"/>'
+                     f'<text x="526" y="{y}">{_cell(val)}</text>')
+    return f'<svg width="600" viewBox="0 0 600 {max(30,len(pairs)*23)}" aria-hidden="true">'+"".join(rects)+"</svg>"
+
+
+def _render_html(entry,period,version,path):
+    h=[f'<h1>{_cell(entry["role"])}</h1><p>{_cell(_caption(entry,period,version))}</p>']
+    if entry["tone"]=="explain":
+        h.append("<p>以下数据按本版本获准范围重新核算，未纳入范围外记录。</p>")
+    for i,b in enumerate(entry["blocks"],1):
+        h.append(f'<section id="part-{i}"><h2>{i}. {_cell(b["label"])}</h2>')
+        if b["kind"]=="chart":
+            h.append(_chart(b))
+        h.append('<table><thead><tr>'+"".join(f"<th>{_cell(c)}</th>" for c in b["headers"])+"</tr></thead><tbody>")
+        h.extend("<tr>"+"".join(f"<td>{_cell(c)}</td>" for c in row)+"</tr>" for row in b["rows"])
+        h.append("</tbody></table></section>")
+    style="body{max-width:900px;margin:32px auto;padding:0 20px;font:16px system-ui;color:#192b43}th,td{padding:8px 12px;border:1px solid #d8e0eb}table{border-collapse:collapse}section{margin:20px 0}p{color:#43566e}"
+    path.write_text('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>'+_cell(entry["role"])+'</title><style>'+style+
+                    '</style><body>'+"".join(h)+"</body></html>",encoding="utf-8")
+
+
+def _render_docx(entry,period,version,path):
+    from docx import Document
+    d=Document()
+    d.add_heading(entry["role"],0)
+    d.add_paragraph(_caption(entry,period,version))
+    if entry["tone"]=="explain":
+        d.add_paragraph("以下数据按获准范围重新核算，未纳入范围外记录。")
+    for i,b in enumerate(entry["blocks"],1):
+        d.add_heading(f"{i}. {b['label']}",1)
+        table=d.add_table(rows=1,cols=len(b["headers"]))
+        table.style="Table Grid"
+        for c,v in zip(table.rows[0].cells,b["headers"],strict=True):
+            c.text=v
+        for row in b["rows"]:
+            for c,v in zip(table.add_row().cells,row,strict=True):
+                c.text=v
+    d.save(path)
+
+
+def _render_xlsx(entry,period,version,path):
+    from openpyxl import Workbook
+    workbook=Workbook()
+    meta=workbook.active
+    meta.title="交付范围"
+    meta.append([entry["role"],_caption(entry,period,version)])
+    for i,b in enumerate(entry["blocks"],1):
+        sheet=workbook.create_sheet(f"内容-{i}")
+        sheet.append([b["label"]])
+        sheet.append(b["headers"])
+        for row in b["rawRows"]:
+            sheet.append([value/100 if meta and meta.get("unit")=="%" and type(value) in (int,float) else value
+                          for value,meta in zip(row,b["numberFormats"],strict=True)])
+            for col,meta in enumerate(b["numberFormats"],1):
+                if meta:
+                    places=meta["precision"]
+                    sheet.cell(sheet.max_row,col).number_format="0"+("."+"0"*places if places else "")+("%" if meta.get("unit")=="%" else "")
+        # Organization and category text never become spreadsheet formulas.
+    for sheet in workbook:
+        for row in sheet:
+            for c in row:
+                if c.data_type=="f":
+                    c.data_type="s"
+    workbook.save(path)
+
+
+def _plan_view(entries):
+    problems=sum(len(x["problems"]) for x in entries)
+    public=[dict(e,blocks=[{k:v for k,v in b.items() if k not in {"rawRows","numberFormats"}} for b in e["blocks"]])
+            for e in entries]
+    return dict(entries=public,count=len(entries),recipientCount=len({x["objectId"] for x in entries}),
+                fileCount=sum(len(x["formats"]) for x in entries), blockers=problems+int(not entries),
+                message="当前范围没有所选版本。请选择对应组织版本或扩大范围。" if not entries else None)
+
+
+def _month(cfg):
+    value=str(cfg["data"].get("target_month") or "").strip()
+    return value if re.fullmatch(r"\d{4}-?\d{2}",value) else "当前方案全部期间"
+
+
+def batch_router(profiles: Path, output: Path):
+    router=APIRouter(prefix="/api/batch-reports")
+    guard=Lock()
+    drafts={}
+    renders={"html":_render_html,"docx":_render_docx,"xlsx":_render_xlsx}
+
+    def load(name):
+        try:
+            target=profiles.resolve()/_id(name)
+            if not target.is_dir() or target.resolve()!=target:
+                raise HTTPException(404,"批量报告方案不存在")
+            cfg=read_profile(str(target))
+            return target,cfg,config(cfg)
+        except ValueError as exc:
+            raise HTTPException(400,str(exc)) from exc
+
+    @router.get("/{name}")
+    def get_options(name: str):
+        target,cfg,defined=load(name)
+        prefix=dict(title=cfg["report"].get("title") or name,period=_month(cfg))
+        if defined is None:
+            return dict(prefix,ready=False,reason="当前方案未配置获准的批量接收对象和角色，仍可照常生成单份。",recipients=[],roles=[])
+        active=dataset.versions(target,cfg["data"])
+        return dict(prefix,ready=bool(active and active[0].rows),version=active[0].version if active else None,
+                    reason=None if active and active[0].rows else "没有已导入的真实本地数据，请先从当前方案导入。",
+                    recipients=[dict(id=oid,label=r["label"],kind=r["kind"],parent=defined["org"].get(r.get("parent"),{}).get("label"))
+                                for oid,r in defined["org"].items() if oid in defined["allowed"]],
+                    roles=[dict(id=rid,label=r["label"],formats=r["formats"],kind=r["kind"],
+                                blocks=[dict(id=bid,label=b["label"],kind=b.get("type","table")) for bid,b in r["blocks"].items()])
+                           for rid,r in defined["roles"].items() if r["permitted"]])
+
+    @router.post("/{name}/review")
+    def review(name: str, picks: Selection):
+        target,cfg,defined=load(name)
+        if defined is None:
+            raise HTTPException(403,"此方案没有批量授权")
+        try:
+            active=dataset.current(target,cfg["data"])
+            entries=build(cfg,defined,active,picks)
+        except (ValueError,RuntimeError) as exc:
+            raise HTTPException(400,str(exc)) from exc
+        view=_plan_view(entries)
+        if view["blockers"]:
+            return view
+        token=uuid4().hex
+        now=time.monotonic()
+        with guard:
+            for key,d in list(drafts.items()):
+                if d.expires<=now:
+                    drafts.pop(key,None)
+            if len(drafts)>=12:
+                raise HTTPException(429,"核对记录过多，请稍后再试。")
+            drafts[(name,token)]=Draft(active,_stamp(cfg),picks,entries,now+480)
+        return dict(view,token=token,version=active.version)
+
+    @router.post("/{name}/confirm")
+    def confirm(name: str, body: Confirmation):
+        target,cfg,defined=load(name)
+        if defined is None:
+            raise HTTPException(403,"此方案的批量授权已撤回")
+        with guard:
+            draft=drafts.pop((name,body.token),None)
+        if draft is None or draft.expires<=time.monotonic():
+            raise HTTPException(409,"核对已过期或已使用，请重新检查。")
+        active=dataset.current(target,cfg["data"])
+        if active!=draft.snapshot or _stamp(cfg)!=draft.config:
+            raise HTTPException(409,"数据、定义或范围与确认时不同，请重新核对。")
+        folder=output/name/body.token
+        if folder.resolve() != folder.absolute():
+            raise HTTPException(409,"输出目录不能使用链接")
+        folder.mkdir(parents=True,exist_ok=False)
+        lines=[]
+        files=[]
+        try:
+            for entry in draft.plan:
+                for kind in entry["formats"]:
+                    f=f"{entry['id']}.{kind}"
+                    renders[kind](entry,_month(cfg),active.version,folder/f)
+                    files.append(dict(name=f,format=kind,recipient=entry["recipient"],role=entry["role"],objectId=entry["objectId"]))
+                lines.append(dict(id=entry["id"],objectId=entry["objectId"],coverage=entry["coverage"],rows=entry["rows"],status="done"))
+                logger.info("batch delivery batch=%s item=%s snapshot=%d authorized_rows=%d coverage=%d",
+                            body.token,entry["id"],active.version,entry["rows"],entry["coverage"])
+            # A second freshness check is required even while writing the immutable copy.
+            latest=read_profile(str(target))
+            if not config(latest) or _stamp(latest)!=draft.config or dataset.current(target,latest["data"])!=active:
+                raise HTTPException(409,"生成时数据或授权发生变化，未发布本次文件。")
+            manifest=dict(batch=body.token,version=active.version,entries=lines,files=files,stamp=draft.config)
+            (folder/"manifest.json").write_text(json.dumps(manifest,ensure_ascii=False),encoding="utf-8")
+        except Exception:
+            from shutil import rmtree
+            rmtree(folder)
+            raise
+        return {k:v for k,v in manifest.items() if k!="stamp"}
+
+    @router.get("/{name}/{batch}/files/{file}")
+    def download(name: str,batch: str,file: str):
+        _,cfg,defined=load(name)
+        if defined is None or not _BATCH.fullmatch(batch):
+            raise HTTPException(404,"批量文件不存在")
+        entry_file=output/name/batch/"manifest.json"
+        if not entry_file.is_file():
+            raise HTTPException(404,"批量文件不存在")
+        raw=json.loads(entry_file.read_text(encoding="utf-8"))
+        if raw["stamp"]!=_stamp(cfg):
+            raise HTTPException(409,"当前方案或授权已变更，不能从本工作区重新取出旧文件")
+        item=next((item for item in raw["files"] if item["name"]==file and item["objectId"] in defined["allowed"]),None)
+        if not item:
+            raise HTTPException(404,"批量文件不存在")
+        path=entry_file.parent/item["name"]
+        if not path.is_file() or path.resolve()!=path:
+            raise HTTPException(404,"批量文件不存在")
+        return FileResponse(path,filename=item["name"],media_type=FORMAT[item["format"]])
+
+    return router

@@ -19,6 +19,7 @@ export interface RunConfirmProps {
   onConfirm: () => void;
   /** #42：输出格式没配时「去配置输出格式」的入口（打开正文输出设置弹窗） */
   onOpenOutputSettings?: () => void;
+  onOpenBatch?: () => void;
 }
 
 /** 从 data part 里取一个字符串字段，取不到给空串。 */
@@ -31,7 +32,7 @@ function pick(data: Record<string, unknown> | null | undefined, key: string): st
 
 export default function RunConfirmModal({
   open, profile, detail, source, metrics, changed, blockedReason, submitting, onCancel, onConfirm, checkError, onRetry,
-  onOpenOutputSettings,
+  onOpenOutputSettings, onOpenBatch,
 }: RunConfirmProps) {
   const data = useMemo(() => {
     const parts = detail?.parts as Record<string, Record<string, unknown> | null> | undefined;
@@ -97,6 +98,7 @@ export default function RunConfirmModal({
       width={540}
       destroyOnHidden
       footer={[
+        ...(onOpenBatch ? [<Button key="batch" disabled={submitting} onClick={onOpenBatch}>批量报告</Button>] : []),
         <Button key="cancel" onClick={onCancel} disabled={submitting}>取消</Button>,
         <Button key="run" type="primary" loading={submitting} disabled={blocked}
           onClick={() => { if (!blocked) onConfirm(); }}>

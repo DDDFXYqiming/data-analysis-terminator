@@ -1269,6 +1269,8 @@ def create_app() -> FastAPI:
     from terminator.api.report_reading import review_router
 
     app.include_router(model_service.router)
+    from terminator.api.batch_delivery import batch_router
+    app.include_router(batch_router(PROFILES_DIR, REPO_ROOT / "batch-delivery"))
     app.include_router(review_router(REPO_ROOT / "data" / "report_reviews"))
     app.add_middleware(
         CORSMiddleware,
