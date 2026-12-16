@@ -865,6 +865,92 @@
         }
       }
     },
+    "/api/report-reviews/{key}/fragments": {
+      "get": {
+        "summary": "Fragments",
+        "operationId": "fragments_api_report_reviews__key__fragments_get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FragmentReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Save Fragments",
+        "operationId": "save_fragments_api_report_reviews__key__fragments_put",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FragmentPlan"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FragmentReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/report-reviews/{key}/confirmed": {
       "put": {
         "summary": "Confirm",
@@ -4946,6 +5032,181 @@
         "type": "object",
         "title": "FindingsModel",
         "description": "小节顶部的速览信息，由标题和指标条目组成。"
+      },
+      "Fragment": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "block": {
+            "type": "integer",
+            "title": "Block"
+          },
+          "start": {
+            "type": "integer",
+            "title": "Start"
+          },
+          "end": {
+            "type": "integer",
+            "title": "End"
+          },
+          "original": {
+            "type": "string",
+            "title": "Original"
+          },
+          "context": {
+            "type": "string",
+            "title": "Context"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "fixed",
+              "period",
+              "metric",
+              "unknown"
+            ],
+            "title": "Kind"
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit",
+            "default": ""
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "block",
+          "start",
+          "end",
+          "original",
+          "context",
+          "kind"
+        ],
+        "title": "Fragment"
+      },
+      "FragmentDraft": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "fixed",
+              "period",
+              "metric",
+              "unknown"
+            ],
+            "title": "Kind"
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 160,
+            "title": "Source",
+            "default": ""
+          },
+          "confirmed": {
+            "type": "boolean",
+            "title": "Confirmed",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "FragmentDraft"
+      },
+      "FragmentPlan": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Revision"
+          },
+          "decisions": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/FragmentDraft"
+            },
+            "type": "object",
+            "maxProperties": 600,
+            "title": "Decisions"
+          },
+          "next_month": {
+            "type": "string",
+            "title": "Next Month",
+            "default": ""
+          },
+          "values": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "maxProperties": 600,
+            "title": "Values"
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision"
+        ],
+        "title": "FragmentPlan"
+      },
+      "FragmentReview": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Revision"
+          },
+          "decisions": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/FragmentDraft"
+            },
+            "type": "object",
+            "maxProperties": 600,
+            "title": "Decisions"
+          },
+          "next_month": {
+            "type": "string",
+            "title": "Next Month",
+            "default": ""
+          },
+          "values": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "maxProperties": 600,
+            "title": "Values"
+          },
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/Fragment"
+            },
+            "type": "array",
+            "title": "Candidates"
+          },
+          "preview": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Preview"
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision",
+          "candidates",
+          "preview"
+        ],
+        "title": "FragmentReview"
       },
       "Generate": {
         "properties": {

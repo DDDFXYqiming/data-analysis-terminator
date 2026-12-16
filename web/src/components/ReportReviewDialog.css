@@ -41,3 +41,16 @@
 .reading-periods input[type=month] { border: 1px solid #7a8192; border-radius: 6px; padding: 5px 8px; background: #fff; color: #0d162f; }
 .reading-period-item { padding: 10px 0 2px; margin-top: 8px; border-top: 1px solid #eef0f3; }
 .reading-period-item ul { padding-left: 20px; overflow-wrap: anywhere; }
+.reading-fragments { max-height: 62vh; overflow: auto; }
+.reading-fragments input[type=month] { border: 1px solid #7a8192; border-radius: 6px; padding: 5px 8px; background: #fff; color: #0d162f; }
+.fragment-grid { display: grid; grid-template-columns: minmax(160px,.7fr) 1.25fr 1fr; gap: 12px; margin-top: 14px; }
+.fragment-grid section { min-width: 0; border: 1px solid #e6e7ea; border-radius: 10px; }
+.fragment-list { max-height: 35vh; overflow: auto; }
+.fragment-list button { display: block; width: 100%; text-align: left; padding: 8px 12px; border: 0; border-bottom: 1px solid #eef0f3; background: transparent; color: #494b71; cursor: pointer; }
+.fragment-list button.reading-current { background: #edeef6; }
+.fragment-list small { display: block; }
+.fragment-evidence, .fragment-preview { padding: 10px 14px; overflow-wrap: anywhere; }
+.fragment-evidence h4, .fragment-preview h4 { margin-top: 0; }
+.fragment-evidence label { display: block; margin-top: 7px; }
+.fragment-evidence mark { background: #edeef6; color: #494b71; padding: 1px 2px; }
+@media (max-width: 900px) { .fragment-grid { grid-template-columns: 1fr; } .fragment-list { max-height: 18vh; } }

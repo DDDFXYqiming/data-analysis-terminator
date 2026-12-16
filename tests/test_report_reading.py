@@ -177,3 +177,31 @@ def test_decision_revision_scope_and_unrelated_note(api):
     )
     assert save(2, "pending", after["revision"], text="retain after undo").json()["confirmed"] == []
     assert api.get(url).json()["decisions"]["2"]["note"] == "retain after undo"
+
+
+def test_fragment_decisions_do_not_replace_other_equal_literals(api, tmp_path):
+    raw = "6 月有效订单共 10,000 单，涉及投诉 231 单，投诉率 2.31%。\n\n门店 001、试行 30 天；批次 231。".encode()
+    draft = api.post("/api/report-reviews", files={"report": ("June.md", raw)}).json()
+    url = f"/api/report-reviews/{draft['id']}/fragments"
+    found = api.get(url).json()["candidates"]
+    assert [(f["original"], f["kind"]) for f in found] == [
+        ("6 月", "period"),
+        ("10,000", "metric"),
+        ("231", "metric"),
+        ("2.31%", "metric"),
+        ("001", "fixed"),
+        ("30", "fixed"),
+        ("231", "unknown"),
+    ]
+    assert found[2]["id"] != found[-1]["id"]
+    edits = {f["id"]: {"kind": f["kind"], "confirmed": True} for f in found[:4]}
+    values = {f["id"]: new for f, new in zip(found[1:4], ["12000", "240", "2"], strict=True)}
+    body = {"revision": 0, "next_month": "2026-07", "decisions": edits, "values": values}
+    bad = {**body, "values": {**values, found[-1]["id"]: "9"}}
+    assert api.put(url, json=bad).status_code == 422
+    result = api.put(url, json=body).json()
+    assert result["preview"] == {"0": "7 月有效订单共 12,000 单，涉及投诉 240 单，投诉率 2.00%。"}
+    assert api.put(url, json=body).status_code == 409
+    assert api.get(url).json() == result
+    with sqlite3.connect(tmp_path / "reviews.sqlite3") as db:
+        assert db.execute("SELECT original FROM reviews WHERE id=?", (draft["id"],)).fetchone()[0] == raw
