@@ -20,6 +20,8 @@ _FIELD_TYPE_RULES: dict[tuple[str, str], str] = {
     ("date_histogram", "field"): "datetime",
     ("date_histogram_nested", "field"): "datetime",
     ("date_range", "field"): "datetime",
+    ("monthly_comparison", "field"): "datetime",
+    ("duration_percentiles", "field"): "numeric",
     ("trend_stats", "field"): "datetime",
     ("period_decomposition", "time_field"): "datetime",
     ("terms_distribution", "field"): "not_datetime",

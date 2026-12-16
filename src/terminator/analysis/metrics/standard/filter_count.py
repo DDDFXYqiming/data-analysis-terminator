@@ -12,6 +12,18 @@ class Module:
         "value",
     )
 
+    PARAM_SCHEMA = {
+        "field": {"type": "string", "desc": "用于判断是否有值的字段", "required": True},
+        "operator": {
+            "type": "enum", "desc": "统计方式",
+            "options": ["missing", "exists", "term", "range"],
+            "formOptions": ["missing", "exists"],
+            "default": "missing",
+        },
+        "range": {"type": "object", "desc": "范围条件", "formOmit": "表单仅统计缺失或有值；范围条件用对话配置"},
+        "value": {"type": "any", "desc": "精确匹配值", "formOmit": "精确匹配用对话配置"},
+    }
+
     def build_query(self, definition: MetricDefinition, context: dict[str, Any]) -> dict[str, Any]:
         field = str(definition.params.get("field", ""))
         operator = str(definition.params.get("operator", "missing"))

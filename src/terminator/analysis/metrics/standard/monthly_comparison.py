@@ -10,6 +10,14 @@ class Module:
         "breakdowns",
     )
 
+    PARAM_SCHEMA = {
+        "field": {"type": "string", "desc": "日期字段", "required": True},
+        "breakdowns": {
+            "type": "object", "desc": "分组名到字段和条数的映射",
+            "formOmit": "留空仍返回每月记录数，不追加月内分组；需要分组时用对话配置",
+        },
+    }
+
     def build_query(self, definition: MetricDefinition, context: dict[str, Any]) -> dict[str, Any]:
         field = str(definition.params.get("field", "timestamp"))
         return {

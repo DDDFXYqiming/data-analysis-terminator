@@ -374,9 +374,18 @@ export const SEARCH_SYNONYMS: { match: RegExp; names: string[] }[] = [
 
 export const AI_USAGE = "需要 AI 模型，运行会花时间和额度";
 
+export function omittedFormParams(schema: ModuleSchema) {
+  return schema.params.filter(p => !requiredParam(p) && typeof p.formOmit === "string" && p.formOmit.trim());
+}
+
 export function formModule(schema: ModuleSchema) {
-  if (schema.name !== "terms_distribution") return schema;
-  return { ...schema, params: schema.params.filter(p => p.key !== "base_filter" || p.required) };
+  const omitted = new Set(omittedFormParams(schema).map(p => p.key));
+  const params = schema.params.filter(p => !omitted.has(p.key)).map(p => {
+    const options = Array.isArray(p.formOptions) && p.formOptions.every(x => typeof x === "string")
+      ? p.formOptions : null;
+    return options && options.length && p.type === "enum" ? { ...p, options } : p;
+  });
+  return { ...schema, params };
 }
 
 export function sourceRestriction(schema: ModuleSchema, local: boolean) {
@@ -388,14 +397,14 @@ export function usableModule(schema: ModuleSchema) {
   if (schema.name === "aggregate") return true;
   return !schema.requires_llm && !schema.upstream_inputs.length && formModule(schema).params.every(p =>
     ["string", "integer", "number", "enum"].includes(p.type) ||
-    (p.type === "array" && typeof p.itemType === "string")
+    (p.type === "array" && p.itemType === "string")
   );
 }
 
 export function moduleRestriction(schema: ModuleSchema) {
   if (schema.requires_llm) return AI_USAGE;
   if (schema.upstream_inputs.length) return "需要先有上游指标结果";
-  return "配置项较多，用对话描述更快";
+  return "需要配置复杂参数，可用对话配置";
 }
 
 export function moduleEntryNotes(schema: ModuleSchema) {
@@ -404,8 +413,12 @@ export function moduleEntryNotes(schema: ModuleSchema) {
   if (schema.upstream_inputs.length) {
     notes.push(`需要先有 ${schema.upstream_inputs.join("、")} 的结果作为输入`);
   }
-  if (!usableModule(schema) && !schema.requires_llm && !schema.upstream_inputs.length) {
-    notes.push("配置项较多，用对话描述更快");
+  if (usableModule(schema)) {
+    const omitted = omittedFormParams(schema);
+    if (omitted.length) notes.push("高级项可留空");
+    for (const p of omitted) if (p.formOmitChangesShape === true) notes.push(String(p.formOmit));
+  } else if (!schema.requires_llm && !schema.upstream_inputs.length) {
+    notes.push(moduleRestriction(schema));
   }
   return notes;
 }

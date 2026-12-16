@@ -10,6 +10,14 @@ class Module:
         "percents",
     )
 
+    PARAM_SCHEMA = {
+        "field": {"type": "string", "desc": "数值时长字段（分钟）", "required": True},
+        "percents": {
+            "type": "array", "itemType": "number", "desc": "分位数（0–100）",
+            "formOmit": "留空沿用后端默认的第 50 和第 95 百分位",
+        },
+    }
+
     def build_query(self, definition: MetricDefinition, context: dict[str, Any]) -> dict[str, Any]:
         field = str(definition.params.get("field", "duration_minutes"))
         percents = list(definition.params.get("percents", [50, 95]))

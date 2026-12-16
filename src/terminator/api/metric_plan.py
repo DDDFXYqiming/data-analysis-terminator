@@ -70,6 +70,10 @@ def _finding(kind, metric, where, hint):
 
 #: 算「日期型」的写法。ES mapping 会给 `date`，档案的 field_types 也可能是 `datetime`。
 _DATE_TYPES = frozenset({"date", "datetime"})
+_NUMERIC_TYPES = frozenset({
+    "number", "integer", "float", "double", "long", "short", "byte",
+    "scaled_float", "half_float", "unsigned_long",
+})
 
 
 def _type_conflict(module_name, param_key, field_name, types):
@@ -79,9 +83,11 @@ def _type_conflict(module_name, param_key, field_name, types):
     这里**不另写一份** —— 那份已经在 `module_schema()` 下发成 `fieldType`
     给前端用，两处各维护一遍迟早对不上。
 
-    两种要求：
+    字段要求：
     - `datetime`：这个参数要的是时间列。给个 keyword 列，取数会返回空或报错。
     - `not_datetime`：这个参数要的是分类列。给个日期列，分出来的是每一天，不是「类别」。
+
+    - `numeric`：数值统计要数值列，例如时长或分位数。
 
     字段不在 `types` 里（调用方没给这个字段的类型）就不判 —— 和
     `available_fields` 同一个原则：没有依据就不下结论。
@@ -106,6 +112,8 @@ def _type_conflict(module_name, param_key, field_name, types):
             "「%s」的类型是 %s（时间列），但 %s.%s 要分类列 —— "
             "按它分组会把每一天裂成一组，不是「类别」" % (field_name, actual, module_name, param_key)
         )
+    if want == "numeric" and actual not in _NUMERIC_TYPES:
+        return "「%s」的类型是 %s，但 %s.%s 要数值列" % (field_name, actual, module_name, param_key)
     return None
 
 

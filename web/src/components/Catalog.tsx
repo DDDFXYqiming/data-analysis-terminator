@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Alert, Button, Empty, Input, Radio, Spin, Tooltip } from "antd";
 import { CloseCircleOutlined, SearchOutlined } from "@ant-design/icons";
 import type { ModuleSchema, ParamSpec, Section } from "../types";
+import { matchesFieldType } from "../fieldTypes";
 import {
   moduleEntryNotes,
   moduleStarter,
@@ -277,10 +278,7 @@ export default function Catalog({
         const refs = terms.get(m.name);
         const hitProfile = refs && (title.toLowerCase().includes(kw) || [...refs].some(key => key.toLowerCase().includes(kw)));
         const hitField = matchingFields.length > 0 && usableModule(m) && m.params.some(p =>
-          p.key === "field" && matchingFields.some(f => {
-            const date = f.type === "datetime" || f.type === "date";
-            return p.fieldType === "datetime" ? date : p.fieldType !== "not_datetime" || !date;
-          })
+          p.key === "field" && matchingFields.some(f => matchesFieldType(f.type, p.fieldType))
         );
         if (!hitProfile && !hitField && !hitName && !hitParam && !hitDesc && !hitAlias && !hitPurpose && !hitSynonym) {
           return false;
