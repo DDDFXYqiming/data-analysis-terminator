@@ -20,6 +20,7 @@ import { chartCell, chartFields, chartRowOptions, chartRows, chartRowsKey } from
 import { metricOptions, fieldAliasMap, type MetricLike } from "../metricLabels";
 import { tableData } from "../tableData";
 import { fixedBarRange } from "../tableDataBars";
+import { TableViewEditor } from "./TableViewEditor";
 import { TableCellMarkEditor } from "./TableCellMarkEditor";
 import { TableSparkEditor } from "./TableSparkEditor";
 import { sparkColumn, type Sparkline } from "../tableSparklines";
@@ -461,6 +462,8 @@ export default function Inspector({
               <div className="ins-required-hint">还没选指标，这个块现在是空的。</div>
             )}
           </Field>
+          {isTable && !cfg.nested && !block.data?.pivotSeries && <TableViewEditor value={cfg.table_view}
+            fields={fields} update={table_view=>onUpdate({table_view})}/>}
           {(isChart || isTable) && groupEditor}
           {(isChart || isTable) && (
             <Field label="数据行">
@@ -985,7 +988,7 @@ export default function Inspector({
           </Group>
         )}
 
-        {isTable && (
+        {isTable && !cfg.table_view?.mode && (
           <Group
             title="列定义"
             collapsible
