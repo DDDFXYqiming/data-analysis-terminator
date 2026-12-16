@@ -9,7 +9,7 @@ import {
 } from "@ant-design/icons";
 import { Button, Input, InputNumber, Modal, Segmented, Select, Switch } from "antd";
 import { HintIcon } from "./HintIcon";
-import { chartAvailability, chartShapeOf, chartShapes } from "../chartCapabilities";
+import { chartAvailability, chartShapeOf, chartShapePatch, chartShapes } from "../chartCapabilities";
 import { chartFields, chartRowOptions, chartRows, chartRowsKey } from "../chartData";
 import { metricOptions, fieldAliasMap, type MetricLike } from "../metricLabels";
 import { tableData } from "../tableData";
@@ -461,13 +461,7 @@ export default function Inspector({
                     title: state?.reason || shape.label,
                   };
                 })}
-                onChange={(value) => onUpdate({
-                  chart_type: value === "barh" ? "bar" : String(value),
-                  chart_options: {
-                    ...(cfg.chart_options ?? {}),
-                    vertical: value === "barh",
-                  },
-                })}
+                onChange={(value) => onUpdate(chartShapePatch(value, cfg))}
                 style={{ width: "100%" }}
               />
             </Field>
