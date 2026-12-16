@@ -43,7 +43,7 @@ def editor(tmp_path, monkeypatch):
             "_preview_coverage": {"other": 5, "error": 0},
         }
 
-    def post(url, *, json, timeout):
+    def post(url, *, json, timeout, headers=None):
         seen.append(json)
         return httpx.Response(200, json={"content": "ok"})
 

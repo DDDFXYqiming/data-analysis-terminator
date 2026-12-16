@@ -6,6 +6,7 @@ import type { ChatMessage } from "./types";
 import { conversationFor, rememberTask, recoverTask, unfinishedTask, type Task } from "./task";
 import { emptyChat, reduceChat, replyDetails, type ReplyDetails } from "./state";
 import { finalNotices, replaceNotice, settleNotices, type ChatNotice } from "./notices";
+import { traceEvent, type ChatTrace } from "./telemetry";
 
 export function useChat(profile: string, design = false, enabled = true) {
   const scope = design ? `design/${profile}` : profile;
@@ -87,7 +88,7 @@ export function useChat(profile: string, design = false, enabled = true) {
     text: string,
     profile: string,
     context: Record<string, unknown>,
-    onDraftOp: (op: DraftOp) => string | undefined | false | { refusal: string },
+    onDraftOp: (op: DraftOp, trace?: ChatTrace) => string | undefined | false | { refusal: string },
     referenceLabel: string,
     reference: string,
   ) => {
@@ -118,6 +119,7 @@ export function useChat(profile: string, design = false, enabled = true) {
       trialReceipt: requestedTrial ? { status: "pending" } : undefined,
     } });
     let streamed = "";
+    let trace: ChatTrace | undefined;
     const blocked = new Map<string, string>();
     const proposals = new Map<string, string>();
     const conflict = reference.startsWith("module:")
@@ -139,6 +141,7 @@ export function useChat(profile: string, design = false, enabled = true) {
       await chatWithAIStream(
         { conversationId: conversation, text, profile: profile || undefined, context: { ...context, referenceLabel, controlId } },
         {
+          onTrace: value => { trace = value; },
           onQueue: q => { if (control.current === controlId) setQueue(q); },
           onSettled: () => { if (control.current === controlId) setSettled(true); },
           onNotice: notice => {
@@ -156,15 +159,21 @@ export function useChat(profile: string, design = false, enabled = true) {
             flushSync(() => reply(streamed, "pending"));
           },
           onDraftOp: (op) => {
+            traceEvent({ trace, event: "proposal_received", stepId: op.stepId });
             if (active.current !== conversation) return;
-            if (controller.signal.aborted || (op.stepId && proposals.has(op.stepId))) return;
-            const operationId = onDraftOp(op);
+            if (controller.signal.aborted || (op.stepId && proposals.has(op.stepId))) {
+              traceEvent({ trace, event: "proposal_blocked", stepId: op.stepId, outcome: "duplicate_or_cancelled" });
+              return;
+            }
+            const operationId = onDraftOp(op, trace);
             if (operationId === false) {
               blocked.set(op.stepId ?? "", conflict);
+              traceEvent({ trace, event: "proposal_blocked", stepId: op.stepId, outcome: "frontend_rejected" });
               return;
             }
             if (operationId && typeof operationId === "object" && "refusal" in operationId) {
               blocked.set(op.stepId ?? "", operationId.refusal);
+              traceEvent({ trace, event: "proposal_blocked", stepId: op.stepId, outcome: "frontend_conflict" });
               return;
             }
             if (op.stepId && operationId) {
@@ -188,12 +197,14 @@ export function useChat(profile: string, design = false, enabled = true) {
               ? { ...entry, state: "failed", error: refusal } : entry });
           },
           onDone: (final) => {
+            traceEvent({ trace, event: "turn_finished", outcome: "ok" });
             if (requestedTrial) markTrial(final.trialReceipt ?? { status: "unconfirmed", reason: "missing_receipt" });
             const content = blocked.size ? Array.from(new Set(blocked.values())).join("；")
               : final.content || streamed || "（模型返回了空内容）";
             reply(content, "ok", replyDetails(final, turnNotices));
           },
           onError: (msg) => {
+            traceEvent({ trace, event: "turn_finished", outcome: "error" });
             if (requestedTrial) markTrial({ status: streamed ? "unconfirmed" : "not_sent", reason: "request_failed" });
             reply(streamed ? `${streamed}\n\n（中断：${msg}）` : `请求失败：${msg}`, "error", {
               notices: finalNotices(turnNotices),
@@ -201,6 +212,7 @@ export function useChat(profile: string, design = false, enabled = true) {
           },
           signal: controller.signal,
           onAborted: () => {
+            traceEvent({ trace, event: "turn_finished", outcome: "cancelled" });
             if (requestedTrial) markTrial({ status: "unconfirmed", reason: "cancelled" });
             reply(streamed ? `${streamed}\n\n（已停止，上面是中断前的内容）` : "（已停止）", "stopped", {
               notices: settleNotices(turnNotices),
@@ -209,6 +221,7 @@ export function useChat(profile: string, design = false, enabled = true) {
         },
       );
     } catch (error) {
+      traceEvent({ trace, event: "turn_finished", outcome: "error" });
       const raw = error instanceof Error ? error.message : String(error);
       if (requestedTrial) markTrial({ status: streamed ? "unconfirmed" : "not_sent", reason: "request_failed" });
       const msg = /"detail"\s*:\s*"([^"]*)"/.exec(raw)?.[1] ?? raw;

@@ -100,7 +100,9 @@ export async function execute({ ticket, request: raw }: Approval, file?: File) {
   return result.result ?? {};
 }
 
-export async function confirmAction(input: Input<Spec>, stillCurrent: () => boolean, file?: File) {
+export async function confirmAction(
+  input: Input<Spec>, stillCurrent: () => boolean, file?: File, onOperation?: (id: string) => void,
+) {
   const approval = await prepare(input);
   if (!stillCurrent()) {
     await reject(approval);
@@ -129,6 +131,7 @@ export async function confirmAction(input: Input<Spec>, stillCurrent: () => bool
     if (accepted) throw new Error("当前档案或草稿已变化，请重新核对。");
     return null;
   }
+  onOperation?.(approval.ticket.id);
   return execute(approval, file);
 }
 

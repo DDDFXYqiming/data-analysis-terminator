@@ -7,6 +7,7 @@ import {
   PlayCircleOutlined,
 } from "@ant-design/icons";
 import { confirmAction } from "../operations";
+import { traceEvent, type ChatTrace } from "../chat/telemetry";
 import { fetchLedgers, dryRunLedgers } from "../api";
 import type { LedgersResult, Ledger, LedgerSheet, LedgerColumn } from "../api";
 import { HintIcon } from "./HintIcon";
@@ -226,6 +227,9 @@ export default function Ledgers({
     summary: string;
     baseText?: string;
     baseRevision?: string;
+    stepId?: string;
+    trace?: ChatTrace;
+    draftId?: string;
   } | null;
   /** 建议处理完（应用或丢弃）后通知外层清掉，避免重复提示 */
   onProposalDone?: () => void;
@@ -233,6 +237,7 @@ export default function Ledgers({
 }) {
   const activeProfile = useRef(profile);
   activeProfile.current = profile;
+  const appliedProposal = useRef<{ proposalId: string; stepId?: string; trace?: ChatTrace; draftId: string } | undefined>(undefined);
   useEffect(() => {
     activeProfile.current = profile;
     return () => { activeProfile.current = ""; };
@@ -487,6 +492,9 @@ export default function Ledgers({
       return next;
     });
     setDirty(true);
+    const proposalId = proposal.stepId || `ledger-${proposal.ledgerKey}-${Date.now().toString(36)}`;
+    traceEvent({ trace: proposal.trace, event: "proposal_accepted", proposalId, stepId: proposal.stepId, draftId: proposal.draftId });
+    appliedProposal.current = { proposalId, stepId: proposal.stepId, trace: proposal.trace, draftId: proposal.draftId || proposal.trace?.turnId || proposalId };
     onProposalDone?.();
     message.success(
       proposal.isNew
@@ -495,7 +503,17 @@ export default function Ledgers({
     );
   };
 
-  const dismissProposal = () => onProposalDone?.();
+  const dismissProposal = () => {
+    if (proposal) {
+      traceEvent({
+        trace: proposal.trace, event: "proposal_rejected",
+        proposalId: proposal.stepId || `ledger-${proposal.ledgerKey}-${Date.now().toString(36)}`,
+        stepId: proposal.stepId, draftId: proposal.draftId || proposal.trace?.turnId,
+      });
+    }
+    appliedProposal.current = undefined;
+    onProposalDone?.();
+  };
 
   useEffect(() => {
     onDraftState({ dirty, saving });
@@ -511,6 +529,14 @@ export default function Ledgers({
   });
 
   const reset = () => {
+    if (appliedProposal.current) {
+      const applied = appliedProposal.current;
+      traceEvent({
+        trace: applied.trace, event: "proposal_expired", proposalId: applied.proposalId,
+        stepId: applied.stepId, draftId: applied.draftId,
+      });
+      appliedProposal.current = undefined;
+    }
     setDrafts(data?.ledgers ?? []);
     setDirty(false);
   };
@@ -521,11 +547,20 @@ export default function Ledgers({
       const config = ledgerConfig(drafts);
       setSaving(true);
       if (!data) return false;
+      let operationId = "";
       const r = await confirmAction({
         profile, kind: "ledgers", revision: data.revision,
         ledgers: config as Record<string, Record<string, unknown>>,
-      }, () => activeProfile.current === profile);
+      }, () => activeProfile.current === profile, undefined, id => { operationId = id; });
       if (!r) return false;
+      if (appliedProposal.current) {
+        const applied = appliedProposal.current;
+        traceEvent({
+          trace: applied.trace, event: "proposal_saved", proposalId: applied.proposalId,
+          stepId: applied.stepId, draftId: applied.draftId, operationId,
+        });
+        appliedProposal.current = undefined;
+      }
       const fresh = await fetchLedgers(profile);
       setData(fresh);
       setDrafts(fresh.ledgers);

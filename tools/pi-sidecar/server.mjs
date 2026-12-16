@@ -2498,6 +2498,11 @@ function buildContextBlock(context, decisions) {
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://127.0.0.1:${PORT}`);
+  const traceId = value => typeof value === "string" && /^[a-f0-9]{32}$/.test(value) ? value : "-";
+  const logToken = (value, fallback = "-") => String(value ?? "").trim()
+    .replace(/[^A-Za-z0-9_.:/-]+/g, "_").slice(0, 120) || fallback;
+  const requestId = traceId(req.headers["x-request-id"]);
+  const turnId = traceId(req.headers["x-dat-turn-id"]);
 
   if (req.method === "GET" && url.pathname === "/health") {
     const live = [...sessions.values()];
@@ -2580,6 +2585,9 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (res.destroyed) return;
+    const mode = body.context?.planMode ? "design" : body.profile ? "edit" : "chat";
+    console.info("[pi-sidecar] turn request=%s turn=%s phase=start mode=%s requested_model=%s thinking=%s",
+      requestId, turnId, mode, logToken(body.model, "sidecar-default"), logToken(body.thinkingLevel, "default"));
     if (busy.has(conversationId)) {
       send(res, 409, {
         error: "上一轮还在收尾（可能刚点过停止），等它停下来再发。通常一两秒内就好",
@@ -2597,7 +2605,10 @@ const server = http.createServer(async (req, res) => {
     const controller = new AbortController();
     const { signal } = controller;
     const disconnect = () => {
-      console.info("[pi-sidecar] stream disconnected, tool count:", toolSteps.length);
+      if (!completed && !signal.aborted) {
+        console.info("[pi-sidecar] turn request=%s turn=%s phase=stream outcome=cancelled code=client_disconnect",
+          requestId, turnId);
+      }
       controller.abort(new Error("客户端已断开"));
     };
     const stopped = new Promise((resolve) => {
@@ -2625,6 +2636,8 @@ const server = http.createServer(async (req, res) => {
         stopped,
       ]);
       signal.throwIfAborted();
+      console.info("[pi-sidecar] session request=%s turn=%s model=%s thinking=%s restarted=%s",
+        requestId, turnId, logToken(entry.modelKey), logToken(entry.thinkingLevel), entry.restarted ? "true" : "false");
       const policy = turnPolicy(body, stream);
       const { tools, plan, designing } = policy;
       entry.draftRef.permits = policy.permits;
@@ -2633,7 +2646,7 @@ const server = http.createServer(async (req, res) => {
       if (active.length !== tools.length || tools.some(name => !active.includes(name))) {
         throw new Error("本轮可用工具与预期不符，已停止");
       }
-      if (designing) console.info("[pi-sidecar] design tools:", active.join(","));
+      if (designing) console.info("[pi-sidecar] tools request=%s turn=%s mode=design count=%d", requestId, turnId, active.length);
       entry.draftRef.plan = plan;
       entry.draftRef.sent = false;
       entry.draftRef.requested = false;
@@ -2655,8 +2668,10 @@ const server = http.createServer(async (req, res) => {
       entry.draftRef.turnId = String(body.context?.controlId ?? "");
       const tracker = replyTracker();
       tracker.begin();
+      let proposals = 0;
       entry.draftOpRef.emit = stream ? op => {
         if (!emit({ draftOp: op })) return false;
+        proposals += 1;
         tracker.sent(op);
         return true;
       } : null;
@@ -2729,7 +2744,8 @@ const server = http.createServer(async (req, res) => {
               return (typeof value === "string" || typeof value === "number") && /^[\p{L}\p{N}_.:-]{1,64}$/u.test(String(value))
                 ? [key + "=" + value] : [];
             }).join(" · ");
-          console.info("[pi-sidecar] tool:", tool, stepId);
+          console.info("[pi-sidecar] tool request=%s turn=%s call_id=%s tool=%s state=running",
+            requestId, turnId, logToken(stepId), logToken(tool));
           emit({ tool, stepId, stepState: "running", ...(target ? { stepTarget: target } : {}) });
           return;
         }
@@ -2754,6 +2770,8 @@ const server = http.createServer(async (req, res) => {
           const rejectedNote = res0 && typeof res0 === "object" ? res0?.details?.rejected : null;
           const failed = Boolean(event.isError || rejectedNote || res0?.details?.needsProfile || res0?.details?.ok === false);
           const details = res0?.details;
+          const outcome = !failed ? "ok" : rejectedNote ? "validation_rejected"
+            : details?.needsProfile ? "needs_profile" : details?.ok === false ? "validation_failed" : "error";
           const summary = details?.waitingForUser ? "已送达，尚未执行" : details?.needsProfile ? "需要选择档案"
             : tool === "get_metric_definition" ? "已读取指标定义"
             : tool === "list_metrics" && Number.isInteger(details?.count) ? details.count + " 个指标"
@@ -2781,10 +2799,14 @@ const server = http.createServer(async (req, res) => {
                 ? "工具拒绝了请求，详情已隐藏"
                 : String(text || "").replace(/\s+/g, " ").trim().slice(0, 300) || null;
           }
+          console.info("[pi-sidecar] tool request=%s turn=%s call_id=%s tool=%s state=%s outcome=%s duration_ms=%s",
+            requestId, turnId, logToken(stepId), logToken(tool), failed ? "failed" : "done", outcome,
+            typeof event.durationMs === "number" ? Math.round(event.durationMs) : "-");
           emit({
             tool,
             stepId,
             stepState: failed ? "failed" : "done",
+            stepOutcome: outcome,
             ...(typeof event.durationMs === "number" ? { stepMs: event.durationMs } : {}),
             stepSummary: failed ? "" : summary || step.summary || (step.stage ? stageLabels[step.stage] : ""),
             ...(reason ? { stepError: reason } : {}),
@@ -2826,17 +2848,33 @@ const server = http.createServer(async (req, res) => {
         // 否则用户接着问只会得到莫名其妙的回答，还以为 AI 变笨了。
         ...(entry.restarted ? { restarted: true } : {}),
       };
+      const terminal = {
+        done: true, ...result,
+        model_requested: body.model || null,
+        model_fallback: false,
+        requested_model: body.model || null,
+      };
+      console.info("[pi-sidecar] turn request=%s turn=%s phase=done model=%s thinking=%s restarted=%s tools=%d proposals=%d",
+        requestId, turnId, logToken(result.model), logToken(result.thinking_level), entry.restarted ? "true" : "false",
+        toolSteps.length, proposals);
       if (stream) {
-        emit({ done: true, ...result });
+        emit(terminal);
         res.end();
       } else {
-        send(res, 200, result);
+        send(res, 200, terminal);
       }
       completed = true;
     } catch (e) {
-      if (!writable()) return;
+      const cancelled = !writable();
+      const timeout = signal.reason instanceof Error && signal.reason.message === "对话超时";
+      const code = cancelled ? "client_disconnect" : timeout ? "upstream_timeout"
+        : e instanceof ModelSelectionError ? "model_selection"
+        : entry && endpointUnreachable(e.message) ? "model_unreachable"
+        : entry ? "model_failed" : "session_create_failed";
+      if (cancelled) return;
+      console.info("[pi-sidecar] turn request=%s turn=%s phase=error code=%s tools=%d", requestId, turnId, code, toolSteps.length);
       if (e instanceof ModelSelectionError) {
-        send(res, 400, { error: e.message });
+        send(res, 400, { error: e.message, errorCode: code });
         return;
       }
       const error = entry && endpointUnreachable(e.message)
@@ -2844,9 +2882,9 @@ const server = http.createServer(async (req, res) => {
         : entry ? `模型调用失败: ${e.message}` : `创建会话失败: ${e.message}`;
       if (res.headersSent) {
         // 超时后只允许这条错误记录收尾，不再转发 SDK 事件。
-        res.end(JSON.stringify({ error, toolsUsed }) + "\n");
+        res.end(JSON.stringify({ error, toolsUsed, errorCode: code }) + "\n");
       } else {
-        send(res, entry ? 502 : 500, entry ? { error, toolsUsed } : { error });
+        send(res, entry ? 502 : 500, entry ? { error, toolsUsed, errorCode: code } : { error, errorCode: code });
       }
     } finally {
       clearTimeout(timer);

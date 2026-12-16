@@ -2,6 +2,7 @@ import { savedBlockShape } from "./blockPersistence";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { DraftSnapshot, OpSource, PendingChange, ReviewSignal, ReviewTarget } from "./useDraftOps";
+import type { ChatTrace } from "./chat/telemetry";
 import { confirmAction } from "./operations";
 import { useDraftOps } from "./useDraftOps";
 import { message, Modal } from "antd";
@@ -133,6 +134,10 @@ export function useEditorStructure(
     draftId: draftIdRef.current,
     baseRevision: baseRevisionRef.current,
   }), setLocateSignal);
+  const proposalContext = useRef<{ trace?: ChatTrace; stepId?: string }>({});
+  const setProposalTrace = (trace?: ChatTrace, stepId?: string) => { proposalContext.current = { trace, stepId }; };
+  const propose = (item: Parameters<typeof draftOps.propose>[0]) =>
+    draftOps.propose(item, proposalContext.current.trace, proposalContext.current.stepId);
 
   const runStructure = useCallback(
     (
@@ -753,7 +758,7 @@ export function useEditorStructure(
     const original = target(proposalView({ blocks: localBlocks, structure: localStructure }))?.title;
     const label = original || (isSection ? `小节 ${chapterId}/${sectionId}` : `章节 ${chapterId}`);
     const targetId = isSection ? key : `ch:${chapterId}`;
-    draftOps.propose({
+    propose({
       kind: "renameNode",
       targetId,
       summary: summary || `把「${label}」改成「${title}」`,
@@ -785,7 +790,7 @@ export function useEditorStructure(
     const duplicate = resuming && duplicateAddition(view, title);
     if (duplicate) return duplicate;
     const id = proposalId(view, "chapter");
-    draftOps.propose({
+    propose({
       kind: "addChapter",
       targetId: id,
       summary: summary || `新增章节「${title}」`,
@@ -815,7 +820,7 @@ export function useEditorStructure(
     if (duplicate) return duplicate;
     const chapterTitle = view.chapter(chapterId)?.title || chapterId;
     const id = proposalId(view, "section");
-    draftOps.propose({
+    propose({
       kind: "addSection",
       targetId: `${chapterId}:${id}`,
       summary: summary || `在「${chapterTitle}」下新增小节「${title}」`,
@@ -860,7 +865,7 @@ export function useEditorStructure(
     const whole = sid == null;
     const name = whole ? "章节" : "小节";
     const detail = whole ? `${count} 个小节` : `${count} 个内容块`;
-    draftOps.propose({
+    propose({
       kind: whole ? "deleteChapter" : "deleteSection",
       targetId: whole ? cid : `${cid}:${sid}`,
       summary: `删除${name}「${title}」${count ? `及其下 ${detail}` : ""}`,
@@ -938,7 +943,7 @@ export function useEditorStructure(
     };
     const at = place(view.blocksOf(section).length);
     const where = opts?.position == null ? "" : `（第 ${at + 1} 位）`;
-    draftOps.propose({
+    propose({
       kind: "addBlock",
       targetId: sectionId,
       summary: opts?.summary || `在「${section.title || sectionId}」下新增 ${type} 块「${label}」${where}`,
@@ -971,7 +976,7 @@ export function useEditorStructure(
     const to = Math.max(0, Math.min(order.length - 1, Math.trunc(position) - 1));
     if (to === from) return `小节已经在第 ${to + 1} 位，无需移动`;
     const title = view.section(chapterId, sectionId)?.title || sectionId;
-    draftOps.propose({
+    propose({
       kind: "reorder",
       targetId: `sections:${chapterId}`,
       movedSection: sectionId,
@@ -1020,7 +1025,7 @@ export function useEditorStructure(
     const to = Math.max(0, Math.min(list.length - 1, Math.trunc(position) - 1));
     if (to === from) return `块已经在第 ${to + 1} 位，无需移动`;
     const label = (b: Block) => String((b.config as any)?.title || b.metric || b.type || "内容块");
-    draftOps.propose({
+    propose({
       kind: "moveBlock",
       targetId: `${sectionId}:${from}`,
       summary: summary || `把「${label(list[from])}」移到第 ${to + 1} 个`,
@@ -1062,7 +1067,7 @@ export function useEditorStructure(
     }
     const source = list[at];
     const label = String((source.config as any)?.title || source.metric || source.type || "内容块");
-    draftOps.propose({
+    propose({
       kind: "duplicateBlock",
       targetId: `${sectionId}:${at}`,
       summary: summary || `复制「${label}」`,
@@ -1129,7 +1134,7 @@ export function useEditorStructure(
       return "发送后目标字段已变化，请重新引用后再修改";
     }
 
-    draftOps.propose({
+    propose({
       kind: "updateBlock",
       targetId: `${sectionId}:${at}`,
       summary: (summary || `「${section.title}」第 ${blockIndex} 块「${label}」`) +
@@ -1335,7 +1340,10 @@ export function useEditorStructure(
   };
 
   // 只清除本次已提交的配置。异步取数更新 data 不算手工修改。
-  const commitWritten = (submitted: DraftSnapshot) => {
+  const commitWritten = (
+    submitted: DraftSnapshot,
+    savedWith?: { operationId?: string; saveRequestId?: string },
+  ) => {
     const shape = (blocks: Block[]) => blocks.map(savedBlockShape);
     setLocalBlocks((prev) => {
       const next = { ...prev };
@@ -1345,7 +1353,7 @@ export function useEditorStructure(
       return Object.keys(next).length === Object.keys(prev).length ? prev : next;
     });
     setLocalStructure((prev) => (sameDraft(prev, submitted.structure) ? {} : prev));
-    draftOps.reset(true);
+    draftOps.reset(true, savedWith);
     draftIdRef.current = `draft-${Date.now().toString(36)}`;
   };
 
@@ -1364,6 +1372,7 @@ export function useEditorStructure(
     setSaving(true);
     // 写盘成功之后才置 true：catch 里靠它区分「没写进去」和「写进去了没读回来」
     let written = false;
+    let savedWith: { operationId?: string; saveRequestId?: string } | undefined;
     try {
       const full = await fetchProfile(profile);
       if (!isCurrent()) return false;
@@ -1477,13 +1486,17 @@ export function useEditorStructure(
       const removals = submittedStructure.removed;
       const destructive = !!removals && (removals.chapters.length || Object.values(removals.sections).some(ids => ids.length));
       if (review || destructive || draftOps.receipts.some(r => r.source === "ai" && r.status === "已应用")) {
+        let operationId = "";
         const saved = await confirmAction({
           kind: "body", profile, revision: full.revision,
           parts: changes as Record<string, Record<string, unknown>>,
-        }, () => isCurrent() && sameDraft(submitted, snapshot()));
+        }, () => isCurrent() && sameDraft(submitted, snapshot()), undefined, id => { operationId = id; });
         if (!saved) return false;
+        savedWith = { operationId };
       } else {
-        await saveProfile(profile, changes);
+        let saveRequestId = "";
+        await saveProfile(profile, changes, id => { saveRequestId = id || ""; });
+        savedWith = { saveRequestId };
       }
       written = true;
       if (!isCurrent()) return false;
@@ -1492,7 +1505,7 @@ export function useEditorStructure(
       if (!isCurrent()) return false;
       setPreview(fresh);
       rememberRealPreview(fresh);
-      commitWritten(submitted);
+      commitWritten(submitted, savedWith);
       message.success(`已保存「${fresh.title || profile}」的正文`);
       const sections = fresh.chapters.flatMap((c) => c.sections);
       if (!sections.some((s) => s.id === activeSection)) {
@@ -1502,7 +1515,7 @@ export function useEditorStructure(
     } catch (e: any) {
       if (!isCurrent()) return false;
       if (written) {
-        commitWritten(submitted);
+        commitWritten(submitted, savedWith);
         message.warning(`已保存，但画布没能重新读取：${e.message}。在「更多」中点「重新取数」重试`);
       } else {
         message.error(`保存失败：${e.message}`);
@@ -1807,7 +1820,7 @@ export function useEditorStructure(
     nextUndo: draftOps.nextUndo,
     nextRedo: draftOps.nextRedo,
     draftContext: draftOps.context,
-    proposeRename,
+    proposeRename, setProposalTrace,
     proposeAddChapter,
     proposeAddSection,
     proposeDeleteChapter,
