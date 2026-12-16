@@ -3,6 +3,8 @@ import { registeredTools, turnPolicy, stageLabels } from "./turn-policy.mjs";
 import { MODEL_SELECTION_PROTOCOL, ModelSelectionError, resolveModel } from "./model-selection.mjs";
 import { catalogPage, CatalogQueryError } from "./catalog-query.mjs";
 import { randomBytes } from "node:crypto";
+import { draftViewLines } from "./context-view.mjs";
+import { queryStructure } from "./structure-query.mjs";
 import { recordedNotice, sessionNotice } from "./session-notices.mjs";
 
 import http from "node:http";
@@ -20,23 +22,6 @@ import {
  * `registerTool` 的 `parameters` 要的是 JSON Schema（TypeBox 的 `Type.Object`
  * 运行时生成的就是这个形状），所以直接写字面量就够 —— 少一个运行时依赖。
  */
-function structureTotals(chapters) {
-  let sections = 0;
-  let blocks = 0;
-  let complete = true;
-  for (const chapter of chapters) {
-    if (!Array.isArray(chapter?.sections)) return { chapters: chapters.length };
-    sections += chapter.sections.length;
-    for (const section of chapter.sections) {
-      const raw = section?.blocks;
-      if (Array.isArray(raw)) blocks += raw.length;
-      else if (Number.isSafeInteger(raw) && raw >= 0) blocks += raw;
-      else complete = false;
-    }
-  }
-  return { chapters: chapters.length, sections, ...(complete ? { blocks } : {}) };
-}
-
 function totalText({ chapters, sections, blocks }) {
   const text = [`${chapters} 章`];
   text.push(sections == null ? "小节总数未知" : `${sections} 节`);
@@ -137,7 +122,14 @@ const schema = {
   sectionId: {
     type: "object",
     properties: {
-      sectionId: { type: "string", description: "只查某个小节（section id），不传就列全部章节" },
+      sectionId: { type: "string", description: "精确定位小节 id；标题相同不能替代" },
+      sectionTitle: { type: "string", description: "按小节标题定位；重名返回候选，不猜唯一" },
+      chapterId: { type: "string", description: "限定章节 id" },
+      chapterTitle: { type: "string", description: "按章节标题限定" },
+      blockType: { type: "string", description: "只返回指定类型的内容块，如 chart、table" },
+      metric: { type: "string", description: "只返回绑定该指标的块" },
+      offset: { type: "integer", minimum: 0, maximum: 100000, description: "分页偏移，默认 0" },
+      limit: { type: "integer", minimum: 1, maximum: 200, description: "本页最多返回多少节，默认 50" },
       countsOnly: { type: "boolean", description: "只问全篇有几章、几节或几块时设为 true，只返回程序汇总。" },
     },
     additionalProperties: false,
@@ -667,9 +659,8 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
     executionMode: "parallel",
     label: "查报告结构",
     description:
-      "查当前 profile 的报告章节结构（章节名 + 小节名 + 每节的块）。问「这一节为什么是空的」「报告里有哪些章节」时调这个。" +
-      "输出里的括号内是章节/小节的稳定 id，之后要调 rename_section 之类需要 id 的工具时，" +
-      "必须原样使用这些 id，不要改写或省略。",
+      "按需查询本轮草稿或已保存报告的结构。可按节 id/标题、章、块类型或指标筛选并分页，返回父级、位置、真实块序号和绑定。" +
+      "同名返回多个候选；没有筛选时只列各节摘要，不把所有块配置塞进结果。",
     parameters: schema.sectionId,
     execute: async (_id, params) => {
       const profile = profileRef.value;
@@ -677,48 +668,44 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
         return needProfile("读报告结构");
       }
       const chapters = await currentChapters(profile);
-      if (params?.sectionId) {
-        for (const ch of chapters) {
-          const sec = (ch.sections ?? []).find((s) => String(s.id) === String(params.sectionId));
-          if (sec) {
-            const rawBlocks = sec.blocks;
-            const blocks = Array.isArray(rawBlocks)
-              ? rawBlocks.map((b) => `  - ${b.type}${b.metric ? ` · ${b.metric}` : ""}`)
-              : [`  - （草稿里只记了数量：${rawBlocks ?? 0} 个块）`];
-            return {
-              content: [
-                {
-                  type: "text",
-                  text: [
-                    `章节：${ch.title}`,
-                    `小节：${sec.title}（${sec.id}）`,
-                    `渲染器：${sec.renderer ?? "(无)"}`,
-                    `块数：${blockCount(sec)}`,
-                    ...blocks,
-                  ].join("\n"),
-                },
-              ],
-              details: {},
-            };
+      const result = queryStructure(chapters, params ?? {});
+      if (result.error) {
+        return { content: [{ type: "text", text: result.error }], details: { rejected: true } };
+      }
+      const source = Array.isArray(draftRef.value) ? "本轮画布" : "已保存档案";
+      const heading = `${source}合计（由程序统计，直接引用）：${totalText(result.totals)}`;
+      if (result.countsOnly) {
+        return { content: [{ type: "text", text: heading }], details: result.totals };
+      }
+      const lines = [heading];
+      if (!result.matched) {
+        lines.push("没有符合条件的章节或小节；不要改用相近名称或另猜 id。可放宽筛选后重查。");
+      }
+      if (result.matched > 1 && (params?.sectionTitle || params?.chapterTitle)) {
+        lines.push(`共有 ${result.matched} 个候选；同名不等于唯一目标，先向用户确认具体对象。`);
+      }
+      for (const s of result.items) {
+        const { chapter, section } = s;
+        lines.push(`章节：${chapter.title}（${chapter.id}）`);
+        lines.push(`  小节：${section.title}（${section.id}，第 ${section.position} 节，${section.blockCount == null ? "块数未知" : `共 ${section.blockCount} 块`}${section.storedBlocks ? "" : "，草稿没有块索引或配置"}）`);
+        if (s.blocks.length) {
+          /*
+           * 默认首包只列章目录和当前小节局部索引；逐块渲染在这里按需进行，
+           * 只报块数的话 AI 只能靠猜，而全量塞进默认上下文又会淹没重点。
+           */
+          for (const b of s.blocks) {
+            const title = b.title ?? b?.config?.title;
+            const bits = [`第${b.no ?? "?"}块`, b.type, b.metric, title].filter(Boolean).join(" · ");
+            lines.push(`    · ${bits}`);
           }
         }
-        return {
-          content: [{ type: "text", text: `找不到小节 ${params.sectionId}` }],
-          details: { rejected: true },
-        };
       }
-      const totals = structureTotals(chapters);
-      const source = Array.isArray(draftRef.value) ? "本轮画布" : "已保存档案";
-      const heading = `${source}合计（由程序统计，直接引用）：${totalText(totals)}`;
-      const lines = params?.countsOnly ? [] : chapters.map((ch) => {
-        const secs = (ch.sections ?? []).map(
-          (s) => `  - ${s.title}（${s.id}）${blockCount(s)} 块`
-        );
-        return [`${ch.title}（${ch.id}）`, ...secs].join(String.fromCharCode(10));
-      });
+      if (result.hasMore) {
+        lines.push(`结果 ${result.offset + 1}-${result.end}/${result.matched}，后面还有 ${result.matched - result.end} 个；把 offset 设为 ${result.end} 并保留其余筛选条件继续查询。`);
+      }
       return {
-        content: [{ type: "text", text: [heading, ...lines].join("\n") }],
-        details: totals,
+        content: [{ type: "text", text: lines.join("\n") }],
+        details: { ...result.totals, matched: result.matched, returned: result.items.length, hasMore: result.hasMore },
       };
     },
   });
@@ -2197,28 +2184,7 @@ function buildContextBlock(context, decisions) {
     lines.push(`- 这个 profile 共有 ${context.metricCount} 个指标`);
   }
   if (Array.isArray(context.draftChapters)) {
-    lines.push(
-      `- 草稿结构（**当前屏幕上这一份，已含未保存改动**${
-        context.draftDirty ? "，有未保存修改" : "，与磁盘一致"
-      }）：`
-    );
-    lines.push(`本轮画布合计（由程序统计，直接引用）：${totalText(structureTotals(context.draftChapters))}`);
-    if (!context.draftChapters.length) lines.push("  （没有章节）");
-    for (const ch of context.draftChapters) {
-      lines.push(`  · ${ch.title}（${ch.id}）`);
-      for (const s of ch.sections ?? []) {
-        lines.push(`    - ${s.title}（${s.id}）${blockCount(s)} 块`);
-        /* 每块带类型+指标+标题摘要（issue #530）：只报块数的话 AI 只能靠猜。 */
-        if (Array.isArray(s.blocks)) {
-          for (const b of s.blocks) {
-            const bits = [`第${b.no ?? "?"}块`, b.type, b.metric, b.title]
-              .filter(Boolean)
-              .join(" · ");
-            lines.push(`        · ${bits}`);
-          }
-        }
-      }
-    }
+    lines.push(...draftViewLines(context));
   }
   lines.push("");
   lines.push(
