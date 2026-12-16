@@ -113,7 +113,7 @@ import { FullscreenExitOutlined, FullscreenOutlined, LoadingOutlined } from "@an
  */
 const RECEIPT_CONTEXT_MAX = 30;
 const blockNames: Record<string, string> = {
-  fields: "字段", table: "表格", chart: "图表", catalog: "目录", ranked: "排名",
+  kpi: "对照指标卡", fields: "字段", table: "表格", chart: "图表", catalog: "目录", ranked: "排名",
   summary: "摘要", template: "模板", text: "文字", pairs: "对照", pairs_long: "对照",
   stats: "统计", findings: "分析发现", row: "并排组",
 };

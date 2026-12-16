@@ -877,7 +877,7 @@ _DATA_BLOCKS = {
     "filters": _filters,
     "fields": _fields,
 }
-TABLE_BLOCK_TYPES = frozenset(_DATA_BLOCKS) | {"text", "summary", "template", "catalog", "findings", "chart", "row"}
+TABLE_BLOCK_TYPES = frozenset(_DATA_BLOCKS) | {"text", "summary", "template", "catalog", "findings", "chart", "row", "kpi"}
 
 
 def _render_block_lines(
@@ -928,6 +928,34 @@ def _render_block_lines(
         lines.extend(_catalog(block, report_data, data))
     elif kind == "findings":
         lines.extend(_findings(report_data, block))
+    elif kind == "kpi":
+        from urllib.parse import quote
+        from terminator.render.kpi_card import describe, evaluate, format_value
+
+        rows_key = block.get("rows") or next((key for key, rows in data.items() if isinstance(rows, list)
+                                             and any(isinstance(row, dict) for row in rows)
+                                             and all(row is None or isinstance(row, dict) for row in rows)), "rows")
+        card = evaluate(data.get(rows_key), block)
+        title = _escape_table(escape(" ".join(str(block.get("title") or "对照指标").split())))
+        lines.extend([f"**{title}**", ""])
+        if card["problem"]:
+            lines.extend([card["problem"], ""])
+        else:
+            lines.extend(describe(card))
+            if card["points"]:
+                lines.extend(["| 周期 | 数值 |", "| --- | ---: |"])
+                for period, value in card["points"]:
+                    label = _escape_table(escape(" ".join(period.split())))
+                    lines.append(f"| {label} | {format_value(value)} |")
+                lines.append("")
+                if block.get("mark_latest") is not False:
+                    lines.extend([f"末点：{format_value(card['points'][-1][1])}", ""])
+                if (profile_config or {}).get("_output_target", "markdown") != "markdown" and any(v is not None for _, v in card["points"]):
+                    cfg = {k: block[k] for k in ("period", "value", "group_field", "group_value", "current", "baseline", "points", "mark_latest") if k in block}
+                    cfg["trend"] = True
+                    spec = quote(json.dumps({"rows": rows_key, "card": cfg}, ensure_ascii=False), safe="")
+                    # The standard chart path puts the same image in HTML and Word.
+                    lines.extend([f"[图表] {block.get('metric', '')}|items|key|count|kpi_trend|最近趋势||kpi={spec}", ""])
     elif kind == "chart":
         chart_type = block.get("chart_type", "bar")
         standard = chart_type in ("bar", "pie", "line", "area") and not block.get("group")
