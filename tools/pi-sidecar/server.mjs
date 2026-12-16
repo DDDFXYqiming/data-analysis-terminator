@@ -1,6 +1,8 @@
 import { blockPatchProblem } from "./block-patch.mjs";
 import { registeredTools, turnPolicy, stageLabels } from "./turn-policy.mjs";
 import { MODEL_SELECTION_PROTOCOL, ModelSelectionError, resolveModel } from "./model-selection.mjs";
+import { catalogPage, CatalogQueryError } from "./catalog-query.mjs";
+import { randomBytes } from "node:crypto";
 import { recordedNotice, sessionNotice } from "./session-notices.mjs";
 
 import http from "node:http";
@@ -51,6 +53,25 @@ function blockCount(sec) {
 
 const schema = {
   empty: { type: "object", properties: {}, additionalProperties: false },
+  metricCatalog: {
+    type: "object",
+    properties: {
+      query: { type: "string", maxLength: 120, description: "按指标 id、名称、别名或模块筛选，不区分大小写" },
+      cursor: { type: "string", maxLength: 1024, description: "上一页返回的 nextCursor，原样传回；不能改查询条件或档案" },
+      limit: { type: "integer", minimum: 1, maximum: 50, description: "每页数量，默认 20，最多 50" },
+    },
+    additionalProperties: false,
+  },
+  moduleCatalog: {
+    type: "object",
+    properties: {
+      query: { type: "string", maxLength: 120, description: "按模块名或别名筛选候选，不区分大小写" },
+      module: { type: "string", maxLength: 120, description: "已知精确模块名时读取完整参数、输出字段和形状，不与 query/cursor 同用" },
+      cursor: { type: "string", maxLength: 1024, description: "上一页返回的 nextCursor，原样传回" },
+      limit: { type: "integer", minimum: 1, maximum: 50, description: "每页数量，默认 20，最多 50" },
+    },
+    additionalProperties: false,
+  },
   profilePlan: {
     type: "object",
     properties: {
@@ -387,6 +408,7 @@ const busy = new Set();
  */
 
 const API_BASE = process.env.PI_SIDECAR_API || "http://127.0.0.1:8010";
+const CATALOG_CURSOR_SECRET = randomBytes(32);
 
 async function apiGet(path, signal) {
   const res = await fetch(API_BASE + path, { signal });
@@ -515,26 +537,42 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
     executionMode: "parallel",
     label: "列出指标",
     description:
-      "列出当前 profile 里所有指标（id + module）。想知道有哪些指标可用、某个指标叫什么时调这个。",
-    parameters: schema.empty,
-    execute: async () => {
+      "分页查询当前 profile 的已保存指标目录（id + module）。可按 id、名称、别名或模块筛选；先看候选再用 get_metric_definition 读精确完整定义。未保存指标不在已保存目录中。",
+    parameters: schema.metricCatalog,
+    execute: async (_id, params = {}) => {
       const profile = profileRef.value;
       if (!profile) {
         return needProfile("看这个档案里有哪些指标");
       }
       const data = await get(`/api/profiles/${encodeURIComponent(profile)}`);
       const list = data?.parts?.metrics?.metrics ?? [];
-      const lines = list.map((m) => `- ${m.id} · ${m.module ?? "(无 module)"}`);
+      let page;
+      try {
+        page = catalogPage({
+          items: list, kind: "metrics", query: params.query ?? "", cursor: params.cursor ?? "",
+          limit: params.limit ?? 20, secret: CATALOG_CURSOR_SECRET, binding: { profile },
+        });
+      } catch (error) {
+        if (error instanceof CatalogQueryError) return rejected(error.message, { code: "invalid_catalog_query" });
+        throw error;
+      }
+      const lines = page.items.map((m) => `- ${m.id} · ${m.module ?? "(无 module)"}`);
+      const scope = page.query ? `匹配“${page.query}”` : "全部";
+      const range = page.matched ? `${page.offset + 1}-${page.end}` : "0";
+      const more = page.hasMore
+        ? `本页 ${range}/${page.matched}，后面还有 ${page.matched - page.end} 项。下一页原样传 cursor="${page.nextCursor}"，不要改 query 或 limit。`
+        : `已到结果末尾（${range}/${page.matched}）。`;
       return {
         content: [
           {
             type: "text",
             text:
-              `共 ${list.length} 个指标（这个数字是准确的，直接用，不要自己数）：\n` +
-              (lines.join("\n") || "（没有指标）"),
+              `来源：档案 ${profile} 的已保存指标目录。共 ${page.total} 项，${scope}匹配 ${page.matched} 项。\n` +
+              (lines.join("\n") || "（没有匹配的指标）") +
+              `\n${more}`,
           },
         ],
-        details: { count: list.length },
+        details: { count: page.total, matched: page.matched, returned: page.items.length, hasMore: page.hasMore },
       };
     },
   });
@@ -572,18 +610,54 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
     executionMode: "parallel",
     label: "列出模块",
     description:
-      "列出所有可用的指标模块（module）+ 每个模块的参数定义。想知道「有哪些能力」时调这个。",
-    parameters: schema.empty,
-    execute: async () => {
+      "分页查询 DAT 真实模块目录，可按名称或别名筛选候选。已知精确 module 名时只传 module，读取完整参数、输出字段、形状和上游输入。",
+    parameters: schema.moduleCatalog,
+    execute: async (_id, params = {}) => {
       const data = await get("/api/modules");
       const mods = data?.modules ?? [];
-      const lines = mods.map((m) => {
+      if (params.module != null) {
+        if (params.query != null || params.cursor != null || params.limit != null) {
+          return rejected("module 精确查询不能与 query、cursor 或 limit 同时使用。");
+        }
+        const name = typeof params.module === "string" ? params.module.trim() : "";
+        if (!name || name.length > 120) return rejected("module 必须是 1 到 120 个字符的模块名。");
+        const found = mods.find(item => item.name === name);
+        if (!found) {
+          return {
+            content: [{ type: "text", text: `模块目录共 ${mods.length} 项，没有精确名为 ${name} 的模块。先不带 module 筛选候选，不要用相近名称代替。` }],
+            details: { count: mods.length, matched: 0, found: false },
+          };
+        }
+        return {
+          content: [{ type: "text", text: `来源：DAT 模块注册表。\n${JSON.stringify(found, null, 2)}` }],
+          details: { count: mods.length, matched: 1, found: true },
+        };
+      }
+      let page;
+      try {
+        page = catalogPage({
+          items: mods, kind: "modules", query: params.query ?? "", cursor: params.cursor ?? "",
+          limit: params.limit ?? 20, secret: CATALOG_CURSOR_SECRET, binding: { surface: "modules" },
+        });
+      } catch (error) {
+        if (error instanceof CatalogQueryError) return rejected(error.message, { code: "invalid_catalog_query" });
+        throw error;
+      }
+      const lines = page.items.map((m) => {
         const params = (m.params ?? []).map((p) => p.name || p).join(", ");
         return `- ${m.name}${params ? ` (${params})` : ""}${m.requires_llm ? " [需要 LLM]" : ""}`;
       });
+      const scope = page.query ? `匹配“${page.query}”` : "全部";
+      const range = page.matched ? `${page.offset + 1}-${page.end}` : "0";
+      const more = page.hasMore
+        ? `本页 ${range}/${page.matched}，后面还有 ${page.matched - page.end} 项。下一页原样传 cursor="${page.nextCursor}"，不要改 query 或 limit。参数详情用 module 单独传候选中的精确模块名查询。`
+        : `已到结果末尾（${range}/${page.matched}）。参数详情用 module 传精确模块名查询。`;
       return {
-        content: [{ type: "text", text: lines.join("\n") || "（没有模块）" }],
-        details: { count: mods.length },
+        content: [{
+          type: "text",
+          text: `来源：DAT 模块注册表。共 ${page.total} 项，${scope}匹配 ${page.matched} 项。\n${lines.join("\n") || "（没有匹配的模块）"}\n${more}`,
+        }],
+        details: { count: page.total, matched: page.matched, returned: page.items.length, hasMore: page.hasMore },
       };
     },
   });
