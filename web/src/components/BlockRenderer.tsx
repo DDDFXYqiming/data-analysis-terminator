@@ -12,6 +12,7 @@ import { tableNotes } from "../tableNotes";
 import { barCell, barRange } from "../tableDataBars";
 import { directionLegend, directionRule, matchRange, rangeLegend, rangeRule, tableMark } from "../tableCellMarks";
 import type { Block } from "../types";
+import { sparkColumn, sparkEnds, sparkExtent, sparkPoints, sparkSegments, sparkValues, type SparkPoint } from "../tableSparklines";
 
 function DataChart({ option, block }: { option: Record<string, any>; block: Block }) {
   const { title: _title, ...shape } = block.config;
@@ -293,6 +294,17 @@ function FieldsBlock({ block }: { block: Block }) {
   );
 }
 
+function TableSpark({ points, latest, title }: { points: SparkPoint[]; latest: string; title: string }) {
+  return <span className="table-spark" title={title}>
+    <svg viewBox="0 0 100 24" aria-hidden="true">
+      {sparkSegments(points).map((segment, i) => segment.length === 1
+        ? <circle key={i} cx={segment[0][0]} cy={segment[0][1]} r="2" />
+        : <polyline key={i} points={segment.map(point => point.join(",")).join(" ")} />)}
+    </svg>
+    <span>{latest}</span>
+  </span>;
+}
+
 // ---------- table ----------
 function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record<string, string> }) {
   const cfg = block.config as any;
@@ -307,6 +319,16 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
     ? barRange(c.data_bar, rows.map(row => cellValue(row, c.key))) : null);
   const autoBars = columns.some((c, i) => ranges[i] && (c.data_bar as { mode: string }).mode === "auto");
   const marks = columns.map(c => c.threshold == null ? rangeRule(c.cell_mark) ?? directionRule(c.cell_mark) : null);
+  const trends = columns.map(c => sparkColumn(c));
+  const sequences = trends.map(rule => rule ? rows.map(row => sparkValues(row, rule)) : []);
+  const scales = trends.map((rule, i) => rule?.scale === "column" ? sparkExtent(sequences[i]) : null);
+  const trendLegend = columns.flatMap((column, i) => {
+    const rule = trends[i];
+    if (!rule) return [];
+    return [<p key={i}>{String(column.label ?? column.key)}趋势：{rule.scale === "column"
+      ? "展示行共用刻度，可对比绝对高低" : "逐行刻度，只比较各行自身走势"}
+      {rule.order === "latest_desc" ? "；按末值降序，空值在末尾" : ""}。</p>];
+  });
   const legends = columns.flatMap((column, i) => {
     const rule = marks[i];
     if (!rule) return [];
@@ -345,6 +367,16 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
           {rows.map((row, ri) => (
             <tr key={ri}>
               {columns.map((c, ci) => {
+                const rule = trends[ci];
+                if (rule) {
+                  const seq = sequences[ci][ri];
+                  const ends = sparkEnds(seq);
+                  if (!ends) return <td key={ci}>无趋势数据</td>;
+                  const format = typeof c.format === "string" ? c.format : undefined;
+                  const extent = rule.scale === "column" ? scales[ci] : sparkExtent([seq]);
+                  const title = `首值 ${fmt(ends.firstValue, format)}（${rule.fields[ends.first]}）；末值 ${fmt(ends.lastValue, format)}（${rule.fields[ends.last]}）`;
+                  return <td key={ci}><TableSpark points={sparkPoints(seq, extent)} latest={fmt(ends.lastValue, format)} title={title} /></td>;
+                }
                 const raw = cellValue(row, c.key);
                 if (c.threshold !== undefined && c.threshold !== null) {
                   const n = thresholdValue(raw);
@@ -381,6 +413,7 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
       </div>
       {autoBars && <p className="table-notes">数据条自动范围按本表当前显示的数值行计算（含显示的小计）。</p>}
       {legends.length > 0 && <div className="table-notes" role="note">{legends}</div>}
+      {trendLegend.length > 0 && <div className="table-notes" role="note">{trendLegend}</div>}
       {notes.length > 0 && (
         <div className="table-notes" role="note">
           {notes.map((line, index) => <p key={index}>{line}</p>)}
