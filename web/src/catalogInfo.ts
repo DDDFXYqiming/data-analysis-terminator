@@ -292,6 +292,7 @@ export const PURPOSE_ALIASES: Record<string, string> = {
   directional_contribution: "两期增减贡献",
   cumulative_contribution: "累计覆盖贡献",
   rank_correlation: "Spearman 秩相关",
+  result_projection: "组合分析 · 结果投影",
   monthly_target_comparison: "按店按月对照目标",
   multidimensional_breakdown: "四维交叉统计",
   group_share: "分组占比",
@@ -393,12 +394,12 @@ export function formModule(schema: ModuleSchema) {
 }
 
 export function sourceRestriction(schema: ModuleSchema, local: boolean) {
-  if (!local || schema.execution === "portable") return "";
+  if (!local || schema.execution === "portable" || schema.name === "result_projection") return "";
   return schema.execution === "derived" ? "本地文件需先绑定完整的上游结果" : "需要 Elasticsearch，当前方案使用本地文件";
 }
 
 export function usableModule(schema: ModuleSchema) {
-  if (schema.name === "aggregate") return true;
+  if (schema.name === "aggregate" || schema.name === "result_projection") return true;
   return !schema.requires_llm && !schema.upstream_inputs.length && formModule(schema).params.every(p =>
     ["string", "integer", "number", "enum"].includes(p.type) ||
     (p.type === "array" && p.itemType === "string")

@@ -4,7 +4,7 @@ from typing import Any
 
 from terminator.config.schema import MetricDefinition
 
-DERIVED = frozenset({"period_decomposition", "target_attainment", "direct_standardization", "region_flags"})
+DERIVED = frozenset({"period_decomposition", "target_attainment", "direct_standardization", "region_flags", "result_projection"})
 
 
 def _require_shape(result: dict, dimensions: list[str], measures: dict[str, set[str]]) -> None:
@@ -18,7 +18,7 @@ def _require_shape(result: dict, dimensions: list[str], measures: dict[str, set[
 
 
 def check_inputs(definition: MetricDefinition, inputs: dict[str, dict[str, Any]]) -> None:
-    if definition.module in ("directional_contribution", "cumulative_contribution"):
+    if definition.module in ("directional_contribution", "cumulative_contribution", "result_projection"):
         # These modules validate their own input shape and return an explicit incomplete status,
         # rather than turning an expected truncated result into a failed report.
         return

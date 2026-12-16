@@ -409,6 +409,7 @@ class MetricCreateRequest(BaseModel):
     # 强制传 `{}` 只是让前端多写一次空对象。
     params: dict[str, ScalarParam | list[ScalarParam]] = Field(default_factory=dict)
     analysis: AnalysisSpec | None = None
+    inputs: dict[str, str] = Field(default_factory=dict)
 
 
 def _append_metric(target: Path, req: MetricCreateRequest) -> list[str]:
@@ -420,6 +421,8 @@ def _append_metric(target: Path, req: MetricCreateRequest) -> list[str]:
             raise ValueError("通用聚合请用 analysis 提交统计定义，不能混用旧参数")
     elif req.analysis is not None:
         raise ValueError("只有通用聚合模块接受 analysis 定义")
+    if req.inputs and req.module != "result_projection":
+        raise ValueError("此新增指标表单不支持绑定上游")
     unknown = req.params.keys() - allowed
     if unknown:
         raise ValueError(f"含未声明参数：{', '.join(sorted(unknown))}")
@@ -450,12 +453,22 @@ def _append_metric(target: Path, req: MetricCreateRequest) -> list[str]:
                 if any(v not in pool for v in (value if isinstance(value, list) else [value])):
                     raise ValueError(f"{key} 必须来自当前字段池")
         if local(cfg["data"]):
-            local_support(req.module, None, metric_module(req.module))
+            local_support(req.module, req.inputs, metric_module(req.module))
         params = req.params
         if req.analysis is not None:
             bind(req.analysis, {"data_profile": cfg["data"]})
             params = req.analysis.model_dump(exclude_none=True)
-        metrics.append({"id": req.id, "module": req.module, **params})
+        definition = {"id": req.id, "module": req.module, **params}
+        if req.module == "result_projection":
+            from terminator.analysis.metrics.standalone.result_projection import check_binding
+
+            definition["inputs"] = req.inputs
+            check_binding(definition, {m["id"]: m for m in metrics})
+            plan = modules.preview_plan(target.name, definition, profiles_dir=target.parent, profile_config=cfg)
+            plan.require_complete()
+            if plan.llm_ids:
+                raise ValueError("此组合入口仅支持可直接核对的非模型结果")
+        metrics.append(definition)
         source = _find_config_file(original, "metrics")
         if source is None:
             raise ValueError("这个 profile 没有 metrics 配置，无法新增指标")

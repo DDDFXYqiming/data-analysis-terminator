@@ -23,7 +23,7 @@ class Module:
     def build_analysis(self, definition: MetricDefinition) -> AnalysisSpec:
         if definition.inputs:
             raise ValueError("aggregate 只能读当前方案数据，派生请使用独立模块")
-        return AnalysisSpec.model_validate(definition.params)
+        return AnalysisSpec.model_validate({k:v for k,v in definition.params.items() if k not in {"title", "desc"}})
 
     def build_query(self, definition: MetricDefinition, context: dict[str, Any]) -> None:
         return None

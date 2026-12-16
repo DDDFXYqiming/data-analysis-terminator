@@ -456,14 +456,21 @@ export function ProfilePlanReview({
                   aria-label={`删除指标 ${metricLabel(metric, index)}`}
                   onClick={(e) => {
                     e.preventDefault();
-                    const next = { ...jsonDrafts };
-                    for (let i = index; i < metrics.length; i++) {
-                      if (jsonDrafts[i + 1]) next[i] = jsonDrafts[i + 1];
-                      else delete next[i];
-                    }
-                    setJsonDrafts(next);
-                    identity.clearError();
-                    onChange({ ...plan, metrics: metrics.filter((_, i) => i !== index) }, edits(next));
+                    const remove = () => {
+                      const next = { ...jsonDrafts };
+                      for (let i = index; i < metrics.length; i++) {
+                        if (jsonDrafts[i + 1]) next[i] = jsonDrafts[i + 1];
+                        else delete next[i];
+                      }
+                      setJsonDrafts(next);
+                      identity.clearError();
+                      onChange({ ...plan, metrics: metrics.filter((_, i) => i !== index) }, edits(next));
+                    };
+                    const affected = metrics.filter((m,i)=>i!==index && isRecord(m.inputs) && Object.values(m.inputs).includes(metric.id));
+                    if(affected.length) {
+                      Modal.confirm({title:"删除会使下游失去来源",content:"受影响指标："+affected.map(metricLabel).join("、")+"。保留下游定义，但须重新绑定才能运行。",
+                        okText:"删除此指标",cancelText:"取消",onOk:remove});
+                    } else remove();
                   }} />
               </summary>
               {isRecord(metric.inputs) && Object.entries(metric.inputs).map(([slot, upstream]) => (

@@ -30,6 +30,7 @@ function paramProblem(param: Param, value: unknown): string {
   return "";
 }
 import { TrialResultView } from "./TrialResultView";
+import { ProjectionFields } from "./ProjectionFields";
 import { HintIcon } from "./HintIcon";
 
 const optionNames: Record<string, string> = {
@@ -155,6 +156,7 @@ export default function MetricCreator({
   modules,
   poolFields,
   metrics,
+  definitions = {},
   onCreated,
   onClose,
   initialModule,
@@ -166,6 +168,7 @@ export default function MetricCreator({
   modules: ModuleSchema[];
   poolFields: PoolField[];
   metrics: { id: string }[];
+  definitions?: Record<string, Record<string, unknown>>;
   initialModule: string;
   profileLabel: string;
   onClose: () => void;
@@ -207,10 +210,12 @@ export default function MetricCreator({
   const used = new Set([...metrics.map((m) => m.id), ...reserved]);
   const idError = idProblem(id, used);
   const portable = moduleName === "aggregate";
+  const projection = moduleName === "result_projection";
+  const inputs = projection && typeof draft.source_id === "string" && draft.source_id ? {source:draft.source_id} : undefined;
   const params = portable ? aggregateParams(poolFields, draft) : schema ? cleanParams(schema, draft) : {};
   const missing = schema?.params.filter((param) => requiredParam(param) && !(param.key in params)) ?? [];
   const paramErrors = schema?.params.filter((param) => paramProblem(param, draft[param.key])) ?? [];
-  const canTrial = !!schema && !busy && !missing.length && !paramErrors.length;
+  const canTrial = !!schema && !busy && !missing.length && !paramErrors.length && (!projection || !!inputs);
   const canSave = canTrial && !!id && !idError;
 
   const changeParams = (next: Draft) => {
@@ -236,7 +241,7 @@ export default function MetricCreator({
     setError("");
     setTrial(null);
     try {
-      setTrial(await previewMetric(profile, { ...params, id: availableId("_trial", used), module: moduleName }));
+      setTrial(await previewMetric(profile, { ...params, id: availableId("_trial", used), module: moduleName, ...(inputs ? {inputs} : {}) }));
     } catch (e) {
       setError(`试跑失败。${failureHint(e)}`);
     } finally {
@@ -249,7 +254,7 @@ export default function MetricCreator({
     setBusy("save");
     setError("");
     try {
-      const res = await createMetric(profile, id, moduleName, params);
+      const res = await createMetric(profile, id, moduleName, params, inputs);
       setReserved((ids) => [...ids, res.id]);
       message.success(`已新增指标 ${res.id}`);
       await onCreated(res.id);
@@ -385,7 +390,8 @@ export default function MetricCreator({
           {!advancedOpen && omittedParams.filter(p => p.formOmitChangesShape === true).map(p => (
             <p className="metric-note" key={p.key}>{String(p.formOmit)}</p>
           ))}
-          {portable ? (
+          {projection ? <ProjectionFields profile={profile} local={local} defs={definitions} modules={modules}
+            ownerId={id} saved={draft} busy={!!busy} onChange={next=>changeParams(next)} /> : portable ? (
             <AggregateFields fields={poolFields} draft={draft} change={changeParams} disabled={!!busy} />
           ) : schema?.params.length ? (() => {
             /* #168：按「必填 → 常用 → 高级（折叠）」排，不再按 schema 顺序漂 */
@@ -440,7 +446,7 @@ export default function MetricCreator({
             );
           })() : null}
           {missing.length > 0 && portable && <p className="metric-note">请补全统计字段或筛选值。</p>}
-          {missing.length > 0 && !portable && (
+          {missing.length > 0 && !portable && !projection && (
             <p className="metric-note">请先填写必填参数：{missing.map((param) => param.desc || param.key).join("、")}</p>
           )}
           <label htmlFor="metric-id">
