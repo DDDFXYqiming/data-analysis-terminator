@@ -505,10 +505,16 @@ def _new_profile_parts(req: ProfileCreateRequest, name: str) -> dict[str, Any]:
     _check_field_names(names)
     types = {f.name: "string" if f.type == "empty" else f.type for f in fields}
     roles = {f.name: f.role for f in fields}
-    index = f"profile.{name}_index" if name.startswith("_") else f"{name}_index"
+    engine = req.engine or ("duckdb" if req.analysis is not None else None)
     data: dict[str, Any] = {
-        "adapter": "field_pool" if fields else "excel", "es_index": index, "required_fields": names,
+        "adapter": "field_pool" if fields else "excel", "required_fields": names,
     }
+    if engine == "duckdb":
+        data.update(engine=engine, portable=True, timezone="+08:00", dataset_id=dataset.new_id())
+    else:
+        data["es_index"] = f"profile.{name}_index" if name.startswith("_") else f"{name}_index"
+        if engine:
+            data["engine"] = engine
     aliases: dict[str, str] = {}
     for field in fields:
         header = (field.alias or "").strip() or field.name
@@ -532,11 +538,6 @@ def _new_profile_parts(req: ProfileCreateRequest, name: str) -> dict[str, Any]:
             raise ValueError("请先从 Excel 或 CSV 提取本次分析需要的字段")
         if plan and req.analysis is not None:
             raise ValueError("不能同时提交分析向导和完整指标设计")
-        data["engine"] = req.engine or "duckdb"
-        if local(data):
-            data.update(portable=True, timezone="+08:00")
-            data.pop("es_index", None)
-            data["dataset_id"] = dataset.new_id()
         if not plan:
             return starter(name, title, data, group, req.analysis or AnalysisSetup(), outputs)
         if local(data):
