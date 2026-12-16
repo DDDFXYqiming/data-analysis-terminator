@@ -286,11 +286,11 @@ export function ChatPanel({
         className={`chat-step is-${step.state}`}>
         <span className="chat-step-tool">{step.tool === "request_operation" ? "请求人工核对" : step.tool === "extend_profile_plan" ? "校验补充方案"
           : step.tool === "preview_profile_plan" ? "校验新档案方案" : step.tool}</span>
-        <span className="chat-step-note">{label}{step.ms != null && ` · ${step.ms} ms`}</span>
+        <span className="chat-step-note">{label}{step.stage ? ` · ${step.summary || step.stage}` : ""}{step.ms != null && ` · ${step.ms} ms`}</span>
         {(step.target || receipt) && <span className="chat-target">
           {[step.target, receipt?.title, receipt?.targetId].filter(Boolean).join(" · ")}
         </span>}
-        {step.summary && <span className="chat-target">{step.summary}</span>}
+        {!step.stage && step.summary && <span className="chat-target">{step.summary}</span>}
         {step.state === "failed" && <span className="chat-target">{step.error || "工具未正常完成"}</span>}
       </li>
     );

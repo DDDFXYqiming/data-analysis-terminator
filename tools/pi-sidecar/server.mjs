@@ -6,6 +6,7 @@ import { randomBytes } from "node:crypto";
 import { draftViewLines } from "./context-view.mjs";
 import { queryStructure } from "./structure-query.mjs";
 import { recordedNotice, sessionNotice } from "./session-notices.mjs";
+import { bindShortEdit, resolveColumns, resolveMetric, resolveShortTarget, sealShortEdit, shortEditPrompt } from "./short-edit.mjs";
 
 import http from "node:http";
 import { designPrompt, extendPlan } from "./plan-extension.mjs";
@@ -312,6 +313,29 @@ const schema = {
         additionalProperties: true,
       },
     },
+    additionalProperties: false,
+  },
+  setMetricShort: {
+    type: "object",
+    properties: {
+      target: { type: "string", pattern: "^(selected|b[1-9][0-9]*)$", description: "目标块短参数，如 b2 或 selected" },
+      metric: { type: "string", pattern: "^m[1-9][0-9]*$", description: "指标短参数，如 m4" },
+    },
+    required: ["target", "metric"],
+    additionalProperties: false,
+  },
+  setTableColumnsShort: {
+    type: "object",
+    properties: {
+      target: { type: "string", pattern: "^(selected|b[1-9][0-9]*)$", description: "目标表格块短参数，如 b2 或 selected" },
+      columns: {
+        type: "array",
+        description: "保留列的短参数，按目标顺序排列，如 [c1,c3,c2]",
+        items: { type: "string", pattern: "^c[1-9][0-9]*$" },
+        uniqueItems: true,
+      },
+    },
+    required: ["target", "columns"],
     additionalProperties: false,
   },
   proposeLedger: {
@@ -1512,6 +1536,47 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
   });
 
   /* --------------------- 绑定已有指标 / 改块配置 --------------------- */
+  const shortBinding = () => bindShortEdit(draftRef.shortEdit, {
+    profile: profileRef.value,
+    conversationId: draftRef.conversationId,
+    turnId: draftRef.turnId,
+    draft: draftRef.value,
+  });
+  const shortTarget = async (binding, ref) => {
+    const target = resolveShortTarget(binding, ref);
+    const chapters = await currentChapters(profileRef.value);
+    const { chapter, section } = findChapterOfSection(chapters, { sectionId: target.sectionId });
+    const list = chapter && section ? await blockListOf(profileRef.value, chapter, section) : null;
+    if (!chapter || !section || !list || target.blockIndex > list.count) {
+      throw new Error(`短参数 ${ref} 已失效，目标块不存在。`);
+    }
+    return { target, chapter, section };
+  };
+  const shortUpdate = (_id, target, section, chapter, patch, summary) => {
+    const { metric, ...configPatch } = patch;
+    const sent = emitOp({
+      stepId: _id,
+      kind: "updateBlock",
+      sectionId: String(section.id),
+      sectionTitle: section.title,
+      chapterId: String(chapter.id),
+      blockIndex: target.blockIndex,
+      ...(typeof metric === "string" ? { metric } : {}),
+      ...(Object.keys(configPatch).length ? { patch: configPatch } : {}),
+      summary,
+    });
+    if (!sent) return unsentOp();
+    return {
+      content: [{ type: "text", text: `${summary}。这是草稿改动，用户接受后还要自己点保存。` }],
+      details: {
+        sectionId: String(section.id),
+        blockIndex: target.blockIndex,
+        metric: typeof metric === "string" ? metric : null,
+        applied: false,
+      },
+    };
+  };
+
   pi.registerTool({
     name: "update_block",
     label: "改内容块（绑定指标 / 列 / 轴）",
@@ -1629,6 +1694,68 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
         ],
         details: { sectionId: String(sec.id), blockIndex, metric: nextMetric || null, applied: false },
       };
+    },
+  });
+
+  pi.registerTool({
+    name: "set_metric_short",
+    label: "按短参数换指标",
+    description: "用本轮 b/m 短参数给内容块换指标。只接受短参数，不接受真实 id、路径或任意配置。",
+    parameters: schema.setMetricShort,
+    executionMode: "sequential",
+    execute: async (_id, params) => {
+      try {
+        const profile = profileRef.value;
+        if (!profile) return needProfile("换指标");
+        const binding = shortBinding();
+        const { target, chapter, section } = await shortTarget(binding, String(params.target));
+        const metric = resolveMetric(binding, String(params.metric));
+        if (target.blockType !== "chart") return rejected("换指标只支持已有图表块，其他块请改用属性面板。");
+        if (metric === target.metric) return rejected("目标已经绑定这个指标，无需修改。");
+        let definitions;
+        try {
+          const doc = await apiGet(`/api/profiles/${encodeURIComponent(profile)}`);
+          definitions = doc?.parts?.metrics?.metrics ?? doc?.metrics ?? [];
+        } catch {
+          return rejected("指标目录读取失败，无法确认新指标和输出映射，未提交。");
+        }
+        if (!Array.isArray(definitions) || !definitions.length) {
+          return rejected("指标目录为空，无法确认新指标和输出映射，未提交。");
+        }
+        const known = new Map(definitions.map(item => [String(item?.id ?? ""), item]));
+        const nextDef = known.get(metric);
+        const oldDef = known.get(target.metric);
+        if (!nextDef) return rejected("指标短参数指向的指标已不存在，未提交。");
+        if (!target.metric || !oldDef) return rejected("原图表指标定义不可用，无法确认输出映射，未提交。");
+        if (String(oldDef.module ?? "") !== String(nextDef.module ?? "")) {
+          return rejected("新旧指标的输出映射不同，无法原样保留行、标签和值配置，未提交。");
+        }
+        return shortUpdate(_id, target, section, chapter, { metric }, `把「${target.title || target.sectionTitle}」改为指标 ${params.metric}`);
+      } catch (e) {
+        return rejected(e.message);
+      }
+    },
+  });
+
+  pi.registerTool({
+    name: "set_table_columns_short",
+    label: "按短参数选表格列",
+    description: "用本轮 b/c 短参数选择并排列表格列。列配置由 DAT 从原块复制，模型不能传列定义。",
+    parameters: schema.setTableColumnsShort,
+    executionMode: "sequential",
+    execute: async (_id, params) => {
+      try {
+        if (!profileRef.value) return needProfile("选表格列");
+        const binding = shortBinding();
+        const targetRef = String(params.target);
+        const { target, chapter, section } = await shortTarget(binding, targetRef);
+        const columns = resolveColumns(binding, targetRef, params.columns);
+        const problem = blockPatchProblem({ columns });
+        if (problem) return rejected(problem);
+        return shortUpdate(_id, target, section, chapter, { columns }, `调整「${target.title || target.sectionTitle}」的表格列`);
+      } catch (e) {
+        return rejected(e.message);
+      }
     },
   });
 
@@ -1939,7 +2066,10 @@ async function createSession(conversationId, resolved, thinkingLevel, modelRunti
    * （用户切了项目再问同一个对话），盒子让工具跟着变。
    */
   const profileRef = { value: null, signal: null };
-  const draftRef = { value: null, turnContext: "", decisions: new Map() };
+  const draftRef = {
+    value: null, turnContext: "", decisions: new Map(),
+    shortEdit: null, conversationId: "", turnId: "",
+  };
   const draftOpRef = { emit: null };
 
   const resourceLoader = new DefaultResourceLoader({
@@ -2134,17 +2264,18 @@ function buildContextBlock(context, decisions) {
     }
     lines.push("操作历史只依据回执，待审不等于已应用。按对象 ID 对照当前草稿，sec:章ID:节ID 是小节改名键。已应用后手改名仍是同一对象，拒绝后手建同名不是接受。已撤销的操作不再生效。没有证据只描述现状，不猜测接受、拒绝、重建或保存。后续操作只引用当前草稿中存在的对象。");
   }
-  if (context.referenceLabel) lines.push(`- 本轮引用：${JSON.stringify(context.referenceLabel)}`);
-  if (context.metricReference) lines.push(`- 引用的指标标识：${JSON.stringify(context.metricReference)}`);
+  if (context.shortEdit?.blocks) lines.push(shortEditPrompt(context.shortEdit));
+  if (context.referenceLabel && !context.shortEdit) lines.push(`- 本轮引用：${JSON.stringify(context.referenceLabel)}`);
+  if (context.metricReference && !context.shortEdit) lines.push(`- 引用的指标标识：${JSON.stringify(context.metricReference)}`);
   if (context.moduleReference) lines.push(`- 仅讨论模块模板，不修改实例：${JSON.stringify(context.moduleReference)}`);
   if (context.profile) lines.push(`- profile：${context.profile}`);
-  if (context.sectionTitle || context.sectionId) {
+  if ((context.sectionTitle || context.sectionId) && !context.shortEdit) {
     lines.push(
       `- 当前小节：${context.sectionTitle ?? "(无标题)"}` +
         (context.sectionId ? `（id=${context.sectionId}）` : "")
     );
   }
-  if (context.blockType || context.blockMetric) {
+  if ((context.blockType || context.blockMetric) && !context.shortEdit) {
     const idx = Number(context.blockIndex);
     const total = Number(context.blockIndexTotal);
     const at =
@@ -2183,7 +2314,7 @@ function buildContextBlock(context, decisions) {
   if (context.metricCount != null) {
     lines.push(`- 这个 profile 共有 ${context.metricCount} 个指标`);
   }
-  if (Array.isArray(context.draftChapters)) {
+  if (!context.shortEdit && Array.isArray(context.draftChapters)) {
     lines.push(...draftViewLines(context));
   }
   lines.push("");
@@ -2345,6 +2476,15 @@ const server = http.createServer(async (req, res) => {
       entry.profileRef.signal = signal;
       const draft = body.context?.draftChapters;
       entry.draftRef.value = Array.isArray(draft) ? draft : null;
+      entry.draftRef.shortEdit = body.context?.shortEdit
+        ? sealShortEdit(body.context.shortEdit, entry.draftRef.value, {
+            profile: policy.profile,
+            conversationId,
+            turnId: String(body.context?.controlId ?? ""),
+          })
+        : null;
+      entry.draftRef.conversationId = conversationId;
+      entry.draftRef.turnId = String(body.context?.controlId ?? "");
       entry.draftOpRef.emit = stream ? (op) => emit({ draftOp: op }) : null;
 
       const ctxBlock = designing ? designPrompt(plan)
@@ -2400,7 +2540,7 @@ const server = http.createServer(async (req, res) => {
         }
         if (event.type === "tool_execution_start") {
           const tool = event.toolName ?? event.name ?? "?";
-          const stepId = String(event.toolCallId ?? tool);
+          const stepId = String(event.toolCallId ?? `${tool}-${toolsUsed.length + 1}`);
           toolsUsed.push(tool);
           toolSteps.push({ id: stepId, tool, state: "running" });
           const target = ["metricId", "chapterId", "sectionId", "blockIndex", "index", "metric", "blockType"]
@@ -2415,19 +2555,21 @@ const server = http.createServer(async (req, res) => {
         }
         if (event.type === "tool_execution_update") {
           const phase = event.partialResult?.details?.stage;
-          const stepId = String(event.toolCallId ?? "");
+          const stepId = String(event.toolCallId ?? toolSteps.filter(s => s.tool === (event.toolName ?? event.name ?? "?") && s.state === "running").at(-1)?.id ?? "");
           const step = toolSteps.find(s => s.id === stepId);
           if (step?.state === "running" && step.tool === "propose_ledger" && Object.hasOwn(stageLabels, phase)) {
             const index = Object.keys(stageLabels).indexOf(phase);
             if (index <= (step.phaseIndex ?? -1)) return;
             step.phaseIndex = index;
+            step.stage = phase;
+            step.summary = stageLabels[phase];
             emit({ tool: step.tool, stepId, stepState: "running", stepStage: phase, stepSummary: stageLabels[phase] });
           }
           return;
         }
         if (event.type === "tool_execution_end") {
           const tool = event.toolName ?? event.name ?? "?";
-          const stepId = String(event.toolCallId ?? tool);
+          const stepId = String(event.toolCallId ?? toolSteps.filter(s => s.tool === tool && s.state === "running").at(-1)?.id ?? tool);
           const res0 = event.result;
           const rejectedNote = res0 && typeof res0 === "object" ? res0?.details?.rejected : null;
           const failed = Boolean(event.isError || rejectedNote || res0?.details?.needsProfile || res0?.details?.ok === false);
@@ -2463,7 +2605,7 @@ const server = http.createServer(async (req, res) => {
             stepId,
             stepState: failed ? "failed" : "done",
             ...(typeof event.durationMs === "number" ? { stepMs: event.durationMs } : {}),
-            stepSummary: failed ? "" : summary,
+            stepSummary: failed ? "" : summary || step.summary || (step.stage ? stageLabels[step.stage] : ""),
             ...(reason ? { stepError: reason } : {}),
           });
           return;
@@ -2542,6 +2684,9 @@ const server = http.createServer(async (req, res) => {
         entry.draftRef.value = null;
         entry.draftRef.plan = null;
         entry.draftRef.turnContext = "";
+        entry.draftRef.shortEdit = null;
+        entry.draftRef.conversationId = "";
+        entry.draftRef.turnId = "";
         entry.draftRef.decisions.clear();
         entry.draftRef.permits = null;
         entry.draftOpRef.emit = null;

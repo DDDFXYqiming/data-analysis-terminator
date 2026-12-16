@@ -825,6 +825,8 @@ export type ToolStep = {
   state: "running" | "done" | "failed";
   /** 耗时（毫秒），只有结束事件带 */
   ms?: number;
+  /** 当前真实阶段码 */
+  stage?: string;
   /** 失败原因，只取工具返回值的前 300 字 */
   error?: string | null;
 };
@@ -940,6 +942,7 @@ export async function chatWithAIStream(
                 tool: obj.tool,
                 ...(typeof obj.stepSummary === "string" ? { summary: obj.stepSummary } : {}),
                 ...(typeof obj.stepTarget === "string" ? { target: obj.stepTarget } : {}),
+                ...(typeof obj.stepStage === "string" ? { stage: obj.stepStage } : {}),
                 state,
                 ...(typeof obj.stepMs === "number" ? { ms: obj.stepMs } : {}),
                 ...(typeof obj.stepError === "string" ? { error: obj.stepError } : {}),
