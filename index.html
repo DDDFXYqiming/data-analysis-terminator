@@ -1,0 +1,214 @@
+<!doctype html><html lang=zh-CN><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>星屿咖啡 · 报告工作台 | DAT</title>
+<style>
+:root{--ink:#121b33;--p:#565780;--t:#edeef6;--l:#e3e6ed;--m:#626b80;--g:#387365;--a:#935b24;--bg:#f6f7fa;--ease:cubic-bezier(.4,0,.2,1)}
+*{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:#cfd4de transparent}
+body{margin:0;color:var(--ink);background:var(--bg);font:14px/1.65 Inter,"Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+button,select,input{font:inherit;border:1px solid var(--l);border-radius:7px;background:white;color:inherit;padding:7px 13px;min-height:36px}
+button,select{cursor:pointer}button{display:inline-flex;align-items:center;gap:7px;justify-content:center;transition:background .15s,border-color .15s;white-space:nowrap;font-size:13px;font-weight:500}
+button:hover{background:#f0f2f8;border-color:#d3d7e5}button:disabled{opacity:.48;cursor:default}
+button.primary{background:var(--p);border-color:var(--p);color:white}button.primary:hover{background:#44466b}
+button.flat{border-color:transparent;background:none;padding:6px 9px;color:var(--p)}button.flat:hover,.selected{background:var(--t)!important;color:var(--p);font-weight:600}
+button:focus-visible,input:focus,select:focus{outline:2px solid var(--p);outline-offset:2px}
+svg{vertical-align:middle;flex:none}
+header,.row,nav,footer,.toolbar,.switch{display:flex;align-items:center;gap:10px}
+header{background:white;border-bottom:1px solid var(--l);height:66px;padding:0 2.1vw;gap:22px;position:sticky;top:0;z-index:4}
+.logo{font-size:24px;letter-spacing:3px;font-weight:800}
+nav{height:100%}nav button{height:100%;background:none;border:none;color:var(--m);position:relative;font-size:14px}
+nav button.on{color:var(--ink);font-weight:600}nav .on:after{content:"";height:3px;position:absolute;inset:auto 12px 0;background:var(--p);border-radius:5px}
+.grow{flex:1}.muted,small{color:var(--m)}small{font-size:12px}b,strong{font-weight:600}
+h1,h2,h3,p{margin:0}h1{font-size:23px;letter-spacing:-.6px}h2{font-size:18px}h3{font-size:15px}
+.tag{display:inline-flex;align-items:center;gap:5px;font-size:12px;background:var(--t);color:var(--p);border-radius:5px;padding:3px 8px;white-space:nowrap}
+.ok{background:#eaf4f1;color:var(--g)}.warn{background:#fbf1e4;color:var(--a)}
+main{max-width:1580px;margin:auto;padding:22px 2.6vw 30px;animation:show .23s var(--ease)}
+@keyframes show{from{opacity:.35;transform:translateY(4px)}}
+.toolbar{margin:0 0 18px;gap:12px}.toolbar p{font-size:13px;color:var(--m);margin-top:3px}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) clamp(310px,24vw,370px);gap:16px;align-items:start}
+.panel{border-radius:12px;border:1px solid var(--l);background:white;overflow:hidden;min-width:0}
+.head{height:54px;padding:0 19px;border-bottom:1px solid var(--l);display:flex;align-items:center;gap:9px;font-weight:600}
+.pad{padding:20px}.stack{display:grid;gap:14px}.wide{width:100%}
+.paper{padding:24px clamp(14px,1.8vw,34px);min-height:500px}
+.original .paper{font-family:Georgia,"SimSun",serif;color:#30384a;background:linear-gradient(#fffefa,#fff)}
+.original .paper h2{font-size:21px;text-align:center;margin:6px 0 4px}
+.paper .eyebrow{font-size:12px;letter-spacing:1px;color:var(--m)}
+.original .eyebrow{text-align:center}
+.block{padding:11px 12px;margin:8px -12px 0;border-radius:8px;border:1px solid transparent;cursor:pointer;transition:background .18s}
+.block:hover{background:#f6f7fb}
+.block.active{background:#f4f5fb;border-color:#d5d8e9}
+.block p{margin-top:6px;line-height:1.9}
+.block h3{display:flex;justify-content:space-between;gap:4px;align-items:center}
+mark{background:#eeeef7;color:#464973;border-radius:4px;font-weight:650;padding:1px 3px}
+table{width:100%;border-collapse:collapse;font-size:13px;margin:10px 0}
+td,th{padding:9px 10px;text-align:right;border-bottom:1px solid #eaecf1}
+th{background:#f6f7fa;font-weight:500;color:var(--m)}
+td:first-child,th:first-child{text-align:left}
+.original th{border-top:1px solid #adb3bf;border-bottom:1px solid #adb3bf;background:none}
+.legend{display:flex;justify-content:space-between;font-size:12px;color:var(--m)}
+.note{background:linear-gradient(112deg,#f1f2f9,#f7f8fc);padding:14px;border-radius:9px;color:#444d6c;font-size:13px;line-height:1.8}
+.line{border-top:1px solid var(--l);margin:3px 0}
+.choice{display:flex;gap:10px;text-align:left;justify-content:flex-start;padding:13px;white-space:normal;width:100%}
+.choice span{display:block;flex:1}
+.choice small{display:block;margin-top:3px;font-weight:400}
+.switch{padding:3px;border-radius:8px;background:#f0f1f5;gap:1px}
+.switch button{flex:1;background:none;border:0;min-height:30px;padding:5px 8px;color:var(--m)}
+.switch .on{background:white;box-shadow:0 1px 3px #15204414;color:var(--ink);font-weight:600}
+footer{border-top:1px solid var(--l);padding:13px 20px}
+#toast{position:fixed;bottom:26px;left:50%;transform:translateX(-50%);z-index:9;background:#292f48;color:white;padding:11px 20px;border-radius:9px;box-shadow:0 6px 18px #0001}
+dialog{width:min(550px,94vw);max-height:90vh;overflow:auto;border:1px solid var(--l);border-radius:16px;padding:0;color:inherit;box-shadow:0 18px 72px #1f283525}
+dialog[open]{animation:show .2s var(--ease)}dialog::backdrop{background:#19203c55}
+</style>
+<style>
+.two{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(330px,1fr);gap:20px;align-items:start}
+.speech{background:var(--t);padding:11px 15px;justify-self:end;border-radius:12px 12px 2px 12px}
+.rule{padding:18px 22px;border-bottom:1px solid var(--l);display:flex;align-items:center;gap:12px;width:100%;justify-content:flex-start;text-align:left;border-radius:0;border-width:0 0 1px;white-space:normal}
+.rule b{font-size:15px}
+.rule:last-child{border:none}
+.progress{height:7px;background:#eef0f6;border-radius:8px;overflow:hidden;margin:14px 0}
+.progress i{display:block;background:#777fa6;height:100%;transition:width .22s}
+.figure{font-weight:600;font-size:26px}
+.panel .head svg,.toolbar svg{color:var(--p)}
+.primary svg{color:white}
+input[type=checkbox]{accent-color:var(--p);min-height:0;width:16px;height:16px;vertical-align:middle}
+input[type=number]{width:82px}
+#page{min-height:70vh}
+label{cursor:pointer}
+.row.wrap{flex-wrap:wrap}
+.chart{width:100%;height:116px;display:block;margin:6px 0}
+.rail{display:flex;flex-direction:column;gap:6px}
+.rail button{justify-content:flex-start}
+@media(max-width:1130px){.grid{grid-template-columns:1fr 1fr}.grid aside{grid-column:1/-1;grid-row:1}.grid aside>.stack{grid-template-columns:1fr 1fr}.toolbar{flex-wrap:wrap}.opt{display:none}.two{grid-template-columns:1fr 325px}header{gap:8px}}
+@media(max-width:800px){.grid,.two,.grid aside>.stack{display:flex;flex-direction:column}.panel{width:100%}.grid aside{order:-1}header{height:auto;flex-wrap:wrap;padding:8px}.logo{font-size:19px}nav{order:3;width:100%;justify-content:space-between;gap:0}nav button{padding:6px;font-size:13px}.toolbar .grow{display:none}.row{flex-wrap:wrap}.scroll{overflow:auto}.pad{padding:15px}.rule{flex-wrap:wrap}.toolbar h1{font-size:20px}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+<header id="bar"></header><div id="page"></div><dialog id="modal"></dialog><div id="toast" hidden role=status></div>
+<script>
+const $=s=>document.querySelector(s),dlg=$('#modal'),paths={
+file:'M5 3h9l5 5v13H5z M14 3v6h5M9 13h6M9 17h4',layers:'M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5',star:'M12 2l2.2 7.8L22 12l-7.8 2.2L12 22l-2.2-7.8L2 12l7.8-2.2z',up:'M12 16V3m-5 5 5-5 5 5M4 14v6h16v-6',ok:'M4 12l5 5L20 6',x:'M6 6l12 12M6 18L18 6',next:'M9 5l7 7-7 7',prev:'M15 5l-7 7 7 7',refresh:'M4 10a8 8 0 1 1 1 7M4 4v6h6',down:'M12 3v13m-5-5 5 5 5-5M4 16v5h16v-5',rule:'M4 6h7m4 0h5M4 17h2m4 0h10M11 4h4v4h-4zM6 15h4v4H6z',eye:'M2 12Q12-3 22 12Q12 27 2 12M15 12a3 3 0 1 0-6 0 3 3 0 1 0 6 0',circle:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0',clock:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2'}
+const ic=k=>k?'<svg width="17" height="17" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" fill="none"><path d="'+paths[k]+'"/></svg>':''
+const b=(name,action,cls='',icon='',off=false)=>'<button class="'+cls+'" onclick="'+action+'" '+(off?'disabled':'')+'>'+ic(icon)+name+'</button>'
+const tag=(s,c='')=>'<span class="tag '+c+'">'+s+'</span>'
+const head=(name,ico,rest='')=>'<div class="head">'+ic(ico)+name+'<span class="grow"></span>'+rest+'</div>'
+const switcher=(opts,n,fn)=>'<div class="switch">'+opts.map((s,i)=>b(s,fn+'('+i+')',i===n?'on':'')).join('')+'</div>'
+const table=(h,rs)=>'<table><thead><tr>'+h.map(v=>'<th>'+v+'</th>').join('')+'</tr></thead><tbody>'+rs.map(r=>'<tr>'+r.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table>'
+let timer
+function note(t){let el=$('#toast');el.textContent=t;el.hidden=false;clearTimeout(timer);timer=setTimeout(()=>el.hidden=true,2300)}
+function modal(title,html,foot=''){dlg.innerHTML=head(title,'',b('关闭','dlg.close()','flat','x'))+'<div class="stack pad">'+html+'</div>'+(foot?'<footer><div class="grow"></div>'+foot+'</footer>':'');if(!dlg.open)dlg.showModal();dlg.scrollTop=0}
+function confirmBox(title,desc,cmd,yes='确认'){modal(title,'<p>'+desc+'</p>',b('取消','dlg.close()')+b(yes,'dlg.close();'+cmd,'primary'))}
+const storeKey='dat-report-lab-v2'
+function defaults(){return {page:0,format:0,level:1,focus:0,verified:[false,false,false],saved:false,edit:false,days:30,scope:1,filter:0,rules:[{name:'投诉率保留两位小数',scope:2,active:true,history:['创建 · 通用规则']},{name:'避免绝对化措辞',scope:1,active:true,history:['创建 · 当前方案']}],types:[true,true,true,true,true],error:true,batch:null,region:0}}
+let s=defaults()
+try{s=JSON.parse(localStorage.getItem(storeKey))||s}catch{}
+const fmt=['Word','Markdown','HTML'],ext=['docx','md','html'],scope=['仅本次','当前方案','通用规则'],labels=['订单统计','门店排行','经营建议']
+function save(){try{localStorage.setItem(storeKey,JSON.stringify(s))}catch{}}
+function go(i){s.page=i;draw();window.scrollTo(0,0)}
+function draw(){save();$('#bar').innerHTML='<div class="logo">DAT</div><nav>'+['从报告创建','业务规则','批量生产'].map((x,i)=>b(x,'go('+i+')',i===s.page?'on':'',['file','rule','layers'][i])).join('')+'</nav><div class="grow"></div><span class="opt muted">星屿咖啡　/　六月经营月报</span>'+tag('交互样稿')+b('重置','askReset()','flat','refresh')
+$('#page').innerHTML='<main>'+[restore,rules,batch][s.page]()+'<div class="muted" style="font-size:12px;margin-top:14px">虚构数据 · 文档解析、AI 与批量任务均为本地模拟。进度仅保留在本浏览器，不上传、不发送。</div></main>'}
+function askReset(){confirmBox('重新体验三个场景？','清除本页的模拟草稿、规则和批次记录。原有 DAT 方案不受影响。','s=defaults();go(0)','重置样稿')}
+function toolbar(title,desc,tools){return '<div class="toolbar"><div><h1>'+title+'</h1><p>'+desc+'</p></div><div class="grow"></div>'+tools+'</div>'}
+const shops=[['星河路店',3180,156],['云栖店',2750,92],['海岸店',2260,18],['青岚店',1810,63]]
+function chart(){
+return '<svg class="chart" viewBox="0 0 400 112" preserveAspectRatio="none">'+[13,52,91].map(y=>'<path d="M0 '+y+'h400" stroke="#e3e6ef"/>').join('')+'<path d="M5 87L83 75 161 81 239 49 317 57 395 15V110H5Z" fill="#e8ebf6" opacity=".65"/><path d="M5 87L83 75 161 81 239 49 317 57 395 15" fill="none" stroke="#6d759e" stroke-width="2.6" vector-effect="non-scaling-stroke"/></svg><div class="legend"><span>1 月</span><span>2 月</span><span>3 月</span><span>4 月</span><span>5 月</span><span>6 月</span></div>'}
+
+function paper(old){
+let raw=old&&s.format===1
+let parts=['<p>6 月有效订单共 '+(old?'10,000':'<mark>10,000</mark>')+' 单，涉及投诉 231 单，投诉率 '+(old?'2.31%':'<mark>2.31%</mark>')+'。</p>'+chart(),table(['门店','有效订单','营业天数'],shops.map(([n,q,d])=>[n,q.toLocaleString('en'),d+' 天'])),'<p>海岸店开业未满一个月，建议单独观察新店表现，持续跟踪服务反馈。</p>']
+return '<div class="paper"><div class="eyebrow">星屿咖啡　 /　2026 年 6 月</div><h2>'+(raw?'# ':'')+'门店经营月报</h2>'+parts.map((v,j)=>'<div tabindex="0" role="button" class="block '+(s.focus===j?'active':'')+'" onclick="focusBlock('+j+')" onkeydown="if(event.key===\'Enter\') focusBlock('+j+')"><h3>'+(raw?'## ':'')+['一、','二、','三、'][j]+labels[j]+(old?'':tag(s.verified[j]?'已确认':j===0&&s.level?'数字吻合':'待确认',s.verified[j]?'ok':j===0&&s.level?'':'warn'))+'</h3>'+v+'</div>').join('')+'</div>'}
+function focusBlock(j){s.focus=j;draw()}
+function restore(){
+let j=s.focus,n=s.verified.filter(Boolean).length
+let questions=['有效订单怎么算？','门店按什么排序？','下个月保留这段话吗？']
+let explain=[['报告只有最终数字。可先保留原值，补充订单明细后再核对。','6 月共有 10,020 单，剔除取消的 20 单后，与原报告一致。','5 月和 6 月排除取消订单后均吻合。两个周期的投诉率也能复算。'][s.level],s.level?'按有效订单从高到低排列，与报告中的四家门店顺序一致。海岸店营业 18 天，原表包含新店。':'可识别门店与订单两列，需提供原始数据才能核对排名。','“开业未满一个月”只适用于本期。可保留这段话为人工备注，下期提示复核。']
+let proof=j===0&&s.level?table(['月份','投诉','有效订单','投诉率'],[...(s.level===2?[['五月',273,'10,000','2.73%']]:[]),['六月',231,'10,000','2.31%']]):''
+let available=j===2||s.level>0
+let panel='<aside class="panel">'+head('核对还原结果','star',tag(n+' / 3 已确认',n===3?'ok':''))+'<div class="stack pad"><div class="rail">'+labels.map((x,i)=>b(x,'focusBlock('+i+')','wide flat '+(i===j?'selected':''),s.verified[i]?'ok':'circle')).join('')+'</div><div class="line"></div><div class="stack"><h2>'+questions[j]+'</h2><p class="muted">'+explain[j]+'</p>'+proof+'<div class="note">'+['建议口径　排除取消订单，按订单号去重。投诉订单数除以有效订单数。','建议绑定　门店名称、有效订单数和营业天数。','保留为本期人工意见，下期更新时提醒核对。'][j]+'</div>'+(s.verified[j]?b('撤回确认','verify(false)','wide','refresh'):available?b(j===2?'保留并提醒复核':'确认采用','verify(true)','primary wide','ok'):b('补充同期数据','source()','primary wide','up'))+b('暂时跳过','focusBlock((s.focus+1)%3)','flat wide')+'</div></div><footer>'+b('保存草稿','draft()','grow')+b('进入编辑器','openEditor()','primary grow','',n<3)+'</footer></aside>'
+if(s.edit)return toolbar('六月经营月报','已创建可复用的模拟方案　·　3 项已确认',b('回到对照','s.edit=false;draw()','', 'prev')+b('设置业务规则','go(1)','primary','rule'))+'<div class="two"><div class="panel">'+head('正文预览','file',tag('已保存','ok'))+paper(false)+'</div><aside class="panel">'+head('方案设置','rule')+'<div class="pad stack"><h2>'+labels[j]+'</h2><p>'+explain[j]+'</p><div class="note">已保留原报告的章节与统计定义。接下来可以让 AI 记住新店不参加正式排名的要求。</div>'+b('查看规则建议','go(1)','primary')+'</div></aside></div>'
+return toolbar('从已有报告创建','已识别 3 个小节、1 张表、1 张图　·　'+['仅报告','已附六月订单','已附五月及六月订单'][s.level]+'　·　'+(s.saved?'草稿已存':'点击任一段核对'),b('选择材料','source()','','up')+b('查看识别清单','inventory()','','layers'))+'<div class="grid"><div class="panel original">'+head('历史原文','file',tag(fmt[s.format]+' · 06.'+ext[s.format]))+paper(true)+'</div><div class="panel">'+head('还原预览','layers',tag('可复用方案'))+paper(false)+'</div>'+panel+'</div>'}
+function inventory(){modal('识别清单',table(['内容','识别结果'],[['章节','3 个小节'],['表格','1 张 · 门店排行'],['图表','1 张 · 月度趋势'],['已确认',s.verified.filter(Boolean).length+' / 3'],['数据核对',['缺少明细','六月吻合','两期吻合'][s.level]]])+'<div class="note">识别出结构后仍需确认计算口径。无法确定的原文保留在草稿中。</div>')}
+function verify(v){s.verified[s.focus]=v;s.saved=false;if(v&&s.verified.includes(false))s.focus=s.verified.indexOf(false);draw();note(v?'已确认，原报告不变':'已撤回确认')}
+function draft(){s.saved=true;draw();note('已保存，可随时回来继续核对')}
+function openEditor(){s.edit=true;s.saved=true;draw()}
+let f,l
+function source(first=true){if(first){f=s.format;l=s.level}
+modal('选择历史材料','<p class="muted">使用内置的星屿咖啡样本切换场景，无需上传真实文档。重新识别会替换本页的核对进度。</p>'+switcher(fmt,f,'fileType')+'<div class="note">'+ic('file')+'　星屿咖啡 · 六月经营月报.'+ext[f]+'</div>'+['仅使用历史报告','附上同期原始数据','用两个历史周期核对'].map((n,i)=>'<button class="choice '+(l===i?'selected':'')+'" onclick="l='+i+';source(false)">'+ic(l===i?'ok':'circle')+'<span>'+n+'<small>'+['保留原文与版式，稍后补齐字段','增加六月订单.xlsx，核算报告数字','再加五月报告和订单，比较两期口径'][i]+'</small></span></button>').join(''),b('取消','dlg.close()')+b('开始识别','parseSample()','primary','star'))}
+function fileType(i){f=i;source(false)}
+function parseSample(){modal('正在还原','<div id="step">识别章节与图表…</div><div class="progress"><i style="width:30%"></i></div>',b('取消','dlg.close()'));let n=0;let timer=setInterval(()=>{if(!dlg.open||!$('#step'))return clearInterval(timer);n++;if(n===3){clearInterval(timer);s.format=f;s.level=l;s.verified=[false,false,false];s.saved=false;s.focus=0;dlg.close();draw();return}$('#step').textContent=n===1?'匹配可用指标…':l?'对照历史数据…':'整理待确认事项…';$('.progress i').style.width=(30+n*32)+'%'},420)}
+
+const current=()=>s.rules.find(r=>r.days&&r.active)
+const rname=r=>r.days?'营业不足 '+r.days+' 天的门店单列':r.name
+function rankTable(days){let active=shops.filter(x=>x[2]>=days),other=shops.filter(x=>x[2]<days);return table(['排名','门店','有效订单','营业天数'],[...active,...other].map(([n,q,d],i)=>[d<days?tag('新店','warn'):i+1,n,q.toLocaleString('en'),d]))}
+function rules(){
+let r=current(),days=s.days
+return toolbar('业务规则','星屿咖啡　/　六月经营月报　·　仅影响模拟方案，不回写历史归档',b('试试规则冲突','conflict()','','layers',!r)+b('批量生成','go(2)','primary','next'))+'<div class="two"><div class="stack"><section class="panel">'+head('门店排行','layers',tag(r?'已应用 · '+r.days+' 天':'原始排名'))+'<div class="pad">'+rankTable(r?.days||0)+'<p class="muted">'+(r?'新店单列，仍计入全公司订单总量。':'当前按订单量排序，包含所有营业中的门店。')+'</p></div></section><section class="panel">'+head('规则管理','rule',tag(s.rules.filter(r=>r.active).length+' 条启用','ok'))+s.rules.map((v,i)=>'<button class="rule" onclick="details('+i+')"><span class="grow"><b>'+rname(v)+'</b><br><small>'+scope[v.scope]+' · 版本 '+v.history.length+'</small></span>'+tag(v.active?'已启用':'已停用',v.active?'ok':'')+ic('next')+'</button>').join('')+'</section></div><aside class="panel">'+head('AI 对话','star',tag('示例提案'))+'<div class="pad stack"><div class="speech">以后开业不满 30 天的门店，别放进正式排名。</div><p>我会把新店单独列在表尾，订单总数不变。你希望这条规则在哪些报告里生效？</p><div class="row wrap"><span>营业不足</span><input type="number" min="1" max="365" id="days" value="'+days+'" onchange="changeDays(this)"><span>天</span></div>'+switcher(scope,s.scope,'pickScope')+'<small>'+['仅影响这份六月报告，不沿用到下期。','同一方案后续月份自动沿用，可随时停用。','适用于已确认字段匹配的方案，其他方案需先核对。'][s.scope]+'</small><div class="note" id="impact">'+impact(days)+'</div>'+b('预览排名变化','reviewRule()','primary wide','eye')+b('暂不采用','dismiss()','wide flat')+'</div></aside></div>'}
+function impact(d){return '预计单列 '+(shops.filter(x=>x[2]<d).map(x=>x[0]).join('、')||'0 家门店')+'。共 10,000 单，五月归档不变。'}
+function changeDays(el){if(!el.value||!el.checkValidity()){el.value=s.days;note('请输入 1 至 365 的整数');return}s.days=+el.value;$('#impact').textContent=impact(s.days);save()}
+function pickScope(i){s.scope=i;draw()}
+function dismiss(){s.days=30;s.scope=1;draw();note('没有新增或修改规则')}
+function reviewRule(){modal('确认排名变化',tag(scope[s.scope])+rankTable(s.days)+'<div class="note">'+impact(s.days)+(current()?' 确认后当前方案将优先采用这次设置。':'')+'</div>',b('返回调整','dlg.close()')+b('确认应用','applyRule()','primary'))}
+function applyRule(){let r=s.rules.find(x=>x.days)
+if(r&&r.active&&r.days===s.days&&r.scope===s.scope){dlg.close();return note('这条规则已经生效')}
+if(!r){r={history:[]};s.rules.unshift(r)}
+if(s.scope===0&&r.scope>0&&r.active){r.once=s.days;r.previous={scope:r.scope,days:r.days}}
+if(s.scope>0)delete r.previous
+Object.assign(r,{days:s.days,scope:s.scope,active:true})
+r.history.push('采用 '+r.days+' 天 · '+scope[r.scope]);dlg.close();draw();note('已应用，门店排行已更新')}
+function details(i){let r=s.rules[i];modal('规则详情','<h2>'+rname(r)+'</h2><p>'+scope[r.scope]+'　·　'+(r.active?'已启用':'已停用')+'</p><div class="note">'+(r.days?impact(r.days):i===s.rules.length-1?'涉及因果的判断需要证据，缺少证据时保留人工复核。':'投诉率在报告内按百分比显示两位小数。')+'</div><h3>历史记录</h3>'+r.history.map((h,n)=>'<p>v'+(n+1)+'　'+h+'</p>').reverse().join(''),(r.days?b('调整条件','adjust('+i+')'):'')+b(r.active?'停用规则':'重新启用','toggleRule('+i+')','primary'))}
+function adjust(i){let r=s.rules[i];s.days=r.days;s.scope=r.scope;dlg.close();draw();$('#days').focus()}
+function toggleRule(i){let r=s.rules[i];if(r.previous){Object.assign(r,r.previous);delete r.previous;r.history.push('取消本次覆盖，恢复 '+r.days+' 天')}else{r.active=!r.active;r.history.push(r.active?'恢复启用':'停用')}dlg.close();draw();note('规则状态已更新')}
+function conflict(){let d=current().days===14?30:14;modal('两条排名要求不一致','<p>当前生效的条件是营业满 '+current().days+' 天。新的对话要求改为 '+d+' 天，可能改变门店排名。</p>'+rankTable(d)+'<div class="note">尚未更改。可以只在本期试用新门槛。</div>',b('保持原规则','dlg.close()')+b('本期改用 '+d+' 天','s.scope=0;s.days='+d+';applyRule()','primary'))}
+
+const kinds=['领导简报','完整分析','区域报告','门店报告','整改台账'],formats=['Word','Word、HTML','Word','HTML','Excel'],regions=['东区','西区']
+function targets(i){return i<2?['总部']:i===3?shops.map(x=>x[0]):regions}
+function plan(){
+let a=[]
+kinds.forEach((name,i)=>{if(!s.types[i])return
+targets(i).forEach((org,j)=>{
+let zone=i<2?-1:i===3?Math.floor(j/2):j
+if(s.region&&zone!==s.region-1)return
+let ids=shops.flatMap((x,n)=>i<2||i===3&&n===j||i!==3&&Math.floor(n/2)===j?[n]:[])
+a.push({name,i,org,ids,days:current()?.days||0,status:'等待中'})})})
+return a}
+function preview(item){
+let r=shops.filter((_,i)=>item.ids.includes(i)),n=r.reduce((a,b)=>a+b[1],0),ledger=item.i===4
+return '<h2>'+item.org+' · '+item.name+'</h2><small>2026 年 6 月　/　'+formats[item.i]+'　/　仅显示授权范围</small><p>本期有效订单 <b>'+n.toLocaleString('en')+'</b> 单，覆盖 '+r.length+' 家门店。</p>'+(item.i===0?'<div class="note">管理层摘要　全公司投诉率 2.31%，比上月下降 0.42 个百分点。新店单列 '+r.filter(x=>x[2]<item.days).length+' 家。</div>':table(ledger?['门店','检查事项','进度']:['门店','有效订单','排名范围'],r.map(([name,q,d])=>ledger?[name,d<item.days?'新店跟踪':'服务复核','待核对']:[name,q.toLocaleString('en'),d<item.days?'新店单列':'正式排名'])))+'<small>'+ (item.days?'营业不足 '+item.days+' 天单列':'全部门店参排')+' · 本期订单明细</small>'}
+function see(i){let item=(s.batch?.items||plan())[i];modal('核对接收范围',preview(item),b('返回','dlg.close()')+(item.status==='已完成'?b('下载样稿','single('+i+')','primary','down'):''))}
+function setRegion(i){s.region=i;draw()}
+function toggleType(i){s.types[i]=!s.types[i];draw()}
+function batch(){
+let run=s.batch,items=run?.items||plan(),done=items.filter(x=>x.status==='已完成').length,failed=items.filter(x=>x.status==='失败').length
+let tools=run?b('新建批次','newBatch()','','refresh',run.busy)+b('打包已完成样稿','pack()','primary','down',!done||run.busy):b('确认生成 '+items.length+' 份','confirmBatch()','primary','layers',!items.length)
+let html=toolbar('六月经营报告 · 批量生成','一套分析方案，按接收范围生成不同版本　·　仅模拟生成，不会发送',tools)
+if(run)html+='<div class="panel pad" style="margin-bottom:16px"><div class="row wrap"><strong class="figure">'+done+' / '+items.length+'</strong><span>已完成</span>'+tag(failed+' 份失败',failed?'warn':'')+'<div class="grow"></div>'+(run.busy?'正在生成…':failed?b('仅重试失败项','retry()','','refresh'):tag('本批完成','ok'))+'</div><div class="progress"><i style="width:'+100*done/items.length+'%"></i></div><small>已锁定生成时的规则。下载提供 HTML 报告和 CSV 台账样稿，Word 与 Excel 正式格式仅作示意。</small></div>'
+html+='<div class="two"><section class="panel">'+head(run?'本批结果':'生成清单','layers',tag(items.length+' 份'))+'<div class="scroll pad">'+table(['版本','接收对象','格式',run?'进度':'可见范围',''],items.map((x,i)=>[x.name,x.org,formats[x.i],run?tag(x.status,x.status==='失败'?'warn':x.status==='已完成'?'ok':''):x.ids.length+' 家门店',x.status==='失败'?b('原因','failure()','flat'):b('预览','see('+i+')','flat','eye')]))+(!items.length?'<p>没有匹配的版本。请选择对应区域或门店报告。</p>':'')+'</div></section><aside class="panel">'+head(run?'批次详情':'选择版本','file')+'<div class="pad stack">'
+if(!run)html+=switcher(['全部','仅东区','仅西区'],s.region,'setRegion')+kinds.map((v,i)=>'<label class="row"><input type="checkbox" '+(s.types[i]?'checked':'')+' onchange="toggleType('+i+')">'+v+'<span class="grow"></span><small>'+formats[i]+'</small></label>').join('')+'<div class="line"></div><label><input type="checkbox" '+(s.error?'checked':'')+' onchange="s.error=this.checked;save()"> 模拟一份生成失败</label><small>便于体验局部重试，不影响其他报告。</small>'
+else html+=kinds.map((n,i)=>{let a=items.filter(x=>x.i===i);return a.length?'<div class="row">'+n+'<span class="grow"></span>'+a.filter(x=>x.status==='已完成').length+' / '+a.length+'</div>':''}).join('')
+return html+'<div class="note">'+((items[0]?.days||0)?'营业不足 '+items[0].days+' 天的新店单列。':'全部门店参排。')+'区域接收人仅可查看本区，门店仅可查看本店。请逐份预览核对。</div></div></aside></div>'}
+function newBatch(){confirmBox('重新选择报告版本？','当前模拟批次列表会被清空，已下载的文件不受影响。','s.batch=null;draw()','新建批次')}
+function confirmBatch(){let a=plan();confirmBox('确认本批范围','共 '+a.length+' 份，覆盖 '+new Set(a.map(x=>x.org)).size+' 个接收对象。确认后锁定当前规则，仅在此页生成。','launch()','开始生成')}
+function launch(){s.batch={items:plan(),busy:true,fail:s.error};tick()}
+function failure(){modal('生成失败','<p>模拟渲染超时。该份未产生可下载文件，其余已完成的结果保持不变。</p>',b('关闭','dlg.close()')+b('重试失败项','dlg.close();retry()','primary','refresh',s.batch.busy))}
+let job
+function retry(){s.batch.items.forEach(a=>{if(a.status==='失败')a.status='等待中'});s.batch.fail=false;s.batch.busy=true;tick()}
+function tick(){clearTimeout(job);let r=s.batch;if(!r?.busy)return
+let item=r.items.find(x=>x.status==='生成中')
+if(item)item.status=r.fail&&item===r.items[Math.floor(r.items.length/2)]?'失败':'已完成'
+let next=r.items.find(x=>x.status==='等待中')
+if(next){next.status='生成中';job=setTimeout(tick,440)}else{r.busy=false;note('批次已结束，可核对结果')}
+save();if(s.page===2){let html=batch();let m=$('main');m.innerHTML=html}}
+
+const enc=v=>new TextEncoder().encode(v)
+function file(x){
+let ledger=x.i===4
+return {name:x.org+'-'+x.name+(ledger?'.csv':'.html'),content:ledger?'\ufeff门店,检查事项,进度\r\n'+x.ids.map(j=>[shops[j][0],shops[j][2]<x.days?'新店跟踪':'服务复核','待核对'].join(',')).join('\r\n'):'<!doctype html><meta charset=utf-8><title>'+x.org+' · 六月报告</title><style>body{max-width:720px;margin:8vh auto;font:16px/2 system-ui;color:#242943}table{width:100%;text-align:left}td,th{padding:10px;border-bottom:1px solid #ddd}small{color:#626b80}</style><small>DAT　虚构演示样稿</small>'+preview(x)}}
+function download(name,data){let url=URL.createObjectURL(new Blob([data])),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),5000)}
+function single(i){let f=file(s.batch.items[i]);download(f.name,f.content)}
+function pack(){
+let files=s.batch.items.filter(x=>x.status==='已完成'),chunks=[],end=[],off=0
+function bytes(...a){return Uint8Array.from(a.flat())}
+const u=n=>[n&255,n>>8&255],v=n=>[...u(n),...u(n>>>16)]
+for(let item of files){let f=file(item),name=enc(item.org+'/'+f.name),data=enc(f.content),crc=-1
+for(let c of data){crc^=c;for(let i=0;i<8;i++)crc=(crc>>>1)^((crc&1)?0xedb88320:0)}
+let base=[...u(20),...u(2048),...u(0),...u(0),...u(23745),...v(~crc),...v(data.length),...v(data.length),...u(name.length),...u(0)]
+let h=bytes(v(0x04034b50),base)
+chunks.push(h,name,data);end.push(bytes(v(0x02014b50),u(20),base,u(0),u(0),u(0),v(0),v(off)),name);off+=h.length+name.length+data.length}
+download('星屿咖啡-六月样稿.zip',new Blob([...chunks,...end,bytes(v(0x06054b50),v(0),u(files.length),u(files.length),v(end.reduce((a,b)=>a+b.length,0)),v(off),u(0))]));note('已打包 '+files.length+' 份模拟成品')}
+draw();if(s.batch?.busy)tick()
+</script></html>
