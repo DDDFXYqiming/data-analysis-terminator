@@ -230,6 +230,7 @@ export default function Inspector({
   const paired = shareShape === "scatter";
   const isFunnel = shareShape === "funnel";
   const isWaterfall = shareShape === "waterfall";
+  const hierarchical = shareShape === "treemap" || shareShape === "sunburst";
   const seqDefaults = isFunnel ? ["step","count","step_index"] : ["group","delta",""];
   const seqTotals = isWaterfall && isRow(block.data) ? Object.entries(block.data)
     .filter(([k,v]) => !k.startsWith("_") && chartNumber(v) !== null).map(([value]) => ({ value, label: value })) : [];
@@ -554,6 +555,20 @@ export default function Inspector({
                       onChange={v => onUpdate({ scatter_size_cap: v })} />
                   </Field>
                 </>}
+              </> : hierarchical ? <>
+                {([["hier_parent","父级字段"],["hier_child","子级字段"],["hier_leaf","第三级字段"],
+                   ["hier_value","叶子数值字段"],["hier_mark_field","小计标记字段"]] as const)
+                  .filter(([key]) => key !== "hier_leaf" || shareShape === "sunburst")
+                  .map(([key,label]) => <Field key={key} label={label} required={key !== "hier_mark_field"}>
+                    <Select size="small" showSearch allowClear aria-label={label} value={cfg[key] || undefined}
+                      options={(key === "hier_value" ? numericOptions : fieldOptions)
+                        .map(f => ({value:f.key,label:fieldNames.get(f.key),title:f.key}))}
+                      onChange={v => onUpdate({[key]:v || ""})} style={{width:"100%"}} />
+                  </Field>)}
+                {cfg.hier_mark_field && <Field label="小计标记值" hint="只排除与此值完全相等的行，不靠名称猜。">
+                  <Input size="small" aria-label="小计标记值" value={cfg.hier_mark_value ?? "subtotal"}
+                    onChange={e => onUpdate({hier_mark_value:e.target.value})} />
+                </Field>}
               </> : (isFunnel || isWaterfall) ? <>
                 {([["sequence_label", isFunnel ? "步骤名称" : "变化名称"], ["sequence_value", isFunnel ? "剩余人数字段" : "增减字段"],
                   ["sequence_order", "顺序字段"]] as const).map(([key, label], i) => (
@@ -725,7 +740,7 @@ export default function Inspector({
                 <div>标签字段：<code>{labelKey || "未选择"}</code></div>
                 <div>数值字段：<code>{valueKeys.join("、") || "未选择"}</code></div>
               </details>
-              {!byPeriod && !sharesByGroup && !isDonut && !paired && !isFunnel && !isWaterfall && chartShapes.some(({ value }) => value === chartShapeOf(block)) &&
+              {!byPeriod && !sharesByGroup && !isDonut && !paired && !isFunnel && !isWaterfall && !hierarchical && chartShapes.some(({ value }) => value === chartShapeOf(block)) &&
                 !(cfg.chart_type === "area" && cfg.group) && (
                 <>
                   <Field
@@ -753,7 +768,7 @@ export default function Inspector({
                   </Field>
                 </>
               )}
-              {!isFunnel && <Field label={byPeriod ? "最近几期" : splitField ? "类别上限" : "条数上限"}>
+              {!isFunnel && !hierarchical && <Field label={byPeriod ? "最近几期" : splitField ? "类别上限" : "条数上限"}>
                 <InputNumber
                   aria-label="图表条数上限"
                   size="small"

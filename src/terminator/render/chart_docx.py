@@ -237,6 +237,85 @@ def _kpi_spark(points, out_dir, name, primary, marker):
     return str(path)
 
 
+def _hierarchy_chart(data, cfg, out_dir, name, primary):
+    from matplotlib.patches import Rectangle, Wedge
+    from terminator.render.hierarchy_charts import hierarchy, format_value
+
+    model = hierarchy(data,cfg)
+    root = model.get("root")
+    if not root or not root["value"]:
+        return ""
+    plt = _pyplot()
+    fig, ax = plt.subplots(figsize=(7.1, 4.1), dpi=210)
+    colors = _series_palette(cfg.get("color") or primary or "#3b32f9", _GROUP_COLORS)
+    total = root["value"]
+    radial = cfg.get("chart_type") == "sunburst"
+    if radial:
+        from math import cos, radians, sin
+
+        def draw_radial(node,a,b,level,color):
+            ax.add_patch(Wedge((0,0),level/3, a,b,width=1/3,facecolor=color,
+                               edgecolor="white",linewidth=1,alpha=(.95 if level==1 else .8 if level==2 else .65)))
+            if b-a >= 17:
+                t, r = radians((a+b)/2),(level-.5)/3
+                text = node["name"] if len(node["name"])<=8 else node["name"][:6]+"…"
+                ax.text(r*cos(t),r*sin(t),text,ha="center",va="center",fontsize=7,
+                        color="white" if level<3 else "#0d162f")
+            cursor = a
+            for child in node["children"]:
+                if child["value"] <= 0:
+                    continue
+                end = cursor+(b-a)*child["value"]/node["value"]
+                draw_radial(child,cursor,end,level+1,color)
+                cursor = end
+        cursor = 90
+        for i, parent in enumerate(root["children"]):
+            if parent["value"] <= 0:
+                continue
+            end = cursor+360*parent["value"]/total
+            draw_radial(parent,cursor,end,1,colors[i % len(colors)])
+            cursor = end
+        ax.set_xlim(-1.05,1.05)
+        ax.set_ylim(-1.05,1.05)
+        ax.set_aspect("equal")
+    else:
+        x = 0
+        for i, parent in enumerate(root["children"]):
+            if parent["value"] <= 0:
+                continue
+            width = parent["value"]/total
+            y = 0
+            color = colors[i % len(colors)]
+            for child in parent["children"]:
+                if child["value"] <= 0:
+                    continue
+                height = child["value"]/parent["value"]
+                tile = Rectangle((x,y),width,height,edgecolor="white",linewidth=1.5,facecolor=color,alpha=.84)
+                ax.add_patch(tile)
+                if width >= .13 and height >= .13:
+                    text = child["name"] if len(child["name"])<=9 else child["name"][:7]+"…"
+                    label = ax.text(x+width/2,y+height/2,f"{text} {format_value(child['value'])}",
+                                    ha="center",va="center",color="white",fontsize=8,clip_on=True)
+                    label.set_clip_path(tile)
+                y += height
+            if width >= .1:
+                ax.text(x+width/2,1.033,parent["name"]+" "+format_value(parent["value"]),
+                        ha="center",va="center",fontsize=8,clip_on=True)
+            x += width
+        ax.set_xlim(0,1)
+        ax.set_ylim(0,1.07)
+    ax.axis("off")
+    caption = str(cfg.get("title") or "层级构成")
+    if model["partial"]:
+        caption += "（已返回部分）"
+    ax.set_title(caption,fontsize=11)
+    path = _out(out_dir,name)
+    fig.tight_layout()
+    fig.savefig(path,bbox_inches="tight")
+    plt.close(fig)
+    return str(path)
+
+
 def _sequence_chart(data, cfg, out_dir, name, primary):
     from terminator.render.sequence_charts import funnel, waterfall, format_value
 
@@ -669,6 +748,18 @@ def render_metric_chart(
     from terminator.render.table_section import _value
 
     data = _find_metric_data(raw, metric_id)
+    if chart_type == "hierarchy_chart":
+        import json
+        from urllib.parse import unquote
+
+        try:
+            cfg = json.loads(unquote(options.get("hierarchy_chart", "")))
+        except (TypeError, ValueError):
+            return "", ""
+        if not isinstance(cfg, dict) or cfg.get("chart_type") not in ("treemap","sunburst"):
+            return "", ""
+        name = f"hierarchy_{len(list(out_dir.glob('*.png')))}"
+        return safe(_hierarchy_chart, data, cfg, out_dir, name, primary), title
     if chart_type == "sequence_chart":
         import json
         from urllib.parse import unquote
