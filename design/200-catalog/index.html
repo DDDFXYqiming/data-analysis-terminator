@@ -1,0 +1,17 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>DAT 模块库横跳对照</title>
+<style>*{box-sizing:border-box}body{font:14px system-ui;margin:5vh auto;max-width:970px;padding:16px;background:#f5f7fb;color:#19233a}main{height:330px;overflow:auto;background:white;padding:24px 10px;position:relative}main::-webkit-scrollbar{width:10px}main::-webkit-scrollbar-thumb{background:#9299ab;border-radius:6px}section{max-width: min(700px, 90vw - 90px);margin:auto}nav,article{display:grid;gap:10px;grid-template-columns:repeat(4,1fr)}article{grid-template-columns:repeat(3,1fr)}button,div,p{font:inherit;color:inherit;background:white;border:1px solid #e3e7ef;border-radius:7px;padding:11px}button{cursor:pointer}button[aria-pressed=true]{color:#494b71;background:#edeef6;font-weight:600}div{height:73px}header,footer{display:flex;gap:12px;align-items:center;margin:16px 0;flex-wrap:wrap}h1{font-size:19px;margin-right:auto}output{font-variant-numeric:tabular-nums}main.stable{scrollbar-gutter:stable}aside{position:relative}i{position:absolute;top:8px;bottom:8px;border-left:1px dashed #9a4040;pointer-events:none}small{color:#555b68}</style>
+<header><h1>DAT　模块库横向位移</h1><button id="old">当前布局</button><button id="fix">稳定滚动槽</button></header>
+<aside><main><section><nav></nav><p>搜索用途、模块、档案字段或标题</p><article></article></section></main><i></i></aside>
+<footer><button id="reset">返回常用模块</button><output></output></footer>
+<small>点击「看趋势」再返回常用模块，对比两种布局。虚线标出各布局初始左边线。使用原生滚动，覆盖式滚动条可能无位移。</small>
+<script>
+const q=s=>document.querySelector(s),m=q('main'),left=()=>q('nav').getBoundingClientRect().left-m.getBoundingClientRect().left
+let base
+function show(k){
+q('nav').innerHTML=['看趋势','看分布','找异常','写结论'].map((a,j)=>'<button aria-pressed="'+(k===j)+'" onclick="show('+j+')">'+a+'</button>').join('')
+q('article').innerHTML=Array.from({length:[10,12,7,3][k]||6},(_,j)=>'<div>'+['总量计数','按时间间隔统计','数据时间范围','月度对比','总体摘要','按字段分组统计','历史对比','分组留存分析','趋势统计','分地区月度统计','品类占比','门店排行'][j]+'</div>').join('')
+m.scrollTop=0;measure()}
+function measure(){q('output').textContent='滚动槽 '+(m.offsetWidth-m.clientWidth)+' px　左边线 '+left().toFixed(1)+' px　横移 '+(left()-base).toFixed(1)+' px'}
+function mode(stable){m.classList.toggle('stable',stable);q('#old').setAttribute('aria-pressed',!stable);q('#fix').setAttribute('aria-pressed',stable);show(-1);base=left();q('i').style.left=base+'px';measure()}
+q('#reset').onclick=()=>show(-1);q('#old').onclick=()=>mode(false);q('#fix').onclick=()=>mode(true);window.onresize=()=>mode(m.classList.contains('stable'));mode(false)
+</script></html>
