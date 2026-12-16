@@ -1,9 +1,10 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Button, Checkbox, Input, Space } from "antd";
+import { Button, Checkbox, Input, Select, Space } from "antd";
 import type { components } from "../api-types.gen";
 import { readingChecklist } from "../readingChecklist";
 
 type Draft = components["schemas"]["ReportReview"];
+type Decision = components["schemas"]["DecisionEdit"];
 type Pane = "source" | "result" | "checklist";
 const names = {source:"历史原文",result:"识别内容",checklist:"核对清单"} as const;
 
@@ -17,16 +18,19 @@ function Content({block:b}: {block:Draft["blocks"][number]}) {
   </>;
 }
 
-export default function ReadingWorkspace({draft, preview, busy, toggle, notes, update}: {
+export default function ReadingWorkspace({draft, preview, busy, toggle, notes, update, decide}: {
   draft: Draft; preview: boolean; busy: boolean; toggle: (index:number) => void;
+  decide: (index:number,edit:Decision)=>void;
   notes: Record<number,string>; update: (index:number,text:string) => void;
 }) {
   const [current,setCurrent] = useState(0);
   const [pane,setPane] = useState<Pane>("source");
   const [details,setDetails] = useState(false);
+  const [month,setMonth] = useState("");
+
   const root = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLElement | null>(null);
-  const summary = useMemo(() => readingChecklist(draft.blocks,draft.confirmed),[draft]);
+  const summary = useMemo(() => readingChecklist(draft.blocks,draft.confirmed,draft.decisions),[draft]);
   const selected = summary.items[current];
 
 
@@ -47,6 +51,21 @@ export default function ReadingWorkspace({draft, preview, busy, toggle, notes, u
     lists.forEach(list => observer.observe(list));
     return () => observer.disconnect();
   },[current,pane,preview]);
+
+  function leaveDetails() {
+    setDetails(false);
+    opener.current?.focus({preventScroll:true});
+  }
+
+  function save(status:Decision["status"], advance=false) {
+    decide(current,{status, month, revision:draft.revision,
+      note:notes[current] ?? draft.decisions[current]?.note ?? ""});
+    leaveDetails();
+    if (advance) {
+      const next = summary.items.find(i=>i.index>current && i.state==="待确认");
+      if (next) setCurrent(next.index);
+    }
+  }
 
   function marker(i:number) {
     return {
@@ -93,7 +112,11 @@ export default function ReadingWorkspace({draft, preview, busy, toggle, notes, u
           <aside>
             <small>{draft.blocks[current].position}</small>
             <strong>{selected.question}</strong>
-            <Button size="small" onClick={e => {opener.current=e.currentTarget; setDetails(true);}}>
+            <Button size="small" onClick={e => {
+              opener.current=e.currentTarget;
+              setMonth(draft.decisions[current]?.month || "");
+              setDetails(true);
+            }}>
               查看详情{notes[current] ? " · 有草稿" : ""}
             </Button>
           </aside>
@@ -103,10 +126,18 @@ export default function ReadingWorkspace({draft, preview, busy, toggle, notes, u
     {details && !preview && <div className="reading-detail">
       <p>{selected.context} · {draft.blocks[current].position}</p>
       <label htmlFor="reading-answer">{selected.question}</label>
-      <Input.TextArea id="reading-answer" autoFocus rows={3} maxLength={2000} value={notes[current] || ""}
+      <Input.TextArea id="reading-answer" autoFocus rows={3} maxLength={2000} value={notes[current] ?? draft.decisions[current]?.note ?? ""}
         onChange={e => update(current,e.target.value)} placeholder="暂记答案，切换条目后仍保留"/>
-      <small>仅本次对照时保留，不会自动确认或写入方案</small>
-      <Button onClick={() => {setDetails(false); opener.current?.focus({preventScroll:true});}}>返回清单</Button>
+      <p><label>依赖证据期间 <Select aria-label="依赖证据期间" style={{minWidth:170}} value={month}
+        onChange={setMonth} options={[{value:"",label:"仅核对原文，不依赖明细"},
+          ...Object.keys(draft.periods).map(m=>({value:m,label:m}))]}/></label></p>
+      <small>提交后备注随决定保存。绑定期间时，该期报告或明细变化会把本项标为待复核。</small>
+      <Space wrap>
+        <Button onClick={leaveDetails}>返回清单</Button>
+        <Button disabled={busy} onClick={()=>save("skipped",true)}>暂时跳过</Button>
+        <Button disabled={busy} onClick={()=>save("pending")}>{draft.decisions[current]?.status==="confirmed" ? "撤回确认" : "保存为待确认"}</Button>
+        <Button type="primary" disabled={busy || !!draft.blocks[current].note} onClick={()=>save("confirmed")}>保存并确认</Button>
+      </Space>
     </div>}
     {preview && <div className="reading-grid reading-preview"><section><h4>已确认内容 · 统计未核实</h4>
       <div>{draft.blocks.map((b,i) => draft.confirmed.includes(i) ?

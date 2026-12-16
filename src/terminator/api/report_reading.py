@@ -1,17 +1,22 @@
 """Independent local review drafts. Sources are immutable and never served as active files."""
 
+import csv
 import hashlib
 import json
 import logging
+import re
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Literal
 from uuid import uuid4
+from zipfile import BadZipFile
 
-from fastapi import APIRouter, HTTPException, UploadFile
-from pydantic import BaseModel
+from fastapi import APIRouter, Form, Header, HTTPException, UploadFile
+from pydantic import BaseModel, Field
 
+from terminator.report_materials import EvidenceTable, inspect_material, months
 from terminator.report_reading import read_report
 
 logger = logging.getLogger(__name__)
@@ -35,10 +40,52 @@ class ReadingBlock(BaseModel):
     note: str
 
 
+class PeriodMaterial(BaseModel):
+    id: str
+    name: str
+    month: str
+    tables: list[EvidenceTable]
+
+
+class PeriodReport(BaseModel):
+    month: str
+    key: str
+    scope: str | None = Field(None, max_length=500)
+
+
+class PairedReport(ReadingSummary):
+    suggested_months: list[str]
+
+
+class SavedDecision(BaseModel):
+    status: Literal["confirmed", "skipped", "pending"]
+    month: str = ""
+    basis: str = ""
+    note: str = Field("", max_length=2000)
+    stale: bool = False
+
+
+class DecisionEdit(BaseModel):
+    status: Literal["confirmed", "pending", "skipped"]
+    month: str = ""
+    note: str = Field("", max_length=2000)
+    revision: int = Field(ge=0)
+
+
 class ReportReview(ReadingSummary):
     blocks: list[ReadingBlock]
     confirmed: list[int]
     materials: list[str]
+    evidence: list[PeriodMaterial] = []
+    periods: dict[str, PairedReport] = {}
+    suggested_months: list[str] = []
+    revision: int = 0
+    decisions: dict[int, SavedDecision] = {}
+    scopes: dict[str, str] = {}
+
+
+def source_months(name, blocks):
+    return months(name + " " + " ".join(b["text"] for b in blocks if b["level"]))
 
 
 def review_router(directory: Path) -> APIRouter:
@@ -53,7 +100,57 @@ def review_router(directory: Path) -> APIRouter:
             original BLOB,blocks TEXT,confirmed TEXT)""")
         db.execute("""CREATE TABLE IF NOT EXISTS materials (
             draft TEXT,name TEXT,digest TEXT,original BLOB,PRIMARY KEY (draft,digest))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS period_materials (
+            draft TEXT,digest TEXT,month TEXT,tables TEXT,PRIMARY KEY (draft,digest))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS period_reports (
+            draft TEXT,month TEXT,report TEXT,PRIMARY KEY (draft,month),UNIQUE(draft,report))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS review_decisions (
+            draft TEXT PRIMARY KEY,revision INTEGER NOT NULL,items TEXT NOT NULL DEFAULT '{}')""")
+        db.execute("""CREATE TABLE IF NOT EXISTS period_scopes (
+            draft TEXT,month TEXT,scope TEXT,PRIMARY KEY (draft,month))""")
         return db
+
+    def state(db, key):
+        row = db.execute("SELECT revision,items FROM review_decisions WHERE draft=?", (key,)).fetchone()
+        return (row["revision"], json.loads(row["items"])) if row else (0, {})
+
+    def bump(db, key):
+        db.execute(
+            """INSERT INTO review_decisions (draft,revision) VALUES (?,1)
+                    ON CONFLICT(draft) DO UPDATE SET revision=revision+1""",
+            (key,),
+        )
+
+    def fingerprint(db, key, month):
+        if not month:
+            return ""
+        report = db.execute(
+            "SELECT report FROM period_reports WHERE draft=? AND month=?", (key, month)
+        ).fetchone()
+        evidence = db.execute(
+            "SELECT digest FROM period_materials WHERE draft=? AND month=? ORDER BY digest", (key, month)
+        )
+        scope = db.execute(
+            "SELECT scope FROM period_scopes WHERE draft=? AND month=?", (key, month)
+        ).fetchone()
+        value = [
+            report["report"] if report else "",
+            scope["scope"] if scope else "",
+            *[m["digest"] for m in evidence],
+        ]
+        return hashlib.sha256(json.dumps(value).encode()).hexdigest()
+
+    def effective(db, key, original, changes):
+        decisions = {i: SavedDecision(status="confirmed") for i in original}
+        cache = {}
+        for index, raw in changes.items():
+            d = SavedDecision.model_validate(raw)
+            if d.status == "confirmed" and d.month:
+                if d.month not in cache:
+                    cache[d.month] = fingerprint(db, key, d.month)
+                d.stale = d.basis != cache[d.month]
+            decisions[int(index)] = d
+        return decisions
 
     @router.get("")
     def reviews() -> list[ReadingSummary]:
@@ -66,18 +163,49 @@ def review_router(directory: Path) -> APIRouter:
     @router.get("/{key}")
     def review(key: str) -> ReportReview:
         with closing(connect()) as db:
+            db.execute("BEGIN")
             row = db.execute(
                 "SELECT id,name,digest,created,blocks,confirmed FROM reviews WHERE id=?", (key,)
             ).fetchone()
             if not row:
                 raise HTTPException(404, "核对草稿不存在")
+            blocks = json.loads(row["blocks"])
+            revision, changes = state(db, key)
+            decisions = effective(db, key, json.loads(row["confirmed"]), changes)
             return ReportReview(
                 id=key,
+                revision=revision,
+                decisions=decisions,
+                scopes={
+                    m["month"]: m["scope"]
+                    for m in db.execute("SELECT month,scope FROM period_scopes WHERE draft=?", (key,))
+                },
                 name=row["name"],
                 digest=row["digest"],
                 created=row["created"],
-                blocks=json.loads(row["blocks"]),
-                confirmed=json.loads(row["confirmed"]),
+                blocks=blocks,
+                confirmed=sorted(i for i, d in decisions.items() if d.status == "confirmed" and not d.stale),
+                periods={
+                    m["month"]: PairedReport(
+                        **m, suggested_months=source_months(m["name"], json.loads(m["blocks"]))
+                    )
+                    for m in db.execute(
+                        """SELECT p.month,r.id,r.name,r.digest,r.created,r.blocks FROM period_reports p
+                    JOIN reviews r ON r.id=p.report WHERE p.draft=? ORDER BY p.month""",
+                        (key,),
+                    )
+                },
+                evidence=[
+                    PeriodMaterial(
+                        id=m["digest"], name=m["name"], month=m["month"], tables=json.loads(m["tables"])
+                    )
+                    for m in db.execute(
+                        """SELECT m.name,p.digest,p.month,p.tables FROM period_materials p
+                          JOIN materials m ON m.draft=p.draft AND m.digest=p.digest WHERE p.draft=? ORDER BY p.month,m.name""",
+                        (key,),
+                    )
+                ],
+                suggested_months=source_months(row["name"], blocks),
                 materials=[
                     f"{m['name']} · {m['digest'][:8]}"
                     for m in db.execute("SELECT name,digest FROM materials WHERE draft=?", (key,))
@@ -108,6 +236,7 @@ def review_router(directory: Path) -> APIRouter:
             blocks=blocks,
             confirmed=[],
             materials=[],
+            suggested_months=source_months(name, blocks),
         )
         with closing(connect()) as db, db:
             db.execute(
@@ -125,35 +254,156 @@ def review_router(directory: Path) -> APIRouter:
         logger.info("Report review saved id=%s blocks=%d", draft.id, len(blocks))
         return draft
 
+    def validate_month(month: str):
+        if not re.fullmatch(r"20[0-9]{2}-(0[1-9]|1[0-2])", month):
+            raise HTTPException(422, "请选择 YYYY-MM 格式的报告月份")
+
+    @router.put("/{key}/periods")
+    def pair_report(key: str, req: PeriodReport) -> ReportReview:
+        validate_month(req.month)
+        with closing(connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if not all(
+                db.execute("SELECT 1 FROM reviews WHERE id=?", (k,)).fetchone() for k in (key, req.key)
+            ):
+                raise HTTPException(404, "核对草稿不存在")
+            db.execute("DELETE FROM period_reports WHERE draft=? AND report=?", (key, req.key))
+            db.execute(
+                "INSERT INTO period_reports VALUES (?,?,?) ON CONFLICT(draft,month) DO UPDATE SET report=excluded.report",
+                (key, req.month, req.key),
+            )
+            if req.scope is not None:
+                db.execute(
+                    """INSERT INTO period_scopes VALUES (?,?,?) ON CONFLICT(draft,month)
+                           DO UPDATE SET scope=excluded.scope""",
+                    (key, req.month, req.scope.strip()),
+                )
+            bump(db, key)
+        return review(key)
+
     @router.post("/{key}/materials")
-    def supplement(key: str, material: UploadFile) -> ReportReview:
-        # Keep as opaque evidence only. Never unpack or activate a dataset at this stage.
+    def supplement(key: str, material: UploadFile, month: str = Form("")) -> ReportReview:
+        # Parse only the selected files for evidence; never activate a dataset.
         name = Path((material.filename or "").replace(chr(92), "/")).name
         if Path(name).suffix.lower() not in (".csv", ".xlsx", ".zip", ".png", ".jpg", ".jpeg"):
             raise HTTPException(422, "请选择 CSV、XLSX、ZIP 或 PNG、JPEG 原图")
         data = material.file.read(10_000_001)
         if not data or len(data) > 10_000_000:
             raise HTTPException(422, "材料为空或超过 10 MB")
+        tables = []
+        if month:
+            validate_month(month)
+            if Path(name).suffix.lower() not in (".csv", ".xlsx", ".zip"):
+                raise HTTPException(422, "请选择 CSV、XLSX 或 ZIP 明细")
+            try:
+                tables = inspect_material(name, data)
+            except (UnicodeError, csv.Error, BadZipFile) as exc:
+                raise HTTPException(422, "明细文件损坏或编码不支持，请另存为 UTF-8 CSV 或普通 XLSX") from exc
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            except Exception as exc:
+                logger.info("Historical material rejected: %s", type(exc).__name__)
+                raise HTTPException(422, "无法读取明细文件，请检查格式") from exc
+        digest = hashlib.sha256(data).hexdigest()
         with closing(connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             if not db.execute("SELECT 1 FROM reviews WHERE id=?", (key,)).fetchone():
                 raise HTTPException(404, "核对草稿不存在")
-            if db.execute("SELECT COUNT(*) FROM materials WHERE draft=?", (key,)).fetchone()[0] >= 10:
+            if db.execute(
+                "SELECT 1 FROM period_materials WHERE draft=? AND digest=?", (key, digest)
+            ).fetchone():
+                raise HTTPException(409, "此数据文件已经添加，可以调整归属或先移除")
+            if (
+                not db.execute("SELECT 1 FROM materials WHERE draft=? AND digest=?", (key, digest)).fetchone()
+                and db.execute("SELECT COUNT(*) FROM materials WHERE draft=?", (key,)).fetchone()[0] >= 10
+            ):
                 raise HTTPException(422, "每份草稿最多补充 10 份材料")
             db.execute(
                 "INSERT OR IGNORE INTO materials VALUES (?,?,?,?)",
-                (key, name, hashlib.sha256(data).hexdigest(), data),
+                (key, name, digest, data),
             )
+            if month:
+                db.execute(
+                    "INSERT INTO period_materials VALUES (?,?,?,?)",
+                    (key, digest, month, json.dumps([t.model_dump() for t in tables], ensure_ascii=False)),
+                )
+            bump(db, key)
+        logger.info("Historical material saved draft=%s month=%s tables=%d", key, month, len(tables))
+        return review(key)
+
+    @router.put("/{key}/materials/{digest}")
+    def move_material(key: str, digest: str, month: str = Form(...)) -> ReportReview:
+        validate_month(month)
+        with closing(connect()) as db, db:
+            if not db.execute(
+                "UPDATE period_materials SET month=? WHERE draft=? AND digest=?", (month, key, digest)
+            ).rowcount:
+                raise HTTPException(404, "明细附件不存在")
+            bump(db, key)
+        return review(key)
+
+    @router.delete("/{key}/materials/{digest}")
+    def remove_material(key: str, digest: str) -> ReportReview:
+        with closing(connect()) as db, db:
+            if not db.execute(
+                "DELETE FROM period_materials WHERE draft=? AND digest=?", (key, digest)
+            ).rowcount:
+                raise HTTPException(404, "明细附件不存在")
+            db.execute("DELETE FROM materials WHERE draft=? AND digest=?", (key, digest))
+            bump(db, key)
+        logger.info("Historical material removed draft=%s", key)
+        return review(key)
+
+    def check_revision(server, expected):
+        if server != expected:
+            raise HTTPException(409, "草稿在别处更新，重新读取并核对决定后再提交")
+
+    @router.put("/{key}/decisions/{index}")
+    def decide(key: str, index: int, edit: DecisionEdit) -> ReportReview:
+        if edit.month:
+            validate_month(edit.month)
+        with closing(connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT blocks FROM reviews WHERE id=?", (key,)).fetchone()
+            if not row:
+                raise HTTPException(404, "核对草稿不存在")
+            blocks = json.loads(row["blocks"])
+            if not 0 <= index < len(blocks) or (blocks[index]["note"] and edit.status == "confirmed"):
+                raise HTTPException(422, "只能确认已识别的内容")
+            revision, changes = state(db, key)
+            check_revision(revision, edit.revision)
+            # Capture only inputs explicitly assigned to this decision. Text-only notes stay valid.
+            changes[str(index)] = SavedDecision(
+                status=edit.status,
+                month=edit.month,
+                note=edit.note,
+                basis=fingerprint(db, key, edit.month) if edit.status == "confirmed" else "",
+            ).model_dump()
+            bump(db, key)
+            db.execute(
+                "UPDATE review_decisions SET items=? WHERE draft=?",
+                (json.dumps(changes, ensure_ascii=False), key),
+            )
+        logger.info("Historical review decision saved draft=%s item=%d status=%s", key, index, edit.status)
         return review(key)
 
     @router.put("/{key}/confirmed")
-    def confirm(key: str, confirmed: list[int]) -> ReportReview:
-        draft = review(key)
-        if any(i < 0 or i >= len(draft.blocks) or draft.blocks[i].note for i in confirmed):
-            raise HTTPException(422, "只能确认已识别的内容")
-        draft.confirmed = sorted(set(confirmed))
+    def confirm(key: str, confirmed: list[int], if_match: str | None = Header(None)) -> ReportReview:
+        # Legacy clients may read the confirmation list; stale whole-list writes must not override newer decisions.
         with closing(connect()) as db, db:
-            db.execute("UPDATE reviews SET confirmed=? WHERE id=?", (json.dumps(draft.confirmed), key))
-        return draft
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT blocks,confirmed FROM reviews WHERE id=?", (key,)).fetchone()
+            if not row:
+                raise HTTPException(404, "核对草稿不存在")
+            revision, changes = state(db, key)
+            check_revision(str(revision), if_match)
+            if changes:
+                raise HTTPException(409, "此草稿已有逐项决定，请逐项核对")
+            blocks = json.loads(row["blocks"])
+            if any(i < 0 or i >= len(blocks) or blocks[i]["note"] for i in confirmed):
+                raise HTTPException(422, "只能确认已识别的内容")
+            db.execute("UPDATE reviews SET confirmed=? WHERE id=?", (json.dumps(sorted(set(confirmed))), key))
+            bump(db, key)
+        return review(key)
 
     return router

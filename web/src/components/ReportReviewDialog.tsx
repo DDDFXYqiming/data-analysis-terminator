@@ -3,9 +3,11 @@ import { Alert, Button, Modal, Space, Spin, Typography } from "antd";
 import { humanError } from "../api";
 import type { components } from "../api-types.gen";
 import "./ReportReviewDialog.css";
+import ReadingPeriods from "./ReadingPeriods";
 import ReadingWorkspace from "./ReadingWorkspace";
 
 type Draft = components["schemas"]["ReportReview"];
+type Decision = components["schemas"]["DecisionEdit"];
 type Summary = components["schemas"]["ReadingSummary"];
 const base = "/api/report-reviews";
 
@@ -21,8 +23,11 @@ export default function ReportReviewDialog({close}: {close: () => void}) {
   const [file, setFile] = useState<File>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [periods,setPeriods] = useState(false);
   const [preview, setPreview] = useState(false);
   const [notes, setNotes] = useState<Record<number,string>>({});
+  const [conflict,setConflict] = useState<{index:number;edit:Decision;stale:boolean}>();
+
   const material = useRef<HTMLInputElement>(null);
 
 
@@ -34,7 +39,9 @@ export default function ReportReviewDialog({close}: {close: () => void}) {
     setBusy(true);
     setError("");
     try {
-      setDraft(await read<Draft>(path, init));
+      const fresh = await read<Draft>(path, init);
+      setDraft(fresh);
+      setList(items => items.some(i => i.id === fresh.id) ? items : [fresh,...items]);
       setFile(undefined);
     } catch (e) { setError(humanError(e)); }
     finally { setBusy(false); }
@@ -47,18 +54,39 @@ export default function ReportReviewDialog({close}: {close: () => void}) {
     void load("", {method: "POST", body: data});
   }
 
+  async function decide(index:number,edit:Decision) {
+    if (!draft || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch(base + "/" + draft.id + "/decisions/" + index,{
+        method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(edit),
+      });
+      if (response.status===409) {
+        setConflict({index,edit,stale:true});
+        setDraft(await read<Draft>("/"+draft.id));
+        setConflict({index,edit,stale:false});
+        return;
+      }
+      if (!response.ok) throw new Error(await response.text());
+      setDraft(await response.json());
+      setConflict(undefined);
+      setNotes(old => Object.fromEntries(Object.entries(old).filter(([i])=>i!==String(index))));
+    } catch (e) {setError(humanError(e));}
+    finally {setBusy(false);}
+  }
+
   function toggle(index: number) {
-    if (!draft) return;
-    const next = new Set(draft.confirmed);
-    if (next.has(index)) next.delete(index); else next.add(index);
-    void load("/" + draft.id + "/confirmed", {
-      method: "PUT", headers: {"Content-Type":"application/json"}, body: JSON.stringify([...next]),
-    });
+    if (!draft || conflict) return;
+    const old=draft.decisions[index];
+    void decide(index,{status:draft.confirmed.includes(index) ? "pending" : "confirmed",
+      revision:draft.revision, month:old?.month || "",note:old?.note || ""});
   }
 
   function leave(next: () => void) {
     if (!Object.values(notes).some(Boolean) || window.confirm("暂记答案未提交，离开会丢弃这些答案。仍要离开吗？")) {
       setNotes({});
+      setConflict(undefined);
       next();
     }
   }
@@ -67,14 +95,27 @@ export default function ReportReviewDialog({close}: {close: () => void}) {
     width={draft ? 1220 : 600} onCancel={() => leave(close)} closable={!busy} keyboard={!busy}
     mask={{closable:false}} footer={<Space wrap>
       {draft && <Button disabled={busy} onClick={() => leave(() => {
-        setDraft(undefined); setPreview(false); setError("");
+        setDraft(undefined); setPeriods(false); setPreview(false); setError("");
       })}>返回材料</Button>}
       <Button disabled={busy} onClick={() => leave(close)}>{draft ? "关闭" : "取消"}</Button>
-      {draft ? <Button type="primary" disabled={busy || !draft.confirmed.length}
+      {draft && !periods ? <Button type="primary" disabled={busy || !draft.confirmed.length}
         onClick={() => setPreview(!preview)}>{preview ? "继续核对" : "预览已确认内容"}</Button>
-        : <Button type="primary" loading={busy} disabled={!file} onClick={recognize}>开始识别</Button>}
+        : !draft && <Button type="primary" loading={busy} disabled={!file} onClick={recognize}>开始识别</Button>}
     </Space>}>
     {error && <Alert type="error" title={error} showIcon/>}
+    {draft && conflict && <Alert type="warning" title="另一个窗口已更新此草稿"
+      description={<>
+        <p>原文位置：{draft.blocks[conflict.index].position}。{conflict.stale ? "读取最新决定失败，请先重开草稿。" :
+          "最新决定："+({confirmed:"已确认",pending:"待确认",skipped:"暂时跳过"}[draft.decisions[conflict.index]?.status || "pending"])
+          +"；最新备注："+(draft.decisions[conflict.index]?.note || "无")}</p>
+        <p>你的决定：{({confirmed:"确认",pending:"待确认",skipped:"暂时跳过"})[conflict.edit.status]}；备注：{conflict.edit.note || "无"}</p>
+        <Space wrap>
+          <Button onClick={()=>setConflict(undefined)}>保留最新决定</Button>
+          <Button disabled={busy || conflict.stale} onClick={()=>decide(conflict.index,{...conflict.edit,revision:draft.revision})}>
+            仍应用我的决定
+          </Button>
+        </Space>
+      </>}/>}
     {!draft ? <>
       <p>选择一份 DOCX、Markdown 或 HTML（最多 10 MB）。只用成稿也能开始，原件和核对草稿单独保存在本地，不会修改已有方案。</p>
       <input type="file" aria-label="选择历史报告" accept=".docx,.md,.markdown,.html,.htm"
@@ -90,8 +131,9 @@ export default function ReportReviewDialog({close}: {close: () => void}) {
     </> : <>
       <p>仅核对原文，不代表统计已核实。补充材料仅随草稿保存，不会自动导入或核算。</p>
       <Space wrap>
-        <Button disabled={busy} onClick={() => material.current?.click()}>补充同期数据或原图</Button>
-        <input type="file" hidden ref={material} accept=".csv,.xlsx,.zip,.png,.jpg,.jpeg" onChange={e => {
+        <Button disabled={busy} onClick={() => setPeriods(!periods)}>{periods ? "返回原文核对" : "按期间配对材料"}</Button>
+        {!periods && <Button disabled={busy} onClick={() => material.current?.click()}>补充原图</Button>}
+        <input type="file" hidden ref={material} accept=".png,.jpg,.jpeg" onChange={e => {
           const chosen = e.target.files?.[0];
           if (!chosen) return;
           const data = new FormData();
@@ -104,8 +146,11 @@ export default function ReportReviewDialog({close}: {close: () => void}) {
       <p>来源 {draft.digest.slice(0,12)} · 已确认 {draft.confirmed.length} / {draft.blocks.length}
         {" · "}需人工处理 {draft.blocks.filter(b => b.note).length} · {busy ? "正在保存" : "草稿已保存"}</p>
       <Spin spinning={busy}>
-        <ReadingWorkspace draft={draft} preview={preview} busy={busy} toggle={toggle} notes={notes}
+        {periods && <ReadingPeriods key={draft.id} draft={draft} reports={list} busy={busy} load={load}/>}
+        <div hidden={periods}>
+        <ReadingWorkspace draft={draft} preview={preview} busy={busy || !!conflict} toggle={toggle} notes={notes} decide={decide}
           update={(index,text) => setNotes(old => ({...old,[index]:text}))}/>
+        </div>
       </Spin>
     </>}
   </Modal>;
