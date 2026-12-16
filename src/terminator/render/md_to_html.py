@@ -100,11 +100,31 @@ def _md_table_to_html(lines: list[str], styles: dict | None = None) -> str:
             return group[r][c]
         return None
 
+    # #324：merges 按列给 [(起始行, 跨行数)]，起始单元格挂 rowspan，被覆盖的格不再输出。
+    merge_runs = (styles or {}).get("merges")
+    starts: dict[tuple[int, int], int] = {}
+    covered: set[tuple[int, int]] = set()
+    if isinstance(merge_runs, list):
+        for col_index, runs in enumerate(merge_runs):
+            if not isinstance(runs, list):
+                continue
+            for run in runs:
+                if (isinstance(run, list) and len(run) == 2 and all(type(n) is int for n in run)
+                        and run[1] >= 2 and run[0] >= 0):
+                    starts[(run[0], col_index)] = run[1]
+                    for r in range(run[0] + 1, run[0] + run[1]):
+                        covered.add((r, col_index))
     for row_index, row in enumerate(rows):
-        html_out.append("<tr>" + "".join(
-            _styled_td(c, style_at("bars", row_index, i), style_at("marks", row_index, i), style_at("sparks", row_index, i))
-            for i, c in enumerate(row)
-        ) + "</tr>")
+        cells_html = []
+        for i, c in enumerate(row):
+            if (row_index, i) in covered:
+                continue
+            cell_html = _styled_td(c, style_at("bars", row_index, i), style_at("marks", row_index, i), style_at("sparks", row_index, i))
+            span = starts.get((row_index, i))
+            if span:
+                cell_html = cell_html.replace("<td", f'<td rowspan="{span}"', 1)
+            cells_html.append(cell_html)
+        html_out.append("<tr>" + "".join(cells_html) + "</tr>")
     html_out.append("</tbody></table>")
     return "".join(html_out)
 

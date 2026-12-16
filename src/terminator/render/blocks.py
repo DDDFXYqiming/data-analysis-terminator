@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from typing import Any, Union
 
@@ -44,6 +45,10 @@ class Table(Block):
     widths: tuple[float, ...] = ()
     caption: str = ""
     note: str = ""
+    # #324：按列的合并区段 ((起始行, 跨行数), ...)；空列为空元组。
+    merges: tuple[tuple[tuple[int, int], ...], ...] = ()
+    # #329：按列的锁定列宽（厘米），None 表示自动分配。
+    lock_widths: tuple[float | None, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -210,6 +215,7 @@ def _table_html(block: Table, _html: Any) -> str:
 
 def markdown_to_blocks(text: str) -> list[Block]:
     blocks: list[Block] = []
+    pending_styles: dict[str, Any] = {}
     lines = (text or "").splitlines()
     i = 0
     while i < len(lines):
@@ -251,15 +257,48 @@ def markdown_to_blocks(text: str) -> list[Block]:
                     align=last.align,
                     widths=last.widths,
                     caption=last.caption,
+                    merges=last.merges,
+                    lock_widths=last.lock_widths,
                     note="\n".join(filter(None, (last.note, notes_text))),
                 )
             elif notes_text:
                 blocks.append(Paragraph(text=notes_text, size=8.5))
             continue
 
+        if stripped.startswith("[表格展示]"):
+            # #324/#329：合并区段与列宽锁定的样式指令；Word 侧消费后附到下一张表。
+            try:
+                raw = json.loads(stripped[len("[表格展示]"):].lstrip()) if stripped[len("[表格展示]"):].strip() else {}
+            except (ValueError, RecursionError):
+                raw = {}
+            pending_styles = raw if isinstance(raw, dict) else {}
+            i += 1
+            continue
         if stripped.startswith("|") and i + 1 < len(lines) and _is_sep_row(lines[i + 1]):
             table, i = _parse_table(lines, i)
             if table:
+                if pending_styles:
+                    merges = pending_styles.get("merges")
+                    widths = pending_styles.get("widths")
+                    table = Table(
+                        headers=table.headers,
+                        rows=table.rows,
+                        align=table.align,
+                        widths=table.widths,
+                        caption=table.caption,
+                        note=table.note,
+                        merges=tuple(
+                            tuple((int(r), int(s)) for r, s in runs
+                                  if isinstance(r, int) and isinstance(s, int) and s >= 2)
+                            if isinstance(runs, list) else ()
+                            for runs in (merges if isinstance(merges, list) else [])
+                        ),
+                        lock_widths=tuple(
+                            float(w) if isinstance(w, (int, float)) and not isinstance(w, bool) and w > 0 else None
+                            for w in (widths if isinstance(widths, list) else [])
+                        ),
+                    )
+                    pending_styles = {}
                 blocks.append(table)
             continue
 

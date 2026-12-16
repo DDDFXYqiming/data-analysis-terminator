@@ -9,6 +9,7 @@ from typing import Any
 from terminator.render.renderers_core import _escape_table, _find_metric_result
 from terminator.render.table_cell_marks import cell_mark, mark_legend, mark_rule
 from terminator.render.table_data_bars import bar_cell, bar_range
+from terminator.render.table_merge import merge_spans
 from terminator.render.table_rows import filter_rows, table_cell
 from terminator.render.table_rows import path_value as _value
 from terminator.render.table_sparklines import (
@@ -414,25 +415,54 @@ def _table(data: dict[str, Any], block: dict[str, Any], *, target: str = "markdo
     else:
         cells_with_bars = []
     placeholders = (data.get("_column_placeholders") or {}).get(str(key), {})
+    # #324：勾选「合并相邻同值」的列按从左到右作为分组层级，在最终展示行序上算连续区段。
+    merge_indexes = [i for i, (c, trend) in enumerate(zip(columns, trends)) if c.get("merge") and not trend]
+    spans_by_key = merge_spans(rows, [columns[i]["key"] for i in merge_indexes], get_cell=table_cell) if merge_indexes else {}
+    merges_payload: list[list[list[int]]] = []
+    for i, column in enumerate(columns):
+        if i not in merge_indexes:
+            merges_payload.append([])
+            continue
+        spans = spans_by_key.get(column["key"]) or {}
+        merges_payload.append([[r, s] for r, s in sorted(spans.items())])
+    has_merges = any(merges_payload)
+    lock_widths: list[float | None] = []
+    has_locks = False
+    for column in columns:
+        lock = column.get("width")
+        if isinstance(lock, (int, float)) and not isinstance(lock, bool) and float(lock) > 0:
+            lock_widths.append(round(float(lock), 2))
+            has_locks = True
+        else:
+            lock_widths.append(None)
     lines: list[str] = []
     lines.extend(render_block_title(block, data))
     if not rows or not columns:
         lines.extend([str(block.get("empty_text", "暂无数据。")), ""])
         return lines
-    if html_bars and (has_bars or has_marks or has_trends):
-        styles = {}
-        if has_bars:
-            styles["bars"] = [[cell[0] if cell else None for cell in row] for row in cells_with_bars]
-        if has_marks:
-            styles["marks"] = [[list(cell[:2]) if cell else None for cell in row] for row in marked_cells]
-        if has_trends:
-            styles["sparks"] = [
-                [
-                    spark_points(sequences[i][r], scales[i] if trend["scale"] == "column" else spark_extent([sequences[i][r]]))
-                    if trend else None for i, trend in enumerate(trends)
+    # #324：合并区段与列宽锁定随「表格展示」指令下发给 HTML 与 Word；
+    # 纯文本（markdown）目标不下发，重复显示原值，导出仍是原有明细行数。
+    show_visual = html_bars and (has_bars or has_marks or has_trends)
+    emit_styles = show_visual or (target in ("html", "docx") and (has_merges or has_locks))
+    if emit_styles:
+        styles: dict[str, Any] = {}
+        if show_visual:
+            if has_bars:
+                styles["bars"] = [[cell[0] if cell else None for cell in row] for row in cells_with_bars]
+            if has_marks:
+                styles["marks"] = [[list(cell[:2]) if cell else None for cell in row] for row in marked_cells]
+            if has_trends:
+                styles["sparks"] = [
+                    [
+                        spark_points(sequences[i][r], scales[i] if trend["scale"] == "column" else spark_extent([sequences[i][r]]))
+                        if trend else None for i, trend in enumerate(trends)
+                    ]
+                    for r in range(len(rows))
                 ]
-                for r in range(len(rows))
-            ]
+        if has_merges:
+            styles["merges"] = merges_payload
+        if has_locks:
+            styles["widths"] = lock_widths
         lines.append("[表格展示] " + json.dumps(styles, separators=(",", ":")))
     lines.append("| " + " | ".join(_escape_table(column["key"] if column.get("label") is None else column["label"]) for column in columns) + " |")
     lines.append("| " + " | ".join("---:" if column.get("format") not in (None, "text") else "---" for column in columns) + " |")

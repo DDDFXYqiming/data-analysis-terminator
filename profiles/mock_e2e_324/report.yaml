@@ -1,0 +1,46 @@
+title: 合并与列宽验收（虚构测试）
+outputs:
+  markdown:
+  - chapter: merge
+    filename: e2e_merge.md
+    key: merge_md
+  - chapter: width
+    filename: e2e_width.md
+    key: width_md
+  html:
+  - chapter: null
+    filename: e2e.html
+    key: index
+  docx:
+  - chapter: null
+    filename: e2e.docx
+    key: e2e_docx
+chapters:
+- id: merge
+  number: 1
+  title: 一、合并验收
+  sections:
+  - id: seq
+    title: 1.1 五行序列
+    renderer: table_section
+    metrics: [e2e_seq]
+  - id: filtered
+    title: 1.2 筛掉第二行
+    renderer: table_section
+    metrics: [e2e_seq]
+  - id: break
+    title: 1.3 小计断点
+    renderer: table_section
+    metrics: [e2e_break]
+- id: width
+  number: 2
+  title: 二、列宽验收
+  sections:
+  - id: w6
+    title: 2.1 六列
+    renderer: table_section
+    metrics: [e2e_width]
+  - id: w12
+    title: 2.2 十二列锁定
+    renderer: table_section
+    metrics: [e2e_width12]
