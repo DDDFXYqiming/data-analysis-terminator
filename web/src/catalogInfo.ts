@@ -294,6 +294,7 @@ export const PURPOSE_ALIASES: Record<string, string> = {
   rank_correlation: "Spearman 秩相关",
   within_group_rank: "按组排名",
   pivot_matrix: "行列透视与汇总",
+  explicit_distinct: "字段去重（精确或估算）",
   latest_key_rows: "按业务键保留最新或最早",
   column_quality: "按字段检查数据质量",
   source_key_audit: "检查候选主键",
@@ -416,8 +417,8 @@ export function formModule(schema: ModuleSchema) {
 }
 
 export function sourceRestriction(schema: ModuleSchema, local: boolean) {
-  if (!local && ["source_key_audit","lookup_reconcile","latest_key_rows","column_quality"].includes(schema.name)) return "只支持本地 DuckDB 数据源";
-  if (!local || schema.execution === "portable" || ["result_projection", "rank_movement", "metric_formula", "source_key_audit", "lookup_reconcile", "latest_key_rows", "column_quality"].includes(schema.name)) return "";
+  if (!local && ["source_key_audit","lookup_reconcile","latest_key_rows","column_quality","explicit_distinct"].includes(schema.name)) return "只支持本地 DuckDB 数据源";
+  if (!local || schema.execution === "portable" || ["result_projection", "rank_movement", "metric_formula", "source_key_audit", "lookup_reconcile", "latest_key_rows", "column_quality", "explicit_distinct"].includes(schema.name)) return "";
   return schema.execution === "derived" ? "本地文件需先绑定完整的上游结果" : "需要 Elasticsearch，当前方案使用本地文件";
 }
 
