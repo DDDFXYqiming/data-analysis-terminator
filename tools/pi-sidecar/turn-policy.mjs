@@ -3,7 +3,7 @@ const readProfile = ["list_metrics", "get_metric_definition", "get_report_struct
 const edit = [
   "rename_section", "add_chapter", "add_section", "delete_chapter", "delete_section", "add_block",
   "move_section", "move_block", "duplicate_block", "update_block", "set_metric_short",
-  "set_table_columns_short", "propose_ledger", "request_operation",
+  "set_table_columns_short", "select_ledger_columns", "propose_ledger", "request_operation",
 ];
 
 export const registeredTools = [...catalog, ...readProfile, ...edit, "preview_profile_plan", "extend_profile_plan"];
