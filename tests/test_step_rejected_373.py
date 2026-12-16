@@ -48,9 +48,9 @@ def test_end_event_checks_rejected_flag():
 def test_rejected_reason_is_surfaced():
     """失败要带上工具给的原因 —— 只说「失败」等于让用户去猜。"""
     src = _src()
-    idx = src.index('event.type === "tool_execution_end"')
-    chunk = src[idx: idx + 2600]
-    assert "stepError" in chunk
+    start = src.index('event.type === "tool_execution_end"')
+    chunk = src[start:src.index("const ame =", start)]
+    assert "...(reason ? { stepError: reason } : {})" in chunk
 
 
 # --------------------------------------------------------------- 拒绝要标
