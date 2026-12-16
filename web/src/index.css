@@ -38,6 +38,29 @@ body {
   color: var(--ink);
   -webkit-font-smoothing: antialiased;
   font-variant-numeric: tabular-nums;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+::selection {
+  background: #d9dcf0;
+  color: var(--ink-deep);
+}
+
+input,
+textarea,
+[contenteditable="true"],
+.report-sheet .block-card,
+.chat-markdown,
+.chat-user-text,
+.artifact-markdown {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.report-sheet .block-card :is(.block-tag, .block-tools, button) {
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 /* Firefox */
@@ -240,7 +263,7 @@ body {
   background: var(--selection);
 }
 
-.app-header .toolbar-btn.ant-btn:focus-visible {
+:root[data-focus-modality="keyboard"] .app-header .toolbar-btn.ant-btn:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
@@ -684,12 +707,12 @@ body {
   user-select: none;
 }
 
-.sort-handle:hover, .sort-handle:focus-visible {
+.sort-handle:hover, :root[data-focus-modality="keyboard"] .sort-handle:focus-visible {
   color: var(--primary);
   background: var(--primary-soft);
 }
 
-.sort-handle:focus-visible {
+:root[data-focus-modality="keyboard"] .sort-handle:focus-visible {
   outline: 2px solid var(--primary);
 }
 
@@ -1475,7 +1498,7 @@ body {
   text-align: left;
 }
 .ins-group-toggle:hover { color: var(--ink-secondary); }
-.ins-group-toggle:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 3px; }
+:root[data-focus-modality="keyboard"] .ins-group-toggle:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 3px; }
 .ins-group-caret {
   width: 10px;
   font-size: 10px;
@@ -2694,7 +2717,7 @@ body {
 .add-form .new-profile-modes .new-profile-mode:active { background: var(--surface-sunken); }
 .add-form .new-profile-modes .new-profile-mode.on { background: var(--selection, var(--primary-soft)); }
 .new-profile-mode input:focus-visible { outline: none; }
-.new-profile-mode:has(:focus-visible) {
+:root[data-focus-modality="keyboard"] .new-profile-mode:has(:focus-visible) {
   outline: 2px solid var(--focus, var(--primary));
   outline-offset: 2px;
 }
@@ -3075,19 +3098,19 @@ body {
 .ant-btn-default { border-radius: 4.8px; }
 
 /* 使用独立焦点环，露出 2px 浅底间隔。组合输入只在最外层画一圈。 */
-:root .ant-btn:not(:disabled):focus-visible,
-:root .ant-modal-close:focus-visible,
-.ant-input-outlined:focus-visible,
-.ant-input-affix-wrapper:has(input:focus-visible),
-.ant-input-number:has(input:focus-visible),
-.ant-select:has(input:focus-visible),
-.ant-upload-drag:has(.ant-upload-btn:focus-visible),
-:where(.app-shell, .ant-modal) :is(button:not(.ant-btn), select, summary):focus-visible {
+:root[data-focus-modality="keyboard"] .ant-btn:not(:disabled):focus-visible,
+:root[data-focus-modality="keyboard"] .ant-modal-close:focus-visible,
+:root[data-focus-modality="keyboard"] .ant-input-outlined:focus-visible,
+:root[data-focus-modality="keyboard"] .ant-input-affix-wrapper:has(input:focus-visible),
+:root[data-focus-modality="keyboard"] .ant-input-number:has(input:focus-visible),
+:root[data-focus-modality="keyboard"] .ant-select:has(input:focus-visible),
+:root[data-focus-modality="keyboard"] .ant-upload-drag:has(.ant-upload-btn:focus-visible),
+:root[data-focus-modality="keyboard"] :where(.app-shell, .ant-modal) :is(button:not(.ant-btn), select, summary):focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 
-:root .data-source-menu .ant-dropdown-menu-item:focus-visible {
+:root[data-focus-modality="keyboard"] .data-source-menu .ant-dropdown-menu-item:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
@@ -4090,7 +4113,7 @@ body {
 }
 
 .ins-no-block-item:hover,
-.ins-no-block-item:focus-visible {
+:root[data-focus-modality="keyboard"] .ins-no-block-item:focus-visible {
   border-color: var(--hairline);
   color: var(--ink);
 }
@@ -5158,7 +5181,7 @@ body {
 /* 悬停 / 聚焦：淡灰，整块 8px 绘制区由轮廓逐步收成中央约 2.7px，再向两端收为 0。
  * 透明度同步由 11 档连续过渡到透明，边缘用亚像素抗锯齿；不换主题色，不铺底。 */
 .pane-splitter:hover::before,
-.pane-splitter:focus-visible::before {
+:root[data-focus-modality="keyboard"] .pane-splitter:focus-visible::before {
   width: 8px;
   left: 0;
   background: var(--ink-tertiary, #868a97);
@@ -5752,11 +5775,11 @@ body {
   color: var(--ink);
 }
 .catalog-quote-button.ant-btn:hover,
-.catalog-quote-button.ant-btn:focus-visible {
+:root[data-focus-modality="keyboard"] .catalog-quote-button.ant-btn:focus-visible {
   border-color: var(--primary);
   color: var(--primary);
 }
-.catalog-quote-button.ant-btn:focus-visible {
+:root[data-focus-modality="keyboard"] .catalog-quote-button.ant-btn:focus-visible {
   box-shadow: 0 0 0 2px var(--primary-soft);
 }
 /* #173 展开态：用途段、输出示意，参数与依赖收起 */
@@ -6162,7 +6185,7 @@ body {
 .import-method-option.is-selected .import-method-label { font-weight: 600; }
 .import-method-label input { accent-color: var(--primary); }
 .import-method-label input:focus-visible { outline: none; }
-.import-method-option:has(:focus-visible) {
+:root[data-focus-modality="keyboard"] .import-method-option:has(:focus-visible) {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
@@ -6312,7 +6335,7 @@ body {
 }
 
 .block-row-splitter:hover::after,
-.block-row-splitter:focus-visible::after {
+:root[data-focus-modality="keyboard"] .block-row-splitter:focus-visible::after {
   width: 3px;
   left: 2px;
   border-radius: 2px;

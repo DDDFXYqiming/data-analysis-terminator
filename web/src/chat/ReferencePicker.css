@@ -81,7 +81,7 @@
 
 .scope-list button:hover { background: var(--surface-sunken); }
 .scope-list button[aria-selected="true"] { background: var(--selection); }
-.scope-list button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+:root[data-focus-modality="keyboard"] .scope-list button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .scope-list button > span:first-child { min-width: 0; overflow-wrap: anywhere; }
 .scope-list strong { font-weight: 500; display: block; }
 .scope-list button[aria-selected="true"] strong { font-weight: 600; }
