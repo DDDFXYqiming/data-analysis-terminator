@@ -61,6 +61,7 @@ import { SequenceChart } from "./SequenceChart";
 import { HierarchyChart } from "./HierarchyChart";
 import { MixedChart } from "./MixedChart";
 import { DistributionChart } from "./DistributionChart";
+import { StateGrid } from "./StateGrid";
 import { donutShares, shareNum, stackShares } from "../shareCharts";
 import { bubbleDiameter, pairedPoints, type Point } from "../pairedPoints";
 import "./ShareChart.css";
@@ -752,6 +753,7 @@ function ChartBlock({
       </div>
     );
   }
+  if (["calendar", "cohort"].includes(String(cfg.chart_type))) return <StateGrid block={block} />;
   if (["histogram", "boxplot"].includes(String(cfg.chart_type))) return <DistributionChart block={block}
     primary={theme?.primary_color} chart={option => <DataChart option={option} block={block} />} />;
   if (["combo", "pareto"].includes(String(cfg.chart_type))) return <MixedChart block={block}

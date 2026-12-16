@@ -85,3 +85,9 @@ test("并排子块也按当前类型和指标保存，排除运行时取数结�
   const row = savedBlockShape({ type: "row", metric: "", config: { blocks: [stale, { type: "text", text: "ok" }], ratios: [2, 1] } });
   assert.deepEqual(row, { type: "row", blocks: [{ type: "chart", metric: "loans" }, { type: "text", text: "ok" }], ratios: [2, 1] });
 });
+
+test("日历已指定完整范围时，真实空结果仍可显示缺记录",()=>{
+  const block={type:"chart",data:{rows:[]},config:{rows:"rows",chart_type:"calendar",cal_from:"2024-02-01",cal_to:"2024-03-01"}};
+  assert.equal(chartAvailability(block).calendar.enabled,true);
+  assert.equal(chartAvailability({...block,config:{...block.config,cal_to:""}}).calendar.enabled,false);
+});
