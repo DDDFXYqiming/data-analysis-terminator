@@ -1,6 +1,6 @@
 # DAT 报告服务接入规范
 
-**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.28　｜　适用版本 v1.6.175　｜　2026-12-16　｜　[下载 Word 版](integration.docx)
+**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.29　｜　适用版本 v1.6.176　｜　2026-12-16　｜　[下载 Word 版](integration.docx)
 
 ## 文档变更记录
 
@@ -35,6 +35,7 @@
 | 27 | 增加工作台轻量字段和指标接口，共 53 个 HTTP 操作 | V1.26 | 2026-12-16 | DAT 项目组 |
 | 28 | 补充表下来源、统计期、筛选口径、补充说明与列注，不新增 HTTP 操作 | V1.27 | 2026-12-16 | DAT 项目组 |
 | 29 | 补充 AI 工具阶段、台账草稿快照、回执范围与短引用校验，不新增 HTTP 操作 | V1.28 | 2026-12-16 | DAT 项目组 |
+| 30 | 新增本地文件分析、数据版本与通用聚合参数，沿用原有 HTTP 操作 | V1.29 | 2026-12-16 | DAT 项目组 |
 
 **目录**　[1 概述](#1-概述) · [2 接入流程](#2-接入流程) · [3 报告交付](#3-报告交付) · [4 数据和档案](#4-数据和档案) · [5 指标和台账](#5-指标和台账) · [6 对话](#6-对话) · [7 运维接口](#7-运维接口) · [8 异常处理与验收](#8-异常处理与验收)
 
@@ -111,6 +112,8 @@ sequenceDiagram
 
 探查接口只读表头和样例，建档接口只写配置。建档后按 4.4 导入单表或 ZIP，核对成功和失败行数，再用 `mock=false` 预览并确认数据来源。若部署方已通过命令行导入，避免重复上传。只看版式可用 `mock=true` 预览，提交报告任务时没有同名开关。
 
+图 2 以 ES 为例。如需在本机处理文件，建档时显式传 `engine="duckdb"`，再按同一流程导入。无需配置 ES 或模型。服务端管理数据集，不接收客户端指定的数据库文件路径。
+
 ## 3 报告交付
 
 ### 3.1 提交报告任务
@@ -170,7 +173,7 @@ curl -sS "$BASE/api/reports/jobs/$JOB"
 | — | error | string 或 null | 任务失败时的原因 | `null` |
 | — | createdAt | number | 提交时间，Unix 秒 | `1797054900.0` |
 | — | finishedAt | number 或 null | 任务结束时间，Unix 秒。尚未结束时为空 | `1797054914.7184336` |
-| — | stale | boolean | 仅对已完成任务判断。文件缺失或配置与提交时的快照不同则为真，不判断索引更新 | `false` |
+| — | stale | boolean | 已完成任务的文件缺失、配置或本地版本有变化时为真。不判断 ES 索引更新 | `false` |
 | — | staleReason | string 或 null | 过期原因 | `null` |
 | — | outputs | object[] | 实际产物列表，可能为空 | 见 3.3 |
 | outputs[] | name | string | 下载时使用此值，重名文件可能带前缀 | `index.html` |
@@ -189,7 +192,7 @@ curl -sS "$BASE/api/reports/jobs/$JOB"
 }
 ```
 
-**交付判断**　确认 `status=done`、`stale=false` 且 `outputs` 含目标文件。当前任务对象没有独立的 `mock` 字段。ES 不可达时仍可用模拟数据产生成品，须检查 `logs` 和数据来源。仅允许真实数据的系统若无法确认来源，应暂停发送。
+**交付判断**　确认 `status=done`、`stale=false` 且 `outputs` 含目标文件。当前任务对象没有独立的 `mock` 字段。传统 ES 方案在 ES 不可达时仍可用模拟数据产生成品，须检查 `logs` 和数据来源。仅允许真实数据的系统若无法确认来源，应暂停发送。
 
 ### 3.3 找回最近成品
 
@@ -251,6 +254,8 @@ curl -fS "$BASE/api/reports/jobs/$JOB/files/index.html" -o report.html
 表格块可在 `config` 中设置 `source_note`、`period_note`、`filter_note` 和 `note`，分别表示来源显示名、统计期、筛选摘要和补充说明。列注取 `columns[].note`，再按当前可见列名匹配 `columnNotes`。未显式配置统计期时，可从本次结果顶层或 `payload` 的 `period`、`month`、`report_period` 或 `period_min`/`period_max` 安全标量中取值。来源只采用结果声明的公开名称，不读取路径、凭据或内部查询。隐藏列后其列注不再输出，表下注释只在表格末尾出现一次。
 
 结构模式下 `mock=false` 仍可能看到 `sample=true` 的版式示意，须明确标注。禁止将示意值或运行时标记写回配置。计算预览跳过 `REQUIRES_LLM` 指标及其下游，缺失值不得补零。单指标试跑见 5.1。
+
+本地文件和通用分析的真实取数失败时返回错误，不自动改用示例。预览响应可带 `dataset` 和 `sourceRevision`。缓存按档案、数据集标识、版本和配置校验值隔离。结构预览不计算，切回真实来源时只复用仍兼容的结果。发生 409 时先重新读取。
 
 ### 3.6 从磁盘找回历史报告
 
@@ -325,9 +330,12 @@ curl -fsSG "$H/report_20261212_090000/files" \
 
 在运行确认时加 `includeStats=true`（默认关闭），按档案月份过滤后统计 `matchedRows`。无法计数时返回 `null`，不能当作零条。`estimatedSeconds` 取本进程同档案最近至多五次非模拟成功运行耗时的中位数，`timingSamples` 为样本数。无样本时耗时为空。单个指标另设筛选时，以实际结果为准。
 
+`engine=duckdb` 时 `reachable` 为真，`indexExists` 表示已有本地数据版本。档案详情、预检和数据源检查中的 `dataset` 返回 `datasetId`、`version`、`rowCount`、`createdAt`、`writable` 和最近五个版本 `versions`。版本号 0 表示尚未导入。正式任务读取提交时确认的版本。
+
 | 返回字段 | 类型 | 使用说明 |
 |---|---|---|
 | profile、index | string | 本次检查的档案和配置中的索引名 |
+| engine、dataset | string、object，可省略 | duckdb 使用本地数据集，elasticsearch 使用索引。版本字段见下文 |
 | reachable、indexExists | boolean，后者可为 null | 前者表示服务地址可达。后者为 false 表示索引不存在，为 null 表示未检查或未能确认，请核对权限和连接 |
 | reportPeriod | string | 标题含 `{report_period}` 时按日期边界估算。空字符串表示未取得估值，以成品为准 |
 | requiredFields、missingFields、typesDeclared | string[]、string[]、boolean | 必填列、类型声明中缺失的必填列、是否声明了类型。未声明时不能凭空列表判定文件完整 |
@@ -381,7 +389,7 @@ curl -F 'file=@sales.csv' "$BASE/api/data/inspect"
 
 ### 4.2 创建或复制档案
 
-**请求信息**　`POST /api/profiles`。未提供设计方案时，字段池默认按第一个可展示的字符串列分组，没有合适列时统计总条数。复制时只传 `from`、新名称和可选的 `title`。未知顶层字段返回 422。
+**请求信息**　`POST /api/profiles`。省略引擎、向导和设计时，字段池默认按第一个可展示的字符串列分组，没有合适列时统计总条数。复制时只传 `from`、新名称和可选的 `title`。未知顶层字段返回 422。
 
 | 父元素 | 元素名称 | 类型 | 必选 | 参数说明 | 示例 |
 |---|---|---|---|---|---|
@@ -394,6 +402,8 @@ curl -F 'file=@sales.csv' "$BASE/api/data/inspect"
 | fields[] | role | string | N | `display` 展示（默认）或 `calculate` 计算 | `display` |
 | fields[] | alias | string | N | 来源表头，留空时采用字段名。表头不得重复 | `区域` |
 | — | group_field | string | N | 仅自动建档时指定，须为 display 用途的 string 或 keyword 列 | `region` |
+| — | engine | string | N | 本地 duckdb 或 elasticsearch。省略且未传 analysis 时沿用旧 ES 行为 | duckdb |
+| — | analysis | object | N | 按字段生成通用指标、图表和台账。与完整设计、复制互斥 | 见下文 |
 | — | metrics | object[] | N | 按方案建档时与以下两项一起提交 | 见 4.2.1 |
 | — | chapters | object[] | N | 章节、小节、渲染器和指标引用 | 见 4.2.1 |
 | — | sections | object | N | 以小节 id 为键的内容块配置 | 见 4.2.1 |
@@ -407,7 +417,11 @@ curl -F 'file=@sales.csv' "$BASE/api/data/inspect"
 }
 ```
 
-**响应示例**　`{"ok":true,"name":"demo_sales_01","from":null}`。同名技术标识返回 409。复制档案后检查目标索引配置，复制操作不会另建数据副本。
+**响应示例**　`{"ok":true,"name":"demo_sales_01","from":null}`。同名技术标识返回 409。复制本地档案会分配新的空数据集。复制 ES 档案保留原索引配置。
+
+在上例的请求对象中加上 `"engine":"duckdb","analysis":{"amount_field":"orders","amount_label":"订单合计","unit":"单"}` 即可按地区汇总。`analysis` 必须配合字段池使用。只传向导时默认为本地。可指定去重列 `distinct_field`、列名 `distinct_label`、时间列 `time_field`、分组显示名 `group_label`、`filters` 和 `timezone`（默认 `+08:00`）。
+
+可选 `identity_fields` 是明细行唯一键。订单有多行商品时，请使用明细编号或组合键。档案绑定由服务端分配，保存配置或 AI 提案不能改变绑定。新建本地方案需提供字段，支持使用通用指标的完整设计。
 
 #### 4.2.1 预检并按方案建档
 
@@ -456,13 +470,17 @@ curl -F 'file=@sales.csv' "$BASE/api/data/inspect"
 
 **整段写入**　仅改标题或分组应使用专用接口。通用写入会整体覆盖提交的分段，只传 `report.title` 会丢失同段中的章节和输出配置。
 
-### 4.4 将数据写入档案索引
+### 4.4 导入档案数据
 
 **请求信息**　`POST /api/profiles/{name}/import`。路径参数 `name` 取 4.2 返回的技术标识。以 `multipart/form-data` 提交必填文件字段 `file`。文件不能为空。单个 Excel 工作簿或 UTF-8 CSV（可带 BOM）上限 100 MiB。ZIP 上限 256 MiB，包内最多 1,000 个条目，解压后合计不超过 512 MiB；XLSX 内部解压合计上限 2 GiB。
 
+本地默认追加。`recreate=true` 时新版本只保留本批明细。先调用 4.6 表头预检，核对 `rowCount`（本批行数）和 `dataset`（已发布的版本）。数据集同一时刻只允许一个写入者。重复追加相同批次、行标识冲突、类型转换或写入失败均保留上次有效版本。未设置行标识时，不能识别部分重叠的批次。
+
+成功时 `dataset` 含 `datasetId`、`version`、`createdAt`、`imported`、`rowCount` 和 `mode`（`initial`、`append` 或 `replace`）。导入后按新版本取数。其他方案引用已有数据集时只读。以下索引备份及重建说明只适用于 ES。
+
 **ZIP 对齐**　按包内路径排序，用首张有效表的列名作基准。子目录内的 XLSX 和 UTF-8 CSV 同样参与合并。表头会解码 XML 数字实体，按唯一字段名或档案别名对齐，不按位置猜测。缺列留空，多列丢弃；无交集、无法读取和非表格条目列明原因后跳过。加密包、重复表路径或没有有效表会被拒绝。
 
-**重复记录**　ZIP 内配置了 `identity_fields` 且键值完整时，同键的后行更新前行；缺键时仍按行内容区分并保留重复行。成功写入行数不等于索引净增量。重建只会保留本次写入的记录，务必先检查跳过和缺列清单。
+**重复记录**　ES 导入的 ZIP 内配置了 `identity_fields` 且键值完整时，同键的后行更新前行；缺键时仍按行内容区分并保留重复行。成功写入行数不等于索引净增量。重建只会保留本次写入的记录，务必先检查跳过和缺列清单。
 
 ```bash
 curl -fsS -F 'file=@sales.xlsx' \
@@ -473,14 +491,15 @@ curl -fsS -F 'file=@sales.xlsx' \
 
 **导出备份**　`GET /api/profiles/{name}/backup`。暂停写入后再导出。服务先核对同一次查询的记录总数，再返回 UTF-8 JSONL 文件。每行含 `_id` 和 `_source`，不含索引映射。核对文件行数与响应头 `X-Backup-Records` 一致。空索引返回零行，档案或索引不存在返回 404，无法完整导出返回 503。下载中断或行数不符时，请重新导出，暂勿重建。
 
-**重建风险**　查询参数 `recreate` 默认 `false`。普通导入按文档 ID 更新，同一文件原样重试可复用 ID。没有业务主键时，内容变化可能新增记录。传 `true` 会整份替换，请先备份并暂停对同一索引的其他写入。重建先写临时索引，零成功或有拒写行时放弃替换。转换提示仍需单独核对。
+**重建风险**　查询参数 `recreate` 默认 `false`。ES 普通导入按文档 ID 更新，同一文件原样重试可复用 ID。没有业务主键时，内容变化可能新增记录。传 `true` 会整份替换，请先备份并暂停对同一索引的其他写入。重建先写临时索引，零成功或有拒写行时放弃替换。转换提示仍需单独核对。
 
 | 返回字段 | 类型 | 核对方法 |
 |---|---|---|
 | ok | boolean | 调用是否完成，仍需检查失败行数 |
-| filename、index | string | 原始文件名和实际写入的索引名 |
+| filename、index | string | 原始文件名和写入的索引名。本地的 index 为空字符串 |
 | total、success、failed | integer | 总行数、成功行数、失败行数。确认与预期相符再运行报告 |
 | recreated | boolean | 请求是否启用了重建选项 |
+| dataset | object，可省略 | 本地导入返回本次启用的版本。imported 是写入行数，rowCount 是当前总行数 |
 | conversionIssues | object 或 null，可省略 | 读取 total、examples 和 message，核对无法转换的值。即使 failed 为 0，仍可能存在空值 |
 | fieldsRecognized | string[]，可省略 | 空字段池按本次映射和表头回填的字段名。空数组表示未回填，请按需核对数据结构 |
 | archive | object，可省略 | ZIP 合并清单见 4.6。updated 为包内同键更新行数；有拒写行时不统计更新，请先核对索引 |
@@ -550,6 +569,12 @@ curl -fsS -F 'file=@sales.xlsx' \
 
 `GET /api/modules` 无参数。响应 `modules[]` 中的 `name` 是模块名，`params[]` 描述参数（`key`、`type`、`desc`、`required`），`requires_llm` 表示模块是否标记为需要模型。指标 ID 标识档案中的一次配置。
 
+`execution` 说明执行条件。`portable` 为通用计算，`derived` 可复用满足条件的上游结果，`elasticsearch` 需要 ES。支持范围由服务端按当前档案核对。引擎不兼容、字段缺失、分页未完成时显示原因，勿自动换源。
+
+试跑 `aggregate` 的 `metric` 示例为 `{"id":"sales","module":"aggregate","dimensions":[{"key":"area","field":"region"}],"measures":[{"key":"n","op":"sum","field":"orders","precision":2}]}`。维度可设 `grain`，支持日、周、月、季、年。`count` 不带字段统计行数，带字段统计非空数。`sum`、`avg` 按有效数值计算，`distinct` 精确去重。
+
+`dataset` 仅接受 `current`。`filters` 与档案允许范围取交集，`period` 含起点、排除终点。先按 `sort` 排序再应用 `limit`。`data.items` 为结果行，`total` 为命中行数，`groups` 为截断前组数。核对 `columns`、`units`、`precision`、`sampleCounts`、`engine` 和 `version`。`complete=false` 或 `approximate=true` 时不能用作完整派生输入。
+
 `output_shape`（string）说明如何解读 `output_fields`（string[]）。`declared` 表示已声明输出字段，`dynamic` 表示部分或全部字段由参数决定，`undeclared` 表示尚未声明。即使字段列表为空，也不能据此认定模块没有输出。
 
 `upstream_inputs`（string[]）列出模块需要的上游输入名。比如 `facts` 对应档案 `inputs` 中的别名，实际指标 ID 要从该映射读取。返回 `checks[].source` 时逐项读取检查配置中的 `source`。
@@ -604,13 +629,16 @@ curl -fsS -F 'file=@sales.xlsx' \
 
 ### 5.2 向已有档案新增指标
 
-**请求信息**　`POST /api/profiles/{name}/metrics`。路径 `name` 必填。先在模块目录确认参数，再按 5.1 试跑。创建时把模块参数放进 `params`。本操作只追加指标定义，不自动生成正文块。
+**请求信息**　`POST /api/profiles/{name}/metrics`。路径 `name` 必填。先在模块目录确认参数，再按 5.1 试跑。传统模块创建时把参数放进 `params`。本操作只追加指标定义，不自动生成正文块。
+
+创建通用指标时保留顶层 `id` 与 `module`，将 5.1 试跑示例中的 `dimensions`、`measures` 等统计参数放入 `analysis`。不要传入 SQL、ES 查询或外部数据源标识。
 
 | 父元素 | 元素名称 | 类型 | 必选 | 参数说明 | 示例 |
 |---|---|---|---|---|---|
 | — | id | string | Y | 档案内唯一，匹配 `^[a-z_][a-z0-9_-]{1,48}$` | `orders_by_region` |
 | — | module | string | Y | 模块目录中的名称 | `terms_distribution` |
 | — | params | object | N | 默认 `{}`，仅接收声明过的参数，值为字符串、数字、布尔值或其一维数组 | 见下例 |
+| — | analysis | object | 通用聚合必填 | aggregate 的统计定义。与旧版 params 互斥 | 见 5.1 |
 | params | field | string | 条件必填 | 模块声明 `field` 时须填写。已配置字段池时选用池内字段 | `region` |
 | params | size | integer | N | 本例限制最多返回的分组数 | `10` |
 
