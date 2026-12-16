@@ -2019,6 +2019,8 @@ export interface components {
             references?: {
                 [key: string]: string;
             };
+            /** Summary Roles */
+            summary_roles?: string[];
         };
         /**
          * ChapterModel
