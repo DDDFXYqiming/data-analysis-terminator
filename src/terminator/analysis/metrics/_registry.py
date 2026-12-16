@@ -169,6 +169,11 @@ def _discover_modules() -> dict[str, Any]:
 
     for scoped in (ScopeShare(), ObjectConversion()):
         modules[scoped.module] = scoped
+    from terminator.analysis.metrics.standalone.formulas import MetricFormula, RowCalculation
+
+    for f in (MetricFormula(), RowCalculation("row_formula"), RowCalculation("case_calculation")):
+        modules[f.module] = f
+
     return modules
 
 

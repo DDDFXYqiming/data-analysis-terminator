@@ -153,6 +153,9 @@ _OUTPUT_FIELDS: dict[str, list[str]] = {
     "calendar_comparison": ["rows", "calendarSeries", "labels", "status", "scope", "total", "observations", "excluded_missing_time", "timezone", "reason"],
     "calendar_accumulation": ["rows", "calendarSeries", "labels", "status", "scope", "total", "observations", "excluded_missing_time", "timezone", "reason"],
     "calendar_rolling": ["rows", "calendarSeries", "labels", "status", "scope", "total", "observations", "excluded_missing_time", "timezone", "reason"],
+    "metric_formula": ["scopeSeries", "labels", "scope", "value", "shown", "reason", "status", "rows", "referenced"],
+    "row_formula": ["scopeSeries", "labels", "scope", "rows", "groupRows", "branchRows", "status", "total", "valid", "excluded"],
+    "case_calculation": ["scopeSeries", "labels", "scope", "rows", "groupRows", "branchRows", "status", "total", "valid", "excluded"],
     "scope_share": ["scopeSeries", "labels", "scope", "rows", "status", "reason", "allTotal", "selectedTotal", "groups", "listed"],
     "object_conversion": ["scopeSeries", "labels", "scope", "rows", "status", "reason", "baseObjects", "convertedObjects", "rate", "onlyConversion", "excluded"],
     "pivot_matrix": ["rows", "transposed", "pivotSeries", "pivotAxes", "pivotLabels", "pivotLimits", "status", "scope",
@@ -315,7 +318,7 @@ _DYNAMIC_OUTPUT_MODULES = frozenset({
 
 def get_output_fields(name: str) -> list[str] | None:
     if name == "aggregate":
-        return ["id", "items", "total", "groups", "columns", "complete", "approximate", "sampleCounts",
+        return ["id", "items", "values", "total", "groups", "columns", "complete", "approximate", "sampleCounts",
                 "dimensions", "measures", "units", "precision", "labels", "engine", "version", "timezone", "filtered",
                 "groupCoverage", "fullMeasureTotals"]
     fields = _OUTPUT_FIELDS.get(name)
@@ -535,7 +538,9 @@ def run_metric_preview(
     target = plan.metrics[0]
     mid = target["id"]
     ctx["preview_metric_id"] = mid
-    if not local(plan.data) and not target.get("inputs") and not hasattr(metric_module(target["module"]), "build_analysis"):
+    module = metric_module(target["module"])
+    if (not local(plan.data) and not target.get("inputs") and not hasattr(module, "build_analysis")
+            and not getattr(module, "CONSTANT_EXPRESSION", False)):
         definition = MetricDefinition(
             id=mid, module=target["module"], inputs={},
             params={k: v for k, v in target.items() if k not in ("id", "module", "inputs")},

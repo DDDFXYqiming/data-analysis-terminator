@@ -43,6 +43,7 @@ function paramProblem(param: Param, value: unknown): string {
 }
 import { TrialResultView } from "./TrialResultView";
 import { ProjectionFields } from "./ProjectionFields";
+import { CalculationFields, calculationDefinition } from "./CalculationFields";
 import { HintIcon } from "./HintIcon";
 
 const optionNames: Record<string, string> = {
@@ -236,14 +237,15 @@ export default function MetricCreator({
   const movement = moduleName === "rank_movement";
   const ranks = movement ? Object.entries(definitions).filter(([key, item]) => key !== id && item.module === "within_group_rank") : [];
   const chosenRanks = ranks.map(([key]) => key);
-  const inputs: Record<string, string> | undefined = projection && typeof draft.source_id === "string" && draft.source_id ? {source:draft.source_id}
+  const calc = ["metric_formula","row_formula","case_calculation"].includes(moduleName) ? calculationDefinition(moduleName,draft) : null;
+  const inputs: Record<string, string> | undefined = calc ? calc.inputs : projection && typeof draft.source_id === "string" && draft.source_id ? {source:draft.source_id}
     : movement && typeof draft.current_id === "string" && typeof draft.previous_id === "string" && draft.current_id !== draft.previous_id
       && chosenRanks.includes(draft.current_id) && chosenRanks.includes(draft.previous_id)
       ? {current:draft.current_id,previous:draft.previous_id} : undefined;
-  const params = portable ? aggregateParams(poolFields, draft) : schema ? cleanParams(schema, draft) : {};
+  const params = calc ? calc.params : portable ? aggregateParams(poolFields, draft) : schema ? cleanParams(schema, draft) : {};
   const missing = schema?.params.filter((param) => requiredParam(param) && !(param.key in params)) ?? [];
   const paramErrors = schema?.params.filter((param) => paramProblem(param, draft[param.key])) ?? [];
-  const canTrial = !!schema && !busy && !missing.length && !paramErrors.length && (!(projection || movement) || !!inputs);
+  const canTrial = !!schema && !busy && !missing.length && !paramErrors.length && (!(projection || movement) || !!inputs) && (!calc || !!calc.ok);
   const canSave = canTrial && !!id && !idError;
 
   const changeParams = (next: Draft) => {
@@ -451,7 +453,8 @@ export default function MetricCreator({
             </label>)}
             {!ranks.length && <p className="metric-note">先分别保存两期的「按组排名」指标。</p>}
           </fieldset>}
-          {projection ? <ProjectionFields profile={profile} local={local} defs={definitions} modules={modules}
+          {calc ? <CalculationFields mode={moduleName} draft={draft} change={changeParams} defs={definitions}
+            modules={modules} fields={poolFields} owner={id} busy={!!busy} local={local} /> : projection ? <ProjectionFields profile={profile} local={local} defs={definitions} modules={modules}
             ownerId={id} saved={draft} busy={!!busy} onChange={next=>changeParams(next)} /> : portable ? (
             <AggregateFields fields={poolFields} draft={draft} change={changeParams} disabled={!!busy} />
           ) : schema?.params.length ? (() => {

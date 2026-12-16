@@ -5,7 +5,7 @@ from math import isfinite
 
 from ..result_contract import describe, names
 
-ROW_SETS = frozenset({"rows","items","buckets","points","detail_rows","summary_rows","series_rows"})
+ROW_SETS = frozenset({"rows","items","buckets","points","detail_rows","summary_rows","series_rows","groupRows","branchRows"})
 
 
 class Module:

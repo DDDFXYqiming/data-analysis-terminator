@@ -13,6 +13,13 @@ from terminator.logger import get_logger
 logger = get_logger()
 
 
+def build_analysis(module: Any, definition: Any, context: dict[str, Any]):
+    """Build the same portable plan for execution and profile preflight."""
+    if getattr(module, "ANALYSIS_NEEDS_CONTEXT", False):
+        return module.build_analysis(definition, context)
+    return module.build_analysis(definition)
+
+
 def execution_kind(name: str, module: Any) -> str:
     if callable(getattr(module, "build_analysis", None)):
         return "portable"
@@ -21,7 +28,7 @@ def execution_kind(name: str, module: Any) -> str:
 
 def local_support(name: str, inputs: dict | None, module: Any) -> None:
     kind = execution_kind(name, module)
-    if kind == "portable" or kind == "derived" and inputs:
+    if kind == "portable" or kind == "derived" and (inputs or getattr(module, "CONSTANT_EXPRESSION", False)):
         return
     if kind == "derived":
         raise ValueError(f"模块「{name}」需要指定上游结果，当前方案使用本地文件。请先配置上游指标")

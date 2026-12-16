@@ -47,10 +47,7 @@ def _request(definition: MetricDefinition, context: dict[str, Any]) -> _Request:
     if is_local:
         runtime.local_support(definition.module, definition.inputs, module)
     if hasattr(module, "build_analysis"):
-        if getattr(module, "ANALYSIS_NEEDS_CONTEXT", False):
-            spec = module.build_analysis(definition, metric_context)
-        else:
-            spec = module.build_analysis(definition)
+        spec = runtime.build_analysis(module, definition, metric_context)
         if spec is not None:
             query = bind(spec, context, preserve_measure_values=getattr(module, "EXACT_RESULT_VALUES", False))
             return _Request(definition, module, metric_context, None, False, False, query)

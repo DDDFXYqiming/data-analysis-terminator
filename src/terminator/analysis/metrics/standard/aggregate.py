@@ -31,4 +31,7 @@ class Module:
         return None
 
     def normalize(self, definition: MetricDefinition, response: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
+        items = response.get("items")
+        if response.get("dimensions") == [] and isinstance(items, list) and len(items) == 1:
+            return {**response, "values": dict(items[0])}
         return response

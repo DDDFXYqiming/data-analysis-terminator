@@ -45,6 +45,17 @@ def describe(module, params=None, result=None):
                    "buckets": {**buckets, "key": column("integer", "ms", group=True), "key_as_string": column("string")}}
     elif module == "filters":
         status = "dynamic"
+    elif module == "metric_formula":
+        scalars["value"] = column("number",nullable=True)
+        rowsets["rows"] = {"expression":column("string"),"shown":column("scalar",nullable=True),"state":column("string")}
+    elif module in {"row_formula", "case_calculation"}:
+        value = column("string" if module=="case_calculation" and (params or {}).get("case_kind","text")=="text" else "number",nullable=True)
+        scalars = {"total":column("number",nullable=True),"valid":count,"excluded":count}
+        rowsets["rows"] = {"key":column("scalar",nullable=True,group=True),"group":label,"value":value,"records":count,"state":column("string")}
+        rowsets["groupRows"] = {"group":label,"value":value,"records":count}
+        if module == "case_calculation":
+            rowsets["branchRows"] = {"branch":column("string",group=True),"expression":column("string"),"records":count}
+        status = "dynamic"
     elif module == "scope_share":
         number = column("number",nullable=True)
         rowsets["rows"] = {"parent": column("scalar",nullable=True,group=True),"key": column("scalar",nullable=True,group=True),
@@ -76,10 +87,8 @@ def describe(module, params=None, result=None):
         measures = {m["key"]: column("number", m.get("unit", ""), nullable=True) for m in params["measures"]}
         if dims:
             rowsets["items"] = {**dims, **measures}
-        elif result and "values" in result:
-            scalars = {"values." + key: spec for key, spec in measures.items()}
         else:
-            status = "dynamic"
+            scalars = {"values." + key: spec for key, spec in measures.items()}
     elif module in {"result_projection", "aggregate", "pivot_matrix"}:
         status = "dynamic"
     elif module != "count_total":
@@ -107,8 +116,11 @@ def check_facts(item, definitions):
 def validate_links(items, definitions):
     from .standalone.result_projection import check_binding
     from .standalone.group_ranking import check_ranking_links
+    from .standalone.formulas import check_formula_links
 
     for item in items:
+        if item["module"] == "metric_formula":
+            check_formula_links(item,definitions)
         if item["module"] == "rank_movement":
             check_ranking_links(item,definitions)
         if item["module"] == "result_projection":

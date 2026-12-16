@@ -429,7 +429,7 @@ def _append_metric(target: Path, req: MetricCreateRequest) -> list[str]:
             raise ValueError("通用聚合请用 analysis 提交统计定义，不能混用旧参数")
     elif req.analysis is not None:
         raise ValueError("只有通用聚合模块接受 analysis 定义")
-    if req.inputs and req.module not in {"result_projection", "rank_movement"}:
+    if req.inputs and req.module not in {"result_projection", "rank_movement", "metric_formula"}:
         raise ValueError("此新增指标表单不支持绑定上游")
     unknown = req.params.keys() - allowed
     if unknown:
@@ -479,7 +479,7 @@ def _append_metric(target: Path, req: MetricCreateRequest) -> list[str]:
                 raise ValueError(f"指标 {req.id}：{exc}") from exc
             params = req.analysis.model_dump(exclude_none=True)
         definition = {"id": req.id, "module": req.module, **params}
-        if req.module in {"result_projection", "rank_movement"}:
+        if req.module in {"result_projection", "rank_movement", "metric_formula"}:
             from terminator.analysis.metrics.result_contract import validate_links
 
             definition["inputs"] = req.inputs
@@ -488,6 +488,10 @@ def _append_metric(target: Path, req: MetricCreateRequest) -> list[str]:
             plan.require_complete()
             if plan.llm_ids:
                 raise ValueError("此组合入口仅支持可直接核对的非模型结果")
+        if req.module in {"row_formula", "case_calculation"}:
+            from terminator.analysis.metrics.standalone.formulas import prepare
+
+            prepare(req.module,params,{"data_profile":cfg["data"]})
         metrics.append(definition)
         source = _find_config_file(original, "metrics")
         if source is None:
