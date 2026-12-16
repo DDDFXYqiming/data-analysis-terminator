@@ -120,6 +120,8 @@ derived_fields:
 
 另可用 `quarter` 取季度，用 `hour_range` 按 `ranges` 中的 `start`、`end`、`label` 分时段（含起点、不含终点），用 `elapsed_hours` 取 `source` 至 `end` 两列的小时差。`threshold` 在数值严格大于 `limit` 时为 1，否则为 0。字段值只在用户自己的档案中定义。
 
+正文表格列可选 `data_bar: {mode: auto}` 或 `data_bar: {mode: fixed, min: -10, max: 20}`。固定范围包含零；自动范围只使用筛选和限行后的展示行（含展示的小计）。此项不改变指标或原始值。画布和 HTML 绘制共用零线，Word 与 Markdown 显示数值和超界说明，不绘制色条。
+
 ## 3. 指标依赖与结果
 
 模块库默认不假定复杂参数能省略。旧 ES 模块可在 `PARAM_SCHEMA` 用 `formOmit` 说明省略的后果；`formOmitChangesShape` 还会在卡片和表单上提示变化。省略项不会从表单写入方案，仍由原执行器处理。对需要复杂输入的枚举选项，可用 `formOptions` 限制表单范围，例如条件过滤计数只开放缺失或有值，原有精确匹配和范围配置不受影响。

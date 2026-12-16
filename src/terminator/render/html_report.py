@@ -1104,6 +1104,12 @@ table.data-table th {
 }
 table.data-table td { padding: 12px 16px; border-bottom: 1px solid #f1f5f9; vertical-align: top; word-break: break-word; }
 table.data-table tr:hover { background: #f8fafc; }
+.data-bar-track { position: relative; min-width: 5.5rem; text-align: right; padding: 2px 4px; }
+.data-bar-zero, .data-bar-fill { position: absolute; top: 0; bottom: 0; pointer-events: none; }
+.data-bar-zero { z-index: 1; border-left: 1px solid #64748b; }
+.data-bar-fill { background: #dce4ff; }
+.data-bar-fill.is-negative { background: #fce1e1; }
+.data-bar-value { position: relative; z-index: 2; font-variant-numeric: tabular-nums; }
 .rank-cell { font-weight: 760; color: #1d4ed8; }
 .num-cell { text-align: right; white-space: nowrap; }
 .num-cell.emph { color: #dc2626; font-weight: 760; }

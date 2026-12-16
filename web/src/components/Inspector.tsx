@@ -13,6 +13,7 @@ import { chartAvailability, chartShapeOf, chartShapePatch, chartShapes } from ".
 import { chartFields, chartRowOptions, chartRows, chartRowsKey } from "../chartData";
 import { metricOptions, fieldAliasMap, type MetricLike } from "../metricLabels";
 import { tableData } from "../tableData";
+import { fixedBarRange } from "../tableDataBars";
 import { mappingLabels, rowLabelFor, tableColumnName } from "../ledgerLabels";
 import type { Block } from "../types";
 
@@ -276,6 +277,7 @@ export default function Inspector({
   const updateColumn = (i: number, patch: Record<string, unknown>) => {
     const next: Record<string, unknown> = { ...columns[i], ...patch };
     if ("format" in patch && !patch.format) delete next.format;
+    if ("data_bar" in patch && !patch.data_bar) delete next.data_bar;
     onUpdate({ columns: columns.map((c, idx) => idx === i ? next : c) });
   };
   const removeColumn = (i: number) => {
@@ -723,6 +725,13 @@ export default function Inspector({
               {columns.map((c, i) => {
                 const columnName = tableColumnName(c, i);
                 const removeLabel = `删除列 ${columnName}`;
+                const bar = c.data_bar as { mode?: string; min?: number; max?: number } | undefined;
+                const fixed = fixedBarRange(bar?.min, bar?.max) ?? { min: -10, max: 10 };
+                const setBound = (which: "min" | "max", value: number | null) => {
+                  if (value === null) return;
+                  const range = fixedBarRange(which === "min" ? value : fixed.min, which === "max" ? value : fixed.max);
+                  if (range) updateColumn(i, { data_bar: { mode: "fixed", ...range } });
+                };
                 return (
                   <div className="ins-column" role="group" aria-label={columnName} key={i}>
                     <div className="ins-column-head">
@@ -786,6 +795,33 @@ export default function Inspector({
                         ]}
                       />
                     </Field>
+                    {c.threshold == null && <>
+                      <Field label="数据条" hint="只给有限数值绘制，不改原数。自动范围按筛选和限行后的数值计算，含显示的小计。">
+                        <Select
+                          size="small"
+                          aria-label={`数据条 ${columnName}`}
+                          value={bar?.mode ?? ""}
+                          onChange={(mode: string) => updateColumn(i, {
+                            data_bar: mode === "fixed" ? { mode, ...fixed } : mode === "auto" ? { mode } : undefined,
+                          })}
+                          options={[
+                            { value: "", label: "不显示" },
+                            { value: "auto", label: "自动范围" },
+                            { value: "fixed", label: "固定范围" },
+                          ]}
+                        />
+                      </Field>
+                      {bar?.mode === "fixed" && <>
+                        <Field label="下界" hint="上下界必须包含零，且下界小于上界。超界仍显示原数。">
+                          <InputNumber size="small" aria-label={`数据条下界 ${columnName}`} value={fixed.min}
+                            max={0} onChange={(value) => setBound("min", value)} />
+                        </Field>
+                        <Field label="上界">
+                          <InputNumber size="small" aria-label={`数据条上界 ${columnName}`} value={fixed.max}
+                            min={0} onChange={(value) => setBound("max", value)} />
+                        </Field>
+                      </>}
+                    </>}
                     <Field label="列注">
                       <Input
                         size="small"

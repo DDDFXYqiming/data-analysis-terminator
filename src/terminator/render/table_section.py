@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import json
 import re
 
 from typing import Any
 
 from terminator.render.renderers_core import _escape_table, _find_metric_result
+from terminator.render.table_data_bars import bar_cell, bar_range
 from terminator.render.table_rows import filter_rows, table_cell
 from terminator.render.table_rows import path_value as _value
 
@@ -344,7 +346,7 @@ def _table_fields(rows: list[dict]) -> list[str]:
     return list(keys)
 
 
-def _table(data: dict[str, Any], block: dict[str, Any]) -> list[str]:
+def _table(data: dict[str, Any], block: dict[str, Any], *, html_bars: bool = False) -> list[str]:
     key = block.get("rows")
     if key is None:
         def row_array(value: Any) -> bool:
@@ -375,17 +377,34 @@ def _table(data: dict[str, Any], block: dict[str, Any]) -> list[str]:
         columns = [c for c in raw if isinstance(c, dict) and isinstance(c.get("key"), str)
                    and c["key"].strip()] if isinstance(raw, list) else []
     rows = rows[: int(block.get("limit", 200))]
+    ranges = [
+        bar_range(c["data_bar"], [table_cell(row, c["key"]) for row in rows])
+        if c.get("data_bar") and c.get("threshold") is None else None
+        for c in columns
+    ]
+    has_bars = any(bounds is not None for bounds in ranges)
+    if has_bars:
+        cells_with_bars = [
+            [bar_cell(table_cell(row, c["key"]), bounds) for c, bounds in zip(columns, ranges)]
+            for row in rows
+        ]
+    else:
+        cells_with_bars = []
     placeholders = (data.get("_column_placeholders") or {}).get(str(key), {})
     lines: list[str] = []
     lines.extend(render_block_title(block, data))
     if not rows or not columns:
         lines.extend([str(block.get("empty_text", "暂无数据。")), ""])
         return lines
+    if html_bars and has_bars:
+        geometry = [[cell[0] if cell else None for cell in row] for row in cells_with_bars]
+        lines.append("[表格数据条] " + json.dumps(geometry, separators=(",", ":")))
     lines.append("| " + " | ".join(_escape_table(column["key"] if column.get("label") is None else column["label"]) for column in columns) + " |")
     lines.append("| " + " | ".join("---:" if column.get("format") not in (None, "text") else "---" for column in columns) + " |")
-    for row in rows:
+    for row_index, row in enumerate(rows):
         cells = []
-        for column in columns:
+        for column_index, column in enumerate(columns):
+            bar = cells_with_bars[row_index][column_index] if has_bars else None
             key = column["key"]
             value = table_cell(row, key)
             if key in placeholders and value in (None, ""):
@@ -400,7 +419,7 @@ def _table(data: dict[str, Any], block: dict[str, Any]) -> list[str]:
                     if hit
                     else column.get("threshold_ok_text")
                 )
-            elif column.get("truncate") and value is not None:
+            elif not bar and column.get("truncate") and value is not None:
                 text = str(value).replace("|", "｜")
                 try:
                     limit = int(column["truncate"])
@@ -410,9 +429,17 @@ def _table(data: dict[str, Any], block: dict[str, Any]) -> list[str]:
                     value = text[: max(limit - 1, 1)].rstrip("，。、；：,.;:") + "…"
                 else:
                     value = text
-            cells.append(_format(value, str(column.get("format", "text"))))
+            label = _format(value, str(column.get("format", "text")))
+            if bar and bar[1]:
+                label += f"（{bar[1]}）"
+            cells.append(label)
         lines.append("| " + " | ".join(cells) + " |")
     lines.append("")
+    if has_bars:
+        if not html_bars:
+            lines.extend(["数据条：本格式保留原数与正负方向，不绘制色条。", ""])
+        if any(bounds is not None and c["data_bar"]["mode"] == "auto" for c, bounds in zip(columns, ranges)):
+            lines.extend(["数据条自动范围按本表当前显示的数值行计算（含显示的小计）。", ""])
     return lines
 
 
@@ -791,7 +818,9 @@ def _render_block_lines(
         text = re.sub(r"\{([A-Za-z_][A-Za-z0-9_.]*)\}", lambda m: _template_value(data, m), text)
         lines.extend([text.strip(), ""])
         return
-    if kind in _DATA_BLOCKS:
+    if kind == "table":
+        lines.extend(_table(data, block, html_bars=(profile_config or {}).get("_output_target") == "html"))
+    elif kind in _DATA_BLOCKS:
         lines.extend(_DATA_BLOCKS[kind](data, block))
     elif kind == "catalog":
         lines.extend(_catalog(block, report_data, data))

@@ -9,6 +9,7 @@ import { chartCell, chartNumber, chartRows, chartRowsKey } from "../chartData";
 import { reducedMotion, panelTime } from "../motion";
 import { tableData } from "../tableData";
 import { tableNotes } from "../tableNotes";
+import { barCell, barRange } from "../tableDataBars";
 import type { Block } from "../types";
 
 function DataChart({ option, block }: { option: Record<string, any>; block: Block }) {
@@ -299,6 +300,11 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
   if (table.invalidFilter) return <div role="alert">表格筛选条件无效，请检查 row_filter 的列名、运算符和取值。</div>;
   const rows = columns.length ? table.rows.slice(0, Number(cfg.limit ?? 200)) : [];
   const notes = tableNotes(block, columns, columnNotes);
+  const cellValue = (row: typeof rows[number], key: string) =>
+    chartCell(row, key) ?? (key.startsWith("by_value_") ? pickPair(row, key) : undefined);
+  const ranges = columns.map(c => c.threshold == null && c.data_bar
+    ? barRange(c.data_bar, rows.map(row => cellValue(row, c.key))) : null);
+  const autoBars = columns.some((c, i) => ranges[i] && (c.data_bar as { mode: string }).mode === "auto");
   return (
     <>
       {cfg.title && (
@@ -322,7 +328,7 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
           {rows.map((row, ri) => (
             <tr key={ri}>
               {columns.map((c, ci) => {
-                const raw = chartCell(row, c.key) ?? (c.key.startsWith("by_value_") ? pickPair(row, c.key) : undefined);
+                const raw = cellValue(row, c.key);
                 if (c.threshold !== undefined && c.threshold !== null) {
                   const n = thresholdValue(raw);
                   const bad = !Number.isNaN(n) && n < Number(c.threshold);
@@ -336,13 +342,24 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
                     </td>
                   );
                 }
-                return <td key={ci}>{fmt(raw, typeof c.format === "string" ? c.format : undefined)}</td>;
+                const label = fmt(raw, typeof c.format === "string" ? c.format : undefined);
+                const cell = barCell(raw, ranges[ci]);
+                if (!cell) return <td key={ci}>{label}</td>;
+                return <td key={ci} className="data-bar-cell">
+                  <div className="data-bar-track">
+                    <span aria-hidden="true" className="data-bar-zero" style={{ left: `${cell.zero}%` }} />
+                    {cell.width > 0 && <span aria-hidden="true" className={`data-bar-fill${cell.negative ? " is-negative" : ""}`}
+                      style={{ left: `${cell.left}%`, width: `${cell.width}%` }} />}
+                    <span className="data-bar-value">{label}{cell.overflow && <small>（{cell.overflow}）</small>}</span>
+                  </div>
+                </td>;
               })}
             </tr>
           ))}
         </tbody>
       </table>
       </div>
+      {autoBars && <p className="table-notes">数据条自动范围按本表当前显示的数值行计算（含显示的小计）。</p>}
       {notes.length > 0 && (
         <div className="table-notes" role="note">
           {notes.map((line, index) => <p key={index}>{line}</p>)}

@@ -395,6 +395,15 @@ textarea,
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
+/* 有符号数据条在文字下铺色，各行共享零线。 */
+.data-bar-track { position: relative; min-width: 5.5rem; text-align: right; padding: 2px 4px; }
+.data-bar-zero, .data-bar-fill { position: absolute; top: 0; bottom: 0; pointer-events: none; }
+.data-bar-zero { z-index: 1; border-left: 1px solid var(--ink-tertiary); }
+.data-bar-fill { background: color-mix(in srgb, var(--primary) 22%, transparent); }
+.data-bar-fill.is-negative { background: color-mix(in srgb, var(--danger) 20%, transparent); }
+.data-bar-value { position: relative; z-index: 2; color: var(--ink); font-variant-numeric: tabular-nums; }
+.data-bar-value small { margin-left: .2em; }
+
 .data-source-note strong { color: var(--ink); font-weight: 500; }
 .data-source-error { color: var(--danger); max-height: 5em; overflow: auto; }
 
