@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from terminator.analysis.portable.definition import AnalysisSpec, Measure, TEXT
 from terminator.analysis.portable.duckdb import execute
 from terminator.analysis.portable.query import bind
+from terminator.api.batch_naming import names
 from terminator.config.profile import read_profile
 from terminator.data import dataset
 from terminator.data.source import local
@@ -41,6 +42,9 @@ class Selection(BaseModel):
     scope: list[str] = Field(max_length=32)
     blocks: dict[str,list[str]] = Field(default_factory=dict,max_length=16)
     tone: dict[str,str] = Field(default_factory=dict,max_length=16)
+    formats: dict[str,list[str]] = Field(default_factory=dict,max_length=16)
+    names: dict[str,str] = Field(default_factory=dict,max_length=16)
+    display: dict[str,str] = Field(default_factory=dict,max_length=16)
 
 
 class Confirmation(BaseModel):
@@ -247,7 +251,7 @@ def build(cfg, plan, snapshot, picks, start=None,end=None):
     role_ids=list(dict.fromkeys(picks.roles)); scope=set(picks.scope)
     if any(r not in plan["roles"] for r in role_ids) or not scope <= plan["allowed"]:
         raise ValueError("接收对象或角色已失效或无权生成，请重新选择")
-    if set(picks.blocks)-set(role_ids) or set(picks.tone)-set(role_ids):
+    if any(set(p)-set(role_ids) for p in (picks.blocks,picks.tone,picks.formats,picks.names,picks.display)):
         raise ValueError("只能修改已选角色的内容与文风")
     total=sum(bool(scope.intersection(_lineage(plan["org"],oid))) for rid in role_ids for oid in plan["roles"][rid]["permitted"])
     if total>MAX_OUTPUTS:
@@ -262,13 +266,24 @@ def build(cfg, plan, snapshot, picks, start=None,end=None):
         tone=picks.tone.get(rid,"brief" if role.get("summary_only") else "explain")
         if tone not in {"brief","explain"}:
             raise ValueError("不支持所选文风")
+        title_problem=None
+        try:
+            display=_title(picks.display.get(rid,role["label"]),role["label"])
+        except ValueError as exc:
+            display=role["label"]
+            title_problem=str(exc)
+        formats=list(dict.fromkeys(picks.formats.get(rid,role["formats"])))
+        format_problem=None
+        if not formats or not set(formats)<=set(role["formats"]):
+            format_problem="请选择至少一种该角色获准的输出格式"
+            formats=[]
         for oid in role["permitted"]:
             if not scope.intersection(_lineage(plan["org"],oid)):
                 continue
             obj=plan["org"][oid]
-            entry=dict(id=f"{rid}--{oid}",role=role["label"],recipient=obj["label"],objectId=oid,
+            entry=dict(id=f"{rid}--{oid}",role=display,roleId=rid,recipient=obj["label"],objectId=oid,
                        recipientPath=[plan["org"][x]["label"] for x in sorted(_lineage(plan["org"],oid),key=lambda x:["headquarters","region","store"].index(plan["org"][x]["kind"]))],
-                       formats=role["formats"],tone=tone,blocks=[],coverage=0,rows=0,problems=[])
+                       formats=formats,tone=tone,blocks=[],coverage=0,rows=0,problems=[x for x in (title_problem,format_problem) if x])
             if not blocks:
                 entry["problems"].append("该版本没有选择内容")
             try:
@@ -303,6 +318,7 @@ def build(cfg, plan, snapshot, picks, start=None,end=None):
             except ValueError as exc:
                 entry["problems"].append(str(exc))
             receipts.append(entry)
+    names(receipts,_month(cfg),picks.names)
     return receipts
 
 
@@ -479,8 +495,9 @@ def batch_router(profiles: Path, output: Path):
         files=[]
         try:
             for entry in draft.plan:
-                for kind in entry["formats"]:
-                    f=f"{entry['id']}.{kind}"
+                for spec in entry["fileNames"]:
+                    kind=spec["format"]
+                    f=spec["name"]
                     renders[kind](entry,_month(cfg),active.version,folder/f)
                     files.append(dict(name=f,format=kind,recipient=entry["recipient"],role=entry["role"],objectId=entry["objectId"]))
                 lines.append(dict(id=entry["id"],objectId=entry["objectId"],coverage=entry["coverage"],rows=entry["rows"],status="done"))

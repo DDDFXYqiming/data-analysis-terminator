@@ -185,3 +185,4 @@ recipients:
 - `recipients`：各项含 `id`、`label`、`kind`（`headquarters`、`region`、`store`）；非总部项另含 `parent`（上级稳定 ID）及 `value`（明细使用的标识）。`allowed` 是操作者配置的获准生成对象 ID 白名单；未列入的门店即使在同一区也不参与核算。
 - `roles`：各项含 `id`、`label`、`kind` 和可选 `recipients`（版本仅允许的接收对象 ID）、`summary_only`、`formats`。每个角色的 `blocks` 为列表，各项配置 `id`、`label`、原方案 `metric` 和可选 `type`（`summary`、`table`、`chart`）或 `detail`。简报拒绝分组明细。顶层 `formats` 允许配置 HTML、Word（`docx`）和 Excel（`xlsx`）。
 - 预览与成品共用明确选择的角色范围、内容和本地快照，按授权数据重新执行现有通用聚合，不使用模型、示例回退或全区缓存。前端的内容、文风选择不改原方案；清单与实际文件对应。当前每批最多 32 份，每个块至多 250 个完整聚合分组；超出或有缺指标提示缩小范围或调整配置，不将截断表示为完整。
+- 在角色的「输出与命名」可在已经获准的格式内选择，修改本批显示名和文件名；规则支持 `{period}`、`{role}`、`{recipient}`、`{recipientId}`、`{versionId}`，扩展名由格式决定。每份显示预定文件名，重名（含大小写等价）、空名、保留名称或过长时阻止确认。批次目录独立，同名新批不会覆盖旧文件。

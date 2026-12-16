@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Alert, Button, Checkbox, Modal, Select, Space, Table, Tag } from "antd";
+import { Alert, Button, Checkbox, Input, Modal, Select, Space, Table, Tag } from "antd";
 import { ApiError, humanError } from "../api";
 
 type Role = { id: string; label: string; kind: string; formats: string[];
@@ -7,10 +7,10 @@ type Role = { id: string; label: string; kind: string; formats: string[];
 type Recipient = { id:string; label:string; kind:string; parent?:string };
 type Options = { title:string; period:string; ready:boolean; version?:number; reason?:string; roles:Role[]; recipients:Recipient[] };
 type Item = { id:string; role:string; recipient:string; recipientPath:string[]; formats:string[]; coverage:number; rows:number;
-  problems:string[]; blocks:{ id:string; label:string; kind:string; headers:string[]; rows:string[][]; values:number[] }[] };
+  problems:string[]; fileNames?:{name:string;format:string}[]; blocks:{ id:string; label:string; kind:string; headers:string[]; rows:string[][]; values:number[] }[] };
 type Review = { entries: Item[]; count:number; recipientCount:number; fileCount:number; blockers:number; message?:string; token?:string };
 type Result = { batch:string; files:{ name:string; format:string; recipient:string; role:string }[] };
-type Picks = { roles:string[]; scope:string[]; blocks:Record<string,string[]>; tone:Record<string,string> };
+type Picks = { roles:string[]; scope:string[]; blocks:Record<string,string[]>; tone:Record<string,string>; formats:Record<string,string[]>; names:Record<string,string>; display:Record<string,string> };
 
 async function query<T>(url: string, method = "GET", body?: unknown): Promise<T> {
   const r=await fetch(url,{method,headers:{"Content-Type":"application/json"},...(body ? {body:JSON.stringify(body)} : {})});
@@ -24,7 +24,7 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
   const path="/api/batch-reports/"+encodeURIComponent(profile);
   const [options,setOptions]=useState<Options>();
   const [error,setError]=useState("");
-  const [choices,setChoices]=useState<Picks>({roles:[],scope:[],blocks:{},tone:{}});
+  const [choices,setChoices]=useState<Picks>({roles:[],scope:[],blocks:{},tone:{},formats:{},names:{},display:{}});
   const [review,setReview]=useState<{key:string;data:Review}>();
   const [result,setResult]=useState<Result>();
   const [at,setAt]=useState("");
@@ -37,7 +37,7 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
     query<Options>(path).then(value=>{if(!live)return;
       setOptions(value);
       const roots=value.recipients.filter(r=>r.kind==="headquarters");
-      setChoices({roles:value.roles.map(r=>r.id),scope:(roots.length?roots:value.recipients).map(r=>r.id),blocks:{},tone:{}});
+      setChoices({roles:value.roles.map(r=>r.id),scope:(roots.length?roots:value.recipients).map(r=>r.id),blocks:{},tone:{},formats:{},names:{},display:{}});
     }).catch(e=>live&&setError(humanError(e)));
     return ()=>{live=false};
   },[path,attempt]);
@@ -82,6 +82,9 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
           {current?.entries.map(e=><li key={e.id}>
             <Button type="link" onClick={()=>setAt(e.id)}>{e.role} · {e.recipient}</Button>
             <span>{e.coverage} 家门店 · {e.formats.map(f=>formats[f]).join(" / ")}</span>
+            {!!e.fileNames?.length&&<details><summary>拟定文件名</summary><ul>
+              {e.fileNames.map(f=><li key={f.name}>{f.name}</li>)}
+            </ul></details>}
             {e.problems.map(p=><p key={p} role="alert">{p}</p>)}
           </li>)}
         </ul>
@@ -111,6 +114,9 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
               ...v,roles:e.target.checked?[...v.roles,r.id]:v.roles.filter(x=>x!==r.id),
               blocks:Object.fromEntries(Object.entries(v.blocks).filter(([k])=>k!==r.id)),
               tone:Object.fromEntries(Object.entries(v.tone).filter(([k])=>k!==r.id)),
+              formats:Object.fromEntries(Object.entries(v.formats).filter(([k])=>k!==r.id)),
+              names:Object.fromEntries(Object.entries(v.names).filter(([k])=>k!==r.id)),
+              display:Object.fromEntries(Object.entries(v.display).filter(([k])=>k!==r.id)),
             }))}>{r.label}</Checkbox><Tag>{r.formats.map(f=>formats[f]).join(" / ")}</Tag>
             {enabled&&<details><summary>内容与文风</summary>
               <Checkbox.Group disabled={dirty||submitting} options={r.blocks.map(b=>({value:b.id,label:b.label}))}
@@ -119,6 +125,16 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
               <Select aria-label={r.label+"文风"} value={choices.tone[r.id]} placeholder="当前角色默认文风"
                 size="small" disabled={dirty||submitting} options={[{value:"brief",label:"简报"},{value:"explain",label:"带说明"}]}
                 onChange={value=>setChoices(v=>({...v,tone:{...v.tone,[r.id]:value}}))}/>
+            </details>}
+            {enabled&&<details><summary>输出与命名</summary>
+              <Select mode="multiple" aria-label={r.label+"文件格式"} style={{width:"100%"}} disabled={dirty||submitting}
+                value={choices.formats[r.id]??r.formats} options={r.formats.map(f=>({value:f,label:formats[f]}))}
+                onChange={value=>setChoices(v=>({...v,formats:{...v.formats,[r.id]:value}}))}/>
+              <Input aria-label={r.label+"显示名"} value={choices.display[r.id]??r.label} disabled={dirty||submitting}
+                onChange={e=>{const value=e.target.value;setChoices(v=>({...v,display:{...v.display,[r.id]:value}}))}}/>
+              <Input aria-label={r.label+"命名规则"} value={choices.names[r.id]??"{period}-{role}-{recipient}-{recipientId}"}
+                disabled={dirty||submitting} onChange={e=>{const value=e.target.value;setChoices(v=>({...v,names:{...v.names,[r.id]:value}}))}}/>
+              <p>可用：期间、版本、接收对象及稳定标识；扩展名由格式自动决定。</p>
             </details>}
           </section>;
         })}

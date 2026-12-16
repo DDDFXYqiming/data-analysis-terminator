@@ -6985,6 +6985,33 @@
             "type": "object",
             "maxProperties": 16,
             "title": "Tone"
+          },
+          "formats": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "maxProperties": 16,
+            "title": "Formats"
+          },
+          "names": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "maxProperties": 16,
+            "title": "Names"
+          },
+          "display": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "maxProperties": 16,
+            "title": "Display"
           }
         },
         "additionalProperties": false,
