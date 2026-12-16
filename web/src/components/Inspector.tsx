@@ -231,6 +231,8 @@ export default function Inspector({
   const isFunnel = shareShape === "funnel";
   const isWaterfall = shareShape === "waterfall";
   const hierarchical = shareShape === "treemap" || shareShape === "sunburst";
+  const cumulative = shareShape === "pareto";
+  const mixed = shareShape === "combo" || cumulative;
   const seqDefaults = isFunnel ? ["step","count","step_index"] : ["group","delta",""];
   const seqTotals = isWaterfall && isRow(block.data) ? Object.entries(block.data)
     .filter(([k,v]) => !k.startsWith("_") && chartNumber(v) !== null).map(([value]) => ({ value, label: value })) : [];
@@ -555,6 +557,63 @@ export default function Inspector({
                       onChange={v => onUpdate({ scatter_size_cap: v })} />
                   </Field>
                 </>}
+              </> : mixed ? <>
+                <Field label="共同标签字段">
+                  <Select size="small" showSearch aria-label="共同标签字段" value={cfg.mixed_label || "key"}
+                    options={fieldOptions.map(f=>({value:f.key,label:fieldNames.get(f.key),title:f.key}))}
+                    onChange={mixed_label=>onUpdate({mixed_label})} style={{width:"100%"}} />
+                </Field>
+                {(cumulative?["a"]:["a","b"]).map((k,i)=><div className="ins-row ins-row-stack" key={k}>
+                  <Field label={cumulative ? "贡献原值字段" : ("序列 "+(i+1)+" 字段")}>
+                    <Select size="small" showSearch aria-label={cumulative ? "贡献原值字段" : ("序列 "+(i+1)+" 字段")}
+                      value={cfg["mixed_"+k] || (cumulative?"count":undefined)}
+                      options={numericOptions.map(f=>({value:f.key,label:fieldNames.get(f.key),title:f.key}))}
+                      onChange={v=>onUpdate({["mixed_"+k]:v})} style={{width:"100%"}} />
+                  </Field>
+                  {!cumulative && <div className="ins-row-line">
+                    <Select size="small" aria-label={"序列 "+(i+1)+" 图形"} value={cfg["mixed_"+k+"_kind"] || (i?"line":"bar")}
+                      options={[{value:"bar",label:"柱"},{value:"line",label:"线"}]}
+                      onChange={v=>onUpdate({["mixed_"+k+"_kind"]:v})} />
+                    <Select size="small" aria-label={"序列 "+(i+1)+" 坐标轴"} value={cfg["mixed_"+k+"_axis"] || (i?"right":"left")}
+                      options={[{value:"left",label:"左轴"},{value:"right",label:"右轴"}]}
+                      onChange={v=>onUpdate({["mixed_"+k+"_axis"]:v})} />
+                    <Select size="small" aria-label={"序列 "+(i+1)+" 数值尺度"} value={cfg["mixed_"+k+"_scale"] || "raw"}
+                      options={[{value:"raw",label:"原值"},{value:"ratio",label:"比例 0.2 → 20%"},{value:"percent",label:"百分数 20 → 20%"}]}
+                      onChange={v=>onUpdate({["mixed_"+k+"_scale"]:v})} />
+                  </div>}
+                  {(cumulative||!cfg["mixed_"+k+"_scale"]||cfg["mixed_"+k+"_scale"]==="raw")&&
+                    <Field label="数值单位"><Input size="small" aria-label={"序列 "+(i+1)+" 单位"} value={cfg["mixed_"+k+"_unit"]||""}
+                      onChange={e=>onUpdate({["mixed_"+k+"_unit"]:e.target.value})} /></Field>}
+                </div>)}
+                {cumulative ? <>
+                  <Field label="已有累计字段" hint="直接采用来源累计值，不用可见行复算。">
+                    <Select size="small" showSearch allowClear aria-label="已有累计字段" value={cfg.pareto_rate || undefined}
+                      options={numericOptions.map(f=>({value:f.key,label:fieldNames.get(f.key),title:f.key}))}
+                      onChange={v=>onUpdate({pareto_rate:v||""})} style={{width:"100%"}} />
+                  </Field>
+                  {cfg.pareto_rate ? <Field label="累计字段尺度">
+                    <Select size="small" aria-label="累计字段尺度" value={cfg.pareto_rate_scale || "percent"}
+                      options={[{value:"percent",label:"百分数 80 → 80%"},{value:"ratio",label:"比例 0.8 → 80%"}]}
+                      onChange={pareto_rate_scale=>onUpdate({pareto_rate_scale})} style={{width:"100%"}} />
+                  </Field> : <>
+                    <Field label="已知全量字段">
+                      <Select size="small" showSearch allowClear aria-label="已知全量字段" value={cfg.pareto_total || undefined}
+                        options={Object.entries(block.data||{}).filter(([k,v])=>!k.startsWith("_")&&chartNumber(v)!==null)
+                          .map(([v])=>({value:v,label:v}))} onChange={v=>onUpdate({pareto_total:v||""})} style={{width:"100%"}} />
+                    </Field>
+                    {!cfg.pareto_total && <Field label="确认包含全量分类" hint="有截断标记时不使用分项和冒充全量。">
+                      <Switch size="small" aria-label="确认包含全量分类" checked={cfg.pareto_complete===true}
+                        onChange={pareto_complete=>onUpdate({pareto_complete})} />
+                    </Field>}
+                  </>}
+                  <Field label="覆盖目标 (%)">
+                    <InputNumber size="small" aria-label="覆盖目标" min={1} max={100}
+                      value={cfg.pareto_threshold ?? 80} onChange={v=>onUpdate({pareto_threshold:v})} />
+                  </Field>
+                </> : <Field label="百分比轴固定 0–100%">
+                  <Switch size="small" aria-label="百分比轴固定 0–100%" checked={cfg.mixed_fixed_percent===true}
+                    onChange={mixed_fixed_percent=>onUpdate({mixed_fixed_percent})} />
+                </Field>}
               </> : hierarchical ? <>
                 {([["hier_parent","父级字段"],["hier_child","子级字段"],["hier_leaf","第三级字段"],
                    ["hier_value","叶子数值字段"],["hier_mark_field","小计标记字段"]] as const)
@@ -740,7 +799,7 @@ export default function Inspector({
                 <div>标签字段：<code>{labelKey || "未选择"}</code></div>
                 <div>数值字段：<code>{valueKeys.join("、") || "未选择"}</code></div>
               </details>
-              {!byPeriod && !sharesByGroup && !isDonut && !paired && !isFunnel && !isWaterfall && !hierarchical && chartShapes.some(({ value }) => value === chartShapeOf(block)) &&
+              {!byPeriod && !sharesByGroup && !isDonut && !paired && !isFunnel && !isWaterfall && !hierarchical && !mixed && chartShapes.some(({ value }) => value === chartShapeOf(block)) &&
                 !(cfg.chart_type === "area" && cfg.group) && (
                 <>
                   <Field
