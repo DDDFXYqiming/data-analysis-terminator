@@ -1,5 +1,5 @@
 # 合并与列宽验收（虚构测试数据）：issue #324 #329
-# 数据装载：在「档案 → 导入数据」选 profiles/_mock_assets/mock_e2e_324_202606.xlsx（合并更新）。
+# 数据装载：在「方案 → 导入数据」选 profiles/_mock_assets/mock_e2e_324_202606.xlsx（合并更新）。
 adapter: excel
 es_index: mock_e2e_324
 target_month: 2026-06

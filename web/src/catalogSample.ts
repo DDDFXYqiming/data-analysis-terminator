@@ -101,7 +101,7 @@ export function outputSample(
       if (!def || def.module !== moduleName) continue;
       const data = block.data;
       if (!isObj(data) || "_error" in data) continue;
-      const from = section.title || "当前档案";
+      const from = section.title || "当前方案";
       const example = block.sample === true;
       const sample = fromBlock(data as unknown as BlockData, from, example);
       if (!sample) continue;

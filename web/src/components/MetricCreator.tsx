@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Button, Input, InputNumber, Modal, Select, Tooltip, message } from "antd";
+import { Button, Input, InputNumber, Modal, Select, Switch, Tooltip, message } from "antd";
 import { ApiError, createMetric, humanError, previewMetric } from "../api";
 import { classifyRunError } from "../runError";
 import { matchesFieldType } from "../fieldTypes";
@@ -13,7 +13,7 @@ import { aliasOf, formModule, moduleRestriction, omittedFormParams, sourceRestri
 function fieldGroup(param: Param): "required" | "common" | "advanced" {
   if (requiredParam(param)) return "required";
   // 常用：一条结果里最常要调的粒度与数量
-  if (["size", "calendar_interval", "top_n", "top_size"].includes(param.key)) return "common";
+  if (["size", "sub_agg", "calendar_interval", "top_n", "top_size"].includes(param.key)) return "common";
   // 其余（排除值、阈值、标记位、区间、来源组）都属「过滤与阈值」高级组
   return "advanced";
 }
@@ -21,6 +21,11 @@ function fieldGroup(param: Param): "required" | "common" | "advanced" {
 /** #168：参数级校验——数字要有限，百分比阈值限定 0–100。 */
 function paramProblem(param: Param, value: unknown): string {
   if (value === undefined || value === null || value === "") return "";
+  if (param.key === "sub_agg" && param.type === "object") {
+    const group = value as { field?: string; size?: number };
+    if (!group.field) return "请选择每个时间段内的分类字段";
+    if (!Number.isInteger(group.size) || !group.size || group.size < 1 || group.size > 1000) return "分类数量应为 1 至 1000 的整数";
+  }
   if (typeof value === "number" && !Number.isFinite(value)) return "请填写数字";
   const numeric = typeof value === "number" || typeof value === "string";
   const v = Number(value);
@@ -120,11 +125,11 @@ function idProblem(id: string, used: Set<string>) {
 function failureHint(error: unknown, saving = false) {
   const detail = humanError(error);
   if (error instanceof ApiError) {
-    if (error.status === 404) return "找不到这个档案，请重新选择档案。";
+    if (error.status === 404) return "找不到这个方案，请重新选择方案。";
     if (error.status === 409) {
       return detail.includes("报告正在运行")
         ? "报告正在运行，请等报告完成后再保存。"
-        : "档案已发生变化，请刷新页面并核对指标后再保存。";
+        : "方案已发生变化，请刷新页面并核对指标后再保存。";
     }
     if (error.status === 422) return "请核对参数格式，数字参数只能填写数字。";
     if (error.status >= 500) return saving
@@ -271,6 +276,28 @@ export default function MetricCreator({
 
   const control = (param: Param) => {
     const value = draft[param.key];
+    if (param.type === "boolean") {
+      return <Switch size="small" disabled={!!busy} aria-label={param.desc || param.key}
+        checked={value === true} onChange={checked => changeParams({ ...draft, [param.key]: checked })} />;
+    }
+    if (param.key === "sub_agg" && param.type === "object") {
+      const group = value as { field?: string; size?: number } | undefined;
+      const candidates = poolFields.filter(f => !["date", "datetime", "text"].includes(f.type));
+      const update = (next?: typeof group) => changeParams({ ...draft, sub_agg: next && { ...next, type: "terms" } });
+      return <div>
+        <Switch size="small" aria-label="按分类细分" checked={!!group} disabled={!!busy || !candidates.length}
+          onChange={on => update(on ? { size: 20 } : undefined)} />
+        <span className="metric-note"> {candidates.length ? "在每个时间段内按分类细分" : "字段池中没有可用于分类的字段"}</span>
+        {group && <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+          <Select size="small" aria-label="分类字段" style={{ flex: 1, minWidth: 0 }} disabled={!!busy}
+            showSearch={{ optionFilterProp: "label" }} value={group.field} placeholder="选择分类字段"
+            options={candidates.map(f => ({ value: f.name, label: f.alias ? `${f.alias}（${f.name}）` : f.name }))}
+            onChange={field => update({ ...group, field })} />
+          <InputNumber size="small" aria-label="分类数量" suffix="项" disabled={!!busy} value={group.size ?? null}
+            onChange={size => update({ ...group, size: size ?? undefined })} />
+        </div>}
+      </div>;
+    }
     if (isArrayParam(param)) {
       return (
         <Input
@@ -314,9 +341,9 @@ export default function MetricCreator({
         />
       );
     }
-    if (isFieldParam(param.key) && poolFields.length) {
+    if (isFieldParam(param.key) && (poolFields.length || moduleName === "date_histogram_nested")) {
       const candidates = poolFields.filter((field) =>
-        acceptsField(param.key, field, extra(param).fieldType),
+        moduleName === "date_histogram_nested" && param.key === "field" ? matchesFieldType(field.type, "datetime") : acceptsField(param.key, field, extra(param).fieldType),
       );
       return (
         <Select
@@ -473,7 +500,7 @@ export default function MetricCreator({
             </Button>
           </div>
           <p id="metric-id-hint" className={idError ? "metric-error" : "metric-note"} aria-live="polite">
-            {idError || (id ? "仅在保存时写入当前档案。" : "试跑可留空，保存前请填写或自动生成。")}
+            {idError || (id ? "仅在保存时写入当前方案。" : "试跑可留空，保存前请填写或自动生成。")}
           </p>
           {trial && <ResultView result={trial} />}
           {error && <p role="alert" className="metric-error">{error}</p>}

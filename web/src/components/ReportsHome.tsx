@@ -63,8 +63,8 @@ export default function ReportsHome({
         recent(b.name, "open") - recent(a.name, "open"));
     if (!rows.length) return null;
     return (
-      <section className="report-shelf" aria-label={samples ? "示例报告" : "报告档案"}>
-        <h2>{samples ? "示例报告" : "报告档案"} <span>{rows.length}</span></h2>
+      <section className="report-shelf" aria-label={samples ? "示例报告" : "报告方案"}>
+        <h2>{samples ? "示例报告" : "报告方案"} <span>{rows.length}</span></h2>
         {samples && <p>仅含虚构数据</p>}
         <div className="report-grid">
           {rows.map(p => {

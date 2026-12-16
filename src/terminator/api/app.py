@@ -132,11 +132,11 @@ def _read_header_and_rows(
 
 def _backfill_field_pool(target: Path, headers: list[str], mapping: dict[str, str],
                          sample_rows: list[list[str]]) -> list[str]:
-    """#53：空白档案导完数据后字段池还是空的 —— 导入成功后按文件表头把字段池补上。
+    """#53：空白方案导完数据后字段池还是空的 —— 导入成功后按文件表头把字段池补上。
 
-    只在字段池为空时回填（已有字段的档案不动）。字段名取映射后的目标名，
+    只在字段池为空时回填（已有字段的方案不动）。字段名取映射后的目标名，
     没映射的列按原表头；类型按前五行样例推断（日期 / 数字 / 文本），
-    和新建档案读表那一步同一套判断。用户仍可在「数据结构」页改。
+    和新建方案读表那一步同一套判断。用户仍可在「数据结构」页改。
     """
     from terminator.api.header_map import guess_type
     from terminator.api.profiles_io import write_profile
@@ -375,7 +375,7 @@ class PoolField(BaseModel):
 
 
 class ProfileCreateRequest(BaseModel):
-    """以字段池、完整设计方案或已有档案为来源创建档案。复制时不接受新的设计。"""
+    """以字段池、完整设计方案或已有方案为来源创建方案。复制时不接受新的设计。"""
 
     model_config = {"extra": "forbid"}
 
@@ -400,6 +400,14 @@ class ProfileCreateRequest(BaseModel):
 ScalarParam = str | int | float | bool
 
 
+class TimeCategory(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+
+    type: Literal["terms"]
+    field: str = Field(min_length=1)
+    size: int = Field(default=20, ge=1, le=1000)
+
+
 class MetricCreateRequest(BaseModel):
     model_config = {"extra": "forbid", "strict": True, "allow_inf_nan": False}
 
@@ -407,7 +415,7 @@ class MetricCreateRequest(BaseModel):
     module: str
     # `params` 允许省略：`count_total` / `emotion_dist` 这类模块一个参数都没有，
     # 强制传 `{}` 只是让前端多写一次空对象。
-    params: dict[str, ScalarParam | list[ScalarParam]] = Field(default_factory=dict)
+    params: dict[str, ScalarParam | list[ScalarParam] | TimeCategory] = Field(default_factory=dict)
     analysis: AnalysisSpec | None = None
     inputs: dict[str, str] = Field(default_factory=dict)
 
@@ -448,13 +456,22 @@ def _append_metric(target: Path, req: MetricCreateRequest) -> list[str]:
             pool = selected_fields(cfg["data"])
         except ValueError:
             pool = []
+        params = dict(req.params)
         for key, value in req.params.items():
+            category = req.module == "date_histogram_nested" and key == "sub_agg"
+            if isinstance(value, TimeCategory):
+                if not category:
+                    raise ValueError("仅时间嵌套统计的 sub_agg 支持分类对象")
+                if value.field not in pool:
+                    raise ValueError("sub_agg.field 必须来自当前字段池")
+                params[key] = value.model_dump()
+            elif category:
+                raise ValueError("sub_agg 请使用包含 type、field、size 的分类对象")
             if pool and key.endswith("field"):
                 if any(v not in pool for v in (value if isinstance(value, list) else [value])):
                     raise ValueError(f"{key} 必须来自当前字段池")
         if local(cfg["data"]):
             local_support(req.module, req.inputs, metric_module(req.module))
-        params = req.params
         if req.analysis is not None:
             bind(req.analysis, {"data_profile": cfg["data"]})
             params = req.analysis.model_dump(exclude_none=True)
@@ -471,7 +488,7 @@ def _append_metric(target: Path, req: MetricCreateRequest) -> list[str]:
         metrics.append(definition)
         source = _find_config_file(original, "metrics")
         if source is None:
-            raise ValueError("这个 profile 没有 metrics 配置，无法新增指标")
+            raise ValueError("这个方案没有指标配置，无法新增指标")
         shutil.copy2(source, stage / source.name)
         written = profiles_io.write_profile(stage, {"metrics": cfg["metrics"]})
         staged = stage / source.name
@@ -674,7 +691,7 @@ class ChatQueue(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    """同一对话复用 conversationId。切换用户或档案时更换标识，按需提供编辑上下文。"""
+    """同一对话复用 conversationId。切换用户或方案时更换标识，按需提供编辑上下文。"""
 
     conversationId: str = Field(..., description="对话 id，同一段对话用同一个")
     text: str = Field(..., description="用户这一句")
@@ -958,7 +975,7 @@ class ProfilesResponse(BaseModel):
 
 
 class HealthResponse(BaseModel):
-    """服务版本、项目根目录与档案目录状态。数据源和模型连接需单独检查。"""
+    """服务版本、项目根目录与方案目录状态。数据源和模型连接需单独检查。"""
 
     ok: bool
     version: str
@@ -1051,7 +1068,7 @@ class HistoryImportRequest(BaseModel):
 
 
 class HistoryAdoptRequest(BaseModel):
-    """为尚无归属的历史报告指定档案和可选标题。"""
+    """为尚无归属的历史报告指定方案和可选标题。"""
 
     profile: str
     title: str = ""
@@ -1251,7 +1268,7 @@ def create_app() -> FastAPI:
                     guarded = [j["profile"] for j in _jobs.values() if j.get("operationId")
                                and j["status"] in ("queued", "running")]
                 if guarded and (path == "/api/settings" or path.split("/")[3] in guarded):
-                    return JSONResponse({"detail": "报告正在生成，请完成后再修改档案或设置"}, status_code=409)
+                    return JSONResponse({"detail": "报告正在生成，请完成后再修改方案或设置"}, status_code=409)
             return await call_next(request)
 
     app.add_middleware(RequestLogMiddleware)
@@ -1310,7 +1327,7 @@ def create_app() -> FastAPI:
                 raise HTTPException(404, f"来源 profile 不存在: {source}")
 
         if source and {"metrics", "chapters", "sections", "fields", "engine", "analysis"} & req.model_fields_set:
-            raise HTTPException(400, "复制档案时不能同时提交新设计")
+            raise HTTPException(400, "复制方案时不能同时提交新设计")
         if source and req.group_field is not None:
             raise HTTPException(400, "复制 Profile 时不能指定分组字段")
         try:
@@ -1359,7 +1376,7 @@ def create_app() -> FastAPI:
 
     @app.post("/api/profiles/plan-check", response_model=responses.ProfilePlanCheck)
     def check_profile_plan(req: dict[str, Any]) -> dict[str, Any]:
-        """校验新档案的名称、字段、指标依赖、章节与内容块引用。返回方案和 findings，不创建目录或保留名称。"""
+        """校验新方案的名称、字段、指标依赖、章节与内容块引用。返回方案和 findings，不创建目录或保留名称。"""
         from terminator.api.profile_plan import validate_profile_plan
 
         return validate_profile_plan(req, PROFILES_DIR)
@@ -1509,7 +1526,7 @@ def create_app() -> FastAPI:
 
     @app.post("/api/profiles/{name}/field-aliases")
     async def save_field_aliases(name: str, body: dict[str, Any]) -> dict[str, Any]:
-        """将 aliases 中的来源表头映射到内部字段名，按 remove 列表删除旧表头。只更新档案的 field_aliases。单次导入的临时映射不会自动保存。"""
+        """将 aliases 中的来源表头映射到内部字段名，按 remove 列表删除旧表头。只更新方案的 field_aliases。单次导入的临时映射不会自动保存。"""
         target = PROFILES_DIR / name
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {name}")
@@ -1570,7 +1587,7 @@ def create_app() -> FastAPI:
         try:
             write_profile(target, {"data": data})
         except ValueError as exc:
-            raise HTTPException(400, f"写档案失败：{exc}") from exc
+            raise HTTPException(400, f"写方案失败：{exc}") from exc
 
         return {"ok": True, "changed": changed, "fieldAliases": merged}
 
@@ -1743,7 +1760,7 @@ def create_app() -> FastAPI:
 
     @app.get("/api/profiles/{name}/template")
     def download_template(name: str) -> StreamingResponse:
-        """按档案字段导出空白 Excel 模板。首张工作表使用来源表头，缺少别名时使用字段名。说明和示例不占用数据行。"""
+        """按方案字段导出空白 Excel 模板。首张工作表使用来源表头，缺少别名时使用字段名。说明和示例不占用数据行。"""
         target = PROFILES_DIR / name
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {name}")
@@ -1783,8 +1800,8 @@ def create_app() -> FastAPI:
                 "content": {"application/x-ndjson": {"schema": {"type": "string", "format": "binary"}}},
                 "headers": {"X-Backup-Records": {"schema": {"type": "integer", "minimum": 0}}},
             },
-            400: {"description": "档案配置无效"},
-            404: {"description": "档案或索引不存在"},
+            400: {"description": "方案配置无效"},
+            404: {"description": "方案或索引不存在"},
             503: {"description": "无法完整导出备份"},
         },
     )
@@ -1804,7 +1821,7 @@ def create_app() -> FastAPI:
             raise HTTPException(400, "当前方案有行级筛选，不能导出完整索引")
         index = str((cfg.get("data") or {}).get("es_index") or settings.es_index or "").strip()
         if not index:
-            raise HTTPException(400, "这个档案没有配置索引名（data.es_index），不知道要备份哪个索引")
+            raise HTTPException(400, "这个方案没有配置索引名（data.es_index），不知道要备份哪个索引")
         if not modules.es_reachable(cfg):
             raise HTTPException(503, "Elasticsearch 连不上，无法导出备份。先确认数据源可用再试。")
         return export_index(name, index, settings)
@@ -1813,7 +1830,7 @@ def create_app() -> FastAPI:
 
     @app.get("/api/profiles/{name}/ledgers", response_model=responses.LedgersResult)
     def get_ledgers(name: str) -> dict[str, Any]:
-        """读取档案的台账配置及工作表定义，不执行指标或生成文件。"""
+        """读取方案的台账配置及工作表定义，不执行指标或生成文件。"""
         target = PROFILES_DIR / name
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {name}")
@@ -2003,7 +2020,7 @@ def create_app() -> FastAPI:
 
     @app.put("/api/profiles/{name}/fields", response_model=responses.FieldsSaved)
     def put_profile_fields(name: str, body: dict[str, Any]) -> dict[str, Any]:
-        """更新档案字段定义并回读，保留其他配置。若写入前档案已被其他操作修改，返回 409。"""
+        """更新方案字段定义并回读，保留其他配置。若写入前方案已被其他操作修改，返回 409。"""
         target = PROFILES_DIR / name
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {name}")
@@ -2035,7 +2052,7 @@ def create_app() -> FastAPI:
 
     @app.put("/api/profiles/{name}/title", response_model=responses.ProfileRenamed)
     def put_profile_title(name: str, body: dict[str, Any]) -> dict[str, Any]:
-        """仅修改报告标题，保留档案标识、章节和输出配置。标题不能为空、超过 50 个字符或包含路径分隔符及控制字符。"""
+        """仅修改报告标题，保留方案标识、章节和输出配置。标题不能为空、超过 50 个字符或包含路径分隔符及控制字符。"""
         target = PROFILES_DIR / name
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {name}")
@@ -2716,7 +2733,7 @@ def create_app() -> FastAPI:
                 j["profile"] == req.profile and j["status"] in ("queued", "running")
                 and (operation or j.get("operationId")) for j in _jobs.values()
             ):
-                raise HTTPException(409, "该档案已有任务，请查看进度")
+                raise HTTPException(409, "该方案已有任务，请查看进度")
             _jobs[job_id] = {
                 "operationId": operation,
                 "id": job_id,
@@ -2751,7 +2768,7 @@ def create_app() -> FastAPI:
 
     @app.get("/api/reports/latest", response_model=ReportLatestResponse)
     def get_latest_report(profile: str) -> dict[str, Any]:
-        """查询当前进程中指定档案最近一次成功生成的报告及文件列表。未找到时返回 404。"""
+        """查询当前进程中指定方案最近一次成功生成的报告及文件列表。未找到时返回 404。"""
         with _jobs_lock:
             candidates = [
                 dict(job)
@@ -2778,7 +2795,7 @@ def create_app() -> FastAPI:
 
     @app.get("/api/reports/history", response_model=ReportHistoryResponse)
     def get_report_history(profile: str | None = None) -> dict[str, Any]:
-        """扫描磁盘上的历史报告，包含命令行生成的产物。可按档案筛选，不执行分析或修改文件。"""
+        """扫描磁盘上的历史报告，包含命令行生成的产物。可按方案筛选，不执行分析或修改文件。"""
         from terminator.report_history import scan_history
 
         return {"entries": scan_history(REPO_ROOT / "outputs", profile=profile)}
@@ -2957,7 +2974,7 @@ def create_app() -> FastAPI:
 
     @app.get("/api/reports/jobs")
     def list_jobs(profile: str, limit: int = 5) -> dict[str, Any]:
-        """按创建时间倒序列出指定档案在当前进程中的任务摘要。limit 默认为 5，限制在 1 至 20 之间。outputs 为产物数量。"""
+        """按创建时间倒序列出指定方案在当前进程中的任务摘要。limit 默认为 5，限制在 1 至 20 之间。outputs 为产物数量。"""
         if not profile.strip():
             raise HTTPException(400, "profile 不能为空")
         capped = max(1, min(int(limit), 20))
@@ -3032,11 +3049,11 @@ def create_app() -> FastAPI:
         name = raw.strip()
         path = PROFILES_DIR / name
         if not name or name.startswith(".") or path.name != name or path.resolve().parent != PROFILES_DIR.resolve():
-            raise HTTPException(400, "请从档案列表选择归属")
+            raise HTTPException(400, "请从方案列表选择归属")
         try:
             read_profile(str(path))
         except (ProfileError, OSError, ValueError) as exc:
-            raise HTTPException(400, f"档案不存在或无法读取: {name}") from exc
+            raise HTTPException(400, f"方案不存在或无法读取: {name}") from exc
         return name
 
     @app.get("/api/reports/history/import-candidates", response_model=HistoryImportCandidatesResponse)
@@ -3325,11 +3342,11 @@ def create_app() -> FastAPI:
     def prepare_action(spec: operations.Spec, file: UploadFile | None) -> Path:
         target = operations.target_for(PROFILES_DIR, spec.profile)
         if _operation_version(target) != spec.revision:
-            raise HTTPException(409, "档案或运行配置已变化，请重新读取后再确认")
+            raise HTTPException(409, "方案或运行配置已变化，请重新读取后再确认")
         with _jobs_lock:
             if any(j["profile"] == spec.profile and j["status"] in ("queued", "running")
                    for j in _jobs.values()):
-                raise HTTPException(409, "当前档案正在生成报告，请先核对任务进度")
+                raise HTTPException(409, "当前方案正在生成报告，请先核对任务进度")
         if isinstance(spec, operations.ImportRows):
             from terminator.api.header_map import apply
             try:

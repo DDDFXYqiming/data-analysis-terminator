@@ -1581,7 +1581,7 @@ export function useEditorStructure(
       const list: any[] = Array.isArray(rawMetrics) ? rawMetrics : [];
       const def = list.find((m) => String(m.id) === metricName);
       if (!def || !def.module) {
-        message.warning(!def ? `档案里找不到指标 ${metricName}` : `指标 ${metricName} 未配置模块`);
+        message.warning(!def ? `方案里找不到指标 ${metricName}` : `指标 ${metricName} 未配置模块`);
         return;
       }
       const draftField = groupDraft?.key === groupKey && source.groupFields.includes(groupDraft.value)

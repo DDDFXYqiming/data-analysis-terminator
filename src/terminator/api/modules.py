@@ -414,15 +414,15 @@ def preview_plan(
 
     root = (profiles_dir or _repo_root() / "profiles").resolve()
     if not profile or profile in (".", "..") or any(c in profile for c in "/\\:"):
-        raise ValueError("非法档案名")
+        raise ValueError("非法方案名")
     path = (root / profile).resolve()
     if path.parent != root:
-        raise ValueError("档案路径越界")
+        raise ValueError("方案路径越界")
     if profile_config is None:
         for part in ("data", "metrics", "report", "render", "narrative"):
             source = _find_config_file(path, part)
             if source and not source.resolve().is_relative_to(path):
-                raise ValueError("档案配置文件路径越界")
+                raise ValueError("方案配置文件路径越界")
         profile_config = read_profile(str(path))
 
     target = str(metric.get("id") or "preview")

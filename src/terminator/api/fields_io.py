@@ -263,7 +263,7 @@ def write_fields(target: Path, raw_fields: Any) -> dict[str, Any]:
 
     data_path = _find_part_file(target, "data")
     if data_path is None:
-        raise ValueError("这份档案还没有 data 配置")
+        raise ValueError("这份方案还没有 data 配置")
 
     with TemporaryDirectory(dir=target) as temp:
         stage = Path(temp)
@@ -281,7 +281,7 @@ def write_fields(target: Path, raw_fields: Any) -> dict[str, Any]:
 
         cfg = read_profile(str(backups))
         if "data" not in cfg:
-            raise ValueError("这份档案还没有 data 配置")
+            raise ValueError("这份方案还没有 data 配置")
 
         old_names = list((cfg["data"].get("field_types") or {}))
         new_names = [f["name"] for f in fields]

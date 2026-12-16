@@ -9,7 +9,7 @@ const keyType=(v:unknown)=>v==null||typeof v==="string"||typeof v==="boolean"||(
 export function sourceReason(id:string,derivedId:string,defs:Defs,modules:Map<string,ModuleSchema>,local:boolean,visited=new Set<string>()):string{
   if(id===derivedId||visited.has(id))return "不能引用自己或自己的下游";
   const def=defs[id];
-  if(!def)return "已删除或当前档案没有此指标";
+  if(!def)return "已删除或当前方案没有此指标";
   const module=modules.get(String(def.module??""));
   if(!module)return "未找到模块定义";
   if(module.requires_llm)return "需要模型，不能直接试跑";

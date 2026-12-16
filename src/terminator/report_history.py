@@ -225,7 +225,7 @@ def describe_report_dir(report_dir: Path) -> dict[str, Any]:
 
 
 def scan_history(outputs_dir: Path, *, profile: str | None = None) -> list[dict[str, Any]]:
-    """按时间倒序筛选历史记录，未知归属不匹配任何指定档案。"""
+    """按时间倒序筛选历史记录，未知归属不匹配任何指定方案。"""
     base = Path(outputs_dir)
     if not base.is_dir():
         return []

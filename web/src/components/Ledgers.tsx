@@ -618,7 +618,7 @@ export default function Ledgers({
               AI 建议{proposal.isNew ? "新增" : "修改"}台账{(!proposal.isNew || manual) && `「${proposal.ledgerKey}」`}
             </strong>
             <span className="ledger-proposal-sub">
-              应用到草稿后，点「全部保存」才写入档案
+              应用到草稿后，点「全部保存」才写入方案
             </span>
           </div>
           <div className="ledger-proposal-body">
@@ -801,7 +801,7 @@ export default function Ledgers({
                   />
                 ) : (
                   <>
-                    <span className="ledger-key-label" title="台账名只在本档案的配置里用，用来区分不同台账；Excel 里的工作表名由下面的「工作表名」决定">
+                    <span className="ledger-key-label" title="台账名只在本方案的配置里用，用来区分不同台账；Excel 里的工作表名由下面的「工作表名」决定">
                       {l.key}
                     </span>
                     <Button

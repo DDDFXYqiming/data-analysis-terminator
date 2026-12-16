@@ -379,8 +379,12 @@ export const SEARCH_SYNONYMS: { match: RegExp; names: string[] }[] = [
 
 export const AI_USAGE = "需要 AI 模型，运行会花时间和额度";
 
+function hasCategoryControl(schema: ModuleSchema, param: ModuleSchema["params"][number]) {
+  return schema.name === "date_histogram_nested" && param.key === "sub_agg" && param.type === "object";
+}
+
 export function omittedFormParams(schema: ModuleSchema) {
-  return schema.params.filter(p => !requiredParam(p) && typeof p.formOmit === "string" && p.formOmit.trim());
+  return schema.params.filter(p => !hasCategoryControl(schema, p) && !requiredParam(p) && typeof p.formOmit === "string" && p.formOmit.trim());
 }
 
 export function formModule(schema: ModuleSchema) {
@@ -401,7 +405,7 @@ export function sourceRestriction(schema: ModuleSchema, local: boolean) {
 export function usableModule(schema: ModuleSchema) {
   if (schema.name === "aggregate" || schema.name === "result_projection") return true;
   return !schema.requires_llm && !schema.upstream_inputs.length && formModule(schema).params.every(p =>
-    ["string", "integer", "number", "enum"].includes(p.type) ||
+    ["string", "integer", "number", "enum", "boolean"].includes(p.type) || hasCategoryControl(schema, p) ||
     (p.type === "array" && p.itemType === "string")
   );
 }

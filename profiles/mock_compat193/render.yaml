@@ -1,4 +1,4 @@
-# issue #193 兼容性验证档案的版式层（最小可用）。
+# issue #193 兼容性验证方案的版式层（最小可用）。
 # 注意：preview 的 blocks 从这里读 —— `content_templates.sections.<section id>.blocks`，
 # 不是 report.yaml（report 只管章节/小节的 id 与 renderer）。
 theme:

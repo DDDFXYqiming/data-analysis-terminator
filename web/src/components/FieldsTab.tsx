@@ -293,7 +293,7 @@ export default function FieldsTab({
           image={Empty.PRESENTED_IMAGE_SIMPLE}
           description={
             <div className="fields-empty">
-              <div>这份档案还没有字段定义。</div>
+              <div>这份方案还没有字段定义。</div>
               <div className="fields-empty-hint">
                 可以手动加第一个字段，或在新建时从 Excel / CSV 读表提取。
               </div>

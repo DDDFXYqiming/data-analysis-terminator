@@ -623,13 +623,13 @@ export default function Catalog({
                             <span className="catalog-sample-title">输出示意</span>
                             {sample && (
                               <span className="catalog-sample-from">
-                                {sample.example ? "示例数据" : "当前档案输出"}
+                                {sample.example ? "示例数据" : "当前方案输出"}
                               </span>
                             )}
                           </div>
                           {!sample && (
                             <p className="catalog-sample-empty">
-                              当前档案还没有用到它。加上块并取数后，这里会显示前几行输出。
+                              当前方案还没有用到它。加上块并取数后，这里会显示前几行输出。
                             </p>
                           )}
                           {sample?.kind === "ranked" && (
@@ -706,7 +706,7 @@ export default function Catalog({
                         {profile && (instances.length ? (
                           <details className="catalog-refs" open={instances.length <= 3}>
                             <summary>
-                              <span>本档案引用</span>
+                              <span>本方案引用</span>
                               <span className="catalog-fold-meta">{instances.length} 个指标</span>
                             </summary>
                             {instances.map(({ id, dependsOn }) => {
@@ -722,7 +722,7 @@ export default function Catalog({
                               );
                             })}
                           </details>
-                        ) : <span className="muted">本档案引用 · 0 个指标</span>)}
+                        ) : <span className="muted">本方案引用 · 0 个指标</span>)}
                       </div>
                     )}
                   </div>

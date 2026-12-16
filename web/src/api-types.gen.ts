@@ -50,7 +50,7 @@ export interface paths {
         put?: never;
         /**
          * Check Profile Plan
-         * @description 校验新档案的名称、字段、指标依赖、章节与内容块引用。返回方案和 findings，不创建目录或保留名称。
+         * @description 校验新方案的名称、字段、指标依赖、章节与内容块引用。返回方案和 findings，不创建目录或保留名称。
          */
         post: operations["check_profile_plan_api_profiles_plan_check_post"];
         delete?: never;
@@ -107,7 +107,7 @@ export interface paths {
         put?: never;
         /**
          * Save Field Aliases
-         * @description 将 aliases 中的来源表头映射到内部字段名，按 remove 列表删除旧表头。只更新档案的 field_aliases。单次导入的临时映射不会自动保存。
+         * @description 将 aliases 中的来源表头映射到内部字段名，按 remove 列表删除旧表头。只更新方案的 field_aliases。单次导入的临时映射不会自动保存。
          */
         post: operations["save_field_aliases_api_profiles__name__field_aliases_post"];
         delete?: never;
@@ -145,7 +145,7 @@ export interface paths {
         };
         /**
          * Download Template
-         * @description 按档案字段导出空白 Excel 模板。首张工作表使用来源表头，缺少别名时使用字段名。说明和示例不占用数据行。
+         * @description 按方案字段导出空白 Excel 模板。首张工作表使用来源表头，缺少别名时使用字段名。说明和示例不占用数据行。
          */
         get: operations["download_template_api_profiles__name__template_get"];
         put?: never;
@@ -185,7 +185,7 @@ export interface paths {
         };
         /**
          * Get Ledgers
-         * @description 读取档案的台账配置及工作表定义，不执行指标或生成文件。
+         * @description 读取方案的台账配置及工作表定义，不执行指标或生成文件。
          */
         get: operations["get_ledgers_api_profiles__name__ledgers_get"];
         /**
@@ -285,7 +285,7 @@ export interface paths {
         get?: never;
         /**
          * Put Profile Fields
-         * @description 更新档案字段定义并回读，保留其他配置。若写入前档案已被其他操作修改，返回 409。
+         * @description 更新方案字段定义并回读，保留其他配置。若写入前方案已被其他操作修改，返回 409。
          */
         put: operations["put_profile_fields_api_profiles__name__fields_put"];
         post?: never;
@@ -322,7 +322,7 @@ export interface paths {
         get?: never;
         /**
          * Put Profile Title
-         * @description 仅修改报告标题，保留档案标识、章节和输出配置。标题不能为空、超过 50 个字符或包含路径分隔符及控制字符。
+         * @description 仅修改报告标题，保留方案标识、章节和输出配置。标题不能为空、超过 50 个字符或包含路径分隔符及控制字符。
          */
         put: operations["put_profile_title_api_profiles__name__title_put"];
         post?: never;
@@ -519,7 +519,7 @@ export interface paths {
         };
         /**
          * Get Latest Report
-         * @description 查询当前进程中指定档案最近一次成功生成的报告及文件列表。未找到时返回 404。
+         * @description 查询当前进程中指定方案最近一次成功生成的报告及文件列表。未找到时返回 404。
          */
         get: operations["get_latest_report_api_reports_latest_get"];
         put?: never;
@@ -539,7 +539,7 @@ export interface paths {
         };
         /**
          * Get Report History
-         * @description 扫描磁盘上的历史报告，包含命令行生成的产物。可按档案筛选，不执行分析或修改文件。
+         * @description 扫描磁盘上的历史报告，包含命令行生成的产物。可按方案筛选，不执行分析或修改文件。
          */
         get: operations["get_report_history_api_reports_history_get"];
         put?: never;
@@ -619,7 +619,7 @@ export interface paths {
         };
         /**
          * List Jobs
-         * @description 按创建时间倒序列出指定档案在当前进程中的任务摘要。limit 默认为 5，限制在 1 至 20 之间。outputs 为产物数量。
+         * @description 按创建时间倒序列出指定方案在当前进程中的任务摘要。limit 默认为 5，限制在 1 至 20 之间。outputs 为产物数量。
          */
         get: operations["list_jobs_api_reports_jobs_get"];
         put?: never;
@@ -1200,7 +1200,7 @@ export interface components {
         };
         /**
          * ChatRequest
-         * @description 同一对话复用 conversationId。切换用户或档案时更换标识，按需提供编辑上下文。
+         * @description 同一对话复用 conversationId。切换用户或方案时更换标识，按需提供编辑上下文。
          */
         ChatRequest: {
             /**
@@ -1454,7 +1454,7 @@ export interface components {
         };
         /**
          * HealthResponse
-         * @description 服务版本、项目根目录与档案目录状态。数据源和模型连接需单独检查。
+         * @description 服务版本、项目根目录与方案目录状态。数据源和模型连接需单独检查。
          */
         HealthResponse: {
             /** Ok */
@@ -1468,7 +1468,7 @@ export interface components {
         };
         /**
          * HistoryAdoptRequest
-         * @description 为尚无归属的历史报告指定档案和可选标题。
+         * @description 为尚无归属的历史报告指定方案和可选标题。
          */
         HistoryAdoptRequest: {
             /** Profile */
@@ -1739,7 +1739,7 @@ export interface components {
             module: string;
             /** Params */
             params?: {
-                [key: string]: string | number | boolean | (string | number | boolean)[];
+                [key: string]: string | number | boolean | (string | number | boolean)[] | components["schemas"]["TimeCategory"];
             };
             analysis?: components["schemas"]["AnalysisSpec"] | null;
             /** Inputs */
@@ -1922,7 +1922,7 @@ export interface components {
         };
         /**
          * ProfileCreateRequest
-         * @description 以字段池、完整设计方案或已有档案为来源创建档案。复制时不接受新的设计。
+         * @description 以字段池、完整设计方案或已有方案为来源创建方案。复制时不接受新的设计。
          */
         ProfileCreateRequest: {
             /**
@@ -2359,7 +2359,7 @@ export interface components {
         };
         /**
          * SemanticField
-         * @description 档案字段的类型、用途、来源表头和校验规则。dimension 表示维度，measure 表示度量。
+         * @description 方案字段的类型、用途、来源表头和校验规则。dimension 表示维度，measure 表示度量。
          */
         SemanticField: {
             /** Name */
@@ -2549,6 +2549,21 @@ export interface components {
             primary_color?: string | null;
             /** Font Family */
             font_family?: string | null;
+        };
+        /** TimeCategory */
+        TimeCategory: {
+            /**
+             * Type
+             * @constant
+             */
+            type: "terms";
+            /** Field */
+            field: string;
+            /**
+             * Size
+             * @default 20
+             */
+            size: number;
         };
         /** ValidationError */
         ValidationError: {
@@ -2898,14 +2913,14 @@ export interface operations {
                     "application/x-ndjson": string;
                 };
             };
-            /** @description 档案配置无效 */
+            /** @description 方案配置无效 */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description 档案或索引不存在 */
+            /** @description 方案或索引不存在 */
             404: {
                 headers: {
                     [name: string]: unknown;

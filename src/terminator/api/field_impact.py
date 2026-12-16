@@ -51,7 +51,7 @@ def _walk(
 
 
 def field_references(cfg: dict[str, Any], names: list[str] | None = None) -> list[dict[str, str]]:
-    """列出这份档案里所有引用字段的位置。
+    """列出这份方案里所有引用字段的位置。
 
     返回按 part 分组前的扁平列表：`[{path, field}, ...]`，path 形如
     `metrics.metrics[3].sub_agg.field`。顺序按遍历顺序，稳定可复现。

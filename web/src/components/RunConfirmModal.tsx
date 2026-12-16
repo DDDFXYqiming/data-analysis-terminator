@@ -59,7 +59,7 @@ export default function RunConfirmModal({
     : source.dataset && !source.dataset.version ? "当前本地数据集尚无记录，请先导入文件"
     : source.dataset && source.dataset.version !== detail?.dataset?.version ? "本地数据已更新，请重新检查"
     : !source.reachable ? "连接不到数据源，请检查 Elasticsearch 服务"
-    : source.indexExists === false ? "索引不存在，请先从「档案」导入数据"
+    : source.indexExists === false ? "索引不存在，请先从「方案」导入数据"
     : source.index && source.indexExists === null ? "索引状态未知，请检查连接和访问权限"
     : "");
 
@@ -110,7 +110,7 @@ export default function RunConfirmModal({
           <dt>数据源</dt>
           <dd>
             {issue ? <span className="run-confirm-bad">{issue}</span> : checking
-              ? "正在核对档案和数据源…"
+              ? "正在核对方案和数据源…"
               : <span className="run-confirm-ok">{source?.dataset ? `本地数据 v${source.dataset.version} · 已就绪` : "已就绪"}</span>}
             {issue && <Button type="link" size="small" disabled={submitting} onClick={onRetry}>重新检查</Button>}
           </dd>
@@ -122,7 +122,7 @@ export default function RunConfirmModal({
               {source?.dataset && " · 各指标再按筛选条件计算"}
             </dd>
             <dt>预估耗时</dt>
-            <dd>{stats.estimatedSeconds == null ? "暂无同档案的成功记录" :
+            <dd>{stats.estimatedSeconds == null ? "暂无同方案的成功记录" :
               `约 ${stats.estimatedSeconds} 秒（参考最近 ${stats.timingSamples} 次成功运行的中位数）`}</dd>
           </>}
           {stats && !!stats.llmMetrics.length && <><dt>模型调用</dt>
@@ -138,7 +138,7 @@ export default function RunConfirmModal({
         <details className="run-check-details">
           <summary>查看运行范围和检查详情{warningCount ? ` · ${warningCount} 项需注意` : ""}</summary>
           <dl className="run-confirm-list">
-            <dt>档案标识</dt><dd>{profile}</dd>
+            <dt>方案标识</dt><dd>{profile}</dd>
             <dt>数据位置</dt><dd>{source?.dataset
               ? `本机 · ${source.dataset.datasetId}`
               : <> {indexPath || "默认索引"}{adapter && ` · ${adapter}`}</>}</dd>
@@ -147,7 +147,7 @@ export default function RunConfirmModal({
             <dt>模型指标</dt><dd>{stats?.llmMetrics.join("、") || (checking ? "检查中…" : "无")}</dd>
           </dl>
           {stats && !!stats.missingFields.length && <p>缺少字段类型声明：{stats.missingFields.join("、")}</p>}
-          {stats && !stats.typesDeclared && <p>档案尚未声明字段类型。</p>}
+          {stats && !stats.typesDeclared && <p>方案尚未声明字段类型。</p>}
           {!source?.dataset && metrics?.checked.fields?.esMappingAvailable === false && <p>无法读取索引字段表，未核对字段引用。</p>}
           {findings.map((f, i) => <Alert key={i} type={f.severity === "blocking" ? "error" : f.severity === "warning" ? "warning" : "info"}
             title={f.message} description={[f.where?.join("、"), f.fix].filter(Boolean).join(" · ")} />)}

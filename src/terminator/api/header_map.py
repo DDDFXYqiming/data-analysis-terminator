@@ -4,7 +4,7 @@ from typing import Any
 
 #: 一列的匹配状态。
 MATCH_EXACT = "exact"  # 源表头就是目标字段名
-MATCH_ALIAS = "alias"  # 通过档案配的别名对上
+MATCH_ALIAS = "alias"  # 通过方案配的别名对上
 MATCH_NORMALIZED = "normalized"  # 去空白/下划线/大小写之后同名
 MATCH_MANUAL = "manual"  # 用户手动指定的
 MATCH_UNMATCHED = "unmatched"  # 没对上，需要人指
@@ -58,7 +58,7 @@ def guess_type(values: list[str]) -> str:
 
 
 def _field_list(data: dict[str, Any]) -> list[str]:
-    """档案里定义了哪些字段。以 `field_types` 为准。
+    """方案里定义了哪些字段。以 `field_types` 为准。
 
     不以 `required_fields` 为准 —— 那个只说明「导入时必须有」，不是全集
     （`mock_library` 就是 6 个类型、4 个必填）。

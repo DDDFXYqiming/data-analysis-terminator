@@ -23,3 +23,13 @@ test("shape changes are disclosed; projected fields cannot go into the form draf
   assert.deepEqual(formModule(schema).params, [{ ...operator, options: ["missing", "exists"] }]);
   assert.deepEqual(schema.params[1].options, ["missing", "exists", "range"]);
 });
+
+test("日期嵌套聚合支持分类控件，不放开任意对象", () => {
+  const param = { ...optional, key: "sub_agg" };
+  const schema = { ...base, name: "date_histogram_nested", params: [param] };
+  assert.deepEqual(formModule(schema).params, [param]);
+  assert.deepEqual(omittedFormParams(schema), []);
+  assert.equal(usableModule(schema), true);
+  assert.equal(usableModule({ ...base, params: [{ ...param, formOmit: undefined }] }), false);
+  assert.equal(usableModule({ ...base, params: [{ key: "enabled", type: "boolean" }] }), true);
+});

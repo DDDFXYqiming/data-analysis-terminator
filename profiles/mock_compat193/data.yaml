@@ -1,5 +1,5 @@
-# issue #193 兼容性验证专用档案（虚构样例，只读借用 mock_library_loans 索引）。
-# 不改动任何业务配置；这份档案只用来把 4 个新模块真实跑一遍。
+# issue #193 兼容性验证专用方案（虚构样例，只读借用 mock_library_loans 索引）。
+# 不改动任何业务配置；这份方案只用来把 4 个新模块真实跑一遍。
 adapter: excel
 es_index: mock_library_loans
 target_month: '2026-06'

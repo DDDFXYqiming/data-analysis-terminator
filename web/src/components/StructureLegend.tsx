@@ -30,7 +30,7 @@ const LEVELS: Array<{ term: string; meaning: string }> = [
   },
   {
     term: "指标",
-    meaning: "拿某个模块，配上你档案里的字段和参数，存下来的一份配置。多个小节可以共用同一个指标。",
+    meaning: "拿某个模块，配上你方案里的字段和参数，存下来的一份配置。多个小节可以共用同一个指标。",
   },
   {
     term: "块",

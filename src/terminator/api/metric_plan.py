@@ -75,7 +75,7 @@ def _finding(kind, metric, where, hint):
     return {"kind": kind, "metric": metric, "where": where, "hint": hint}
 
 
-#: 算「日期型」的写法。ES mapping 会给 `date`，档案的 field_types 也可能是 `datetime`。
+#: 算「日期型」的写法。ES mapping 会给 `date`，方案的 field_types 也可能是 `datetime`。
 _DATE_TYPES = frozenset({"date", "datetime"})
 _NUMERIC_TYPES = frozenset({
     "number", "integer", "float", "double", "long", "short", "byte",
