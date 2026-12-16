@@ -1,0 +1,65 @@
+<!doctype html><html lang="zh"><meta charset=utf-8><title>DAT · 自由浮窗交互示意</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#242740;font:15px system-ui;background:#f6f7fa}header,footer,.bar{display:flex;align-items:center;gap:16px;padding:0 20px}header{height:64px;background:white;border-bottom:1px solid #e4e5ec}b{font-size:23px;letter-spacing:2px}button{border:none;border-radius:8px;padding:9px 13px;cursor:pointer;background:#edeef6;color:#494b71;font:inherit}button:hover{background:#dadcec}main{height:calc(100dvh - 122px);position:relative;overflow:hidden}article{background:white;margin-left:15%;padding:3vw;height:100%;overflow:auto;transition:margin-right .22s}aside{float:left;width:15%;padding:25px 1vw;line-height:3;overflow:hidden;white-space:nowrap}table{border-collapse:collapse;width:100%;min-width:410px}td,th{padding:15px;text-align:right;border-bottom:1px solid #eff0f5}th{background:#f5f6fa}td:first-child,th:first-child{text-align:left}
+section{position:absolute;background:white;border:1px solid #d7dae7;border-radius:18px;box-shadow:0 14px 46px #292b5124,0 2px 5px #292b5112;display:flex;flex-direction:column;transition:all .22s ease}section.dock{border-radius:0;box-shadow:none}section.grab,main:has(.grab) article{transition:none;user-select:none}.grab{box-shadow:0 20px 50px #292b5136}.bar{background:#f8f9fc;border-radius:inherit;border-bottom-left-radius:0;border-bottom-right-radius:0;min-height:54px;cursor:grab;touch-action:none;color:#737995;gap:7px;padding:0 12px}.bar button{padding:6px 9px;font-size:14px}.dock .bar{cursor:default}.bar span{flex:1;letter-spacing:3px}.chat{padding:18px;overflow:auto;flex:1;line-height:1.7}.ask{background:#edeef6;padding:11px 15px;border-radius:14px;margin-left:12%}textarea{margin:12px;border:1px solid #dfe1ec;background:#fafaff;resize:none;border-radius:13px;padding:14px;font:inherit}i{position:absolute;touch-action:none}footer{height:58px;font-size:13px;color:#565780}#hint{margin-left:auto} @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+<header><b>DAT</b>　 星屿咖啡 · 月报 <button style="margin-left:auto" onclick="win.hidden=false;win.style.display='flex';paint()">AI 对话</button><button onclick="reset()">重置布局</button></header>
+<main><aside>　经营概况<br>　1.1 总量概览<br>　1.2 月度趋势<br><strong>　1.3 门店对比</strong><br>　门店经营<br>　2.1 门店排行</aside>
+<article><small>六月经营报告　 /　示例数据</small><h1>1.3 门店月度对比</h1><table><thead><tr><th>门店<th>订单量<th>月环比<th>高峰时段<tbody id="rows"></table></article>
+<section><div class="bar"><span>⠿</span><button id="pin">固定到右侧</button><button id="max" title="最大化或还原">⛶</button><button onclick="win.style.display='none'" title="关闭">×</button></div>
+<div class="chat"><div class="ask">哪家门店的订单增长最快？</div><p>湖畔店，订单量比上月增加了 27.93%。</p></div><textarea placeholder="试着输入草稿，再切换停靠状态"></textarea></section></main>
+<footer>仅演示交互 · 拖动顶边空白区移动，四边及四角调大小，双击顶栏最大化，Esc 取消拖动。<span id="hint"></span></footer>
+<script>
+const $=s=>document.querySelector(s),main=$('main'),win=$('section'),bar=$('.bar'),pin=$('#pin'),max=$('#max'),hint=$('#hint')
+$('#rows').innerHTML=['星河路','云栖','湖畔','北外','港湾','望舒','青岚','朝雾'].map((s,i)=>'<tr><td>'+s+'店<td>'+[42180,35640,31250,28930,24970,19340,15280,10380][i].toLocaleString()+'<td>'+[-10.69,-4.41,27.93,16.56,20.93,19.24,12.03,6.13][i]+'%<td>08:30').join('')
+let f,d,m,w,a,r
+function reset(){d=m=false;w=365;f={x:main.clientWidth-472,y:50,b:430,h:405};paint()}
+const cap=(v,min,max)=>Math.max(0,Math.min(max,Math.max(v,min)))
+function paint(){
+let W=main.clientWidth,H=main.clientHeight
+let b=cap(f.b,305,W),h=cap(f.h,240,H),x=cap(f.x,0,W-b),y=cap(f.y,0,H-h)
+if(d){b=cap(w,305,W*.7);x=W-b;y=0;h=H}
+if(m){b=W;h=H;x=y=0}
+r={x,y,b,h}
+Object.assign(win.style,{left:x+'px',top:y+'px',width:b+'px',height:h+'px'})
+win.className=(d?'dock ':'')+(a?'grab':'')
+$('article').style.marginRight=d?b+'px':'0'
+pin.textContent=d?'取消固定':'固定到右侧';max.hidden=d;bar.querySelector('span').textContent=d?'':'⠿'
+hint.textContent=(d?'停靠':m?'最大化':'浮动')+' · '+Math.round(b)+' × '+Math.round(h)
+for(let i of win.querySelectorAll('i'))i.hidden=m||d&&i.dataset.dir!='w'
+}
+pin.onclick=()=>{m=false;d=!d;paint()}
+max.onclick=()=>{m=!m;paint()}
+bar.ondblclick=e=>{if(!d&&!e.target.closest('button'))max.click()}
+for(let dir of ['n','s','e','w','ne','nw','se','sw']){
+let i=document.createElement('i');i.dataset.dir=dir;win.append(i)
+for(let [k,n,opp] of [['n','top','s'],['s','bottom','n'],['e','right','w'],['w','left','e']])if(!dir.includes(opp))i.style[n]=dir.includes(k)?'-4px':'10px'
+if(/[we]/.test(dir))i.style.width=dir.length==2?'16px':'10px'
+if(/[ns]/.test(dir))i.style.height=dir.length==2?'16px':'10px'
+i.style.cursor=dir+'-resize'
+}
+win.onpointerdown=e=>{
+if(m||e.button||e.target.closest('button'))return
+let q=e.target.dataset.dir||(!d&&e.target.closest('.bar')?'move':'')
+if(!q)return
+a={...r,q,u:e.clientX,v:e.clientY,old:f,w};win.setPointerCapture(e.pointerId);paint();e.preventDefault()
+}
+win.onpointermove=e=>{
+if(!a)return
+let {x,y,b,h,q}=a,X=e.clientX-a.u,Y=e.clientY-a.v,W=main.clientWidth,H=main.clientHeight
+if(d)w=cap(b-X,305,W*.7)
+else if(q=='move'){
+let snap=(v,t)=>v<14?10:v>t-14?t-10:v;f={x:snap(x+X,W-b),y:snap(y+Y,H-h),b,h}
+}else{
+if(q.includes('w')){let c=cap(x+X,0,x+b-305);b+=x-c;x=c}
+if(q.includes('n')){let c=cap(y+Y,0,y+h-240);h+=y-c;y=c}
+if(q.includes('s'))h=cap(h+Y,240,H-y)
+if(q.includes('e'))b=cap(b+X,305,W-x)
+f={x,y,b,h}}
+paint()}
+win.onpointerup=()=>{a=null;paint()}
+function cancel(){if(a){f=a.old;w=a.w;a=null;paint()}}
+win.onpointercancel=cancel
+onkeydown=e=>{if(e.key=='Escape'){if(a)cancel();else{m=false;paint()}}}
+onresize=paint;reset()
+</script></html>
