@@ -200,7 +200,8 @@ def validate_metric_plan(metrics, available_fields=None, field_types=None):
             except ValueError as exc:
                 findings.append(_finding("bad_analysis", metric_id, "measures", str(exc)))
             continue
-        if module_name in {"directional_contribution", "cumulative_contribution", "monthly_target_comparison", "rank_correlation"}:
+        if module_name in {"directional_contribution", "cumulative_contribution", "monthly_target_comparison", "rank_correlation",
+                           "entry_channel_funnel", "event_retention"}:
             from terminator.config.schema import MetricDefinition
 
             try:

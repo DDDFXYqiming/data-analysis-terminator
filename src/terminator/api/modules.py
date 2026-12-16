@@ -17,6 +17,13 @@ from terminator.analysis.portable.runtime import execution_kind, local_support
 from terminator.data.source import local
 
 _FIELD_TYPE_RULES: dict[tuple[str, str], str] = {
+    ("entry_channel_funnel", "event_time_field"): "datetime",
+    ("entry_channel_funnel", "event_entity_field"): "not_datetime",
+    ("entry_channel_funnel", "event_action_field"): "not_datetime",
+    ("entry_channel_funnel", "entry_channel_field"): "not_datetime",
+    ("event_retention", "event_time_field"): "datetime",
+    ("event_retention", "event_entity_field"): "not_datetime",
+    ("event_retention", "event_action_field"): "not_datetime",
     ("date_histogram", "field"): "datetime",
     ("date_histogram_nested", "field"): "datetime",
     ("date_range", "field"): "datetime",
@@ -141,6 +148,10 @@ _OUTPUT_FIELDS: dict[str, list[str]] = {
         "truncated",
         "missing_group_rows",
     ],
+    "entry_channel_funnel": ["rows", "status", "reason", "entity_count", "pending", "final_count", "final_pct",
+                             "observation_end", "scope", "timezone"],
+    "event_retention": ["rows", "status", "reason", "cohort_count", "entity_count", "observation_end", "scope",
+                        "grain", "week_start", "timezone"],
     "ordered_funnel": [
         "rows",
         "step_count",

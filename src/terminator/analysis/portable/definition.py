@@ -24,7 +24,7 @@ class Dimension(StrictModel):
     key: Key
     field: Name
     label: Name | None = None
-    grain: Literal["day", "week", "month", "quarter", "year"] | None = None
+    grain: Literal["day", "week", "month", "quarter", "year", "instant"] | None = None
 
 
 class Condition(StrictModel):
@@ -147,6 +147,8 @@ class AnalysisSpec(StrictModel):
             if kind not in NUMERIC | DATES | TEXT | {"boolean"}:
                 raise ValueError(f"字段「{name}」类型 {kind} 暂不支持通用分析")
         for d in self.dimensions:
+            if d.grain == "instant" and types[d.field] != "datetime":
+                raise ValueError(f"事件时间「{d.field}」需要带时分秒的日期时间，纯日期无法判断顺序")
             if (types[d.field] in DATES) != bool(d.grain):
                 raise ValueError(f"只有日期字段可按时间分桶，日期维度「{d.field}」必须指定 grain")
         for m in self.measures:
@@ -233,6 +235,10 @@ def decimal_value(value: Any) -> Decimal:
 
 
 def bucket_name(value: date | datetime, grain: str) -> str:
+    if grain == "instant":
+        if not isinstance(value, datetime):
+            raise ValueError("事件流需要带时分秒的日期时间")
+        return value.isoformat(timespec="milliseconds") + "Z"
     if grain == "year":
         return f"{value.year:04d}"
     if grain == "quarter":

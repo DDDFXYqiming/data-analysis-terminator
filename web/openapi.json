@@ -3476,7 +3476,8 @@
                   "week",
                   "month",
                   "quarter",
-                  "year"
+                  "year",
+                  "instant"
                 ]
               },
               {
