@@ -7,7 +7,7 @@ import type {
 
 import type { components } from "./api-types.gen";
 import type { ChatMessage } from "./chat/types";
-import { isChatNotice, type ChatNotice } from "./chat/notices";
+import { finalNotices, isChatNotice, type ChatNotice } from "./chat/notices.ts";
 
 type Schemas = components["schemas"];
 
@@ -681,7 +681,8 @@ export async function fetchChatHistory(conversationId: string, profile: string):
   const res = await fetch(`/api/chat/history?conversationId=${encodeURIComponent(conversationId)}&profile=${encodeURIComponent(profile)}`);
   if (!res.ok) throw new Error(`对话历史回读失败（${res.status}）`);
   const data = await res.json();
-  return Array.isArray(data?.messages) ? data.messages : [];
+  if (!Array.isArray(data?.messages)) return [];
+  return data.messages.map((row: ChatHistoryRow) => ({ ...row, notices: finalNotices(row.notices) }));
 }
 
 export type PlanField = {
@@ -957,6 +958,7 @@ export async function chatWithAIStream(
                 modelFallback: Boolean(obj.model_fallback),
                 requestedModel: obj.requested_model ?? null,
                 restarted: Boolean(obj.restarted),
+                notices: finalNotices(obj.notices),
                 trialReceipt: obj.trialReceipt && (obj.trialReceipt.status === "attached" || obj.trialReceipt.status === "not_attached")
                   ? { status: obj.trialReceipt.status, reason: typeof obj.trialReceipt.reason === "string" ? obj.trialReceipt.reason : undefined }
                   : undefined,

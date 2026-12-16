@@ -62,6 +62,39 @@ def append_assistant(conversation_id: str, content: str, **meta) -> None:
     append_row(conversation_id, row)
 
 
+def _final_notices(value: object) -> list[dict]:
+    result = []
+    if not isinstance(value, list):
+        return result
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        kind, state = item.get("kind"), item.get("state")
+        if kind == "retry" and state in ("recovered", "exhausted", "stopped"):
+            attempt = item.get("attempt")
+            if type(attempt) is int and attempt >= 0:
+                result.append({"kind": kind, "state": state, "attempt": attempt})
+        elif kind == "compact" and state in ("done", "failed", "stopped"):
+            reason = item.get("reason")
+            if reason in ("manual", "threshold", "overflow"):
+                notice = {"kind": kind, "state": state, "reason": reason}
+                if isinstance(item.get("willRetry"), bool):
+                    notice["willRetry"] = item["willRetry"]
+                result.append(notice)
+    return result
+
+
+def record_reply(conversation_id: str, response: dict, *, scope: str, turn: str, trial_receipt: dict | None) -> None:
+    append_assistant(
+        conversation_id, str(response.get("content") or ""),
+        scope=scope, turn=turn, trialReceipt=trial_receipt,
+        model=response.get("model"), thinkingLevel=response.get("thinking_level"),
+        modelFallback=response.get("model_fallback"), requestedModel=response.get("requested_model"),
+        restarted=response.get("restarted"), notices=_final_notices(response.get("notices")),
+        supplements=response.get("supplements"), steps=response.get("toolSteps"),
+    )
+
+
 def read_history(conversation_id: str) -> list[dict]:
     """按行回读；坏行跳过（半个写入不该毁掉整段历史）。"""
     p = _path(conversation_id)

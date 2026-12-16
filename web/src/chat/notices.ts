@@ -16,14 +16,21 @@ export type ChatNotice =
 export function isChatNotice(value: unknown): value is ChatNotice {
   if (!value || typeof value !== "object") return false;
   const item = value as Record<string, unknown>;
+  if (typeof item.state !== "string") return false;
   if (item.kind === "retry") {
-    return ["waiting", "recovered", "exhausted", "stopped"].includes(String(item.state));
+    return ["waiting", "recovered", "exhausted", "stopped"].includes(item.state)
+      && typeof item.attempt === "number" && Number.isSafeInteger(item.attempt) && item.attempt >= 0;
   }
   if (item.kind === "compact") {
-    return ["running", "done", "failed", "stopped"].includes(String(item.state))
-      && ["manual", "threshold", "overflow"].includes(String(item.reason));
+    return ["running", "done", "failed", "stopped"].includes(item.state)
+      && typeof item.reason === "string" && ["manual", "threshold", "overflow"].includes(item.reason);
   }
   return false;
+}
+
+export function finalNotices(value: unknown): ChatNotice[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.filter(isChatNotice).filter(n => n.state !== "waiting" && n.state !== "running");
 }
 
 export function noticeText(notice: ChatNotice): string {
@@ -33,7 +40,7 @@ export function noticeText(notice: ChatNotice): string {
       const wait = notice.delayMs ? `，约 ${Math.max(1, Math.ceil(notice.delayMs / 1000))} 秒后再试` : "";
       return `模型请求失败，正在自动重试${count}${wait}。`;
     }
-    if (notice.state === "recovered") return "模型请求已恢复，正在继续回答。";
+    if (notice.state === "recovered") return "模型请求已恢复。";
     if (notice.state === "exhausted") return "模型的自动重试用尽，本轮未恢复。可稍后手动重试。";
     return "已取消自动重试。";
   }
