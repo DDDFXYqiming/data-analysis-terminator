@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { memo, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import ReactEChartsCore from "echarts-for-react/lib/core";
 import * as echarts from "echarts/core";
 import { BarChart, HeatmapChart, LineChart, PieChart, ScatterChart } from "echarts/charts";
@@ -71,7 +71,6 @@ interface BlockRendererProps {
   block: Block;
   theme?: Theme;
   loading?: boolean;
-  onRefresh?: () => void;
   interactive?: boolean;
   onRatiosChange?: (ratios: number[]) => void;
   onRemoveChild?: (index: number) => void;
@@ -993,7 +992,7 @@ function FindingsBlock({ block }: { block: Block }) {
 /* #22：这些块类型不靠 metric 取数（文字块用正文、条目块用 items），别误报「没选指标」 */
 const METRIC_OPTIONAL_TYPES = new Set(["text", "catalog", "row"]);
 
-export default function BlockRenderer(props: BlockRendererProps) {
+export default memo(function BlockRenderer(props: BlockRendererProps) {
   const { block, theme, loading } = props;
   // #22：指标空着时别让块默默空着 —— 直接在块里说清楚要去右边选指标
   if (!METRIC_OPTIONAL_TYPES.has(block.type) && !String(block.metric ?? "").trim()) {
@@ -1015,7 +1014,7 @@ export default function BlockRenderer(props: BlockRendererProps) {
       {inner}
     </div>
   );
-}
+});
 
 function renderBlock(block: Block, theme?: Theme, loading?: boolean) {
   switch (block.type) {

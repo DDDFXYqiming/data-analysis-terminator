@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createProposalGuard, relevantReceipts, replyStatus } from "../src/chat/receipts.ts";
+import { createProposalGuard, relevantReceipts, replyStatus, replyWarnings } from "../src/chat/receipts.ts";
 
 test("重复请求仅保留原卡，审阅结束可再提，拒绝原样传回", () => {
   const submit = createProposalGuard();
@@ -40,4 +40,14 @@ test("查询、失败、历史与实际操作的状态互不混淆", () => {
   assert.match(report([{ tool: "update_block", state: "failed" }]), /未成功/);
   assert.match(report([{ tool: "update_block", state: "done" }], true), /未重放/);
   assert.equal(report([{ tool: "update_block", state: "done", operationId: "op" }]), "");
+});
+
+test("普通回复和思考档位不误报模型回退，回退和会话重建可同时提示", () => {
+  const message = { model: "test/a", requestedModel: "test/a", thinkingLevel: "medium" };
+  assert.deepEqual(replyWarnings(message), []);
+  assert.deepEqual(replyWarnings({ restarted: true }), ["会话已过期，模型不记得之前的对话"]);
+  assert.deepEqual(replyWarnings({ modelFallback: true }), ["实际用 其他模型"]);
+  assert.deepEqual(replyWarnings({ ...message, model: "test/b", modelFallback: true, restarted: true }), [
+    "实际用 test/b（请求的 test/a 不可用）", "会话已过期，模型不记得之前的对话",
+  ]);
 });

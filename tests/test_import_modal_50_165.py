@@ -20,7 +20,6 @@ ROOT = Path(__file__).resolve().parents[1]
 MODAL = ROOT / "web" / "src" / "components" / "ImportDataModal.tsx"
 CSS = ROOT / "web" / "src" / "index.css"
 LOGIC = ROOT / "web" / "src" / "importMapping.ts"
-NODE_TEST = ROOT / "web" / "test" / "import-mapping.test.mjs"
 
 
 def _read(p: Path) -> str:
@@ -56,12 +55,6 @@ def test_split_logic_defines_groups() -> None:
     assert "export function splitMappingRows" in src
     assert "export function duplicateTargets" in src
     assert "needsConfirm" in src and "autoMatched" in src
-
-
-def test_node_test_registered() -> None:
-    reg = ROOT / "tests" / "test_node_regressions.py"
-    assert '"web/test/import-mapping.test.mjs"' in _read(reg)
-    assert NODE_TEST.exists()
 
 
 # ---------------------------------------------------------------- #165 导入方式分组

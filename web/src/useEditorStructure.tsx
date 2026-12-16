@@ -8,7 +8,8 @@ import { message, Modal } from "antd";
 import { fetchPreview, fetchProfile, humanError, previewMetric, saveGroupField, saveProfile } from "./api";
 import { chartAvailability, chartShapePatch, chartShapes, chartToTablePatch, tableToChartPatch, type ChartShape } from "./chartCapabilities";
 import type { Block, BlockData, Chapter, MetricPreviewResult, ReportPreview, Section } from "./types";
-import { blockId, patchBlock, type useEditorSelection } from "./useEditorSelection";
+import { blockId, patchBlock } from "./selection";
+import type { useEditorSelection } from "./useEditorSelection";
 import type { useProfile } from "./useProfile";
 import { TrialResultView } from "./components/TrialResultView";
 import { LLMPreviewScope } from "./components/LLMPreviewScope";
@@ -169,10 +170,14 @@ export function useEditorStructure(
     [draftOps, snapshot],
   );
 
-  const restore = useCallback((snap: DraftSnapshot) => {
-    setLocalBlocks(snap.blocks as Record<string, Block[]>);
-    setLocalStructure(snap.structure as typeof localStructure);
-  }, []);
+  const restore = (snap: DraftSnapshot) => {
+    const structure = snap.structure as Structure;
+    const sections = mergeChapters(previewRef.current?.chapters ?? [], structure).flatMap(ch => ch.sections);
+    dispatch({ type: "restore", sections, before: snapshotRef.current.blocks, after: snap.blocks });
+    snapshotRef.current = snap;
+    setLocalBlocks(snap.blocks);
+    setLocalStructure(structure);
+  };
 
   const cancelTrialRef = useRef<(() => void) | null>(null);
   const resetEditor = () => {
@@ -671,7 +676,6 @@ export function useEditorStructure(
       },
       snapshot,
     );
-    dispatch({ type: "insertBlock", id: section.id, index: index + 1 });
     selectBlock(section.id, index + 1);
   };
 
@@ -1581,7 +1585,7 @@ export function useEditorStructure(
   const targetRef = useRef(trialTarget);
   useLayoutEffect(() => {
     targetRef.current = trialTarget;
-    setTrialRef(null);
+    if (trialRef) setTrialRef(null);
     return () => cancelTrialRef.current?.();
   }, [trialTarget]);
 
@@ -1776,7 +1780,6 @@ export function useEditorStructure(
     try {
       const result = action();
       if (result) {
-        snapshotRef.current = result;
         restore(result);
         return true;
       }

@@ -5,7 +5,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SIDECAR = ROOT / "tools" / "pi-sidecar" / "server.mjs"
-PANEL = ROOT / "web" / "src" / "chat" / "ChatPanel.tsx"
 CSS = ROOT / "web" / "src" / "index.css"
 
 
@@ -61,21 +60,6 @@ def test_get_or_create_still_returns_the_entry():
 def test_flag_is_emitted_in_done():
     src = _read(SIDECAR)
     assert "...(entry.restarted ? { restarted: true } : {})" in src
-
-
-def test_badge_only_for_mismatch():
-    """正常一轮不显示角标 —— 每句话底下挂个型号是噪音。"""
-    src = _read(PANEL)
-    assert "<ReplyMeta message={m} />" in src
-    body = src.split("function ReplyMeta(", 1)[1].split("export function ChatPanel", 1)[0]
-    assert "const outcome = replyStatus(message)" in body
-    assert "!message.thinkingLevel && !message.modelFallback && !message.restarted && !outcome" in body
-    assert "return null" in body
-    assert "message.modelFallback && (" in body
-    assert "message.restarted && (" in body
-    assert "outcome && " in body
-    assert "会话已过期" in body
-    assert "实际用" in body
 
 
 def test_badge_uses_warn_colour_not_error_red():

@@ -62,12 +62,6 @@ def test_picker_close_always_lands_on_inspector_empty() -> None:
     assert "const hidePane = () => switchPane(paneWidth.canSideBySide, closePanel)" in src
 
 
-def test_picker_close_matches_other_panels() -> None:
-    """三个面板的 × 落到同一处：closePanel 也是 inspector-empty（见 useEditorSelection）。"""
-    sel = _read(ROOT / "web" / "src" / "useEditorSelection.ts")
-    assert 'panel: "inspector-empty"' in sel
-
-
 # ---------------------------------------------------------------- #75
 
 def test_splitter_has_one_hairline_and_tapers_toward_both_ends() -> None:

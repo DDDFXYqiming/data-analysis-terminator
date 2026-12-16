@@ -11,7 +11,8 @@ import RunProgress from "./components/RunProgress";
 import { useReportRun } from "./useReportRun";
 import { classifyRunError } from "./runError";
 import { SortableList, SortableRow, SortHandle } from "./components/SortableList";
-import { blockId, useEditorSelection } from "./useEditorSelection";
+import { blockId } from "./selection";
+import { useEditorSelection } from "./useEditorSelection";
 import { createProposalGuard, relevantReceipts } from "./chat/receipts";
 import { makeShortEdit } from "./shortEdit";
 import { ChatPanel } from "./chat/ChatPanel";
@@ -119,6 +120,7 @@ const tabNames = { body: "正文", ledgers: "台账", fields: "数据结构" };
 
 function App() {
   const [manual, setManual] = useState(false);
+  const [openBlockMenu, setOpenBlockMenu] = useState<string | null>(null);
   const selection = useEditorSelection(manual);
   const { activeSection, selected, rightPane, dispatch, selectBlock, closePanel, onRightTabChange } = selection;
   const source = useProfile(dispatch);
@@ -595,14 +597,16 @@ function App() {
   }, [loading, profile, preview?.profile, hasContent, runJob?.status]);
 
   const hasSamples = catalogSections.some(sec => sec.blocks.some(b => b.sample === true));
-  const blockRefs = useMemo(() => flatSections.flatMap((sec) =>
+  const needBlockRefs = layout.right === "chat" || chatBusy;
+  const blockRefs = useMemo(() => !needBlockRefs ? [] : flatSections.flatMap((sec) =>
     blocksOf(sec.section).map((block, idx) => ({
       value: blockId(block), sec, block, idx,
       title: String(block.config?.title || "").trim(),
       label: `${sec.section.title || "未命名小节"} · 第${idx + 1}块（${blockNames[block.type] || "内容块"}）${block.config?.title || ""}`,
-    }))), [flatSections, blocksOf]);
+    }))), [needBlockRefs, flatSections, blocksOf]);
   const autoBlock = currentBlock && blockRefs.find((item) => item.block === currentBlock && item.sec === activeSec);
   const scopeItems = useMemo<ScopeItem[]>(() => {
+    if (layout.right !== "chat") return [];
     const uses = new Map<string, (typeof blockRefs)[number]>();
     for (const item of blockRefs) {
       const id = item.block.metric;
@@ -633,7 +637,7 @@ function App() {
         return { kind: "module" as const, value: "module:" + id, name, detail: id, label: `模块 · ${name} · ${id}` };
       }),
     ];
-  }, [flatSections, activeSec, blockRefs, profileMetrics, metricDefs, modules]);
+  }, [layout.right, flatSections, activeSec, blockRefs, profileMetrics, metricDefs, modules]);
   const refOptions = [
     { value: "auto", label: autoBlock ? `聚焦选中块 · ${autoBlock.label}`
       : activeSec ? `当前小节 · ${activeSec.section.title || "未命名小节"}` : "当前报告结构" },
@@ -1523,8 +1527,9 @@ function App() {
                 const isSel =
                   selected?.sectionId === activeSec.section.id &&
                   selected.idx === idx;
-                const availability = block.type === "chart" || block.type === "table" ? chartAvailability(block) : null;
-                const currentShape = block.type === "chart" ? chartShapeOf(block) : null;
+                const availability = manual && openBlockMenu === blockId(block)
+                  && (block.type === "chart" || block.type === "table") ? chartAvailability(block) : null;
+                const currentShape = availability && block.type === "chart" ? chartShapeOf(block) : null;
                 const shapeItems = availability ? [
                   ...chartShapes.map((shape) => {
                     const state = availability[shape.value];
@@ -1559,7 +1564,10 @@ function App() {
                           )}
                         </span>
                         <span className="block-tools" onClick={e => e.stopPropagation()}>
-                          <Dropdown trigger={["click"]} menu={{ items: [
+                          <Dropdown trigger={["click"]} onOpenChange={open => {
+                            const id = blockId(block);
+                            setOpenBlockMenu(previous => open ? id : previous === id ? null : previous);
+                          }} menu={{ items: [
                             ...(block.sample === true && refreshPreview ? [{ key: "refresh", label: "取真实数据", icon: <ReloadOutlined />, onClick: () => refreshPreview() }] : []),
                             ...(shapeItems.length ? [{ key: "shape", label: "换展示形态", children: shapeItems }] : []),
                             ...(block.type === "row" ? [
@@ -1591,10 +1599,9 @@ function App() {
                           block={block}
                           theme={preview?.theme}
                           loading={blockLoading[blockId(block)]}
-                          onRefresh={refreshPreview}
                           interactive={manual}
-                          onRatiosChange={manual ? (ratios) => setRowRatios(idx, ratios) : undefined}
-                          onRemoveChild={manual ? (childIndex) => removeRowChild(idx, childIndex) : undefined}
+                          onRatiosChange={manual && block.type === "row" ? (ratios) => setRowRatios(idx, ratios) : undefined}
+                          onRemoveChild={manual && block.type === "row" ? (childIndex) => removeRowChild(idx, childIndex) : undefined}
                         />
                       </ErrorBoundary>
                     </SortableRow>
