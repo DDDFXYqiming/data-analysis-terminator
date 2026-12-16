@@ -10,15 +10,19 @@ type Progress={batch:string;phase:"running"|"settled";counts:Record<string,numbe
   roles:Record<string,{total:number;done:number;problems:number}>;entries:Row[]};
 const PER_PAGE=30;
 
+class ProgressHttpError extends Error {
+  constructor(readonly status:number,message:string){super(message)}
+}
+
 async function api<T>(url:string,init?:RequestInit):Promise<T>{
   const r=await fetch(url,{cache:"no-store",...init});
-  let data;
-  try{data=await r.json()}catch{throw Error("连接中断，暂时无法读取批次")}
-  if(!r.ok) throw Error(typeof data.detail==="string"?data.detail:"读取批次失败");
+  const data=await r.json().catch(()=>null);
+  if(!r.ok) throw new ProgressHttpError(r.status,typeof data?.detail==="string"?data.detail:"读取批次失败");
+  if(!data) throw Error("连接中断，暂时无法读取批次");
   return data as T;
 }
 
-export default function BatchProgress({url,onSettled}:{url:string;onSettled:()=>void}){
+export default function BatchProgress({url,onSettled,onUnavailable}:{url:string;onSettled:()=>void;onUnavailable:()=>void}){
   const [report,setReport]=useState<Progress>();
   const [error,setError]=useState("");
   const [filter,setFilter]=useState("");
@@ -41,22 +45,32 @@ export default function BatchProgress({url,onSettled}:{url:string;onSettled:()=>
         if(next.phase==="settled")onSettled();
         else timer=setTimeout(tick,750);
       }catch(e){
-        if(!abort.signal.aborted){
-          setError(String((e as Error).message));
-          timer=setTimeout(tick,3000);
+        if(abort.signal.aborted)return;
+        if(e instanceof ProgressHttpError&&[401,403,404].includes(e.status)){
+          setReport(undefined);setLoadedTime(undefined);setRetryError("");
+          setError("当前批次不可查看，或已无权访问");
+          onUnavailable();
+          return;
         }
+        setError(String((e as Error).message));
+        timer=setTimeout(tick,3000);
       }
     };
     timer=setTimeout(tick,120);
     return ()=>{abort.abort();clearTimeout(timer)};
-  },[url,q,filter,page,serial,onSettled]);
+  },[url,q,filter,page,serial,onSettled,onUnavailable]);
   const retry=async(entry?:string,format?:string)=>{
     if(retrying)return;
     setRetrying(true);setRetryError("");
     try{
       await api(url+"/retry",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({entry,format})});
       setSerial(n=>n+1);
-    }catch(e){setRetryError(String((e as Error).message))}
+    }catch(e){
+      if(e instanceof ProgressHttpError&&[401,403,404].includes(e.status)){
+        setReport(undefined);setLoadedTime(undefined);
+        setError("当前批次不可查看，或已无权访问");onUnavailable();
+      }else setRetryError(String((e as Error).message))
+    }
     finally{setRetrying(false)}
   };
   const problems=(report?.counts.failed??0)+(report?.counts.partial??0)+(report?.counts.revoked??0);
@@ -65,10 +79,10 @@ export default function BatchProgress({url,onSettled}:{url:string;onSettled:()=>
   return <section aria-label="本批生成进度" style={{marginBlock:16}}>
     <h4>逐份进度</h4>
     {error&&<Alert type="warning" showIcon title={error}
-      description={loadedTime?"暂显示上次读取的进度（"+loadedTime.toLocaleTimeString()+"），恢复后会继续读取原批次，不重新生成":"原批次仍独立运行，可重试读取"}/>}
+      description={loadedTime?"暂显示上次读取的进度（"+loadedTime.toLocaleTimeString()+"），恢复后会继续读取原批次，不重新生成":"请重新读取，或返回批次历史重新选择"}/>}
     {error&&<Button onClick={()=>setSerial(n=>n+1)}>恢复读取</Button>}
     {retryError&&<Alert type="warning" title={retryError}/>}
-    {!report?<p role="status">读取本批任务…</p>:<>
+    {!report?(error?null:<p role="status">读取本批任务…</p>):<>
       <p role="status">{report.counts.done} / {report.total} 份完成 · {problems} 份有未交付 · {report.counts.running} 份生成中 · {report.counts.queued} 份等待</p>
       <Space wrap>{Object.entries(report.roles).map(([role,c])=><Tag key={role}>{role}：{c.done}/{c.total} · 未交付 {c.problems}</Tag>)}</Space>
       <div style={{marginBlock:8}}>
