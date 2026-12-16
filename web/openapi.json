@@ -1460,6 +1460,139 @@
         }
       }
     },
+    "/api/report-reviews/{key}/trend": {
+      "get": {
+        "summary": "Get Trend",
+        "operationId": "get_trend_api_report_reviews__key__trend_get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrendReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Build Trend",
+        "operationId": "build_trend_api_report_reviews__key__trend_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrendConfig"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrendReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Decide Trend",
+        "operationId": "decide_trend_api_report_reviews__key__trend_put",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrendDecision"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrendReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/report-reviews/{key}/confirmed": {
       "put": {
         "summary": "Confirm",
@@ -9758,6 +9891,229 @@
           "field"
         ],
         "title": "TimeCategory"
+      },
+      "TrendConfig": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Revision"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "image",
+              "table",
+              "trial"
+            ],
+            "title": "Mode"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image"
+          },
+          "table": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table"
+          },
+          "month_col": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Month Col",
+            "default": 0
+          },
+          "value_col": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Value Col",
+            "default": 1
+          },
+          "unit": {
+            "type": "string",
+            "maxLength": 30,
+            "title": "Unit",
+            "default": ""
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 120,
+            "title": "Title",
+            "default": ""
+          },
+          "original_month": {
+            "type": "string",
+            "title": "Original Month"
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision",
+          "mode",
+          "original_month"
+        ],
+        "title": "TrendConfig"
+      },
+      "TrendDecision": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Revision"
+          },
+          "choice": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "image",
+              "series"
+            ],
+            "title": "Choice"
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision",
+          "choice"
+        ],
+        "title": "TrendDecision"
+      },
+      "TrendPoint": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "month",
+          "value"
+        ],
+        "title": "TrendPoint"
+      },
+      "TrendReview": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/TrendSource"
+            },
+            "type": "array",
+            "title": "Sources"
+          },
+          "trial_available": {
+            "type": "boolean",
+            "title": "Trial Available",
+            "default": false
+          },
+          "config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrendConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/TrendPoint"
+            },
+            "type": "array",
+            "title": "Points",
+            "default": []
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "image",
+              "series"
+            ],
+            "title": "Decision",
+            "default": "pending"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision",
+          "sources"
+        ],
+        "title": "TrendReview"
+      },
+      "TrendSource": {
+        "properties": {
+          "index": {
+            "type": "integer",
+            "title": "Index"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "table",
+              "image"
+            ],
+            "title": "Kind"
+          },
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Columns",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "index",
+          "label",
+          "kind"
+        ],
+        "title": "TrendSource"
       },
       "TrialDecision": {
         "properties": {

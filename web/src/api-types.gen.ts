@@ -22,6 +22,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/report-reviews/{key}/trend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Trend */
+        get: operations["get_trend_api_report_reviews__key__trend_get"];
+        /** Decide Trend */
+        put: operations["decide_trend_api_report_reviews__key__trend_put"];
+        /** Build Trend */
+        post: operations["build_trend_api_report_reviews__key__trend_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/report-reviews/{key}/stores": {
         parameters: {
             query?: never;
@@ -1422,6 +1441,110 @@ export interface components {
             filters?: components["schemas"]["Condition"][];
             /** Identity Fields */
             identity_fields?: string[];
+        };
+        /** TrendSource */
+        TrendSource: {
+            /** Index */
+            index: number;
+            /** Label */
+            label: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "table" | "image";
+            /**
+             * Columns
+             * @default []
+             */
+            columns: string[];
+        };
+        /** TrendReview */
+        TrendReview: {
+            /** Revision */
+            revision: number;
+            /** Sources */
+            sources: components["schemas"]["TrendSource"][];
+            /**
+             * Trial Available
+             * @default false
+             */
+            trial_available: boolean;
+            config?: components["schemas"]["TrendConfig"] | null;
+            /**
+             * Points
+             * @default []
+             */
+            points: components["schemas"]["TrendPoint"][];
+            /**
+             * Decision
+             * @default pending
+             * @enum {string}
+             */
+            decision: "pending" | "image" | "series";
+            /**
+             * Stale
+             * @default false
+             */
+            stale: boolean;
+        };
+        /** TrendPoint */
+        TrendPoint: {
+            /** Month */
+            month: string;
+            /** Value */
+            value: string | null;
+            /**
+             * Source
+             * @default
+             */
+            source: string;
+        };
+        /** TrendDecision */
+        TrendDecision: {
+            /** Revision */
+            revision: number;
+            /**
+             * Choice
+             * @enum {string}
+             */
+            choice: "pending" | "image" | "series";
+        };
+        /** TrendConfig */
+        TrendConfig: {
+            /** Revision */
+            revision: number;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "image" | "table" | "trial";
+            /** Image */
+            image?: number | null;
+            /** Table */
+            table?: number | null;
+            /**
+             * Month Col
+             * @default 0
+             */
+            month_col: number;
+            /**
+             * Value Col
+             * @default 1
+             */
+            value_col: number;
+            /**
+             * Unit
+             * @default
+             */
+            unit: string;
+            /**
+             * Title
+             * @default
+             */
+            title: string;
+            /** Original Month */
+            original_month: string;
         };
         /** StoreRun */
         StoreRun: {
@@ -3782,6 +3905,107 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReadingSummary"][];
+                };
+            };
+        };
+    };
+    build_trend_api_report_reviews__key__trend_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrendConfig"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrendReview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decide_trend_api_report_reviews__key__trend_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrendDecision"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrendReview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_trend_api_report_reviews__key__trend_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrendReview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
