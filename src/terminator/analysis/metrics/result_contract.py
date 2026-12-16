@@ -89,6 +89,10 @@ def describe(module, params=None, result=None):
             rowsets["items"] = {**dims, **measures}
         else:
             scalars = {"values." + key: spec for key, spec in measures.items()}
+    elif module == "explicit_distinct":
+        scalars = {**dict.fromkeys(("distinct", "validRows", "skippedRows"), count),
+                   "capacity": column("integer", nullable=True), "mode": label}
+        rowsets["rows"] = {**scalars, "sampled": column("boolean"), "engine": label}
     elif module == "column_quality":
         scalars = dict.fromkeys(("total", "affectedRows", "uncertainRows"), count)
         rowsets = {"rows": {"field": label, **dict.fromkeys(("total", "blank", "format_error", "out_of_range",

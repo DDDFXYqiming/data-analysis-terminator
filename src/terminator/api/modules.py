@@ -155,6 +155,7 @@ _OUTPUT_FIELDS: dict[str, list[str]] = {
     "calendar_rolling": ["rows", "calendarSeries", "labels", "status", "scope", "total", "observations", "excluded_missing_time", "timezone", "reason"],
     "source_key_audit": ["rows", "auditRows", "scopeSeries", "linkSeries", "labels", "status", "scope", "completeRows", "missingRows",
                          "duplicateGroups", "duplicateRows", "uniqueKeys"],
+    "explicit_distinct": ["rows", "approximate", "distinct", "capacity", "validRows", "skippedRows", "mode", "scope"],
     "latest_key_rows": ["rows", "summaryRows", "auditRows", "scope", "beforeRows", "keptRows", "excludedRows",
                         "beforeAmount", "keptAmount", "excludedAmount", "emptyKeyRows", "ambiguousGroups"],
     "column_quality": ["rows", "auditRows", "total", "affectedRows", "uncertainRows", "missingColumns", "scope"],

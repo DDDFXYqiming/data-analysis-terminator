@@ -23,7 +23,7 @@ function fieldGroup(param: Param): "required" | "common" | "advanced" {
     "conversion_group_field", "base_op", "base_value", "conversion_op", "conversion_value",
     "audit_source", "lookup_mode", "lookup_collision", "lookup_prefix", "lookup_group_column", "lookup_filter_column",
     "lookup_filter_value", "lookup_amount_field", "lookup_limit", "revision_mode", "revision_keys", "revision_time",
-    "revision_version", "revision_amount", "revision_limit", "quality_source"].includes(param.key)) return "common";
+    "revision_version", "revision_amount", "revision_limit", "quality_source", "distinct_mode", "distinct_capacity"].includes(param.key)) return "common";
   // 其余（排除值、阈值、标记位、区间、来源组）都属「过滤与阈值」高级组
   return "advanced";
 }
@@ -37,6 +37,9 @@ function paramProblem(param: Param, value: unknown): string {
     if (!Number.isInteger(group.size) || !group.size || group.size < 1 || group.size > 1000) return "分类数量应为 1 至 1000 的整数";
   }
   if (typeof value === "number" && !Number.isFinite(value)) return "请填写数字";
+  if (param.key === "distinct_capacity" && (typeof value !== "number" || !Number.isInteger(value) || value<128 || value>16384)) {
+    return "样本容量必须是 128 至 16384 的整数";
+  }
   const numeric = typeof value === "number" || typeof value === "string";
   const v = Number(value);
   if (numeric && (param.key.endsWith("_pct") || param.key.endsWith("_threshold")) && Number.isFinite(v) && (v < 0 || v > 100)) {
@@ -50,6 +53,7 @@ import { CalculationFields, calculationDefinition } from "./CalculationFields";
 import { HintIcon } from "./HintIcon";
 
 const optionNames: Record<string, string> = {
+  exact:"精确统计", estimated:"估算（用样本容量控制开销）",
   latest:"保留最新", earliest:"保留最早", keep_all:"关闭（保留全部）",
   primary:"当前主表", auxiliary:"当前辅助字典", left:"左关联（保留所有主表行）", inner:"内关联（只保留匹配行）",
   prefix:"为补充字段加前缀", reject_collision:"不加前缀，有重名就报错",
@@ -334,6 +338,9 @@ export default function MetricCreator({
 
   const control = (param: Param) => {
     const value = draft[param.key];
+    if (param.key==="distinct_capacity" && draft.distinct_mode!=="estimated") {
+      return <span className="metric-note">精确模式不抽样，不使用样本容量。</span>;
+    }
     if (param.type === "boolean") {
       return <Switch size="small" disabled={!!busy} aria-label={param.desc || param.key}
         checked={value === true} onChange={checked => changeParams({ ...draft, [param.key]: checked })} />;
@@ -432,7 +439,8 @@ export default function MetricCreator({
           options={Array.isArray(options)
             ? options.map((option) => ({ value: String(option), label: optionNames[String(option)] ?? String(option) }))
             : []}
-          onChange={(next) => changeParams({ ...draft, [param.key]: next })}
+          onChange={(next) => changeParams({ ...draft, [param.key]: next,
+            ...(param.key==="distinct_mode" && next!=="estimated" ? {distinct_capacity:undefined} : {}) })}
         />
       );
     }
