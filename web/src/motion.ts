@@ -42,18 +42,22 @@ export function useSlidingSelection<T extends HTMLElement, S extends HTMLElement
   scrollerRef: RefObject<T | null>, selector: string, value: string,
   surface: RefObject<S | null>, layoutKey: string,
 ) {
-  const previous = useRef<{ node: HTMLElement; rect: DOMRect } | null>(null);
+  const previous = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
-    // The owner supplies the actual scroll container, not an ancestor to query.
     const scroller = scrollerRef.current;
     const layer = surface.current;
-    const next = scroller?.querySelector<HTMLElement>(selector);
     if (!scroller || !layer) return;
+    const next = scroller.querySelector<HTMLElement>(selector);
     const rect = next && !next.closest("[inert]") ? next.getBoundingClientRect() : null;
     const old = previous.current;
-    previous.current = next && rect ? { node: next, rect } : null;
-    const stop = () => layer.getAnimations().find(animation => animation.id === "dat-selection-surface")?.cancel();
-    stop();
+    previous.current = rect && rect.width && rect.height ? next : null;
+    const running = () => layer.getAnimations().find(a => a.id === "dat-selection-surface");
+    const active = running();
+    // Measure the composited surface before stopping the previous animation so
+    // a fast reverse starts at the painted position, not at the previous goal.
+    const fromRect = active ? layer.getBoundingClientRect() : old?.getBoundingClientRect();
+    const fromOpacity = active ? getComputedStyle(layer).opacity : "1";
+    active?.cancel();
     if (!next || !rect || !rect.width || !rect.height) {
       layer.style.opacity = "0";
       return;
@@ -66,39 +70,42 @@ export function useSlidingSelection<T extends HTMLElement, S extends HTMLElement
       x: r.left - origin.left - paddingLeft + scroller.scrollLeft,
       y: r.top - origin.top - paddingTop + scroller.scrollTop,
     });
-    const place = (r: DOMRect, origin = box) => {
-      const to = local(r, origin);
-      const width = `${r.width}px`;
-      const height = `${r.height}px`;
-      const transform = `translate(${to.x}px, ${to.y}px)`;
-      if (layer.style.width === width && layer.style.height === height && layer.style.transform === transform) return;
-      stop();
-      Object.assign(layer.style, { width, height, transform });
-    };
-    place(rect);
+    const geometry = (r: DOMRect, origin: DOMRect) => ({ ...local(r, origin), w: r.width, h: r.height });
+    const transform = (p: { x: number; y: number }) => `translate(${p.x}px, ${p.y}px)`;
+    const apply = (p: ReturnType<typeof geometry>) => Object.assign(layer.style, {
+      width: `${p.w}px`, height: `${p.h}px`, transform: transform(p),
+    });
+    let destination = geometry(rect, box);
+    apply(destination);
     layer.style.opacity = "1";
-    if (old && old.node !== next && !old.node.closest("[inert]")) {
-      const fromRect = old.node.isConnected ? old.node.getBoundingClientRect() : old.rect;
+    if (old && old !== next) {
       const visible = (r: DOMRect) => r.width > 0 && r.height > 0 &&
         r.top >= box.top - .5 && r.bottom <= box.bottom + .5;
-      if (!visible(rect) || !visible(fromRect)) {
+      if (!old.isConnected || old.closest("[inert]") ||
+          !fromRect || !visible(rect) || !visible(fromRect) || scroller.querySelector(".dragging")) {
         animate(layer, [{ opacity: 0 }, { opacity: 1 }], 180, "dat-selection-surface", true);
       } else {
         const from = local(fromRect);
-        const to = local(rect);
         animate(layer, [
-          { transform: `translate(${from.x}px, ${from.y}px) scale(${fromRect.width / rect.width}, ${fromRect.height / rect.height})` },
-          { transform: `translate(${to.x}px, ${to.y}px)` },
+          {
+            opacity: fromOpacity,
+            transform: `${transform(from)} scale(${fromRect.width / rect.width}, ${fromRect.height / rect.height})`,
+          },
+          { opacity: 1, transform: transform(destination) },
         ], panelTime, "dat-selection-surface", true);
       }
     }
 
-    // A preceding chapter can animate its height without resizing the active row
-    // or the scroll viewport. Follow the row while that layout is changing.
+    // ResizeObserver delivers an initial callback after starting the slide.
+    // CSSOM rounds fractional pixels in the serialized transform; compare the
+    // measured geometry instead, and only interrupt on an actual layout change.
     const observer = new ResizeObserver(() => {
-      const current = next.getBoundingClientRect();
-      place(current, scroller.getBoundingClientRect());
-      previous.current = { node: next, rect: current };
+      const current = geometry(next.getBoundingClientRect(), scroller.getBoundingClientRect());
+      if (current.x === destination.x && current.y === destination.y &&
+          current.w === destination.w && current.h === destination.h) return;
+      running()?.cancel();
+      destination = current;
+      apply(current);
     });
     observer.observe(scroller);
     observer.observe(next);
