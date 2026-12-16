@@ -3,6 +3,7 @@ import { Alert, Button, Modal, Space, Spin, Typography } from "antd";
 import { humanError } from "../api";
 import type { components } from "../api-types.gen";
 import "./ReportReviewDialog.css";
+import ReadingPeriods from "./ReadingPeriods";
 import ReadingWorkspace from "./ReadingWorkspace";
 
 type Draft = components["schemas"]["ReportReview"];
@@ -21,6 +22,7 @@ export default function ReportReviewDialog({close}: {close: () => void}) {
   const [file, setFile] = useState<File>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [periods,setPeriods] = useState(false);
   const [preview, setPreview] = useState(false);
   const [notes, setNotes] = useState<Record<number,string>>({});
   const material = useRef<HTMLInputElement>(null);
@@ -34,7 +36,9 @@ export default function ReportReviewDialog({close}: {close: () => void}) {
     setBusy(true);
     setError("");
     try {
-      setDraft(await read<Draft>(path, init));
+      const fresh = await read<Draft>(path, init);
+      setDraft(fresh);
+      setList(items => items.some(i => i.id === fresh.id) ? items : [fresh,...items]);
       setFile(undefined);
     } catch (e) { setError(humanError(e)); }
     finally { setBusy(false); }
@@ -67,12 +71,12 @@ export default function ReportReviewDialog({close}: {close: () => void}) {
     width={draft ? 1220 : 600} onCancel={() => leave(close)} closable={!busy} keyboard={!busy}
     mask={{closable:false}} footer={<Space wrap>
       {draft && <Button disabled={busy} onClick={() => leave(() => {
-        setDraft(undefined); setPreview(false); setError("");
+        setDraft(undefined); setPeriods(false); setPreview(false); setError("");
       })}>返回材料</Button>}
       <Button disabled={busy} onClick={() => leave(close)}>{draft ? "关闭" : "取消"}</Button>
-      {draft ? <Button type="primary" disabled={busy || !draft.confirmed.length}
+      {draft && !periods ? <Button type="primary" disabled={busy || !draft.confirmed.length}
         onClick={() => setPreview(!preview)}>{preview ? "继续核对" : "预览已确认内容"}</Button>
-        : <Button type="primary" loading={busy} disabled={!file} onClick={recognize}>开始识别</Button>}
+        : !draft && <Button type="primary" loading={busy} disabled={!file} onClick={recognize}>开始识别</Button>}
     </Space>}>
     {error && <Alert type="error" title={error} showIcon/>}
     {!draft ? <>
@@ -90,8 +94,9 @@ export default function ReportReviewDialog({close}: {close: () => void}) {
     </> : <>
       <p>仅核对原文，不代表统计已核实。补充材料仅随草稿保存，不会自动导入或核算。</p>
       <Space wrap>
-        <Button disabled={busy} onClick={() => material.current?.click()}>补充同期数据或原图</Button>
-        <input type="file" hidden ref={material} accept=".csv,.xlsx,.zip,.png,.jpg,.jpeg" onChange={e => {
+        <Button disabled={busy} onClick={() => setPeriods(!periods)}>{periods ? "返回原文核对" : "按期间配对材料"}</Button>
+        {!periods && <Button disabled={busy} onClick={() => material.current?.click()}>补充原图</Button>}
+        <input type="file" hidden ref={material} accept=".png,.jpg,.jpeg" onChange={e => {
           const chosen = e.target.files?.[0];
           if (!chosen) return;
           const data = new FormData();
@@ -104,8 +109,11 @@ export default function ReportReviewDialog({close}: {close: () => void}) {
       <p>来源 {draft.digest.slice(0,12)} · 已确认 {draft.confirmed.length} / {draft.blocks.length}
         {" · "}需人工处理 {draft.blocks.filter(b => b.note).length} · {busy ? "正在保存" : "草稿已保存"}</p>
       <Spin spinning={busy}>
+        {periods && <ReadingPeriods key={draft.id} draft={draft} reports={list} busy={busy} load={load}/>}
+        <div hidden={periods}>
         <ReadingWorkspace draft={draft} preview={preview} busy={busy} toggle={toggle} notes={notes}
           update={(index,text) => setNotes(old => ({...old,[index]:text}))}/>
+        </div>
       </Spin>
     </>}
   </Modal>;

@@ -289,6 +289,55 @@
         }
       }
     },
+    "/api/report-reviews/{key}/periods": {
+      "put": {
+        "summary": "Pair Report",
+        "operationId": "pair_report_api_report_reviews__key__periods_put",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PeriodReport"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/report-reviews/{key}/materials": {
       "post": {
         "summary": "Supplement",
@@ -314,6 +363,110 @@
             }
           }
         },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/report-reviews/{key}/materials/{digest}": {
+      "put": {
+        "summary": "Move Material",
+        "operationId": "move_material_api_report_reviews__key__materials__digest__put",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "digest",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Digest"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_move_material_api_report_reviews__key__materials__digest__put"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Remove Material",
+        "operationId": "remove_material_api_report_reviews__key__materials__digest__delete",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "digest",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Digest"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -3368,6 +3521,19 @@
         ],
         "title": "Body_inspect_data_api_data_inspect_post"
       },
+      "Body_move_material_api_report_reviews__key__materials__digest__put": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "title": "Month"
+          }
+        },
+        "type": "object",
+        "required": [
+          "month"
+        ],
+        "title": "Body_move_material_api_report_reviews__key__materials__digest__put"
+      },
       "Body_read_import_headers_api_profiles__name__import_headers_post": {
         "properties": {
           "file": {
@@ -3405,6 +3571,11 @@
             "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "Material"
+          },
+          "month": {
+            "type": "string",
+            "title": "Month",
+            "default": ""
           }
         },
         "type": "object",
@@ -4118,6 +4289,50 @@
           "field"
         ],
         "title": "Dimension"
+      },
+      "EvidenceTable": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "rows": {
+            "type": "integer",
+            "title": "Rows"
+          },
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Columns"
+          },
+          "months": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Months"
+          },
+          "undated": {
+            "type": "integer",
+            "title": "Undated"
+          },
+          "signature": {
+            "type": "string",
+            "title": "Signature"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "rows",
+          "columns",
+          "months",
+          "undated",
+          "signature"
+        ],
+        "title": "EvidenceTable"
       },
       "FieldImpact": {
         "properties": {
@@ -5520,6 +5735,42 @@
         "title": "ModulesResponse",
         "description": "/api/modules 的响应。"
       },
+      "PairedReport": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "digest": {
+            "type": "string",
+            "title": "Digest"
+          },
+          "created": {
+            "type": "string",
+            "title": "Created"
+          },
+          "suggested_months": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Suggested Months"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "digest",
+          "created",
+          "suggested_months"
+        ],
+        "title": "PairedReport"
+      },
       "Period": {
         "properties": {
           "field": {
@@ -5557,6 +5808,55 @@
           "field"
         ],
         "title": "Period"
+      },
+      "PeriodMaterial": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "tables": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenceTable"
+            },
+            "type": "array",
+            "title": "Tables"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "month",
+          "tables"
+        ],
+        "title": "PeriodMaterial"
+      },
+      "PeriodReport": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "key": {
+            "type": "string",
+            "title": "Key"
+          }
+        },
+        "type": "object",
+        "required": [
+          "month",
+          "key"
+        ],
+        "title": "PeriodReport"
       },
       "PlanFinding": {
         "properties": {
@@ -6658,6 +6958,30 @@
             },
             "type": "array",
             "title": "Materials"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/PeriodMaterial"
+            },
+            "type": "array",
+            "title": "Evidence",
+            "default": []
+          },
+          "periods": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PairedReport"
+            },
+            "type": "object",
+            "title": "Periods",
+            "default": {}
+          },
+          "suggested_months": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Suggested Months",
+            "default": []
           }
         },
         "type": "object",
