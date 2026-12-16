@@ -10,7 +10,7 @@ import ReportSheet from "./components/ReportSheet";
 import RunProgress from "./components/RunProgress";
 import { useReportRun } from "./useReportRun";
 import { classifyRunError } from "./runError";
-import { SortableList, SortableRow, SortHandle } from "./components/SortableList";
+import { ChildHandle, SortableList, SortableRow, SortHandle } from "./components/SortableList";
 import { blockId } from "./selection";
 import { useEditorSelection } from "./useEditorSelection";
 import { createProposalGuard, relevantReceipts } from "./chat/receipts";
@@ -1588,6 +1588,26 @@ function App() {
               <SortableList disabled={!manual} key={activeSec.section.id} ids={blocksOf(activeSec.section).map(blockId)}
                 onMove={moveBlockTo} onArrange={groupBlocks}>
               {blocksOf(activeSec.section).map((block, idx) => {
+                const destinations = (child?: number) => blocksOf(activeSec.section).flatMap((dest, to) => {
+                  if (child === undefined && (to === idx || dest.type !== "row")) return [];
+                  const count = Array.isArray(dest.config.blocks) ? dest.config.blocks.length : 1;
+                  const slots = Array.from({ length: count + 1 }, (_, slot) => ({
+                    key: `slot-${to}-${slot}`,
+                    label: slot === 0 ? "最左侧" : slot === count ? "最右侧" : `第 ${slot} 列之后`,
+                    disabled: to === idx && (slot === child || slot - 1 === child),
+                    onClick: () => groupBlocks(idx, to, slot, child),
+                  }));
+                  return [{
+                    key: `dest-${to}`,
+                    label: `第 ${to + 1} 行 · ${dest.config.title || blockNames[dest.type] || "内容块"}`,
+                    children: child === undefined ? slots : [
+                      { key: `above-${to}`, label: "上方独占一行", onClick: () => groupBlocks(idx, to, "before", child) },
+                      ...slots,
+                      { key: `below-${to}`, label: "下方独占一行", onClick: () => groupBlocks(idx, to, "after", child) },
+                    ],
+                  }];
+                });
+                const existingRows = manual && openBlockMenu === blockId(block) ? destinations() : [];
                 const isSel =
                   selected?.sectionId === activeSec.section.id &&
                   selected.idx === idx;
@@ -1615,12 +1635,14 @@ function App() {
                       key={blockId(block)}
                       id={blockId(block)}
                       zoom={effectiveZoom}
+                      kind={block.type}
+                      label={String(block.config?.title || metricDefs[block.metric]?.title || "")}
                       className={"block-card" + (isSel ? " selected" : "")}
                       onClick={() => focusBlock(idx)}
                     >
                       {/* #87：元信息一行灰字（类型 · 来源），标题独占下方 block-subtitle */}
                       {manual && <div className="block-tag">
-                        <SortHandle className="drag-dots" label={`内容块 ${idx + 1}：${block.metric || block.type}`} />
+                        <SortHandle className="drag-dots" label={block.type === "row" ? `整行 ${idx + 1}` : `内容块 ${idx + 1}：${block.metric || block.type}`} />
                         <span className="type-name" title={[block.type, block.metric].filter(Boolean).join(" · ")}>
                           {blockNames[block.type] || "内容块"}
                           {block.metric && block.metric !== (block.config?.title ?? "") && (
@@ -1637,6 +1659,7 @@ function App() {
                             ...(block.type === "row" ? [
                               { key: "ungroup", label: "拆分并排", onClick: () => ungroupRow(idx) },
                             ] : [
+                              ...(existingRows.length ? [{ key: "insert", label: "插入并排组", children: existingRows }] : []),
                               ...(idx > 0 && blocksOf(activeSec.section)[idx - 1]?.type !== "row" ? [
                                 { key: "group-up", label: "与上一块并排", onClick: () => groupBlocks(idx, idx - 1, "right") },
                               ] : []),
@@ -1666,6 +1689,8 @@ function App() {
                           loading={blockLoading[blockId(block)]}
                           interactive={manual}
                           onRatiosChange={manual && block.type === "row" ? (ratios) => setRowRatios(idx, ratios) : undefined}
+                          childHandle={manual && block.type === "row" ? (i, label) =>
+                            <ChildHandle index={i} label={label} items={destinations(i)} /> : undefined}
                           onRemoveChild={manual && block.type === "row" ? (childIndex) => removeRowChild(idx, childIndex) : undefined}
                         />
                       </ErrorBoundary>

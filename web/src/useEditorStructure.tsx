@@ -1,3 +1,4 @@
+import { packRow, placeBlock, rowChildrenOf, rowRatios, type Placement } from "./blockRows";
 import { savedBlockShape } from "./blockPersistence";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 
@@ -28,17 +29,6 @@ function trialData(result: MetricPreviewResult): BlockData | null {
 
 function fillBlock(block: Block, data: BlockData): Block {
   return patchBlock(block, { data, sample: false });
-}
-
-function restoredChild(raw: any, payload: any): Block {
-  const { type = "text", metric = "", data: _data, sample, ...config } = raw || {};
-  return {
-    type: String(type),
-    metric: String(metric || ""),
-    config,
-    data: payload?.data ?? null,
-    ...(sample === true ? { sample: true } : {}),
-  };
 }
 
 /** 草稿相等判断。都是 JSON 可序列化的普通对象，深比一份就够。 */
@@ -428,39 +418,18 @@ export function useEditorStructure(
     selectBlock(sec.id, index);
   };
 
-  const groupBlocks = (from: number, to: number, edge: "left" | "right") => {
-    if (!activeSec || from === to) return;
+  const groupBlocks = (from: number, to: number, position: Placement, child?: number) => {
+    if (!activeSec) return;
     const sec = activeSec.section;
-    const list = [...blocksOf(sec)];
-    if (!list[from] || !list[to] || list[from].type === "row" || list[to].type === "row") return;
-    const dragged = list[from];
-    const target = list[to];
-    const first = edge === "left" ? dragged : target;
-    const second = edge === "left" ? target : dragged;
-    const row: Block = {
-      type: "row",
-      metric: "",
-      config: {
-        ratios: [1, 1],
-        blocks: [savedBlockShape(first), savedBlockShape(second)],
-      },
-      data: {
-        children: [
-          { data: first.data ?? null },
-          { data: second.data ?? null },
-        ],
-      },
-    };
-    const next = [...list];
-    const at = Math.min(from, to);
-    for (const index of [from, to].sort((a, b) => b - a)) next.splice(index, 1);
-    next.splice(at, 0, row);
+    const result = placeBlock(blocksOf(sec), from, to, position, child);
+    if (!result) return;
+    const { next, at } = result;
     const nextBlocks = { ...snapshotRef.current.blocks, [sec.id]: next };
     draftOps.run(
       {
         kind: "updateBlock",
-        targetId: blockId(row),
-        summary: `把「${first.metric || first.type}」和「${second.metric || second.type}」并排`,
+        targetId: blockId(next[at]),
+        summary: child === undefined ? "并排放置内容块" : "移动并排中的内容块",
       },
       () => {
         setLocalBlocks((prev) => ({ ...prev, [sec.id]: next }));
@@ -489,24 +458,18 @@ export function useEditorStructure(
     );
   };
 
-  const replaceRowChildren = (index: number, children: Block[], ratios?: number[]) => {
+  const removeRowChild = (index: number, childIndex: number) => {
     if (!activeSec) return;
     const sec = activeSec.section;
     const list = [...blocksOf(sec)];
     const row = list[index];
     if (!row || row.type !== "row") return;
-    if (!children.length) list.splice(index, 1);
-    else if (children.length === 1) list[index] = children[0];
-    else {
-      list[index] = patchBlock(row, {
-        config: {
-          ...(row.config as any),
-          ratios: ratios ?? (row.config as any)?.ratios ?? children.map(() => 1),
-          blocks: children.map(savedBlockShape),
-        },
-        data: { children: children.map((child) => ({ data: child.data ?? null })) },
-      });
-    }
+    const children = rowChildrenOf(row);
+    if (!children[childIndex] || children.length < 2) return;
+    const widths = rowRatios(row, children.length);
+    children.splice(childIndex, 1);
+    widths.splice(childIndex, 1);
+    list[index] = packRow(row, children, widths);
     const nextBlocks = { ...snapshotRef.current.blocks, [sec.id]: list };
     draftOps.run(
       { kind: "updateBlock", targetId: blockId(row), summary: children.length > 1 ? "调整并排组" : "拆开并排组" },
@@ -517,22 +480,6 @@ export function useEditorStructure(
       snapshot,
     );
     selectBlock(sec.id, Math.min(index, list.length - 1));
-  };
-
-  const rowChildrenOf = (row: Block): Block[] => {
-    const raw = Array.isArray((row.config as any)?.blocks) ? (row.config as any).blocks as any[] : [];
-    const payloads = Array.isArray((row.data as any)?.children) ? (row.data as any).children as any[] : [];
-    return raw.map((child, index) => restoredChild(child, payloads[index]));
-  };
-
-  const removeRowChild = (index: number, childIndex: number) => {
-    if (!activeSec) return;
-    const row = blocksOf(activeSec.section)[index];
-    if (!row || row.type !== "row") return;
-    const children = rowChildrenOf(row);
-    if (!children[childIndex]) return;
-    children.splice(childIndex, 1);
-    replaceRowChildren(index, children);
   };
 
   const ungroupRow = (index: number) => {
