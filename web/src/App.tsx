@@ -27,6 +27,7 @@ import type { RightPanelTab } from "./components/RightPanel";
 import { useCanvas } from "./useCanvas";
 import { useEditorStructure } from "./useEditorStructure";
 import { useProfile } from "./useProfile";
+import { useModuleCatalog } from "./useModuleCatalog";
 import { ArtifactPreview } from "./components/ArtifactPreview";
 import { HistoryReports } from "./components/HistoryReports";
 import RunConfirmModal from "./components/RunConfirmModal";
@@ -123,7 +124,7 @@ function App() {
   const selection = useEditorSelection(manual);
   const { activeSection, selected, rightPane, dispatch, selectBlock, closePanel, onRightTabChange } = selection;
   const source = useProfile(dispatch);
-  const { profiles, setProfiles, profile, preview, setPreview, loading, modules, profileMetrics,
+  const { profiles, setProfiles, profile, preview, setPreview, loading, profileMetrics,
     metricDefs, groupFields, poolFields, fields, applyProfileMetrics, applyProfileFields, switchProfile,
     mockPreview, setMockPreview, previewMode, previewError, previewStale, refreshFeedback, lastRealSuccessAt,
     invalidateRealPreview } = source;
@@ -143,7 +144,7 @@ function App() {
   const previousReference = useRef("auto");
   const [submitProposal] = useState(createProposalGuard);
   const planTrace = useRef<{ trace: ChatTrace; proposalId: string; stepId?: string } | null>(null);
-  const reportChat = useChat(profile);
+  const reportChat = useChat(profile, false, Boolean(profile));
   const designChat = useChat(profile, true, designing);
   const chat = designing ? designChat : reportChat;
   const chatBusy = reportChat.busy || designChat.busy;
@@ -228,6 +229,27 @@ function App() {
   const saveButton = useRef<HTMLButtonElement>(null);
   const unsaved = { body: dirty, ledgers: ledgerDraft.dirty, fields: fieldDraft.dirty };
   const { planReview, setPlanReview, unavailable } = usePlanReview(profile);
+  const [metricModule, setMetricModule] = useState<string | null>(null);
+  const { modules, status: moduleStatus, retry: retryModules } = useModuleCatalog(
+    !home && (view === "catalog" || layout.right === "picker" || layout.right === "chat" ||
+      Boolean(planReview?.open) || metricModule !== null),
+  );
+  const contextIssue = source.fieldsStatus === "error"
+    ? { label: "指标和字段读取失败", retry: source.retryContext }
+    : source.fieldsStatus === "loading" ? { label: "正在读取指标和字段…" } : null;
+  const moduleIssue = moduleStatus === "error"
+    ? { label: "模块目录加载失败", retry: retryModules }
+    : moduleStatus === "loading" ? { label: "正在加载模块目录…" } : null;
+  const candidateIssue = contextIssue ?? moduleIssue;
+  const canvasLoadingLabel = regrouping ? "正在更新指标分组…"
+    : mockPreview ? "正在读取示例预览…" : "正在读取报告结构…";
+
+  // 只在台账或报告对话首次需要时挂载，之后保留草稿和 revision；换方案时重置。
+  const [ledgerProfile, setLedgerProfile] = useState("");
+  const needsLedger = Boolean(profile && !home &&
+    (editorTab === "ledgers" || (layout.right === "chat" && !designing) || ledgerProposal));
+  useEffect(() => { if (needsLedger) setLedgerProfile(profile); }, [needsLedger, profile]);
+  const mountLedger = Boolean(profile && (needsLedger || ledgerProfile === profile));
   const showPlan = () => setPlanReview(cur => cur && { ...cur, open: true, restored: false });
   const livePlan = useRef(planReview);
   livePlan.current = planReview;
@@ -474,6 +496,7 @@ function App() {
     setEditing(null);
     setFieldDraft(cleanDraft);
     setLedgerDraft(cleanDraft);
+    setLedgerProfile("");
     setLedgerProposal(null);
     storeDesign(profile, null);
     setPlanReview(null);
@@ -571,14 +594,7 @@ function App() {
   const rightActiveTab =
     layout.right === "chat" ? "chat" : layout.right === "inspector" ? "inspector" : undefined;
 
-  const [metricModule, setMetricModule] = useState<string | null>(null);
-  const openCreator = (name = "") => {
-    if (source.moduleStatus !== "ready" || !modules.length) {
-      setView("catalog");
-      return;
-    }
-    setMetricModule(name);
-  };
+  const openCreator = (name = "") => setMetricModule(name);
   const refreshCreatedMetric = async () => {
     setMetricModule(null);
     try {
@@ -1268,6 +1284,8 @@ function App() {
       )}
 
       <OperationRecovery profile={profile} onHistory={() => setHistoryOpen(true)} />
+      {/* inert 不向辅助技术暴露画布内的提示。 */}
+      {loading && <span className="sr-only" role="status">{canvasLoadingLabel}</span>}
       {/* 主体 */}
       <div
         className="app-body"
@@ -1281,7 +1299,7 @@ function App() {
       >
         {view === "catalog" && (
           <Catalog onQuote={quoteCatalog} modules={modules} profile={profile} definitions={metricDefs}
-            status={source.moduleStatus} onRetry={source.retryModules} fields={fields}
+            status={moduleStatus} onRetry={retryModules} fields={fields}
             title={profileTitle} sections={catalogSections} onCreate={openCreator} />
         )}
         <div style={{ display: view === "editor" ? "contents" : "none" }}>
@@ -1443,17 +1461,21 @@ function App() {
             <div hidden={editorTab !== "fields"}>
               {!profile ? <div role="status">请先选择档案</div>
                 : source.fieldsStatus !== "ready"
-                  ? <div role="status">{source.fieldsStatus === "error" ? "字段读取失败，请重新打开档案" : "正在读取字段定义…"}</div>
+                  ? <div role="status">
+                      {source.fieldsStatus === "error"
+                        ? <>字段读取失败 <Button size="small" onClick={source.retryContext}>重试</Button></>
+                        : "正在读取字段定义…"}
+                    </div>
                   : <FieldsTab manual={manual} key={profile} profile={profile} fields={fields} onSaved={applyProfileFields}
                       onImport={() => setImportOpen(true)} onDraftState={setFieldDraft} saveRef={fieldSave}
                       disabled={running || saving} />}
             </div>
           )}
-          <div hidden={editorTab !== "ledgers"}>
+          {mountLedger && <div hidden={editorTab !== "ledgers"}>
             <Ledgers manual={manual} key={profile} profile={profile} metrics={profileMetrics} definitions={metricDefs}
               proposal={ledgerProposal} onProposalDone={() => { liveLedgerProposal.current = null; setLedgerProposal(null); }}
               onDraftState={setLedgerDraft} saveRef={ledgerSave} snapshotRef={ledgerSnapshot} />
-          </div>
+          </div>}
           {editorTab !== "body" ? null : source.loadError ? (
             <div className="empty-canvas load-error" role="alert">
               <strong>加载档案失败</strong>
@@ -1476,9 +1498,9 @@ function App() {
               </div>
             </div>
           ) : loading || regrouping ? (
-            <div className="empty-canvas">
+            <div className="empty-canvas" aria-hidden="true">
               <Spin />
-              <span className="empty-hint">正在读取档案…</span>
+              <span className="empty-hint">{canvasLoadingLabel}</span>
             </div>
           ) : !activeSec ? (
             <div className="empty-canvas">
@@ -1733,7 +1755,7 @@ function App() {
         )}
         {layout.right === "picker" && activeSec && (
           <BlockPicker key={profile} section={activeSec.section.title}
-            onCreate={() => openCreator()}
+            onCreate={() => openCreator()} status={contextIssue} moduleStatus={moduleIssue}
             rightTabs={rightTabs} onRightTabChange={showPane}
             metrics={profileMetrics} modules={modules} definitions={metricDefs}
             blocks={flatSections.flatMap(({ section }) => blocksOf(section))}
@@ -1851,11 +1873,16 @@ function App() {
       </div>
 
       </div>
-      {metricModule !== null && (
+      {metricModule !== null && (candidateIssue ? (
+        <Modal title="新建指标" open footer={null} onCancel={() => setMetricModule(null)}>
+          <p role="status">{candidateIssue.label}</p>
+          {candidateIssue.retry && <Button onClick={candidateIssue.retry}>重试</Button>}
+        </Modal>
+      ) : (
         <MetricCreator key={profile} profile={profile} profileLabel={profileTitle}
           initialModule={metricModule} modules={modules} poolFields={poolFields} metrics={profileMetrics}
           onClose={() => setMetricModule(null)} onCreated={refreshCreatedMetric} />
-      )}
+      ))}
       {newProfileOpen && (
         <NewProfileModal
           profiles={profiles}

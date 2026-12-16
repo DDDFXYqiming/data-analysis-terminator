@@ -85,6 +85,30 @@ export function fetchPreview(
   );
 }
 
+
+/** 只合并打开工作台时在途的同方案、同来源读取。主动取数、保存后刷新不进这里。 */
+const openingPreviews = new Map<string, Promise<ReportPreview>>();
+export function fetchOpeningPreview(profile: string, mock: boolean): Promise<ReportPreview> {
+  return shareRead(openingPreviews, JSON.stringify([profile, mock]), () =>
+    fetchPreview(profile, false, !mock, mock));
+}
+
+const editorContexts = new Map<string, Promise<Schemas["ProfileEditorContext"]>>();
+export function fetchEditorContext(profile: string): Promise<Schemas["ProfileEditorContext"]> {
+  return shareRead(editorContexts, profile, () => jsonFetch(
+    `/api/profiles/${encodeURIComponent(profile)}/editor-context`,
+  ));
+}
+
+function shareRead<T>(inFlight: Map<string, Promise<T>>, key: string, load: () => Promise<T>): Promise<T> {
+  const existing = inFlight.get(key);
+  if (existing) return existing;
+  const pending = load();
+  inFlight.set(key, pending);
+  void pending.finally(() => inFlight.delete(key)).catch(() => {});
+  return pending;
+}
+
 let modulesInFlight: Promise<Schemas["ModulesResponse"]> | null = null;
 export function fetchModules(): Promise<Schemas["ModulesResponse"]> {
   if (modulesInFlight) return modulesInFlight;
@@ -413,6 +437,11 @@ export type LedgersResult = Schemas["LedgersResult"];
 
 export function fetchLedgers(profile: string): Promise<LedgersResult> {
   return jsonFetch(`/api/profiles/${encodeURIComponent(profile)}/ledgers`);
+}
+
+const openingLedgers = new Map<string, Promise<LedgersResult>>();
+export function fetchOpeningLedgers(profile: string): Promise<LedgersResult> {
+  return shareRead(openingLedgers, profile, () => fetchLedgers(profile));
 }
 
 /**

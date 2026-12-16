@@ -1,12 +1,12 @@
 import { useEffect, useReducer, useRef, useState, type SetStateAction } from "react";
 import { message } from "antd";
-import { fetchModules, fetchPreview, fetchProfile, fetchProfiles } from "./api";
-import type { ModuleSchema, ProfileMeta, ReportPreview } from "./types";
+import { fetchEditorContext, fetchOpeningPreview, fetchPreview, fetchProfiles, type ProfileDetail } from "./api";
+import type { ProfileMeta, ReportPreview } from "./types";
 import type { FieldDef } from "./components/FieldsTab";
 import { keepBlockIds, type useEditorSelection } from "./useEditorSelection";
 import type { PreviewMode } from "./previewStatus";
 
-type ProfileData = Awaited<ReturnType<typeof fetchProfile>>;
+type ProfileData = Pick<ProfileDetail, "parts" | "fields" | "groupFields">;
 
 /**
  * 字段池里的一个字段。
@@ -78,8 +78,10 @@ type Action =
   | { type: "switch"; name: string }
   | { type: "metrics"; full: ProfileData | null }
   | { type: "preview"; value: SetStateAction<State["preview"]> }
+  | { type: "loading" }
   | { type: "loaded" }
   | { type: "loadError"; message: string | null }
+  | { type: "fieldsLoading" }
   | { type: "fieldsError" }
   | { type: "fields"; fields: FieldDef[] };
 
@@ -91,9 +93,11 @@ function reduce(state: State, action: Action): State {
   switch (action.type) {
     case "switch": return state.profile === action.name ? state : initial(action.name);
     case "preview": return { ...state, preview: typeof action.value === "function" ? action.value(state.preview) : action.value };
+    case "loading": return { ...state, loading: true, loadError: null };
     case "loaded": return { ...state, loading: false };
     case "loadError": return { ...state, loadError: action.message };
     // 保存字段后局部更新，避免整页重取把用户正在编辑的其他草稿冲掉
+    case "fieldsLoading": return { ...state, fieldsStatus: "loading" };
     case "fieldsError": return { ...state, fieldsStatus: "error" };
     case "fields": return { ...state, fields: action.fields, fieldsStatus: "ready" };
     case "metrics": {
@@ -126,22 +130,22 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
   const [listStatus, setListStatus] = useState<"loading" | "ready" | "error">("loading");
   const [listAttempt, setListAttempt] = useState(0);
   const [profiles, setProfiles] = useState<ProfileMeta[]>([]);
-  const [modules, setModules] = useState<ModuleSchema[]>([]);
-  const [moduleStatus, setModuleStatus] = useState<"loading" | "ready" | "error">("loading");
-  const [moduleAttempt, setModuleAttempt] = useState(0);
+  const [contextAttempt, setContextAttempt] = useState(0);
+  const contextVersion = useRef(0);
+  const { loading, loadError } = state;
 
+  // 画布先取报告结构；指标与字段随后用轻量接口读，避免冷启动并行解析同一套 YAML。
   useEffect(() => {
+    if (!profile || loading || loadError) return;
     let cancelled = false;
-    setModuleStatus("loading");
-    fetchModules().then(({ modules }) => {
-      if (cancelled) return;
-      setModules(modules);
-      setModuleStatus("ready");
+    const version = ++contextVersion.current;
+    fetchEditorContext(profile).then((full) => {
+      if (!cancelled && contextVersion.current === version) dispatch({ type: "metrics", full });
     }).catch(() => {
-      if (!cancelled) setModuleStatus("error");
+      if (!cancelled && contextVersion.current === version) dispatch({ type: "fieldsError" });
     });
     return () => { cancelled = true; };
-  }, [moduleAttempt]);
+  }, [profile, loading, loadError, contextAttempt]);
 
   useEffect(() => {
     let cancelled = false;
@@ -195,13 +199,6 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
       if (state.preview) return;
       select({ type: "profile", first: preview.chapters.flatMap(c => c.sections)[0]?.id ?? "" });
     };
-    fetchProfile(profile).then((full) => {
-      if (!cancelled) dispatch({ type: "metrics", full });
-    }).catch(() => {
-      if (cancelled) return;
-      dispatch({ type: "fieldsError" });
-      message.warning("未能加载指标定义，暂时无法浏览候选");
-    });
     const cached = realPreviews.current.get(profile);
     setLastRealSuccessAt(cached?.lastSuccessAt ?? null);
     setPreviewStale(cached?.stale ?? false);
@@ -214,7 +211,7 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
       dispatch({ type: "loaded" });
     } else {
       setPreviewMode(mockPreview ? "mock" : "structure");
-      fetchPreview(profile, false, !mockPreview, mockPreview).then((data) => {
+      fetchOpeningPreview(profile, mockPreview).then((data) => {
       if (cancelled || requestId !== previewRequest.current) return;
       if (mockPreview) {
         dispatch({ type: "loadError", message: null });
@@ -331,16 +328,16 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
   };
 
   return {
-    ...state, profiles, setProfiles, currentProfile, modules, moduleStatus,
+    ...state, profiles, setProfiles, currentProfile,
     listStatus, retryList: () => setListAttempt(n => n + 1),
     mockPreview, setMockPreview, previewMode, previewError, previewStale, lastRealSuccessAt, refreshFeedback,
     refreshRealPreview, rememberRealPreview, invalidateRealPreview,
-    retryModules: () => setModuleAttempt(n => n + 1),
-    retryLoad: () => setReloadTick((tick) => tick + 1),
+    retryContext: () => { dispatch({ type: "fieldsLoading" }); setContextAttempt(n => n + 1); },
+    retryLoad: () => { dispatch({ type: "loading" }); setReloadTick(tick => tick + 1); },
     setPreview: (value: SetStateAction<State["preview"]>) => dispatch({ type: "preview", value }),
-    applyProfileMetrics: (full: ProfileData) => dispatch({ type: "metrics", full }),
-    clearMetrics: () => dispatch({ type: "metrics", full: null }),
-    applyProfileFields: (next: FieldDef[]) => dispatch({ type: "fields", fields: next }),
+    applyProfileMetrics: (full: ProfileData) => { ++contextVersion.current; dispatch({ type: "metrics", full }); },
+    clearMetrics: () => { ++contextVersion.current; dispatch({ type: "metrics", full: null }); },
+    applyProfileFields: (next: FieldDef[]) => { ++contextVersion.current; dispatch({ type: "fields", fields: next }); },
     switchProfile: (name: string) => {
       select({ type: "profile", first: "" });
       dispatch({ type: "switch", name });

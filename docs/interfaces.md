@@ -31,6 +31,7 @@
 - `POST /api/reports/run` 返回 `jobId`。用 `GET /api/reports/jobs/{job_id}` 查看 `logs` 和 `outputs`。任务记录随 API 进程退出而丢失。
 - 网页报告的 ES 前置探测只检查 TCP 连接。探测失败会用示例数据生成文件，章节叙事仍可能调用模型。探测通过后，认证、索引或查询错误仍可能导致任务失败。交付前核对任务日志和数据来源。
 - `GET /api/reports/preview` 返回 `mock` 和 `mock_reason`，加 `refresh=true` 可跳过指标缓存。真实预览缺失的块数据保留为空。单指标试跑另有自己的 `mock` 标记。
+- 打开报告时先用 `GET /api/reports/preview?profile=<档案>&structure=true` 读取正文结构，再用 `GET /api/profiles/{name}/editor-context` 读取指标与字段候选。只查看时不用预读台账或模块目录，写入前仍须读取完整配置及版本。
 
 ### 查一轮对话和后端日志
 

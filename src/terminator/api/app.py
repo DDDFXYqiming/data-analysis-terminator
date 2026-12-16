@@ -1803,29 +1803,52 @@ def create_app() -> FastAPI:
         back = ((reloaded.get("render") or {}).get("ledgers") or {})
         return {"ok": True, "written": written, "count": len(back)}
 
-    @app.get("/api/profiles/{name}", response_model=responses.ProfileDetail)
-    def get_profile(name: str) -> dict[str, Any]:
+    def read_profile_for_editor(name: str) -> tuple[Path, dict[str, Any]]:
         target = PROFILES_DIR / name
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {name}")
         try:
-            cfg = load_profile(str(target))
+            return target, load_profile(str(target))
         except ProfileError as exc:
             raise HTTPException(400, str(exc)) from exc
+
+    def editor_fields(data: dict[str, Any]) -> tuple[list[responses.SemanticField], list[str]]:
+        try:
+            fields = semantic_fields(data)
+        except ValueError:
+            # 不完整的字段池仍可打开画布。
+            fields = []
+        try:
+            groups = group_fields(data)
+        except ValueError:
+            groups = []
+        return fields, groups
+
+    @app.get("/api/profiles/{name}/editor-context", response_model=responses.ProfileEditorContext)
+    def get_editor_context(name: str) -> dict[str, Any]:
+        """返回工作台的指标与字段候选。正文结构仍来自报告预览接口。"""
+        _, cfg = read_profile_for_editor(name)
+        data = cfg["data"]
+        fields, groups = editor_fields(data)
+        return {
+            "parts": {
+                "data": {key: data[key] for key in ("required_fields", "field_types") if key in data},
+                "metrics": {"metrics": cfg["metrics"].get("metrics") or []},
+            },
+            "fields": fields,
+            "groupFields": groups,
+        }
+
+    @app.get("/api/profiles/{name}", response_model=responses.ProfileDetail)
+    def get_profile(name: str) -> dict[str, Any]:
+        target, cfg = read_profile_for_editor(name)
         payload = profiles_io.profile_to_json(cfg, target)
         payload["revision"] = _operation_version(target)
-        try:
-            fields = semantic_fields(cfg["data"])
-        except ValueError:
-            # 字段池本身不完整（比如还没选必填列）是合法状态，给空列表而不是 500。
-            fields = []
+        fields, groups = editor_fields(cfg["data"])
         payload["fields"] = fields
         payload["dimensions"] = [f["name"] for f in fields if f["role"] == "dimension"]
         payload["measures"] = [f["name"] for f in fields if f["role"] == "measure"]
-        try:
-            payload["groupFields"] = group_fields(cfg["data"])
-        except ValueError:
-            payload["groupFields"] = []
+        payload["groupFields"] = groups
         return payload
 
     @app.post("/api/profiles/{name}/metrics", response_model=responses.MetricCreated, status_code=201)

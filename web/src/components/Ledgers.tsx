@@ -8,7 +8,7 @@ import {
 } from "@ant-design/icons";
 import { confirmAction } from "../operations";
 import { traceEvent, type ChatTrace } from "../chat/telemetry";
-import { fetchLedgers, dryRunLedgers } from "../api";
+import { fetchLedgers, fetchOpeningLedgers, dryRunLedgers } from "../api";
 import type { LedgersResult, Ledger, LedgerSheet, LedgerColumn } from "../api";
 import { HintIcon } from "./HintIcon";
 import { metricOptions as metricSelectOptions } from "../metricLabels";
@@ -277,7 +277,7 @@ export default function Ledgers({
     if (snapshotRef.current.profile === profile) {
       snapshotRef.current = { profile, status: "loading" };
     }
-    fetchLedgers(profile)
+    fetchOpeningLedgers(profile)
       .then((r) => {
         if (cancelled) return;
         setData(r);
