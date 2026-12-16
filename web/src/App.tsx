@@ -87,7 +87,7 @@ import GroupFieldEditor from "./components/GroupFieldEditor";
 import Inspector from "./components/Inspector";
 import BlockRenderer from "./components/BlockRenderer";
 import ErrorBoundary from "./components/ErrorBoundary";
-import Ledgers from "./components/Ledgers";
+import Ledgers, { type LedgerDraftSnapshot } from "./components/Ledgers";
 import FieldsTab from "./components/FieldsTab";
 import { PendingChanges } from "./components/PendingChanges";
 import { PlanSupplement } from "./components/PlanSupplement";
@@ -185,7 +185,11 @@ function App() {
     config: Record<string, unknown>;
     isNew: boolean;
     summary: string;
+    baseText?: string;
+    baseRevision?: string;
   } | null>(null);
+  const liveLedgerProposal = useRef(ledgerProposal);
+  liveLedgerProposal.current = ledgerProposal;
   const { scrollRef, canvasZoom, setCanvasZoom, effectiveZoom, stepZoom, ZOOM_MIN, ZOOM_MAX, ZOOM_STEP } = useCanvas(!home && view === "editor");
   const { chapters, flatSections, activeSec, blocksOf, currentBlock, dirty, saving, refreshing, trialBusy, changeCount,
     regrouping, groupDraft, setGroupDraft, groupMetric, groupKey, groupDisabled, blockLoading, resetEditor,
@@ -211,6 +215,7 @@ function App() {
   const [editing, setEditing] = useState<string | null>(null);
   const [ledgerDraft, setLedgerDraft] = useState(cleanDraft);
   const [fieldDraft, setFieldDraft] = useState(cleanDraft);
+  const ledgerSnapshot = useRef<LedgerDraftSnapshot>({ profile: "", status: "loading" });
   const ledgerSave = useRef<() => Promise<boolean>>(null);
   const fieldSave = useRef<() => Promise<boolean>>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
@@ -709,6 +714,9 @@ function App() {
     const requestDraft = draftContext().draftId;
     nextTurn();
     const context: Record<string, unknown> = { profile };
+    if (ledgerSnapshot.current.profile === profile) {
+      context.ledgerSnapshot = { ...ledgerSnapshot.current };
+    }
     if (target.startsWith("module:")) context.moduleReference = target.slice(7);
     if (target.startsWith("metric:")) context.metricReference = target.slice(7);
     if (activeSec) {
@@ -872,12 +880,19 @@ function App() {
           if (!op.ledgerKey) {
             return "台账建议缺少台账标识，未提交";
           }
-          setLedgerProposal({
+          if (liveLedgerProposal.current) {
+            return "已有一份待审台账建议，已保留。请先应用或拒绝，再重新生成。";
+          }
+          const proposal = {
             ledgerKey: op.ledgerKey,
             config: op.config ?? {},
             isNew: op.isNew !== false,
             summary: op.summary,
-          });
+            ...(typeof op.baseText === "string" ? { baseText: op.baseText } : {}),
+            ...(typeof op.baseRevision === "string" ? { baseRevision: op.baseRevision } : {}),
+          };
+          liveLedgerProposal.current = proposal;
+          setLedgerProposal(proposal);
           setEditorTab("ledgers");
           return;
         default:
@@ -1384,13 +1399,11 @@ function App() {
                       disabled={running || saving} />}
             </div>
           )}
-          {(editorTab === "ledgers" || ledgerDraft.dirty || ledgerDraft.saving) && (
-            <div hidden={editorTab !== "ledgers"}>
-              <Ledgers manual={manual} key={profile} profile={profile} metrics={profileMetrics} definitions={metricDefs}
-                proposal={ledgerProposal} onProposalDone={() => setLedgerProposal(null)}
-                onDraftState={setLedgerDraft} saveRef={ledgerSave} />
-            </div>
-          )}
+          <div hidden={editorTab !== "ledgers"}>
+            <Ledgers manual={manual} key={profile} profile={profile} metrics={profileMetrics} definitions={metricDefs}
+              proposal={ledgerProposal} onProposalDone={() => { liveLedgerProposal.current = null; setLedgerProposal(null); }}
+              onDraftState={setLedgerDraft} saveRef={ledgerSave} snapshotRef={ledgerSnapshot} />
+          </div>
           {editorTab !== "body" ? null : source.loadError ? (
             <div className="empty-canvas load-error" role="alert">
               <strong>加载档案失败</strong>

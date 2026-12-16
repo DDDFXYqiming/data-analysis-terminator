@@ -807,6 +807,8 @@ export type DraftOp = { stepId?: string } & (
       /** 这是新增还是修改，给界面选措辞用 */
       isNew: boolean;
       summary: string;
+      baseText?: string;
+      baseRevision?: string;
     }
 );
 

@@ -16,6 +16,14 @@ import { COLUMN_KEY_LABELS, columnLabelFor } from "../ledgerLabels";
 import LedgerFields, { createFieldLoader } from "./LedgerFields";
 import { ArrowDownOutlined, ArrowUpOutlined } from "@ant-design/icons";
 
+export type LedgerDraftSnapshot = {
+  profile: string;
+  status: "loading" | "ready" | "invalid";
+  revision?: string;
+  dirty?: boolean;
+  text?: string;
+};
+
 function ledgerConfig(drafts: Ledger[]): Record<string, unknown> {
   const entries = new Map<string, unknown>();
   for (const ledger of drafts) {
@@ -202,6 +210,7 @@ export default function Ledgers({
   definitions,
   proposal,
   onProposalDone,
+  snapshotRef,
 }: {
   manual: boolean;
   onDraftState: (state: { dirty: boolean; saving: boolean }) => void;
@@ -215,9 +224,12 @@ export default function Ledgers({
     config: Record<string, unknown>;
     isNew: boolean;
     summary: string;
+    baseText?: string;
+    baseRevision?: string;
   } | null;
   /** 建议处理完（应用或丢弃）后通知外层清掉，避免重复提示 */
   onProposalDone?: () => void;
+  snapshotRef: React.MutableRefObject<LedgerDraftSnapshot>;
 }) {
   const activeProfile = useRef(profile);
   activeProfile.current = profile;
@@ -228,6 +240,7 @@ export default function Ledgers({
   const [data, setData] = useState<LedgersResult | null>(null);
   const [drafts, setDrafts] = useState<Ledger[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [saving, setSaving] = useState(false);
   /** 试跑结果—— 按台账配置真取一次数，回前几行 */
   const [dryResult, setDryResult] = useState<Awaited<ReturnType<typeof dryRunLedgers>> | null>(null);
@@ -237,10 +250,28 @@ export default function Ledgers({
   const [testedDraft, setTestedDraft] = useState<Ledger[]>();
   /** #28：台账名默认自动生成，只有点「改名」才展开输入框 */
   const [renaming, setRenaming] = useState<number | null>(null);
+  const snapshot = useMemo<LedgerDraftSnapshot>(() => {
+    if (loading || (!data && !loadFailed)) return { profile, status: "loading" };
+    if (!data) return { profile, status: "invalid" };
+    try {
+      const text = JSON.stringify(ledgerConfig(drafts));
+      return { profile, status: "ready", revision: data.revision, dirty, text };
+    } catch {
+      return { profile, status: "invalid", revision: data.revision, dirty };
+    }
+  }, [profile, data, drafts, dirty, loading, loadFailed]);
+
+  useEffect(() => {
+    snapshotRef.current = snapshot;
+  }, [snapshot, snapshotRef]);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setLoadFailed(false);
+    if (snapshotRef.current.profile === profile) {
+      snapshotRef.current = { profile, status: "loading" };
+    }
     fetchLedgers(profile)
       .then((r) => {
         if (cancelled) return;
@@ -252,6 +283,7 @@ export default function Ledgers({
         if (cancelled) return;
         setData(null);
         setDrafts([]);
+        setLoadFailed(true);
         message.error(`加载台账失败：${e.message}`);
       })
       .finally(() => {
@@ -259,6 +291,9 @@ export default function Ledgers({
       });
     return () => {
       cancelled = true;
+      if (snapshotRef.current.profile === profile) {
+        snapshotRef.current = { profile, status: "loading" };
+      }
     };
   }, [profile]);
 
@@ -429,8 +464,21 @@ export default function Ledgers({
   };
 
   const incoming = proposal && ledgerFromConfig(proposal.ledgerKey, proposal.config);
+  let proposalStale = false;
+  if (proposal?.baseText != null) {
+    try {
+      proposalStale = !data || JSON.stringify(ledgerConfig(drafts)) !== proposal.baseText
+        || proposal.baseRevision !== data.revision;
+    } catch {
+      proposalStale = true;
+    }
+  }
   const applyProposal = () => {
     if (!proposal || !incoming) return;
+    if (proposalStale) {
+      message.warning("台账草稿或保存版本已经变化，这份建议已失效。请拒绝后重新让 AI 生成。");
+      return;
+    }
     setDrafts((prev) => {
       const at = prev.findIndex((d) => d.key.trim() === proposal.ledgerKey.trim());
       if (at < 0) return [...prev, incoming];
@@ -543,8 +591,13 @@ export default function Ledgers({
               <SheetSummary key={index} sheet={sheet} index={index} />
             )) : <span>{proposal.summary}</span>}
           </div>
+          {proposalStale ? (
+            <div role="alert" className="ledger-proposal-sub">
+              台账草稿或保存版本已经变化，这份建议不能应用。请拒绝后按当前草稿重新生成。
+            </div>
+          ) : null}
           <div className="ledger-proposal-actions">
-            <Button size="small" type="primary" onClick={applyProposal}>
+            <Button size="small" type="primary" onClick={applyProposal} disabled={proposalStale}>
               应用到草稿
             </Button>
             <Button size="small" onClick={dismissProposal}>

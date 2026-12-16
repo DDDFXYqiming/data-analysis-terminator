@@ -6,6 +6,7 @@ import { randomBytes } from "node:crypto";
 import { draftViewLines } from "./context-view.mjs";
 import { queryStructure } from "./structure-query.mjs";
 import { recordedNotice, sessionNotice } from "./session-notices.mjs";
+import { ledgerDirectoryLines, selectLedgerColumns } from "./ledger-selection.mjs";
 import { bindShortEdit, resolveColumns, resolveMetric, resolveShortTarget, sealShortEdit, shortEditPrompt } from "./short-edit.mjs";
 
 import http from "node:http";
@@ -374,6 +375,20 @@ const schema = {
       },
     },
     required: ["ledgerKey", "metric", "sheets"],
+    additionalProperties: false,
+  },
+  selectLedgerColumns: {
+    type: "object",
+    properties: {
+      ledgerKey: { type: "string", description: "已有台账的键名，必须来自本轮台账草稿目录" },
+      sheetName: { type: "string", description: "该台账内已有工作表的名称，必须唯一匹配" },
+      columns: {
+        type: "array", minItems: 1, uniqueItems: true,
+        description: "要保留的输出列键，按期望顺序排列。不能发明列键；只列键，程序复制原标签和选项。",
+        items: { type: "string" },
+      },
+    },
+    required: ["ledgerKey", "sheetName", "columns"],
     additionalProperties: false,
   },
 };
@@ -1761,6 +1776,39 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
 
   /* ------------------------ 配置台账工作表及输出 ------------------------ */
   pi.registerTool({
+    name: "select_ledger_columns",
+    label: "调整已有工作表的列",
+    description:
+      "从本轮台账草稿的某张已有工作表里选择并排序保留的输出列。用户说「第二张表只留月份和借阅量」「把这两列换顺序」时用。" +
+      "只传台账键、工作表名和已有列键；程序保留标签、选项、行来源及其他工作表，生成一份完整待审台账，不写盘。拿不准候选先看上下文中的台账目录，不编列键。",
+    parameters: schema.selectLedgerColumns,
+    executionMode: "sequential",
+    execute: async (_id, params) => {
+      const profile = profileRef.value;
+      if (!profile) return needProfile("调整台账列");
+      const snapshot = draftRef.ledger;
+      const selected = selectLedgerColumns(snapshot, params);
+      if (selected.error) return rejected(selected.error);
+      const summary = `调整台账「${selected.ledgerKey}」工作表「${selected.sheetName}」：保留 ${selected.after.join("、")}（${selected.removed.length ? `移除 ${selected.removed.join("、")}` : "顺序调整"}），其他内容保留`;
+      const sent = emitOp({
+        stepId: _id,
+        kind: "ledgerProposal",
+        ledgerKey: selected.ledgerKey,
+        config: selected.config,
+        isNew: false,
+        baseText: snapshot.text,
+        baseRevision: snapshot.revision,
+        summary,
+      });
+      if (!sent) return unsentOp();
+      return {
+        content: [{ type: "text", text: `已提交建议：${summary}。请在台账面板核对并点「应用到草稿」，之后还要自己保存；现在没有写盘。` }],
+        details: { ledgerKey: selected.ledgerKey, sheetName: selected.sheetName, columns: selected.after, applied: false },
+      };
+    },
+  });
+
+  pi.registerTool({
     name: "propose_ledger",
     label: "提议台账工作表",
     description:
@@ -2069,6 +2117,7 @@ async function createSession(conversationId, resolved, thinkingLevel, modelRunti
   const draftRef = {
     value: null, turnContext: "", decisions: new Map(),
     shortEdit: null, conversationId: "", turnId: "",
+    ledger: null,
   };
   const draftOpRef = { emit: null };
 
@@ -2314,6 +2363,7 @@ function buildContextBlock(context, decisions) {
   if (context.metricCount != null) {
     lines.push(`- 这个 profile 共有 ${context.metricCount} 个指标`);
   }
+  lines.push(...ledgerDirectoryLines(context.ledgerSnapshot));
   if (!context.shortEdit && Array.isArray(context.draftChapters)) {
     lines.push(...draftViewLines(context));
   }
@@ -2476,6 +2526,9 @@ const server = http.createServer(async (req, res) => {
       entry.profileRef.signal = signal;
       const draft = body.context?.draftChapters;
       entry.draftRef.value = Array.isArray(draft) ? draft : null;
+      entry.draftRef.ledger = body.context?.ledgerSnapshot?.profile === policy.profile
+        ? body.context.ledgerSnapshot
+        : null;
       entry.draftRef.shortEdit = body.context?.shortEdit
         ? sealShortEdit(body.context.shortEdit, entry.draftRef.value, {
             profile: policy.profile,
