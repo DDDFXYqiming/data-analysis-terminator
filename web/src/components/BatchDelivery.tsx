@@ -7,7 +7,7 @@ type Role = { id: string; label: string; kind: string; formats: string[];
 type Recipient = { id:string; label:string; kind:string; parent?:string };
 type Options = { title:string; period:string; ready:boolean; version?:number; reason?:string; roles:Role[]; recipients:Recipient[] };
 type Item = { id:string; role:string; recipient:string; recipientPath:string[]; formats:string[]; coverage:number; rows:number;
-  problems:string[]; fileNames?:{name:string;format:string}[]; blocks:{ id:string; label:string; kind:string; headers:string[]; rows:string[][]; values:number[] }[] };
+  problems:string[]; fileNames?:{name:string;format:string}[]; blocks:{ id:string; label:string; kind:string; headers:string[]; rows:string[][]; rowCount?:number; values:number[] }[] };
 type Review = { entries: Item[]; count:number; recipientCount:number; fileCount:number; blockers:number; message?:string; token?:string; version?:number; period?:string;
   basis?:Record<string,{field:string;op:string;value?:unknown}[]> };
 type Result = { batch:string; version:number; period:string; entries:{id:string;status:string;reason?:string}[]; files:{ name:string; format:string; recipient:string; role:string }[] };
@@ -100,7 +100,7 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
                 style={{background:"var(--primary)",height:6,width:100*Math.abs(v??0)/(Math.max(1,...b.values.map(x=>Math.abs(x??0))))+"%"}}/></div>)}</Space>}
             <Table rowKey={(_,idx)=>String(idx)} size="small" pagination={false} scroll={{x:true}}
               dataSource={b.rows.slice(0,8)} columns={b.headers.map((header,j)=>({title:header,key:j,render:(_:unknown,row:string[])=>row[j]}))}/>
-            {b.rows.length>8&&<p>这里只展示前 8 行，实际文件仍包含已核对范围中的全部结果。</p>}
+            {(b.rowCount??b.rows.length)>8&&<p>预览前 8 行；实际文件包含已核对的 {b.rowCount??b.rows.length} 行完整结果。</p>}
           </div>)}
         </section>}
       </section>

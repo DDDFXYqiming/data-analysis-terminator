@@ -8,9 +8,11 @@ import re
 import time
 
 import duckdb
-from dataclasses import dataclass
+from contextlib import closing, contextmanager, ExitStack
+from dataclasses import dataclass, replace
 from html import escape
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Lock
 from uuid import uuid4
 
@@ -32,6 +34,9 @@ logger = get_logger(__name__)
 _ID = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$")
 _BATCH = re.compile(r"^[a-f0-9]{32}$")
 MAX_OUTPUTS = 32
+MAX_DETAIL_GROUPS = 10_000
+MAX_BATCH_ROWS = 50_000
+PREVIEW_ROWS = 16
 FORMAT = {"html":"text/html; charset=utf-8",
           "docx":"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
           "xlsx":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
@@ -100,13 +105,14 @@ def _formatted(value, measure):
     return f"{value:.{precision}f}{unit}" if isinstance(value,(int,float)) else str(value)
 
 
-def _spec(raw):
+def _spec(raw, *, detail=False):
     if raw.get("module")!="aggregate" or raw.get("inputs"):
         raise ValueError("批量工作区只接受使用当前数据范围的通用聚合指标；不复用模型、外部查询或缓存明细")
     keys=set(AnalysisSpec.model_fields)
     spec=AnalysisSpec.model_validate({k:v for k,v in raw.items() if k in keys})
-    if spec.limit is None or spec.limit>250:
-        spec=spec.model_copy(update={"limit":250})
+    limit=MAX_DETAIL_GROUPS if detail else 250
+    if spec.limit is None or spec.limit>limit:
+        spec=spec.model_copy(update={"limit":limit})
     return spec
 
 
@@ -217,11 +223,9 @@ def _scope(cfg,plan, recipient,start,end):
     return context,visible
 
 
-def _aggregate_all(spec, snapshot, ctx, plan, visible, metric):
+@contextmanager
+def _authorized_db(snapshot, plan, visible):
     """Exact associated (region,store) authorization via a strict subset view on the locked snapshot."""
-    from contextlib import closing
-    from tempfile import TemporaryDirectory
-
     region,store=plan["region"],plan["store"]
     positions={k:f"c{i}" for i,k in enumerate(snapshot.schema)}
     if not visible:
@@ -239,15 +243,14 @@ def _aggregate_all(spec, snapshot, ctx, plan, visible, metric):
             source.execute(f"ATTACH '{uri}' AS allowed_source (READ_ONLY)")
             source.execute(f"CREATE TABLE records AS SELECT * FROM allowed_source.main.records WHERE {predicate}",
                            [value for pair in visible for value in (plan["org"][pair[0]]["value"],pair[1])])
-        from dataclasses import replace
-        return execute(bind(spec,ctx),metric,replace(snapshot,path=scoped))
+        yield replace(snapshot,path=scoped)
 
 
-def _coverage(snapshot,ctx, plan,visible):
+def _coverage(snapshot,ctx,plan):
     from terminator.analysis.portable.definition import Dimension
     probe=AnalysisSpec(dimensions=[Dimension(key="region_key",field=plan["region"]),Dimension(key="store_key",field=plan["store"])],
                        measures=[Measure(key="records",op="count")],limit=MAX_OUTPUTS+1)
-    r=_aggregate_all(probe,snapshot,ctx,plan,visible,"batch_coverage")
+    r=execute(bind(probe,ctx),"batch_coverage",snapshot)
     return r["total"],r["groups"]
 
 
@@ -262,66 +265,74 @@ def build(cfg, plan, snapshot, picks, start=None,end=None):
         raise ValueError("一批最多 32 份，请缩小范围后重新核对")
     receipts=[]
     scopes={}
-    for rid in role_ids:
-        role=plan["roles"][rid]
-        blocks=picks.blocks.get(rid,list(role["blocks"]))
-        if not set(blocks)<=role["blocks"].keys():
-            raise ValueError("该版本的内容范围已变化，请重新核对")
-        tone=picks.tone.get(rid,"brief" if role.get("summary_only") else "explain")
-        if tone not in {"brief","explain"}:
-            raise ValueError("不支持所选文风")
-        title_problem=None
-        try:
-            display=_title(picks.display.get(rid,role["label"]),role["label"])
-        except ValueError as exc:
-            display=role["label"]
-            title_problem=str(exc)
-        formats=list(dict.fromkeys(picks.formats.get(rid,role["formats"])))
-        format_problem=None
-        if not formats or not set(formats)<=set(role["formats"]):
-            format_problem="请选择至少一种该角色获准的输出格式"
-            formats=[]
-        for oid in role["permitted"]:
-            if not scope.intersection(_lineage(plan["org"],oid)):
-                continue
-            obj=plan["org"][oid]
-            entry=dict(id=f"{rid}--{oid}",role=display,roleId=rid,recipient=obj["label"],objectId=oid,
-                       recipientPath=[plan["org"][x]["label"] for x in sorted(_lineage(plan["org"],oid),key=lambda x:["headquarters","region","store"].index(plan["org"][x]["kind"]))],
-                       formats=formats,tone=tone,blocks=[],coverage=0,rows=0,problems=[x for x in (title_problem,format_problem) if x])
-            if not blocks:
-                entry["problems"].append("该版本没有选择内容")
+    scoped_rows=0
+    with ExitStack() as resources:
+        for rid in role_ids:
+            role=plan["roles"][rid]
+            blocks=picks.blocks.get(rid,list(role["blocks"]))
+            if not set(blocks)<=role["blocks"].keys():
+                raise ValueError("该版本的内容范围已变化，请重新核对")
+            tone=picks.tone.get(rid,"brief" if role.get("summary_only") else "explain")
+            if tone not in {"brief","explain"}:
+                raise ValueError("不支持所选文风")
+            title_problem=None
             try:
-                if oid not in scopes:
-                    ctx,visible=_scope(cfg,plan,oid,start,end)
-                    number,covered=_coverage(snapshot,ctx,plan,visible)
-                    scopes[oid]=(ctx,visible,number,covered)
-                ctx,visible,entry["rows"],entry["coverage"]=scopes[oid]
-                if not entry["rows"]:
-                    entry["problems"].append("当前期间没有获准的真实数据")
-                for k in dict.fromkeys(blocks):
-                    b=role["blocks"][k]
-                    try:
-                        if b.get("metric") not in plan["metrics"]:
-                            raise ValueError("缺少必要指标定义")
-                        spec=_spec(plan["metrics"][b["metric"]])
-                        if b.get("type","table")=="chart" and not (len(spec.dimensions)==1 and len(spec.measures)==1):
-                            raise ValueError("图表只支持单分类和单数值指标")
-                        value=_aggregate_all(spec,snapshot,ctx,plan,visible,b["metric"])
-                        if not value["complete"]:
-                            raise ValueError("结果超出该版展示范围，不能用截断结果交付")
-                        measures={m.key:m.model_dump() for m in spec.measures}
-                        columns=[(col["key"],value["labels"][col["key"]]) for col in value["columns"]]
-                        table=[[(_formatted(row[key],measures[key]) if key in measures else str(row[key] if row[key] is not None else "未标注"))
-                                for key,_ in columns] for row in value["items"]]
-                        if not table:
-                            raise ValueError("真实指标结果为空")
-                        entry["blocks"].append(dict(id=k,label=b["label"],kind=b.get("type","table"),headers=[x[1] for x in columns],rows=table,rawRows=[[row[key] for key,_ in columns] for row in value["items"]],
-                            numberFormats=[measures.get(key) for key,_ in columns], values=[row[spec.measures[0].key] for row in value["items"]] if b.get("type")=="chart" else []))
-                    except ValueError as exc:
-                        entry["problems"].append(f"{b['label']}：{exc}")
+                display=_title(picks.display.get(rid,role["label"]),role["label"])
             except ValueError as exc:
-                entry["problems"].append(str(exc))
-            receipts.append(entry)
+                display=role["label"]
+                title_problem=str(exc)
+            formats=list(dict.fromkeys(picks.formats.get(rid,role["formats"])))
+            format_problem=None
+            if not formats or not set(formats)<=set(role["formats"]):
+                format_problem="请选择至少一种该角色获准的输出格式"
+                formats=[]
+            for oid in role["permitted"]:
+                if not scope.intersection(_lineage(plan["org"],oid)):
+                    continue
+                obj=plan["org"][oid]
+                entry=dict(id=f"{rid}--{oid}",role=display,roleId=rid,recipient=obj["label"],objectId=oid,
+                           recipientPath=[plan["org"][x]["label"] for x in sorted(_lineage(plan["org"],oid),key=lambda x:["headquarters","region","store"].index(plan["org"][x]["kind"]))],
+                           formats=formats,tone=tone,blocks=[],coverage=0,rows=0,problems=[x for x in (title_problem,format_problem) if x])
+                if not blocks:
+                    entry["problems"].append("该版本没有选择内容")
+                try:
+                    if oid not in scopes:
+                        ctx,visible=_scope(cfg,plan,oid,start,end)
+                        locked=resources.enter_context(_authorized_db(snapshot,plan,visible))
+                        number,covered=_coverage(locked,ctx,plan)
+                        scopes[oid]=(ctx,locked,number,covered)
+                        logger.info("batch scope recipient=%s snapshot=%d authorized_rows=%d coverage=%d cache=none",
+                                    oid,snapshot.version,number,covered)
+                    ctx,locked,entry["rows"],entry["coverage"]=scopes[oid]
+                    if not entry["rows"]:
+                        entry["problems"].append("当前期间没有获准的真实数据")
+                    for k in dict.fromkeys(blocks):
+                        b=role["blocks"][k]
+                        try:
+                            if b.get("metric") not in plan["metrics"]:
+                                raise ValueError("缺少必要指标定义")
+                            spec=_spec(plan["metrics"][b["metric"]],detail=b.get("detail",False))
+                            if b.get("type","table")=="chart" and not (len(spec.dimensions)==1 and len(spec.measures)==1):
+                                raise ValueError("图表只支持单分类和单数值指标")
+                            value=execute(bind(spec,ctx),b["metric"],locked)
+                            if not value["complete"]:
+                                raise ValueError("结果超出该版展示范围，不能用截断结果交付")
+                            if scoped_rows+len(value["items"])>MAX_BATCH_ROWS:
+                                raise ValueError("本批输出超过 50,000 行，请缩小范围，不生成部分结果")
+                            scoped_rows+=len(value["items"])
+                            measures={m.key:m.model_dump() for m in spec.measures}
+                            columns=[(col["key"],value["labels"][col["key"]]) for col in value["columns"]]
+                            table=[[(_formatted(row[key],measures[key]) if key in measures else str(row[key] if row[key] is not None else "未标注"))
+                                    for key,_ in columns] for row in value["items"]]
+                            if not table:
+                                raise ValueError("真实指标结果为空")
+                            entry["blocks"].append(dict(id=k,label=b["label"],kind=b.get("type","table"),headers=[x[1] for x in columns],rows=table,rawRows=[[row[key] for key,_ in columns] for row in value["items"]],
+                                numberFormats=[measures.get(key) for key,_ in columns], values=[row[spec.measures[0].key] for row in value["items"]] if b.get("type")=="chart" else []))
+                        except ValueError as exc:
+                            entry["problems"].append(f"{b['label']}：{exc}")
+                except ValueError as exc:
+                    entry["problems"].append(str(exc))
+                receipts.append(entry)
     names(receipts,_month(cfg),picks.names)
     return receipts
 
@@ -412,8 +423,12 @@ def _render_xlsx(entry,period,version,path):
 
 def _plan_view(entries):
     problems=sum(len(x["problems"]) for x in entries)
-    public=[dict(e,blocks=[{k:v for k,v in b.items() if k not in {"rawRows","numberFormats"}} for b in e["blocks"]])
-            for e in entries]
+    public=[dict(e,blocks=[dict(b,rows=b["rows"][:PREVIEW_ROWS],values=b["values"][:PREVIEW_ROWS],rowCount=len(b["rows"]))
+                           for b in e["blocks"]]) for e in entries]
+    for entry in public:
+        for block in entry["blocks"]:
+            block.pop("rawRows",None)
+            block.pop("numberFormats",None)
     return dict(entries=public,count=len(entries),recipientCount=len({x["objectId"] for x in entries}),
                 fileCount=sum(len(x["formats"]) for x in entries), blockers=problems+int(not entries),
                 message="当前范围没有所选版本。请选择对应组织版本或扩大范围。" if not entries else None)
