@@ -59,17 +59,19 @@ jobs:
         run: |
           for file in tools/pi-sidecar/*.mjs scripts/*.mjs; do node --check "$file"; done
           node --experimental-strip-types --test web/test/*.test.mjs
-      - name: Check TypeScript
+      - name: Type-check and build production web
         working-directory: web
         run: |
           npm install --global --ignore-scripts pnpm@11.29.0
           pnpm install --frozen-lockfile --ignore-scripts
-          pnpm exec tsc --noEmit
+          pnpm build
       - if: failure()
         run: echo "::warning::前端或 Pi 检查未通过，请查看对应步骤的日志。"
 
   secrets:
-    name: PR secret scan
+    name: PR secret scan and Windows scope
+    outputs:
+      windows: ${{ steps.scope.outputs.windows }}
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     continue-on-error: true
@@ -78,6 +80,18 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Detect Windows-sensitive changes
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git diff --no-renames --name-only "$BASE_SHA...$HEAD_SHA" > "$RUNNER_TEMP/paths"
+          if grep -Eq '^(src/|scripts/|tools/pi-sidecar/|profiles/|tests/test_import_archive_232.py$|requirements[^/]*|pyproject\.toml$|run_terminator\.|\.github/workflows/advisory-ci\.yml$)' "$RUNNER_TEMP/paths"; then
+            echo "windows=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "windows=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Scan only the PR commits with Gitleaks
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -90,3 +104,34 @@ jobs:
           ./gitleaks git "$GITHUB_WORKSPACE" --log-opts="$BASE_SHA..$HEAD_SHA" --redact=100 --no-banner
       - if: failure()
         run: echo "::warning::请区分扫描工具异常与实际密钥命中。核实前不要在日志或评论中粘贴密钥。"
+
+  windows:
+    name: Windows compatibility
+    needs: secrets
+    if: ${{ !cancelled() && needs.secrets.outputs.windows != 'false' }}
+    runs-on: windows-2022
+    timeout-minutes: 5
+    continue-on-error: true
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.lock
+      - name: Install DAT and check Windows startup
+        run: |
+          python -m pip install -c requirements.lock -e ".[api]" pytest
+          ./run_terminator.cmd --help
+      - name: Read XLSX and CSV from ZIP and verify Word output
+        run: |
+          python -m pytest -q --tb=short             tests/test_import_archive_232.py::test_real_adapters_preserve_alignment_missing_values_and_text_ids             tests/test_import_archive_232.py::test_archive_to_word_in_unicode_path
+      - if: failure()
+        run: echo "::warning::Windows 兼容性检查未通过，请核对启动、路径、导入和报告回读。"

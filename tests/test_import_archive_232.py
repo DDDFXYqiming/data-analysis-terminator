@@ -353,3 +353,30 @@ def test_scan_discards_entire_batch_on_temporary_storage_failure(monkeypatch):
     monkeypatch.setattr(az, "_add_table", no_space)
     with pytest.raises(OSError, match="no space"):
         az.read_archive(mixed(), DATA)
+
+
+def test_archive_to_word_in_unicode_path(tmp_path):
+    from docx import Document
+
+    from terminator.render.blocks import Paragraph
+    from terminator.render.docx_style import DocxConfig, build_document, render_blocks
+
+    folder = tmp_path / "门店 汇总"
+    folder.mkdir()
+    source = folder / "一季度 数据.zip"
+    source.write_bytes(mixed().getvalue())
+    with source.open("rb") as stream:
+        archive = az.read_archive(stream, DATA)
+        with archive.stream:
+            options = archive.write_parts(folder, DATA, None)
+            _, records = get_data_adapter("excel", {**DATA, **options}).load(folder)
+            cities = [row["city"] for row in records]
+    source.unlink()
+    cfg = DocxConfig()
+    doc = build_document(cfg)
+    render_blocks(doc, [Paragraph(text="、".join(cities))], cfg)
+    draft = folder / "草稿.docx"
+    doc.save(draft)
+    report = draft.rename(folder / "城市 报告.docx")
+    assert any("北市、西市、南市" in p.text for p in Document(report).paragraphs)
+    report.unlink()
