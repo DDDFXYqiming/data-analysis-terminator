@@ -140,7 +140,7 @@ export default function Inspector({
   block,
   metrics,
   fieldDefs,
-  onUpdate,
+  onUpdate: patchBlock,
   onDelete,
   onClose,
   onPreviewMetric,
@@ -209,6 +209,15 @@ export default function Inspector({
   const table = isTable ? tableData(block) : null;
   const rowsKey = isKpi ? kpiRowsKey(block.data, cfg.rows) : table?.rowsKey ?? chartRowsKey(block.data, cfg.rows);
   const rowOptions = table?.rowOptions ?? (isChart || isKpi ? chartRowOptions(block.data) : []);
+  const onUpdate = (patch: Record<string, unknown>) => {
+    if (isTable && block.data?.pivotSeries && Array.isArray(patch.columns) && !("rows" in patch)) {
+      const originals = cfg.pivot_known_columns && typeof cfg.pivot_known_columns === "object"
+        ? cfg.pivot_known_columns as Record<string, unknown> : {};
+      const previous = originals[rowsKey];
+      const keys = new Set([...(Array.isArray(previous) ? previous : []), ...(table?.fields ?? [])]);
+      patchBlock({...patch, pivot_known_columns: {...originals, [rowsKey]:patch.columns.length ? [...keys] : []} });
+    } else patchBlock(patch);
+  };
   const rows = isChart || isKpi ? chartRows(block.data, rowsKey) : [];
   const kpiFields = chartFields(rows, [cfg.period, cfg.value, cfg.group_field].filter(Boolean));
   const kpiScope = (row: typeof rows[number]) => !cfg.group_field ||
@@ -301,6 +310,13 @@ export default function Inspector({
   const options = (keys: string[]) => keys.map((value) => ({ value, label: value }));
   const changeTableRows = (key: string) => {
     if (!table || !key.trim() || key === rowsKey) return;
+    if (block.data?.pivotSeries) {
+      const stored = cfg.pivot_view_columns && typeof cfg.pivot_view_columns === "object"
+        ? cfg.pivot_view_columns as Record<string, unknown> : {};
+      onUpdate({ rows: key, columns: Array.isArray(stored[key]) ? stored[key] : [],
+        pivot_view_columns: {...stored, [rowsKey]: Array.isArray(cfg.columns) ? cfg.columns : []} });
+      return;
+    }
     if (table.auto) {
       onUpdate({ rows: key });
       return;
@@ -456,7 +472,8 @@ export default function Inspector({
                   /* #23：原占位符「找不到 xxx，请选择数据行」读起来像报错，用户以为自己弄坏了 */
                   placeholder={`当前数据里没有 ${rowsKey}，换一组`}
                   options={rowOptions.map((value) => ({
-                    value, label: isChart ? rowLabelFor(value) : value, title: value,
+                    value, label: isChart ? rowLabelFor(value) : block.data?.pivotSeries
+                      ? (value === "transposed" ? "行列互换" : "原始行列") : value, title: value,
                   }))}
                   onChange={isTable ? changeTableRows : changeRows}
                   style={{ width: "100%" }}

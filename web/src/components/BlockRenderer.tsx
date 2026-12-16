@@ -345,7 +345,10 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
   const table = tableData(block);
   const { columns } = table;
   if (table.invalidFilter) return <div role="alert">表格筛选条件无效，请检查 row_filter 的列名、运算符和取值。</div>;
-  const rows = columns.length ? table.rows.slice(0, Number(cfg.limit ?? 200)) : [];
+  const rows = !columns.length ? [] : block.data?.pivotSeries
+    ? [...table.rows.filter(row => row.pivot_kind !== "汇总").slice(0, Number(cfg.limit ?? 2000)),
+       ...table.rows.filter(row => row.pivot_kind === "汇总")]
+    : table.rows.slice(0, Number(cfg.limit ?? 200));
   const notes = tableNotes(block, columns, columnNotes);
   const cellValue = (row: typeof rows[number], key: string) =>
     chartCell(row, key) ?? (key.startsWith("by_value_") ? pickPair(row, key) : undefined);
@@ -1319,7 +1322,7 @@ function renderBlock(block: Block, theme?: Theme, loading?: boolean, columnNotes
     case "kpi":
       return <KpiCard block={block} />;
     case "table": {
-      const coverage = aggregateCoverage(block.data) || ((block.data?.calendarSeries || block.data?.rankSeries) ? String(block.data.scope || "") : "");
+      const coverage = aggregateCoverage(block.data) || ((block.data?.calendarSeries || block.data?.rankSeries || block.data?.pivotSeries) ? String(block.data.scope || "") : "");
       return coverage ? <><p className="trial-result-note">{coverage}</p><TableBlock block={block} columnNotes={columnNotes} /></> : <TableBlock block={block} columnNotes={columnNotes} />;
     }
     case "chart":
