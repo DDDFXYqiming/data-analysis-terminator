@@ -956,6 +956,19 @@ def _render_block_lines(
                     spec = quote(json.dumps({"rows": rows_key, "card": cfg}, ensure_ascii=False), safe="")
                     # The standard chart path puts the same image in HTML and Word.
                     lines.extend([f"[图表] {block.get('metric', '')}|items|key|count|kpi_trend|最近趋势||kpi={spec}", ""])
+    elif kind == "chart" and block.get("chart_type") == "scatter":
+        from urllib.parse import quote
+        from terminator.render.paired_points import describe_pairs
+
+        display, drawable = describe_pairs(data, block)
+        if isinstance(numbering, TableNumbering) and numbering.enabled and block.get("title"):
+            lines.extend(render_block_title({**block, "kind": "figure"}, data))
+        lines.extend(display)
+        if drawable and (profile_config or {}).get("_output_target", "markdown") != "markdown":
+            cfg = {k: block[k] for k in ("title", "rows", "limit", "color", "scatter_x", "scatter_y",
+                                         "scatter_group", "scatter_id", "scatter_size", "scatter_size_cap", "scatter_unit") if k in block}
+            encoded = quote(json.dumps(cfg, ensure_ascii=False), safe="")
+            lines.extend([f"[图表] {block.get('metric', '')}|items|key|count|paired_chart|散点图||paired_chart={encoded}", ""])
     elif kind == "chart" and block.get("chart_type") in ("stack_pct", "donut"):
         from urllib.parse import quote
         from terminator.render.share_charts import describe

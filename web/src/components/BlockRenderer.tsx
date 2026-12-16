@@ -51,6 +51,7 @@ import { palette, reportPalette, groupColors, alpha } from "../palette";
 import { HintIcon } from "./HintIcon";
 import { KpiCard } from "./KpiCard";
 import { donutShares, shareNum, stackShares } from "../shareCharts";
+import { bubbleDiameter, pairedPoints, type Point } from "../pairedPoints";
 import "./ShareChart.css";
 
 const SERIES = [
@@ -526,6 +527,62 @@ function HeatBlock({ block, theme }: { block: Block; theme?: Theme }) {
   );
 }
 
+function PairedChart({ block, theme }: { block: Block; theme?: Theme }) {
+  const cfg = block.config, data = block.data ?? {};
+  const title = cfg.title ? <div className="block-subtitle">{String(cfg.title)}</div> : null;
+  const xv = String(cfg.scatter_x || ""), yv = String(cfg.scatter_y || "");
+  if (!xv || !yv || xv === yv) return <>{title}<div role="status" className="muted">请选择两个不同的数值字段作为 X、Y。</div></>;
+  const rows = chartRows(data, typeof cfg.rows === "string" ? cfg.rows : chartRowOptions(data)[0] || "rows");
+  const { shown, accepted, rejected, partial, sized, scale, clipped } = pairedPoints(rows, cfg);
+  const groups = [...new Set(shown.map(p => p.group))].sort();
+  const primary = String(cfg.color || theme?.primary_color || SERIES[0]);
+  const colors = [primary, ...groupColors.filter(c => c.toLowerCase() !== primary.toLowerCase())];
+  const unit = String(cfg.scatter_unit || "");
+  const sizeText = (p: Point) => p.size === null ? "缺失" : p.size < 0 ? `${shareNum(p.size)}${unit}（负值，不编码）` :
+    `${shareNum(p.size)}${unit}${p.size > scale ? "（截顶）" : ""}`;
+  const option = {
+    grid: { left: 58, right: 45, top: 30, bottom: 56, containLabel: true },
+    xAxis: { type: "value", scale: true, boundaryGap: ["5%", "5%"], name: xv, nameLocation: "middle", nameGap: 30 },
+    yAxis: { type: "value", scale: true, boundaryGap: ["8%", "8%"], name: yv },
+    tooltip: { trigger: "item", renderMode: "richText", formatter: ({ data }: { data: { sample: Point } }) => {
+      const p = data.sample;
+      return [p.name || p.group, `${xv}：${shareNum(p.x)} · ${yv}：${shareNum(p.y)}`,
+        sized ? "大小：" + sizeText(p) : "", `同坐标 ${p.overlap} 条`].filter(Boolean).join("\n");
+    } },
+    series: groups.map((group, i) => ({
+      name: group, type: "scatter",
+      itemStyle: { color: colors[i % colors.length], opacity: .74 },
+      data: shown.filter(p => p.group === group).map(p => ({
+        value: [p.x, p.y], sample: p,
+        symbol: !sized || (p.size !== null && p.size > 0) ? "circle" :
+          p.size === null ? "emptyDiamond" : p.size === 0 ? "emptyCircle" : "rect",
+        symbolRotate: p.size !== null && p.size < 0 ? 45 : 0,
+        symbolSize: sized ? bubbleDiameter(p.size, scale) : 8,
+      })),
+    })),
+  };
+  const legend = scale > 0 ? [scale / 9, scale * 4 / 9, scale] : [];
+  return <>{title}
+    <div className="paired-axis-label">有效配对 {accepted} 行 · 排除 {rejected} 行
+      {partial ? ` · 按输入顺序仅显示前 ${shown.length} 行` : ""}</div>
+    {!shown.length ? <div className="muted" role="status">当前没有有效数值对。</div> : <>
+      {groups.length > 1 && <div className="chart-legend">{groups.map((g, i) =>
+        <span className="chart-legend-item" key={g}><span className="chart-legend-dot"
+          style={{ background: colors[i % colors.length] }} />{g}</span>)}</div>}
+      <div className="chart-frame paired-chart"><DataChart option={option} block={block} /></div>
+      {sized && <><div className="paired-size-legend">{legend.map(n => <span key={n}>
+        <svg width="26" height="26" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r={bubbleDiameter(n, scale)/2} /></svg>
+        {shareNum(n)}{unit}</span>)}</div>
+        <div className="muted share-chart-note">面积按正数原值编码，极小点保留可见标记。
+          空心圆为零，空心菱形为缺失，实心菱形为负值。{clipped ? ` ${clipped} 个截顶。` : ""}</div></>}
+      <details className="share-chart-data"><summary>查看已展示配对</summary>
+        <table className="paired-details-table"><thead><tr><th>X</th><th>Y</th><th>样本</th>{sized && <th>大小</th>}<th>同坐标条数</th></tr></thead>
+          <tbody>{shown.map((p, i) => <tr key={i}><td>{shareNum(p.x)}</td><td>{shareNum(p.y)}</td>
+            <td>{p.name || p.group}</td>{sized && <td>{sizeText(p)}</td>}<td>{p.overlap}</td></tr>)}</tbody></table></details>
+    </>}
+  </>;
+}
+
 function ShareChart({ block, theme }: { block: Block; theme?: Theme }) {
   const cfg = block.config as any, data = block.data ?? {};
   const rows = chartRows(data, cfg.rows ?? (chartRowOptions(data)[0] || "rows"));
@@ -684,6 +741,7 @@ function ChartBlock({
       </div>
     );
   }
+  if (cfg.chart_type === "scatter") return <PairedChart block={block} theme={theme} />;
   if (["stack_pct", "donut"].includes(String(cfg.chart_type))) return <ShareChart block={block} theme={theme} />;
   if (String(cfg.chart_type ?? "bar") === "heat") return <HeatBlock block={block} theme={theme} />;
   if (String(cfg.chart_type ?? "bar") === "stack") return <StackBlock block={block} theme={theme} />;
