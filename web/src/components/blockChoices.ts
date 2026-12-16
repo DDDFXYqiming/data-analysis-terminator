@@ -111,7 +111,7 @@ export function fitFor(type: string, data: BlockData | undefined): Fit {
   if (type === "catalog") return "ok";
   if (!data || data._error) return "unknown";
   const rows = chartRows(data, rowKey(data));
-  if (type === "table") return rows.length ? "ok" : "mismatch";
+  if (type === "table" || type === "kpi") return rows.length ? "ok" : "mismatch";
   if (type === "fields") return cells(data).length ? "ok" : "mismatch";
   if (type === "chart") {
     const cfg = initialConfig(type, data);
@@ -132,7 +132,7 @@ export function recommendType(type: string, data: BlockData | undefined): "table
 }
 
 export const FORMAT_NAMES: Record<string, string> = {
-  table: "表格", chart: "图表", fields: "字段组", ranked: "排行", summary: "摘要", catalog: "清单",
+  kpi: "对照指标卡", table: "表格", chart: "图表", fields: "字段组", ranked: "排行", summary: "摘要", catalog: "清单",
 };
 
 export function displayHint(type: string, data: BlockData | undefined) {
@@ -144,6 +144,7 @@ export function displayHint(type: string, data: BlockData | undefined) {
     const cfg = initialConfig(type, data);
     return cfg.label ? `柱状图 · ${cfg.label} × ${cfg.value}` : "示例缺少标签或数值，请改用其他指标";
   }
+  if (type === "kpi") return "可绑定周期、数值和同一分组";
   if (type === "summary") return data.text ? "可显示摘要文本" : "示例缺少摘要文本，请改用其他指标";
   if (type === "fields") return cells(data).length ? "展示独立数值和文本" : "示例缺少独立字段，请改用其他指标";
   const first = chartRows(data, "items")[0] ?? chartRows(data, "rows")[0];
@@ -182,7 +183,7 @@ export function initialConfig(type: string, data: BlockData | null, definition?:
       return { title, rows: "items", label: dimensions[0].key, value: value.key, chart_type: dimensions[0].grain ? "line" : "bar" };
     }
   }
-  const config: Block["config"] = { title: "" };
+  const config: Block["config"] = { title: type === "kpi" ? "对照指标" : "" };
   if (!data) return config;
   if (type === "fields") {
     config.items = cells(data).slice(0, 6).map(([key]) => ({ key, label: key }));

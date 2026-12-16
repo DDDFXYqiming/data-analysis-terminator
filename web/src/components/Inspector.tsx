@@ -11,7 +11,8 @@ import { Button, Input, InputNumber, Modal, Segmented, Select, Switch } from "an
 import { HintIcon } from "./HintIcon";
 import { chartAvailability, chartShapeOf, chartShapePatch, chartShapes } from "../chartCapabilities";
 import { seriesNames } from "../longSeries";
-import { chartFields, chartRowOptions, chartRows, chartRowsKey } from "../chartData";
+import { kpiRowsKey, periodName } from "../kpiCard";
+import { chartCell, chartFields, chartRowOptions, chartRows, chartRowsKey } from "../chartData";
 import { metricOptions, fieldAliasMap, type MetricLike } from "../metricLabels";
 import { tableData } from "../tableData";
 import { fixedBarRange } from "../tableDataBars";
@@ -195,15 +196,24 @@ export default function Inspector({
   const cfg = block.config as any;
   const isChart = block.type === "chart";
   const isTable = block.type === "table";
+  const isKpi = block.type === "kpi";
   const isCatalog = block.type === "catalog";
   const shapeAvailability = isChart ? chartAvailability(block) : null;
   /** #25：指标下拉里把 `field` 显示成字段中文名（档案没写别名就退回字段名） */
   const aliasOfField = fieldAliasMap(fieldDefs);
 
   const table = isTable ? tableData(block) : null;
-  const rowsKey = table?.rowsKey ?? chartRowsKey(block.data, cfg.rows);
-  const rowOptions = table?.rowOptions ?? (isChart ? chartRowOptions(block.data) : []);
-  const rows = isChart ? chartRows(block.data, rowsKey) : [];
+  const rowsKey = isKpi ? kpiRowsKey(block.data, cfg.rows) : table?.rowsKey ?? chartRowsKey(block.data, cfg.rows);
+  const rowOptions = table?.rowOptions ?? (isChart || isKpi ? chartRowOptions(block.data) : []);
+  const rows = isChart || isKpi ? chartRows(block.data, rowsKey) : [];
+  const kpiFields = chartFields(rows, [cfg.period, cfg.value, cfg.group_field].filter(Boolean));
+  const kpiScope = (row: typeof rows[number]) => !cfg.group_field ||
+    periodName(chartCell(row, cfg.group_field)) === cfg.group_value;
+  const distinctKpi = (field: string, scope: boolean) => [...new Set(
+    rows.filter(row => !scope || kpiScope(row)).map(row => periodName(chartCell(row, field))).filter(Boolean),
+  )].sort().map(value => ({ value, label: value }));
+  const kpiChoices = (numeric = false) => kpiFields.filter(f => !numeric || f.numeric || f.key === cfg.value)
+    .map(f => ({ value: f.key, label: f.key }));
   const labelKey = String(cfg.label ?? "key");
   const valueKey = String(cfg.value ?? "count");
   const valueKeys: string[] = (Array.isArray(cfg.value) ? cfg.value : [cfg.value])
@@ -939,6 +949,71 @@ export default function Inspector({
             />
           </Group>
         )}
+
+        {isKpi && <Group title="对照与趋势" hint="只读取当前绑定指标，不改变计算口径。每个周期应有一条记录。">
+          <Field label="周期数据行">
+            <Select size="small" aria-label="周期数据行" value={rowsKey}
+              options={(rowOptions.length ? rowOptions : [rowsKey]).map(v => ({ value: v, label: rowLabelFor(v) }))}
+              onChange={rows => onUpdate({ rows, period: "", value: "", group_field: "", group_value: "", current: "", baseline: "" })}
+              style={{ width: "100%" }} />
+          </Field>
+          <Field label="周期字段" required hint="按字段值先后排序。标准日期和月份中的空档不会连线。">
+            <Select size="small" showSearch aria-label="周期字段" value={cfg.period || undefined}
+              options={kpiChoices().filter(o => o.value !== cfg.value)}
+              onChange={period => onUpdate({ period, rows: rowsKey, current: "", baseline: "" })} style={{ width: "100%" }} />
+          </Field>
+          <Field label="指标值字段" required>
+            <Select size="small" showSearch aria-label="指标值字段" value={cfg.value || undefined}
+              options={kpiChoices(true).filter(o => o.value !== cfg.period)}
+              onChange={value => onUpdate({ value })} style={{ width: "100%" }} />
+          </Field>
+          <Field label="分组字段" hint="数据含多个门店、地区等分组时，选择同一个分组后再比较。">
+            <Select size="small" showSearch allowClear aria-label="分组字段" value={cfg.group_field || undefined}
+              options={kpiChoices().filter(o => o.value !== cfg.period && o.value !== cfg.value)}
+              onChange={v => onUpdate({ group_field: v || "", group_value: "", current: "", baseline: "" })}
+              style={{ width: "100%" }} />
+          </Field>
+          {cfg.group_field && <Field label="只看分组" required>
+            <Select size="small" showSearch aria-label="只看分组" value={cfg.group_value || undefined}
+              options={distinctKpi(cfg.group_field, false)}
+              onChange={group_value => onUpdate({ group_value, current: "", baseline: "" })}
+              style={{ width: "100%" }} />
+          </Field>}
+          <Field label="本期" hint="留空按最新一期，包括有记录但值缺失的一期。">
+            <Select size="small" showSearch allowClear aria-label="本期" value={cfg.current || undefined}
+              placeholder="自动 · 最新一期" options={distinctKpi(cfg.period || "", true)}
+              onChange={v => onUpdate({ current: v || "" })} style={{ width: "100%" }} />
+          </Field>
+          <Field label="对比期">
+            <Select size="small" showSearch allowClear aria-label="对比期" value={cfg.baseline || undefined}
+              placeholder="自动 · 上一期" options={distinctKpi(cfg.period || "", true)}
+              onChange={v => onUpdate({ baseline: v || "" })} style={{ width: "100%" }} />
+          </Field>
+          <Field label="单位">
+            <Input size="small" aria-label="指标卡单位" value={cfg.unit || ""}
+              onChange={e => onUpdate({ unit: e.target.value })} />
+          </Field>
+          <Field label="向好方向">
+            <Select size="small" aria-label="向好方向" value={cfg.direction || "neutral"}
+              options={[{ value: "neutral", label: "不评价" }, { value: "higher", label: "越高越好" },
+                { value: "lower", label: "越低越好" }]}
+              onChange={direction => onUpdate({ direction })} style={{ width: "100%" }} />
+          </Field>
+          <Field label="显示最近趋势">
+            <Switch size="small" aria-label="显示最近趋势" checked={Boolean(cfg.trend)}
+              onChange={trend => onUpdate({ trend })} />
+          </Field>
+          {cfg.trend && <>
+            <Field label="最近几期">
+              <InputNumber size="small" aria-label="最近几期" min={2} max={12} precision={0} value={cfg.points ?? 5}
+                onChange={v => onUpdate({ points: v ?? 5 })} />
+            </Field>
+            <Field label="标记末点">
+              <Switch size="small" aria-label="标记末点" checked={cfg.mark_latest !== false}
+                onChange={mark_latest => onUpdate({ mark_latest })} />
+            </Field>
+          </>}
+        </Group>}
 
         {isCatalog && (
           <Group

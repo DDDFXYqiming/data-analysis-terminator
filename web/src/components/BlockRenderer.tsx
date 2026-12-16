@@ -49,6 +49,7 @@ echarts.use([
 ]);
 import { palette, reportPalette, groupColors, alpha } from "../palette";
 import { HintIcon } from "./HintIcon";
+import { KpiCard } from "./KpiCard";
 
 const SERIES = [
   reportPalette.primaryDeep,
@@ -1155,6 +1156,8 @@ function renderBlock(block: Block, theme?: Theme, loading?: boolean, columnNotes
   switch (block.type) {
     case "fields":
       return <FieldsBlock block={block} />;
+    case "kpi":
+      return <KpiCard block={block} />;
     case "table":
       return <TableBlock block={block} columnNotes={columnNotes} />;
     case "chart":

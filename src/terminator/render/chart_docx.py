@@ -219,6 +219,24 @@ def line(
     plt.close(fig)
     return str(path)
 
+def _kpi_spark(points, out_dir, name, primary, marker):
+    plt = _pyplot()
+    fig, ax = plt.subplots(figsize=(3.8, .74), dpi=180)
+    color = _series_palette(primary, [])[0]
+    steps = list(range(len(points)))
+    values = [float("nan") if v is None else v for _, v in points]
+    ax.plot(steps, values, color=color, linewidth=1.4, marker="o", markersize=3)
+    if marker and points[-1][1] is not None:
+        ax.plot(steps[-1], values[-1], linestyle="none", marker="o", markersize=5,
+                markeredgecolor=color, markerfacecolor="white")
+    ax.set_xlim(-.25, max(.25, len(points) - .75))
+    ax.axis("off")
+    path = _out(out_dir, name)
+    fig.savefig(path, bbox_inches="tight", pad_inches=.04)
+    plt.close(fig)
+    return str(path)
+
+
 def bar(
     labels: Sequence[str],
     series: dict[str, Sequence[float]],
@@ -491,6 +509,22 @@ def render_metric_chart(
     from terminator.render.table_section import _value
 
     data = _find_metric_data(raw, metric_id)
+    if chart_type == "kpi_trend":
+        import json
+        from urllib.parse import unquote
+        from terminator.render.kpi_card import evaluate
+
+        try:
+            spec = json.loads(unquote(options.get("kpi", "")))
+            cfg = spec["card"]
+            card = evaluate(data.get(spec["rows"]), cfg)
+        except (TypeError, ValueError, KeyError, AttributeError):
+            return "", ""
+        points = card.get("points", ())
+        if not any(v is not None for _, v in points):
+            return "", ""
+        name = f"kpi_{len(list(out_dir.glob('*.png')))}"
+        return safe(_kpi_spark, points, out_dir, name, primary, cfg.get("mark_latest") is not False), title
     legacy = chart_type in ("stack", "heat", "line_anomaly") or (chart_type == "area" and bool(positional))
     rows = data.get(rows_key)
     if not rows and (legacy or not _flag("strict_rows")):
