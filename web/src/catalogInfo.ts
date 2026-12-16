@@ -387,8 +387,24 @@ export function usableModule(schema: ModuleSchema) {
 
 export function moduleRestriction(schema: ModuleSchema) {
   if (schema.requires_llm) return AI_USAGE;
-  if (schema.upstream_inputs.length) return "需先关联其他指标";
-  return "需要配置复杂参数";
+  if (schema.upstream_inputs.length) return "需要先有上游指标结果";
+  return "配置项较多，用对话描述更快";
+}
+
+export function moduleEntryNotes(schema: ModuleSchema) {
+  const notes: string[] = [];
+  if (schema.requires_llm) notes.push("由模型生成，每次运行会计入时间和额度");
+  if (schema.upstream_inputs.length) {
+    notes.push(`需要先有 ${schema.upstream_inputs.join("、")} 的结果作为输入`);
+  }
+  if (!usableModule(schema) && !schema.requires_llm && !schema.upstream_inputs.length) {
+    notes.push("配置项较多，用对话描述更快");
+  }
+  return notes;
+}
+
+export function moduleStarter(label: string) {
+  return `请帮我配置「${label}」模块：`;
 }
 
 export function requiredParam(p: ModuleSchema["params"][number]) {
