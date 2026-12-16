@@ -58,3 +58,10 @@
 .reading-advice-form h4, .reading-advice-list h4 { margin: 0 0 8px; }
 .reading-advice-form label:has(textarea) { display: block; margin-top: 12px; }
 .reading-advice-list article + article { border-top: 1px solid #eef0f3; padding-top: 8px; }
+.trial-flags { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.trial-periods article { margin-top: 12px; border: 1px solid #e6e7ea; border-radius: 10px; padding: 12px; overflow-wrap: anywhere; }
+.trial-periods h4 { margin: 0; }
+.trial-models { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; margin-top: 10px; }
+.trial-result { padding: 10px; border: 1px solid #eef0f3; background: #f8fafc; border-radius: 8px; }
+.trial-result p:last-child { margin-bottom: 0; }
+@media (max-width: 720px) { .trial-models { grid-template-columns: 1fr; } }

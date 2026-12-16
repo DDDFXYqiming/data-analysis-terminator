@@ -22,6 +22,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/report-reviews/{key}/trial": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Trial */
+        get: operations["get_trial_api_report_reviews__key__trial_get"];
+        /** Decide Trial */
+        put: operations["decide_trial_api_report_reviews__key__trial_put"];
+        /** Run Trial */
+        post: operations["run_trial_api_report_reviews__key__trial_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/report-reviews/{key}/advice/{index}": {
         parameters: {
             query?: never;
@@ -1384,6 +1403,135 @@ export interface components {
             filters?: components["schemas"]["Condition"][];
             /** Identity Fields */
             identity_fields?: string[];
+        };
+        /** TrialReview */
+        TrialReview: {
+            /** Revision */
+            revision: number;
+            fields?: components["schemas"]["TrialFields"] | null;
+            /** Columns */
+            columns: string[];
+            /** Suggested */
+            suggested: {
+                [key: string]: string;
+            };
+            /**
+             * Periods
+             * @default []
+             */
+            periods: components["schemas"]["TrialPeriod"][];
+            /**
+             * Decision
+             * @default pending
+             * @enum {string}
+             */
+            decision: "orders" | "rows" | "skip" | "pending";
+            /**
+             * Stale
+             * @default false
+             */
+            stale: boolean;
+        };
+        /** TrialPeriod */
+        TrialPeriod: {
+            /** Month */
+            month: string;
+            /**
+             * Source
+             * @default
+             */
+            source: string;
+            /**
+             * Source Rate
+             * @default
+             */
+            source_rate: string;
+            /**
+             * Tables
+             * @default []
+             */
+            tables: string[];
+            /**
+             * Issues
+             * @default []
+             */
+            issues: string[];
+            /**
+             * Input Rows
+             * @default 0
+             */
+            input_rows: number;
+            /**
+             * Cancelled Rows
+             * @default 0
+             */
+            cancelled_rows: number;
+            /**
+             * Duplicate Valid Rows
+             * @default 0
+             */
+            duplicate_valid_rows: number;
+            orders?: components["schemas"]["TrialMeasure"] | null;
+            rows?: components["schemas"]["TrialMeasure"] | null;
+        };
+        /** TrialMeasure */
+        TrialMeasure: {
+            /** Numerator */
+            numerator: number;
+            /** Denominator */
+            denominator: number;
+            /** Rate */
+            rate: string;
+            /**
+             * Mom
+             * @default
+             */
+            mom: string;
+            /**
+             * Yoy
+             * @default
+             */
+            yoy: string;
+            /** Matches Source */
+            matches_source?: boolean | null;
+        };
+        /** TrialInput */
+        TrialInput: {
+            /** Order */
+            order: string;
+            /** Status */
+            status: string;
+            /** Complaint */
+            complaint: string;
+            /** Cancelled */
+            cancelled: string;
+            /** Flagged */
+            flagged: string;
+            /** Revision */
+            revision: number;
+        };
+        /** TrialFields */
+        TrialFields: {
+            /** Order */
+            order: string;
+            /** Status */
+            status: string;
+            /** Complaint */
+            complaint: string;
+            /** Cancelled */
+            cancelled: string;
+            /** Flagged */
+            flagged: string;
+        };
+        /** TrialDecision */
+        TrialDecision: {
+            /** Revision */
+            revision: number;
+            /**
+             * Model
+             * @enum {string}
+             */
+            model: "orders" | "rows" | "skip" | "pending";
         };
         /** AdviceReview */
         AdviceReview: {
@@ -3463,6 +3611,107 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReadingSummary"][];
+                };
+            };
+        };
+    };
+    run_trial_api_report_reviews__key__trial_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrialInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrialReview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decide_trial_api_report_reviews__key__trial_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrialDecision"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrialReview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_trial_api_report_reviews__key__trial_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrialReview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
