@@ -16,6 +16,7 @@ from zipfile import BadZipFile
 from fastapi import APIRouter, Form, Header, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
+from terminator.report_fragments import FragmentPlan, FragmentReview, candidates, project
 from terminator.report_materials import EvidenceTable, inspect_material, months
 from terminator.report_reading import read_report
 
@@ -108,6 +109,8 @@ def review_router(directory: Path) -> APIRouter:
             draft TEXT PRIMARY KEY,revision INTEGER NOT NULL,items TEXT NOT NULL DEFAULT '{}')""")
         db.execute("""CREATE TABLE IF NOT EXISTS period_scopes (
             draft TEXT,month TEXT,scope TEXT,PRIMARY KEY (draft,month))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS review_fragments (
+            draft TEXT PRIMARY KEY, plan TEXT NOT NULL)""")
         return db
 
     def state(db, key):
@@ -386,6 +389,54 @@ def review_router(directory: Path) -> APIRouter:
             )
         logger.info("Historical review decision saved draft=%s item=%d status=%s", key, index, edit.status)
         return review(key)
+
+    def fragment_blocks(db, key):
+        row = db.execute("SELECT blocks FROM reviews WHERE id=?", (key,)).fetchone()
+        if not row:
+            raise HTTPException(404, "核对草稿不存在")
+        return json.loads(row["blocks"])
+
+    @router.get("/{key}/fragments")
+    def fragments(key: str) -> FragmentReview:
+        with closing(connect()) as db:
+            db.execute("BEGIN")
+            blocks = fragment_blocks(db, key)
+            found = candidates(blocks)
+            rev, _ = state(db, key)
+            row = db.execute("SELECT plan FROM review_fragments WHERE draft=?", (key,)).fetchone()
+            saved = json.loads(row["plan"]) if row else {}
+            plan = FragmentPlan(**saved, revision=rev)
+            return FragmentReview(**plan.model_dump(), candidates=found, preview=project(blocks, found, plan))
+
+    @router.put("/{key}/fragments")
+    def save_fragments(key: str, plan: FragmentPlan) -> FragmentReview:
+        if plan.next_month:
+            validate_month(plan.next_month)
+        with closing(connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            blocks = fragment_blocks(db, key)
+            rev, _ = state(db, key)
+            check_revision(rev, plan.revision)
+            found = candidates(blocks)
+            by_id = {f.id: f for f in found}
+            if any(fid not in by_id for fid in plan.decisions | plan.values):
+                raise HTTPException(422, "片段与原文不对应，请重开核对")
+            for fid, value in plan.values.items():
+                d = plan.decisions.get(fid)
+                if len(value) > 36 or (value and (not d or d.kind != "metric" or not d.confirmed)):
+                    raise HTTPException(422, "只能给已确认的结果引用填写对照值")
+            try:
+                project(blocks, found, plan)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            db.execute(
+                """INSERT INTO review_fragments VALUES (?,?) ON CONFLICT(draft)
+                       DO UPDATE SET plan=excluded.plan""",
+                (key, plan.model_dump_json(exclude={"revision"})),
+            )
+            bump(db, key)
+        logger.info("Historical fragments reconciled draft=%s fragments=%d", key, len(plan.decisions))
+        return fragments(key)
 
     @router.put("/{key}/confirmed")
     def confirm(key: str, confirmed: list[int], if_match: str | None = Header(None)) -> ReportReview:

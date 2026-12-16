@@ -22,6 +22,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/report-reviews/{key}/fragments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Fragments */
+        get: operations["fragments_api_report_reviews__key__fragments_get"];
+        /** Save Fragments */
+        put: operations["save_fragments_api_report_reviews__key__fragments_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/report-reviews/{key}/decisions/{index}": {
         parameters: {
             query?: never;
@@ -1298,6 +1316,96 @@ export interface components {
             filters?: components["schemas"]["Condition"][];
             /** Identity Fields */
             identity_fields?: string[];
+        };
+        /** FragmentReview */
+        FragmentReview: {
+            /** Revision */
+            revision: number;
+            /** Decisions */
+            decisions?: {
+                [key: string]: components["schemas"]["FragmentDraft"];
+            };
+            /**
+             * Next Month
+             * @default
+             */
+            next_month: string;
+            /** Values */
+            values?: {
+                [key: string]: string;
+            };
+            /** Candidates */
+            candidates: components["schemas"]["Fragment"][];
+            /** Preview */
+            preview: {
+                [key: string]: string;
+            };
+        };
+        /** FragmentPlan */
+        FragmentPlan: {
+            /** Revision */
+            revision: number;
+            /** Decisions */
+            decisions?: {
+                [key: string]: components["schemas"]["FragmentDraft"];
+            };
+            /**
+             * Next Month
+             * @default
+             */
+            next_month: string;
+            /** Values */
+            values?: {
+                [key: string]: string;
+            };
+        };
+        /** FragmentDraft */
+        FragmentDraft: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "fixed" | "period" | "metric" | "unknown";
+            /**
+             * Source
+             * @default
+             */
+            source: string;
+            /**
+             * Confirmed
+             * @default false
+             */
+            confirmed: boolean;
+        };
+        /** Fragment */
+        Fragment: {
+            /** Id */
+            id: string;
+            /** Block */
+            block: number;
+            /** Start */
+            start: number;
+            /** End */
+            end: number;
+            /** Original */
+            original: string;
+            /** Context */
+            context: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "fixed" | "period" | "metric" | "unknown";
+            /**
+             * Unit
+             * @default
+             */
+            unit: string;
+            /**
+             * Source
+             * @default
+             */
+            source: string;
         };
         /** SavedDecision */
         SavedDecision: {
@@ -3198,6 +3306,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReadingSummary"][];
+                };
+            };
+        };
+    };
+    save_fragments_api_report_reviews__key__fragments_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FragmentPlan"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FragmentReview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    fragments_api_report_reviews__key__fragments_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FragmentReview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
