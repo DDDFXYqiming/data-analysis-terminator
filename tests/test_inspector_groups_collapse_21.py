@@ -5,7 +5,7 @@
 
 改法：
 - `Group` 支持折叠（`collapsible`）：常改的「数据源」「显示」保持不折叠，
-  其余（字段映射 / 图表选项 / 列定义 / 条目）默认折叠，点标题展开；
+  字段映射、图表选项、表下注释、列定义、条目默认折叠，点标题展开；
 - `useDraftOps` 暴露 `changeCount`（撤销栈长度 = 本会话里还没保存的改动步数），
   `useEditorStructure` 透出，App 传给 `Inspector` 的 `unsavedCount`；
 - Inspector 顶部 `ins-block-info` 里、当 `unsavedCount > 0` 时显示「待保存 N 处」。
@@ -38,9 +38,10 @@ def test_group_supports_collapsing() -> None:
 
 def test_only_non_common_groups_collapsed_by_default() -> None:
     src = _read(INSPECTOR)
-    # 四个非「常改」组：字段映射 / 图表选项 / 列定义 / 条目
-    assert src.count("collapsible") >= 5  # 1 次定义 + 4 次使用
-    assert src.count("defaultOpen={false}") == 4
+    for title in ("字段映射", "图表选项", "表下注释", "列定义", "条目"):
+        group = src.split(f'title="{title}"', 1)[1].split(">", 1)[0]
+        assert "collapsible" in group
+        assert "defaultOpen={false}" in group
     # 常改两组（数据源 / 显示）不能带 collapsible
     for title in ('title="数据源"', 'title="显示"'):
         i = src.index(title)
