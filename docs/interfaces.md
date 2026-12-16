@@ -90,21 +90,23 @@ for key, path in outputs.items():
 
 ## 4. 模型与提示词
 
-[报告客户端](../src/terminator/llm_client.py)在 `LLM_BASE_URL` 和 `LLM_API_KEY` 都有值时启用。基础地址保留服务要求的版本前缀，去掉末尾斜杠。`LLM_MODEL` 填服务支持的模型 ID。
+[报告客户端](../src/terminator/llm_client.py)与 [AI 对话](../tools/pi-sidecar/README.md)共用 `LLM_BASE_URL`、`LLM_MODEL` 和 `LLM_API_KEY`。基础地址保留服务要求的版本前缀，模型名按服务商提供的完整 ID 填写。旧的 `PI_CHAT_MODEL` 已停用。网页「查看可用模型」按同一鉴权读取 `GET /models`，网关未提供列表时可手动填写。
+
+更改设置后，下一份报告和下一轮对话采用新配置。对话服务使用内存中的模型和本轮临时授权，实际请求由 DAT API 发出，不读取用户 Pi 的模型、权限或默认值。升级时请同时重启 API 与对话服务，并让 `PI_SIDECAR_API` 指向签发授权的同一 API 进程。
 
 | `LLM_PROTOCOL` | 自动追加的路径 | 默认认证头 |
 |---|---|---|
-| `openai-chat`（默认，未知值也走此协议） | `/chat/completions` | `Authorization`（Bearer） |
+| `openai-chat`（默认） | `/chat/completions` | `Authorization`（Bearer） |
 | `openai-responses` | `/responses` | `Authorization`（Bearer） |
 | `anthropic-messages` | `/messages` | `x-api-key` 和 `anthropic-version` |
 
 - `LLM_AUTH_TYPE` 默认 `bearer`。网关要求专用认证时设为 `x-server-param`，优先使用 `X-Server-Param` 头。
-- `LLM_TIMEOUT_SECONDS` 默认 120 秒，分别约束连接和读写。超时或传输异常会重试一次。`LLM_STREAM` 默认关闭，仅 `openai-chat` 支持 SSE，按 `delta.content` 拼接正文。
+- `LLM_TIMEOUT_SECONDS` 默认 120 秒，分别约束连接和读写。超时或传输异常会重试一次。报告的 `LLM_STREAM` 默认关闭，仅 `openai-chat` 支持 SSE，按 `delta.content` 拼接正文。
 - `openai-chat` 可用 `LLM_REASONING_EFFORT` 指定推理档位。未指定档位和模板参数时，`LLM_DISABLE_THINKING=true` 默认传入 `enable_thinking=false`。
 - [章节叙事](../src/terminator/narrative/builder.py)从 `narrative.yaml` 读取 `prompt_path`。`fields` 填 `ReportData` 顶层属性名，新增指标 ID 不会自动变成同名属性。`extra_narratives` 的 ID 以章 ID 开头，`for_each` 可遍历顶层字典属性。
 - `llm.max_attempts` 默认 3 轮，`llm.retry_payload_variants` 默认每轮 2 种。第一种显式关闭思考，第二种省略模板参数，这项差异仅对 `openai-chat` 生效。`llm.validator` 可指定校验脚本。
 - 提示词为空、模型不可用或重试耗尽时读取 `fallback_path`，读取失败则返回空串。路径相对档案目录。指标自己的提示词和兜底由各模块处理。
-- 网页问答经对话服务转发。API 随请求传入模型 ID 和推理档位。DAT API 与对话服务的结构化运行日志只记模型、阶段、工具名、标识、耗时和终态，默认不记提示词、原始数据、模型回复或工具参数。分享其他业务日志前仍需先脱敏。
+- 网页问答要求所选模型支持 SSE 和工具调用。「测试报告与对话」会分别发送一条短消息，对话测试带工具定义，不执行工具。DAT API 与对话服务的结构化运行日志只记模型、阶段、工具名、标识、耗时和终态，默认不记提示词、原始数据、模型回复或工具参数。分享其他业务日志前仍需先脱敏。
 
 ## 5. 导入、监听与推送
 

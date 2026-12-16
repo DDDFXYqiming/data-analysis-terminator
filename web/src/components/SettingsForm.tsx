@@ -1,34 +1,28 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Button, Input, InputNumber, Select, Spin, Switch, message } from "antd";
-import { fetchSettings, saveSettings, testConnection, type ConnectionTestResult } from "../api";
+import { fetchSettings, humanError, saveSettings, testConnection, type ConnectionTestResult } from "../api";
 import { HintIcon } from "./HintIcon";
 import "./SettingsForm.css";
 import type { SettingsPayload } from "../types";
 
 type FieldVal = string | number | boolean | undefined;
 
-const BOOL_KEYS = new Set(["ES_VERIFY_CERTS", "LLM_REPORT_ENABLED", "UPLOAD_REPORT_ENABLED"]);
+const BOOL_KEYS = new Set(["ES_VERIFY_CERTS", "UPLOAD_REPORT_ENABLED"]);
 
-/**
- * 取值有限的字段，用下拉而不是让用户手打。
- *
- * 手打协议名最容易出的错是拼错一个字母 —— 后端会按默认协议兜底，
- * 于是「我明明选了 Anthropic」和「请求打到 /chat/completions」同时成立，
- * 而界面上没有任何地方会显示这件事。
- *
- * `hint` 跟着选项走：协议决定了 base_url 该填什么、key 怎么带，
- * 这两件事不该让用户自己去猜。
- */
 const SELECT_KEYS: Record<string, { value: string; label: string; hint?: string }[]> = {
   LLM_REASONING_EFFORT: [
-    { value: "", label: "使用默认档位", hint: "跟随对话服务或模型设置，留空不等于关闭。" },
-    { value: "off", label: "关闭思考（off）", hint: "从下一轮对话生效。实际档位取决于模型支持情况。" },
+    { value: "", label: "使用默认档位", hint: "由模型服务决定。若需关闭，请明确选择关闭思考。" },
+    { value: "off", label: "关闭思考（off）", hint: "报告和 AI 对话都会请求关闭思考，实际效果取决于模型。" },
     { value: "minimal", label: "最低（minimal）" },
     { value: "low", label: "低（low）" },
     { value: "medium", label: "中（medium）" },
     { value: "high", label: "高（high）" },
     { value: "xhigh", label: "更高（xhigh）" },
     { value: "max", label: "最高（max）" },
+  ],
+  LLM_AUTH_TYPE: [
+    { value: "bearer", label: "标准鉴权", hint: "根据接口协议使用 Bearer 或 x-api-key。" },
+    { value: "x-server-param", label: "X-Server-Param", hint: "仅在网关要求时使用。" },
   ],
   LLM_PROTOCOL: [
     {
@@ -39,21 +33,17 @@ const SELECT_KEYS: Record<string, { value: string; label: string; hint?: string 
     {
       value: "openai-responses",
       label: "OpenAI Responses",
-      hint: "base_url 同上，走 /responses；不支持流式",
+      hint: "base_url 同上，走 /responses",
     },
     {
       value: "anthropic-messages",
       label: "Anthropic Messages",
-      hint: "base_url 形如 https://api.anthropic.com/v1，key 用 x-api-key；不支持流式",
+      hint: "base_url 形如 https://api.anthropic.com/v1，key 用 x-api-key",
     },
   ],
 };
 const NUM_KEYS = new Set([
   "LLM_TIMEOUT_SECONDS",
-  "LLM_MAX_RETRIES",
-  "LLM_REPORT_TIMEOUT_SECONDS",
-  "LLM_REPORT_MAX_RETRIES",
-  "LLM_REPORT_MAX_TOKENS",
   "IMPORT_BATCH_SIZE",
 ]);
 
@@ -69,18 +59,12 @@ const FIELD_META: Record<string, { label: string; hint: string; advanced?: boole
   ES_INDEX: { label: "默认索引", hint: "数据所在的索引名，如 sample_orders" },
   ES_VERIFY_CERTS: { label: "校验 HTTPS 证书", hint: "默认校验；内网自签证书时可关闭" },
   LLM_PROTOCOL: { label: "接口协议", hint: "模型服务走哪种协议，默认 OpenAI Chat" },
-  LLM_BASE_URL: { label: "报告模型地址", hint: "如 https://api.deepseek.com/v1（到 /v1 为止）" },
-  LLM_MODEL: { label: "报告模型名", hint: "如 deepseek-chat" },
-  PI_CHAT_MODEL: { label: "Pi 对话模型", hint: "填写 Pi 已注册的模型标识，保留服务商前缀" },
+  LLM_BASE_URL: { label: "模型地址", hint: "如 https://api.deepseek.com/v1（到 /v1 为止）" },
+  LLM_MODEL: { label: "模型名", hint: "按服务商提供的原名填写，可保留斜杠" },
   LLM_API_KEY: { label: "API 密钥", hint: "服务商给的 API Key" },
   LLM_AUTH_TYPE: { label: "鉴权方式", hint: "默认 bearer；特殊网关用 x-server-param", advanced: true },
   LLM_TIMEOUT_SECONDS: { label: "超时（秒）", hint: "单次请求最长等待时间，默认 120", advanced: true },
-  LLM_MAX_RETRIES: { label: "重试次数", hint: "请求失败后重试的次数", advanced: true },
-  LLM_REASONING_EFFORT: { label: "思考档位", hint: "保存后从下一轮对话生效，支持的档位因模型而异。可在回复下方查看 Pi 使用的档位。" },
-  LLM_REPORT_ENABLED: { label: "启用报告模型", hint: "是否为报告单独配一套模型，默认关", advanced: true },
-  LLM_REPORT_TIMEOUT_SECONDS: { label: "报告超时（秒）", hint: "报告生成时的单次请求超时", advanced: true },
-  LLM_REPORT_MAX_RETRIES: { label: "报告重试次数", hint: "报告生成失败后的重试次数", advanced: true },
-  LLM_REPORT_MAX_TOKENS: { label: "报告最大输出", hint: "报告模型单次最多输出的 token 数", advanced: true },
+  LLM_REASONING_EFFORT: { label: "思考档位", hint: "适用于报告和 AI 对话，具体档位取决于模型支持情况。" },
   IMPORT_BATCH_SIZE: { label: "导入批量大小", hint: "每批写入多少条文档", advanced: true },
   OUTPUTS_DIR: { label: "输出目录", hint: "报告产物落盘位置，默认 outputs" },
   LOGS_DIR: { label: "日志目录", hint: "日志文件位置，默认 logs" },
@@ -89,8 +73,7 @@ const FIELD_META: Record<string, { label: string; hint: string; advanced?: boole
 };
 
 const advancedNames: Record<string, string> = {
-  llm: "鉴权、超时与重试",
-  llm_report: "报告生成与输出限制",
+  llm: "鉴权与超时",
   io: "导入批量",
   upload: "报告上传与目录",
 };
@@ -106,26 +89,20 @@ export default function SettingsForm() {
   const [error, setError] = useState<string | null>(null);
   const [payload, setPayload] = useState<SettingsPayload | null>(null);
   const [draft, setDraft] = useState<Record<string, FieldVal>>({});
-  const [testing, setTesting] = useState<"" | "es" | "model">("");
+  const [testing, setTesting] = useState<"" | ConnectionTestResult["kind"]>("");
   const [testResult, setTestResult] = useState<ConnectionTestResult | null>(null);
   // #56：高级项默认折叠，按组记录是否展开
   const [advancedOpen, setAdvancedOpen] = useState<Record<string, boolean>>({});
 
-  const runTest = async (kind: "es" | "model") => {
-    setTesting(kind);
+  const testVersion = useRef(0);
+  const invalidateTest = () => {
+    testVersion.current++;
     setTestResult(null);
-    const overrides: Record<string, string> = {};
-    for (const [key, val] of Object.entries(draft)) {
-      const text = String(val ?? "").trim();
-      if (text) overrides[key] = text;
-    }
-    try {
-      setTestResult(await testConnection(kind, overrides));
-    } catch (e) {
-      setTestResult({ ok: false, kind, message: e instanceof Error ? e.message : String(e) });
-    } finally {
-      setTesting("");
-    }
+    setTesting("");
+  };
+  const change = (key: string, value: FieldVal) => {
+    invalidateTest();
+    setDraft(prev => ({ ...prev, [key]: value }));
   };
 
   const readVersion = useRef(0);
@@ -133,7 +110,7 @@ export default function SettingsForm() {
     const version = ++readVersion.current;
     setLoading(true);
     setError(null);
-    setTestResult(null);
+    invalidateTest();
     try {
       const data = await fetchSettings();
       if (version !== readVersion.current) return;
@@ -153,7 +130,7 @@ export default function SettingsForm() {
 
   useEffect(() => {
     load();
-    return () => { readVersion.current++; };
+    return () => { readVersion.current++; testVersion.current++; };
   }, []);
 
   const dirtyKeys = useMemo(() => {
@@ -170,11 +147,25 @@ export default function SettingsForm() {
     return out;
   }, [payload, draft]);
 
+  const runTest = async (kind: ConnectionTestResult["kind"]) => {
+    const version = ++testVersion.current;
+    setTesting(kind);
+    setTestResult(null);
+    const overrides: Record<string, string> = {};
+    for (const key of dirtyKeys) {
+      if (key.startsWith(kind === "es" ? "ES_" : "LLM_")) overrides[key] = String(draft[key] ?? "");
+    }
+    try {
+      const result = await testConnection(kind, overrides);
+      if (version === testVersion.current) setTestResult(result);
+    } catch (e) {
+      if (version === testVersion.current) setTestResult({ ok: false, kind, message: humanError(e) });
+    } finally {
+      if (version === testVersion.current) setTesting("");
+    }
+  };
+
   const validation: Record<string, string> = {};
-  const piModel = String(draft.PI_CHAT_MODEL ?? "").trim();
-  if (piModel && !/^[^/\s]+\/[^/\s].*/.test(piModel)) {
-    validation.PI_CHAT_MODEL = "请填写服务商/模型ID，例如 local/monthly。";
-  }
   for (const key of NUM_KEYS) {
     const raw = draft[key];
     if (raw === undefined || raw === "") continue;
@@ -203,15 +194,14 @@ export default function SettingsForm() {
       const res = await saveSettings(settings);
       const changes = Object.keys(settings);
       const notices = [`已写入 ${res.written} 项并重载当前 API 配置。`];
-      if (changes.some(k => ["LLM_MODEL", "PI_CHAT_MODEL", "LLM_REASONING_EFFORT"].includes(k))) {
-        notices.push("现有回复不中断，下轮对话读取新配置。");
+      if (changes.some(k => k.startsWith("LLM_"))) {
+        notices.push("新报告和下一轮 AI 对话将使用这组设置。");
       }
       if (changes.includes("LOGS_DIR")) notices.push("日志目录需重启服务后使用。");
-      notices.push("其他已启动的服务需分别重载。");
       message.success(notices.join(""), 6);
       await load();
     } catch (e: any) {
-      message.error(`保存失败：${e.message}`);
+      message.error(`保存失败：${humanError(e)}`);
     } finally {
       setSaving(false);
     }
@@ -249,6 +239,8 @@ export default function SettingsForm() {
       filled: false,
       value: "",
     };
+    const inheritedKey = k === "LLM_API_KEY" && !meta.filled && !!payload.effective?.LLM_API_KEY;
+    const inheritedValue = k === "LLM_MODEL" || k === "LLM_BASE_URL" ? payload.effective?.[k] : null;
     const val = draft[k];
     const changed = dirtyKeys.includes(k);
     const fm = FIELD_META[k];
@@ -274,7 +266,7 @@ export default function SettingsForm() {
               <Select
                 aria-label={fm?.label ?? k}
                 value={String(val || SELECT_KEYS[k][0].value)}
-                onChange={(v) => setDraft((p) => ({ ...p, [k]: v }))}
+                onChange={(v) => change(k, v)}
                 style={{ width: "100%", maxWidth: 300 }}
                 options={SELECT_KEYS[k].map((o) => ({
                   value: o.value,
@@ -288,14 +280,14 @@ export default function SettingsForm() {
           ) : BOOL_KEYS.has(k) ? (
             <Switch aria-label={label}
               checked={k === "ES_VERIFY_CERTS" && val === "" ? payload.effective?.ES_VERIFY_CERTS !== false : asBool(val)}
-              onChange={(c) => setDraft((p) => ({ ...p, [k]: c }))}
+              onChange={(c) => change(k, c)}
             />
           ) : NUM_KEYS.has(k) ? (
             <InputNumber aria-label={label} placeholder={fm?.hint}
               status={validation[k] ? "error" : undefined} aria-invalid={!!validation[k]}
               aria-describedby={validation[k] ? `setting-error-${k}` : undefined}
               value={val === "" || val === undefined ? undefined : Number(val)}
-              onChange={(n) => setDraft((p) => ({ ...p, [k]: n ?? "" }))}
+              onChange={(n) => change(k, n ?? "")}
               style={{ width: "100%" }}
             />
           ) : (
@@ -307,47 +299,28 @@ export default function SettingsForm() {
               value={String(val ?? "")}
               placeholder={
                 meta.masked
-                  ? meta.filled
+                  ? meta.filled || inheritedKey
                     ? `${meta.preview || "已设置"} — 留空保持不变`
                     : "未设置"
-                  : fm?.hint ?? ""
+                  : inheritedValue || fm?.hint || ""
               }
-              onChange={(e) => setDraft((p) => ({ ...p, [k]: e.target.value }))}
+              onChange={(e) => change(k, e.target.value)}
             />
           )}
           {validation[k] && <div className="settings-inline-error" id={`setting-error-${k}`} role="alert">{validation[k]}</div>}
-          {k === "PI_CHAT_MODEL" && <>
-            <div className="settings-hint">
-              {String(val ?? "").trim()
-                ? "右栏对话使用 Pi 中的此模型，找不到时停止。报告地址和密钥不会传给 Pi。"
-                : String(draft.LLM_BASE_URL ?? "").trim()
-                  ? "已设置报告模型地址。右栏对话需另填 Pi 模型，未填写时不会发送消息。"
-                  : String(draft.LLM_MODEL ?? "").trim()
-                    ? `将从 Pi 查找 ${draft.LLM_MODEL}，找不到时停止。`
-                    : "留空使用 Pi 对话服务默认模型。"}
-            </div>
-            <details className="settings-pi-guide">
-              <summary>如何让右栏使用私有模型？</summary>
-              <p>右栏只识别 Pi 已注册的模型。要共用同一服务，在运行 Pi 的机器上打开
-                <code> ~/.pi/agent/models.json </code>（自定义目录以 <code>PI_CODING_AGENT_DIR</code> 为准）。</p>
-              <p>在 <code>providers</code> 下为该服务设置 <code>baseUrl</code>、接口类型和模型 ID，
-                在 Pi 侧独立配置凭据。重启 Pi 对话服务，在上方填写完整标识，例如 <code>local/monthly</code>。</p>
-              <p>「测试报告模型连接」仅测试报告。保存后，请在右栏发送一条消息核对实际模型。</p>
-            </details>
-          </>}
           {/* #57：敏感项「已配置，留空不改」常驻显示，不只藏在占位符和「?」里 */}
-          {meta.masked && meta.filled && (
-            <div className="settings-masked-note">已配置，留空不改</div>
+          {meta.masked && (meta.filled || inheritedKey) && (
+            <div className="settings-masked-note">{inheritedKey ? "已从运行环境读取，留空不改" : "已配置，留空不改"}</div>
           )}
         </div>
       </div>
     );
   };
 
-  const groups = payload.groups.filter(g => g.key !== "llm_report" && g.key !== "upload");
+  const groups = payload.groups.filter(g => g.key !== "upload");
   const advancedSection = (key: string) => {
     const fields = payload.groups.find(g => g.key === key)?.fields ?? [];
-    const extra = fields.filter(k => FIELD_META[k]?.advanced || key === "upload" || key === "llm_report");
+    const extra = fields.filter(k => FIELD_META[k]?.advanced || key === "upload");
     if (!extra.length) return null;
     const open = !!advancedOpen[key];
     const errors = extra.filter(k => validation[k]).length;
@@ -365,8 +338,8 @@ export default function SettingsForm() {
   };
 
   return (
-    <div className="settings-form" onChange={() => setTestResult(null)}>
-      <div className="settings-hint">各项可按需填写。留空沿用环境或默认值，密钥留空保持不变。</div>
+    <div className="settings-form">
+      <div className="settings-hint">更改后点击保存。已配置的密钥留空保持不变。</div>
       {groups.map((g) => {
         const basic = g.fields.filter((k) => !FIELD_META[k]?.advanced);
         return (
@@ -389,10 +362,19 @@ export default function SettingsForm() {
               </div>
             );
           })()}
-          {g.key === "llm" && <p className="settings-model-note">报告按下方连接生成。AI 对话单独从 Pi 选模，使用 Pi 自己的凭据。</p>}
+          {g.key === "llm" && <>
+            <p className="settings-model-note">报告生成和 AI 对话共用以下设置。对话需要模型支持流式输出和工具调用。</p>
+            {!!payload.effective?.LLM_MODEL && !!payload.effective.LLM_BASE_URL && (
+              <div className="settings-effective" role="status">
+                <span className="settings-effective-tag">当前生效</span>
+                <code>{String(payload.effective.LLM_MODEL)}</code>
+                <code>{String(payload.effective.LLM_BASE_URL)}</code>
+                <span>{payload.effective.LLM_API_KEY ? "密钥已配置" : "密钥未配置"}</span>
+              </div>
+            )}
+          </>}
           {basic.map(renderRow)}
           {advancedSection(g.key)}
-          {g.key === "llm" && advancedSection("llm_report")}
           {g.key === "io" && advancedSection("upload")}
           {/* #83：测试按钮放进对应配置区块底部，改完即可就地测试 */}
           {(g.key === "es" || g.key === "llm") && (
@@ -401,12 +383,15 @@ export default function SettingsForm() {
                 size="small"
                 type="default"
                 loading={testing === (g.key === "es" ? "es" : "model")}
-                disabled={saving || testing === (g.key === "es" ? "model" : "es")}
+                disabled={saving || !!testing}
+                title={g.key === "llm" ? "分别测试报告请求和带工具定义的流式对话，不保存设置" : undefined}
                 onClick={() => runTest(g.key === "es" ? "es" : "model")}
               >
-                {g.key === "es" ? "测试 ES 连接" : "测试报告模型连接"}
+                {g.key === "es" ? "测试 ES 连接" : "测试报告与对话"}
               </Button>
-              {testResult && testResult.kind === (g.key === "es" ? "es" : "model") && (
+              {g.key === "llm" && <Button size="small" loading={testing === "models"} disabled={saving || !!testing}
+                onClick={() => runTest("models")}>查看可用模型</Button>}
+              {testResult && (g.key === "es" ? testResult.kind === "es" : testResult.kind !== "es") && (
                 <span
                   role="status"
                   className={"settings-test-result " + (testResult.ok ? "ok" : "bad")}
@@ -416,6 +401,13 @@ export default function SettingsForm() {
                   {testResult.latency_ms != null ? `（${testResult.latency_ms}ms）` : ""}
                 </span>
               )}
+            </div>
+          )}
+          {g.key === "llm" && !!testResult?.models?.length && (
+            <div className="settings-model-list" aria-label="当前服务提供的模型">
+              {testResult.models.map(name => (
+                <Button key={name} size="small" type="text" title={name} onClick={() => change("LLM_MODEL", name)}>{name}</Button>
+              ))}
             </div>
           )}
         </div>
@@ -430,7 +422,7 @@ export default function SettingsForm() {
           type="primary"
           onClick={handleSave}
           loading={saving}
-          disabled={dirtyKeys.length === 0 || invalid}
+          disabled={dirtyKeys.length === 0 || invalid || !!testing}
         >
           保存{dirtyKeys.length > 0 ? `（${dirtyKeys.length} 项）` : ""}
         </Button>

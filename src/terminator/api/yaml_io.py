@@ -178,22 +178,10 @@ ENV_GROUPS: list[dict[str, Any]] = [
             "LLM_PROTOCOL",
             "LLM_BASE_URL",
             "LLM_MODEL",
-            "PI_CHAT_MODEL",
             "LLM_API_KEY",
             "LLM_AUTH_TYPE",
             "LLM_TIMEOUT_SECONDS",
-            "LLM_MAX_RETRIES",
             "LLM_REASONING_EFFORT",
-        ],
-    },
-    {
-        "key": "llm_report",
-        "label": "报告模型",
-        "fields": [
-            "LLM_REPORT_ENABLED",
-            "LLM_REPORT_TIMEOUT_SECONDS",
-            "LLM_REPORT_MAX_RETRIES",
-            "LLM_REPORT_MAX_TOKENS",
         ],
     },
     {

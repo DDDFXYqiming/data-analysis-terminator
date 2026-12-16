@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -78,18 +78,13 @@ test("真实 Pi 请求按页读取目录，再按精确名称查详情", { timeo
   local.listen(0, "127.0.0.1");
   await once(local, "listening");
   const endpoint = "http://127.0.0.1:" + local.address().port;
-  await writeFile(join(agentDir, "models.json"), JSON.stringify({
-    providers: { magpie: {
-      baseUrl: endpoint + "/v1", api: "openai-completions", apiKey: "fixture-only",
-      models: [{ id: "local-check", name: "Local", input: ["text"], contextWindow: 100000, maxTokens: 2048 }],
-    } },
-  }));
+
   child = spawn(process.execPath, [fileURLToPath(new URL("../server.mjs", import.meta.url))], {
     cwd: agentDir, windowsHide: true, stdio: ["ignore", "pipe", "inherit"],
     env: {
       PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: agentDir, USERPROFILE: agentDir,
       PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1",
-      PI_SIDECAR_API: endpoint, PI_SIDECAR_MODEL: "local-check", PI_SIDECAR_PORT: "0",
+      PI_SIDECAR_API: endpoint, PI_SIDECAR_MODEL: "unrelated", PI_SIDECAR_PORT: "0",
     },
   });
   let url;
@@ -103,7 +98,10 @@ test("真实 Pi 请求按页读取目录，再按精确名称查详情", { timeo
   assert.ok(url, "Pi 对话服务在开始监听前就已退出");
   const res = await fetch(url + "/chat/stream", {
     signal: t.signal, method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ conversationId: "catalog", profile: "library", text: "先看候选再读定义" }),
+    body: JSON.stringify({
+      model: "local-check", protocol: "openai-chat", modelToken: "t".repeat(43),
+      conversationId: "catalog", profile: "library", text: "先看候选再读定义",
+    }),
   });
   const events = (await res.text()).trim().split("\n").map(line => JSON.parse(line));
   assert.equal(res.status, 200);

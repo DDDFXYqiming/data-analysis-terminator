@@ -20,8 +20,12 @@ SIDECAR = ROOT / "tools" / "pi-sidecar" / "server.mjs"
 @pytest.mark.parametrize("configured, expected", [(0, 120), (275, 275)])
 @pytest.mark.parametrize("route", ["chat", "chat/stream"])
 def test_timeout_is_shared_by_both_transports(monkeypatch, tmp_path, route, configured, expected):
-    live = settings.Settings(_env_file=None, LLM_TIMEOUT_SECONDS=configured)
+    live = settings.Settings(_env_file=None, LLM_TIMEOUT_SECONDS=configured,
+                             LLM_BASE_URL="https://test.invalid/v1", LLM_MODEL="name", LLM_API_KEY="stub")
     monkeypatch.setattr(settings, "get_settings", lambda: live)
+    monkeypatch.setattr(httpx, "get", lambda *a, **k: httpx.Response(200, json={
+        "strictModelSelection": True, "modelSelectionProtocol": 3,
+    }))
     monkeypatch.setattr(chat_history, "CHAT_DIR", tmp_path)
     captured = []
 

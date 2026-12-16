@@ -33,13 +33,13 @@ class OpenAICompatibleClient:
         from terminator.config.settings import get_settings
 
         self._settings = settings or get_settings()
-        self._base_url = self._settings.llm_base_url
-        self._model = self._settings.llm_model
+        self._base_url = (self._settings.llm_base_url or "").strip().rstrip("/")
+        self._model = self._settings.llm_model.strip()
         self._api_key = self._settings.llm_api_key
 
     @property
     def is_available(self) -> bool:
-        return bool(self._base_url and self._api_key)
+        return bool(self._base_url and self._model and (self._api_key or "").strip())
 
     @property
     def model(self) -> str:
@@ -57,7 +57,7 @@ class OpenAICompatibleClient:
         value = (self._settings.llm_protocol or "").strip().lower()
         return value if value in known else "openai-chat"
 
-    def _build_headers(self) -> dict[str, str]:
+    def headers(self) -> dict[str, str]:
         api_key = self._api_key or ""
         if self._settings.llm_auth_type == "x-server-param":
             return {
@@ -77,12 +77,54 @@ class OpenAICompatibleClient:
             "Content-Type": "application/json",
         }
 
-    def _endpoint(self) -> str:
+    def endpoint(self) -> str:
         if self.protocol == "openai-responses":
             return f"{self._base_url}/responses"
         if self.protocol == "anthropic-messages":
             return f"{self._base_url}/messages"
         return f"{self._base_url}/chat/completions"
+
+    def list_models(self) -> list[str]:
+        response = httpx.get(f"{self._base_url}/models", headers=self.headers(), timeout=6.0)
+        response.raise_for_status()
+        body = response.json()
+        items = body.get("data") if isinstance(body, dict) else body
+        if not isinstance(items, list):
+            return []
+        names = []
+        for item in items:
+            name = item.get("id") if isinstance(item, dict) else item
+            if (
+                isinstance(name, str) and name and len(name) <= 256
+                and name.isprintable() and name.strip() == name and name not in names
+                and (not self._api_key or self._api_key not in name)
+            ):
+                names.append(name)
+                if len(names) >= 200:
+                    break
+        return names
+
+    def apply_thinking(self, body: dict[str, Any]) -> None:
+        effort = (self._settings.llm_reasoning_effort or "").strip().lower()
+        if self.protocol == "openai-chat":
+            body.pop("reasoning_effort", None)
+            body.pop("thinking", None)
+            if effort == "off":
+                if "deepseek" in self.model.lower():
+                    body["thinking"] = {"type": "disabled"}
+                else:
+                    body["chat_template_kwargs"] = {**(body.get("chat_template_kwargs") or {}), "enable_thinking": False}
+            elif effort:
+                body["reasoning_effort"] = effort
+            elif "chat_template_kwargs" not in body and self._settings.llm_disable_thinking:
+                body["chat_template_kwargs"] = {"enable_thinking": False}
+        elif self.protocol == "openai-responses":
+            if effort:
+                body["reasoning"] = {"effort": "none" if effort == "off" else effort}
+            else:
+                body.pop("reasoning", None)
+        elif effort == "off":
+            body["thinking"] = {"type": "disabled"}
 
     def _to_anthropic_payload(self, payload: dict[str, Any]) -> dict[str, Any]:
         """OpenAI 形状 → Anthropic Messages。
@@ -105,8 +147,7 @@ class OpenAICompatibleClient:
         }
         if system:
             out["system"] = system
-        if payload.get("thinking") == {"type": "disabled"}:
-            out["thinking"] = {"type": "disabled"}
+        self.apply_thinking(out)
         if payload.get("temperature") is not None:
             out["temperature"] = payload["temperature"]
         return out
@@ -121,8 +162,7 @@ class OpenAICompatibleClient:
             "model": payload.get("model"),
             "input": payload.get("messages") or [],
         }
-        if payload.get("thinking") == {"type": "disabled"}:
-            out["reasoning"] = {"effort": "none"}
+        self.apply_thinking(out)
         if payload.get("temperature") is not None:
             out["temperature"] = payload["temperature"]
         return out
@@ -156,8 +196,8 @@ class OpenAICompatibleClient:
         elif protocol == "openai-responses":
             body = self._to_responses_payload(payload)
         response = httpx.post(
-            self._endpoint(),
-            headers=self._build_headers(),
+            self.endpoint(),
+            headers=self.headers(),
             json=body,
             timeout=self._settings.llm_timeout_seconds,
         )
@@ -189,7 +229,7 @@ class OpenAICompatibleClient:
         with httpx.stream(
             "POST",
             f"{self._base_url}/chat/completions",
-            headers=self._build_headers(),
+            headers=self.headers(),
             json={**payload, "stream": True},
             timeout=self._settings.llm_timeout_seconds,
         ) as response:
@@ -249,8 +289,8 @@ class OpenAICompatibleClient:
         if not self.is_available:
             if trial is not None:
                 trial[1].append("模型未配置，请检查服务设置")
-            logger.error("LLM 调用跳过: LLM 未配置 (缺少 LLM_BASE_URL 或 LLM_API_KEY)")
-            raise RuntimeError("LLM not configured (missing LLM_BASE_URL or LLM_API_KEY)")
+            logger.error("LLM 调用跳过: LLM 未配置 (缺少模型服务地址、模型名或密钥)")
+            raise RuntimeError("LLM not configured (missing LLM_BASE_URL, LLM_MODEL or LLM_API_KEY)")
 
         logger.info("[LLM输入] 模型=%s 消息数=%d", self._model, len(messages))
 
@@ -260,18 +300,10 @@ class OpenAICompatibleClient:
                 "messages": messages,
                 "temperature": 0.1,
             }
-            reasoning_effort = self._settings.llm_reasoning_effort
-            if chat_template_kwargs is None and self._settings.llm_disable_thinking and not reasoning_effort:
-                chat_template_kwargs = {"enable_thinking": False}
-            if chat_template_kwargs:
+            if chat_template_kwargs is not None:
                 payload["chat_template_kwargs"] = chat_template_kwargs
-            if (reasoning_effort or "").strip().lower() == "off":
-                if "deepseek" in self._model.lower() or self.protocol != "openai-chat":
-                    payload["thinking"] = {"type": "disabled"}
-                else:
-                    payload["chat_template_kwargs"] = {**(chat_template_kwargs or {}), "enable_thinking": False}
-            elif reasoning_effort:
-                payload["reasoning_effort"] = reasoning_effort
+            if self.protocol == "openai-chat":
+                self.apply_thinking(payload)
             for attempt in range(2):
                 try:
                     content, usage = self._request(payload)

@@ -35,7 +35,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from terminator import __version__
 from terminator import chat_history as chat_store
 from terminator.analysis.metrics._registry import UNIVERSAL_PARAMS, metric_module
-from terminator.api import mock_data, modules, operations, preview_cache, profiles_io, trial_context, yaml_io
+from terminator.api import mock_data, model_service, modules, operations, preview_cache, profiles_io, trial_context, yaml_io
 from terminator.api import response_types as responses
 from terminator.api.request_log import RequestLogMiddleware, RequestTrace, safe_token
 from terminator.analysis.portable import AnalysisSpec, Measure
@@ -679,10 +679,10 @@ def _chat_service_error(resp: httpx.Response) -> str:
     detail = payload.get("error") if isinstance(payload, dict) else None
     if isinstance(detail, str) and detail.strip():
         return detail.strip()[:400]
-    return f"对话服务返回 {resp.status_code}，请检查 Pi 对话服务日志"
+    return f"对话服务返回 {resp.status_code}，请检查系统配置中的模型服务"
 
 
-def _chat_payload(req: ChatRequest) -> dict[str, Any]:
+def _chat_payload(req: ChatRequest) -> tuple[dict[str, Any], model_service.ModelTurn]:
     if not req.text.strip():
         raise HTTPException(400, "text 不能为空")
     if not req.conversationId.strip():
@@ -695,14 +695,7 @@ def _chat_payload(req: ChatRequest) -> dict[str, Any]:
     except OSError:
         history = []
     live = runtime_settings.get_settings()
-    chat_model = (live.pi_chat_model or "").strip()
-    if not chat_model:
-        if (live.llm_base_url or "").strip():
-            raise HTTPException(
-                400, "已配置报告模型地址。请到系统配置填写独立的 Pi 对话模型标识。消息未发送，报告密钥不会交给对话服务。",
-            )
-        if "llm_model" in live.model_fields_set:
-            chat_model = live.llm_model.strip()
+    model_turn = model_service.ModelTurn(live)
     resolved_context, trial_receipt = trial_context.resolve_with_receipt(
         req.profile, req.conversationId, req.context, PROFILES_DIR, live
     )
@@ -726,13 +719,11 @@ def _chat_payload(req: ChatRequest) -> dict[str, Any]:
         "history": history,
         "profile": req.profile,
         "context": resolved_context,
-        "model": chat_model or None,
-        "thinkingLevel": live.llm_reasoning_effort or None,
-        "timeoutSeconds": float(live.llm_timeout_seconds or 120),
+        **model_turn.selection(),
     }
     if trial_receipt is not None:
         payload["trialReceipt"] = trial_receipt
-    return payload
+    return payload, model_turn
 
 
 def _request_trace(request: Request) -> RequestTrace:
@@ -772,7 +763,7 @@ def _chat_trace_metadata(req: ChatRequest, payload: dict[str, Any], trial: dict[
         "mode": mode,
         "selection": selection,
         "trial": trial_ref,
-        "requested_model": payload.get("model") or "sidecar-default",
+        "requested_model": payload["model"],
         "thinking": payload.get("thinkingLevel") or "default",
     }
 
@@ -785,9 +776,7 @@ def _log_chat_start(trace: RequestTrace, turn: str, meta: dict[str, str]) -> Non
     )
 
 
-def _require_strict_model_selection(payload: dict[str, Any]) -> None:
-    if not payload.get("model"):
-        return
+def _require_strict_model_selection() -> None:
     try:
         resp = httpx.get(f"{_pi_sidecar_url()}/health", timeout=3.0)
     except httpx.ConnectError as exc:
@@ -807,7 +796,7 @@ def _require_strict_model_selection(payload: dict[str, Any]) -> None:
         resp.status_code != 200
         or not isinstance(data, dict)
         or data.get("strictModelSelection") is not True
-        or data.get("modelSelectionProtocol") != 2
+        or data.get("modelSelectionProtocol") != 3
     ):
         raise HTTPException(
             503,
@@ -1100,6 +1089,9 @@ class SettingsEffectiveModel(BaseModel):
 
     LLM_BASE_URL: str | None = None
     LLM_MODEL: str | None = None
+    LLM_PROTOCOL: str | None = None
+    LLM_AUTH_TYPE: str | None = None
+    LLM_REASONING_EFFORT: str | None = None
     LLM_TIMEOUT_SECONDS: float | None = None
     LLM_API_KEY: str | None = None
     # #65：ES 的实际生效值（地址 / 默认索引 / 是否校验证书）
@@ -1218,6 +1210,7 @@ def create_app() -> FastAPI:
         description="Profile 驱动的报告生成引擎的 HTTP 薄壳",
         version=__version__,
     )
+    app.include_router(model_service.router)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:3000"],
@@ -2280,7 +2273,7 @@ def create_app() -> FastAPI:
     @app.post("/api/chat", response_model=responses.ChatResponse)
     def chat_completion(request: Request, req: ChatRequest) -> dict[str, Any]:
         """使用 conversationId 关联会话，返回完整回复、工具列表和模型信息。需要逐步接收提案时使用 /api/chat/stream。"""
-        payload = _chat_payload(req)
+        payload, model_turn = _chat_payload(req)
         trial_receipt = payload.pop("trialReceipt", None)
         trace = _request_trace(request)
         meta = _chat_trace_metadata(req, payload, trial_receipt)
@@ -2289,19 +2282,18 @@ def create_app() -> FastAPI:
             requested_model=meta["requested_model"], thinking=meta["thinking"], streaming=False,
         )
         _log_chat_start(trace, turn, meta)
-        _require_strict_model_selection(payload)
+        _require_strict_model_selection()
         chat_timeout = payload["timeoutSeconds"]
         trace_headers = {"X-Request-ID": trace.request_id, "X-DAT-Turn-ID": turn}
 
         try:
-            resp = httpx.post(
-                f"{_pi_sidecar_url()}/chat",
-                json=payload,
-                headers=trace_headers,
-                # HTTP 层比超时口径多 10 秒兜底：真正的截止由 sidecar 计时，
-                # 超时报文统一从那边出，不让 httpx 抢先掐出另一句文案。
-                timeout=chat_timeout + 10,
-            )
+            with model_turn.authorize(payload):
+                resp = httpx.post(
+                    f"{_pi_sidecar_url()}/chat",
+                    json=payload,
+                    headers=trace_headers,
+                    timeout=chat_timeout + 10,
+                )
         except httpx.ConnectError as exc:
             trace.mark_business_error("upstream", "sidecar_unreachable")
             # issue #7：这句话是给用界面的人看的，不是给终端里的运维看的。
@@ -2321,7 +2313,7 @@ def create_app() -> FastAPI:
         if resp.status_code >= 400:
             trace.mark_business_error("upstream", f"sidecar_http_{resp.status_code}")
             # 把 sidecar 的原话带出去 —— 它知道是模型名错了还是 key 错了
-            raise HTTPException(502, _chat_service_error(resp))
+            raise HTTPException(502, model_turn.error or _chat_service_error(resp))
 
         data = resp.json()
         trace.complete_chat_response(data)
@@ -2357,7 +2349,7 @@ def create_app() -> FastAPI:
     )
     def chat_stream(request: Request, req: ChatRequest) -> StreamingResponse:
         """逐行返回 NDJSON 工具事件、草稿提案和回复增量。收到 done=true 才表示回复完成。响应建立后仍可能返回 error 事件。"""
-        payload = _chat_payload(req)
+        payload, model_turn = _chat_payload(req)
         trial_receipt = payload.pop("trialReceipt", None)
         trace = _request_trace(request)
         meta = _chat_trace_metadata(req, payload, trial_receipt)
@@ -2366,7 +2358,7 @@ def create_app() -> FastAPI:
             requested_model=meta["requested_model"], thinking=meta["thinking"], streaming=True,
         )
         _log_chat_start(trace, turn, meta)
-        _require_strict_model_selection(payload)
+        _require_strict_model_selection()
         chat_timeout = payload["timeoutSeconds"]
         upstream = f"{_pi_sidecar_url()}/chat/stream"
         trace_headers = {"X-Request-ID": trace.request_id, "X-DAT-Turn-ID": turn}
@@ -2380,6 +2372,11 @@ def create_app() -> FastAPI:
             logger.warning("chat history unavailable turn=%s", turn)
 
         async def relay():
+            with model_turn.authorize(payload):
+                async for chunk in stream_events():
+                    yield chunk
+
+        async def stream_events():
             """把 sidecar 的 NDJSON 一行一行转给浏览器。
 
             逐行转发而不是攒起来：攒起来就又变回「等完再给」，
@@ -2402,7 +2399,7 @@ def create_app() -> FastAPI:
                             await resp.aread()
                             trace.mark_business_error("upstream", f"sidecar_http_{resp.status_code}")
                             yield json.dumps(
-                                {"error": _chat_service_error(resp)},
+                                {"error": model_turn.error or _chat_service_error(resp)},
                                 ensure_ascii=False,
                             ) + "\n"
                             return
@@ -2414,6 +2411,9 @@ def create_app() -> FastAPI:
                                     evt = json.loads(line)
                                 except (ValueError, TypeError):
                                     evt = None
+                                if isinstance(evt, dict) and evt.get("error") and model_turn.error:
+                                    evt["error"] = model_turn.error
+                                    line = json.dumps(evt, ensure_ascii=False)
                                 if isinstance(evt, dict) and evt.get("done"):
                                     if trial_receipt is not None:
                                         evt["trialReceipt"] = trial_receipt
@@ -3171,7 +3171,8 @@ def create_app() -> FastAPI:
             "effective": {
                 "LLM_BASE_URL": yaml_io.safe_endpoint(live.llm_base_url),
                 "LLM_MODEL": live.llm_model,
-                "PI_CHAT_MODEL": live.pi_chat_model or "",
+                "LLM_PROTOCOL": live.llm_protocol,
+                "LLM_AUTH_TYPE": live.llm_auth_type,
                 "LLM_REASONING_EFFORT": live.llm_reasoning_effort or "",
                 "LLM_TIMEOUT_SECONDS": live.llm_timeout_seconds,
                 "LLM_API_KEY": (
@@ -3216,8 +3217,8 @@ def create_app() -> FastAPI:
         """分别测试 Elasticsearch 和模型服务。可传入未保存的 settings 覆盖当前配置，测试不写盘或回显密钥。"""
         kind = str(body.get("kind") or "")
         overrides = body.get("settings") or {}
-        if kind not in ("es", "model"):
-            raise HTTPException(400, "kind 只能是 es 或 model")
+        if kind not in ("es", "model", "models"):
+            raise HTTPException(400, "kind 只能是 es、model 或 models")
         if not isinstance(overrides, dict):
             raise HTTPException(400, "settings 必须是对象")
 
@@ -3258,33 +3259,41 @@ def create_app() -> FastAPI:
                 "latency_ms": int((time.perf_counter() - started) * 1000),
             }
 
-        model_url = pick("LLM_BASE_URL", live.llm_base_url)
-        if (model_url or "").rstrip("/") != (live.llm_base_url or "").rstrip("/") and live.llm_api_key:
-            if not submitted.get("LLM_API_KEY", "").strip():
-                raise HTTPException(400, "测试其他模型地址时请填写该地址的密钥")
-        candidate = live.model_copy(update={
-            "llm_base_url": model_url,
-            "llm_model": pick("LLM_MODEL", live.llm_model),
-            "llm_api_key": pick("LLM_API_KEY", live.llm_api_key),
-            # 连接测试要快：配置的超时可能长达两分钟，这里封顶 15 秒。
-            "llm_timeout_seconds": min(int(live.llm_timeout_seconds or 15), 15),
-        })
+        candidate = model_service.candidate(live, submitted)
+        client = model_service.configured(candidate, require_name=kind != "models")
+        if kind == "models":
+            models, message = model_service.available(client)
+            return {"ok": bool(models), "kind": kind, "models": models, "message": message}
         try:
-            from terminator.llm_client import OpenAICompatibleClient
-
-            answer = OpenAICompatibleClient(candidate).chat(
-                "ping", system_message="连通性测试，只回复两个字：正常"
-            )
-        except Exception as exc:  # noqa: BLE001
-            return {
-                "ok": False,
-                "kind": "model",
-                "message": f"模型调用失败：{type(exc).__name__}。检查服务地址、模型名、密钥与额度。",
-            }
+            answer = client.chat("ping", system_message="连通性测试，只回复两个字：正常")
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            models = model_service.available(client)[0] if status in (400, 404, 422) else []
+            problem = model_service.connection_problem(status)
+            if models and client.model not in models:
+                problem = "当前列表中没有这个模型。请从下方选择，或向服务商核对模型名。"
+            return {"ok": False, "kind": kind, "models": models, "message": problem}
+        except Exception:
+            return {"ok": False, "kind": kind, "message": model_service.connection_problem(502)}
+        if not answer or not answer.strip():
+            return {"ok": False, "kind": kind, "message": "模型未返回有效文字，请检查模型名和接口协议。"}
+        message = f"模型可用（{client.model}）"
+        if body.get("checkChat") is True:
+            try:
+                _require_strict_model_selection()
+                model_turn = model_service.ModelTurn(candidate)
+                probe = model_turn.selection()
+                with model_turn.authorize(probe):
+                    response = httpx.post(f"{_pi_sidecar_url()}/check-model", json=probe, timeout=model_turn.timeout + 2)
+                if response.status_code != 200 or response.json().get("model") != client.model:
+                    raise HTTPException(502, model_turn.error or _chat_service_error(response))
+            except HTTPException as exc:
+                return {"ok": False, "kind": kind, "message": f"报告连接成功，AI 对话未通过。{exc.detail}"}
+            except (httpx.HTTPError, ValueError):
+                return {"ok": False, "kind": kind, "message": "报告连接成功，AI 对话服务未响应，请检查服务状态。"}
+            message = f"报告和 AI 对话均已连通（{client.model}）"
         return {
-            "ok": True,
-            "kind": "model",
-            "message": f"模型可用（{candidate.llm_model}，回复 {len(answer)} 字，15 秒内响应）",
+            "ok": True, "kind": kind, "message": message,
             "latency_ms": int((time.perf_counter() - started) * 1000),
         }
 

@@ -3252,9 +3252,17 @@
             "type": "string",
             "enum": [
               "es",
-              "model"
+              "model",
+              "models"
             ],
             "title": "Kind"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Models"
           },
           "message": {
             "type": "string",
@@ -6182,6 +6190,39 @@
               }
             ],
             "title": "Llm Model"
+          },
+          "LLM_PROTOCOL": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Llm Protocol"
+          },
+          "LLM_AUTH_TYPE": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Llm Auth Type"
+          },
+          "LLM_REASONING_EFFORT": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Llm Reasoning Effort"
           },
           "LLM_TIMEOUT_SECONDS": {
             "anyOf": [

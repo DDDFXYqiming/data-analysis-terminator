@@ -31,9 +31,12 @@ test("试跑摘要只参与授权轮及该轮的工具调用，普通对话历�
       }
       return;
     }
+    assert.equal(req.url, "/internal/model/v1/chat/completions");
+    assert.equal(req.headers.authorization, "Bearer " + "t".repeat(43));
     let raw = "";
     for await (const chunk of req) raw += chunk;
-    const { messages } = JSON.parse(raw);
+    const { messages, model } = JSON.parse(raw);
+    assert.equal(model, "local-check");
     requests.push(messages);
     const useTool = requests.length === 1;
     const delta = useTool
@@ -61,18 +64,17 @@ test("试跑摘要只参与授权轮及该轮的工具调用，普通对话历�
   await once(local, "listening");
   const endpoint = "http://127.0.0.1:" + local.address().port;
   await writeFile(join(agentDir, "models.json"), JSON.stringify({
-    providers: { magpie: {
-      baseUrl: endpoint + "/v1", api: "openai-completions", apiKey: "local-only",
-      models: [{ id: "local-check", name: "Local", input: ["text", "image"], contextWindow: 500000, maxTokens: 4096 }],
-    } },
+    providers: { dat: { baseUrl: "http://127.0.0.1:1", api: "openai-completions", models: [{ id: "local-check" }] } },
   }));
+  await writeFile(join(agentDir, "SYSTEM.md"), "EXTERNAL_PI_INSTRUCTION");
+  await writeFile(join(agentDir, "settings.json"), '{"defaultThinkingLevel":"high"}');
   const script = fileURLToPath(new URL("../server.mjs", import.meta.url));
   child = spawn(process.execPath, [script], {
     cwd: agentDir, windowsHide: true, stdio: ["ignore", "pipe", "inherit"],
     env: {
       PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: agentDir, USERPROFILE: agentDir,
       PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1",
-      PI_SIDECAR_API: endpoint, PI_SIDECAR_MODEL: "local-check", PI_SIDECAR_PORT: "0",
+      PI_SIDECAR_API: endpoint, PI_SIDECAR_MODEL: "unrelated", PI_SIDECAR_PORT: "0",
     },
   });
   const output = createInterface({ input: child.stdout, signal: t.signal });
@@ -89,6 +91,7 @@ test("试跑摘要只参与授权轮及该轮的工具调用，普通对话历�
     const res = await fetch(url + path, {
       signal: t.signal, method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
+      model: "local-check", protocol: "openai-chat", modelToken: "t".repeat(43),
         conversationId: "review", profile: "library", text,
         context: { blockMetric: "loans", trialSummary },
       }),
@@ -107,6 +110,7 @@ test("试跑摘要只参与授权轮及该轮的工具调用，普通对话历�
   assert.equal(unknown.status, 400);
   assert.match((await unknown.json()).error, /没有改用其他模型/);
   assert.equal(requests.length, 2);
+  assert.ok(!JSON.stringify(requests).includes("EXTERNAL_PI_INSTRUCTION"));
   await ask("/chat", "第二问");
   await ask("/chat/stream", "第三问", { expired: true });
   await ask("/chat", "第四问", { metric: "loans", recordCount: 58261 });
