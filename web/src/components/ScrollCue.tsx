@@ -146,7 +146,11 @@ export function ScrollCue({ target, fade = true, current }: Props) {
   useLayoutEffect(() => {
     const root = target.current;
     const item = current && root?.querySelector<HTMLElement>(".outline-section.active");
-    if (root && item) revealFocus(root, item);
+    if (!root || !item) return;
+    revealFocus(root, item);
+    const observer = new ResizeObserver(() => revealFocus(root, item));
+    observer.observe(root);
+    return () => observer.disconnect();
   }, [target, current]);
 
   return <div ref={thumb} className="scroll-cue" aria-hidden="true" hidden />;

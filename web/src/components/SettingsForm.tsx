@@ -83,7 +83,7 @@ function asBool(v: FieldVal): boolean {
   return String(v ?? "").toLowerCase() === "true";
 }
 
-export default function SettingsForm() {
+export default function SettingsForm({modelOnly = false}: {modelOnly?: boolean}) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -317,7 +317,7 @@ export default function SettingsForm() {
     );
   };
 
-  const groups = payload.groups.filter(g => g.key !== "upload");
+  const groups = payload.groups.filter(g => modelOnly ? g.key === "llm" : g.key !== "upload");
   const advancedSection = (key: string) => {
     const fields = payload.groups.find(g => g.key === key)?.fields ?? [];
     const extra = fields.filter(k => FIELD_META[k]?.advanced || key === "upload");

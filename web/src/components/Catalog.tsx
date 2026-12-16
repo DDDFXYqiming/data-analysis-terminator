@@ -161,6 +161,7 @@ function MultiToggle<T extends string>({
 }
 
 export default function Catalog({
+  initialModule = "",
   modules,
   profile,
   definitions = {},
@@ -173,6 +174,7 @@ export default function Catalog({
   onCreate,
   onQuote,
 }: {
+  initialModule?: string;
   modules: ModuleSchema[];
   status: "ready" | "error" | "loading";
   onRetry: () => void;
@@ -187,7 +189,7 @@ export default function Catalog({
   definitions?: Record<string, Record<string, unknown>>;
   local?: boolean;
 }) {
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(initialModule);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [browseAll, setBrowseAll] = useState(false);
   const terms = useMemo(() => profileTerms(fields, sections, definitions), [fields, sections, definitions]);
@@ -207,8 +209,8 @@ export default function Catalog({
   const pendingRestore = useRef<{ name: string; saved: number } | null>(null);
 
   useEffect(() => {
-    setExpanded(null);
-  }, [profile]);
+    setExpanded(initialModule || null);
+  }, [profile, initialModule]);
 
   useLayoutEffect(() => {
     const root = pageRef.current;
