@@ -237,6 +237,59 @@ def _kpi_spark(points, out_dir, name, primary, marker):
     return str(path)
 
 
+def _paired_chart(data, cfg, out_dir, name, primary):
+    from terminator.render.paired_points import collect_pairs, diameter, format_value
+
+    points, _, _, sized, scale, clipped = collect_pairs(data, cfg)
+    if not points:
+        return ""
+    colors = _series_palette(cfg.get("color") or primary or "#3b32f9", _GROUP_COLORS)
+    plt = _pyplot()
+    fig, ax = plt.subplots(figsize=(6.8, 3.9), dpi=220)
+    groups = sorted({p[3] for p in points})
+    for i, group in enumerate(groups):
+        color = colors[i % len(colors)]
+        batch = [p for p in points if p[3] == group]
+        for tag, marker, hollow in (("positive", "o", False), ("zero", "o", True),
+                                     ("missing", "D", True), ("negative", "D", False)):
+            def kind(p):
+                n = p[4]
+                return "positive" if not sized or (n is not None and n > 0) else (
+                    "missing" if n is None else "zero" if n == 0 else "negative")
+            subset = [p for p in batch if kind(p) == tag]
+            if not subset:
+                continue
+            ax.scatter([p[0] for p in subset], [p[1] for p in subset],
+                       s=[(diameter(p[4], scale) if sized else 8) ** 2 * .55 for p in subset],
+                       marker=marker, edgecolors=color, facecolors="none" if hollow else color, alpha=.72,
+                       linewidths=.6, label=group if tag == kind(batch[0]) else "_nolegend_")
+    ax.set_xlabel(str(cfg["scatter_x"]))
+    ax.set_ylabel(str(cfg["scatter_y"]))
+    title = str(cfg.get("title") or "逐行散点")
+    if sized and scale > 0:
+        title += "\n气泡面积上限 " + format_value(scale) + str(cfg.get("scatter_unit") or "")
+        if clipped:
+            title += f"，截顶 {clipped} 处"
+    ax.set_title(title, fontsize=10)
+    handles, labels = ax.get_legend_handles_labels()
+    if len(groups) < 2:
+        handles, labels = [], []
+    if sized and scale > 0:
+        unit = str(cfg.get("scatter_unit") or "")
+        for n in (scale / 9, 4 * scale / 9, scale):
+            handles.append(ax.scatter([], [], s=diameter(n, scale) ** 2 * .55, color=colors[0], alpha=.72))
+            labels.append(format_value(n) + unit)
+    if handles:
+        ax.legend(handles, labels, loc="center left", bbox_to_anchor=(1.02, .5), frameon=False, fontsize=8)
+    _plain_ticks(ax)
+    ax.grid(alpha=.17)
+    path = _out(out_dir, name)
+    fig.tight_layout()
+    fig.savefig(path, bbox_inches="tight")
+    plt.close(fig)
+    return str(path)
+
+
 def _share_chart(data, cfg, out_dir, name, primary):
     from terminator.render.share_charts import chart_data, donut_shares, stack_shares
     from terminator.render.kpi_card import format_value
@@ -565,6 +618,18 @@ def render_metric_chart(
     from terminator.render.table_section import _value
 
     data = _find_metric_data(raw, metric_id)
+    if chart_type == "paired_chart":
+        import json
+        from urllib.parse import unquote
+
+        try:
+            cfg = json.loads(unquote(options.get("paired_chart", "")))
+        except (TypeError, ValueError):
+            return "", ""
+        if not isinstance(cfg, dict) or not cfg.get("scatter_x") or not cfg.get("scatter_y") or cfg["scatter_x"] == cfg["scatter_y"]:
+            return "", ""
+        name = f"pairs_{len(list(out_dir.glob('*.png')))}"
+        return safe(_paired_chart, data, cfg, out_dir, name, primary), title
     if chart_type == "share_chart":
         import json
         from urllib.parse import unquote

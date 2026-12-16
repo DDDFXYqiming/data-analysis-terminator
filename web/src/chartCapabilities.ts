@@ -1,7 +1,7 @@
 import { chartFields, chartRows, chartRowsKey, isRow, type Row } from "./chartData.ts";
 import type { Block } from "./types";
 
-export type ChartShape = "line" | "bar" | "barh" | "pie" | "donut" | "area" | "stack" | "stack_pct" | "heat" | "line_anomaly";
+export type ChartShape = "line" | "bar" | "barh" | "pie" | "donut" | "area" | "stack" | "stack_pct" | "scatter" | "heat" | "line_anomaly";
 
 export const chartShapes: { value: ChartShape; label: string }[] = [
   { value: "bar", label: "柱状" },
@@ -12,6 +12,7 @@ export const chartShapes: { value: ChartShape; label: string }[] = [
   { value: "area", label: "面积" },
   { value: "stack", label: "堆叠" },
   { value: "stack_pct", label: "百分比堆叠" },
+  { value: "scatter", label: "散点图" },
   { value: "heat", label: "热力" },
   { value: "line_anomaly", label: "异常折线" },
 ];
@@ -74,6 +75,8 @@ export function chartAvailability(block: Block): ShapeAvailability {
     stack: { enabled: !stackReason, reason: stackReason },
     // Allow selecting this shape before choosing the series in its inspector.
     stack_pct: { enabled: basic, reason: basic ? "" : basicReason },
+    scatter: { enabled: fields.filter(f => f.numeric).length >= 2,
+      reason: fields.filter(f => f.numeric).length >= 2 ? "" : "需要两列同一行的数值" },
     heat: { enabled: heat, reason: heat ? "" : "需要两个维度和一个数值字段" },
     line_anomaly: { enabled: anomaly, reason: anomaly ? "" : "需要分类、数值和异常标记数据" },
   };

@@ -13,3 +13,9 @@
 .share-chart-data { font-size: 12px; margin-block-start: 5px; }
 .share-chart-data summary { cursor: pointer; }
 .share-chart-data ul { margin-block: 1px 4px; padding-inline-start: 14px; }
+.paired-axis-label { color: var(--ink-muted); margin-block: 4px; font-size: 12px; }
+.paired-size-legend { display: flex; align-items: end; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; }
+.paired-size-legend > span { display: inline-flex; align-items: center; gap: 3px; }
+.paired-size-legend svg { display: block; fill: var(--primary); color: var(--primary); }
+.paired-details-table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.paired-details-table th, .paired-details-table td { padding: 4px 8px; text-align: left; border-bottom: 1px solid var(--hairline-soft); }

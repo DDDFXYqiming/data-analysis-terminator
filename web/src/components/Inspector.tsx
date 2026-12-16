@@ -227,6 +227,7 @@ export default function Inspector({
   const canSplit = isChart && ["line", "bar", "barh"].includes(chartShapeOf(block));
   const shareShape = isChart ? chartShapeOf(block) : "";
   const sharesByGroup = shareShape === "stack_pct";
+  const paired = shareShape === "scatter";
   const isDonut = shareShape === "donut";
   const percentBasis = valueKey === "share_pct" || cfg.chart_options?.donut_basis === "percent";
   const donutTotals = isDonut && isRow(block.data)
@@ -526,6 +527,28 @@ export default function Inspector({
               icon={<DownOutlined style={{ fontSize: 9 }} />}
               hint="这里选择指标结果中的字段，不是原始数据列。"
             >
+              {paired ? <>
+                {([["scatter_x", "X 数值字段"], ["scatter_y", "Y 数值字段"], ["scatter_size", "气泡大小字段"],
+                  ["scatter_group", "散点分组字段"], ["scatter_id", "样本标识字段"]] as const).map(([key, label]) => (
+                  <Field label={label} key={key} required={key === "scatter_x" || key === "scatter_y"}>
+                    <Select size="small" showSearch allowClear aria-label={label}
+                      value={cfg[key] || undefined}
+                      options={(["scatter_group", "scatter_id"].includes(key) ? fieldOptions : numericOptions)
+                        .map(f => ({ value: f.key, label: fieldNames.get(f.key), title: f.key }))}
+                      onChange={v => onUpdate({ [key]: v || "" })} style={{ width: "100%" }} />
+                  </Field>
+                ))}
+                <Button size="small" disabled={!cfg.scatter_x || !cfg.scatter_y}
+                  onClick={() => onUpdate({ scatter_x: cfg.scatter_y, scatter_y: cfg.scatter_x })}>交换 X/Y</Button>
+                {cfg.scatter_size && <>
+                  <Field label="大小单位"><Input size="small" aria-label="大小单位"
+                    value={cfg.scatter_unit || ""} onChange={e => onUpdate({ scatter_unit: e.target.value })} /></Field>
+                  <Field label="面积上限" hint="留空按有效样本最大原值；超过此值的点会说明截顶。">
+                    <InputNumber size="small" aria-label="面积上限" min={0} value={cfg.scatter_size_cap ?? null}
+                      onChange={v => onUpdate({ scatter_size_cap: v })} />
+                  </Field>
+                </>}
+              </> : <>
               {/* #24：标签选文字、数值选数字 —— 数值列不能再当标签（禁用），选项旁说清 */}
               <div className="ins-hint">
                 标签字段选文字字段，数值字段选数字字段（可多选，图上每条线/每根柱一个数值）。
@@ -593,6 +616,7 @@ export default function Inspector({
                   />
                 )}
               </Field>
+              </>}
               {(sharesByGroup || shareShape === "stack") && (
                 <Field label="堆叠系列" hint="先对同名类别的同一系列求和。百分比堆叠以每个类别自己的和为分母。">
                   <Select size="small" aria-label="堆叠系列" value={cfg.group || undefined}
@@ -659,7 +683,7 @@ export default function Inspector({
                 <div>标签字段：<code>{labelKey || "未选择"}</code></div>
                 <div>数值字段：<code>{valueKeys.join("、") || "未选择"}</code></div>
               </details>
-              {!byPeriod && !sharesByGroup && !isDonut && chartShapes.some(({ value }) => value === chartShapeOf(block)) &&
+              {!byPeriod && !sharesByGroup && !isDonut && !paired && chartShapes.some(({ value }) => value === chartShapeOf(block)) &&
                 !(cfg.chart_type === "area" && cfg.group) && (
                 <>
                   <Field
