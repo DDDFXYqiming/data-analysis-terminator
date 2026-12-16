@@ -106,6 +106,8 @@ ledgers:
 
 ### 派生字段与文档标识
 
+需要对全文列做精确分组时，在 `data.yaml` 用 `keyword_subfields: [weekday_name]` 指定已声明的 `text` 字段，指标引用 `weekday_name.keyword`。普通导入和示例脚本共用建索引规则。既有索引不会自动补齐历史值，先在新索引验证分组和总数，保留原索引。
+
 在 `data.yaml` 中按计算顺序声明 `derived_fields`。`source` 使用表头映射后的字段名。两种适配器都在写入前计算这些列。`identity_fields` 可由多列组成，缺少完整标识时按行内容计算摘要。
 
 ```yaml

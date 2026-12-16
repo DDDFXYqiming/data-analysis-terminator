@@ -8,6 +8,7 @@ fictional rows shifted back one month. Existing rows are never replaced.
 from datetime import datetime
 import json
 import os
+import sys
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -33,16 +34,6 @@ def weekday(stamp):
     return '周' + '一二三四五六日'[datetime.fromisoformat(stamp).weekday()]
 
 
-def mapping(cfg, library):
-    props = {key: {'type': kind} for key, kind in cfg['field_types'].items()}
-    for value in props.values():
-        if value['type'] == 'date':
-            value['format'] = 'yyyy-MM-dd HH:mm:ss||yyyy-MM-dd'
-    if library:
-        props['weekday_name'] = {'type': 'text', 'fields': {'keyword': {'type': 'keyword'}}}
-    return props
-
-
 def send(index, ops):
     for start in range(0, len(ops), 400):
         data = ''.join(json.dumps(line, ensure_ascii=False) + '\n' for line in ops[start:start + 400])
@@ -56,7 +47,12 @@ def prepare(profile, index):
     if cfg['es_index'] != index:
         raise ValueError('Only dedicated mock indices are allowed')
     library = profile == 'mock_library'
-    props = mapping(cfg, library)
+    from terminator.data.importer import build_es_mapping
+
+    mapping = build_es_mapping(cfg['field_types'], cfg.get('keyword_subfields'))
+    if not mapping:
+        raise ValueError(f'{profile}: empty field mapping')
+    props = mapping['mappings']['properties']
     source, = (ROOT / '_mock_assets' / profile).glob('*_202606.xlsx')
     book = openpyxl.load_workbook(source, read_only=True, data_only=True)
     try:
@@ -83,6 +79,8 @@ def prepare(profile, index):
     for key, spec in props.items():
         if key in existing and existing[key]['type'] != spec['type']:
             raise ValueError(f'{index}: incompatible {key}')
+        if key in existing and 'fields' in spec and existing[key].get('fields', {}).get('keyword', {}).get('type') != 'keyword':
+            raise ValueError(f'{index}: missing {key}.keyword, use a fresh demo index')
     missing = {key: val for key, val in props.items() if key not in existing}
     if missing:
         request(index + '/_mapping', 'PUT', {'properties': missing})
@@ -112,5 +110,6 @@ def prepare(profile, index):
 
 
 if __name__ == '__main__':
+    sys.path.insert(0, str(ROOT.parent / 'src'))
     for name, target in DEMOS.items():
         prepare(name, target)
