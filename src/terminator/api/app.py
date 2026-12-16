@@ -429,7 +429,7 @@ def _append_metric(target: Path, req: MetricCreateRequest) -> list[str]:
             raise ValueError("通用聚合请用 analysis 提交统计定义，不能混用旧参数")
     elif req.analysis is not None:
         raise ValueError("只有通用聚合模块接受 analysis 定义")
-    if req.inputs and req.module != "result_projection":
+    if req.inputs and req.module not in {"result_projection", "rank_movement"}:
         raise ValueError("此新增指标表单不支持绑定上游")
     unknown = req.params.keys() - allowed
     if unknown:
@@ -479,11 +479,11 @@ def _append_metric(target: Path, req: MetricCreateRequest) -> list[str]:
                 raise ValueError(f"指标 {req.id}：{exc}") from exc
             params = req.analysis.model_dump(exclude_none=True)
         definition = {"id": req.id, "module": req.module, **params}
-        if req.module == "result_projection":
-            from terminator.analysis.metrics.standalone.result_projection import check_binding
+        if req.module in {"result_projection", "rank_movement"}:
+            from terminator.analysis.metrics.result_contract import validate_links
 
             definition["inputs"] = req.inputs
-            check_binding(definition, {m["id"]: m for m in metrics})
+            validate_links([definition], {m["id"]: m for m in metrics})
             plan = modules.preview_plan(target.name, definition, profiles_dir=target.parent, profile_config=cfg)
             plan.require_complete()
             if plan.llm_ids:

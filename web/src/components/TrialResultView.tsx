@@ -175,7 +175,7 @@ export function TrialResultView({ data }: { data: unknown }) {
 
   const analysis = isPlainObject(data) && Array.isArray(data.measures) && data.engine ? data : null;
   const coverage = aggregateCoverage(analysis);
-  const labelSource = analysis?.labels ?? (isPlainObject(data) && data.calendarSeries ? data.labels : null);
+  const labelSource = analysis?.labels ?? (isPlainObject(data) && (data.calendarSeries || data.rankSeries) ? data.labels : null);
   const labels = isPlainObject(labelSource) ? labelSource : {};
   const units = isPlainObject(analysis?.units) ? analysis.units : {};
   const methods = new Map((Array.isArray(analysis?.measures) ? analysis.measures : []).map(m => [m.key, String(m.op)] as const));

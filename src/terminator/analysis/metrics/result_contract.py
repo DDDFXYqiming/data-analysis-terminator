@@ -45,6 +45,17 @@ def describe(module, params=None, result=None):
                    "buckets": {**buckets, "key": column("integer", "ms", group=True), "key_as_string": column("string")}}
     elif module == "filters":
         status = "dynamic"
+    elif module == "within_group_rank":
+        ranking = {"group": column("scalar", nullable=True, group=True), "key": label,
+                   "rank": column("integer"), "value": column("number")}
+        rowsets = {"rows": ranking, "ranking": ranking}
+        scalars = {"ranked": count, "listed": count}
+    elif module == "rank_movement":
+        rowsets["rows"] = {"group": column("scalar", nullable=True, group=True), "key": label,
+                         "current_rank": column("integer", nullable=True), "previous_rank": column("integer", nullable=True),
+                         "rank_change": column("integer", nullable=True), "movement": column("string"),
+                         "current_value": column("number", nullable=True), "previous_value": column("number", nullable=True)}
+        scalars["total"] = count
     elif module == "result_projection" and params is not None:
         key, value = names(params)
         rowsets["rows"] = {key: column("scalar", nullable=True, group=True), value: column("number", nullable=True)}
@@ -86,8 +97,11 @@ def check_facts(item, definitions):
 
 def validate_links(items, definitions):
     from .standalone.result_projection import check_binding
+    from .standalone.group_ranking import check_ranking_links
 
     for item in items:
+        if item["module"] == "rank_movement":
+            check_ranking_links(item,definitions)
         if item["module"] == "result_projection":
             check_binding(item, definitions)
         if item["module"] == "topic_coverage":

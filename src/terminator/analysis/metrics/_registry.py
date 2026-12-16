@@ -157,6 +157,11 @@ def _discover_modules() -> dict[str, Any]:
     for mode in MODES:
         modules[mode] = CalendarSeries(mode)
 
+    from terminator.analysis.metrics.standalone.group_ranking import WithinGroupRank, RankMovement
+
+    for rank_module in (WithinGroupRank(), RankMovement()):
+        modules[rank_module.module] = rank_module
+
     return modules
 
 
