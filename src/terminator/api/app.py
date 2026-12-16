@@ -242,6 +242,14 @@ def _operation_version(target: Path) -> str:
                               live.model_dump(mode="json")])
 
 
+def _preview_version(target: Path, data: dict[str, Any]) -> str:
+    revision = _operation_version(target)
+    if local(data):
+        return revision
+    index = data.get("es_index") or runtime_settings.get_settings().es_index
+    return operations.digest([revision, preview_cache.es_revision(index)])
+
+
 def _job_staleness(job: dict[str, Any]) -> tuple[bool, str | None]:
     """成品相对当前 profile 是否过期。
 
@@ -1592,6 +1600,8 @@ def create_app() -> FastAPI:
 
         recognized: list[str] = []
         if result["success"]:
+            if not is_local:
+                preview_cache.mark_es_import(result["index"])
             try:
                 recognized = _backfill_field_pool(target, archive.headers, mapping or {}, archive.samples)
             except Exception:
@@ -1690,6 +1700,8 @@ def create_app() -> FastAPI:
                     overrides=overrides or None,
                     **({"expected_version": expected} if is_local else {}),
                 )
+            if not is_local and result.get("success"):
+                preview_cache.mark_es_import(result["index"])
             # 导入会改变索引内容，档案的预览缓存必须清掉，否则页面还是旧数。
             clear_profile_caches()
         except ValueError as exc:
@@ -1782,6 +1794,8 @@ def create_app() -> FastAPI:
         settings = runtime_settings.get_settings()
         if local(cfg["data"]):
             raise HTTPException(400, "本地数据集保留历史版本，不使用 ES 索引备份")
+        if cfg["data"].get("row_filters"):
+            raise HTTPException(400, "当前方案有行级筛选，不能导出完整索引")
         index = str((cfg.get("data") or {}).get("es_index") or settings.es_index or "").strip()
         if not index:
             raise HTTPException(400, "这个档案没有配置索引名（data.es_index），不知道要备份哪个索引")
@@ -2072,7 +2086,7 @@ def create_app() -> FastAPI:
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {name}")
         try:
-            validate_binding(target, body, read_profile(str(target))["data"])
+            validate_binding(body, read_profile(str(target))["data"])
             written = profiles_io.write_profile(target, body)
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(400, f"写入失败: {exc}") from exc
@@ -2511,7 +2525,7 @@ def create_app() -> FastAPI:
             raise HTTPException(400, str(exc)) from exc
 
         strict = requires_real(cfg)
-        source_revision = _operation_version(target) if strict else None
+        source_revision = _preview_version(target, cfg["data"]) if strict else None
         is_local = local(cfg["data"])
         info = source_info(target, cfg["data"]) if is_local else None
         snap = None
@@ -2523,10 +2537,8 @@ def create_app() -> FastAPI:
                     raise HTTPException(400, str(exc)) from exc
                 if info["version"] != snap.version:
                     raise HTTPException(409, "本地数据正在更新，请重新取数")
-            fingerprint = operations.digest([fingerprint, info["datasetId"], info["version"]])
-        elif strict:
-            live = runtime_settings.get_settings()
-            fingerprint = operations.digest([fingerprint, live.es_url, live.es_index, live.es_user, live.es_password])
+        if strict:
+            fingerprint = operations.digest([fingerprint, source_revision])
         spec = load_report_spec(str(target))
         render = cfg.get("render") or {}
         templates = render.get("content_templates") or {}
@@ -2653,7 +2665,7 @@ def create_app() -> FastAPI:
                 }
             )
 
-        if strict and source_revision != _operation_version(target):
+        if strict and source_revision != _preview_version(target, cfg["data"]):
             raise HTTPException(409, "数据或配置已更新，请重新取数")
         return {
             "profile": profile,

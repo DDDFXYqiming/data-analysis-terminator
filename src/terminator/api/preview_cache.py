@@ -3,6 +3,7 @@ from __future__ import annotations
 import threading
 import time
 from pathlib import Path
+from uuid import uuid4
 from typing import Any
 
 from terminator.api.profiles_io import PARTS
@@ -20,6 +21,19 @@ _cache: dict[str, tuple[str, dict[str, Any], float, bool]] = {}
 # 撞上刚被别的线程清空的字典 → StopIteration。概率低，但接口崩在一个
 # 字典遍历上很难看。这些操作都是微秒级、不碰 IO，锁的代价可以忽略。
 _lock = threading.Lock()
+_es_writes: dict[str, str] = {}
+
+
+def es_revision(index: str) -> str:
+    with _lock:
+        if index not in _es_writes:
+            _es_writes[index] = uuid4().hex
+        return _es_writes[index]
+
+
+def mark_es_import(index: str) -> None:
+    with _lock:
+        _es_writes[index] = uuid4().hex
 
 
 def config_fingerprint(profile_dir: Path) -> str:

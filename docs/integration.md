@@ -255,7 +255,7 @@ curl -fS "$BASE/api/reports/jobs/$JOB/files/index.html" -o report.html
 
 结构模式下 `mock=false` 仍可能看到 `sample=true` 的版式示意，须明确标注。禁止将示意值或运行时标记写回配置。计算预览跳过 `REQUIRES_LLM` 指标及其下游，缺失值不得补零。单指标试跑见 5.1。
 
-本地文件和通用分析的真实取数失败时返回错误，不自动改用示例。预览响应可带 `dataset` 和 `sourceRevision`。缓存按档案、数据集标识、版本和配置校验值隔离。结构预览不计算，切回真实来源时只复用仍兼容的结果。发生 409 时先重新读取。
+本地及通用分析失败不回退示例。按档案、`dataset` 和 `sourceRevision` 复用。ES 外部写入需刷新。
 
 ### 3.6 从磁盘找回历史报告
 
@@ -476,7 +476,7 @@ curl -F 'file=@sales.csv' "$BASE/api/data/inspect"
 
 本地默认追加。`recreate=true` 时新版本只保留本批明细。先调用 4.6 表头预检，核对 `rowCount`（本批行数）和 `dataset`（已发布的版本）。数据集同一时刻只允许一个写入者。重复追加相同批次、行标识冲突、类型转换或写入失败均保留上次有效版本。未设置行标识时，不能识别部分重叠的批次。
 
-成功时 `dataset` 含 `datasetId`、`version`、`createdAt`、`imported`、`rowCount` 和 `mode`（`initial`、`append` 或 `replace`）。导入后按新版本取数。其他方案引用已有数据集时只读。以下索引备份及重建说明只适用于 ES。
+成功时 `dataset` 含 `datasetId`、`version`、`createdAt`、`imported`、`rowCount` 和 `mode`（`initial`、`append` 或 `replace`）。导入后按新版本取数。其他方案引用已有数据集时只读。以下索引备份及重建说明只适用于 ES。带行级限制的档案不能导出完整索引。
 
 **ZIP 对齐**　按包内路径排序，用首张有效表的列名作基准。子目录内的 XLSX 和 UTF-8 CSV 同样参与合并。表头会解码 XML 数字实体，按唯一字段名或档案别名对齐，不按位置猜测。缺列留空，多列丢弃；无交集、无法读取和非表格条目列明原因后跳过。加密包、重复表路径或没有有效表会被拒绝。
 
