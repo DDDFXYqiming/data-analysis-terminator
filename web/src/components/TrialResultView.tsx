@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { Segmented, Table } from "antd";
+import { aggregateCoverage } from "../aggregateCoverage";
 
 type Row = Record<string, unknown>;
 
@@ -169,6 +170,7 @@ export function TrialResultView({ data }: { data: unknown }) {
   }
 
   const analysis = isPlainObject(data) && Array.isArray(data.measures) && data.engine ? data : null;
+  const coverage = aggregateCoverage(analysis);
   const labels = isPlainObject(analysis?.labels) ? analysis.labels : {};
   const units = isPlainObject(analysis?.units) ? analysis.units : {};
   const methods = new Map((Array.isArray(analysis?.measures) ? analysis.measures : []).map(m => [m.key, String(m.op)] as const));
@@ -209,6 +211,7 @@ export function TrialResultView({ data }: { data: unknown }) {
         />
       </div>
 
+      {coverage&&<p className="trial-result-note" role="status">{coverage}</p>}
       {!analysis && extras.length > 0 && (
         <div className="trial-result-extras">
           {extras.map(([k, v]) => (

@@ -2551,6 +2551,17 @@
               }
             ],
             "title": "Limit"
+          },
+          "full_group_totals": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Full Group Totals"
           }
         },
         "additionalProperties": false,

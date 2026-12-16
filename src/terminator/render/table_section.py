@@ -921,6 +921,12 @@ def _render_block_lines(
         lines.extend([text.strip(), ""])
         return
     if kind == "table":
+        if data.get("groupCoverage"):
+            from terminator.render.aggregate_coverage import aggregate_coverage
+
+            coverage = aggregate_coverage(data)
+            if coverage:
+                lines.extend([coverage, ""])
         lines.extend(_table(data, block, target=(profile_config or {}).get("_output_target", "markdown")))
     elif kind in _DATA_BLOCKS:
         lines.extend(_DATA_BLOCKS[kind](data, block))

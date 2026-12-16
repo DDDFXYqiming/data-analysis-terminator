@@ -117,6 +117,7 @@ class AnalysisSpec(StrictModel):
     period: Period | None = None
     sort: list[Sort] = Field(default_factory=list, max_length=12)
     limit: int | None = Field(default=None, ge=1, le=100_000)
+    full_group_totals: bool | None = None
 
     @model_validator(mode="after")
     def validate_keys(self) -> AnalysisSpec:

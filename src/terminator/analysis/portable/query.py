@@ -96,8 +96,24 @@ def finish(
         known.sort(key=lambda row: row[key], reverse=desc)
         rows = known + [row for row in rows if row[key] is None]
     result = rows[:spec.limit]
+    full_totals = {}
     with localcontext() as ctx:
         ctx.prec = 50
+        if spec.full_group_totals:
+            for m in spec.measures:
+                if m.op not in {"count", "sum", "present", "missing"}:
+                    continue
+                cells = [row[m.key] for row in rows if row[m.key] is not None]
+                if m.op in INTEGER_OPS:
+                    full_totals[m.key] = sum(cells)
+                elif not cells:
+                    full_totals[m.key] = None
+                else:
+                    value = sum((Decimal(v) for v in cells), Decimal(0))
+                    value = value.quantize(Decimal(1).scaleb(-m.precision), rounding=ROUND_HALF_UP)
+                    if Decimal(str(float(value))) != value:
+                        raise ValueError(f"度量 {m.key} 的全量合计超出可精确显示范围，请换算单位")
+                    full_totals[m.key] = float(value)
         for row in result:
             for m in spec.measures:
                 if not query.preserve_measure_values and m.op not in INTEGER_OPS and row[m.key] is not None:
@@ -108,6 +124,8 @@ def finish(
     samples = [row.pop("_samples", {}) for row in result]
     return {
         "id": metric_id,
+        **({"groupCoverage":{"all":len(rows),"listed":len(result),"omitted":len(rows)-len(result)},
+            "fullMeasureTotals":full_totals} if spec.full_group_totals else {}),
         "sampleCounts": {m.key: [s.get(m.key, 0) for s in samples] for m in spec.measures if m.op in {"avg", "sum"} or any(m.key in s for s in samples)},
         "items": result,
         "dataset": spec.dataset,
