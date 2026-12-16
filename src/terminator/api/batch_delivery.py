@@ -22,6 +22,7 @@ from terminator.analysis.portable.definition import AnalysisSpec, Measure, TEXT
 from terminator.analysis.portable.duckdb import execute
 from terminator.analysis.portable.query import bind
 from terminator.api.batch_naming import names
+from terminator.api.batch_receipt import signature, basis
 from terminator.config.profile import read_profile
 from terminator.data import dataset
 from terminator.data.source import local
@@ -59,6 +60,9 @@ class Draft:
     selection: Selection
     plan: list[dict]
     expires: float
+    period: str
+    basis: dict
+    authorized: dict
 
 
 def _id(raw):
@@ -472,8 +476,12 @@ def batch_router(profiles: Path, output: Path):
                     drafts.pop(key,None)
             if len(drafts)>=12:
                 raise HTTPException(429,"核对记录过多，请稍后再试。")
-            drafts[(name,token)]=Draft(active,_stamp(cfg),picks,entries,now+480)
-        return dict(view,token=token,version=active.version)
+            locked_basis=basis(cfg,defined,entries)
+            authorized={e["id"]:signature(cfg,defined,e,_lineage,_scope) for e in entries}
+            if not all(authorized.values()):
+                raise HTTPException(409,"有交付项缺少可确认的范围，请检查配置")
+            drafts[(name,token)]=Draft(active,_stamp(cfg),picks,entries,now+480,_month(cfg),locked_basis,authorized)
+        return dict(view,token=token,version=active.version,period=_month(cfg),basis=locked_basis)
 
     @router.post("/{name}/confirm")
     def confirm(name: str, body: Confirmation):
@@ -498,22 +506,38 @@ def batch_router(profiles: Path, output: Path):
                 for spec in entry["fileNames"]:
                     kind=spec["format"]
                     f=spec["name"]
-                    renders[kind](entry,_month(cfg),active.version,folder/f)
-                    files.append(dict(name=f,format=kind,recipient=entry["recipient"],role=entry["role"],objectId=entry["objectId"]))
+                    renders[kind](entry,draft.period,active.version,folder/f)
+                    files.append(dict(name=f,format=kind,recipient=entry["recipient"],role=entry["role"],objectId=entry["objectId"],entryId=entry["id"]))
                 lines.append(dict(id=entry["id"],objectId=entry["objectId"],coverage=entry["coverage"],rows=entry["rows"],status="done"))
                 logger.info("batch delivery batch=%s item=%s snapshot=%d authorized_rows=%d coverage=%d",
                             body.token,entry["id"],active.version,entry["rows"],entry["coverage"])
-            # A second freshness check is required even while writing the immutable copy.
+            # Report rules and facts were locked at confirmation. Access is not:
+            # verify each artifact again against current operator and receiver scope.
             latest=read_profile(str(target))
-            if not config(latest) or _stamp(latest)!=draft.config or dataset.current(target,latest["data"])!=active:
-                raise HTTPException(409,"生成时数据或授权发生变化，未发布本次文件。")
-            manifest=dict(batch=body.token,version=active.version,entries=lines,files=files,stamp=draft.config)
+            current=config(latest)
+            revoked={e["id"] for e in draft.plan
+                     if signature(latest,current,e,_lineage,_scope)!=draft.authorized[e["id"]]}
+            if revoked:
+                for f in files:
+                    if f["entryId"] in revoked:
+                        (folder/f["name"]).unlink()
+                files=[f for f in files if f["entryId"] not in revoked]
+                for row in lines:
+                    if row["id"] in revoked:
+                        row.update(status="revoked",reason="授权已变化，本项未提供文件")
+                if not files:
+                    raise HTTPException(409,"生成时授权已变更，没有可交付文件")
+            access={e["id"]:{"id":e["id"],"roleId":e["roleId"],"objectId":e["objectId"],"formats":e["formats"],
+                             "blocks":[{"id":b["id"]} for b in e["blocks"]]}
+                    for e in draft.plan if e["id"] not in revoked}
+            manifest=dict(batch=body.token,version=active.version,period=draft.period,basis=draft.basis,
+                          entries=lines,files=files,access=access,authorized=draft.authorized,stamp=draft.config)
             (folder/"manifest.json").write_text(json.dumps(manifest,ensure_ascii=False),encoding="utf-8")
         except Exception:
             from shutil import rmtree
             rmtree(folder)
             raise
-        return {k:v for k,v in manifest.items() if k!="stamp"}
+        return {k:v for k,v in manifest.items() if k not in {"stamp","access","authorized"}}
 
     @router.get("/{name}/{batch}/files/{file}")
     def download(name: str,batch: str,file: str):
@@ -524,11 +548,18 @@ def batch_router(profiles: Path, output: Path):
         if not entry_file.is_file():
             raise HTTPException(404,"批量文件不存在")
         raw=json.loads(entry_file.read_text(encoding="utf-8"))
-        if raw["stamp"]!=_stamp(cfg):
-            raise HTTPException(409,"当前方案或授权已变更，不能从本工作区重新取出旧文件")
-        item=next((item for item in raw["files"] if item["name"]==file and item["objectId"] in defined["allowed"]),None)
+        item=next((item for item in raw["files"] if item["name"]==file),None)
         if not item:
             raise HTTPException(404,"批量文件不存在")
+        # Older manifests only supported identical-config access checks.
+        if not raw.get("access"):
+            permitted=raw["stamp"]==_stamp(cfg) and item["objectId"] in defined["allowed"]
+        else:
+            identity=item["entryId"]
+            expected=raw["authorized"].get(identity)
+            permitted=bool(expected and signature(cfg,defined,raw["access"][identity],_lineage,_scope)==expected)
+        if not permitted:
+            raise HTTPException(409,"此文件当前授权已变更，不能从旧批次重新取出")
         path=entry_file.parent/item["name"]
         if not path.is_file() or path.resolve()!=path:
             raise HTTPException(404,"批量文件不存在")
