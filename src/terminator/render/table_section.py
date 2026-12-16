@@ -956,6 +956,18 @@ def _render_block_lines(
                     spec = quote(json.dumps({"rows": rows_key, "card": cfg}, ensure_ascii=False), safe="")
                     # The standard chart path puts the same image in HTML and Word.
                     lines.extend([f"[图表] {block.get('metric', '')}|items|key|count|kpi_trend|最近趋势||kpi={spec}", ""])
+    elif kind == "chart" and block.get("chart_type") == "bullet":
+        from urllib.parse import quote
+        from terminator.render.bullet_charts import describe
+
+        display, drawable = describe(data, block)
+        if isinstance(numbering, TableNumbering) and numbering.enabled and block.get("title"):
+            lines.extend(render_block_title({**block, "kind": "figure"}, data))
+        lines.extend(display)
+        if drawable and (profile_config or {}).get("_output_target", "markdown") != "markdown":
+            cfg = {k: v for k, v in block.items() if k.startswith("bullet_") or k in ("title", "rows", "chart_type", "color", "limit")}
+            encoded = quote(json.dumps(cfg, ensure_ascii=False), safe="")
+            lines.extend([f"[图表] {block.get('metric', '')}|items|key|count|bullet_chart|实绩与目标||bullet_chart={encoded}", ""])
     elif kind == "chart" and block.get("chart_type") in ("calendar", "cohort"):
         from urllib.parse import quote
         from terminator.render.state_grids import describe

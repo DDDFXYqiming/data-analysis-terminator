@@ -1,0 +1,6 @@
+.bullet-chart { width:100%; }
+.bullet-chart :is(th,td) { white-space:nowrap; }
+.bullet-chart td:nth-child(2) { min-width:12rem; width:48%; }
+.bullet-chart th:nth-child(2) { text-align:left; }
+.bullet-scale { display:flex; justify-content:space-between; width:100%; color:inherit; font-weight:400; margin-top:.3rem; opacity:.68; }
+.bullet-lane { display:block; }

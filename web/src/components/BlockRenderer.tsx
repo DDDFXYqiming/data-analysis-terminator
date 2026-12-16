@@ -62,6 +62,7 @@ import { HierarchyChart } from "./HierarchyChart";
 import { MixedChart } from "./MixedChart";
 import { DistributionChart } from "./DistributionChart";
 import { StateGrid } from "./StateGrid";
+import { BulletChart } from "./BulletChart";
 import { donutShares, shareNum, stackShares } from "../shareCharts";
 import { bubbleDiameter, pairedPoints, type Point } from "../pairedPoints";
 import "./ShareChart.css";
@@ -753,6 +754,7 @@ function ChartBlock({
       </div>
     );
   }
+  if (cfg.chart_type === "bullet") return <BulletChart block={block} primary={theme?.primary_color} />;
   if (["calendar", "cohort"].includes(String(cfg.chart_type))) return <StateGrid block={block} />;
   if (["histogram", "boxplot"].includes(String(cfg.chart_type))) return <DistributionChart block={block}
     primary={theme?.primary_color} chart={option => <DataChart option={option} block={block} />} />;

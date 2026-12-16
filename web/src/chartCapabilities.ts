@@ -1,7 +1,7 @@
 import { chartFields, chartRows, chartRowsKey, isRow, type Row } from "./chartData.ts";
 import type { Block } from "./types";
 
-export type ChartShape = "line" | "bar" | "barh" | "pie" | "donut" | "area" | "stack" | "stack_pct" | "scatter" | "funnel" | "waterfall" | "treemap" | "sunburst" | "combo" | "pareto" | "histogram" | "boxplot" | "calendar" | "cohort" | "heat" | "line_anomaly";
+export type ChartShape = "line" | "bar" | "barh" | "pie" | "donut" | "area" | "stack" | "stack_pct" | "scatter" | "funnel" | "waterfall" | "treemap" | "sunburst" | "combo" | "pareto" | "histogram" | "boxplot" | "calendar" | "cohort" | "bullet" | "heat" | "line_anomaly";
 
 export const chartShapes: { value: ChartShape; label: string }[] = [
   { value: "bar", label: "柱状" },
@@ -23,6 +23,7 @@ export const chartShapes: { value: ChartShape; label: string }[] = [
   { value: "boxplot", label: "箱线图" },
   { value: "calendar", label: "日历热力图" },
   { value: "cohort", label: "留存矩阵" },
+  { value: "bullet", label: "实绩目标子弹图" },
   { value: "heat", label: "热力" },
   { value: "line_anomaly", label: "异常折线" },
 ];
@@ -98,6 +99,7 @@ export function chartAvailability(block: Block): ShapeAvailability {
     boxplot: { enabled: rows.length > 0, reason: rows.length ? "" : "需要按组返回五数" },
     calendar: { enabled: calendar, reason: calendar ? "" : "需要来源日期或明确的日历范围" },
     cohort: { enabled: rows.length > 0, reason: rows.length ? "" : "需要入组月份与月龄数据" },
+    bullet: { enabled: rows.length > 0, reason: rows.length ? "" : "需要实绩和目标数据" },
     heat: { enabled: heat, reason: heat ? "" : "需要两个维度和一个数值字段" },
     line_anomaly: { enabled: anomaly, reason: anomaly ? "" : "需要分类、数值和异常标记数据" },
   };

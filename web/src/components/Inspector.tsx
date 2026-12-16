@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { RightPanel } from "./RightPanel";
 import { DistributionConfig } from "./DistributionConfig";
 import { StateGridConfig } from "./StateGridConfig";
+import { BulletConfig } from "./BulletConfig";
 import {
   DeleteOutlined,
   DownOutlined,
@@ -237,6 +238,7 @@ export default function Inspector({
   const mixed = shareShape === "combo" || cumulative;
   const distribution = shareShape === "histogram" || shareShape === "boxplot";
   const grid = shareShape === "calendar" || shareShape === "cohort";
+  const bullet = shareShape === "bullet";
   const seqDefaults = isFunnel ? ["step","count","step_index"] : ["group","delta",""];
   const seqTotals = isWaterfall && isRow(block.data) ? Object.entries(block.data)
     .filter(([k,v]) => !k.startsWith("_") && chartNumber(v) !== null).map(([value]) => ({ value, label: value })) : [];
@@ -561,7 +563,10 @@ export default function Inspector({
                       onChange={v => onUpdate({ scatter_size_cap: v })} />
                   </Field>
                 </>}
-              </> : grid ? <StateGridConfig cfg={cfg} onChange={onUpdate} Field={Field}
+              </> : bullet ? <BulletConfig cfg={cfg} onChange={onUpdate} Field={Field}
+                labels={fieldOptions.map(f=>({value:f.key,label:fieldNames.get(f.key)||f.key,title:f.key}))}
+                numbers={numericOptions.map(f=>({value:f.key,label:fieldNames.get(f.key)||f.key,title:f.key}))} />
+              : grid ? <StateGridConfig cfg={cfg} onChange={onUpdate} Field={Field}
                 labels={fieldOptions.map(f=>({value:f.key,label:fieldNames.get(f.key)||f.key,title:f.key}))}
                 numbers={numericOptions.map(f=>({value:f.key,label:fieldNames.get(f.key)||f.key,title:f.key}))} />
               : distribution ? <DistributionConfig cfg={cfg} rows={rows} onChange={onUpdate} Field={Field}
@@ -809,7 +814,7 @@ export default function Inspector({
                 <div>标签字段：<code>{labelKey || "未选择"}</code></div>
                 <div>数值字段：<code>{valueKeys.join("、") || "未选择"}</code></div>
               </details>
-              {!byPeriod && !sharesByGroup && !isDonut && !paired && !isFunnel && !isWaterfall && !hierarchical && !mixed && !distribution && !grid && chartShapes.some(({ value }) => value === chartShapeOf(block)) &&
+              {!byPeriod && !sharesByGroup && !isDonut && !paired && !isFunnel && !isWaterfall && !hierarchical && !mixed && !distribution && !grid && !bullet && chartShapes.some(({ value }) => value === chartShapeOf(block)) &&
                 !(cfg.chart_type === "area" && cfg.group) && (
                 <>
                   <Field
