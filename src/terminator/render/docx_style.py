@@ -24,6 +24,7 @@ from terminator.render.blocks import (
 )
 
 logger = get_logger()
+_ROW_PADDING_CM = 0.12
 
 
 @dataclass
@@ -387,7 +388,7 @@ def _write_block_row(doc, block: BlockRow, cfg: DocxConfig, image_dir: Path | No
         return
     ratios = tuple(block.ratios or ()) + tuple(1.0 for _ in columns)
     ratios = tuple(max(0.1, float(value)) for value in ratios[: len(columns)])
-    text_width = _page_size(cfg.page_size)[0] / 360000 - cfg.margin_cm[2] - cfg.margin_cm[3]
+    text_width = _text_width(cfg, doc)
     total = sum(ratios) or 1.0
     widths = [text_width * value / total for value in ratios]
     table = doc.add_table(rows=1, cols=len(columns))
@@ -407,7 +408,7 @@ def _write_block_row(doc, block: BlockRow, cfg: DocxConfig, image_dir: Path | No
         tbl_pr.remove(existing)
     _pr_put(tbl_pr, borders, _TBLPR_ORDER)
     _fixed_layout(table, widths)
-    _cell_margins(table, 0.12)
+    _cell_margins(table, _ROW_PADDING_CM)
     for cell, contents in zip(table.rows[0].cells, columns):
         render_blocks(cell, list(contents), cfg, image_dir)
         if len(cell.paragraphs) > 1 and not cell.paragraphs[0].text:
@@ -518,17 +519,21 @@ def _write_table(doc, block: Table, cfg: DocxConfig) -> None:
     aligns = list(block.align) + ["l"] * (cols - len(block.align))
     # #329：锁定列宽优先，其余按「数值 / 日期 / 短标签 / 长说明」的宽度偏好分配；
     # 最小宽度合计超限不再无限缩字，改为提示改布局。
+    available = _text_width(cfg, doc)
     if block.widths and len(block.widths) >= cols:
-        widths = list(block.widths)  # 保留旧表显式宽度
-        overflow_cm = max(0.0, sum(widths[:cols]) - _text_width(cfg))
+        widths = list(block.widths[:cols])
     else:
-        widths, overflow_cm = _auto_widths(headers, rows, cfg, block.lock_widths)
+        widths = _auto_widths(headers or [""] * cols, rows, available, block.lock_widths)
+    requested = sum(widths)
+    overflow_cm = requested - available
+    if overflow_cm > 0:
+        widths = [width * available / requested for width in widths]
 
-    def fill(cell_idx: int, row_obj, values: list[Any], bold: bool = False, header: bool = False) -> None:
-        for i in range(cols):
+    def fill(row_obj, values: list[Any], header: bool = False) -> None:
+        for i, cell in enumerate(row_obj.cells):
             value = values[i] if i < len(values) else ""
-            cell = row_obj.cells[i]
-            cell.text = ""
+            if i < len(widths):
+                cell.width = Cm(widths[i])
             paragraph = cell.paragraphs[0]
             paragraph.paragraph_format.line_spacing = 1.0
             if header:
@@ -538,22 +543,19 @@ def _write_table(doc, block: Table, cfg: DocxConfig) -> None:
             elif aligns[i] == ALIGN_CENTER:
                 paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
             run = paragraph.add_run(_plain(str(value)))
-            run.font.bold = bold
+            run.font.bold = header and cfg.table_header_bold
             _apply_run_font(run, cfg, cfg.table_font_size)
 
-    offset = 0
+    table_rows = iter(table.rows)
     if headers:
-        fill(0, table.rows[0], headers, bold=cfg.table_header_bold, header=True)
-        offset = 1
+        header = next(table_rows)
+        fill(header, headers, header=True)
         if cfg.repeat_header_row:
-            _repeat_header(table.rows[0])
-    for idx, row in enumerate(rows):
-        fill(idx + offset, table.rows[idx + offset], row)
+            _repeat_header(header)
+    for row_obj, row in zip(table_rows, rows):
+        fill(row_obj, row)
 
     if widths:
-        for i, width in enumerate(widths[:cols]):
-            for row in table.rows:
-                row.cells[i].width = Cm(width)
         _fixed_layout(table, widths[:cols])
 
     if cfg.table_style == "three_line":
@@ -568,15 +570,14 @@ def _write_table(doc, block: Table, cfg: DocxConfig) -> None:
         warn_para = doc.add_paragraph()
         _zero_indent(warn_para._p.get_or_add_pPr())
         warn_run = warn_para.add_run(_plain(
-            "列宽提示：本表列宽合计超出页面可用宽度约 %.1f 厘米，"
-            "已优先保住数值与日期列的完整显示，说明列按语义换行。"
-            "可选调整：减少列数、缩短长说明、缩小锁定列宽，或改横向排版后重新生成。"
+            "列宽提示：本表所需宽度超出可用空间约 %.1f 厘米，已按比例缩窄各列，字号不变。"
+            "如需减少换行，可减少列数、缩短说明或调整锁定列宽。"
             % overflow_cm
         ))
         warn_run.font.bold = True
         _apply_run_font(warn_run, cfg, max(cfg.table_font_size - 0.5, 7.5))
     if block.merges:
-        _apply_vmerge(table, block.merges, offset)
+        _apply_vmerge(table, block.merges, int(bool(headers)))
     doc.add_paragraph()
 
 def _display_len(value: object) -> int:
@@ -610,7 +611,10 @@ def _fixed_layout(table, widths: list[float]) -> None:
             grid.append(col)
 
 
-def _text_width(cfg: DocxConfig) -> float:
+def _text_width(cfg: DocxConfig, container) -> float:
+    width = getattr(container, "width", None)
+    if width is not None:
+        return max(0.1, width.cm - 2 * _ROW_PADDING_CM)
     text_width = _page_size(cfg.page_size)[0] / 360000 - cfg.margin_cm[2] - cfg.margin_cm[3]
     return text_width if text_width > 0 else 16.0
 
@@ -658,19 +662,13 @@ def _column_kind(header: object, values: list) -> str:
     return "long"
 
 
-def _auto_widths(headers: tuple, rows: tuple, cfg: DocxConfig, locks: tuple = ()) -> tuple:
-    # #329\uff1a\u5148\u6263\u9875\u8fb9\u8ddd\u5f97\u5230\u53ef\u7528\u5bbd\u5ea6\uff0c\u518d\u6309\u5217\u7528\u9014\u5206\u914d\uff1b\u6570\u503c\u4e0e\u65e5\u671f\u5217\u4f18\u5148\u4fdd\u4f4f\u5b8c\u6574\u663e\u793a\uff0c
-    # \u957f\u8bf4\u660e\u5217\u8d1f\u8d23\u6362\u884c\u3002\u6700\u5c0f\u5bbd\u5ea6\u5408\u8ba1\u8d85\u9650\u65f6\u4e0d\u518d\u5168\u8868\u7f29\u5b57\uff0c\u8fd4\u56de\u6ea2\u51fa\u91cf\u7531\u8c03\u7528\u65b9\u63d0\u793a\u6539\u5e03\u5c40\u3002
-    text_width = _text_width(cfg)
-    cols = len(headers) or 1
-    lock_list = list(locks) + [None] * max(0, cols - len(locks))
+def _auto_widths(headers: list, rows: list, text_width: float, locks: tuple = ()) -> list[float]:
     unit = 0.19
     padding = 0.36
     needs = []
-    floors = []
+    widths = []
     caps = []
-    for idx in range(cols):
-        header = headers[idx] if idx < len(headers) else ""
+    for idx, header in enumerate(headers):
         values = [str(row[idx]) if idx < len(row) else "" for row in rows]
         kind = _column_kind(header, values)
         body = sorted(_display_len(v) for v in values if v.strip())
@@ -689,77 +687,30 @@ def _auto_widths(headers: tuple, rows: tuple, cfg: DocxConfig, locks: tuple = ()
             need = max(head_len, p90)
             floor = 1.5
             cap = text_width * 0.55
-        lock = lock_list[idx] if idx < len(lock_list) else None
+        lock = locks[idx] if idx < len(locks) else None
         if isinstance(lock, (int, float)) and not isinstance(lock, bool) and lock > 0:
             floor = cap = float(lock)
         needs.append(max(need, 0.1))
-        floors.append(round(floor, 2))
+        widths.append(round(floor, 2))
         caps.append(round(max(cap, floor), 2))
-    pool = sum(needs) or 1.0
-    widths = [text_width * need / pool for need in needs]
-    for _ in range(12):
-        for i in range(cols):
-            if widths[i] > caps[i]:
-                widths[i] = caps[i]
-            elif widths[i] < floors[i]:
-                widths[i] = floors[i]
-        free = [i for i in range(cols) if floors[i] < widths[i] < caps[i] - 1e-6]
-        remainder = text_width - sum(widths)
-        if abs(remainder) < 0.01 or not free:
+    remaining = text_width - sum(widths)
+    while remaining > 1e-6:
+        free = [index for index, width in enumerate(widths) if width < caps[index]]
+        if not free:
             break
-        weight = sum(needs[i] for i in free) or 1.0
-        for i in free:
-            widths[i] += remainder * needs[i] / weight
-    min_total = sum(floors)
-    if min_total > text_width + 1e-6:
-        return [round(w, 2) for w in floors], round(min_total - text_width, 2)
-    total = sum(widths)
-    if total > text_width + 1e-6:
-        excess = total - text_width
-        for i in range(cols):
-            if excess <= 1e-6:
-                break
-            take = min(excess, widths[i] - floors[i])
-            widths[i] -= take
-            excess -= take
-    total = sum(widths)
-    if total < text_width - 1e-6:
-        grow = [i for i in range(cols) if widths[i] < caps[i] - 1e-6]
-        room = text_width - total
-        weight = sum(needs[i] for i in grow) or 1.0
-        for i in grow:
-            add = min(room * needs[i] / weight, caps[i] - widths[i])
-            widths[i] += add
-    return [round(min(w, cap), 2) for w, cap in zip(widths, caps)], 0.0
+        share = remaining / sum(needs[index] for index in free)
+        for index in free:
+            widths[index] = min(caps[index], widths[index] + share * needs[index])
+        remaining = text_width - sum(widths)
+    return widths
 
 
 def _apply_vmerge(table, merges, offset: int) -> None:
-    """#324\uff1a\u6309 ((\u8d77\u59cb\u884c, \u8de8\u884c\u6570), ...) \u7ed9\u5217\u6302 w:vMerge\uff1b\u6570\u636e\u884c\u5e8f\u5373\u5408\u5e76\u533a\u6bb5\u884c\u5e8f\u3002"""
-    from docx.oxml import OxmlElement
-    from docx.oxml.ns import qn
-
-    for col, runs in enumerate(merges):
-        if not runs:
-            continue
-        for run in runs:
-            try:
-                start, span = int(run[0]), int(run[1])
-            except (TypeError, ValueError, IndexError):
-                continue
-            if span < 2:
-                continue
-            for step in range(span):
-                row_index = offset + start + step
-                if row_index >= len(table.rows):
-                    break
-                cell = table.rows[row_index].cells[col]
-                tc_pr = cell._tc.get_or_add_tcPr()
-                for old in tc_pr.findall(qn("w:vMerge")):
-                    tc_pr.remove(old)
-                merge = OxmlElement("w:vMerge")
-                if step == 0:
-                    merge.set(qn("w:val"), "restart")
-                _pr_put(tc_pr, merge, _TCPR_ORDER)
+    rows = [row.tc_lst for row in table._tbl.tr_lst[offset:]]
+    for column, runs in enumerate(merges):
+        for start, span in runs:
+            for index in range(start, start + span):
+                rows[index][column].vMerge = "restart" if index == start else "continue"
 
 
 def _repeat_header(row) -> None:
@@ -862,14 +813,14 @@ def _write_figure(doc, block: Figure, cfg: DocxConfig) -> None:
     if not path.exists():
         logger.warning("docx 图表文件不存在，跳过: %s" % path)
         return
-    width = block.width_cm
+    width = min(block.width_cm, _text_width(cfg, doc))
     try:
         from PIL import Image
 
         with Image.open(path) as image:
             pixel_width, pixel_height = image.size
-        page_height = 27.94 if cfg.page_size.upper() == "LETTER" else 29.7
-        max_height = page_height - cfg.margin_cm[0] - cfg.margin_cm[2] - 2.5
+        page_height = _page_size(cfg.page_size)[1].cm
+        max_height = page_height - cfg.margin_cm[0] - cfg.margin_cm[1] - 2.5
         if pixel_width and width * pixel_height / pixel_width > max_height:
             width = max_height * pixel_width / pixel_height
     except Exception:

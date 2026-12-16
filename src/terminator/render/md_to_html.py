@@ -6,6 +6,8 @@ import re
 from typing import Any
 
 from terminator.render.table_cell_marks import TONES
+from terminator.render.table_merge import parse_merges
+from terminator.render.table_rows import split_table_row
 
 
 def _e(value: Any) -> str:
@@ -69,23 +71,18 @@ def _styled_td(text: str, bar: Any, mark: Any, spark: Any) -> str:
 def _md_table_to_html(lines: list[str], styles: dict | None = None) -> str:
     if len(lines) < 2:
         return ""
-    headers = [h.strip() for h in lines[0].strip("|").split("|")]
+    headers = split_table_row(lines[0])
     rows = []
     for line in lines[2:]:
-        cells = [c.strip() for c in line.strip("|").split("|")]
+        cells = split_table_row(line)
         if len(cells) == len(headers):
             rows.append(cells)
 
     col_lens = [max(len(h), 2) for h in headers]
     total = sum(col_lens)
-    col_pcts = []
-    for cl in col_lens:
-        pct = max(8, round(cl / total * 100, 1))
-        col_pcts.append(pct)
-    diff = sum(col_pcts) - 100
-    if diff != 0:
-        max_idx = col_pcts.index(max(col_pcts))
-        col_pcts[max_idx] = max(8, col_pcts[max_idx] - diff)
+    weights = [max(0.08 * total, length) for length in col_lens]
+    weight_sum = sum(weights)
+    col_pcts = [round(100 * weight / weight_sum, 4) for weight in weights]
 
     html_out = ['<table class="data-table" style="table-layout:fixed">']
     html_out.append("<colgroup>")
@@ -104,16 +101,10 @@ def _md_table_to_html(lines: list[str], styles: dict | None = None) -> str:
     merge_runs = (styles or {}).get("merges")
     starts: dict[tuple[int, int], int] = {}
     covered: set[tuple[int, int]] = set()
-    if isinstance(merge_runs, list):
-        for col_index, runs in enumerate(merge_runs):
-            if not isinstance(runs, list):
-                continue
-            for run in runs:
-                if (isinstance(run, list) and len(run) == 2 and all(type(n) is int for n in run)
-                        and run[1] >= 2 and run[0] >= 0):
-                    starts[(run[0], col_index)] = run[1]
-                    for r in range(run[0] + 1, run[0] + run[1]):
-                        covered.add((r, col_index))
+    for col_index, runs in enumerate(parse_merges(merge_runs, len(rows), len(headers))):
+        for start, span in runs:
+            starts[start, col_index] = span
+            covered.update((row, col_index) for row in range(start + 1, start + span))
     for row_index, row in enumerate(rows):
         cells_html = []
         for i, c in enumerate(row):

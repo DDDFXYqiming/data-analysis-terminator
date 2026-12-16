@@ -10,7 +10,7 @@ from terminator.render.renderers_core import _escape_table, _find_metric_result
 from terminator.render.table_cell_marks import cell_mark, mark_legend, mark_rule
 from terminator.render.table_data_bars import bar_cell, bar_range
 from terminator.render.table_merge import merge_spans
-from terminator.render.table_rows import filter_rows, table_cell
+from terminator.render.table_rows import filter_rows, split_table_row, table_cell
 from terminator.render.table_rows import path_value as _value
 from terminator.render.table_sparklines import (
     sort_sparks, spark_ends, spark_extent, spark_points, spark_rule, spark_values,
@@ -119,7 +119,7 @@ def table_labels(lines: list[str]) -> list[str]:
         if separator.startswith("|") and set(
             separator.replace("|", "").replace(" ", "")
         ) <= set("-:"):
-            return [cell.strip() for cell in line.strip().strip("|").split("|") if cell.strip()]
+            return [cell for cell in split_table_row(line) if cell]
     return []
 
 
@@ -416,15 +416,11 @@ def _table(data: dict[str, Any], block: dict[str, Any], *, target: str = "markdo
         cells_with_bars = []
     placeholders = (data.get("_column_placeholders") or {}).get(str(key), {})
     # #324：勾选「合并相邻同值」的列按从左到右作为分组层级，在最终展示行序上算连续区段。
-    merge_indexes = [i for i, (c, trend) in enumerate(zip(columns, trends)) if c.get("merge") and not trend]
-    spans_by_key = merge_spans(rows, [columns[i]["key"] for i in merge_indexes], get_cell=table_cell) if merge_indexes else {}
-    merges_payload: list[list[list[int]]] = []
-    for i, column in enumerate(columns):
-        if i not in merge_indexes:
-            merges_payload.append([])
-            continue
-        spans = spans_by_key.get(column["key"]) or {}
-        merges_payload.append([[r, s] for r, s in sorted(spans.items())])
+    merge_keys = [column["key"] if column.get("merge") and not trend else None
+                  for column, trend in zip(columns, trends)]
+    keys = list(dict.fromkeys(key for key in merge_keys if key is not None))
+    spans_by_key = merge_spans(rows, keys) if keys and target in ("html", "docx") else {}
+    merges_payload = [list(spans_by_key.get(key, {}).items()) if key else [] for key in merge_keys]
     has_merges = any(merges_payload)
     lock_widths: list[float | None] = []
     has_locks = False

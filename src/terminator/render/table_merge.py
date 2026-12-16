@@ -11,79 +11,57 @@ from __future__ import annotations
 
 from typing import Any
 
-BREAK_ROW_TYPES = {"subtotal", "total", "小计", "总计", "合计", "共计"}
+from terminator.render.table_rows import table_cell
+
 BREAK_TEXTS = {"小计", "总计", "合计", "共计"}
+BREAK_ROW_TYPES = BREAK_TEXTS | {"subtotal", "total"}
 
 
-def is_break_row(row: Any) -> bool:
-    if not isinstance(row, dict):
-        return False
+def is_break_row(row: dict) -> bool:
     row_type = row.get("row_type")
-    if isinstance(row_type, str) and row_type.strip():
-        return row_type.strip().lower() in {t.lower() for t in BREAK_ROW_TYPES}
-    for value in row.values():
-        if isinstance(value, str) and value.strip() in BREAK_TEXTS:
-            return True
-    return False
+    if isinstance(row_type, str) and row_type.strip().lower() in BREAK_ROW_TYPES:
+        return True
+    return any(isinstance(value, str) and value.strip() in BREAK_TEXTS for value in row.values())
 
 
-def _cell(row: Any, key: str) -> Any:
-    if not isinstance(row, dict):
-        return None
-    if key in row:
-        return row[key]
-    current: Any = row
-    for part in key.split("."):
-        if isinstance(current, dict):
-            current = current.get(part)
-        else:
-            return None
-    return current
+def merge_spans(rows: list[dict], keys: list[str]) -> dict[str, dict[int, int]]:
+    spans: dict[str, dict[int, int]] = {}
+    previous: dict[str, Any] = {}
+    starts: dict[str, int] = {}
+    for index, row in enumerate(rows):
+        if is_break_row(row):
+            previous.clear()
+            continue
+        same_group = True
+        for key in keys:
+            value = table_cell(row, key)
+            same_group = (
+                same_group and key in previous and previous[key] == value
+                and isinstance(value, bool) == isinstance(previous[key], bool)
+            )
+            if not same_group or value is None or (isinstance(value, str) and not value.strip()):
+                starts[key] = index
+            else:
+                start = starts[key]
+                spans.setdefault(key, {})[start] = index - start + 1
+            previous[key] = value
+    return spans
 
 
-def _empty(value: Any) -> bool:
-    return value is None or (isinstance(value, str) and not value.strip())
-
-
-def merge_spans(
-    rows: list[Any],
-    keys: list[str],
-    get_cell=None,
-) -> dict[str, dict[int, int]]:
-    """按列返回 {列 key: {起始行: 跨行数}}，只收录跨 ≥2 行的区段。
-
-    keys 顺序即分组层级（父级在前）。get_cell(row, key) 缺省用 _cell。
-    """
-    pick = get_cell or _cell
-    out: dict[str, dict[int, int]] = {}
-    for index, key in enumerate(keys):
-        parent_keys = keys[:index]
-        spans: dict[int, int] = {}
-        start = -1
-        length = 0
-        prev: Any = None
-        parent_prev: tuple = ()
-        for row_index, row in enumerate(rows):
-            if is_break_row(row):
-                if length > 1:
-                    spans[start] = length
-                start, length = -1, 0
-                continue
-            value = pick(row, key)
-            parent = tuple(pick(row, pk) for pk in parent_keys)
-            if _empty(value):
-                if length > 1:
-                    spans[start] = length
-                start, length = -1, 0
-                continue
-            if length and value == prev and parent == parent_prev:
-                length += 1
-                continue
-            if length > 1:
-                spans[start] = length
-            start, length, prev, parent_prev = row_index, 1, value, parent
-        if length > 1:
-            spans[start] = length
-        if spans:
-            out[key] = spans
-    return out
+def parse_merges(raw: Any, rows: int, columns: int) -> tuple[tuple[tuple[int, int], ...], ...]:
+    if not isinstance(raw, list):
+        return ()
+    result = []
+    for runs in raw[:columns]:
+        accepted = []
+        end = 0
+        if isinstance(runs, list):
+            for run in runs:
+                if not isinstance(run, list) or len(run) != 2:
+                    continue
+                start, span = run
+                if type(start) is int and type(span) is int and start >= end and span >= 2 and start + span <= rows:
+                    accepted.append((start, span))
+                    end = start + span
+        result.append(tuple(accepted))
+    return tuple(result)
