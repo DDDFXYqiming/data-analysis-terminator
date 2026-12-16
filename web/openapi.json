@@ -5185,6 +5185,13 @@
               }
             ]
           },
+          "columnNotes": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Columnnotes"
+          },
           "chapters": {
             "items": {
               "$ref": "#/components/schemas/ChapterModel"

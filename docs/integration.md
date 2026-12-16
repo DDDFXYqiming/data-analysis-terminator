@@ -1,6 +1,6 @@
 # DAT 报告服务接入规范
 
-**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.26　｜　适用版本 v1.6.173　｜　2026-12-16　｜　[下载 Word 版](integration.docx)
+**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.27　｜　适用版本 v1.6.174　｜　2026-12-16　｜　[下载 Word 版](integration.docx)
 
 ## 文档变更记录
 
@@ -33,6 +33,7 @@
 | 25 | 新增 ZIP 多表合并、预检与清理，共 51 个 HTTP 操作 | V1.24 | 2026-12-16 | DAT 项目组 |
 | 26 | 补充请求标识、流式终态与对话回执日志，共 52 个 HTTP 操作 | V1.25 | 2026-12-16 | DAT 项目组 |
 | 27 | 增加工作台轻量字段和指标接口，共 53 个 HTTP 操作 | V1.26 | 2026-12-16 | DAT 项目组 |
+| 28 | 补充表下来源、统计期、筛选口径、补充说明与列注，不新增 HTTP 操作 | V1.27 | 2026-12-16 | DAT 项目组 |
 
 **目录**　[1 概述](#1-概述) · [2 接入流程](#2-接入流程) · [3 报告交付](#3-报告交付) · [4 数据和档案](#4-数据和档案) · [5 指标和台账](#5-指标和台账) · [6 对话](#6-对话) · [7 运维接口](#7-运维接口) · [8 异常处理与验收](#8-异常处理与验收)
 
@@ -235,7 +236,7 @@ curl -fS "$BASE/api/reports/jobs/$JOB/files/index.html" -o report.html
 | refresh | boolean | `false` | 在计算模式下传 `true` 可清除该档案的预览缓存并重新取数 |
 | structure | boolean | `false` | `true` 只读结构，跳过分析。与 `mock=true` 同传时优先使用模拟模式 |
 
-**响应参数**　读取 `profile`、`title`、`theme` 和 `chapters`。这里的 `outputs` 是输出配置，文件清单请查 3.2。
+**响应参数**　读取 `profile`、`title`、`theme`、`columnNotes` 和 `chapters`。这里的 `outputs` 是输出配置，文件清单请查 3.2。`columnNotes` 按列名或列标签提供表下注释，缺省为空对象。
 
 | 父元素 | 元素名称 | 类型 | 接入说明 |
 |---|---|---|---|
@@ -245,6 +246,8 @@ curl -fS "$BASE/api/reports/jobs/$JOB/files/index.html" -o report.html
 | blocks[] | config | object | 渲染参数，如 `rows` 和 `columns` |
 | blocks[] | data | object 或 null | 按模块读取结果。存在 `_error` 时显示原因 |
 | blocks[] | sample | boolean 或 null，可缺省 | 仅 `true` 表示版式示意，禁止用于统计或交付 |
+
+表格块可在 `config` 中设置 `source_note`、`period_note`、`filter_note` 和 `note`，分别表示来源显示名、统计期、筛选摘要和补充说明。列注取 `columns[].note`，再按当前可见列名匹配 `columnNotes`。未显式配置统计期时，可从本次结果顶层或 `payload` 的 `period`、`month`、`report_period` 或 `period_min`/`period_max` 安全标量中取值。来源只采用结果声明的公开名称，不读取路径、凭据或内部查询。隐藏列后其列注不再输出，表下注释只在表格末尾出现一次。
 
 结构模式下 `mock=false` 仍可能看到 `sample=true` 的版式示意，须明确标注。禁止将示意值或运行时标记写回配置。计算预览跳过 `REQUIRES_LLM` 指标及其下游，缺失值不得补零。单指标试跑见 5.1。
 

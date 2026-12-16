@@ -2059,6 +2059,10 @@ export interface components {
                 [key: string]: unknown;
             };
             theme?: components["schemas"]["ThemeSpec"] | null;
+            /** Columnnotes */
+            columnNotes?: {
+                [key: string]: string;
+            };
             /** Chapters */
             chapters?: components["schemas"]["ChapterModel"][];
         };

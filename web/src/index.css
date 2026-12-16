@@ -1212,6 +1212,19 @@ body {
   background: #fcfcfd;
 }
 
+.table-notes {
+  margin-top: 10px;
+  padding: 2px 2px 0;
+  color: var(--ink-tertiary);
+  font-size: 11.5px;
+  line-height: 1.65;
+}
+
+.table-notes p {
+  margin: 2px 0;
+  overflow-wrap: anywhere;
+}
+
 /* 阈值状态：土黄 / 青，不用纯橙纯红 */
 .th-bad {
   color: var(--report-warn);

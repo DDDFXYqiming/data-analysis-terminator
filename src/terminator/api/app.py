@@ -827,6 +827,7 @@ class ReportPreviewResponse(BaseModel):
     title: str = ""
     outputs: dict[str, Any] = Field(default_factory=dict)
     theme: ThemeSpec | None = None
+    columnNotes: dict[str, str] = Field(default_factory=dict)
     chapters: list[ChapterModel] = Field(default_factory=list)
 
 
@@ -2541,6 +2542,7 @@ def create_app() -> FastAPI:
             "title": _report_display_title(cfg, profile),
             "outputs": (cfg.get("report") or {}).get("outputs") or {},
             "theme": render.get("theme") or {},
+            "columnNotes": render.get("column_notes") or {},
             "chapters": chapters,
         }
 
