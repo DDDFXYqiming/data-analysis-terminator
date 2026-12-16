@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from terminator.analysis.metrics._registry import get_metric_modules, metric_module
+from terminator.analysis.metrics.result_contract import describe, validate_links
 from terminator.config.settings import Settings
 from terminator.analysis.portable.runtime import execution_kind, local_support
 from terminator.data.source import local
@@ -122,7 +123,7 @@ _OUTPUT_FIELDS: dict[str, list[str]] = {
     "date_histogram_nested": ["items", "buckets"],
     "date_range": ["period_min", "period_max"],
     "monthly_comparison": ["buckets"],
-    "result_projection": ["rows", "status", "reason", "complete", "source_row_set", "source_label", "source_measure",
+    "result_projection": ["rows", "columns", "status", "reason", "complete", "source_row_set", "source_label", "source_measure",
                           "blank_labels", "blank_values"],
     "rank_correlation": [
         "rows", "method", "status", "reason", "valid", "excluded", "total", "r", "tied_x", "tied_y", "grouped",
@@ -381,6 +382,7 @@ def module_schema(name: str) -> dict[str, Any] | None:
         "execution": execution_kind(name, inst),
         "output_fields": get_output_fields(name) or [],
         "output_shape": output_shape(name),
+        "result_schema": describe(name),
         "requires_llm": metric_uses_llm({"module": name}),
         "upstream_inputs": get_upstream_inputs(name),
     }
@@ -477,6 +479,19 @@ def preview_plan(
         graph.prepare()
     except CycleError as exc:
         raise ValueError("指标存在循环依赖：" + " → ".join(exc.args[1])) from exc
+    if not plan.missing:
+        validate_links(plan.metrics, saved)
+        for item in plan.metrics:
+            if item["module"] == "aggregate":
+                from terminator.analysis.portable import AnalysisSpec
+                from terminator.analysis.portable.query import bind
+
+                try:
+                    spec = AnalysisSpec.model_validate({k: v for k, v in item.items()
+                                                       if k not in {"module", "id", "title", "desc", "inputs"}})
+                    bind(spec, {"data_profile": plan.data})
+                except ValueError as exc:
+                    raise ValueError(f"指标 {item['id']}：{exc}") from exc
     return plan
 
 

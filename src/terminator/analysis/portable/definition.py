@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr, model_validator
 
@@ -27,6 +27,12 @@ class Dimension(StrictModel):
     grain: Literal["day", "week", "month", "quarter", "year", "instant"] | None = None
 
 
+def condition_value(op: str) -> str:
+    if op in {"is_null", "not_null"}:
+        return "forbidden"
+    return "list" if op == "in" else "scalar"
+
+
 class Condition(StrictModel):
     field: Name
     op: Literal["eq", "ne", "in", "gt", "gte", "lt", "lte", "is_null", "not_null"]
@@ -34,10 +40,11 @@ class Condition(StrictModel):
 
     @model_validator(mode="after")
     def check_value(self) -> Condition:
-        if self.op == "in":
+        form = condition_value(self.op)
+        if form == "list":
             if not isinstance(self.value, list) or not 1 <= len(self.value) <= 500:
                 raise ValueError("in 需要 1 至 500 个值")
-        elif self.op in {"is_null", "not_null"}:
+        elif form == "forbidden":
             if self.value is not None:
                 raise ValueError("空值判断不接受额外参数")
         elif self.value is None or isinstance(self.value, list):
@@ -51,6 +58,19 @@ WEIGHT_OPS = {"weighted_avg", "weighted_sum", "weight_total", "pair_missing"}
 PRESENCE_OPS = {"present", "missing", "valid_pct"}
 INTEGER_OPS = {"count", "distinct", "present", "missing", "pair_missing"} | (KEY_OPS - {"extra_pct", "duplicate_pct"})
 BASE_OPS = {"count", "distinct", "avg", "sum"}
+
+
+def measure_rule(op: str) -> dict:
+    field = "forbidden" if op in KEY_OPS else "optional" if op == "count" else "required"
+    numeric = op not in KEY_OPS | PRESENCE_OPS | {"count", "distinct"}
+    return {
+        "field": field,
+        "fieldTypes": sorted(NUMERIC if numeric else NUMERIC | DATES | TEXT | {"boolean"}) if field != "forbidden" else [],
+        "keysRequired": op in KEY_OPS,
+        "weightRequired": op in WEIGHT_OPS,
+        "percentileRequired": op == "percentile",
+        "defaultPrecision": 0 if op in INTEGER_OPS else Measure.model_fields["precision"].default,
+    }
 
 
 class Measure(StrictModel):
@@ -72,20 +92,29 @@ class Measure(StrictModel):
 
     @model_validator(mode="after")
     def check_op(self) -> Measure:
-        if self.op in KEY_OPS:
+        rule = measure_rule(self.op)
+        if rule["keysRequired"]:
             if not self.keys or len(set(self.keys)) != len(self.keys) or self.field:
                 raise ValueError("业务键统计需要不重复的 keys，不接受 field")
-        elif self.keys or (self.op != "count" and not self.field):
-            raise ValueError(f"{self.op} 需要指定字段，不接受 keys")
-        if (self.op in WEIGHT_OPS) != bool(self.weight):
+        elif self.keys or (rule["field"] == "required" and not self.field):
+            raise ValueError(f"度量 {self.key} 的 {self.op} 需要指定 field，不接受 keys")
+        if rule["weightRequired"] != bool(self.weight):
             raise ValueError("仅加权运算必须指定 weight")
-        if (self.op == "percentile") != (self.percentile is not None):
+        if rule["percentileRequired"] != (self.percentile is not None):
             raise ValueError("仅分位数必须指定百分位 percentile（0–100）")
-        if self.op in INTEGER_OPS:
+        if rule["defaultPrecision"] == 0:
             if "precision" in self.model_fields_set and self.precision != 0:
                 raise ValueError("计数和去重只能使用整数精度")
             self.precision = 0
         return self
+
+
+def measure_catalog() -> dict:
+    return {
+        "operations": {op: measure_rule(op) for op in get_args(Measure.model_fields["op"].annotation)},
+        "where": {op: condition_value(op) for op in get_args(Condition.model_fields["op"].annotation)},
+        "weightTypes": sorted(NUMERIC),
+    }
 
 
 class Period(StrictModel):
@@ -152,11 +181,12 @@ class AnalysisSpec(StrictModel):
                 raise ValueError(f"事件时间「{d.field}」需要带时分秒的日期时间，纯日期无法判断顺序")
             if (types[d.field] in DATES) != bool(d.grain):
                 raise ValueError(f"只有日期字段可按时间分桶，日期维度「{d.field}」必须指定 grain")
-        for m in self.measures:
+        for i, m in enumerate(self.measures):
+            path = f"measures[{i}]（{m.key}）"
             if m.weight and types[m.weight] not in NUMERIC:
-                raise ValueError(f"权重需要数值字段，不能使用「{m.weight}」")
-            if m.op not in KEY_OPS | PRESENCE_OPS | {"count", "distinct"} and types[m.field] not in NUMERIC:
-                raise ValueError(f"{m.op} 需要数值字段，不能使用「{m.field}」")
+                raise ValueError(f"{path}.weight 权重需要数值字段，不能使用「{m.weight}」")
+            if m.field and types[m.field] not in measure_rule(m.op)["fieldTypes"]:
+                raise ValueError(f"{path}.field {m.op} 需要数值字段，不能使用「{m.field}」")
         if self.period and types[self.period.field] not in DATES:
             raise ValueError("统计区间需要日期字段")
         for f in [*self.filters, *(c for m in self.measures for c in m.where or [])]:

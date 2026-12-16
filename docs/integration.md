@@ -1,6 +1,6 @@
 # DAT 报告服务接入规范
 
-**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.32　｜　适用版本 v1.6.185　｜　2026-12-17　｜　[下载 Word 版](integration.docx)
+**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.33　｜　适用版本 v1.6.186　｜　2026-12-17　｜　[下载 Word 版](integration.docx)
 
 ## 文档变更记录
 
@@ -39,6 +39,7 @@
 | 31 | 报告和 AI 对话共用模型设置，增加可用模型列表与双路连接测试 | V1.30 | 2026-12-16 | DAT 项目组 |
 | 32 | 通用聚合增加有效率、条件统计、组合去重、分位数、离散程度及加权均值 | V1.31 | 2026-12-16 | DAT 项目组 |
 | 33 | 统一方案称呼，时间嵌套统计可传入分类字段与数量 | V1.32 | 2026-12-17 | DAT 项目组 |
+| 34 | 度量参数规则、结果列定义、依赖校验和投影改名 | V1.33 | 2026-12-17 | DAT 项目组 |
 
 **目录**　[1 概述](#1-概述) · [2 接入流程](#2-接入流程) · [3 报告交付](#3-报告交付) · [4 数据和方案](#4-数据和方案) · [5 指标和台账](#5-指标和台账) · [6 对话](#6-对话) · [7 运维接口](#7-运维接口) · [8 异常处理与验收](#8-异常处理与验收)
 
@@ -588,6 +589,10 @@ curl -fsS -F 'file=@sales.xlsx' \
 
 `output_shape`（string）说明如何解读 `output_fields`（string[]）。`declared` 表示已声明输出字段，`dynamic` 表示部分或全部字段由参数决定，`undeclared` 表示尚未声明。即使字段列表为空，也不能据此认定模块没有输出。
 
+模块目录与成功试跑可返回 result_schema。status 为 declared、dynamic 或 unknown。scalars 按路径列出单值，rowSets 按行集和列名列出 type、unit、nullable 和 group。百分数用 %，例如 50 表示一半。动态或未知字段不可当成空表，零行仍可使用已声明的列。requires 描述必要上游及路径。
+
+aggregate 的 measures 参数附 rules。operations 按运算给出 field 要求、fieldTypes、业务键、权重、分位点要求和 defaultPrecision。where 按操作符说明 value 为单值、列表或禁止填写。count 可省略字段，avg 需要数值列。is_null 不传值，eq 可以传 0 或 false。
+
 `upstream_inputs`（string[]）列出模块需要的上游输入名。比如 `facts` 对应方案 `inputs` 中的别名，实际指标 ID 要从该映射读取。返回 `checks[].source` 时逐项读取检查配置中的 `source`。
 
 `POST /api/metrics/preview` 接收 `profile` 和 `metric`。`profile` 默认 `mock_library`，`metric.module` 必填，其余参数按模块目录填写。
@@ -641,6 +646,8 @@ curl -fsS -F 'file=@sales.xlsx' \
 ### 5.2 向已有方案新增指标
 
 **请求信息**　`POST /api/profiles/{name}/metrics`。路径 `name` 必填。先在模块目录确认参数，再按 5.1 试跑。传统模块创建时把参数放进 `params`。本操作只追加指标定义，不自动生成正文块。
+
+创建 result_projection 时，在顶层 inputs.source 传已保存的指标 ID。在 params 中指定 row_set、key_column、value_column，可用 key_name 和 value_name 改名，默认 key 和 value。例如将 items 的 key、count 映射成渠道、单量。结果 rows 保持行序和空值，columns 保留列名。重复名称、已知路径冲突和依赖环在取数前拒绝。
 
 仅 date_histogram_nested 的 params.sub_agg 接受分类对象，例如 {"type":"terms","field":"category","size":3}。field 必须来自方案字段池，size 为 1 至 1000 的整数，默认 20。省略对象则只统计时间段。
 

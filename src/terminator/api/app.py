@@ -473,7 +473,10 @@ def _append_metric(target: Path, req: MetricCreateRequest) -> list[str]:
         if local(cfg["data"]):
             local_support(req.module, req.inputs, metric_module(req.module))
         if req.analysis is not None:
-            bind(req.analysis, {"data_profile": cfg["data"]})
+            try:
+                bind(req.analysis, {"data_profile": cfg["data"]})
+            except ValueError as exc:
+                raise ValueError(f"指标 {req.id}：{exc}") from exc
             params = req.analysis.model_dump(exclude_none=True)
         definition = {"id": req.id, "module": req.module, **params}
         if req.module == "result_projection":
@@ -950,6 +953,7 @@ class ModuleSchemaModel(BaseModel):
     params: list[ModuleParam]
     output_fields: list[str]
     execution: Literal["portable", "derived", "elasticsearch"] = "elasticsearch"
+    result_schema: dict[str, Any] = Field(default_factory=dict)
     output_shape: str
     requires_llm: bool
     upstream_inputs: list[str]
@@ -1077,6 +1081,7 @@ class HistoryAdoptRequest(BaseModel):
 class MetricPreviewResponse(BaseModel):
     """单指标试跑结果。先检查 requiresLLM 和 scope，确认后再允许推理。回退数据和错误提示不能作为真实统计结果。"""
 
+    result_schema: dict[str, Any] | None = None
     requiresLLM: bool | None = None
     module: str | None = None
     reason: str | None = None
@@ -2163,7 +2168,8 @@ def create_app() -> FastAPI:
         trial_id = trial_context.record(
             req.profile, req.trialFor, plan, result, coverage, live,
         ) if req.trialFor else None
-        return {"mock": False, "data": result, "trialId": trial_id}
+        return {"mock": False, "data": result, "trialId": trial_id,
+                "result_schema": modules.describe(module_name, metric, result)}
 
     @app.post("/api/profiles/{name}/ledgers/dry-run", response_model=responses.LedgerPreview)
     def dry_run_ledgers(name: str, body: dict[str, Any]) -> dict[str, Any]:

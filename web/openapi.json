@@ -3,7 +3,7 @@
   "info": {
     "title": "Terminator Report API",
     "description": "Profile 驱动的报告生成引擎的 HTTP 薄壳",
-    "version": "1.6.185"
+    "version": "1.6.186"
   },
   "paths": {
     "/api/modules": {
@@ -4687,6 +4687,18 @@
       },
       "MetricPreviewResponse": {
         "properties": {
+          "result_schema": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Schema"
+          },
           "requiresLLM": {
             "anyOf": [
               {
@@ -4832,6 +4844,11 @@
             ],
             "title": "Execution",
             "default": "elasticsearch"
+          },
+          "result_schema": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Result Schema"
           },
           "output_shape": {
             "type": "string",

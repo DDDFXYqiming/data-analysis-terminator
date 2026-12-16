@@ -16,6 +16,7 @@ from terminator.analysis.metrics._query_plan import (
 from terminator.analysis.metrics._registry import metric_module
 from terminator.analysis.portable import runtime
 from terminator.analysis.portable.derived import check_inputs
+from terminator.analysis.metrics.result_contract import validate_links
 from terminator.analysis.portable.query import Query, bind
 from terminator.config.schema import MetricDefinition
 from terminator.data.source import local
@@ -92,6 +93,8 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
     if len(definitions) != len(metrics_config):
         raise ValueError("Duplicate metric IDs in metrics profile")
     order = order_metric_dependencies(metric_ids, definitions)
+    by_id = {m["id"]: m for m in metrics_config}
+    validate_links((by_id[mid] for mid in order), by_id)
     # 可选模型增强（重复主题释义等）在预览中只算统计值，保留下游可用的数值。
     metric_context = runtime.pin({**context, "es": es, "skip_llm": skip_llm})
     requests = [_request(definitions[mid], metric_context) for mid in order]
