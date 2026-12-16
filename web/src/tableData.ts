@@ -80,7 +80,7 @@ export function tableData({ data, config }: Block) {
   const fields = fieldKeys(filtered ? rows : effective);
   const raw = config.columns;
   const auto = raw === undefined || (Array.isArray(raw) && !raw.length);
-  const calendarLabels = data?.calendarSeries && isRow(data.labels) ? data.labels : {};
+  const calendarLabels = (data?.calendarSeries || data?.rankSeries) && isRow(data.labels) ? data.labels : {};
   const columns: Column[] = auto ? fields.map((key) => ({ key, label: String(calendarLabels[key] ?? key) }))
     : Array.isArray(raw) ? raw.filter(isColumn) : [];
   const ranking = columns.map(sparkColumn).find(rule => rule?.order === "latest_desc") ?? undefined;

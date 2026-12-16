@@ -153,6 +153,8 @@ _OUTPUT_FIELDS: dict[str, list[str]] = {
     "calendar_comparison": ["rows", "calendarSeries", "labels", "status", "scope", "total", "observations", "excluded_missing_time", "timezone", "reason"],
     "calendar_accumulation": ["rows", "calendarSeries", "labels", "status", "scope", "total", "observations", "excluded_missing_time", "timezone", "reason"],
     "calendar_rolling": ["rows", "calendarSeries", "labels", "status", "scope", "total", "observations", "excluded_missing_time", "timezone", "reason"],
+    "within_group_rank": ["rows", "ranking", "rankSeries", "labels", "status", "scope", "rankSpec", "ranked", "listed", "rankDates"],
+    "rank_movement": ["rows", "rankSeries", "labels", "status", "scope", "total"],
     "entry_channel_funnel": ["rows", "status", "reason", "entity_count", "pending", "final_count", "final_pct",
                              "observation_end", "scope", "timezone"],
     "event_retention": ["rows", "status", "reason", "cohort_count", "entity_count", "observation_end", "scope",
@@ -329,6 +331,7 @@ def output_shape(name: str) -> str:
 
 _UPSTREAM_INPUTS: dict[str, list[str]] = {
     "result_projection": ["source"],
+    "rank_movement": ["current", "previous"],
     "topic_assessment": ["facts"],
     "topic_coverage": ["facts"],
     "top_topics": ["facts", "assessment"],

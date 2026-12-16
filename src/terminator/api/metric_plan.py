@@ -40,6 +40,13 @@ def _check_inputs(metric_id, item, by_id, findings):
             check_binding(item, by_id)
         except ValueError as exc:
             findings.append(_finding("input_type", metric_id, "inputs.source", str(exc)))
+    if module == "rank_movement" and all(isinstance(x, str) for x in inputs.values()):
+        from terminator.analysis.metrics.standalone.group_ranking import check_ranking_links
+
+        try:
+            check_ranking_links(item, by_id)
+        except ValueError as exc:
+            findings.append(_finding("input_type", metric_id, "inputs", str(exc)))
     if module in FACT_INPUTS and isinstance(inputs.get("facts", ""), str):
         try:
             check_facts(item, by_id)

@@ -15,7 +15,9 @@ function fieldGroup(param: Param): "required" | "common" | "advanced" {
   // 常用：一条结果里最常要调的粒度与数量
   if (["size", "sub_agg", "calendar_interval", "top_n", "top_size", "calendar_group_field", "calendar_measure", "calendar_value_field",
     "calendar_timezone", "calendar_as_of", "calendar_gaps", "calendar_reset", "shown_start", "shown_end",
-    "reverse_display", "window_periods", "min_periods", "include_current"].includes(param.key)) return "common";
+    "reverse_display", "window_periods", "min_periods", "include_current", "rank_group_field", "rank_measure", "rank_value_field",
+    "rank_direction", "rank_ties", "rank_boundary", "rank_limit", "rank_time_field", "rank_start", "rank_end",
+    "current_board_only", "movement_limit"].includes(param.key)) return "common";
   // 其余（排除值、阈值、标记位、区间、来源组）都属「过滤与阈值」高级组
   return "advanced";
 }
@@ -43,6 +45,8 @@ import { HintIcon } from "./HintIcon";
 const optionNames: Record<string, string> = {
   count: "记录数", sum: "求和", avg: "均值", gap_auto: "按度量处理", gap_empty: "留空", gap_zero: "整期无记录补零",
   reset_none: "连续累计", reset_year: "按年重置",
+  rank_desc: "从高到低", rank_asc: "从低到高", competition: "并列跳号", dense: "并列不跳号", ordinal: "稳定唯一序号",
+  by_rank: "按名次（含同分）", by_rows: "严格限制行数（同分按对象键）",
   line: "折线图", bar: "柱状图", pie: "饼图", area: "面积图",
   default: "默认范围", all: "全部数据", any: "不限",
   missing: "统计缺失", exists: "统计有值", day: "按日", week: "按周", month: "按月",
@@ -156,6 +160,9 @@ function ResultView({ result }: { result: MetricPreviewResult }) {
     return <p role="alert" className="metric-error">试跑没有取得真实结果。{failureHint(result.error || data?._error)}</p>;
   }
   if (!data) return <p className="metric-result">试跑没有返回数据，请检查所选字段和统计范围。</p>;
+  if ((data.rankSeries || data.calendarSeries) && data.status !== "ok") {
+    return <p className="metric-result warn" role="status">{String(data.reason || data.scope || "没有可用的结果")}</p>;
+  }
   if (data.derived === true) return <p className="metric-result">该指标依赖完整分析，请运行报告查看结果。</p>;
   return <TrialResultView data={data} />;
 }
@@ -220,11 +227,17 @@ export default function MetricCreator({
   const idError = idProblem(id, used);
   const portable = moduleName === "aggregate";
   const projection = moduleName === "result_projection";
-  const inputs = projection && typeof draft.source_id === "string" && draft.source_id ? {source:draft.source_id} : undefined;
+  const movement = moduleName === "rank_movement";
+  const ranks = movement ? Object.entries(definitions).filter(([key, item]) => key !== id && item.module === "within_group_rank") : [];
+  const chosenRanks = ranks.map(([key]) => key);
+  const inputs: Record<string, string> | undefined = projection && typeof draft.source_id === "string" && draft.source_id ? {source:draft.source_id}
+    : movement && typeof draft.current_id === "string" && typeof draft.previous_id === "string" && draft.current_id !== draft.previous_id
+      && chosenRanks.includes(draft.current_id) && chosenRanks.includes(draft.previous_id)
+      ? {current:draft.current_id,previous:draft.previous_id} : undefined;
   const params = portable ? aggregateParams(poolFields, draft) : schema ? cleanParams(schema, draft) : {};
   const missing = schema?.params.filter((param) => requiredParam(param) && !(param.key in params)) ?? [];
   const paramErrors = schema?.params.filter((param) => paramProblem(param, draft[param.key])) ?? [];
-  const canTrial = !!schema && !busy && !missing.length && !paramErrors.length && (!projection || !!inputs);
+  const canTrial = !!schema && !busy && !missing.length && !paramErrors.length && (!(projection || movement) || !!inputs);
   const canSave = canTrial && !!id && !idError;
 
   const changeParams = (next: Draft) => {
@@ -421,6 +434,17 @@ export default function MetricCreator({
           {!advancedOpen && omittedParams.filter(p => p.formOmitChangesShape === true).map(p => (
             <p className="metric-note" key={p.key}>{String(p.formOmit)}</p>
           ))}
+          {movement && <fieldset className="measure-options">
+            <legend>绑定两期已保存的组内排名</legend>
+            {(["current_id", "previous_id"] as const).map(key => <label key={key}>
+              <span>{key === "current_id" ? "本期排名" : "上期排名"}</span>
+              <Select size="small" aria-label={key} value={draft[key] as string | undefined} allowClear showSearch style={{width:"100%"}} disabled={!!busy}
+                options={ranks.filter(([mid]) => mid !== draft[key === "current_id" ? "previous_id" : "current_id"])
+                  .map(([mid]) => ({ value: mid, label: mid }))}
+                onChange={value => changeParams({...draft,[key]:value})} />
+            </label>)}
+            {!ranks.length && <p className="metric-note">先分别保存两期的「按组排名」指标。</p>}
+          </fieldset>}
           {projection ? <ProjectionFields profile={profile} local={local} defs={definitions} modules={modules}
             ownerId={id} saved={draft} busy={!!busy} onChange={next=>changeParams(next)} /> : portable ? (
             <AggregateFields fields={poolFields} draft={draft} change={changeParams} disabled={!!busy} />

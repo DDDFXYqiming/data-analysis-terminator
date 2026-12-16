@@ -16,6 +16,8 @@ export const descriptions: Record<string, string> = {
   directional_contribution: "按两期分组汇总，区分正增、降幅与其余组",
   cumulative_contribution: "按完整非负贡献降序累计，查找首次覆盖目标的类别",
   rank_correlation: "同一行配对，使用平均秩衡量单调关系",
+  within_group_rank: "按组对比完整榜单，前 N 可含并列或严格限行",
+  rank_movement: "按稳定对象键对照两期，标出升降、入榜和离榜",
   calendar_series: "按业务时区补齐空期，分清无记录和未完结",
   calendar_comparison: "同组对齐环比同比，单独标出缺基期与零基数",
   calendar_accumulation: "连续或跨年重置，切换展示不改累计值",

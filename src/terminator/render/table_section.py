@@ -384,7 +384,7 @@ def _table(data: dict[str, Any], block: dict[str, Any], *, target: str = "markdo
         rows = filter_rows(rows, block["row_filter"])
     raw = block.get("columns", [])
     if isinstance(raw, list) and not raw:
-        labels = data.get("labels", {}) if data.get("calendarSeries") else {}
+        labels = data.get("labels", {}) if data.get("calendarSeries") or data.get("rankSeries") else {}
         columns = [{"key": k, "label": labels.get(k, k)} for k in _table_fields(rows)]
     else:
         columns = [c for c in raw if isinstance(c, dict) and isinstance(c.get("key"), str)
@@ -922,7 +922,7 @@ def _render_block_lines(
         lines.extend([text.strip(), ""])
         return
     if kind == "table":
-        if data.get("calendarSeries") and data.get("scope"):
+        if (data.get("calendarSeries") or data.get("rankSeries")) and data.get("scope"):
             lines.extend([_plain_mark(str(data["scope"]), markdown=True), ""])
         if data.get("groupCoverage"):
             from terminator.render.aggregate_coverage import aggregate_coverage
