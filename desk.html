@@ -1,0 +1,43 @@
+<!doctype html><meta charset=utf-8><title>DAT · 信息层级示意</title><style>body{margin:2% auto;width:96%;max-width:1450px;background:#eff0f5;color:#565780;font:15px system-ui}svg{width:100%;border-radius:12px}g{cursor:pointer}g:hover rect,g:focus rect{stroke:#565780}g:active{opacity:.6}@media(prefers-reduced-motion:no-preference){g rect{transition:stroke .15s}main{animation:enter .2s}@keyframes enter{from{opacity:.7}}}</style><p>仅演示交互，非生产视觉稿　·　试点顶栏数据、我的报告、编辑模板、消息 ⓘ、引用和更多。刷新复位。</p><main></main><script>let ai=true,edit=false,sel=2,data=0,ref=false,panel='';function draw(){
+let s='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 680" font-family="Microsoft YaHei, sans-serif" font-size="16" fill="#23263c">'
+const box=(x,y,w,h,c='#fff',r=9)=>s+='<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="'+r+'" fill="'+c+'"/>'
+const t=(x,y,a,size=16,c='#24273d',bold=400)=>s+='<text x="'+x+'" y="'+y+'" font-size="'+size+'" fill="'+c+'" font-weight="'+bold+'">'+a+'</text>'
+const p='#565780',l='#edeef6',g='#f6f7fa',m='#626980'
+function btn(x,y,w,a,k,b=g,c=p){s+='<g data-k="'+k+'" role="button" tabindex="0" aria-label="'+a+'">';box(x,y,w,36,b);t(x+12,y+24,a,15,c,500);s+='</g>'}
+box(0,0,1240,680,'#e4e6ef',0);box(0,0,1240,66);t(24,43,'DAT',26,p,700);btn(110,15,100,'我的报告','home');t(240,39,'编辑器     模块库',15);btn(655,15,172,['◫  示例 · 未取数  ﹀','◫  真实数据  ﹀','◫  真实 · 含示例  ﹀'][data],'data',l);t(849,39,'生成报告');btn(958,15,110,edit?'完成编辑':'编辑模板','edit');btn(1090,15,125,'◌  AI 对话','ai',l)
+box(0,68,233,612,g,0);box(234,68,625+(ai?0:381),612,'white',0)
+if(edit)t(18,105,'报告结构    ?      ＋ 新增章节',14)
+let y=edit?128:85
+box(12,y,210,40,'#e9ebf2');box(16,y+4,60,32);t(29,y+26,'正文      台账      数据结构',14)
+t(24,y+93,'⌄   一、经营概况',16,p,600)
+;['1.1 本期摘要','1.2 月度趋势','1.3 门店排行'].forEach((a,i)=>btn(16,y+117+i*48,201,(edit?'⠿  ':'　')+a,'s'+i,i==sel?l:g))
+t(26,645,'⚙   系统配置',14,m)
+t(278,125,'星屿咖啡    /    六月经营报告',15,m)
+t(278,177,['1.1 本期摘要','1.2 月度趋势','1.3 门店排行'][sel],29,'#191d30',700)
+t(278,249,'各门店订单量',19,p,600)
+;['星河路店','云栖店','湖畔店'].forEach((a,i)=>{let y=300+i*53;t(278,y,a);box(386,y-13,300-i*63,14,i? '#a9afc9':p,4);t(726,y,[420,332,244][i]+' 单')})
+t(278,498,'本月合计',18,p,600);t(278,550,'996 单',29)
+if(data==2)t(660,500,'示例 · 重新取数',15,'#965000')
+if(ai){
+box(860,68,380,612,'#fff',0)
+btn(1105,80,48,'•••','more');btn(1165,80,46,'×','ai')
+if(edit)t(883,105,'属性    /    对话',15,p)
+box(945,151,265,58,l);t(962,186,'本月哪个门店订单最多？')
+btn(885,235,268,'星河路店，共 420 单。','info','#fff','#23263c');btn(1160,235,42,'ⓘ','info')
+if(panel=='info'){box(888,286,321,106,g);t(904,316,'发送时引用  ·  1.3 门店排行',14);t(904,344,'只读查询   /   未修改报告',14);t(904,372,'示例模型   ·   思考关闭',14,m)}
+box(881,516,338,144,'#e5e7f1',16);box(882,517,336,142,'#fff',15)
+t(899,555,'询问这份报告…',16,m)
+btn(895,605,143,ref?'↗  门店排行  ×':'⌖  引用','ref',ref?l:g);btn(1051,605,85,'模型  ﹀','model');btn(1154,605,49,'↑','send',p,'white')
+if(panel=='ref'){box(891,406,300,104,g);t(905,436,'自动跟随当前选区',14);btn(904,452,240,'固定引用 · 门店排行','pin',l)}
+if(panel=='more'){box(1002,124,180,66,g);btn(1013,139,154,'清空对话…','clear')}
+if(panel=='clear')btn(934,135,255,'确认前保留对话 · 取消','back',l)
+if(panel=='model')btn(949,459,234,'思考关闭 · 返回','back',l)
+if(panel=='send')t(900,489,'交互示意 · 不发送真实消息',14,m)
+}
+if(panel=='data'){box(637,61,222,116,g);btn(650,72,192,'获取真实数据','real',l);btn(650,120,192,'模拟局部回退','mixed')}
+if(panel=='home'||panel=='design'){box(0,68,1240,612,g,0);t(165,180,panel=='home'?'我的报告':'设计新报告',32,p,700);btn(165,235,260,panel=='home'?'＋ 新建 · AI 设计新报告':'返回我的报告',panel=='home'?'design':'home',l);btn(165,306,260,'打开星屿咖啡六月报告','back')}
+return s+'</svg>'}
+function show(){document.querySelector('main').innerHTML=draw()}show()
+onclick=e=>{let k=e.target.closest('g')?.dataset.k||'back';let old=panel;panel=''
+if(k=='ai')ai=!ai;else if(k=='edit')edit=!edit;else if(k=='real'||k=='mixed')data=k=='real'?1:2;else if(/^s[012]$/.test(k))sel=Number(k[1]);else if(k=='pin'||(k=='ref'&&ref))ref=!ref;else if(k!=old&&k!='back')panel=k;show()}
+onkeydown=e=>{if(e.key=='Escape'){panel='';show()}if(e.key=='Enter')e.target.dispatchEvent(new MouseEvent('click',{bubbles:true}))}</script>
