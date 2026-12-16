@@ -22,6 +22,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/report-reviews/{key}/decisions/{index}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Decide */
+        put: operations["decide_api_report_reviews__key__decisions__index__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/report-reviews/{key}/materials/{digest}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Move Material */
+        put: operations["move_material_api_report_reviews__key__materials__digest__put"];
+        post?: never;
+        /** Remove Material */
+        delete: operations["remove_material_api_report_reviews__key__materials__digest__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/report-reviews/{key}/periods": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Pair Report */
+        put: operations["pair_report_api_report_reviews__key__periods_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/report-reviews/{key}": {
         parameters: {
             query?: never;
@@ -1178,6 +1230,107 @@ export interface components {
             /** Identity Fields */
             identity_fields?: string[];
         };
+        /** SavedDecision */
+        SavedDecision: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "confirmed" | "skipped" | "pending";
+            /**
+             * Month
+             * @default
+             */
+            month: string;
+            /**
+             * Basis
+             * @default
+             */
+            basis: string;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+            /**
+             * Stale
+             * @default false
+             */
+            stale: boolean;
+        };
+        /** DecisionEdit */
+        DecisionEdit: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "confirmed" | "pending" | "skipped";
+            /**
+             * Month
+             * @default
+             */
+            month: string;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+            /** Revision */
+            revision: number;
+        };
+        /** PeriodReport */
+        PeriodReport: {
+            /** Month */
+            month: string;
+            /** Key */
+            key: string;
+            /** Scope */
+            scope?: string | null;
+        };
+        /** PeriodMaterial */
+        PeriodMaterial: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Month */
+            month: string;
+            /** Tables */
+            tables: components["schemas"]["EvidenceTable"][];
+        };
+        /** PairedReport */
+        PairedReport: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Digest */
+            digest: string;
+            /** Created */
+            created: string;
+            /** Suggested Months */
+            suggested_months: string[];
+        };
+        /** EvidenceTable */
+        EvidenceTable: {
+            /** Name */
+            name: string;
+            /** Rows */
+            rows: number;
+            /** Columns */
+            columns: string[];
+            /** Months */
+            months: string[];
+            /** Undated */
+            undated: number;
+            /** Signature */
+            signature: string;
+        };
+        /** Body_move_material_api_report_reviews__key__materials__digest__put */
+        Body_move_material_api_report_reviews__key__materials__digest__put: {
+            /** Month */
+            month: string;
+        };
         /** AnalysisSpec */
         AnalysisSpec: {
             /**
@@ -1333,6 +1486,11 @@ export interface components {
              * Format: binary
              */
             material: string;
+            /**
+             * Month
+             * @default
+             */
+            month: string;
         };
         /** Body_write_auxiliary_api_profiles__name__linked_sources_auxiliary_post */
         Body_write_auxiliary_api_profiles__name__linked_sources_auxiliary_post: {
@@ -2542,6 +2700,42 @@ export interface components {
             confirmed: number[];
             /** Materials */
             materials: string[];
+            /**
+             * Evidence
+             * @default []
+             */
+            evidence: components["schemas"]["PeriodMaterial"][];
+            /**
+             * Periods
+             * @default {}
+             */
+            periods: {
+                [key: string]: components["schemas"]["PairedReport"];
+            };
+            /**
+             * Suggested Months
+             * @default []
+             */
+            suggested_months: string[];
+            /**
+             * Revision
+             * @default 0
+             */
+            revision: number;
+            /**
+             * Decisions
+             * @default {}
+             */
+            decisions: {
+                [key: string]: components["schemas"]["SavedDecision"];
+            };
+            /**
+             * Scopes
+             * @default {}
+             */
+            scopes: {
+                [key: string]: string;
+            };
         };
         /** ReportRunRequest */
         ReportRunRequest: {
@@ -2932,6 +3126,145 @@ export interface operations {
             };
         };
     };
+    decide_api_report_reviews__key__decisions__index__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+                index: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecisionEdit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportReview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_material_api_report_reviews__key__materials__digest__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+                digest: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportReview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    move_material_api_report_reviews__key__materials__digest__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+                digest: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/x-www-form-urlencoded": components["schemas"]["Body_move_material_api_report_reviews__key__materials__digest__put"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportReview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    pair_report_api_report_reviews__key__periods_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PeriodReport"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportReview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     recognize_api_report_reviews_post: {
         parameters: {
             query?: never;
@@ -3034,7 +3367,9 @@ export interface operations {
     confirm_api_report_reviews__key__confirmed_put: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "if-match"?: string | null;
+            };
             path: {
                 key: string;
             };

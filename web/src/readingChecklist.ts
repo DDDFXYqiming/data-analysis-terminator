@@ -3,7 +3,7 @@ import type { components } from "./api-types.gen";
 type Block = components["schemas"]["ReadingBlock"];
 
 // Each row is a location inside one immutable source, not a search for its heading text.
-export function readingChecklist(blocks: Block[], confirmed: number[]) {
+export function readingChecklist(blocks: Block[], confirmed: number[], decisions: components["schemas"]["ReportReview"]["decisions"] = {}) {
   const done = new Set(confirmed);
   let headings = 0, agreed = 0, pictures = 0, tables = 0;
   const path: string[] = [];
@@ -25,7 +25,7 @@ export function readingChecklist(blocks: Block[], confirmed: number[]) {
       b.level ? "下一期还需要这个小节吗？" : "这段内容下期需要更新吗？"
     );
     return {index, question, context, label: b.level ? b.text : b.kind + " · " + b.text.slice(0,36),
-      state: b.note ? "需处理" : done.has(index) ? "已确认" : "待确认"};
+      state: b.note ? "需处理" : decisions[index]?.stale ? "待复核" : done.has(index) ? "已确认" : decisions[index]?.status==="skipped" ? "暂时跳过" : "待确认"};
   });
   return {items, headings, agreed, pictures, tables};
 }

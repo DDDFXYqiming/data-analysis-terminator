@@ -82,14 +82,14 @@ def test_review_independent_immutable_sources_and_confirmation(api, tmp_path):
     latest, first = api.get(path).json()
     assert latest["digest"] != first["digest"]
     key = path + "/" + first["id"]
-    assert api.put(key + "/confirmed", json=[1]).status_code == 422
-    assert api.put(key + "/confirmed", json=[0]).status_code == 200
+    assert api.put(key + "/confirmed", json=[1], headers={"If-Match": "0"}).status_code == 422
+    assert api.put(key + "/confirmed", json=[0], headers={"If-Match": "0"}).status_code == 200
     assert api.get(key).json()["confirmed"] == [0]
     assert api.get(path + "/" + latest["id"]).json()["confirmed"] == []
     assert api.post(key + "/materials", files={"material": ("June.csv", b"x\n3")}).status_code == 200
     assert len(api.get(key).json()["materials"]) == 1
     assert not api.get(path + "/" + latest["id"]).json()["materials"]
-    assert api.put(key + "/confirmed", json=[]).json()["confirmed"] == []
+    assert api.put(key + "/confirmed", json=[], headers={"If-Match": "2"}).json()["confirmed"] == []
     with sqlite3.connect(tmp_path / "reviews.sqlite3") as db:
         assert (
             db.execute("SELECT original FROM reviews WHERE id=?", (first["id"],)).fetchone()[0]
@@ -104,3 +104,76 @@ def test_review_independent_immutable_sources_and_confirmation(api, tmp_path):
 def test_rejected_source_does_not_create_draft(api, name, data):
     assert api.post("/api/report-reviews", files={"report": (name, data)}).status_code == 422
     assert api.get("/api/report-reviews").json() == []
+
+
+def test_periods_are_isolated_and_moves_retain_originals(api, tmp_path):
+    path = "/api/report-reviews"
+    june = b"# 2026-06 Orders"
+    may = b"# 2026-05 Orders"
+    june_id = api.post(path, files={"report": ("June.md", june)}).json()["id"]
+    may_id = api.post(path, files={"report": ("May.md", may)}).json()["id"]
+    path += "/" + june_id
+    for month, key in (("2026-05", may_id), ("2026-06", june_id)):
+        assert api.put(path + "/periods", json={"month": month, "key": key}).status_code == 200
+    result = api.get(path).json()
+    assert result["suggested_months"] == ["2026-06"]
+    assert result["periods"]["2026-05"]["suggested_months"] == ["2026-05"]
+    raw = b"order_date,amount\n2026-06-15,9\n"
+
+    def add(name, body):
+        return api.post(path + "/materials", files={"material": (name, body)}, data={"month": "2026-05"})
+
+    added = add("Wrong.csv", raw).json()["evidence"][0]
+    assert added["month"] == "2026-05" and added["tables"][0]["months"] == ["2026-06"]
+    assert add("Duplicate.csv", raw).status_code == 409
+    assert add("Broken.xlsx", b"bad").status_code == 422
+    endpoint = path + "/materials/" + added["id"]
+    assert api.put(endpoint, data={"month": "2026-06"}).json()["evidence"][0]["month"] == "2026-06"
+    assert api.delete(endpoint).json()["evidence"] == []
+    with sqlite3.connect(tmp_path / "reviews.sqlite3") as db:
+        assert db.execute("SELECT original FROM reviews WHERE id=?", (june_id,)).fetchone()[0] == june
+        assert db.execute("SELECT original FROM reviews WHERE id=?", (may_id,)).fetchone()[0] == may
+
+
+def test_period_archive_reads_each_partition_and_detects_ambiguous_rows():
+    import zipfile
+
+    from terminator.report_materials import inspect_material
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("first.csv", "order_date,n\n2026-05-15,1\n")
+        z.writestr("second.csv", "order_date,n\n2026-06-15,2\n,3\n")
+    a, b = inspect_material("June.zip", buf.getvalue())
+    assert (a.rows, a.months, a.undated) == (1, ["2026-05"], 0)
+    assert (b.rows, b.months, b.undated) == (2, ["2026-06"], 1)
+    assert a.signature != b.signature
+
+
+def test_decision_revision_scope_and_unrelated_note(api):
+    raw = b"# 2026-06 ratios\n## rankings\n## note"
+    base = "/api/report-reviews"
+    key = api.post(base, files={"report": ("June.md", raw)}).json()["id"]
+    url = base + "/" + key
+    month = {"month": "2026-06", "key": key}
+    api.put(url + "/periods", json=month)
+
+    def save(i, status, v, scope="", text=""):
+        return api.put(
+            f"{url}/decisions/{i}", json={"status": status, "revision": v, "month": scope, "note": text}
+        )
+
+    assert save(0, "confirmed", 1, "2026-06", "ratio").status_code == 200
+    assert save(1, "skipped", 2).status_code == 200
+    assert save(2, "confirmed", 3, text="business note").json()["confirmed"] == [0, 2]
+    assert save(0, "pending", 2).status_code == 409
+    after = api.put(url + "/periods", json={**month, "scope": "valid orders only"}).json()
+    assert after["confirmed"] == [2]
+    assert after["decisions"]["0"]["stale"]
+    assert after["decisions"]["1"]["status"] == "skipped"
+    assert after["decisions"]["2"]["note"] == "business note"
+    assert (
+        api.put(url + "/confirmed", json=[0], headers={"If-Match": str(after["revision"])}).status_code == 409
+    )
+    assert save(2, "pending", after["revision"], text="retain after undo").json()["confirmed"] == []
+    assert api.get(url).json()["decisions"]["2"]["note"] == "retain after undo"
