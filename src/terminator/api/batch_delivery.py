@@ -11,13 +11,14 @@ import time
 import duckdb
 from contextlib import closing, contextmanager, ExitStack
 from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 from html import escape
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse, Response
 from zipfile import ZIP_STORED, ZipFile
 from pydantic import BaseModel, ConfigDict, Field
@@ -622,16 +623,17 @@ def batch_router(profiles: Path, output: Path):
                              "blocks":[{"id":b["id"]} for b in e["blocks"]]}
                     for e in draft.plan if e["id"] not in revoked}
             manifest=dict(batch=body.token,version=active.version,period=draft.period,basis=draft.basis,
+                          createdAt=datetime.now(timezone.utc).isoformat(),selection=draft.selection.model_dump(),
                           entries=lines,files=files,access=access,authorized=draft.authorized,stamp=draft.config)
             (folder/"manifest.json").write_text(json.dumps(manifest,ensure_ascii=False),encoding="utf-8")
         except Exception:
             from shutil import rmtree
             rmtree(folder)
             raise
-        return {k:v for k,v in manifest.items() if k not in {"stamp","access","authorized"}}
+        return {k:v for k,v in manifest.items() if k not in {"stamp","access","authorized","selection"}}
 
-    def read_manifest(name, batch):
-        target,cfg,defined=load(name)
+    def read_manifest(name, batch, profile=None):
+        target,cfg,defined=profile if profile is not None else load(name)
         if defined is None or not _BATCH.fullmatch(batch):
             raise HTTPException(404,"批量文件不存在")
         folder=output/name/batch
@@ -674,6 +676,83 @@ def batch_router(profiles: Path, output: Path):
 
     no_store={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
               "Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; sandbox"}
+
+    def history_record(name,batch,profile=None):
+        _,cfg,defined,folder,raw=read_manifest(name,batch,profile)
+        proof=raw.get("access",{})
+        complete=bool(proof)
+        visible_ids=set()
+        permitted_ids=set()
+        for identity,access in proof.items():
+            seal=raw["authorized"].get(identity)
+            if seal and signature(cfg,defined,access,_lineage,_scope)==seal:
+                permitted_ids.add(identity)
+        if proof:
+            visible_ids=set(permitted_ids)
+            complete=(len(raw["entries"])==len(permitted_ids))
+        files=[]
+        for f in raw["files"]:
+            if (f["entryId"] in permitted_ids if proof else permitted(cfg,defined,raw,f)):
+                visible_ids.add(f["entryId"])
+                f={**f,"available":stored_path(folder,f) is not None}
+                files.append(f)
+        if not visible_ids:
+            raise HTTPException(404,"当前无权查看此批次，或不存在获准的交付项")
+        entities=[]
+        for row in raw["entries"]:
+            if row["id"] not in visible_ids:
+                continue
+            items=[f for f in files if f["entryId"]==row["id"]]
+            if any(not f["available"] for f in items):
+                row={**row,"status":"missing","reason":"原成品缺失，不会补算或使用后续批次的文件"}
+            entities.append(row)
+        return dict(batch=batch,version=raw["version"],period=raw["period"],
+                    createdAt=raw.get("createdAt") or datetime.fromtimestamp(folder.stat().st_mtime,timezone.utc).isoformat(),
+                    entries=entities,files=files,
+                    basis=raw.get("basis",{}) if complete else {},
+                    selection=raw.get("selection") if complete else None,
+                    limited=not complete)
+
+    @router.get("/{name}/history")
+    def history(name: str,period: str="",organization: str="",
+                offset: int=Query(0,ge=0),limit: int=Query(20,ge=1,le=50)):
+        profile=load(name)
+        _,_,defined=profile
+        folder=output/name
+        if defined is None or not folder.is_dir() or folder.resolve()!=folder.absolute():
+            return {"items":[],"more":False}
+        if organization and organization not in defined["allowed"]:
+            raise HTTPException(404,"找不到获准的组织")
+        paths=[]
+        for child in folder.iterdir():
+            manifest=child/"manifest.json"
+            if _BATCH.fullmatch(child.name) and manifest.is_file() and manifest.resolve()==manifest.absolute():
+                try:
+                    paths.append((manifest.stat().st_mtime_ns,child.name))
+                except FileNotFoundError:
+                    continue
+        items=[]
+        for _,batch in sorted(paths,reverse=True):
+            try:
+                result=history_record(name,batch,profile)
+            except HTTPException as exc:
+                if exc.status_code in {404,503}:
+                    continue
+                raise
+            visible=[e for e in result["entries"] if not organization or organization in _lineage(defined["org"],e["objectId"])]
+            if not visible or period.strip() not in result["period"]:
+                continue
+            versions={e["id"] for e in visible}
+            items.append(dict(batch=batch,period=result["period"],version=result["version"],createdAt=result["createdAt"],
+                              count=len(visible),files=sum(f["available"] for f in result["files"] if f["entryId"] in versions),
+                              limited=result["limited"]))
+            if len(items)>offset+limit:
+                break
+        return {"items":items[offset:offset+limit],"more":len(items)>offset+limit}
+
+    @router.get("/{name}/history/{batch}")
+    def history_detail(name: str,batch: str):
+        return history_record(name,batch)
 
     @router.get("/{name}/{batch}/files/{file}")
     def download(name: str,batch: str,file: str,view: bool=False):

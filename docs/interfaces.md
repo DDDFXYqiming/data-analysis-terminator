@@ -192,3 +192,5 @@ recipients:
 
 批量正式成品：`GET /api/batch-reports/{name}/{batch}/files/{file}` 逐次核对当前授权与批次文件，`?view=true` 读取同一份成品的格式视图（Excel 仅展示可见工作表前 40 行）；文件缺失不回退到别批同名文件。
 批量打包：`GET /api/batch-reports/{name}/{batch}/package?organization=…` 返回含未纳入项的文件清单；向相同路径 POST 预览令牌与组织生成 ZIP。按清单打包并二次核对访问，最多 64 MiB，不留压缩包副本、不发送。
+
+批次历史：`GET /api/batch-reports/{name}/history` 支持按期间、组织筛选和分页，`GET /api/batch-reports/{name}/history/{batch}` 读取指定结果及当批数据版本和规则；按当前权限筛选，缺失文件不补算，授权不完整时不返回早期完整规则与计划。新建批次必须重新核对范围和规则。
