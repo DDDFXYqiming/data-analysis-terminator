@@ -1,5 +1,5 @@
 import { useReducer } from "react";
-import type { Block } from "./types";
+import type { Block, ReportPreview } from "./types";
 
 export type Panel = "picker" | "inspector" | "inspector-empty" | "chat";
 interface State {
@@ -96,4 +96,22 @@ export function patchBlock(block: Block, patch: Partial<Block>): Block {
   const updated = { ...block, ...patch };
   ids.set(updated, blockId(block));
   return updated;
+}
+
+export function keepBlockIds(previous: ReportPreview | null, fresh: ReportPreview) {
+  if (!previous || previous.profile !== fresh.profile) return;
+  const old = new Map(previous.chapters.flatMap(c => c.sections.map(s => [s.id, s.blocks] as const)));
+  for (const chapter of fresh.chapters) {
+    for (const section of chapter.sections) {
+      const blocks = old.get(section.id);
+      if (!blocks || blocks.length !== section.blocks.length) continue;
+      section.blocks.forEach((block, i) => {
+        const prior = blocks[i];
+        if (block.metric === prior.metric && block.type === prior.type &&
+            JSON.stringify(block.config) === JSON.stringify(prior.config)) {
+          ids.set(block, blockId(prior));
+        }
+      });
+    }
+  }
 }

@@ -6,6 +6,7 @@ import { aliasOf } from "./catalogInfo";
 import { chartAvailability, chartShapeOf, chartShapes } from "./chartCapabilities";
 import { descriptions } from "./components/blockChoices";
 import { storeDesign } from "./planDraft";
+import ReportSheet from "./components/ReportSheet";
 import RunProgress from "./components/RunProgress";
 import { useReportRun } from "./useReportRun";
 import { classifyRunError } from "./runError";
@@ -17,7 +18,8 @@ import type { ScopeItem } from "./chat/ReferencePicker";
 import PaneSplitter from "./components/PaneSplitter";
 import { RightPanelEmpty } from "./components/RightPanel";
 import { paneLayout } from "./paneLayout";
-import { switchTemplateMode } from "./switchTemplateMode";
+import { switchPane, switchTemplateMode } from "./switchTemplateMode";
+import { reducedMotion, useWorkspaceMotion } from "./motion";
 import { usePaneWidth } from "./usePaneWidth";
 import type { RightPanelTab } from "./components/RightPanel";
 import { useCanvas } from "./useCanvas";
@@ -144,7 +146,7 @@ function App() {
   const dataButton = useRef<HTMLButtonElement | HTMLAnchorElement>(null);
   const chatButton = useRef<HTMLButtonElement | HTMLAnchorElement>(null);
   const closeChat = () => {
-    closePanel();
+    hidePane();
     chatButton.current?.focus({ preventScroll: true });
   };
   const run = useReportRun(profile);
@@ -208,11 +210,8 @@ function App() {
 
   const layout = paneLayout({ view, editorTab, rightPane, manual, hasSection: Boolean(activeSec) });
   const { bodyView } = layout;
-  /**
-   * 接受 AI 改动后高亮的那一块（issue #9）。值是「落点的 sectionId:idx」，
-   * 约 1.6 秒后自动清掉 —— 高亮是「刚才改了这里」的指路牌，不是选中态。
-   */
-  const [locateFlash, setLocateFlash] = useState<string | null>(null);
+  useWorkspaceMotion(scrollRef, home, profile, view === "catalog" ? view : editorTab, activeSection, loading);
+  const [saveReceipt, setSaveReceipt] = useState(0);
   const [editing, setEditing] = useState<string | null>(null);
   const [ledgerDraft, setLedgerDraft] = useState(cleanDraft);
   const [fieldDraft, setFieldDraft] = useState(cleanDraft);
@@ -325,6 +324,7 @@ function App() {
         }
         saved.push(tabNames[key]);
       }
+      setSaveReceipt(value => value + 1);
       if (andRun && live()) {
         setCheckAttempt(n => n + 1);
         message.info("已保存。请核对保存后的实际配置，再确认运行。");
@@ -391,44 +391,54 @@ function App() {
     return () => window.removeEventListener("beforeunload", warn);
   }, [warnOnExit]);
 
-  /*
-   * 接受 AI 改动后把用户带到改动的落脚点（issue #9）。
-   *
-   * 顺序：切小节 → 等 React 把新小节画出来 → 滚到那一块 → 短暂高亮。
-   * 「等」用的是 requestAnimationFrame 而不是 setTimeout(0)：要的是
-   * DOM 已经提交之后的那一帧。高亮 1.6 秒后自己淡掉，不需要用户点。
-   */
-  useEffect(() => {
-    const sig = locateSignal;
-    if (!sig) return;
-    const { sectionId, blockIndex } = sig.target;
-    if (sectionId && sectionId !== activeSection) {
-      dispatch({ type: "section", id: sectionId });
-    }
-    let raf = 0;
+  React.useLayoutEffect(() => {
+    if (!locateSignal || home || profile !== source.currentProfile.current) return;
+    const { target, reverse } = locateSignal;
+    const found = flatSections.some(({ section }) => section.id === target.sectionId);
+    const sectionId = found ? target.sectionId : activeSec ? activeSection : flatSections[0]?.section.id;
+    if (found) setEditorTab("body");
+    if (sectionId && sectionId !== activeSection) dispatch({ type: "section", id: sectionId });
     let timer = 0;
-    raf = requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        const root = scrollRef.current;
-        if (!root) return;
-        const cards = root.querySelectorAll<HTMLElement>(".report-sheet .block-card");
-        const card = blockIndex != null ? cards[blockIndex] : null;
-        const anchor: HTMLElement | null =
-          card ?? root.querySelector<HTMLElement>(".canvas-head");
-        anchor?.scrollIntoView({ behavior: "smooth", block: "center" });
-        if (card) {
-          const key = `${sectionId ?? ""}:${blockIndex}`;
-          setLocateFlash(key);
-          timer = window.setTimeout(() => setLocateFlash((cur) => (cur === key ? null : cur)), 1600);
-        }
-      });
+    let locateFlash: HTMLElement | null = null;
+    const frame = requestAnimationFrame(() => {
+      const root = scrollRef.current;
+      const body = root?.closest(".app-body");
+      if (!root || !body || profile !== source.currentProfile.current) return;
+      if (found) {
+        if (root.querySelector<HTMLElement>(".canvas-zoom")?.dataset.section !== sectionId) return;
+        const card = target.blockId && root.querySelector<HTMLElement>(
+          `.report-sheet .block-card[data-sort-id="${CSS.escape(target.blockId)}"]`,
+        );
+        locateFlash = card && target.title ? card.querySelector<HTMLElement>(".block-subtitle") ?? card
+          : card || root.querySelector<HTMLElement>(".canvas-title");
+      } else {
+        const chapter = target.chapterId && body.querySelector<HTMLElement>(
+          `.outline-chapter-title[data-chapter="${CSS.escape(target.chapterId)}"]`,
+        );
+        locateFlash = (chapter && chapter.querySelector<HTMLElement>(".outline-title-text"))
+          || body.querySelector<HTMLElement>(".outline-head");
+      }
+      if (!locateFlash) return;
+      const box = locateFlash.getBoundingClientRect();
+      const viewport = locateFlash.closest(".outline-scroll, .pane-center")?.getBoundingClientRect();
+      if (viewport && (box.top < viewport.top || Math.min(box.bottom, box.top + 72) > viewport.bottom)) {
+        locateFlash.scrollIntoView({ behavior: reducedMotion() ? "instant" : "smooth", block: "nearest" });
+      }
+      locateFlash.dataset.aiDirection = reverse ? "undo" : "apply";
+      locateFlash.classList.add("locate-flash");
+      timer = window.setTimeout(clear, 1600);
     });
+    function clear() {
+      if (locateFlash) {
+        locateFlash.classList.remove("locate-flash");
+        delete locateFlash.dataset.aiDirection;
+      }
+    }
     return () => {
-      cancelAnimationFrame(raf);
+      cancelAnimationFrame(frame);
       window.clearTimeout(timer);
+      clear();
     };
-    // activeSection 不在依赖里：这个 effect 只该被「新的接受信号」触发。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [locateSignal]);
 
   const route = (name: string) => {
@@ -515,6 +525,10 @@ function App() {
   const renameInFlight = useRef(false);
 
   const paneWidth = usePaneWidth(layout.expanded);
+  const showPane = (name: string) => {
+    if (layout.right !== name) switchPane(paneWidth.canSideBySide, () => onRightTabChange(name));
+  };
+  const hidePane = () => switchPane(paneWidth.canSideBySide, closePanel);
 
   /*
    * #71：右栏常驻标签只留「属性 / 对话」。原来还有第三个「添加块」——
@@ -633,7 +647,9 @@ function App() {
   const focusBlock = (index: number) => {
     if (!activeSec || (designing && designChat.busy) || (!manual && window.getSelection()?.isCollapsed === false)) return;
     setReference("auto");
-    selectBlock(activeSec.section.id, index);
+    const select = () => selectBlock(activeSec.section.id, index);
+    if (manual && !layout.expanded) switchPane(paneWidth.canSideBySide, select);
+    else select();
   };
   const quoteCatalog = (value: string, starter?: string) => {
     if (designing && designChat.busy) return;
@@ -1188,7 +1204,7 @@ function App() {
                 </Button>
               </Tooltip>
             ) : (
-              <span className="save-state is-saved" role="status" title={saveTitle}>
+              <span key={saveReceipt} className={`save-state is-saved${saveReceipt ? " is-confirmed" : ""}`} role="status" title={saveTitle}>
                 <CheckOutlined /> 已保存
               </span>
             ))}
@@ -1200,7 +1216,7 @@ function App() {
               <Button ref={chatButton} className={`toolbar-btn chat-switch${layout.right === "chat" ? " is-active" : ""}`} size="small"
                 aria-expanded={layout.right === "chat"} icon={<MessageOutlined />}
                 onKeyDown={e => { if (e.key === "Escape" && layout.right === "chat") closeChat(); }}
-                onClick={() => layout.right === "chat" ? closeChat() : onRightTabChange("chat")}>
+                onClick={() => layout.right === "chat" ? closeChat() : showPane("chat")}>
                 AI 对话{chatBusy && <span className="chat-busy-dot" aria-hidden="true" />}
               </Button>
             </>}
@@ -1262,7 +1278,7 @@ function App() {
           onSelect={(id) => {
             setEditorTab("body");
             dispatch({ type: "section", id });
-            scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+            scrollRef.current?.scrollTo({ top: 0, behavior: id === activeSection && !reducedMotion() ? "smooth" : "instant" });
           }}
           countBlocks={sec => blocksOf(sec).length}
           editing={editing}
@@ -1293,7 +1309,7 @@ function App() {
           {layout.right !== "chat" && !chatBusy && chat.messages[chat.messages.length - 1]?.status === "stopped" && (
             <div className="plan-banner" role="status">
               <b>有未完成的对话任务</b>
-              <Button size="small" onClick={() => onRightTabChange("chat")}>查看并继续</Button>
+              <Button size="small" onClick={() => showPane("chat")}>查看并继续</Button>
             </div>
           )}
           {!profile && !loading && !planReview && (
@@ -1439,16 +1455,16 @@ function App() {
               {!chapters.length ? <>
                 <strong>这份报告还没有章节</strong>
                 {manual ? <Button type="primary" onClick={startChapter}>建立第一章</Button>
-                : <Button onClick={() => onRightTabChange("chat")}>让 AI 规划章节</Button>}
+                : <Button onClick={() => showPane("chat")}>让 AI 规划章节</Button>}
               </> : !flatSections.length ? <>
                 <strong>已有章节，下一步请添加小节</strong>
                 {manual ? <Button type="primary" onClick={() => startSection(chapters[0].id)}>在「{chapters[0].title}」添加小节</Button>
-                : <Button onClick={() => onRightTabChange("chat")}>让 AI 添加小节</Button>}
+                : <Button onClick={() => showPane("chat")}>让 AI 添加小节</Button>}
               </> : <Button onClick={() => dispatch({ type: "section", id: flatSections[0].section.id })}>打开第一个小节</Button>}
             </div>
           ) : (
             <div
-              className="canvas-zoom"
+              className="canvas-zoom" data-section={activeSec.section.id}
               style={
                 {
                   zoom: effectiveZoom,
@@ -1493,21 +1509,21 @@ function App() {
                       icon={<PlusOutlined />}
                       aria-label="在本节添加块"
                       title="在本节添加块"
-                      onClick={() => onRightTabChange("picker")}
+                      onClick={() => showPane("picker")}
                     />
                   )}
                 </div>
               </header>
 
               {/* 报告纸：块之间用发丝线连成一页纸，不是各自浮起来的卡 */}
-              <div className="report-sheet">
+              <ReportSheet key={activeSec.section.id} blocks={blocksOf(activeSec.section)}
+                updated={refreshFeedback === "updated" ? lastRealSuccessAt : null}>
               <SortableList disabled={!manual} key={activeSec.section.id} ids={blocksOf(activeSec.section).map(blockId)}
                 onMove={moveBlockTo} onArrange={groupBlocks}>
               {blocksOf(activeSec.section).map((block, idx) => {
                 const isSel =
                   selected?.sectionId === activeSec.section.id &&
                   selected.idx === idx;
-                const isFlash = locateFlash === `${activeSec.section.id}:${idx}`;
                 const availability = block.type === "chart" || block.type === "table" ? chartAvailability(block) : null;
                 const currentShape = block.type === "chart" ? chartShapeOf(block) : null;
                 const shapeItems = availability ? [
@@ -1531,7 +1547,7 @@ function App() {
                       key={blockId(block)}
                       id={blockId(block)}
                       zoom={effectiveZoom}
-                      className={"block-card" + (isSel ? " selected" : "") + (isFlash ? " locate-flash" : "")}
+                      className={"block-card" + (isSel ? " selected" : "")}
                       onClick={() => focusBlock(idx)}
                     >
                       {/* #87：元信息一行灰字（类型 · 来源），标题独占下方 block-subtitle */}
@@ -1586,21 +1602,21 @@ function App() {
                 );
               })}
               </SortableList>
-              </div>
+              </ReportSheet>
 
               {!blocksOf(activeSec.section).length ? (
                 <div className="empty-section">
                   <strong>这个小节还没有内容</strong>
                   {manual ? <>
                 <p>从现有指标中选择表格、图表或摘要，也可以先新建指标。</p>
-                  <Button type="primary" className="add-btn" onClick={() => onRightTabChange("picker")}>添加第一个块</Button>
-                </> : <Button onClick={() => onRightTabChange("chat")}>让 AI 补充内容</Button>}
+                  <Button type="primary" className="add-btn" onClick={() => showPane("picker")}>添加第一个块</Button>
+                </> : <Button onClick={() => showPane("chat")}>让 AI 补充内容</Button>}
                 </div>
               ) : manual && <div className="add-block-row">
                 <span className="line" />
                 <button
                   className="add-btn"
-                  onClick={() => dispatch({ type: "panel", panel: "picker" })}
+                  onClick={() => showPane("picker")}
                 >
                   + 添加块
                 </button>
@@ -1688,14 +1704,14 @@ function App() {
         {layout.right === "picker" && activeSec && (
           <BlockPicker key={profile} section={activeSec.section.title}
             onCreate={() => openCreator()}
-            rightTabs={rightTabs} onRightTabChange={onRightTabChange}
+            rightTabs={rightTabs} onRightTabChange={showPane}
             metrics={profileMetrics} modules={modules} definitions={metricDefs}
             blocks={flatSections.flatMap(({ section }) => blocksOf(section))}
             onAdd={(block) => addBlock(activeSec.section.id, block)}
             onClose={() => {
               /* #72：点 × 就是关闭右栏——不能因为选中过块就切回属性页，那样要点两次才能关。
                  与其他面板的 closePanel 同一口径。 */
-              dispatch({ type: "panel", panel: "inspector-empty" });
+              hidePane();
               scrollRef.current?.querySelector<HTMLButtonElement>(".add-btn")?.focus({ preventScroll: true });
             }} />
         )}
@@ -1759,7 +1775,7 @@ function App() {
               onClose={closeChat}
               rightTabs={rightTabs}
               rightActiveTab={rightActiveTab}
-              onRightTabChange={onRightTabChange}
+              onRightTabChange={showPane}
             />
           </ErrorBoundary>
         )}
@@ -1780,7 +1796,7 @@ function App() {
               onSelectBlock={(index) => activeSec && selectBlock(activeSec.section.id, index)}
               onUpdate={updateBlock}
               onDelete={() => deleteBlock()}
-              onClose={closePanel}
+              onClose={hidePane}
               onPreviewMetric={handlePreviewMetric}
               trialBusy={trialBusy}
               theme={preview?.theme}
@@ -1794,12 +1810,12 @@ function App() {
               ) : null}
               rightTabs={rightTabs}
               rightActiveTab={rightActiveTab}
-              onRightTabChange={onRightTabChange}
+              onRightTabChange={showPane}
             />
           </ErrorBoundary>
         )}
         {manual && layout.right === "inspector-empty" && (
-          <RightPanelEmpty onClick={() => onRightTabChange("inspector")} />
+          <RightPanelEmpty onClick={() => showPane("inspector")} />
         )}
         </div>
       </div>
@@ -1945,14 +1961,14 @@ function App() {
           </div>
         ) : (
           <>
-            <Progress
+            <Progress className="run-progress"
               percent={runJob.progress}
               status={
                 runJob.status === "error"
                   ? "exception"
                   : runJob.status === "done"
                     ? "success"
-                    : "active"
+                    : "normal"
               }
               strokeColor={
                 runJob.status === "error" ? undefined : "var(--primary)"

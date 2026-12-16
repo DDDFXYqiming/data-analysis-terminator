@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
+import { useMovingSelection } from "../motion";
 import { StructureLegend } from "./StructureLegend";
 import { Dropdown } from "antd";
 import {
@@ -8,7 +9,6 @@ import {
   DownOutlined,
   EditOutlined,
   MoreOutlined,
-  RightOutlined,
   SettingOutlined,
 } from "@ant-design/icons";
 import { SortHandle, SortableList, SortableRow } from "./SortableList";
@@ -53,6 +53,10 @@ export default function Outline({
 }: Props) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [selectedChapter, setSelectedChapter] = useState("");
+
+  const panel = useRef<HTMLDivElement>(null);
+  useMovingSelection(panel, ".editor-tab.active", editorTab);
+  useMovingSelection(panel, ".outline-section.active", activeSection);
 
   function title(key: string, text: string, select: () => void) {
     if (!manual) return (
@@ -106,7 +110,7 @@ export default function Outline({
   }
 
   return (
-    <div className="pane-outline">
+    <div className="pane-outline" ref={panel}>
       <div className="outline-head">
         <span>{manual ? "报告结构" : "报告目录"}</span>
         {manual && <>
@@ -119,6 +123,7 @@ export default function Outline({
         {([["body","正文"], ["ledgers","台账"], ["fields","数据结构"]] as const).map(([tab,label]) => (
           <button key={tab} className={"editor-tab" + (editorTab === tab ? " active" : "")}
             aria-pressed={editorTab === tab} onClick={() => onEditorTab(tab)}>
+            {tab === editorTab && <span className="selection-surface" aria-hidden="true" />}
             {label}{tab === "ledgers" && ledgerPending && <span className="draft-dot"> 待审</span>}{unsaved[tab] && <span aria-label="未保存" className="draft-dot"> •</span>}
           </button>
         ))}
@@ -130,11 +135,11 @@ export default function Outline({
             const reorder = (ids: string[]) => onReorderSections(ch.id, ids);
             return (
               <SortableRow className="outline-chapter" key={ch.id} id={ch.id}>
-                <div className={"outline-chapter-title" + (manual && selectedChapter === ch.id ? " active" : "")}>
+                <div data-chapter={ch.id} className={"outline-chapter-title" + (manual && selectedChapter === ch.id ? " active" : "")}>
                   {manual && <SortHandle label={`章节：${ch.title}`} />}
                   <button className="outline-fold" aria-label={(folded ? "展开" : "收起") + ch.title}
                     aria-expanded={!folded} onClick={() => setCollapsed(prev => ({ ...prev, [ch.id]: !prev[ch.id] }))}>
-                    {folded ? <RightOutlined /> : <DownOutlined />}
+                    <DownOutlined />
                   </button>
                   {title("ch:" + ch.id, ch.title, () => {
                     setSelectedChapter(ch.id);
@@ -151,13 +156,16 @@ export default function Outline({
                   {actions("ch:" + ch.id, ch.title, i, chapters, onReorderChapters, () => onDeleteChapter(ch.id))}
                   </>}
                 </div>
-                {!folded && <SortableList disabled={!manual} ids={ch.sections.map(sec => sec.id)}
+                <div className="outline-branch" inert={!!folded}>
+                  <div>
+                  <SortableList disabled={!manual} ids={ch.sections.map(sec => sec.id)}
                   onMove={(a,b) => reorder(move(ch.sections,a,b).map(sec => sec.id))}>
                   {ch.sections.map((sec,j) => {
                     const key = `sec:${ch.id}:${sec.id}`;
                     return (
                       <SortableRow key={sec.id} id={sec.id}
                         className={"outline-section" + (sec.id === activeSection ? " active" : "")}>
+                        {sec.id === activeSection && <span className="selection-surface" aria-hidden="true" />}
                         {manual && <SortHandle label={`小节：${sec.title}`} />}
                         {title(key, sec.title, () => { setSelectedChapter(""); onSelect(sec.id); })}
                         {manual && <>
@@ -167,7 +175,9 @@ export default function Outline({
                       </SortableRow>
                     );
                   })}
-                </SortableList>}
+                  </SortableList>
+                  </div>
+                </div>
               </SortableRow>
             );
           })}

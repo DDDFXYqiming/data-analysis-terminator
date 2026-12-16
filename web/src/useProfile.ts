@@ -3,7 +3,7 @@ import { message } from "antd";
 import { fetchModules, fetchPreview, fetchProfile, fetchProfiles } from "./api";
 import type { ModuleSchema, ProfileMeta, ReportPreview } from "./types";
 import type { FieldDef } from "./components/FieldsTab";
-import type { useEditorSelection } from "./useEditorSelection";
+import { keepBlockIds, type useEditorSelection } from "./useEditorSelection";
 import type { PreviewMode } from "./previewStatus";
 
 type ProfileData = Awaited<ReturnType<typeof fetchProfile>>;
@@ -245,6 +245,7 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
         return { ok: false, kind: "error", error: "预览请求已过期" };
       }
       if (!fresh.mock) {
+        keepBlockIds(state.preview, fresh);
         const lastSuccessAt = new Date().toISOString();
         realPreviews.current.set(profile, { data: fresh, lastSuccessAt, stale: false });
         saveRealPreviews(realPreviews.current);

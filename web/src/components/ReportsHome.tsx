@@ -4,6 +4,7 @@ import {
   ArrowRightOutlined, FileTextOutlined, MessageOutlined, PlusOutlined,
   SearchOutlined, SettingOutlined,
 } from "@ant-design/icons";
+import { shareSurface } from "../switchTemplateMode";
 import type { ProfileMeta } from "../types";
 import "./ReportsHome.css";
 
@@ -44,7 +45,10 @@ export default function ReportsHome({
             const title = p.description || p.name;
             return (
               <button type="button" className="report-card" key={p.name}
-                onClick={() => onOpen(p.name)} aria-label={`${active ? "继续" : "打开"}${title}（${p.name}）`}>
+                onClick={event => {
+                  if (unsaved && !active) onOpen(p.name);
+                  else shareSurface("report", event.currentTarget, () => onOpen(p.name));
+                }} aria-label={`${active ? "继续" : "打开"}${title}（${p.name}）`}>
                 <span className="report-mark"><FileTextOutlined /></span>
                 {samples && <span className="report-sample">示例</span>}
                 <strong>{title}</strong>

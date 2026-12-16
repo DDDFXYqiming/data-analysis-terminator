@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { shareSurface } from "../switchTemplateMode";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Alert, Button, Empty, Input, Radio, Spin, Tooltip } from "antd";
 import { CloseCircleOutlined, SearchOutlined } from "@ant-design/icons";
 import type { ModuleSchema, ParamSpec, Section } from "../types";
@@ -205,7 +206,7 @@ export default function Catalog({
     setExpanded(null);
   }, [profile]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const root = pageRef.current;
     if (!root) return;
     if (expanded === null) {
@@ -542,7 +543,7 @@ export default function Catalog({
                   <div className={"catalog-card" + (open ? " open" : "")} key={m.name} data-module={m.name}>
                     <button type="button" aria-expanded={open}
                       className="catalog-card-head"
-                      onClick={() => toggle(m.name)}
+                      onClick={event => shareSurface("module", event.currentTarget.parentElement!, () => toggle(m.name))}
                     >
                       <span className="catalog-title">
                         <span className="catalog-alias">{label}</span>

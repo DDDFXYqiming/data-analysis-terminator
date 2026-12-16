@@ -1,7 +1,7 @@
 import { savedBlockShape } from "./blockPersistence";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import type { DraftSnapshot, OpSource, PendingChange } from "./useDraftOps";
+import type { DraftSnapshot, OpSource, PendingChange, ReviewSignal, ReviewTarget } from "./useDraftOps";
 import { confirmAction } from "./operations";
 import { useDraftOps } from "./useDraftOps";
 import { message, Modal } from "antd";
@@ -44,60 +44,32 @@ function sameDraft(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-/**
- * 接受一项 AI 改动后该把用户带到哪（issue #9）。
- *
- * 用户点了「接受」，画布如果停在原来的小节，他看到的是「什么都没发生」。
- * 这里从 PendingChange 的 kind + targetId 推出要定位的落脚点：
- *   - sectionId：目标小节 id（拿得到就切过去）
- *   - blockIndex：目标块在节内的下标（拿得到就滚过去 + 短暂高亮）
- *
- * targetId 是各 propose 自己定的格式，这里只是**读**它们，不改格式：
- *   addBlock        → sectionId
- *   updateBlock/moveBlock/duplicateBlock → `${sectionId}:${index}`（index 是 0-based）
- *   renameNode      → `sec:${chapterId}:${sectionId}` 或 `ch:${chapterId}`
- *   addSection      → `${chapterId}:${id}`
- *   deleteChapter   → chapterId（被删了，没有可去的目标）
- *   deleteSection   → `${chapterId}:${sectionId}`（同上）
- *   reorder(sections) → `sections:${chapterId}`
- */
-export type LocateTarget = { sectionId: string | null; blockIndex: number | null };
-
-/** 从若干条待审项里挑第一个能定位的落脚点。 */
-export function locateOf(items: PendingChange[]): LocateTarget | null {
-  for (const it of items) {
-    const t = it.targetId ?? "";
-    if (it.kind === "deleteChapter" || it.kind === "deleteSection") continue;
-    if (it.kind === "addBlock") {
-      if (t) return { sectionId: t, blockIndex: null };
-      continue;
+export function locateOf(
+  items: PendingChange[],
+  blocks: (id: string) => { before: Block[]; after: Block[] },
+): ReviewTarget | undefined {
+  for (const item of items) {
+    const { kind, targetId } = item;
+    if (kind === "renameNode") {
+      const [type, chapterId, ...parts] = targetId.split(":");
+      return { chapterId, sectionId: type === "sec" ? parts.join(":") : undefined, title: true };
     }
-    if (it.kind === "updateBlock" || it.kind === "moveBlock" || it.kind === "duplicateBlock") {
-      const cut = t.lastIndexOf(":");
-      if (cut > 0) {
-        const idx = Number(t.slice(cut + 1));
-        return { sectionId: t.slice(0, cut), blockIndex: Number.isFinite(idx) ? idx : null };
-      }
-      continue;
+    if (kind === "addChapter" || kind === "deleteChapter") return { chapterId: targetId };
+    if (kind === "addSection" || kind === "deleteSection") {
+      const [chapterId, ...parts] = targetId.split(":");
+      return { chapterId, sectionId: parts.join(":") };
     }
-    if (it.kind === "renameNode") {
-      // `sec:${chapterId}:${sectionId}` 或 `ch:${chapterId}`
-      const parts = t.split(":");
-      if (parts[0] === "sec" && parts.length >= 3) {
-        return { sectionId: parts.slice(2).join(":"), blockIndex: null };
-      }
-      continue;
-    }
-    if (it.kind === "addSection") {
-      const cut = t.indexOf(":");
-      if (cut > 0) return { sectionId: t.slice(cut + 1), blockIndex: null };
-      continue;
-    }
-    if (it.kind === "reorder" && t.startsWith("sections:")) {
-      continue; // 章节顺序变了，没有单块落脚点
+    if (kind === "reorder" && item.movedSection) return { sectionId: item.movedSection };
+    if (kind === "addBlock" || kind === "updateBlock" || kind === "moveBlock" || kind === "duplicateBlock") {
+      const cut = targetId.lastIndexOf(":");
+      const sectionId = kind === "addBlock" ? targetId : targetId.slice(0, cut);
+      const { before, after } = blocks(sectionId);
+      const prior = new Set(before.map(blockId));
+      const block = kind === "addBlock" || kind === "duplicateBlock"
+        ? after.find(b => !prior.has(blockId(b))) : before[Number(targetId.slice(cut + 1))];
+      return { sectionId, blockId: block && blockId(block), title: item.fields?.some(f => f.key === "title") };
     }
   }
-  return null;
 }
 
 type NewSection = Pick<Section, "id" | "title">;
@@ -116,11 +88,7 @@ export function useEditorStructure(
   const { running, resetRunState } = run;
   const [saving, setSaving] = useState(false);
   const [trialBusy, setTrialBusy] = useState(false);
-  /**
-   * 接受 AI 改动后要去的位置（issue #9）。每次 accept 递增 nonce，
-   * App 的 effect 看到新 nonce 就切小节 → 滚过去 → 短暂高亮。
-   */
-  const [locateSignal, setLocateSignal] = useState<{ target: LocateTarget; nonce: number } | null>(null);
+  const [locateSignal, setLocateSignal] = useState<ReviewSignal | null>(null);
   const [regrouping, setRegrouping] = useState(false);
   // 右栏切换时属性组件会卸载，未保存的分组随当前块保留。
   const [groupDraft, setGroupDraft] = useState<{ key: string; value: string } | null>(null);
@@ -164,7 +132,7 @@ export function useEditorStructure(
     profileId: profile,
     draftId: draftIdRef.current,
     baseRevision: baseRevisionRef.current,
-  }));
+  }), setLocateSignal);
 
   const runStructure = useCallback(
     (
@@ -1006,6 +974,7 @@ export function useEditorStructure(
     draftOps.propose({
       kind: "reorder",
       targetId: `sections:${chapterId}`,
+      movedSection: sectionId,
       summary: summary || `把「${title}」移到第 ${to + 1} 个`,
       before: order.map((id) => view.section(chapterId, id)?.title || id).join(" → "),
       after: (() => {
@@ -1807,17 +1776,12 @@ export function useEditorStructure(
     }
   };
 
-  /**
-   * 接受一批 AI 改动，成功就把用户带到改动处（issue #9）。
-   *
-   * items 必须在 accept 之前取好 —— accept 会把它们从待审队列里摘掉，
-   * 之后再去查就查不到了。
-   */
-  const acceptWithLocate = (items: PendingChange[], action: () => DraftSnapshot | null) => {
-    if (!review(action)) return;
-    const target = locateOf(items);
-    if (target) setLocateSignal({ target, nonce: Date.now() });
-  };
+  const acceptWithLocate = (selection: string | number) => review(() =>
+    draftOps.accept(selection, snapshot, (items, before, after) => locateOf(items, (id) => {
+      const original = flatSections.find(entry => entry.section.id === id)?.section.blocks ?? [];
+      return { before: before.blocks[id] ?? original, after: after.blocks[id] ?? original };
+    })),
+  );
 
   return { chapters, flatSections, activeSec, blocksOf, currentBlock, dirty, saving, refreshing, trialBusy,
     changeCount: draftOps.changeCount,
@@ -1851,19 +1815,13 @@ export function useEditorStructure(
     acceptChange: (id: string) =>
       confirmDestructive(
         draftOps.pending.filter((it) => it.id === id),
-        () => acceptWithLocate(
-          draftOps.getPending().filter((it) => it.id === id),
-          () => draftOps.accept(id, snapshot),
-        ),
+        () => acceptWithLocate(id),
       ),
     rejectChange: draftOps.reject,
     acceptTurn: (turnNo: number) =>
       confirmDestructive(
         draftOps.pending.filter((it) => it.turn === turnNo),
-        () => acceptWithLocate(
-          draftOps.getPending().filter((it) => it.turn === turnNo),
-          () => draftOps.acceptTurn(turnNo, snapshot),
-        ),
+        () => acceptWithLocate(turnNo),
       ),
     locateSignal,
     rejectTurn: draftOps.rejectTurn,

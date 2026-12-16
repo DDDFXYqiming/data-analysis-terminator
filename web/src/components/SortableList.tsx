@@ -83,6 +83,7 @@ export function SortableRow({ id, className, onClick, zoom = 1, children }: RowP
     <RowContext.Provider value={row}>
       <div
         ref={row.setNodeRef}
+        data-sort-id={id}
         className={className + (isDragging ? " dragging" : isOver ? " drop-target" : "")}
         style={{ transform: CSS.Translate.toString(translation), transition }}
         onClick={onClick}
