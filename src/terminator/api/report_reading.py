@@ -29,6 +29,17 @@ from terminator.report_reconciliation import (
     source_rate,
     suggest,
 )
+from terminator.report_store_review import (
+    FILE_ALIASES,
+    StoreAdopt,
+    StoreOutcome,
+    StoreReview,
+    StoreRun,
+    compute_ranking,
+    historical,
+    source_tables,
+    unique_labels,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -144,6 +155,8 @@ def review_router(directory: Path) -> APIRouter:
             draft TEXT,source INTEGER,record TEXT,PRIMARY KEY(draft,source))""")
         db.execute("""CREATE TABLE IF NOT EXISTS review_trials (
             draft TEXT PRIMARY KEY, payload TEXT NOT NULL, inputs TEXT NOT NULL)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS review_store_trials (
+            draft TEXT PRIMARY KEY, payload TEXT NOT NULL, basis TEXT NOT NULL)""")
         return db
 
     def state(db, key):
@@ -642,6 +655,108 @@ def review_router(directory: Path) -> APIRouter:
             bump(db, key)
         logger.info("Historical trial decision saved draft=%s choice=%s", key, req.model)
         return get_trial(key)
+
+    @router.get("/{key}/stores")
+    def get_stores(key: str) -> StoreReview:
+        with closing(connect()) as db:
+            db.execute("BEGIN")
+            blocks = fragment_blocks(db, key)
+            revision, columns, inputs = trial_context(db, key)
+            row = db.execute("SELECT payload,basis FROM review_store_trials WHERE draft=?", (key,)).fetchone()
+            saved = json.loads(row["payload"]) if row else {}
+            month = (saved.get("config") or {}).get("month")
+            return StoreReview(
+                revision=revision,
+                columns=columns,
+                sources=source_tables(blocks),
+                periods=list(inputs),
+                suggested={k: columns[i] for k, i in unique_labels(columns, FILE_ALIASES).items()},
+                stale=bool(month and (inputs.get(month, "") != row["basis"])),
+                **saved,
+            )
+
+    @router.post("/{key}/stores")
+    def run_stores(key: str, req: StoreRun) -> StoreReview:
+        validate_month(req.original_month)
+        if req.month:
+            validate_month(req.month)
+            if not req.mapping:
+                raise HTTPException(422, "请映射该期附件的门店、订单号、营业天数和订单状态")
+            required = (req.mapping.store, req.mapping.order, req.mapping.days, req.mapping.status)
+            if len(set(required)) != 4 or not req.mapping.cancelled.strip():
+                raise HTTPException(422, "请选择四个不同的字段并填写取消状态值")
+        with closing(connect()) as db:
+            db.execute("BEGIN")
+            blocks = fragment_blocks(db, key)
+            rev, _, inputs = trial_context(db, key)
+            check_revision(rev, req.revision)
+            try:
+                original = historical(blocks, req.original, req.original_columns)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            data = db.execute(
+                """SELECT m.name,m.original FROM period_materials p
+                           JOIN materials m ON m.draft=p.draft AND m.digest=p.digest
+                           WHERE p.draft=? AND p.month=? ORDER BY m.name,m.digest""",
+                (key, req.month),
+            )
+            result = (
+                compute_ranking(req.month, ((r["name"], r["original"]) for r in data), req.mapping, req.sort)
+                if req.month
+                else ([], [], [], 0)
+            )
+            rows, facts, issues, read = result
+            outcome = StoreOutcome(
+                original=original,
+                computed=rows,
+                total=sum(r.orders for r in rows),
+                facts=facts,
+                issues=issues,
+                read=read,
+            )
+        payload = {"config": req.model_dump(), "outcome": outcome.model_dump(), "adopted": "pending"}
+        basis = inputs.get(req.month, "")
+        with closing(connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            current, _ = state(db, key)
+            check_revision(current, req.revision)
+            db.execute(
+                """INSERT INTO review_store_trials VALUES(?,?,?) ON CONFLICT(draft) DO UPDATE SET
+                          payload=excluded.payload,basis=excluded.basis""",
+                (key, json.dumps(payload, ensure_ascii=False), basis),
+            )
+            bump(db, key)
+        logger.info(
+            "Historical store ranking calculated draft=%s month=%s read=%d stores=%d",
+            key,
+            req.month,
+            read,
+            len(rows),
+        )
+        return get_stores(key)
+
+    @router.put("/{key}/stores")
+    def adopt_stores(key: str, req: StoreAdopt) -> StoreReview:
+        with closing(connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            rev, _, inputs = trial_context(db, key)
+            check_revision(rev, req.revision)
+            row = db.execute("SELECT payload,basis FROM review_store_trials WHERE draft=?", (key,)).fetchone()
+            if not row:
+                raise HTTPException(422, "请先核对原表的列")
+            saved = json.loads(row["payload"])
+            if req.choice == "computed":
+                if row["basis"] != inputs.get(saved["config"]["month"], ""):
+                    raise HTTPException(409, "附件版本改变，请重新试算")
+                if not saved["outcome"]["computed"] or saved["outcome"]["issues"]:
+                    raise HTTPException(422, "没有可采用的重排结果")
+            saved["adopted"] = req.choice
+            db.execute(
+                "UPDATE review_store_trials SET payload=? WHERE draft=?",
+                (json.dumps(saved, ensure_ascii=False), key),
+            )
+            bump(db, key)
+        return get_stores(key)
 
     @router.put("/{key}/confirmed")
     def confirm(key: str, confirmed: list[int], if_match: str | None = Header(None)) -> ReportReview:

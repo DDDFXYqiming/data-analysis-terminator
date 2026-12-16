@@ -1327,6 +1327,139 @@
         }
       }
     },
+    "/api/report-reviews/{key}/stores": {
+      "get": {
+        "summary": "Get Stores",
+        "operationId": "get_stores_api_report_reviews__key__stores_get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Run Stores",
+        "operationId": "run_stores_api_report_reviews__key__stores_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StoreRun"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Adopt Stores",
+        "operationId": "adopt_stores_api_report_reviews__key__stores_put",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StoreAdopt"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/report-reviews/{key}/confirmed": {
       "put": {
         "summary": "Confirm",
@@ -6953,6 +7086,40 @@
         "title": "ModulesResponse",
         "description": "/api/modules 的响应。"
       },
+      "OriginalStoreTable": {
+        "properties": {
+          "index": {
+            "type": "integer",
+            "title": "Index"
+          },
+          "position": {
+            "type": "string",
+            "title": "Position"
+          },
+          "headers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Headers"
+          },
+          "suggested": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Suggested"
+          }
+        },
+        "type": "object",
+        "required": [
+          "index",
+          "position",
+          "headers",
+          "suggested"
+        ],
+        "title": "OriginalStoreTable"
+      },
       "PackageConfirmation": {
         "properties": {
           "token": {
@@ -9210,6 +9377,319 @@
           "llmModel"
         ],
         "title": "SourceCheck"
+      },
+      "StoreAdopt": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Revision"
+          },
+          "choice": {
+            "type": "string",
+            "enum": [
+              "original",
+              "computed",
+              "pending"
+            ],
+            "title": "Choice"
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision",
+          "choice"
+        ],
+        "title": "StoreAdopt"
+      },
+      "StoreMapping": {
+        "properties": {
+          "store": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Store"
+          },
+          "order": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Order"
+          },
+          "days": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Days"
+          },
+          "status": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Status"
+          },
+          "cancelled": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Cancelled"
+          }
+        },
+        "type": "object",
+        "required": [
+          "store",
+          "order",
+          "days",
+          "status",
+          "cancelled"
+        ],
+        "title": "StoreMapping"
+      },
+      "StoreOutcome": {
+        "properties": {
+          "original": {
+            "$ref": "#/components/schemas/StoreProjection"
+          },
+          "computed": {
+            "items": {
+              "$ref": "#/components/schemas/StoreRow"
+            },
+            "type": "array",
+            "title": "Computed",
+            "default": []
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "default": 0
+          },
+          "facts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Facts",
+            "default": []
+          },
+          "issues": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Issues",
+            "default": []
+          },
+          "read": {
+            "type": "integer",
+            "title": "Read",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "original"
+        ],
+        "title": "StoreOutcome"
+      },
+      "StoreProjection": {
+        "properties": {
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/StoreRow"
+            },
+            "type": "array",
+            "title": "Rows"
+          },
+          "totals": {
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "title": "Totals"
+          },
+          "footnotes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Footnotes"
+          },
+          "orders": {
+            "type": "integer",
+            "title": "Orders"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rows",
+          "totals",
+          "footnotes",
+          "orders"
+        ],
+        "title": "StoreProjection"
+      },
+      "StoreReview": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/OriginalStoreTable"
+            },
+            "type": "array",
+            "title": "Sources"
+          },
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Columns"
+          },
+          "suggested": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Suggested"
+          },
+          "periods": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Periods"
+          },
+          "config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StoreRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StoreOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "adopted": {
+            "type": "string",
+            "enum": [
+              "original",
+              "computed",
+              "pending"
+            ],
+            "title": "Adopted",
+            "default": "pending"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision",
+          "sources",
+          "columns",
+          "suggested",
+          "periods"
+        ],
+        "title": "StoreReview"
+      },
+      "StoreRow": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "orders": {
+            "type": "integer",
+            "title": "Orders"
+          },
+          "days": {
+            "type": "integer",
+            "title": "Days"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "orders",
+          "days"
+        ],
+        "title": "StoreRow"
+      },
+      "StoreRun": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Revision"
+          },
+          "original": {
+            "type": "integer",
+            "title": "Original"
+          },
+          "original_columns": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Original Columns"
+          },
+          "original_month": {
+            "type": "string",
+            "title": "Original Month"
+          },
+          "month": {
+            "type": "string",
+            "title": "Month",
+            "default": ""
+          },
+          "mapping": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StoreMapping"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sort": {
+            "type": "string",
+            "enum": [
+              "orders",
+              "days",
+              "store"
+            ],
+            "title": "Sort",
+            "default": "orders"
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision",
+          "original",
+          "original_columns",
+          "original_month"
+        ],
+        "title": "StoreRun"
       },
       "ThemeSpec": {
         "properties": {

@@ -276,3 +276,54 @@ def test_historical_trial_uses_actual_rows_and_reports_missing_fields(api):
     after = api.get(url + "/trial").json()
     assert after["stale"]
     assert api.put(url + "/trial", json={"revision": after["revision"], "model": "rows"}).status_code == 409
+
+
+def test_store_review_protects_original_order_and_recomputes_explicit_fields(api):
+    source = (
+        "# 2026-06\n\n|门店|有效订单|营业天数|\n|---|---|---|\n|青岚|2|35|"
+        "\n|海岸|1|18|\n|合计|3||\n\n表注：保留营业不足 30 天的门店。"
+    ).encode()
+    root = "/api/report-reviews"
+    draft = api.post(root, files={"report": ("June.md", source)}).json()
+    url = f"{root}/{draft['id']}"
+    raw = (
+        "门店,订单号,营业天数,状态,日期\n海岸,A,49,有效,2026-07-01\n海岸,A,49,有效,2026-07-01"
+        "\n海岸,B,49,有效,2026-07-02\n青岚,C,61,有效,2026-07-02\n青岚,D,61,取消,2026-07-03"
+    ).encode()
+    assert (
+        api.post(
+            url + "/materials", files={"material": ("July.csv", raw)}, data={"month": "2026-07"}
+        ).status_code
+        == 200
+    )
+    init = api.get(url + "/stores").json()
+    cols = init["sources"][0]["suggested"]
+    request = {
+        "revision": init["revision"],
+        "original": init["sources"][0]["index"],
+        "original_columns": cols,
+        "original_month": "2026-06",
+        "month": "2026-07",
+        "mapping": {
+            "store": "门店",
+            "order": "订单号",
+            "days": "营业天数",
+            "status": "状态",
+            "cancelled": "取消",
+        },
+    }
+    run = api.post(url + "/stores", json=request).json()
+    o = run["outcome"]
+    assert [r["name"] for r in o["original"]["rows"]] == ["青岚", "海岸"]
+    assert o["original"]["orders"] == 3 and o["original"]["totals"] == [["合计", "3", ""]]
+    assert "不足 30 天" in o["original"]["footnotes"][0]
+    assert o["computed"] == [
+        {"name": "海岸", "orders": 2, "days": 49},
+        {"name": "青岚", "orders": 1, "days": 61},
+    ]
+    assert run["adopted"] == "pending"
+    assert (
+        api.put(url + "/stores", json={"revision": run["revision"], "choice": "computed"}).json()["adopted"]
+        == "computed"
+    )
+    assert api.post(url + "/stores", json=request).status_code == 409
