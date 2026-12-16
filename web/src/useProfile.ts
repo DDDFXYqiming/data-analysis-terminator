@@ -6,7 +6,7 @@ import type { FieldDef } from "./components/FieldsTab";
 import { keepBlockIds, type useEditorSelection } from "./useEditorSelection";
 import type { PreviewMode } from "./previewStatus";
 
-type ProfileData = Pick<ProfileDetail, "parts" | "fields" | "groupFields">;
+type ProfileData = Pick<ProfileDetail, "parts" | "fields" | "groupFields" | "dataset">;
 
 /**
  * 字段池里的一个字段。
@@ -66,13 +66,14 @@ function poolFields(full: ProfileData | null): PoolField[] {
 }
 
 type Metrics = {
+  dataset?: ProfileData["dataset"];
   fields: FieldDef[];
   groupFields: string[];
   poolFields: PoolField[];
   profileMetrics: { id: string; module?: string; title?: string; field?: string }[];
   metricDefs: Record<string, Record<string, unknown>>;
 };
-const emptyMetrics: Metrics = { fields: [], groupFields: [], poolFields: [], profileMetrics: [], metricDefs: {} };
+const emptyMetrics: Metrics = { dataset: undefined, fields: [], groupFields: [], poolFields: [], profileMetrics: [], metricDefs: {} };
 type State = Metrics & { profile: string; preview: ReportPreview | null; loading: boolean; fieldsStatus: "loading" | "ready" | "error"; loadError: string | null };
 type Action =
   | { type: "switch"; name: string }
@@ -92,8 +93,15 @@ function initial(profile: string): State {
 function reduce(state: State, action: Action): State {
   switch (action.type) {
     case "switch": return state.profile === action.name ? state : initial(action.name);
-    case "preview": return { ...state, preview: typeof action.value === "function" ? action.value(state.preview) : action.value };
     case "loading": return { ...state, loading: true, loadError: null };
+    case "preview": {
+      const preview = typeof action.value === "function" ? action.value(state.preview) : action.value;
+      const incoming = preview?.dataset;
+      const current = state.dataset;
+      const dataset = incoming && (!current || incoming.datasetId !== current.datasetId || incoming.version >= current.version)
+        ? incoming : current;
+      return { ...state, preview, dataset };
+    }
     case "loaded": return { ...state, loading: false };
     case "loadError": return { ...state, loadError: action.message };
     // 保存字段后局部更新，避免整页重取把用户正在编辑的其他草稿冲掉
@@ -105,7 +113,7 @@ function reduce(state: State, action: Action): State {
       const part = action.full.parts.metrics as { metrics?: Record<string, unknown>[] } | undefined;
       const list = Array.isArray(part?.metrics) ? part.metrics.filter((m) => m?.id) : [];
       return {
-        ...state, fieldsStatus: "ready", groupFields: action.full.groupFields ?? [],
+        ...state, fieldsStatus: "ready", dataset: action.full.dataset ?? state.dataset, groupFields: action.full.groupFields ?? [],
         fields: action.full.fields ?? [],
         poolFields: poolFields(action.full),
         /* #25：下拉要显示中文名 —— 带上 title（指标自己起的名）和 field（绑定的字段，用来区分同模块的多个指标） */
@@ -200,38 +208,32 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
       select({ type: "profile", first: preview.chapters.flatMap(c => c.sections)[0]?.id ?? "" });
     };
     const cached = realPreviews.current.get(profile);
-    setLastRealSuccessAt(cached?.lastSuccessAt ?? null);
-    setPreviewStale(cached?.stale ?? false);
     setPreviewError(null);
-    if (!mockPreview && cached) {
-      dispatch({ type: "loadError", message: null });
-      dispatch({ type: "preview", value: cached.data });
-      setPreviewMode("real");
-      openFirstSection(cached.data);
-      dispatch({ type: "loaded" });
-    } else {
-      setPreviewMode(mockPreview ? "mock" : "structure");
-      fetchOpeningPreview(profile, mockPreview).then((data) => {
+    const load = async () => {
+      const data = await fetchOpeningPreview(profile, mockPreview);
       if (cancelled || requestId !== previewRequest.current) return;
-      if (mockPreview) {
-        dispatch({ type: "loadError", message: null });
-        dispatch({ type: "preview", value: data });
-        setPreviewMode("mock");
-        setPreviewError(null);
-      } else {
-        dispatch({ type: "loadError", message: null });
-        dispatch({ type: "preview", value: data });
-        setPreviewMode(data.mock ? "fallback" : "structure");
-        setPreviewError(data.mock ? data.mock_reason || "真实取数未成功，当前显示示例" : null);
+      const compatible = cached && cached.data.sourceRevision === data.sourceRevision
+        && cached.data.dataset?.datasetId === data.dataset?.datasetId
+        && cached.data.dataset?.version === data.dataset?.version;
+      if (cached && !compatible) {
+        realPreviews.current.delete(profile);
+        saveRealPreviews(realPreviews.current);
       }
-      openFirstSection(data);
-      }).catch((e) => {
-      if (cancelled || requestId !== previewRequest.current) return;
-      dispatch({ type: "loadError", message: e.message });
-      }).finally(() => {
+      const restore = !mockPreview && compatible;
+      const preview = restore ? cached.data : data;
+      setPreviewStale(compatible ? cached.stale : false);
+      setLastRealSuccessAt(compatible ? cached.lastSuccessAt : null);
+      dispatch({ type: "loadError", message: null });
+      dispatch({ type: "preview", value: preview });
+      setPreviewMode(mockPreview ? "mock" : restore ? "real" : data.mock ? "fallback" : "structure");
+      setPreviewError(!mockPreview && data.mock ? data.mock_reason || "真实取数未成功，当前显示示例" : null);
+      openFirstSection(preview);
+    };
+    void load().catch(e => {
+      if (!cancelled && requestId === previewRequest.current) dispatch({ type: "loadError", message: e.message });
+    }).finally(() => {
       if (!cancelled && requestId === previewRequest.current) dispatch({ type: "loaded" });
-      });
-    }
+    });
     return () => { cancelled = true; };
   }, [profile, select, reloadTick, mockPreview]);
 

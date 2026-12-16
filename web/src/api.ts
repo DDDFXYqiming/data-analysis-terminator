@@ -168,16 +168,21 @@ export type ProfileField = Schemas["PoolField"] & {
   type: Exclude<Schemas["PoolField"]["type"], "empty">;
 };
 
+export type AnalysisSetup = Schemas["AnalysisSetup"];
+export type DatasetState = Schemas["DatasetState"];
+
 export function createProfile(
   name: string,
   from?: string,
   title?: string,
   fields?: ProfileField[],
-  groupField?: string
+  groupField?: string,
+  engine?: "duckdb" | "elasticsearch",
+  analysis?: AnalysisSetup,
 ): Promise<Schemas["ProfileCreated"]> {
   return jsonFetch("/api/profiles", {
     method: "POST",
-    body: JSON.stringify({ name, from, title, fields, group_field: groupField }),
+    body: JSON.stringify({ name, from, title, fields, group_field: groupField, engine, analysis }),
   });
 }
 
@@ -339,6 +344,8 @@ export interface FileCheck {
 export type ArchiveSummary = Schemas["ArchiveSummary"];
 
 export interface HeaderPreview {
+  dataset?: DatasetState;
+  rowCount?: number;
   archive?: ArchiveSummary;
   archiveToken?: string;
   revision: string;

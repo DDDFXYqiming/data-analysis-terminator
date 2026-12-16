@@ -138,6 +138,39 @@ derived_fields:
 
 ## 4. 扩展模块
 
+### 通用指标与数据源
+
+既有方案没有 `data.engine` 时继续使用 Elasticsearch 和原来的模块、索引、查询与口径。新建文件方案可选择 `duckdb`，由 DAT 分配 `data.dataset_id`，无需配置 ES 服务。`elasticsearch` 方案使用当前方案绑定的索引。指标只能读 `current`，不得传入路径、索引、SQL 或 ES DSL。
+
+通用聚合在 `metrics.yaml` 声明一次。以下示例要求字段池声明 `store`、`order_id`、`status` 为文本，`paid_amount` 为数值，`paid_at` 为日期时间。每行金额是明细分摊金额，订单号保留前导零。
+
+```yaml
+metrics:
+  - id: store_sales
+    module: aggregate
+    dataset: current
+    timezone: "+08:00"
+    dimensions: [{key: store, field: store}]
+    measures:
+      - {key: records, op: count}
+      - {key: valid, op: count, field: paid_amount}
+      - {key: revenue, op: sum, field: paid_amount, unit: 元, precision: 2}
+      - {key: average, op: avg, field: paid_amount, unit: 元, precision: 2}
+      - {key: orders, op: distinct, field: order_id, unit: 单}
+    filters: [{field: status, op: eq, value: paid}]
+    period: {field: paid_at, start: "2026-01-01", end: "2026-03-01"}
+    sort: [{key: revenue, order: desc}]
+```
+
+- 月度趋势把维度换为 `[{key: month, field: paid_at, grain: month}]`。支持 `day/week/month/quarter/year`，周一为周首。区间含起点、不含终点。时间按显式偏移解析，无偏移时按方案时区入库。分桶用定义或方案的固定偏移，默认 UTC。运行接口的结束日期仍包含当天。
+- 字段来自方案字段池。方案 `row_filters`、统计月份、运行区间与指标条件取交集。支持 `eq/ne/in/gt/gte/lt/lte/is_null/not_null`，不等比较排除空值。空分组单列，零是有效数值。无有效数值时和与均值均为 `null`。`distinct` 只数不同非空值，跨组去重要按目标粒度重算。
+- 在 [AnalysisSpec](../src/terminator/analysis/portable/definition.py) 定义通用参数，在 [执行器](../src/terminator/analysis/metrics/execution.py) 的既有依赖顺序中执行。新通用模块可参照 [aggregate](../src/terminator/analysis/metrics/standard/aggregate.py) 实现 `build_analysis(definition)`，返回 `AnalysisSpec`，在 `normalize` 处理标准结果。新运算须在两个引擎实现或明确报不支持。不要在渲染器拼查询。
+- 结果的 `items` 可同时绑定表格、图表和台账。`total` 为匹配明细行数，`groups` 为截断前组数，`sampleCounts` 按输出行给出求和、均值的有效样本量。`units/precision` 标明单位与小数位。按原值排序，同值按维度升序、空值最后，再应用 `limit`，最后四舍五入。`complete` 表示是否展示全部组，`approximate` 表示有无近似。截断或近似结果不能充当完整派生输入。
+- 本地每个数据集同一时刻只有一个写入者。通过项目 `data/datasets` 中的版本清单发布已校验的独立 DuckDB 文件。追加保留旧行，替换从空表开始，失败继续使用上次有效版本。同一批规范行重复追加会被拒绝。可选 `identity_fields` 是明细行唯一键，重复即报错，不能把订单号当作多商品明细的行键。读者在一次分析中固定版本。版本文件不放入方案目录，不随方案复制。
+- 本地只运行通用模块及已明确支持的上游派生，ES 专用查询会报错，真实试跑和生成不回退示例。新增 AI 能力时仍需沿用既有试跑授权及提案确认，不把原始行交给模型。
+
+### 原有接口与渲染扩展
+
 1. 新数据源实现 [`DataAdapter`](../src/terminator/data/adapters.py)，在 `ADAPTERS` 注册类。`validate_source(path)` 返回 `ValidationResult`，`load(path)` 返回总行数和可迭代记录。
 2. 新指标按 [`MetricModule`](../src/terminator/analysis/metrics/_protocol.py) 编写 `Module` 类，声明 `module` 和 `PARAM_KEYS`。在 [`_discover_modules()`](../src/terminator/analysis/metrics/_registry.py) 中导入文件并加入实例化列表。
 3. `build_query(definition, context)` 在 `context["query"]` 上加条件和聚合。普通查询由 `_msearch` 批量提交，各自保留响应。纯派生指标返回 `None`，执行器传入空响应。

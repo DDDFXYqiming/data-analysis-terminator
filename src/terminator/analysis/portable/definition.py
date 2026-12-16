@@ -1,0 +1,192 @@
+from __future__ import annotations
+
+import math
+import re
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr, model_validator
+
+Offset = Annotated[str, Field(pattern=r"^(?:UTC|[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00))$")]
+Key = Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z_0-9]{0,62}$")]
+Name = Annotated[str, Field(min_length=1, max_length=255)]
+Value = StrictStr | StrictFloat | StrictInt | StrictBool
+NUMERIC = {"number", "float", "integer"}
+DATES = {"date", "datetime"}
+TEXT = {"string", "keyword"}
+
+
+class StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+
+
+class Dimension(StrictModel):
+    key: Key
+    field: Name
+    grain: Literal["day", "week", "month", "quarter", "year"] | None = None
+
+
+class Measure(StrictModel):
+    key: Key
+    op: Literal["count", "sum", "avg", "distinct"]
+    field: Name | None = None
+    precision: int = Field(default=2, ge=0, le=10)
+    unit: str = Field(default="", max_length=40)
+
+    @model_validator(mode="after")
+    def check_op(self) -> Measure:
+        if self.op != "count" and self.field is None:
+            raise ValueError(f"{self.op} 需要指定字段")
+        if self.op in {"count", "distinct"}:
+            if "precision" in self.model_fields_set and self.precision != 0:
+                raise ValueError("计数和去重只能使用整数精度")
+            self.precision = 0
+        return self
+
+
+class Condition(StrictModel):
+    field: Name
+    op: Literal["eq", "ne", "in", "gt", "gte", "lt", "lte", "is_null", "not_null"]
+    value: Value | list[Value] | None = None
+
+    @model_validator(mode="after")
+    def check_value(self) -> Condition:
+        if self.op == "in":
+            if not isinstance(self.value, list) or not 1 <= len(self.value) <= 500:
+                raise ValueError("in 需要 1 至 500 个值")
+        elif self.op in {"is_null", "not_null"}:
+            if self.value is not None:
+                raise ValueError("空值判断不接受额外参数")
+        elif self.value is None or isinstance(self.value, list):
+            raise ValueError(f"{self.op} 需要单个非空值")
+        return self
+
+
+class Period(StrictModel):
+    field: Name
+    start: str | None = None
+    end: str | None = None
+
+    @model_validator(mode="after")
+    def bounds(self) -> Period:
+        if not (self.start or self.end):
+            raise ValueError("统计区间至少给出一个边界")
+        for item in (self.start, self.end):
+            if item is not None:
+                instant(item)
+        return self
+
+
+class Sort(StrictModel):
+    key: Key
+    order: Literal["asc", "desc"] = "asc"
+
+
+class AnalysisSpec(StrictModel):
+    dataset: Literal["current"] = "current"
+    timezone: Offset | None = None
+    dimensions: list[Dimension] = Field(default_factory=list, max_length=6)
+    measures: list[Measure] = Field(min_length=1, max_length=24)
+    filters: list[Condition] = Field(default_factory=list, max_length=32)
+    period: Period | None = None
+    sort: list[Sort] = Field(default_factory=list, max_length=12)
+    limit: int | None = Field(default=None, ge=1, le=100_000)
+
+    @model_validator(mode="after")
+    def validate_keys(self) -> AnalysisSpec:
+        keys = [x.key for x in [*self.dimensions, *self.measures]]
+        order = [x.key for x in self.sort]
+        if len(set(keys)) != len(keys):
+            raise ValueError("维度和度量的输出键不能重复")
+        if len(set(order)) != len(order) or not set(order) <= set(keys):
+            raise ValueError("排序只能引用不重复的输出键")
+        return self
+
+    def fields(self) -> set[str]:
+        names = {item.field for item in [*self.dimensions, *self.measures, *self.filters] if item.field}
+        if self.period:
+            names.add(self.period.field)
+        return names
+
+    def check_fields(self, types: dict[str, str]) -> None:
+        for name in sorted(self.fields()):
+            kind = types.get(name)
+            if not kind:
+                raise ValueError(f"字段「{name}」不在当前数据集中")
+            if kind not in NUMERIC | DATES | TEXT | {"boolean"}:
+                raise ValueError(f"字段「{name}」类型 {kind} 暂不支持通用分析")
+        for d in self.dimensions:
+            if (types[d.field] in DATES) != bool(d.grain):
+                raise ValueError(f"只有日期字段可按时间分桶，日期维度「{d.field}」必须指定 grain")
+        for m in self.measures:
+            if m.op in {"avg", "sum"} and types[m.field] not in NUMERIC:
+                raise ValueError(f"{m.op} 需要数值字段，不能使用「{m.field}」")
+        if self.period and types[self.period.field] not in DATES:
+            raise ValueError("统计区间需要日期字段")
+        for f in self.filters:
+            if f.op in {"gt", "gte", "lt", "lte"} and types[f.field] not in NUMERIC | DATES:
+                raise ValueError("范围比较只支持数值和日期")
+            if f.value is not None:
+                for v in f.value if isinstance(f.value, list) else [f.value]:
+                    literal(v, types[f.field])
+
+
+def offset_minutes(offset: str) -> int:
+    if offset == "UTC":
+        return 0
+    if not re.fullmatch(r"[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00)", offset):
+        raise ValueError("时区只支持 UTC 或固定偏移，例如 +08:00")
+    return (int(offset[1:3]) * 60 + int(offset[4:])) * (-1 if offset[0] == "-" else 1)
+
+
+def instant(value: str, offset: str = "UTC") -> datetime:
+    if not isinstance(value, str) or not re.fullmatch(
+        r"\d{4}-\d\d-\d\d(?:[ T]\d\d:\d\d(?::\d\d(?:\.\d{1,6})?)?(?:Z|[+-]\d\d:\d\d)?)?", value
+    ):
+        raise ValueError("日期请用 YYYY-MM-DD 或带时间的 ISO 8601 格式")
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.microsecond % 1000:
+        raise ValueError("通用日期最多支持毫秒精度")
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone(timedelta(minutes=offset_minutes(offset))))
+    return parsed.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def literal(value: Any, kind: str, offset: str = "UTC") -> Any:
+    if kind in DATES:
+        dt = instant(value, offset if kind == "datetime" else "UTC")
+        if kind == "date":
+            if dt.time() != datetime.min.time():
+                raise ValueError("纯日期字段不能指定非零时分秒")
+            return dt.date()
+        return dt
+    if kind == "integer" and type(value) is int:
+        return value
+    if kind in {"number", "float"} and type(value) in (int, float) and math.isfinite(value):
+        return value
+    if kind == "boolean" and type(value) is bool:
+        return value
+    if kind in TEXT and isinstance(value, str):
+        return value
+    raise ValueError(f"过滤值与字段类型 {kind} 不符")
+
+
+def decimal_value(value: Any) -> Decimal:
+    try:
+        number = Decimal(str(value))
+    except (InvalidOperation, ValueError) as exc:
+        raise ValueError("无法读取数值") from exc
+    if not number.is_finite() or number.as_tuple().exponent < -12 or abs(number) >= Decimal("1e26"):
+        raise ValueError("数值超出通用分析支持的范围（最多 26 位整数、12 位小数）")
+    return number
+
+
+def bucket_name(value: date | datetime, grain: str) -> str:
+    if grain == "year":
+        return f"{value.year:04d}"
+    if grain == "quarter":
+        return f"{value.year:04d}-Q{(value.month - 1) // 3 + 1}"
+    if grain == "month":
+        return f"{value.year:04d}-{value.month:02d}"
+    return value.isoformat()[:10]

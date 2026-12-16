@@ -1,0 +1,90 @@
+.file-source {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.file-source label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 9px;
+  border: 1px solid var(--hairline);
+  border-radius: 7px;
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+
+.file-source label:has(input:checked) {
+  background: var(--selection);
+  border-color: var(--focus);
+}
+
+.file-source input[type="radio"] {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--focus);
+}
+
+.file-analysis {
+  margin-top: 14px;
+  text-align: left;
+}
+
+.file-analysis h4 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.file-analysis p, .dataset-details {
+  margin: 6px 0 10px;
+  color: var(--ink-tertiary);
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.file-analysis-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(148px, 1fr));
+  gap: 10px 12px;
+}
+
+.file-analysis-grid label {
+  display: grid;
+  align-items: start;
+  gap: 4px;
+  min-width: 0;
+}
+
+.file-analysis-grid label > span {
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+
+.file-analysis-grid label > input, .file-analysis-grid label > select {
+  width: 100%;
+  height: 32px;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  padding: 3px 7px;
+  background: var(--canvas, white);
+  color: var(--ink-secondary);
+  font-size: 13px;
+}
+
+.file-analysis-grid :disabled {
+  opacity: .55;
+}
+
+.dataset-details summary {
+  cursor: pointer;
+}
+
+.dataset-version {
+  color: var(--accent-teal, #286858);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

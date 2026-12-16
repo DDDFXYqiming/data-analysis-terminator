@@ -5,7 +5,7 @@ import type { UploadFile } from "antd";
 import { confirmAction } from "../operations";
 import { discardArchive, fetchProfile, readImportHeaders, saveFieldAliases, testConnection } from "../api";
 import type { ConnectionTestResult } from "../api";
-import type { DataImported, HeaderMatchRow, HeaderPreview } from "../api";
+import type { DataImported, DatasetState, HeaderMatchRow, HeaderPreview } from "../api";
 import { readBackup } from "../backup";
 import { splitMappingRows } from "../importMapping";
 import { ArchiveDetails } from "./ArchiveDetails";
@@ -18,11 +18,15 @@ export default function ImportDataModal({
   profile,
   onClose,
   onImported,
+  initialFile,
+  onPreview,
   onOpenSettings,
 }: {
   profile: string;
   onClose: () => void;
-  onImported: () => void;
+  onImported: (value: DataImported) => void;
+  initialFile?: File;
+  onPreview: () => void;
   /** #51：ES 连不上时给一个「去设置里检查数据源」的入口 */
   onOpenSettings?: () => void;
 }) {
@@ -46,10 +50,13 @@ export default function ImportDataModal({
   /** #51：弹窗一打开就探活，别等导入时才报「先启动 ES」 */
   const [esCheck, setEsCheck] = useState<ConnectionTestResult | null>(null);
   /** #165：标题用档案的显示名，旁边保留可核对的目标索引 */
+  const [dataset, setDataset] = useState<DatasetState>();
   const [targetInfo, setTargetInfo] = useState<{ title: string; index: string }>({ title: "", index: "" });
   useEffect(() => {
     let alive = true;
     setTargetInfo({ title: "", index: "" });
+    setDataset(undefined);
+    setEsCheck(null);
     fetchProfile(profile).then((detail) => {
       if (!alive) return;
       const parts = (detail.parts ?? {}) as {
@@ -59,7 +66,12 @@ export default function ImportDataModal({
       const title = typeof parts.report?.title === "string" ? parts.report.title.trim() : "";
       const index = typeof parts.data?.es_index === "string" ? parts.data.es_index.trim() : "";
       setTargetInfo({ title, index });
-    }).catch(() => undefined);
+      setDataset(detail.dataset);
+      if (detail.dataset || parts.data?.engine === "duckdb") return;
+      void testConnection("es", {})
+        .then((r) => { if (alive) setEsCheck(r); })
+        .catch((e) => { if (alive) setEsCheck({ ok: false, kind: "es", message: e instanceof Error ? e.message : String(e) }); });
+    }).catch(() => { if (alive) setError("无法核对当前数据源，请关闭后重新打开。"); });
     return () => { alive = false; };
   }, [profile]);
 
@@ -122,16 +134,6 @@ export default function ImportDataModal({
     };
   }, [profile]);
 
-  // #51：弹窗一打开就探活 ES —— 等到点「开始导入」才 503「先启动 ES」太晚
-  useEffect(() => {
-    let alive = true;
-    setEsCheck(null);
-    testConnection("es", {})
-      .then((r) => { if (alive) setEsCheck(r); })
-      .catch((e) => { if (alive) setEsCheck({ ok: false, kind: "es", message: e instanceof Error ? e.message : String(e) }); });
-    return () => { alive = false; };
-  }, []);
-
   const exportBackup = async () => {
     if (backupRequest.current || submitting.current) return;
     const request = new AbortController();
@@ -193,6 +195,13 @@ export default function ImportDataModal({
   const mapping = preview?.mapping;
   const fieldLabel = (field: string) => mapping?.fieldLabels?.[field] ?? field;
   const claimed = new Set<string>();
+  useEffect(() => {
+    if (!initialFile) return;
+    setFile(initialFile);
+    void readHeaders(initialFile);
+  }, [initialFile, profile]);
+
+  const local = preview?.dataset || dataset;
   const duplicates = new Set<string>();
   for (const target of Object.values(overrides)) {
     if (!target) continue;
@@ -204,7 +213,7 @@ export default function ImportDataModal({
   const { needsConfirm, autoMatched } = splitMappingRows(mapping?.rows, overrides);
   const problems = (preview?.check?.problems ?? []).filter((item) => item.kind !== "missing_required");
   const archiveComplete = Boolean(result && preview?.archive);
-  const canImport = file && preview && !result && !reading && !saving && !busy && !backingUp &&
+  const canImport = local?.writable !== false && file && preview && !result && !reading && !saving && !busy && !backingUp &&
     !(archiveToken && error) &&
     !missing.length && !duplicates.size && !problems.some((item) => item.severity === "blocking");
 
@@ -231,7 +240,7 @@ export default function ImportDataModal({
       } else {
         message.success(`已导入 ${stats.success} 条`);
       }
-      onImported();
+      onImported(stats);
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
       setError(archiveToken ? detail + " 请核对导入结果，重试前重新选择 ZIP。" : detail);
@@ -250,7 +259,9 @@ export default function ImportDataModal({
       title={
         <div className="import-modal-title">
           <span>导入数据到 {targetInfo.title || profile}</span>
-          <span className="import-modal-index">目标索引 <code>{targetInfo.index || "（未配置）"}</code></span>
+          {local ? <span className="import-modal-index">
+            本地文件 · {result?.dataset ? `v${result.dataset.version}` : local.version ? `v${local.version} · ${local.rowCount} 行` : "尚未导入"}
+          </span> : targetInfo.title && <span className="import-modal-index">目标索引 <code>{targetInfo.index || "（未配置）"}</code></span>}
         </div>
       }
       open
@@ -263,6 +274,7 @@ export default function ImportDataModal({
         <Button key="cancel" disabled={busy} onClick={onClose}>
           关闭
         </Button>,
+        result?.dataset ? <Button key="preview" type="primary" onClick={onPreview}>查看统计结果</Button> :
         <Button
           key="go"
           type="primary"
@@ -275,8 +287,18 @@ export default function ImportDataModal({
       ]}
     >
       <p className="inspect-note">
-        先核对表头映射。默认保留其他数据，相同记录会更新。导入后请核对成功、失败行数和转换提示。
+        {local ? "先核对列名和行数。导入成功后才会启用新版本，失败不会替换原数据。"
+          : "先核对表头映射。默认保留其他数据，相同记录会更新。导入后请核对成功、失败行数和转换提示。"}
       </p>
+      {local && <details className="dataset-details">
+        <summary>本地数据集 · {local.datasetId.slice(-8)} · 版本记录</summary>
+        <code>{local.datasetId}</code>
+        {local.versions.map(item => <div key={item.version}>
+          v{item.version} · {new Date(item.createdAt).toLocaleString("zh-CN")} ·
+          {item.mode === "append" ? "追加" : item.mode === "replace" ? "替换" : "首次导入"} {item.imported} 行 · 共 {item.rowCount} 行
+        </div>)}
+      </details>}
+      {local?.writable === false && <div role="alert">此方案只读引用已有数据集，请从原方案更新。</div>}
       {esCheck && !esCheck.ok && (
         <div className="import-check" role="alert">
           <div className="import-check-item blocking">
@@ -328,7 +350,15 @@ export default function ImportDataModal({
           ZIP 内的 XLSX / CSV 按列名合并，压缩包上限 {archiveLimitMB} MiB，解压后合计上限 512 MiB
         </p>
       </Upload.Dragger>
-      {error && <div className="import-error" role="alert" ref={errorRef}>{error}</div>}
+      {error && <div className="import-error" role="alert" ref={errorRef}>{error}
+        {local && <div>{local.version ? `上次有效版本 v${local.version} · ${local.rowCount} 行。可重新打开核对。` : "尚无已发布版本。"}</div>}
+      </div>}
+      {local && preview?.rowCount !== undefined && !result && (
+        <p className="import-note" role="status">
+          本次 {preview.rowCount} 行 · {recreate ? "替换" : "追加"}后共 {preview.rowCount + (recreate ? 0 : local.rowCount)} 行
+          · 将发布 v{local.version + 1}
+        </p>
+      )}
       {reading && <p className="import-note" role="status">
         {file && /\.zip$/i.test(file.name) ? "正在核对压缩包内每张表的列名和行数…" : "正在读表头…"}
       </p>}
@@ -349,10 +379,10 @@ export default function ImportDataModal({
               aria-describedby={`import-method-merge-${profile}`}
               onChange={() => setRecreate(false)}
             />
-            <span>合并更新（默认）</span>
+            <span>{local ? "追加新明细（默认）" : "合并更新（默认）"}</span>
           </label>
           <p className="import-method-desc" id={`import-method-merge-${profile}`}>
-            保留索引里已有的其他记录，相同记录会更新。日常补数据选这个。
+            {local ? "保留上期明细。重复批次或重复行标识会被拒绝。" : "保留索引里已有的其他记录，相同记录会更新。日常补数据选这个。"}
           </p>
         </div>
         <div className={`import-method-option import-recreate${recreate ? " is-selected" : ""}`}>
@@ -365,13 +395,13 @@ export default function ImportDataModal({
               aria-describedby={`import-method-replace-${profile}`}
               onChange={() => setRecreate(true)}
             />
-            <span>重建索引，整份替换现有数据</span>
+            <span>{local ? "用完整文件替换" : "重建索引，整份替换现有数据"}</span>
           </label>
           <p className="import-method-desc" id={`import-method-replace-${profile}`}>
-            删除整个索引后重建，只保留这次导入的记录。
+            {local ? "新版本只包含本次导入的记录，历史版本仍保留。" : "删除整个索引后重建，只保留这次导入的记录。"}
           </p>
         </div>
-        {recreate && (
+        {recreate && !local && (
           <div className="import-replace-risk" role="alert">
             <div className="import-replace-risk-head">整份替换会删掉目标索引里的全部旧记录</div>
             <ul className="import-replace-risk-list">
@@ -573,13 +603,14 @@ export default function ImportDataModal({
       {result && (
         <div className="import-result">
           <div>
-            索引 <code>{result.index || "（未返回）"}</code>
+            {result.dataset ? `本地数据 v${result.dataset.version} 已启用，共 ${result.dataset.rowCount} 行`
+              : <>索引 <code>{result.index || "（未返回）"}</code></>}
           </div>
           {!archiveComplete && <div>
             读到 <strong>{result.total}</strong> 条，成功 <strong>{result.success}</strong> 条
             {result.failed > 0 && <> ，失败 <strong>{result.failed}</strong> 条</>}
           </div>}
-          {result.recreated && <div className="import-note">索引已按勾选重建</div>}
+          {result.recreated && !result.dataset && <div className="import-note">索引已按勾选重建</div>}
           {(result.fieldsRecognized?.length ?? 0) > 0 && (
             <div className="import-note">
               已识别 {result.fieldsRecognized!.length} 个字段：{result.fieldsRecognized!.join("、")}。可到「数据结构」页查看或修改。

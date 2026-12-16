@@ -53,6 +53,25 @@ def selected_fields(data: dict[str, Any]) -> list[str]:
     return names
 
 
+def _typed_value(value: Any, kind: str, zone: str) -> Any:
+    from terminator.analysis.portable.definition import decimal_value, instant
+    from terminator.data.excel_loader import _clean_datetime_string
+
+    if value is None or not str(value).strip():
+        return None
+    if kind in ("date", "datetime"):
+        text = _clean_datetime_string(value)
+        if kind == "date":
+            return instant(text).date().isoformat()
+        return instant(text, zone).isoformat(timespec="milliseconds") + "Z"
+    number = decimal_value(str(value).strip())
+    if kind == "integer":
+        if number % 1 or not -2147483648 <= number <= 2147483647:
+            raise ValueError("需要 32 位整数")
+        return int(number)
+    return number
+
+
 class FieldPoolExcelAdapter:
     id = "field_pool"
 
@@ -101,6 +120,9 @@ class FieldPoolExcelAdapter:
         import pandas as pd
         from terminator.data.excel_loader import _engine, _clean_datetime_string, read_sheet
 
+        from terminator.data.source import portable_import
+
+        strict = portable_import(self.data)
         fields = selected_fields(self.data)
         files = self._files(path_or_dir)
         total = sum(len(read_sheet(path, sheet_name=self.data.get("sheet_name") or 0, usecols=[0], engine=_engine())) for path in files)
@@ -110,7 +132,15 @@ class FieldPoolExcelAdapter:
                 frame = self._read(path, fields)
                 for field in fields:
                     kind = self.data["field_types"][field]
-                    if kind in ("datetime", "date"):
+                    if strict and kind in (*NUMERIC_TYPES, "datetime", "date"):
+                        converted = []
+                        for i, value in enumerate(frame[field], 2):
+                            try:
+                                converted.append(_typed_value(value, kind, self.data.get("timezone") or "UTC"))
+                            except (ValueError, OverflowError) as exc:
+                                raise ValueError(f"第 {i} 行「{field}」不能转为 {kind}，未写入本次数据") from exc
+                        frame[field] = pd.Series(converted, index=frame.index, dtype=object)
+                    elif kind in ("datetime", "date"):
                         dates = pd.to_datetime(frame[field].map(_clean_datetime_string), format="mixed", errors="coerce")
                         frame[field] = dates.map(
                             lambda v: (v.date() if kind == "date" else v).isoformat() if pd.notna(v) else None
@@ -135,7 +165,7 @@ class FieldPoolExcelAdapter:
                         )
                     else:
                         frame[field] = frame[field].map(lambda v: str(v) if pd.notna(v) and v != "" else None)
-                for values in frame.itertuples(index=False, name=None):
+                for line, values in enumerate(frame.itertuples(index=False, name=None), 2):
                     row = {}
                     for key, value in zip(fields, values):
                         if isinstance(value, list):
@@ -146,6 +176,10 @@ class FieldPoolExcelAdapter:
                             row[key] = int(value)
                         else:
                             row[key] = value
+                    if strict:
+                        for name in self.data.get("no_empty_fields") or []:
+                            if row.get(name) in (None, "", []) or isinstance(row.get(name), str) and not row[name].strip():
+                                raise ValueError(f"第 {line} 行「{name}」不能为空")
                     yield row
 
         return total, records()

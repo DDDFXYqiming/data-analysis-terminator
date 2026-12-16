@@ -491,6 +491,7 @@ function App() {
     closePanel();
     setIntent(null);
     setImportOpen(false);
+    setInitialFile(undefined);
     resetRunState();
     resetEditor();
     setEditing(null);
@@ -528,6 +529,7 @@ function App() {
     });
   };
   const [importOpen, setImportOpen] = useState(false);
+  const [initialFile, setInitialFile] = useState<File>();
 
   const profileMenu = useRef<HTMLButtonElement | HTMLAnchorElement>(null);
   const renameInput = useRef<InputRef>(null);
@@ -989,12 +991,16 @@ function App() {
     });
   };
 
-  const handleProfileCreated = (name: string) => {
+  const handleProfileCreated = (name: string, file?: File) => {
     setNewProfileOpen(false);
     setGuide(name);
     message.success(`已创建档案 ${name}`);
     fetchProfiles().then(({ profiles }) => setProfiles(profiles)).catch(() => message.warning("未能刷新档案列表"));
     openProfile(name);
+    if (file) {
+      setInitialFile(file);
+      setImportOpen(true);
+    }
   };
 
   const submitRename = async () => {
@@ -1528,6 +1534,10 @@ function App() {
               <header className="canvas-head">
                 <div className="canvas-eyebrow">
                   {preview?.title && <span>{preview.title}</span>}
+                  {source.dataset && previewMode !== "mock" && <span className="dataset-version"
+                    title={`本地数据集 ${source.dataset.datasetId} · ${source.dataset.rowCount} 行`}>
+                    {source.dataset.version ? `本地数据 v${source.dataset.version} · ${source.dataset.rowCount} 行` : "本地文件 · 待导入"}
+                  </span>}
                   <MockNotice preview={preview} samples={hasSamples} refreshing={refreshing}
                     mode={previewMode} error={previewError} feedback={refreshFeedback}
                     stale={previewStale} lastSuccessAt={lastRealSuccessAt} onRefresh={refreshPreview} />
@@ -1893,7 +1903,14 @@ function App() {
       {importOpen && profile && (
         <ImportDataModal
           profile={profile}
-          onClose={() => setImportOpen(false)}
+          initialFile={initialFile}
+          onClose={() => { setInitialFile(undefined); setImportOpen(false); }}
+          onPreview={() => {
+            setInitialFile(undefined);
+            setImportOpen(false);
+            setEditorTab("body");
+            void handleRefreshPreview(true);
+          }}
           onImported={() => {
             setImportVersion(v => v + 1);
             invalidateRealPreview();
@@ -1902,7 +1919,7 @@ function App() {
               if (source.currentProfile.current === profile) applyProfileMetrics(full);
             }).catch(() => undefined);
           }}
-          onOpenSettings={() => { setImportOpen(false); setSettingsOpen(true); }}
+          onOpenSettings={() => { setInitialFile(undefined); setImportOpen(false); setSettingsOpen(true); }}
         />
       )}
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from functools import cached_property
 from typing import Any
 
 from terminator.analysis.metrics import param_warnings
@@ -12,6 +13,7 @@ from terminator.config.settings import Settings, get_settings
 from terminator.data.es_client import create_es_client
 from terminator.data.query_scope import query_context
 from terminator.data.importer import import_excel_to_es
+from terminator.data.source import engine_of, local
 from terminator.llm_client import OpenAICompatibleClient
 from terminator.logger import get_logger, log_section
 from terminator.progress import ProgressCallback, emit
@@ -22,8 +24,15 @@ class TerminatorAgent:
 
     def __init__(self, settings: Settings | None = None):
         self.settings = settings or get_settings()
-        self.es = create_es_client(self.settings)
-        self.llm = OpenAICompatibleClient(self.settings)
+        self.snapshot = None
+
+    @cached_property
+    def es(self):
+        return create_es_client(self.settings)
+
+    @cached_property
+    def llm(self):
+        return OpenAICompatibleClient(self.settings)
 
     def import_data(
         self,
@@ -31,12 +40,19 @@ class TerminatorAgent:
         recreate_index: bool = False,
         profile_path: str | None = None,
         overrides: dict[str, Any] | None = None,
+        expected_version: int | None = None,
     ) -> dict[str, Any]:
         # 使用本轮磁盘上的配置；本次列映射和 ZIP 分片规则不能污染共享缓存。
         full_profile = read_profile(profile_path)
         dp = full_profile.get("data", {})
         if overrides:
+            if {"dataset_id", "engine", "es_index", "portable", "row_filters"} & overrides.keys():
+                raise ValueError("导入参数不能更改方案的数据源或可见范围")
             dp.update(overrides)
+        if local(dp):
+            from terminator.data.dataset import import_local
+
+            return import_local(full_profile["_dir"], dp, input_path, replace=recreate_index, expected=expected_version)
         dp["_dir"] = full_profile.get("_dir")
         adapter_id = dp.get("adapter")
         index = dp.get("es_index") or self.settings.es_index
@@ -68,13 +84,17 @@ class TerminatorAgent:
         data_config = profile["data"]
         context = self._build_context(start_date, end_date, data_config)
         context["data_profile"] = data_config
-        context["es_index"] = data_config.get("es_index") or self.settings.es_index
-        context["es"] = self.es
+        if not local(data_config):
+            context["es_index"] = data_config.get("es_index") or self.settings.es_index
+        context["profile_path"] = str(profile["_dir"])
+        context["es"] = None if local(data_config) else self.es
+        if self.snapshot is not None:
+            context["snapshot"] = self.snapshot
 
         required = load_metric_requirements(profile_path)
         emit(on_progress, "profile", 1, 1, f"档案就绪：{len(required.ids)} 个指标")
         results = execute_metrics(
-            self.es,
+            context["es"],
             required.ids,
             metrics_config,
             context,
@@ -99,15 +119,16 @@ class TerminatorAgent:
         log_section(logger, "Terminator 报告生成流水线 启动")
         logger.info(f"输出目录: {output_dir}")
 
-        log_section(logger, "Step 1: 数据分析 (ES 聚合 → ReportData)")
-        logger.info("调用工具: terminator.analysis.metrics (ES 查询)")
+        engine = engine_of(load_profile(profile_path)["data"])
+        log_section(logger, f"Step 1: 数据分析 ({engine} → ReportData)")
         report_data = self.analyze(start_date, end_date, profile_path, on_progress=on_progress)
 
         emit(on_progress, "narrative")
         log_section(logger, "Step 2: 叙事生成 (LLM)")
         logger.info("调用工具: terminator.narrative.builder + llm_client.chat")
         narratives = generate_narratives(
-            report_data, profile_path, self.llm if self.llm.is_available else None, on_progress=on_progress
+            report_data, profile_path, self.llm if engine != "duckdb" and self.llm.is_available else None,
+            on_progress=on_progress
         )
 
         emit(on_progress, "markdown")
@@ -147,6 +168,8 @@ class TerminatorAgent:
         end_date: str | None,
         data_config: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        if data_config and local(data_config):
+            return {"start_date": start_date, "end_date": end_date}
         return self.query_context(start_date, end_date, data_config or {}, self.settings.es_index)
 
     query_context = staticmethod(query_context)
