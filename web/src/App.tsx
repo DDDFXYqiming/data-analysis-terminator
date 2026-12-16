@@ -12,6 +12,7 @@ import { useReportRun } from "./useReportRun";
 import { classifyRunError } from "./runError";
 import { SortableList, SortableRow, SortHandle } from "./components/SortableList";
 import { blockId, useEditorSelection } from "./useEditorSelection";
+import { createProposalGuard, relevantReceipts } from "./chat/receipts";
 import { makeShortEdit } from "./shortEdit";
 import { ChatPanel } from "./chat/ChatPanel";
 import type { ScopeItem } from "./chat/ReferencePicker";
@@ -139,6 +140,7 @@ function App() {
   const [chatDraftSeed, setChatDraftSeed] = useState({ text: "", nonce: 0 });
   const designing = reference === "plan";
   const previousReference = useRef("auto");
+  const [submitProposal] = useState(createProposalGuard);
   const reportChat = useChat(profile);
   const designChat = useChat(profile, true, designing);
   const chat = designing ? designChat : reportChat;
@@ -205,7 +207,7 @@ function App() {
     proposeRename,
     proposeAddChapter, proposeAddSection, proposeDeleteChapter, proposeDeleteSection, proposeAddBlock,
     proposeMoveSection, proposeMoveBlock, proposeDuplicateBlock, proposeUpdateBlock,
-    nextTurn, draftContext, receipts, getPending,
+    nextTurn, draftContext, receipts: structureReceipts, getPending,
   } = useEditorStructure(source, selection, run, chatBusy, reportChat.conversation);
 
   const layout = paneLayout({ view, editorTab, rightPane, manual, hasSection: Boolean(activeSec) });
@@ -799,22 +801,14 @@ function App() {
       currentBlock && activeSec ? { sectionId: String(activeSec.section.id), idx: Number(selected?.idx ?? -1) } : null,
     );
     context.draftDirty = dirty;
-    /*
-     * 只带最近 30 条（issue #538）。
-     *
-     * 这里限的是**条数**，字符预算在 sidecar 那边做（`RECEIPTS_BUDGET`）——
-     * 前端不知道自己序列化后有多长，硬算一遍等于把同一件事做两遍。条数在
-     * 这边定，字节在那边兜，一处一个职责。
-     */
     const stepByOp = new Map<string, string>();
     for (const msg of chat.messages) {
       for (const step of msg.steps ?? []) {
         if (step.operationId) stepByOp.set(step.operationId, step.stepId);
       }
     }
-    context.draftReceipts = receipts.slice(-RECEIPT_CONTEXT_MAX).map(r => ({
-      ...r, stepId: stepByOp.get(r.id),
-    }));
+    const receipts = relevantReceipts(structureReceipts, stepByOp, activeSec?.section.id, selected?.idx);
+    context.draftReceipts = receipts.slice(-RECEIPT_CONTEXT_MAX);
     const applyDraftOp = (op: DraftOp): string | undefined => {
       if (source.currentProfile.current !== profile || draftContext().draftId !== requestDraft) {
         return "草稿已切换（档案或草稿版本变了），这条提案没有落到当前草稿上";
@@ -885,19 +879,21 @@ function App() {
             return "复制块缺少目标小节，未提交";
           }
           return proposeDuplicateBlock(op.sectionId, Number(op.blockIndex ?? 0), op.summary);
-        case "updateBlock":
+        case "updateBlock": {
           if (!op.sectionId) {
             return "修改块缺少目标小节，未提交";
           }
+          const original = liveChapters.flatMap(c => c.sections)
+            .find(sec => sec.id === op.sectionId)?.blocks[Number(op.blockIndex) - 1];
+          if (!original) return "发送时未找到目标块，请重新引用后再修改";
           return proposeUpdateBlock(
             op.sectionId,
             Number(op.blockIndex ?? 0),
             { ...(op.metric ? { metric: op.metric } : {}), ...(op.patch ?? {}) },
+            original,
             op.summary,
-            op.patch && "title" in op.patch
-              ? liveChapters.flatMap(c => c.sections).find(sec => sec.id === op.sectionId)?.blocks[Number(op.blockIndex) - 1]
-              : undefined,
           );
+        }
         /*
          * 台账建议不进 `draftOps` —— 台账不在报告的草稿快照里。
          * 放到独立 state，切到台账面板就能看到，应用与否由用户决定。
@@ -941,12 +937,7 @@ function App() {
           return false;
         }
       }
-      const before = getPending().length;
-      const refusal = applyDraftOp(op);
-      if (refusal) {
-        return { refusal };
-      }
-      return getPending()[before]?.id;
+      return submitProposal(op, getPending, applyDraftOp);
     }, label + instruction, target === "auto" ? originalTarget : target);
     setReference("auto");
     return true;
@@ -1770,7 +1761,7 @@ function App() {
               onStop={chat.cancel}
               busy={chat.busy}
               steps={chat.steps}
-              receipts={receipts}
+              receipts={structureReceipts}
               trial={quotedTrial}
               pending={pendingChanges}
               undoableIds={undoableIds}

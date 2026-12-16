@@ -64,7 +64,7 @@ export function useChat(profile: string, design = false, enabled = true) {
           } else {
             if (row.trialReceipt && previousUser) previousUser.trialReceipt = row.trialReceipt;
             messages.push({
-              id: `t-a-${i}`, role: "assistant", content: row.content || "",
+              id: `t-a-${i}`, role: "assistant", content: row.content || "", historical: true,
               createdAt, status: "ok",
               ...replyDetails(row),
               supplements: row.supplements,

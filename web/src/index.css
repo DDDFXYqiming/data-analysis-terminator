@@ -3322,6 +3322,13 @@ body {
   margin-top: 6px;
 }
 
+.chat-msg-outcome {
+  align-self: center;
+  color: var(--ink-tertiary);
+  font-size: 12px;
+  margin-right: 4px;
+}
+
 .chat-msg-meta-tag {
   font-size: 11px;
   line-height: 1.5;

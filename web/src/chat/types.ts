@@ -13,6 +13,7 @@ export interface ChatMessage {
   id: string;
   role: ChatRole;
   content: string;
+  historical?: boolean;
   supplements?: string[];
   reference?: string;
   referenceLabel?: string;
