@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { RightPanel } from "./RightPanel";
+import { DistributionConfig } from "./DistributionConfig";
 import {
   DeleteOutlined,
   DownOutlined,
@@ -233,6 +234,7 @@ export default function Inspector({
   const hierarchical = shareShape === "treemap" || shareShape === "sunburst";
   const cumulative = shareShape === "pareto";
   const mixed = shareShape === "combo" || cumulative;
+  const distribution = shareShape === "histogram" || shareShape === "boxplot";
   const seqDefaults = isFunnel ? ["step","count","step_index"] : ["group","delta",""];
   const seqTotals = isWaterfall && isRow(block.data) ? Object.entries(block.data)
     .filter(([k,v]) => !k.startsWith("_") && chartNumber(v) !== null).map(([value]) => ({ value, label: value })) : [];
@@ -557,7 +559,10 @@ export default function Inspector({
                       onChange={v => onUpdate({ scatter_size_cap: v })} />
                   </Field>
                 </>}
-              </> : mixed ? <>
+              </> : distribution ? <DistributionConfig cfg={cfg} rows={rows} onChange={onUpdate} Field={Field}
+                labels={fieldOptions.map(f=>({value:f.key,label:fieldNames.get(f.key)||f.key,title:f.key}))}
+                numbers={numericOptions.map(f=>({value:f.key,label:fieldNames.get(f.key)||f.key,title:f.key}))} />
+              : mixed ? <>
                 <Field label="共同标签字段">
                   <Select size="small" showSearch aria-label="共同标签字段" value={cfg.mixed_label || "key"}
                     options={fieldOptions.map(f=>({value:f.key,label:fieldNames.get(f.key),title:f.key}))}
@@ -799,7 +804,7 @@ export default function Inspector({
                 <div>标签字段：<code>{labelKey || "未选择"}</code></div>
                 <div>数值字段：<code>{valueKeys.join("、") || "未选择"}</code></div>
               </details>
-              {!byPeriod && !sharesByGroup && !isDonut && !paired && !isFunnel && !isWaterfall && !hierarchical && !mixed && chartShapes.some(({ value }) => value === chartShapeOf(block)) &&
+              {!byPeriod && !sharesByGroup && !isDonut && !paired && !isFunnel && !isWaterfall && !hierarchical && !mixed && !distribution && chartShapes.some(({ value }) => value === chartShapeOf(block)) &&
                 !(cfg.chart_type === "area" && cfg.group) && (
                 <>
                   <Field
@@ -827,7 +832,7 @@ export default function Inspector({
                   </Field>
                 </>
               )}
-              {!isFunnel && !hierarchical && <Field label={byPeriod ? "最近几期" : splitField ? "类别上限" : "条数上限"}>
+              {!isFunnel && !hierarchical && !distribution && <Field label={byPeriod ? "最近几期" : splitField ? "类别上限" : "条数上限"}>
                 <InputNumber
                   aria-label="图表条数上限"
                   size="small"
