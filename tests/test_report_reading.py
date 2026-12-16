@@ -205,3 +205,33 @@ def test_fragment_decisions_do_not_replace_other_equal_literals(api, tmp_path):
     assert api.get(url).json() == result
     with sqlite3.connect(tmp_path / "reviews.sqlite3") as db:
         assert db.execute("SELECT original FROM reviews WHERE id=?", (draft["id"],)).fetchone()[0] == raw
+
+
+def test_advice_is_separate_from_immutable_report_and_rules(api, tmp_path):
+    raw = "## 经营建议\n\n海岸店开业未满一个月。\n\n持续跟踪服务反馈。".encode()
+    path = "/api/report-reviews"
+    draft = api.post(path, files={"report": ("2026-06.md", raw)}).json()
+    url = f"{path}/{draft['id']}/advice"
+    first = {
+        "revision": 0,
+        "action": "retain",
+        "author": "human",
+        "month": "2026-06",
+        "evidence": 2,
+        "review_month": "2026-07",
+        "review_evidence": "本期海岸店营业 49 天",
+    }
+    assert api.put(url + "/1", json={**first, "review_month": "2026-06"}).status_code == 422
+    result = api.put(url + "/1", json=first).json()
+    assert result["records"]["1"]["review_evidence"] == "本期海岸店营业 49 天"
+    assert (
+        api.put(
+            url + "/2", json={**first, "action": "requirement", "requirement": "持续跟踪服务反馈"}
+        ).status_code
+        == 409
+    )
+    second = {"revision": 1, "action": "requirement", "month": "2026-06", "requirement": "持续跟踪服务反馈"}
+    assert api.put(url + "/2", json=second).json()["records"]["2"]["action"] == "requirement"
+    assert api.get(f"{path}/{draft['id']}").json()["confirmed"] == []
+    with sqlite3.connect(tmp_path / "reviews.sqlite3") as db:
+        assert db.execute("SELECT original FROM reviews WHERE id=?", (draft["id"],)).fetchone()[0] == raw

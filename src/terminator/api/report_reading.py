@@ -73,6 +73,25 @@ class DecisionEdit(BaseModel):
     revision: int = Field(ge=0)
 
 
+class AdviceRecord(BaseModel):
+    action: Literal["retain", "requirement", "skip"]
+    author: Literal["unknown", "human", "model", "mixed"] = "unknown"
+    month: str
+    evidence: int | None = None
+    requirement: str = Field("", max_length=800)
+    review_month: str = ""
+    review_evidence: str = Field("", max_length=800)
+
+
+class AdviceEdit(AdviceRecord):
+    revision: int = Field(ge=0)
+
+
+class AdviceReview(BaseModel):
+    revision: int
+    records: dict[int, AdviceRecord]
+
+
 class ReportReview(ReadingSummary):
     blocks: list[ReadingBlock]
     confirmed: list[int]
@@ -111,6 +130,8 @@ def review_router(directory: Path) -> APIRouter:
             draft TEXT,month TEXT,scope TEXT,PRIMARY KEY (draft,month))""")
         db.execute("""CREATE TABLE IF NOT EXISTS review_fragments (
             draft TEXT PRIMARY KEY, plan TEXT NOT NULL)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS review_advice (
+            draft TEXT,source INTEGER,record TEXT,PRIMARY KEY(draft,source))""")
         return db
 
     def state(db, key):
@@ -437,6 +458,56 @@ def review_router(directory: Path) -> APIRouter:
             bump(db, key)
         logger.info("Historical fragments reconciled draft=%s fragments=%d", key, len(plan.decisions))
         return fragments(key)
+
+    @router.get("/{key}/advice")
+    def get_advice(key: str) -> AdviceReview:
+        with closing(connect()) as db:
+            db.execute("BEGIN")
+            if not db.execute("SELECT 1 FROM reviews WHERE id=?", (key,)).fetchone():
+                raise HTTPException(404, "核对草稿不存在")
+            revision, _ = state(db, key)
+            items = db.execute("SELECT source,record FROM review_advice WHERE draft=?", (key,))
+            return AdviceReview(
+                revision=revision, records={r["source"]: json.loads(r["record"]) for r in items}
+            )
+
+    @router.put("/{key}/advice/{index}")
+    def save_advice(key: str, index: int, edit: AdviceEdit) -> AdviceReview:
+        validate_month(edit.month)
+        if edit.review_month:
+            validate_month(edit.review_month)
+            if edit.review_month <= edit.month:
+                raise HTTPException(422, "复核应在原话所属月份之后")
+        if edit.action == "requirement" and not edit.requirement.strip():
+            raise HTTPException(422, "请填写待确认的分析要求")
+        if edit.review_evidence.strip() and not edit.review_month:
+            raise HTTPException(422, "请先选择复核月份，再填写该期依据")
+        with closing(connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            blocks = fragment_blocks(db, key)
+            if (
+                not 0 <= index < len(blocks)
+                or blocks[index]["rows"]
+                or blocks[index]["image"]
+                or blocks[index]["note"]
+            ):
+                raise HTTPException(422, "请选择可读的原文段落")
+            if edit.evidence is not None and not 0 <= edit.evidence < len(blocks):
+                raise HTTPException(422, "关联证据不在本草稿中")
+            revision, _ = state(db, key)
+            check_revision(revision, edit.revision)
+            edit.requirement = edit.requirement.strip() if edit.action == "requirement" else ""
+            if edit.action != "retain":
+                edit.review_evidence = ""
+                edit.review_month = ""
+            db.execute(
+                """INSERT INTO review_advice VALUES (?,?,?) ON CONFLICT(draft,source)
+                       DO UPDATE SET record=excluded.record""",
+                (key, index, edit.model_dump_json(exclude={"revision"})),
+            )
+            bump(db, key)
+        logger.info("Historical advice review saved draft=%s block=%d action=%s", key, index, edit.action)
+        return get_advice(key)
 
     @router.put("/{key}/confirmed")
     def confirm(key: str, confirmed: list[int], if_match: str | None = Header(None)) -> ReportReview:

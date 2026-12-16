@@ -22,6 +22,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/report-reviews/{key}/advice/{index}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Save Advice */
+        put: operations["save_advice_api_report_reviews__key__advice__index__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/report-reviews/{key}/advice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Advice */
+        get: operations["get_advice_api_report_reviews__key__advice_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/report-reviews/{key}/fragments": {
         parameters: {
             query?: never;
@@ -1316,6 +1350,83 @@ export interface components {
             filters?: components["schemas"]["Condition"][];
             /** Identity Fields */
             identity_fields?: string[];
+        };
+        /** AdviceReview */
+        AdviceReview: {
+            /** Revision */
+            revision: number;
+            /** Records */
+            records: {
+                [key: string]: components["schemas"]["AdviceRecord"];
+            };
+        };
+        /** AdviceRecord */
+        AdviceRecord: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "retain" | "requirement" | "skip";
+            /**
+             * Author
+             * @default unknown
+             * @enum {string}
+             */
+            author: "unknown" | "human" | "model" | "mixed";
+            /** Month */
+            month: string;
+            /** Evidence */
+            evidence?: number | null;
+            /**
+             * Requirement
+             * @default
+             */
+            requirement: string;
+            /**
+             * Review Month
+             * @default
+             */
+            review_month: string;
+            /**
+             * Review Evidence
+             * @default
+             */
+            review_evidence: string;
+        };
+        /** AdviceEdit */
+        AdviceEdit: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "retain" | "requirement" | "skip";
+            /**
+             * Author
+             * @default unknown
+             * @enum {string}
+             */
+            author: "unknown" | "human" | "model" | "mixed";
+            /** Month */
+            month: string;
+            /** Evidence */
+            evidence?: number | null;
+            /**
+             * Requirement
+             * @default
+             */
+            requirement: string;
+            /**
+             * Review Month
+             * @default
+             */
+            review_month: string;
+            /**
+             * Review Evidence
+             * @default
+             */
+            review_evidence: string;
+            /** Revision */
+            revision: number;
         };
         /** FragmentReview */
         FragmentReview: {
@@ -3306,6 +3417,73 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReadingSummary"][];
+                };
+            };
+        };
+    };
+    save_advice_api_report_reviews__key__advice__index__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+                index: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdviceEdit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdviceReview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_advice_api_report_reviews__key__advice_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdviceReview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

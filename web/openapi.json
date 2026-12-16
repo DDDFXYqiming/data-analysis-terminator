@@ -951,6 +951,103 @@
         }
       }
     },
+    "/api/report-reviews/{key}/advice": {
+      "get": {
+        "summary": "Get Advice",
+        "operationId": "get_advice_api_report_reviews__key__advice_get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdviceReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/report-reviews/{key}/advice/{index}": {
+      "put": {
+        "summary": "Save Advice",
+        "operationId": "save_advice_api_report_reviews__key__advice__index__put",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "index",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Index"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdviceEdit"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdviceReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/report-reviews/{key}/confirmed": {
       "put": {
         "summary": "Confirm",
@@ -3530,6 +3627,157 @@
   },
   "components": {
     "schemas": {
+      "AdviceEdit": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "retain",
+              "requirement",
+              "skip"
+            ],
+            "title": "Action"
+          },
+          "author": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "human",
+              "model",
+              "mixed"
+            ],
+            "title": "Author",
+            "default": "unknown"
+          },
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence"
+          },
+          "requirement": {
+            "type": "string",
+            "maxLength": 800,
+            "title": "Requirement",
+            "default": ""
+          },
+          "review_month": {
+            "type": "string",
+            "title": "Review Month",
+            "default": ""
+          },
+          "review_evidence": {
+            "type": "string",
+            "maxLength": 800,
+            "title": "Review Evidence",
+            "default": ""
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Revision"
+          }
+        },
+        "type": "object",
+        "required": [
+          "action",
+          "month",
+          "revision"
+        ],
+        "title": "AdviceEdit"
+      },
+      "AdviceRecord": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "retain",
+              "requirement",
+              "skip"
+            ],
+            "title": "Action"
+          },
+          "author": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "human",
+              "model",
+              "mixed"
+            ],
+            "title": "Author",
+            "default": "unknown"
+          },
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence"
+          },
+          "requirement": {
+            "type": "string",
+            "maxLength": 800,
+            "title": "Requirement",
+            "default": ""
+          },
+          "review_month": {
+            "type": "string",
+            "title": "Review Month",
+            "default": ""
+          },
+          "review_evidence": {
+            "type": "string",
+            "maxLength": 800,
+            "title": "Review Evidence",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "action",
+          "month"
+        ],
+        "title": "AdviceRecord"
+      },
+      "AdviceReview": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "records": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AdviceRecord"
+            },
+            "type": "object",
+            "title": "Records"
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision",
+          "records"
+        ],
+        "title": "AdviceReview"
+      },
       "AnalysisSetup": {
         "properties": {
           "amount_field": {
