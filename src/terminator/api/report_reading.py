@@ -40,6 +40,8 @@ from terminator.report_store_review import (
     source_tables,
     unique_labels,
 )
+from terminator.report_trend_review import TrendConfig, TrendDecision, TrendReview, table_points, trial_points
+from terminator.report_trend_review import sources as trend_sources
 
 logger = logging.getLogger(__name__)
 
@@ -156,6 +158,8 @@ def review_router(directory: Path) -> APIRouter:
         db.execute("""CREATE TABLE IF NOT EXISTS review_trials (
             draft TEXT PRIMARY KEY, payload TEXT NOT NULL, inputs TEXT NOT NULL)""")
         db.execute("""CREATE TABLE IF NOT EXISTS review_store_trials (
+            draft TEXT PRIMARY KEY, payload TEXT NOT NULL, basis TEXT NOT NULL)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS review_trends (
             draft TEXT PRIMARY KEY, payload TEXT NOT NULL, basis TEXT NOT NULL)""")
         return db
 
@@ -757,6 +761,103 @@ def review_router(directory: Path) -> APIRouter:
             )
             bump(db, key)
         return get_stores(key)
+
+    def trend_trial(db, key, inputs):
+        row = db.execute("SELECT payload,inputs FROM review_trials WHERE draft=?", (key,)).fetchone()
+        if not row or json.loads(row["inputs"]) != inputs:
+            return {}, ""
+        data = json.loads(row["payload"])
+        if data.get("decision") not in {"orders", "rows"}:
+            return {}, ""
+        return data, hashlib.sha256((row["payload"] + row["inputs"]).encode()).hexdigest()
+
+    @router.get("/{key}/trend")
+    def get_trend(key: str) -> TrendReview:
+        with closing(connect()) as db:
+            db.execute("BEGIN")
+            blocks = fragment_blocks(db, key)
+            rev, _, inputs = trial_context(db, key)
+            _, current = trend_trial(db, key, inputs)
+            row = db.execute("SELECT payload,basis FROM review_trends WHERE draft=?", (key,)).fetchone()
+            saved = json.loads(row["payload"]) if row else {}
+            stale = bool(
+                row and (saved.get("config") or {}).get("mode") == "trial" and current != row["basis"]
+            )
+            return TrendReview(
+                revision=rev,
+                sources=trend_sources(blocks),
+                trial_available=bool(current),
+                stale=stale,
+                **saved,
+            )
+
+    @router.post("/{key}/trend")
+    def build_trend(key: str, req: TrendConfig) -> TrendReview:
+        validate_month(req.original_month)
+        with closing(connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            blocks = fragment_blocks(db, key)
+            rev, _, inputs = trial_context(db, key)
+            check_revision(rev, req.revision)
+            image = req.image
+            if image is not None and (not 0 <= image < len(blocks) or blocks[image]["kind"] != "图片"):
+                raise HTTPException(422, "原图位置不在此报告中")
+            basis = ""
+            try:
+                if req.mode == "image":
+                    if image is None:
+                        raise ValueError("请选择只读原图")
+                    points = []
+                elif req.mode == "table":
+                    points = table_points(blocks, req)
+                else:
+                    raw, basis = trend_trial(db, key, inputs)
+                    if not raw:
+                        raise ValueError("请先完成并确认可回查的投诉率试算")
+                    points = trial_points(raw)
+                    req.unit = "%"
+                if points and not any(p.value is not None for p in points):
+                    raise ValueError("当前没有任何可核实的数值，可先保留原图")
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            payload = {
+                "config": req.model_dump(),
+                "points": [p.model_dump() for p in points],
+                "decision": "pending",
+            }
+            db.execute(
+                """INSERT INTO review_trends VALUES (?,?,?) ON CONFLICT(draft) DO UPDATE
+                          SET payload=excluded.payload,basis=excluded.basis""",
+                (key, json.dumps(payload, ensure_ascii=False), basis),
+            )
+            bump(db, key)
+        logger.info("Historical trend built draft=%s mode=%s points=%d", key, req.mode, len(points))
+        return get_trend(key)
+
+    @router.put("/{key}/trend")
+    def decide_trend(key: str, req: TrendDecision) -> TrendReview:
+        with closing(connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            rev, _, inputs = trial_context(db, key)
+            check_revision(rev, req.revision)
+            row = db.execute("SELECT payload,basis FROM review_trends WHERE draft=?", (key,)).fetchone()
+            if not row:
+                raise HTTPException(422, "请先预览趋势")
+            saved = json.loads(row["payload"])
+            if req.choice == "image" and saved["config"]["image"] is None:
+                raise HTTPException(422, "没有可保留的原图")
+            if req.choice == "series":
+                if not saved["points"]:
+                    raise HTTPException(422, "只有原图，不能确认数值")
+                if saved["config"]["mode"] == "trial" and trend_trial(db, key, inputs)[1] != row["basis"]:
+                    raise HTTPException(409, "试算来源已变化，请重新核对")
+            saved["decision"] = req.choice
+            db.execute(
+                "UPDATE review_trends SET payload=? WHERE draft=?",
+                (json.dumps(saved, ensure_ascii=False), key),
+            )
+            bump(db, key)
+        return get_trend(key)
 
     @router.put("/{key}/confirmed")
     def confirm(key: str, confirmed: list[int], if_match: str | None = Header(None)) -> ReportReview:

@@ -327,3 +327,35 @@ def test_store_review_protects_original_order_and_recomputes_explicit_fields(api
         == "computed"
     )
     assert api.post(url + "/stores", json=request).status_code == 409
+
+
+def test_trend_table_never_invents_missing_month_or_extrapolates(api):
+    content = (
+        "## 2026-06 趋势\n\n| 月份 | 投诉率 |\n| --- | --- |\n| 2026-06 | 2.31% |\n| 2026-04 | 2.85% |\n"
+    ).encode()
+    path = "/api/report-reviews"
+    key = api.post(path, files={"report": ("trend.md", content)}).json()["id"]
+    path += f"/{key}/trend"
+    schema = api.get(path).json()
+    row = schema["sources"][0]
+    config = {
+        "revision": schema["revision"],
+        "mode": "table",
+        "original_month": "2026-06",
+        "table": row["index"],
+        "unit": "%",
+        "month_col": 0,
+        "value_col": 1,
+    }
+    assert api.post(path, json={**config, "unit": "元"}).status_code == 422
+    result = api.post(path, json=config).json()
+    assert [(p["month"], p["value"]) for p in result["points"]] == [
+        ("2026-04", "2.85"),
+        ("2026-05", None),
+        ("2026-06", "2.31"),
+    ]
+    assert result["decision"] == "pending"
+    assert (
+        api.put(path, json={"revision": result["revision"], "choice": "series"}).json()["decision"]
+        == "series"
+    )

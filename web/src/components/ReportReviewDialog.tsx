@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Alert, Button, Modal, Space, Spin, Typography } from "antd";
 import { humanError } from "../api";
 import type { components } from "../api-types.gen";
@@ -9,6 +9,8 @@ import ReadingAdvice from "./ReadingAdvice";
 import ReadingFragments from "./ReadingFragments";
 import ReadingPeriods from "./ReadingPeriods";
 import ReadingWorkspace from "./ReadingWorkspace";
+
+const ReadingTrend = lazy(() => import("./ReadingTrend"));
 
 type Draft = components["schemas"]["ReportReview"];
 type Decision = components["schemas"]["DecisionEdit"];
@@ -27,6 +29,7 @@ export default function ReportReviewDialog({close}: {close: () => void}) {
   const [file, setFile] = useState<File>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [trend,setTrend] = useState(false);
   const [stores,setStores] = useState(false);
   const [trial,setTrial] = useState(false);
   const [advice,setAdvice] = useState(false);
@@ -100,13 +103,13 @@ export default function ReportReviewDialog({close}: {close: () => void}) {
   }
 
   return <Modal open title={draft ? "核对草稿 · " + draft.name : "从已有报告创建"}
-    width={draft ? 1220 : 600} onCancel={() => {if(!fragments && !advice && !trial && !stores) leave(close);}} closable={!busy && !fragments && !advice && !trial && !stores} keyboard={!busy && !fragments && !advice && !trial && !stores}
+    width={draft ? 1220 : 600} onCancel={() => {if(!fragments && !advice && !trial && !stores && !trend) leave(close);}} closable={!busy && !fragments && !advice && !trial && !stores && !trend} keyboard={!busy && !fragments && !advice && !trial && !stores && !trend}
     mask={{closable:false}} footer={<Space wrap>
-      {draft && !fragments && !advice && !trial && !stores && <Button disabled={busy} onClick={() => leave(() => {
+      {draft && !fragments && !advice && !trial && !stores && !trend && <Button disabled={busy} onClick={() => leave(() => {
         setDraft(undefined); setFragments(false); setPeriods(false); setPreview(false); setError("");
       })}>返回材料</Button>}
-      {!fragments && !advice && !trial && !stores && <Button disabled={busy} onClick={() => leave(close)}>{draft ? "关闭" : "取消"}</Button>}
-      {draft && !periods && !fragments && !advice && !trial && !stores ? <Button type="primary" disabled={busy || !draft.confirmed.length}
+      {!fragments && !advice && !trial && !stores && !trend && <Button disabled={busy} onClick={() => leave(close)}>{draft ? "关闭" : "取消"}</Button>}
+      {draft && !periods && !fragments && !advice && !trial && !stores && !trend ? <Button type="primary" disabled={busy || !draft.confirmed.length}
         onClick={() => setPreview(!preview)}>{preview ? "继续核对" : "预览已确认内容"}</Button>
         : !draft && <Button type="primary" loading={busy} disabled={!file} onClick={recognize}>开始识别</Button>}
     </Space>}>
@@ -136,7 +139,7 @@ export default function ReportReviewDialog({close}: {close: () => void}) {
           <small>{new Date(item.created).toLocaleString()} · {item.digest.slice(0,8)}</small>
         </Button>)}
       </div></>}
-    </> : stores ? <ReadingStores key={draft.id} draft={draft} close={() => {setStores(false); void load("/"+draft.id);}}/> : trial ? <ReadingTrial key={draft.id} draft={draft} close={() => {setTrial(false); void load("/"+draft.id);}}/> : advice ? <ReadingAdvice key={draft.id} draft={draft} close={() => {setAdvice(false); void load("/"+draft.id);}}/> : fragments ? <ReadingFragments key={draft.id} draft={draft} close={() => {setFragments(false); void load("/"+draft.id);}}/> : <>
+    </> : trend ? <Suspense fallback={<Spin/>}><ReadingTrend key={draft.id} draft={draft} close={() => {setTrend(false); void load("/"+draft.id);}}/></Suspense> : stores ? <ReadingStores key={draft.id} draft={draft} close={() => {setStores(false); void load("/"+draft.id);}}/> : trial ? <ReadingTrial key={draft.id} draft={draft} close={() => {setTrial(false); void load("/"+draft.id);}}/> : advice ? <ReadingAdvice key={draft.id} draft={draft} close={() => {setAdvice(false); void load("/"+draft.id);}}/> : fragments ? <ReadingFragments key={draft.id} draft={draft} close={() => {setFragments(false); void load("/"+draft.id);}}/> : <>
       <p>仅核对原文，不代表统计已核实。补充材料仅随草稿保存，不会自动导入或核算。</p>
       <Space wrap>
         <Button disabled={busy} onClick={() => setPeriods(!periods)}>{periods ? "返回原文核对" : "按期间配对材料"}</Button>
@@ -144,6 +147,7 @@ export default function ReportReviewDialog({close}: {close: () => void}) {
         {!periods && <Button disabled={busy} onClick={() => setAdvice(true)}>复核经营建议</Button>}
         {!periods && <Button disabled={busy} onClick={() => setTrial(true)}>试算投诉率口径</Button>}
         {!periods && <Button disabled={busy} onClick={() => setStores(true)}>核对门店排行</Button>}
+        {!periods && <Button disabled={busy} onClick={() => setTrend(true)}>核对月度趋势</Button>}
         {!periods && <Button disabled={busy} onClick={() => material.current?.click()}>补充原图</Button>}
         <input type="file" hidden ref={material} accept=".png,.jpg,.jpeg" onChange={e => {
           const chosen = e.target.files?.[0];
