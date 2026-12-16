@@ -1,3 +1,4 @@
+import { ScrollCue } from "./components/ScrollCue";
 import { execute, prepare, reject, OperationRecovery, type Approval } from "./operations";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useChat } from "./chat/useChat";
@@ -1386,7 +1387,7 @@ function App() {
           onOpenSettings={() => setSettingsOpen(true)}
         />
 
-        <div className="pane-center" ref={scrollRef}>
+        <div className="pane-center" ref={scrollRef} role="region" aria-label="报告工作区">
           {layout.right !== "chat" && !chatBusy && chat.messages[chat.messages.length - 1]?.status === "stopped" && (
             <div className="plan-banner" role="status">
               <b>有未完成的对话任务</b>
@@ -1748,6 +1749,8 @@ function App() {
             </div>
           )}
         </div>
+
+        {bodyView && !home && <ScrollCue target={scrollRef} fade={false} />}
 
         {/*
           缩放坞：画布右下角的浮动控件。

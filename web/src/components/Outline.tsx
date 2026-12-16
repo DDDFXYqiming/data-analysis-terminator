@@ -1,3 +1,4 @@
+import { ScrollCue } from "./ScrollCue";
 import { memo, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useMovingSelection, useSlidingSelection } from "../motion";
 import { StructureLegend } from "./StructureLegend";
@@ -153,7 +154,8 @@ const OutlineTree = memo(function OutlineTree({ manual, chapters, activeSection,
   }
 
   return (
-      <div className="outline-scroll" ref={tree}>
+      <>
+      <div className="outline-scroll" role="region" aria-label="章节列表" ref={tree}>
         <span ref={selection} className="outline-selection-surface selection-surface" aria-hidden="true" />
         <SortableList disabled={!manual} ids={chapters.map(c => c.id)} onMove={(a,b) => events.current.onReorderChapters(move(chapters,a,b).map(c => c.id))}>
           {chapters.map((ch,i) => {
@@ -208,6 +210,8 @@ const OutlineTree = memo(function OutlineTree({ manual, chapters, activeSection,
           })}
         </SortableList>
       </div>
+      <ScrollCue target={tree} current={activeSection} />
+      </>
   );
 }, (a, b) => a.chapters === b.chapters && a.manual === b.manual && a.events === b.events
   && a.activeSection === b.activeSection && a.editing === b.editing

@@ -1,0 +1,77 @@
+.pane-outline, .right-panel, .right-panel-body:has(> [data-scroll-cue]) {
+  position: relative;
+}
+
+.app-shell .app-body [data-scroll-cue] {
+  scrollbar-width: none;
+  scrollbar-gutter: auto;
+}
+
+.app-shell .app-body [data-scroll-cue="fade"] {
+  scroll-padding-block: 32px;
+}
+
+[data-scroll-cue="fade"][data-overflow] {
+  mask-image: linear-gradient(to bottom,
+    rgb(0 0 0 / var(--fade-start, 1)),
+    black min(28px, 33%),
+    black max(calc(100% - 28px), 67%),
+    rgb(0 0 0 / var(--fade-end, 1)));
+}
+
+.scroll-cue {
+  position: absolute;
+  z-index: 6;
+  inset: 0 auto auto 0;
+  width: 14px;
+  padding: 0;
+  background: transparent;
+  pointer-events: none;
+  touch-action: none;
+  user-select: none;
+  opacity: 0;
+  transition: opacity 250ms var(--ease);
+}
+
+.scroll-cue::before {
+  content: "";
+  position: absolute;
+  inset: 0 4px 0 auto;
+  width: 4px;
+  border-radius: 99px;
+  background: #9496a9;
+  transition: background-color 150ms var(--ease);
+}
+
+.scroll-cue[data-visible] {
+  pointer-events: auto;
+  opacity: 1;
+  transition-duration: 100ms;
+}
+
+.scroll-cue:is(:hover, [data-dragging])::before { background: #767990; }
+.scroll-cue[data-dragging] { cursor: grabbing; }
+.app-body:has(.pane-splitter.is-dragging, .dragging) .scroll-cue { pointer-events: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .scroll-cue, .scroll-cue::before { transition: none; }
+}
+
+@media (forced-colors: active), (prefers-contrast: more), (prefers-reduced-transparency: reduce) {
+  .app-shell .app-body [data-scroll-cue] {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+    mask-image: none;
+  }
+  .scroll-cue { display: none; }
+}
+
+.app-shell .right-panel .chat-list[data-scroll-cue] > .chat-empty {
+  padding-block: 12px;
+  gap: 14px;
+}
+
+:root[data-focus-modality="keyboard"] .app-shell [data-scroll-cue]:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}

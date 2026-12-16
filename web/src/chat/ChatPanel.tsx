@@ -1,3 +1,4 @@
+import { ScrollCue } from "../components/ScrollCue";
 import React, { useEffect, useRef, useState } from "react";
 import { humanError } from "../api";
 import { Button, Checkbox, Tooltip, message } from "antd";
@@ -233,8 +234,15 @@ export function ChatPanel({
 
   /** 面板首次挂载：直接贴底 */
   useEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
     stickRef.current = true;
     scrollToBottom();
+    const observer = new ResizeObserver(() => {
+      if (stickRef.current) scrollToBottom();
+    });
+    observer.observe(list);
+    return () => observer.disconnect();
   }, []);
 
   const canSend = draft.trim().length > 0 && !busy && !invalidReference;
@@ -436,7 +444,7 @@ export function ChatPanel({
           {designing ? hasProfile ? "返回当前档案" : "返回我的报告" : designLabel}
         </button>
       </div>
-      <div className="chat-list" ref={listRef} onScroll={handleScroll}>
+      <div className="chat-list" aria-label="对话记录" role="region" ref={listRef} onScroll={handleScroll}>
         {messages.length === 0 ? (
           <div className="chat-empty">
             {designing ? <div className="design-intro">
@@ -559,7 +567,7 @@ export function ChatPanel({
           </div>
         )}
       </div>
-
+      <ScrollCue target={listRef} />
     </RightPanel>
   );
 }

@@ -1,3 +1,4 @@
+import { ScrollCue } from "./ScrollCue";
 import React from "react";
 import { Tooltip } from "antd";
 import { HintIcon } from "./HintIcon";
@@ -68,6 +69,7 @@ export function RightPanel({
   footer,
   children,
 }: RightPanelProps) {
+  const body = React.useRef<HTMLDivElement>(null);
   return (
     <aside className="pane-inspector right-panel" onKeyDown={e => {
       if (activeTab === "chat" && e.key === "Escape" && !e.defaultPrevented && !e.nativeEvent.isComposing &&
@@ -104,7 +106,9 @@ export function RightPanel({
           </Tooltip>
         </div>
       </div>
-      <div className="inspector-body right-panel-body">{children}</div>
+      <div ref={body} role={activeTab === "inspector" ? "region" : undefined}
+        aria-label={activeTab === "inspector" ? "属性设置" : undefined} className="inspector-body right-panel-body">{children}</div>
+      {activeTab === "inspector" && <ScrollCue target={body} />}
       {footer && <div className="right-panel-footer">{footer}</div>}
     </aside>
   );
