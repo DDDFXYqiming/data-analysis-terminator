@@ -5,6 +5,7 @@ import zhCN from "antd/locale/zh_CN";
 import App from "./App";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { palette, cssVars } from "./palette";
+import { installFocusModality } from "./focusModality";
 import "./index.css";
 import "./canvasMode.css";
 import "./motion.css";
@@ -28,6 +29,7 @@ import "@fontsource/inter/600.css";
 for (const [name, value] of Object.entries(cssVars())) {
   document.documentElement.style.setProperty(name, value);
 }
+installFocusModality();
 
 // 普通组件与 Modal.confirm 等独立挂载的静态弹窗共用状态色。
 const provider: ConfigProviderProps = {
