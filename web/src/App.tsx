@@ -391,13 +391,16 @@ function App() {
     return () => window.removeEventListener("beforeunload", warn);
   }, [warnOnExit]);
 
+  const located = useRef<typeof locateSignal>(null);
   React.useLayoutEffect(() => {
-    if (!locateSignal || home || profile !== source.currentProfile.current) return;
+    if (!locateSignal || located.current === locateSignal || home || profile !== source.currentProfile.current) return;
     const { target, reverse } = locateSignal;
     const found = flatSections.some(({ section }) => section.id === target.sectionId);
     const sectionId = found ? target.sectionId : activeSec ? activeSection : flatSections[0]?.section.id;
-    if (found) setEditorTab("body");
+    if (found && editorTab !== "body") setEditorTab("body");
     if (sectionId && sectionId !== activeSection) dispatch({ type: "section", id: sectionId });
+    if ((found && editorTab !== "body") || (sectionId && sectionId !== activeSection)) return;
+    located.current = locateSignal;
     let timer = 0;
     let locateFlash: HTMLElement | null = null;
     const frame = requestAnimationFrame(() => {
@@ -439,7 +442,7 @@ function App() {
       window.clearTimeout(timer);
       clear();
     };
-  }, [locateSignal]);
+  }, [locateSignal, activeSection, editorTab, profile, home, view]);
 
   const route = (name: string) => {
     const url = new URL(window.location.href);
@@ -890,6 +893,9 @@ function App() {
             Number(op.blockIndex ?? 0),
             { ...(op.metric ? { metric: op.metric } : {}), ...(op.patch ?? {}) },
             op.summary,
+            op.patch && "title" in op.patch
+              ? liveChapters.flatMap(c => c.sections).find(sec => sec.id === op.sectionId)?.blocks[Number(op.blockIndex) - 1]
+              : undefined,
           );
         /*
          * 台账建议不进 `draftOps` —— 台账不在报告的草稿快照里。

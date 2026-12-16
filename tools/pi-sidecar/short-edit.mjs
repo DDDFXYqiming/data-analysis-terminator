@@ -18,6 +18,7 @@ export function shortEditPrompt(binding) {
     }),
     `可换指标：${binding.metrics.map(item => `${item.ref} = ${item.label}`).join("；") || "（无）"}`,
   ];
+  if (selected) lines.push(`当前选中块 selected = ${selected.ref}。修改当前表格或图表标题请用 set_block_title_short（target 为 selected）。不要用小节改名或正式操作代替。`);
   if (selected?.columns.length) {
     lines.push(`${selected.ref} 的现有列：${selected.columns.map(item => `${item.ref} = ${item.label}`).join("；")}`);
     lines.push("改表格列时把要保留的 c 引用按目标顺序传入，不能重复或引用其他块的列。");

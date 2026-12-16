@@ -316,6 +316,15 @@ const schema = {
     },
     additionalProperties: false,
   },
+  setBlockTitleShort: {
+    type: "object",
+    properties: {
+      target: { type: "string", pattern: "^(selected|b[1-9][0-9]*)$", description: "当前选中块用 selected，其他块用本轮 b 引用" },
+      title: { type: "string", minLength: 1, description: "新的内容块标题" },
+    },
+    required: ["target", "title"],
+    additionalProperties: false,
+  },
   setMetricShort: {
     type: "object",
     properties: {
@@ -1724,6 +1733,34 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
         ],
         details: { sectionId: String(sec.id), blockIndex, metric: nextMetric || null, applied: false },
       };
+    },
+  });
+
+  pi.registerTool({
+    name: "set_block_title_short",
+    label: "修改内容块标题",
+    description: "修改表格、图表等内容块的标题。只提交标题提案，不改章节、小节、指标、列或数据。选中块用 selected。",
+    parameters: schema.setBlockTitleShort,
+    executionMode: "sequential",
+    execute: async (_id, params) => {
+      try {
+        if (!profileRef.value) return needProfile("改内容块标题");
+        const title = typeof params.title === "string" ? params.title.trim() : "";
+        if (!title) return rejected("请提供非空的内容块标题。");
+        const { target, chapter, section } = await shortTarget(shortBinding(), params.target);
+        if (!["table", "chart", "ranked", "catalog", "pairs", "pairs_long", "stats", "findings"].includes(target.blockType)) {
+          return rejected("这个块没有可单独显示的标题。请核对要改的是小节还是内容块。");
+        }
+        const block = section.blocks?.[target.blockIndex - 1];
+        if (!block || block.type !== target.blockType || (block.title ?? block.config?.title ?? "") !== target.title) {
+          return rejected("内容块已变化，请重新引用后再改标题。");
+        }
+        if (title === target.title) return rejected("标题没有变化，未提交。");
+        return shortUpdate(_id, target, section, chapter, { title },
+          `把「${target.title || target.sectionTitle + "第" + target.blockIndex + "块"}」的标题改为「${title}」`);
+      } catch (e) {
+        return rejected(e.message);
+      }
     },
   });
 

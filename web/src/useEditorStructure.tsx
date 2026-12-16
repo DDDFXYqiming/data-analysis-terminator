@@ -1093,6 +1093,7 @@ export function useEditorStructure(
     blockIndex: number,
     patch: Record<string, unknown>,
     summary?: string,
+    original?: Block,
   ) => {
     const view = proposalView(snapshotRef.current);
     const parent = view.tree.find((c) => c.sections.some((s) => String(s.id) === sectionId));
@@ -1107,6 +1108,9 @@ export function useEditorStructure(
     }
 
     const cur = list[at];
+    if (!cur || (original && (blockId(original) !== blockId(cur) || original.config.title !== cur.config.title))) {
+      return "目标块或标题已变化，请重新引用后再修改";
+    }
     const label = String((cur.config as any)?.title || cur.metric || cur.type || "内容块");
 
     /*
@@ -1137,6 +1141,9 @@ export function useEditorStructure(
         if (at >= blocks.length) throw new Error("块序号已越界（列表变短了）");
         if (blockId(blocks[at]) !== blockId(cur)) throw new Error("目标块已变化，请拒绝此提案并重新引用");
         const target = blocks[at];
+        if ("title" in configPatch && target.config.title !== cur.config.title) {
+          throw new Error("内容块标题已变化，请重新引用后再修改");
+        }
         blocks[at] = patchBlock(target, {
           ...(typeof nextMetric === "string" ? { metric: nextMetric } : {}),
           // 换指标必须丢旧数据，理由见上面的注释
