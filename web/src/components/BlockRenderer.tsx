@@ -2,7 +2,7 @@ import { rowChildrenOf, rowRatios } from "../blockRows";
 import { memo, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import ReactEChartsCore from "echarts-for-react/lib/core";
 import * as echarts from "echarts/core";
-import { BarChart, HeatmapChart, LineChart, PieChart, ScatterChart } from "echarts/charts";
+import { BarChart, HeatmapChart, LineChart, PieChart, ScatterChart, SunburstChart, TreemapChart } from "echarts/charts";
 import { GridComponent, TooltipComponent, VisualMapComponent } from "echarts/components";
 import { SVGRenderer } from "echarts/renderers";
 import { chartAvailability, chartShapeOf } from "../chartCapabilities";
@@ -17,7 +17,9 @@ import { directionLegend, directionRule, matchRange, rangeLegend, rangeRule, tab
 import type { Block } from "../types";
 import { sparkColumn, sparkEnds, sparkExtent, sparkPoints, sparkSegments, sparkValues, type SparkPoint } from "../tableSparklines";
 
-function DataChart({ option, block }: { option: Record<string, any>; block: Block }) {
+function DataChart({ option, block, onClick }: {
+  option: Record<string, any>; block: Block; onClick?: (event: any) => void;
+}) {
   const { title: _title, ...shape } = block.config;
   const series = option.series.map((s: { type: string; name?: string }) => [s.type, s.name]);
   const motion = {
@@ -30,7 +32,7 @@ function DataChart({ option, block }: { option: Record<string, any>; block: Bloc
   return (
     <ReactEChartsCore
       key={JSON.stringify([block.metric, shape, series, option.yAxis?.length])}
-      echarts={echarts} option={{ ...option, ...motion }}
+      echarts={echarts} option={{ ...option, ...motion }} onEvents={onClick ? { click: onClick } : undefined}
       style={{ height: "100%", width: "100%" }} opts={{ renderer: "svg" }}
     />
   );
@@ -42,6 +44,8 @@ echarts.use([
   LineChart,
   PieChart,
   ScatterChart,
+  SunburstChart,
+  TreemapChart,
   GridComponent,
   TooltipComponent,
   VisualMapComponent,
@@ -51,6 +55,7 @@ import { palette, reportPalette, groupColors, alpha } from "../palette";
 import { HintIcon } from "./HintIcon";
 import { KpiCard } from "./KpiCard";
 import { SequenceChart } from "./SequenceChart";
+import { HierarchyChart } from "./HierarchyChart";
 import { donutShares, shareNum, stackShares } from "../shareCharts";
 import { bubbleDiameter, pairedPoints, type Point } from "../pairedPoints";
 import "./ShareChart.css";
@@ -742,6 +747,8 @@ function ChartBlock({
       </div>
     );
   }
+  if (["treemap", "sunburst"].includes(String(cfg.chart_type))) return <HierarchyChart block={block}
+    primary={theme?.primary_color} chart={(option,onClick)=><DataChart option={option} block={block} onClick={onClick} />} />;
   if (cfg.chart_type === "scatter") return <PairedChart block={block} theme={theme} />;
   if (["funnel", "waterfall"].includes(String(cfg.chart_type))) return <SequenceChart block={block} />;
   if (["stack_pct", "donut"].includes(String(cfg.chart_type))) return <ShareChart block={block} theme={theme} />;
