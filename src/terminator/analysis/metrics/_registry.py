@@ -86,7 +86,7 @@ def _discover_modules() -> dict[str, Any]:
     from terminator.analysis.metrics.standalone import ordered_funnel
     from terminator.analysis.metrics.standalone import cohort_retention
     from terminator.analysis.metrics.standalone import target_attainment
-    from terminator.analysis.metrics.standalone import direct_standardization
+    from terminator.analysis.metrics.standalone import direct_standardization, directional_contribution, cumulative_contribution
 
     for mod in [
         emotion_dist,
@@ -138,6 +138,8 @@ def _discover_modules() -> dict[str, Any]:
         pairwise_correlation,
         target_attainment,
         direct_standardization,
+        directional_contribution,
+        cumulative_contribution,
         ordered_funnel,
         cohort_retention,
     ]:

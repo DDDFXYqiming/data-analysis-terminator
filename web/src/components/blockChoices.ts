@@ -13,6 +13,8 @@ export const descriptions: Record<string, string> = {
   action_plan: "按配置把上游结果拼成计划表",
   category_anomaly_series: "按分类列出异常变化趋势",
   category_concentration: "计算各类在各地区的集中度",
+  directional_contribution: "按两期分组汇总，区分正增、降幅与其余组",
+  cumulative_contribution: "按完整非负贡献降序累计，查找首次覆盖目标的类别",
   chapter_summary: "把一章的分析结果写成摘要",
   cohort_retention: "按首次出现期看后续各期的留存",
   direct_standardization: "按统一权重比较各组的比率",

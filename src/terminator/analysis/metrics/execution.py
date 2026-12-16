@@ -47,7 +47,9 @@ def _request(definition: MetricDefinition, context: dict[str, Any]) -> _Request:
         runtime.local_support(definition.module, definition.inputs, module)
     if hasattr(module, "build_analysis"):
         spec = module.build_analysis(definition)
-        return _Request(definition, module, metric_context, None, False, False, bind(spec, context))
+        if spec is not None:
+            query = bind(spec, context, preserve_measure_values=getattr(module, "EXACT_RESULT_VALUES", False))
+            return _Request(definition, module, metric_context, None, False, False, query)
     query = module.build_query(definition, metric_context)
     if query is not None and (context.get("data_profile") or {}).get("row_filters"):
         raise ValueError("此方案含行级限制，旧版查询不能绕过限制，请使用通用聚合")
