@@ -19,7 +19,7 @@ NOT_DATA = {"id"}
 
 
 def _dict_keys(node: ast.AST) -> set[str]:
-    """递归收集一个表达式里所有字典字面量的键。"""
+    """递归收集字面量与 dict(...) 中实际写出的键。"""
     keys: set[str] = set()
     for sub in ast.walk(node):
         if isinstance(sub, ast.Dict):
@@ -28,7 +28,25 @@ def _dict_keys(node: ast.AST) -> set[str]:
                 for k in sub.keys
                 if isinstance(k, ast.Constant) and isinstance(k.value, str)
             }
+        elif isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name) and sub.func.id == "dict":
+            keys.update(kw.arg for kw in sub.keywords if kw.arg is not None)
     return keys
+
+
+def test_shape_scan_counts_only_named_dict_keywords():
+    assert _dict_keys(ast.parse('dict(rows=[], status="ok", **extra)')) == {"rows", "status"}
+    assert not _dict_keys(ast.parse('build_result(rows=[])'))
+
+
+def _returned_sources(expr: ast.AST) -> set[str]:
+    if isinstance(expr, ast.Name):
+        return {expr.id}
+    if isinstance(expr, ast.Dict):
+        return {v.id for k, v in zip(expr.keys, expr.values) if k is None and isinstance(v, ast.Name)}
+    if isinstance(expr, ast.Call) and isinstance(expr.func, ast.Name) and expr.func.id == "dict":
+        return {part.id for part in [*expr.args, *(kw.value for kw in expr.keywords if kw.arg is None)]
+                if isinstance(part, ast.Name)}
+    return set()
 
 
 def _normalize_keys(path: pathlib.Path) -> set[str]:
@@ -52,8 +70,7 @@ def _normalize_keys(path: pathlib.Path) -> set[str]:
         for sub in ast.walk(node):
             if isinstance(sub, ast.Return) and sub.value is not None:
                 keys |= _dict_keys(sub.value)
-                if isinstance(sub.value, ast.Name):
-                    target = sub.value.id
+                if sources := _returned_sources(sub.value):
                     for assign in ast.walk(node):
                         # `result = {...}` 与 `result: dict[str, Any] = {...}` 都算
                         named = []
@@ -61,7 +78,7 @@ def _normalize_keys(path: pathlib.Path) -> set[str]:
                             named = [t.id for t in assign.targets if isinstance(t, ast.Name)]
                         elif isinstance(assign, ast.AnnAssign) and isinstance(assign.target, ast.Name):
                             named = [assign.target.id]
-                        if target in named and assign.value is not None:
+                        if sources.intersection(named) and assign.value is not None:
                             keys |= _dict_keys(assign.value)
             # `result["c"] = ...` 这种后补的键
             if isinstance(sub, ast.Assign):
