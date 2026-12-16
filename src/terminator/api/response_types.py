@@ -71,6 +71,14 @@ class SemanticField(TypedDict):
     notEmpty: NotRequired[bool]
 
 
+class ProfileEditorContext(TypedDict):
+    """画布就绪后使用的指标定义与字段候选，不含版式、源文件和写入版本。"""
+
+    parts: dict[str, dict[str, Any]]
+    groupFields: list[str]
+    fields: list[SemanticField]
+
+
 class ProfileDetail(TypedDict):
     revision: str
     name: str

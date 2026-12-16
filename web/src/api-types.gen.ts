@@ -200,6 +200,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/profiles/{name}/editor-context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Editor Context
+         * @description 返回工作台的指标与字段候选。正文结构仍来自报告预览接口。
+         */
+        get: operations["get_editor_context_api_profiles__name__editor_context_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/profiles/{name}": {
         parameters: {
             query?: never;
@@ -1820,6 +1840,22 @@ export interface components {
             fields?: components["schemas"]["SemanticField"][];
         };
         /**
+         * ProfileEditorContext
+         * @description 画布就绪后使用的指标定义与字段候选，不含版式、源文件和写入版本。
+         */
+        ProfileEditorContext: {
+            /** Parts */
+            parts: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+            /** Groupfields */
+            groupFields: string[];
+            /** Fields */
+            fields: components["schemas"]["SemanticField"][];
+        };
+        /**
          * ProfileMetaModel
          * @description `/api/profiles` 里的一条。
          */
@@ -2750,6 +2786,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LedgersSaved"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_editor_context_api_profiles__name__editor_context_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileEditorContext"];
                 };
             };
             /** @description Validation Error */

@@ -1,6 +1,6 @@
 # DAT 报告服务接入规范
 
-**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.25　｜　适用版本 v1.6.172　｜　2026-12-16　｜　[下载 Word 版](integration.docx)
+**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.26　｜　适用版本 v1.6.173　｜　2026-12-16　｜　[下载 Word 版](integration.docx)
 
 ## 文档变更记录
 
@@ -32,6 +32,7 @@
 | 24 | 补充索引备份的完整性校验，共 50 个 HTTP 操作 | V1.23 | 2026-12-16 | DAT 项目组 |
 | 25 | 新增 ZIP 多表合并、预检与清理，共 51 个 HTTP 操作 | V1.24 | 2026-12-16 | DAT 项目组 |
 | 26 | 补充请求标识、流式终态与对话回执日志，共 52 个 HTTP 操作 | V1.25 | 2026-12-16 | DAT 项目组 |
+| 27 | 增加工作台轻量字段和指标接口，共 53 个 HTTP 操作 | V1.26 | 2026-12-16 | DAT 项目组 |
 
 **目录**　[1 概述](#1-概述) · [2 接入流程](#2-接入流程) · [3 报告交付](#3-报告交付) · [4 数据和档案](#4-数据和档案) · [5 指标和台账](#5-指标和台账) · [6 对话](#6-对话) · [7 运维接口](#7-运维接口) · [8 异常处理与验收](#8-异常处理与验收)
 
@@ -434,6 +435,7 @@ curl -F 'file=@sales.csv' "$BASE/api/data/inspect"
 |---|---|---|
 | `GET /api/profiles` | 无 | `profiles[]` 含 `name` 和 `description`，后者用于显示 |
 | `GET /api/profiles/{name}` | 路径 `name` 必填 | `name`、解析后的 `parts`、原文 `raw` 和文件名 `files`。配置了字段角色时还可返回可选分组列 `groupFields` |
+| `GET /api/profiles/{name}/editor-context` | 路径 `name` 必填 | 只读指标和字段候选。`parts.metrics.metrics` 是完整指标定义，`parts.data` 只含已有的 `required_fields` 和 `field_types`，另有 `fields` 和 `groupFields`。不含版式、原文、文件名或写入版本。正文结构用预览接口，写前仍读完整配置。 |
 | `PUT /api/profiles/{name}/title` | `{"title":"区域月报"}` | `ok`、`title`，另有 `unchanged` 或 `written`。显示名须非空、最多 50 字，忽略大小写判重。目录和 URL 不变 |
 | `PUT /api/profiles/{name}/group-field` | `metric_id`、`old_field`、`field` 均为必填字符串 | `metric_id` 须唯一匹配一个 `terms_distribution` 指标，`old_field` 为当前列，`field` 取自 `groupFields`。返回 `ok` 和文件名数组 `written`。旧列不匹配或该档案有排队、运行中的任务时返回 409 |
 | `PUT /api/profiles/{name}` | `parts` 中放要更新的完整配置分段 | 返回 `ok`、`written`、`reloadedParts`。缺省或 `null` 分段跳过。每个提交的分段整体覆盖，修改前先读最新内容 |

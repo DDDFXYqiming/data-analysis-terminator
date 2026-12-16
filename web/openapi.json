@@ -509,6 +509,46 @@
         }
       }
     },
+    "/api/profiles/{name}/editor-context": {
+      "get": {
+        "summary": "Get Editor Context",
+        "description": "返回工作台的指标与字段候选。正文结构仍来自报告预览接口。",
+        "operationId": "get_editor_context_api_profiles__name__editor_context_get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileEditorContext"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/profiles/{name}": {
       "get": {
         "summary": "Get Profile",
@@ -4593,6 +4633,40 @@
           "files"
         ],
         "title": "ProfileDetail"
+      },
+      "ProfileEditorContext": {
+        "properties": {
+          "parts": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "object",
+            "title": "Parts"
+          },
+          "groupFields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Groupfields"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticField"
+            },
+            "type": "array",
+            "title": "Fields"
+          }
+        },
+        "type": "object",
+        "required": [
+          "parts",
+          "groupFields",
+          "fields"
+        ],
+        "title": "ProfileEditorContext",
+        "description": "画布就绪后使用的指标定义与字段候选，不含版式、源文件和写入版本。"
       },
       "ProfileMetaModel": {
         "properties": {

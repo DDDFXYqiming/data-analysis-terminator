@@ -11,7 +11,7 @@ from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 from typing import Any
 
-from terminator.analysis.metrics._registry import metric_module
+from terminator.analysis.metrics._registry import get_metric_modules, metric_module
 from terminator.config.settings import Settings
 
 _FIELD_TYPE_RULES: dict[tuple[str, str], str] = {
@@ -341,9 +341,7 @@ def module_schema(name: str) -> dict[str, Any] | None:
 
 def module_catalog() -> list[dict[str, Any]]:
     """返回所有已注册 module 的 schema 清单。"""
-    from terminator.analysis.metrics import _registry
-
-    names = sorted(_registry._discover_modules().keys())
+    names = sorted(get_metric_modules())
     out = []
     for name in names:
         schema = module_schema(name)
