@@ -295,7 +295,7 @@ def test_plan_field_types_roundtrip(client, tmp_path):
     from terminator.api.fields_io import FIELD_TYPES
     from terminator.config.profile import read_profile
     from terminator.data.field_pool import FieldPoolExcelAdapter
-    from terminator.data.importer import _build_es_mapping
+    from terminator.data.importer import build_es_mapping
 
     api, root = client
     plan = _payload("type_roundtrip")
@@ -307,7 +307,7 @@ def test_plan_field_types_roundtrip(client, tmp_path):
     assert api.post("/api/profiles", json=plan).status_code == 200
     data = read_profile(str(root / plan["name"]))["data"]
     assert data["field_types"] == {f["name"]: f["type"] for f in checked["fields"]}
-    props = _build_es_mapping(data["field_types"])["mappings"]["properties"]
+    props = build_es_mapping(data["field_types"])["mappings"]["properties"]
     assert props["f_string_list"]["type"] == "keyword"
     assert props["f_boolean"]["type"] == "boolean"
     book = openpyxl.Workbook()

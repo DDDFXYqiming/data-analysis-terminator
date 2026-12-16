@@ -21,12 +21,7 @@ export function loadRealPreviews() {
   }
 }
 
-export function storeRealPreview(cache: Map<string, RealPreview>, profile: string, value: RealPreview) {
-  if (value.data.mock || value.data.profile !== profile) return;
-  cache.delete(profile);
-  cache.set(profile, value);
-  if (cache.size > LIMIT) cache.delete(cache.keys().next().value!);
-
+function persistRealPreviews(cache: Map<string, RealPreview>) {
   const entries = [...cache];
   while (entries.length) {
     try {
@@ -38,4 +33,16 @@ export function storeRealPreview(cache: Map<string, RealPreview>, profile: strin
     }
   }
   try { sessionStorage.removeItem(REAL_PREVIEW_CACHE_KEY); } catch {}
+}
+
+export function storeRealPreview(cache: Map<string, RealPreview>, profile: string, value: RealPreview) {
+  if (value.data.mock || value.data.profile !== profile) return;
+  cache.delete(profile);
+  cache.set(profile, value);
+  if (cache.size > LIMIT) cache.delete(cache.keys().next().value!);
+  persistRealPreviews(cache);
+}
+
+export function forgetRealPreview(cache: Map<string, RealPreview>, profile: string) {
+  if (cache.delete(profile)) persistRealPreviews(cache);
 }

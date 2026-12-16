@@ -293,9 +293,13 @@ class Profile:
         try:
             agent = self._ensure_agent()
             context = agent._build_context(None, None, data)
-            context.update(data_profile=data, es=agent.es,
-                           es_index=data.get("es_index") or agent.settings.es_index)
-            results = execute_metrics(agent.es, (metric_id,), cfg["metrics"]["metrics"],
+            from terminator.data.source import local
+
+            es = None if local(data) else agent.es
+            context.update(data_profile=data, es=es, profile_path=str(self._path))
+            if es is not None:
+                context["es_index"] = data.get("es_index") or agent.settings.es_index
+            results = execute_metrics(es, (metric_id,), cfg["metrics"]["metrics"],
                                       context, skip_llm=True)
             result = results[metric_id]
         except Exception as exc:

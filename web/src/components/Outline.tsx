@@ -1,5 +1,5 @@
 import { memo, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { useMovingSelection } from "../motion";
+import { useMovingSelection, useSlidingSelection } from "../motion";
 import { StructureLegend } from "./StructureLegend";
 import { Dropdown } from "antd";
 import {
@@ -54,7 +54,6 @@ export default function Outline(props: Props) {
   const counts = manual ? chapters.map(ch => ch.sections.map(countBlocks)) : [];
   const panel = useRef<HTMLDivElement>(null);
   useMovingSelection(panel, ".editor-tab.active", editorTab);
-  useMovingSelection(panel, ".outline-section.active", activeSection);
 
   return (
     <div className="pane-outline" ref={panel}>
@@ -96,6 +95,11 @@ type TreeProps = Pick<Props, "manual" | "chapters" | "activeSection" | "editing"
 const OutlineTree = memo(function OutlineTree({ manual, chapters, activeSection, editing, counts, events }: TreeProps) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [selectedChapter, setSelectedChapter] = useState("");
+  const tree = useRef<HTMLDivElement>(null);
+  const selection = useRef<HTMLSpanElement>(null);
+  const layoutKey = `${manual}:${JSON.stringify(collapsed)}:${chapters.map(ch =>
+    `${ch.id}:${ch.sections.map(sec => sec.id).join(",")}`).join("|")}`;
+  useSlidingSelection(tree, ".outline-section.active", activeSection, selection, layoutKey);
 
   function title(key: string, text: string, select: () => void) {
     if (!manual) return (
@@ -149,7 +153,8 @@ const OutlineTree = memo(function OutlineTree({ manual, chapters, activeSection,
   }
 
   return (
-      <div className="outline-scroll">
+      <div className="outline-scroll" ref={tree}>
+        <span ref={selection} className="outline-selection-surface selection-surface" aria-hidden="true" />
         <SortableList disabled={!manual} ids={chapters.map(c => c.id)} onMove={(a,b) => events.current.onReorderChapters(move(chapters,a,b).map(c => c.id))}>
           {chapters.map((ch,i) => {
             const folded = collapsed[ch.id] && !editing?.startsWith("sec:" + ch.id + ":");
@@ -186,7 +191,6 @@ const OutlineTree = memo(function OutlineTree({ manual, chapters, activeSection,
                     return (
                       <SortableRow key={sec.id} id={sec.id}
                         className={"outline-section" + (sec.id === activeSection ? " active" : "")}>
-                        {sec.id === activeSection && <span className="selection-surface" aria-hidden="true" />}
                         {manual && <SortHandle label={`小节：${sec.title}`} />}
                         {title(key, sec.title, () => { setSelectedChapter(""); events.current.onSelect(sec.id); })}
                         {manual && <>

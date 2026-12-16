@@ -3,7 +3,7 @@
   "info": {
     "title": "Terminator Report API",
     "description": "Profile 驱动的报告生成引擎的 HTTP 薄壳",
-    "version": "1.6.170"
+    "version": "1.6.174"
   },
   "paths": {
     "/api/modules": {
@@ -266,7 +266,7 @@
     "/api/profiles/{name}/import": {
       "post": {
         "summary": "Import Profile Data",
-        "description": "导入 Excel / CSV（100 MiB）或包含 XLSX、CSV 的 ZIP（256 MiB）。仅本次映射，默认合并更新。",
+        "description": "按当前方案导入 Excel、CSV 或 ZIP。本地默认追加，替换也保留以前的版本。",
         "operationId": "import_profile_data_api_profiles__name__import_post",
         "parameters": [
           {
@@ -492,6 +492,46 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LedgersSaved"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/profiles/{name}/editor-context": {
+      "get": {
+        "summary": "Get Editor Context",
+        "description": "返回工作台的指标与字段候选。正文结构仍来自报告预览接口。",
+        "operationId": "get_editor_context_api_profiles__name__editor_context_get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileEditorContext"
                 }
               }
             }
@@ -942,6 +982,44 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LedgerPreview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/chat/receipts": {
+      "post": {
+        "summary": "Record Chat Receipts",
+        "operationId": "record_chat_receipts_api_chat_receipts_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatReceiptBatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatReceiptAccepted"
                 }
               }
             }
@@ -2295,6 +2373,193 @@
   },
   "components": {
     "schemas": {
+      "AnalysisSetup": {
+        "properties": {
+          "amount_field": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Field"
+          },
+          "amount_label": {
+            "type": "string",
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Amount Label",
+            "default": "合计"
+          },
+          "unit": {
+            "type": "string",
+            "maxLength": 16,
+            "title": "Unit",
+            "default": ""
+          },
+          "distinct_field": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distinct Field"
+          },
+          "distinct_label": {
+            "type": "string",
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Distinct Label",
+            "default": "去重数"
+          },
+          "time_field": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Field"
+          },
+          "group_label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Label"
+          },
+          "timezone": {
+            "type": "string",
+            "pattern": "^(?:UTC|[+-](?:(?:0\\d|1[0-3]):[0-5]\\d|14:00))$",
+            "title": "Timezone",
+            "default": "+08:00"
+          },
+          "filters": {
+            "items": {
+              "$ref": "#/components/schemas/Condition"
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Filters"
+          },
+          "identity_fields": {
+            "items": {
+              "type": "string",
+              "maxLength": 255,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "Identity Fields"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "AnalysisSetup"
+      },
+      "AnalysisSpec": {
+        "properties": {
+          "dataset": {
+            "type": "string",
+            "const": "current",
+            "title": "Dataset",
+            "default": "current"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?:UTC|[+-](?:(?:0\\d|1[0-3]):[0-5]\\d|14:00))$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          },
+          "dimensions": {
+            "items": {
+              "$ref": "#/components/schemas/Dimension"
+            },
+            "type": "array",
+            "maxItems": 6,
+            "title": "Dimensions"
+          },
+          "measures": {
+            "items": {
+              "$ref": "#/components/schemas/Measure"
+            },
+            "type": "array",
+            "maxItems": 24,
+            "minItems": 1,
+            "title": "Measures"
+          },
+          "filters": {
+            "items": {
+              "$ref": "#/components/schemas/Condition"
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Filters"
+          },
+          "period": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Period"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sort": {
+            "items": {
+              "$ref": "#/components/schemas/Sort"
+            },
+            "type": "array",
+            "maxItems": 12,
+            "title": "Sort"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "measures"
+        ],
+        "title": "AnalysisSpec"
+      },
       "ArchiveFile": {
         "properties": {
           "name": {
@@ -2641,6 +2906,153 @@
         ],
         "title": "ChatQueue"
       },
+      "ChatReceiptAccepted": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "accepted": {
+            "type": "integer",
+            "title": "Accepted"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "accepted"
+        ],
+        "title": "ChatReceiptAccepted"
+      },
+      "ChatReceiptBatch": {
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/ChatReceiptEvent"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Events"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "events"
+        ],
+        "title": "ChatReceiptBatch"
+      },
+      "ChatReceiptEvent": {
+        "properties": {
+          "event": {
+            "type": "string",
+            "enum": [
+              "turn_finished",
+              "proposal_received",
+              "proposal_blocked",
+              "proposal_pending",
+              "proposal_accepted",
+              "proposal_rejected",
+              "proposal_no_change",
+              "proposal_undone",
+              "proposal_redone",
+              "proposal_saved",
+              "proposal_expired"
+            ],
+            "title": "Event"
+          },
+          "requestId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Requestid"
+          },
+          "turnId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Turnid"
+          },
+          "proposalId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.:-]{1,120}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposalid"
+          },
+          "stepId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.:-]{1,120}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stepid"
+          },
+          "draftId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.:-]{1,120}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draftid"
+          },
+          "saveRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Saverequestid"
+          },
+          "operationId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operationid"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z_]{1,48}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "event",
+          "requestId",
+          "turnId"
+        ],
+        "title": "ChatReceiptEvent"
+      },
       "ChatRequest": {
         "properties": {
           "conversationId": {
@@ -2759,6 +3171,77 @@
         ],
         "title": "ChatResponse"
       },
+      "Condition": {
+        "properties": {
+          "field": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Field"
+          },
+          "op": {
+            "type": "string",
+            "enum": [
+              "eq",
+              "ne",
+              "in",
+              "gt",
+              "gte",
+              "lt",
+              "lte",
+              "is_null",
+              "not_null"
+            ],
+            "title": "Op"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "boolean"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "field",
+          "op"
+        ],
+        "title": "Condition"
+      },
       "ConnectionTest": {
         "properties": {
           "ok": {
@@ -2793,6 +3276,9 @@
       },
       "DataImported": {
         "properties": {
+          "dataset": {
+            "$ref": "#/components/schemas/DatasetVersion"
+          },
           "ok": {
             "type": "boolean",
             "title": "Ok"
@@ -2854,8 +3340,151 @@
           "failed",
           "recreated"
         ],
-        "title": "DataImported",
-        "description": "把选好字段的 Excel/CSV 真正导进 ES 之后返回的统计。"
+        "title": "DataImported"
+      },
+      "DatasetState": {
+        "properties": {
+          "datasetId": {
+            "type": "string",
+            "title": "Datasetid"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "rowCount": {
+            "type": "integer",
+            "title": "Rowcount"
+          },
+          "createdAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Createdat"
+          },
+          "writable": {
+            "type": "boolean",
+            "title": "Writable"
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetVersion"
+            },
+            "type": "array",
+            "title": "Versions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "datasetId",
+          "version",
+          "rowCount",
+          "createdAt",
+          "writable",
+          "versions"
+        ],
+        "title": "DatasetState"
+      },
+      "DatasetVersion": {
+        "properties": {
+          "datasetId": {
+            "type": "string",
+            "title": "Datasetid"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "rowCount": {
+            "type": "integer",
+            "title": "Rowcount"
+          },
+          "createdAt": {
+            "type": "string",
+            "title": "Createdat"
+          },
+          "imported": {
+            "type": "integer",
+            "title": "Imported"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "initial",
+              "append",
+              "replace"
+            ],
+            "title": "Mode"
+          }
+        },
+        "type": "object",
+        "required": [
+          "datasetId",
+          "version",
+          "rowCount",
+          "createdAt",
+          "imported",
+          "mode"
+        ],
+        "title": "DatasetVersion"
+      },
+      "Dimension": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z_0-9]{0,62}$",
+            "title": "Key"
+          },
+          "field": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Field"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "grain": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "day",
+                  "week",
+                  "month",
+                  "quarter",
+                  "year"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grain"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key",
+          "field"
+        ],
+        "title": "Dimension"
       },
       "FieldImpact": {
         "properties": {
@@ -3741,6 +4370,71 @@
         ],
         "title": "LedgersSaved"
       },
+      "Measure": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z_0-9]{0,62}$",
+            "title": "Key"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "op": {
+            "type": "string",
+            "enum": [
+              "count",
+              "sum",
+              "avg",
+              "distinct"
+            ],
+            "title": "Op"
+          },
+          "field": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field"
+          },
+          "precision": {
+            "type": "integer",
+            "maximum": 10.0,
+            "minimum": 0.0,
+            "title": "Precision",
+            "default": 2
+          },
+          "unit": {
+            "type": "string",
+            "maxLength": 40,
+            "title": "Unit",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key",
+          "op"
+        ],
+        "title": "Measure"
+      },
       "MetricCreateRequest": {
         "properties": {
           "id": {
@@ -3790,6 +4484,16 @@
             },
             "type": "object",
             "title": "Params"
+          },
+          "analysis": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnalysisSpec"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -4007,6 +4711,16 @@
             "type": "array",
             "title": "Output Fields"
           },
+          "execution": {
+            "type": "string",
+            "enum": [
+              "portable",
+              "derived",
+              "elasticsearch"
+            ],
+            "title": "Execution",
+            "default": "elasticsearch"
+          },
           "output_shape": {
             "type": "string",
             "title": "Output Shape"
@@ -4051,6 +4765,44 @@
         ],
         "title": "ModulesResponse",
         "description": "/api/modules 的响应。"
+      },
+      "Period": {
+        "properties": {
+          "field": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Field"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start"
+          },
+          "end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "field"
+        ],
+        "title": "Period"
       },
       "PlanFinding": {
         "properties": {
@@ -4236,6 +4988,31 @@
             ],
             "title": "Fields"
           },
+          "engine": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "duckdb",
+                  "elasticsearch"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engine"
+          },
+          "analysis": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnalysisSetup"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "group_field": {
             "anyOf": [
               {
@@ -4333,6 +5110,9 @@
       },
       "ProfileDetail": {
         "properties": {
+          "dataset": {
+            "$ref": "#/components/schemas/DatasetState"
+          },
           "revision": {
             "type": "string",
             "title": "Revision"
@@ -4408,6 +5188,40 @@
           "files"
         ],
         "title": "ProfileDetail"
+      },
+      "ProfileEditorContext": {
+        "properties": {
+          "parts": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "object",
+            "title": "Parts"
+          },
+          "groupFields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Groupfields"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticField"
+            },
+            "type": "array",
+            "title": "Fields"
+          }
+        },
+        "type": "object",
+        "required": [
+          "parts",
+          "groupFields",
+          "fields"
+        ],
+        "title": "ProfileEditorContext",
+        "description": "画布就绪后使用的指标定义与字段候选，不含版式、源文件和写入版本。"
       },
       "ProfileMetaModel": {
         "properties": {
@@ -4906,6 +5720,27 @@
             ],
             "title": "Mock Reason"
           },
+          "dataset": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatasetState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sourceRevision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sourcerevision"
+          },
           "title": {
             "type": "string",
             "title": "Title",
@@ -4925,6 +5760,13 @@
                 "type": "null"
               }
             ]
+          },
+          "columnNotes": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Columnnotes"
           },
           "chapters": {
             "items": {
@@ -5550,8 +6392,43 @@
         ],
         "title": "SheetPreview"
       },
+      "Sort": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z_0-9]{0,62}$",
+            "title": "Key"
+          },
+          "order": {
+            "type": "string",
+            "enum": [
+              "asc",
+              "desc"
+            ],
+            "title": "Order",
+            "default": "asc"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "title": "Sort"
+      },
       "SourceCheck": {
         "properties": {
+          "engine": {
+            "type": "string",
+            "enum": [
+              "duckdb",
+              "elasticsearch"
+            ],
+            "title": "Engine"
+          },
+          "dataset": {
+            "$ref": "#/components/schemas/DatasetState"
+          },
           "ok": {
             "type": "boolean",
             "title": "Ok"

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from terminator.config.profile import load_profile, load_report_spec
+from terminator.data.source import local
 
 
 def _is_field_param(key: str) -> bool:
@@ -168,8 +169,30 @@ def check_profile(profile_path: str | None = None) -> dict[str, Any]:
 
     # ---- 3. 字段引用 ----
     index = str(data_cfg.get("es_index") or "")
-    es_fields = _es_mapping_fields(data_cfg, index)
+    is_local = local(data_cfg)
+    es_fields = None if is_local else _es_mapping_fields(data_cfg, index)
     declared = data_cfg.get("field_types") or {}
+    if is_local or any(item.get("module") == "aggregate" for item in by_id.values()):
+        from terminator.analysis.metrics._registry import metric_module
+        from terminator.analysis.portable import AnalysisSpec
+        from terminator.analysis.portable.query import bind
+        from terminator.analysis.portable.runtime import local_support
+        from terminator.data import dataset
+
+        active = dataset.versions(cfg["_dir"], data_cfg) if is_local else []
+        for mid, metric in by_id.items():
+            try:
+                name = metric["module"]
+                if is_local:
+                    local_support(name, metric.get("inputs"), metric_module(name))
+                if name == "aggregate":
+                    params = {k: v for k, v in metric.items() if k not in {"id", "module", "inputs"}}
+                    bound = bind(AnalysisSpec.model_validate(params), {"data_profile": data_cfg})
+                    if active and any(active[0].schema.get(k) != declared.get(k) for k in bound.fields):
+                        raise ValueError("本地数据版本的列结构有变化，请重新导入匹配的文件")
+            except (KeyError, ValueError, TypeError) as exc:
+                findings.append({"kind": "analysis", "severity": "blocking" if mid in used else "warning",
+                                 "target": mid, "message": f"{mid}：{exc}", "fix": "核对指标字段与方案数据源"})
 
     checked_fields: dict[str, Any] = {
         "index": index,
@@ -177,7 +200,7 @@ def check_profile(profile_path: str | None = None) -> dict[str, Any]:
         "declaredCount": len(declared),
     }
 
-    if es_fields is None:
+    if es_fields is None and not is_local:
         # 查不到 mapping 时**不报字段缺失** —— 那会变成「全都缺」的假警报。
         findings.append(
             {
@@ -192,7 +215,7 @@ def check_profile(profile_path: str | None = None) -> dict[str, Any]:
                 "fix": "确认 ES 在跑、索引已建好，再回来看这一项",
             }
         )
-    else:
+    elif es_fields is not None:
         checked_fields["esFieldCount"] = len(es_fields)
         missing: dict[str, list[tuple[str, str]]] = {}
         for mid, metric in by_id.items():

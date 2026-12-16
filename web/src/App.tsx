@@ -14,6 +14,7 @@ import { SortableList, SortableRow, SortHandle } from "./components/SortableList
 import { blockId } from "./selection";
 import { useEditorSelection } from "./useEditorSelection";
 import { createProposalGuard, relevantReceipts } from "./chat/receipts";
+import { traceEvent, type ChatTrace } from "./chat/telemetry";
 import { makeShortEdit } from "./shortEdit";
 import { ChatPanel } from "./chat/ChatPanel";
 import type { ScopeItem } from "./chat/ReferencePicker";
@@ -27,6 +28,7 @@ import type { RightPanelTab } from "./components/RightPanel";
 import { useCanvas } from "./useCanvas";
 import { useEditorStructure } from "./useEditorStructure";
 import { useProfile } from "./useProfile";
+import { useModuleCatalog } from "./useModuleCatalog";
 import { ArtifactPreview } from "./components/ArtifactPreview";
 import { HistoryReports } from "./components/HistoryReports";
 import RunConfirmModal from "./components/RunConfirmModal";
@@ -124,7 +126,7 @@ function App() {
   const selection = useEditorSelection(manual);
   const { activeSection, selected, rightPane, dispatch, selectBlock, closePanel, onRightTabChange } = selection;
   const source = useProfile(dispatch);
-  const { profiles, setProfiles, profile, preview, setPreview, loading, modules, profileMetrics,
+  const { profiles, setProfiles, profile, preview, setPreview, loading, profileMetrics,
     metricDefs, groupFields, poolFields, fields, applyProfileMetrics, applyProfileFields, switchProfile,
     mockPreview, setMockPreview, previewMode, previewError, previewStale, refreshFeedback, lastRealSuccessAt,
     invalidateRealPreview } = source;
@@ -143,7 +145,8 @@ function App() {
   const designing = reference === "plan";
   const previousReference = useRef("auto");
   const [submitProposal] = useState(createProposalGuard);
-  const reportChat = useChat(profile);
+  const planTrace = useRef<{ trace: ChatTrace; proposalId: string; stepId?: string } | null>(null);
+  const reportChat = useChat(profile, false, Boolean(profile));
   const designChat = useChat(profile, true, designing);
   const chat = designing ? designChat : reportChat;
   const chatBusy = reportChat.busy || designChat.busy;
@@ -194,6 +197,9 @@ function App() {
     summary: string;
     baseText?: string;
     baseRevision?: string;
+    stepId?: string;
+    trace?: ChatTrace;
+    draftId?: string;
   } | null>(null);
   const liveLedgerProposal = useRef(ledgerProposal);
   liveLedgerProposal.current = ledgerProposal;
@@ -209,7 +215,7 @@ function App() {
     proposeRename,
     proposeAddChapter, proposeAddSection, proposeDeleteChapter, proposeDeleteSection, proposeAddBlock,
     proposeMoveSection, proposeMoveBlock, proposeDuplicateBlock, proposeUpdateBlock,
-    nextTurn, draftContext, receipts: structureReceipts, getPending,
+    nextTurn, draftContext, receipts: structureReceipts, getPending, setProposalTrace,
   } = useEditorStructure(source, selection, run, chatBusy, reportChat.conversation);
 
   const layout = paneLayout({ view, editorTab, rightPane, manual, hasSection: Boolean(activeSec) });
@@ -225,6 +231,27 @@ function App() {
   const saveButton = useRef<HTMLButtonElement>(null);
   const unsaved = { body: dirty, ledgers: ledgerDraft.dirty, fields: fieldDraft.dirty };
   const { planReview, setPlanReview, unavailable } = usePlanReview(profile);
+  const [metricModule, setMetricModule] = useState<string | null>(null);
+  const { modules, status: moduleStatus, retry: retryModules } = useModuleCatalog(
+    !home && (view === "catalog" || layout.right === "picker" || layout.right === "chat" ||
+      Boolean(planReview?.open) || metricModule !== null),
+  );
+  const contextIssue = source.fieldsStatus === "error"
+    ? { label: "指标和字段读取失败", retry: source.retryContext }
+    : source.fieldsStatus === "loading" ? { label: "正在读取指标和字段…" } : null;
+  const moduleIssue = moduleStatus === "error"
+    ? { label: "模块目录加载失败", retry: retryModules }
+    : moduleStatus === "loading" ? { label: "正在加载模块目录…" } : null;
+  const candidateIssue = contextIssue ?? moduleIssue;
+  const canvasLoadingLabel = regrouping ? "正在更新指标分组…"
+    : mockPreview ? "正在读取示例预览…" : "正在读取报告结构…";
+
+  // 只在台账或报告对话首次需要时挂载，之后保留草稿和 revision；换方案时重置。
+  const [ledgerProfile, setLedgerProfile] = useState("");
+  const needsLedger = Boolean(profile && !home &&
+    (editorTab === "ledgers" || (layout.right === "chat" && !designing) || ledgerProposal));
+  useEffect(() => { if (needsLedger) setLedgerProfile(profile); }, [needsLedger, profile]);
+  const mountLedger = Boolean(profile && (needsLedger || ledgerProfile === profile));
   const showPlan = () => setPlanReview(cur => cur && { ...cur, open: true, restored: false });
   const livePlan = useRef(planReview);
   livePlan.current = planReview;
@@ -471,6 +498,7 @@ function App() {
     setEditing(null);
     setFieldDraft(cleanDraft);
     setLedgerDraft(cleanDraft);
+    setLedgerProfile("");
     setLedgerProposal(null);
     storeDesign(profile, null);
     setPlanReview(null);
@@ -501,7 +529,9 @@ function App() {
       onOk: open,
     });
   };
-  const [importOpen, setImportOpen] = useState(false);
+  const [importDialog, setImportDialog] = useState<{ file?: File } | null>(null);
+  const importOpen = !!importDialog;
+  const setImportOpen = (open: boolean, file?: File) => setImportDialog(open ? { file } : null);
 
   const profileMenu = useRef<HTMLButtonElement | HTMLAnchorElement>(null);
   const renameInput = useRef<InputRef>(null);
@@ -568,14 +598,7 @@ function App() {
   const rightActiveTab =
     layout.right === "chat" ? "chat" : layout.right === "inspector" ? "inspector" : undefined;
 
-  const [metricModule, setMetricModule] = useState<string | null>(null);
-  const openCreator = (name = "") => {
-    if (source.moduleStatus !== "ready" || !modules.length) {
-      setView("catalog");
-      return;
-    }
-    setMetricModule(name);
-  };
+  const openCreator = (name = "") => setMetricModule(name);
   const refreshCreatedMetric = async () => {
     setMetricModule(null);
     try {
@@ -710,7 +733,7 @@ function App() {
       const requestDraft = draftContext().draftId;
       let delivered = false;
       const context = base ? { planMode: "extend", profilePlan: base } : { planMode: "new" };
-      void chat.send(text, "", context, op => {
+      void chat.send(text, "", context, (op, trace) => {
         if (delivered || source.currentProfile.current !== profile || draftContext().draftId !== requestDraft ||
           livePlan.current?.plan !== planReview?.plan || livePlan.current?.created !== planReview?.created ||
           livePlan.current?.invalid || livePlan.current?.supplement) {
@@ -720,6 +743,11 @@ function App() {
           return { refusal: "返回内容与本次建档目标不符，未修改当前方案。" };
         }
         delivered = true;
+        if (trace) {
+          const proposalId = `plan-${trace.turnId.slice(0, 12)}`;
+          planTrace.current = { trace, proposalId, stepId: op.stepId };
+          traceEvent({ trace, event: "proposal_pending", proposalId, stepId: op.stepId, outcome: "plan" });
+        }
         const plan = op.plan;
         const summary = op.summary ?? "";
         if (base) {
@@ -813,7 +841,8 @@ function App() {
     }
     const receipts = relevantReceipts(structureReceipts, stepByOp, activeSec?.section.id, selected?.idx);
     context.draftReceipts = receipts.slice(-RECEIPT_CONTEXT_MAX);
-    const applyDraftOp = (op: DraftOp): string | undefined => {
+    const applyDraftOp = (op: DraftOp, trace?: ChatTrace): string | undefined => {
+      setProposalTrace(trace, op.stepId);
       if (source.currentProfile.current !== profile || draftContext().draftId !== requestDraft) {
         return "草稿已切换（档案或草稿版本变了），这条提案没有落到当前草稿上";
       }
@@ -917,6 +946,9 @@ function App() {
             summary: op.summary,
             ...(typeof op.baseText === "string" ? { baseText: op.baseText } : {}),
             ...(typeof op.baseRevision === "string" ? { baseRevision: op.baseRevision } : {}),
+            ...(op.stepId ? { stepId: op.stepId } : {}),
+            ...(trace ? { trace } : {}),
+            draftId: draftContext().draftId,
           };
           liveLedgerProposal.current = proposal;
           setLedgerProposal(proposal);
@@ -932,7 +964,7 @@ function App() {
       : "明确引用" + refTarget.label;
     const instruction = target.startsWith("module:") ? "（仅讨论模板，不修改任何指标实例或草稿）" : "";
     const originalTarget = autoBlock?.value ?? (activeSec ? "section:" + activeSec.section.id : "none");
-    void chat.send(text, profile, context, (op) => {
+    void chat.send(text, profile, context, (op, trace) => {
       if (target.startsWith("module:")) return false;
       if (pinned && "blockIndex" in op) {
         const live = liveBlocks.current.find((item) => item.value === pinned.value);
@@ -941,7 +973,7 @@ function App() {
           return false;
         }
       }
-      return submitProposal(op, getPending, applyDraftOp);
+      return submitProposal(op, getPending, value => applyDraftOp(value, trace));
     }, label + instruction, target === "auto" ? originalTarget : target);
     setReference("auto");
     return true;
@@ -963,12 +995,15 @@ function App() {
     });
   };
 
-  const handleProfileCreated = (name: string) => {
+  const handleProfileCreated = (name: string, file?: File) => {
     setNewProfileOpen(false);
     setGuide(name);
     message.success(`已创建档案 ${name}`);
     fetchProfiles().then(({ profiles }) => setProfiles(profiles)).catch(() => message.warning("未能刷新档案列表"));
     openProfile(name);
+    if (file) {
+      setImportOpen(true, file);
+    }
   };
 
   const submitRename = async () => {
@@ -1258,6 +1293,8 @@ function App() {
       )}
 
       <OperationRecovery profile={profile} onHistory={() => setHistoryOpen(true)} />
+      {/* inert 不向辅助技术暴露画布内的提示。 */}
+      {loading && <span className="sr-only" role="status">{canvasLoadingLabel}</span>}
       {/* 主体 */}
       <div
         className="app-body"
@@ -1270,8 +1307,8 @@ function App() {
         } as React.CSSProperties}
       >
         {view === "catalog" && (
-          <Catalog onQuote={quoteCatalog} modules={modules} profile={profile} definitions={metricDefs}
-            status={source.moduleStatus} onRetry={source.retryModules} fields={fields}
+          <Catalog local={!!source.dataset} onQuote={quoteCatalog} modules={modules} profile={profile} definitions={metricDefs}
+            status={moduleStatus} onRetry={retryModules} fields={fields}
             title={profileTitle} sections={catalogSections} onCreate={openCreator} />
         )}
         <div style={{ display: view === "editor" ? "contents" : "none" }}>
@@ -1338,8 +1375,17 @@ function App() {
                   {planReview.restored ? "恢复并审阅" : planReview.supplement ? "审阅补充" : "查看方案"}
                 </Button>
                 <Button size="small" onClick={() => {
-                  if (!planReview.touched || planReview.created) setPlanReview(null);
-                  else Modal.confirm({ title: "放弃手动修改过的方案？", okText: "放弃方案", cancelText: "保留", onOk: () => setPlanReview(null) });
+                  if (planReview.created) setPlanReview(null);
+                  else if (!planReview.touched) {
+                    if (planTrace.current) traceEvent({ ...planTrace.current, event: "proposal_rejected", outcome: "user_reject" });
+                    setPlanReview(null);
+                  } else Modal.confirm({
+                    title: "放弃手动修改过的方案？", okText: "放弃方案", cancelText: "保留",
+                    onOk: () => {
+                      if (planTrace.current) traceEvent({ ...planTrace.current, event: "proposal_rejected", outcome: "user_reject" });
+                      setPlanReview(null);
+                    },
+                  });
                 }}>{planReview.created ? "收起提示" : "放弃方案"}</Button>
                 {planReview.created && (
                   <Button size="small" type="primary" onClick={() => openCreatedProfile(planReview.created!)}>
@@ -1352,10 +1398,16 @@ function App() {
           {planReview?.supplement && (
             <PlanSupplement current={planReview.plan} proposed={planReview.supplement.plan} open={planReview.open}
               onClose={() => setPlanReview(cur => cur && { ...cur, open: false })}
-              onAccept={() => setPlanReview(cur => cur?.supplement ? {
-                ...cur, ...cur.supplement, supplement: undefined, touched: true, open: true,
-              } : cur)}
-              onReject={() => setPlanReview(cur => cur && { ...cur, supplement: undefined, open: true })}
+              onAccept={() => {
+                if (planTrace.current) traceEvent({ ...planTrace.current, event: "proposal_accepted" });
+                setPlanReview(cur => cur?.supplement ? {
+                  ...cur, ...cur.supplement, supplement: undefined, touched: true, open: true,
+                } : cur);
+              }}
+              onReject={() => {
+                if (planTrace.current) traceEvent({ ...planTrace.current, event: "proposal_rejected", outcome: "user_reject" });
+                setPlanReview(cur => cur && { ...cur, supplement: undefined, open: true });
+              }}
             />
           )}
           {planReview && (
@@ -1373,6 +1425,8 @@ function App() {
               onChange={(plan, invalid) => setPlanReview(cur => cur && { ...cur, plan, invalid, touched: true, summary: "" })}
               onClose={() => setPlanReview((cur) => (cur ? { ...cur, open: false } : cur))}
               onCreated={(name) => {
+                if (planTrace.current) traceEvent({ ...planTrace.current, event: "proposal_saved", outcome: "profile_created" });
+                planTrace.current = null;
                 designChat.reset();
                 setReference(previousReference.current);
                 setPlanReview((cur) => (cur ? { ...cur, created: name, open: true } : cur));
@@ -1416,17 +1470,21 @@ function App() {
             <div hidden={editorTab !== "fields"}>
               {!profile ? <div role="status">请先选择档案</div>
                 : source.fieldsStatus !== "ready"
-                  ? <div role="status">{source.fieldsStatus === "error" ? "字段读取失败，请重新打开档案" : "正在读取字段定义…"}</div>
+                  ? <div role="status">
+                      {source.fieldsStatus === "error"
+                        ? <>字段读取失败 <Button size="small" onClick={source.retryContext}>重试</Button></>
+                        : "正在读取字段定义…"}
+                    </div>
                   : <FieldsTab manual={manual} key={profile} profile={profile} fields={fields} onSaved={applyProfileFields}
                       onImport={() => setImportOpen(true)} onDraftState={setFieldDraft} saveRef={fieldSave}
                       disabled={running || saving} />}
             </div>
           )}
-          <div hidden={editorTab !== "ledgers"}>
+          {mountLedger && <div hidden={editorTab !== "ledgers"}>
             <Ledgers manual={manual} key={profile} profile={profile} metrics={profileMetrics} definitions={metricDefs}
               proposal={ledgerProposal} onProposalDone={() => { liveLedgerProposal.current = null; setLedgerProposal(null); }}
               onDraftState={setLedgerDraft} saveRef={ledgerSave} snapshotRef={ledgerSnapshot} />
-          </div>
+          </div>}
           {editorTab !== "body" ? null : source.loadError ? (
             <div className="empty-canvas load-error" role="alert">
               <strong>加载档案失败</strong>
@@ -1449,9 +1507,9 @@ function App() {
               </div>
             </div>
           ) : loading || regrouping ? (
-            <div className="empty-canvas">
+            <div className="empty-canvas" aria-hidden="true">
               <Spin />
-              <span className="empty-hint">正在读取档案…</span>
+              <span className="empty-hint">{canvasLoadingLabel}</span>
             </div>
           ) : !activeSec ? (
             <div className="empty-canvas">
@@ -1479,6 +1537,12 @@ function App() {
               <header className="canvas-head">
                 <div className="canvas-eyebrow">
                   {preview?.title && <span>{preview.title}</span>}
+                  {source.dataset && previewMode !== "mock" && <span className="dataset-version"
+                    title={`本地数据集 ${source.dataset.datasetId} · ${source.dataset.rowCount} 行`}>
+                    {previewMode === "real" && preview?.dataset && preview.dataset.version !== source.dataset.version
+                      ? `画布 v${preview.dataset.version} · 最新 v${source.dataset.version}，请重新取数`
+                      : source.dataset.version ? `本地数据 v${source.dataset.version} · ${source.dataset.rowCount} 行` : "本地文件 · 待导入"}
+                  </span>}
                   <MockNotice preview={preview} samples={hasSamples} refreshing={refreshing}
                     mode={previewMode} error={previewError} feedback={refreshFeedback}
                     stale={previewStale} lastSuccessAt={lastRealSuccessAt} onRefresh={refreshPreview} />
@@ -1598,6 +1662,7 @@ function App() {
                         <BlockRenderer
                           block={block}
                           theme={preview?.theme}
+                          columnNotes={preview?.columnNotes}
                           loading={blockLoading[blockId(block)]}
                           interactive={manual}
                           onRatiosChange={manual && block.type === "row" ? (ratios) => setRowRatios(idx, ratios) : undefined}
@@ -1709,7 +1774,7 @@ function App() {
         )}
         {layout.right === "picker" && activeSec && (
           <BlockPicker key={profile} section={activeSec.section.title}
-            onCreate={() => openCreator()}
+            onCreate={() => openCreator()} status={contextIssue} moduleStatus={moduleIssue}
             rightTabs={rightTabs} onRightTabChange={showPane}
             metrics={profileMetrics} modules={modules} definitions={metricDefs}
             blocks={flatSections.flatMap(({ section }) => blocksOf(section))}
@@ -1827,11 +1892,16 @@ function App() {
       </div>
 
       </div>
-      {metricModule !== null && (
-        <MetricCreator key={profile} profile={profile} profileLabel={profileTitle}
+      {metricModule !== null && (candidateIssue ? (
+        <Modal title="新建指标" open footer={null} onCancel={() => setMetricModule(null)}>
+          <p role="status">{candidateIssue.label}</p>
+          {candidateIssue.retry && <Button onClick={candidateIssue.retry}>重试</Button>}
+        </Modal>
+      ) : (
+        <MetricCreator local={!!source.dataset} key={profile} profile={profile} profileLabel={profileTitle}
           initialModule={metricModule} modules={modules} poolFields={poolFields} metrics={profileMetrics}
           onClose={() => setMetricModule(null)} onCreated={refreshCreatedMetric} />
-      )}
+      ))}
       {newProfileOpen && (
         <NewProfileModal
           profiles={profiles}
@@ -1842,7 +1912,13 @@ function App() {
       {importOpen && profile && (
         <ImportDataModal
           profile={profile}
+          initialFile={importDialog?.file}
           onClose={() => setImportOpen(false)}
+          onPreview={() => {
+            setImportOpen(false);
+            setEditorTab("body");
+            void handleRefreshPreview(true);
+          }}
           onImported={() => {
             setImportVersion(v => v + 1);
             invalidateRealPreview();

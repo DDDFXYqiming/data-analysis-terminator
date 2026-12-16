@@ -171,6 +171,20 @@ def validate_metric_plan(metrics, available_fields=None, field_types=None):
             continue
 
         _check_inputs(metric_id, item, by_id, findings)
+        if module_name == "aggregate":
+            from terminator.analysis.portable import AnalysisSpec
+
+            try:
+                if inputs:
+                    raise ValueError("通用聚合只能从当前数据集取数")
+                spec = AnalysisSpec.model_validate({k: v for k, v in item.items() if k not in {"id", "module", "inputs"}})
+                if field_pool is not None and not spec.fields() <= field_pool:
+                    raise ValueError("字段不在当前方案中：" + "、".join(sorted(spec.fields() - field_pool)))
+                if field_types:
+                    spec.check_fields(field_types)
+            except ValueError as exc:
+                findings.append(_finding("bad_analysis", metric_id, "measures", str(exc)))
+            continue
         if module_name == "trend_stats":
             if field_pool is not None and "field" not in item and "created_at" not in field_pool:
                 findings.append(_finding("missing_field", metric_id, "field", "请指定趋势分析使用的时间列"))

@@ -17,7 +17,7 @@ def _read(p: Path) -> str:
 
 
 def _apply_fn(src: str) -> str:
-    m = re.search(r"const applyDraftOp = \(op: DraftOp\): string \| undefined => \{(.*?)\n    \};", src, re.S)
+    m = re.search(r"const applyDraftOp = \(op: DraftOp(?:,[^)\n]+)?\): string \| undefined => \{(.*?)\n    \};", src, re.S)
     assert m, "没找到 `applyDraftOp`（签名可能又变了，先确认）"
     return m.group(1)
 
@@ -27,8 +27,7 @@ def _apply_fn(src: str) -> str:
 
 def test_apply_returns_a_reason_type():
     """返回值要能携带「为什么没提交」。"""
-    src = _read(APP)
-    assert "const applyDraftOp = (op: DraftOp): string | undefined =>" in src
+    assert _apply_fn(_read(APP))
 
 
 def test_no_bare_return_left_in_apply():

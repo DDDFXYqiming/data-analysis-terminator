@@ -20,7 +20,35 @@
   background: var(--surface-sunken);
 }
 
+.outline-scroll {
+  position: relative;
+  isolation: isolate;
+}
+
+.outline-scroll > .outline-selection-surface {
+  inset: auto;
+  z-index: 0;
+  width: 0;
+  height: 0;
+  opacity: 0;
+  transform-origin: left top;
+  background: var(--surface-sunken);
+}
+
+.outline-scroll > :not(.outline-selection-surface) {
+  position: relative;
+  z-index: 1;
+}
+
+.outline-scroll:has(.dragging) .outline-selection-surface {
+  opacity: 0 !important;
+}
+
 [data-mode="read"] .outline-section .selection-surface {
+  background: var(--primary-soft);
+}
+
+[data-mode="read"] .outline-selection-surface {
   background: var(--primary-soft);
 }
 
@@ -107,6 +135,14 @@
 
   :root[data-pane-transition]::view-transition {
     pointer-events: none;
+  }
+
+  :root::view-transition,
+  :root::view-transition-group(*),
+  :root::view-transition-image-pair(*),
+  :root::view-transition-old(*),
+  :root::view-transition-new(*) {
+    pointer-events: none !important;
   }
 
   :root[data-pane-transition]::view-transition-group(*) {

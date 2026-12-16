@@ -5,7 +5,8 @@ import { classifyRunError } from "../runError";
 import type { PoolField } from "../useProfile";
 import type { MetricPreviewResult, ModuleSchema } from "../types";
 
-import { aliasOf, formModule, moduleRestriction, requiredParam, usableModule } from "../catalogInfo";
+import { AggregateFields, aggregateParams } from "./AggregateFields";
+import { aliasOf, formModule, moduleRestriction, sourceRestriction, requiredParam, usableModule } from "../catalogInfo";
 
 /** #168：参数分成「必填」「常用」「高级（折叠）」。必填永远排最前，不随 schema 顺序漂。 */
 function fieldGroup(param: Param): "required" | "common" | "advanced" {
@@ -156,7 +157,9 @@ export default function MetricCreator({
   onClose,
   initialModule,
   profileLabel,
+  local = false,
 }: {
+  local?: boolean;
   profile: string;
   modules: ModuleSchema[];
   poolFields: PoolField[];
@@ -166,7 +169,8 @@ export default function MetricCreator({
   onClose: () => void;
   onCreated: (id: string) => void | Promise<void>;
 }) {
-  const usable = useMemo(() => modules.filter(usableModule).map(formModule), [modules]);
+  const usable = useMemo(() => modules.filter(m => usableModule(m) && !sourceRestriction(m, local)).map(formModule), [modules, local]);
+  if (!initialModule && local) initialModule = "aggregate";
   const initial = usable.find(m => m.name === initialModule);
   const [error, setError] = useState("");
   const [reserved, setReserved] = useState<string[]>([]);
@@ -198,7 +202,8 @@ export default function MetricCreator({
 
   const used = new Set([...metrics.map((m) => m.id), ...reserved]);
   const idError = idProblem(id, used);
-  const params = schema ? cleanParams(schema, draft) : {};
+  const portable = moduleName === "aggregate";
+  const params = portable ? aggregateParams(poolFields, draft) : schema ? cleanParams(schema, draft) : {};
   const missing = schema?.params.filter((param) => requiredParam(param) && !(param.key in params)) ?? [];
   const paramErrors = schema?.params.filter((param) => paramProblem(param, draft[param.key])) ?? [];
   const canTrial = !!schema && !busy && !missing.length && !paramErrors.length;
@@ -355,10 +360,11 @@ export default function MetricCreator({
             showSearch={{ optionFilterProp: "label" }}
             value={moduleName || undefined}
             placeholder="选择模块"
-            options={[...usable, ...modules.filter(m => !usableModule(m))].map(m => {
-              const disabled = !usableModule(m);
+            options={[...usable, ...modules.filter(m => !usableModule(m) || sourceRestriction(m, local))].map(m => {
+              const restriction = sourceRestriction(m, local);
+              const disabled = !!restriction || !usableModule(m);
               const name = aliasOf(m.name) ? `${aliasOf(m.name)} · ${m.name}` : m.name;
-              return { value: m.name, disabled, label: disabled ? `${name} · 暂不支持（${moduleRestriction(m)}）` : name };
+              return { value: m.name, disabled, label: disabled ? `${name} · 暂不支持（${restriction || moduleRestriction(m)}）` : name };
             })}
             onChange={chooseModule}
           />
@@ -366,14 +372,16 @@ export default function MetricCreator({
               太技术了，收进 ? 气泡，外面只留一句「还有别的」的入口。 */}
           <p className="metric-note">
             {usable.length} 种算法可以直接在这里配置
-            {skipped > 0 && (
+            {local ? " · 当前使用本地文件，依赖 Elasticsearch 的模块不可用" : skipped > 0 && (
               <HintIcon
                 text={`另有 ${skipped} 种算法暂时不能在这里用表单配置，可以在「模块库」里引用到对话，了解配置方式。`}
               />
             )}
           </p>
           {schema?.name === "terms_distribution" && <p className="metric-note">按所选字段分组统计，使用档案的统计范围。额外的高级过滤条件暂不支持。</p>}
-          {schema?.params.length ? (() => {
+          {portable ? (
+            <AggregateFields fields={poolFields} draft={draft} change={changeParams} disabled={!!busy} />
+          ) : schema?.params.length ? (() => {
             /* #168：按「必填 → 常用 → 高级（折叠）」排，不再按 schema 顺序漂 */
             const renderOne = (param: Param) => {
               const problem = paramProblem(param, draft[param.key]);
@@ -419,7 +427,8 @@ export default function MetricCreator({
               </>
             );
           })() : null}
-          {missing.length > 0 && (
+          {missing.length > 0 && portable && <p className="metric-note">请补全统计字段或筛选值。</p>}
+          {missing.length > 0 && !portable && (
             <p className="metric-note">请先填写必填参数：{missing.map((param) => param.desc || param.key).join("、")}</p>
           )}
           <label htmlFor="metric-id">

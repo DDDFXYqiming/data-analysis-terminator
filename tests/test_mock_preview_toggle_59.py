@@ -31,7 +31,7 @@ def test_toggle_state_persists_in_localstorage() -> None:
     assert 'localStorage.getItem("dat.mockPreview")' in prof
     assert 'localStorage.setItem("dat.mockPreview"' in prof
     assert "mockPreview, setMockPreview" in prof
-    assert "fetchPreview(profile, false, !mockPreview, mockPreview)" in prof
+    assert "fetchOpeningPreview(profile, mockPreview)" in prof
 
 
 def test_data_menu_has_one_selection_and_two_explicit_choices() -> None:

@@ -4,6 +4,7 @@ import { CopyOutlined, FileAddOutlined, FileExcelOutlined, UploadOutlined } from
 import { createProfile, inspectData } from "../api";
 import { ProfileIdentityFields, useProfileIdentity } from "./ProfileIdentity";
 import { fieldTypes } from "../fieldTypes";
+import { FileAnalysis, analysisParams, keepSelections, type AnalysisDraft } from "./FileAnalysis";
 import type { ProfileField } from "../api";
 import type { ProfileMeta } from "../types";
 
@@ -20,11 +21,15 @@ function canGroup(field: Candidate) {
 export default function NewProfileModal({ profiles, onClose, onCreated }: {
   profiles: ProfileMeta[];
   onClose: () => void;
-  onCreated: (name: string) => void;
+  onCreated: (name: string, file?: File) => void;
 }) {
   const [values, setValues] = useState({ name: "", title: "" });
   const identity = useProfileIdentity(values, profiles);
-  const [mode, setMode] = useState<"blank" | "inspect" | "copy">("blank");
+  const [mode, setMode] = useState<"blank" | "inspect" | "copy">("inspect");
+  const [engine, setEngine] = useState<"duckdb" | "elasticsearch" | "legacy">("duckdb");
+  const [analysis, setAnalysis] = useState<AnalysisDraft>({});
+  const inspectFile = useRef<File | undefined>(undefined);
+  const portable = mode === "inspect" && engine !== "legacy";
   const [source, setSource] = useState<string>();
   const [fields, setFields] = useState<Candidate[]>([]);
   const [group, setGroup] = useState<string>();
@@ -50,6 +55,8 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
     inspection.current = null;
     setReading(false);
     setError("");
+    setAnalysis({});
+    inspectFile.current = undefined;
     setFileName("");
     setFields([]);
     setGroup(undefined);
@@ -68,6 +75,7 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
       const result = await inspectData(file, controller.signal);
       if (controller.signal.aborted) return;
       if (!result.fields.length) throw new Error("没有可用表头");
+      inspectFile.current = file;
       setSheets(result.sheets ?? []);
       setActiveSheet(result.activeSheet ?? null);
       // 用途给一个**能直接用的默认值**：不选就谁也不给 role，`picked` 会
@@ -97,6 +105,9 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
   const changeFields = (next: Candidate[]) => {
     identity.clearError();
     setFields(next);
+    setAnalysis(draft => keepSelections(draft, next.filter(f => f.selected).map(f => ({
+      name: f.name, type: f.type, role: f.role || "display",
+    }))));
     if (!next.some((f) => f.name === group && canGroup(f))) setGroup(undefined);
   };
   const update = (name: string, patch: Partial<Candidate>) =>
@@ -106,7 +117,7 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
   const picked: ProfileField[] = selected.map(({ name, type, role }) => ({
     name, type, role: role || (["number", "integer", "float", "datetime", "date"].includes(type) ? "calculate" : "display"),
   }));
-  const modeReady = !creating &&
+  const modeReady = !creating && (!portable || !analysis.filter || Boolean(analysis.value?.trim())) &&
     (mode === "blank" || (mode === "copy" ? !!source : !reading && picked.length > 0));
 
   const submit = async () => {
@@ -125,7 +136,9 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
         mode === "copy" ? source : undefined,
         identity.title,
         mode === "inspect" ? picked : undefined,
-        mode === "inspect" ? group : undefined,
+        portable ? analysis.group || undefined : mode === "inspect" ? group : undefined,
+        mode === "inspect" && engine !== "legacy" ? engine : undefined,
+        portable ? analysisParams(analysis) : undefined,
       );
     } catch (e) {
       identity.fail(e);
@@ -133,12 +146,12 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
       setCreating(false);
       return;
     }
-    onCreated(identity.name);
+    onCreated(identity.name, portable ? inspectFile.current : undefined);
   };
 
   return (
-    <Modal open centered title="新建档案" width={700}
-      styles={{ body: { maxHeight: "62dvh", overflowY: "auto" } }}
+    <Modal open centered title="新建档案" width={mode === "inspect" ? 780 : 700}
+      styles={{ body: { maxHeight: "70dvh", overflowY: "auto" } }}
       onCancel={() => {
         if (!submitting.current) {
           inspection.current?.abort();
@@ -157,8 +170,8 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
         <label>创建方式</label>
         <div className="new-profile-modes" role="radiogroup" aria-label="创建方式">
           {([
-            ["blank", FileAddOutlined, "空白创建", "先编排章节，稍后加字段"],
-            ["inspect", FileExcelOutlined, "提取字段", "从 Excel / CSV 选列，不导入数据"],
+            ["inspect", FileExcelOutlined, "从表格创建", "提取字段，设置分析口径"],
+            ["blank", FileAddOutlined, "空白创建", "先编排章节，稍后接入 ES"],
             ["copy", CopyOutlined, "复制档案", "沿用来源的字段与结构"],
           ] as const).map(([value, Icon, label, hint]) => (
             <label key={value} className={"new-profile-mode" + (mode === value ? " on" : "")}>
@@ -192,7 +205,7 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
               options={profiles.map((p) => ({ value: p.name, label: p.description ? p.description + " · " + p.name : p.name }))}
               onChange={(value) => { identity.clearError(); setSource(value); }} />
             <div id="profile-shared-index">
-              <strong>与来源档案共用数据索引</strong>，在任一档案导入或替换数据，另一份也会受影响。
+              本地方案只复制配置，使用新的空数据集。ES 方案与来源共用索引，导入或替换会影响其他引用该索引的方案。
             </div>
           </>
         )}
@@ -203,6 +216,18 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
         )}
         {mode === "inspect" && (
           <div className="inspect-block">
+            <div className="file-source" role="radiogroup" aria-label="数据来源">
+              {([["duckdb", "本地文件分析"], ["elasticsearch", "Elasticsearch"], ["legacy", "传统 ES 分组"]] as const)
+                .map(([id, label]) => (
+                  <label key={id}>
+                    <input type="radio" name="engine" value={id} checked={engine === id}
+                      disabled={creating} onChange={() => setEngine(id)} />{label}
+                  </label>
+                ))}
+            </div>
+            <p className="inspect-note">{engine === "duckdb"
+              ? "数据保存在本机。下次导入可追加或替换，保留原版本，无需启动 Elasticsearch。"
+              : "使用方案绑定的 Elasticsearch 索引。使用现有索引可直接打开原方案。"}</p>
             <input hidden ref={fileInput} type="file" accept=".xlsx,.xlsm,.xls,.csv"
               disabled={creating} onChange={(e) => {
                 const file = e.target.files?.[0];
@@ -216,7 +241,7 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
               </Button>
               <span role="status">{reading ? "正在读取：" : ""}{fileName || "Excel 或 UTF-8 CSV"}</span>
             </div>
-            <p className="inspect-note" id="inspect-tip">只读表头和前 20 行样例。创建后请另行导入包含所选列的 Excel。</p>
+            <p className="inspect-note" id="inspect-tip">先读取表头和前 20 行。{portable ? "创建后核对导入，确认前不会写入明细。" : "创建后请另行导入。"}</p>
             {error && <p className="add-error" role="alert">{error}，请更换或重新选择文件。</p>}
             {!reading && !error && activeSheet && (
               <p className="inspect-note inspect-sheet-note">
@@ -263,12 +288,14 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
                     </li>
                   ))}
                 </ul>
+                {portable ? <FileAnalysis fields={picked} draft={analysis} change={setAnalysis} disabled={creating} /> : <>
                 <label htmlFor="pool-group">首张统计表的分组字段（可选）</label>
                 <Select id="pool-group" value={group} allowClear disabled={creating || !groups.length}
                   style={{ width: "100%" }}
                   placeholder={!selected.length ? "请先选择字段" : groups.length ? "默认按 " + groups[0].name + " 分组" : "无可分组字段，默认统计总条数"}
                   options={groups.map((f) => ({ value: f.name, label: f.name }))}
                   onChange={(value) => { identity.clearError(); setGroup(value); }} />
+                </>}
               </div>
             )}
           </div>

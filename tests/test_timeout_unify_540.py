@@ -25,13 +25,15 @@ def test_timeout_is_shared_by_both_transports(monkeypatch, tmp_path, route, conf
     monkeypatch.setattr(chat_history, "CHAT_DIR", tmp_path)
     captured = []
 
-    def post(url, *, json, timeout):
-        captured.append((json["timeoutSeconds"], timeout))
+    def post(url, *, json, headers, timeout):
+        captured.append((json["timeoutSeconds"], timeout, headers["X-Request-ID"], headers["X-DAT-Turn-ID"]))
         return httpx.Response(200, json={"content": "ok"})
 
     async def send(self, request, **kwargs):
         payload = json.loads(request.content)
-        captured.append((payload["timeoutSeconds"], self.timeout.read))
+        captured.append((
+            payload["timeoutSeconds"], self.timeout.read, request.headers["X-Request-ID"], request.headers["X-DAT-Turn-ID"],
+        ))
         return httpx.Response(200, json={"content": "ok", "done": True})
 
     monkeypatch.setattr(httpx, "post", post)
@@ -39,7 +41,10 @@ def test_timeout_is_shared_by_both_transports(monkeypatch, tmp_path, route, conf
     with TestClient(app) as client:
         response = client.post(f"/api/{route}", json={"conversationId": "clock", "text": "hi"})
     assert response.status_code == 200 and response.json()["content"] == "ok"
-    assert captured == [(expected, expected + 10)]
+    request_id = response.headers["X-Request-ID"]
+    turn_id = response.headers["X-DAT-Turn-ID"]
+    assert re.fullmatch(r"[a-f0-9]{32}", request_id) and re.fullmatch(r"[a-f0-9]{32}", turn_id)
+    assert captured == [(expected, expected + 10, request_id, turn_id)]
 
 
 def test_sidecar_prefers_request_timeout():

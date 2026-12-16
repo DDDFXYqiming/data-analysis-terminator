@@ -28,6 +28,7 @@
 .reports-intro p, .report-shelf p { color: var(--ink-secondary); margin: 0; }
 .report-start { display: flex; gap: 12px; flex-wrap: wrap; }
 .report-start .ant-btn { height: 38px; }
+.report-list-loading { display: flex; align-items: center; gap: 8px; color: var(--ink-secondary); }
 .report-resume {
   text-align: left;
   padding: 11px 16px;

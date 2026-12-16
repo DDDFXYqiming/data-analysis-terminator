@@ -35,7 +35,9 @@ _FIELD_TYPE_MAP: dict[str, str] = {
 }
 
 
-def _build_es_mapping(field_types: dict[str, Any] | None) -> dict[str, Any] | None:
+def build_es_mapping(
+    field_types: dict[str, Any] | None, keyword_subfields: list[str] | None = None,
+) -> dict[str, Any] | None:
     properties: dict[str, dict[str, Any]] = {}
     for name, typ in (field_types or {}).items():
         es_type = _FIELD_TYPE_MAP.get(str(typ).lower(), str(typ).lower())
@@ -45,6 +47,13 @@ def _build_es_mapping(field_types: dict[str, Any] | None) -> dict[str, Any] | No
         elif es_type == "date":
             prop["format"] = "yyyy-MM-dd HH:mm:ss||strict_date_optional_time||epoch_millis"
         properties[str(name)] = prop
+    if keyword_subfields is not None:
+        if not isinstance(keyword_subfields, list):
+            raise ValueError("keyword_subfields 必须是字段名列表")
+        for name in keyword_subfields:
+            if not isinstance(name, str) or properties.get(name, {}).get("type") != "text":
+                raise ValueError("keyword_subfields 只能引用已声明的 text 字段")
+            properties[name]["fields"] = {"keyword": {"type": "keyword", "ignore_above": 8191}}
     if not properties:
         return None
     return {"mappings": {"properties": properties}}
@@ -73,7 +82,7 @@ def import_excel_to_es(
     identity = config.get("identity_fields", [])
     if not isinstance(identity, list) or any(not isinstance(k, str) or not k.strip() for k in identity):
         raise ValueError("identity_fields 必须是字段名列表")
-    mapping = _build_es_mapping(fields)
+    mapping = build_es_mapping(fields, config.get("keyword_subfields"))
     # 跨月 ZIP 有明确业务主键时沿用“后写更新”；普通文件和无主键重复行不改变。
     batch = {"updated": 0} if config.get("_archive_batch") and identity else None
     options = {"batch": batch} if batch is not None else {}
