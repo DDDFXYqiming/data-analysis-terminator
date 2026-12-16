@@ -3,7 +3,7 @@ import { memo, useEffect, useRef, useState, type PointerEvent as ReactPointerEve
 import ReactEChartsCore from "echarts-for-react/lib/core";
 import * as echarts from "echarts/core";
 import { BarChart, HeatmapChart, LineChart, PieChart, ScatterChart, SunburstChart, TreemapChart } from "echarts/charts";
-import { GridComponent, TooltipComponent, VisualMapComponent } from "echarts/components";
+import { GridComponent, TooltipComponent, VisualMapComponent, MarkLineComponent, MarkPointComponent } from "echarts/components";
 import { SVGRenderer } from "echarts/renderers";
 import { chartAvailability, chartShapeOf } from "../chartCapabilities";
 import { longSeries } from "../longSeries";
@@ -49,6 +49,8 @@ echarts.use([
   GridComponent,
   TooltipComponent,
   VisualMapComponent,
+  MarkLineComponent,
+  MarkPointComponent,
   SVGRenderer,
 ]);
 import { palette, reportPalette, groupColors, alpha } from "../palette";
@@ -56,6 +58,7 @@ import { HintIcon } from "./HintIcon";
 import { KpiCard } from "./KpiCard";
 import { SequenceChart } from "./SequenceChart";
 import { HierarchyChart } from "./HierarchyChart";
+import { MixedChart } from "./MixedChart";
 import { donutShares, shareNum, stackShares } from "../shareCharts";
 import { bubbleDiameter, pairedPoints, type Point } from "../pairedPoints";
 import "./ShareChart.css";
@@ -747,6 +750,8 @@ function ChartBlock({
       </div>
     );
   }
+  if (["combo", "pareto"].includes(String(cfg.chart_type))) return <MixedChart block={block}
+    primary={theme?.primary_color} chart={(option)=><DataChart option={option} block={block} />} />;
   if (["treemap", "sunburst"].includes(String(cfg.chart_type))) return <HierarchyChart block={block}
     primary={theme?.primary_color} chart={(option,onClick)=><DataChart option={option} block={block} onClick={onClick} />} />;
   if (cfg.chart_type === "scatter") return <PairedChart block={block} theme={theme} />;

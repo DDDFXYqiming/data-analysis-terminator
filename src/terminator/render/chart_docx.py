@@ -237,6 +237,66 @@ def _kpi_spark(points, out_dir, name, primary, marker):
     return str(path)
 
 
+def _mixed_chart(data, cfg, out_dir, name, primary):
+    from matplotlib.ticker import PercentFormatter
+    from terminator.render.mixed_charts import mixed
+
+    model = mixed(data, cfg)
+    if not model["labels"]:
+        return ""
+    plt = _pyplot()
+    fig, left = plt.subplots(figsize=(7.1, 4.1), dpi=210)
+    axes = [left, left.twinx()]
+    colors = _series_palette(cfg.get("color") or primary or "#3b32f9", _GROUP_COLORS)
+    positions = range(len(model["labels"]))
+    handles = []
+    for side, ax in enumerate(axes):
+        assigned = [s for s in model["series"] if s["axis"] == side]
+        if not assigned:
+            ax.yaxis.set_visible(False)
+            continue
+        ax.set_ylabel(assigned[0]["unit"] or " / ".join(s["field"] for s in assigned))
+        if assigned[0]["percent"]:
+            ax.yaxis.set_major_formatter(PercentFormatter(xmax=100))
+    bar_series = [s for s in model["series"] if s["kind"] == "bar"]
+    for i, series in enumerate(model["series"]):
+        ax = axes[series["axis"]]
+        label = series["field"]
+        if series["kind"] == "bar":
+            w = .62 / len(bar_series)
+            offset = (bar_series.index(series) - (len(bar_series) - 1) / 2) * w
+            vals = [(x + offset, y) for x, y in zip(positions, series["values"]) if y is not None]
+            if vals:
+                handles.append(ax.bar([v[0] for v in vals], [v[1] for v in vals], width=w, color=colors[i], label=label))
+        elif any(y is not None for y in series["values"]):
+            ys = [float("nan") if y is None else y for y in series["values"]]
+            handles.extend(ax.plot(positions, ys, color=colors[i], marker="o", markersize=3, label=label))
+            if cfg["chart_type"] == "pareto" and model["threshold"] is not None:
+                ax.axhline(model["threshold"], color=colors[i], linestyle="--", linewidth=.8)
+                cross = model["cross"]
+                if cross >= 0:
+                    ax.scatter(cross, ys[cross], edgecolor=colors[i], facecolor="white", zorder=5)
+    for side, ax in enumerate(axes):
+        assigned = [s for s in model["series"] if s["axis"] == side]
+        if not assigned:
+            continue
+        if assigned[0]["percent"] and (cfg["chart_type"] == "pareto" or cfg.get("mixed_fixed_percent") is True):
+            ax.set_ylim(0, 100)
+        elif any(s["kind"] == "bar" for s in assigned):
+            lower, upper = ax.get_ylim()
+            ax.set_ylim(min(lower, 0), max(upper, 0))
+    step = max(1, (len(model["labels"]) + 11) // 12)
+    left.set_xticks(list(positions)[::step], model["labels"][::step], rotation=30 if len(model["labels"]) > 6 else 0, ha="right" if len(model["labels"]) > 6 else "center")
+    left.grid(axis="y", alpha=.15)
+    if handles:
+        left.legend(handles=handles, loc="upper left", frameon=False)
+    fig.tight_layout()
+    path = _out(out_dir, name)
+    fig.savefig(path, bbox_inches="tight", pad_inches=.10)
+    plt.close(fig)
+    return str(path)
+
+
 def _hierarchy_chart(data, cfg, out_dir, name, primary):
     from matplotlib.patches import Rectangle, Wedge
     from terminator.render.hierarchy_charts import hierarchy, format_value
@@ -748,6 +808,18 @@ def render_metric_chart(
     from terminator.render.table_section import _value
 
     data = _find_metric_data(raw, metric_id)
+    if chart_type == "mixed_chart":
+        import json
+        from urllib.parse import unquote
+
+        try:
+            cfg = json.loads(unquote(options.get("mixed_chart", "")))
+        except (TypeError, ValueError):
+            return "", ""
+        if not isinstance(cfg, dict) or cfg.get("chart_type") not in ("combo", "pareto"):
+            return "", ""
+        name = f"mixed_{len(list(out_dir.glob('*.png')))}"
+        return safe(_mixed_chart, data, cfg, out_dir, name, primary), title
     if chart_type == "hierarchy_chart":
         import json
         from urllib.parse import unquote

@@ -1,7 +1,7 @@
 import { chartFields, chartRows, chartRowsKey, isRow, type Row } from "./chartData.ts";
 import type { Block } from "./types";
 
-export type ChartShape = "line" | "bar" | "barh" | "pie" | "donut" | "area" | "stack" | "stack_pct" | "scatter" | "funnel" | "waterfall" | "treemap" | "sunburst" | "heat" | "line_anomaly";
+export type ChartShape = "line" | "bar" | "barh" | "pie" | "donut" | "area" | "stack" | "stack_pct" | "scatter" | "funnel" | "waterfall" | "treemap" | "sunburst" | "combo" | "pareto" | "heat" | "line_anomaly";
 
 export const chartShapes: { value: ChartShape; label: string }[] = [
   { value: "bar", label: "柱状" },
@@ -17,6 +17,8 @@ export const chartShapes: { value: ChartShape; label: string }[] = [
   { value: "waterfall", label: "瀑布图" },
   { value: "treemap", label: "矩形树图" },
   { value: "sunburst", label: "旭日图" },
+  { value: "combo", label: "柱线组合" },
+  { value: "pareto", label: "累计贡献图" },
   { value: "heat", label: "热力" },
   { value: "line_anomaly", label: "异常折线" },
 ];
@@ -85,6 +87,8 @@ export function chartAvailability(block: Block): ShapeAvailability {
     waterfall: { enabled: rows.length > 0, reason: rows.length ? "" : "需要变化明细行" },
     treemap: { enabled: rows.length > 0, reason: rows.length ? "" : "需要层级行" },
     sunburst: { enabled: rows.length > 0, reason: rows.length ? "" : "需要层级行" },
+    combo: { enabled: rows.length > 0, reason: rows.length ? "" : "需要可绑定的数据行" },
+    pareto: { enabled: basic, reason: basic ? "" : basicReason },
     heat: { enabled: heat, reason: heat ? "" : "需要两个维度和一个数值字段" },
     line_anomaly: { enabled: anomaly, reason: anomaly ? "" : "需要分类、数值和异常标记数据" },
   };
