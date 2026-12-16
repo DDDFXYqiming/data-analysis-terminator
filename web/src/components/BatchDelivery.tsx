@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Button, Checkbox, Input, Modal, Select, Space, Table, Tag } from "antd";
 import { ApiError, humanError } from "../api";
 import BatchProgress from "./BatchProgress";
@@ -71,10 +71,21 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
   const [historyAttempt,setHistoryAttempt]=useState(0);
   const shown=past??result;
   const batchPath=shown ? path+"/"+shown.batch : "";
+  const resultEpoch=useRef(0);
+  const clearUnavailable=useCallback(()=>{
+    if(!shown?.batch)return;
+    const id=shown.batch;
+    resultEpoch.current++;
+    const clear=(v?:Result)=>v?.batch===id
+      ? {...v,entries:[],files:[],basis:undefined,selection:undefined,phase:"running" as const}:v;
+    (past?setPast:setResult)(clear);
+    setFile(undefined);setPacking(false);setPackagePlan(undefined);
+  },[shown?.batch,!!past]);
   const refreshResult=useCallback(()=>{
     if(!shown?.batch)return;
-    const id=shown.batch,history=!!past;
+    const id=shown.batch,history=!!past,epoch=resultEpoch.current;
     query<Result>(path+"/history/"+id).then(item=>{
+      if(epoch!==resultEpoch.current)return;
       const update=(v?:Result)=>v?.batch===id?item:v;
       (history?setPast:setResult)(update);
     }).catch(()=>{ /* last verified progress stays visible */ });
@@ -309,7 +320,7 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
           `${t.field} ${t.op}${t.value===undefined?"":" "+JSON.stringify(t.value)}`).join("；")}</p>)}
       </details>
     </Modal>
-    {shown?.phase&&<BatchProgress key={shown.batch} url={batchPath} onSettled={refreshResult}/>}
+    {shown?.phase&&<BatchProgress key={shown.batch} url={batchPath} onSettled={refreshResult} onUnavailable={clearUnavailable}/>}
     {shown&&shown.phase!=="running"&&<section aria-label="完成的批量文件">
       <Alert type={shown.entries.some(e=>e.status!=="done")?"warning":"success"}
         title={`已生成 ${shown.files.length} 个文件，未发送`} showIcon/>
