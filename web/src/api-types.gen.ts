@@ -87,7 +87,7 @@ export interface paths {
         put?: never;
         /**
          * Read Import Headers
-         * @description 检查不超过 100 MiB 的 Excel 或 UTF-8 CSV 文件，读取表头和前五行样例，返回字段映射和缺列提示。
+         * @description 预检 Excel / CSV（100 MiB）或按列名合并的 ZIP（256 MiB），返回映射、缺列及跳过清单。
          */
         post: operations["read_import_headers_api_profiles__name__import_headers_post"];
         delete?: never;
@@ -127,7 +127,7 @@ export interface paths {
         put?: never;
         /**
          * Import Profile Data
-         * @description 将一个不超过 100 MiB 的 Excel 或 CSV 文件导入档案索引。mapping 仅用于本次导入，recreate 默认为 false。写入前检查索引服务，连接失败返回 503。
+         * @description 导入 Excel / CSV（100 MiB）或包含 XLSX、CSV 的 ZIP（256 MiB）。仅本次映射，默认合并更新。
          */
         post: operations["import_profile_data_api_profiles__name__import_post"];
         delete?: never;
@@ -846,6 +846,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/operations/discard-archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Discard Archive */
+        post: operations["discard_archive_api_operations_discard_archive_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/operations/{op}": {
         parameters: {
             query?: never;
@@ -901,6 +918,45 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** ArchiveFile */
+        ArchiveFile: {
+            /** Name */
+            name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "full" | "partial" | "skipped";
+            /** Reason */
+            reason?: string;
+            /** Rows */
+            rows?: number;
+            /** Missing */
+            missing?: string[];
+            /** Extra */
+            extra?: string[];
+        };
+        /** ArchiveSummary */
+        ArchiveSummary: {
+            /** Baseline */
+            baseline: string;
+            /** Entries */
+            entries: number;
+            /** Tables */
+            tables: number;
+            /** Full */
+            full: number;
+            /** Partial */
+            partial: number;
+            /** Skipped */
+            skipped: number;
+            /** Rows */
+            rows: number;
+            /** Files */
+            files: components["schemas"]["ArchiveFile"][];
+            /** Updated */
+            updated?: number;
+        };
         /**
          * BlockDataModel
          * @description 块的数据。形状随 metric 而变，所以保留任意附加字段。
@@ -936,6 +992,11 @@ export interface components {
             request: string;
             /** File */
             file?: string | null;
+        };
+        /** Body_discard_archive_api_operations_discard_archive_post */
+        Body_discard_archive_api_operations_discard_archive_post: {
+            /** Token */
+            token: string;
         };
         /** Body_import_profile_data_api_profiles__name__import_post */
         Body_import_profile_data_api_profiles__name__import_post: {
@@ -1098,6 +1159,7 @@ export interface components {
             } | null;
             /** Fieldsrecognized */
             fieldsRecognized?: string[];
+            archive?: components["schemas"]["ArchiveSummary"];
         };
         /**
          * FieldImpact
@@ -1344,6 +1406,8 @@ export interface components {
             mapping: {
                 [key: string]: string;
             };
+            /** Archivetoken */
+            archiveToken?: string | null;
         };
         /** InspectField */
         InspectField: {
@@ -3778,6 +3842,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Review"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    discard_archive_api_operations_discard_archive_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/x-www-form-urlencoded": components["schemas"]["Body_discard_archive_api_operations_discard_archive_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */
