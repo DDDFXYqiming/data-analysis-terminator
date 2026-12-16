@@ -2,7 +2,7 @@ import { rowChildrenOf, rowRatios } from "../blockRows";
 import { memo, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import ReactEChartsCore from "echarts-for-react/lib/core";
 import * as echarts from "echarts/core";
-import { BarChart, HeatmapChart, LineChart, PieChart, ScatterChart, SunburstChart, TreemapChart } from "echarts/charts";
+import { BarChart, BoxplotChart, CustomChart, HeatmapChart, LineChart, PieChart, ScatterChart, SunburstChart, TreemapChart } from "echarts/charts";
 import { GridComponent, TooltipComponent, VisualMapComponent, MarkLineComponent, MarkPointComponent } from "echarts/components";
 import { SVGRenderer } from "echarts/renderers";
 import { chartAvailability, chartShapeOf } from "../chartCapabilities";
@@ -39,6 +39,7 @@ function DataChart({ option, block, onClick }: {
 }
 
 echarts.use([
+  BoxplotChart, CustomChart,
   BarChart,
   HeatmapChart,
   LineChart,
@@ -59,6 +60,7 @@ import { KpiCard } from "./KpiCard";
 import { SequenceChart } from "./SequenceChart";
 import { HierarchyChart } from "./HierarchyChart";
 import { MixedChart } from "./MixedChart";
+import { DistributionChart } from "./DistributionChart";
 import { donutShares, shareNum, stackShares } from "../shareCharts";
 import { bubbleDiameter, pairedPoints, type Point } from "../pairedPoints";
 import "./ShareChart.css";
@@ -750,6 +752,8 @@ function ChartBlock({
       </div>
     );
   }
+  if (["histogram", "boxplot"].includes(String(cfg.chart_type))) return <DistributionChart block={block}
+    primary={theme?.primary_color} chart={option => <DataChart option={option} block={block} />} />;
   if (["combo", "pareto"].includes(String(cfg.chart_type))) return <MixedChart block={block}
     primary={theme?.primary_color} chart={(option)=><DataChart option={option} block={block} />} />;
   if (["treemap", "sunburst"].includes(String(cfg.chart_type))) return <HierarchyChart block={block}

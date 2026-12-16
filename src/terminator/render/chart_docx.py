@@ -237,6 +237,52 @@ def _kpi_spark(points, out_dir, name, primary, marker):
     return str(path)
 
 
+def _distribution_chart(data, cfg, out_dir, name, primary):
+    from terminator.render.distribution_charts import boxplot, histogram
+
+    hist = cfg["chart_type"] == "histogram"
+    model = histogram(data, cfg) if hist else boxplot(data, cfg)
+    if model["problem"] or not model.get("bins" if hist else "groups"):
+        return ""
+    plt = _pyplot()
+    fig, ax = plt.subplots(figsize=(7.1, 4.1), dpi=210)
+    color, special = _series_palette(cfg.get("color") or primary or "#3b32f9", _GROUP_COLORS)[:2]
+    unit = "（"+model["unit"]+"）" if model["unit"] else ""
+    if hist:
+        bins = model["bins"]
+        ax.bar([b["a"] for b in bins], [b["n"] for b in bins], width=[b["b"]-b["a"] for b in bins],
+               align="edge", color=color, edgecolor="white", linewidth=.8)
+        ax.set_xlim(bins[0]["a"], bins[-1]["b"])
+        ax.set_ylim(bottom=0)
+        ax.set_xlabel("数值"+unit)
+        ax.set_ylabel("频数")
+        from matplotlib.ticker import MaxNLocator
+        ax.yaxis.set_major_locator(MaxNLocator(integer=True))
+    else:
+        boxes=[]
+        for group in model["groups"]:
+            low,q1,mid,q3,high=group["stats"]
+            boxes.append(dict(label=group["name"],whislo=low,q1=q1,med=mid,q3=q3,whishi=high,fliers=group["out"]))
+        ax.bxp(boxes, showfliers=True, patch_artist=True,
+               boxprops={"edgecolor":color,"facecolor":"#f2f5ff"},medianprops={"color":color,"linewidth":1.8},
+               capprops={"color":color},whiskerprops={"color":color},
+               flierprops={"marker":"o","markerfacecolor":special,"markeredgecolor":special,"markersize":4})
+        ax.set_ylabel("数值"+unit)
+        labels=ax.get_xticklabels()
+        for i,tick in enumerate(labels):
+            if i % max(1,(len(labels)+11)//12):
+                tick.set_visible(False)
+            if len(labels)>6:
+                tick.set_rotation(30)
+                tick.set_ha("right")
+    ax.grid(axis="y",alpha=.15)
+    fig.tight_layout()
+    path = _out(out_dir, name)
+    fig.savefig(path, bbox_inches="tight", pad_inches=.10)
+    plt.close(fig)
+    return str(path)
+
+
 def _mixed_chart(data, cfg, out_dir, name, primary):
     from matplotlib.ticker import PercentFormatter
     from terminator.render.mixed_charts import mixed
@@ -808,6 +854,18 @@ def render_metric_chart(
     from terminator.render.table_section import _value
 
     data = _find_metric_data(raw, metric_id)
+    if chart_type == "distribution_chart":
+        import json
+        from urllib.parse import unquote
+
+        try:
+            cfg = json.loads(unquote(options.get("distribution_chart", "")))
+        except (TypeError, ValueError):
+            return "", ""
+        if not isinstance(cfg, dict) or cfg.get("chart_type") not in ("histogram", "boxplot"):
+            return "", ""
+        name = f"distribution_{len(list(out_dir.glob('*.png')))}"
+        return safe(_distribution_chart, data, cfg, out_dir, name, primary), title
     if chart_type == "mixed_chart":
         import json
         from urllib.parse import unquote
