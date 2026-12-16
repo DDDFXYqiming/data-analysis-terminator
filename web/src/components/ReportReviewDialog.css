@@ -54,3 +54,7 @@
 .fragment-evidence label { display: block; margin-top: 7px; }
 .fragment-evidence mark { background: #edeef6; color: #494b71; padding: 1px 2px; }
 @media (max-width: 900px) { .fragment-grid { grid-template-columns: 1fr; } .fragment-list { max-height: 18vh; } }
+.reading-advice-form, .reading-advice-list { border: 1px solid #e6e7ea; border-radius: 10px; padding: 12px; overflow-wrap: anywhere; }
+.reading-advice-form h4, .reading-advice-list h4 { margin: 0 0 8px; }
+.reading-advice-form label:has(textarea) { display: block; margin-top: 12px; }
+.reading-advice-list article + article { border-top: 1px solid #eef0f3; padding-top: 8px; }
