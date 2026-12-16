@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import deque
 from typing import Any
 
+from terminator.analysis.metrics.result_contract import FACT_INPUTS, check_facts
 from terminator.analysis.metrics._registry import UNIVERSAL_PARAMS, metric_module
 
 _META_KEYS = ("id", "module", "inputs", "required_fields", "title", "desc")
@@ -27,9 +28,6 @@ _FIELD_PARAMS = (
     "category_two_field",
 )
 
-_FACT_CONSUMERS = frozenset({"topic_coverage", "topic_assessment", "top_topics", "issue_summary", "subcategory_topics"})
-
-
 def _check_inputs(metric_id, item, by_id, findings):
     inputs = item.get("inputs", {})
     if not isinstance(inputs, dict):
@@ -42,12 +40,11 @@ def _check_inputs(metric_id, item, by_id, findings):
             check_binding(item, by_id)
         except ValueError as exc:
             findings.append(_finding("input_type", metric_id, "inputs.source", str(exc)))
-    if module in _FACT_CONSUMERS:
-        if "facts" not in inputs:
-            findings.append(_finding("missing_input", metric_id, "inputs.facts", "请选择 topic_facts 生成的上游指标"))
-        elif isinstance(inputs["facts"], str) and inputs["facts"] in by_id:
-            if by_id[inputs["facts"]].get("module") != "topic_facts":
-                findings.append(_finding("input_type", metric_id, "inputs.facts", "这个槽位需要 topic_facts 的主题统计结果"))
+    if module in FACT_INPUTS and isinstance(inputs.get("facts", ""), str):
+        try:
+            check_facts(item, by_id)
+        except ValueError as exc:
+            findings.append(_finding("input_type" if "facts" in inputs else "missing_input", metric_id, "inputs.facts", str(exc)))
     if module == "period_decomposition" and (inputs or item.get("before_metric") or item.get("after_metric")):
         for phase in ("before", "after"):
             if item.get(phase) is not None:

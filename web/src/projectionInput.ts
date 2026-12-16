@@ -26,11 +26,17 @@ export function sourceReason(id:string,derivedId:string,defs:Defs,modules:Map<st
   return "";
 }
 
-export function resultSets(data:Row):RowSet[] {
+export function resultSets(data:Row, schema?:Row|null):RowSet[] {
+  const sets = isRecord(schema?.rowSets) ? schema.rowSets : {};
   return rowSetKeys.flatMap(k=>{
     const raw=data[k];
-    if(!Array.isArray(raw)||!raw.length||!raw.every(isRecord))return [];
+    if(!Array.isArray(raw)||!raw.every(isRecord))return [];
+    const fields = sets[k];
+    const declared = isRecord(fields) ? Object.entries(fields).filter(([,v]) => isRecord(v)) : [];
+    if(!raw.length && !declared.length)return [];
+    const numbers = new Set(declared.filter(([,v]) => isRecord(v) && (v.type==="integer" || v.type==="number")).map(([s]) => s));
     const found=new Map<string,{scalar:boolean;numeric:boolean;valid:number}>();
+    if(!raw.length)for(const [s] of declared)found.set(s,{scalar:true,numeric:numbers.has(s),valid:0});
     for(const row of raw)for(const [s,v] of Object.entries(row)){
       const item=found.get(s)??{scalar:true,numeric:true,valid:0};
       if(v!=null){
@@ -41,6 +47,6 @@ export function resultSets(data:Row):RowSet[] {
       found.set(s,item);
     }
     return [{key:k,count:raw.length,keys:[...found].filter(([,p])=>p.scalar).map(([s])=>s),
-             numeric:[...found].filter(([,p])=>p.numeric&&p.valid>0).map(([s])=>s),rows:raw.slice(0,5)}];
+             numeric:[...found].filter(([s,p])=>p.numeric&&(p.valid>0||numbers.has(s))).map(([s])=>s),rows:raw.slice(0,5)}];
   });
 }

@@ -4,6 +4,7 @@ from typing import Any
 
 from terminator.analysis.portable import AnalysisSpec
 from terminator.config.schema import MetricDefinition
+from terminator.analysis.portable.definition import measure_catalog
 
 
 class Module:
@@ -12,7 +13,7 @@ class Module:
         "dataset": {"type": "string", "desc": "固定为 current，使用当前方案的数据集"},
         "timezone": {"type": "string", "desc": "沿用方案时区，或指定 UTC / 固定偏移"},
         "dimensions": {"type": "array", "desc": "分组字段与时间粒度"},
-        "measures": {"type": "array", "required": True, "desc": "计数、条件统计、去重、分位数、离散程度或加权统计"},
+        "measures": {"type": "array", "rules": measure_catalog(), "required": True, "desc": "计数、条件统计、去重、分位数、离散程度或加权统计"},
         "filters": {"type": "array", "desc": "需同时满足的条件"},
         "period": {"type": "object", "desc": "日期范围，含起始值，不含结束值"},
         "sort": {"type": "array", "desc": "按结果字段排序，空值排在最后"},

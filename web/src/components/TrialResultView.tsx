@@ -29,6 +29,10 @@ function detectTable(data: unknown): {
     return null;
   }
 
+  if (data.status === "empty" && Array.isArray(data.rows) && !data.rows.length &&
+      Array.isArray(data.columns) && data.columns.every(c => typeof c === "string")) {
+    return { rows: [], columns: data.columns, other: [] };
+  }
   if (Array.isArray(data.items) && Array.isArray(data.measures) && data.engine) {
     const fields = [...(Array.isArray(data.dimensions) ? data.dimensions : []), ...data.measures];
     const columns = fields.filter(isPlainObject).map(f => String(f.key));

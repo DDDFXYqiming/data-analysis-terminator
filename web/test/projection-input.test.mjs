@@ -27,3 +27,10 @@ test("标量、模型和循环来源给可读原因",()=>{
   assert.match(sourceReason("model","new",defs,modules,true),/模型/);
   assert.equal(sourceReason("category","new",defs,modules,true),"");
 });
+
+test("空行集只采用已声明的字段和类型",()=>{
+  const shape={rowSets:{items:{key:{type:"scalar"},count:{type:"integer"}}}};
+  assert.deepEqual(resultSets({items:[]}),[]);
+  assert.deepEqual(resultSets({items:[]},shape),[{key:"items",count:0,keys:["key","count"],numeric:["count"],rows:[]}]);
+  assert.deepEqual(resultSets({items:[{key:"甲",count:null}]},shape)[0].numeric,["count"]);
+});

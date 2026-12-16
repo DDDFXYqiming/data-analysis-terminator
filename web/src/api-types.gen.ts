@@ -1778,6 +1778,10 @@ export interface components {
          * @description 单指标试跑结果。先检查 requiresLLM 和 scope，确认后再允许推理。回退数据和错误提示不能作为真实统计结果。
          */
         MetricPreviewResponse: {
+            /** Result Schema */
+            result_schema?: {
+                [key: string]: unknown;
+            } | null;
             /** Requiresllm */
             requiresLLM?: boolean | null;
             /** Module */
@@ -1845,6 +1849,10 @@ export interface components {
              * @enum {string}
              */
             execution: "portable" | "derived" | "elasticsearch";
+            /** Result Schema */
+            result_schema?: {
+                [key: string]: unknown;
+            };
             /** Output Shape */
             output_shape: string;
             /** Requires Llm */

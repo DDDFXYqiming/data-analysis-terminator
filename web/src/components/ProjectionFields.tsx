@@ -1,4 +1,4 @@
-import { Button, Select } from "antd";
+import { Button, Input, Select } from "antd";
 import { useMemo, useState } from "react";
 import { humanError, previewMetric } from "../api";
 import { aliasOf } from "../catalogInfo";
@@ -6,7 +6,7 @@ import { resultSets, sourceReason, type RowSet } from "../projectionInput";
 import type { ModuleSchema } from "../types";
 
 type Defs=Record<string,Record<string,unknown>>;
-export type ProjectionBinding={source_id:string;row_set:string;key_column:string;value_column:string};
+export type ProjectionBinding={source_id:string;row_set:string;key_column:string;value_column:string;key_name:string;value_name:string};
 
 export function ProjectionFields({profile,local,defs,modules,ownerId,busy,saved,onChange}:{
   profile:string; local:boolean; defs:Defs; modules:ModuleSchema[]; ownerId:string; busy:boolean;
@@ -19,6 +19,8 @@ export function ProjectionFields({profile,local,defs,modules,ownerId,busy,saved,
   const [rowSet,setRowSet]=useState("");
   const [key,setKey]=useState("");
   const [measure,setMeasure]=useState("");
+  const [keyName,setKeyName]=useState("key");
+  const [valueName,setValueName]=useState("value");
   const [note,setNote]=useState("");
   const name=(id:string)=>String(defs[id]?.title||id);
   const choices=Object.keys(defs).map(id=>{
@@ -39,7 +41,7 @@ export function ProjectionFields({profile,local,defs,modules,ownerId,busy,saved,
         setNote("未能读取真实上游： "+humanError(m.error||data?._error||m.reason||"没有可用结果"));
         return;
       }
-      const available=resultSets(data);
+      const available=resultSets(data,m.result_schema);
       setSets(available);
       const first=available.find(x=>x.key===saved.row_set)||available[0];
       if(!first){setNote("此上游当前不返回非空行集");return;}
@@ -58,14 +60,20 @@ export function ProjectionFields({profile,local,defs,modules,ownerId,busy,saved,
     }finally{setLoading(false)}
   };
   const changeSource=(source:string)=>{
+    setKeyName(String(saved.key_name || "key"));
+    setValueName(String(saved.value_name || "value"));
     setCandidate(source||"");setSets([]);setNote("");setRowSet("");setKey("");setMeasure("");
   };
   const options=(keys:string[])=>keys.map(value=>({value,label:value}));
+  const targets=[keyName.trim(),valueName.trim()];
+  const invalid=targets.findIndex(n=>!n || /[.\[\]\r\n\t]/.test(n) || ["__proto__","prototype","constructor"].includes(n));
+  const problem=invalid>=0 ? (invalid ? "数值" : "标签")+"列名不能为空、保留字或包含路径符号" :
+    targets[0]===targets[1] ? "数值列名与标签列名重复，请使用不同名称" : "";
   const stageKeys=key&&measure&&key!==measure?[key,measure]:[];
   const bindingId=typeof saved.source_id==="string"?saved.source_id:"";
   return <section className="metric-param" aria-label="组合分析来源配置">
     <p className="metric-note">先看来源返回的行和数值列，再绑定。已保存的来源按指标 ID 引用。</p>
-    {bindingId&&<p role="status">当前绑定：{name(bindingId)}（{bindingId}） · {String(saved.row_set)} · {String(saved.key_column)} → {String(saved.value_column)}</p>}
+    {bindingId&&<p role="status">当前绑定：{name(bindingId)}（{bindingId}） · {String(saved.row_set)} · {String(saved.key_column)} → {String(saved.key_name || "key")}，{String(saved.value_column)} → {String(saved.value_name || "value")}</p>}
     <label>上游结果
       <Select aria-label="上游结果" placeholder="选择已存在的指标" allowClear showSearch
         optionFilterProp="label" style={{width:"100%"}} value={candidate||undefined}
@@ -90,12 +98,18 @@ export function ProjectionFields({profile,local,defs,modules,ownerId,busy,saved,
         <Select aria-label="结果数值列" value={measure||undefined} disabled={blocked}
           onChange={setMeasure} style={{width:"100%"}} options={options(selected.numeric.filter(x=>x!==key))} />
       </label>
+      {!selected.count&&<p className="metric-note">当前 0 行，按列定义配置。不会补入示例数据。</p>}
+      <div style={{display:"flex",gap:12}}>
+        <label>输出标签列名<Input aria-label="输出标签列名" disabled={blocked} maxLength={80} value={keyName} onChange={e=>setKeyName(e.target.value)} /></label>
+        <label>输出数值列名<Input aria-label="输出数值列名" disabled={blocked} maxLength={80} value={valueName} onChange={e=>setValueName(e.target.value)} /></label>
+      </div>
+      {problem&&<p role="alert" className="metric-error">{problem}</p>}
       {!!stageKeys.length&&<div className="sequence-scroll"><table aria-label="拟投影前五行" className="sequence-table">
-        <thead><tr>{stageKeys.map(k=><th key={k}>{k}</th>)}</tr></thead>
+        <thead><tr>{stageKeys.map((k,i)=><th key={k}>{targets[i]}</th>)}</tr></thead>
         <tbody>{selected.rows.map((r,i)=><tr key={i}>{stageKeys.map(k=><td key={k}>{r[k]==null?"缺失":String(r[k])}</td>)}</tr>)}</tbody>
       </table></div>}
-      <Button size="small" disabled={blocked||!candidate||!stageKeys.length||!selected.numeric.includes(measure)}
-        onClick={()=>{onChange({source_id:candidate,row_set:rowSet,key_column:key,value_column:measure});changeSource("")}}>应用绑定</Button>
+      <Button size="small" disabled={blocked||!!problem||!candidate||!stageKeys.length||!selected.numeric.includes(measure)}
+        onClick={()=>{onChange({source_id:candidate,row_set:rowSet,key_column:key,value_column:measure,key_name:targets[0],value_name:targets[1]});changeSource("")}}>应用绑定</Button>
     </>}
   </section>;
 }

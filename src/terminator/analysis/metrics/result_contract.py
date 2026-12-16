@@ -1,0 +1,94 @@
+from __future__ import annotations
+
+
+FACT_INPUTS = {
+    "topic_coverage": ("sample_size", "ranked[].count", "label_counts", "fallback_labels", "emerging"),
+    "topic_assessment": (),
+    "top_topics": (),
+    "issue_summary": (),
+    "subcategory_topics": (),
+}
+
+
+def column(kind, unit="", *, nullable=False, group=False):
+    return {"type": kind, "unit": unit, "nullable": nullable, "group": group}
+
+
+def names(params):
+    values = []
+    for param, default in (("key_name", "key"), ("value_name", "value")):
+        name = params.get(param, default)
+        if (not isinstance(name, str) or not name.strip() or len(name) > 80 or name != name.strip()
+                or any(c in name for c in ".[]\r\n\t") or name in {"__proto__", "prototype", "constructor"}):
+            raise ValueError(f"{param} 请使用不含路径符号的列名，长度为 1 至 80")
+        values.append(name)
+    if values[0] == values[1]:
+        raise ValueError(f"value_name 与 key_name 重复：{values[0]}")
+    return tuple(values)
+
+
+def describe(module, params=None, result=None):
+    count = column("integer", "条")
+    label = column("scalar", group=True)
+    share = column("number", "%", nullable=True)
+    buckets = {"key": label, "doc_count": count}
+    rowsets, scalars = {}, {}
+    status = "declared"
+    if module in {"count_total", "terms_distribution", "filters"}:
+        scalars["total"] = count
+    if module == "terms_distribution":
+        rowsets = {"items": {"key": label, "count": count, "share_pct": share}, "buckets": buckets}
+        if params and params.get("anomaly_flag") is not None:
+            rowsets["rows"] = {**rowsets["items"], "anomaly": column("string")}
+    elif module == "date_histogram":
+        rowsets = {"points": {"key": column("string", group=True), "count": count},
+                   "buckets": {**buckets, "key": column("integer", "ms", group=True), "key_as_string": column("string")}}
+    elif module == "filters":
+        status = "dynamic"
+    elif module == "result_projection" and params is not None:
+        key, value = names(params)
+        rowsets["rows"] = {key: column("scalar", nullable=True, group=True), value: column("number", nullable=True)}
+    elif module == "aggregate" and params and params.get("measures"):
+        if not all(isinstance(x, dict) and isinstance(x.get("key"), str) for x in
+                   [*(params.get("dimensions") or []), *params["measures"]]):
+            return {"status": "unknown", "scalars": {}, "rowSets": {}}
+        dims = {d["key"]: column("scalar", nullable=True, group=True) for d in (params.get("dimensions") or [])}
+        measures = {m["key"]: column("number", m.get("unit", ""), nullable=True) for m in params["measures"]}
+        if dims:
+            rowsets["items"] = {**dims, **measures}
+        elif result and "values" in result:
+            scalars = {"values." + key: spec for key, spec in measures.items()}
+        else:
+            status = "dynamic"
+    elif module in {"result_projection", "aggregate"}:
+        status = "dynamic"
+    elif module != "count_total":
+        status = "unknown"
+    shape = {"status": status, "scalars": scalars, "rowSets": rowsets}
+    if module == "topic_coverage":
+        shape["requires"] = {"facts": {"module": "topic_facts", "paths": list(FACT_INPUTS[module])}}
+    return shape
+
+
+def check_facts(item, definitions):
+    if item["module"] not in FACT_INPUTS:
+        return
+    sid = (item.get("inputs") or {}).get("facts")
+    prefix = f"指标 {item.get('id')} 的 inputs.facts"
+    if not sid:
+        raise ValueError(f"{prefix} 缺少上游，请选择 topic_facts")
+    if not isinstance(sid, str) or sid not in definitions:
+        raise ValueError(f"{prefix} → {sid} 不存在")
+    if definitions[sid].get("module") != "topic_facts":
+        paths = "、".join(FACT_INPUTS[item["module"]]) or "主题统计"
+        raise ValueError(f"{prefix} → {sid} 需要 topic_facts，缺少 {paths}")
+
+
+def validate_links(items, definitions):
+    from .standalone.result_projection import check_binding
+
+    for item in items:
+        if item["module"] == "result_projection":
+            check_binding(item, definitions)
+        if item["module"] == "topic_coverage":
+            check_facts(item, definitions)

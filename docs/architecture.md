@@ -196,8 +196,9 @@ metrics:
 4. `__standalone__: true` 或 `size > 0` 且没有 `aggs` 时单独查询。完整明细用 `__scroll__: true`。大批量数据可实现 [`normalize_pages(definition, pages, context)`](../src/terminator/analysis/metrics/standalone/topic_facts.py) 逐页处理。
 5. `normalize(definition, response, context)` 在上游完成后读取 `metric_inputs`，返回含 `id` 和 `items`、`rows` 或 `total` 等字段的字典。可参照[分布指标](../src/terminator/analysis/metrics/standard/terms_distribution.py)。
 6. 调用模型的模块标记 `REQUIRES_LLM = True`。同步检查[指标库与单项试跑](../src/terminator/api/modules.py)的 `_LLM_MODULES`、输出字段和参数表单。可用 `PARAM_SCHEMA` 补充类型。
-7. 新正文渲染器实现 `renderer(report_data, narratives, section, profile_config) -> str`。在[入口](../src/terminator/render/renderers.py)导出并加入 [Markdown 小节注册表](../src/terminator/render/markdown.py)。DOCX 复用 Markdown，[HTML 分派](../src/terminator/render/html_report.py)需另外接入。
-8. 自定义叙事实现 `NarrativeEngine.render(prompt_path, fields, llm, fallback_path, llm_config)`，返回文本。注册到 `NARRATIVE_ENGINES` 后还需修改 `generate_narratives()` 的调用处，当前固定选择 `default`。指标内的摘要和研判由各模块处理。
+7. 通用度量从 measure_catalog 读取参数规则。结果契约见 [result_contract.py](../src/terminator/analysis/metrics/result_contract.py)。模块目录和试跑共用 describe。已知输入冲突在依赖排序后、请求构造前检查，动态列保留运行时校验。投影只读上游行，不重查数据源，零行保留声明列。
+8. 新正文渲染器实现 `renderer(report_data, narratives, section, profile_config) -> str`。在[入口](../src/terminator/render/renderers.py)导出并加入 [Markdown 小节注册表](../src/terminator/render/markdown.py)。DOCX 复用 Markdown，[HTML 分派](../src/terminator/render/html_report.py)需另外接入。
+9. 自定义叙事实现 `NarrativeEngine.render(prompt_path, fields, llm, fallback_path, llm_config)`，返回文本。注册到 `NARRATIVE_ENGINES` 后还需修改 `generate_narratives()` 的调用处，当前固定选择 `default`。指标内的摘要和研判由各模块处理。
 
 ## 5. 正文画布与实际产物
 
