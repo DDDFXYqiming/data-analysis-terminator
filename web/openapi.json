@@ -160,7 +160,7 @@
     "/api/profiles/{name}/import/headers": {
       "post": {
         "summary": "Read Import Headers",
-        "description": "检查不超过 100 MiB 的 Excel 或 UTF-8 CSV 文件，读取表头和前五行样例，返回字段映射和缺列提示。",
+        "description": "预检 Excel / CSV（100 MiB）或按列名合并的 ZIP（256 MiB），返回映射、缺列及跳过清单。",
         "operationId": "read_import_headers_api_profiles__name__import_headers_post",
         "parameters": [
           {
@@ -266,7 +266,7 @@
     "/api/profiles/{name}/import": {
       "post": {
         "summary": "Import Profile Data",
-        "description": "将一个不超过 100 MiB 的 Excel 或 CSV 文件导入档案索引。mapping 仅用于本次导入，recreate 默认为 false。写入前检查索引服务，连接失败返回 503。",
+        "description": "导入 Excel / CSV（100 MiB）或包含 XLSX、CSV 的 ZIP（256 MiB）。仅本次映射，默认合并更新。",
         "operationId": "import_profile_data_api_profiles__name__import_post",
         "parameters": [
           {
@@ -2119,6 +2119,42 @@
         }
       }
     },
+    "/api/operations/discard-archive": {
+      "post": {
+        "summary": "Discard Archive",
+        "operationId": "discard_archive_api_operations_discard_archive_post",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_discard_archive_api_operations_discard_archive_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/operations/{op}": {
       "get": {
         "summary": "Receipt",
@@ -2259,6 +2295,106 @@
   },
   "components": {
     "schemas": {
+      "ArchiveFile": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "full",
+              "partial",
+              "skipped"
+            ],
+            "title": "Status"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "rows": {
+            "type": "integer",
+            "title": "Rows"
+          },
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing"
+          },
+          "extra": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Extra"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "status"
+        ],
+        "title": "ArchiveFile"
+      },
+      "ArchiveSummary": {
+        "properties": {
+          "baseline": {
+            "type": "string",
+            "title": "Baseline"
+          },
+          "entries": {
+            "type": "integer",
+            "title": "Entries"
+          },
+          "tables": {
+            "type": "integer",
+            "title": "Tables"
+          },
+          "full": {
+            "type": "integer",
+            "title": "Full"
+          },
+          "partial": {
+            "type": "integer",
+            "title": "Partial"
+          },
+          "skipped": {
+            "type": "integer",
+            "title": "Skipped"
+          },
+          "rows": {
+            "type": "integer",
+            "title": "Rows"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/ArchiveFile"
+            },
+            "type": "array",
+            "title": "Files"
+          },
+          "updated": {
+            "type": "integer",
+            "title": "Updated"
+          }
+        },
+        "type": "object",
+        "required": [
+          "baseline",
+          "entries",
+          "tables",
+          "full",
+          "partial",
+          "skipped",
+          "rows",
+          "files"
+        ],
+        "title": "ArchiveSummary"
+      },
       "BlockDataModel": {
         "properties": {
           "id": {
@@ -2353,6 +2489,19 @@
           "request"
         ],
         "title": "Body_confirm_api_operations__op__confirm_post"
+      },
+      "Body_discard_archive_api_operations_discard_archive_post": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "title": "Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "title": "Body_discard_archive_api_operations_discard_archive_post"
       },
       "Body_import_profile_data_api_profiles__name__import_post": {
         "properties": {
@@ -2690,6 +2839,9 @@
             },
             "type": "array",
             "title": "Fieldsrecognized"
+          },
+          "archive": {
+            "$ref": "#/components/schemas/ArchiveSummary"
           }
         },
         "type": "object",
@@ -3279,6 +3431,18 @@
             },
             "type": "object",
             "title": "Mapping"
+          },
+          "archiveToken": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{48}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archivetoken"
           }
         },
         "additionalProperties": false,

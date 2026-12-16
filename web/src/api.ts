@@ -309,13 +309,25 @@ export interface FileCheck {
   format: FileFormatInfo;
 }
 
+export type ArchiveSummary = Schemas["ArchiveSummary"];
+
 export interface HeaderPreview {
+  archive?: ArchiveSummary;
+  archiveToken?: string;
   revision: string;
   sha256: string;
   filename: string;
   headers: string[];
   mapping: HeaderMapping;
   check?: FileCheck;
+}
+
+export function discardArchive(token?: string) {
+  if (!token) return;
+  // 页面退出未送达时，服务端仍在 10 分钟后自动释放。
+  void fetch("/api/operations/discard-archive", {
+    method: "POST", body: new URLSearchParams({ token }), keepalive: true,
+  }).catch(() => undefined);
 }
 
 export async function readImportHeaders(name: string, file: File): Promise<HeaderPreview> {

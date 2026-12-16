@@ -38,8 +38,10 @@ from terminator.api import mock_data, modules, operations, preview_cache, profil
 from terminator.api import response_types as responses
 from terminator.api.backup import BackupDownload, export_index
 from terminator.api.field_impact import describe_impact
+from terminator.api.file_check import SUPPORTED_FORMATS
 from terminator.api.fields_io import FieldsConflict, write_fields
 from terminator.api.group_field import GroupConflict, change_group_field, group_fields, semantic_fields
+from terminator.api.import_archive import UPLOAD_MIB, Archive, read_archive
 from terminator.api.workbook_preview import WorkbookPreview, preview_workbook
 from terminator.config import settings as runtime_settings
 from terminator.config.profile import (
@@ -67,14 +69,15 @@ IMPORT_LIMIT_MIB = 100
 def _check_import_file(file: UploadFile) -> tuple[str, str]:
     shown = (file.filename or "").strip()
     lowered = shown.lower()
-    if not lowered.endswith((".xlsx", ".xlsm", ".xls", ".csv")):
-        raise HTTPException(400, "请选择 Excel 或 UTF-8 CSV 文件")
+    if not lowered.endswith(SUPPORTED_FORMATS):
+        raise HTTPException(400, "请选择 Excel、UTF-8 CSV 或 ZIP 文件")
     size = file.file.seek(0, os.SEEK_END)
     file.file.seek(0)
     if not size:
         raise HTTPException(400, "文件是空的")
-    if size > IMPORT_LIMIT_MIB * 1024 * 1024:
-        raise HTTPException(400, f"文件超过 {IMPORT_LIMIT_MIB} MB，请先在本地拆分")
+    limit = UPLOAD_MIB if lowered.endswith(".zip") else IMPORT_LIMIT_MIB
+    if size > limit * 1024 * 1024:
+        raise HTTPException(400, f"文件超过 {limit} MiB，请先在本地拆分")
     return shown, lowered
 
 
@@ -1306,46 +1309,54 @@ def create_app() -> FastAPI:
 
     @app.post("/api/profiles/{name}/import/headers")
     def read_import_headers(name: str, file: UploadFile = File(...)) -> dict[str, Any]:
-        """检查不超过 100 MiB 的 Excel 或 UTF-8 CSV 文件，读取表头和前五行样例，返回字段映射和缺列提示。"""
+        """预检 Excel / CSV（100 MiB）或按列名合并的 ZIP（256 MiB），返回映射、缺列及跳过清单。"""
         target = PROFILES_DIR / name
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {name}")
 
+        from terminator.api.file_check import diagnose
+        from terminator.api.header_map import suggest
+
         shown, lowered = _check_import_file(file)
+        revision = _operation_version(target)
         try:
-            headers, sample_rows, sheet_names, active_sheet = _read_header_and_rows(file.file, lowered)
+            data = read_profile(str(target)).get("data") or {}
+        except ProfileError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+        archive = None
+        try:
+            if lowered.endswith(".zip"):
+                archive = read_archive(file.file, data)
+                headers, sample_rows, sheet_names, active_sheet = archive.headers, archive.samples, [], None
+            else:
+                headers, sample_rows, sheet_names, active_sheet = _read_header_and_rows(file.file, lowered)
+            digest = operations.file_digest(file)
+            preview = {
+                "filename": shown,
+                "headers": headers,
+                "sha256": digest,
+                "revision": revision,
+                "mapping": suggest(headers, data, sample_rows),
+                "check": diagnose(filename=shown, headers=headers, sample_rows=sample_rows,
+                                  sheet_names=sheet_names, active_sheet=active_sheet, data=data),
+            }
+            if archive:
+                if _operation_version(target) != revision:
+                    raise HTTPException(409, "预检时方案已变化，请重新选择 ZIP")
+                preview["archive"] = archive.summary
+                preview["archiveToken"] = receipts.archives.save((name, revision, shown, digest), archive)
+                archive = None  # 生命周期交给短期预检票据
+            return preview
         except UnicodeDecodeError as exc:
             raise HTTPException(400, "CSV 必须使用 UTF-8 编码（可带 BOM）") from exc
         except HTTPException:
             raise
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             raise HTTPException(400, f"读取失败: {exc}") from exc
-
-        from terminator.api.file_check import diagnose
-        from terminator.api.header_map import suggest
-        from terminator.config.profile import read_profile
-
-        try:
-            cfg = read_profile(str(target))
-        except ProfileError as exc:
-            raise HTTPException(400, str(exc)) from exc
-
-        data = cfg.get("data") or {}
-        return {
-            "filename": shown,
-            "headers": headers,
-            "sha256": operations.file_digest(file),
-            "revision": _operation_version(target),
-            "mapping": suggest(headers, data, sample_rows),
-            "check": diagnose(
-                filename=shown,
-                headers=headers,
-                sample_rows=sample_rows,
-                sheet_names=sheet_names,
-                active_sheet=active_sheet,
-                data=data,
-            ),
-        }
+        finally:
+            if archive:
+                archive.stream.close()
 
     @app.post("/api/profiles/{name}/field-aliases")
     async def save_field_aliases(name: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -1414,6 +1425,45 @@ def create_app() -> FastAPI:
 
         return {"ok": True, "changed": changed, "fieldAliases": merged}
 
+    def import_archive_data(
+        target: Path, shown: str, archive: Archive, recreate: bool, mapping: dict[str, str] | None,
+        *, revision: str | None = None,
+    ) -> dict[str, Any]:
+        from terminator.agent_core import TerminatorAgent
+        from terminator.api.modules import es_reachable
+
+        with archive.stream, TemporaryDirectory(prefix="dat_zip_") as tmp:
+            try:
+                cfg = read_profile(str(target))
+                if not es_reachable(cfg):
+                    raise HTTPException(503, "Elasticsearch 连不上，先启动 ES 再导入")
+                overrides = archive.write_parts(Path(tmp), cfg.get("data") or {}, mapping)
+                if revision and _operation_version(target) != revision:
+                    raise HTTPException(409, "方案或运行配置已变化，请重新选择 ZIP")
+                result = TerminatorAgent().import_data(
+                    Path(tmp), recreate_index=recreate, profile_path=str(target), overrides=overrides,
+                )
+                clear_profile_caches()
+            except (ValueError, ProfileError) as exc:
+                raise HTTPException(400, f"导入失败：{exc}") from exc
+            except HTTPException:
+                raise
+            except Exception as exc:
+                logger.exception("ZIP import failed for profile %s", target.name)
+                raise HTTPException(500, "ZIP 导入失败，请核对服务日志与索引状态") from exc
+
+        recognized: list[str] = []
+        if result["success"]:
+            try:
+                recognized = _backfill_field_pool(target, archive.headers, mapping or {}, archive.samples)
+            except Exception:
+                logger.warning("回填字段池失败: %s", target.name, exc_info=True)
+        return {
+            "ok": True, "filename": shown, "recreated": recreate, "fieldsRecognized": recognized,
+            "archive": {**archive.summary, "updated": result.get("updated", 0)},
+            **{k: result.get(k) for k in ("index", "total", "success", "failed", "conversionIssues")},
+        }
+
     @app.post("/api/profiles/{name}/import", response_model=responses.DataImported)
     def import_profile_data(
         name: str,
@@ -1421,7 +1471,7 @@ def create_app() -> FastAPI:
         recreate: bool = False,
         mapping: str | None = Form(None),
     ) -> dict[str, Any]:
-        """将一个不超过 100 MiB 的 Excel 或 CSV 文件导入档案索引。mapping 仅用于本次导入，recreate 默认为 false。写入前检查索引服务，连接失败返回 503。"""
+        """导入 Excel / CSV（100 MiB）或包含 XLSX、CSV 的 ZIP（256 MiB）。仅本次映射，默认合并更新。"""
         target = PROFILES_DIR / name
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {name}")
@@ -1435,6 +1485,17 @@ def create_app() -> FastAPI:
             cfg = read_profile(str(target))
         except ProfileError as exc:
             raise HTTPException(400, str(exc)) from exc
+
+        if lowered.endswith(".zip"):
+            try:
+                resolved = json.loads(mapping) if mapping else None
+                if resolved is not None and (not isinstance(resolved, dict) or
+                                             any(not isinstance(v, str) for v in resolved.values())):
+                    raise ValueError("mapping 必须是 {源表头: 目标字段} 这样的对象")
+                archive = read_archive(file.file, cfg.get("data") or {})
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from exc
+            return import_archive_data(target, shown, archive, recreate, resolved)
 
         if not es_reachable(cfg):
             raise HTTPException(503, "Elasticsearch 连不上，先启动 ES 再导入")
@@ -2969,6 +3030,13 @@ def create_app() -> FastAPI:
             try:
                 data = read_profile(str(target)).get("data") or {}
                 headers = list(spec.mapping)
+                if spec.filename.lower().endswith(".zip") != bool(spec.archiveToken):
+                    raise ValueError("ZIP 需要有效的压缩包预检，请重新选择文件")
+                if spec.archiveToken:
+                    archive = receipts.archives.get(spec.archiveToken, spec.archive_binding)
+                    headers = archive.headers
+                    if set(headers) != set(spec.mapping):
+                        raise ValueError("ZIP 表头与预检不一致，请重新检查映射")
                 if file is not None:
                     _, lower = _check_import_file(file)
                     headers, *_ = _read_header_and_rows(file.file, lower, sample=0)
@@ -2985,9 +3053,20 @@ def create_app() -> FastAPI:
     def execute_action(spec: operations.Spec, file: UploadFile | None, op: str) -> dict:
         if isinstance(spec, operations.Generate):
             return schedule_report(ReportRunRequest(profile=spec.profile), op)
-        if isinstance(spec, operations.ImportRows) and file is not None:
-            stats = import_profile_data(spec.profile, file, spec.recreate, json.dumps(spec.mapping))
-            return {k: stats[k] for k in ("total", "success", "failed", "recreated", "index", "conversionIssues", "fieldsRecognized")}
+        if isinstance(spec, operations.ImportRows):
+            if spec.archiveToken:
+                try:
+                    archive = receipts.archives.get(spec.archiveToken, spec.archive_binding, take=True)
+                except ValueError as exc:
+                    raise HTTPException(409, str(exc)) from exc
+                stats = import_archive_data(PROFILES_DIR / spec.profile, spec.filename, archive,
+                                            spec.recreate, spec.mapping, revision=spec.revision)
+            elif file is not None:
+                stats = import_profile_data(spec.profile, file, spec.recreate, json.dumps(spec.mapping))
+            else:
+                raise HTTPException(400, "缺少待导入的文件")
+            return {k: stats[k] for k in ("total", "success", "failed", "recreated", "index",
+                                         "conversionIssues", "fieldsRecognized", "archive") if k in stats}
         if isinstance(spec, operations.SaveBody):
             return {"written": put_profile(spec.profile, spec.parts)["written"]}
         if isinstance(spec, operations.SaveLedgers):

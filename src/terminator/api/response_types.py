@@ -122,6 +122,27 @@ class InspectResult(TypedDict):
     fields: list[InspectField]
 
 
+class ArchiveFile(TypedDict):
+    name: str
+    status: Literal["full", "partial", "skipped"]
+    reason: NotRequired[str]
+    rows: NotRequired[int]
+    missing: NotRequired[list[str]]
+    extra: NotRequired[list[str]]
+
+
+class ArchiveSummary(TypedDict):
+    baseline: str
+    entries: int
+    tables: int
+    full: int
+    partial: int
+    skipped: int
+    rows: int
+    files: list[ArchiveFile]
+    updated: NotRequired[int]
+
+
 class DataImported(TypedDict):
     """把选好字段的 Excel/CSV 真正导进 ES 之后返回的统计。"""
 
@@ -134,6 +155,7 @@ class DataImported(TypedDict):
     recreated: bool
     conversionIssues: NotRequired[dict[str, Any] | None]
     fieldsRecognized: NotRequired[list[str]]
+    archive: NotRequired[ArchiveSummary]
 
 
 class LedgerColumn(TypedDict):

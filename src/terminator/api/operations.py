@@ -15,6 +15,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
+from terminator.api.import_archive import ArchiveStore
 from terminator.config.profile import read_profile
 from terminator.config.settings import get_settings
 
@@ -41,6 +42,11 @@ class ImportRows(RequestBase):
     sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     recreate: bool
     mapping: dict[str, str]
+    archiveToken: str | None = Field(default=None, pattern=r"^[a-f0-9]{48}$")
+
+    @property
+    def archive_binding(self) -> tuple[str, ...]:
+        return self.profile, self.revision, self.filename, self.sha256
 
 
 class SaveBody(RequestBase):
@@ -146,6 +152,7 @@ def impact_of(spec: Spec, target: Path) -> list[str]:
 class Operations:
     def __init__(self, path: Path):
         self.path = path
+        self.archives = ArchiveStore()
 
     def connect(self):
         self.path.parent.mkdir(exist_ok=True, parents=True)
@@ -223,13 +230,14 @@ class Operations:
         try:
             spec = adapter.validate_json(request)
             same = hmac.compare_digest(row["params"], digest(spec.model_dump()))
-            if not same or isinstance(spec, ImportRows) != (file is not None):
+            staged = isinstance(spec, ImportRows) and spec.archiveToken is not None
+            if not same or (isinstance(spec, ImportRows) and not staged) != (file is not None):
                 raise HTTPException(409, "操作参数已变化，原确认失效，请重新审阅")
             if row["status"] != "review":
                 return self.read(op)
             if row["expires"] <= time.time():
                 return self.read(op)
-            if isinstance(spec, ImportRows):
+            if isinstance(spec, ImportRows) and file is not None:
                 if file.filename != spec.filename or file_digest(file) != spec.sha256:
                     raise HTTPException(409, "文件与预检时不一致，请重新选择")
             prepare(spec, file)
@@ -247,7 +255,8 @@ class Operations:
             self.change(op, "failed", job, "running")
             raise
         if not job:
-            self.change(op, "done", {k: v for k, v in result.items() if k != "conversionIssues"}, "running")
+            # 仅即时回显包内文件名与列名；不把本地文件清单写进持久回执。
+            self.change(op, "done", {k: v for k, v in result.items() if k not in ("conversionIssues", "archive")}, "running")
             return {**self.read(op), "result": result}
         return self.read(op)
 
@@ -257,7 +266,20 @@ class Operations:
         @router.post("/review", response_model=Review)
         def review(spec: Spec):
             target = prepare(spec, None)
-            return self.create(spec, impact_of(spec, target))
+            impact = impact_of(spec, target)
+            if isinstance(spec, ImportRows) and spec.archiveToken:
+                try:
+                    summary = self.archives.get(spec.archiveToken, spec.archive_binding).summary
+                except ValueError as exc:
+                    raise HTTPException(409, str(exc)) from exc
+                impact.append(f"ZIP　共 {summary['rows']} 行；完全对齐 {summary['full']} 个，"
+                              f"部分对齐 {summary['partial']} 个，跳过 {summary['skipped']} 个条目")
+            return self.create(spec, impact)
+
+        @router.post("/discard-archive")
+        def discard_archive(token: str = Form(...)):
+            self.archives.discard(token)
+            return {"ok": True}
 
         @router.get("/{op}", response_model=Receipt)
         def receipt(op: str):

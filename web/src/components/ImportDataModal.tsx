@@ -3,13 +3,15 @@ import { Button, Modal, Upload, message } from "antd";
 import { DownloadOutlined, InboxOutlined } from "@ant-design/icons";
 import type { UploadFile } from "antd";
 import { confirmAction } from "../operations";
-import { fetchProfile, readImportHeaders, saveFieldAliases, testConnection } from "../api";
+import { discardArchive, fetchProfile, readImportHeaders, saveFieldAliases, testConnection } from "../api";
 import type { ConnectionTestResult } from "../api";
 import type { DataImported, HeaderMatchRow, HeaderPreview } from "../api";
 import { readBackup } from "../backup";
 import { splitMappingRows } from "../importMapping";
+import { ArchiveDetails } from "./ArchiveDetails";
 
 const importLimitMB = 100;
+const archiveLimitMB = 256;
 
 /** 导入前预览映射，重建索引需单独勾选。 */
 export default function ImportDataModal({
@@ -31,6 +33,10 @@ export default function ImportDataModal({
   const [backupHint, setBackupHint] = useState("");
   const backupRequest = useRef<AbortController | null>(null);
   const [error, setError] = useState("");
+  const errorRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView({ block: "nearest" });
+  }, [error]);
   const [result, setResult] = useState<DataImported | null>(null);
   const [preview, setPreview] = useState<HeaderPreview | null>(null);
   /** 用户改过的行：source -> target。空串 = 这一列不要。 */
@@ -69,12 +75,21 @@ export default function ImportDataModal({
       message.info("这套映射和后端认出来的一样，没有需要存的");
       return;
     }
+    const request = headerRequest.current;
     setSaving(true);
     try {
       const out = await saveFieldAliases(profile, Object.fromEntries(changed));
-      if (file) {
+      if (file && request === headerRequest.current) {
         const head = await readImportHeaders(profile, file);
+        if (request !== headerRequest.current) {
+          discardArchive(head.archiveToken);
+          return;
+        }
         setPreview(head);
+        // 保存别名后，新的跨表冲突可能使基准表发生变化。
+        if (head.archive) setOverrides(Object.fromEntries(head.mapping.rows.map(row => [
+          row.source, row.status === "ambiguous" ? "" : row.target,
+        ])));
       }
       message.success(`已存 ${out.changed.length} 条映射到档案`);
     } catch (err) {
@@ -85,6 +100,8 @@ export default function ImportDataModal({
   };
   const submitting = useRef(false);
   const headerRequest = useRef(0);
+  const archiveToken = preview?.archiveToken;
+  useEffect(() => () => discardArchive(archiveToken), [archiveToken]);
 
   useEffect(() => {
     // 换档案时把上一次的结果清掉，否则会把 A 档案的条数显示在 B 上。
@@ -99,6 +116,7 @@ export default function ImportDataModal({
     setBackupHint("");
     setBackingUp(false);
     return () => {
+      headerRequest.current++;
       backupRequest.current?.abort();
       backupRequest.current = null;
     };
@@ -147,15 +165,19 @@ export default function ImportDataModal({
     const request = ++headerRequest.current;
     setPreview(null);
     setOverrides({});
-    if (picked.size > importLimitMB * 1024 * 1024) {
+    const limit = /\.zip$/i.test(picked.name) ? archiveLimitMB : importLimitMB;
+    if (picked.size > limit * 1024 * 1024) {
       setReading(false);
-      setError(`文件超过 ${importLimitMB} MB，请拆分后重新选择`);
+      setError(`文件超过 ${limit} MiB，请拆分后重新选择`);
       return;
     }
     setReading(true);
     try {
       const head = await readImportHeaders(profile, picked);
-      if (headerRequest.current !== request) return;
+      if (headerRequest.current !== request) {
+        discardArchive(head.archiveToken);
+        return;
+      }
       setPreview(head);
       setOverrides(Object.fromEntries(head.mapping.rows.map((row) => [
         row.source, row.status === "ambiguous" ? "" : row.target,
@@ -181,7 +203,9 @@ export default function ImportDataModal({
   // #50：有推荐值的行已经按推荐选好，不必逐行过目 —— 只把要人确认的行摆到前面。
   const { needsConfirm, autoMatched } = splitMappingRows(mapping?.rows, overrides);
   const problems = (preview?.check?.problems ?? []).filter((item) => item.kind !== "missing_required");
+  const archiveComplete = Boolean(result && preview?.archive);
   const canImport = file && preview && !result && !reading && !saving && !busy && !backingUp &&
+    !(archiveToken && error) &&
     !missing.length && !duplicates.size && !problems.some((item) => item.severity === "blocking");
 
   const submit = async () => {
@@ -194,8 +218,8 @@ export default function ImportDataModal({
       const version = headerRequest.current;
       const done = await confirmAction({
         kind: "import", profile, revision: preview.revision, filename: preview.filename,
-        sha256: preview.sha256, recreate, mapping: overrides,
-      }, () => version === headerRequest.current, file);
+        sha256: preview.sha256, recreate, mapping: overrides, archiveToken,
+      }, () => version === headerRequest.current, archiveToken ? undefined : file);
       if (!done) return;
       const stats = { ...done, ok: true, filename: preview.filename } as DataImported;
       setResult(stats);
@@ -209,7 +233,8 @@ export default function ImportDataModal({
       }
       onImported();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const detail = err instanceof Error ? err.message : String(err);
+      setError(archiveToken ? detail + " 请核对导入结果，重试前重新选择 ZIP。" : detail);
     } finally {
       submitting.current = false;
       setBusy(false);
@@ -231,7 +256,9 @@ export default function ImportDataModal({
       open
       onCancel={busy ? undefined : onClose}
       closable={!busy}
-      width={520}
+      centered={Boolean(preview?.archive)}
+      className={preview?.archive ? "archive-modal" : undefined}
+      width={preview?.archive ? 580 : 520}
       footer={[
         <Button key="cancel" disabled={busy} onClick={onClose}>
           关闭
@@ -269,7 +296,7 @@ export default function ImportDataModal({
       )}
       <Upload.Dragger
         className="import-upload"
-        accept=".xlsx,.xlsm,.xls,.csv"
+        accept=".xlsx,.xlsm,.xls,.csv,.zip"
         maxCount={1}
         fileList={fileList}
         beforeUpload={(picked) => {
@@ -290,17 +317,27 @@ export default function ImportDataModal({
           setPreview(null);
           setOverrides({});
         }}
-        disabled={busy}
+        disabled={busy || saving}
       >
         <p className="ant-upload-drag-icon">
           <InboxOutlined />
         </p>
-        <p className="ant-upload-text">点这里选 Excel / CSV，或拖进来</p>
-        <p className="ant-upload-hint">单文件上限 {importLimitMB} MB，CSV 需 UTF-8 编码</p>
+        <p className="ant-upload-text">点这里选 Excel / CSV / ZIP，或拖进来</p>
+        <p className="ant-upload-hint">
+          单表上限 {importLimitMB} MiB，CSV 需 UTF-8 编码<br />
+          ZIP 内的 XLSX / CSV 按列名合并，压缩包上限 {archiveLimitMB} MiB，解压后合计上限 512 MiB
+        </p>
       </Upload.Dragger>
+      {error && <div className="import-error" role="alert" ref={errorRef}>{error}</div>}
+      {reading && <p className="import-note" role="status">
+        {file && /\.zip$/i.test(file.name) ? "正在核对压缩包内每张表的列名和行数…" : "正在读表头…"}
+      </p>}
+      {preview?.archive && (
+        <ArchiveDetails summary={result?.archive ?? preview.archive} result={result} />
+      )}
 
       {/* #165：导入方式独立成组 —— 默认合并更新；整份替换单独一组，选中后才摆出影响范围、确认和备份入口 */}
-      <div className="import-method" role="radiogroup" aria-label="导入方式">
+      {!archiveComplete && <div className="import-method" role="radiogroup" aria-label="导入方式">
         <div className="import-method-title">导入方式</div>
         <div className={`import-method-option${!recreate ? " is-selected" : ""}`}>
           <label className="import-method-label">
@@ -360,9 +397,8 @@ export default function ImportDataModal({
             </div>
           </div>
         )}
-      </div>
+      </div>}
 
-      {reading && <p className="import-note">正在读表头…</p>}
       {(problems.length > 0 || missing.length > 0 || duplicates.size > 0) && (
         <div className="import-check" role="alert">
           {problems.map((p, i) => (
@@ -396,12 +432,12 @@ export default function ImportDataModal({
           {preview.check.format.activeSheet}」。
         </p>
       )}
-      {preview && (
+      {preview && !archiveComplete && (
         <div className="import-map">
           <div className="import-map-head">
             <span className="import-map-title">表头映射</span>
             <span className="import-map-hint">
-              文件里的列名 → 档案字段。有推荐值的已经选好，只需要确认标出来的行；没对上的可以手动指，选「不使用」则不导入这一列。
+              {preview.archive ? "基准表的列名" : "文件里的列名"} → 方案字段。有推荐值的已经选好，只需要确认标出来的行；没对上的可以手动指，选「不使用」则不导入这一列。
             </span>
           </div>
           {(() => {
@@ -438,7 +474,7 @@ export default function ImportDataModal({
                     <select
                       value={chosen}
                       aria-label={`${row.source || "该列"}对应的字段`}
-                      disabled={busy || !row.source.trim()}
+                      disabled={busy || saving || Boolean(result) || !row.source.trim()}
                       onChange={(e) => {
                         const target = e.target.value;
                         setOverrides((prev) => ({ ...prev, [row.source]: target }));
@@ -518,11 +554,11 @@ export default function ImportDataModal({
             );
           })()}
           <div className="import-map-save">
-            <Button size="small" disabled={busy || saving || duplicates.size > 0} onClick={saveMapping}>
-              {saving ? "保存中…" : "把这套映射存进档案"}
+            <Button size="small" disabled={busy || saving || Boolean(result) || duplicates.size > 0} onClick={saveMapping}>
+              {saving ? "保存中…" : preview.archive ? "保存映射并重新预检 ZIP" : "把这套映射存进档案"}
             </Button>
             <span className="import-map-hint">
-              存了以后同名的列不用再指。只影响这个档案。
+              {preview.archive ? "会按新别名重新上传、对齐各表。" : "存了以后同名的列不用再指。只影响这个档案。"}
             </span>
           </div>
           {preview.mapping.rows.filter((r) => !(overrides[r.source] ?? "")).length > 0 && (
@@ -534,17 +570,15 @@ export default function ImportDataModal({
         </div>
       )}
 
-      {error && <div className="import-error">{error}</div>}
-
       {result && (
         <div className="import-result">
           <div>
             索引 <code>{result.index || "（未返回）"}</code>
           </div>
-          <div>
+          {!archiveComplete && <div>
             读到 <strong>{result.total}</strong> 条，成功 <strong>{result.success}</strong> 条
             {result.failed > 0 && <> ，失败 <strong>{result.failed}</strong> 条</>}
-          </div>
+          </div>}
           {result.recreated && <div className="import-note">索引已按勾选重建</div>}
           {(result.fieldsRecognized?.length ?? 0) > 0 && (
             <div className="import-note">

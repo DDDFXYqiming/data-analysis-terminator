@@ -1,6 +1,6 @@
 # DAT 报告服务接入规范
 
-**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.23　｜　适用版本 v1.6.157　｜　2026-12-16　｜　[下载 Word 版](integration.docx)
+**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.24　｜　适用版本 v1.6.170　｜　2026-12-16　｜　[下载 Word 版](integration.docx)
 
 ## 文档变更记录
 
@@ -30,6 +30,7 @@
 | 22 | 对话回执明确试跑摘要是否经服务端核验并随历史保留 | V1.21 | 2026-12-16 | DAT 项目组 |
 | 23 | 流式对话补充模型自动重试与上下文压缩的实际状态和终态记录 | V1.22 | 2026-12-16 | DAT 项目组 |
 | 24 | 补充索引备份的完整性校验，共 50 个 HTTP 操作 | V1.23 | 2026-12-16 | DAT 项目组 |
+| 25 | 新增 ZIP 多表合并、预检与清理，共 51 个 HTTP 操作 | V1.24 | 2026-12-16 | DAT 项目组 |
 
 **目录**　[1 概述](#1-概述) · [2 接入流程](#2-接入流程) · [3 报告交付](#3-报告交付) · [4 数据和档案](#4-数据和档案) · [5 指标和台账](#5-指标和台账) · [6 对话](#6-对话) · [7 运维接口](#7-运维接口) · [8 异常处理与验收](#8-异常处理与验收)
 
@@ -104,7 +105,7 @@ sequenceDiagram
 
 **图 2　字段探查、建档与数据导入**
 
-探查接口只读表头和样例，建档接口只写配置。建档后按 4.4 导入 Excel 工作簿，核对成功和失败行数，再用 `mock=false` 预览并确认数据来源。若部署方已通过命令行导入，避免重复上传。只看版式可用 `mock=true` 预览，提交报告任务时没有同名开关。
+探查接口只读表头和样例，建档接口只写配置。建档后按 4.4 导入单表或 ZIP，核对成功和失败行数，再用 `mock=false` 预览并确认数据来源。若部署方已通过命令行导入，避免重复上传。只看版式可用 `mock=true` 预览，提交报告任务时没有同名开关。
 
 ## 3 报告交付
 
@@ -450,7 +451,11 @@ curl -F 'file=@sales.csv' "$BASE/api/data/inspect"
 
 ### 4.4 将数据写入档案索引
 
-**请求信息**　`POST /api/profiles/{name}/import`。路径参数 `name` 取 4.2 返回的技术标识。以 `multipart/form-data` 提交必填文件字段 `file`。文件不能为空，最大 100 MiB。字段池档案可导入 Excel 工作簿或 UTF-8 CSV（可带 BOM），表头须包含全部所选列。
+**请求信息**　`POST /api/profiles/{name}/import`。路径参数 `name` 取 4.2 返回的技术标识。以 `multipart/form-data` 提交必填文件字段 `file`。文件不能为空。单个 Excel 工作簿或 UTF-8 CSV（可带 BOM）上限 100 MiB。ZIP 上限 256 MiB，包内最多 1,000 个条目，解压后合计不超过 512 MiB；XLSX 内部解压合计上限 2 GiB。
+
+**ZIP 对齐**　按包内路径排序，用首张有效表的列名作基准。子目录内的 XLSX 和 UTF-8 CSV 同样参与合并。表头会解码 XML 数字实体，按唯一字段名或档案别名对齐，不按位置猜测。缺列留空，多列丢弃；无交集、无法读取和非表格条目列明原因后跳过。加密包、重复表路径或没有有效表会被拒绝。
+
+**重复记录**　ZIP 内配置了 `identity_fields` 且键值完整时，同键的后行更新前行；缺键时仍按行内容区分并保留重复行。成功写入行数不等于索引净增量。重建只会保留本次写入的记录，务必先检查跳过和缺列清单。
 
 ```bash
 curl -fsS -F 'file=@sales.xlsx' \
@@ -471,6 +476,7 @@ curl -fsS -F 'file=@sales.xlsx' \
 | recreated | boolean | 请求是否启用了重建选项 |
 | conversionIssues | object 或 null，可省略 | 读取 total、examples 和 message，核对无法转换的值。即使 failed 为 0，仍可能存在空值 |
 | fieldsRecognized | string[]，可省略 | 空字段池按本次映射和表头回填的字段名。空数组表示未回填，请按需核对数据结构 |
+| archive | object，可省略 | ZIP 合并清单见 4.6。updated 为包内同键更新行数；有拒写行时不统计更新，请先核对索引 |
 
 **响应示例**　以下索引名仅作示例，以实际返回为准。
 
@@ -510,7 +516,11 @@ curl -fsS -F 'file=@sales.xlsx' \
 
 **下载模板**　`GET /api/profiles/{name}/template`。返回 Excel 附件，首张工作表用于填报，列名优先采用别名，说明和示例不写入数据行。请在填报后按下述步骤核对文件。
 
-**检查表头**　`POST /api/profiles/{name}/import/headers`。使用 `multipart/form-data` 传必填字段 `file`，上限 100 MiB。读取 Excel 或 UTF-8 CSV 的表头和前 5 行样例。返回 `filename`、`headers`、`mapping`、`check`。`mapping.fieldLabels` 按内部名提供已配置别名的显示文本。请按当前映射核对 `mapping.required`，补齐必填列后再导入。此操作不写入索引。
+**检查表头**　`POST /api/profiles/{name}/import/headers`。使用 `multipart/form-data` 传必填字段 `file`，上限见 4.4。单表读取表头与前 5 行样例，ZIP 扫描所有条目并返回基准表样例。返回 `sha256`、`revision`、 `filename`、`headers`、`mapping`、`check`。`mapping.fieldLabels` 按内部名提供已配置别名的显示文本。请按当前映射核对 `mapping.required`，补齐必填列后再导入。此操作不写入索引。
+
+**ZIP 预检**　额外返回 `archiveToken` 和 `archive`。后者的 `baseline` 是基准表路径，`entries`、`tables`、`full`、`partial`、`skipped`、`rows` 分别是条目数、识别表数、完全对齐数、部分对齐数、跳过数和合并行数。`files[]` 逐项列出 `name`、`status`（`full`、`partial` 或 `skipped`）及适用的 `rows`、`missing`、`extra` 或 `reason`。
+
+**释放预检**　票据仅在当前服务进程保留 10 分钟，绑定档案、版本、文件名和摘要，执行一次即消耗。关闭窗口或换文件时向 `POST /api/operations/discard-archive` 提交表单字段 `token`，值为 `archiveToken`，返回 `{"ok":true}`。已过期或进程重启时需重新选包。
 
 | 返回字段 | 核对方法 |
 |---|---|
@@ -525,7 +535,7 @@ curl -fsS -F 'file=@sales.xlsx' \
 {"aliases":{"区域":"region","订单量":"orders"},"remove":[]}
 ```
 
-返回 `ok`、改动的表头 `changed[]` 和最终映射 `fieldAliases`。目标字段不存在或多个源表头指向同一字段时返回 400。变更前请核对旧映射。导入时按 4.4 再次上传工作簿。
+返回 `ok`、改动的表头 `changed[]` 和最终映射 `fieldAliases`。目标字段不存在或多个源表头指向同一字段时返回 400。变更前请核对旧映射。保存别名后重新预检文件，原 ZIP 票据不能复用。
 
 ## 5 指标和台账
 
@@ -662,9 +672,9 @@ curl -fsS -F 'file=@sales.xlsx' \
 
 正式操作由用户审阅。Pi 的 `request_operation` 只发核对请求，不接触确认凭据。`POST /api/operations/review` 接收 `requestId`（32 位小写十六进制）、`profile`、`revision` 和 `kind`。从最新档案详情或对应编辑接口取版本。生成报告用 `generate`，正文覆盖用 `body` 并提供 `parts`，台账替换用 `ledgers` 并提供完整的 `ledgers` 对象。
 
-导入用 `import`，需附 `filename`、`sha256`、`mapping` 和 `recreate`。从表头预检响应取文件摘要与版本。审核响应含 `id`、`impact`、`proof` 和以秒计的 `expiresAt`，有效期 5 分钟。确认凭据仅留在当前页面，禁止写入模型消息、日志或历史。
+导入用 `import`，需附 `filename`、`sha256`、`mapping` 和 `recreate`。从表头预检响应取文件摘要与版本，ZIP 还须附 `archiveToken`。审核响应含 `id`、`impact`、`proof` 和以秒计的 `expiresAt`，有效期 5 分钟。确认凭据仅留在当前页面，禁止写入模型消息、日志或历史。
 
-`POST /api/operations/{op}/confirm` 使用表单提交 `proof` 与原请求的 JSON 字符串 `request`，导入同时提交原文件 `file`。拒绝用 `POST /api/operations/{op}/reject`，JSON 仅需 `proof`。参数变化、版本变化和过期均须重新核对。重复确认只查原回执。
+`POST /api/operations/{op}/confirm` 使用表单提交 `proof` 与原请求的 JSON 字符串 `request`，单表导入同时提交原文件 `file`。ZIP 不再传文件，首次确认响应的 `result.archive` 含合并清单，后续查询回执不保留清单。拒绝用 `POST /api/operations/{op}/reject`，JSON 仅需 `proof`。参数变化、版本变化和过期均须重新核对。重复确认只查原回执。
 
 断线用 `GET /api/operations/{op}` 核实。`review` 等待确认，`running` 执行中，报告进度沿用 `result.jobId`。`done` 和 `failed` 表示已完成和失败，`expired`、`changed`、`rejected` 均不执行。`unknown` 表示原服务已中断，应先核对原索引、档案或成品。不要自动重发。
 
