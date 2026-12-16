@@ -52,8 +52,13 @@ async function jsonFetch<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
+let profilesInFlight: Promise<Schemas["ProfilesResponse"]> | null = null;
 export function fetchProfiles(): Promise<Schemas["ProfilesResponse"]> {
-  return jsonFetch("/api/profiles");
+  if (profilesInFlight) return profilesInFlight;
+  const pending = jsonFetch<Schemas["ProfilesResponse"]>("/api/profiles");
+  profilesInFlight = pending;
+  void pending.finally(() => { if (profilesInFlight === pending) profilesInFlight = null; }).catch(() => {});
+  return pending;
 }
 
 /**
@@ -78,8 +83,13 @@ export function fetchPreview(
   );
 }
 
+let modulesInFlight: Promise<Schemas["ModulesResponse"]> | null = null;
 export function fetchModules(): Promise<Schemas["ModulesResponse"]> {
-  return jsonFetch("/api/modules");
+  if (modulesInFlight) return modulesInFlight;
+  const pending = jsonFetch<Schemas["ModulesResponse"]>("/api/modules");
+  modulesInFlight = pending;
+  void pending.finally(() => { if (modulesInFlight === pending) modulesInFlight = null; }).catch(() => {});
+  return pending;
 }
 
 export function fetchProfile(profile: string): Promise<Schemas["ProfileDetail"]> {
@@ -677,12 +687,21 @@ export type ChatHistoryRow = {
   notices?: ChatNotice[];
 };
 
-export async function fetchChatHistory(conversationId: string, profile: string): Promise<ChatHistoryRow[]> {
-  const res = await fetch(`/api/chat/history?conversationId=${encodeURIComponent(conversationId)}&profile=${encodeURIComponent(profile)}`);
-  if (!res.ok) throw new Error(`对话历史回读失败（${res.status}）`);
-  const data = await res.json();
-  if (!Array.isArray(data?.messages)) return [];
-  return data.messages.map((row: ChatHistoryRow) => ({ ...row, notices: finalNotices(row.notices) }));
+const historyInFlight = new Map<string, Promise<ChatHistoryRow[]>>();
+export function fetchChatHistory(conversationId: string, profile: string): Promise<ChatHistoryRow[]> {
+  const key = `${profile}\u0000${conversationId}`;
+  const existing = historyInFlight.get(key);
+  if (existing) return existing;
+  const pending = fetch(`/api/chat/history?conversationId=${encodeURIComponent(conversationId)}&profile=${encodeURIComponent(profile)}`)
+    .then(async res => {
+      if (!res.ok) throw new Error(`对话历史回读失败（${res.status}）`);
+      const data = await res.json();
+      if (!Array.isArray(data?.messages)) return [];
+      return data.messages.map((row: ChatHistoryRow) => ({ ...row, notices: finalNotices(row.notices) }));
+    });
+  historyInFlight.set(key, pending);
+  void pending.finally(() => { if (historyInFlight.get(key) === pending) historyInFlight.delete(key); }).catch(() => {});
+  return pending;
 }
 
 export type PlanField = {

@@ -60,6 +60,27 @@ def load_profile(profile_path: str | None = None) -> dict[str, Any]:
     return read_profile(profile_path)
 
 
+def read_profile_listing(profile_path: str) -> dict[str, Any]:
+    """只读列表需要的字段，不解析指标、排版和正文配置。"""
+    profile_dir = _resolve_profile_path(profile_path)
+    required = {}
+    for part_name in ("data", "metrics", "report"):
+        config_file = _find_config_file(profile_dir, part_name)
+        if config_file is None:
+            raise ProfileError(f"Missing required profile part: {part_name}.json")
+        required[part_name] = config_file
+    report = _load_config_file(required["report"])
+    if not isinstance(report, dict):
+        raise ProfileError("report 配置必须是对象")
+    title = str(report.get("title") or "").replace("{report_period}", "").strip()
+    if title:
+        return {"report": {"title": title}}
+    data = _load_config_file(required["data"])
+    if not isinstance(data, dict):
+        raise ProfileError("data 配置必须是对象")
+    return {"report": {"title": ""}, "data": {"es_index": data.get("es_index") or ""}}
+
+
 def read_profile(profile_path: str | None = None) -> dict[str, Any]:
     """Read current profile files without invalidating shared caches."""
     profile_dir = _resolve_profile_path(profile_path)
