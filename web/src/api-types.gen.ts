@@ -477,6 +477,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/batch-reports/{name}/{batch}/package": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Package Plan */
+        get: operations["package_plan_api_batch_reports__name___batch__package_get"];
+        put?: never;
+        /** Package */
+        post: operations["package_api_batch_reports__name___batch__package_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/profiles/{name}": {
         parameters: {
             query?: never;
@@ -2283,6 +2301,13 @@ export interface components {
             /** Upstream Inputs */
             upstream_inputs: string[];
         };
+        /** PackageConfirmation */
+        PackageConfirmation: {
+            /** Token */
+            token: string;
+            /** Organization */
+            organization?: string | null;
+        };
         /**
          * ModulesResponse
          * @description /api/modules 的响应。
@@ -3811,7 +3836,9 @@ export interface operations {
     };
     download_api_batch_reports__name___batch__files__file__get: {
         parameters: {
-            query?: never;
+            query?: {
+                view?: boolean;
+            };
             header?: never;
             path: {
                 name: string;
@@ -3828,9 +3855,77 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    package_api_batch_reports__name___batch__package_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+                batch: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PackageConfirmation"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    package_plan_api_batch_reports__name___batch__package_get: {
+        parameters: {
+            query?: {
+                organization?: string | null;
+            };
+            header?: never;
+            path: {
+                name: string;
+                batch: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

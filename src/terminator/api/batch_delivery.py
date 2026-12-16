@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+from io import BytesIO
 from copy import deepcopy
 import json
 import re
@@ -18,6 +19,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse, Response
+from zipfile import ZIP_STORED, ZipFile
 from pydantic import BaseModel, ConfigDict, Field
 
 from terminator.analysis.portable.definition import AnalysisSpec, Measure, TEXT
@@ -441,6 +443,32 @@ def _month(cfg):
     return value if re.fullmatch(r"\d{4}-?\d{2}",value) else "当前方案全部期间"
 
 
+def _workbook_html(path, note, limit=40):
+    from openpyxl import load_workbook
+    work=load_workbook(path,read_only=True,data_only=True)
+    try:
+        ht=["<!doctype html><html lang=zh-CN><meta charset=utf-8><title>Excel 台账预览</title>",
+            "<style>body{font:14px system-ui}th,td{padding:6px 10px;border:1px solid #d8e0eb}table{border-collapse:collapse}</style>",
+            f"<p>Excel 工作表 · {_cell(note)}</p>"]
+        for sheet in work:
+            if sheet.sheet_state!="visible":
+                continue
+            ht.append(f"<h3>{_cell(sheet.title)}</h3><table>")
+            for row in sheet.iter_rows(max_row=min(sheet.max_row or limit,limit)):
+                cells=[f"{c.value:.2%}" if type(c.value) in (int,float) and "%" in c.number_format
+                       else ("" if c.value is None else c.value) for c in row]
+                ht.append("<tr>"+"".join(f"<td>{_cell(c)}</td>" for c in cells)+"</tr>")
+            ht.append("</table>")
+        return "".join(ht).encode()
+    finally:
+        work.close()
+
+
+class PackageConfirmation(BaseModel):
+    token: str = Field(pattern=r"^[0-9a-f]{64}$")
+    organization: str | None = None
+
+
 def batch_router(profiles: Path, output: Path):
     router=APIRouter(prefix="/api/batch-reports")
     guard=Lock()
@@ -530,23 +558,7 @@ def batch_router(profiles: Path, output: Path):
                 or signature(current,config(current),proof,_lineage,_scope)!=draft.authorized[entry_id]):
                 raise HTTPException(409,"生成预览时数据或权限已变化，请重新核对")
             if kind=="xlsx":
-                from openpyxl import load_workbook
-                work=load_workbook(rendered,read_only=True)
-                try:
-                    ht=["<!doctype html><html lang=zh-CN><meta charset=utf-8><title>Excel 台账预览</title>",
-                        "<style>body{font:14px system-ui}th,td{padding:6px 10px;border:1px solid #d8e0eb}table{border-collapse:collapse}</style>",
-                        "<p>Excel 工作表 · 仅预览，未生成正式文件</p>"]
-                    for sheet in work:
-                        ht.append(f"<h3>{_cell(sheet.title)}</h3><table>")
-                        for row in sheet.iter_rows():
-                            cells=[f"{c.value:.2%}" if type(c.value) in (int,float) and "%" in c.number_format
-                                   else ("" if c.value is None else c.value) for c in row]
-                            ht.append("<tr>"+"".join(f"<td>{_cell(c)}</td>" for c in cells)+"</tr>")
-                        ht.append("</table>")
-                    data="".join(ht).encode()
-                finally:
-                    work.close()
-                return Response(data,media_type=FORMAT["html"],headers=headers)
+                return Response(_workbook_html(rendered,"仅预览，未生成正式文件"),media_type=FORMAT["html"],headers=headers)
             return Response(rendered.read_bytes(),media_type=FORMAT[kind],headers=headers)
 
     @router.post("/{name}/confirm")
@@ -569,14 +581,27 @@ def batch_router(profiles: Path, output: Path):
         files=[]
         try:
             for entry in draft.plan:
+                failed=[]
                 for spec in entry["fileNames"]:
                     kind=spec["format"]
                     f=spec["name"]
-                    renders[kind](entry,draft.period,active.version,folder/f)
+                    destination=folder/f
+                    try:
+                        renders[kind](entry,draft.period,active.version,destination)
+                    except (OSError,RuntimeError,ValueError):
+                        destination.unlink(missing_ok=True)
+                        failed.append(dict(format=kind,reason="该格式生成失败"))
+                        logger.warning("batch render failed batch=%s item=%s format=%s",body.token,entry["id"],kind,exc_info=True)
+                        continue
                     files.append(dict(name=f,format=kind,recipient=entry["recipient"],role=entry["role"],objectId=entry["objectId"],entryId=entry["id"]))
-                lines.append(dict(id=entry["id"],objectId=entry["objectId"],coverage=entry["coverage"],rows=entry["rows"],status="done"))
-                logger.info("batch delivery batch=%s item=%s snapshot=%d authorized_rows=%d coverage=%d",
-                            body.token,entry["id"],active.version,entry["rows"],entry["coverage"])
+                row=dict(id=entry["id"],objectId=entry["objectId"],recipient=entry["recipient"],role=entry["role"],
+                         coverage=entry["coverage"],rows=entry["rows"],status="done")
+                if failed:
+                    row.update(status="failed" if len(failed)==len(entry["fileNames"]) else "partial",
+                               reason="部分或全部格式生成失败，不含失败文件",failed=failed)
+                lines.append(row)
+                logger.info("batch delivery batch=%s item=%s snapshot=%d authorized_rows=%d coverage=%d result=%s",
+                            body.token,entry["id"],active.version,entry["rows"],entry["coverage"],row["status"])
             # Report rules and facts were locked at confirmation. Access is not:
             # verify each artifact again against current operator and receiver scope.
             latest=read_profile(str(target))
@@ -605,30 +630,135 @@ def batch_router(profiles: Path, output: Path):
             raise
         return {k:v for k,v in manifest.items() if k not in {"stamp","access","authorized"}}
 
-    @router.get("/{name}/{batch}/files/{file}")
-    def download(name: str,batch: str,file: str):
-        _,cfg,defined=load(name)
+    def read_manifest(name, batch):
+        target,cfg,defined=load(name)
         if defined is None or not _BATCH.fullmatch(batch):
             raise HTTPException(404,"批量文件不存在")
-        entry_file=output/name/batch/"manifest.json"
-        if not entry_file.is_file():
-            raise HTTPException(404,"批量文件不存在")
-        raw=json.loads(entry_file.read_text(encoding="utf-8"))
+        folder=output/name/batch
+        entry_file=folder/"manifest.json"
+        if not entry_file.is_file() or entry_file.resolve()!=entry_file.absolute():
+            raise HTTPException(404,"批次不存在或已经移除")
+        try:
+            raw=json.loads(entry_file.read_text(encoding="utf-8"))
+        except (OSError,ValueError) as exc:
+            raise HTTPException(503,"批次记录暂时无法读取") from exc
+        return target,cfg,defined,folder,raw
+
+    def permitted(cfg,defined,raw,item):
+        if defined is None:
+            return False
+        if not raw.get("access"):
+            return raw["stamp"]==_stamp(cfg) and item["objectId"] in defined["allowed"]
+        identity=item["entryId"]
+        expected=raw["authorized"].get(identity)
+        proof=raw["access"].get(identity)
+        return bool(proof and expected and signature(cfg,defined,proof,_lineage,_scope)==expected)
+
+    def stored_path(folder,item):
+        path=folder/item["name"]
+        if path.parent!=folder or not path.is_file() or path.resolve()!=path.absolute():
+            return None
+        return path
+
+    def exact_item(name,batch,file):
+        target,cfg,defined,folder,raw=read_manifest(name,batch)
         item=next((item for item in raw["files"] if item["name"]==file),None)
         if not item:
-            raise HTTPException(404,"批量文件不存在")
-        # Older manifests only supported identical-config access checks.
-        if not raw.get("access"):
-            permitted=raw["stamp"]==_stamp(cfg) and item["objectId"] in defined["allowed"]
-        else:
-            identity=item["entryId"]
-            expected=raw["authorized"].get(identity)
-            permitted=bool(expected and signature(cfg,defined,raw["access"][identity],_lineage,_scope)==expected)
-        if not permitted:
+            raise HTTPException(404,"这份成品不属于指定批次")
+        if not permitted(cfg,defined,raw,item):
             raise HTTPException(409,"此文件当前授权已变更，不能从旧批次重新取出")
-        path=entry_file.parent/item["name"]
-        if not path.is_file() or path.resolve()!=path:
-            raise HTTPException(404,"批量文件不存在")
-        return FileResponse(path,filename=item["name"],media_type=FORMAT[item["format"]])
+        path=stored_path(folder,item)
+        if path is None:
+            raise HTTPException(404,"这份成品文件已缺失，不会改用其他批次的同名文件")
+        return target,raw,item,path
+
+    no_store={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
+              "Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; sandbox"}
+
+    @router.get("/{name}/{batch}/files/{file}")
+    def download(name: str,batch: str,file: str,view: bool=False):
+        target,raw,item,path=exact_item(name,batch,file)
+        if not view:
+            return FileResponse(path,filename=item["name"],media_type=FORMAT[item["format"]],headers=no_store)
+        kind=item["format"]
+        try:
+            payload=(_workbook_html(path,"正式成品，预览前 40 行；下载可查看完整文件")
+                     if kind=="xlsx" else path.read_bytes())
+        except Exception as exc:
+            logger.warning("batch file preview unavailable batch=%s file=%s",batch,file,exc_info=True)
+            raise HTTPException(503,"这份成品目前无法读取，请重试或核对文件") from exc
+        latest=read_profile(str(target))
+        if not permitted(latest,config(latest),raw,item):
+            raise HTTPException(409,"此文件当前授权已变更，不能从旧批次重新取出")
+        logger.info("batch file preview batch=%s item=%s format=%s",batch,item["entryId"],kind)
+        return Response(payload,media_type=FORMAT["html" if kind=="xlsx" else kind],headers=no_store)
+
+    def pack_plan(name,batch,organization):
+        target,cfg,defined,folder,raw=read_manifest(name,batch)
+        org=defined["org"]
+        if organization is not None and (organization not in defined["allowed"] or organization not in org):
+            raise HTTPException(404,"找不到获准的打包组织")
+        def within(oid):
+            return oid in defined["allowed"] and oid in org and (organization is None or organization in _lineage(org,oid))
+        items=[]
+        missing=[]
+        seen=set()
+        for item in raw["files"]:
+            oid=item["objectId"]
+            if not within(oid):
+                continue
+            path=stored_path(folder,item)
+            if not permitted(cfg,defined,raw,item):
+                missing.append({"id":item["entryId"],"label":item["recipient"],"format":item["format"],"reason":"当前授权已改变"})
+            elif path is None:
+                missing.append({"id":item["entryId"],"label":item["recipient"],"format":item["format"],"reason":"正式文件已缺失"})
+            else:
+                folded=path.name.casefold()
+                if folded in seen:
+                    raise HTTPException(409,"打包文件名重复，不能生成含混的压缩包")
+                seen.add(folded)
+                try:
+                    stat=path.stat()
+                except OSError as exc:
+                    raise HTTPException(409,"打包文件已变化，请重新核对") from exc
+                items.append((item,path,stat.st_size,stat.st_mtime_ns))
+        for row in raw["entries"]:
+            if within(row["objectId"]) and row["status"]!="done":
+                if row.get("failed") and row["status"]!="revoked":
+                    missing.extend({"id":row["id"],"label":row.get("recipient",org[row["objectId"]]["label"]),**failure} for failure in row["failed"])
+                else:
+                    missing.append({"id":row["id"],"label":row.get("recipient",org[row["objectId"]]["label"]),"reason":row.get("reason") or "未完成"})
+        stamp=hashlib.sha256(json.dumps([batch,organization,[(i["name"],size,mtime) for i,_,size,mtime in items],
+                                         missing],ensure_ascii=False,sort_keys=True).encode()).hexdigest()
+        return items,{"batch":batch,"organization":organization,"label":org[organization]["label"] if organization else "所有获准组织",
+                      "count":len({i["entryId"] for i,_,_,_ in items}),"files":[i["name"] for i,_,_,_ in items],
+                      "excluded":missing,"token":stamp,"tooLarge":sum(size for _,_,size,_ in items)>64*1024*1024}
+
+    @router.get("/{name}/{batch}/package")
+    def package_plan(name: str,batch: str,organization: str | None=None):
+        return pack_plan(name,batch,organization)[1]
+
+    @router.post("/{name}/{batch}/package")
+    def package(name: str,batch: str,request: PackageConfirmation):
+        items,plan=pack_plan(name,batch,request.organization)
+        if plan["token"]!=request.token or not items or plan["tooLarge"]:
+            raise HTTPException(409,"文件、范围或权限已变化，或当前范围无法打包，请重新核对")
+        archive=BytesIO()
+        try:
+            with ZipFile(archive,"w",compression=ZIP_STORED) as zf:
+                for _,file,size,mtime in items:
+                    # Renderer output here is one self-contained file per format.
+                    with file.open("rb") as src:
+                        data=src.read(size+1)
+                    if len(data)!=size or file.stat().st_mtime_ns!=mtime:
+                        raise HTTPException(409,"文件已变化，请重新核对后再打包")
+                    zf.writestr(file.name,data)
+        except OSError as exc:
+            raise HTTPException(409,"文件暂时无法读取，请重新核对") from exc
+        if pack_plan(name,batch,request.organization)[1]["token"]!=request.token:
+            raise HTTPException(409,"打包期间范围、文件或授权已变化，请重新核对")
+        logger.info("batch package batch=%s organization=%s files=%d",batch,request.organization or "all",len(items))
+        return Response(archive.getvalue(),media_type="application/zip",
+                        headers={**no_store,"Content-Disposition":f'attachment; filename="{batch}.zip"'})
 
     return router

@@ -12,7 +12,9 @@ type Item = { id:string; role:string; recipient:string; recipientPath:string[]; 
   problems:string[]; fileNames?:{name:string;format:string}[]; blocks:{ id:string; label:string; kind:string; headers:string[]; rows:string[][]; rowCount?:number; values:number[] }[] };
 type Review = { entries: Item[]; count:number; recipientCount:number; fileCount:number; blockers:number; message?:string; token?:string; version?:number; period?:string;
   basis?:Record<string,{field:string;op:string;value?:unknown}[]> };
-type Result = { batch:string; version:number; period:string; entries:{id:string;status:string;reason?:string}[]; files:{ name:string; format:string; recipient:string; role:string }[] };
+type Filed = {name:string;format:string;recipient:string;role:string};
+type Result = { batch:string; version:number; period:string; entries:{id:string;status:string;recipient?:string;role?:string;reason?:string}[]; files:Filed[] };
+type PackagePlan = { token:string; label:string; count:number; files:string[]; excluded:{id:string;label:string;format?:string;reason:string}[]; tooLarge:boolean };
 type Picks = { roles:string[]; scope:string[]; blocks:Record<string,string[]>; tone:Record<string,string>; formats:Record<string,string[]>; names:Record<string,string>; display:Record<string,string> };
 
 async function query<T>(url: string, method = "GET", body?: unknown): Promise<T> {
@@ -20,6 +22,14 @@ async function query<T>(url: string, method = "GET", body?: unknown): Promise<T>
   const j=await r.json();
   if (!r.ok) throw new ApiError(r.status, typeof j.detail==="string" ? j.detail : "请刷新并检查批量配置。");
   return j as T;
+}
+async function saveFile(url:string,name:string,body?:unknown){
+  const r=await fetch(url,body?{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{cache:"no-store"});
+  if(!r.ok){const j=await r.json();throw new ApiError(r.status,typeof j.detail==="string"?j.detail:"文件读取失败");}
+  const href=URL.createObjectURL(await r.blob());
+  const a=document.createElement("a");
+  a.href=href;a.download=name;a.click();
+  setTimeout(()=>URL.revokeObjectURL(href),1000);
 }
 const formats: Record<string,string> = {html:"HTML",docx:"Word",xlsx:"Excel"};
 const kinds: Record<string,string> = {headquarters:"总部",region:"区域",store:"门店"};
@@ -39,6 +49,43 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
   const [previewError,setPreviewError]=useState("");
   const [attempt,setAttempt]=useState(0);
   const [metadataAttempt,setMetadataAttempt]=useState(0);
+  const [file,setFile]=useState<Filed>();
+  const [fileHtml,setFileHtml]=useState("");
+  const [collectError,setCollectError]=useState("");
+  const [collecting,setCollecting]=useState(false);
+  const [packing,setPacking]=useState(false);
+  const [packOrg,setPackOrg]=useState("");
+  const [packAttempt,setPackAttempt]=useState(0);
+  const [packagePlan,setPackagePlan]=useState<PackagePlan>();
+  const [packError,setPackError]=useState("");
+  const batchPath=result ? path+"/"+result.batch : "";
+  const actualUrl=batchPath&&file?batchPath+"/files/"+encodeURIComponent(file.name):"";
+  useEffect(()=>{
+    setCollectError("");setFileHtml("");
+    if(!actualUrl||file?.format==="docx")return;
+    const abort=new AbortController();
+    fetch(actualUrl+"?view=true",{cache:"no-store",signal:abort.signal}).then(async r=>{
+      if(!r.ok)throw new ApiError(r.status,(await r.json()).detail??"成品读取失败");
+      return r.text();
+    }).then(v=>!abort.signal.aborted&&setFileHtml(v)).catch(e=>!abort.signal.aborted&&setCollectError(humanError(e)));
+    return ()=>abort.abort();
+  },[actualUrl,file?.format]);
+  useEffect(()=>{
+    setPackagePlan(undefined);setPackError("");
+    if(!packing||!batchPath)return;
+    let live=true;
+    query<PackagePlan>(batchPath+"/package"+(packOrg?"?organization="+encodeURIComponent(packOrg):""))
+      .then(d=>live&&setPackagePlan(d)).catch(e=>live&&setPackError(humanError(e)));
+    return ()=>{live=false};
+  },[batchPath,packing,packOrg,packAttempt]);
+  const downloadPackage=async()=>{
+    if(!packagePlan||!result||collecting)return;
+    setCollecting(true);setPackError("");
+    try {await saveFile(batchPath+"/package",result.period+"-"+packagePlan.label+"-"+result.batch.slice(0,8)+".zip",
+      {token:packagePlan.token,organization:packOrg||null});}
+    catch(e){setPackError(humanError(e));setPackagePlan(undefined);}
+    finally{setCollecting(false);}
+  };
   useEffect(()=>{
     let live=true;
     setError("");
@@ -195,10 +242,45 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
       <Alert type={result.entries.some(e=>e.status!=="done")?"warning":"success"}
         title={`已生成 ${result.files.length} 个文件，未发送`} showIcon/>
       <p>{result.period} · 已锁定数据版本 v{result.version}</p>
-      {result.entries.filter(x=>x.status!=="done").map(e=><p key={e.id} role="alert">{e.id} · {e.reason}</p>)}
+      {result.entries.filter(x=>x.status!=="done").map(e=><p key={e.id} role="alert">{e.role ? e.role+" · " : ""}{e.recipient??e.id} · {e.reason}</p>)}
+      <Button onClick={()=>{setPackOrg("");setPacking(true)}}>打包已完成</Button>
       <ul>{result.files.map(f=><li key={f.name}>
         <a download href={path+"/"+result.batch+"/files/"+encodeURIComponent(f.name)}>{f.role} · {f.recipient} · {formats[f.format]}</a>
+        <Button type="link" aria-label={`查看成品：${f.role} · ${f.recipient} · ${formats[f.format]}`}
+          onClick={()=>{setFileHtml("");setCollectError("");setFile(f)}}>查看成品</Button>
       </li>)}</ul>
     </section>}
+    <Modal title="本批正式成品" width={920} open={!!file} onCancel={()=>setFile(undefined)} destroyOnHidden
+      footer={<Space><Button onClick={()=>setFile(undefined)}>返回本批结果</Button>
+        <Button type="primary" disabled={!actualUrl} loading={collecting} onClick={async()=>{
+          if(!file||!actualUrl||collecting)return;setCollecting(true);setCollectError("");
+          try{await saveFile(actualUrl,file.name)}catch(e){setFileHtml("");setCollectError(humanError(e))}
+          finally{setCollecting(false)}
+        }}>下载本份文件</Button></Space>}>
+      {file&&<><p>{result?.period} · 数据 v{result?.version} · {file.role} · {file.recipient} · {formats[file.format]}</p>
+        <p>{file.name} · 批次 {result?.batch.slice(0,8)}</p>
+        {collectError?<Alert type="warning" title={collectError} showIcon/>
+          :file.format==="docx"?<Suspense fallback={<p>读取真实 Word…</p>}><DocxArtifact key={actualUrl} sourceUrl={actualUrl+"?view=true"}/></Suspense>
+          :fileHtml?<iframe key={actualUrl} title={formats[file.format]+" 成品"} sandbox="" srcDoc={fileHtml}
+            style={{width:"100%",height:"52vh",border:"1px solid var(--border)"}}/>:<p>读取正式文件…</p>}
+      </>}
+    </Modal>
+    <Modal title="按组织打包本批正式成品" open={packing} destroyOnHidden onCancel={()=>setPacking(false)}
+      footer={<Space><Button onClick={()=>setPacking(false)}>返回本批结果</Button>
+        <Button type="primary" loading={collecting} disabled={!packagePlan?.files.length || packagePlan.tooLarge}
+          onClick={()=>void downloadPackage()}>下载 ZIP（不发送）</Button></Space>}>
+      <Select aria-label="打包组织" value={packOrg} onChange={v=>{setPackagePlan(undefined);setPackOrg(v)}}
+        style={{minWidth:230}} options={[{value:"",label:"所有获准组织"},...(options?.recipients??[]).filter(r=>r.kind!=="headquarters")
+          .map(r=>({value:r.id,label:r.label+(r.kind==="store"?" · "+(r.parent??""):"")}))]}/>
+      {packError?<><Alert type="warning" title={packError} showIcon/><Button onClick={()=>setPackAttempt(v=>v+1)}>重新核对打包范围</Button></>
+        :packagePlan?<><p>{packagePlan.label} · {packagePlan.count} 份 · {packagePlan.files.length} 个实际文件</p>
+          {packagePlan.tooLarge&&<Alert type="warning" title="超过单包 64 MiB，请缩小组织范围"/>}
+          {!packagePlan.files.length&&<Alert type="info" title="没有仍可领取的正式文件"/>}
+          <ul aria-label="本次打包的文件">{packagePlan.files.map(name=><li key={name}>{name}</li>)}</ul>
+          {!!packagePlan.excluded.length&&<><h4>未纳入</h4><ul>{packagePlan.excluded.map((e,i)=>
+            <li key={e.id+"-"+i}>{e.label} · {e.format?formats[e.format]+" · ":""}{e.reason}</li>)}</ul></>}
+        </>:<p>按当前授权核对实际文件…</p>}
+      <p>只收集当前获准的正式文件。不补算、不重新生成、不发送。</p>
+    </Modal>
   </Modal>;
 }
