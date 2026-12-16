@@ -224,6 +224,11 @@ derived_fields:
 - 邮件订阅用本机接收器验证附件、去重和失败状态，不能据此声称外部邮箱已收到。服务说明并入[运行指南](interfaces.md)。
 - 收尾分别检查 Windows 和 WSL 的监听端口与进程归属。
 
+### 工单与 PR 配图
+
+- README 配图随代码提交到 `.github/assets/`。Issue 和 PR 的设计图、交互样稿统一放在 [issue-assets](https://github.com/DDDFXYqiming/data-analysis-terminator/tree/issue-assets) 的 `design/<编号>-<主题>/`，验收截图放在 `qa/<编号>-<主题>/`。只用可公开的虚构数据。
+- 从最新的 `issue-assets` 追加素材，用完整提交号引用文件。遇到并发更新先取回并整合，保留旧路径和提交历史。不要为每批素材另开分支，也不要把素材分支合入主线。
+
 ### 每轮维护时清理分支
 
 1. 用 `gh api --paginate` 读取远端分支、开放 PR 的来源和目标、已合并 PR 的来源提交和目标分支。同步远端引用，检查本地工作树。
