@@ -27,25 +27,6 @@ class Dimension(StrictModel):
     grain: Literal["day", "week", "month", "quarter", "year"] | None = None
 
 
-class Measure(StrictModel):
-    key: Key
-    label: Name | None = None
-    op: Literal["count", "sum", "avg", "distinct"]
-    field: Name | None = None
-    precision: int = Field(default=2, ge=0, le=10)
-    unit: str = Field(default="", max_length=40)
-
-    @model_validator(mode="after")
-    def check_op(self) -> Measure:
-        if self.op != "count" and self.field is None:
-            raise ValueError(f"{self.op} 需要指定字段")
-        if self.op in {"count", "distinct"}:
-            if "precision" in self.model_fields_set and self.precision != 0:
-                raise ValueError("计数和去重只能使用整数精度")
-            self.precision = 0
-        return self
-
-
 class Condition(StrictModel):
     field: Name
     op: Literal["eq", "ne", "in", "gt", "gte", "lt", "lte", "is_null", "not_null"]
@@ -61,6 +42,49 @@ class Condition(StrictModel):
                 raise ValueError("空值判断不接受额外参数")
         elif self.value is None or isinstance(self.value, list):
             raise ValueError(f"{self.op} 需要单个非空值")
+        return self
+
+
+KEY_OPS = {"key_count", "key_missing", "key_distinct", "duplicate_groups", "extra_rows", "duplicate_rows",
+           "extra_pct", "duplicate_pct"}
+WEIGHT_OPS = {"weighted_avg", "weighted_sum", "weight_total", "pair_missing"}
+PRESENCE_OPS = {"present", "missing", "valid_pct"}
+INTEGER_OPS = {"count", "distinct", "present", "missing", "pair_missing"} | (KEY_OPS - {"extra_pct", "duplicate_pct"})
+BASE_OPS = {"count", "distinct", "avg", "sum"}
+
+
+class Measure(StrictModel):
+    key: Key
+    label: Name | None = None
+    op: Literal[
+        "count", "sum", "avg", "distinct", "min", "max", "present", "missing", "valid_pct",
+        "key_count", "key_missing", "key_distinct", "duplicate_groups", "extra_rows", "duplicate_rows",
+        "extra_pct", "duplicate_pct", "percentile", "var_pop", "var_samp", "stddev_pop", "stddev_samp",
+        "weighted_sum", "weight_total", "weighted_avg", "pair_missing",
+    ]
+    field: Name | None = None
+    keys: list[Name] | None = Field(default=None, min_length=1, max_length=6)
+    weight: Name | None = None
+    percentile: float | None = Field(default=None, ge=0, le=100)
+    where: list[Condition] | None = Field(default=None, min_length=1, max_length=16)
+    precision: int = Field(default=2, ge=0, le=10)
+    unit: str = Field(default="", max_length=40)
+
+    @model_validator(mode="after")
+    def check_op(self) -> Measure:
+        if self.op in KEY_OPS:
+            if not self.keys or len(set(self.keys)) != len(self.keys) or self.field:
+                raise ValueError("业务键统计需要不重复的 keys，不接受 field")
+        elif self.keys or (self.op != "count" and not self.field):
+            raise ValueError(f"{self.op} 需要指定字段，不接受 keys")
+        if (self.op in WEIGHT_OPS) != bool(self.weight):
+            raise ValueError("仅加权运算必须指定 weight")
+        if (self.op == "percentile") != (self.percentile is not None):
+            raise ValueError("仅分位数必须指定百分位 percentile（0–100）")
+        if self.op in INTEGER_OPS:
+            if "precision" in self.model_fields_set and self.precision != 0:
+                raise ValueError("计数和去重只能使用整数精度")
+            self.precision = 0
         return self
 
 
@@ -106,6 +130,11 @@ class AnalysisSpec(StrictModel):
 
     def fields(self) -> set[str]:
         names = {item.field for item in [*self.dimensions, *self.measures, *self.filters] if item.field}
+        for m in self.measures:
+            names.update(m.keys or [])
+            names.update(c.field for c in m.where or [])
+            if m.weight:
+                names.add(m.weight)
         if self.period:
             names.add(self.period.field)
         return names
@@ -121,11 +150,13 @@ class AnalysisSpec(StrictModel):
             if (types[d.field] in DATES) != bool(d.grain):
                 raise ValueError(f"只有日期字段可按时间分桶，日期维度「{d.field}」必须指定 grain")
         for m in self.measures:
-            if m.op in {"avg", "sum"} and types[m.field] not in NUMERIC:
+            if m.weight and types[m.weight] not in NUMERIC:
+                raise ValueError(f"权重需要数值字段，不能使用「{m.weight}」")
+            if m.op not in KEY_OPS | PRESENCE_OPS | {"count", "distinct"} and types[m.field] not in NUMERIC:
                 raise ValueError(f"{m.op} 需要数值字段，不能使用「{m.field}」")
         if self.period and types[self.period.field] not in DATES:
             raise ValueError("统计区间需要日期字段")
-        for f in self.filters:
+        for f in [*self.filters, *(c for m in self.measures for c in m.where or [])]:
             if f.op in {"gt", "gte", "lt", "lte"} and types[f.field] not in NUMERIC | DATES:
                 raise ValueError("范围比较只支持数值和日期")
             if f.value is not None:

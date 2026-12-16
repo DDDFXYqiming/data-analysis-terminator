@@ -98,3 +98,32 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   margin-bottom: 14px;
 }
+
+.measure-options {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  min-width: 0;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.measure-options legend { font-size: 13px; padding: 0 5px; width: auto; margin: 0; }
+.file-analysis .measure-options label { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; }
+.file-analysis .measure-options input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--primary); }
+.measure-entry,.measure-line { display: flex; width: 100%; align-items: center; flex-wrap: wrap; gap: 6px; }
+.measure-entry + .measure-entry { border-top: 1px solid var(--hairline); padding-top: 10px; }
+.measure-entry :is(input,select) {
+  width: 120px;
+  flex: 1;
+  font: inherit;
+  color: var(--ink-secondary);
+  min-height: 32px;
+  border: 1px solid var(--control-edge);
+  border-radius: 6px;
+  padding-inline: 6px;
+  background: var(--canvas);
+}
+.measure-options button { background: transparent; border: 0; padding: 5px; color: var(--primary); cursor: pointer; }
+.measure-options button:disabled { opacity: .5; cursor: default; }
