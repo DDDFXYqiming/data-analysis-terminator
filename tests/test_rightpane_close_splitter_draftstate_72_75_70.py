@@ -21,6 +21,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -53,11 +54,12 @@ def test_picker_close_always_lands_on_inspector_empty() -> None:
     assert 'panel: currentBlock ? "inspector" : "inspector-empty"' not in src, (
         "picker 的 onClose 又按 currentBlock 分叉了 —— 有选中块时要点两次才能关"
     )
-    # picker 分支里 onClose 必须是固定落 inspector-empty
-    i = src.find('layout.right === "picker"')
-    assert i > 0
-    tail = src[i:i + 2200]
-    assert 'dispatch({ type: "panel", panel: "inspector-empty" })' in tail
+    # #236 统一通过带动效的 hidePane 关闭；只检查 picker 的回调，不借相邻面板过关。
+    picker = src.split('<BlockPicker key={profile}', 1)[1].split("}} />", 1)[0]
+    callback = picker.split("onClose={() => {", 1)[1]
+    assert "hidePane();" in callback
+    assert "currentBlock" not in callback
+    assert "const hidePane = () => switchPane(paneWidth.canSideBySide, closePanel)" in src
 
 
 def test_picker_close_matches_other_panels() -> None:
@@ -68,8 +70,8 @@ def test_picker_close_matches_other_panels() -> None:
 
 # ---------------------------------------------------------------- #75
 
-def test_splitter_visual_line_is_hairline_one_px_and_hover_two_px() -> None:
-    """#153：平时 1px 发丝线；hover 变成淡灰、2px、两端渐隐 —— 不再主题蓝。"""
+def test_splitter_has_one_hairline_and_tapers_toward_both_ends() -> None:
+    """#238：悬停时以 8px 为绘制区，实际线宽由轮廓而非整块宽度决定。"""
     css = _read(CSS)
     base = _css_block(css, ".pane-splitter::before")
     assert "width: 1px" in base, "平时必须是 1px 细线"
@@ -78,7 +80,17 @@ def test_splitter_visual_line_is_hairline_one_px_and_hover_two_px() -> None:
     i = css.find(".pane-splitter:hover::before")
     assert i > 0, "hover 没有换色/加粗规则"
     hover = css[i:css.find("}", i) + 1]
-    assert "width: 2px" in hover, "hover 要变 2px"
+    assert "border-left: 0" in _css_block(css, ".pane-inspector")
+    assert ".pane-splitter:focus-visible::before" in hover
+    assert "width: 8px" in hover and "left: 0" in hover
+    polygon = hover.split("clip-path: polygon(", 1)[1].split(")", 1)[0]
+    points = [(float(x), float(y)) for x, y in re.findall(r"([\d.]+)%\s+([\d.]+)%", polygon)]
+    assert (50, 0) in points and (50, 100) in points, "两端须收到中线"
+    right = sorted((y, x) for x, y in points if x >= 50 and y <= 50)
+    assert len(right) >= 3 and right[-1][0] == 50
+    assert all(x2 > x1 for (_, x1), (_, x2) in zip(right, right[1:], strict=False))
+    assert all((100 - x, y) in points and (x, 100 - y) in points for x, y in points)
+    assert 2 < (right[-1][1] - 50) * 2 * 8 / 100 < 4, "中间可见线宽应为 2 至 4px"
     assert "var(--primary" not in hover, "hover 不能再换成主题蓝（#153）"
     assert "mask-image" in hover, "hover 要两端渐隐（#153）"
     assert "var(--ink-tertiary" in hover, "hover 要是淡灰"

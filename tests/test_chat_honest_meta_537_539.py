@@ -66,11 +66,14 @@ def test_flag_is_emitted_in_done():
 def test_badge_only_for_mismatch():
     """正常一轮不显示角标 —— 每句话底下挂个型号是噪音。"""
     src = _read(PANEL)
-    m = re.search(r"\{\(m\.thinkingLevel \|\| m\.modelFallback \|\| m\.restarted\) && \((.*?)\n                \)\}", src, re.S)
-    assert m, "没找到角标渲染条件"
-    body = m.group(1)
-    assert "m.modelFallback && (" in body
-    assert "m.restarted && (" in body
+    assert "<ReplyMeta message={m} />" in src
+    body = src.split("function ReplyMeta(", 1)[1].split("export function ChatPanel", 1)[0]
+    assert "const outcome = replyStatus(message)" in body
+    assert "!message.thinkingLevel && !message.modelFallback && !message.restarted && !outcome" in body
+    assert "return null" in body
+    assert "message.modelFallback && (" in body
+    assert "message.restarted && (" in body
+    assert "outcome && " in body
     assert "会话已过期" in body
     assert "实际用" in body
 
