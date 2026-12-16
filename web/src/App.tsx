@@ -11,6 +11,7 @@ import { useReportRun } from "./useReportRun";
 import { classifyRunError } from "./runError";
 import { SortableList, SortableRow, SortHandle } from "./components/SortableList";
 import { blockId, useEditorSelection } from "./useEditorSelection";
+import { makeShortEdit } from "./shortEdit";
 import { ChatPanel } from "./chat/ChatPanel";
 import type { ScopeItem } from "./chat/ReferencePicker";
 import PaneSplitter from "./components/PaneSplitter";
@@ -753,6 +754,18 @@ function App() {
         }),
       })),
     }));
+    const liveChapters = chapters.map(ch => ({
+      ...ch,
+      sections: (ch.sections ?? []).map(sec => ({ ...sec, blocks: blocksOf(sec) })),
+    }));
+    context.shortEdit = makeShortEdit(
+      profile,
+      requestDraft,
+      liveChapters,
+      profileMetrics,
+      blockId,
+      currentBlock && activeSec ? { sectionId: String(activeSec.section.id), idx: Number(selected?.idx ?? -1) } : null,
+    );
     context.draftDirty = dirty;
     /*
      * 只带最近 30 条（issue #538）。

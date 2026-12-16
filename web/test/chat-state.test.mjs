@@ -86,3 +86,16 @@ test("重试保留原文和引用目标，不自动附上旧试跑凭据", () =>
   assert.equal(retryRequest(answer), undefined);
   assert.equal(retryRequest(undefined), undefined);
 });
+
+test("阶段帧不倒退，同名不同调用不串线", () => {
+  const first = { type: "step", conversation: "a", step: { stepId: "tool-a", tool: "propose_ledger", state: "running", stage: "metric", summary: "读取指标定义" } };
+  const second = { type: "step", conversation: "a", step: { stepId: "tool-b", tool: "propose_ledger", state: "running", stage: "validate", summary: "核对工作表与列" } };
+  const done = { type: "step", conversation: "a", step: { stepId: "tool-a", tool: "propose_ledger", state: "done", stage: "review", summary: "准备待审建议" } };
+  const late = { type: "step", conversation: "a", step: { stepId: "tool-a", tool: "propose_ledger", state: "running", stage: "metric", summary: "读取指标定义" } };
+  const doneB = { type: "step", conversation: "a", step: { ...second.step, state: "done", stage: "review", summary: "准备待审建议" } };
+  const state = chat(send, first, second, done, late, done, doneB, reply, finish);
+  assert.deepEqual(state.messages[1].steps.map(item => [item.stepId, item.state, item.stage]), [
+    ["tool-a", "done", "review"],
+    ["tool-b", "done", "review"],
+  ]);
+});

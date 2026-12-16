@@ -21,7 +21,7 @@ export interface ChatMessage {
   createdAt: number;
   /** `pending` = 已经发出去、还没回；只在请求飞行期间出现 */
   status?: "ok" | "error" | "stopped" | "pending";
-  steps?: { stepId: string; tool: string; state: "running" | "done" | "failed" | "stopped"; target?: string; summary?: string; operationId?: string; ms?: number; error?: string | null }[];
+  steps?: { stepId: string; tool: string; state: "running" | "done" | "failed" | "stopped"; target?: string; summary?: string; stage?: string; operationId?: string; ms?: number; error?: string | null }[];
   /**
    * 这一轮实际用的模型（issue #539）。
    *

@@ -2,7 +2,8 @@ const catalog = ["list_modules", "check_metric_plan"];
 const readProfile = ["list_metrics", "get_metric_definition", "get_report_structure", "list_reports", "list_report_files"];
 const edit = [
   "rename_section", "add_chapter", "add_section", "delete_chapter", "delete_section", "add_block",
-  "move_section", "move_block", "duplicate_block", "update_block", "propose_ledger", "request_operation",
+  "move_section", "move_block", "duplicate_block", "update_block", "set_metric_short",
+  "set_table_columns_short", "propose_ledger", "request_operation",
 ];
 
 export const registeredTools = [...catalog, ...readProfile, ...edit, "preview_profile_plan", "extend_profile_plan"];
@@ -23,7 +24,9 @@ export function turnPolicy(body, stream) {
     if (!designing && profile) tools.push(...readProfile);
     if (stream) {
       tools.push(plan ? "extend_profile_plan" : "preview_profile_plan");
-      if (!designing && profile) tools.push(...edit);
+      if (!designing && profile) {
+        tools.push(...edit.filter(name => ctx.shortEdit ? name !== "update_block" : !name.endsWith("_short")));
+      }
     }
   }
   const permitted = new Set(tools);
