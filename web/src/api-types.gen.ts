@@ -1359,6 +1359,12 @@ export interface components {
             blocks?: { [key: string]: string[] };
             /** Tone */
             tone?: { [key: string]: string };
+            /** Formats */
+            formats?: { [key: string]: string[] };
+            /** Names */
+            names?: { [key: string]: string };
+            /** Display */
+            display?: { [key: string]: string };
         };
         /**
          * ChapterModel
