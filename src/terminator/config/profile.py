@@ -47,17 +47,47 @@ def _find_config_file(profile_dir: Path, part_name: str) -> Path | None:
     return None
 
 
-def _load_config_file(path: Path) -> dict[str, Any]:
+_LISTING_LOADER = getattr(yaml, "CSafeLoader", None)
+
+
+def _load_config_file(path: Path, *, listing: bool = False) -> dict[str, Any]:
     text = path.read_text(encoding="utf-8")
-    if path.suffix in (".yaml", ".yml"):
-        return yaml.safe_load(text) or {}
-    else:
+    if path.suffix not in (".yaml", ".yml"):
         return json.loads(text)
+    # 列表仍校验整个文件，但不必逐字用 Python 扫描大型章节。实际运行照旧。
+    if listing and _LISTING_LOADER is not None:
+        try:
+            return yaml.load(text, Loader=_LISTING_LOADER) or {}
+        except yaml.YAMLError:
+            # 保留旧解析器对 libyaml 无法接受的配置的兼容性。
+            pass
+    return yaml.safe_load(text) or {}
 
 
 @lru_cache(maxsize=8)
 def load_profile(profile_path: str | None = None) -> dict[str, Any]:
     return read_profile(profile_path)
+
+
+def read_profile_listing(profile_path: str) -> dict[str, Any]:
+    """只读列表需要的字段，不解析指标、排版和正文配置。"""
+    profile_dir = _resolve_profile_path(profile_path)
+    required = {}
+    for part_name in ("data", "metrics", "report"):
+        config_file = _find_config_file(profile_dir, part_name)
+        if config_file is None:
+            raise ProfileError(f"Missing required profile part: {part_name}.json")
+        required[part_name] = config_file
+    report = _load_config_file(required["report"], listing=True)
+    if not isinstance(report, dict):
+        raise ProfileError("report 配置必须是对象")
+    title = str(report.get("title") or "").replace("{report_period}", "").strip()
+    if title:
+        return {"report": {"title": title}}
+    data = _load_config_file(required["data"], listing=True)
+    if not isinstance(data, dict):
+        raise ProfileError("data 配置必须是对象")
+    return {"report": {"title": ""}, "data": {"es_index": data.get("es_index") or ""}}
 
 
 def read_profile(profile_path: str | None = None) -> dict[str, Any]:
@@ -96,10 +126,24 @@ def narrative_profile(profile_path: str | None = None) -> dict[str, Any]:
     return load_profile(profile_path).get("narrative", {})
 
 
+def section_renderer(section: dict, template: dict | None) -> str:
+    renderer = section.get("renderer", "placeholder")
+    if renderer in ("section_overview", "daily_overview") and isinstance(template, dict):
+        blocks = template.get("blocks")
+        if isinstance(blocks, list) and any(
+            isinstance(block, dict) and block.get("metric") and block["metric"] in (section.get("metrics") or [])
+            for block in blocks
+        ):
+            return "table_section"
+    return renderer
+
+
 @lru_cache(maxsize=8)
 def load_report_spec(profile_path: str | None = None) -> ReportSpec:
     profile = load_profile(profile_path)
     report_config = profile.get("report", {})
+    templates = (profile.get("render") or {}).get("content_templates") or {}
+    bodies = templates.get("sections") or {}
 
     chapters = []
     for ch in report_config.get("chapters", []):
@@ -109,7 +153,7 @@ def load_report_spec(profile_path: str | None = None) -> ReportSpec:
                 SectionSpec(
                     id=sec["id"],
                     title=sec.get("title", ""),
-                    renderer=sec.get("renderer", "placeholder"),
+                    renderer=section_renderer(sec, bodies.get(sec["id"])),
                     metrics=tuple(sec.get("metrics", [])),
                 )
             )

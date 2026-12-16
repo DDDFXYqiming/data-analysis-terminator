@@ -6,6 +6,9 @@ import type {
 } from "./types";
 
 import type { components } from "./api-types.gen";
+import type { ChatMessage } from "./chat/types";
+import { finalNotices, isChatNotice, type ChatNotice } from "./chat/notices.ts";
+import type { ChatTrace } from "./chat/telemetry";
 
 type Schemas = components["schemas"];
 
@@ -35,11 +38,12 @@ export class ApiError extends Error {
   }
 }
 
-async function jsonFetch<T>(path: string, init?: RequestInit): Promise<T> {
+async function jsonFetch<T>(path: string, init?: RequestInit, onResponse?: (res: Response) => void): Promise<T> {
   const res = await fetch(BASE + path, {
     headers: { "Content-Type": "application/json" },
     ...init,
   });
+  onResponse?.(res);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new ApiError(
@@ -50,27 +54,68 @@ async function jsonFetch<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
+let profilesInFlight: Promise<Schemas["ProfilesResponse"]> | null = null;
 export function fetchProfiles(): Promise<Schemas["ProfilesResponse"]> {
-  return jsonFetch("/api/profiles");
+  if (profilesInFlight) return profilesInFlight;
+  const pending = jsonFetch<Schemas["ProfilesResponse"]>("/api/profiles");
+  profilesInFlight = pending;
+  void pending.finally(() => { if (profilesInFlight === pending) profilesInFlight = null; }).catch(() => {});
+  return pending;
 }
 
-/** 结构模式只读配置，sample=true 的块含版式示意。主动取数使用默认模式。 */
+/**
+ * 结构模式只读配置，sample=true 的块含版式示意。主动取数使用默认模式。
+ *
+ * #59：`mock=true` 是「用示例数据预览」开关 —— 整份响应用示例数据，不碰 ES。
+ * 与 structure 互斥时 mock 优先（后端 `structure_only = structure and not mock`）。
+ */
 export function fetchPreview(
   profile: string,
   refresh = false,
   structure = false,
+  mock = false,
 ): Promise<ReportPreview> {
   const query = new URLSearchParams({ profile });
   if (refresh) query.set("refresh", "true");
   if (structure) query.set("structure", "true");
+  if (mock) query.set("mock", "true");
   return jsonFetch(
     `/api/reports/preview?${query}`,
-    refresh || structure ? { cache: "no-store" } : undefined,
+    refresh || structure || mock ? { cache: "no-store" } : undefined,
   );
 }
 
+
+/** 只合并打开工作台时在途的同方案、同来源读取。主动取数、保存后刷新不进这里。 */
+const openingPreviews = new Map<string, Promise<ReportPreview>>();
+export function fetchOpeningPreview(profile: string, mock: boolean): Promise<ReportPreview> {
+  return shareRead(openingPreviews, JSON.stringify([profile, mock]), () =>
+    fetchPreview(profile, false, !mock, mock));
+}
+
+const editorContexts = new Map<string, Promise<Schemas["ProfileEditorContext"]>>();
+export function fetchEditorContext(profile: string): Promise<Schemas["ProfileEditorContext"]> {
+  return shareRead(editorContexts, profile, () => jsonFetch(
+    `/api/profiles/${encodeURIComponent(profile)}/editor-context`,
+  ));
+}
+
+function shareRead<T>(inFlight: Map<string, Promise<T>>, key: string, load: () => Promise<T>): Promise<T> {
+  const existing = inFlight.get(key);
+  if (existing) return existing;
+  const pending = load();
+  inFlight.set(key, pending);
+  void pending.finally(() => inFlight.delete(key)).catch(() => {});
+  return pending;
+}
+
+let modulesInFlight: Promise<Schemas["ModulesResponse"]> | null = null;
 export function fetchModules(): Promise<Schemas["ModulesResponse"]> {
-  return jsonFetch("/api/modules");
+  if (modulesInFlight) return modulesInFlight;
+  const pending = jsonFetch<Schemas["ModulesResponse"]>("/api/modules");
+  modulesInFlight = pending;
+  void pending.finally(() => { if (modulesInFlight === pending) modulesInFlight = null; }).catch(() => {});
+  return pending;
 }
 
 export function fetchProfile(profile: string): Promise<Schemas["ProfileDetail"]> {
@@ -109,12 +154,13 @@ export function saveGroupField(profile: string, metricId: string, oldField: stri
 
 export function saveProfile(
   profile: string,
-  parts: Record<string, unknown>
+  parts: Record<string, unknown>,
+  onRequestId?: (requestId: string | null) => void,
 ): Promise<Schemas["ProfileSaved"]> {
   return jsonFetch(`/api/profiles/${encodeURIComponent(profile)}`, {
     method: "PUT",
     body: JSON.stringify({ parts }),
-  });
+  }, res => onRequestId?.(res.headers.get("X-Request-ID")));
 }
 
 export type ProfileField = Schemas["PoolField"] & {
@@ -122,20 +168,25 @@ export type ProfileField = Schemas["PoolField"] & {
   type: Exclude<Schemas["PoolField"]["type"], "empty">;
 };
 
+export type AnalysisSetup = Schemas["AnalysisSetup"];
+export type DatasetState = Schemas["DatasetState"];
+
 export function createProfile(
   name: string,
   from?: string,
   title?: string,
   fields?: ProfileField[],
-  groupField?: string
+  groupField?: string,
+  engine?: "duckdb" | "elasticsearch",
+  analysis?: AnalysisSetup,
 ): Promise<Schemas["ProfileCreated"]> {
   return jsonFetch("/api/profiles", {
     method: "POST",
-    body: JSON.stringify({ name, from, title, fields, group_field: groupField }),
+    body: JSON.stringify({ name, from, title, fields, group_field: groupField, engine, analysis }),
   });
 }
 
-export function createProfileFromPlan(plan: ProfilePlan): Promise<Schemas["ProfileCreated"]> {
+function profilePlanBody(plan: ProfilePlan) {
   const body: Record<string, unknown> = { name: plan.name.trim() };
   const title = (plan.title ?? "").trim();
   if (title) body.title = title;
@@ -152,9 +203,18 @@ export function createProfileFromPlan(plan: ProfilePlan): Promise<Schemas["Profi
     body.chapters = plan.chapters ?? [];
     body.sections = plan.sections ?? {};
   }
+  return body;
+}
+
+export function checkProfilePlan(plan: ProfilePlan, signal: AbortSignal): Promise<Schemas["ProfilePlanCheck"]> {
+  return jsonFetch("/api/profiles/plan-check", {
+    method: "POST", body: JSON.stringify(profilePlanBody(plan)), signal,
+  });
+}
+
+export function createProfileFromPlan(plan: ProfilePlan, engine?: "duckdb"): Promise<Schemas["ProfileCreated"]> {
   return jsonFetch("/api/profiles", {
-    method: "POST",
-    body: JSON.stringify(body),
+    method: "POST", body: JSON.stringify({ ...profilePlanBody(plan), engine }),
   });
 }
 
@@ -281,11 +341,27 @@ export interface FileCheck {
   format: FileFormatInfo;
 }
 
+export type ArchiveSummary = Schemas["ArchiveSummary"];
+
 export interface HeaderPreview {
+  dataset?: DatasetState;
+  rowCount?: number;
+  archive?: ArchiveSummary;
+  archiveToken?: string;
+  revision: string;
+  sha256: string;
   filename: string;
   headers: string[];
   mapping: HeaderMapping;
   check?: FileCheck;
+}
+
+export function discardArchive(token?: string) {
+  if (!token) return;
+  // 页面退出未送达时，服务端仍在 10 分钟后自动释放。
+  void fetch("/api/operations/discard-archive", {
+    method: "POST", body: new URLSearchParams({ token }), keepalive: true,
+  }).catch(() => undefined);
 }
 
 export async function readImportHeaders(name: string, file: File): Promise<HeaderPreview> {
@@ -368,6 +444,11 @@ export type LedgersResult = Schemas["LedgersResult"];
 
 export function fetchLedgers(profile: string): Promise<LedgersResult> {
   return jsonFetch(`/api/profiles/${encodeURIComponent(profile)}/ledgers`);
+}
+
+const openingLedgers = new Map<string, Promise<LedgersResult>>();
+export function fetchOpeningLedgers(profile: string): Promise<LedgersResult> {
+  return shareRead(openingLedgers, profile, () => fetchLedgers(profile));
 }
 
 /**
@@ -461,7 +542,7 @@ export function createMetric(
 ): Promise<Schemas["MetricCreated"]> {
   return jsonFetch(`/api/profiles/${encodeURIComponent(profile)}/metrics`, {
     method: "POST",
-    body: JSON.stringify({ id, module, params }),
+    body: JSON.stringify(module === "aggregate" ? { id, module, analysis: params } : { id, module, params }),
   });
 }
 
@@ -566,6 +647,13 @@ export function fetchSheet(file: WorkbookFile, sheet: number, signal: AbortSigna
 export type ReportHistory = components["schemas"]["ReportHistoryResponse"];
 export type HistoryEntry = components["schemas"]["HistoryEntryModel"];
 export type HistoryFiles = components["schemas"]["HistoryFilesResponse"];
+export type HistoryImportCandidates = components["schemas"]["HistoryImportCandidatesResponse"];
+export type HistoryImportCandidate = components["schemas"]["HistoryImportCandidateModel"];
+
+/** #48：允许导入目录下可选的报告目录（后端扫 `import/` 与 TERMINATOR_IMPORT_ROOTS）。 */
+export function fetchHistoryImportCandidates(): Promise<HistoryImportCandidates> {
+  return jsonFetch(`/api/reports/history/import-candidates`);
+}
 
 /**
  * `outputs/` 下的历史产物。
@@ -634,6 +722,11 @@ export function chatWithAI(payload: Schemas["ChatRequest"]): Promise<Schemas["Ch
 
 /** 服务端按会话落盘的对话行（issue #536：刷新页面后恢复历史用）。 */
 export type ChatHistoryRow = {
+  referenceLabel?: string;
+  trialReceipt?: ChatMessage["trialReceipt"];
+  thinkingLevel?: string;
+  supplements?: string[];
+  steps?: {id: string; tool: string; state: "done" | "failed"}[];
   role: "user" | "assistant";
   at?: string;
   text?: string;
@@ -642,13 +735,24 @@ export type ChatHistoryRow = {
   modelFallback?: boolean;
   requestedModel?: string | null;
   restarted?: boolean;
+  notices?: ChatNotice[];
 };
 
-export async function fetchChatHistory(conversationId: string): Promise<ChatHistoryRow[]> {
-  const res = await fetch(`/api/chat/history?conversationId=${encodeURIComponent(conversationId)}`);
-  if (!res.ok) throw new Error(`对话历史回读失败（${res.status}）`);
-  const data = await res.json();
-  return Array.isArray(data?.messages) ? data.messages : [];
+const historyInFlight = new Map<string, Promise<ChatHistoryRow[]>>();
+export function fetchChatHistory(conversationId: string, profile: string): Promise<ChatHistoryRow[]> {
+  const key = `${profile}\u0000${conversationId}`;
+  const existing = historyInFlight.get(key);
+  if (existing) return existing;
+  const pending = fetch(`/api/chat/history?conversationId=${encodeURIComponent(conversationId)}&profile=${encodeURIComponent(profile)}`)
+    .then(async res => {
+      if (!res.ok) throw new Error(`对话历史回读失败（${res.status}）`);
+      const data = await res.json();
+      if (!Array.isArray(data?.messages)) return [];
+      return data.messages.map((row: ChatHistoryRow) => ({ ...row, notices: finalNotices(row.notices) }));
+    });
+  historyInFlight.set(key, pending);
+  void pending.finally(() => { if (historyInFlight.get(key) === pending) historyInFlight.delete(key); }).catch(() => {});
+  return pending;
 }
 
 export type PlanField = {
@@ -668,6 +772,7 @@ export type ProfilePlan = {
 };
 
 export type DraftOp = { stepId?: string } & (
+  | { kind: "operation"; action: "generate" | "import" | "save" }
   | {
       kind: "profilePlan";
       plan: ProfilePlan;
@@ -772,8 +877,16 @@ export type DraftOp = { stepId?: string } & (
       /** 这是新增还是修改，给界面选措辞用 */
       isNew: boolean;
       summary: string;
+      baseText?: string;
+      baseRevision?: string;
     }
 );
+
+export function changeQueue(conversationId: string, controlId: string, action: "steer" | "followUp" | "clear", text: string) {
+  return jsonFetch<{ok: boolean}>("/api/chat/queue", {
+    method: "POST", body: JSON.stringify({ conversationId, controlId, action, text }),
+  });
+}
 
 export type ToolStep = {
   summary?: string;
@@ -784,6 +897,8 @@ export type ToolStep = {
   state: "running" | "done" | "failed";
   /** 耗时（毫秒），只有结束事件带 */
   ms?: number;
+  /** 当前真实阶段码 */
+  stage?: string;
   /** 失败原因，只取工具返回值的前 300 字 */
   error?: string | null;
 };
@@ -800,6 +915,10 @@ export async function chatWithAIStream(
     onTool?: (tool: string) => void;
     onToolStep?: (step: ToolStep) => void;
     onDraftOp?: (op: DraftOp) => void;
+    onQueue?: (queue: { steering: string[]; followUp: string[] }) => void;
+    onSupplement?: (text: string) => void;
+    onSettled?: () => void;
+    onNotice?: (notice: ChatNotice) => void;
     signal?: AbortSignal;
     /** 用户主动取消（不是故障）。上层据此保留已出的内容并标记中断。 */
     onAborted?: () => void;
@@ -813,8 +932,11 @@ export async function chatWithAIStream(
       requestedModel?: string | null;
       /** sidecar 这一轮新建了会话（旧会话已被回收）—— issue #537。 */
       restarted?: boolean;
+      notices?: ChatNotice[];
+      trialReceipt?: ChatMessage["trialReceipt"];
     }) => void;
     onError?: (message: string) => void;
+    onTrace?: (trace: ChatTrace) => void;
   },
 ): Promise<void> {
   let resp: Response;
@@ -838,10 +960,13 @@ export async function chatWithAIStream(
     return;
   }
 
+  const requestId = resp.headers.get("x-request-id");
+  const turnId = resp.headers.get("x-dat-turn-id");
+  if (requestId && turnId) handlers.onTrace?.({ requestId, turnId });
   if (!resp.ok) {
     let detail = "";
     try {
-      detail = await resp.text();
+      detail = humanError(await resp.text());
     } catch {
       /* 读不出来就算了，下面用状态码 */
     }
@@ -871,7 +996,13 @@ export async function chatWithAIStream(
         if (line) {
           try {
             const obj = JSON.parse(line);
-            if (typeof obj.delta === "string") handlers.onDelta?.(obj.delta);
+            if (obj.queue && Array.isArray(obj.queue.steering) && Array.isArray(obj.queue.followUp)) {
+              handlers.onQueue?.(obj.queue);
+            } else if (isChatNotice(obj.notice)) {
+              handlers.onNotice?.(obj.notice);
+            } else if (obj.settled && !obj.done) handlers.onSettled?.();
+            else if (typeof obj.supplement === "string") handlers.onSupplement?.(obj.supplement);
+            else if (typeof obj.delta === "string") handlers.onDelta?.(obj.delta);
             else if (obj.draftOp && typeof obj.draftOp === "object") {
               handlers.onDraftOp?.(obj.draftOp as DraftOp);
             }
@@ -887,6 +1018,7 @@ export async function chatWithAIStream(
                 tool: obj.tool,
                 ...(typeof obj.stepSummary === "string" ? { summary: obj.stepSummary } : {}),
                 ...(typeof obj.stepTarget === "string" ? { target: obj.stepTarget } : {}),
+                ...(typeof obj.stepStage === "string" ? { stage: obj.stepStage } : {}),
                 state,
                 ...(typeof obj.stepMs === "number" ? { ms: obj.stepMs } : {}),
                 ...(typeof obj.stepError === "string" ? { error: obj.stepError } : {}),
@@ -905,6 +1037,10 @@ export async function chatWithAIStream(
                 modelFallback: Boolean(obj.model_fallback),
                 requestedModel: obj.requested_model ?? null,
                 restarted: Boolean(obj.restarted),
+                notices: finalNotices(obj.notices),
+                trialReceipt: obj.trialReceipt && (obj.trialReceipt.status === "attached" || obj.trialReceipt.status === "not_attached")
+                  ? { status: obj.trialReceipt.status, reason: typeof obj.trialReceipt.reason === "string" ? obj.trialReceipt.reason : undefined }
+                  : undefined,
               });
               return;
             }

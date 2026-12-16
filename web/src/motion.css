@@ -1,0 +1,348 @@
+.pane-outline .editor-tab,
+.pane-outline .outline-section {
+  position: relative;
+  isolation: isolate;
+}
+
+.pane-outline .editor-tab.active,
+.app-shell .pane-outline .outline-section.active {
+  background: transparent;
+  box-shadow: none;
+}
+
+.selection-surface {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  transform-origin: left;
+  background: var(--surface-sunken);
+}
+
+.outline-scroll {
+  position: relative;
+  isolation: isolate;
+}
+
+.outline-scroll > .outline-selection-surface {
+  inset: auto;
+  z-index: 0;
+  width: 0;
+  height: 0;
+  opacity: 0;
+  transform-origin: left top;
+  background: var(--surface-sunken);
+}
+
+.outline-scroll > :not(.outline-selection-surface) {
+  position: relative;
+  z-index: 1;
+}
+
+.outline-scroll:has(.dragging) .outline-selection-surface {
+  opacity: 0 !important;
+}
+
+[data-mode="read"] .outline-section .selection-surface {
+  background: var(--primary-soft);
+}
+
+[data-mode="read"] .outline-selection-surface {
+  background: var(--primary-soft);
+}
+
+.editor-tab .selection-surface {
+  background: var(--panel);
+  box-shadow: 0 1px 2px rgb(13 22 47 / 8%);
+}
+
+.outline-branch {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+
+.outline-branch > div {
+  min-height: 0;
+}
+
+.outline-branch[inert] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+
+.outline-branch[inert] > div {
+  overflow: clip;
+}
+
+.outline-fold[aria-expanded="false"] .anticon {
+  transform: rotate(-90deg);
+}
+
+.app-header .toolbar-cluster .save-action,
+.app-header .toolbar-cluster .save-state {
+  width: 100px;
+  flex-shrink: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .outline-branch {
+    transition: grid-template-rows 250ms var(--ease), opacity 150ms var(--ease);
+  }
+
+  .outline-branch:not(:has(.dragging)) > div {
+    overflow: clip;
+    overflow-clip-margin: 3px;
+  }
+
+  .outline-fold .anticon {
+    transition: transform 250ms var(--ease);
+  }
+
+  .zoom-dock {
+    opacity: .82;
+    transition: opacity 250ms var(--ease), border-color 150ms var(--ease);
+  }
+
+  .zoom-dock:is(:hover, :focus-within, :active) {
+    opacity: 1;
+    border-color: var(--control-edge);
+  }
+
+  .save-state.is-confirmed .anticon {
+    animation: dat-tick 250ms var(--ease);
+  }
+
+  .save-state.is-confirmed {
+    animation: dat-saved 900ms var(--ease);
+  }
+
+  :root[data-pane-transition] {
+    view-transition-name: none;
+  }
+
+  :root[data-pane-transition="split"]:not([data-motion-live]) .app-body .pane-center {
+    view-transition-name: dat-paper;
+  }
+
+  :root[data-pane-transition]:not([data-motion-live]) .app-body .pane-inspector {
+    view-transition-name: dat-side;
+  }
+
+  :root[data-pane-transition] .zoom-dock {
+    view-transition-name: dat-zoom;
+  }
+
+  :root[data-pane-transition]::view-transition {
+    pointer-events: none;
+  }
+
+  :root::view-transition,
+  :root::view-transition-group(*),
+  :root::view-transition-image-pair(*),
+  :root::view-transition-old(*),
+  :root::view-transition-new(*) {
+    pointer-events: none !important;
+  }
+
+  :root[data-pane-transition]::view-transition-group(*) {
+    animation-duration: 250ms;
+    animation-timing-function: var(--ease);
+  }
+
+  :root[data-pane-transition]::view-transition-group(dat-paper) {
+    overflow: clip;
+  }
+
+  :root[data-pane-transition]::view-transition-old(dat-paper) {
+    animation: dat-fade-out 250ms var(--ease) both;
+  }
+
+  :root[data-pane-transition][data-motion-live] .app-body .pane-inspector {
+    animation: dat-drawer 250ms var(--ease) both;
+  }
+
+  :root[data-pane-transition]::view-transition-old(dat-side):only-child {
+    animation: dat-drawer 250ms var(--ease) reverse both;
+  }
+
+  :root[data-pane-transition]::view-transition-group(dat-side) {
+    z-index: 2;
+  }
+}
+
+@keyframes dat-fade-out {
+  to { opacity: 0; }
+}
+
+@keyframes dat-drawer {
+  from { opacity: 0; transform: translateX(16px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes dat-tick {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0); }
+}
+
+@keyframes dat-saved {
+  0%, 50% { color: var(--primary); }
+}
+
+.app-body .locate-flash:not(.block-card) {
+  --wash: color-mix(in srgb, var(--primary) 14%, transparent);
+  background-image: linear-gradient(100deg, transparent 0%, var(--wash) 14% 86%, transparent);
+  background-size: 125% 100%;
+  background-repeat: no-repeat;
+  border-radius: 4px;
+}
+
+.app-body .block-subtitle.locate-flash {
+  width: fit-content;
+  max-width: 100%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .app-body .locate-flash:not(.block-card) {
+    animation: dat-apply 1.6s var(--ease) both;
+  }
+
+  .app-body .locate-flash[data-ai-direction="undo"]:not(.block-card) {
+    --sweep-start: 500%;
+    --sweep-end: -400%;
+  }
+
+  .chat-review-state:is([data-receipt="已应用"], [data-receipt="已撤销"]) {
+    animation: dat-receipt 250ms var(--ease);
+  }
+}
+
+@keyframes dat-apply {
+  0% { background-position: var(--sweep-start, -400%) 0; color: var(--primary); }
+  32%, 58% { background-position: 50% 0; color: var(--primary-deep); }
+  100% { background-position: var(--sweep-end, 500%) 0; }
+}
+
+@keyframes dat-receipt {
+  from { opacity: .5; translate: 0 3px; }
+  to { opacity: 1; translate: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-shell :is(.editor-tab, .outline-section, .outline-chapter-title, .block-card, .zoom-dock) {
+    transition: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-shared-transition] {
+    view-transition-name: none;
+  }
+
+  :root[data-shared-transition]::view-transition {
+    pointer-events: none;
+  }
+
+  :root[data-shared-transition]::view-transition-group(*) {
+    animation-duration: 250ms;
+    animation-timing-function: var(--ease);
+    overflow: clip;
+  }
+
+  :root[data-shared-transition="report"] .report-card[data-motion-origin] strong,
+  :root[data-shared-transition="report"] .profile-switch {
+    view-transition-name: dat-report-title;
+  }
+
+  :root[data-shared-transition="module"] .catalog-card[data-motion-origin] {
+    view-transition-name: dat-module;
+  }
+
+  :root[data-shared-transition="module"]:not([data-motion-live]) .catalog-page {
+    view-transition-name: dat-catalog;
+  }
+
+  :root[data-shared-transition]::view-transition-old(dat-module),
+  :root[data-shared-transition]::view-transition-new(dat-module) {
+    object-fit: none;
+    object-position: left top;
+  }
+
+  :root[data-shared-transition]::view-transition-old(dat-report-title),
+  :root[data-shared-transition]::view-transition-new(dat-report-title) {
+    object-fit: none;
+    object-position: left center;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rank-bar > *, .run-progress .ant-progress-bg {
+    transition: none !important;
+  }
+}
+
+.run-phases {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 0;
+  margin: 12px 0 18px;
+  gap: 8px;
+  list-style: none;
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+
+.run-phases li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.phase-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  border-radius: 50%;
+  background: var(--surface-sunken);
+}
+
+.run-phases [data-state="done"] .phase-mark {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.run-phases [data-state="current"] {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.run-phases [data-state="current"] .phase-mark {
+  color: var(--canvas);
+  background: var(--primary);
+}
+
+.run-phases [data-state="error"] {
+  color: var(--danger);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .phase-mark {
+    transition: color 150ms var(--ease), background-color 250ms var(--ease);
+  }
+
+  .phase-mark .anticon-check {
+    animation: dat-tick 250ms var(--ease);
+  }
+
+  .run-progress .ant-progress-bg {
+    transition: width 250ms var(--ease);
+  }
+}
+
+@media (max-width: 520px) {
+  .run-phases { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

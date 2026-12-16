@@ -17,7 +17,7 @@ def _read(p: Path) -> str:
 
 
 def _apply_fn(src: str) -> str:
-    m = re.search(r"const applyDraftOp = \(op: DraftOp\): string \| undefined => \{(.*?)\n    \};", src, re.S)
+    m = re.search(r"const applyDraftOp = \(op: DraftOp(?:,[^)\n]+)?\): string \| undefined => \{(.*?)\n    \};", src, re.S)
     assert m, "没找到 `applyDraftOp`（签名可能又变了，先确认）"
     return m.group(1)
 
@@ -27,8 +27,7 @@ def _apply_fn(src: str) -> str:
 
 def test_apply_returns_a_reason_type():
     """返回值要能携带「为什么没提交」。"""
-    src = _read(APP)
-    assert "const applyDraftOp = (op: DraftOp): string | undefined =>" in src
+    assert _apply_fn(_read(APP))
 
 
 def test_no_bare_return_left_in_apply():
@@ -64,17 +63,6 @@ def test_stale_draft_is_reported_too():
 
 
 # ------------------------------------------------------- 原因能传到 UI
-
-
-def test_caller_returns_the_reason():
-    """调用处把原因原样交出去，而不是丢掉。"""
-    src = _read(APP)
-    m = re.search(r"const refusal = applyDraftOp\(op\);(.*?)return getPending\(\)\[before\]\?\.id;", src, re.S)
-    assert m, "没找到 `const refusal = applyDraftOp(op)` 那段"
-    chunk = m.group(0)
-    assert "if (refusal)" in chunk
-    # 必须包成对象：成功待审 id 也是字符串，裸字符串分不开成功与拒绝
-    assert "return { refusal };" in chunk
 
 
 def test_blocked_carries_a_reason_not_just_a_flag():

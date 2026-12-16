@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.sidecar_policy import active_tools
+
 ROOT = Path(__file__).resolve().parents[1]
 SERVER = ROOT / "tools" / "pi-sidecar" / "server.mjs"
 
@@ -32,10 +34,10 @@ def test_propose_ledger_is_registered():
 
 def test_propose_ledger_is_whitelisted():
     """白名单漏一个 = 模型看不见它，且没有任何报错。"""
-    src = _source()
-    match = re.search(r"const allowedTools = \[(.*?)\];", src, re.S)
-    assert match
-    assert '"propose_ledger"' in match.group(1)
+    tools = active_tools()
+    assert "propose_ledger" in tools["registered"] and "propose_ledger" in tools["edit"]
+    for mode in ("read", "none", "reference", "design", "extend"):
+        assert "propose_ledger" not in tools[mode]
 
 
 # ---------------------------------------------------------------- 不写盘

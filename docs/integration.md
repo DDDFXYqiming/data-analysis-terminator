@@ -1,6 +1,6 @@
 # DAT 报告服务接入规范
 
-**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.16　｜　适用版本 v1.6.111　｜　2026-12-15　｜　[下载 Word 版](integration.docx)
+**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.27　｜　适用版本 v1.6.174　｜　2026-12-16　｜　[下载 Word 版](integration.docx)
 
 ## 文档变更记录
 
@@ -23,6 +23,17 @@
 | 15 | 补充新建报告、续写待审方案和人工采纳的流程 | V1.14 | 2026-12-15 | DAT 项目组 |
 | 16 | 补充试跑摘要的会话绑定、有效期、截断判断和已保存回执 | V1.15 | 2026-12-15 | DAT 项目组 |
 | 17 | 增加台账预览和运行前匹配记录数、耗时估计，共 43 个 HTTP 操作 | V1.16 | 2026-12-15 | DAT 项目组 |
+| 18 | 补充建档预检、独立对话模型、思考档位和本轮上下文 | V1.17 | 2026-12-15 | DAT 项目组 |
+| 19 | 增加操作确认、状态查询、对话补充与恢复，共 48 个 HTTP 操作 | V1.18 | 2026-12-15 | DAT 项目组 |
+| 20 | 凭据校验、导入选项与回填，共 49 个 HTTP 操作 | V1.19 | 2026-12-15 | DAT 项目组 |
+| 21 | 对话发送前校验严格选模协议，保留完整服务商和模型标识 | V1.20 | 2026-12-16 | DAT 项目组 |
+| 22 | 对话回执明确试跑摘要是否经服务端核验并随历史保留 | V1.21 | 2026-12-16 | DAT 项目组 |
+| 23 | 流式对话补充模型自动重试与上下文压缩的实际状态和终态记录 | V1.22 | 2026-12-16 | DAT 项目组 |
+| 24 | 补充索引备份的完整性校验，共 50 个 HTTP 操作 | V1.23 | 2026-12-16 | DAT 项目组 |
+| 25 | 新增 ZIP 多表合并、预检与清理，共 51 个 HTTP 操作 | V1.24 | 2026-12-16 | DAT 项目组 |
+| 26 | 补充请求标识、流式终态与对话回执日志，共 52 个 HTTP 操作 | V1.25 | 2026-12-16 | DAT 项目组 |
+| 27 | 增加工作台轻量字段和指标接口，共 53 个 HTTP 操作 | V1.26 | 2026-12-16 | DAT 项目组 |
+| 28 | 补充表下来源、统计期、筛选口径、补充说明与列注，不新增 HTTP 操作 | V1.27 | 2026-12-16 | DAT 项目组 |
 
 **目录**　[1 概述](#1-概述) · [2 接入流程](#2-接入流程) · [3 报告交付](#3-报告交付) · [4 数据和档案](#4-数据和档案) · [5 指标和台账](#5-指标和台账) · [6 对话](#6-对话) · [7 运维接口](#7-运维接口) · [8 异常处理与验收](#8-异常处理与验收)
 
@@ -97,7 +108,7 @@ sequenceDiagram
 
 **图 2　字段探查、建档与数据导入**
 
-探查接口只读表头和样例，建档接口只写配置。建档后按 4.4 导入 Excel 工作簿，核对成功和失败行数，再用 `mock=false` 预览并确认数据来源。若部署方已通过命令行导入，避免重复上传。只看版式可用 `mock=true` 预览，提交报告任务时没有同名开关。
+探查接口只读表头和样例，建档接口只写配置。建档后按 4.4 导入单表或 ZIP，核对成功和失败行数，再用 `mock=false` 预览并确认数据来源。若部署方已通过命令行导入，避免重复上传。只看版式可用 `mock=true` 预览，提交报告任务时没有同名开关。
 
 ## 3 报告交付
 
@@ -225,7 +236,7 @@ curl -fS "$BASE/api/reports/jobs/$JOB/files/index.html" -o report.html
 | refresh | boolean | `false` | 在计算模式下传 `true` 可清除该档案的预览缓存并重新取数 |
 | structure | boolean | `false` | `true` 只读结构，跳过分析。与 `mock=true` 同传时优先使用模拟模式 |
 
-**响应参数**　读取 `profile`、`title`、`theme` 和 `chapters`。这里的 `outputs` 是输出配置，文件清单请查 3.2。
+**响应参数**　读取 `profile`、`title`、`theme`、`columnNotes` 和 `chapters`。这里的 `outputs` 是输出配置，文件清单请查 3.2。`columnNotes` 按列名或列标签提供表下注释，缺省为空对象。
 
 | 父元素 | 元素名称 | 类型 | 接入说明 |
 |---|---|---|---|
@@ -235,6 +246,8 @@ curl -fS "$BASE/api/reports/jobs/$JOB/files/index.html" -o report.html
 | blocks[] | config | object | 渲染参数，如 `rows` 和 `columns` |
 | blocks[] | data | object 或 null | 按模块读取结果。存在 `_error` 时显示原因 |
 | blocks[] | sample | boolean 或 null，可缺省 | 仅 `true` 表示版式示意，禁止用于统计或交付 |
+
+表格块可在 `config` 中设置 `source_note`、`period_note`、`filter_note` 和 `note`，分别表示来源显示名、统计期、筛选摘要和补充说明。列注取 `columns[].note`，再按当前可见列名匹配 `columnNotes`。未显式配置统计期时，可从本次结果顶层或 `payload` 的 `period`、`month`、`report_period` 或 `period_min`/`period_max` 安全标量中取值。来源只采用结果声明的公开名称，不读取路径、凭据或内部查询。隐藏列后其列注不再输出，表下注释只在表格末尾出现一次。
 
 结构模式下 `mock=false` 仍可能看到 `sample=true` 的版式示意，须明确标注。禁止将示意值或运行时标记写回配置。计算预览跳过 `REQUIRES_LLM` 指标及其下游，缺失值不得补零。单指标试跑见 5.1。
 
@@ -278,7 +291,9 @@ curl -fsSG "$H/report_20261212_090000/files" \
 
 ### 3.7 导入旧报告与确认归属
 
-这两个写接口仅供获授权的档案管理员使用。返回值均为 3.6 的单条历史记录。操作前先核对目录和档案标识，已经登记的归属不能通过这两个接口修改。
+导入和确认归属仅供获授权的档案管理员使用，均返回 3.6 的单条历史记录。请先核对目录和档案标识，已登记的归属不能通过这两个接口修改。
+
+**选择目录**　`GET /api/reports/history/import-candidates`。无需参数。返回允许的根目录 `roots` 和候选目录 `candidates`。只检查根目录及其下一层，按生成时间倒序列出有报告产物的目录。每项含 `path、name、formats、generated_at、title、profile`，其中 `profile` 可为 null。把所选项的 `path` 原样传给下方的 `source`。
 
 **导入旧报告**　`POST /api/reports/history/import`。先由部署方将目录放在服务器允许的导入目录中。默认根目录为项目的 `import/`，可用 `TERMINATOR_IMPORT_ROOTS` 追加目录，Windows 用分号分隔，Linux 用冒号分隔。
 
@@ -413,6 +428,8 @@ curl -F 'file=@sales.csv' "$BASE/api/data/inspect"
 
 **读取结果**　两项预检都不创建档案。HTTP 200 仍须检查 `ok`。失败时按 `findings[]` 的 `kind`、`where` 和 `hint` 定位问题，指标预检另含 `metric`。整份方案还返回名称、标题、字段、指标、章节和小节，以及 `metric_count`、`chapter_count`、`section_count`。
 
+整份新档案方案以 `fields` 为准。没有声明字段时，引用原始列的指标不能通过预检。`inputs` 的键为上游槽位，值为同一方案内的指标标识。例如 `topic_coverage` 的 `inputs.facts` 应指向 `topic_facts`。按月比较分组增幅时，`trend_stats` 的 `field` 要用日期列，`group_field` 指定分组列。表格的 `rows` 取 `series_rows` 或 `growth_top_rows`，后者使用 `key`、`previous`、`count` 和 `growth_pct` 列。
+
 **确认创建**　用户审阅后将方案提交给 `POST /api/profiles`。仅发送请求表中的字段，省略 `from`、`group_field` 和空字段池。服务端再次校验。预检不保留名称，遇到 409 时保留编辑内容并更换名称。
 
 ### 4.3 查询与修改档案
@@ -421,6 +438,7 @@ curl -F 'file=@sales.csv' "$BASE/api/data/inspect"
 |---|---|---|
 | `GET /api/profiles` | 无 | `profiles[]` 含 `name` 和 `description`，后者用于显示 |
 | `GET /api/profiles/{name}` | 路径 `name` 必填 | `name`、解析后的 `parts`、原文 `raw` 和文件名 `files`。配置了字段角色时还可返回可选分组列 `groupFields` |
+| `GET /api/profiles/{name}/editor-context` | 路径 `name` 必填 | 只读指标和字段候选。`parts.metrics.metrics` 是完整指标定义，`parts.data` 只含已有的 `required_fields` 和 `field_types`，另有 `fields` 和 `groupFields`。不含版式、原文、文件名或写入版本。正文结构用预览接口，写前仍读完整配置。 |
 | `PUT /api/profiles/{name}/title` | `{"title":"区域月报"}` | `ok`、`title`，另有 `unchanged` 或 `written`。显示名须非空、最多 50 字，忽略大小写判重。目录和 URL 不变 |
 | `PUT /api/profiles/{name}/group-field` | `metric_id`、`old_field`、`field` 均为必填字符串 | `metric_id` 须唯一匹配一个 `terms_distribution` 指标，`old_field` 为当前列，`field` 取自 `groupFields`。返回 `ok` 和文件名数组 `written`。旧列不匹配或该档案有排队、运行中的任务时返回 409 |
 | `PUT /api/profiles/{name}` | `parts` 中放要更新的完整配置分段 | 返回 `ok`、`written`、`reloadedParts`。缺省或 `null` 分段跳过。每个提交的分段整体覆盖，修改前先读最新内容 |
@@ -439,7 +457,11 @@ curl -F 'file=@sales.csv' "$BASE/api/data/inspect"
 
 ### 4.4 将数据写入档案索引
 
-**请求信息**　`POST /api/profiles/{name}/import`。路径参数 `name` 取 4.2 返回的技术标识。以 `multipart/form-data` 提交必填文件字段 `file`。文件不能为空，最大 100 MiB。为字段池档案准备表头包含全部所选列的 Excel 工作簿，推荐 .xlsx。探查可用 CSV，当前字段池导入器按 Excel 解析，请先转换工作簿。
+**请求信息**　`POST /api/profiles/{name}/import`。路径参数 `name` 取 4.2 返回的技术标识。以 `multipart/form-data` 提交必填文件字段 `file`。文件不能为空。单个 Excel 工作簿或 UTF-8 CSV（可带 BOM）上限 100 MiB。ZIP 上限 256 MiB，包内最多 1,000 个条目，解压后合计不超过 512 MiB；XLSX 内部解压合计上限 2 GiB。
+
+**ZIP 对齐**　按包内路径排序，用首张有效表的列名作基准。子目录内的 XLSX 和 UTF-8 CSV 同样参与合并。表头会解码 XML 数字实体，按唯一字段名或档案别名对齐，不按位置猜测。缺列留空，多列丢弃；无交集、无法读取和非表格条目列明原因后跳过。加密包、重复表路径或没有有效表会被拒绝。
+
+**重复记录**　ZIP 内配置了 `identity_fields` 且键值完整时，同键的后行更新前行；缺键时仍按行内容区分并保留重复行。成功写入行数不等于索引净增量。重建只会保留本次写入的记录，务必先检查跳过和缺列清单。
 
 ```bash
 curl -fsS -F 'file=@sales.xlsx' \
@@ -447,6 +469,8 @@ curl -fsS -F 'file=@sales.xlsx' \
 ```
 
 **本次映射**　可在表单中追加字符串字段 `mapping`，值为 JSON 对象，例如 `{"区域":"region","订单量":"orders"}`。先按 4.6 核对必填列。仅本次使用，保存长期别名需另行确认。
+
+**导出备份**　`GET /api/profiles/{name}/backup`。暂停写入后再导出。服务先核对同一次查询的记录总数，再返回 UTF-8 JSONL 文件。每行含 `_id` 和 `_source`，不含索引映射。核对文件行数与响应头 `X-Backup-Records` 一致。空索引返回零行，档案或索引不存在返回 404，无法完整导出返回 503。下载中断或行数不符时，请重新导出，暂勿重建。
 
 **重建风险**　查询参数 `recreate` 默认 `false`。普通导入按文档 ID 更新，同一文件原样重试可复用 ID。没有业务主键时，内容变化可能新增记录。传 `true` 会整份替换，请先备份并暂停对同一索引的其他写入。重建先写临时索引，零成功或有拒写行时放弃替换。转换提示仍需单独核对。
 
@@ -457,6 +481,8 @@ curl -fsS -F 'file=@sales.xlsx' \
 | total、success、failed | integer | 总行数、成功行数、失败行数。确认与预期相符再运行报告 |
 | recreated | boolean | 请求是否启用了重建选项 |
 | conversionIssues | object 或 null，可省略 | 读取 total、examples 和 message，核对无法转换的值。即使 failed 为 0，仍可能存在空值 |
+| fieldsRecognized | string[]，可省略 | 空字段池按本次映射和表头回填的字段名。空数组表示未回填，请按需核对数据结构 |
+| archive | object，可省略 | ZIP 合并清单见 4.6。updated 为包内同键更新行数；有拒写行时不统计更新，请先核对索引 |
 
 **响应示例**　以下索引名仅作示例，以实际返回为准。
 
@@ -496,7 +522,11 @@ curl -fsS -F 'file=@sales.xlsx' \
 
 **下载模板**　`GET /api/profiles/{name}/template`。返回 Excel 附件，首张工作表用于填报，列名优先采用别名，说明和示例不写入数据行。请在填报后按下述步骤核对文件。
 
-**检查表头**　`POST /api/profiles/{name}/import/headers`。使用 `multipart/form-data` 传必填字段 `file`，上限 100 MiB。读取 Excel 或 UTF-8 CSV 的表头和前 5 行样例。返回 `filename`、`headers`、`mapping`、`check`。`mapping.fieldLabels` 按内部名提供已配置别名的显示文本。请按当前映射核对 `mapping.required`，补齐必填列后再导入。此操作不写入索引。
+**检查表头**　`POST /api/profiles/{name}/import/headers`。使用 `multipart/form-data` 传必填字段 `file`，上限见 4.4。单表读取表头与前 5 行样例，ZIP 扫描所有条目并返回基准表样例。返回 `sha256`、`revision`、 `filename`、`headers`、`mapping`、`check`。`mapping.fieldLabels` 按内部名提供已配置别名的显示文本。请按当前映射核对 `mapping.required`，补齐必填列后再导入。此操作不写入索引。
+
+**ZIP 预检**　额外返回 `archiveToken` 和 `archive`。后者的 `baseline` 是基准表路径，`entries`、`tables`、`full`、`partial`、`skipped`、`rows` 分别是条目数、识别表数、完全对齐数、部分对齐数、跳过数和合并行数。`files[]` 逐项列出 `name`、`status`（`full`、`partial` 或 `skipped`）及适用的 `rows`、`missing`、`extra` 或 `reason`。
+
+**释放预检**　票据仅在当前服务进程保留 10 分钟，绑定档案、版本、文件名和摘要，执行一次即消耗。关闭窗口或换文件时向 `POST /api/operations/discard-archive` 提交表单字段 `token`，值为 `archiveToken`，返回 `{"ok":true}`。已过期或进程重启时需重新选包。
 
 | 返回字段 | 核对方法 |
 |---|---|
@@ -511,7 +541,7 @@ curl -fsS -F 'file=@sales.xlsx' \
 {"aliases":{"区域":"region","订单量":"orders"},"remove":[]}
 ```
 
-返回 `ok`、改动的表头 `changed[]` 和最终映射 `fieldAliases`。目标字段不存在或多个源表头指向同一字段时返回 400。变更前请核对旧映射。导入时按 4.4 再次上传工作簿。
+返回 `ok`、改动的表头 `changed[]` 和最终映射 `fieldAliases`。目标字段不存在或多个源表头指向同一字段时返回 400。变更前请核对旧映射。保存别名后重新预检文件，原 ZIP 票据不能复用。
 
 ## 5 指标和台账
 
@@ -619,7 +649,13 @@ curl -fsS -F 'file=@sales.xlsx' \
 
 `POST /api/chat` 返回单个 JSON 对象，`POST /api/chat/stream` 返回 `application/x-ndjson`。两者均需部署对话服务，使用相同请求结构。
 
-`GET /api/chat/history` 按必填查询参数 `conversationId` 读取记录。标识限 1 至 120 个英文字母、数字、点、下划线或短横线。响应含 `conversationId` 和 `messages[]`。用户消息读 `text`，助手回复读 `content`，两者均含 `role` 和 `at`。无记录时返回空数组，无效标识返回 400。
+`POST /api/chat` 和 `POST /api/chat/stream` 的响应头包含 `X-Request-ID` 和 `X-DAT-Turn-ID`。两者均为 32 位小写十六进制，分别用于关联一次 HTTP 请求和一轮问答；轮次标识也会写入聊天历史的 `turn` 字段，并随转发传给对话服务。它们只用于排障，不能作为认证或操作授权凭据。
+
+服务日志只使用路由模板和固定的结构化字段，不记录完整查询串、请求体、对话正文、工具参数返回值或业务明细。普通请求在响应结束时写一条摘要；流式请求另记工具完成、提案发出和终态。`200` 只代表响应已开始，收到 `done=true` 才记为业务成功；`error`、缺少 `done`、客户端断开和主动停止分别记录失败阶段与安全错误码。
+
+`POST /api/chat/receipts` 接收浏览器补充的结构化回执，仅用于日志关联，不修改档案、草稿或会话。请求体为 `{"events":[...]}`，单次最多 50 条。每条含 `event`、`requestId`、`turnId`，可带 `proposalId`、`stepId`、`draftId`、`saveRequestId`、`operationId` 和 `outcome`。事件为 `turn_finished`、`proposal_received`、`proposal_blocked`、`proposal_pending`、`proposal_accepted`、`proposal_rejected`、`proposal_no_change`、`proposal_undone`、`proposal_redone`、`proposal_saved` 或 `proposal_expired`。标识只接受安全的有限字符，服务不校验其写入权限。响应为 `{"ok":true,"accepted":1}`；回执发送失败不得阻塞对话或写入。
+
+`GET /api/chat/history` 按必填查询参数 `conversationId` 读取记录。标识限 1 至 120 个英文字母、数字、点、下划线或短横线。响应含 `conversationId` 和 `messages[]`。用户消息读 `text`，助手回复读 `content`，两者均含 `role` 和 `at`。助手消息可带 `trialReceipt`，其 `status` 为 `attached` 或 `not_attached`；`not_attached` 时 `reason` 可为 `expired`、`stale`、`mismatch` 或 `invalid`。回执不含试跑标识或统计明细。无记录时返回空数组，无效标识返回 400。
 
 | 父元素 | 元素名称 | 类型 | 必选 | 参数说明 | 示例 |
 |---|---|---|---|---|---|
@@ -637,6 +673,26 @@ curl -fsS -F 'file=@sales.xlsx' \
   "context":{"sectionId":"group_summary","sectionTitle":"按region统计","metricCount":1}
 }
 ```
+
+`PI_CHAT_MODEL` 指定 Pi 已注册的完整模型标识，格式为 `服务商/模型ID`，模型 ID 中的斜杠原样保留，不绑定特定网关。设置了 `LLM_BASE_URL` 时必须单独指定对话模型。未配置这两项时采用显式填写的 `LLM_MODEL` 或对话服务默认模型。指定模型不可用时停止请求，不切换到默认模型或其他服务商。报告地址和密钥不会转交给 Pi。
+
+显式指定对话模型时，DAT 在发送消息前读取对话服务的 `GET /health`，要求 `modelSelectionProtocol` 为 `2` 且 `strictModelSelection` 为 `true`。旧版、协议不兼容或无法确认能力的对话服务返回 503，消息不发送，也不写入对话历史。兼容服务按请求中的完整模型标识选择服务商和模型，响应的 `model` 返回相同的完整标识。同一会话切换模型从下一轮生效，思考档位继续按 `thinking_level` 核对。
+
+用户的 `text` 保持原文。`context` 中的 `referenceLabel`、`metricReference`、`moduleReference` 及草稿、回执和获准引用的试跑摘要只作为本轮系统背景。切换模型或思考档位后，仍在使用的同一会话保留历史。
+
+通过设置接口修改 `LLM_REASONING_EFFORT` 时，`off` 表示请求关闭思考，空字符串表示采用对话服务默认值。其他可选值为 `minimal`、`low`、`medium`、`high`、`xhigh` 和 `max`。同一模型从下一轮起使用新档位。请以响应中的 `thinking_level` 核对 Pi 会话采用的档位，供应商是否执行还取决于模型支持。
+
+正式操作由用户审阅。Pi 的 `request_operation` 只发核对请求，不接触确认凭据。`POST /api/operations/review` 接收 `requestId`（32 位小写十六进制）、`profile`、`revision` 和 `kind`。从最新档案详情或对应编辑接口取版本。生成报告用 `generate`，正文覆盖用 `body` 并提供 `parts`，台账替换用 `ledgers` 并提供完整的 `ledgers` 对象。
+
+导入用 `import`，需附 `filename`、`sha256`、`mapping` 和 `recreate`。从表头预检响应取文件摘要与版本，ZIP 还须附 `archiveToken`。审核响应含 `id`、`impact`、`proof` 和以秒计的 `expiresAt`，有效期 5 分钟。确认凭据仅留在当前页面，禁止写入模型消息、日志或历史。
+
+`POST /api/operations/{op}/confirm` 使用表单提交 `proof` 与原请求的 JSON 字符串 `request`，单表导入同时提交原文件 `file`。ZIP 不再传文件，首次确认响应的 `result.archive` 含合并清单，后续查询回执不保留清单。拒绝用 `POST /api/operations/{op}/reject`，JSON 仅需 `proof`。参数变化、版本变化和过期均须重新核对。重复确认只查原回执。
+
+断线用 `GET /api/operations/{op}` 核实。`review` 等待确认，`running` 执行中，报告进度沿用 `result.jobId`。`done` 和 `failed` 表示已完成和失败，`expired`、`changed`、`rejected` 均不执行。`unknown` 表示原服务已中断，应先核对原索引、档案或成品。不要自动重发。
+
+运行中的流式请求在 `context.controlId` 绑定 32 位随机小写十六进制标识。`POST /api/chat/queue` 提交同一 `conversationId`、`controlId`、`action` 和 `text`。`steer` 在工具批结束后补充，`followUp` 排队追问，`clear` 清空尚未投递的消息。流中 `queue` 是待投递列表，`supplement` 表示已投递。`settled` 表示模型停止工作，仍需 `done` 确认传输完成。
+
+`GET /api/chat/history` 可按 `profile` 过滤。服务重启后，从同会话、同档案恢复最近 32 轮以内、累计不超过 48 000 字的已完成问答。旧版无归属历史只展示。未完成轮次和附带试跑引用的轮次不用于恢复模型上下文，不重放提案或确认。
 
 **普通响应示例**　`model`、`thinking_level` 允许为 `null`。若返回 `model_fallback=true`，仅当 `requested_model` 存在且非空时，才可据此对照实际模型。
 
@@ -684,13 +740,18 @@ sequenceDiagram
 | `tool` | string | 显示工具调用进度，可出现多次或不出现 |
 | `stepId`、`stepState` | string | 同一轮按步骤 ID 更新。状态为 running、done 或 failed。校验被拒也会失败 |
 | `stepMs`、`stepError` | number、string | 可选的耗时（毫秒）和失败原因 |
+| `stepOutcome` | string | 可选终态类别：ok、validation_rejected、validation_failed、needs_profile、failed 或 error |
 | `toolSteps` | object[] | 结束事件可携带步骤列表，每项含 id、tool、state |
 | `delta` | string | 按到达顺序追加到当前回复 |
 | `done`、`content` | boolean、string | `done=true` 时以 `content` 为最终全文，避免追加两次 |
 | `toolsUsed` | string[] | 成功时记录实际工具名单，失败事件中也可能出现 |
 | `error` | string | 终止本轮，展示失败原因。即使 HTTP 状态为 200 也要处理此事件 |
+| `errorCode` | string | 错误事件可携带的安全类别码，仅用于定位阶段，不替代展示文案 |
+| `notice` | object | `kind` 为 `retry` 或 `compact`。本轮进度可随更晚事件替换，终态另随 `done.notices` 返回 |
 
 主动停止时中断流式请求并保留已显示的内容。上一轮仍在收尾时，同一会话可能收到包含 409 的错误事件。等待收尾后再发送，先核对已收到的提案。步骤完成不代表提案已经保存。
+
+`notice` 反映实际发生的模型自动重试和上下文压缩。`retry.state` 为 `waiting`、`recovered`、`exhausted` 或 `stopped`，等待事件可带 `attempt`、`maxAttempts` 和 `delayMs`；`compact.state` 为 `running`、`done`、`failed` 或 `stopped`，并可带 `reason`、`willRetry`。只显示事件给出的次数和等待时间，不承诺一定恢复。等待或进行中的状态仅用于本轮进度，`done.notices` 只保存已落定的结果；历史刷新可显示这些结果。压缩摘要、内部错误原文和旧工具结果不得作为当前画布或试跑证据。
 
 ### 6.1 审阅 AI 草稿提案
 
@@ -699,6 +760,8 @@ sequenceDiagram
 设计新报告时，在 `context` 中设置 `planMode` 为 `new`，省略 `profile`。要继续补充，在 `planMode` 填 `extend`，并用 `profilePlan` 传入用户刚审阅的完整方案（见 4.2.1）。只传设计配置，勿附数据行、凭据或正式报告。服务端合并新增项并预检，仍用 `profilePlan` 提案返回完整候选方案。收到后核对会话与原草稿是否仍一致。用户可保留原方案或采纳补充，采纳后仍需手动确认创建。
 
 用户选择引用后，只在本轮传 `context.trialId` 和对应的 `context.blockMetric`。服务端核对会话、档案、指标和配置版本。引用失效时请重新试跑。模型只收到统计范围、命中记录数、分组覆盖情况和可确认的首项，不附明细。分组截断时只能报告返回组数，不能推断全部组数。追问不触发取数。
+
+`POST /api/chat` 的响应和 `POST /api/chat/stream` 的 `done` 事件仅在请求携带 `trialId` 时返回 `trialReceipt`。`status` 为 `attached` 表示本轮实际附加经核验的摘要；`not_attached` 表示未附加，`reason` 可为 `expired`、`stale`、`mismatch` 或 `invalid`。未携带 `trialId` 不返回该字段。客户端应在收到该回执前显示待核验，不将请求失败或中断标为已附。
 
 context.draftReceipts 可传最近 30 条操作回执。每条含 id、kind、targetId、source（ai 或 manual）、status（待审、已应用、已拒绝、已撤销、已保存或无变化），可带 title。以当前草稿的对象 ID 为准，不按同名推断来源。
 
@@ -743,7 +806,7 @@ context.draftReceipts 可传最近 30 条操作回执。每条含 id、kind、ta
 | `PUT /api/settings` | `{"settings":{"LLM_TIMEOUT_SECONDS":"120"}}` | 管理端写入并触发重载，返回 `ok`、`written`（数量）、`applied`（提交的键名）。调用后读回实际生效值 |
 | `POST /api/settings/test-connection` | `kind` 为 `es` 或 `model`，可传 `settings` 临时覆盖配置 | 返回 `ok`、`kind`、`message`，成功时含 `latency_ms`。`es` 检查端口可达性，`model` 实际发起一次请求。测试不写盘 |
 
-只读写 `groups` 列出的选项。已有模型密钥时，测试或保存新模型地址须同时提供该地址的密钥。
+只读写 `groups` 列出的选项。更换或测试模型地址时，若已有密钥，请同时提供新地址的密钥。设置值须为单行文本，不能引用环境变量。进程环境覆盖提交的地址或密钥时，API 拒绝保存。Elasticsearch 已启用账号密码时，请在部署端一并更换地址和凭据。
 
 ## 8 异常处理与验收
 

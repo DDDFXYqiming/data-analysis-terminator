@@ -33,6 +33,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from tests.sidecar_policy import active_tools
+
 ROOT = Path(__file__).resolve().parents[1]
 SIDECAR = ROOT / "tools" / "pi-sidecar" / "server.mjs"
 
@@ -61,20 +63,20 @@ def test_both_readonly_tools_are_registered():
 
 def test_both_tools_are_in_the_allowlist():
     """漏进白名单的后果是静默消失 —— 模型礼貌地说「我没有这个能力」，还没有报错。"""
-    src = _src()
-    m = re.search(r"const allowedTools = \[(.*?)\];", src, re.S)
-    assert m, "没找到白名单"
-    body = m.group(1)
-    assert '"list_reports"' in body
-    assert '"list_report_files"' in body
+    tools = active_tools()
+    for name in ("list_reports", "list_report_files"):
+        assert name in tools["registered"] and name in tools["read"] and name in tools["edit"]
+        for mode in ("none", "reference", "design", "extend"):
+            assert name not in tools[mode]
 
 
 def test_allowlist_matches_registered_tools_exactly():
     """名单和注册必须一一对应（数量与集合都比）。"""
     src = _src()
-    registered = set(re.findall(r'pi\.registerTool\(\{\s*\n\s*name: "([a-z_]+)"', src))
-    m = re.search(r"const allowedTools = \[(.*?)\];", src, re.S)
-    allowed = set(re.findall(r'"([a-z_]+)"', m.group(1)))
+    names = re.findall(r'^\s*pi\.registerTool\(\{\s*name:\s*"([^"]+)"', src, re.M)
+    registered = set(names)
+    assert len(names) == len(registered) == len(re.findall(r"^\s*pi\.registerTool\(", src, re.M))
+    allowed = set(active_tools()["registered"])
     assert registered == allowed, f"只在注册里：{registered - allowed}；只在白名单里：{allowed - registered}"
 
 
@@ -111,10 +113,12 @@ def test_reports_tool_caps_limit():
 
 
 def test_reports_tool_says_it_cannot_run_the_report():
-    """没成品时必须说清「我不能跑」，而不是假装跑过了。"""
+    """没成品时要说明运行有副作用，只能申请用户确认，不能自行执行。"""
     block = _tool_block("list_reports")
-    assert "不直接跑" in block
-    assert "界面上点运行" in block
+    empty = block[block.index("if (!all.length)"):block.index("const shown =")]
+    assert "没有生成过成品" in empty and "有副作用" in empty
+    assert "request_operation" in empty and "申请确认" in empty
+    assert "emitOp(" not in block and "apiPost(" not in block
 
 
 def test_files_tool_uses_real_field_names():

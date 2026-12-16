@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, Checkbox, Tag } from "antd";
 import { previewMetric } from "../api";
+import { columnLabelFor, rowLabelFor } from "../ledgerLabels";
 import type { LedgerSheet } from "../api";
 
 type Choices = { groups: Map<string, string[]>; mock?: boolean; note?: string };
@@ -75,6 +76,19 @@ export default function LedgerFields({
 }) {
   const [choices, setChoices] = useState<Choices>();
   const [requested, setRequested] = useState(auto);
+  const toggleRef = useRef<HTMLButtonElement | HTMLAnchorElement>(null);
+  // 选择器只在「应用」时改工作表。外层手动编辑或切换表格后，不覆盖新列定义。
+  const [draft, setDraft] = useState<{
+    base: LedgerSheet;
+    rows: string;
+    selected: Set<string>;
+  }>();
+  const pending = draft?.base === sheet ? draft : undefined;
+  const close = () => {
+    setRequested(false);
+    setDraft(undefined);
+    toggleRef.current?.focus();
+  };
   useEffect(() => {
     if (!requested) return;
     let active = true;
@@ -86,63 +100,88 @@ export default function LedgerFields({
       active = false;
     };
   }, [metric, load, requested]);
-  if (!requested)
-    return (
-      <Button size="small" className="ledger-discover" onClick={() => setRequested(true)}>
-        选择指标字段
-      </Button>
-    );
-  if (!choices) return <small>正在读取指标字段…</small>;
+  const toggle = (
+    <Button ref={toggleRef} size="small" className="ledger-discover" aria-expanded={requested}
+      onClick={() => requested ? close() : setRequested(true)}>
+      {requested ? "收起指标字段" : "选择指标字段"}
+    </Button>
+  );
+  if (!requested) return <div className="ledger-fields">{toggle}</div>;
+  if (!choices) return <div className="ledger-fields">{toggle} <small role="status">正在读取指标字段…</small></div>;
   const { groups, mock, note } = choices;
-  const source = sheet.rows || (groups.size === 1 ? [...groups.keys()][0] : "");
+  const source = pending?.rows ?? (sheet.rows || (groups.size === 1 ? [...groups.keys()][0] : ""));
   const keys = groups.get(source) ?? [];
-  const columns = sheet.columns.filter((c) => c.key.trim());
-  const unmatched = columns.filter((c) => !keys.includes(c.key));
+  const original = new Set(sheet.columns.filter((c) => c.key.trim()).map((c) => c.key));
+  const selected = pending?.selected ?? original;
+  const unmatched = [...selected].filter((key) => !keys.includes(key));
+  const changed = pending && (pending.rows !== sheet.rows || selected.size !== original.size ||
+    [...selected].some((key) => !original.has(key)));
+  const apply = () => {
+    // 保留原有顺序、重复映射和自定义列名；新勾选的字段才使用默认中文名。
+    const columns = sheet.columns.filter((c) => c.key.trim() ? selected.has(c.key) : c.label.trim());
+    for (const key of selected) {
+      if (!original.has(key)) columns.push({ key, label: columnLabelFor(key), options: {} });
+    }
+    patch({ rows: source, columns });
+    close();
+  };
   return (
     <div className="ledger-fields">
+      {toggle}
       {mock && <Tag color="warning">示例字段</Tag>}
       {note && <small>{note}</small>}
       {groups.size > 0 && (
         <>
-          <small>取数来源</small>
-          {[...groups.keys()].map((rows) => (
-            <Button
-              key={rows}
-              size="small"
-              type={sheet.rows === rows ? "primary" : "default"}
-              onClick={() => patch({ rows })}
-            >
-              {rows}
-            </Button>
-          ))}
-          {keys.length ? (
-            keys.map((key) => (
-              <Checkbox
-                key={key}
-                checked={columns.some((c) => c.key === key)}
-                onChange={(e) =>
-                  patch({
-                    rows: source,
-                    columns: e.target.checked
-                      ? [
-                          ...sheet.columns.filter((c) => c.key.trim() || c.label.trim()),
-                          { key, label: key, options: {} },
-                        ]
-                      : sheet.columns.filter((c) => c.key !== key),
-                  })
-                }
+          <div className="ledger-sources" role="group" aria-label="取数来源">
+            <span>取数来源</span>
+            {[...groups.keys()].map((rows) => (
+              <Button
+                key={rows}
+                size="small"
+                aria-pressed={source === rows}
+                onClick={() => setDraft({ base: sheet, rows, selected })}
               >
-                {key}
-              </Checkbox>
-            ))
+                {rowLabelFor(rows)}
+                {rowLabelFor(rows) !== rows && <code>{rows}</code>}
+              </Button>
+            ))}
+          </div>
+          {keys.length ? (
+            <div className="ledger-field-options" role="group" aria-label={`${rowLabelFor(source)}的字段`}>
+              {keys.map((key) => {
+                const name = columnLabelFor(key);
+                return (
+                  <Checkbox
+                    key={key}
+                    aria-label={name === key ? key : `${name}，${key}`}
+                    checked={selected.has(key)}
+                    onChange={(e) => {
+                      const next = new Set(selected);
+                      if (e.target.checked) next.add(key);
+                      else next.delete(key);
+                      setDraft({ base: sheet, rows: source, selected: next });
+                    }}
+                  >
+                    <span className="ledger-key-cn">{name}</span>
+                    {name !== key && <code>{key}</code>}
+                  </Checkbox>
+                );
+              })}
+            </div>
           ) : (
             <small>请选择取数来源，或手动输入数组键</small>
           )}
           {keys.length > 0 && unmatched.length > 0 && (
             <Tag color="warning">
-              样本未包含 {unmatched.map((c) => c.key).join("、")}，请试跑确认
+              样本未包含 {unmatched.join("、")}，请试跑确认
             </Tag>
           )}
+          <div className="ledger-field-actions">
+            <span role="status">已选 {selected.size} 项{changed ? " · 尚未应用" : ""}</span>
+            <Button onClick={close}>取消</Button>
+            <Button disabled={!changed || !selected.size || !keys.length}
+              onClick={apply}>应用到当前表</Button>
+          </div>
         </>
       )}
     </div>

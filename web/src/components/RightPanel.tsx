@@ -1,7 +1,7 @@
 import React from "react";
 import { Tooltip } from "antd";
 import { HintIcon } from "./HintIcon";
-import { CloseOutlined } from "@ant-design/icons";
+import { CloseOutlined, SettingOutlined } from "@ant-design/icons";
 
 /**
  * 右栏的一个内容位。
@@ -32,66 +32,28 @@ export interface RightPanelProps {
   tabs?: RightPanelTab[];
   /** 当前激活的 tab key */
   activeTab?: string;
+  /**
+   * #81（第三次）：当前标签是「有内容的当前标签」还是「只是当前标签」。
+   * true 时激活态降为普通墨色（不点主色）—— 属性面板没选中块时里面没有内容，
+   * 不该给出「有选中内容」那种强调态。
+   */
+  mutedActive?: boolean;
   /** 切换 tab */
   onTabChange?: (key: string) => void;
   footer?: React.ReactNode;
   children: React.ReactNode;
 }
 
-export function RightPanelEmpty({
-  icon,
-  label,
-  hint,
-  onClick,
-  entries,
-  activeKey,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  hint: string;
-  onClick?: () => void;
-  /** 窄条上的入口图标：这一栏还能放什么 */
-  entries?: { key: string; label: string; icon: React.ReactNode; onClick: () => void }[];
-  /** 当前标签的 key（如 "inspector"/"chat"）：对应按钮整块高亮，不只染文字（#66）。
-   *  主入口就是 inspector（属性）标签，key 固定为 "inspector"。 */
-  activeKey?: string;
-}) {
+export function RightPanelEmpty({ onClick }: { onClick: () => void }) {
   return (
     <div className="pane-inspector-empty">
-      <button
-        type="button"
-        className={"empty-rail-main" + (activeKey === "inspector" ? " is-active" : "")}
-        onClick={onClick}
-        aria-label={label}
-        aria-current={activeKey === "inspector" ? "true" : undefined}
-      >
-        {icon}
-        <span className="ins-empty-text">{label}</span>
+      <button type="button" className="empty-rail-main" onClick={onClick} aria-label="属性">
+        <SettingOutlined />
+        <span className="ins-empty-text">属性</span>
       </button>
       <span className="empty-rail-help">
-        <HintIcon text={hint} placement="left" />
+        <HintIcon text="选中画布中的内容块后，可查看和编辑它的属性" placement="left" />
       </span>
-      {entries && entries.length > 0 && (
-        <div className="empty-rail-entries">
-          {entries.map((e) => (
-            <Tooltip key={e.key} title={e.label} placement="left">
-              <button
-                type="button"
-                className={"empty-rail-btn" + (activeKey === e.key ? " is-active" : "")}
-                aria-label={e.label}
-                aria-current={activeKey === e.key ? "true" : undefined}
-                onClick={(ev) => {
-                  ev.stopPropagation();
-                  e.onClick();
-                }}
-              >
-                {e.icon}
-                <span className="ins-empty-text">{e.label}</span>
-              </button>
-            </Tooltip>
-          ))}
-        </div>
-      )}
     </div>
   );
 }
@@ -101,12 +63,16 @@ export function RightPanel({
   actions,
   tabs,
   activeTab,
+  mutedActive,
   onTabChange,
   footer,
   children,
 }: RightPanelProps) {
   return (
-    <aside className="pane-inspector right-panel">
+    <aside className="pane-inspector right-panel" onKeyDown={e => {
+      if (activeTab === "chat" && e.key === "Escape" && !e.defaultPrevented && !e.nativeEvent.isComposing &&
+        e.currentTarget.contains(e.target as Node)) onClose();
+    }}>
       <div className="inspector-head">
         <div className="right-panel-tabs" role="tablist" aria-label="右侧面板">
           {tabs?.map((tab) => {
@@ -119,7 +85,7 @@ export function RightPanel({
                   role="tab"
                   aria-selected={active}
                   disabled={disabled}
-                  className={"right-panel-tab" + (active ? " active" : "")}
+                  className={"right-panel-tab" + (active ? " active" : "") + (active && mutedActive ? " muted" : "")}
                   onClick={() => onTabChange?.(tab.key)}
                 >
                   {tab.icon}

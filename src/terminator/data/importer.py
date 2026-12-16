@@ -35,7 +35,9 @@ _FIELD_TYPE_MAP: dict[str, str] = {
 }
 
 
-def _build_es_mapping(field_types: dict[str, Any] | None) -> dict[str, Any] | None:
+def build_es_mapping(
+    field_types: dict[str, Any] | None, keyword_subfields: list[str] | None = None,
+) -> dict[str, Any] | None:
     properties: dict[str, dict[str, Any]] = {}
     for name, typ in (field_types or {}).items():
         es_type = _FIELD_TYPE_MAP.get(str(typ).lower(), str(typ).lower())
@@ -45,6 +47,13 @@ def _build_es_mapping(field_types: dict[str, Any] | None) -> dict[str, Any] | No
         elif es_type == "date":
             prop["format"] = "yyyy-MM-dd HH:mm:ss||strict_date_optional_time||epoch_millis"
         properties[str(name)] = prop
+    if keyword_subfields is not None:
+        if not isinstance(keyword_subfields, list):
+            raise ValueError("keyword_subfields 必须是字段名列表")
+        for name in keyword_subfields:
+            if not isinstance(name, str) or properties.get(name, {}).get("type") != "text":
+                raise ValueError("keyword_subfields 只能引用已声明的 text 字段")
+            properties[name]["fields"] = {"keyword": {"type": "keyword", "ignore_above": 8191}}
     if not properties:
         return None
     return {"mappings": {"properties": properties}}
@@ -73,7 +82,10 @@ def import_excel_to_es(
     identity = config.get("identity_fields", [])
     if not isinstance(identity, list) or any(not isinstance(k, str) or not k.strip() for k in identity):
         raise ValueError("identity_fields 必须是字段名列表")
-    mapping = _build_es_mapping(fields)
+    mapping = build_es_mapping(fields, config.get("keyword_subfields"))
+    # 跨月 ZIP 有明确业务主键时沿用“后写更新”；普通文件和无主键重复行不改变。
+    batch = {"updated": 0} if config.get("_archive_batch") and identity else None
+    options = {"batch": batch} if batch is not None else {}
 
     with _import_slot(index):
         report = ConversionReport()
@@ -82,10 +94,10 @@ def import_excel_to_es(
         if derived.rules:
             records = map(derived.apply, records)
         if recreate_index:
-            success, failed = _rebuild(es, index, mapping, records, chunk_size, identity)
+            success, failed = _rebuild(es, index, mapping, records, chunk_size, identity, **options)
         else:
             ensure_index(es, index, mapping=mapping)
-            success, failed = _bulk_import_chunk(es, index, records, chunk_size, identity)
+            success, failed = _bulk_import_chunk(es, index, records, chunk_size, identity, **options)
             es.indices.refresh(index=index)
 
     issues = report.summary() if report.has_issues else None
@@ -97,6 +109,7 @@ def import_excel_to_es(
         "failed": failed,
         "index": index,
         "conversionIssues": issues,
+        **(batch if batch and not failed else {}),
     }
 
 
@@ -155,20 +168,23 @@ def _copy_verified(es: Elasticsearch, source: str, dest: str, expected: int) -> 
 def _rebuild(
     es: Elasticsearch, index: str, mapping: dict[str, Any] | None,
     records: Iterable[dict[str, Any]], chunk_size: int, identity: list[str] | None = None,
+    *, batch: dict[str, int] | None = None,
 ) -> tuple[int, int]:
     run_id = uuid4().hex
     staging = f"{index}__rebuild_{run_id}"
     es.indices.create(index=staging, mappings=(mapping or {}).get("mappings"))
     try:
-        success, failed = _bulk_import_chunk(es, staging, records, chunk_size, identity)
+        options = {"batch": batch} if batch is not None else {}
+        success, failed = _bulk_import_chunk(es, staging, records, chunk_size, identity, **options)
         if not success and failed:
             raise ValueError(f"所有 {failed} 条都没能写进索引，已放弃替换，原数据保持不动")
         if not success or failed:
             raise ValueError(f"写入成功 {success} 条，拒写 {failed} 条，已放弃替换，原数据保持不动")
-        if _count(es, staging) != success:
+        expected = success - (batch["updated"] if batch else 0)
+        if _count(es, staging) != expected:
             raise ValueError("临时索引记录数与写入结果不符，已放弃替换")
-        _replace(es, index, staging, success, f"{index}__previous_{run_id}")
-        logger.info("重建完成 %s，已核实 %d 条记录与字段映射", index, success)
+        _replace(es, index, staging, expected, f"{index}__previous_{run_id}")
+        logger.info("重建完成 %s，已核实 %d 条记录与字段映射", index, expected)
         return success, failed
     finally:
         _discard_copy(es, staging)
@@ -218,15 +234,20 @@ def _replace(es: Elasticsearch, index: str, staging: str, rows: int, backup: str
         _discard_copy(es, backup)
 
 
+def _has_identity(record: dict[str, Any], identity: list[str] | None) -> bool:
+    return bool(identity) and all(
+        record.get(k) is not None and str(record[k]).strip().lower() not in ("", "nan", "none") for k in identity
+    )
+
+
 def _build_doc_id(record: dict[str, Any], identity: list[str] | None = None) -> str:
     import hashlib
     import json
 
-    if identity:
+    if identity and _has_identity(record, identity):
         values = [record.get(key) for key in identity]
-        if all(v is not None and str(v).strip().lower() not in ("", "nan", "none") for v in values):
-            key = json.dumps(values, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":"))
-            return hashlib.sha256(key.encode("utf-8")).hexdigest()
+        key = json.dumps(values, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":"))
+        return hashlib.sha256(key.encode("utf-8")).hexdigest()
 
     # `sort_keys` + 固定分隔符：同一份内容必须算出同一个串，不受字段顺序影响。
     payload = json.dumps(record, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":"))
@@ -239,6 +260,7 @@ def _bulk_import_chunk(
     records: Iterable[dict[str, Any]],
     chunk_size: int = DEFAULT_CHUNK_SIZE,
     identity: list[str] | None = None,
+    *, batch: dict[str, int] | None = None,
 ) -> tuple[int, int]:
     total_success = 0
     total_failed = 0
@@ -250,6 +272,9 @@ def _bulk_import_chunk(
             base = _build_doc_id(record, identity)
             occurrence = seen.get(base, 0)
             seen[base] = occurrence + 1
+            if occurrence and batch is not None and _has_identity(record, identity):
+                batch["updated"] += 1
+                occurrence = 0
             yield {
                 "_index": index,
                 "_id": base if occurrence == 0 else f"{base}#dup{occurrence}",

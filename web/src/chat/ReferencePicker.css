@@ -1,0 +1,89 @@
+.right-panel-body:has(> .chat-list) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0 12px 8px;
+  overflow: hidden;
+}
+
+.chat-context-bar, .scope-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+
+.chat-context-bar {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.chat-context-bar.is-design {
+  margin-top: 8px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--surface-sunken);
+}
+
+.chat-context-bar button {
+  padding: 5px 3px;
+  background: transparent;
+  border: 0;
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.chat-context-bar button:hover { text-decoration: underline; }
+.chat-context-bar button:disabled { color: var(--ink-tertiary); cursor: default; }
+.design-intro { text-align: left; width: 100%; overflow-wrap: anywhere; }
+.design-intro strong { font-size: 16px; font-weight: 600; color: var(--ink); }
+.design-intro p { margin: 8px 0 18px; color: var(--ink-secondary); font-size: 13px; }
+
+.scope-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  padding-block: 12px;
+  overflow: auto;
+  max-height: 65vh;
+}
+
+.scope-picker p { margin: 0; color: var(--ink-secondary); }
+.scope-picker .ant-radio-group { display: flex; flex-wrap: wrap; row-gap: 6px; }
+.scope-picker .ant-radio-button-wrapper { flex: auto; text-align: center; padding-inline: 8px; }
+.scope-picker .ant-radio-wrapper { margin-inline-end: 12px; }
+.scope-list {
+  max-height: min(34vh, 300px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.scope-list:empty { display: none; }
+.scope-list button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--canvas);
+  color: var(--ink);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.scope-list button:hover { background: var(--surface-sunken); }
+.scope-list button[aria-selected="true"] { background: var(--selection); }
+.scope-list button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.scope-list button > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.scope-list strong { font-weight: 500; display: block; }
+.scope-list button[aria-selected="true"] strong { font-weight: 600; }
+.scope-list small { font-size: 12px; color: var(--ink-secondary); }
+.scope-empty { color: var(--ink-secondary); padding: 16px; text-align: center; }

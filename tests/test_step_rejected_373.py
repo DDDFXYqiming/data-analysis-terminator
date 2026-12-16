@@ -35,21 +35,22 @@ def test_end_event_checks_rejected_flag():
     """事件处理要读 `details.rejected`，不能只看 isError。"""
     src = _src()
     assert "details?.rejected" in src or "details.rejected" in src
-    # 合并进 failed
-    idx = src.index('event.type === "tool_execution_end"')
-    chunk = src[idx: idx + 1600]
-    assert "isError" in chunk and "rejected" in chunk
-    assert re.search(r"failed\s*=\s*Boolean\(event\.isError\)\s*\|\|", chunk), (
-        "failed 没有把两种失败合起来"
-    )
+    start = src.index('event.type === "tool_execution_end"')
+    chunk = src[start:src.index("const ame =", start)]
+    assert re.search(r"const rejectedNote\s*=[^;]*details\?\.rejected", chunk)
+    failed = re.search(r"const failed\s*=\s*Boolean\(([^;]+)\);", chunk)
+    assert failed, "没有合并 SDK 和业务失败状态"
+    operands = {part.strip() for part in failed.group(1).split("||")}
+    assert {"event.isError", "rejectedNote", "res0?.details?.needsProfile", "res0?.details?.ok === false"} <= operands
+    assert 'stepState: failed ? "failed" : "done"' in chunk
 
 
 def test_rejected_reason_is_surfaced():
     """失败要带上工具给的原因 —— 只说「失败」等于让用户去猜。"""
     src = _src()
-    idx = src.index('event.type === "tool_execution_end"')
-    chunk = src[idx: idx + 2600]
-    assert "stepError" in chunk
+    start = src.index('event.type === "tool_execution_end"')
+    chunk = src[start:src.index("const ame =", start)]
+    assert "...(reason ? { stepError: reason } : {})" in chunk
 
 
 # --------------------------------------------------------------- 拒绝要标

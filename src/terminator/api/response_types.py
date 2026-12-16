@@ -9,7 +9,27 @@ from typing_extensions import NotRequired, TypedDict
 ProfileCreated = TypedDict("ProfileCreated", {"ok": bool, "name": str, "from": str | None})
 
 
+class DatasetVersion(TypedDict):
+    datasetId: str
+    version: int
+    rowCount: int
+    createdAt: str
+    imported: int
+    mode: Literal["initial", "append", "replace"]
+
+
+class DatasetState(TypedDict):
+    datasetId: str
+    version: int
+    rowCount: int
+    createdAt: str | None
+    writable: bool
+    versions: list[DatasetVersion]
+
+
 class SourceCheck(TypedDict):
+    engine: NotRequired[Literal["duckdb", "elasticsearch"]]
+    dataset: NotRequired[DatasetState]
     ok: bool
     profile: str
     index: str
@@ -53,6 +73,7 @@ class ProfilePlanCheck(TypedDict):
     metric_count: int
     chapter_count: int
     section_count: int
+    renderers: list[str]
 
 
 class SemanticField(TypedDict):
@@ -70,7 +91,17 @@ class SemanticField(TypedDict):
     notEmpty: NotRequired[bool]
 
 
+class ProfileEditorContext(TypedDict):
+    """画布就绪后使用的指标定义与字段候选，不含版式、源文件和写入版本。"""
+
+    parts: dict[str, dict[str, Any]]
+    groupFields: list[str]
+    fields: list[SemanticField]
+
+
 class ProfileDetail(TypedDict):
+    dataset: NotRequired[DatasetState]
+    revision: str
     name: str
     parts: dict[str, dict[str, Any] | None]
     raw: dict[str, str]
@@ -120,8 +151,29 @@ class InspectResult(TypedDict):
     fields: list[InspectField]
 
 
+class ArchiveFile(TypedDict):
+    name: str
+    status: Literal["full", "partial", "skipped"]
+    reason: NotRequired[str]
+    rows: NotRequired[int]
+    missing: NotRequired[list[str]]
+    extra: NotRequired[list[str]]
+
+
+class ArchiveSummary(TypedDict):
+    baseline: str
+    entries: int
+    tables: int
+    full: int
+    partial: int
+    skipped: int
+    rows: int
+    files: list[ArchiveFile]
+    updated: NotRequired[int]
+
+
 class DataImported(TypedDict):
-    """把选好字段的 Excel/CSV 真正导进 ES 之后返回的统计。"""
+    dataset: NotRequired[DatasetVersion]
 
     ok: bool
     filename: str
@@ -131,6 +183,8 @@ class DataImported(TypedDict):
     failed: int
     recreated: bool
     conversionIssues: NotRequired[dict[str, Any] | None]
+    fieldsRecognized: NotRequired[list[str]]
+    archive: NotRequired[ArchiveSummary]
 
 
 class LedgerColumn(TypedDict):
@@ -154,6 +208,7 @@ class Ledger(TypedDict):
 
 
 class LedgersResult(TypedDict):
+    revision: str
     profile: str
     count: int
     ledgers: list[Ledger]
@@ -191,6 +246,7 @@ class ChatResponse(TypedDict):
     conversationId: str
     model_fallback: NotRequired[bool]
     requested_model: NotRequired[str | None]
+    trialReceipt: NotRequired[dict[str, str]]
 
 
 class JobArtifact(TypedDict):

@@ -1,76 +1,119 @@
-import { useState, useEffect } from "react";
-import { Button } from "antd";
-import { WarningOutlined, UpOutlined, DownOutlined } from "@ant-design/icons";
+import { CheckCircleOutlined, WarningOutlined } from "@ant-design/icons";
 import type { ReportPreview } from "../types";
 
-/* #84：提示条从两行大横条改为单行细条 + 可收起小胶囊，收起状态 localStorage 记忆 */
-const STORAGE_KEY = "dat.previewNoticeCollapsed";
+function successTime(value?: string | null) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+}
 
-export function MockNotice({ preview, samples, refreshing, onRefresh }: {
+export function MockNotice({ preview, samples, refreshing, mode, error, feedback, stale, lastSuccessAt, onRefresh }: {
   preview: ReportPreview | null;
   samples: boolean;
   refreshing: boolean;
+  mode: "structure" | "real" | "mock" | "fallback";
+  error: string | null;
+  feedback: "idle" | "updated";
+  stale?: boolean;
+  lastSuccessAt?: string | null;
   onRefresh?: () => void;
 }) {
-  const [collapsed, setCollapsed] = useState(() => {
-    try { return localStorage.getItem(STORAGE_KEY) === "1"; } catch { return false; }
-  });
-  const [expandedDetail, setExpandedDetail] = useState(false);
-
-  useEffect(() => {
-    try { localStorage.setItem(STORAGE_KEY, collapsed ? "1" : "0"); } catch { /* ignore */ }
-  }, [collapsed]);
-
-  if (!preview?.mock && !samples) return null;
-
-  const isMockFail = preview?.mock === true;
-  const shortText = isMockFail
-    ? "取数失败，当前显示示例数据"
-    : "示例数据仅供排版，勿用于汇报；取数仅更新预览，不生成报告";
-
-  // 收起态：正文角落小胶囊
-  if (collapsed) {
+  if (feedback === "updated") {
     return (
-      <button
-        className="mock-notice-pill"
-        onClick={() => setCollapsed(false)}
-        title="展开提示"
-      >
-        <WarningOutlined /> 示例预览
-      </button>
+      <span className="mock-notice is-update-ok" role="status">
+        <CheckCircleOutlined className="mock-notice-icon" />
+        <span className="mock-notice-text">已更新</span>
+      </span>
     );
   }
 
-  // 展开态：单行细条
+  if (mode === "mock") {
+    return (
+      <span className="mock-notice is-sample" tabIndex={0}
+        title={error || preview?.mock_reason || "示例数据仅供排版"}>
+        <WarningOutlined className="mock-notice-icon" />
+        <span className="mock-notice-text">{error ? "取数失败 · 当前为示例" : "示例 · 仅供排版"}</span>
+        {onRefresh && (
+          <button className="mock-notice-action" disabled={refreshing} onClick={onRefresh}>
+            {refreshing ? "取数中" : "取真实数据"}
+          </button>
+        )}
+      </span>
+    );
+  }
+
+  if (mode === "fallback") {
+    return (
+      <span className="mock-notice is-fallback" tabIndex={0}
+        title={error || "真实取数未成功，当前显示示例"}>
+        <WarningOutlined className="mock-notice-icon" />
+        <span className="mock-notice-text">取数失败 · 当前为示例</span>
+        {onRefresh && (
+          <button className="mock-notice-action" disabled={refreshing} onClick={onRefresh}>
+            {refreshing ? "取数中" : "重试"}
+          </button>
+        )}
+      </span>
+    );
+  }
+
+  if (mode === "real" && stale) {
+    const successAt = successTime(lastSuccessAt);
+    return (
+      <span className="mock-notice is-error" tabIndex={0}
+        title={[error, "统计配置已变化，结果待更新", successAt && `上次成功 ${successAt}`].filter(Boolean).join(" · ")}>
+        <WarningOutlined className="mock-notice-icon" />
+        <span className="mock-notice-text">
+          {error ? "更新失败 · 待更新" : "待更新"}{successAt ? ` · 上次成功 ${successAt}` : ""}
+        </span>
+        {onRefresh && (
+          <button className="mock-notice-action" disabled={refreshing} onClick={onRefresh}>
+            {refreshing ? "取数中" : "取真实数据"}
+          </button>
+        )}
+      </span>
+    );
+  }
+
+  if (error) {
+    const successAt = successTime(lastSuccessAt);
+    return (
+      <span className="mock-notice is-error" tabIndex={0}
+        title={[error, successAt && `上次成功 ${successAt}`].filter(Boolean).join(" · ")}>
+        <WarningOutlined className="mock-notice-icon" />
+        <span className="mock-notice-text">
+          {mode === "real"
+            ? `更新失败 · 仍显示上次真实结果${successAt ? ` · 上次成功 ${successAt}` : ""}`
+            : "更新失败"}
+        </span>
+        {onRefresh && (
+          <button className="mock-notice-action" disabled={refreshing} onClick={onRefresh}>
+            {refreshing ? "取数中" : "重试"}
+          </button>
+        )}
+      </span>
+    );
+  }
+
+  if (mode === "structure") {
+    return (
+      <span className="mock-notice is-sample" title="当前是版式结构，数据尚未计算">
+        <span className="mock-notice-text">未取数</span>
+        {onRefresh && (
+          <button className="mock-notice-action" disabled={refreshing} onClick={onRefresh}>
+            {refreshing ? "取数中" : "获取真实数据"}
+          </button>
+        )}
+      </span>
+    );
+  }
+
+  if (!samples) return null;
   return (
-    <div className="mock-notice-bar">
+    <span className="mock-notice is-samples" title="局部示例值只用于说明版式">
       <WarningOutlined className="mock-notice-icon" />
-      <span className="mock-notice-text">{shortText}</span>
-      {isMockFail && preview.mock_reason && (
-        <button
-          className="mock-notice-detail-toggle"
-          onClick={() => setExpandedDetail(v => !v)}
-          aria-expanded={expandedDetail}
-        >
-          {expandedDetail ? <UpOutlined /> : <DownOutlined />} 原因
-        </button>
-      )}
-      {onRefresh && (
-        <Button size="small" disabled={refreshing} loading={refreshing} onClick={onRefresh}>
-          取真实数据
-        </Button>
-      )}
-      <button
-        className="mock-notice-collapse"
-        onClick={() => setCollapsed(true)}
-        title="收起提示"
-        aria-label="收起提示"
-      >
-        <UpOutlined />
-      </button>
-      {expandedDetail && isMockFail && preview.mock_reason && (
-        <div className="mock-notice-reason">{preview.mock_reason}</div>
-      )}
-    </div>
+      <span className="mock-notice-text">示例块 · 仅说明用</span>
+    </span>
   );
 }

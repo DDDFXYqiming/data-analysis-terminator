@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from pydantic import AliasChoices, Field
+from dotenv import dotenv_values, set_key
+from pydantic import AliasChoices, Field, ValidationError
 from pydantic_settings import BaseSettings
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -23,6 +27,7 @@ class Settings(BaseSettings):
 
     llm_base_url: str | None = Field(default=None, alias="LLM_BASE_URL")
     llm_model: str = Field(default="mimo-v2.5", alias="LLM_MODEL")
+    pi_chat_model: str | None = Field(default=None, alias="PI_CHAT_MODEL")
     llm_api_key: str | None = Field(default=None, alias="LLM_API_KEY")
     llm_protocol: str = Field(default="openai-chat", alias="LLM_PROTOCOL")
     llm_auth_type: str = Field(default="bearer", alias="LLM_AUTH_TYPE")
@@ -66,62 +71,67 @@ def reload_settings() -> Settings:
     return get_settings()
 
 
-def validate_env_candidate(values: dict[str, object]) -> str | None:
-    import tempfile
-
-    from .settings import _PROJECT_ROOT, _REPO_ROOT
-
-    # 用当前两份 .env 作为底稿：只覆盖 values 里的键，其余保持现状，
-    # 这样「改了 A、B 本来就有问题」这种情形也能被发现。
-    base_lines: list[str] = []
-    for path in (_REPO_ROOT / ".env", _PROJECT_ROOT / ".env"):
-        if path.is_file():
-            base_lines.extend(path.read_text(encoding="utf-8", errors="replace").splitlines())
-
-    pending = {k: v for k, v in values.items()}
-    merged: list[str] = []
-    seen: set[str] = set()
-    for raw in base_lines:
-        line = raw.strip()
-        if line and not line.startswith("#") and "=" in line:
-            key = line.split("=", 1)[0].strip()
-            if key in pending:
-                incoming = pending[key]
-                if isinstance(incoming, dict):
-                    # 脱敏占位 = 不修改，沿用原行
-                    if incoming.get("masked"):
-                        merged.append(raw)
-                        seen.add(key)
-                        continue
-                    incoming = incoming.get("value", "")
-                merged.append(f"{key}={incoming}")
-                seen.add(key)
+def env_changes(values: dict[str, object]) -> dict[str, str]:
+    changes = {}
+    for key, value in values.items():
+        if isinstance(value, dict):
+            if value.get("masked"):
                 continue
-        merged.append(raw)
-    for key, incoming in pending.items():
-        if key in seen:
-            continue
-        if isinstance(incoming, dict):
-            if incoming.get("masked"):
-                continue
-            incoming = incoming.get("value", "")
-        merged.append(f"{key}={incoming}")
+            value = value.get("value")
+        changes[key] = str(value) if value is not None else ""
+    return changes
 
-    handle = tempfile.NamedTemporaryFile(
-        "w", suffix=".env", delete=False, encoding="utf-8"
-    )
-    try:
-        handle.write("\n".join(merged) + "\n")
-        handle.close()
-        Settings(_env_file=handle.name)  # type: ignore[call-arg]
-        return None
-    except Exception as exc:  # noqa: BLE001
-        return str(exc).replace("\n", " ")
-    finally:
-        import os
 
+def _check_destinations(
+    current: Settings, candidate: Settings, changes: dict[str, str], saved: dict[str, str | None],
+) -> None:
+    def endpoint(url: str | None) -> str:
+        return (url or "").strip().rstrip("/")
+
+    for key, effective in (("ES_URL", candidate.es_url), ("LLM_BASE_URL", candidate.llm_base_url)):
+        if key in changes and endpoint(changes[key]) != endpoint(effective):
+            raise ValueError(f"{key} 由进程环境变量覆盖，请先核对启动配置")
+    if "LLM_API_KEY" in changes:
+        if changes["LLM_API_KEY"] != (candidate.llm_api_key or ""):
+            raise ValueError("模型密钥由进程环境变量覆盖，请先核对启动配置")
+        if saved.get("LLM_BASE_URL") and endpoint(saved["LLM_BASE_URL"]) != endpoint(candidate.llm_base_url):
+            raise ValueError("模型地址与项目配置不一致，请先核对生效地址")
+    if endpoint(current.llm_base_url) != endpoint(candidate.llm_base_url) and current.llm_api_key:
+        if not changes.get("LLM_API_KEY", "").strip():
+            raise ValueError("变更模型地址时请同时填写对应的密钥")
+    if endpoint(current.es_url) != endpoint(candidate.es_url) and candidate.es_user and candidate.es_password:
+        raise ValueError("Elasticsearch 已配置账号和密码，请在部署配置中一并修改地址与凭据")
+
+
+@contextmanager
+def staged_env(path: Path, changes: dict[str, str]) -> Iterator[Path]:
+    for value in changes.values():
+        if any(c in value for c in ("\n", "\r", "\0")) or "${" in value:
+            raise ValueError("配置值必须为单行文本，不能包含环境变量引用")
+
+    with TemporaryDirectory(dir=path.parent, prefix=".env.bak.") as private:
+        staged = Path(private) / ".env"
+        if path.exists():
+            staged.write_bytes(path.read_bytes())
+        for key, value in changes.items():
+            set_key(staged, key, value)
+        staged.chmod(0o600)
+        saved = dotenv_values(staged, interpolate=False)
+        if any(saved.get(key) != value for key, value in changes.items()):
+            raise ValueError("配置值无法原样保存，请检查输入")
         try:
-            os.unlink(handle.name)
-        except OSError:
-            pass
+            current = get_settings()
+            candidate = Settings(_env_file=(_REPO_ROOT / ".env", staged))
+        except ValidationError as exc:
+            fields = sorted({str(error["loc"][0]) for error in exc.errors() if error["loc"]})
+            raise ValueError("配置值不合法，请检查 " + "、".join(fields)) from None
+        _check_destinations(current, candidate, changes, saved)
+        yield staged
 
+
+def validate_env_candidate(values: dict[str, object]) -> str | None:
+    try:
+        with staged_env(_PROJECT_ROOT / ".env", env_changes(values)):
+            return None
+    except (OSError, ValueError) as exc:
+        return str(exc)

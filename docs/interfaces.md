@@ -31,6 +31,19 @@
 - `POST /api/reports/run` 返回 `jobId`。用 `GET /api/reports/jobs/{job_id}` 查看 `logs` 和 `outputs`。任务记录随 API 进程退出而丢失。
 - 网页报告的 ES 前置探测只检查 TCP 连接。探测失败会用示例数据生成文件，章节叙事仍可能调用模型。探测通过后，认证、索引或查询错误仍可能导致任务失败。交付前核对任务日志和数据来源。
 - `GET /api/reports/preview` 返回 `mock` 和 `mock_reason`，加 `refresh=true` 可跳过指标缓存。真实预览缺失的块数据保留为空。单指标试跑另有自己的 `mock` 标记。
+- 打开报告时先用 `GET /api/reports/preview?profile=<档案>&structure=true` 读取正文结构，再用 `GET /api/profiles/{name}/editor-context` 读取指标与字段候选。只查看时不用预读台账或模块目录，写入前仍须读取完整配置及版本。
+
+### 查一轮对话和后端日志
+
+API 在 `logs/api.log` 中每个请求写一条结束摘要，响应头 `X-Request-ID` 对应其中 `id`。对话另返回 `X-DAT-Turn-ID`，同一轮的工具、提案和前端回执都写这个轮次标识。搜索时使用结构字段，不粘贴用户原文。
+
+```bash
+grep 'turn_id=0123456789abcdef0123456789abcdef' logs/api.log
+grep 'id=0123456789abcdef0123456789abcdef method=' logs/api.log
+grep 'operation=0123456789abcdef0123456789abcdef' logs/api.log
+```
+
+流式记录分别显示 `status`、`transport`、`business`，并以 `done=true` 判定 `business=success`。`error`、`missing_done`、`client_disconnect` 和 `cancelled` 都不会标成成功。工具记录包含调用 ID、类别、终态和耗时；前端接受、拒绝、撤销、重做、保存回执通过 `chat_receipt` 记录。日志不写查询串值、请求体、提示词、回复正文、工具参数或返回值；候选值、档案内容和操作凭据仍应只留在受控的本机环境。
 
 ## 2. Python SDK
 
@@ -61,7 +74,7 @@ for key, path in outputs.items():
 ## 3. 环境变量
 
 [Settings](../src/terminator/config/settings.py) 按字段取值，优先级从高到低为构造参数、进程环境、项目 `.env`、上级目录 `.env`、代码默认值。
-`PUT /api/settings` 仅接受设置页列出的键。已有密钥时，更换模型地址需同时提交新地址对应的密钥。校验通过后写入项目 `.env`，重载当前 API 进程的设置并重置模型客户端。用 `GET /api/settings` 的 `effective` 核对模型配置。单独运行的监听器需重启。
+`PUT /api/settings` 仅接受设置页列出的键。已有密钥时，更换模型地址需同时提交新地址对应的密钥。若进程变量覆盖了提交的服务地址或密钥，需先在部署端调整。Elasticsearch 已配置账号和密码时，也请在部署端一并更换地址与凭据。校验通过后原子替换项目 `.env`，重载当前 API 进程的设置并重置模型客户端。用 `GET /api/settings` 的 `effective` 核对模型配置。单独运行的监听器需重启。
 
 | 配置项 | 取值与作用范围 |
 |---|---|
@@ -90,11 +103,13 @@ for key, path in outputs.items():
 - [章节叙事](../src/terminator/narrative/builder.py)从 `narrative.yaml` 读取 `prompt_path`。`fields` 填 `ReportData` 顶层属性名，新增指标 ID 不会自动变成同名属性。`extra_narratives` 的 ID 以章 ID 开头，`for_each` 可遍历顶层字典属性。
 - `llm.max_attempts` 默认 3 轮，`llm.retry_payload_variants` 默认每轮 2 种。第一种显式关闭思考，第二种省略模板参数，这项差异仅对 `openai-chat` 生效。`llm.validator` 可指定校验脚本。
 - 提示词为空、模型不可用或重试耗尽时读取 `fallback_path`，读取失败则返回空串。路径相对档案目录。指标自己的提示词和兜底由各模块处理。
-- 网页问答经对话服务转发。API 随请求传入模型 ID 和推理档位。日志可能包含提示词、原始数据和模型回复，分享前先脱敏。
+- 网页问答经对话服务转发。API 随请求传入模型 ID 和推理档位。DAT API 与对话服务的结构化运行日志只记模型、阶段、工具名、标识、耗时和终态，默认不记提示词、原始数据、模型回复或工具参数。分享其他业务日志前仍需先脱敏。
 
 ## 5. 导入、监听与推送
 
-[导入器](../src/terminator/data/importer.py)按 `data.yaml` 的 `identity_fields` 顺序取值并计算摘要作为 `_id`。未指定或有任一键缺失时使用整行内容摘要。批次内相同键按出现次序加后缀。同一文件原样重试可更新同一批记录，修改无主键行的内容可能新增记录。
+[导入器](../src/terminator/data/importer.py)按 `data.yaml` 的 `identity_fields` 顺序取值并计算摘要作为 `_id`。未指定或有任一键缺失时使用整行内容摘要。单文件内相同键按出现次序加后缀。同一文件原样重试可更新同一批记录，修改无主键行的内容可能新增记录。
+
+网页「导入数据」可一次选择一个 ZIP（压缩包最多 256 MiB，解压后合计 512 MiB，最多 1,000 个条目）。子目录内的 XLSX 和 UTF-8 CSV 按路径排序，以首张有效表为基准。列顺序可以不同，中英文列名须先在 `field_aliases` 中关联到同一字段。确认前展开部分对齐和跳过清单：缺列留空，多列丢弃。包内同一完整主键以后行为准，缺键时保留整行摘要和重复后缀。每月追加选「合并更新」，只用完整数据重建。详见[接入规范](integration.md#44-将数据写入档案索引)。
 
 **`--recreate-index` 会整份替换。** 先备份，暂停同一索引的其他写入。重建先写临时索引，零成功或存在拒写行时不替换。已有索引在副本核对完成后才进入替换阶段。若恢复未完成，保留副本并按日志核查，切勿直接重试。`watch` 对每个待导入文件分别执行，需要保留历史数据时请省略该选项。
 

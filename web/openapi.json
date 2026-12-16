@@ -3,7 +3,7 @@
   "info": {
     "title": "Terminator Report API",
     "description": "Profile 驱动的报告生成引擎的 HTTP 薄壳",
-    "version": "1.6.108"
+    "version": "1.6.174"
   },
   "paths": {
     "/api/modules": {
@@ -160,7 +160,7 @@
     "/api/profiles/{name}/import/headers": {
       "post": {
         "summary": "Read Import Headers",
-        "description": "检查不超过 100 MiB 的 Excel 或 UTF-8 CSV 文件，读取表头和前五行样例，返回字段映射和缺列提示。",
+        "description": "预检 Excel / CSV（100 MiB）或按列名合并的 ZIP（256 MiB），返回映射、缺列及跳过清单。",
         "operationId": "read_import_headers_api_profiles__name__import_headers_post",
         "parameters": [
           {
@@ -266,7 +266,7 @@
     "/api/profiles/{name}/import": {
       "post": {
         "summary": "Import Profile Data",
-        "description": "将一个不超过 100 MiB 的 Excel 或 CSV 文件导入档案索引。mapping 仅用于本次导入，recreate 默认为 false。写入前检查索引服务，连接失败返回 503。",
+        "description": "按当前方案导入 Excel、CSV 或 ZIP。本地默认追加，替换也保留以前的版本。",
         "operationId": "import_profile_data_api_profiles__name__import_post",
         "parameters": [
           {
@@ -361,6 +361,64 @@
         }
       }
     },
+    "/api/profiles/{name}/backup": {
+      "get": {
+        "summary": "Export Backup",
+        "description": "导出索引记录为 JSONL，每行含 _id 和 _source。核对同一次查询的总数后才开始下载。",
+        "operationId": "export_backup_api_profiles__name__backup_get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/x-ndjson": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            },
+            "headers": {
+              "X-Backup-Records": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "档案配置无效"
+          },
+          "404": {
+            "description": "档案或索引不存在"
+          },
+          "503": {
+            "description": "无法完整导出备份"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/profiles/{name}/ledgers": {
       "get": {
         "summary": "Get Ledgers",
@@ -434,6 +492,46 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LedgersSaved"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/profiles/{name}/editor-context": {
+      "get": {
+        "summary": "Get Editor Context",
+        "description": "返回工作台的指标与字段候选。正文结构仍来自报告预览接口。",
+        "operationId": "get_editor_context_api_profiles__name__editor_context_get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileEditorContext"
                 }
               }
             }
@@ -901,6 +999,44 @@
         }
       }
     },
+    "/api/chat/receipts": {
+      "post": {
+        "summary": "Record Chat Receipts",
+        "operationId": "record_chat_receipts_api_chat_receipts_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatReceiptBatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatReceiptAccepted"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/chat": {
       "post": {
         "summary": "Chat Completion",
@@ -979,13 +1115,52 @@
         }
       }
     },
+    "/api/chat/queue": {
+      "post": {
+        "summary": "Change Queue",
+        "operationId": "change_queue_api_chat_queue_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatQueue"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "type": "object",
+                  "title": "Response Change Queue Api Chat Queue Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/chat/history": {
       "get": {
         "summary": "Chat History",
-        "description": "按会话回读对话记录（issue #536：刷新页面后前端恢复历史用）。
-
-行形状：{role: user, text, at} / {role: assistant, content, model?, ...meta?, at}。
-会话不存在返回空列表（不报错——首次打开就是没有历史）。",
+        "description": "按会话回读对话记录（issue #536：刷新页面后前端恢复历史用）。\n\n行形状：{role: user, text, at} / {role: assistant, content, model?, ...meta?, at}。\n会话不存在返回空列表（不报错——首次打开就是没有历史）。",
         "operationId": "chat_history_api_chat_history_get",
         "parameters": [
           {
@@ -995,6 +1170,22 @@
             "schema": {
               "type": "string",
               "title": "Conversationid"
+            }
+          },
+          {
+            "name": "profile",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Profile"
             }
           }
         ],
@@ -1027,11 +1218,7 @@
     "/api/reports/preview": {
       "get": {
         "summary": "Report Preview",
-        "description": "返回报告结构和预览块。
-
-structure=true 只读配置，不执行指标。可提供版式示意的块带 sample=true，
-其余未计算的块 data 为空。mock=true 优先，整份响应使用示例数据。
-默认模式返回指标结果或带 mock 标记的回退数据。",
+        "description": "返回报告结构和预览块。\n\nstructure=true 只读配置，不执行指标。可提供版式示意的块带 sample=true，\n其余未计算的块 data 为空。mock=true 优先，整份响应使用示例数据。\n默认模式返回指标结果或带 mock 标记的回退数据。",
         "operationId": "report_preview_api_reports_preview_get",
         "parameters": [
           {
@@ -1606,6 +1793,25 @@ structure=true 只读配置，不执行指标。可提供版式示意的块带 s
         }
       }
     },
+    "/api/reports/history/import-candidates": {
+      "get": {
+        "summary": "List History Import Candidates",
+        "description": "#48：列出允许导入目录下可选的报告目录，替代手填服务器绝对路径。\n\n只扫「允许的导入目录」本身和它下一层子目录 —— 和 `import_history_report`\n的校验同一张允许表（`_import_roots`）。带可识别产物（markdown/html/docx/ledger\n任一子目录）的目录才列出，并标出名字与大致时间，供前端直接选择。",
+        "operationId": "list_history_import_candidates_api_reports_history_import_candidates_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistoryImportCandidatesResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/reports/history/import": {
       "post": {
         "summary": "Import History Report",
@@ -1929,10 +2135,531 @@ structure=true 只读配置，不执行指标。可提供版式示意的块带 s
           }
         }
       }
+    },
+    "/api/operations/review": {
+      "post": {
+        "summary": "Review",
+        "operationId": "review_api_operations_review_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Generate"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ImportRows"
+                  },
+                  {
+                    "$ref": "#/components/schemas/SaveBody"
+                  },
+                  {
+                    "$ref": "#/components/schemas/SaveLedgers"
+                  }
+                ],
+                "title": "Spec",
+                "discriminator": {
+                  "propertyName": "kind",
+                  "mapping": {
+                    "generate": "#/components/schemas/Generate",
+                    "import": "#/components/schemas/ImportRows",
+                    "body": "#/components/schemas/SaveBody",
+                    "ledgers": "#/components/schemas/SaveLedgers"
+                  }
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Review"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/operations/discard-archive": {
+      "post": {
+        "summary": "Discard Archive",
+        "operationId": "discard_archive_api_operations_discard_archive_post",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_discard_archive_api_operations_discard_archive_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/operations/{op}": {
+      "get": {
+        "summary": "Receipt",
+        "operationId": "receipt_api_operations__op__get",
+        "parameters": [
+          {
+            "name": "op",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Op"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/operations/{op}/reject": {
+      "post": {
+        "summary": "Reject",
+        "operationId": "reject_api_operations__op__reject_post",
+        "parameters": [
+          {
+            "name": "op",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Op"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Rejection"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/operations/{op}/confirm": {
+      "post": {
+        "summary": "Confirm",
+        "operationId": "confirm_api_operations__op__confirm_post",
+        "parameters": [
+          {
+            "name": "op",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Op"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_confirm_api_operations__op__confirm_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "AnalysisSetup": {
+        "properties": {
+          "amount_field": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Field"
+          },
+          "amount_label": {
+            "type": "string",
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Amount Label",
+            "default": "合计"
+          },
+          "unit": {
+            "type": "string",
+            "maxLength": 16,
+            "title": "Unit",
+            "default": ""
+          },
+          "distinct_field": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distinct Field"
+          },
+          "distinct_label": {
+            "type": "string",
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Distinct Label",
+            "default": "去重数"
+          },
+          "time_field": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Field"
+          },
+          "group_label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Label"
+          },
+          "timezone": {
+            "type": "string",
+            "pattern": "^(?:UTC|[+-](?:(?:0\\d|1[0-3]):[0-5]\\d|14:00))$",
+            "title": "Timezone",
+            "default": "+08:00"
+          },
+          "filters": {
+            "items": {
+              "$ref": "#/components/schemas/Condition"
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Filters"
+          },
+          "identity_fields": {
+            "items": {
+              "type": "string",
+              "maxLength": 255,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "Identity Fields"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "AnalysisSetup"
+      },
+      "AnalysisSpec": {
+        "properties": {
+          "dataset": {
+            "type": "string",
+            "const": "current",
+            "title": "Dataset",
+            "default": "current"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?:UTC|[+-](?:(?:0\\d|1[0-3]):[0-5]\\d|14:00))$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          },
+          "dimensions": {
+            "items": {
+              "$ref": "#/components/schemas/Dimension"
+            },
+            "type": "array",
+            "maxItems": 6,
+            "title": "Dimensions"
+          },
+          "measures": {
+            "items": {
+              "$ref": "#/components/schemas/Measure"
+            },
+            "type": "array",
+            "maxItems": 24,
+            "minItems": 1,
+            "title": "Measures"
+          },
+          "filters": {
+            "items": {
+              "$ref": "#/components/schemas/Condition"
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Filters"
+          },
+          "period": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Period"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sort": {
+            "items": {
+              "$ref": "#/components/schemas/Sort"
+            },
+            "type": "array",
+            "maxItems": 12,
+            "title": "Sort"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "measures"
+        ],
+        "title": "AnalysisSpec"
+      },
+      "ArchiveFile": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "full",
+              "partial",
+              "skipped"
+            ],
+            "title": "Status"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "rows": {
+            "type": "integer",
+            "title": "Rows"
+          },
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing"
+          },
+          "extra": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Extra"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "status"
+        ],
+        "title": "ArchiveFile"
+      },
+      "ArchiveSummary": {
+        "properties": {
+          "baseline": {
+            "type": "string",
+            "title": "Baseline"
+          },
+          "entries": {
+            "type": "integer",
+            "title": "Entries"
+          },
+          "tables": {
+            "type": "integer",
+            "title": "Tables"
+          },
+          "full": {
+            "type": "integer",
+            "title": "Full"
+          },
+          "partial": {
+            "type": "integer",
+            "title": "Partial"
+          },
+          "skipped": {
+            "type": "integer",
+            "title": "Skipped"
+          },
+          "rows": {
+            "type": "integer",
+            "title": "Rows"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/ArchiveFile"
+            },
+            "type": "array",
+            "title": "Files"
+          },
+          "updated": {
+            "type": "integer",
+            "title": "Updated"
+          }
+        },
+        "type": "object",
+        "required": [
+          "baseline",
+          "entries",
+          "tables",
+          "full",
+          "partial",
+          "skipped",
+          "rows",
+          "files"
+        ],
+        "title": "ArchiveSummary"
+      },
       "BlockDataModel": {
         "properties": {
           "id": {
@@ -1997,10 +2724,55 @@ structure=true 只读配置，不执行指标。可提供版式示意的块带 s
         "title": "BlockModel",
         "description": "一个渲染块。`type` 决定前端用哪个组件画。"
       },
+      "Body_confirm_api_operations__op__confirm_post": {
+        "properties": {
+          "proof": {
+            "type": "string",
+            "title": "Proof"
+          },
+          "request": {
+            "type": "string",
+            "title": "Request"
+          },
+          "file": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "binary",
+                "contentMediaType": "application/octet-stream"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "proof",
+          "request"
+        ],
+        "title": "Body_confirm_api_operations__op__confirm_post"
+      },
+      "Body_discard_archive_api_operations_discard_archive_post": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "title": "Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "title": "Body_discard_archive_api_operations_discard_archive_post"
+      },
       "Body_import_profile_data_api_profiles__name__import_post": {
         "properties": {
           "file": {
             "type": "string",
+            "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "File"
           },
@@ -2026,6 +2798,7 @@ structure=true 只读配置，不执行指标。可提供版式示意的块带 s
         "properties": {
           "file": {
             "type": "string",
+            "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "File"
           }
@@ -2040,6 +2813,7 @@ structure=true 只读配置，不执行指标。可提供版式示意的块带 s
         "properties": {
           "file": {
             "type": "string",
+            "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "File"
           }
@@ -2094,6 +2868,190 @@ structure=true 只读配置，不执行指标。可提供版式示意的块带 s
         ],
         "title": "ChapterModel",
         "description": "一章节，含若干小节。"
+      },
+      "ChatQueue": {
+        "properties": {
+          "conversationId": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Conversationid"
+          },
+          "controlId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Controlid"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "steer",
+              "followUp",
+              "clear"
+            ],
+            "title": "Action"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Text",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "conversationId",
+          "controlId",
+          "action"
+        ],
+        "title": "ChatQueue"
+      },
+      "ChatReceiptAccepted": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "accepted": {
+            "type": "integer",
+            "title": "Accepted"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "accepted"
+        ],
+        "title": "ChatReceiptAccepted"
+      },
+      "ChatReceiptBatch": {
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/ChatReceiptEvent"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Events"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "events"
+        ],
+        "title": "ChatReceiptBatch"
+      },
+      "ChatReceiptEvent": {
+        "properties": {
+          "event": {
+            "type": "string",
+            "enum": [
+              "turn_finished",
+              "proposal_received",
+              "proposal_blocked",
+              "proposal_pending",
+              "proposal_accepted",
+              "proposal_rejected",
+              "proposal_no_change",
+              "proposal_undone",
+              "proposal_redone",
+              "proposal_saved",
+              "proposal_expired"
+            ],
+            "title": "Event"
+          },
+          "requestId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Requestid"
+          },
+          "turnId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Turnid"
+          },
+          "proposalId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.:-]{1,120}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposalid"
+          },
+          "stepId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.:-]{1,120}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stepid"
+          },
+          "draftId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.:-]{1,120}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draftid"
+          },
+          "saveRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Saverequestid"
+          },
+          "operationId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operationid"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z_]{1,48}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "event",
+          "requestId",
+          "turnId"
+        ],
+        "title": "ChatReceiptEvent"
       },
       "ChatRequest": {
         "properties": {
@@ -2194,6 +3152,13 @@ structure=true 只读配置，不执行指标。可提供版式示意的块带 s
               }
             ],
             "title": "Requested Model"
+          },
+          "trialReceipt": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Trialreceipt"
           }
         },
         "type": "object",
@@ -2205,6 +3170,77 @@ structure=true 只读配置，不执行指标。可提供版式示意的块带 s
           "conversationId"
         ],
         "title": "ChatResponse"
+      },
+      "Condition": {
+        "properties": {
+          "field": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Field"
+          },
+          "op": {
+            "type": "string",
+            "enum": [
+              "eq",
+              "ne",
+              "in",
+              "gt",
+              "gte",
+              "lt",
+              "lte",
+              "is_null",
+              "not_null"
+            ],
+            "title": "Op"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "boolean"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "field",
+          "op"
+        ],
+        "title": "Condition"
       },
       "ConnectionTest": {
         "properties": {
@@ -2240,6 +3276,9 @@ structure=true 只读配置，不执行指标。可提供版式示意的块带 s
       },
       "DataImported": {
         "properties": {
+          "dataset": {
+            "$ref": "#/components/schemas/DatasetVersion"
+          },
           "ok": {
             "type": "boolean",
             "title": "Ok"
@@ -2279,6 +3318,16 @@ structure=true 只读配置，不执行指标。可提供版式示意的块带 s
               }
             ],
             "title": "Conversionissues"
+          },
+          "fieldsRecognized": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Fieldsrecognized"
+          },
+          "archive": {
+            "$ref": "#/components/schemas/ArchiveSummary"
           }
         },
         "type": "object",
@@ -2291,8 +3340,151 @@ structure=true 只读配置，不执行指标。可提供版式示意的块带 s
           "failed",
           "recreated"
         ],
-        "title": "DataImported",
-        "description": "把选好字段的 Excel/CSV 真正导进 ES 之后返回的统计。"
+        "title": "DataImported"
+      },
+      "DatasetState": {
+        "properties": {
+          "datasetId": {
+            "type": "string",
+            "title": "Datasetid"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "rowCount": {
+            "type": "integer",
+            "title": "Rowcount"
+          },
+          "createdAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Createdat"
+          },
+          "writable": {
+            "type": "boolean",
+            "title": "Writable"
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetVersion"
+            },
+            "type": "array",
+            "title": "Versions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "datasetId",
+          "version",
+          "rowCount",
+          "createdAt",
+          "writable",
+          "versions"
+        ],
+        "title": "DatasetState"
+      },
+      "DatasetVersion": {
+        "properties": {
+          "datasetId": {
+            "type": "string",
+            "title": "Datasetid"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "rowCount": {
+            "type": "integer",
+            "title": "Rowcount"
+          },
+          "createdAt": {
+            "type": "string",
+            "title": "Createdat"
+          },
+          "imported": {
+            "type": "integer",
+            "title": "Imported"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "initial",
+              "append",
+              "replace"
+            ],
+            "title": "Mode"
+          }
+        },
+        "type": "object",
+        "required": [
+          "datasetId",
+          "version",
+          "rowCount",
+          "createdAt",
+          "imported",
+          "mode"
+        ],
+        "title": "DatasetVersion"
+      },
+      "Dimension": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z_0-9]{0,62}$",
+            "title": "Key"
+          },
+          "field": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Field"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "grain": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "day",
+                  "week",
+                  "month",
+                  "quarter",
+                  "year"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grain"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key",
+          "field"
+        ],
+        "title": "Dimension"
       },
       "FieldImpact": {
         "properties": {
@@ -2481,6 +3673,40 @@ structure=true 只读配置，不执行指标。可提供版式示意的块带 s
         "type": "object",
         "title": "FindingsModel",
         "description": "小节顶部的速览信息，由标题和指标条目组成。"
+      },
+      "Generate": {
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Requestid"
+          },
+          "profile": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Profile"
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Revision"
+          },
+          "kind": {
+            "type": "string",
+            "const": "generate",
+            "title": "Kind"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "requestId",
+          "profile",
+          "revision",
+          "kind"
+        ],
+        "title": "Generate"
       },
       "GroupFieldRequest": {
         "properties": {
@@ -2682,6 +3908,79 @@ structure=true 只读配置，不执行指标。可提供版式示意的块带 s
         ],
         "title": "HistoryFilesResponse"
       },
+      "HistoryImportCandidateModel": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "formats": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Formats"
+          },
+          "generated_at": {
+            "type": "string",
+            "title": "Generated At"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "name",
+          "formats",
+          "generated_at",
+          "title",
+          "profile"
+        ],
+        "title": "HistoryImportCandidateModel",
+        "description": "#48：允许导入目录下可选的一份报告目录，前端直接选，不手填绝对路径。"
+      },
+      "HistoryImportCandidatesResponse": {
+        "properties": {
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/HistoryImportCandidateModel"
+            },
+            "type": "array",
+            "title": "Candidates"
+          },
+          "roots": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Roots"
+          }
+        },
+        "type": "object",
+        "required": [
+          "candidates",
+          "roots"
+        ],
+        "title": "HistoryImportCandidatesResponse"
+      },
       "HistoryImportRequest": {
         "properties": {
           "source": {
@@ -2716,6 +4015,78 @@ structure=true 只读配置，不执行指标。可提供版式示意的块带 s
         ],
         "title": "HistoryImportRequest",
         "description": "将允许的来源目录复制到报告目录，按 on_conflict 处理重名。"
+      },
+      "ImportRows": {
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Requestid"
+          },
+          "profile": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Profile"
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Revision"
+          },
+          "kind": {
+            "type": "string",
+            "const": "import",
+            "title": "Kind"
+          },
+          "filename": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Filename"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Sha256"
+          },
+          "recreate": {
+            "type": "boolean",
+            "title": "Recreate"
+          },
+          "mapping": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Mapping"
+          },
+          "archiveToken": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{48}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archivetoken"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "requestId",
+          "profile",
+          "revision",
+          "kind",
+          "filename",
+          "sha256",
+          "recreate",
+          "mapping"
+        ],
+        "title": "ImportRows"
       },
       "InspectField": {
         "properties": {
@@ -2944,6 +4315,10 @@ structure=true 只读配置，不执行指标。可提供版式示意的块带 s
       },
       "LedgersResult": {
         "properties": {
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          },
           "profile": {
             "type": "string",
             "title": "Profile"
@@ -2962,6 +4337,7 @@ structure=true 只读配置，不执行指标。可提供版式示意的块带 s
         },
         "type": "object",
         "required": [
+          "revision",
           "profile",
           "count",
           "ledgers"
@@ -2993,6 +4369,71 @@ structure=true 只读配置，不执行指标。可提供版式示意的块带 s
           "count"
         ],
         "title": "LedgersSaved"
+      },
+      "Measure": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z_0-9]{0,62}$",
+            "title": "Key"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "op": {
+            "type": "string",
+            "enum": [
+              "count",
+              "sum",
+              "avg",
+              "distinct"
+            ],
+            "title": "Op"
+          },
+          "field": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field"
+          },
+          "precision": {
+            "type": "integer",
+            "maximum": 10.0,
+            "minimum": 0.0,
+            "title": "Precision",
+            "default": 2
+          },
+          "unit": {
+            "type": "string",
+            "maxLength": 40,
+            "title": "Unit",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key",
+          "op"
+        ],
+        "title": "Measure"
       },
       "MetricCreateRequest": {
         "properties": {
@@ -3043,6 +4484,16 @@ structure=true 只读配置，不执行指标。可提供版式示意的块带 s
             },
             "type": "object",
             "title": "Params"
+          },
+          "analysis": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnalysisSpec"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -3238,10 +4689,7 @@ structure=true 只读配置，不执行指标。可提供版式示意的块带 s
           "key"
         ],
         "title": "ModuleParam",
-        "description": "一个 module 参数。
-
-`type` / `desc` / `required` 来自 `PARAM_SCHEMA`；具体 module 可能带
-额外键（比如 `options`、`itemType`），所以放行附加字段。"
+        "description": "一个 module 参数。\n\n`type` / `desc` / `required` 来自 `PARAM_SCHEMA`；具体 module 可能带\n额外键（比如 `options`、`itemType`），所以放行附加字段。"
       },
       "ModuleSchemaModel": {
         "properties": {
@@ -3262,6 +4710,16 @@ structure=true 只读配置，不执行指标。可提供版式示意的块带 s
             },
             "type": "array",
             "title": "Output Fields"
+          },
+          "execution": {
+            "type": "string",
+            "enum": [
+              "portable",
+              "derived",
+              "elasticsearch"
+            ],
+            "title": "Execution",
+            "default": "elasticsearch"
           },
           "output_shape": {
             "type": "string",
@@ -3289,10 +4747,7 @@ structure=true 只读配置，不执行指标。可提供版式示意的块带 s
           "upstream_inputs"
         ],
         "title": "ModuleSchemaModel",
-        "description": "`/api/modules` 里的一条。
-
-`output_fields` 是模块产出的字段名，前端拿它判断「这个指标能出什么」——
-空的模块确实存在（`date_range` 就没有），所以不能设 required。"
+        "description": "`/api/modules` 里的一条。\n\n`output_fields` 是模块产出的字段名，前端拿它判断「这个指标能出什么」——\n空的模块确实存在（`date_range` 就没有），所以不能设 required。"
       },
       "ModulesResponse": {
         "properties": {
@@ -3310,6 +4765,44 @@ structure=true 只读配置，不执行指标。可提供版式示意的块带 s
         ],
         "title": "ModulesResponse",
         "description": "/api/modules 的响应。"
+      },
+      "Period": {
+        "properties": {
+          "field": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Field"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start"
+          },
+          "end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "field"
+        ],
+        "title": "Period"
       },
       "PlanFinding": {
         "properties": {
@@ -3495,6 +4988,31 @@ structure=true 只读配置，不执行指标。可提供版式示意的块带 s
             ],
             "title": "Fields"
           },
+          "engine": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "duckdb",
+                  "elasticsearch"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engine"
+          },
+          "analysis": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnalysisSetup"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "group_field": {
             "anyOf": [
               {
@@ -3592,6 +5110,13 @@ structure=true 只读配置，不执行指标。可提供版式示意的块带 s
       },
       "ProfileDetail": {
         "properties": {
+          "dataset": {
+            "$ref": "#/components/schemas/DatasetState"
+          },
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          },
           "name": {
             "type": "string",
             "title": "Name"
@@ -3656,12 +5181,47 @@ structure=true 只读配置，不执行指标。可提供版式示意的块带 s
         },
         "type": "object",
         "required": [
+          "revision",
           "name",
           "parts",
           "raw",
           "files"
         ],
         "title": "ProfileDetail"
+      },
+      "ProfileEditorContext": {
+        "properties": {
+          "parts": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "object",
+            "title": "Parts"
+          },
+          "groupFields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Groupfields"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticField"
+            },
+            "type": "array",
+            "title": "Fields"
+          }
+        },
+        "type": "object",
+        "required": [
+          "parts",
+          "groupFields",
+          "fields"
+        ],
+        "title": "ProfileEditorContext",
+        "description": "画布就绪后使用的指标定义与字段候选，不含版式、源文件和写入版本。"
       },
       "ProfileMetaModel": {
         "properties": {
@@ -3739,6 +5299,13 @@ structure=true 只读配置，不执行指标。可提供版式示意的块带 s
           "section_count": {
             "type": "integer",
             "title": "Section Count"
+          },
+          "renderers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Renderers"
           }
         },
         "type": "object",
@@ -3753,7 +5320,8 @@ structure=true 只读配置，不执行指标。可提供版式示意的块带 s
           "sections",
           "metric_count",
           "chapter_count",
-          "section_count"
+          "section_count",
+          "renderers"
         ],
         "title": "ProfilePlanCheck"
       },
@@ -3831,6 +5399,90 @@ structure=true 只读配置，不执行指标。可提供版式示意的块带 s
         ],
         "title": "ProfilesResponse",
         "description": "/api/profiles 的响应。"
+      },
+      "Receipt": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "requestId": {
+            "type": "string",
+            "title": "Requestid"
+          },
+          "profile": {
+            "type": "string",
+            "title": "Profile"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "generate",
+              "import",
+              "body",
+              "ledgers"
+            ],
+            "title": "Kind"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "review",
+              "running",
+              "done",
+              "failed",
+              "rejected",
+              "expired",
+              "changed",
+              "unknown"
+            ],
+            "title": "Status"
+          },
+          "expiresAt": {
+            "type": "number",
+            "title": "Expiresat"
+          },
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "requestId",
+          "profile",
+          "kind",
+          "status",
+          "expiresAt",
+          "revision"
+        ],
+        "title": "Receipt"
+      },
+      "Rejection": {
+        "properties": {
+          "proof": {
+            "type": "string",
+            "title": "Proof"
+          }
+        },
+        "type": "object",
+        "required": [
+          "proof"
+        ],
+        "title": "Rejection"
       },
       "ReportArtifactModel": {
         "properties": {
@@ -4045,10 +5697,7 @@ structure=true 只读配置，不执行指标。可提供版式示意的块带 s
           "outputs"
         ],
         "title": "ReportLatestResponse",
-        "description": "/api/reports/latest 的响应。
-
-只返回打开预览需要的公开字段。日志、进度、磁盘路径、配置快照
-都留在任务表里，不给前端，也不出现在 OpenAPI。"
+        "description": "/api/reports/latest 的响应。\n\n只返回打开预览需要的公开字段。日志、进度、磁盘路径、配置快照\n都留在任务表里，不给前端，也不出现在 OpenAPI。"
       },
       "ReportPreviewResponse": {
         "properties": {
@@ -4071,6 +5720,27 @@ structure=true 只读配置，不执行指标。可提供版式示意的块带 s
             ],
             "title": "Mock Reason"
           },
+          "dataset": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatasetState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sourceRevision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sourcerevision"
+          },
           "title": {
             "type": "string",
             "title": "Title",
@@ -4091,6 +5761,13 @@ structure=true 只读配置，不执行指标。可提供版式示意的块带 s
               }
             ]
           },
+          "columnNotes": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Columnnotes"
+          },
           "chapters": {
             "items": {
               "$ref": "#/components/schemas/ChapterModel"
@@ -4105,11 +5782,7 @@ structure=true 只读配置，不执行指标。可提供版式示意的块带 s
           "mock"
         ],
         "title": "ReportPreviewResponse",
-        "description": "/api/reports/preview 的响应。
-
-`mock` 是这份响应的诚信标记：为 true 时页面显示的是示例数据，
-不是真实分析结果。`mock_reason` 说明为什么降级 —— 后端把异常
-压成一句人话，前端直接显示，不自己猜。"
+        "description": "/api/reports/preview 的响应。\n\n`mock` 是这份响应的诚信标记：为 true 时页面显示的是示例数据，\n不是真实分析结果。`mock_reason` 说明为什么降级 —— 后端把异常\n压成一句人话，前端直接显示，不自己猜。"
       },
       "ReportRunRequest": {
         "properties": {
@@ -4157,6 +5830,183 @@ structure=true 只读配置，不执行指标。可提供版式示意的块带 s
         ],
         "title": "ReportRunResponse",
         "description": "后台任务已受理。使用 jobId 查询生成进度和产物。"
+      },
+      "Review": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "requestId": {
+            "type": "string",
+            "title": "Requestid"
+          },
+          "profile": {
+            "type": "string",
+            "title": "Profile"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "generate",
+              "import",
+              "body",
+              "ledgers"
+            ],
+            "title": "Kind"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "review",
+              "running",
+              "done",
+              "failed",
+              "rejected",
+              "expired",
+              "changed",
+              "unknown"
+            ],
+            "title": "Status"
+          },
+          "expiresAt": {
+            "type": "number",
+            "title": "Expiresat"
+          },
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
+          },
+          "proof": {
+            "type": "string",
+            "title": "Proof"
+          },
+          "impact": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Impact"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "requestId",
+          "profile",
+          "kind",
+          "status",
+          "expiresAt",
+          "revision",
+          "proof",
+          "impact"
+        ],
+        "title": "Review"
+      },
+      "SaveBody": {
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Requestid"
+          },
+          "profile": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Profile"
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Revision"
+          },
+          "kind": {
+            "type": "string",
+            "const": "body",
+            "title": "Kind"
+          },
+          "parts": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "propertyNames": {
+              "enum": [
+                "report",
+                "render"
+              ]
+            },
+            "type": "object",
+            "minProperties": 1,
+            "title": "Parts"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "requestId",
+          "profile",
+          "revision",
+          "kind",
+          "parts"
+        ],
+        "title": "SaveBody"
+      },
+      "SaveLedgers": {
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Requestid"
+          },
+          "profile": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Profile"
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Revision"
+          },
+          "kind": {
+            "type": "string",
+            "const": "ledgers",
+            "title": "Kind"
+          },
+          "ledgers": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "object",
+            "title": "Ledgers"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "requestId",
+          "profile",
+          "revision",
+          "kind",
+          "ledgers"
+        ],
+        "title": "SaveLedgers"
       },
       "SectionModel": {
         "properties": {
@@ -4354,15 +6204,45 @@ structure=true 只读配置，不执行指标。可提供版式示意的块带 s
               }
             ],
             "title": "Llm Api Key"
+          },
+          "ES_URL": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Es Url"
+          },
+          "ES_INDEX": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Es Index"
+          },
+          "ES_VERIFY_CERTS": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Es Verify Certs"
           }
         },
         "additionalProperties": true,
         "type": "object",
         "title": "SettingsEffectiveModel",
-        "description": "**进程内实际生效**的模型配置。
-
-与磁盘上的 `.env` 对照着看：设置页显示新值、而这里是旧值时，
-就说明保存了但还没生效。`LLM_API_KEY` 只回长度，不回原值。"
+        "description": "**进程内实际生效**的模型配置。\n\n与磁盘上的 `.env` 对照着看：设置页显示新值、而这里是旧值时，\n就说明保存了但还没生效。`LLM_API_KEY` 只回长度，不回原值。"
       },
       "SettingsGroupModel": {
         "properties": {
@@ -4512,8 +6392,43 @@ structure=true 只读配置，不执行指标。可提供版式示意的块带 s
         ],
         "title": "SheetPreview"
       },
+      "Sort": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z_0-9]{0,62}$",
+            "title": "Key"
+          },
+          "order": {
+            "type": "string",
+            "enum": [
+              "asc",
+              "desc"
+            ],
+            "title": "Order",
+            "default": "asc"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "title": "Sort"
+      },
       "SourceCheck": {
         "properties": {
+          "engine": {
+            "type": "string",
+            "enum": [
+              "duckdb",
+              "elasticsearch"
+            ],
+            "title": "Engine"
+          },
+          "dataset": {
+            "$ref": "#/components/schemas/DatasetState"
+          },
           "ok": {
             "type": "boolean",
             "title": "Ok"

@@ -11,13 +11,17 @@ from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 from typing import Any
 
-from terminator.analysis.metrics._registry import metric_module
+from terminator.analysis.metrics._registry import get_metric_modules, metric_module
 from terminator.config.settings import Settings
+from terminator.analysis.portable.runtime import execution_kind, local_support
+from terminator.data.source import local
 
 _FIELD_TYPE_RULES: dict[tuple[str, str], str] = {
     ("date_histogram", "field"): "datetime",
     ("date_histogram_nested", "field"): "datetime",
     ("date_range", "field"): "datetime",
+    ("trend_stats", "field"): "datetime",
+    ("period_decomposition", "time_field"): "datetime",
     ("terms_distribution", "field"): "not_datetime",
     ("classified_distribution", "field"): "not_datetime",
 }
@@ -53,7 +57,7 @@ _TYPE_HINTS: dict[str, dict[str, Any]] = {
     "base_filter": {"type": "object", "desc": "额外 ES 过滤条件"},
     "anomaly_flag": {"type": "string", "desc": "异常标记字段值"},
     "top3_share_pct": {"type": "number", "desc": "前三占比阈值"},
-    "chart_type": {"type": "enum", "options": ["line", "bar", "pie", "area"], "default": "bar", "desc": "图表类型"},
+    "chart_type": {"type": "enum", "options": ["line", "bar", "pie", "area", "stack", "heat", "line_anomaly"], "default": "bar", "desc": "图表类型"},
     "sub_name": {"type": "string", "desc": "子聚合名称"},
     "sub_agg": {"type": "object", "desc": "子聚合配置"},
     "sub_agg_name": {"type": "string", "desc": "子聚合结果键"},
@@ -260,6 +264,8 @@ _DYNAMIC_OUTPUT_MODULES = frozenset({
 
 
 def get_output_fields(name: str) -> list[str] | None:
+    if name == "aggregate":
+        return ["id", "items", "total", "groups", "complete", "approximate", "sampleCounts"]
     fields = _OUTPUT_FIELDS.get(name)
     if fields is None:
         return None
@@ -268,7 +274,7 @@ def get_output_fields(name: str) -> list[str] | None:
 
 def output_shape(name: str) -> str:
     """`declared` / `dynamic` / `undeclared` —— 前端据此决定怎么标。"""
-    if name in _DYNAMIC_OUTPUT_MODULES:
+    if name == "aggregate" or name in _DYNAMIC_OUTPUT_MODULES:
         return "dynamic"
     if name in _OUTPUT_FIELDS:
         return "declared"
@@ -330,6 +336,7 @@ def module_schema(name: str) -> dict[str, Any] | None:
     return {
         "name": name,
         "params": params,
+        "execution": execution_kind(name, inst),
         "output_fields": get_output_fields(name) or [],
         "output_shape": output_shape(name),
         "requires_llm": metric_uses_llm({"module": name}),
@@ -339,9 +346,7 @@ def module_schema(name: str) -> dict[str, Any] | None:
 
 def module_catalog() -> list[dict[str, Any]]:
     """返回所有已注册 module 的 schema 清单。"""
-    from terminator.analysis.metrics import _registry
-
-    names = sorted(_registry._discover_modules().keys())
+    names = sorted(get_metric_modules())
     out = []
     for name in names:
         schema = module_schema(name)
@@ -362,6 +367,9 @@ class PreviewPlan:
     def require_complete(self) -> None:
         if self.missing:
             raise ValueError("试跑缺少上游指标: " + ", ".join(self.missing))
+        if local(self.data):
+            for item in self.metrics:
+                local_support(item["module"], item.get("inputs"), metric_module(item["module"]))
 
 
 def preview_plan(
@@ -405,8 +413,6 @@ def preview_plan(
         if item is None:
             plan.missing.append(mid)
             continue
-        if metric_uses_llm(item):
-            plan.llm_ids.add(mid)
         inputs = item.get("inputs", {})
         if not isinstance(inputs, dict) or any(
             not isinstance(value, str) or not value.strip()
@@ -419,7 +425,9 @@ def preview_plan(
             if not facts or (facts in saved and saved[facts].get("module") != "topic_facts"):
                 raise ValueError("高频场景试跑需要绑定主题事实指标")
             inputs = {"facts": facts}
-            item = {**item, "inputs": inputs}
+            item = {**item, "inputs": inputs, "meaning_prompt": ""}
+        if metric_uses_llm(item):
+            plan.llm_ids.add(mid)
         plan.metrics.append(item)
         graph.add(mid, *inputs.values())
         pending.extend(inputs.values())
@@ -438,6 +446,7 @@ def run_metric_preview(
     allow_llm: bool = False,
     plan: PreviewPlan | None = None,
     settings: Settings | None = None,
+    snapshot=None,
 ) -> dict[str, Any]:
     """仅执行已核对的目标及其依赖。直接调用也必须显式放行模型。"""
     from terminator.agent_core import TerminatorAgent
@@ -451,14 +460,14 @@ def run_metric_preview(
 
     agent = TerminatorAgent(settings)
     ctx = agent._build_context(None, None, plan.data)  # noqa: SLF001
-    ctx.update(
-        es=agent.es, data_profile=plan.data, profile_path=str(plan.path),
-        es_index=plan.data.get("es_index") or ctx.get("es_index") or agent.settings.es_index,
-    )
+    es = None if local(plan.data) else agent.es
+    ctx.update(es=es, data_profile=plan.data, profile_path=str(plan.path), snapshot=snapshot)
+    if es is not None:
+        ctx["es_index"] = plan.data.get("es_index") or ctx.get("es_index") or agent.settings.es_index
     target = plan.metrics[0]
     mid = target["id"]
     ctx["preview_metric_id"] = mid
-    if not target.get("inputs"):
+    if not local(plan.data) and not target.get("inputs") and not hasattr(metric_module(target["module"]), "build_analysis"):
         definition = MetricDefinition(
             id=mid, module=target["module"], inputs={},
             params={k: v for k, v in target.items() if k not in ("id", "module", "inputs")},
@@ -471,7 +480,7 @@ def run_metric_preview(
     with preview_inference(approved) as warnings:
         if approved and not agent.llm.is_available:
             return {"id": mid, "_error": "模型未配置，请检查服务设置后重试"}
-        result = execute_metrics(agent.es, (mid,), plan.metrics, ctx, skip_llm=not approved)[mid]
+        result = execute_metrics(es, (mid,), plan.metrics, ctx, skip_llm=not approved)[mid]
         if warnings:
             return {**result, "_error": "、".join(dict.fromkeys(warnings))}
         return result
@@ -500,7 +509,7 @@ def es_reachable(cfg: dict[str, Any], timeout: float = 0.6) -> bool:
         return False
 
 
-def analyze_profile(profile_path: str, *, skip_llm: bool = False) -> dict[str, Any]:
+def analyze_profile(profile_path: str, *, skip_llm: bool = False, snapshot=None) -> dict[str, Any]:
     """跑完整指标分析，返回 metric_id -> 归一化结果。ES 不通会抛异常。
 
     `skip_llm=True` 给 `/api/reports/preview` 用：调模型的指标同步等回话，
@@ -510,5 +519,6 @@ def analyze_profile(profile_path: str, *, skip_llm: bool = False) -> dict[str, A
     from terminator.agent_core import TerminatorAgent
 
     agent = TerminatorAgent()
+    agent.snapshot = snapshot
     report_data = agent.analyze(profile_path=profile_path, skip_llm=skip_llm)
     return dict(getattr(report_data, "metric_results", {}) or {})

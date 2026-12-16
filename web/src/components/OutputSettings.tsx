@@ -13,6 +13,7 @@ import {
 } from "antd";
 import { DeleteOutlined, PlusOutlined, SettingOutlined } from "@ant-design/icons";
 import { fetchProfile, saveProfile } from "../api";
+import { HintIcon } from "./HintIcon";
 import "./OutputSettings.css";
 
 const formats = { markdown: "Markdown", html: "HTML", docx: "DOCX" };
@@ -42,6 +43,19 @@ type Report = {
 };
 type Render = { theme?: { primary_color?: string; font_family?: string }; docx?: Docx };
 type Draft = { report: Report; render: Render };
+
+function withFormat(draft: Draft, kind: Format): Draft {
+  const outputs = draft.report.outputs ?? {};
+  const all = kinds.flatMap(k => outputs[k] ?? []);
+  let n = 1;
+  const name = () => `report${n === 1 ? "" : "_" + n}.${extensions[kind]}`;
+  while (all.some(f => f.key === `${kind}_${n}` || f.filename.toLowerCase() === name())) n++;
+  const file = { key: `${kind}_${n}`, chapter: null, filename: name() };
+  return {
+    ...draft,
+    report: { ...draft.report, outputs: { ...outputs, [kind]: [...(outputs[kind] ?? []), file] } },
+  };
+}
 
 function readParts(parts: Record<string, unknown>): Draft {
   if (!parts.report || typeof parts.report !== "object") throw Error("找不到报告配置");
@@ -251,6 +265,8 @@ export default function OutputSettings({
   const [open, setOpen] = useState(false);
   const [original, setOriginal] = useState<Draft>();
   const [draft, setDraft] = useState<Draft>();
+  const [advanced, setAdvanced] = useState(false);
+  const [docxOpen, setDocxOpen] = useState(false);
   const [kind, setKind] = useState<Format>("markdown");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -260,13 +276,16 @@ export default function OutputSettings({
   const invalid = draft && problem(draft, original);
   const show = async () => {
     setError("");
+    setAdvanced(false);
+    setDocxOpen(false);
     setOriginal(undefined);
     setDraft(undefined);
     setOpen(true);
     try {
       const parts = readParts((await fetchProfile(profile)).parts);
       setOriginal(parts);
-      setDraft(parts);
+      const configured = kinds.some(k => parts.report.outputs?.[k]?.length);
+      setDraft(configured ? parts : withFormat(withFormat(parts, "markdown"), "html"));
     } catch (e) {
       setError(String(e));
     }
@@ -293,21 +312,10 @@ export default function OutputSettings({
       });
   };
   const add = () => {
-    if (!draft) return;
-    const all = kinds.flatMap((k) => draft.report.outputs?.[k] ?? []);
-    let n = 1;
-    while (
-      all.some(
-        (f) =>
-          f.key === `${kind}_${n}` ||
-          f.filename.toLowerCase() === `report_${n}.${extensions[kind]}`,
-      )
-    )
-      n++;
-    updateFiles([
-      ...files,
-      { key: `${kind}_${n}`, chapter: null, filename: `report_${n}.${extensions[kind]}` },
-    ]);
+    if (draft) {
+      if (kind === "docx" && !files.length) setDocxOpen(false);
+      setDraft(withFormat(draft, kind));
+    }
   };
   const save = async () => {
     if (!draft || !original || invalid || saving) return;
@@ -348,20 +356,70 @@ export default function OutputSettings({
         title="正文输出设置"
         open={open}
         width={750}
-        okText="保存设置"
-        cancelText="取消"
-        onOk={save}
-        confirmLoading={saving}
-        okButtonProps={{ disabled: !dirty || !!invalid }}
+        /* #37：footer 自绘 —— 「保存设置」灰着时把原因摆出来，别让用户猜 */
+        footer={() => (
+          <div className="output-modal-footer">
+            {!saving && (invalid || !dirty) && (
+              <span className="output-save-reason" role="status">
+                {invalid || "没有改动，改完任意一项后「保存设置」才可用"}
+              </span>
+            )}
+            <div className="output-modal-actions">
+              <Button onClick={() => !saving && setOpen(false)}>取消</Button>
+              <Button
+                type="primary"
+                onClick={save}
+                loading={saving}
+                disabled={!dirty || !!invalid}
+              >
+                保存设置
+              </Button>
+            </div>
+          </div>
+        )}
         onCancel={() => !saving && setOpen(false)}
         destroyOnHidden
       >
         <div className="output-settings">
-          <p>各格式共用正文结构、指标和叙事。保存后重新运行报告，才能预览新成品。</p>
+          {draft && <>
+            <p className="output-steps">
+              {advanced ? "选格式 → 添加文件 → 保存设置" : "选择报告用途，自动生成完整报告并命名。保存后，下次运行生效。"}
+              <HintIcon text="已有的分章文件、文件名和排版保持不变。需要修改时，展开高级设置。" placement="bottom" />
+            </p>
+            {!advanced && (
+              <div className="output-quick">
+                {([["html", "网页浏览", "适合直接查看图表"], ["docx", "Word 文档", "适合编辑与打印"],
+                  ["markdown", "文字底稿", "保留报告结构，必需"]] as const).map(([k, label, hint]) => {
+                  const list = draft.report.outputs?.[k] ?? [];
+                  const custom = list.length > 1 || !!list[0]?.chapter;
+                  return (
+                    <Checkbox key={k} checked={!!list.length} disabled={saving || custom || (k === "markdown" && !!list.length)}
+                      onChange={e => {
+                        if (!e.target.checked) {
+                          setDraft({ ...draft, report: { ...draft.report, outputs: { ...draft.report.outputs, [k]: [] } } });
+                          return;
+                        }
+                        if (k === "docx") setDocxOpen(false);
+                        const saved = original?.report.outputs?.[k];
+                        if (saved?.length) {
+                          setDraft({ ...draft, report: { ...draft.report, outputs: { ...draft.report.outputs, [k]: saved } } });
+                        } else setDraft(withFormat(draft, k));
+                      }}>
+                      <strong>{label}</strong>
+                      <span>{custom ? "已分章配置，请在高级设置调整" : hint}</span>
+                    </Checkbox>
+                  );
+                })}
+              </div>
+            )}
+            <Button size="small" type="link" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>
+              {advanced ? "收起高级设置" : "高级设置 · 分章、文件名与样式"}
+            </Button>
+          </>}
           {error && <Alert type="error" message={error} />}
           {invalid && <Alert type="warning" message={invalid} />}
           {!draft && !error && <Spin />}
-          {draft && (
+          {draft && advanced && (
             <>
               <Tabs
                 activeKey={kind}
@@ -377,7 +435,17 @@ export default function OutputSettings({
                   添加文件
                 </Button>
               </div>
-              {files.length === 0 && <p>尚未启用 {formats[kind]}，添加文件即可生成。</p>}
+              {files.length === 0 && kind !== "docx" && <p>尚未启用 {formats[kind]}，添加文件即可生成。</p>}
+              {files.length === 0 && kind === "docx" && (
+                <div className="output-word-empty">
+                  <strong>当前不生成 Word 文件</strong>
+                  <span>
+                    {(draft.render.docx?.template || draft.render.docx?.page || draft.render.docx?.fonts)
+                      ? "已有排版配置仍保留，添加 Word 文件后会继续使用。"
+                      : "添加 Word 文件后再设置纸张、边距、字体和表格样式。"}
+                  </span>
+                </div>
+              )}
               {files.map((file, i) => {
                 const patch = (change: Partial<Output>) =>
                   updateFiles(files.map((f, j) => (i === j ? { ...f, ...change } : f)));
@@ -465,8 +533,19 @@ export default function OutputSettings({
                   </div>
                 </>
               )}
-              {kind === "docx" && (
-                <WordOptions
+              {kind === "docx" && files.length > 0 && <>
+                <div className="output-word-summary">
+                  <div>
+                    <strong>排版摘要</strong>
+                    <span>
+                      {(draft.render.docx?.page?.size ?? "A4")} · 页边距 {(draft.render.docx?.page?.margin_cm ?? [2.5, 2.5, 2.5, 2]).join(" / ")} cm · 正文 {draft.render.docx?.fonts?.body?.asiatype ?? "宋体"} {draft.render.docx?.fonts?.body?.size ?? 10.5} 磅
+                    </span>
+                  </div>
+                  <Button size="small" type="link" aria-expanded={docxOpen} onClick={() => setDocxOpen(!docxOpen)}>
+                    {docxOpen ? "收起排版设置" : "展开排版设置"}
+                  </Button>
+                </div>
+                {docxOpen && <WordOptions
                   value={draft.render.docx ?? {}}
                   change={(patch) =>
                     setDraft({
@@ -474,9 +553,51 @@ export default function OutputSettings({
                       render: { ...draft.render, docx: { ...draft.render.docx, ...patch } },
                     })
                   }
-                />
-              )}
+                />}
+              </>}
             </>
+          )}
+          {/*
+           * #38：保存前先看清这份设置会产出哪些文件。
+           *
+           * 原来只能保存 → 重新运行 → 打开产物预览，三步之后才知道文件名对不对、
+           * 章的归属对不对。这里提前：三种格式各自的文件清单一次列全，空的那格
+           * 明确写「不产出」，而不是让用户以为已经配好了。
+           */}
+          {draft && (
+            <div className="output-manifest">
+              <div className="output-manifest-head">
+                <strong>保存后会产出这些文件</strong>
+                <span>运行报告时按这份清单生成，改完记得「保存设置」</span>
+              </div>
+              <ul>
+                {kinds.map((k) => {
+                  const list = draft.report.outputs?.[k] ?? [];
+                  return (
+                    <li key={k} className={list.length ? "" : "is-empty"}>
+                      <span className="output-manifest-format">{formats[k]}</span>
+                      {list.length === 0 ? (
+                        <span className="output-manifest-none">不产出</span>
+                      ) : (
+                        <span className="output-manifest-files">
+                          {list.map((f, i) => {
+                            const chapter = f.chapter
+                              ? (draft.report.chapters ?? []).find((c) => c.id === f.chapter)?.title || f.chapter
+                              : "全文";
+                            return (
+                              <span key={i} className="output-manifest-file">
+                                <code>{f.filename}</code>
+                                <em>{chapter}</em>
+                              </span>
+                            );
+                          })}
+                        </span>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
           )}
         </div>
       </Modal>

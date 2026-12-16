@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useMemo, useState } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { Button, Empty, Input, Modal, Select, Spin, Tag, message } from "antd";
 import {
   DeleteOutlined,
@@ -6,19 +6,31 @@ import {
   UndoOutlined,
   PlayCircleOutlined,
 } from "@ant-design/icons";
-import { fetchLedgers, saveLedgers, dryRunLedgers } from "../api";
+import { confirmAction } from "../operations";
+import { traceEvent, type ChatTrace } from "../chat/telemetry";
+import { fetchLedgers, fetchOpeningLedgers, dryRunLedgers } from "../api";
 import type { LedgersResult, Ledger, LedgerSheet, LedgerColumn } from "../api";
 import { HintIcon } from "./HintIcon";
+import { metricOptions as metricSelectOptions } from "../metricLabels";
+import { COLUMN_KEY_LABELS, columnLabelFor } from "../ledgerLabels";
 
 import LedgerFields, { createFieldLoader } from "./LedgerFields";
 import { ArrowDownOutlined, ArrowUpOutlined } from "@ant-design/icons";
+
+export type LedgerDraftSnapshot = {
+  profile: string;
+  status: "loading" | "ready" | "invalid";
+  revision?: string;
+  dirty?: boolean;
+  text?: string;
+};
 
 function ledgerConfig(drafts: Ledger[]): Record<string, unknown> {
   const entries = new Map<string, unknown>();
   for (const ledger of drafts) {
     const key = ledger.key.trim();
-    if (!key) throw new Error("台账键名不能为空");
-    if (entries.has(key)) throw new Error(`台账键名「${key}」重复`);
+    if (!key) throw new Error("台账名不能为空");
+    if (entries.has(key)) throw new Error(`台账名「${key}」重复`);
     for (const sheet of ledger.sheets) {
       if (!sheet.rows.trim()) throw new Error(`请为「${sheet.sheetName || key}」选择取数来源`);
       if (!sheet.columns.some(c => c.key.trim())) throw new Error(`请为「${sheet.sheetName || key}」至少选择一列`);
@@ -36,7 +48,8 @@ function ledgerConfig(drafts: Ledger[]): Record<string, unknown> {
           .map((column) => ({
             ...column.options,
             key: column.key.trim(),
-            label: column.label.trim() || column.key.trim(),
+            // #29：没填显示名称时用中文默认名（数量 / 占比(%)…），不要回退成 count 这种键名
+            label: column.label.trim() || columnLabelFor(column.key),
           })),
       })),
     });
@@ -93,7 +106,104 @@ function ledgerFromConfig(key: string, config: Record<string, unknown>): Ledger 
   };
 }
 
+/**
+ * #31：一张工作表「长什么样」的就地预览。
+ *
+ * 试跑结果里每张表用 `ledger` + `sheetName` 定位 —— 与卡片上正在编辑的那一行对应。
+ * 表头用**显示名**（用户配的就是它），不拿原始字段名糊上去：预览的意义是提前看见导出长什么样。
+ * 没有试跑结果时给一句「还没试跑」，不编数据。
+ */
+function SheetPreviewTable({
+  ledger,
+  sheet,
+  dryResult,
+  stale,
+}: {
+  ledger: Ledger;
+  sheet: LedgerSheet;
+  dryResult: Awaited<ReturnType<typeof dryRunLedgers>> | null;
+  /** 试跑之后又改过配置：结果还留着，但要说明它不是这一版的 */
+  stale?: boolean;
+}) {
+  if (!dryResult) {
+    return (
+      <div className="sheet-preview-empty">
+        点「看这张表长什么样」，按当前列定义取一次数，看看导出后的样子。
+      </div>
+    );
+  }
+  const mine = dryResult.sheets.find(
+    (sh) => sh.ledger === ledger.key && (sh.sheetName ?? "") === (sheet.sheetName ?? ""),
+  );
+  if (!mine) {
+    return <div className="sheet-preview-empty">试跑结果里没有这张表（可能刚重命名，再点一次）。</div>;
+  }
+  if (mine.error) {
+    return <div className="sheet-preview-error">这张表取不到数：{mine.error}</div>;
+  }
+  /* 表头改成显示名：没填显示名的那一列退回原字段名，并提示缺显示名 */
+  const labels = (mine.header ?? []).map((h, i) => {
+    const col = sheet.columns.find((c) => c.key === h) ?? sheet.columns[i];
+    const label = String(col?.label ?? "").trim();
+    return label || h;
+  });
+  const unnamed = (mine.header ?? []).filter((h, i) => {
+    const col = sheet.columns.find((c) => c.key === h) ?? sheet.columns[i];
+    /* #29：已知键（count→数量）保存时会自动补中文名，不算「没填显示名」 */
+    const key = String(col?.key ?? "").trim();
+    return !String(col?.label ?? "").trim() && columnLabelFor(key) === key;
+  });
+  return (
+    <div className="sheet-preview">
+      <div className="sheet-preview-head">
+        <span>
+          导出预览 · 前 {mine.rows?.length ?? 0} 行
+          {typeof mine.totalRows === "number" && ` · 共 ${mine.totalRows} 行`}
+        </span>
+        {mine.mock && <Tag color="warning">示例数据</Tag>}
+        {stale && <Tag>配置已改，点上面的按钮重新取一次</Tag>}
+      </div>
+      {mine.mock && mine.mockReason && (
+        <div className="sheet-preview-note">{mine.mockReason}</div>
+      )}
+      <table className="sheet-preview-table">
+        <thead>
+          <tr>
+            {labels.map((h, j) => (
+              <th key={j}>{h}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {(mine.rows ?? []).map((row, r) => (
+            <tr key={r}>
+              {row.map((cell, c) => (
+                <td key={c}>{String(cell ?? "")}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {unnamed.length > 0 && (
+        <div className="sheet-preview-note">
+          这些列还没填显示名，导出时会直接用字段名：{unnamed.join("、")}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SheetSummary({ sheet, index }: { sheet: LedgerSheet; index: number }) {
+  return (
+    <div className="ledger-sheet-summary">
+      <strong>{sheet.sheetName || `工作表 ${index + 1}`}</strong>
+      <span>{sheet.columns.filter(c => c.key).map(c => c.label || columnLabelFor(c.key)).join("、") || "暂无列"}</span>
+    </div>
+  );
+}
+
 export default function Ledgers({
+  manual,
   onDraftState,
   saveRef,
   profile,
@@ -101,25 +211,41 @@ export default function Ledgers({
   definitions,
   proposal,
   onProposalDone,
+  snapshotRef,
 }: {
+  manual: boolean;
   onDraftState: (state: { dirty: boolean; saving: boolean }) => void;
   saveRef: React.Ref<() => Promise<boolean>>;
   profile: string;
   definitions: Record<string, Record<string, unknown>>;
   /** 当前 profile 的指标清单，用于「指标」下拉（与 Inspector 同源） */
-  metrics?: { id: string; module?: string }[];
+  metrics?: { id: string; module?: string; title?: string; field?: string }[];
   proposal?: {
     ledgerKey: string;
     config: Record<string, unknown>;
     isNew: boolean;
     summary: string;
+    baseText?: string;
+    baseRevision?: string;
+    stepId?: string;
+    trace?: ChatTrace;
+    draftId?: string;
   } | null;
   /** 建议处理完（应用或丢弃）后通知外层清掉，避免重复提示 */
   onProposalDone?: () => void;
+  snapshotRef: React.MutableRefObject<LedgerDraftSnapshot>;
 }) {
+  const activeProfile = useRef(profile);
+  activeProfile.current = profile;
+  const appliedProposal = useRef<{ proposalId: string; stepId?: string; trace?: ChatTrace; draftId: string } | undefined>(undefined);
+  useEffect(() => {
+    activeProfile.current = profile;
+    return () => { activeProfile.current = ""; };
+  }, [profile]);
   const [data, setData] = useState<LedgersResult | null>(null);
   const [drafts, setDrafts] = useState<Ledger[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [saving, setSaving] = useState(false);
   /** 试跑结果—— 按台账配置真取一次数，回前几行 */
   const [dryResult, setDryResult] = useState<Awaited<ReturnType<typeof dryRunLedgers>> | null>(null);
@@ -127,11 +253,31 @@ export default function Ledgers({
   const [dirty, setDirty] = useState(false);
   const loadFields = useMemo(() => createFieldLoader(profile, definitions), [profile, definitions]);
   const [testedDraft, setTestedDraft] = useState<Ledger[]>();
+  /** #28：台账名默认自动生成，只有点「改名」才展开输入框 */
+  const [renaming, setRenaming] = useState<number | null>(null);
+  const snapshot = useMemo<LedgerDraftSnapshot>(() => {
+    if (loading || (!data && !loadFailed)) return { profile, status: "loading" };
+    if (!data) return { profile, status: "invalid" };
+    try {
+      const text = JSON.stringify(ledgerConfig(drafts));
+      return { profile, status: "ready", revision: data.revision, dirty, text };
+    } catch {
+      return { profile, status: "invalid", revision: data.revision, dirty };
+    }
+  }, [profile, data, drafts, dirty, loading, loadFailed]);
+
+  useEffect(() => {
+    snapshotRef.current = snapshot;
+  }, [snapshot, snapshotRef]);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    fetchLedgers(profile)
+    setLoadFailed(false);
+    if (snapshotRef.current.profile === profile) {
+      snapshotRef.current = { profile, status: "loading" };
+    }
+    fetchOpeningLedgers(profile)
       .then((r) => {
         if (cancelled) return;
         setData(r);
@@ -142,6 +288,7 @@ export default function Ledgers({
         if (cancelled) return;
         setData(null);
         setDrafts([]);
+        setLoadFailed(true);
         message.error(`加载台账失败：${e.message}`);
       })
       .finally(() => {
@@ -149,13 +296,14 @@ export default function Ledgers({
       });
     return () => {
       cancelled = true;
+      if (snapshotRef.current.profile === profile) {
+        snapshotRef.current = { profile, status: "loading" };
+      }
     };
   }, [profile]);
 
-  const metricOptions = useMemo(
-    () => metrics.map((m) => ({ value: m.id, label: m.module ? `${m.id} · ${m.module}` : m.id })),
-    [metrics]
-  );
+  /* #25：台账的「选指标」原来也是 `id · module` 拼接，和属性面板同一处毛病 */
+  const metricOptions = useMemo(() => metricSelectOptions(metrics), [metrics]);
 
   /** 改一个台账的某个字段。只碰这一层，别的台账不动。 */
   const patchLedger = (li: number, patch: Partial<Ledger>) => {
@@ -199,6 +347,21 @@ export default function Ledgers({
     const taken = new Set(drafts.map((d) => d.key));
     setDrafts((prev) => [...prev, blankLedger(taken)]);
     setDirty(true);
+  };
+
+  /** #28：改名提交：不许空、不许重名 */
+  const commitRename = (li: number, raw: string) => {
+    const clean = raw.trim();
+    if (!clean || clean === drafts[li]?.key.trim()) {
+      setRenaming(null);
+      return;
+    }
+    if (drafts.some((d, i) => i !== li && d.key.trim() === clean)) {
+      message.error(`台账名「${clean}」重复`);
+      return;
+    }
+    patchLedger(li, { key: clean });
+    setRenaming(null);
   };
 
   const removeLedger = (li: number) => {
@@ -249,12 +412,28 @@ export default function Ledgers({
   };
 
   const removeSheet = (li: number, si: number) => {
-    setDrafts((prev) =>
-      prev.map((l, i) =>
-        i === li ? { ...l, sheets: l.sheets.filter((_, j) => j !== si) } : l
-      )
-    );
-    setDirty(true);
+    const target = drafts[li];
+    const sheet = target?.sheets[si];
+    if (!target || !sheet) return;
+    const ledgerName = target.key.trim() || "（未命名）";
+    const sheetName = sheet.sheetName.trim() || `Sheet${si + 1}`;
+    const cols = sheet.columns.length;
+    const only = target.sheets.length <= 1;
+    Modal.confirm({
+      title: `删除工作表「${sheetName}」？`,
+      content: `会删除台账「${ledgerName}」里的这张工作表（${sheetName}），含 ${cols} 列定义。` + (only ? " 这是该台账唯一的工作表。" : ""),
+      okText: "删除",
+      okButtonProps: { danger: true },
+      cancelText: "取消",
+      onOk: () => {
+        setDrafts((prev) =>
+          prev.map((l, i) =>
+            i === li ? { ...l, sheets: l.sheets.filter((_, j) => j !== si) } : l
+          )
+        );
+        setDirty(true);
+      },
+    });
   };
 
   const addColumn = (li: number, si: number) => {
@@ -289,9 +468,22 @@ export default function Ledgers({
     setDirty(true);
   };
 
+  const incoming = proposal && ledgerFromConfig(proposal.ledgerKey, proposal.config);
+  let proposalStale = false;
+  if (proposal?.baseText != null) {
+    try {
+      proposalStale = !data || JSON.stringify(ledgerConfig(drafts)) !== proposal.baseText
+        || proposal.baseRevision !== data.revision;
+    } catch {
+      proposalStale = true;
+    }
+  }
   const applyProposal = () => {
-    if (!proposal) return;
-    const incoming = ledgerFromConfig(proposal.ledgerKey, proposal.config);
+    if (!proposal || !incoming) return;
+    if (proposalStale) {
+      message.warning("台账草稿或保存版本已经变化，这份建议已失效。请拒绝后重新让 AI 生成。");
+      return;
+    }
     setDrafts((prev) => {
       const at = prev.findIndex((d) => d.key.trim() === proposal.ledgerKey.trim());
       if (at < 0) return [...prev, incoming];
@@ -300,6 +492,9 @@ export default function Ledgers({
       return next;
     });
     setDirty(true);
+    const proposalId = proposal.stepId || `ledger-${proposal.ledgerKey}-${Date.now().toString(36)}`;
+    traceEvent({ trace: proposal.trace, event: "proposal_accepted", proposalId, stepId: proposal.stepId, draftId: proposal.draftId });
+    appliedProposal.current = { proposalId, stepId: proposal.stepId, trace: proposal.trace, draftId: proposal.draftId || proposal.trace?.turnId || proposalId };
     onProposalDone?.();
     message.success(
       proposal.isNew
@@ -308,7 +503,17 @@ export default function Ledgers({
     );
   };
 
-  const dismissProposal = () => onProposalDone?.();
+  const dismissProposal = () => {
+    if (proposal) {
+      traceEvent({
+        trace: proposal.trace, event: "proposal_rejected",
+        proposalId: proposal.stepId || `ledger-${proposal.ledgerKey}-${Date.now().toString(36)}`,
+        stepId: proposal.stepId, draftId: proposal.draftId || proposal.trace?.turnId,
+      });
+    }
+    appliedProposal.current = undefined;
+    onProposalDone?.();
+  };
 
   useEffect(() => {
     onDraftState({ dirty, saving });
@@ -324,6 +529,14 @@ export default function Ledgers({
   });
 
   const reset = () => {
+    if (appliedProposal.current) {
+      const applied = appliedProposal.current;
+      traceEvent({
+        trace: applied.trace, event: "proposal_expired", proposalId: applied.proposalId,
+        stepId: applied.stepId, draftId: applied.draftId,
+      });
+      appliedProposal.current = undefined;
+    }
     setDrafts(data?.ledgers ?? []);
     setDirty(false);
   };
@@ -333,7 +546,21 @@ export default function Ledgers({
     try {
       const config = ledgerConfig(drafts);
       setSaving(true);
-      const r = await saveLedgers(profile, config);
+      if (!data) return false;
+      let operationId = "";
+      const r = await confirmAction({
+        profile, kind: "ledgers", revision: data.revision,
+        ledgers: config as Record<string, Record<string, unknown>>,
+      }, () => activeProfile.current === profile, undefined, id => { operationId = id; });
+      if (!r) return false;
+      if (appliedProposal.current) {
+        const applied = appliedProposal.current;
+        traceEvent({
+          trace: applied.trace, event: "proposal_saved", proposalId: applied.proposalId,
+          stepId: applied.stepId, draftId: applied.draftId, operationId,
+        });
+        appliedProposal.current = undefined;
+      }
       const fresh = await fetchLedgers(profile);
       setData(fresh);
       setDrafts(fresh.ledgers);
@@ -388,30 +615,28 @@ export default function Ledgers({
         <div className="ledger-proposal">
           <div className="ledger-proposal-head">
             <strong>
-              AI 建议{proposal.isNew ? "新增" : "修改"}台账「{proposal.ledgerKey}」
+              AI 建议{proposal.isNew ? "新增" : "修改"}台账{(!proposal.isNew || manual) && `「${proposal.ledgerKey}」`}
             </strong>
             <span className="ledger-proposal-sub">
-              应用到草稿后，仍需点「保存」才写入磁盘
+              应用到草稿后，点「全部保存」才写入档案
             </span>
           </div>
           <div className="ledger-proposal-body">
-            {proposal.config.sheets ? (
-              <span>
-                {Array.isArray(proposal.config.sheets)
-                  ? `${(proposal.config.sheets as unknown[]).length} 张工作表`
-                  : ""}
-                {proposal.config.metric ? ` · 指标 ${String(proposal.config.metric)}` : ""}
-              </span>
-            ) : (
-              <span>{proposal.summary}</span>
-            )}
+            {incoming?.sheets.length ? incoming.sheets.map((sheet, index) => (
+              <SheetSummary key={index} sheet={sheet} index={index} />
+            )) : <span>{proposal.summary}</span>}
           </div>
+          {proposalStale ? (
+            <div role="alert" className="ledger-proposal-sub">
+              台账草稿或保存版本已经变化，这份建议不能应用。请拒绝后按当前草稿重新生成。
+            </div>
+          ) : null}
           <div className="ledger-proposal-actions">
-            <Button size="small" type="primary" onClick={applyProposal}>
+            <Button size="small" type="primary" onClick={applyProposal} disabled={proposalStale}>
               应用到草稿
             </Button>
             <Button size="small" onClick={dismissProposal}>
-              忽略
+              拒绝
             </Button>
           </div>
         </div>
@@ -420,17 +645,17 @@ export default function Ledgers({
         <div className="ledgers-title-group">
           <h2>台账（XLSX）</h2>
           {/* #70：草稿保存态用标题旁的小字，和正文/数据结构标题旁同一套 */}
-          <span
+          {(manual || dirty) && <span
             className={"draft-state" + (dirty ? " is-dirty" : "")}
             role="status"
             aria-live="polite"
             title={dirty ? "草稿有未保存的改动，按 Ctrl+S 保存" : "草稿已保存"}
           >
             {dirty ? "未保存" : "已保存"}
-          </span>
+          </span>}
         </div>
         <p className="ledgers-sub">
-          {profile} · {drafts.length} 个台账
+          {manual && `${profile} · `}{drafts.length} 个台账
           <HintIcon
             text={
               <>
@@ -440,17 +665,17 @@ export default function Ledgers({
           />
         </p>
         <div className="ledgers-actions">
-          <Button size="small" icon={<PlusOutlined />} onClick={addLedger}>
+          {manual && <Button size="small" icon={<PlusOutlined />} onClick={addLedger}>
             新增台账
-          </Button>
-          <Button
+          </Button>}
+          {(manual || dirty) && <Button
             size="small"
             icon={<UndoOutlined />}
             danger onClick={confirmReset}
             disabled={!dirty || saving}
           >
             放弃未保存改动
-          </Button>
+          </Button>}
           <Button
             size="small"
             icon={<PlayCircleOutlined />}
@@ -458,7 +683,7 @@ export default function Ledgers({
             loading={drying}
             disabled={drafts.length === 0}
           >
-            试跑看前 5 行
+            预览整份台账
           </Button>
         </div>
       </header>
@@ -472,7 +697,7 @@ export default function Ledgers({
         <section className="dry-run-result">
           <div className="dry-run-head">
             <span>
-              试跑结果 · 每个工作表前 {dryResult.limit} 行
+              整份台账预览 · 每张工作表前 {dryResult.limit} 行
             </span>
             <Button size="small" type="text" onClick={() => setDryResult(null)}>
               收起
@@ -525,7 +750,18 @@ export default function Ledgers({
         </section>
       )}
 
-      {drafts.length === 0 ? (
+      {!manual ? (
+        drafts.length ? <div className="ledger-overview">
+          {drafts.map((ledger, i) => (
+            <section key={i}>
+              <h3>{ledger.sheets.length === 1 ? `台账 ${i + 1}` : ledger.key || "未命名台账"}</h3>
+              {ledger.sheets.map((sheet, j) => (
+                <SheetSummary key={j} sheet={sheet} index={j} />
+              ))}
+            </section>
+          ))}
+        </div> : <Empty description="尚无台账，可在 AI 对话中提出制表需求。" />
+      ) : drafts.length === 0 ? (
         <Empty
           description={
             <span>
@@ -545,15 +781,39 @@ export default function Ledgers({
       ) : (
         <div className="ledgers-list">
           {drafts.map((l, li) => (
-            <section key={li} className="ledger-card">
+            <section key={li} className="ledger-card" aria-label={`台账 ${l.key.trim() || `第 ${li + 1} 个`}`}>
               <div className="ledger-head">
-                <Input
-                  size="small"
-                  className="ledger-key-input"
-                  value={l.key}
-                  onChange={(e) => patchLedger(li, { key: e.target.value })}
-                  placeholder="台账键名"
-                />
+                <span className="ledger-level" aria-hidden="true">台账</span>
+                {/* #28：台账名是配置里的内部标识，自动生成就行；不再摆一个输入框让用户填。
+                    需要改名时用右边的「改名」按钮。 */}
+                {renaming === li ? (
+                  <Input
+                    size="small"
+                    autoFocus
+                    className="ledger-key-input"
+                    defaultValue={l.key}
+                    aria-label="台账名"
+                    onBlur={(e) => commitRename(li, e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") commitRename(li, (e.target as HTMLInputElement).value);
+                      else if (e.key === "Escape") setRenaming(null);
+                    }}
+                  />
+                ) : (
+                  <>
+                    <span className="ledger-key-label" title="台账名只在本档案的配置里用，用来区分不同台账；Excel 里的工作表名由下面的「工作表名」决定">
+                      {l.key}
+                    </span>
+                    <Button
+                      size="small"
+                      type="text"
+                      aria-label="改台账名"
+                      onClick={() => setRenaming(li)}
+                    >
+                      改名
+                    </Button>
+                  </>
+                )}
                 <Select
                   size="small"
                   className="ledger-metric-select"
@@ -562,7 +822,10 @@ export default function Ledgers({
                   options={metricOptions}
                   placeholder="选指标"
                   showSearch
-                  optionFilterProp="label"
+                  optionFilterProp="search"
+                  optionRender={(option) => (
+                    <div title={String(option.data.title ?? "")}>{option.data.label}</div>
+                  )}
                   style={{ minWidth: 180 }}
                 />
                 <span className="ledger-sheet-count">{l.sheets.length} 个工作表</span>
@@ -570,36 +833,47 @@ export default function Ledgers({
                   size="small"
                   danger
                   type="text"
+                  className="ledger-icon-btn"
                   icon={<DeleteOutlined />}
+                  aria-label={`删除台账 ${l.key.trim() || "（未命名）"}`}
+                  title={`删除台账 ${l.key.trim() || "（未命名）"}`}
                   onClick={() => removeLedger(li)}
                 />
               </div>
 
-              {l.sheets.map((s, si) => (
-                <div key={si} className="ledger-sheet">
+              {l.sheets.map((s, si) => {
+                const sheetNo = l.sheets.length === 1 ? "工作表" : `工作表 ${si + 1}/${l.sheets.length}`;
+                return (
+                <div key={si} className="ledger-sheet" role="group" aria-label={`${sheetNo}：${s.sheetName.trim() || `Sheet${si + 1}`}`}>
                   <div className="ledger-sheet-head">
+                    <span className="ledger-level" aria-hidden="true">{sheetNo}</span>
                     <Input
                       size="small"
                       className="ledger-sheet-name-input"
                       value={s.sheetName}
+                      aria-label={`${sheetNo} 工作表名`}
                       onChange={(e) => patchSheet(li, si, { sheetName: e.target.value })}
                       placeholder="工作表名"
                     />
                     <span className="ledger-rows">
-                      取{" "}
+                      数据来源{" "}
                       <Input
                         size="small"
                         style={{ width: 110 }}
                         value={s.rows}
                         onChange={(e) => patchSheet(li, si, { rows: e.target.value })}
-                        placeholder="数据组，如 items"
+                        placeholder="如 items"
+                        title="取指标结果里的哪一段：选了指标后，点下面的「选择指标字段」会列出来，点一下就能选"
                       />
                     </span>
                     <Button
                       size="small"
                       type="text"
                       danger
+                      className="ledger-icon-btn"
                       icon={<DeleteOutlined />}
+                      aria-label={`删除工作表 ${s.sheetName.trim() || `Sheet${si + 1}`}`}
+                      title={`删除工作表 ${s.sheetName.trim() || `Sheet${si + 1}`}`}
                       onClick={() => removeSheet(li, si)}
                     />
                   </div>
@@ -614,7 +888,12 @@ export default function Ledgers({
                       patch={(changes) => patchSheet(li, si, changes)}
                     />
                   )}
-                  <table className="ledger-cols">
+                  <div className="ledger-cols-head">
+                    <span className="ledger-level" aria-hidden="true">列定义</span>
+                    <span className="ledger-cols-count">{s.columns.length} 列</span>
+                    <span className="ledger-cols-hint">字段键从上方勾选自动填；改显示名称只影响表头</span>
+                  </div>
+                  <table className="ledger-cols" aria-label={`列定义（${s.columns.length} 列）`}>
                     <thead>
                       <tr>
                         <th>对应字段</th>
@@ -633,6 +912,7 @@ export default function Ledgers({
                               value={c.key}
                               onChange={(e) => patchColumn(li, si, ci, { key: e.target.value })}
                               placeholder="如 count"
+                              title="指标结果里的字段键名；从上面勾选会自动填"
                             />
                           </td>
                           <td>
@@ -640,7 +920,7 @@ export default function Ledgers({
                               size="small"
                               value={c.label}
                               onChange={(e) => patchColumn(li, si, ci, { label: e.target.value })}
-                              placeholder="如 借阅量"
+                              placeholder={COLUMN_KEY_LABELS[c.key.trim()] ? `默认 ${COLUMN_KEY_LABELS[c.key.trim()]}` : "如 借阅量"}
                             />
                           </td>
                           <td className="ledger-move">
@@ -659,7 +939,10 @@ export default function Ledgers({
                               size="small"
                               type="text"
                               danger
+                              className="ledger-icon-btn"
                               icon={<DeleteOutlined />}
+                              aria-label={`删除列 ${c.label.trim() || c.key.trim() || "（未命名）"}`}
+                              title={`删除列 ${c.label.trim() || c.key.trim() || "（未命名）"}`}
                               onClick={() => removeColumn(li, si, ci)}
                             />
                           </td>
@@ -676,9 +959,26 @@ export default function Ledgers({
                     >
                       加一列
                     </Button>
+                    {/* #31：改完列定义就能看见这张表长什么样，不用先保存、也不用去顶部点试跑 */}
+                    <Button
+                      size="small"
+                      type="text"
+                      icon={<PlayCircleOutlined />}
+                      loading={drying}
+                      onClick={() => dryRun()}
+                    >
+                      看这张表长什么样
+                    </Button>
                   </div>
+                  <SheetPreviewTable
+                    ledger={l}
+                    sheet={s}
+                    dryResult={dryResult}
+                    stale={testedDraft !== drafts}
+                  />
                 </div>
-              ))}
+                );
+              })}
 
               <div className="ledger-card-foot">
                 <Button size="small" type="text" icon={<PlusOutlined />} onClick={() => addSheet(li)}>

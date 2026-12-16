@@ -10,10 +10,32 @@ function rowKey(data: BlockData) {
 // 接口只提供参数说明。模块用途是展示文案，输入与样本仍取自当前档案。
 export const descriptions: Record<string, string> = {
   anomaly_province: "按地区识别异常波动",
+  action_plan: "按配置把上游结果拼成计划表",
+  category_anomaly_series: "按分类列出异常变化趋势",
+  category_concentration: "计算各类在各地区的集中度",
+  chapter_summary: "把一章的分析结果写成摘要",
+  cohort_retention: "按首次出现期看后续各期的留存",
+  direct_standardization: "按统一权重比较各组的比率",
+  filtered_share: "按分组统计符合条件记录的占比",
+  group_share: "看各一级分组内主要主题的数量与占比",
+  multidimensional_breakdown: "按品种、地区、月份、时段多层交叉统计",
+  ordered_funnel: "按顺序统计各步骤的转化与流失",
+  pairwise_correlation: "计算两项数值的相关系数",
+  period_decomposition: "拆解两期总量增减来自哪些分组",
+  region_flags: "按阈值标出需要关注的地区",
+  region_month: "看某期内各地区在各分类上的分布",
+  subcategory_objects: "统计各二级分类涉及的业务对象",
+  subcategory_regions: "统计各二级分类在哪些地区出现",
+  subcategory_series: "看各二级分类的月度环比变化",
+  subcategory_topics: "统计各二级分类的主要主题",
+  target_attainment: "按组对比目标与实绩，算达成缺口",
+  terminology_check: "检查文本用词是否都在已知词表内",
+  topic_hotspots: "汇总全国及各地区的热点主题",
   checklist: "根据分析结果生成核查清单",
   classified_distribution: "按分类规则统计分布",
   configurable_daily_overall: "按配置汇总每日概况",
   configurable_ranked_group: "按指定分组生成排名",
+  aggregate: "按字段或时间分组，统计记录数、求和、均值与精确去重数",
   count_total: "统计记录总数",
   daily_anomaly_warning: "检查每日异常并生成预警",
   daily_top_problems: "列出当日高频问题",
@@ -82,6 +104,37 @@ export function collectSamples(blocks: Block[]) {
   return { samples, titles };
 }
 
+/** #169/#170：某个指标在当前样例数据上适不适合某种块 —— 给卡片一个可判定的状态，而不是一句模糊提示。 */
+export type Fit = "ok" | "mismatch" | "unknown";
+
+export function fitFor(type: string, data: BlockData | undefined): Fit {
+  if (type === "catalog") return "ok";
+  if (!data || data._error) return "unknown";
+  const rows = chartRows(data, rowKey(data));
+  if (type === "table") return rows.length ? "ok" : "mismatch";
+  if (type === "fields") return cells(data).length ? "ok" : "mismatch";
+  if (type === "chart") {
+    const cfg = initialConfig(type, data);
+    return cfg.label && cfg.value ? "ok" : "mismatch";
+  }
+  if (type === "summary") return data.text ? "ok" : "mismatch";
+  const first = chartRows(data, "items")[0] ?? chartRows(data, "rows")[0];
+  return first && (first.key != null || first.name != null) && first.count != null ? "ok" : "mismatch";
+}
+
+/** #170：当前类型不适配时，推荐哪种类型（能展示这份数据）；没有就给空。 */
+export function recommendType(type: string, data: BlockData | undefined): "table" | "fields" | "chart" | "summary" | "ranked" | null {
+  if (fitFor(type, data) !== "mismatch") return null;
+  for (const candidate of ["table", "fields", "chart", "summary", "ranked"] as const) {
+    if (candidate !== type && fitFor(candidate, data) === "ok") return candidate;
+  }
+  return null;
+}
+
+export const FORMAT_NAMES: Record<string, string> = {
+  table: "表格", chart: "图表", fields: "字段组", ranked: "排行", summary: "摘要", catalog: "清单",
+};
+
 export function displayHint(type: string, data: BlockData | undefined) {
   if (type === "catalog") return "清单条目需在属性中填写";
   if (!data) return "";
@@ -97,7 +150,38 @@ export function displayHint(type: string, data: BlockData | undefined) {
   return first && (first.key != null || first.name != null) && first.count != null ? "按分组数量显示条形" : "示例缺少分组或计数，请改用其他指标";
 }
 
-export function initialConfig(type: string, data: BlockData | null): Block["config"] {
+type ResultField = { key: string; op?: string; grain?: string; label?: string; unit?: string };
+
+function aggregateColumns(definition: BlockData | undefined) {
+  if (definition?.module !== "aggregate" || !Array.isArray(definition.measures)) return null;
+  const dimensions: ResultField[] = Array.isArray(definition.dimensions) ? definition.dimensions : [];
+  const measures: ResultField[] = definition.measures;
+  return { dimensions, measures };
+}
+
+export function aggregateTitle(definition: BlockData | undefined) {
+  const fields = aggregateColumns(definition);
+  return fields && fields.measures.length === 1 ? fields.measures[0].label : undefined;
+}
+
+export function initialConfig(type: string, data: BlockData | null, definition?: BlockData): Block["config"] {
+  const fields = aggregateColumns(definition);
+  if (fields && (type === "table" || type === "chart")) {
+    const { dimensions, measures } = fields;
+    const title = aggregateTitle(definition) || "";
+    if (type === "table") {
+      const columns = [...dimensions, ...measures].map(field => ({
+        key: field.key,
+        label: (field.label || field.key) + (field.unit ? `（${field.unit}）` : ""),
+        ...(field.op === "count" || field.op === "distinct" ? { format: "int" } : {}),
+      }));
+      return { title, rows: "items", columns };
+    }
+    if (dimensions.length === 1 && measures.length) {
+      const value = measures.find(m => m.op === "sum") || measures[0];
+      return { title, rows: "items", label: dimensions[0].key, value: value.key, chart_type: dimensions[0].grain ? "line" : "bar" };
+    }
+  }
   const config: Block["config"] = { title: "" };
   if (!data) return config;
   if (type === "fields") {

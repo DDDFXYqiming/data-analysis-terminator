@@ -221,6 +221,37 @@ def _check_binding(metric, location, metric_ids, allowed, sid, findings):
         findings.append(_finding("unbound_block_metric", location, f"请把指标 {metric} 加入小节 {sid} 的 metrics"))
 
 
+_TREND_TABLES = {
+    "series_rows": {"month", "group", "count", "share_pct", "rank"},
+    "growth_top_rows": {"key", "previous", "count", "growth_pct"},
+    "growth_rows": {"key", "previous", "count", "growth_pct"},
+}
+
+
+def _check_trend_table(block, definition, where, findings):
+    rows = block.get("rows")
+    if rows is None:
+        return
+    if not valid_reference(rows) or rows not in {*_TREND_TABLES, "rows", "group_summary_rows", "anomaly_rows"}:
+        findings.append(_finding("bad_rows", where + ".rows", "请指定趋势明细，如按月汇总 rows、分组 series_rows 或增幅排行 growth_top_rows"))
+        return
+    if rows not in _TREND_TABLES:
+        return
+    if not valid_reference(definition.get("group_field")):
+        findings.append(_finding("missing_field", where + ".metric", "分组趋势和增长排行需要在指标中指定 group_field"))
+    columns = block.get("columns")
+    if columns is None:
+        return
+    if not isinstance(columns, list):
+        findings.append(_finding("bad_column", where + ".columns", "columns 必须是列数组"))
+        return
+    for index, col in enumerate(columns):
+        key = col.get("key") if isinstance(col, dict) else None
+        if not valid_reference(key) or key not in _TREND_TABLES[rows]:
+            choices = "、".join(sorted(_TREND_TABLES[rows]))
+            findings.append(_finding("bad_column", f"{where}.columns[{index}].key", f"{rows} 的可用列为 {choices}"))
+
+
 def _check_blocks(
     raw: dict[str, Any],
     declared: dict[str, dict[str, Any]],
@@ -232,9 +263,11 @@ def _check_blocks(
     if sections is not None and not isinstance(sections, dict):
         findings.append(_finding("bad_payload", "sections", "sections 必须是对象（键是小节 id）"))
         return
+    from terminator.config.profile import section_renderer
     from terminator.render.table_section import TABLE_BLOCK_TYPES
+    from terminator.render.table_rows import row_predicate
 
-    modules = {m.get("id"): m.get("module") for m in raw.get("metrics") or []
+    definitions = {m.get("id"): m for m in raw.get("metrics") or []
                if isinstance(m, dict) and isinstance(m.get("id"), str)}
     for sid, body in (sections or {}).items():
         where = "sections.%s" % sid
@@ -257,6 +290,7 @@ def _check_blocks(
             findings.append(_finding("bad_payload", where, "blocks 必须是数组"))
             continue
 
+        renderer = section_renderer(declared[sid], body)
         allowed = {mid for mid in declared[sid]["metrics"] if valid_reference(mid)}
 
         for bindex, block in enumerate(blocks):
@@ -265,10 +299,43 @@ def _check_blocks(
                 findings.append(_finding("bad_payload", bwhere, "块必须是对象"))
                 continue
             kind = block.get("type", "table")
-            if declared[sid].get("renderer") == "table_section":
+            if renderer == "table_section":
                 if not isinstance(kind, str) or kind not in TABLE_BLOCK_TYPES:
                     findings.append(_finding("bad_block_type", bwhere + ".type", f"table_section 不支持内容块 {kind}，可用类型为 {', '.join(sorted(TABLE_BLOCK_TYPES))}"))
                     continue
+            if kind == "row":
+                children = block.get("blocks")
+                ratios = block.get("ratios")
+                if not isinstance(children, list) or len(children) < 2:
+                    findings.append(_finding("bad_payload", bwhere + ".blocks", "并排组必须包含至少两个块"))
+                    continue
+                if ratios is not None and (not isinstance(ratios, list) or len(ratios) != len(children)):
+                    findings.append(_finding("bad_payload", bwhere + ".ratios", "ratios 数量必须与并排块数量一致"))
+                for child_index, child in enumerate(children):
+                    child_where = f"{bwhere}.blocks[{child_index}]"
+                    if not isinstance(child, dict):
+                        findings.append(_finding("bad_payload", child_where, "并排块必须是对象"))
+                        continue
+                    child_kind = child.get("type", "table")
+                    if child_kind == "row":
+                        findings.append(_finding("bad_block_type", child_where + ".type", "并排组里不能再嵌套并排组"))
+                        continue
+                    if renderer == "table_section" and child_kind not in TABLE_BLOCK_TYPES:
+                        findings.append(_finding("bad_block_type", child_where + ".type", f"table_section 不支持内容块 {child_kind}"))
+                        continue
+                    child_metric = child.get("metric")
+                    if child_metric:
+                        _check_binding(child_metric, child_where + ".metric", metric_ids, allowed, sid, findings)
+                    elif child_kind not in _NO_METRIC_BLOCKS:
+                        findings.append(_finding("missing_block_metric", child_where, f"{child_kind} 块没有绑指标，渲染出来是空的"))
+                continue
+            if "row_filter" in block:
+                try:
+                    if kind != "table" or block.get("nested"):
+                        raise ValueError("row_filter 仅支持普通 table 块")
+                    row_predicate(block["row_filter"])
+                except ValueError as exc:
+                    findings.append(_finding("bad_row_filter", bwhere + ".row_filter", str(exc)))
             metric = block.get("metric")
             if kind in ("findings", "catalog"):
                 items = block.get("items", [])
@@ -288,7 +355,10 @@ def _check_blocks(
             _check_binding(metric, bwhere + ".metric", metric_ids, allowed, sid, findings)
             if not valid_reference(metric):
                 continue
-            module = modules.get(metric)
+            definition = definitions.get(metric, {})
+            module = definition.get("module")
+            if module == "trend_stats" and kind == "table":
+                _check_trend_table(block, definition, bwhere, findings)
             if module == "count_total":
                 if kind == "table":
                     findings.append(_finding(
@@ -388,7 +458,7 @@ def validate_profile_plan(plan: Any, profiles_dir: Path | None = None) -> dict[s
         )
 
     if metric_list:
-        report = validate_metric_plan(metric_list, field_names or None, field_types or None)
+        report = validate_metric_plan(metric_list, field_names, field_types)
         for item in report["findings"]:
             metric_id = str(item.get("metric") or "")
             hint = item.get("hint") or item.get("kind")
@@ -430,4 +500,6 @@ def validate_profile_plan(plan: Any, profiles_dir: Path | None = None) -> dict[s
         "metric_count": len(metric_ids),
         "chapter_count": len(chapters) if isinstance(chapters, list) else 0,
         "section_count": len(declared),
+        # #61：渲染器白名单 —— 待审方案的小节 renderer 下拉用，别在前端另抄一份。
+        "renderers": sorted(known_renderers()),
     }

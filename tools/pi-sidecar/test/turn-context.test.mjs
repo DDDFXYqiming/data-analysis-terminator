@@ -13,9 +13,22 @@ test("试跑摘要只参与授权轮及该轮的工具调用，普通对话历�
   const agentDir = await mkdtemp(join(tmpdir(), "dat-turn-"));
   const requests = [];
   let child;
+  let pendingRead;
+  let overlapped = false;
   const local = createServer(async (req, res) => {
-    if (req.url === "/api/profiles/library") {
-      res.end(JSON.stringify({ parts: { metrics: { metrics: [] } } }));
+    if (req.url === "/api/profiles/library" || req.url === "/api/reports/preview?profile=library&structure=true") {
+      const respond = () => res.end(JSON.stringify({ parts: { metrics: { metrics: [] } }, chapters: [] }));
+      if (!pendingRead) {
+        const timer = setTimeout(respond, 2500);
+        pendingRead = () => {
+          overlapped = !res.writableEnded;
+          clearTimeout(timer);
+          if (overlapped) respond();
+        };
+      } else {
+        pendingRead();
+        respond();
+      }
       return;
     }
     let raw = "";
@@ -24,7 +37,9 @@ test("试跑摘要只参与授权轮及该轮的工具调用，普通对话历�
     requests.push(messages);
     const useTool = requests.length === 1;
     const delta = useTool
-      ? { tool_calls: [{ index: 0, id: "call_list", type: "function", function: { name: "list_metrics", arguments: "{}" } }] }
+      ? { tool_calls: ["list_metrics", "get_report_structure"].map((name, index) => ({
+        index, id: `call_${index}`, type: "function", function: { name, arguments: "{}" },
+      })) }
       : { content: "已收到" };
     const event = (part, finish_reason) => "data: " + JSON.stringify({
       id: "chatcmpl-local", model: "local-check", object: "chat.completion.chunk",
@@ -84,12 +99,26 @@ test("试跑摘要只参与授权轮及该轮的工具调用，普通对话历�
   }
   const trial = { metric: "loans", recordCount: 73159 };
   await ask("/chat/stream", "第一问", trial);
+  assert.equal(overlapped, true);
+  const unknown = await fetch(url + "/chat/stream", {
+    signal: t.signal, method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ conversationId: "review", text: "不要转发", model: "unregistered" }),
+  });
+  assert.equal(unknown.status, 400);
+  assert.match((await unknown.json()).error, /没有改用其他模型/);
+  assert.equal(requests.length, 2);
   await ask("/chat", "第二问");
   await ask("/chat/stream", "第三问", { expired: true });
   await ask("/chat", "第四问", { metric: "loans", recordCount: 58261 });
   await ask("/chat/stream", "第五问");
   assert.equal(requests.length, 6);
-  assert.equal(requests[1].at(-1).role, "tool");
+  assert.deepEqual(requests[1].slice(-2).map(m => m.role), ["tool", "tool"]);
+  for (const messages of requests) {
+    const users = messages.filter(m => m.role === "user");
+    assert.doesNotMatch(JSON.stringify(users), /当前编辑器上下文|不要转发|73159|58261/);
+    const system = messages.filter(m => ["system", "developer"].includes(m.role));
+    assert.match(JSON.stringify(system), /当前编辑器上下文/);
+  }
   const occurrences = value => requests.map(r => JSON.stringify(r).split(value).length - 1);
   assert.deepEqual(occurrences("73159"), [1, 1, 0, 0, 0, 0]);
   assert.deepEqual(occurrences("58261"), [0, 0, 0, 0, 1, 0]);

@@ -72,6 +72,27 @@ ledgers:
 `narrative.yaml` 用顶层 `metrics` 声明所需指标。在 `chapters.<章 ID>` 下填 `prompt_path`、`fields` 和 `fallback_path`。
 路径相对 Profile 目录。`fields: [total]` 让[叙事引擎](../src/terminator/narrative/builder.py)用 `ReportData.total` 替换提示词中的 `{total}`。模型不可用或重试耗尽时读取兜底文本。
 
+### 只在子表中筛选行
+
+同一指标可以同时输出全表和条件子表。在 `render.yaml` 的 `content_templates.sections.kinds.blocks` 中追加下面的块，保留前面的全表：
+
+```yaml
+- type: table
+  metric: by_kind
+  rows: items
+  title: 占比至少四成的类别
+  row_filter: {key: share_pct, op: gte, value: 40}
+  limit: 5
+  columns: [{key: key, label: 类别}, {key: share_pct, label: 占比, format: percent}]
+  empty_text: 没有达到四成的类别。
+```
+
+按原顺序先筛选指标已返回的行，再取 `limit`，最后格式化；不重算分母、不扩大指标的 `size`，也不改变其他表。示例在三条借阅中只显示文学（66.67%）。普通台账工作表可独立配置同样的条件，不支持与 `nested` 合用。
+
+- `key` 是原始列名，可不显示；先按完整列名匹配，再按点路径读取（如 `top.0.share_pct`）。
+- 数值比较用 `gt`、`gte`、`lt`、`lte`（大于、大于等于、小于、小于等于）。阈值与数据同单位：0–100 的 `share_pct` 用 40，0–1 的比值用 0.4。数字字符串可比较；布尔、缺失值、非有限数和带百分号的字符串不当作数值。
+- 文本用 `row_filter: {key: key, op: contains, value: "文学"}`，按原文匹配子串，区分大小写，不解释正则。缺列或类型不符的行不入选。无匹配时正文沿用 `empty_text`；条件格式错误会报错，不退回全表。
+
 ## 2. 输入与样本范围
 
 - [`--input`](../src/terminator/data/excel_loader.py) 指向单文件时直接读取。目录默认选 `.xlsx` 和 `.xlsm`，跳过 `~$` 临时文件。`excel` 可用 `input_glob` 筛选目录。`sheet_name` 省略时读首张表。
@@ -84,6 +105,8 @@ ledgers:
 - [日报排行](../src/terminator/analysis/metrics/standalone/configurable_daily_common.py)按标签选样。超过 `row_llm.max_briefs_per_label` 时等距抽取摘要，超过 `row_llm.max_samples_per_label` 时随机抽取引文候选。
 
 ### 派生字段与文档标识
+
+需要对全文列做精确分组时，在 `data.yaml` 用 `keyword_subfields: [weekday_name]` 指定已声明的 `text` 字段，指标引用 `weekday_name.keyword`。普通导入和示例脚本共用建索引规则。既有索引不会自动补齐历史值，先在新索引验证分组和总数，保留原索引。
 
 在 `data.yaml` 中按计算顺序声明 `derived_fields`。`source` 使用表头映射后的字段名。两种适配器都在写入前计算这些列。`identity_fields` 可由多列组成，缺少完整标识时按行内容计算摘要。
 
@@ -117,6 +140,39 @@ derived_fields:
 
 ## 4. 扩展模块
 
+### 通用指标与数据源
+
+既有方案没有 `data.engine` 时继续使用 Elasticsearch 和原来的模块、索引、查询与口径。新建文件方案可选择 `duckdb`，由 DAT 分配 `data.dataset_id`，无需配置 ES 服务。`elasticsearch` 方案使用当前方案绑定的索引。指标只能读 `current`，不得传入路径、索引、SQL 或 ES DSL。
+
+通用聚合在 `metrics.yaml` 声明一次。以下示例要求字段池声明 `store`、`order_id`、`status` 为文本，`paid_amount` 为数值，`paid_at` 为日期时间。每行金额是明细分摊金额，订单号保留前导零。
+
+```yaml
+metrics:
+  - id: store_sales
+    module: aggregate
+    dataset: current
+    timezone: "+08:00"
+    dimensions: [{key: store, field: store}]
+    measures:
+      - {key: records, op: count}
+      - {key: valid, op: count, field: paid_amount}
+      - {key: revenue, op: sum, field: paid_amount, unit: 元, precision: 2}
+      - {key: average, op: avg, field: paid_amount, unit: 元, precision: 2}
+      - {key: orders, op: distinct, field: order_id, unit: 单}
+    filters: [{field: status, op: eq, value: paid}]
+    period: {field: paid_at, start: "2026-01-01", end: "2026-03-01"}
+    sort: [{key: revenue, order: desc}]
+```
+
+- 月度趋势把维度换为 `[{key: month, field: paid_at, grain: month}]`。支持 `day/week/month/quarter/year`，周一为周首。区间含起点、不含终点。时间按显式偏移解析，无偏移时按方案时区入库。分桶用定义或方案的固定偏移，默认 UTC。运行接口的结束日期仍包含当天。
+- 字段来自方案字段池。方案 `row_filters`、统计月份、运行区间与指标条件取交集。支持 `eq/ne/in/gt/gte/lt/lte/is_null/not_null`，不等比较排除空值。空分组单列，零是有效数值。无有效数值时和与均值均为 `null`。`distinct` 只数不同非空值，跨组去重要按目标粒度重算。
+- 在 [AnalysisSpec](../src/terminator/analysis/portable/definition.py) 定义通用参数，在 [执行器](../src/terminator/analysis/metrics/execution.py) 的既有依赖顺序中执行。新通用模块可参照 [aggregate](../src/terminator/analysis/metrics/standard/aggregate.py) 实现 `build_analysis(definition)`，返回 `AnalysisSpec`，在 `normalize` 处理标准结果。新运算须在两个引擎实现或明确报不支持。不要在渲染器拼查询。
+- 结果的 `items` 可同时绑定表格、图表和台账。`total` 为匹配明细行数，`groups` 为截断前组数，`sampleCounts` 按输出行给出求和、均值的有效样本量。`units/precision` 标明单位与小数位。按原值排序，同值按维度升序、空值最后，再应用 `limit`，最后四舍五入。`complete` 表示是否展示全部组，`approximate` 表示有无近似。截断或近似结果不能充当完整派生输入。
+- 本地每个数据集同一时刻只有一个写入者。通过项目 `data/datasets` 中的版本清单发布已校验的独立 DuckDB 文件。追加保留旧行，替换从空表开始，失败继续使用上次有效版本。同一批规范行重复追加会被拒绝。可选 `identity_fields` 是明细行唯一键，重复即报错，不能把订单号当作多商品明细的行键。读者在一次分析中固定版本。版本文件不放入方案目录，不随方案复制。
+- 本地只运行通用模块及已明确支持的上游派生，ES 专用查询会报错，真实试跑和生成不回退示例。新增 AI 能力时仍需沿用既有试跑授权及提案确认，不把原始行交给模型。
+
+### 原有接口与渲染扩展
+
 1. 新数据源实现 [`DataAdapter`](../src/terminator/data/adapters.py)，在 `ADAPTERS` 注册类。`validate_source(path)` 返回 `ValidationResult`，`load(path)` 返回总行数和可迭代记录。
 2. 新指标按 [`MetricModule`](../src/terminator/analysis/metrics/_protocol.py) 编写 `Module` 类，声明 `module` 和 `PARAM_KEYS`。在 [`_discover_modules()`](../src/terminator/analysis/metrics/_registry.py) 中导入文件并加入实例化列表。
 3. `build_query(definition, context)` 在 `context["query"]` 上加条件和聚合。普通查询由 `_msearch` 批量提交，各自保留响应。纯派生指标返回 `None`，执行器传入空响应。
@@ -148,8 +204,19 @@ derived_fields:
 - [保存配置](../src/terminator/api/profiles_io.py)后分别用正式读取器重读 YAML 和 JSON。改名时核对列表、画布和成品标题，覆盖原名确认、大小写重名及 `{report_period}` 前后缀。
 - 复制时把来源和目标都限制在 Profile 目录内，保留子目录里的提示词。失败时只回滚本次创建的目录。
 - 台账用一张显式设置 `limit`、一张采用默认值的表验证删除首项和换序。检查隐藏字段归属、重名提示和失败后的草稿。完整提交用 `replace: true`，另验旧客户端的部分更新。
+- 切换表格与图表时，用带旧类型的真实预览数据保存，再重开并转回原形态。检查磁盘类型、方向、指标和列定义。工具参数用错误类型测试，不能只验证合法字符串。
 - 只读最新配置用 `read_profile()`。写回后清理相关缓存。连做「正文、台账、正文」三次读取，检查[预览缓存](../src/terminator/api/preview_cache.py)能否复用，再确认保存后失效。
 - WSL 加载问答服务慢时先查跨盘依赖和符号链接。Windows 端已有可达服务时，可用 `PI_SIDECAR_URL` 指向它。
+
+### 处理非阻塞 CI 的结果
+
+[基础检查](../.github/workflows/advisory-ci.yml)只在向 `main` 提交或更新 PR 时运行，纯文档改动跳过。Linux 并行检查 Python、Web 生产构建与 Pi、PR 密钥，每项最多 3 分钟，新提交替换旧运行。检查仅提供反馈，不要求等待、额外审批或重跑才能合并和发版。请查看各步骤的结果，工作流成功也可能包含警告。
+
+- 涉及后端、启动脚本、Pi 侧车、Python 依赖、档案或本检查本身时，追加 Windows 兼容性检查（最多 5 分钟）。通过 CMD 启动 CLI，在中文空格路径读取含 Excel 与 CSV 的 ZIP，生成、改名、回读并删除 Word 示例。仅改 Web 时跳过 Windows。此项不覆盖真实桌面、ES 和模型服务。
+- 先读失败步骤。用同一最小用例对照目标分支和 PR，区分本次回归、历史问题和网络或依赖故障。后两类记录原因，交给维护轮次跟进，不为无关问题改业务代码或反复推送。
+- 本次引入的可复现错误应先修复。对同一失败最多修复并复测两次，仍未解决就停止重试，在 PR 记录复现方式、已尝试的办法和剩余风险。确认的密钥泄露或数据破坏风险应暂停合并并通知维护者，日志和评论中不得贴出密钥原文。
+- 不为变绿删除有效测试、放宽断言、扩大忽略范围或绕过检查。测试因需求变化而过时，先说明原来保护的行为，再用新用例验证仍需保留的约束。
+- 新检查优先覆盖稳定、可重复的行为。真实 ES、外部模型和浏览器验收按改动范围单独执行。维护时回看漏报、误报和耗时，避免长期保留只检查实现写法的规则。
 
 ### 每轮维护时核对接入规范
 
@@ -163,13 +230,16 @@ derived_fields:
 - 用真实模型一次提议新增两章，检查顺序、唯一标识、整批接受和撤销。同字段冲突应阻止整批应用，保留逐项处理能力。接受后手动改名再撤销，不能覆盖手改。切换档案后忽略迟到的提案。
 - 用虚构数据检查发给模型的完整消息。勾选试跑摘要后，本轮及工具返回后的请求应各带一份。下一轮不勾选、重试或引用过期时，旧摘要不得随历史重发。若临时上下文写入会话历史，先修复再合并。
 - 核对实际工具清单、会话重入、断流和过期回执。分别验证工具执行、提案送达、人工接受和保存。保存前不得发送配置 PUT。只记录必要的工具名和状态，不保留模型原文或业务明细。
+- 流式回复要单独验证只在结束事件中返回的结果。对照当前气泡、刷新后的历史和普通对话接口，区分终态列表为空、字段缺失、网络中断和用户主动停止。
 
 ### 保存、重建与回执的合并条件
 
+- 保存服务地址时，用虚构凭据覆盖进程环境、上级目录和项目配置三种来源。分别验证地址和密钥被覆盖的情况，并用本地接收器核对重载后的实际去向。若旧凭据可能发往新地址，或保存失败改动了原文件，先修复再合并。
 - 档案详情和结构预览分别返回。提前打开数据结构时，不能保存空表或误报未保存。用不同的表头和字段名建档，改别名后保存、重开、读 Excel，检查磁盘映射方向为来源表头到内部字段名。
 - 改两次标题，撤销一步后保存，再尝试撤销、重做和重开。核对页面、实际 PUT 和磁盘标题。写入失败保留草稿和历史，写入成功但预览失败须提示已保存。迟到回执不得清空新编辑。
 - 用独立的虚构索引验证日期列、派生值、字段映射和聚合计数，排除模拟回退。修改既有映射前先备份，再用完整源文件重建。
 - 重建、备份和恢复分别检查超时、失败项、条数和字段映射。备份不完整不得删除原索引。验收空文件、部分拒写、全部拒写和中途失败，确认旧记录完整。清理失败不触发回滚。
+- 下载备份要在首批记录已读取后中断分页。失败响应不得带附件。正常下载的文件须逐条核对 ID 和原文，另验空索引。仅凭下载开始或首批条数不能确认备份完整。
 - 生成客户端前逐项比对运行中 `/openapi.json` 与仓库定义的方法、路径和字段。
 
 ### 导入与归档的合并条件
@@ -188,6 +258,11 @@ derived_fields:
 - 让全局默认索引与档案索引不同，覆盖分页、补查和模型取样。分别验证全文读取、`text` 父字段分组及 `keyword` 子字段分组。仅沿实际引用和 `inputs` 追踪依赖。
 - 邮件订阅用本机接收器验证附件、去重和失败状态，不能据此声称外部邮箱已收到。服务说明并入[运行指南](interfaces.md)。
 - 收尾分别检查 Windows 和 WSL 的监听端口与进程归属。
+
+### 工单与 PR 配图
+
+- README 配图随代码提交到 `.github/assets/`。Issue 和 PR 的设计图、交互样稿统一放在 [issue-assets](https://github.com/DDDFXYqiming/data-analysis-terminator/tree/issue-assets) 的 `design/<编号>-<主题>/`，验收截图放在 `qa/<编号>-<主题>/`。只用可公开的虚构数据。
+- 从最新的 `issue-assets` 追加素材，用完整提交号引用文件。遇到并发更新先取回并整合，保留旧路径和提交历史。不要为每批素材另开分支，也不要把素材分支合入主线。
 
 ### 每轮维护时清理分支
 

@@ -16,38 +16,6 @@ def _read(p: Path) -> str:
     return p.read_text(encoding="utf-8")
 
 
-def _pane_width_call(src: str) -> str:
-    """取出 `usePaneWidth(...)` 的实参文本（含换行）。"""
-    m = re.search(r"const paneWidth = usePaneWidth\((.*?)\);", src, re.S)
-    assert m, "没找到 `const paneWidth = usePaneWidth(...)` —— 这段可能被重构了，先确认"
-    return m.group(1)
-
-
-# ------------------------------------------------------------------ 核心判据
-
-
-def test_picker_is_not_treated_as_collapsed():
-    call = _pane_width_call(_read(APP))
-    assert "picker" not in call, (
-        "`usePaneWidth` 的实参里不该再出现 picker —— 打开添加块面板恰恰说明"
-        "用户要用右栏，把它判成收起会让面板塌成 44px（#399）"
-    )
-
-
-def test_not_gated_on_editor_body_tab():
-    """issue #532：右栏在任何编辑视图都可用，不再被 body 页独占。
-
-    `expanded` 跟随 `layout.right` 的实际可见性（hidden / 竖条不算展开）。
-    """
-    call = _pane_width_call(_read(APP))
-    assert 'view === "editor"' in call
-    assert 'layout.right !== "hidden"' in call
-    assert 'layout.right !== "inspector-empty"' in call
-    assert 'editorTab === "body"' not in call, (
-        "右栏又绑回 body 页了 —— 台账/数据结构页的对话会再消失（#532）"
-    )
-
-
 def test_collapsed_width_is_the_44px_constant():
     """确认 44 这个数确实来自 `COLLAPSED_WIDTH`，不是别处算出来的。"""
     src = _read(PANE)

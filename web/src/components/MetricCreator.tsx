@@ -1,11 +1,33 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Button, Input, InputNumber, Modal, Select, Tooltip, message } from "antd";
 import { ApiError, createMetric, humanError, previewMetric } from "../api";
 import { classifyRunError } from "../runError";
 import type { PoolField } from "../useProfile";
 import type { MetricPreviewResult, ModuleSchema } from "../types";
 
-import { aliasOf, formModule, moduleRestriction, requiredParam, usableModule } from "../catalogInfo";
+import { AggregateFields, aggregateParams } from "./AggregateFields";
+import { aliasOf, formModule, moduleRestriction, sourceRestriction, requiredParam, usableModule } from "../catalogInfo";
+
+/** #168：参数分成「必填」「常用」「高级（折叠）」。必填永远排最前，不随 schema 顺序漂。 */
+function fieldGroup(param: Param): "required" | "common" | "advanced" {
+  if (requiredParam(param)) return "required";
+  // 常用：一条结果里最常要调的粒度与数量
+  if (["size", "calendar_interval", "top_n", "top_size"].includes(param.key)) return "common";
+  // 其余（排除值、阈值、标记位、区间、来源组）都属「过滤与阈值」高级组
+  return "advanced";
+}
+
+/** #168：参数级校验——数字要有限，百分比阈值限定 0–100。 */
+function paramProblem(param: Param, value: unknown): string {
+  if (value === undefined || value === null || value === "") return "";
+  if (typeof value === "number" && !Number.isFinite(value)) return "请填写数字";
+  const numeric = typeof value === "number" || typeof value === "string";
+  const v = Number(value);
+  if (numeric && (param.key.endsWith("_pct") || param.key.endsWith("_threshold")) && Number.isFinite(v) && (v < 0 || v > 100)) {
+    return "取值范围 0–100";
+  }
+  return "";
+}
 import { TrialResultView } from "./TrialResultView";
 import { HintIcon } from "./HintIcon";
 
@@ -135,7 +157,9 @@ export default function MetricCreator({
   onClose,
   initialModule,
   profileLabel,
+  local = false,
 }: {
+  local?: boolean;
   profile: string;
   modules: ModuleSchema[];
   poolFields: PoolField[];
@@ -145,7 +169,8 @@ export default function MetricCreator({
   onClose: () => void;
   onCreated: (id: string) => void | Promise<void>;
 }) {
-  const usable = useMemo(() => modules.filter(usableModule).map(formModule), [modules]);
+  const usable = useMemo(() => modules.filter(m => usableModule(m) && !sourceRestriction(m, local)).map(formModule), [modules, local]);
+  if (!initialModule && local) initialModule = "aggregate";
   const initial = usable.find(m => m.name === initialModule);
   const [error, setError] = useState("");
   const [reserved, setReserved] = useState<string[]>([]);
@@ -154,15 +179,34 @@ export default function MetricCreator({
   const [draft, setDraft] = useState<Draft>(() => initial ? buildDraft(initial) : {});
   const [trial, setTrial] = useState<MetricPreviewResult | null>(null);
   const [busy, setBusy] = useState<"" | "trial" | "save">("");
+  /** #168：高级选项默认收起；校验失败时自动展开并定位 */
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [advancedError, setAdvancedError] = useState(false);
+
+  /* #168：高级组里出现校验错误时自动展开，并把第一个出错的参数滚进视口。 */
+  useEffect(() => {
+    const bad = advancedParams.filter((param) => paramProblem(param, draft[param.key]));
+    setAdvancedError(bad.length > 0);
+    if (!bad.length) return;
+    /* #168：有错误时不允许把高级组收起来 —— 先把错的值改对 */
+    if (!advancedOpen) setAdvancedOpen(true);
+    const el = document.getElementById(`metric-param-${bad[0].key}`);
+    if (el) el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [draft, moduleName, advancedOpen]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const skipped = modules.length - usable.length;
   const schema = usable.find((m) => m.name === moduleName);
+  const requiredParams = schema?.params.filter((param) => fieldGroup(param) === "required") ?? [];
+  const commonParams = schema?.params.filter((param) => fieldGroup(param) === "common") ?? [];
+  const advancedParams = schema?.params.filter((param) => fieldGroup(param) === "advanced") ?? [];
 
   const used = new Set([...metrics.map((m) => m.id), ...reserved]);
   const idError = idProblem(id, used);
-  const params = schema ? cleanParams(schema, draft) : {};
+  const portable = moduleName === "aggregate";
+  const params = portable ? aggregateParams(poolFields, draft) : schema ? cleanParams(schema, draft) : {};
   const missing = schema?.params.filter((param) => requiredParam(param) && !(param.key in params)) ?? [];
-  const canTrial = !!schema && !busy && !missing.length;
+  const paramErrors = schema?.params.filter((param) => paramProblem(param, draft[param.key])) ?? [];
+  const canTrial = !!schema && !busy && !missing.length && !paramErrors.length;
   const canSave = canTrial && !!id && !idError;
 
   const changeParams = (next: Draft) => {
@@ -316,10 +360,11 @@ export default function MetricCreator({
             showSearch={{ optionFilterProp: "label" }}
             value={moduleName || undefined}
             placeholder="选择模块"
-            options={[...usable, ...modules.filter(m => !usableModule(m))].map(m => {
-              const disabled = !usableModule(m);
+            options={[...usable, ...modules.filter(m => !usableModule(m) || sourceRestriction(m, local))].map(m => {
+              const restriction = sourceRestriction(m, local);
+              const disabled = !!restriction || !usableModule(m);
               const name = aliasOf(m.name) ? `${aliasOf(m.name)} · ${m.name}` : m.name;
-              return { value: m.name, disabled, label: disabled ? `${name} · 暂不支持（${moduleRestriction(m)}）` : name };
+              return { value: m.name, disabled, label: disabled ? `${name} · 暂不支持（${restriction || moduleRestriction(m)}）` : name };
             })}
             onChange={chooseModule}
           />
@@ -327,29 +372,70 @@ export default function MetricCreator({
               太技术了，收进 ? 气泡，外面只留一句「还有别的」的入口。 */}
           <p className="metric-note">
             {usable.length} 种算法可以直接在这里配置
-            {skipped > 0 && (
+            {local ? " · 当前使用本地文件，依赖 Elasticsearch 的模块不可用" : skipped > 0 && (
               <HintIcon
                 text={`另有 ${skipped} 种算法暂时不能在这里用表单配置，可以在「模块库」里引用到对话，了解配置方式。`}
               />
             )}
           </p>
           {schema?.name === "terms_distribution" && <p className="metric-note">按所选字段分组统计，使用档案的统计范围。额外的高级过滤条件暂不支持。</p>}
-          {schema?.params.map((param) => (
-            <div className="metric-param" key={param.key}>
-              <label htmlFor={`metric-param-${param.key}`}>
-                {param.desc || param.key}
-                {requiredParam(param) ? " · 必填" : ""}
-              </label>
-              {control(param)}
-            </div>
-          ))}
-          {missing.length > 0 && (
+          {portable ? (
+            <AggregateFields fields={poolFields} draft={draft} change={changeParams} disabled={!!busy} />
+          ) : schema?.params.length ? (() => {
+            /* #168：按「必填 → 常用 → 高级（折叠）」排，不再按 schema 顺序漂 */
+            const renderOne = (param: Param) => {
+              const problem = paramProblem(param, draft[param.key]);
+              return (
+                <div className="metric-param" key={param.key} data-param={param.key}>
+                  <label htmlFor={`metric-param-${param.key}`}>
+                    {param.desc || param.key}
+                    {fieldGroup(param) === "required" ? <span className="metric-required">必填</span> : null}
+                  </label>
+                  {control(param)}
+                  {problem ? <p className="metric-error" role="alert">{problem}</p> : null}
+                </div>
+              );
+            };
+            return (
+              <>
+                {requiredParams.map(renderOne)}
+                {commonParams.map(renderOne)}
+                {advancedParams.length > 0 && (
+                  <div className={"metric-advanced" + (advancedOpen ? " is-open" : "")}>
+                    <button
+                      type="button"
+                      className="metric-advanced-toggle"
+                      id="metric-advanced-toggle"
+                      aria-expanded={advancedOpen}
+                      aria-controls="metric-advanced"
+                      onClick={() => setAdvancedOpen((v) => !v)}
+                    >
+                      <span className="metric-advanced-caret" aria-hidden="true">{advancedOpen ? "▾" : "▸"}</span>
+                      过滤与阈值
+                      <span className="metric-advanced-meta">
+                        选填 · {advancedParams.length} 项
+                        {advancedError ? " · 有错误" : ""}
+                      </span>
+                    </button>
+                    {advancedOpen && (
+                      <div id="metric-advanced" className="metric-advanced-body">
+                        {advancedParams.map(renderOne)}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </>
+            );
+          })() : null}
+          {missing.length > 0 && portable && <p className="metric-note">请补全统计字段或筛选值。</p>}
+          {missing.length > 0 && !portable && (
             <p className="metric-note">请先填写必填参数：{missing.map((param) => param.desc || param.key).join("、")}</p>
           )}
           <label htmlFor="metric-id">
             指标 ID
+            <span className="metric-required">保存时必填</span>
             <HintIcon
-              text="给这个指标起个内部名字，只用来在系统里区分它，不用写成中文。留空点「自动生成」就行。"
+              text="给这个指标起个内部名字，只用来在系统里区分它，不用写成中文。试跑可以留空，留空直接点「自动生成」就行。"
             />
           </label>
           <div className="metric-id-row">
@@ -382,7 +468,7 @@ export default function MetricCreator({
                 </Button>
               </span>
             </Tooltip>
-            <Tooltip title="保存后可以放到报告的图表或表格里。">
+            <Tooltip title={!id || idError ? "保存前请先填写指标 ID，或点上面的「自动生成」。" : "保存后可以放到报告的图表或表格里。"}>
               <span>
                 <Button size="small" block type="primary" loading={busy === "save"} disabled={!canSave} onClick={save}>
                   保存指标

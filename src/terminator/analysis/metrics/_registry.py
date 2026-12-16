@@ -9,7 +9,7 @@ _METRIC_MODULES: dict[str, Any] | None = None
 def _discover_modules() -> dict[str, Any]:
     modules = {}
 
-    from terminator.analysis.metrics.standard import count_total
+    from terminator.analysis.metrics.standard import aggregate, count_total
     from terminator.analysis.metrics.standard import terms_distribution
     from terminator.analysis.metrics.standard import nested_terms
     from terminator.analysis.metrics.standard import date_histogram
@@ -26,7 +26,7 @@ def _discover_modules() -> dict[str, Any]:
     from terminator.analysis.metrics.standard import nested_top_hits
 
     for mod in [
-        count_total, terms_distribution, nested_terms,
+        aggregate, count_total, terms_distribution, nested_terms,
         date_histogram, date_histogram_nested,
         classified_distribution, monthly_comparison,
         duration_percentiles, date_range, filter_count,

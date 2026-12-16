@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { Block } from "./types";
+import { traceEvent, type ChatTrace, type TraceEventName } from "./chat/telemetry";
 
 export type OpSource = "manual" | "ai";
 
@@ -22,6 +23,7 @@ export type DraftOperation = {
   summary: string;
   turn: number;
   at: number;
+  trace?: ChatTrace;
 };
 
 export type DraftSnapshot = {
@@ -37,7 +39,14 @@ export type DraftContext = {
 };
 
 type Snapshot = () => DraftSnapshot;
-type HistoryEntry = { ids?: string[]; op: DraftOperation; before: DraftSnapshot; after: DraftSnapshot };
+export type ReviewTarget = {
+  chapterId?: string;
+  sectionId?: string;
+  blockId?: string;
+  title?: boolean;
+};
+export type ReviewSignal = { target: ReviewTarget; reverse: boolean };
+type HistoryEntry = { target?: ReviewTarget; ids?: string[]; op: DraftOperation; before: DraftSnapshot; after: DraftSnapshot };
 type Action = Pick<DraftOperation, "kind" | "targetId" | "summary">;
 
 export type PendingChange = Action & {
@@ -46,9 +55,12 @@ export type PendingChange = Action & {
   at: number;
   before?: string;
   after?: string;
+  movedSection?: string;
   fields?: { key: string; from: unknown; to: unknown }[];
   /** 只计算新快照。整批通过后才提交给 React，冲突抛错时保留原队列。 */
   apply: (snapshot: Snapshot) => DraftSnapshot;
+  trace?: ChatTrace;
+  stepId?: string;
 };
 
 export type Receipt = {
@@ -58,24 +70,45 @@ export type Receipt = {
   source: OpSource;
   status: "待审" | "已应用" | "已拒绝" | "已撤销" | "已保存" | "无变化";
   title?: string;
+  trace?: ChatTrace;
+  stepId?: string;
 };
 
 const MAX_HISTORY = 50;
 let seq = 0;
 const nextOperationId = () => `op-${Date.now().toString(36)}-${++seq}`;
 
-export function useDraftOps(context: () => DraftContext) {
+export function useDraftOps(context: () => DraftContext, onReview: (signal: ReviewSignal | null) => void) {
   const [receipts, setReceipts] = useState<Receipt[]>([]);
+  const receiptsRef = useRef<Receipt[]>([]);
+  receiptsRef.current = receipts;
   const updateStatus = useCallback((ids: string[], status: Receipt["status"]) => {
-    setReceipts((prev) => prev.map((r) => ids.includes(r.id) ? { ...r, status } : r));
+    setReceipts((prev) => {
+      const next = prev.map((r) => ids.includes(r.id) ? { ...r, status } : r);
+      receiptsRef.current = next;
+      return next;
+    });
   }, []);
   const undoStack = useRef<HistoryEntry[]>([]);
   const redoStack = useRef<HistoryEntry[]>([]);
   const turn = useRef(0);
   const [nextUndo, setNextUndo] = useState<DraftOperation | null>(null);
   const [nextRedo, setNextRedo] = useState<DraftOperation | null>(null);
+  /** #21：属性面板顶部「待保存 N 处」——本会话里还没保存的改动步数 */
+  const [changeCount, setChangeCount] = useState(0);
   const [pending, setPending] = useState<PendingChange[]>([]);
   const pendingRef = useRef<PendingChange[]>([]);
+  const tracesById = useRef(new Map<string, { trace: ChatTrace; stepId?: string }>());
+
+  const emit = useCallback((
+    event: TraceEventName,
+    id: string,
+    trace?: ChatTrace,
+    stepId?: string,
+    extra?: { outcome?: string; operationId?: string; saveRequestId?: string },
+  ) => {
+    traceEvent({ trace, event, proposalId: id, stepId, draftId: context().draftId, ...extra });
+  }, [context]);
 
   // 同一响应的多个事件可能在 React 下一次渲染前连续到达。
   const updatePending = useCallback((items: PendingChange[]) => {
@@ -87,6 +120,7 @@ export function useDraftOps(context: () => DraftContext) {
     const top = (stack: HistoryEntry[]) => stack[stack.length - 1]?.op ?? null;
     setNextUndo(top(undoStack.current));
     setNextRedo(top(redoStack.current));
+    setChangeCount(undoStack.current.length);
   }, []);
 
   const record = useCallback((entry: HistoryEntry) => {
@@ -115,11 +149,17 @@ export function useDraftOps(context: () => DraftContext) {
   const undo = useCallback(() => {
     const entry = undoStack.current.pop();
     if (!entry) return null;
-    updateStatus(entry.ids ?? [entry.op.operationId], "已撤销");
+    const ids = entry.ids ?? [entry.op.operationId];
+    updateStatus(ids, "已撤销");
+    if (entry.op.source === "ai") ids.forEach(id => {
+      const ref = tracesById.current.get(id);
+      emit("proposal_undone", id, entry.op.trace ?? ref?.trace, ref?.stepId);
+    });
     redoStack.current.push(entry);
+    onReview(entry.target ? { target: entry.target, reverse: true } : null);
     syncFlags();
     return entry.before;
-  }, [syncFlags, updateStatus]);
+  }, [emit, syncFlags, updateStatus, onReview]);
 
   const undoable = () => {
     const stack = undoStack.current;
@@ -134,66 +174,127 @@ export function useDraftOps(context: () => DraftContext) {
   const redo = useCallback(() => {
     const entry = redoStack.current.pop();
     if (!entry) return null;
-    updateStatus(entry.ids ?? [entry.op.operationId], "已应用");
+    const ids = entry.ids ?? [entry.op.operationId];
+    updateStatus(ids, "已应用");
+    if (entry.op.source === "ai") ids.forEach(id => {
+      const ref = tracesById.current.get(id);
+      emit("proposal_redone", id, entry.op.trace ?? ref?.trace, ref?.stepId);
+    });
     undoStack.current.push(entry);
+    onReview(entry.target ? { target: entry.target, reverse: false } : null);
     syncFlags();
     return entry.after;
-  }, [syncFlags, updateStatus]);
+  }, [emit, syncFlags, updateStatus, onReview]);
 
-  const reset = useCallback((keepReceipts = false) => {
+  const reset = useCallback((
+    keepReceipts = false,
+    savedWith?: { operationId?: string; saveRequestId?: string },
+  ) => {
+    if (keepReceipts) {
+      receiptsRef.current.filter(r => r.source === "ai" && r.status === "已应用").forEach(r =>
+        emit("proposal_saved", r.id, r.trace, r.stepId, savedWith));
+    } else {
+      pendingRef.current.forEach(p => emit("proposal_expired", p.id, p.trace, p.stepId));
+    }
     undoStack.current = [];
     redoStack.current = [];
     turn.current = 0;
+    onReview(null);
     if (keepReceipts) {
-      setReceipts(prev => prev.map(r => r.status === "已应用" ? { ...r, status: "已保存" } : r));
-    } else setReceipts([]);
+      const next = receiptsRef.current.map(r => r.status === "已应用" ? { ...r, status: "已保存" as const } : r);
+      receiptsRef.current = next;
+      setReceipts(next);
+    } else {
+      receiptsRef.current = [];
+      setReceipts([]);
+      tracesById.current.clear();
+    }
     updatePending([]);
     syncFlags();
-  }, [syncFlags, updatePending]);
+  }, [emit, syncFlags, updatePending, onReview]);
 
   const nextTurn = useCallback(() => { turn.current += 1; }, []);
-  const propose = useCallback((item: Omit<PendingChange, "id" | "turn" | "at">) => {
-    const entry = { ...item, id: nextOperationId(), turn: turn.current, at: Date.now() };
-    setReceipts((prev) => [...prev, {
-      id: entry.id, kind: entry.kind, targetId: entry.targetId, source: "ai", status: "待审",
-      title: ["addSection", "addChapter", "renameNode"].includes(entry.kind) ? entry.after?.slice(0, 100) : undefined,
-    }]);
+  const propose = useCallback((
+    item: Omit<PendingChange, "id" | "turn" | "at">,
+    trace?: ChatTrace,
+    stepId?: string,
+  ) => {
+    const entry = { ...item, trace, stepId, id: nextOperationId(), turn: turn.current, at: Date.now() };
+    if (trace) tracesById.current.set(entry.id, { trace, stepId });
+    const title = item.kind === "updateBlock" ? item.fields?.find(field => field.key === "title")?.to
+      : ["addSection", "addChapter", "renameNode"].includes(item.kind) ? item.after : undefined;
+    setReceipts((prev) => {
+      const next = [...prev, {
+        id: entry.id, kind: entry.kind, targetId: entry.targetId, source: "ai" as const, status: "待审" as const,
+        title: typeof title === "string" ? title.slice(0, 100) : undefined, trace, stepId,
+      }];
+      receiptsRef.current = next;
+      return next;
+    });
     updatePending([...pendingRef.current, entry]);
+    emit("proposal_pending", entry.id, trace, stepId);
     return entry.id;
-  }, [updatePending]);
+  }, [emit, updatePending]);
 
   const reject = useCallback((id: string) => {
-    if (pendingRef.current.some((p) => p.id === id)) updateStatus([id], "已拒绝");
+    const item = pendingRef.current.find((p) => p.id === id);
+    if (item) {
+      updateStatus([id], "已拒绝");
+      emit("proposal_rejected", id, item.trace, item.stepId);
+    } else {
+      const ref = tracesById.current.get(id);
+      if (ref) emit("proposal_expired", id, ref.trace, ref.stepId);
+    }
     updatePending(pendingRef.current.filter((p) => p.id !== id));
-  }, [updatePending, updateStatus]);
+  }, [emit, updatePending, updateStatus]);
   const rejectTurn = useCallback((n: number) => {
-    updateStatus(pendingRef.current.filter((p) => p.turn === n).map((p) => p.id), "已拒绝");
+    const items = pendingRef.current.filter((p) => p.turn === n);
+    updateStatus(items.map((p) => p.id), "已拒绝");
+    items.forEach(p => emit("proposal_rejected", p.id, p.trace, p.stepId));
     updatePending(pendingRef.current.filter((p) => p.turn !== n));
-  }, [updatePending, updateStatus]);
+  }, [emit, updatePending, updateStatus]);
 
   // 逐项接受各占一步，全部接受只占一步。所有计算都基于前一项的结果。
-  const accept = useCallback((selection: string | number, snapshot: Snapshot) => {
+  const accept = useCallback((
+    selection: string | number, snapshot: Snapshot,
+    locate: (items: PendingChange[], before: DraftSnapshot, after: DraftSnapshot) => ReviewTarget | undefined,
+  ) => {
     const matches = (p: PendingChange) => typeof selection === "number" ? p.turn === selection : p.id === selection;
     const items = pendingRef.current.filter(matches);
-    if (!items.length) return null;
+    if (!items.length) {
+      if (typeof selection === "string") {
+        const ref = tracesById.current.get(selection);
+        if (ref) emit("proposal_expired", selection, ref.trace, ref.stepId);
+      }
+      return null;
+    }
     const before = snapshot();
-    const after = items.reduce((cur, item) => item.apply(() => cur), before);
-    updatePending(pendingRef.current.filter((p) => !matches(p)));
+    const applied: PendingChange[] = [];
+    const after = items.reduce((cur, item) => {
+      const result = item.apply(() => cur);
+      if (result !== cur) applied.push(item);
+      return result;
+    }, before);
     const ids = items.map((p) => p.id);
     const changed = JSON.stringify(before) !== JSON.stringify(after);
+    const target = changed ? locate(applied, before, after) : undefined;
+    updatePending(pendingRef.current.filter((p) => !matches(p)));
     updateStatus(ids, changed ? "已应用" : "无变化");
+    const appliedIds = new Set(applied.map(p => p.id));
+    items.forEach(p => emit(changed && appliedIds.has(p.id) ? "proposal_accepted" : "proposal_no_change", p.id, p.trace, p.stepId));
     if (!changed) return null;
     const first = items[0];
     record({
-      ids, before, after,
+      ids, before, after, target,
       op: {
         operationId: first.id, kind: first.kind, targetId: first.targetId, source: "ai",
-        turn: first.turn, at: Date.now(),
+        turn: first.turn, at: Date.now(), trace: first.trace,
         summary: items.length === 1 ? first.summary : `第 ${first.turn} 轮的 ${items.length} 项改动`,
       },
     });
+    onReview(target ? { target, reverse: false } : null);
     return after;
-  }, [record, updatePending, updateStatus]);
+  }, [emit, record, updatePending, updateStatus, onReview]);
 
   const undoRound = useCallback((n: number) => {
     const stack = undoStack.current;
@@ -207,18 +308,25 @@ export function useDraftOps(context: () => DraftContext) {
     if (first < 0) return null;
     const removed = stack.splice(first);
     const before = removed[0].before;
-    updateStatus(removed.flatMap((e) => e.ids ?? [e.op.operationId]), "已撤销");
+    const target = removed.find(entry => entry.target)?.target;
+    onReview(target ? { target, reverse: true } : null);
+    const removedIds = removed.flatMap((e) => e.ids ?? [e.op.operationId]);
+    updateStatus(removedIds, "已撤销");
+    removed.forEach(entry => (entry.ids ?? [entry.op.operationId]).forEach(id => {
+      const ref = tracesById.current.get(id);
+      emit("proposal_undone", id, entry.op.trace ?? ref?.trace, ref?.stepId);
+    }));
     redoStack.current.push(...removed.reverse());
     syncFlags();
     return before;
-  }, [rejectTurn, syncFlags, updateStatus]);
+  }, [emit, rejectTurn, syncFlags, updateStatus, onReview]);
 
   const pendingTurns = useMemo(
     () => Array.from(new Set(pending.map((p) => p.turn))).sort((a, b) => a - b), [pending],
   );
   return {
     run, undo, redo, undoAccepted, undoableIds: undoable(), reset, nextTurn, context, nextUndo, nextRedo,
-    canUndo: Boolean(nextUndo), canRedo: Boolean(nextRedo),
+    canUndo: Boolean(nextUndo), canRedo: Boolean(nextRedo), changeCount,
     receipts, pending, getPending, propose, accept, reject, acceptTurn: accept, rejectTurn, undoRound, pendingTurns,
   };
 }

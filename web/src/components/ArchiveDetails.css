@@ -1,0 +1,59 @@
+.archive-modal .ant-modal-body {
+  max-height: calc(100dvh - 168px);
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.archive-modal .import-upload .ant-upload-drag-icon,
+.archive-modal .import-upload .ant-upload-hint {
+  display: none;
+}
+
+.archive-modal .import-upload.ant-upload-wrapper .ant-upload-drag .ant-upload-btn { padding: 6px; }
+.archive-modal .import-upload.ant-upload-wrapper .ant-upload-drag .ant-upload-text { font-size: 13px; }
+
+.archive-details {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--hairline);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.archive-details .archive-baseline,
+.archive-details small {
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+
+.archive-details p,
+.archive-details .partial summary,
+.archive-details .skipped summary {
+  color: var(--warn);
+}
+
+.archive-details p { margin: 6px 0; }
+.archive-details details { margin-top: 4px; }
+.archive-details summary { padding: 6px 0; cursor: pointer; }
+.archive-details summary span { float: right; color: var(--ink-secondary); font-size: 12px; }
+.archive-details summary span::after { content: "查看清单"; }
+.archive-details details[open] summary span::after { content: "收起"; }
+.archive-details .archive-empty { margin: 6px 0; color: var(--ink-secondary); }
+.archive-details small { display: block; margin-top: 6px; }
+
+.archive-details ul {
+  max-height: 158px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0 8px;
+  list-style: none;
+  background: var(--surface-muted, var(--panel));
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.archive-details li { padding: 6px 0; }
+.archive-details li + li { border-top: 1px solid var(--hairline); }

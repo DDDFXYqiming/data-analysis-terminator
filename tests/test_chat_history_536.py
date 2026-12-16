@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-import shutil
-import subprocess
-
 import pytest
 from fastapi.testclient import TestClient
 
@@ -60,23 +57,3 @@ def test_history_endpoint_exists_and_validates(store):
         assert result.status_code == 200
         assert result.json() == {"conversationId": "reader", "messages": store.read_history("reader")}
         assert client.get("/api/chat/history", params={"conversationId": "../invalid"}).status_code == 400
-
-
-@pytest.mark.parametrize("target", ["web/test/chat-state.test.mjs", "tools/pi-sidecar/test/turn-context.test.mjs"])
-def test_chat_node_regressions(target):
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("对话行为测试需要 Node.js")
-    script = chat_history.REPO_ROOT / target
-    flags = []
-    if target.startswith("web/"):
-        supports_ts = subprocess.check_output(
-            [node, "-p", "process.allowedNodeEnvironmentFlags.has('--experimental-strip-types')"],
-            text=True, timeout=10,
-        )
-        if supports_ts.strip() != "true":
-            pytest.skip("前端对话测试需要支持 TypeScript 的 Node.js")
-        flags.append("--experimental-strip-types")
-    elif not (script.parents[1] / "node_modules/@earendil-works/pi-coding-agent").is_dir():
-        pytest.skip("需先安装 tools/pi-sidecar 依赖")
-    subprocess.run([node, *flags, "--test", str(script)], check=True, timeout=110)

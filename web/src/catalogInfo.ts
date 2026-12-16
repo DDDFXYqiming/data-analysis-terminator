@@ -305,6 +305,7 @@ export const PURPOSE_ALIASES: Record<string, string> = {
   pairwise_correlation: "两项数值的相关性",
   period_decomposition: "分组拆解两期增减",
   target_attainment: "目标达成情况",
+  aggregate: "通用聚合",
   count_total: "总量计数",
   terms_distribution: "按字段分组统计",
   terms_nested: "嵌套字段分组",
@@ -378,7 +379,13 @@ export function formModule(schema: ModuleSchema) {
   return { ...schema, params: schema.params.filter(p => p.key !== "base_filter" || p.required) };
 }
 
+export function sourceRestriction(schema: ModuleSchema, local: boolean) {
+  if (!local || schema.execution === "portable") return "";
+  return schema.execution === "derived" ? "本地文件需先绑定完整的上游结果" : "需要 Elasticsearch，当前方案使用本地文件";
+}
+
 export function usableModule(schema: ModuleSchema) {
+  if (schema.name === "aggregate") return true;
   return !schema.requires_llm && !schema.upstream_inputs.length && formModule(schema).params.every(p =>
     ["string", "integer", "number", "enum"].includes(p.type) ||
     (p.type === "array" && typeof p.itemType === "string")
@@ -387,8 +394,24 @@ export function usableModule(schema: ModuleSchema) {
 
 export function moduleRestriction(schema: ModuleSchema) {
   if (schema.requires_llm) return AI_USAGE;
-  if (schema.upstream_inputs.length) return "需先关联其他指标";
-  return "需要配置复杂参数";
+  if (schema.upstream_inputs.length) return "需要先有上游指标结果";
+  return "配置项较多，用对话描述更快";
+}
+
+export function moduleEntryNotes(schema: ModuleSchema) {
+  const notes: string[] = [];
+  if (schema.requires_llm) notes.push("由模型生成，每次运行会计入时间和额度");
+  if (schema.upstream_inputs.length) {
+    notes.push(`需要先有 ${schema.upstream_inputs.join("、")} 的结果作为输入`);
+  }
+  if (!usableModule(schema) && !schema.requires_llm && !schema.upstream_inputs.length) {
+    notes.push("配置项较多，用对话描述更快");
+  }
+  return notes;
+}
+
+export function moduleStarter(label: string) {
+  return `请帮我配置「${label}」模块：`;
 }
 
 export function requiredParam(p: ModuleSchema["params"][number]) {

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import ExitStack, closing
 from dataclasses import dataclass
 from typing import Any
 
@@ -13,7 +14,11 @@ from terminator.analysis.metrics._query_plan import (
     order_metric_dependencies,
 )
 from terminator.analysis.metrics._registry import metric_module
+from terminator.analysis.portable import runtime
+from terminator.analysis.portable.query import Query, bind
 from terminator.config.schema import MetricDefinition
+from terminator.data.source import local
+from terminator.data.es_client import check_search_result, scroll_pages
 from terminator.logger import get_logger
 from terminator.progress import ProgressCallback, emit
 
@@ -28,6 +33,7 @@ class _Request:
     body: dict[str, Any] | None
     standalone: bool
     scroll: bool
+    analysis: Query | None = None
 
 
 def _request(definition: MetricDefinition, context: dict[str, Any]) -> _Request:
@@ -35,7 +41,17 @@ def _request(definition: MetricDefinition, context: dict[str, Any]) -> _Request:
     if definition.params.get("scope") == "all":
         metric_context["query"] = {"match_all": {}}
     module = metric_module(definition.module)
+    is_local = local(context.get("data_profile") or {})
+    if is_local:
+        runtime.local_support(definition.module, definition.inputs, module)
+    if hasattr(module, "build_analysis"):
+        spec = module.build_analysis(definition)
+        return _Request(definition, module, metric_context, None, False, False, bind(spec, context))
     query = module.build_query(definition, metric_context)
+    if query is not None and (context.get("data_profile") or {}).get("row_filters"):
+        raise ValueError("此方案含行级限制，旧版查询不能绕过限制，请使用通用聚合")
+    if is_local and query is not None:
+        raise ValueError(f"模块「{definition.module}」当前参数需要 Elasticsearch，本地方案只能使用已提供的上游结果")
     if query is None:
         return _Request(definition, module, metric_context, None, False, False)
     body = dict(query)
@@ -46,61 +62,16 @@ def _request(definition: MetricDefinition, context: dict[str, Any]) -> _Request:
     return _Request(definition, module, metric_context, body, standalone, scroll)
 
 
-def _check(response: Any) -> None:
-    if error := response.get("error"):
-        raise RuntimeError(str(error))
-    if response.get("timed_out") or response.get("_shards", {}).get("failed"):
-        raise RuntimeError("Elasticsearch returned incomplete search results")
-
-
 def _scroll(es: Elasticsearch, index: str, body: dict[str, Any]) -> dict[str, Any]:
-    page = es.search(index=index, body=body, scroll="2m")
-    scroll_id = page.get("_scroll_id")
-    try:
-        _check(page)
-        result = dict(page.body)
-        hits = result["hits"]["hits"]
-        while scroll_id and hits:
-            page = es.scroll(scroll_id=scroll_id, scroll="2m")
-            scroll_id = page.get("_scroll_id") or scroll_id
-            _check(page)
-            batch = page["hits"]["hits"]
-            if not batch:
-                break
-            hits.extend(batch)
+    with closing(scroll_pages(es, index, body)) as pages:
+        result = next(pages)
+        for page in pages:
+            result["hits"]["hits"].extend(page["hits"]["hits"])
         return result
-    finally:
-        if scroll_id:
-            try:
-                es.clear_scroll(scroll_id=scroll_id)
-            except Exception as exc:
-                logger.warning("Could not clear metric scroll: %s", exc)
-
-
-def _scroll_pages(es: Elasticsearch, index: str, body: dict[str, Any]):
-    page = es.search(index=index, body=body, scroll="2m")
-    scroll_id = page.get("_scroll_id")
-    try:
-        _check(page)
-        yield page["hits"]["hits"]
-        while scroll_id:
-            page = es.scroll(scroll_id=scroll_id, scroll="2m")
-            scroll_id = page.get("_scroll_id") or scroll_id
-            _check(page)
-            batch = page["hits"]["hits"]
-            if not batch:
-                break
-            yield batch
-    finally:
-        if scroll_id:
-            try:
-                es.clear_scroll(scroll_id=scroll_id)
-            except Exception as exc:
-                logger.warning("Could not clear metric scroll: %s", exc)
 
 
 def execute_metrics(
-    es: Elasticsearch,
+    es: Elasticsearch | None,
     metric_ids: tuple[str, ...],
     metrics_config: list[dict],
     context: dict[str, Any],
@@ -109,19 +80,32 @@ def execute_metrics(
     on_progress: ProgressCallback | None = None,
     model_name: str | None = None,
 ) -> dict[str, dict[str, Any]]:
+    with ExitStack() as stack:
+        return _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progress, model_name)
+
+
+def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progress, model_name):
     definitions = build_metric_definitions(metrics_config)
     if len(definitions) != len(metrics_config):
         raise ValueError("Duplicate metric IDs in metrics profile")
     order = order_metric_dependencies(metric_ids, definitions)
     # 可选模型增强（重复主题释义等）在预览中只算统计值，保留下游可用的数值。
-    metric_context = {**context, "skip_llm": skip_llm}
+    metric_context = runtime.pin({**context, "es": es, "skip_llm": skip_llm})
     requests = [_request(definitions[mid], metric_context) for mid in order]
     batch = [req for req in requests if req.body is not None and not req.standalone]
-    index = context["es_index"]
+    index = context.get("es_index", "")
     responses: dict[str, Any] = {}
-    logger.info("Metric plan: %d unique metrics (%d batched, %d standalone, %d derived)",
+    if not local(context.get("data_profile") or {}) and any(req.analysis for req in requests):
+        from terminator.analysis.portable.elasticsearch import ElasticAnalysis
+
+        session = stack.enter_context(ElasticAnalysis(es, index))
+        for req in requests:
+            if req.analysis:
+                req.context["engine_session"] = session
+    logger.info("Metric plan: %d unique metrics (%d batched, %d standalone, %d derived, %d portable)",
                 len(requests), len(batch), sum(req.standalone for req in requests),
-                sum(req.body is None for req in requests))
+                sum(req.body is None and req.analysis is None for req in requests),
+                sum(req.analysis is not None for req in requests))
     total_metrics = len(requests)
     emit(
         on_progress,
@@ -129,7 +113,8 @@ def execute_metrics(
         0,
         total_metrics,
         f"指标计划 {total_metrics} 个（批量 {len(batch)}、独立 "
-        f"{sum(req.standalone for req in requests)}、派生 {sum(req.body is None for req in requests)}）",
+        f"{sum(req.standalone for req in requests)}、通用 {sum(req.analysis is not None for req in requests)}、"
+        f"派生 {sum(req.body is None and req.analysis is None for req in requests)}）",
     )
     if batch:
         emit(on_progress, "query", 0, 1, f"一次批量查询 {len(batch)} 个指标")
@@ -137,7 +122,7 @@ def execute_metrics(
         replies = es.msearch(index=index, searches=searches)["responses"]
         if len(replies) != len(batch):
             raise RuntimeError("Elasticsearch did not return all metric responses")
-        for req, reply in zip(batch, replies):
+        for req, reply in zip(batch, replies, strict=True):
             responses[req.definition.id] = reply
         emit(on_progress, "query", 1, 1, f"批量查询返回 {len(replies)} 份结果")
 
@@ -184,11 +169,14 @@ def execute_metrics(
             streaming = req.scroll and hasattr(req.module, "normalize_pages")
             if streaming:
                 inputs = {name: results[dep] for name, dep in req.definition.inputs.items()}
-                results[mid] = req.module.normalize_pages(
-                    req.definition, _scroll_pages(es, index, req.body), {**req.context, "metric_inputs": inputs}
-                )
+                with closing(scroll_pages(es, index, req.body)) as pages:
+                    results[mid] = req.module.normalize_pages(
+                        req.definition, (page["hits"]["hits"] for page in pages), {**req.context, "metric_inputs": inputs}
+                    )
                 continue
-            if req.body is None:
+            if req.analysis is not None:
+                response = runtime.run(req.analysis, mid, req.context)
+            elif req.body is None:
                 response = {}
             elif req.scroll:
                 response = _scroll(es, index, req.body)
@@ -196,8 +184,11 @@ def execute_metrics(
                 response = es.search(index=index, body=req.body)
             else:
                 response = responses[mid]
-            _check(response)
+            if req.analysis is None:
+                check_search_result(response)
             inputs = {name: results[dep] for name, dep in req.definition.inputs.items()}
+            if any(v.get("complete") is False or v.get("approximate") for v in inputs.values() if v.get("engine")):
+                raise ValueError("上游分析结果存在截断或近似，无法用作完整的派生输入")
             metric_context = {**req.context, "metric_inputs": inputs}
             results[mid] = req.module.normalize(req.definition, response, metric_context)
         except Exception as exc:

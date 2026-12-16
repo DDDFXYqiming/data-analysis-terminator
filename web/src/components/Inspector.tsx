@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import { RightPanel } from "./RightPanel";
 import {
   DeleteOutlined,
@@ -9,13 +9,15 @@ import {
 } from "@ant-design/icons";
 import { Button, Input, InputNumber, Modal, Segmented, Select, Switch } from "antd";
 import { HintIcon } from "./HintIcon";
+import { chartAvailability, chartShapeOf, chartShapePatch, chartShapes } from "../chartCapabilities";
 import { chartFields, chartRowOptions, chartRows, chartRowsKey } from "../chartData";
+import { metricOptions, fieldAliasMap, type MetricLike } from "../metricLabels";
 import { tableData } from "../tableData";
+import { mappingLabels, rowLabelFor, tableColumnName } from "../ledgerLabels";
 import type { Block } from "../types";
 
-/** profile 里一条指标定义，只取前端要用的两个字段 */
-export interface MetricOption {
-  id: string;
+/** profile 里一条指标定义，只取前端展示要用的几个字段 */
+export interface MetricOption extends MetricLike {
   module?: string;
 }
 
@@ -27,6 +29,8 @@ interface Props {
   block: Block | null;
   /** 当前 profile 的指标清单，用于「指标」下拉 */
   metrics: MetricOption[];
+  /** 字段池（含中文别名）：指标下拉用它把 `field` 显示成中文名（#25） */
+  fieldDefs?: { name: string; alias?: string }[];
   onUpdate: (patch: Record<string, unknown>) => void;
   onDelete: () => void;
   /** 只关闭属性栏，不碰块本身。 */
@@ -38,6 +42,12 @@ interface Props {
   /** #20：没选中块时，直接列出本节可以点的块，点一下就选中 */
   sectionBlocks?: { label: string; sample?: boolean }[];
   onSelectBlock?: (index: number) => void;
+  /** #21：本会话里还没保存的改动步数（顶部显示「待保存 N 处」） */
+  unsavedCount?: number;
+  /** #181：当前块在本节里的序号（1-based）——没有标题时用它区分同类块 */
+  blockIndex?: number;
+  /** #181：当前块的中文类型名（表格/图表/摘要/文字…） */
+  blockTypeName?: string;
 }
 
 function Group({
@@ -45,21 +55,45 @@ function Group({
   icon,
   hint,
   children,
+  collapsible = false,
+  defaultOpen = true,
 }: {
   title: string;
   icon?: React.ReactNode;
   /** 这一组「是干什么的」。给了就挂在标题旁的问号里，不铺在组内占一行。 */
   hint?: React.ReactNode;
   children: React.ReactNode;
+  /** #21：常改组不折叠；其余组默认收起，点标题展开 */
+  collapsible?: boolean;
+  defaultOpen?: boolean;
 }) {
+  const [open, setOpen] = useState(defaultOpen);
+  if (!collapsible) {
+    return (
+      <div className="ins-group">
+        <div className="ins-group-title">
+          {icon}
+          {title}
+          {hint ? <HintIcon text={hint} placement="left" /> : null}
+        </div>
+        {children}
+      </div>
+    );
+  }
   return (
-    <div className="ins-group">
-      <div className="ins-group-title">
+    <div className={"ins-group ins-group-collapsible" + (open ? " is-open" : "")}>
+      <button
+        type="button"
+        className="ins-group-title ins-group-toggle"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className="ins-group-caret" aria-hidden="true">{open ? "▾" : "▸"}</span>
         {icon}
         {title}
         {hint ? <HintIcon text={hint} placement="left" /> : null}
-      </div>
-      {children}
+      </button>
+      {open && children}
     </div>
   );
 }
@@ -93,16 +127,10 @@ function Field({
   );
 }
 
-const chartTypeOptions = [
-  { value: "line", label: "折线" },
-  { value: "bar", label: "柱状" },
-  { value: "pie", label: "饼图" },
-  { value: "area", label: "面积" },
-];
-
 export default function Inspector({
   block,
   metrics,
+  fieldDefs,
   onUpdate,
   onDelete,
   onClose,
@@ -115,6 +143,9 @@ export default function Inspector({
   theme,
   sectionBlocks,
   onSelectBlock,
+  unsavedCount = 0,
+  blockIndex,
+  blockTypeName,
 }: Props) {
   if (!block) {
     const list = sectionBlocks ?? [];
@@ -122,6 +153,8 @@ export default function Inspector({
       <RightPanel
         tabs={rightTabs}
         activeTab={rightActiveTab}
+        /* #81（第三次）：没选中块 → 属性面板里没有内容，激活态不给「有选中内容」的强调 */
+        mutedActive
         onTabChange={onRightTabChange}
         onClose={onClose}
       >
@@ -159,6 +192,9 @@ export default function Inspector({
   const isChart = block.type === "chart";
   const isTable = block.type === "table";
   const isCatalog = block.type === "catalog";
+  const shapeAvailability = isChart ? chartAvailability(block) : null;
+  /** #25：指标下拉里把 `field` 显示成字段中文名（档案没写别名就退回字段名） */
+  const aliasOfField = fieldAliasMap(fieldDefs);
 
   const table = isTable ? tableData(block) : null;
   const rowsKey = table?.rowsKey ?? chartRowsKey(block.data, cfg.rows);
@@ -172,10 +208,11 @@ export default function Inspector({
   const fieldsFor = (result: typeof rows) => chartFields(result, [labelKey, valueKey]);
   const fieldOptions = fieldsFor(rows);
   const numericOptions = fieldOptions.filter((f) => f.numeric);
+  const fieldNames = mappingLabels(fieldOptions.map((f) => f.key), metrics.find((m) => m.id === block.metric)?.module);
   const invalidKeys = rows.length
     ? valueKeys.filter((k) => !numericOptions.some((f) => f.key === k))
     : [];
-  const invalidLabel = rows.length && labelKey && !fieldOptions.some((f) => f.key === labelKey);
+  const invalidLabel = Boolean(rows.length && labelKey && !fieldOptions.some((f) => f.key === labelKey));
 
   const changeRows = (key: string) => {
     const fields = fieldsFor(chartRows(block.data, key));
@@ -245,7 +282,7 @@ export default function Inspector({
     if (columns.length <= 1) return;
     Modal.confirm({
       title: "删除列？",
-      content: `「${String(columns[i].label ?? columns[i].key)}」将从表格移除。`,
+      content: `「${tableColumnName(columns[i], i)}」将从表格移除。`,
       okText: "删除",
       okButtonProps: { danger: true },
       cancelText: "取消",
@@ -296,8 +333,20 @@ export default function Inspector({
     >
         <div className="ins-block-info">
           {isChart ? <RiseOutlined /> : <SettingOutlined />}
-          <span>{isChart ? "图表" : isTable ? "表格" : isCatalog ? "条目" : "内容块"}</span>
-          <span className="ins-type">{block.type}</span>
+          {/* #181：用中文类型 + 当前标题定位这个块；没有标题就用「本节第 N 块」区分同类。
+              技术类型（summary/table…）不再占标题，挪到「显示」组里一行详情。 */}
+          <span className="ins-block-kind">{blockTypeName || (isChart ? "图表" : isTable ? "表格" : isCatalog ? "条目" : "内容块")}</span>
+          {String(cfg.title ?? "").trim() ? (
+            <span className="ins-block-title" title={String(cfg.title ?? "")}>{String(cfg.title ?? "").trim()}</span>
+          ) : (
+            <span className="ins-block-ord" title="这一块还没起标题，用它在当前小节里的序号区分">
+              第 {blockIndex ?? 1} 块
+            </span>
+          )}
+          {/* #21：改一下就生效，用户不知道存没存 —— 顶部直接给待保存处数 */}
+          {unsavedCount > 0 && (
+            <span className="ins-unsaved" role="status">待保存 {unsavedCount} 处</span>
+          )}
         </div>
         <Group title="数据源" icon={<DownOutlined style={{ fontSize: 9 }} />}>
           <Field label="指标" required={block.type !== "text" && block.type !== "catalog"}>
@@ -306,17 +355,18 @@ export default function Inspector({
               否则 profile 里没有 metrics 的时候连手填都做不到，块就彻底绑不上指标。
             */}
             {metrics.length > 0 ? (
+              /* #25：不再拼 `id · module`，改为中文名 + tooltip 里的 id/模块名 */
               <Select
                 size="small"
                 value={block.metric || undefined}
                 placeholder="选择指标"
                 showSearch
-                optionFilterProp="label"
+                optionFilterProp="search"
                 onChange={(v) => onUpdate({ metric: v })}
-                options={metrics.map((m) => ({
-                  value: m.id,
-                  label: m.module ? `${m.id}  ·  ${m.module}` : m.id,
-                }))}
+                options={metricOptions(metrics, aliasOfField)}
+                optionRender={(option) => (
+                  <div title={String(option.data.title ?? "")}>{option.data.label}</div>
+                )}
                 style={{ width: "100%" }}
               />
             ) : (
@@ -339,9 +389,13 @@ export default function Inspector({
               {rowOptions.length > 0 ? (
                 <Select
                   size="small"
+                  aria-label="数据行"
                   value={isTable && !rowOptions.includes(rowsKey) ? undefined : rowsKey}
-                  placeholder={`找不到 ${rowsKey}，请选择数据行`}
-                  options={rowOptions.map((value) => ({ value, label: value }))}
+                  /* #23：原占位符「找不到 xxx，请选择数据行」读起来像报错，用户以为自己弄坏了 */
+                  placeholder={`当前数据里没有 ${rowsKey}，换一组`}
+                  options={rowOptions.map((value) => ({
+                    value, label: isChart ? rowLabelFor(value) : value, title: value,
+                  }))}
                   onChange={isTable ? changeTableRows : changeRows}
                   style={{ width: "100%" }}
                 />
@@ -360,6 +414,7 @@ export default function Inspector({
               ) : (
                 <Input
                   size="small"
+                  aria-label="数据行"
                   value={rowsKey}
                   onChange={(e) => onUpdate({ rows: e.target.value })}
                 />
@@ -368,7 +423,7 @@ export default function Inspector({
           )}
           {/* 常驻提示：当前配置里就已经对不上的映射（不是切换时才出现）。
               换行集算一次、之后一直看得见，用户随时知道哪条序列是空的。 */}
-          {(invalidKeys.length > 0 || invalidLabel) && (
+          {Boolean(invalidKeys.length > 0 || invalidLabel) && (
             <div className="ins-mapping-warning">
               <span aria-hidden="true">⚠</span>
               <span>
@@ -390,14 +445,24 @@ export default function Inspector({
               onChange={(e) => onUpdate({ title: e.target.value })}
             />
           </Field>
+          {/* #181：技术类型降到详情里，想核对配置时还能看到 */}
+          <div className="ins-tech">技术类型：<code>{block.type}</code></div>
           {isChart && (
             <Field label="图表类型">
-              <Segmented
-                size="small"
-                block
-                value={String(cfg.chart_type ?? "bar")}
-                options={chartTypeOptions}
-                onChange={(v) => onUpdate({ chart_type: String(v) })}
+              <Select
+                aria-label="图表类型"
+                value={chartShapeOf(block)}
+                options={chartShapes.map((shape) => {
+                  const state = shapeAvailability?.[shape.value];
+                  return {
+                    value: shape.value,
+                    label: state?.enabled === false ? `${shape.label}（${state.reason}）` : shape.label,
+                    disabled: state?.enabled === false,
+                    title: state?.reason || shape.label,
+                  };
+                })}
+                onChange={(value) => onUpdate(chartShapePatch(value, cfg))}
+                style={{ width: "100%" }}
               />
             </Field>
           )}
@@ -407,26 +472,37 @@ export default function Inspector({
           <>
             <Group
               title="字段映射"
+              collapsible
+              defaultOpen={false}
               icon={<DownOutlined style={{ fontSize: 9 }} />}
               hint="这里选择指标结果中的字段，不是原始数据列。"
             >
+              {/* #24：标签选文字、数值选数字 —— 数值列不能再当标签（禁用），选项旁说清 */}
+              <div className="ins-hint">
+                标签字段选文字字段，数值字段选数字字段（可多选，图上每条线/每根柱一个数值）。
+              </div>
               <Field label="标签字段">
                 {fieldOptions.length > 0 ? (
                   <Select
                     size="small"
-                    value={fieldOptions.some((f) => f.key === labelKey) ? labelKey : undefined}
-                    placeholder="请选择有效标签字段"
-                    showSearch
+                    aria-label="标签字段"
+                    value={labelKey || undefined}
+                    placeholder="请选择文字字段"
+                    showSearch={{ optionFilterProp: "search" }}
                     onChange={(v) => onUpdate({ label: v })}
                     options={fieldOptions.map((f) => ({
                       value: f.key,
-                      label: f.numeric ? `${f.key}（数值）` : f.key,
+                      label: f.numeric ? `${fieldNames.get(f.key)}（数值，不能当标签）` : fieldNames.get(f.key),
+                      title: f.key,
+                      search: `${fieldNames.get(f.key)} ${f.key}`,
+                      disabled: f.numeric,
                     }))}
                     style={{ width: "100%" }}
                   />
                 ) : (
                   <Input
                     size="small"
+                    aria-label="标签字段"
                     value={String(cfg.label ?? "key")}
                     onChange={(e) => onUpdate({ label: e.target.value })}
                   />
@@ -437,9 +513,10 @@ export default function Inspector({
                   <Select
                     size="small"
                     mode="multiple"
+                    aria-label="数值字段"
                     value={valueKeys}
-                    placeholder={numericOptions.length ? "请选择数值字段" : "这组数据没有数值字段"}
-                    showSearch
+                    placeholder={numericOptions.length ? "选数值字段（可多选）" : "这组数据没有数值字段"}
+                    showSearch={{ optionFilterProp: "search" }}
                     onChange={(v: string[]) => {
                       /*
                        * 只选一个时存回字符串，不是单元素数组。
@@ -451,19 +528,28 @@ export default function Inspector({
                     }}
                     options={numericOptions.map((f) => ({
                       value: f.key,
-                      label: f.key,
+                      label: fieldNames.get(f.key),
+                      title: f.key,
+                      search: `${fieldNames.get(f.key)} ${f.key}`,
                     }))}
                     style={{ width: "100%" }}
                   />
                 ) : (
                   <Input
                     size="small"
+                    aria-label="数值字段"
                     value={valueKeys.join(",")}
                     onChange={(e) => onUpdate({ value: e.target.value })}
                   />
                 )}
               </Field>
-              {chartTypeOptions.some(({ value }) => value === (cfg.chart_type ?? "bar")) &&
+              <details className="ins-mapping-keys">
+                <summary>核对原始键</summary>
+                <div>数据行：<code>{rowsKey}</code></div>
+                <div>标签字段：<code>{labelKey || "未选择"}</code></div>
+                <div>数值字段：<code>{valueKeys.join("、") || "未选择"}</code></div>
+              </details>
+              {chartShapes.some(({ value }) => value === chartShapeOf(block)) &&
                 !(cfg.chart_type === "area" && cfg.group) && (
                 <>
                   <Field
@@ -472,6 +558,7 @@ export default function Inspector({
                   >
                     <Segmented
                       className="chart-value-order"
+                      aria-label="数值排序"
                       size="small"
                       block
                       value={cfg.chart_options?.value_order ?? "default"}
@@ -505,11 +592,14 @@ export default function Inspector({
             </Group>
             <Group
               title="图表选项"
+              collapsible
+              defaultOpen={false}
               icon={<DownOutlined style={{ fontSize: 9 }} />}
             >
-              <Field label="显示数值标签">
+              <Field label="数值标签">
                 <Switch
                   size="small"
+                  aria-label="显示数值标签"
                   checked={Boolean(cfg.chart_options?.values)}
                   onChange={(v) =>
                     onUpdate({
@@ -521,6 +611,7 @@ export default function Inspector({
               <Field label="垂直排列">
                 <Switch
                   size="small"
+                  aria-label="垂直排列"
                   checked={Boolean(cfg.chart_options?.vertical)}
                   onChange={(v) =>
                     onUpdate({
@@ -566,7 +657,57 @@ export default function Inspector({
 
         {isTable && (
           <Group
+            title="表下注释"
+            collapsible
+            defaultOpen={false}
+            icon={<DownOutlined style={{ fontSize: 9 }} />}
+          >
+            <Field label="来源显示名" hint="可公开的来源名称。留空时尝试使用本次结果声明的来源。">
+              <Input
+                size="small"
+                aria-label="表下来源"
+                value={String(cfg.source_note ?? "")}
+                placeholder="如：订单汇总"
+                onChange={(e) => onUpdate({ source_note: e.target.value })}
+              />
+            </Field>
+            <Field label="统计期" hint="留空时自动使用本次结果携带的月份或日期范围，手动填写会覆盖自动值。">
+              <Input
+                size="small"
+                aria-label="表下统计期"
+                value={String(cfg.period_note ?? "")}
+                placeholder="自动读取本次结果"
+                onChange={(e) => onUpdate({ period_note: e.target.value })}
+              />
+            </Field>
+            <Field label="筛选摘要" hint="只写读者需要知道的口径，不会读取或写入内部查询语句。">
+              <Input
+                size="small"
+                aria-label="表下筛选口径"
+                value={String(cfg.filter_note ?? "")}
+                placeholder="如：已支付"
+                onChange={(e) => onUpdate({ filter_note: e.target.value })}
+              />
+            </Field>
+            <Field label="补充说明">
+              <Input.TextArea
+                aria-label="表下补充说明"
+                autoSize={{ minRows: 2, maxRows: 4 }}
+                value={String(cfg.note ?? "")}
+                placeholder="如：已剔除取消订单"
+                maxLength={400}
+                onChange={(e) => onUpdate({ note: e.target.value })}
+              />
+            </Field>
+            <div className="ins-hint">列注在下方「列定义」中逐列填写，隐藏的列不会出现在表下注释里。</div>
+          </Group>
+        )}
+
+        {isTable && (
+          <Group
             title="列定义"
+            collapsible
+            defaultOpen={false}
             icon={<DownOutlined style={{ fontSize: 9 }} />}
           >
             {columns.length === 0 && (
@@ -578,72 +719,85 @@ export default function Inspector({
                     : "这组数据没有可选字段。换一组数据，或检查它的表头是否正常。"}
               </div>
             )}
-            <div className="ins-rows">
-              {columns.map((c, i) => (
-                <div className="ins-row ins-row-stack" key={i}>
-                  <div className="ins-row-line">
-                    {table?.rowOptions.length ? (
-                      <Select
-                        aria-label="列字段"
-                        size="small"
-                        showSearch
-                        value={c.key}
-                        options={options(fields)}
-                        onChange={(key) => updateColumn(i, { key })}
-                        className="ins-row-key"
+            <div className="ins-columns">
+              {columns.map((c, i) => {
+                const columnName = tableColumnName(c, i);
+                const removeLabel = `删除列 ${columnName}`;
+                return (
+                  <div className="ins-column" role="group" aria-label={columnName} key={i}>
+                    <div className="ins-column-head">
+                      <strong>{columnName}</strong>
+                      <Button
+                        aria-label={removeLabel}
+                        type="text"
+                        title={columns.length <= 1 ? "至少保留一列" : removeLabel}
+                        disabled={columns.length <= 1}
+                        icon={<DeleteOutlined />}
+                        onClick={() => removeColumn(i)}
                       />
-                    ) : (
+                    </div>
+                    <Field label="字段">
+                      {table?.rowOptions.length ? (
+                        <Select
+                          aria-label={`列字段 ${columnName}`}
+                          size="small"
+                          showSearch
+                          value={c.key}
+                          options={options(fields)}
+                          onChange={(key) => updateColumn(i, { key })}
+                        />
+                      ) : (
+                        <Input
+                          key={c.key}
+                          aria-label={`列字段 ${columnName}`}
+                          size="small"
+                          defaultValue={c.key}
+                          onBlur={(e) => {
+                            const key = e.currentTarget.value;
+                            if (key.trim() && key !== c.key) updateColumn(i, { key });
+                            else e.currentTarget.value = c.key;
+                          }}
+                          onPressEnter={(e) => e.currentTarget.blur()}
+                        />
+                      )}
+                    </Field>
+                    <Field label="显示名称">
                       <Input
-                        key={c.key}
-                        aria-label="列字段"
                         size="small"
-                        defaultValue={c.key}
-                        onBlur={(e) => {
-                          const key = e.currentTarget.value;
-                          if (key.trim() && key !== c.key) updateColumn(i, { key });
-                          else e.currentTarget.value = c.key;
-                        }}
-                        onPressEnter={(e) => e.currentTarget.blur()}
-                        className="ins-row-key"
+                        aria-label={`显示名称 ${columnName}`}
+                        value={String(c.label ?? c.key)}
+                        placeholder="列名"
+                        onChange={(e) => updateColumn(i, { label: e.target.value })}
                       />
-                    )}
-                    <Button
-                      aria-label="删除列"
-                      size="small"
-                      type="text"
-                      title={columns.length <= 1 ? "至少保留一列" : "删除列"}
-                      disabled={columns.length <= 1}
-                      icon={<DeleteOutlined />}
-                      onClick={() => removeColumn(i)}
-                    />
+                    </Field>
+                    <Field label="格式">
+                      <Select
+                        size="small"
+                        aria-label={`列格式 ${columnName}`}
+                        value={String(c.format ?? "")}
+                        onChange={(format) => updateColumn(i, { format })}
+                        options={[
+                          { value: "", label: "保留原值" },
+                          { value: "int", label: "整数" },
+                          { value: "float", label: "小数" },
+                          { value: "percent", label: "百分比（小数位自动）" },
+                          { value: "percent1", label: "百分比（1 位小数）" },
+                          { value: "hours", label: "小时" },
+                        ]}
+                      />
+                    </Field>
+                    <Field label="列注">
+                      <Input
+                        size="small"
+                        aria-label={`列注 ${columnName}`}
+                        value={String(c.note ?? "")}
+                        placeholder="口径或单位说明"
+                        onChange={(e) => updateColumn(i, { note: e.target.value })}
+                      />
+                    </Field>
                   </div>
-                  <div className="ins-row-line">
-                    <Input
-                      size="small"
-                      aria-label="列名"
-                      value={String(c.label ?? c.key)}
-                      placeholder="列名"
-                      onChange={(e) => updateColumn(i, { label: e.target.value })}
-                      className="ins-row-label"
-                    />
-                    <Select
-                      size="small"
-                      aria-label="列格式"
-                      value={String(c.format ?? "")}
-                      onChange={(format) => updateColumn(i, { format })}
-                      options={[
-                        { value: "", label: "保留原值" },
-                        { value: "int", label: "整数" },
-                        { value: "float", label: "小数" },
-                        { value: "percent", label: "百分比（小数位自动）" },
-                        { value: "percent1", label: "百分比（1 位小数）" },
-                        { value: "hours", label: "小时" },
-                      ]}
-                      className="ins-row-fmt"
-                    />
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
             <Select
               aria-label="添加列"
@@ -662,6 +816,8 @@ export default function Inspector({
         {isCatalog && (
           <Group
             title="条目"
+            collapsible
+            defaultOpen={false}
             icon={<DownOutlined style={{ fontSize: 9 }} />}
           >
             {/* 条目是「名称 + 说明」两张卡片，直接给输入框改。 */}

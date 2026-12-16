@@ -5,6 +5,8 @@ import re
 from typing import Any
 
 from terminator.render.renderers_core import _escape_table, _find_metric_result
+from terminator.render.table_rows import filter_rows, table_cell
+from terminator.render.table_rows import path_value as _value
 
 
 class TableNumbering:
@@ -149,6 +151,71 @@ def column_note(
     return "；".join(parts) + "。"
 
 
+def _display_text(value: Any, limit: int = 160) -> str:
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return ""
+    text = re.sub(r"\s+", " ", str(value)).strip()
+    return text[:limit]
+
+
+def _meta_value(data: Any, keys: tuple[str, ...]) -> str:
+    if not isinstance(data, dict):
+        return ""
+    for key in keys:
+        text = _display_text(data.get(key))
+        if text:
+            return text
+    payload = data.get("payload")
+    if isinstance(payload, dict):
+        for key in keys:
+            text = _display_text(payload.get(key))
+            if text:
+                return text
+    return ""
+
+
+def _range_bound(value: Any) -> str:
+    if not isinstance(value, dict):
+        return _display_text(value, 80)
+    for key in ("value_as_string", "key_as_string", "value", "key"):
+        text = _display_text(value.get(key), 80)
+        if text:
+            return text
+    return ""
+
+
+def table_metadata_period(data: Any) -> str:
+    explicit = _meta_value(data, ("period", "report_period", "month"))
+    if explicit:
+        return explicit
+    if not isinstance(data, dict):
+        return ""
+    for source in (data, data.get("payload")):
+        if not isinstance(source, dict):
+            continue
+        start = _range_bound(source.get("period_min"))
+        end = _range_bound(source.get("period_max"))
+        if start and end:
+            return start if start == end else f"{start} 至 {end}"
+        if start or end:
+            return start or end
+    return ""
+
+
+def table_context_note(block: dict[str, Any], data: Any) -> str:
+    source = _display_text(block.get("source_note")) or _meta_value(data, ("source_title", "source_name", "source_label"))
+    period = _display_text(block.get("period_note")) or table_metadata_period(data)
+    filtering = _display_text(block.get("filter_note")) or _meta_value(data, ("filter_summary", "filter_label"))
+    parts = []
+    if source:
+        parts.append(f"来源：{source}")
+    if period:
+        parts.append(f"统计期：{period}")
+    if filtering:
+        parts.append(f"筛选口径：{filtering}")
+    return " · ".join(parts)
+
+
 def render_block_title(
     block: dict[str, Any],
     data: dict[str, Any],
@@ -165,22 +232,6 @@ def render_block_title(
         kind = "figure" if str(block.get("kind") or "") == "figure" else "table"
         return [f"**{numbering.label(kind, title)} {text}**", ""]
     return [f"**{text}**", ""]
-
-
-def _value(row: Any, key: str) -> Any:
-    current = row
-    for part in key.split("."):
-        if isinstance(current, dict):
-            current = current.get(part)
-        elif isinstance(current, (list, tuple)) and part.isdigit():
-            try:
-                index = int(part)
-            except ValueError:
-                return None
-            current = current[index] if index < len(current) else None
-        else:
-            return None
-    return current
 
 
 def _template_value(data: dict, match: Any) -> str:
@@ -305,7 +356,8 @@ def _table(data: dict[str, Any], block: dict[str, Any]) -> list[str]:
     source = _value(data, str(key)) if "." in str(key) else data.get(str(key))
     if source is None:
         source = data.get(str(key))
-    if source is None:
+    # 显式指定来源的条件表不能在缺失时从别的数组中筛出貌似正确的行。
+    if source is None and not ("row_filter" in block and block.get("rows") is not None):
         for fallback in ("rows", "items", "points"):
             if isinstance(data.get(fallback), (list, dict)):
                 source = data.get(fallback)
@@ -314,6 +366,8 @@ def _table(data: dict[str, Any], block: dict[str, Any]) -> list[str]:
         rows = [{"key": k, "count": v} for k, v in source.items()]
     else:
         rows = [r for r in source if isinstance(r, dict)] if isinstance(source, list) else []
+    if "row_filter" in block:
+        rows = filter_rows(rows, block["row_filter"])
     raw = block.get("columns", [])
     if isinstance(raw, list) and not raw:
         columns = [{"key": k} for k in _table_fields(rows)]
@@ -321,6 +375,7 @@ def _table(data: dict[str, Any], block: dict[str, Any]) -> list[str]:
         columns = [c for c in raw if isinstance(c, dict) and isinstance(c.get("key"), str)
                    and c["key"].strip()] if isinstance(raw, list) else []
     rows = rows[: int(block.get("limit", 200))]
+    placeholders = (data.get("_column_placeholders") or {}).get(str(key), {})
     lines: list[str] = []
     lines.extend(render_block_title(block, data))
     if not rows or not columns:
@@ -332,8 +387,10 @@ def _table(data: dict[str, Any], block: dict[str, Any]) -> list[str]:
         cells = []
         for column in columns:
             key = column["key"]
-            value = row[key] if key in row else _value(row, key)
-            if column.get("threshold") is not None:
+            value = table_cell(row, key)
+            if key in placeholders and value in (None, ""):
+                value = placeholders[key]
+            elif column.get("threshold") is not None:
                 try:
                     hit = float(value) < float(column["threshold"])
                 except (TypeError, ValueError, OverflowError):
@@ -542,14 +599,22 @@ def _findings(report_data: dict[str, Any], block: dict[str, Any]) -> list[str]:
     for item in block.get("items", []):
         metric_id = str(item.get("metric") or default_metric)
         data = _find_metric_result(report_data, metric_id)
-        text = _render_text(str(item.get("text", "")), data).strip()
+        if data.get("_finding_notice") and not data.get("text"):
+            data = {**data, "text": data["_finding_notice"]}
+        if "text" in item:
+            text = _render_text(str(item["text"] or ""), data).strip()
+        else:
+            text = str(data.get("text") or "").strip()
         if text:
             rendered.append(text)
     if not rendered:
         return []
     lines.extend(["**%s**" % block.get("title", "核心发现"), ""])
-    for text in rendered:
-        lines.append("- %s" % text)
+    if block.get("paragraph") is True:
+        # Word 按 Markdown 行拆段；合并模板内部换行，保留各项原有标点。
+        lines.append(" ".join(line.strip() for text in rendered for line in text.splitlines() if line.strip()))
+    else:
+        lines.extend("- %s" % text for text in rendered)
     lines.append("")
     return lines
 
@@ -683,7 +748,117 @@ _DATA_BLOCKS = {
     "filters": _filters,
     "fields": _fields,
 }
-TABLE_BLOCK_TYPES = frozenset(_DATA_BLOCKS) | {"text", "summary", "template", "catalog", "findings", "chart"}
+TABLE_BLOCK_TYPES = frozenset(_DATA_BLOCKS) | {"text", "summary", "template", "catalog", "findings", "chart", "row"}
+
+
+def _render_block_lines(
+    block: dict[str, Any],
+    report_data: dict,
+    narratives: dict,
+    profile_config: dict | None,
+    numbering: Any,
+    lines: list[str],
+) -> None:
+    block = {"count_label": (profile_config or {}).get("count_label", "数量"), **block}
+    kind = str(block.get("type", "table"))
+    if "row_filter" in block and (kind != "table" or block.get("nested")):
+        raise ValueError("row_filter 仅支持普通 table 块")
+    if block.get("ledger_only"):
+        return
+    block_start = len(lines)
+    if numbering is not None:
+        block = {**block, "_numbering": numbering}
+    if kind == "text":
+        body = str(block.get("text", ""))
+        body_data = _find_metric_result(report_data, str(block.get("metric", "")))
+        body = _apply_refs(_scope_text(body, report_data, body_data, profile_config), numbering)
+        lines.extend([body, ""])
+        return
+    data = _find_metric_result(report_data, str(block.get("metric", "")))
+    if block.get("lead") and kind != "enum":
+        lines.extend([_scope_text(str(block["lead"]), report_data, data, profile_config), ""])
+    if kind == "summary":
+        text = str(data.get("text") or "").strip()
+        lines.extend([text or str(block.get("empty_text", "")), ""])
+        if block.get("tail"):
+            lines.extend([_scope_text(str(block["tail"]), report_data, data, profile_config), ""])
+        return
+    if kind == "template":
+        text = str(block.get("text", ""))
+        for key, value in data.items():
+            if isinstance(value, (str, int, float)):
+                text = text.replace("{%s}" % key, _format(value, "int" if isinstance(value, int) else "text"))
+        text = re.sub(r"\{([A-Za-z_][A-Za-z0-9_.]*)\}", lambda m: _template_value(data, m), text)
+        lines.extend([text.strip(), ""])
+        return
+    if kind in _DATA_BLOCKS:
+        lines.extend(_DATA_BLOCKS[kind](data, block))
+    elif kind == "catalog":
+        lines.extend(_catalog(block, report_data, data))
+    elif kind == "findings":
+        lines.extend(_findings(report_data, block))
+    elif kind == "chart":
+        chart_type = block.get("chart_type", "bar")
+        standard = chart_type in ("bar", "pie", "line", "area") and not block.get("group")
+        rows_key = block.get("rows")
+        if rows_key is None:
+            rows_key = next((k for k in ("items", "points", "buckets") if data.get(k)), "items") if standard else "items"
+        parts = [
+            str(block.get("metric", "")), str(rows_key), str(block.get("label", "key")),
+            str(block.get("value", "count")), str(chart_type), str(block.get("title", "")),
+            str(block.get("limit", "")),
+        ]
+        if block.get("group"):
+            parts.append(str(block["group"]))
+        if block.get("row_key") or block.get("col_key"):
+            parts.append(str(block.get("row_key", "")))
+            parts.append(str(block.get("col_key", "")))
+            parts.append(str(block.get("xlabel", "")))
+        options = {k: block[k] for k in ("unit", "xlabel", "ylabel") if block.get(k)}
+        options.update(block.get("chart_options") or {})
+        if block.get("color"):
+            options["color"] = block["color"]
+        if standard and block.get("rows") is not None:
+            options["strict_rows"] = 1
+        for key, value in options.items():
+            parts.append("%s=%s" % (key, value))
+        if isinstance(numbering, TableNumbering) and numbering.enabled and block.get("title"):
+            lines.extend(render_block_title({**block, "kind": "figure"}, data))
+        lines.extend(["[图表] %s" % "|".join(parts), ""])
+    notes: list[str] = []
+    if kind == "table":
+        context = table_context_note(block, data)
+        if context:
+            notes.append(context)
+    if block.get("note"):
+        note_text = _apply_refs(_scope_text(str(block["note"]), report_data, data, profile_config), numbering)
+        notes.append(f"注：{note_text}")
+    if kind in _NOTE_KINDS:
+        note_line = column_note(
+            block,
+            (profile_config or {}).get("column_notes") or {},
+            table_labels(lines[block_start:]),
+        )
+        if note_line:
+            notes.append(f"口径：{note_line}")
+    for note_text in notes:
+        lines.extend(['<small style="color:#888;font-size:0.85em;">%s</small>' % note_text, ""])
+    if block.get("tail") and kind != "enum":
+        lines.extend([_scope_text(str(block["tail"]), report_data, data, profile_config), ""])
+
+
+def _row_ratios(block: dict[str, Any], count: int) -> list[float]:
+    raw = block.get("ratios") or []
+    values: list[float] = []
+    for item in raw if isinstance(raw, list) else []:
+        try:
+            value = float(item)
+        except (TypeError, ValueError):
+            value = 1.0
+        values.append(max(0.1, value))
+    values = values[:count]
+    values.extend([1.0] * (count - len(values)))
+    return values
 
 
 def render_table_section(report_data: dict, narratives: dict, section: Any, profile_config: dict | None = None) -> str:
@@ -693,101 +868,28 @@ def render_table_section(report_data: dict, narratives: dict, section: Any, prof
     if config.get("intro"):
         lines.extend([str(config["intro"]), ""])
     numbering = (profile_config or {}).get("_numbering")
+    target = str((profile_config or {}).get("_output_target") or "markdown")
     for block in config.get("blocks", []):
-        block = {"count_label": (profile_config or {}).get("count_label", "数量"), **block}
-        kind = str(block.get("type", "table"))
-        if block.get("ledger_only"):
+        if str(block.get("type", "")) == "row":
+            children = [child for child in block.get("blocks") or [] if isinstance(child, dict)]
+            ratios = _row_ratios(block, len(children))
+            if target in ("html", "docx") and len(children) > 1:
+                lines.append("[并排开始] %s" % "|".join("%g" % value for value in ratios))
+                for child in children:
+                    lines.append("[并排列]")
+                    _render_block_lines(child, report_data, narratives, profile_config, numbering, lines)
+                lines.extend(["[并排结束]", ""])
+            else:
+                for child in children:
+                    _render_block_lines(child, report_data, narratives, profile_config, numbering, lines)
             continue
-        # 本块渲染前的行数：块结束时用 `lines[block_start:]` 认表头
-        block_start = len(lines)
-        if numbering is not None:
-            # 不改原配置：`config` 是从 profile 读出来的，塞进去会污染后续渲染
-            block = {**block, "_numbering": numbering}
-        if kind == "text":
-            body = str(block.get("text", ""))
-            body_data = _find_metric_result(report_data, str(block.get("metric", "")))
-            body = _apply_refs(_scope_text(body, report_data, body_data, profile_config), numbering)
-            lines.extend([body, ""])
-            continue
-        data = _find_metric_result(report_data, str(block.get("metric", "")))
-        if block.get("lead") and kind != "enum":
-            lines.extend([_scope_text(str(block["lead"]), report_data, data, profile_config), ""])
-        if kind == "summary":
-            text = str(data.get("text") or "").strip()
-            lines.extend([text or str(block.get("empty_text", "")), ""])
-            if block.get("tail"):
-                lines.extend([_scope_text(str(block["tail"]), report_data, data, profile_config), ""])
-            continue
-        if kind == "template":
-            text = str(block.get("text", ""))
-            for key, value in data.items():
-                if isinstance(value, (str, int, float)):
-                    text = text.replace("{%s}" % key, _format(value, "int" if isinstance(value, int) else "text"))
-            text = re.sub(r"\{([A-Za-z_][A-Za-z0-9_.]*)\}", lambda m: _template_value(data, m), text)
-            lines.extend([text.strip(), ""])
-            continue
-        if kind in _DATA_BLOCKS:
-            lines.extend(_DATA_BLOCKS[kind](data, block))
-        elif kind == "catalog":
-            lines.extend(_catalog(block, report_data, data))
-        elif kind == "findings":
-            lines.extend(_findings(report_data, block))
-        elif kind == "chart":
-            chart_type = block.get("chart_type", "bar")
-            standard = chart_type in ("bar", "pie", "line", "area") and not block.get("group")
-            rows_key = block.get("rows")
-            if rows_key is None:
-                rows_key = next((k for k in ("items", "points", "buckets") if data.get(k)), "items") if standard else "items"
-            parts = [
-                str(block.get("metric", "")), str(rows_key), str(block.get("label", "key")),
-                str(block.get("value", "count")), str(chart_type), str(block.get("title", "")),
-                str(block.get("limit", "")),
-            ]
-            if block.get("group"):
-                parts.append(str(block["group"]))
-            if block.get("row_key") or block.get("col_key"):
-                parts.append(str(block.get("row_key", "")))
-                parts.append(str(block.get("col_key", "")))
-                parts.append(str(block.get("xlabel", "")))
-            options = {k: block[k] for k in ("unit", "xlabel", "ylabel") if block.get(k)}
-            options.update(block.get("chart_options") or {})
-            if block.get("color"):
-                options["color"] = block["color"]
-            if standard and block.get("rows") is not None:
-                options["strict_rows"] = 1
-            for key, value in options.items():
-                parts.append("%s=%s" % (key, value))
-            numbering = block.get("_numbering")
-            if isinstance(numbering, TableNumbering) and numbering.enabled and block.get("title"):
-                lines.extend(
-                    render_block_title({**block, "kind": "figure"}, data)
-                )
-            lines.extend(["[图表] %s" % "|".join(parts), ""])
-        if block.get("note"):
-            note_text = _apply_refs(_scope_text(str(block["note"]), report_data, data, profile_config), numbering)
-            lines.extend(['<small style="color:#888;font-size:0.85em;">注：%s</small>' % note_text, ""])
-        if kind in _NOTE_KINDS:
-            # 从本块已经渲染出的行里扒表头 —— `columns` 为空时，
-            # 列名只存在于成品里，不读它就查不到按列名配的说明
-            note_line = column_note(
-                block,
-                (profile_config or {}).get("column_notes") or {},
-                table_labels(lines[block_start:]),
-            )
-            if note_line:
-                lines.extend([
-                    '<small style="color:#888;font-size:0.85em;">口径：%s</small>' % note_line,
-                    "",
-                ])
-        if block.get("tail") and kind != "enum":
-            lines.extend([_scope_text(str(block["tail"]), report_data, data, profile_config), ""])
+        _render_block_lines(block, report_data, narratives, profile_config, numbering, lines)
     findings_config = config.get("findings")
     if findings_config:
         lines.extend(_findings(report_data, findings_config))
     if config.get("scope"):
         lines.extend(['<small style="color:#888;font-size:0.85em;">数据范围：%s</small>' % _scope_text(str(config["scope"]), report_data, config=profile_config), ""])
     return "\n".join(lines).rstrip() + "\n"
-
 
 def _scope_text(text: str, report_data: dict, data: dict | None = None, config: dict | None = None) -> str:
     config = config or {}

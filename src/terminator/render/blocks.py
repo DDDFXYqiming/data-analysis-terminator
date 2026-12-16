@@ -78,8 +78,16 @@ class RawMarkdown(Block):
 
     text: str = ""
 
+
+@dataclass(frozen=True)
+class BlockRow(Block):
+
+    columns: tuple[tuple["Block", ...], ...] = ()
+    ratios: tuple[float, ...] = ()
+
+
 AnyBlock = Union[
-    Heading, Paragraph, BulletList, Table, Figure, Callout, PageBreak, ChartPlaceholder, RawMarkdown
+    Heading, Paragraph, BulletList, Table, Figure, Callout, PageBreak, ChartPlaceholder, RawMarkdown, BlockRow
 ]
 
 _ALIGN_MD = {ALIGN_LEFT: "---", ALIGN_CENTER: ":---:", ALIGN_RIGHT: "---:"}
@@ -90,7 +98,10 @@ def _md_cell(value: Any) -> str:
 def to_markdown(blocks: list[Block]) -> str:
     out: list[str] = []
     for block in blocks:
-        if isinstance(block, RawMarkdown):
+        if isinstance(block, BlockRow):
+            for column in block.columns:
+                out.extend(to_markdown(list(column)).rstrip().split("\n\n"))
+        elif isinstance(block, RawMarkdown):
             out.append(block.text)
         elif isinstance(block, Heading):
             prefix = "#" * max(1, min(int(block.level), 6))
@@ -139,7 +150,18 @@ def to_html(blocks: list[Block]) -> str:
 
     out: list[str] = []
     for block in blocks:
-        if isinstance(block, RawMarkdown):
+        if isinstance(block, BlockRow):
+            ratios = block.ratios or tuple(1.0 for _ in block.columns)
+            ratios = tuple(max(0.1, float(value)) for value in ratios[: len(block.columns)])
+            if len(ratios) < len(block.columns):
+                ratios += tuple(1.0 for _ in block.columns[len(ratios):])
+            columns = " ".join("%gfr" % value for value in ratios)
+            cells = "".join(
+                '<div class="block-row-cell">%s</div>' % to_html(list(column))
+                for column in block.columns
+            )
+            out.append('<div class="block-row" style="grid-template-columns:%s">%s</div>' % (columns, cells))
+        elif isinstance(block, RawMarkdown):
             out.append(block.text)
         elif isinstance(block, Heading):
             tag = "h%d" % max(1, min(int(block.level), 6))
@@ -182,7 +204,8 @@ def _table_html(block: Table, _html: Any) -> str:
             )
             + "</tr>"
         )
-    note = '<p class="table-note">%s</p>' % _html.escape(block.note) if block.note else ""
+    note = ('<p class="table-note">%s</p>' % _html.escape(block.note).replace("\n", "<br/>")
+            if block.note else "")
     return "<table><thead><tr>%s</tr></thead><tbody>%s</tbody></table>%s" % (head, "".join(body), note)
 
 def markdown_to_blocks(text: str) -> list[Block]:
@@ -213,9 +236,14 @@ def markdown_to_blocks(text: str) -> list[Block]:
             continue
 
         if stripped.startswith("<small"):
-            note_text = _strip_tags(stripped)
-            i += 1
-            if blocks and isinstance(blocks[-1], Table):
+            notes = []
+            while i < len(lines) and lines[i].strip().startswith("<small"):
+                note_text = _strip_tags(lines[i].strip())
+                if note_text:
+                    notes.append(note_text)
+                i += 1
+            notes_text = "\n".join(notes)
+            if blocks and isinstance(blocks[-1], Table) and notes_text:
                 last = blocks[-1]
                 blocks[-1] = Table(
                     headers=last.headers,
@@ -223,10 +251,10 @@ def markdown_to_blocks(text: str) -> list[Block]:
                     align=last.align,
                     widths=last.widths,
                     caption=last.caption,
-                    note=note_text or last.note,
+                    note="\n".join(filter(None, (last.note, notes_text))),
                 )
-            elif note_text:
-                blocks.append(Paragraph(text=note_text, size=8.5))
+            elif notes_text:
+                blocks.append(Paragraph(text=notes_text, size=8.5))
             continue
 
         if stripped.startswith("|") and i + 1 < len(lines) and _is_sep_row(lines[i + 1]):
@@ -254,7 +282,41 @@ def markdown_to_blocks(text: str) -> list[Block]:
         lead, body = _split_lead(stripped)
         blocks.append(Paragraph(text=_strip_tags(_unitalic(body)), lead=_strip_tags(lead)))
         i += 1
-    return blocks
+    return _group_row_markers(blocks)
+
+def _group_row_markers(blocks: list[Block]) -> list[Block]:
+    out: list[Block] = []
+    columns: list[list[Block]] | None = None
+    ratios: tuple[float, ...] = ()
+    for block in blocks:
+        marker = block.text.strip() if isinstance(block, (Paragraph, RawMarkdown)) else ""
+        if marker.startswith("[并排开始]"):
+            columns = None
+            ratios = ()
+            for part in marker.replace("[并排开始]", "", 1).strip().split("|"):
+                try:
+                    ratios += (max(0.1, float(part)),)
+                except (TypeError, ValueError):
+                    ratios += (1.0,)
+            continue
+        if marker == "[并排列]" and columns is not None:
+            columns.append([])
+            continue
+        if marker == "[并排列]" and columns is None:
+            columns = [[]]
+            continue
+        if marker == "[并排结束]" and columns is not None:
+            out.append(BlockRow(columns=tuple(tuple(items) for items in columns), ratios=ratios))
+            columns = None
+            ratios = ()
+            continue
+        if columns is not None:
+            columns[-1].append(block)
+        else:
+            out.append(block)
+    if columns is not None:
+        out.append(BlockRow(columns=tuple(tuple(items) for items in columns), ratios=ratios))
+    return out
 
 def _is_sep_row(line: str) -> bool:
     raw = line.strip()
@@ -291,7 +353,7 @@ def _parse_table(lines: list[str], start: int) -> tuple[Table | None, int]:
             buffer = [cur]
             i += 1
             continue
-        if not cur or cur.startswith("#") or cur.startswith("[图表]") or cur.startswith("[卡片]"):
+        if not cur or cur.startswith("#") or cur.startswith("[图表]") or cur.startswith("[卡片]") or cur.startswith("[并排"):
             break
         if cur.startswith("<small"):
             break

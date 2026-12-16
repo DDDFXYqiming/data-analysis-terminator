@@ -112,22 +112,37 @@ def _current(trial: Trial, root: Path, settings: Settings) -> bool:
         return False
 
 
-def resolve(
+def resolve_with_receipt(
     profile: str | None, conversation: str, context: dict | None, root: Path, settings: Settings,
-) -> dict:
+) -> tuple[dict, dict[str, str] | None]:
     clean = dict(context or {})
     clean.pop("trialSummary", None)
     token = clean.pop("trialId", None)
-    if not isinstance(token, str) or not token:
-        return clean
+    if token is None or token == "":
+        return clean, None
+    if not isinstance(token, str):
+        return clean, {"status": "not_attached", "reason": "invalid"}
     with _lock:
         trial = _trials.get(token)
-    if (trial and trial.expires > time.monotonic() and trial.profile == profile
-            and trial.conversation == conversation and clean.get("blockMetric") == trial.summary["metric"]
-            and _current(trial, root, settings)):
-        clean["trialSummary"] = trial.summary
-        get_logger().info("Chat used current trial module=%s", trial.summary["module"])
-    else:
+    if not trial or trial.expires <= time.monotonic():
+        clean["trialSummary"] = {"expired": True}
+        get_logger().info("Chat rejected expired trial reference")
+        return clean, {"status": "not_attached", "reason": "expired"}
+    if (trial.profile != profile or trial.conversation != conversation
+            or clean.get("blockMetric") != trial.summary["metric"]):
+        clean["trialSummary"] = {"expired": True}
+        get_logger().info("Chat rejected mismatched trial reference")
+        return clean, {"status": "not_attached", "reason": "mismatch"}
+    if not _current(trial, root, settings):
         clean["trialSummary"] = {"expired": True}
         get_logger().info("Chat rejected stale trial reference")
-    return clean
+        return clean, {"status": "not_attached", "reason": "stale"}
+    clean["trialSummary"] = trial.summary
+    get_logger().info("Chat used current trial module=%s", trial.summary["module"])
+    return clean, {"status": "attached"}
+
+
+def resolve(
+    profile: str | None, conversation: str, context: dict | None, root: Path, settings: Settings,
+) -> dict:
+    return resolve_with_receipt(profile, conversation, context, root, settings)[0]
