@@ -174,6 +174,11 @@ def _discover_modules() -> dict[str, Any]:
     for f in (MetricFormula(), RowCalculation("row_formula"), RowCalculation("case_calculation")):
         modules[f.module] = f
 
+    from terminator.analysis.metrics.standalone.link_metrics import SourceKeyAudit, LookupReconcile
+
+    for link in (SourceKeyAudit(), LookupReconcile()):
+        modules[link.module] = link
+
     return modules
 
 

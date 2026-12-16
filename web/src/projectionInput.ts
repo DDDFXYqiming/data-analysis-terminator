@@ -1,5 +1,5 @@
 import type { ModuleSchema } from "./types.ts";
-export const rowSetKeys = ["rows", "items", "buckets", "points", "detail_rows", "summary_rows", "series_rows", "groupRows", "branchRows"] as const;
+export const rowSetKeys = ["rows", "items", "buckets", "points", "detail_rows", "summary_rows", "series_rows", "groupRows", "branchRows", "auditRows"] as const;
 type Defs=Record<string, Record<string,unknown>>;
 type Row=Record<string,unknown>;
 export type RowSet={ key:string; count:number; keys:string[]; numeric:string[]; rows:Row[] };

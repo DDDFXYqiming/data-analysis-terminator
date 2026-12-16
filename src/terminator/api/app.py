@@ -233,6 +233,11 @@ def _profile_config_snapshot(profile_path: str) -> dict[str, tuple[str, int, int
                 if active:
                     v = active[0]
                     snapshot["dataset"] = (v.dataset, v.version, v.rows, v.path.name)
+                from terminator.data.link_sources import auxiliary_current
+
+                auxiliary = auxiliary_current(root, data)
+                if auxiliary:
+                    snapshot["auxiliary"] = (auxiliary.dataset, auxiliary.version, auxiliary.rows, auxiliary.path.name)
     return snapshot
 
 
@@ -1465,6 +1470,62 @@ def create_app() -> FastAPI:
             "rowSampleCount": len(rows),
             "fields": fields,
         }
+
+    def linked_profile(name: str):
+        target = PROFILES_DIR.resolve() / name
+        if not target.is_dir() or target.resolve() != target or target.parent != PROFILES_DIR.resolve():
+            raise HTTPException(404, "未找到这个方案")
+        data = read_profile(str(target)).get("data") or {}
+        if not local(data):
+            raise HTTPException(400, "辅助字典只可在本地 DuckDB 方案中使用")
+        return target, data
+
+    @app.get("/api/profiles/{name}/linked-sources")
+    def linked_sources(name: str) -> dict[str, Any]:
+        from terminator.data.link_sources import inventories
+
+        try:
+            target, data = linked_profile(name)
+            return inventories(target, data)
+        except (ValueError, ProfileError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    def dictionary_csv(file: UploadFile):
+        from terminator.data.link_sources import MAX_BYTES
+
+        if not (file.filename or "").lower().endswith(".csv"):
+            raise HTTPException(400, "请选择 CSV；编号会按原文本读取")
+        raw = file.file.read(MAX_BYTES + 1)
+        if len(raw) > MAX_BYTES:
+            raise HTTPException(400, "辅助字典文件不能超过 12 MiB")
+        return raw
+
+    @app.post("/api/profiles/{name}/linked-sources/audit-file")
+    def audit_link_file(name: str, file: UploadFile = File(...), candidate: str = Form(...)) -> dict[str, Any]:
+        from terminator.data.link_sources import csv_rows, key_audit, keys
+
+        try:
+            linked_profile(name)
+            fields = keys(candidate)
+            headers, rows = csv_rows(dictionary_csv(file))
+            if not set(fields) <= set(headers):
+                raise ValueError("文件缺候选键字段：" + "、".join(sorted(set(fields)-set(headers))))
+            stats, samples, note = key_audit(enumerate(rows, 2), fields, "本次所选原始 CSV（未导入）")
+            return {"summary": stats, "samples": samples, "note": note}
+        except (ValueError, ProfileError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.post("/api/profiles/{name}/linked-sources/auxiliary")
+    def write_auxiliary(name: str, file: UploadFile = File(...), expected_version: int = Form(...)) -> dict[str, Any]:
+        from terminator.data.link_sources import inventories, publish_auxiliary
+
+        try:
+            target, data = linked_profile(name)
+            publish_auxiliary(target, data, dictionary_csv(file), expected_version)
+            preview_cache.clear(target)
+            return inventories(target, data)
+        except (ValueError, ProfileError) as exc:
+            raise HTTPException(409 if "版本" in str(exc) and "变更" in str(exc) else 400, str(exc)) from exc
 
     @app.post("/api/profiles/{name}/import/headers")
     def read_import_headers(name: str, file: UploadFile = File(...)) -> dict[str, Any]:
@@ -3520,7 +3581,16 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
 
         use_mock = bool(cfg and not requires_real(cfg) and not modules.es_reachable(cfg))
         pinned = None
+        pinned_aux = None
         if cfg and local(cfg["data"]):
+            from terminator.data.link_sources import auxiliary_current
+
+            pinned_aux = auxiliary_current(Path(profile_path), cfg["data"])
+            confirmed_aux = job.get("configStamp", {}).get("auxiliary")
+            if (confirmed_aux[3] if confirmed_aux else None) != (pinned_aux.path.name if pinned_aux else None):
+                raise ValueError("辅助字典版本与确认时不一致，请重新生成")
+            if pinned_aux:
+                log(f"辅助字典 · {pinned_aux.dataset} · v{pinned_aux.version} · {pinned_aux.rows} 行")
             pinned = dataset.current(Path(profile_path), cfg["data"])
             stamp = job.get("configStamp", {}).get("dataset")
             if stamp and stamp[3] != pinned.path.name:
@@ -3536,6 +3606,8 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
             agent = TerminatorAgent()
             if pinned:
                 agent.snapshot = pinned
+                agent.aux_snapshot = pinned_aux
+                agent.aux_pinned = True
             log(f"分析指标 → 输出目录 {out.name}")
             produced = agent.generate_report(out, start, end, profile_path, on_progress=progress)
         progress("manifest")

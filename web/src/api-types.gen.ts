@@ -76,6 +76,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/profiles/{name}/linked-sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Linked Sources */
+        get: operations["linked_sources_api_profiles__name__linked_sources_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/profiles/{name}/linked-sources/audit-file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Audit Link File */
+        post: operations["audit_link_file_api_profiles__name__linked_sources_audit_file_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/profiles/{name}/linked-sources/auxiliary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Write Auxiliary */
+        post: operations["write_auxiliary_api_profiles__name__linked_sources_auxiliary_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/profiles/{name}/import/headers": {
         parameters: {
             query?: never;
@@ -1119,6 +1170,26 @@ export interface components {
              * Format: binary
              */
             file: string;
+        };
+        /** Body_audit_link_file_api_profiles__name__linked_sources_audit_file_post */
+        Body_audit_link_file_api_profiles__name__linked_sources_audit_file_post: {
+            /**
+             * File
+             * @format binary
+             */
+            file: string;
+            /** Candidate */
+            candidate: string;
+        };
+        /** Body_write_auxiliary_api_profiles__name__linked_sources_auxiliary_post */
+        Body_write_auxiliary_api_profiles__name__linked_sources_auxiliary_post: {
+            /**
+             * File
+             * @format binary
+             */
+            file: string;
+            /** Expected Version */
+            expected_version: number;
         };
         /**
          * ChapterModel
@@ -2745,6 +2816,113 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InspectResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    linked_sources_api_profiles__name__linked_sources_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    audit_link_file_api_profiles__name__linked_sources_audit_file_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_audit_link_file_api_profiles__name__linked_sources_audit_file_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    write_auxiliary_api_profiles__name__linked_sources_auxiliary_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_write_auxiliary_api_profiles__name__linked_sources_auxiliary_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */

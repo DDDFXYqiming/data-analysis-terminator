@@ -25,6 +25,8 @@ class TerminatorAgent:
     def __init__(self, settings: Settings | None = None):
         self.settings = settings or get_settings()
         self.snapshot = None
+        self.aux_snapshot = None
+        self.aux_pinned = False
 
     @cached_property
     def es(self):
@@ -90,6 +92,8 @@ class TerminatorAgent:
         context["es"] = None if local(data_config) else self.es
         if self.snapshot is not None:
             context["snapshot"] = self.snapshot
+        if self.aux_pinned:
+            context["aux_snapshot"] = self.aux_snapshot
 
         required = load_metric_requirements(profile_path)
         emit(on_progress, "profile", 1, 1, f"方案就绪：{len(required.ids)} 个指标")

@@ -18,6 +18,8 @@ export const descriptions: Record<string, string> = {
   rank_correlation: "同一行配对，使用平均秩衡量单调关系",
   within_group_rank: "按组对比完整榜单，前 N 可含并列或严格限行",
   pivot_matrix: "互换行列，展示多个度量，用原始粒度重算小计与总计",
+  source_key_audit: "核对当前主表或辅助字典的候选单键、联合键和受影响行数",
+  lookup_reconcile: "以版本固定的辅助字典补齐主表字段，核对未匹配和空键",
   scope_share: "区分方案全体、父组、业务筛选范围，前 N 不改变分母",
   metric_formula: "绑定已保存的数值指标，支持括号与四则计算",
   row_formula: "先在原记录上算出新列，再分组求和；空值保留",

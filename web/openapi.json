@@ -157,6 +157,149 @@
         }
       }
     },
+    "/api/profiles/{name}/linked-sources": {
+      "get": {
+        "summary": "Linked Sources",
+        "operationId": "linked_sources_api_profiles__name__linked_sources_get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Linked Sources Api Profiles  Name  Linked Sources Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/profiles/{name}/linked-sources/audit-file": {
+      "post": {
+        "summary": "Audit Link File",
+        "operationId": "audit_link_file_api_profiles__name__linked_sources_audit_file_post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_audit_link_file_api_profiles__name__linked_sources_audit_file_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Audit Link File Api Profiles  Name  Linked Sources Audit File Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/profiles/{name}/linked-sources/auxiliary": {
+      "post": {
+        "summary": "Write Auxiliary",
+        "operationId": "write_auxiliary_api_profiles__name__linked_sources_auxiliary_post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_write_auxiliary_api_profiles__name__linked_sources_auxiliary_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Write Auxiliary Api Profiles  Name  Linked Sources Auxiliary Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/profiles/{name}/import/headers": {
       "post": {
         "summary": "Read Import Headers",
@@ -2735,6 +2878,26 @@
         "title": "BlockModel",
         "description": "一个渲染块。`type` 决定前端用哪个组件画。"
       },
+      "Body_audit_link_file_api_profiles__name__linked_sources_audit_file_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          },
+          "candidate": {
+            "type": "string",
+            "title": "Candidate"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file",
+          "candidate"
+        ],
+        "title": "Body_audit_link_file_api_profiles__name__linked_sources_audit_file_post"
+      },
       "Body_confirm_api_operations__op__confirm_post": {
         "properties": {
           "proof": {
@@ -2834,6 +2997,26 @@
           "file"
         ],
         "title": "Body_read_import_headers_api_profiles__name__import_headers_post"
+      },
+      "Body_write_auxiliary_api_profiles__name__linked_sources_auxiliary_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          },
+          "expected_version": {
+            "type": "integer",
+            "title": "Expected Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file",
+          "expected_version"
+        ],
+        "title": "Body_write_auxiliary_api_profiles__name__linked_sources_auxiliary_post"
       },
       "ChapterModel": {
         "properties": {

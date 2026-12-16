@@ -89,6 +89,20 @@ def describe(module, params=None, result=None):
             rowsets["items"] = {**dims, **measures}
         else:
             scalars = {"values." + key: spec for key, spec in measures.items()}
+    elif module in {"source_key_audit", "lookup_reconcile"}:
+        num = column("number", nullable=True)
+        rowsets["auditRows"] = {"category": label, "key": column("string", nullable=True, group=True),
+                                 "affected": count, "positions": column("string")}
+        if module == "source_key_audit":
+            scalars = dict.fromkeys(("completeRows", "missingRows", "duplicateGroups", "duplicateRows", "uniqueKeys"), count)
+            rowsets["rows"] = {"source": label, "version": count, **scalars, "status": label}
+        else:
+            status = "dynamic"
+            rowsets["auditRows"]["amount"] = num
+            rowsets["groupRows"] = {"group": column("string", nullable=True, group=True), "rows": count, "amount": num}
+            scalars = {**dict.fromkeys(("mainRows", "matchingRows", "emptyKeys", "orphanRows", "unusedDictionaryKeys",
+                                      "mainUniqueKeys", "matchingUniqueKeys", "resultRows"), count),
+                       "matchingPct": share, "resultAmount": num, "mainAmount": num, "matchingAmount": num}
     elif module in {"result_projection", "aggregate", "pivot_matrix"}:
         status = "dynamic"
     elif module != "count_total":

@@ -28,7 +28,8 @@ def execution_kind(name: str, module: Any) -> str:
 
 def local_support(name: str, inputs: dict | None, module: Any) -> None:
     kind = execution_kind(name, module)
-    if kind == "portable" or kind == "derived" and (inputs or getattr(module, "CONSTANT_EXPRESSION", False)):
+    if kind == "portable" or kind == "derived" and (inputs or getattr(module, "CONSTANT_EXPRESSION", False)
+                                                   or getattr(module, "DIRECT_LOCAL_ACCESS", False)):
         return
     if kind == "derived":
         raise ValueError(f"模块「{name}」需要指定上游结果，当前方案使用本地文件。请先配置上游指标")
@@ -58,4 +59,9 @@ def pin(context: dict[str, Any]) -> dict[str, Any]:
     snapshot = context.get("snapshot") or dataset.current(Path(context["profile_path"]), data)
     if snapshot.dataset != data.get("dataset_id"):
         raise ValueError("当前数据集与分析版本不符，请重新运行")
-    return {**context, "snapshot": snapshot, "es": None}
+    from terminator.data.link_sources import auxiliary_current
+
+    auxiliary = context.get("aux_snapshot")
+    if "aux_snapshot" not in context and context.get("profile_path"):
+        auxiliary = auxiliary_current(Path(context["profile_path"]), data)
+    return {**context, "snapshot": snapshot, "aux_snapshot": auxiliary, "es": None}

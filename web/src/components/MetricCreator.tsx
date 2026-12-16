@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Button, Input, InputNumber, Modal, Select, Switch, Tooltip, message } from "antd";
-import { ApiError, createMetric, humanError, previewMetric } from "../api";
+import { ApiError, createMetric, fetchLinkedSources, humanError, previewMetric, type LinkedSources } from "../api";
 import { classifyRunError } from "../runError";
 import { matchesFieldType } from "../fieldTypes";
 import type { PoolField } from "../useProfile";
@@ -20,7 +20,9 @@ function fieldGroup(param: Param): "required" | "common" | "advanced" {
     "current_board_only", "movement_limit", "pivot_row_grain", "pivot_column_grain", "pivot_include_count", "pivot_value_field",
     "pivot_distinct_field", "pivot_hit_field", "pivot_eligible_field", "pivot_row_total", "pivot_column_total", "pivot_grand_total",
     "share_parent_field", "share_amount_field", "share_basis", "share_filter_field", "share_filter_values", "share_top_n",
-    "conversion_group_field", "base_op", "base_value", "conversion_op", "conversion_value"].includes(param.key)) return "common";
+    "conversion_group_field", "base_op", "base_value", "conversion_op", "conversion_value",
+    "audit_source", "lookup_mode", "lookup_collision", "lookup_prefix", "lookup_group_column", "lookup_filter_column",
+    "lookup_filter_value", "lookup_amount_field", "lookup_limit"].includes(param.key)) return "common";
   // 其余（排除值、阈值、标记位、区间、来源组）都属「过滤与阈值」高级组
   return "advanced";
 }
@@ -47,6 +49,8 @@ import { CalculationFields, calculationDefinition } from "./CalculationFields";
 import { HintIcon } from "./HintIcon";
 
 const optionNames: Record<string, string> = {
+  primary:"当前主表", auxiliary:"当前辅助字典", left:"左关联（保留所有主表行）", inner:"内关联（只保留匹配行）",
+  prefix:"为补充字段加前缀", reject_collision:"不加前缀，有重名就报错",
   share_all: "方案全体", share_parent: "同一父组", share_selected: "业务筛选后全体",
   eq: "等于", ne: "不等于", gt: "大于", gte: "大于或等于", lt: "小于", lte: "小于或等于",
   is_null: "为空", not_null: "非空",
@@ -167,6 +171,21 @@ function ResultView({ result }: { result: MetricPreviewResult }) {
     return <p role="alert" className="metric-error">试跑没有取得真实结果。{failureHint(result.error || data?._error)}</p>;
   }
   if (!data) return <p className="metric-result">试跑没有返回数据，请检查所选字段和统计范围。</p>;
+  if (data.linkSeries) {
+    const audit=Array.isArray(data.auditRows)?data.auditRows as Record<string,unknown>[]:[];
+    const counts=typeof data.matchingRows==="number"
+      ? `匹配 ${data.matchingRows}/${data.mainRows} 行，空键 ${data.emptyKeys} 行，主表孤立 ${data.orphanRows} 行，未使用字典键 ${data.unusedDictionaryKeys} 个`
+      : "";
+    return <>
+      {data.scope&&<p role="status" className="metric-note">{String(data.scope)}</p>}
+      {counts&&<p>{counts}</p>}
+      {data.status==="ok"&&<TrialResultView data={data}/>}
+      {audit.length>0&&<details open><summary>对账明细（限量样例）</summary><ul>
+        {audit.map((row,i)=><li key={i}>{String(row.category)} · {String(row.key??"空")} · {String(row.affected)} 行
+          {row.positions? `（源行 ${row.positions}）`:""}</li>)}
+      </ul></details>}
+    </>;
+  }
   if ((data.rankSeries || data.calendarSeries || data.pivotSeries || data.scopeSeries) && data.status !== "ok") {
     return <p className="metric-result warn" role="status">{String(data.reason || data.scope || "没有可用的结果")}</p>;
   }
@@ -205,6 +224,16 @@ export default function MetricCreator({
   const [id, setId] = useState("");
   const [moduleName, setModuleName] = useState(initialModule);
   const [draft, setDraft] = useState<Draft>(() => initial ? buildDraft(initial) : {});
+  const [linkedSources,setLinkedSources]=useState<LinkedSources>();
+  const [linkedError,setLinkedError]=useState("");
+  useEffect(()=>{
+    if (!["source_key_audit","lookup_reconcile"].includes(moduleName)) return;
+    let live=true;
+    fetchLinkedSources(profile).then(info=>{if(live)setLinkedSources(info)}).catch(e=>{
+      if(live)setLinkedError(humanError(e));
+    });
+    return ()=>{live=false};
+  },[profile,moduleName]);
   const [trial, setTrial] = useState<MetricPreviewResult | null>(null);
   const [busy, setBusy] = useState<"" | "trial" | "save">("");
   /** #168：高级选项默认收起；校验失败时自动展开并定位 */
@@ -322,6 +351,21 @@ export default function MetricCreator({
             onChange={size => update({ ...group, size: size ?? undefined })} />
         </div>}
       </div>;
+    }
+    if (["audit_keys","lookup_left_keys","lookup_right_keys","lookup_columns"].includes(param.key)) {
+      const fromRight=param.key==="lookup_right_keys" || param.key==="lookup_columns"
+        || param.key==="audit_keys" && draft.audit_source==="auxiliary";
+      const source=fromRight?linkedSources?.auxiliary:linkedSources?.primary;
+      return <Select mode="multiple" aria-label={param.key} style={{width:"100%"}} disabled={!!busy||!source}
+        value={Array.isArray(value)?value as string[]:[]} placeholder="按联合键顺序选择字段"
+        options={Object.keys(source?.fields??{}).map(key=>({value:key,label:poolFields.find(f=>!fromRight&&f.name===key)?.alias||key}))}
+        onChange={next=>changeParams({...draft,[param.key]:next})}/>;
+    }
+    if (["lookup_group_column","lookup_filter_column"].includes(param.key)) {
+      const cols=Array.isArray(draft.lookup_columns)?draft.lookup_columns as string[]:[];
+      return <Select aria-label={param.key} style={{width:"100%"}} allowClear disabled={!!busy}
+        value={typeof value==="string"?value:undefined} options={cols.map(key=>({value:key,label:key}))}
+        onChange={next=>changeParams({...draft,[param.key]:next})}/>;
     }
     if (isArrayParam(param)) {
       return (
@@ -453,6 +497,8 @@ export default function MetricCreator({
             </label>)}
             {!ranks.length && <p className="metric-note">先分别保存两期的「按组排名」指标。</p>}
           </fieldset>}
+          {linkedError && ["source_key_audit","lookup_reconcile"].includes(moduleName) &&
+            <p role="alert" className="metric-error">{linkedError}</p>}
           {calc ? <CalculationFields mode={moduleName} draft={draft} change={changeParams} defs={definitions}
             modules={modules} fields={poolFields} owner={id} busy={!!busy} local={local} /> : projection ? <ProjectionFields profile={profile} local={local} defs={definitions} modules={modules}
             ownerId={id} saved={draft} busy={!!busy} onChange={next=>changeParams(next)} /> : portable ? (

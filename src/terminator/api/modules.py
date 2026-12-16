@@ -153,6 +153,11 @@ _OUTPUT_FIELDS: dict[str, list[str]] = {
     "calendar_comparison": ["rows", "calendarSeries", "labels", "status", "scope", "total", "observations", "excluded_missing_time", "timezone", "reason"],
     "calendar_accumulation": ["rows", "calendarSeries", "labels", "status", "scope", "total", "observations", "excluded_missing_time", "timezone", "reason"],
     "calendar_rolling": ["rows", "calendarSeries", "labels", "status", "scope", "total", "observations", "excluded_missing_time", "timezone", "reason"],
+    "source_key_audit": ["rows", "auditRows", "scopeSeries", "linkSeries", "labels", "status", "scope", "completeRows", "missingRows",
+                         "duplicateGroups", "duplicateRows", "uniqueKeys"],
+    "lookup_reconcile": ["rows", "groupRows", "auditRows", "scopeSeries", "linkSeries", "labels", "status", "scope",
+                         "mainVersion", "auxiliaryVersion", "mainRows", "matchingRows", "emptyKeys", "orphanRows",
+                         "unusedDictionaryKeys", "resultRows", "resultAmount"],
     "metric_formula": ["scopeSeries", "labels", "scope", "value", "shown", "reason", "status", "rows", "referenced"],
     "row_formula": ["scopeSeries", "labels", "scope", "rows", "groupRows", "branchRows", "status", "total", "valid", "excluded"],
     "case_calculation": ["scopeSeries", "labels", "scope", "rows", "groupRows", "branchRows", "status", "total", "valid", "excluded"],
@@ -308,6 +313,7 @@ _OUTPUT_FIELDS: dict[str, list[str]] = {
 _DYNAMIC_OUTPUT_MODULES = frozenset({
     "configurable_daily_overall",
     "configurable_ranked_group",
+    "lookup_reconcile",  # Detail columns come from the selected sources and output prefix.
     "filters",  # 键名来自 params.filters[].name
     # 每个 check 都会额外摊平一组 `<check>_names` / `<check>_count` / `<check>_all`
     # / `<check>_max_key` … —— 键名由 params.checks[].name 决定，声明不出唯一形状。
