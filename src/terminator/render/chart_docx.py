@@ -237,6 +237,57 @@ def _kpi_spark(points, out_dir, name, primary, marker):
     return str(path)
 
 
+def _sequence_chart(data, cfg, out_dir, name, primary):
+    from terminator.render.sequence_charts import funnel, waterfall, format_value
+
+    plt = _pyplot()
+    color = _series_palette(primary, [])[0]
+    if cfg["chart_type"] == "funnel":
+        valid, incomplete, rows = funnel(data, cfg)
+        if not valid or not rows:
+            return ""
+        fig, ax = plt.subplots(figsize=(6.8, max(2.4,.32*len(rows)+.8)), dpi=220)
+        count = [row[2] for row in rows]
+        pos = list(range(len(rows)))
+        ax.barh(pos, count, left=[-n/2 for n in count], height=.6, color=color)
+        ax.set_yticks(pos, [row[0] for row in rows], fontsize=8)
+        ax.invert_yaxis()
+        m = max(count) or 1
+        for i, n in enumerate(count):
+            ax.text(n/2 + m*.025, i, format_value(n), va="center", fontsize=8)
+        ax.set_xlim(-m*.55,m*.70)
+        ax.xaxis.set_visible(False)
+        ax.spines[["left","right","top","bottom"]].set_visible(False)
+        if incomplete:
+            ax.text(0.5,-.11,"观察窗口不足或来源截断", transform=ax.transAxes, ha="center",fontsize=8)
+    else:
+        steps, problem, partial, diff = waterfall(data,cfg)
+        if problem or not steps:
+            return ""
+        fig, ax = plt.subplots(figsize=(6.8,3.4),dpi=220)
+        for i, (_, delta, before, after, boundary) in enumerate(steps):
+            ax.bar(i,abs(after-before),bottom=min(before,after),width=.64,
+                   color=color if boundary else "#286858" if delta>=0 else "#9a4040")
+            label = ("+" if delta>0 and not boundary else "")+format_value(delta)
+            ax.annotate(label,(i,max(before,after)),xytext=(0,3), textcoords="offset points",ha="center",fontsize=8)
+            if i < len(steps)-1:
+                next_row = steps[i+1]
+                link = next_row[3] if next_row[4] else next_row[2]
+                if abs(link-after)<1e-8:
+                    ax.plot([i+.32,i+1-.32],[after,after],linestyle="--",linewidth=.7,color="#626879")
+        ax.axhline(0,linewidth=.7,color="#626879")
+        ax.set_xticks(list(range(len(steps))),[s[0] for s in steps],rotation=30,ha="right",fontsize=8)
+        _plain_ticks(ax)
+        if partial or abs(diff or 0)>1e-8:
+            ax.set_xlabel("来源不完整" if partial else f"总额不闭合，差 {format_value(diff)}",fontsize=8)
+    ax.set_title(str(cfg.get("title") or "有序过程"),fontsize=10)
+    path = _out(out_dir,name)
+    fig.tight_layout()
+    fig.savefig(path,bbox_inches="tight")
+    plt.close(fig)
+    return str(path)
+
+
 def _paired_chart(data, cfg, out_dir, name, primary):
     from terminator.render.paired_points import collect_pairs, diameter, format_value
 
@@ -618,6 +669,18 @@ def render_metric_chart(
     from terminator.render.table_section import _value
 
     data = _find_metric_data(raw, metric_id)
+    if chart_type == "sequence_chart":
+        import json
+        from urllib.parse import unquote
+
+        try:
+            cfg = json.loads(unquote(options.get("sequence_chart", "")))
+        except (TypeError, ValueError):
+            return "", ""
+        if not isinstance(cfg, dict) or cfg.get("chart_type") not in ("funnel","waterfall"):
+            return "", ""
+        name = f"sequence_{len(list(out_dir.glob('*.png')))}"
+        return safe(_sequence_chart, data, cfg, out_dir, name, primary), title
     if chart_type == "paired_chart":
         import json
         from urllib.parse import unquote

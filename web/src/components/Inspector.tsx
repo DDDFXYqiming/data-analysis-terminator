@@ -228,6 +228,11 @@ export default function Inspector({
   const shareShape = isChart ? chartShapeOf(block) : "";
   const sharesByGroup = shareShape === "stack_pct";
   const paired = shareShape === "scatter";
+  const isFunnel = shareShape === "funnel";
+  const isWaterfall = shareShape === "waterfall";
+  const seqDefaults = isFunnel ? ["step","count","step_index"] : ["group","delta",""];
+  const seqTotals = isWaterfall && isRow(block.data) ? Object.entries(block.data)
+    .filter(([k,v]) => !k.startsWith("_") && chartNumber(v) !== null).map(([value]) => ({ value, label: value })) : [];
   const isDonut = shareShape === "donut";
   const percentBasis = valueKey === "share_pct" || cfg.chart_options?.donut_basis === "percent";
   const donutTotals = isDonut && isRow(block.data)
@@ -501,6 +506,7 @@ export default function Inspector({
             <Field label="图表类型">
               <Select
                 aria-label="图表类型"
+                virtual={false}
                 value={chartShapeOf(block)}
                 options={chartShapes.map((shape) => {
                   const state = shapeAvailability?.[shape.value];
@@ -546,6 +552,42 @@ export default function Inspector({
                   <Field label="面积上限" hint="留空按有效样本最大原值；超过此值的点会说明截顶。">
                     <InputNumber size="small" aria-label="面积上限" min={0} value={cfg.scatter_size_cap ?? null}
                       onChange={v => onUpdate({ scatter_size_cap: v })} />
+                  </Field>
+                </>}
+              </> : (isFunnel || isWaterfall) ? <>
+                {([["sequence_label", isFunnel ? "步骤名称" : "变化名称"], ["sequence_value", isFunnel ? "剩余人数字段" : "增减字段"],
+                  ["sequence_order", "顺序字段"]] as const).map(([key, label], i) => (
+                  <Field label={label} key={key}>
+                    <Select size="small" showSearch allowClear aria-label={label} value={cfg[key] || seqDefaults[i] || undefined}
+                      options={(i === 0 ? fieldOptions : numericOptions).map(f => ({value:f.key,label:fieldNames.get(f.key),title:f.key}))}
+                      onChange={v => onUpdate({[key]:v || ""})} style={{width:"100%"}} />
+                  </Field>
+                ))}
+                {isFunnel ? <>
+                  <Field label="已核对同一批对象" hint="有序漏斗模块的真实结果可自动识别。独立计数不当成转化率。">
+                    <Switch size="small" aria-label="已核对同一批对象" checked={cfg.sequence_confirmed === true}
+                      onChange={sequence_confirmed => onUpdate({sequence_confirmed})} />
+                  </Field>
+                  <Field label="标记观察不足">
+                    <Switch size="small" aria-label="标记观察不足" checked={cfg.sequence_incomplete === true}
+                      onChange={sequence_incomplete => onUpdate({sequence_incomplete})} />
+                  </Field>
+                </> : <>
+                  {([["waterfall_start", "期初", "before_total"], ["waterfall_end", "期末", "after_total"]] as const)
+                    .map(([key, name, fallback]) => <React.Fragment key={key}>
+                      <Field label={name + "字段"}>
+                        <Select size="small" allowClear aria-label={name + "字段"} value={cfg[key+"_field"] || undefined}
+                          placeholder={fallback} options={seqTotals} onChange={v => onUpdate({[key+"_field"]:v || ""})}
+                          style={{width:"100%"}} />
+                      </Field>
+                      <Field label={name + "确认值"} hint="仅在已知正式期初或期末时手填，可覆盖字段。">
+                        <InputNumber size="small" aria-label={name + "确认值"} value={cfg[key] ?? null}
+                          onChange={v => onUpdate({[key]:v})} />
+                      </Field>
+                    </React.Fragment>)}
+                  <Field label="按绝对差额排序">
+                    <Switch size="small" aria-label="按绝对差额排序" checked={cfg.waterfall_sort === true}
+                      onChange={waterfall_sort => onUpdate({waterfall_sort})} />
                   </Field>
                 </>}
               </> : <>
@@ -683,7 +725,7 @@ export default function Inspector({
                 <div>标签字段：<code>{labelKey || "未选择"}</code></div>
                 <div>数值字段：<code>{valueKeys.join("、") || "未选择"}</code></div>
               </details>
-              {!byPeriod && !sharesByGroup && !isDonut && !paired && chartShapes.some(({ value }) => value === chartShapeOf(block)) &&
+              {!byPeriod && !sharesByGroup && !isDonut && !paired && !isFunnel && !isWaterfall && chartShapes.some(({ value }) => value === chartShapeOf(block)) &&
                 !(cfg.chart_type === "area" && cfg.group) && (
                 <>
                   <Field
@@ -711,7 +753,7 @@ export default function Inspector({
                   </Field>
                 </>
               )}
-              <Field label={byPeriod ? "最近几期" : splitField ? "类别上限" : "条数上限"}>
+              {!isFunnel && <Field label={byPeriod ? "最近几期" : splitField ? "类别上限" : "条数上限"}>
                 <InputNumber
                   aria-label="图表条数上限"
                   size="small"
@@ -722,7 +764,7 @@ export default function Inspector({
                   min={1}
                   onChange={(v) => onUpdate({ limit: v })}
                 />
-              </Field>
+              </Field>}
             </Group>
             <Group
               title="图表选项"
