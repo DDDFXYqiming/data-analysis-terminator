@@ -6,6 +6,7 @@ import { BarChart, HeatmapChart, LineChart, PieChart, ScatterChart } from "echar
 import { GridComponent, TooltipComponent, VisualMapComponent } from "echarts/components";
 import { SVGRenderer } from "echarts/renderers";
 import { chartAvailability, chartShapeOf } from "../chartCapabilities";
+import { longSeries } from "../longSeries";
 import { chartCell, chartNumber, chartRows, chartRowsKey } from "../chartData";
 import { reducedMotion, panelTime } from "../motion";
 import { tableData } from "../tableData";
@@ -45,7 +46,7 @@ echarts.use([
   VisualMapComponent,
   SVGRenderer,
 ]);
-import { palette, reportPalette, alpha } from "../palette";
+import { palette, reportPalette, groupColors, alpha } from "../palette";
 import { HintIcon } from "./HintIcon";
 
 const SERIES = [
@@ -588,7 +589,6 @@ function ChartBlock({
   if (String(cfg.chart_type ?? "bar") === "stack") return <StackBlock block={block} theme={theme} />;
   const blockColor = typeof cfg.color === "string" ? cfg.color.trim() : "";
   const primary = blockColor || theme?.primary_color || SERIES[0];
-  const series = [primary, ...SERIES.slice(1)];
   /** 主色的半透明版本，给面积图填充用。默认那条是靛紫的 14%。 */
   const primarySoft = (() => {
     if (!primary) return C.primarySoft;
@@ -615,7 +615,16 @@ function ChartBlock({
   const order = legacy ? undefined : cfg.chart_options?.value_order;
   const ordered = order === "asc" || order === "desc";
   const shown = !ordered && limit > 0 ? rows.slice(0, limit) : rows;
-  const numerator = cfg.chart_options?.numerator;
+  const splitField = ["bar", "line"].includes(chartType) ? cfg.chart_options?.series_field : undefined;
+  const series = splitField
+    ? [primary, ...groupColors.filter((color) => color.toLowerCase() !== primary.toLowerCase())]
+    : [primary, ...SERIES.slice(1)];
+  const split = splitField ? longSeries(rows, labelKey, splitField, valueKey, chartType === "line",
+    limit, order, cfg.chart_options?.sort_series) : null;
+  if (split && (split.problem || valueKeys.length !== 1 || splitField === labelKey || splitField === valueKey)) {
+    return <div role="status" className="chart-unavailable">{split.problem || "请分别选择标签、系列和一个数值字段"}</div>;
+  }
+  const numerator = split ? undefined : cfg.chart_options?.numerator;
   const seriesTotals: Map<string, number>[] = valueKeys.map(() => new Map<string, number>());
   const labelOrder: string[] = [];
   const entries: [string, number][] = [];
@@ -623,7 +632,7 @@ function ChartBlock({
     for (const row of shown) {
       entries.push([String(pick(row, labelKey) ?? ""), Number(pick(row, valueKey) ?? 0)]);
     }
-  } else {
+  } else if (!split) {
     for (const row of shown) {
       const label = chartCell(row, labelKey);
       if ((typeof label !== "string" && typeof label !== "number") || !String(label).trim()) continue;
@@ -652,7 +661,9 @@ function ChartBlock({
     }
   }
   let labels: string[];
-  if (legacy) {
+  if (split) {
+    labels = split.labels;
+  } else if (legacy) {
     let points = entries;
     if (ordered) {
       points = points.slice().sort((a, b) => order === "asc" ? a[1] - b[1] : b[1] - a[1]);
@@ -670,10 +681,11 @@ function ChartBlock({
     }
   }
   /* 缺值的标签留 null：ECharts 会留空位，横轴不会塌。 */
-  const seriesValues = seriesTotals.map((totals) => labels.map((label) => totals.has(label) ? totals.get(label)! : null));
+  const seriesKeys = split?.groups ?? valueKeys;
+  const seriesValues = split?.values ?? seriesTotals.map((totals) => labels.map((label) => totals.has(label) ? totals.get(label)! : null));
   const values = seriesValues[0];
   const dualAxis = (() => {
-    if (valueKeys.length < 2) return false;
+    if (split || valueKeys.length < 2) return false;
     const median = (arr: (number | null)[]) => {
       const abs = arr.filter((v): v is number => v !== null)
         .map((v) => Math.abs(v)).filter((v) => v > 0).sort((a, b) => a - b);
@@ -696,7 +708,7 @@ function ChartBlock({
   const unit = cfg.chart_options?.unit || cfg.unit || (pct ? "%" : "");
   const axisLabel = (!isLine && (cfg.chart_options?.xlabel || cfg.xlabel)) || cfg.chart_options?.ylabel || cfg.ylabel || cfg.chart_options?.unit || cfg.unit || (pct ? "占比(%)" : "");
   const rawShare = (isPie || chartType === "bar") && valueKey === "share_pct" && !numerator;
-  const formatValue = (value: unknown) => (rawShare ? Number(value).toFixed(2) : Number(value).toLocaleString("en-US")) + unit;
+  const formatValue = (value: unknown) => split && (value == null || value === "-") ? "缺失" : (rawShare ? Number(value).toFixed(2) : Number(value).toLocaleString("en-US")) + unit;
   const pieData: { name: string; value: number; itemStyle?: { color: string } }[] = isPie
     ? points.map(([name, value]) => ({ name, value })) : [];
   /* 饼图只认有值的块：null 代表「这一项没有数据」，不该当成 0 参与占比。 */
@@ -739,7 +751,7 @@ function ChartBlock({
         ],
       }
     : {
-        grid: { left: 56, right: dualAxis ? 64 : 24, top: valueKeys.length > 1 ? 52 : 28, bottom: 28 },
+        grid: { left: 56, right: dualAxis ? 64 : 24, top: seriesKeys.length > 1 ? 52 : 28, bottom: 28 },
         tooltip: {
           trigger: "axis",
           textStyle: { fontSize: 12, fontFamily: "Inter" },
@@ -787,7 +799,7 @@ function ChartBlock({
               },
             },
         series: seriesValues.map((data, i) => ({
-          name: valueKeys.length > 1 ? valueKeys[i] : undefined,
+          name: split || seriesKeys.length > 1 ? seriesKeys[i] : undefined,
           type: isLine ? "line" : "bar",
           data,
           smooth: false,
@@ -865,9 +877,9 @@ function ChartBlock({
         </div>
       ) : (
         <>
-          {valueKeys.length > 1 && (
+          {(split || seriesKeys.length > 1) && (
             <div className="chart-legend">
-              {valueKeys.map((key, i) => (
+              {seriesKeys.map((key, i) => (
                 <span className="chart-legend-item" key={key}>
                   <span className="chart-legend-dot" style={{ background: series[i % series.length] }} />
                   {key}
@@ -878,6 +890,12 @@ function ChartBlock({
           <div className="chart-frame">
             <DataChart option={option} block={block} />
           </div>
+          {split && (
+            <div className="muted" style={{ fontSize: 12 }}>
+              同组重复值求和{seriesValues.some((arr) => arr.includes(null)) ? " · 缺失留空，不计为零" : ""}
+              {labels.length > 20 ? " · 类别较多，建议缩小展示范围" : ""}
+            </div>
+          )}
         </>
       )}
     </>

@@ -27,6 +27,9 @@ def _is_hex_color(value: str) -> bool:
     return all(ch in "0123456789abcdefABCDEF" for ch in body)
 
 
+# Match the categorical chart palette in web/src/palette.ts.
+_GROUP_COLORS = ("#0e9384", "#b8791e", "#9a4040", "#868a97", "#8147b5", "#217da8", "#61742a", "#c44882", "#735043", "#33475f", "#9b8319", "#527eb0")
+
 def _series_palette(primary: str, rest: Sequence[str]) -> list[str]:
     head = primary if _is_hex_color(primary) else _DEFAULT_PRIMARY
     tail = [c for c in rest if c.lower() != head.lower()]
@@ -170,10 +173,11 @@ def line(
     annotate_x: Sequence[str] = (),
     anomaly_points: Sequence[tuple[str, float, str]] = (),
     primary: str = "",
+    grouped: bool = False,
 ) -> str:
     plt = _pyplot()
     fig, ax = plt.subplots(figsize=(7.2, 3.4), dpi=300)
-    colors = _series_palette(primary, ["#e11d48", "#f59e0b", "#10b981"])
+    colors = _series_palette(primary, _GROUP_COLORS if grouped else ["#e11d48", "#f59e0b", "#10b981"])
     for idx, (label, values) in enumerate(series.items()):
         ax.plot(list(x), list(values), marker="o", markersize=2.5, linewidth=1.4, label=label, color=colors[idx % len(colors)])
     for mark in annotate_x:
@@ -229,14 +233,15 @@ def bar(
     unit: str = "",
     pct_digits: int = 1,
     primary: str = "",
+    grouped: bool = False,
 ) -> str:
     plt = _pyplot()
     count = len(series) or 1
     fig, ax = plt.subplots(figsize=(7.2, max(3.0, 0.32 * len(labels) + 1.2)), dpi=300)
-    colors = _series_palette(primary, ["#94a3b8", "#f59e0b"])
+    colors = _series_palette(primary, _GROUP_COLORS if grouped else ["#94a3b8", "#f59e0b"])
     positions = list(range(len(labels)))
     offsets = [i / count - (count - 1) / (2 * count) for i in range(count)]
-    flat = [float(value) for values in series.values() for value in values]
+    flat = [float(value) for values in series.values() for value in values if isfinite(value)]
     use_log = log and bool(flat) and min(flat) > 0
     number = (lambda value: f"{value:.{pct_digits}f}") if pct else _number_format(flat)
     suffix = unit or ("%" if pct else "")
@@ -251,6 +256,8 @@ def bar(
             rects = ax.bar(pos, list(values), width=0.8 / count, label=label, color=colors[idx % len(colors)])
         if show_values:
             for rect, value in zip(rects, values):
+                if not isfinite(value):
+                    continue
                 if horizontal:
                     ax.text(rect.get_width(), rect.get_y() + rect.get_height() / 2, fmt(float(value)), va="center", ha="left", fontsize=6.5, color="#1f2937")
                 else:
@@ -260,7 +267,7 @@ def bar(
             ax.set_xscale("log")
         else:
             ax.set_yscale("log")
-    elif show_values and flat:
+    elif show_values and flat and min(flat) >= 0 and max(flat) > 0:
         if horizontal:
             ax.set_xlim(0, max(flat) * 1.18)
         else:
@@ -495,6 +502,27 @@ def render_metric_chart(
     if not legacy:
         rows = [row for row in rows if isinstance(row, dict)]
     order = options.get("value_order") if not legacy else None
+    if chart_type in ("line", "bar") and options.get("series_field"):
+        from urllib.parse import unquote
+        from terminator.render.long_series import align
+
+        labels, aligned, problem = align(
+            rows, label_key, unquote(options["series_field"]), value_key, chart_type == "line",
+            limit, order, unquote(options.get("sort_series", "")),
+        )
+        if problem:
+            return "", ""
+        # Matplotlib maps NaN to a gap for either line or bar, unlike a numeric zero.
+        series = {g: [float("nan") if n is None else n for n in values] for g, values in aligned.items()}
+        name = "%s_%s" % (metric_id, len(list(out_dir.glob("*.png"))))
+        unit = options.get("unit", "")
+        caption = options.get("ylabel") or unit or value_key
+        if chart_type == "line":
+            path = safe(line, labels, series, title, out_dir, name, caption, primary=primary or "#3b32f9", grouped=True)
+        else:
+            path = safe(bar, labels, series, title, out_dir, name, _flag("vertical"),
+                        options.get("xlabel") or caption, _flag("values"), unit=unit, primary=primary or "#3b32f9", grouped=True)
+        return path, title
     ordered = order in ("asc", "desc")
     # 历史配置按原始行数截断。显式排序时先汇总同名标签，再取前 N 项。
     if limit and not ordered:
