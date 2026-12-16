@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Alert, Button, Checkbox, Input, Modal, Select, Space, Table, Tag } from "antd";
 import { ApiError, humanError } from "../api";
+
+const DocxArtifact=lazy(()=>import("./DocxArtifact"));
 
 type Role = { id: string; label: string; kind: string; formats: string[];
   blocks: {id:string; label:string; kind:string}[] };
@@ -32,7 +34,11 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
   const [working,setWorking]=useState(false);
   const [submitting,setSubmitting]=useState(false);
   const [showConfirm,setShowConfirm]=useState(false);
+  const [previewFormat,setPreviewFormat]=useState("");
+  const [previewHtml,setPreviewHtml]=useState("");
+  const [previewError,setPreviewError]=useState("");
   const [attempt,setAttempt]=useState(0);
+  const [metadataAttempt,setMetadataAttempt]=useState(0);
   useEffect(()=>{
     let live=true;
     setError("");
@@ -42,7 +48,7 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
       setChoices({roles:value.roles.map(r=>r.id),scope:(roots.length?roots:value.recipients).map(r=>r.id),blocks:{},tone:{},formats:{},names:{},display:{}});
     }).catch(e=>live&&setError(humanError(e)));
     return ()=>{live=false};
-  },[path,attempt]);
+  },[path,metadataAttempt]);
   const key=useMemo(()=>JSON.stringify(choices),[choices]);
   useEffect(()=>{
     if(!options?.ready||dirty||result)return;
@@ -55,6 +61,19 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
   },[options?.ready,dirty,path,key,result,attempt]);
   const current=review?.key===key ? review.data : undefined;
   const item=current?.entries.find(e=>e.id===at);
+  const previewUrl=current?.token && item && previewFormat
+    ? path+"/preview/"+current.token+"/"+encodeURIComponent(item.id)+"/"+previewFormat : "";
+  useEffect(()=>{
+    setPreviewError("");setPreviewHtml("");
+    if(!previewUrl || previewFormat==="docx")return;
+    const abort=new AbortController();
+    fetch(previewUrl,{signal:abort.signal}).then(async r=>{
+      if(!r.ok)throw new ApiError(r.status, (await r.json()).detail??"预览读取失败");
+      return r.text();
+    }).then(text=>!abort.signal.aborted&&setPreviewHtml(text))
+      .catch(e=>!abort.signal.aborted&&setPreviewError(humanError(e)));
+    return ()=>abort.abort();
+  },[previewUrl,previewFormat]);
   const confirm=async ()=>{
     if(!current?.token||current.blockers||working||dirty||submitting||result)return;
     setSubmitting(true);setError("");
@@ -74,7 +93,9 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
     {dirty&&<Alert type="warning" showIcon title="当前有未保存的编辑" description="批量报告只使用已保存方案。先返回当前报告保存，草稿不会被清空。"/>}
     {options?.reason&&<Alert type="info" title={options.reason} showIcon/>}
     {error&&<Alert type="error" title={error} showIcon/>}
-    {(!options?.ready || error)&&<Button onClick={()=>{setOptions(undefined);setAttempt(x=>x+1)}} disabled={submitting}>重新检查</Button>}
+      {(!options?.ready || error)&&<Button onClick={()=>{setOptions(undefined);setMetadataAttempt(x=>x+1)}} disabled={submitting}>重新检查</Button>}
+    {options?.ready&&!result&&<Button type="link" disabled={working||submitting||dirty}
+      onClick={()=>{setReview(undefined);setAttempt(x=>x+1)}}>重新核对范围</Button>}
     {options?.ready&&!result&&<div style={{display:"grid",gridTemplateColumns:"minmax(280px, 1.2fr) minmax(250px, 1fr)",gap:24}}>
       <section aria-label="生成清单">
         <h4>生成清单</h4>
@@ -94,6 +115,7 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
         {item&&<section aria-label="所选预览">
           <h4>{item.role} · {item.recipient}</h4>
           <p>{item.recipientPath.join(" / ")} · {item.rows} 条获准记录</p>
+          <Button size="small" disabled={!current?.token} onClick={()=>setPreviewFormat(item.formats[0]??"")}>查看版式预览</Button>
           {item.blocks.map((b,i)=><div key={b.id}><h5>{i+1}. {b.label}</h5>
             {b.kind==="chart"&&<Space direction="vertical" style={{width:"100%"}}>{b.values.slice(0,12).map((v,j)=>
               <div key={j}><span>{b.rows[j]?.[0]}</span><div aria-hidden="true"
@@ -144,6 +166,19 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
         <p>只生成本地文件，不发送。每份文件按其获准范围重新核算。</p>
       </section>
     </div>}
+    <Modal title="格式预览 · 尚未生成正式文件" open={!!previewFormat} width={920}
+      onCancel={()=>setPreviewFormat("")} destroyOnHidden footer={<Button onClick={()=>setPreviewFormat("")}>返回清单</Button>}>
+      {previewUrl ? <>
+        <p>{current?.period} · {item?.recipientPath.join(" / ")} · {item?.coverage} 家门店 · 每块预览前 40 行</p>
+        <Select aria-label="预览格式" value={previewFormat}
+          options={item?.formats.map(f=>({value:f,label:formats[f]}))}
+          onChange={value=>setPreviewFormat(value)} style={{minWidth:150}}/>
+        {previewError?<Alert type="warning" title={previewError} description="返回清单点「重新核对范围」，不会继续展示上一次的内容。"/>
+          :previewFormat==="docx"?<Suspense fallback={<p>读取 Word 预览…</p>}><DocxArtifact key={previewUrl} sourceUrl={previewUrl}/></Suspense>
+          :previewHtml?<iframe key={previewUrl} title={formats[previewFormat]+" 预览"} sandbox="" srcDoc={previewHtml}
+            style={{width:"100%",height:"52vh",border:"1px solid var(--border)",marginTop:10}}/>:<p>读取当前格式…</p>}
+      </>:<Alert type="warning" title="所选清单已变化，返回后请重新核对。"/>}
+    </Modal>
     <Modal title="确认本批范围" open={showConfirm} onCancel={()=>setShowConfirm(false)}
       okText="锁定范围并生成" cancelText="返回清单" destroyOnHidden
       onOk={()=>void confirm()} okButtonProps={{disabled:!current?.token || !!current?.blockers || working}}>

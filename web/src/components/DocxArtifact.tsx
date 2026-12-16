@@ -11,9 +11,11 @@ import { artifactUrl } from "../api";
 export default function DocxArtifact({
   jobId,
   name,
+  sourceUrl,
 }: {
-  jobId: string;
-  name: string;
+  jobId?: string;
+  name?: string;
+  sourceUrl?: string;
 }) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(true);
@@ -43,8 +45,11 @@ export default function DocxArtifact({
       el.appendChild(mount);
       const target = mount;
       try {
-        const res = await fetch(artifactUrl(jobId, name));
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const res = await fetch(sourceUrl ?? artifactUrl(jobId ?? "", name ?? ""));
+        if (!res.ok) {
+          const detail = await res.json().catch(() => null);
+          throw new Error(typeof detail?.detail === "string" ? detail.detail : `HTTP ${res.status}`);
+        }
         const blob = await res.blob();
         const { renderAsync } = await import("docx-preview");
         if (!alive) return;
@@ -69,7 +74,7 @@ export default function DocxArtifact({
       alive = false;
       mount?.remove();
     };
-  }, [jobId, name, attempt]);
+  }, [jobId, name, attempt, sourceUrl]);
 
   return (
     <div className="artifact-docx">
