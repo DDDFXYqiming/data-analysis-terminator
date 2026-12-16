@@ -10,6 +10,7 @@ import { chartAvailability, chartShapeOf } from "../chartCapabilities";
 import { longSeries } from "../longSeries";
 import { chartCell, chartNumber, chartRowOptions, chartRows, chartRowsKey } from "../chartData";
 import { reducedMotion, panelTime } from "../motion";
+import { tableView } from "../tableViews";
 import { tableData } from "../tableData";
 import { mergeSpans } from "../tableMerge";
 import { tableNotes } from "../tableNotes";
@@ -343,9 +344,15 @@ function TableSpark({ points, latest, title }: { points: SparkPoint[]; latest: s
 function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record<string, string> }) {
   const cfg = block.config as any;
   const table = tableData(block);
-  const { columns } = table;
+  let presentation;
+  try {
+    presentation = tableView(block.data, cfg, table.originalRows, table.filteredRows);
+  } catch (error) {
+    return <div role="alert">{String(error instanceof Error ? error.message : error)}</div>;
+  }
+  const columns: typeof table.columns = presentation?.columns ?? table.columns;
   if (table.invalidFilter) return <div role="alert">表格筛选条件无效，请检查 row_filter 的列名、运算符和取值。</div>;
-  const rows = !columns.length ? [] : block.data?.pivotSeries
+  const rows: typeof table.rows = presentation ? presentation.rows : !columns.length ? [] : block.data?.pivotSeries
     ? [...table.rows.filter(row => row.pivot_kind !== "汇总").slice(0, Number(cfg.limit ?? 2000)),
        ...table.rows.filter(row => row.pivot_kind === "汇总")]
     : table.rows.slice(0, Number(cfg.limit ?? 200));
@@ -422,7 +429,7 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
                 `未返回「${cfg.rows}」数据，请核对数据行映射。` : "当前范围没有符合条件的记录。")}</td></tr>
           )}
           {rows.map((row, ri) => (
-            <tr key={ri}>
+            <tr key={ri} className={presentation?.summary?.has(ri) ? "table-summary" : undefined}>
               {columns.map((c, ci) => {
                 if (coveredRows[ci]?.has(ri)) return null;
                 const mergeSpan = spanOf(ci, ri);

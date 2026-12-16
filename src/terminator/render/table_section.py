@@ -10,6 +10,7 @@ from terminator.render.renderers_core import _escape_table, _find_metric_result
 from terminator.render.table_cell_marks import cell_mark, mark_legend, mark_rule
 from terminator.render.table_data_bars import bar_cell, bar_range
 from terminator.render.table_merge import merge_spans
+from terminator.render.table_views import present
 from terminator.render.table_rows import filter_rows, table_cell
 from terminator.render.table_rows import path_value as _value
 from terminator.render.table_sparklines import (
@@ -380,10 +381,14 @@ def _table(data: dict[str, Any], block: dict[str, Any], *, target: str = "markdo
         rows = [{"key": k, "count": v} for k, v in source.items()]
     else:
         rows = [r for r in source if isinstance(r, dict)] if isinstance(source, list) else []
+    original = rows
     if "row_filter" in block:
         rows = filter_rows(rows, block["row_filter"])
+    view = present(data, block, original, rows)
     raw = block.get("columns", [])
-    if data.get("pivotSeries"):
+    if view is not None:
+        columns, rows = view
+    elif data.get("pivotSeries"):
         labels = (data.get("pivotLabels") or {}).get(key, {})
         columns = [c for c in raw if isinstance(c, dict) and isinstance(c.get("key"), str) and c["key"].strip()] if isinstance(raw, list) else []
         used_keys = {c["key"] for c in columns}
@@ -400,7 +405,9 @@ def _table(data: dict[str, Any], block: dict[str, Any], *, target: str = "markdo
     trends = [spark_rule(column) for column in columns]
     ranking = next((rule for rule in trends if rule and rule.get("order") == "latest_desc"), None)
     ordered = sort_sparks(rows, ranking)
-    if data.get("pivotSeries"):
+    if view is not None:
+        rows = ordered
+    elif data.get("pivotSeries"):
         limit = int(block.get("limit", 2000))
         rows = [r for r in ordered if r.get("pivot_kind") != "汇总"][:limit] + [r for r in ordered if r.get("pivot_kind") == "汇总"]
     else:

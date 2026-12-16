@@ -378,3 +378,8 @@
   .chat-pin { animation: pin-appear .34s ease-out; }
   @keyframes pin-appear { from { opacity:0; transform:translateY(5px); } }
 }
+.table-presets { display:grid; gap:10px; margin:10px 0; font-size:12px; color:var(--ink-secondary); }
+.table-presets :is(label,.ins-field) { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:0; }
+.table-presets :is(select,.ant-input,.ant-input-number) { width:58%; min-width:0; }
+.table-presets select { font:inherit; color:var(--ink); background:var(--surface); border:1px solid var(--hairline); border-radius:6px; padding:5px; }
+.block-table tr.table-summary td { border-top:1px solid var(--tool-edge); background:var(--surface-sunken); font-weight:600; }
