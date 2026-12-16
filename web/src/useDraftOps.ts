@@ -168,9 +168,11 @@ export function useDraftOps(context: () => DraftContext, onReview: (signal: Revi
   const nextTurn = useCallback(() => { turn.current += 1; }, []);
   const propose = useCallback((item: Omit<PendingChange, "id" | "turn" | "at">) => {
     const entry = { ...item, id: nextOperationId(), turn: turn.current, at: Date.now() };
+    const title = item.kind === "updateBlock" ? item.fields?.find(field => field.key === "title")?.to
+      : ["addSection", "addChapter", "renameNode"].includes(item.kind) ? item.after : undefined;
     setReceipts((prev) => [...prev, {
       id: entry.id, kind: entry.kind, targetId: entry.targetId, source: "ai", status: "待审",
-      title: ["addSection", "addChapter", "renameNode"].includes(entry.kind) ? entry.after?.slice(0, 100) : undefined,
+      title: typeof title === "string" ? title.slice(0, 100) : undefined,
     }]);
     updatePending([...pendingRef.current, entry]);
     return entry.id;
@@ -194,10 +196,15 @@ export function useDraftOps(context: () => DraftContext, onReview: (signal: Revi
     const items = pendingRef.current.filter(matches);
     if (!items.length) return null;
     const before = snapshot();
-    const after = items.reduce((cur, item) => item.apply(() => cur), before);
+    const applied: PendingChange[] = [];
+    const after = items.reduce((cur, item) => {
+      const result = item.apply(() => cur);
+      if (result !== cur) applied.push(item);
+      return result;
+    }, before);
     const ids = items.map((p) => p.id);
     const changed = JSON.stringify(before) !== JSON.stringify(after);
-    const target = changed ? locate(items, before, after) : undefined;
+    const target = changed ? locate(applied, before, after) : undefined;
     updatePending(pendingRef.current.filter((p) => !matches(p)));
     updateStatus(ids, changed ? "已应用" : "无变化");
     if (!changed) return null;

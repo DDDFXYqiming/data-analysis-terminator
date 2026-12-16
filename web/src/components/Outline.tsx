@@ -156,7 +156,7 @@ export default function Outline({
                   {actions("ch:" + ch.id, ch.title, i, chapters, onReorderChapters, () => onDeleteChapter(ch.id))}
                   </>}
                 </div>
-                <div className="outline-branch" inert={!!folded}>
+                <div className="outline-branch" inert={!!folded} aria-hidden={!!folded}>
                   <div>
                   <SortableList disabled={!manual} ids={ch.sections.map(sec => sec.id)}
                   onMove={(a,b) => reorder(move(ch.sections,a,b).map(sec => sec.id))}>

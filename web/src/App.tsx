@@ -211,7 +211,7 @@ function App() {
   const layout = paneLayout({ view, editorTab, rightPane, manual, hasSection: Boolean(activeSec) });
   const { bodyView } = layout;
   useWorkspaceMotion(scrollRef, home, profile, view === "catalog" ? view : editorTab, activeSection, loading);
-  const [saveReceipt, setSaveReceipt] = useState(0);
+  const [saveReceipt, setSaveReceipt] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [ledgerDraft, setLedgerDraft] = useState(cleanDraft);
   const [fieldDraft, setFieldDraft] = useState(cleanDraft);
@@ -302,6 +302,7 @@ function App() {
       return true;
     }
     setSaveIncomplete(null);
+    setSaveReceipt(false);
     saveLock.current = true;
     setSavingAll(true);
     const live = () => source.currentProfile.current === profile;
@@ -324,7 +325,7 @@ function App() {
         }
         saved.push(tabNames[key]);
       }
-      setSaveReceipt(value => value + 1);
+      setSaveReceipt(true);
       if (andRun && live()) {
         setCheckAttempt(n => n + 1);
         message.info("已保存。请核对保存后的实际配置，再确认运行。");
@@ -1210,7 +1211,8 @@ function App() {
                 </Button>
               </Tooltip>
             ) : (
-              <span key={saveReceipt} className={`save-state is-saved${saveReceipt ? " is-confirmed" : ""}`} role="status" title={saveTitle}>
+              <span className={`save-state is-saved${saveReceipt ? " is-confirmed" : ""}`} role="status" title={saveTitle}
+                onAnimationEnd={event => { if (event.animationName === "dat-saved") setSaveReceipt(false); }}>
                 <CheckOutlined /> 已保存
               </span>
             ))}
