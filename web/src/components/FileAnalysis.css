@@ -48,13 +48,14 @@
 
 .file-analysis-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(148px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px 12px;
 }
 
 .file-analysis-grid label {
   display: grid;
   align-items: start;
+  margin: 0;
   gap: 4px;
   min-width: 0;
 }
@@ -87,4 +88,8 @@
   color: var(--accent-teal, #286858);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+@media (max-width: 620px) {
+  .file-analysis-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

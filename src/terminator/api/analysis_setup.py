@@ -67,7 +67,10 @@ def starter(
     def add(key: str, label: str, dims: list[dict], labels: list[str], chart: str | None = None):
         cols = [{"key": dim["key"], "label": text} for dim, text in zip(dims, labels, strict=True)] + columns
         order = [{"key": value, "order": "desc"}] if key == "ranking" else []
-        params = {"dimensions": dims, "measures": measures, "sort": order,
+        labelled = [{**m, "label": c["label"].removesuffix(f"（{m['unit']}）") if m.get("unit") else c["label"]}
+                    for m, c in zip(measures, columns, strict=True)]
+        params = {"dimensions": [{**d, "label": label} for d, label in zip(dims, labels, strict=True)],
+                  "measures": labelled, "sort": order,
                   "filters": [item.model_dump(exclude_none=True) for item in setup.filters]}
         bind(AnalysisSpec.model_validate(params), {"data_profile": data})
         mid = "total_records" if key == "overview" else "by_" + key

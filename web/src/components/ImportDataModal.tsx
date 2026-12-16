@@ -287,10 +287,10 @@ export default function ImportDataModal({
       ]}
     >
       <p className="inspect-note">
-        {local ? "先核对列名和行数。导入成功后才会启用新版本，失败不会替换原数据。"
+        {!local && !targetInfo.title ? "正在核对数据源…" : local ? "先核对列名和行数。导入成功后才会启用新版本，失败不会替换原数据。"
           : "先核对表头映射。默认保留其他数据，相同记录会更新。导入后请核对成功、失败行数和转换提示。"}
       </p>
-      {local && <details className="dataset-details">
+      {local && !result && <details className="dataset-details">
         <summary>本地数据集 · {local.datasetId.slice(-8)} · 版本记录</summary>
         <code>{local.datasetId}</code>
         {local.versions.map(item => <div key={item.version}>
@@ -355,7 +355,7 @@ export default function ImportDataModal({
       </div>}
       {local && preview?.rowCount !== undefined && !result && (
         <p className="import-note" role="status">
-          本次 {preview.rowCount} 行 · {recreate ? "替换" : "追加"}后共 {preview.rowCount + (recreate ? 0 : local.rowCount)} 行
+          本次 {preview.rowCount} 行 · {!local.version ? "导入" : recreate ? "替换" : "追加"}后共 {preview.rowCount + (recreate ? 0 : local.rowCount)} 行
           · 将发布 v{local.version + 1}
         </p>
       )}
@@ -367,7 +367,7 @@ export default function ImportDataModal({
       )}
 
       {/* #165：导入方式独立成组 —— 默认合并更新；整份替换单独一组，选中后才摆出影响范围、确认和备份入口 */}
-      {!archiveComplete && <div className="import-method" role="radiogroup" aria-label="导入方式">
+      {!archiveComplete && !result && (local || targetInfo.title) && <div className="import-method" role="radiogroup" aria-label="导入方式">
         <div className="import-method-title">导入方式</div>
         <div className={`import-method-option${!recreate ? " is-selected" : ""}`}>
           <label className="import-method-label">

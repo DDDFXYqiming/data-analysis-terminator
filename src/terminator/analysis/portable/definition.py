@@ -24,11 +24,13 @@ class StrictModel(BaseModel):
 class Dimension(StrictModel):
     key: Key
     field: Name
+    label: Name | None = None
     grain: Literal["day", "week", "month", "quarter", "year"] | None = None
 
 
 class Measure(StrictModel):
     key: Key
+    label: Name | None = None
     op: Literal["count", "sum", "avg", "distinct"]
     field: Name | None = None
     precision: int = Field(default=2, ge=0, le=10)

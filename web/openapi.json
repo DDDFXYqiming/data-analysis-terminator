@@ -266,7 +266,7 @@
     "/api/profiles/{name}/import": {
       "post": {
         "summary": "Import Profile Data",
-        "description": "导入 Excel / CSV（100 MiB）或包含 XLSX、CSV 的 ZIP（256 MiB）。仅本次映射，默认合并更新。",
+        "description": "按当前方案导入 Excel、CSV 或 ZIP。本地默认追加，替换也保留以前的版本。",
         "operationId": "import_profile_data_api_profiles__name__import_post",
         "parameters": [
           {
@@ -2373,6 +2373,109 @@
   },
   "components": {
     "schemas": {
+      "AnalysisSetup": {
+        "properties": {
+          "amount_field": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Field"
+          },
+          "amount_label": {
+            "type": "string",
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Amount Label",
+            "default": "合计"
+          },
+          "unit": {
+            "type": "string",
+            "maxLength": 16,
+            "title": "Unit",
+            "default": ""
+          },
+          "distinct_field": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distinct Field"
+          },
+          "distinct_label": {
+            "type": "string",
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Distinct Label",
+            "default": "去重数"
+          },
+          "time_field": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Field"
+          },
+          "group_label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Label"
+          },
+          "timezone": {
+            "type": "string",
+            "pattern": "^(?:UTC|[+-](?:(?:0\\d|1[0-3]):[0-5]\\d|14:00))$",
+            "title": "Timezone",
+            "default": "+08:00"
+          },
+          "filters": {
+            "items": {
+              "$ref": "#/components/schemas/Condition"
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Filters"
+          },
+          "identity_fields": {
+            "items": {
+              "type": "string",
+              "maxLength": 255,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "Identity Fields"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "AnalysisSetup"
+      },
       "ArchiveFile": {
         "properties": {
           "name": {
@@ -2984,6 +3087,77 @@
         ],
         "title": "ChatResponse"
       },
+      "Condition": {
+        "properties": {
+          "field": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Field"
+          },
+          "op": {
+            "type": "string",
+            "enum": [
+              "eq",
+              "ne",
+              "in",
+              "gt",
+              "gte",
+              "lt",
+              "lte",
+              "is_null",
+              "not_null"
+            ],
+            "title": "Op"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "boolean"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "field",
+          "op"
+        ],
+        "title": "Condition"
+      },
       "ConnectionTest": {
         "properties": {
           "ok": {
@@ -3018,6 +3192,9 @@
       },
       "DataImported": {
         "properties": {
+          "dataset": {
+            "$ref": "#/components/schemas/DatasetVersion"
+          },
           "ok": {
             "type": "boolean",
             "title": "Ok"
@@ -3079,8 +3256,98 @@
           "failed",
           "recreated"
         ],
-        "title": "DataImported",
-        "description": "把选好字段的 Excel/CSV 真正导进 ES 之后返回的统计。"
+        "title": "DataImported"
+      },
+      "DatasetState": {
+        "properties": {
+          "datasetId": {
+            "type": "string",
+            "title": "Datasetid"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "rowCount": {
+            "type": "integer",
+            "title": "Rowcount"
+          },
+          "createdAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Createdat"
+          },
+          "writable": {
+            "type": "boolean",
+            "title": "Writable"
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetVersion"
+            },
+            "type": "array",
+            "title": "Versions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "datasetId",
+          "version",
+          "rowCount",
+          "createdAt",
+          "writable",
+          "versions"
+        ],
+        "title": "DatasetState"
+      },
+      "DatasetVersion": {
+        "properties": {
+          "datasetId": {
+            "type": "string",
+            "title": "Datasetid"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "rowCount": {
+            "type": "integer",
+            "title": "Rowcount"
+          },
+          "createdAt": {
+            "type": "string",
+            "title": "Createdat"
+          },
+          "imported": {
+            "type": "integer",
+            "title": "Imported"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "initial",
+              "append",
+              "replace"
+            ],
+            "title": "Mode"
+          }
+        },
+        "type": "object",
+        "required": [
+          "datasetId",
+          "version",
+          "rowCount",
+          "createdAt",
+          "imported",
+          "mode"
+        ],
+        "title": "DatasetVersion"
       },
       "FieldImpact": {
         "properties": {
@@ -4461,6 +4728,31 @@
             ],
             "title": "Fields"
           },
+          "engine": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "duckdb",
+                  "elasticsearch"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engine"
+          },
+          "analysis": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnalysisSetup"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "group_field": {
             "anyOf": [
               {
@@ -4558,6 +4850,9 @@
       },
       "ProfileDetail": {
         "properties": {
+          "dataset": {
+            "$ref": "#/components/schemas/DatasetState"
+          },
           "revision": {
             "type": "string",
             "title": "Revision"
@@ -5164,6 +5459,27 @@
               }
             ],
             "title": "Mock Reason"
+          },
+          "dataset": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatasetState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sourceRevision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sourcerevision"
           },
           "title": {
             "type": "string",
@@ -5811,6 +6127,17 @@
       },
       "SourceCheck": {
         "properties": {
+          "engine": {
+            "type": "string",
+            "enum": [
+              "duckdb",
+              "elasticsearch"
+            ],
+            "title": "Engine"
+          },
+          "dataset": {
+            "$ref": "#/components/schemas/DatasetState"
+          },
           "ok": {
             "type": "boolean",
             "title": "Ok"

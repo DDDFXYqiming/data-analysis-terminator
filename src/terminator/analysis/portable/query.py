@@ -120,6 +120,7 @@ def finish(
         "filtered": bool(query.where),
         "order": [s.model_dump() for s in spec.sort],
         "measures": [m.model_dump(exclude_none=True) for m in spec.measures],
+        "labels": {x.key: x.label or x.key for x in [*spec.dimensions, *spec.measures]},
         "units": {m.key: m.unit for m in spec.measures},
         "precision": {m.key: m.precision for m in spec.measures},
     }

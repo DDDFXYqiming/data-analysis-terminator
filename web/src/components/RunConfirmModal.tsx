@@ -115,10 +115,11 @@ export default function RunConfirmModal({
             {issue && <Button type="link" size="small" disabled={submitting} onClick={onRetry}>重新检查</Button>}
           </dd>
           {stats && !issue && <>
-            <dt>匹配记录</dt>
+            <dt>{source?.dataset ? "数据集记录" : "匹配记录"}</dt>
             <dd>
               {targetMonth || "全部月份"} · {stats.matchedRows == null
                 ? "暂时无法统计" : <strong>{stats.matchedRows.toLocaleString("zh-CN")} 条</strong>}
+              {source?.dataset && " · 各指标再按筛选条件计算"}
             </dd>
             <dt>预估耗时</dt>
             <dd>{stats.estimatedSeconds == null ? "暂无同档案的成功记录" :
