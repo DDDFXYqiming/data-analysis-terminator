@@ -295,6 +295,9 @@ export const PURPOSE_ALIASES: Record<string, string> = {
   within_group_rank: "按组排名",
   pivot_matrix: "行列透视与汇总",
   scope_share: "按范围计算占比",
+  metric_formula: "已保存指标四则公式",
+  row_formula: "逐行派生数值",
+  case_calculation: "条件分支与新分类",
   object_conversion: "对象交集与转化率",
   rank_movement: "两期名次变化",
   calendar_series: "连续周期",
@@ -409,12 +412,12 @@ export function formModule(schema: ModuleSchema) {
 }
 
 export function sourceRestriction(schema: ModuleSchema, local: boolean) {
-  if (!local || schema.execution === "portable" || ["result_projection", "rank_movement"].includes(schema.name)) return "";
+  if (!local || schema.execution === "portable" || ["result_projection", "rank_movement", "metric_formula"].includes(schema.name)) return "";
   return schema.execution === "derived" ? "本地文件需先绑定完整的上游结果" : "需要 Elasticsearch，当前方案使用本地文件";
 }
 
 export function usableModule(schema: ModuleSchema) {
-  if (["aggregate", "result_projection", "rank_movement"].includes(schema.name)) return true;
+  if (["aggregate", "result_projection", "rank_movement", "metric_formula", "row_formula", "case_calculation"].includes(schema.name)) return true;
   return !schema.requires_llm && !schema.upstream_inputs.length && formModule(schema).params.every(p =>
     ["string", "integer", "number", "enum", "boolean"].includes(p.type) || hasCategoryControl(schema, p) ||
     (p.type === "array" && p.itemType === "string")

@@ -1,12 +1,12 @@
 import type { ModuleSchema } from "./types.ts";
-export const rowSetKeys = ["rows", "items", "buckets", "points", "detail_rows", "summary_rows", "series_rows"] as const;
+export const rowSetKeys = ["rows", "items", "buckets", "points", "detail_rows", "summary_rows", "series_rows", "groupRows", "branchRows"] as const;
 type Defs=Record<string, Record<string,unknown>>;
 type Row=Record<string,unknown>;
 export type RowSet={ key:string; count:number; keys:string[]; numeric:string[]; rows:Row[] };
 const isRecord=(v:unknown): v is Row => Boolean(v)&&typeof v==="object"&&!Array.isArray(v);
 const keyType=(v:unknown)=>v==null||typeof v==="string"||typeof v==="boolean"||(typeof v==="number"&&Number.isFinite(v));
 
-export function sourceReason(id:string,derivedId:string,defs:Defs,modules:Map<string,ModuleSchema>,local:boolean,visited=new Set<string>()):string{
+export function sourceReason(id:string,derivedId:string,defs:Defs,modules:Map<string,ModuleSchema>,local:boolean,visited=new Set<string>(),allowScalar=false):string{
   if(id===derivedId||visited.has(id))return "不能引用自己或自己的下游";
   const def=defs[id];
   if(!def)return "已删除或当前方案没有此指标";
@@ -17,11 +17,11 @@ export function sourceReason(id:string,derivedId:string,defs:Defs,modules:Map<st
   const slots=isRecord(def.inputs)?Object.values(def.inputs):[];
   for(const input of slots){
     if(typeof input!=="string")return "上游引用不完整";
-    const err=sourceReason(input,derivedId,defs,modules,local,new Set([...visited,id]));
+    const err=sourceReason(input,derivedId,defs,modules,local,new Set([...visited,id]),allowScalar);
     if(err && err!=="只提供标量，不返回可投影的行集")return err;
   }
-  if(def.module==="aggregate" && (!Array.isArray(def.dimensions)||def.dimensions.length===0))return "只提供标量，不返回可投影的行集";
-  if(module.output_shape==="declared" && !module.output_fields.some(k=>rowSetKeys.some(r=>r===k)))
+  if(!allowScalar && def.module==="aggregate" && (!Array.isArray(def.dimensions)||def.dimensions.length===0))return "只提供标量，不返回可投影的行集";
+  if(!allowScalar && module.output_shape==="declared" && !module.output_fields.some(k=>rowSetKeys.some(r=>r===k)))
     return "只提供标量，不返回可投影的行集";
   return "";
 }

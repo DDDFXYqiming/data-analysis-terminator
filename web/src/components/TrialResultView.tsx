@@ -219,6 +219,11 @@ export function TrialResultView({ data }: { data: unknown }) {
       </div>
 
       {coverage&&<p className="trial-result-note" role="status">{coverage}</p>}
+      {isPlainObject(data) && Array.isArray(data.branchRows) && data.branchRows.length>0 &&
+        <details open><summary>规则命中数</summary><ul>
+          {data.branchRows.filter(isPlainObject).map((row,i)=>
+            <li key={i}>{String(row.branch)}（{String(row.expression)}）：{String(row.records)} 行</li>)}
+        </ul></details>}
       {!analysis && extras.length > 0 && (
         <div className="trial-result-extras">
           {extras.map(([k, v]) => (

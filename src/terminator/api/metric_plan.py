@@ -33,6 +33,13 @@ def _check_inputs(metric_id, item, by_id, findings):
     if not isinstance(inputs, dict):
         return
     module = item["module"]
+    if module == "metric_formula" and all(isinstance(x, str) for x in inputs.values()):
+        from terminator.analysis.metrics.standalone.formulas import check_formula_links
+
+        try:
+            check_formula_links(item, by_id)
+        except ValueError as exc:
+            findings.append(_finding("formula", metric_id, "formula_expression", str(exc)))
     if module == "result_projection":
         from terminator.analysis.metrics.standalone.result_projection import check_binding
 
@@ -204,16 +211,17 @@ def validate_metric_plan(metrics, available_fields=None, field_types=None):
             except ValueError as exc:
                 findings.append(_finding("bad_analysis", metric_id, "measures", str(exc)))
             continue
-        if module_name in {"directional_contribution", "cumulative_contribution", "monthly_target_comparison", "rank_correlation",
-                           "entry_channel_funnel", "event_retention"}:
+        if callable(getattr(module, "build_analysis", None)) and (types or not getattr(module, "ANALYSIS_NEEDS_CONTEXT", False)):
+            from terminator.analysis.portable.runtime import build_analysis
             from terminator.config.schema import MetricDefinition
 
             try:
-                spec = module.build_analysis(MetricDefinition(metric_id, module_name,
-                    params={k:v for k,v in item.items() if k not in _META_KEYS}, inputs=inputs or {}))
+                spec = build_analysis(module, MetricDefinition(metric_id, module_name,
+                    params={k:v for k,v in item.items() if k not in _META_KEYS},
+                    inputs=inputs if isinstance(inputs, dict) else {}), {"data_profile": {"field_types": types or {}}})
                 if spec is not None and types:
                     spec.check_fields(types)
-            except ValueError as exc:
+            except (ValueError, TypeError) as exc:
                 findings.append(_finding("bad_analysis", metric_id, "fields", str(exc)))
         if module_name == "trend_stats":
             if field_pool is not None and "field" not in item and "created_at" not in field_pool:
