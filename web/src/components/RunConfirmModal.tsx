@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { Alert, Button, Modal, Tag } from "antd";
 import type { MetricCheck, ProfileDetail, SourceCheck } from "../api";
+import { runScope } from "../runScope";
 
 export interface RunConfirmProps {
   open: boolean;
@@ -56,10 +57,10 @@ export default function RunConfirmModal({
   const loaded = detail !== null;
   const checking = !loaded || !source || source.profile !== profile;
   const issue = checkError || (checking ? ""
-    : source.dataset && !source.dataset.version ? "当前本地数据集尚无记录，请先导入文件"
+    : source.dataset && !source.dataset.version ? "本地数据集尚无记录，请在「数据来源」中选择「导入数据」"
     : source.dataset && source.dataset.version !== detail?.dataset?.version ? "本地数据已更新，请重新检查"
     : !source.reachable ? "连接不到数据源，请检查 Elasticsearch 服务"
-    : source.indexExists === false ? "索引不存在，请先从「档案」导入数据"
+    : source.indexExists === false ? "索引不存在，请在「数据来源」中选择「导入数据」"
     : source.index && source.indexExists === null ? "索引状态未知，请检查连接和访问权限"
     : "");
 
@@ -86,6 +87,7 @@ export default function RunConfirmModal({
   const findings = metrics?.findings ?? [];
   const warningCount = findings.filter(f => f.severity !== "info").length;
   const stats = source?.profile === profile ? source : null;
+  const scope = runScope(targetMonth, stats?.matchedRows, detail?.parts.metrics?.metrics, !!stats?.dataset);
   const prevent = issue || (!submitting && blockedReason);
   return (
     <Modal
@@ -115,11 +117,10 @@ export default function RunConfirmModal({
             {issue && <Button type="link" size="small" disabled={submitting} onClick={onRetry}>重新检查</Button>}
           </dd>
           {stats && !issue && <>
-            <dt>{source?.dataset ? "数据集记录" : "匹配记录"}</dt>
+            <dt>默认范围</dt>
             <dd>
-              {targetMonth || "全部月份"} · {stats.matchedRows == null
-                ? "暂时无法统计" : <strong>{stats.matchedRows.toLocaleString("zh-CN")} 条</strong>}
-              {source?.dataset && " · 各指标再按筛选条件计算"}
+              {scope.range} · <strong>{scope.count}</strong>
+              {scope.note && <div>{scope.note}</div>}
             </dd>
             <dt>预估耗时</dt>
             <dd>{stats.estimatedSeconds == null ? "暂无同档案的成功记录" :
@@ -142,7 +143,7 @@ export default function RunConfirmModal({
             <dt>数据位置</dt><dd>{source?.dataset
               ? `本机 · ${source.dataset.datasetId}`
               : <> {indexPath || "默认索引"}{adapter && ` · ${adapter}`}</>}</dd>
-            <dt>统计范围</dt><dd>{targetMonth ? `${monthField} = ${targetMonth}` : "全部月份"}，单独设置范围的指标除外</dd>
+            <dt>默认筛选</dt><dd>{targetMonth ? `${monthField} = ${targetMonth}` : "全部月份"}，单独设置范围的指标除外</dd>
             <dt>文件格式</dt><dd>{outputs.length ? outputs.map(name => <Tag key={name}>{name}</Tag>) : "无"}</dd>
             <dt>模型指标</dt><dd>{stats?.llmMetrics.join("、") || (checking ? "检查中…" : "无")}</dd>
           </dl>

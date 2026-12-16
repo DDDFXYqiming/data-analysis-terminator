@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -71,15 +72,16 @@ def test_import_method_is_a_radio_group() -> None:
 
 def test_recreate_risk_only_when_selected() -> None:
     src = _read(MODAL)
-    assert "{recreate && (" in src
-    chunk = src[src.index("import-replace-risk"):]
+    risk = re.search(r'\{recreate\s*&&\s*!local\s*&&\s*\(\s*(<div className="import-replace-risk".*?)\n\s*\)\}', src, re.S)
+    assert risk
+    chunk = risk.group(1)
     assert "整份替换会删掉目标索引里的全部旧记录" in chunk
     assert "影响范围" in chunk
     assert "不能撤销" in chunk
     assert "先导出一次备份" in chunk
-    # 备份链接在 recreate 条件里（原来在 recreate label 下，总是显示）
-    at = src.index("{recreate && (")
-    assert src.index("import-backup-row") > at
+    assert "import-backup-row" in chunk
+    assert "exportBackup()" in chunk
+    assert "新版本只包含本次导入的记录，历史版本仍保留。" in src
 
 
 def test_modal_title_has_display_name_and_index() -> None:
