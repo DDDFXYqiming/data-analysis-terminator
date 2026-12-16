@@ -384,7 +384,8 @@ def _table(data: dict[str, Any], block: dict[str, Any], *, target: str = "markdo
     original = rows
     if "row_filter" in block:
         rows = filter_rows(rows, block["row_filter"])
-    view = present(data, block, original, rows)
+    keep_next = []
+    view = present(data, block, original, rows, keep_next)
     raw = block.get("columns", [])
     if view is not None:
         columns, rows = view
@@ -402,6 +403,11 @@ def _table(data: dict[str, Any], block: dict[str, Any], *, target: str = "markdo
     else:
         columns = [c for c in raw if isinstance(c, dict) and isinstance(c.get("key"), str)
                    and c["key"].strip()] if isinstance(raw, list) else []
+    if not view and not data.get("pivotSeries") and any(c.get("header_hidden") for c in columns):
+        columns = [c for c in columns if not c.get("header_hidden")]
+        if not columns:
+            raise ValueError("表格至少需要一列可见列")
+    groups = [str(c.get("header_group") or "").strip() for c in columns]
     trends = [spark_rule(column) for column in columns]
     ranking = next((rule for rule in trends if rule and rule.get("order") == "latest_desc"), None)
     ordered = sort_sparks(rows, ranking)
@@ -464,8 +470,8 @@ def _table(data: dict[str, Any], block: dict[str, Any], *, target: str = "markdo
     # #324：合并区段与列宽锁定随「表格展示」指令下发给 HTML 与 Word；
     # 纯文本（markdown）目标不下发，重复显示原值，导出仍是原有明细行数。
     show_visual = html_bars and (has_bars or has_marks or has_trends)
-    emit_styles = show_visual or (target in ("html", "docx") and (has_merges or has_locks))
-    if emit_styles:
+    emit_styles = show_visual or (target in ("html", "docx") and (has_merges or has_locks or any(groups)))
+    if emit_styles or (target == "docx" and keep_next):
         styles: dict[str, Any] = {}
         if show_visual:
             if has_bars:
@@ -480,12 +486,21 @@ def _table(data: dict[str, Any], block: dict[str, Any], *, target: str = "markdo
                     ]
                     for r in range(len(rows))
                 ]
+        if keep_next:
+            styles["keep_next"] = keep_next
+        if any(groups):
+            styles["groups"] = groups
+            if isinstance(block.get("repeat_headers"), bool):
+                styles["repeat_headers"] = block["repeat_headers"]
         if has_merges:
             styles["merges"] = merges_payload
         if has_locks:
             styles["widths"] = lock_widths
         lines.append("[表格展示] " + json.dumps(styles, separators=(",", ":")))
-    lines.append("| " + " | ".join(_escape_table(column["key"] if column.get("label") is None else column["label"]) for column in columns) + " |")
+    titles = [c["key"] if c.get("label") is None else c["label"] for c in columns]
+    if target == "markdown":
+        titles = [f"{g} / {t}" if g else t for g, t in zip(groups, titles)]
+    lines.append("| " + " | ".join(_escape_table(t) for t in titles) + " |")
     lines.append("| " + " | ".join("---:" if column.get("format") not in (None, "text") else "---" for column in columns) + " |")
     for row_index, row in enumerate(rows):
         cells = []

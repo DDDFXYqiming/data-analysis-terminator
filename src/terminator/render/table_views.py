@@ -91,7 +91,7 @@ def targets(rows, data, options):
     return labels, result
 
 
-def grouped(rows, original, options, limit):
+def grouped(rows, original, options, limit, keep_next=None):
     group, kind, name, value = (options.get(k) or default for k, default in (
         ("group", "region"), ("kind", "row_kind"), ("name", "store"), ("value", "amount")))
     if len({group, kind, name, value}) != 4:
@@ -135,13 +135,15 @@ def grouped(rows, original, options, limit):
         for row in shown:
             result.append([parent, table_cell(row, name), display(table_cell(row, value))])
         if options.get("subtotal", True):
+            if keep_next is not None:
+                keep_next.append(len(result) - 1)
             result.append([parent, "小计（全组）", display(table_cell(subs[parent], value)) if parent in subs else "未提供"])
     if result and options.get("total", True):
         result.append(["全部", "总计（全量）", display(table_cell(totals[0], value)) if totals else "未提供"])
     return ["分组", "明细", "数值"], result
 
 
-def present(data, block, original, filtered):
+def present(data, block, original, filtered, keep_next=None):
     cfg = block.get("table_view")
     if not isinstance(cfg, dict) or not cfg.get("mode"):
         return None
@@ -156,7 +158,7 @@ def present(data, block, original, filtered):
     elif mode == "target":
         labels, rows = targets(filtered[:limit], data, cfg)
     elif mode == "groups":
-        labels, rows = grouped(filtered, original, cfg, limit)
+        labels, rows = grouped(filtered, original, cfg, limit, keep_next)
     else:
         raise ValueError("未知表格展示方式")
     keys = [f"v{i}" for i in range(len(labels))]

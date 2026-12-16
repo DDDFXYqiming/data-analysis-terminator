@@ -383,3 +383,12 @@
 .table-presets :is(select,.ant-input,.ant-input-number) { width:58%; min-width:0; }
 .table-presets select { font:inherit; color:var(--ink); background:var(--surface); border:1px solid var(--hairline); border-radius:6px; padding:5px; }
 .block-table tr.table-summary td { border-top:1px solid var(--tool-edge); background:var(--surface-sunken); font-weight:600; }
+
+.header-editor { margin: 10px 0; padding: 10px; border-radius: 8px; background: #f7f8fb; font-size: 12px; }
+.header-editor summary { cursor: pointer; font-weight: 500; }
+.header-editor > div, .header-editor > label { display: flex; gap: 4px; align-items: center; margin-top: 7px; }
+.header-editor > div > span:first-child { width: 24%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.header-editor input { flex: 1; min-width: 0; }
+.header-editor strong { flex: 1; overflow-wrap: anywhere; }
+.header-editor select { margin-left: auto; padding: 3px; border: 1px solid #dfe2ec; border-radius: 5px; }
+.block-table th[scope=colgroup] { text-align: center; border-bottom: 1px solid #dce0ef; }
