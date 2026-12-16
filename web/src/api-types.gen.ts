@@ -1345,7 +1345,7 @@ export interface components {
             /** Label */
             label?: string | null;
             /** Grain */
-            grain?: ("day" | "week" | "month" | "quarter" | "year") | null;
+            grain?: ("day" | "week" | "month" | "quarter" | "year" | "instant") | null;
         };
         /**
          * FieldImpact

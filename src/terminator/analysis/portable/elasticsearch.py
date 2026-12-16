@@ -64,7 +64,7 @@ def _sources(query: Query, field: str | tuple[str, ...] | None) -> list[dict]:
     sources = []
     for i, dim in enumerate(query.spec.dimensions):
         opts = {"field": dim.field, "missing_bucket": True}
-        if dim.grain:
+        if dim.grain and dim.grain != "instant":
             zone = "UTC" if query.types[dim.field] == "date" else query.timezone
             src = {"date_histogram": {**opts, "calendar_interval": dim.grain, "time_zone": zone}}
         else:
@@ -83,7 +83,9 @@ def _dimension_key(query: Query, keys: dict) -> tuple:
     for i, dim in enumerate(query.spec.dimensions):
         value = keys[f"d{i}"]
         if value is not None:
-            if dim.grain:
+            if dim.grain == "instant":
+                value = bucket_name(datetime(1970, 1, 1) + timedelta(milliseconds=value), "instant")
+            elif dim.grain:
                 offset = 0 if query.types[dim.field] == "date" else offset_minutes(query.timezone)
                 stamp = datetime.fromtimestamp(value / 1000, timezone.utc) + timedelta(minutes=offset)
                 value = bucket_name(stamp, dim.grain)

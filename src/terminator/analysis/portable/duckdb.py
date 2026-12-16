@@ -22,7 +22,7 @@ def _statement(query: Query, snap: Snapshot) -> tuple[str, list]:
     params = []
     for dimension in query.spec.dimensions:
         expression = names[dimension.field]
-        if dimension.grain:
+        if dimension.grain and dimension.grain != "instant":
             if query.types[dimension.field] == "datetime":
                 expression += f" + INTERVAL ({offset_minutes(query.timezone)}) MINUTE"
             expression = f"date_trunc('{dimension.grain}', {expression})"

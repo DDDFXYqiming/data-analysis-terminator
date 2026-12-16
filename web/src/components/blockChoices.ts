@@ -34,6 +34,8 @@ export const descriptions: Record<string, string> = {
   subcategory_series: "看各二级分类的月度环比变化",
   subcategory_topics: "统计各二级分类的主要主题",
   target_attainment: "按组对比目标与实绩，算达成缺口",
+  entry_channel_funnel: "保留完整事件序列，按首次合格入口划分渠道",
+  event_retention: "用不同注册和回访事件计算日/周留存，标出待观察",
   terminology_check: "检查文本用词是否都在已知词表内",
   topic_hotspots: "汇总全国及各地区的热点主题",
   checklist: "根据分析结果生成核查清单",

@@ -37,7 +37,7 @@ const optionNames: Record<string, string> = {
   line: "折线图", bar: "柱状图", pie: "饼图", area: "面积图",
   default: "默认范围", all: "全部数据", any: "不限",
   missing: "统计缺失", exists: "统计有值", day: "按日", week: "按周", month: "按月",
-  quarter: "按季", year: "按年", first: "首次达到即止", include_ties: "包含边界同值项",
+  quarter: "按季", year: "按年", mon:"周一", sun:"周日", first: "首次达到即止", include_ties: "包含边界同值项",
 };
 
 function isFieldParam(key: string) {

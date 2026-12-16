@@ -83,7 +83,7 @@ def _discover_modules() -> dict[str, Any]:
     from terminator.analysis.metrics.standalone import region_flags
     from terminator.analysis.metrics.standalone import period_decomposition
     from terminator.analysis.metrics.standalone import pairwise_correlation
-    from terminator.analysis.metrics.standalone import ordered_funnel
+    from terminator.analysis.metrics.standalone import ordered_funnel, entry_channel_funnel, event_retention
     from terminator.analysis.metrics.standalone import cohort_retention
     from terminator.analysis.metrics.standalone import target_attainment
     from terminator.analysis.metrics.standalone import direct_standardization, directional_contribution, cumulative_contribution
@@ -145,6 +145,8 @@ def _discover_modules() -> dict[str, Any]:
         rank_correlation,
         result_projection,
         ordered_funnel,
+        entry_channel_funnel,
+        event_retention,
         cohort_retention,
     ]:
         instance = mod.Module()

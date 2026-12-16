@@ -310,6 +310,8 @@ export const PURPOSE_ALIASES: Record<string, string> = {
   pairwise_correlation: "两项数值的相关性",
   period_decomposition: "分组拆解两期增减",
   target_attainment: "目标达成情况",
+  entry_channel_funnel: "按首入口渠道对照漏斗",
+  event_retention: "注册事件 · 短周期留存",
   aggregate: "通用聚合",
   count_total: "总量计数",
   terms_distribution: "按字段分组统计",
