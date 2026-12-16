@@ -237,6 +237,38 @@ def _kpi_spark(points, out_dir, name, primary, marker):
     return str(path)
 
 
+def _bullet_chart(data, cfg, out_dir, name, primary):
+    from terminator.render.bullet_charts import bullet
+
+    model=bullet(data,cfg)
+    bars=model["bars"]
+    if not bars:
+        return ""
+    color=_series_palette(cfg.get("color") or primary or "#4f46c8",[])[0]
+    plt=_pyplot()
+    fig,ax=plt.subplots(figsize=(7.1,min(16,max(2.1,len(bars)*.35+.95))),dpi=210)
+    for y,b in enumerate(bars):
+        if b["lo"] is not None:
+            ax.barh(y,b["hi"]-b["lo"],left=b["lo"],height=.75,color=color,alpha=.15)
+        if b["actual"] is not None:
+            ax.barh(y,b["actual"],height=.30,color=color)
+            if b["actual"]==0:
+                ax.vlines(0,y-.10,y+.10,color=color,linewidth=2)
+        if b["target"] is not None:
+            ax.vlines(b["target"],y-.35,y+.35,color="#20243a",linewidth=1.6)
+    span=model["max"]-model["min"] or 1
+    ax.set_xlim(model["min"]-span*.025,model["max"]+span*.025)
+    ax.set_ylim(len(bars)-.5,-.5)
+    ax.set_yticks(range(len(bars)),[b["name"] for b in bars],fontsize=8)
+    ax.set_xlabel("共同数轴"+("（"+model["unit"]+"）" if model["unit"] else ""))
+    ax.grid(axis="x",alpha=.18)
+    fig.tight_layout()
+    path=_out(out_dir,name)
+    fig.savefig(path,bbox_inches="tight",pad_inches=.1)
+    plt.close(fig)
+    return str(path)
+
+
 def _state_grid(data, cfg, out_dir, name, primary):
     from matplotlib.colors import to_rgb
     from matplotlib.patches import Rectangle
@@ -901,6 +933,18 @@ def render_metric_chart(
     from terminator.render.table_section import _value
 
     data = _find_metric_data(raw, metric_id)
+    if chart_type == "bullet_chart":
+        import json
+        from urllib.parse import unquote
+
+        try:
+            cfg=json.loads(unquote(options.get("bullet_chart","")))
+        except (TypeError,ValueError):
+            return "", ""
+        if not isinstance(cfg,dict) or cfg.get("chart_type")!="bullet":
+            return "", ""
+        name=f"bullet_{len(list(out_dir.glob('*.png')))}"
+        return safe(_bullet_chart,data,cfg,out_dir,name,primary),title
     if chart_type == "state_grid":
         import json
         from urllib.parse import unquote
