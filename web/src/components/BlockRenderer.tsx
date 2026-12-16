@@ -50,6 +50,7 @@ echarts.use([
 import { palette, reportPalette, groupColors, alpha } from "../palette";
 import { HintIcon } from "./HintIcon";
 import { KpiCard } from "./KpiCard";
+import { SequenceChart } from "./SequenceChart";
 import { donutShares, shareNum, stackShares } from "../shareCharts";
 import { bubbleDiameter, pairedPoints, type Point } from "../pairedPoints";
 import "./ShareChart.css";
@@ -742,6 +743,7 @@ function ChartBlock({
     );
   }
   if (cfg.chart_type === "scatter") return <PairedChart block={block} theme={theme} />;
+  if (["funnel", "waterfall"].includes(String(cfg.chart_type))) return <SequenceChart block={block} />;
   if (["stack_pct", "donut"].includes(String(cfg.chart_type))) return <ShareChart block={block} theme={theme} />;
   if (String(cfg.chart_type ?? "bar") === "heat") return <HeatBlock block={block} theme={theme} />;
   if (String(cfg.chart_type ?? "bar") === "stack") return <StackBlock block={block} theme={theme} />;
