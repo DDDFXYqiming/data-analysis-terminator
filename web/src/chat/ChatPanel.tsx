@@ -263,7 +263,7 @@ export function ChatPanel({
     const canUndo = receipt.status === "已应用" && id === undoableIds[0];
     return (
       <div key={id} className="chat-review" data-operation-id={id}>
-        <div className="chat-review-state">{receipt.status === "已应用" ? "已应用 · 未保存" : receipt.status}</div>
+        <div key={receipt.status} className="chat-review-state" role="status" data-receipt={receipt.status}>{receipt.status === "已应用" ? "已应用 · 未保存" : receipt.status}</div>
         <div className="pending-summary">{label}</div>
         {item && <>
           <ChangeDiff item={item} />

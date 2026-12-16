@@ -6,8 +6,28 @@ import { GridComponent, TooltipComponent, VisualMapComponent } from "echarts/com
 import { SVGRenderer } from "echarts/renderers";
 import { chartAvailability, chartShapeOf } from "../chartCapabilities";
 import { chartCell, chartNumber, chartRows, chartRowsKey } from "../chartData";
+import { reducedMotion, panelTime } from "../motion";
 import { tableData } from "../tableData";
 import type { Block } from "../types";
+
+function DataChart({ option, block }: { option: Record<string, any>; block: Block }) {
+  const { title: _title, ...shape } = block.config;
+  const series = option.series.map((s: { type: string; name?: string }) => [s.type, s.name]);
+  const motion = {
+    animation: !reducedMotion(),
+    animationDuration: panelTime,
+    animationDurationUpdate: panelTime,
+    animationEasing: "cubicInOut",
+    animationEasingUpdate: "cubicInOut",
+  };
+  return (
+    <ReactEChartsCore
+      key={JSON.stringify([block.metric, shape, series, option.yAxis?.length])}
+      echarts={echarts} option={{ ...option, ...motion }}
+      style={{ height: "100%", width: "100%" }} opts={{ renderer: "svg" }}
+    />
+  );
+}
 
 echarts.use([
   BarChart,
@@ -377,7 +397,7 @@ function HeatBlock({ block, theme }: { block: Block; theme?: Theme }) {
       {cfg.title && <div className="block-subtitle">{cfg.title}</div>}
       {rowNames.length ? (
         <div className="chart-frame">
-          <ReactEChartsCore echarts={echarts} option={option} notMerge style={{ height: "100%", width: "100%" }} opts={{ renderer: "svg" }} />
+          <DataChart option={option} block={block} />
         </div>
       ) : (
         <div className="muted" style={{ fontSize: 12, padding: "24px 0" }}>请配置两个维度字段。</div>
@@ -435,7 +455,7 @@ function StackBlock({ block, theme }: { block: Block; theme?: Theme }) {
       {cfg.title && <div className="block-subtitle">{cfg.title}</div>}
       {labels.length ? (
         <div className="chart-frame">
-          <ReactEChartsCore echarts={echarts} option={option} notMerge style={{ height: "100%", width: "100%" }} opts={{ renderer: "svg" }} />
+          <DataChart option={option} block={block} />
         </div>
       ) : (
         <div className="muted" style={{ fontSize: 12, padding: "24px 0" }}>请检查分组、标签和数值字段。</div>
@@ -760,13 +780,7 @@ function ChartBlock({
             </div>
           )}
           <div className="chart-frame">
-            <ReactEChartsCore
-              echarts={echarts}
-              option={option}
-              notMerge
-              style={{ height: "100%", width: "100%" }}
-              opts={{ renderer: "svg" }}
-            />
+            <DataChart option={option} block={block} />
           </div>
         </>
       )}

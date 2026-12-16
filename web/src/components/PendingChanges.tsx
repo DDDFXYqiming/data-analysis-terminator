@@ -16,7 +16,8 @@ const ACTION_LABEL: Record<"add" | "mod" | "del", { sign: string; word: string }
 export function ChangeDiff({ item: it }: { item: PendingChange }) {
   return <>
     {it.fields?.map(({ key, from, to }) => {
-      const format = (v: unknown) => v === undefined ? "（未设置）" : JSON.stringify(v, null, 2);
+      const format = (v: unknown) => v === undefined ? "（未设置）"
+        : key === "title" && typeof v === "string" ? v : JSON.stringify(v, null, 2);
       const before = format(from), after = format(to);
       const invalid = key === "chartType" || (key === "chart_type" &&
         !["line", "bar", "pie", "area"].includes(String(to)));
@@ -27,7 +28,7 @@ export function ChangeDiff({ item: it }: { item: PendingChange }) {
       </>;
       return (
         <div className="pending-diff" key={key} style={{ overflowWrap: "anywhere" }}>
-          <b>{key}</b>
+          <b>{key === "title" ? "标题" : key}</b>
           {before.length + after.length > 90 || [from, to].some(v => v && typeof v === "object")
             ? <details style={{ minWidth: 0, whiteSpace: "pre-wrap" }}><summary>展开前后值</summary>{diff}</details>
             : diff}

@@ -882,16 +882,14 @@ body {
 }
 
 @keyframes block-locate-flash {
-  0% { background: var(--primary-soft); box-shadow: 0 0 0 2px var(--primary); }
-  60% { background: var(--primary-soft); box-shadow: 0 0 0 2px var(--primary); }
-  100% { background: transparent; box-shadow: none; }
+  0%, 40% { background-color: var(--primary-soft); border-color: var(--primary); }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .report-sheet .block-card.locate-flash {
     animation: none;
     background: var(--primary-soft);
-    box-shadow: 0 0 0 2px var(--primary);
+    border-color: var(--primary);
   }
 }
 

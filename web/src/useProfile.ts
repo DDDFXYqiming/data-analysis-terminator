@@ -3,7 +3,7 @@ import { message } from "antd";
 import { fetchModules, fetchPreview, fetchProfile, fetchProfiles } from "./api";
 import type { ModuleSchema, ProfileMeta, ReportPreview } from "./types";
 import type { FieldDef } from "./components/FieldsTab";
-import type { useEditorSelection } from "./useEditorSelection";
+import { keepBlockIds, type useEditorSelection } from "./useEditorSelection";
 import type { PreviewMode } from "./previewStatus";
 
 type ProfileData = Awaited<ReturnType<typeof fetchProfile>>;
@@ -191,6 +191,10 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
     if (!profile) return;
     let cancelled = false;
     const requestId = ++previewRequest.current;
+    const openFirstSection = (preview: ReportPreview) => {
+      if (state.preview) return;
+      select({ type: "profile", first: preview.chapters.flatMap(c => c.sections)[0]?.id ?? "" });
+    };
     fetchProfile(profile).then((full) => {
       if (!cancelled) dispatch({ type: "metrics", full });
     }).catch(() => {
@@ -206,7 +210,7 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
       dispatch({ type: "loadError", message: null });
       dispatch({ type: "preview", value: cached.data });
       setPreviewMode("real");
-      select({ type: "profile", first: cached.data.chapters.flatMap((c) => c.sections)[0]?.id ?? "" });
+      openFirstSection(cached.data);
       dispatch({ type: "loaded" });
     } else {
       setPreviewMode(mockPreview ? "mock" : "structure");
@@ -223,7 +227,7 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
         setPreviewMode(data.mock ? "fallback" : "structure");
         setPreviewError(data.mock ? data.mock_reason || "真实取数未成功，当前显示示例" : null);
       }
-      select({ type: "profile", first: data.chapters.flatMap((c) => c.sections)[0]?.id ?? "" });
+      openFirstSection(data);
       }).catch((e) => {
       if (cancelled || requestId !== previewRequest.current) return;
       dispatch({ type: "loadError", message: e.message });
@@ -245,6 +249,7 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
         return { ok: false, kind: "error", error: "预览请求已过期" };
       }
       if (!fresh.mock) {
+        keepBlockIds(state.preview, fresh);
         const lastSuccessAt = new Date().toISOString();
         realPreviews.current.set(profile, { data: fresh, lastSuccessAt, stale: false });
         saveRealPreviews(realPreviews.current);
