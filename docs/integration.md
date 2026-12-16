@@ -1,6 +1,6 @@
 # DAT 报告服务接入规范
 
-**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.24　｜　适用版本 v1.6.170　｜　2026-12-16　｜　[下载 Word 版](integration.docx)
+**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.25　｜　适用版本 v1.6.172　｜　2026-12-16　｜　[下载 Word 版](integration.docx)
 
 ## 文档变更记录
 
@@ -31,6 +31,7 @@
 | 23 | 流式对话补充模型自动重试与上下文压缩的实际状态和终态记录 | V1.22 | 2026-12-16 | DAT 项目组 |
 | 24 | 补充索引备份的完整性校验，共 50 个 HTTP 操作 | V1.23 | 2026-12-16 | DAT 项目组 |
 | 25 | 新增 ZIP 多表合并、预检与清理，共 51 个 HTTP 操作 | V1.24 | 2026-12-16 | DAT 项目组 |
+| 26 | 补充请求标识、流式终态与对话回执日志，共 52 个 HTTP 操作 | V1.25 | 2026-12-16 | DAT 项目组 |
 
 **目录**　[1 概述](#1-概述) · [2 接入流程](#2-接入流程) · [3 报告交付](#3-报告交付) · [4 数据和档案](#4-数据和档案) · [5 指标和台账](#5-指标和台账) · [6 对话](#6-对话) · [7 运维接口](#7-运维接口) · [8 异常处理与验收](#8-异常处理与验收)
 
@@ -643,6 +644,12 @@ curl -fsS -F 'file=@sales.xlsx' \
 
 `POST /api/chat` 返回单个 JSON 对象，`POST /api/chat/stream` 返回 `application/x-ndjson`。两者均需部署对话服务，使用相同请求结构。
 
+`POST /api/chat` 和 `POST /api/chat/stream` 的响应头包含 `X-Request-ID` 和 `X-DAT-Turn-ID`。两者均为 32 位小写十六进制，分别用于关联一次 HTTP 请求和一轮问答；轮次标识也会写入聊天历史的 `turn` 字段，并随转发传给对话服务。它们只用于排障，不能作为认证或操作授权凭据。
+
+服务日志只使用路由模板和固定的结构化字段，不记录完整查询串、请求体、对话正文、工具参数返回值或业务明细。普通请求在响应结束时写一条摘要；流式请求另记工具完成、提案发出和终态。`200` 只代表响应已开始，收到 `done=true` 才记为业务成功；`error`、缺少 `done`、客户端断开和主动停止分别记录失败阶段与安全错误码。
+
+`POST /api/chat/receipts` 接收浏览器补充的结构化回执，仅用于日志关联，不修改档案、草稿或会话。请求体为 `{"events":[...]}`，单次最多 50 条。每条含 `event`、`requestId`、`turnId`，可带 `proposalId`、`stepId`、`draftId`、`saveRequestId`、`operationId` 和 `outcome`。事件为 `turn_finished`、`proposal_received`、`proposal_blocked`、`proposal_pending`、`proposal_accepted`、`proposal_rejected`、`proposal_no_change`、`proposal_undone`、`proposal_redone`、`proposal_saved` 或 `proposal_expired`。标识只接受安全的有限字符，服务不校验其写入权限。响应为 `{"ok":true,"accepted":1}`；回执发送失败不得阻塞对话或写入。
+
 `GET /api/chat/history` 按必填查询参数 `conversationId` 读取记录。标识限 1 至 120 个英文字母、数字、点、下划线或短横线。响应含 `conversationId` 和 `messages[]`。用户消息读 `text`，助手回复读 `content`，两者均含 `role` 和 `at`。助手消息可带 `trialReceipt`，其 `status` 为 `attached` 或 `not_attached`；`not_attached` 时 `reason` 可为 `expired`、`stale`、`mismatch` 或 `invalid`。回执不含试跑标识或统计明细。无记录时返回空数组，无效标识返回 400。
 
 | 父元素 | 元素名称 | 类型 | 必选 | 参数说明 | 示例 |
@@ -728,11 +735,13 @@ sequenceDiagram
 | `tool` | string | 显示工具调用进度，可出现多次或不出现 |
 | `stepId`、`stepState` | string | 同一轮按步骤 ID 更新。状态为 running、done 或 failed。校验被拒也会失败 |
 | `stepMs`、`stepError` | number、string | 可选的耗时（毫秒）和失败原因 |
+| `stepOutcome` | string | 可选终态类别：ok、validation_rejected、validation_failed、needs_profile、failed 或 error |
 | `toolSteps` | object[] | 结束事件可携带步骤列表，每项含 id、tool、state |
 | `delta` | string | 按到达顺序追加到当前回复 |
 | `done`、`content` | boolean、string | `done=true` 时以 `content` 为最终全文，避免追加两次 |
 | `toolsUsed` | string[] | 成功时记录实际工具名单，失败事件中也可能出现 |
 | `error` | string | 终止本轮，展示失败原因。即使 HTTP 状态为 200 也要处理此事件 |
+| `errorCode` | string | 错误事件可携带的安全类别码，仅用于定位阶段，不替代展示文案 |
 | `notice` | object | `kind` 为 `retry` 或 `compact`。本轮进度可随更晚事件替换，终态另随 `done.notices` 返回 |
 
 主动停止时中断流式请求并保留已显示的内容。上一轮仍在收尾时，同一会话可能收到包含 409 的错误事件。等待收尾后再发送，先核对已收到的提案。步骤完成不代表提案已经保存。

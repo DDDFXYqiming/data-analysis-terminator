@@ -959,6 +959,44 @@
         }
       }
     },
+    "/api/chat/receipts": {
+      "post": {
+        "summary": "Record Chat Receipts",
+        "operationId": "record_chat_receipts_api_chat_receipts_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatReceiptBatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatReceiptAccepted"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/chat": {
       "post": {
         "summary": "Chat Completion",
@@ -2640,6 +2678,153 @@
           "action"
         ],
         "title": "ChatQueue"
+      },
+      "ChatReceiptAccepted": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "accepted": {
+            "type": "integer",
+            "title": "Accepted"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "accepted"
+        ],
+        "title": "ChatReceiptAccepted"
+      },
+      "ChatReceiptBatch": {
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/ChatReceiptEvent"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Events"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "events"
+        ],
+        "title": "ChatReceiptBatch"
+      },
+      "ChatReceiptEvent": {
+        "properties": {
+          "event": {
+            "type": "string",
+            "enum": [
+              "turn_finished",
+              "proposal_received",
+              "proposal_blocked",
+              "proposal_pending",
+              "proposal_accepted",
+              "proposal_rejected",
+              "proposal_no_change",
+              "proposal_undone",
+              "proposal_redone",
+              "proposal_saved",
+              "proposal_expired"
+            ],
+            "title": "Event"
+          },
+          "requestId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Requestid"
+          },
+          "turnId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Turnid"
+          },
+          "proposalId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.:-]{1,120}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposalid"
+          },
+          "stepId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.:-]{1,120}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stepid"
+          },
+          "draftId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.:-]{1,120}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draftid"
+          },
+          "saveRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Saverequestid"
+          },
+          "operationId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operationid"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z_]{1,48}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "event",
+          "requestId",
+          "turnId"
+        ],
+        "title": "ChatReceiptEvent"
       },
       "ChatRequest": {
         "properties": {

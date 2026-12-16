@@ -352,6 +352,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat/receipts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record Chat Receipts */
+        post: operations["record_chat_receipts_api_chat_receipts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat": {
         parameters: {
             query?: never;
@@ -1067,6 +1084,42 @@ export interface components {
              * @default
              */
             text: string;
+        };
+        /** ChatReceiptAccepted */
+        ChatReceiptAccepted: {
+            /** Ok */
+            ok: boolean;
+            /** Accepted */
+            accepted: number;
+        };
+        /** ChatReceiptBatch */
+        ChatReceiptBatch: {
+            /** Events */
+            events: components["schemas"]["ChatReceiptEvent"][];
+        };
+        /** ChatReceiptEvent */
+        ChatReceiptEvent: {
+            /**
+             * Event
+             * @enum {string}
+             */
+            event: "turn_finished" | "proposal_received" | "proposal_blocked" | "proposal_pending" | "proposal_accepted" | "proposal_rejected" | "proposal_no_change" | "proposal_undone" | "proposal_redone" | "proposal_saved" | "proposal_expired";
+            /** Requestid */
+            requestId: string;
+            /** Turnid */
+            turnId: string;
+            /** Proposalid */
+            proposalId?: string | null;
+            /** Stepid */
+            stepId?: string | null;
+            /** Draftid */
+            draftId?: string | null;
+            /** Saverequestid */
+            saveRequestId?: string | null;
+            /** Operationid */
+            operationId?: string | null;
+            /** Outcome */
+            outcome?: string | null;
         };
         /**
          * ChatRequest
@@ -3014,6 +3067,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LedgerPreview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    record_chat_receipts_api_chat_receipts_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatReceiptBatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatReceiptAccepted"];
                 };
             };
             /** @description Validation Error */

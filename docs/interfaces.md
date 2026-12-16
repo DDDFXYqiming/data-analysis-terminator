@@ -32,6 +32,18 @@
 - 网页报告的 ES 前置探测只检查 TCP 连接。探测失败会用示例数据生成文件，章节叙事仍可能调用模型。探测通过后，认证、索引或查询错误仍可能导致任务失败。交付前核对任务日志和数据来源。
 - `GET /api/reports/preview` 返回 `mock` 和 `mock_reason`，加 `refresh=true` 可跳过指标缓存。真实预览缺失的块数据保留为空。单指标试跑另有自己的 `mock` 标记。
 
+### 查一轮对话和后端日志
+
+API 在 `logs/api.log` 中每个请求写一条结束摘要，响应头 `X-Request-ID` 对应其中 `id`。对话另返回 `X-DAT-Turn-ID`，同一轮的工具、提案和前端回执都写这个轮次标识。搜索时使用结构字段，不粘贴用户原文。
+
+```bash
+grep 'turn_id=0123456789abcdef0123456789abcdef' logs/api.log
+grep 'id=0123456789abcdef0123456789abcdef method=' logs/api.log
+grep 'operation=0123456789abcdef0123456789abcdef' logs/api.log
+```
+
+流式记录分别显示 `status`、`transport`、`business`，并以 `done=true` 判定 `business=success`。`error`、`missing_done`、`client_disconnect` 和 `cancelled` 都不会标成成功。工具记录包含调用 ID、类别、终态和耗时；前端接受、拒绝、撤销、重做、保存回执通过 `chat_receipt` 记录。日志不写查询串值、请求体、提示词、回复正文、工具参数或返回值；候选值、档案内容和操作凭据仍应只留在受控的本机环境。
+
 ## 2. Python SDK
 
 `terminator.profiles()` 跳过名称以 `.` 或 `_` 开头的目录。已知名称的下划线档案可用 `open_profile(name)` 直接打开。先按[借阅示例](architecture.md#1-配置一份-profile)建档并导入数据，再运行以下代码。每次选择独立输出目录。
@@ -90,7 +102,7 @@ for key, path in outputs.items():
 - [章节叙事](../src/terminator/narrative/builder.py)从 `narrative.yaml` 读取 `prompt_path`。`fields` 填 `ReportData` 顶层属性名，新增指标 ID 不会自动变成同名属性。`extra_narratives` 的 ID 以章 ID 开头，`for_each` 可遍历顶层字典属性。
 - `llm.max_attempts` 默认 3 轮，`llm.retry_payload_variants` 默认每轮 2 种。第一种显式关闭思考，第二种省略模板参数，这项差异仅对 `openai-chat` 生效。`llm.validator` 可指定校验脚本。
 - 提示词为空、模型不可用或重试耗尽时读取 `fallback_path`，读取失败则返回空串。路径相对档案目录。指标自己的提示词和兜底由各模块处理。
-- 网页问答经对话服务转发。API 随请求传入模型 ID 和推理档位。日志可能包含提示词、原始数据和模型回复，分享前先脱敏。
+- 网页问答经对话服务转发。API 随请求传入模型 ID 和推理档位。DAT API 与对话服务的结构化运行日志只记模型、阶段、工具名、标识、耗时和终态，默认不记提示词、原始数据、模型回复或工具参数。分享其他业务日志前仍需先脱敏。
 
 ## 5. 导入、监听与推送
 

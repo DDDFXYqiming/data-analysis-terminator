@@ -8,6 +8,7 @@ import type {
 import type { components } from "./api-types.gen";
 import type { ChatMessage } from "./chat/types";
 import { finalNotices, isChatNotice, type ChatNotice } from "./chat/notices.ts";
+import type { ChatTrace } from "./chat/telemetry";
 
 type Schemas = components["schemas"];
 
@@ -37,11 +38,12 @@ export class ApiError extends Error {
   }
 }
 
-async function jsonFetch<T>(path: string, init?: RequestInit): Promise<T> {
+async function jsonFetch<T>(path: string, init?: RequestInit, onResponse?: (res: Response) => void): Promise<T> {
   const res = await fetch(BASE + path, {
     headers: { "Content-Type": "application/json" },
     ...init,
   });
+  onResponse?.(res);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new ApiError(
@@ -128,12 +130,13 @@ export function saveGroupField(profile: string, metricId: string, oldField: stri
 
 export function saveProfile(
   profile: string,
-  parts: Record<string, unknown>
+  parts: Record<string, unknown>,
+  onRequestId?: (requestId: string | null) => void,
 ): Promise<Schemas["ProfileSaved"]> {
   return jsonFetch(`/api/profiles/${encodeURIComponent(profile)}`, {
     method: "PUT",
     body: JSON.stringify({ parts }),
-  });
+  }, res => onRequestId?.(res.headers.get("X-Request-ID")));
 }
 
 export type ProfileField = Schemas["PoolField"] & {
@@ -897,6 +900,7 @@ export async function chatWithAIStream(
       trialReceipt?: ChatMessage["trialReceipt"];
     }) => void;
     onError?: (message: string) => void;
+    onTrace?: (trace: ChatTrace) => void;
   },
 ): Promise<void> {
   let resp: Response;
@@ -920,6 +924,9 @@ export async function chatWithAIStream(
     return;
   }
 
+  const requestId = resp.headers.get("x-request-id");
+  const turnId = resp.headers.get("x-dat-turn-id");
+  if (requestId && turnId) handlers.onTrace?.({ requestId, turnId });
   if (!resp.ok) {
     let detail = "";
     try {

@@ -13,6 +13,7 @@ import csv
 import hashlib
 import io
 import json
+import logging
 import os
 import re
 import secrets
@@ -29,13 +30,14 @@ import httpx
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
-from pydantic import BaseModel, Field, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from terminator import __version__
 from terminator import chat_history as chat_store
 from terminator.analysis.metrics._registry import UNIVERSAL_PARAMS, metric_module
 from terminator.api import mock_data, modules, operations, preview_cache, profiles_io, trial_context, yaml_io
 from terminator.api import response_types as responses
+from terminator.api.request_log import RequestLogMiddleware, RequestTrace, safe_token
 from terminator.api.backup import BackupDownload, export_index
 from terminator.api.field_impact import describe_impact
 from terminator.api.file_check import SUPPORTED_FORMATS
@@ -188,6 +190,7 @@ def _import_roots() -> list[Path]:
 # 走 uvicorn 启动时项目日志一条都不会落盘，只剩 uvicorn 自带的 access log。
 setup_logger(log_dir=str(LOG_DIR), log_prefix="api")
 logger = get_logger("terminator.api")
+logging.getLogger("uvicorn.access").disabled = True
 
 _execd = ThreadPoolExecutor(max_workers=2, thread_name_prefix="report-job")
 _jobs: dict[str, dict[str, Any]] = {}
@@ -567,6 +570,33 @@ def _pi_sidecar_url() -> str:
 _SIDECAR_DOWN_HINT = "请确认 AI 对话服务已经启动（见部署说明），或者先联系管理员。"
 
 
+class ChatReceiptEvent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    event: Literal[
+        "turn_finished", "proposal_received", "proposal_blocked", "proposal_pending",
+        "proposal_accepted", "proposal_rejected", "proposal_no_change", "proposal_undone",
+        "proposal_redone", "proposal_saved", "proposal_expired",
+    ]
+    requestId: str = Field(pattern=r"^[a-f0-9]{32}$")
+    turnId: str = Field(pattern=r"^[a-f0-9]{32}$")
+    proposalId: str | None = Field(None, pattern=r"^[A-Za-z0-9_.:-]{1,120}$")
+    stepId: str | None = Field(None, pattern=r"^[A-Za-z0-9_.:-]{1,120}$")
+    draftId: str | None = Field(None, pattern=r"^[A-Za-z0-9_.:-]{1,120}$")
+    saveRequestId: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
+    operationId: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
+    outcome: str | None = Field(None, pattern=r"^[a-z_]{1,48}$")
+
+
+class ChatReceiptBatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    events: list[ChatReceiptEvent] = Field(max_length=50)
+
+
+class ChatReceiptAccepted(BaseModel):
+    ok: bool
+    accepted: int
+
+
 class ChatQueue(BaseModel):
     conversationId: str = Field(min_length=1, max_length=120)
     controlId: str = Field(pattern=r"^[a-f0-9]{32}$")
@@ -633,6 +663,56 @@ def _chat_payload(req: ChatRequest) -> dict[str, Any]:
     if trial_receipt is not None:
         payload["trialReceipt"] = trial_receipt
     return payload
+
+
+def _request_trace(request: Request) -> RequestTrace:
+    trace = getattr(request.state, "request_trace", None)
+    if not isinstance(trace, RequestTrace):
+        trace = RequestTrace(request.scope)
+        request.state.request_trace = trace
+    return trace
+
+
+def _chat_trace_metadata(req: ChatRequest, payload: dict[str, Any], trial: dict[str, str] | None) -> dict[str, str]:
+    context = payload.get("context") or {}
+    if "planMode" in context:
+        mode = "design"
+    elif req.profile:
+        mode = "edit"
+    else:
+        mode = "chat"
+    if context.get("shortEdit"):
+        selection = "short_edit"
+    elif context.get("blockType"):
+        selection = "block"
+    elif context.get("sectionId"):
+        selection = "section"
+    elif context.get("moduleReference"):
+        selection = "module"
+    elif context.get("metricReference"):
+        selection = "metric"
+    else:
+        selection = "none"
+    trial_ref = "none"
+    if trial:
+        trial_ref = safe_token(trial.get("status"), "unknown", 32)
+        if trial.get("reason"):
+            trial_ref += ":" + safe_token(trial.get("reason"), "unknown", 32)
+    return {
+        "mode": mode,
+        "selection": selection,
+        "trial": trial_ref,
+        "requested_model": payload.get("model") or "sidecar-default",
+        "thinking": payload.get("thinkingLevel") or "default",
+    }
+
+
+def _log_chat_start(trace: RequestTrace, turn: str, meta: dict[str, str]) -> None:
+    logger.info(
+        "chat_round stage=start request_id=%s turn_id=%s mode=%s selection=%s trial_reference=%s requested_model=%s thinking=%s",
+        trace.request_id, turn, meta["mode"], meta["selection"], meta["trial"],
+        safe_token(meta["requested_model"], "-", 160), safe_token(meta["thinking"], "-", 64),
+    )
 
 
 def _require_strict_model_selection(payload: dict[str, Any]) -> None:
@@ -1070,6 +1150,7 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
+        expose_headers=["X-Request-ID", "X-DAT-Turn-ID"],
     )
 
     receipts = operations.Operations(REPO_ROOT / "data" / "operation-receipts.sqlite3")
@@ -1093,32 +1174,7 @@ def create_app() -> FastAPI:
                     return JSONResponse({"detail": "报告正在生成，请完成后再修改档案或设置"}, status_code=409)
             return await call_next(request)
 
-    @app.middleware("http")
-    async def log_requests(request: Request, call_next):
-        """一次请求一行日志：方法、路径、状态码、耗时。
-
-        端到端验证出问题时就靠这一行定位是哪个请求慢、哪个请求 5xx。
-        """
-        started = time.perf_counter()
-        try:
-            response = await call_next(request)
-        except Exception:
-            elapsed_ms = (time.perf_counter() - started) * 1000
-            logger.exception(
-                "%s %s -> EXCEPTION (%.0fms)", request.method, request.url.path, elapsed_ms
-            )
-            raise
-        elapsed_ms = (time.perf_counter() - started) * 1000
-        level = "warning" if response.status_code >= 400 else "info"
-        getattr(logger, level)(
-            "%s %s%s -> %d (%.0fms)",
-            request.method,
-            request.url.path,
-            f"?{request.url.query}" if request.url.query else "",
-            response.status_code,
-            elapsed_ms,
-        )
-        return response
+    app.add_middleware(RequestLogMiddleware)
 
     # ---------- 模块注册表 ----------
 
@@ -2074,23 +2130,43 @@ def create_app() -> FastAPI:
 
         return {"profile": name, "limit": limit, "sheets": sheets_out}
 
+    @app.post("/api/chat/receipts", response_model=ChatReceiptAccepted)
+    def record_chat_receipts(batch: ChatReceiptBatch) -> dict[str, Any]:
+        for item in batch.events:
+            logger.info(
+                "chat_receipt event=%s source=frontend request_id=%s turn_id=%s proposal_id=%s step_id=%s draft_id=%s save_request_id=%s operation_id=%s outcome=%s",
+                item.event, item.requestId, item.turnId, item.proposalId or "-", item.stepId or "-",
+                item.draftId or "-", item.saveRequestId or "-", item.operationId or "-", item.outcome or "-",
+            )
+        return {"ok": True, "accepted": len(batch.events)}
+
     @app.post("/api/chat", response_model=responses.ChatResponse)
-    def chat_completion(req: ChatRequest) -> dict[str, Any]:
+    def chat_completion(request: Request, req: ChatRequest) -> dict[str, Any]:
         """使用 conversationId 关联会话，返回完整回复、工具列表和模型信息。需要逐步接收提案时使用 /api/chat/stream。"""
         payload = _chat_payload(req)
-        _require_strict_model_selection(payload)
         trial_receipt = payload.pop("trialReceipt", None)
+        trace = _request_trace(request)
+        meta = _chat_trace_metadata(req, payload, trial_receipt)
+        turn = trace.begin_chat(
+            mode=meta["mode"], selection=meta["selection"], trial=meta["trial"],
+            requested_model=meta["requested_model"], thinking=meta["thinking"], streaming=False,
+        )
+        _log_chat_start(trace, turn, meta)
+        _require_strict_model_selection(payload)
         chat_timeout = payload["timeoutSeconds"]
+        trace_headers = {"X-Request-ID": trace.request_id, "X-DAT-Turn-ID": turn}
 
         try:
             resp = httpx.post(
                 f"{_pi_sidecar_url()}/chat",
                 json=payload,
+                headers=trace_headers,
                 # HTTP 层比超时口径多 10 秒兜底：真正的截止由 sidecar 计时，
                 # 超时报文统一从那边出，不让 httpx 抢先掐出另一句文案。
                 timeout=chat_timeout + 10,
             )
         except httpx.ConnectError as exc:
+            trace.mark_business_error("upstream", "sidecar_unreachable")
             # issue #7：这句话是给用界面的人看的，不是给终端里的运维看的。
             # 原来那句把 `cd tools/pi-sidecar && node server.mjs` 糊在气泡上 ——
             # 不懂技术的人既不知道这是哪，也不知道该在哪执行。能做什么说清楚，
@@ -2100,15 +2176,18 @@ def create_app() -> FastAPI:
                 f"AI 对话服务没有启动，暂时不能对话。{_SIDECAR_DOWN_HINT}",
             ) from exc
         except httpx.TimeoutException as exc:
+            trace.mark_business_error("upstream", "upstream_timeout")
             raise HTTPException(
                 504, f"对话超时（模型超过 {int(chat_timeout)} 秒没回）"
             ) from exc
 
         if resp.status_code >= 400:
+            trace.mark_business_error("upstream", f"sidecar_http_{resp.status_code}")
             # 把 sidecar 的原话带出去 —— 它知道是模型名错了还是 key 错了
             raise HTTPException(502, _chat_service_error(resp))
 
         data = resp.json()
+        trace.complete_chat_response(data)
         out = {
             "content": data.get("content", ""),
             "model": data.get("model"),
@@ -2124,7 +2203,6 @@ def create_app() -> FastAPI:
             out["requested_model"] = data.get("requested_model")
         if trial_receipt is not None:
             out["trialReceipt"] = trial_receipt
-        turn = secrets.token_hex(16)
         try:
             chat_store.append_user(req.conversationId, req.text, scope=req.profile or "", turn=turn,
                                    sensitive=bool((req.context or {}).get("trialId")))
@@ -2140,15 +2218,21 @@ def create_app() -> FastAPI:
         response_class=StreamingResponse,
         responses={200: {"content": {"application/x-ndjson": {"schema": {"type": "string"}}}}},
     )
-    def chat_stream(req: ChatRequest) -> StreamingResponse:
+    def chat_stream(request: Request, req: ChatRequest) -> StreamingResponse:
         """逐行返回 NDJSON 工具事件、草稿提案和回复增量。收到 done=true 才表示回复完成。响应建立后仍可能返回 error 事件。"""
         payload = _chat_payload(req)
-        _require_strict_model_selection(payload)
         trial_receipt = payload.pop("trialReceipt", None)
+        trace = _request_trace(request)
+        meta = _chat_trace_metadata(req, payload, trial_receipt)
+        turn = trace.begin_chat(
+            mode=meta["mode"], selection=meta["selection"], trial=meta["trial"],
+            requested_model=meta["requested_model"], thinking=meta["thinking"], streaming=True,
+        )
+        _log_chat_start(trace, turn, meta)
+        _require_strict_model_selection(payload)
         chat_timeout = payload["timeoutSeconds"]
         upstream = f"{_pi_sidecar_url()}/chat/stream"
-
-        turn = secrets.token_hex(16)
+        trace_headers = {"X-Request-ID": trace.request_id, "X-DAT-Turn-ID": turn}
         scope = req.profile or ""
         try:
             label = (req.context or {}).get("referenceLabel")
@@ -2168,15 +2252,18 @@ def create_app() -> FastAPI:
             已经吐给浏览器的内容不能撤，重试会让模型答两遍、工具跑两遍。
             """
             for attempt in (1, 2):
+                if attempt > 1:
+                    trace.add_retry()
                 got_any = False
                 try:
                     async with httpx.AsyncClient(timeout=chat_timeout + 10) as client, client.stream(
-                        "POST", upstream, json=payload
+                        "POST", upstream, json=payload, headers=trace_headers
                     ) as resp:
                         if resp.status_code >= 400:
                             # sidecar 还没开始流就失败了（参数错、会话建不了），
                             # 这种情况它回的是普通 JSON，读出来原样转给前端。
                             await resp.aread()
+                            trace.mark_business_error("upstream", f"sidecar_http_{resp.status_code}")
                             yield json.dumps(
                                 {"error": _chat_service_error(resp)},
                                 ensure_ascii=False,
@@ -2202,9 +2289,13 @@ def create_app() -> FastAPI:
                                         logger.warning("chat history unavailable turn=%s", turn)
                                 yield line + "\n"
                         return
+                except asyncio.CancelledError:
+                    trace.mark_cancelled()
+                    raise
                 except httpx.ConnectError:
                     if attempt == 1 and not got_any:
                         continue
+                    trace.mark_business_error("upstream", "sidecar_unreachable")
                     # 与 /api/chat 同一个口径（issue #7）：说人话，不贴命令行。
                     yield json.dumps(
                         {"error": f"AI 对话服务没有启动，暂时不能对话。{_SIDECAR_DOWN_HINT}"},
@@ -2214,6 +2305,7 @@ def create_app() -> FastAPI:
                 except httpx.TimeoutException:
                     if attempt == 1 and not got_any:
                         continue
+                    trace.mark_business_error("upstream", "upstream_timeout")
                     yield json.dumps(
                         {"error": f"对话超时（模型超过 {int(chat_timeout)} 秒没回）"},
                         ensure_ascii=False,
@@ -2223,6 +2315,7 @@ def create_app() -> FastAPI:
                     # 其他断流（连接被掐、协议错）：同样只在零字节时重试一次
                     if attempt == 1 and not got_any:
                         continue
+                    trace.mark_business_error("transport", "stream_interrupted")
                     yield json.dumps(
                         {"error": "对话连接中断，请重试。"},
                         ensure_ascii=False,
@@ -2236,6 +2329,8 @@ def create_app() -> FastAPI:
                 # 不让中间层缓存或缓冲这条流。
                 "Cache-Control": "no-cache, no-transform",
                 "X-Accel-Buffering": "no",
+                "X-Request-ID": trace.request_id,
+                "X-DAT-Turn-ID": turn,
             },
         )
 

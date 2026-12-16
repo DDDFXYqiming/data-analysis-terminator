@@ -13,6 +13,7 @@ import { classifyRunError } from "./runError";
 import { SortableList, SortableRow, SortHandle } from "./components/SortableList";
 import { blockId, useEditorSelection } from "./useEditorSelection";
 import { createProposalGuard, relevantReceipts } from "./chat/receipts";
+import { traceEvent, type ChatTrace } from "./chat/telemetry";
 import { makeShortEdit } from "./shortEdit";
 import { ChatPanel } from "./chat/ChatPanel";
 import type { ScopeItem } from "./chat/ReferencePicker";
@@ -141,6 +142,7 @@ function App() {
   const designing = reference === "plan";
   const previousReference = useRef("auto");
   const [submitProposal] = useState(createProposalGuard);
+  const planTrace = useRef<{ trace: ChatTrace; proposalId: string; stepId?: string } | null>(null);
   const reportChat = useChat(profile);
   const designChat = useChat(profile, true, designing);
   const chat = designing ? designChat : reportChat;
@@ -192,6 +194,9 @@ function App() {
     summary: string;
     baseText?: string;
     baseRevision?: string;
+    stepId?: string;
+    trace?: ChatTrace;
+    draftId?: string;
   } | null>(null);
   const liveLedgerProposal = useRef(ledgerProposal);
   liveLedgerProposal.current = ledgerProposal;
@@ -207,7 +212,7 @@ function App() {
     proposeRename,
     proposeAddChapter, proposeAddSection, proposeDeleteChapter, proposeDeleteSection, proposeAddBlock,
     proposeMoveSection, proposeMoveBlock, proposeDuplicateBlock, proposeUpdateBlock,
-    nextTurn, draftContext, receipts: structureReceipts, getPending,
+    nextTurn, draftContext, receipts: structureReceipts, getPending, setProposalTrace,
   } = useEditorStructure(source, selection, run, chatBusy, reportChat.conversation);
 
   const layout = paneLayout({ view, editorTab, rightPane, manual, hasSection: Boolean(activeSec) });
@@ -706,7 +711,7 @@ function App() {
       const requestDraft = draftContext().draftId;
       let delivered = false;
       const context = base ? { planMode: "extend", profilePlan: base } : { planMode: "new" };
-      void chat.send(text, "", context, op => {
+      void chat.send(text, "", context, (op, trace) => {
         if (delivered || source.currentProfile.current !== profile || draftContext().draftId !== requestDraft ||
           livePlan.current?.plan !== planReview?.plan || livePlan.current?.created !== planReview?.created ||
           livePlan.current?.invalid || livePlan.current?.supplement) {
@@ -716,6 +721,11 @@ function App() {
           return { refusal: "返回内容与本次建档目标不符，未修改当前方案。" };
         }
         delivered = true;
+        if (trace) {
+          const proposalId = `plan-${trace.turnId.slice(0, 12)}`;
+          planTrace.current = { trace, proposalId, stepId: op.stepId };
+          traceEvent({ trace, event: "proposal_pending", proposalId, stepId: op.stepId, outcome: "plan" });
+        }
         const plan = op.plan;
         const summary = op.summary ?? "";
         if (base) {
@@ -809,7 +819,8 @@ function App() {
     }
     const receipts = relevantReceipts(structureReceipts, stepByOp, activeSec?.section.id, selected?.idx);
     context.draftReceipts = receipts.slice(-RECEIPT_CONTEXT_MAX);
-    const applyDraftOp = (op: DraftOp): string | undefined => {
+    const applyDraftOp = (op: DraftOp, trace?: ChatTrace): string | undefined => {
+      setProposalTrace(trace, op.stepId);
       if (source.currentProfile.current !== profile || draftContext().draftId !== requestDraft) {
         return "草稿已切换（档案或草稿版本变了），这条提案没有落到当前草稿上";
       }
@@ -913,6 +924,9 @@ function App() {
             summary: op.summary,
             ...(typeof op.baseText === "string" ? { baseText: op.baseText } : {}),
             ...(typeof op.baseRevision === "string" ? { baseRevision: op.baseRevision } : {}),
+            ...(op.stepId ? { stepId: op.stepId } : {}),
+            ...(trace ? { trace } : {}),
+            draftId: draftContext().draftId,
           };
           liveLedgerProposal.current = proposal;
           setLedgerProposal(proposal);
@@ -928,7 +942,7 @@ function App() {
       : "明确引用" + refTarget.label;
     const instruction = target.startsWith("module:") ? "（仅讨论模板，不修改任何指标实例或草稿）" : "";
     const originalTarget = autoBlock?.value ?? (activeSec ? "section:" + activeSec.section.id : "none");
-    void chat.send(text, profile, context, (op) => {
+    void chat.send(text, profile, context, (op, trace) => {
       if (target.startsWith("module:")) return false;
       if (pinned && "blockIndex" in op) {
         const live = liveBlocks.current.find((item) => item.value === pinned.value);
@@ -937,7 +951,7 @@ function App() {
           return false;
         }
       }
-      return submitProposal(op, getPending, applyDraftOp);
+      return submitProposal(op, getPending, value => applyDraftOp(value, trace));
     }, label + instruction, target === "auto" ? originalTarget : target);
     setReference("auto");
     return true;
@@ -1334,8 +1348,17 @@ function App() {
                   {planReview.restored ? "恢复并审阅" : planReview.supplement ? "审阅补充" : "查看方案"}
                 </Button>
                 <Button size="small" onClick={() => {
-                  if (!planReview.touched || planReview.created) setPlanReview(null);
-                  else Modal.confirm({ title: "放弃手动修改过的方案？", okText: "放弃方案", cancelText: "保留", onOk: () => setPlanReview(null) });
+                  if (planReview.created) setPlanReview(null);
+                  else if (!planReview.touched) {
+                    if (planTrace.current) traceEvent({ ...planTrace.current, event: "proposal_rejected", outcome: "user_reject" });
+                    setPlanReview(null);
+                  } else Modal.confirm({
+                    title: "放弃手动修改过的方案？", okText: "放弃方案", cancelText: "保留",
+                    onOk: () => {
+                      if (planTrace.current) traceEvent({ ...planTrace.current, event: "proposal_rejected", outcome: "user_reject" });
+                      setPlanReview(null);
+                    },
+                  });
                 }}>{planReview.created ? "收起提示" : "放弃方案"}</Button>
                 {planReview.created && (
                   <Button size="small" type="primary" onClick={() => openCreatedProfile(planReview.created!)}>
@@ -1348,10 +1371,16 @@ function App() {
           {planReview?.supplement && (
             <PlanSupplement current={planReview.plan} proposed={planReview.supplement.plan} open={planReview.open}
               onClose={() => setPlanReview(cur => cur && { ...cur, open: false })}
-              onAccept={() => setPlanReview(cur => cur?.supplement ? {
-                ...cur, ...cur.supplement, supplement: undefined, touched: true, open: true,
-              } : cur)}
-              onReject={() => setPlanReview(cur => cur && { ...cur, supplement: undefined, open: true })}
+              onAccept={() => {
+                if (planTrace.current) traceEvent({ ...planTrace.current, event: "proposal_accepted" });
+                setPlanReview(cur => cur?.supplement ? {
+                  ...cur, ...cur.supplement, supplement: undefined, touched: true, open: true,
+                } : cur);
+              }}
+              onReject={() => {
+                if (planTrace.current) traceEvent({ ...planTrace.current, event: "proposal_rejected", outcome: "user_reject" });
+                setPlanReview(cur => cur && { ...cur, supplement: undefined, open: true });
+              }}
             />
           )}
           {planReview && (
@@ -1369,6 +1398,8 @@ function App() {
               onChange={(plan, invalid) => setPlanReview(cur => cur && { ...cur, plan, invalid, touched: true, summary: "" })}
               onClose={() => setPlanReview((cur) => (cur ? { ...cur, open: false } : cur))}
               onCreated={(name) => {
+                if (planTrace.current) traceEvent({ ...planTrace.current, event: "proposal_saved", outcome: "profile_created" });
+                planTrace.current = null;
                 designChat.reset();
                 setReference(previousReference.current);
                 setPlanReview((cur) => (cur ? { ...cur, created: name, open: true } : cur));
