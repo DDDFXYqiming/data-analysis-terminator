@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DAT · 报告排版实验室</title>
+<style>
+*{box-sizing:border-box}
+html{scrollbar-gutter:stable}
+:root{--ink:#23283d;--muted:#6c7388;--edge:#e2e5ed;--violet:#565780;--fog:#eef0f8;--jade:#47796e}
+body{margin:0;color:var(--ink);font:14px/1.5 Inter,"Segoe UI","Microsoft YaHei",sans-serif;background:#f5f6fa}
+button,select{font:inherit;color:inherit;cursor:pointer;border:none;background:transparent;border-radius:7px;padding:7px 12px;display:inline-flex;align-items:center;justify-content:center;gap:7px;white-space:nowrap}
+button:hover:not(:disabled),select:hover{background:#e9ebf4}
+button:disabled{opacity:.34;cursor:default}
+button:focus-visible,select:focus-visible{outline:2px solid #7478a5;outline-offset:1px}
+svg{vertical-align:middle;flex:none}
+header{height:65px;display:flex;align-items:center;padding:0 3%;gap:16px;border-bottom:1px solid var(--edge);background:#fff}
+.logo{letter-spacing:3px;font-size:24px;font-weight:800}
+.sep{height:22px;width:1px;background:var(--edge)}
+.grow{flex:1}
+.sub{color:var(--muted);font-size:13px}
+nav{display:flex;gap:2px;align-items:center}
+.wrap{width:min(1190px,96%);margin:auto}
+.top{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:24px 8px 18px}
+h1{font-size:23px;margin:0;letter-spacing:-.6px}
+.tabs{background:#e9ebf2;display:flex;gap:2px;padding:4px;border-radius:10px}
+.tabs button{font-size:13px;color:#555d75}
+.tabs button[aria-pressed=true]{background:#fff;box-shadow:0 1px 4px #252d4a12;color:#393f63;font-weight:600}
+#help{display:flex;align-items:center;gap:10px;color:#535b79;background:linear-gradient(106deg,#eff0fa,#f5f7fb);padding:12px 18px;border-radius:12px 12px 0 0;border:1px solid #dfe2ef;font-size:13px}
+#help b{color:#464d75}
+kbd{border:1px solid #dce0ec;border-radius:4px;background:#ffffffb3;font-size:12px;padding:1px 5px}
+#paper{background:white;box-shadow:0 10px 32px #212d4c06;border:1px solid var(--edge);border-top:0;border-radius:0 0 12px 12px;padding:18px 42px 28px 55px;margin-bottom:72px}
+#board{position:relative;display:grid;gap:16px}
+.row{display:grid;gap:16px;position:relative;min-width:0}
+.card{position:relative;min-width:0;background:white;border:1px solid var(--edge);border-radius:12px;overflow:hidden;padding:15px 20px 16px;transition:border-color .18s,opacity .16s}
+.card:hover{border-color:#bfc4d9}
+.grip{padding:0;color:#848ca3;cursor:grab;touch-action:none;width:28px;height:30px;flex:none}
+.grip:hover{color:var(--violet)}
+.rowgrip{position:absolute;left:-40px;top:calc(50% - 17px);border:1px solid #dfe3ef;background:#f8f9fc}
+.title{display:flex;align-items:center;font-weight:600;font-size:15px;gap:6px;white-space:nowrap;margin-left:-10px;min-width:0}
+.title>span{overflow:hidden;text-overflow:ellipsis}
+.title small{margin-left:auto;color:var(--muted);font-size:12px;font-weight:400}
+.big{font-size:30px;letter-spacing:-.9px;line-height:1.4;font-weight:600;margin:9px 0 4px;font-variant-numeric:tabular-nums}
+.foot{font-size:12px;color:var(--muted)}
+em{font-style:normal;color:var(--jade);font-weight:600;margin-left:9px}
+.spark{display:block;height:34px;width:100%;margin-top:10px}
+.plot{display:block;width:100%;height:156px;margin-top:10px}
+.months{display:flex;justify-content:space-between;color:#737a90;font-size:12px;padding-top:4px}
+table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums;margin-top:10px}
+td,th{text-align:right;padding:8px 4px;border-bottom:1px solid #eef0f4}
+th{color:#737a90;font-weight:500;background:#f8f9fc}
+td:first-child,th:first-child{text-align:left}
+td:last-child{color:var(--jade)}
+.pie{display:flex;align-items:center;justify-content:space-evenly;gap:14px;flex-wrap:wrap;margin:24px 0}
+.ring{width:min(128px,45%);aspect-ratio:1;border-radius:50%;background:conic-gradient(#767da7 0 48%,#91b3ad 48% 80%,#e0bd94 80%);display:grid;place-items:center}
+.ring:before{content:"";width:70%;height:70%;background:white;border-radius:100%}
+.key{display:grid;gap:10px;font-size:13px}
+.key i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:8px}
+.split{position:absolute;top:4px;bottom:4px;width:16px;padding:0;cursor:col-resize;touch-action:none;z-index:2;transform:translateX(-50%)}
+.split:after{content:'';width:3px;height:24px;border-radius:4px;background:#d5d9e6}
+.split:hover:after,.split:focus:after{height:54px;background:#767da7}
+.source{opacity:.24;border-style:dashed}
+#ghost{display:flex;position:fixed;top:0;left:0;max-width:225px;padding:10px 14px;background:rgba(255,255,255,.94);backdrop-filter:blur(12px);box-shadow:0 8px 28px #23284222;border:1px solid #dde0ee;z-index:20;border-radius:10px;gap:9px;color:var(--violet);align-items:center;pointer-events:none;font-weight:600}
+#ghost[hidden],#line[hidden]{display:none}
+.slot{border:1.5px dashed #959aba;background:linear-gradient(130deg,#f5f6fc,#e8ebf7 60%,#f2f5fa);border-radius:12px;display:grid;place-content:center;justify-items:center;gap:9px;color:var(--violet);font-weight:600;min-width:0}
+#line{position:absolute;width:100%;height:3px;background:#898fb1;z-index:10;pointer-events:none;border-radius:4px}
+#line:after{content:attr(data-text);position:absolute;right:12px;top:-14px;background:var(--violet);color:white;padding:4px 12px;border-radius:6px;font-size:12px}
+footer{position:fixed;bottom:0;left:0;right:0;z-index:12;border-top:1px solid var(--edge);background:#fffffff5;backdrop-filter:blur(14px);color:#5a6179;font-size:13px}
+footer>div{display:flex;align-items:center;gap:9px;height:48px;padding:0 10px}
+#dot{width:7px;height:7px;background:#69958a;border-radius:50%}
+#status{color:#41496a}
+.dragging{user-select:none;cursor:grabbing}
+.dragging #board *{pointer-events:none}
+@media(max-width:750px){.sub,.title small,header .sep,footer .grow+span,#help .grow+span{display:none}header{gap:6px;padding:0 10px}.top{gap:8px}.tabs button,nav button{padding:6px}.card{padding:10px}#paper{padding:12px 10px 24px 38px}.rowgrip{left:-34px}.title{font-size:13px}.big{font-size:22px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+<header><div class="logo">DAT</div><div class="sep"></div><strong>排版实验室</strong><span class="sub">交互样稿 · 虚构数据</span><div class="grow"></div><nav><button id="undo">撤销</button><button id="redo">重做</button><div class="sep"></div><button id="reset">重置</button></nav></header>
+<div class="wrap">
+<div class="top"><h1>门店经营概览</h1><span class="sub">2026 年上半年</span><div class="grow"></div><div class="tabs"><button>自由排版</button><button>双表并排</button><button>多列指标</button></div></div>
+<div id="help"><span id="handle"></span><span id="hint"></span><div class="grow"></div><span><kbd>Esc</kbd> 取消　<kbd>Ctrl Z</kbd> 撤销</span></div>
+<div id="paper"><main id="board"></main></div></div>
+<div id="ghost" hidden></div>
+<footer><div class="wrap"><i id="dot"></i><span id="status" role="status"></span><div class="grow"></div><span>左右拖动列间短线调宽 · 仅本页生效</span></div></footer>
+<script>
+const $=s=>document.querySelector(s), board=$('#board'), msg=$('#status'), ghost=$('#ghost')
+const icon=(d,w=18)=>'<svg width="'+w+'" height="'+w+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+d+'"/></svg>'
+const dots='<svg width="16" height="20" viewBox="0 0 16 20" fill="currentColor">'+[4,10,16].map(y=>[5,11].map(x=>'<circle cx="'+x+'" cy="'+y+'" r="1.55"/>').join('')).join('')+'</svg>'
+const stack=icon('M3 5h18v5H3z M3 14h18v5H3z'), cols=icon('M3 4h7v16H3z M14 4h7v16h-7z',26)
+$('#handle').innerHTML=dots
+$('#undo').insertAdjacentHTML('afterbegin',icon('M9 5l-5 5 5 5M4 10h10a6 6 0 0 1 6 6v2'))
+$('#redo').insertAdjacentHTML('afterbegin',icon('M15 5l5 5-5 5M20 10H10a6 6 0 0 0-6 6v2'))
+const names=['月度趋势','门店排行','品类占比','出品总量','活跃门店','平均客单','复购率','品类销量']
+const mins=[260,292,226,156,156,156,156,292]
+const sets=[[[0,1],[2],[3,4,5],[6]],[[1],[7],[0]],[[3,4,5],[6],[0,2]]]
+const hints=['抓住标题前的六点拖柄，试把「品类占比」拖进第一行两列之间。','抓住第二张表的六点，拖到第一张表右侧中部。上下边缘可排序。','把「复购率」拖入第一行。行外侧拖柄移动整行，列间短线调宽。']
+let rows,scene=0,past=[],future=[],drag=null,resize=null,raf
+const clone=x=>structuredClone(x), sum=a=>a.reduce((x,y)=>x+y,0)
+const obj=ids=>({ids,w:ids.map(()=>1/ids.length)})
+function body(id){
+if(id===0)return '<svg class="plot" viewBox="0 0 500 155" preserveAspectRatio="none"><defs><linearGradient id="fade" x2="0" y2="1"><stop stop-color="#878eb8" stop-opacity=".26"/><stop offset="1" stop-color="#878eb8" stop-opacity="0"/></linearGradient></defs>'+[12,54,96,138].map(y=>'<path stroke="#ebedf3" d="M0 '+y+'H500"/>').join('')+'<path d="M5 109L103 124 201 79 299 64 397 40 495 10V154H5Z" fill="url(#fade)"/><path stroke="#72799f" stroke-width="3" fill="none" vector-effect="non-scaling-stroke" d="M5 109L103 124 201 79 299 64 397 40 495 10"/></svg><div class="months">'+[1,2,3,4,5,6].map(i=>'<span>'+i+' 月</span>').join('')+'</div>'
+if(id===1||id===7)return '<table><tr><th>'+(id===1?'门店':'品类')+'</th><th>出品量</th><th>环比</th></tr>'+(id===1?['星河路店','云栖店','湖畔店','北外滩店']:['经典拿铁','美式咖啡','燕麦拿铁','冷萃咖啡']).map((x,i)=>'<tr><td>'+x+'</td><td>'+((id===1?42180:48210)-i*4380).toLocaleString('en')+'</td><td>+'+[8.2,5.1,4.8,3.7][i]+'%</td></tr>').join('')+'</table>'
+if(id===2)return '<div class="pie"><div class="ring"></div><div class="key">'+['拿铁　48%','美式　32%','其他　20%'].map((x,i)=>'<span><i style="background:'+['#767da7','#91b3ad','#e0bd94'][i]+'"></i>'+x+'</span>').join('')+'</div></div>'
+return '<div class="big">'+['199,970','12 家','¥ 28.6','38.2%'][id-3]+'</div><div class="foot">较上期<em>'+['+9.2%','+2 家','+3.6%','+1.8 pp'][id-3]+'</em></div><svg class="spark" viewBox="0 0 160 38" preserveAspectRatio="none"><path stroke="#80a69e" stroke-width="2" vector-effect="non-scaling-stroke" fill="none" d="'+['M0 30L32 34 64 16 96 21 128 12 160 4','M0 32H45V20H118V6H160','M0 30L32 18 64 25 96 12 128 15 160 4','M0 32L55 18 88 24 123 5 160 8'][id-3]+'"/></svg>'
+}
+function grip(j,t){return '<button class="grip '+(j<0?'rowgrip':'')+'" data-j="'+j+'" title="'+t+'" aria-label="'+t+'">'+dots+'</button>'}
+const needed=ids=>sum(ids.map(i=>mins[i]))+16*(ids.length-1)
+function widths(r){
+let n=r.ids.length,avail=board.clientWidth-16*(n-1),widths=r.w.map(w=>w*avail),left=avail
+if(needed(r.ids)>board.clientWidth)return null
+let fixed=new Set()
+for(let k=0;k<n;k++){
+let free=sum(r.w.filter((_,i)=>!fixed.has(i)))
+for(let i=0;i<n;i++)if(!fixed.has(i))widths[i]=left*r.w[i]/free
+let j=widths.findIndex((v,i)=>!fixed.has(i)&&v<mins[r.ids[i]]-.01)
+if(j<0)break
+fixed.add(j);left-=mins[r.ids[j]];widths[j]=mins[r.ids[j]]
+}
+return widths
+}
+function layout(el,r){
+let w=widths(r)
+el.style.gridTemplateColumns=w?w.map(x=>x+'px').join(' '):'1fr'
+el.querySelectorAll('.split').forEach((b,i)=>{b.style.display=w?'':'none';if(w)b.style.left=sum(w.slice(0,i+1))+16*i+8+'px'})
+}
+function paint(el,r,i,slot=-1){
+el.innerHTML=(r.ids.length>1?grip(-1,'移动第 '+(i+1)+' 行'):'')+r.ids.map((id,j)=>j===slot?'<div class="slot">'+cols+'<span>放到第 '+(j+1)+' 列</span></div>':'<article class="card" data-id="'+id+'"><div class="title">'+grip(j,'拖动'+names[id])+'<span>'+names[id]+'</span><small>'+(id===0?'杯':id===1||id===7?'前 4 名':'')+'</small></div>'+body(id)+'</article>').join('')+r.ids.slice(1).map((_,k)=>'<button class="split" data-k="'+k+'" aria-label="调整列宽" title="拖动调整列宽"></button>').join('')
+layout(el,r)
+}
+function render(text){
+board.innerHTML=''
+rows.forEach((r,i)=>{let el=document.createElement('section');el.className='row';el.dataset.i=i;board.append(el);paint(el,r,i)})
+$('#undo').disabled=!past.length;$('#redo').disabled=!future.length
+msg.textContent=text||'可拖动 · '+rows.length+' 行'
+}
+function start(i){scene=i;rows=sets[i].map(ids=>obj([...ids]));past=[];future=[];document.querySelectorAll('.tabs button').forEach((b,k)=>b.setAttribute('aria-pressed',k===i));$('#hint').textContent=hints[i];render('就绪 · '+rows.length+' 行')}
+document.querySelectorAll('.tabs button').forEach((b,i)=>b.onclick=()=>start(i))
+$('#reset').onclick=()=>start(scene)
+function historyMove(a,b,t){if(a.length&&!drag&&!resize){b.push(rows);rows=a.pop();render(t)}}
+$('#undo').onclick=()=>historyMove(past,future,'已撤销')
+$('#redo').onclick=()=>historyMove(future,past,'已重做')
+const rect=el=>{let b=el.getBoundingClientRect();return {x:b.x,y:b.y+scrollY,w:b.width,h:b.height}}
+function capture(){return [...board.children].map(el=>({...rect(el),el,cells:[...el.querySelectorAll('.card')].map(rect)}))}
+function insert(r,id,k){
+r.w=r.w.map(w=>w*r.ids.length/(r.ids.length+1))
+r.w.splice(k,0,1/(r.ids.length+1));r.ids.splice(k,0,id)
+}
+function cut(r,j){r.ids.splice(j,1);r.w.splice(j,1);let total=sum(r.w);r.w=r.w.map(x=>x/total)}
+function proposal(d,p){
+let out=clone(rows),r=out[d.i],moved=d.j<0?r:obj([d.id])
+if(d.j<0||r.ids.length===1)out[d.i]=null
+else cut(r,d.j)
+if(p.type==='line')out.splice(p.at,0,moved)
+else{
+let k=p.k-(p.i===d.i&&d.j<p.k?1:0)
+insert(out[p.i],d.id,k)
+}
+return out.filter(Boolean)
+}
+function show(d,p){
+let key=JSON.stringify(p)
+if(key===d.key)return
+d.key=key;d.plan=null
+if(d.preview!==undefined){
+let i=d.preview;paint(d.boxes[i].el,rows[i],i);d.preview=undefined
+}
+$('#line')?.remove()
+d.boxes.forEach((b,i)=>{b.el.querySelectorAll('.card').forEach(el=>el.classList.toggle('source',i===d.i&&(d.j<0||+el.dataset.id===d.id)))})
+if(!p||p.type==='error'){msg.textContent=p?.msg||'移到目标块的上、下边缘排序，或左右侧并排';return}
+let out=proposal(d,p)
+if(out.map(r=>r.ids.join(',')).join('|')===rows.map(r=>r.ids.join(',')).join('|')){msg.textContent='保持原位';return}
+d.plan=out
+if(p.type==='line'){
+let l=document.createElement('div');l.id='line'
+let b=d.boxes[p.at]||d.boxes.at(-1)
+l.style.top=(b.y+(d.boxes[p.at]?-8:b.h+8)-d.boxes[0].y)+'px'
+l.dataset.text=d.j<0?'整行移到这里':'独占一行'
+board.append(l);msg.textContent='松手后'+l.dataset.text
+}else{
+let b=d.boxes[p.i],el=b.el,r=clone(rows[p.i]),k=p.k
+if(d.i===p.i){cut(r,d.j);if(d.j<k)k--}
+insert(r,d.id,k);paint(el,r,p.i,k);d.preview=p.i
+if(!matchMedia('(prefers-reduced-motion:reduce)').matches){
+el.querySelectorAll('.card').forEach(c=>{let a=b.cells[rows[p.i].ids.indexOf(+c.dataset.id)],now=rect(c)
+c.animate([{transformOrigin:'left',transform:'translateX('+(a.x-now.x)+'px) scaleX('+a.w/now.w+')'},{transformOrigin:'left',transform:'none'}],{duration:170,easing:'ease-out'})})
+el.querySelector('.slot').animate([{opacity:.15},{opacity:1}],{duration:160})
+}
+msg.textContent='松手放入第 '+(k+1)+' 列，共 '+r.ids.length+' 列'
+}
+}
+function locate(d){
+let x=d.x,y=d.y+scrollY,i=d.boxes.findIndex(b=>y<=b.y+b.h+8)
+let b=d.boxes[i],first=d.boxes[0],last=d.boxes.at(-1)
+if(x<first.x-46||x>first.x+first.w+15||y<first.y-24||y>last.y+last.h+24||d.y<0){d.candidate='';return show(d,null)}
+if(!b){d.candidate='';return show(d,{type:'line',at:d.boxes.length})}
+let v=y-b.y,band=Math.min(44,b.h*.22),line={type:'line',at:i+Number(v>b.h/2)}
+if(i===d.i&&d.j>=0&&b.cells.length>1&&v>=0&&v<band&&Math.abs(x-d.startX)>42)band=0
+if(d.j<0||v<band||v>b.h-band||!widths(rows[i])||(i===d.i&&rows[i].ids.length===1)){
+d.candidate='';return show(d,line)
+}
+if(d.preview===i){
+let slot=rect(b.el.querySelector('.slot'))
+if(x>=slot.x-5&&x<=slot.x+slot.w+5)return
+}
+let k=-1,dist=Infinity
+for(let [j,c] of b.cells.entries()){
+let size=Math.min(170,Math.max(38,c.w*.26))
+for(let [a,index] of [[c.x,j],[c.x+c.w,j+1]])if(Math.abs(x-a)<size&&Math.abs(x-a)<dist){dist=Math.abs(x-a);k=index}
+}
+if(k<0){d.candidate='';return show(d,line)}
+let key=i+'-'+k
+if(key!==d.candidate){d.candidate=key;d.since=performance.now();d.anchor=y;d.ready=false}
+if(!d.ready&&Math.abs(d.anchor-y)>12){d.since=performance.now();d.anchor=y}
+if(Math.abs(x-d.startX)>42&&Math.abs(x-d.startX)>Math.abs(y-d.startY)*.18||performance.now()-d.since>=240)d.ready=true
+if(!d.ready){show(d,line);msg.textContent='上下排序 · 停留片刻可并排';return}
+if(i!==d.i&&needed([...rows[i].ids,d.id])>b.w)return show(d,{type:'error',msg:'这一行宽度不足 · 移到上边或下边另起一行'})
+show(d,{type:'col',i,k})
+}
+function frame(){
+let d=drag;if(!d?.active)return
+let speed=d.y>innerHeight-65?12:d.y<38?-12:0
+if(speed)scrollBy(0,speed)
+locate(d);raf=requestAnimationFrame(frame)
+}
+board.onpointerdown=e=>{
+let btn=e.target.closest('button');if(e.button!==0||!btn||resize||drag)return
+e.preventDefault()
+let el=btn.closest('.row'),i=+el.dataset.i,j=+btn.dataset.j
+board.setPointerCapture(e.pointerId)
+if(btn.classList.contains('split')){
+resize={i,k:+btn.dataset.k,x:e.clientX,el,w:widths(rows[i]),old:clone(rows)}
+return
+}
+drag={i,j,id:rows[i].ids[j],startX:e.clientX,startY:e.pageY,x:e.clientX,y:e.clientY}
+}
+board.onpointermove=e=>{
+if(resize){
+let {i,k,x,el,w}=resize,r=rows[i],delta=Math.max(mins[r.ids[k]]-w[k],Math.min(w[k+1]-mins[r.ids[k+1]],e.clientX-x))
+let a=w.slice();a[k]+=delta;a[k+1]-=delta;r.w=a.map(t=>t/sum(a));layout(el,r)
+msg.textContent='列宽　'+r.w.map(t=>Math.round(t*100)+'%').join('  /  ');return
+}
+let d=drag;if(!d)return
+d.x=e.clientX;d.y=e.clientY
+if(!d.active){
+if(Math.hypot(d.x-d.startX,e.pageY-d.startY)<6)return
+d.active=true;d.boxes=capture()
+for(let b of d.boxes){b.el.style.height=b.h+'px';b.el.style.gridTemplateRows='minmax(0,1fr)'}
+document.body.classList.add('dragging')
+ghost.innerHTML=(d.j<0?stack:dots)+(d.j<0?'整行 · '+rows[d.i].ids.length+' 块':names[d.id]);ghost.hidden=false
+frame()
+}
+ghost.style.transform='translate('+Math.min(innerWidth-ghost.offsetWidth-6,d.x+16)+'px,'+(d.y+14)+'px)'
+locate(d)
+}
+function end(save){
+cancelAnimationFrame(raf)
+if(resize){if(!save)rows=resize.old;else if(JSON.stringify(rows)!==JSON.stringify(resize.old)){past.push(resize.old);future=[]}resize=null;render(save?'列宽已更新':'已取消');return}
+let d=drag;drag=null;if(!d?.active)return
+ghost.hidden=true;document.body.classList.remove('dragging')
+if(save&&d.plan){past.push(rows);future=[];rows=d.plan;render('已放置 · '+rows.length+' 行，Ctrl Z 可撤销')}
+else render('未改变布局')
+}
+board.onpointerup=e=>{if(drag?.active){drag.x=e.clientX;drag.y=e.clientY;locate(drag)}end(true)}
+board.onpointercancel=()=>end(false)
+window.onblur=()=>end(false)
+window.onresize=()=>{end(false);render()}
+document.onkeydown=e=>{if(e.key==='Escape')end(false);if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();$(e.shiftKey?'#redo':'#undo').click()}}
+start(0)
+</script></html>
