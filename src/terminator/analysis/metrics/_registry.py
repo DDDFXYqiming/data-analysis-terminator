@@ -165,6 +165,10 @@ def _discover_modules() -> dict[str, Any]:
     from terminator.analysis.metrics.standalone import pivot_matrix
 
     modules["pivot_matrix"] = pivot_matrix.Module()
+    from terminator.analysis.metrics.standalone.scope_metrics import ScopeShare, ObjectConversion
+
+    for scoped in (ScopeShare(), ObjectConversion()):
+        modules[scoped.module] = scoped
     return modules
 
 

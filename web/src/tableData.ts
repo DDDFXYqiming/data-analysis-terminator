@@ -82,7 +82,7 @@ export function tableData({ data, config }: Block) {
   const fields = fieldKeys(filtered ? rows : effective);
   const raw = config.columns;
   const auto = raw === undefined || (Array.isArray(raw) && !raw.length);
-  const calendarLabels = (data?.calendarSeries || data?.rankSeries) && isRow(data.labels) ? data.labels : {};
+  const calendarLabels = (data?.calendarSeries || data?.rankSeries || data?.scopeSeries) && isRow(data.labels) ? data.labels : {};
   const pivotLabels = data?.pivotSeries && isRow(data.pivotLabels) && isRow(data.pivotLabels[rowsKey]) ? data.pivotLabels[rowsKey] : {};
   const original: Column[] = Array.isArray(raw) ? raw.filter(isColumn) : [];
   const inferred: Column[] = fields.map((key) => ({key, label:String(pivotLabels[key] ?? calendarLabels[key] ?? key)}));

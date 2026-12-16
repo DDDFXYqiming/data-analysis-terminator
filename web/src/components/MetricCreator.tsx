@@ -18,7 +18,9 @@ function fieldGroup(param: Param): "required" | "common" | "advanced" {
     "reverse_display", "window_periods", "min_periods", "include_current", "rank_group_field", "rank_measure", "rank_value_field",
     "rank_direction", "rank_ties", "rank_boundary", "rank_limit", "rank_time_field", "rank_start", "rank_end",
     "current_board_only", "movement_limit", "pivot_row_grain", "pivot_column_grain", "pivot_include_count", "pivot_value_field",
-    "pivot_distinct_field", "pivot_hit_field", "pivot_eligible_field", "pivot_row_total", "pivot_column_total", "pivot_grand_total"].includes(param.key)) return "common";
+    "pivot_distinct_field", "pivot_hit_field", "pivot_eligible_field", "pivot_row_total", "pivot_column_total", "pivot_grand_total",
+    "share_parent_field", "share_amount_field", "share_basis", "share_filter_field", "share_filter_values", "share_top_n",
+    "conversion_group_field", "base_op", "base_value", "conversion_op", "conversion_value"].includes(param.key)) return "common";
   // 其余（排除值、阈值、标记位、区间、来源组）都属「过滤与阈值」高级组
   return "advanced";
 }
@@ -44,6 +46,9 @@ import { ProjectionFields } from "./ProjectionFields";
 import { HintIcon } from "./HintIcon";
 
 const optionNames: Record<string, string> = {
+  share_all: "方案全体", share_parent: "同一父组", share_selected: "业务筛选后全体",
+  eq: "等于", ne: "不等于", gt: "大于", gte: "大于或等于", lt: "小于", lte: "小于或等于",
+  is_null: "为空", not_null: "非空",
   count: "记录数", sum: "求和", avg: "均值", gap_auto: "按度量处理", gap_empty: "留空", gap_zero: "整期无记录补零",
   reset_none: "连续累计", reset_year: "按年重置",
   rank_desc: "从高到低", rank_asc: "从低到高", competition: "并列跳号", dense: "并列不跳号", ordinal: "稳定唯一序号",
@@ -161,7 +166,7 @@ function ResultView({ result }: { result: MetricPreviewResult }) {
     return <p role="alert" className="metric-error">试跑没有取得真实结果。{failureHint(result.error || data?._error)}</p>;
   }
   if (!data) return <p className="metric-result">试跑没有返回数据，请检查所选字段和统计范围。</p>;
-  if ((data.rankSeries || data.calendarSeries || data.pivotSeries) && data.status !== "ok") {
+  if ((data.rankSeries || data.calendarSeries || data.pivotSeries || data.scopeSeries) && data.status !== "ok") {
     return <p className="metric-result warn" role="status">{String(data.reason || data.scope || "没有可用的结果")}</p>;
   }
   if (data.derived === true) return <p className="metric-result">该指标依赖完整分析，请运行报告查看结果。</p>;

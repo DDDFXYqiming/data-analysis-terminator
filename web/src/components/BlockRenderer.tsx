@@ -1322,7 +1322,7 @@ function renderBlock(block: Block, theme?: Theme, loading?: boolean, columnNotes
     case "kpi":
       return <KpiCard block={block} />;
     case "table": {
-      const coverage = aggregateCoverage(block.data) || ((block.data?.calendarSeries || block.data?.rankSeries || block.data?.pivotSeries) ? String(block.data.scope || "") : "");
+      const coverage = aggregateCoverage(block.data) || ((block.data?.calendarSeries || block.data?.rankSeries || block.data?.pivotSeries || block.data?.scopeSeries) ? String(block.data.scope || "") : "");
       return coverage ? <><p className="trial-result-note">{coverage}</p><TableBlock block={block} columnNotes={columnNotes} /></> : <TableBlock block={block} columnNotes={columnNotes} />;
     }
     case "chart":

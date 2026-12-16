@@ -153,6 +153,8 @@ _OUTPUT_FIELDS: dict[str, list[str]] = {
     "calendar_comparison": ["rows", "calendarSeries", "labels", "status", "scope", "total", "observations", "excluded_missing_time", "timezone", "reason"],
     "calendar_accumulation": ["rows", "calendarSeries", "labels", "status", "scope", "total", "observations", "excluded_missing_time", "timezone", "reason"],
     "calendar_rolling": ["rows", "calendarSeries", "labels", "status", "scope", "total", "observations", "excluded_missing_time", "timezone", "reason"],
+    "scope_share": ["scopeSeries", "labels", "scope", "rows", "status", "reason", "allTotal", "selectedTotal", "groups", "listed"],
+    "object_conversion": ["scopeSeries", "labels", "scope", "rows", "status", "reason", "baseObjects", "convertedObjects", "rate", "onlyConversion", "excluded"],
     "pivot_matrix": ["rows", "transposed", "pivotSeries", "pivotAxes", "pivotLabels", "pivotLimits", "status", "scope",
                      "totalRecords", "totalAmount", "totalDistinct", "conversionEvidence"],
     "within_group_rank": ["rows", "ranking", "rankSeries", "labels", "status", "scope", "rankSpec", "ranked", "listed", "rankDates"],
