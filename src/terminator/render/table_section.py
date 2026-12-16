@@ -151,6 +151,71 @@ def column_note(
     return "；".join(parts) + "。"
 
 
+def _display_text(value: Any, limit: int = 160) -> str:
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return ""
+    text = re.sub(r"\s+", " ", str(value)).strip()
+    return text[:limit]
+
+
+def _meta_value(data: Any, keys: tuple[str, ...]) -> str:
+    if not isinstance(data, dict):
+        return ""
+    for key in keys:
+        text = _display_text(data.get(key))
+        if text:
+            return text
+    payload = data.get("payload")
+    if isinstance(payload, dict):
+        for key in keys:
+            text = _display_text(payload.get(key))
+            if text:
+                return text
+    return ""
+
+
+def _range_bound(value: Any) -> str:
+    if not isinstance(value, dict):
+        return _display_text(value, 80)
+    for key in ("value_as_string", "key_as_string", "value", "key"):
+        text = _display_text(value.get(key), 80)
+        if text:
+            return text
+    return ""
+
+
+def table_metadata_period(data: Any) -> str:
+    explicit = _meta_value(data, ("period", "report_period", "month"))
+    if explicit:
+        return explicit
+    if not isinstance(data, dict):
+        return ""
+    for source in (data, data.get("payload")):
+        if not isinstance(source, dict):
+            continue
+        start = _range_bound(source.get("period_min"))
+        end = _range_bound(source.get("period_max"))
+        if start and end:
+            return start if start == end else f"{start} 至 {end}"
+        if start or end:
+            return start or end
+    return ""
+
+
+def table_context_note(block: dict[str, Any], data: Any) -> str:
+    source = _display_text(block.get("source_note")) or _meta_value(data, ("source_title", "source_name", "source_label"))
+    period = _display_text(block.get("period_note")) or table_metadata_period(data)
+    filtering = _display_text(block.get("filter_note")) or _meta_value(data, ("filter_summary", "filter_label"))
+    parts = []
+    if source:
+        parts.append(f"来源：{source}")
+    if period:
+        parts.append(f"统计期：{period}")
+    if filtering:
+        parts.append(f"筛选口径：{filtering}")
+    return " · ".join(parts)
+
+
 def render_block_title(
     block: dict[str, Any],
     data: dict[str, Any],
@@ -760,9 +825,14 @@ def _render_block_lines(
         if isinstance(numbering, TableNumbering) and numbering.enabled and block.get("title"):
             lines.extend(render_block_title({**block, "kind": "figure"}, data))
         lines.extend(["[图表] %s" % "|".join(parts), ""])
+    notes: list[str] = []
+    if kind == "table":
+        context = table_context_note(block, data)
+        if context:
+            notes.append(context)
     if block.get("note"):
         note_text = _apply_refs(_scope_text(str(block["note"]), report_data, data, profile_config), numbering)
-        lines.extend(['<small style="color:#888;font-size:0.85em;">注：%s</small>' % note_text, ""])
+        notes.append(f"注：{note_text}")
     if kind in _NOTE_KINDS:
         note_line = column_note(
             block,
@@ -770,10 +840,9 @@ def _render_block_lines(
             table_labels(lines[block_start:]),
         )
         if note_line:
-            lines.extend([
-                '<small style="color:#888;font-size:0.85em;">口径：%s</small>' % note_line,
-                "",
-            ])
+            notes.append(f"口径：{note_line}")
+    for note_text in notes:
+        lines.extend(['<small style="color:#888;font-size:0.85em;">%s</small>' % note_text, ""])
     if block.get("tail") and kind != "enum":
         lines.extend([_scope_text(str(block["tail"]), report_data, data, profile_config), ""])
 

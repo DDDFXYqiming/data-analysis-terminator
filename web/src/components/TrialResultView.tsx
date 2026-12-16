@@ -28,6 +28,11 @@ function detectTable(data: unknown): {
     return null;
   }
 
+  if (Array.isArray(data.items) && Array.isArray(data.measures) && data.engine) {
+    const fields = [...(Array.isArray(data.dimensions) ? data.dimensions : []), ...data.measures];
+    const columns = fields.filter(isPlainObject).map(f => String(f.key));
+    return { rows: data.items.filter(isPlainObject), columns, other: [] };
+  }
   let best: Row[] | null = null;
   let bestKey = "";
   for (const [k, v] of Object.entries(data)) {
@@ -158,12 +163,15 @@ export function TrialResultView({ data }: { data: unknown }) {
     );
   }
 
+  const analysis = isPlainObject(data) && Array.isArray(data.measures) && data.engine ? data : null;
+  const labels = isPlainObject(analysis?.labels) ? analysis.labels : {};
+  const units = isPlainObject(analysis?.units) ? analysis.units : {};
   const columns = detected.columns.map((c) => ({
-    title: c,
+    title: String(labels[c] || c) + (units[c] ? `（${units[c]}）` : ""),
     dataIndex: c,
     key: c,
     ellipsis: true,
-    render: (_: unknown, row: Row) => renderValue(cellValue(row, c)),
+    render: (_: unknown, row: Row) => analysis && row[c] === null ? "—" : renderValue(cellValue(row, c)),
   }));
 
   return (
@@ -171,7 +179,9 @@ export function TrialResultView({ data }: { data: unknown }) {
       <div className="trial-result-bar">
         <span className="trial-result-count">
           {detected.rows.length} 行 · {detected.columns.length} 列
-          <span className="trial-result-hint"> · 列名为后端原始字段</span>
+          <span className="trial-result-hint">{analysis
+            ? ` · ${analysis.engine === "duckdb" ? "本地数据 v" + analysis.version : "Elasticsearch"} · 匹配 ${analysis.total} 行${analysis.complete ? "" : " · 仅显示部分分组"}`
+            : " · 列名为后端原始字段"}</span>
         </span>
         <Segmented
           size="small"
@@ -184,7 +194,7 @@ export function TrialResultView({ data }: { data: unknown }) {
         />
       </div>
 
-      {extras.length > 0 && (
+      {!analysis && extras.length > 0 && (
         <div className="trial-result-extras">
           {extras.map(([k, v]) => (
             <span className="trv-extra" key={k}>

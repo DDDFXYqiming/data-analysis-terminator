@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from "react";
-import { useMovingSelection } from "../motion";
+import { useMovingSelection, useSlidingSelection } from "../motion";
 import { StructureLegend } from "./StructureLegend";
 import { Dropdown } from "antd";
 import {
@@ -55,8 +55,11 @@ export default function Outline({
   const [selectedChapter, setSelectedChapter] = useState("");
 
   const panel = useRef<HTMLDivElement>(null);
+  const selection = useRef<HTMLSpanElement>(null);
   useMovingSelection(panel, ".editor-tab.active", editorTab);
-  useMovingSelection(panel, ".outline-section.active", activeSection);
+  const layoutKey = `${manual}:${JSON.stringify(collapsed)}:${chapters.map(ch =>
+    `${ch.id}:${ch.sections.map(sec => sec.id).join(",")}`).join("|")}`;
+  useSlidingSelection(panel, ".outline-section.active", activeSection, selection, layoutKey);
 
   function title(key: string, text: string, select: () => void) {
     if (!manual) return (
@@ -129,6 +132,7 @@ export default function Outline({
         ))}
       </div>
       <div className="outline-scroll">
+        <span ref={selection} className="outline-selection-surface selection-surface" aria-hidden="true" />
         <SortableList disabled={!manual} ids={chapters.map(c => c.id)} onMove={(a,b) => onReorderChapters(move(chapters,a,b).map(c => c.id))}>
           {chapters.map((ch,i) => {
             const folded = collapsed[ch.id] && !editing?.startsWith("sec:" + ch.id + ":");
@@ -165,7 +169,6 @@ export default function Outline({
                     return (
                       <SortableRow key={sec.id} id={sec.id}
                         className={"outline-section" + (sec.id === activeSection ? " active" : "")}>
-                        {sec.id === activeSection && <span className="selection-surface" aria-hidden="true" />}
                         {manual && <SortHandle label={`小节：${sec.title}`} />}
                         {title(key, sec.title, () => { setSelectedChapter(""); onSelect(sec.id); })}
                         {manual && <>

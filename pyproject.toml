@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "terminator"
-version = "1.6.170"
+version = "1.6.174"
 description = "统一报告生成系统 - 配置驱动的模块化分析与报告渲染引擎"
 readme = "README.md"
 license = "MIT"
@@ -24,6 +24,7 @@ classifiers = [
 ]
 
 dependencies = [
+    "duckdb>=1.5.6,<2",
     "elasticsearch>=8.0.0,<9.0.0",
     "pandas>=2.0.0",
     "pyecharts>=2.0.0",

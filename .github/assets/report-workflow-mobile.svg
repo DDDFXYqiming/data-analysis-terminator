@@ -397,7 +397,7 @@ License. It is embedded in the analysis page and runs only when Atlas 3D is
 opened. The complete license is preserved in
 `modules/code-analysis/overlay/vendor/THREE-LICENSE.txt` in the packaged Skill.</metadata>
         <title id="archify-diagram-title">从 Excel 到可复用的分析报告</title>
-        <desc id="archify-diagram-description">在 Excel 中选取字段建档，编排报告，导入数据，运行报告，再预览和下载成品。下期沿用档案，从导入新数据开始。</desc>
+        <desc id="archify-diagram-description">在 Excel 中选取字段建档，编排报告，导入数据，生成报告，再预览和下载成品。下期沿用档案，从导入新数据开始。</desc>
 
         <defs>
           <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
@@ -465,14 +465,14 @@ opened. The complete license is preserved in
           <text x="124" y="525" class="t-muted" font-size="12" text-anchor="middle">选取字段和分组</text>
         </g>
 
-        <g id="node-run" aria-label="聚焦运行报告，按档案计算指标, 从 Excel 到分析报告">
-          <title>运行报告 · 按档案计算指标 · 从 Excel 到分析报告</title>
+        <g id="node-run" aria-label="聚焦生成报告，按档案计算指标, 从 Excel 到分析报告">
+          <title>生成报告 · 按档案计算指标 · 从 Excel 到分析报告</title>
           <rect x="48" y="772" width="152" height="62" rx="8" class="c-mask"/>
           <rect x="48" y="772" width="152" height="62" rx="8" class="c-backend" stroke-width="1.5"/>
           <g aria-hidden="true" class="semantic-sigil s-backend" transform="translate(54 778) scale(0.8)">
             <path d="M2 8h3l1.5-3.5L9 12l1.6-4H14"/>
           </g>
-          <text x="124" y="800" class="t-primary" font-size="16" font-weight="600" text-anchor="middle">运行报告</text>
+          <text x="124" y="800" class="t-primary" font-size="16" font-weight="600" text-anchor="middle">生成报告</text>
           <text x="124" y="819" class="t-muted" font-size="12" text-anchor="middle">按档案计算指标</text>
         </g>
 

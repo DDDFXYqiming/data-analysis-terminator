@@ -60,6 +60,7 @@ field_types:
   satisf: float
   solve_label: keyword
   weekday_name: text
+keyword_subfields: [weekday_name]
 
 labels:
   coverage_rows: {hit: 已覆盖, miss: 未覆盖}

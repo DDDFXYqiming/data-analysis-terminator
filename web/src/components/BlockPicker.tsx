@@ -4,7 +4,7 @@ import { Button, Input } from "antd";
 import type { Block, ModuleSchema } from "../types";
 import { AI_USAGE, aliasOf } from "../catalogInfo";
 import { RightPanel, type RightPanelTab } from "./RightPanel";
-import { collectSamples, descriptions, displayHint, fitFor, FORMAT_NAMES, initialConfig, recommendType, sample } from "./blockChoices";
+import { aggregateTitle, collectSamples, descriptions, displayHint, fitFor, FORMAT_NAMES, initialConfig, recommendType, sample } from "./blockChoices";
 import "./BlockPicker.css";
 
 const formats = [
@@ -18,8 +18,11 @@ const formats = [
 
 const FILTERS = ["全部", "有示例", "需要 AI 模型", "无需 AI 模型"] as const;
 
+type ReadStatus = { label: string; retry?: () => void };
 type Props = {
   section: string;
+  status?: ReadStatus | null;
+  moduleStatus?: ReadStatus | null;
   onCreate: () => void;
   blocks: Block[];
   modules: ModuleSchema[];
@@ -32,7 +35,7 @@ type Props = {
 };
 
 export default function BlockPicker({
-  section, onCreate, blocks, modules, metrics, definitions, onAdd, onClose,
+  section, status, moduleStatus, onCreate, blocks, modules, metrics, definitions, onAdd, onClose,
   rightTabs, onRightTabChange,
 }: Props) {
   const [format, setFormat] = useState(0);
@@ -47,7 +50,7 @@ export default function BlockPicker({
     if (filter === "有示例" && !samples.has(id)) return false;
     if (filter === "需要 AI 模型" && !schema?.requires_llm) return false;
     if (filter === "无需 AI 模型" && schema?.requires_llm !== false) return false;
-    return [id, module, aliasOf(module), descriptions[module], titles.get(id), definitions[id]?.field].join(" ").toLowerCase().includes(keyword);
+    return [id, module, aliasOf(module), descriptions[module], titles.get(id), aggregateTitle(definitions[id]), definitions[id]?.field].join(" ").toLowerCase().includes(keyword);
   });
   useEffect(() => {
     const cancel = (e: KeyboardEvent) => {
@@ -58,8 +61,16 @@ export default function BlockPicker({
   }, [onClose]);
   const add = (metric: string, asType: string = type) => {
     const data = samples.get(metric) ?? null;
-    onAdd({ type: asType, metric, data, config: initialConfig(asType, data) });
+    onAdd({ type: asType, metric, data, config: initialConfig(asType, data, definitions[metric]) });
   };
+  if (status) return (
+    <RightPanel onClose={onClose} tabs={rightTabs} activeTab="picker" onTabChange={onRightTabChange}>
+      <div className="block-picker">
+        <p role="status">{status.label}</p>
+        {status.retry && <Button size="small" onClick={status.retry}>重试</Button>}
+      </div>
+    </RightPanel>
+  );
   return (
     <RightPanel onClose={onClose} tabs={rightTabs} activeTab="picker" onTabChange={onRightTabChange}>
       <div className="block-picker">
@@ -87,7 +98,8 @@ export default function BlockPicker({
             <label className="picker-select picker-select-filter">
               <span className="sr-only">筛选指标</span>
               <select aria-label="筛选指标" value={filter} onChange={(e) => setFilter(e.target.value)}>
-                {FILTERS.map((name) => <option key={name} value={name}>{name}</option>)}
+                {FILTERS.map((name) => <option key={name} value={name}
+                  disabled={Boolean(moduleStatus && (name === "需要 AI 模型" || name === "无需 AI 模型"))}>{name}</option>)}
               </select>
             </label>
             <Button size="small" className="picker-create" onClick={onCreate}>＋ 新建指标</Button>
@@ -102,12 +114,15 @@ export default function BlockPicker({
             onChange={(e) => setQuery(e.target.value)}
           />
           <p className="picker-type-hint">{hint} · 浏览不试跑</p>
+          {moduleStatus && <p className="picker-type-hint" role="status">
+            {moduleStatus.label} {moduleStatus.retry && <Button size="small" onClick={moduleStatus.retry}>重试</Button>}
+          </p>}
         </div>
         {!visible.length && (metrics.length ? <p>没有匹配的指标，请换个关键词或筛选条件</p> : <p>当前档案没有指标，请先点击上方的「新建指标」。</p>)}
         {visible.map(({ id, module = "" }) => {
           const schema = schemas.get(module);
           const data = samples.get(id);
-          const title = titles.get(id) || descriptions[module] || aliasOf(module) || id;
+          const title = titles.get(id) || aggregateTitle(definitions[id]) || descriptions[module] || aliasOf(module) || id;
           const field = definitions[id]?.field;
           const output = sample(data ?? null);
           const fit = fitFor(type, data);

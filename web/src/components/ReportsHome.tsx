@@ -91,7 +91,9 @@ export default function ReportsHome({
             <ArrowRightOutlined />
           </button>
         )}
-        {status === "loading" ? <Spin aria-label="正在读取报告列表" /> : status === "error" ? (
+        {status === "loading" ? (
+          <p className="report-list-loading" role="status"><Spin size="small" /> 正在读取报告列表…</p>
+        ) : status === "error" ? (
           <Empty description="报告列表读取失败，请检查服务后重试。"><Button onClick={onRetry}>重新读取</Button></Empty>
         ) : profiles.length === 0 ? (
           <Empty description="还没有报告。可以新建空白报告，也可以从 Excel 或 CSV 提取字段。"/>

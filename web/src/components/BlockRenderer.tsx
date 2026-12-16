@@ -8,6 +8,7 @@ import { chartAvailability, chartShapeOf } from "../chartCapabilities";
 import { chartCell, chartNumber, chartRows, chartRowsKey } from "../chartData";
 import { reducedMotion, panelTime } from "../motion";
 import { tableData } from "../tableData";
+import { tableNotes } from "../tableNotes";
 import type { Block } from "../types";
 
 function DataChart({ option, block }: { option: Record<string, any>; block: Block }) {
@@ -70,6 +71,7 @@ const C = {
 interface BlockRendererProps {
   block: Block;
   theme?: Theme;
+  columnNotes?: Record<string, string>;
   loading?: boolean;
   onRefresh?: () => void;
   interactive?: boolean;
@@ -156,6 +158,7 @@ function BlockRowLayout({
   interactive,
   onRatiosChange,
   onRemoveChild,
+  columnNotes,
 }: BlockRendererProps) {
   const cfg = block.config as any;
   const data = (block.data ?? {}) as any;
@@ -232,7 +235,7 @@ function BlockRowLayout({
               ×
             </button>
           )}
-          {renderBlock(child, theme, loading)}
+          {renderBlock(child, theme, loading, columnNotes)}
         </div>
       ))}
       {interactive && onRatiosChange && positions.map((position, index) => (
@@ -290,12 +293,13 @@ function FieldsBlock({ block }: { block: Block }) {
 }
 
 // ---------- table ----------
-function TableBlock({ block }: { block: Block }) {
+function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record<string, string> }) {
   const cfg = block.config as any;
   const table = tableData(block);
   const { columns } = table;
   if (table.invalidFilter) return <div role="alert">表格筛选条件无效，请检查 row_filter 的列名、运算符和取值。</div>;
   const rows = columns.length ? table.rows.slice(0, Number(cfg.limit ?? 200)) : [];
+  const notes = tableNotes(block, columns, columnNotes);
   return (
     <>
       {cfg.title && (
@@ -314,7 +318,7 @@ function TableBlock({ block }: { block: Block }) {
         </thead>
         <tbody>
           {!rows.length && (
-            <tr><td colSpan={columns.length || 1}>{cfg.empty_text ?? "暂无数据。"}</td></tr>
+            <tr><td colSpan={columns.length || 1}>{block.metric && block.data == null ? "尚未取数" : cfg.empty_text ?? "暂无数据。"}</td></tr>
           )}
           {rows.map((row, ri) => (
             <tr key={ri}>
@@ -340,6 +344,11 @@ function TableBlock({ block }: { block: Block }) {
         </tbody>
       </table>
       </div>
+      {notes.length > 0 && (
+        <div className="table-notes" role="note">
+          {notes.map((line, index) => <p key={index}>{line}</p>)}
+        </div>
+      )}
     </>
   );
 }
@@ -761,7 +770,7 @@ function ChartBlock({
               取数中…
               <HintIcon text="这个指标要跑一次真实模块，可能需要十几秒。" />
             </>
-          ) : shown.length ? (
+          ) : block.metric && block.data == null ? "尚未取数" : shown.length ? (
             `请检查 ${rowsKey} 的标签和数值字段：没有可绘制的数据。`
           ) : (
             `数据行 ${rowsKey} 暂无数据`
@@ -994,7 +1003,7 @@ function FindingsBlock({ block }: { block: Block }) {
 const METRIC_OPTIONAL_TYPES = new Set(["text", "catalog", "row"]);
 
 export default function BlockRenderer(props: BlockRendererProps) {
-  const { block, theme, loading } = props;
+  const { block, theme, loading, columnNotes } = props;
   // #22：指标空着时别让块默默空着 —— 直接在块里说清楚要去右边选指标
   if (!METRIC_OPTIONAL_TYPES.has(block.type) && !String(block.metric ?? "").trim()) {
     return (
@@ -1006,7 +1015,7 @@ export default function BlockRenderer(props: BlockRendererProps) {
   }
   const inner = block.type === "row"
     ? <BlockRowLayout {...props} />
-    : renderBlock(block, theme, loading);
+    : renderBlock(block, theme, loading, columnNotes);
   if (block.sample !== true) return inner;
   return (
     <div className="block-sample">
@@ -1017,12 +1026,12 @@ export default function BlockRenderer(props: BlockRendererProps) {
   );
 }
 
-function renderBlock(block: Block, theme?: Theme, loading?: boolean) {
+function renderBlock(block: Block, theme?: Theme, loading?: boolean, columnNotes?: Record<string, string>) {
   switch (block.type) {
     case "fields":
       return <FieldsBlock block={block} />;
     case "table":
-      return <TableBlock block={block} />;
+      return <TableBlock block={block} columnNotes={columnNotes} />;
     case "chart":
       return <ChartBlock block={block} theme={theme} loading={loading} />;
     case "catalog":

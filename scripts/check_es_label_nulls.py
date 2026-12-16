@@ -12,6 +12,7 @@ from elasticsearch import ConnectionError as ESConnectionError
 from terminator.config.settings import Settings
 from terminator.data.es_client import create_es_client
 
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--label-field", required=True)
@@ -82,13 +83,13 @@ def main() -> None:
             index=index,
             query={"term": {args.label_field: label}},
             size=5,
-            _source=FIELDS,
+            _source=args.field,
         )
         hits = search_resp.get("hits", {}).get("hits", [])
         print(f"\n  前 {len(hits)} 条样本:")
         for i, hit in enumerate(hits, 1):
             src = hit.get("_source", {})
-            vals = {f: repr(src.get(f, "<缺失>")) for f in FIELDS}
+            vals = {f: repr(src.get(f, "<缺失>")) for f in args.field}
             print(f"    [{i}] {vals}")
         print()
 

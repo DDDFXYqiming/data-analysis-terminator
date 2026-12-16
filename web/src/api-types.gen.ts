@@ -127,7 +127,7 @@ export interface paths {
         put?: never;
         /**
          * Import Profile Data
-         * @description 导入 Excel / CSV（100 MiB）或包含 XLSX、CSV 的 ZIP（256 MiB）。仅本次映射，默认合并更新。
+         * @description 按当前方案导入 Excel、CSV 或 ZIP。本地默认追加，替换也保留以前的版本。
          */
         post: operations["import_profile_data_api_profiles__name__import_post"];
         delete?: never;
@@ -193,6 +193,26 @@ export interface paths {
          * @description 只更新 render.ledgers。提交完整配置时传 replace=true。省略时按台账键和工作表位置保留未提交的旧字段。
          */
         put: operations["put_ledgers_api_profiles__name__ledgers_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/profiles/{name}/editor-context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Editor Context
+         * @description 返回工作台的指标与字段候选。正文结构仍来自报告预览接口。
+         */
+        get: operations["get_editor_context_api_profiles__name__editor_context_get"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -346,6 +366,23 @@ export interface paths {
          * @description 按 config 中的台账草稿取数，按 limit 返回各工作表的预览行。检查每张表的错误信息，不写入工作簿。
          */
         post: operations["dry_run_ledgers_api_profiles__name__ledgers_dry_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/receipts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record Chat Receipts */
+        post: operations["record_chat_receipts_api_chat_receipts_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -918,6 +955,63 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AnalysisSetup */
+        AnalysisSetup: {
+            /** Amount Field */
+            amount_field?: string | null;
+            /**
+             * Amount Label
+             * @default 合计
+             */
+            amount_label: string;
+            /**
+             * Unit
+             * @default
+             */
+            unit: string;
+            /** Distinct Field */
+            distinct_field?: string | null;
+            /**
+             * Distinct Label
+             * @default 去重数
+             */
+            distinct_label: string;
+            /** Time Field */
+            time_field?: string | null;
+            /** Group Label */
+            group_label?: string | null;
+            /**
+             * Timezone
+             * @default +08:00
+             */
+            timezone: string;
+            /** Filters */
+            filters?: components["schemas"]["Condition"][];
+            /** Identity Fields */
+            identity_fields?: string[];
+        };
+        /** AnalysisSpec */
+        AnalysisSpec: {
+            /**
+             * Dataset
+             * @default current
+             * @constant
+             */
+            dataset: "current";
+            /** Timezone */
+            timezone?: string | null;
+            /** Dimensions */
+            dimensions?: components["schemas"]["Dimension"][];
+            /** Measures */
+            measures: components["schemas"]["Measure"][];
+            /** Filters */
+            filters?: components["schemas"]["Condition"][];
+            period?: components["schemas"]["Period"] | null;
+            /** Sort */
+            sort?: components["schemas"]["Sort"][];
+            /** Limit */
+            limit?: number | null;
+        };
         /** ArchiveFile */
         ArchiveFile: {
             /** Name */
@@ -1068,6 +1162,42 @@ export interface components {
              */
             text: string;
         };
+        /** ChatReceiptAccepted */
+        ChatReceiptAccepted: {
+            /** Ok */
+            ok: boolean;
+            /** Accepted */
+            accepted: number;
+        };
+        /** ChatReceiptBatch */
+        ChatReceiptBatch: {
+            /** Events */
+            events: components["schemas"]["ChatReceiptEvent"][];
+        };
+        /** ChatReceiptEvent */
+        ChatReceiptEvent: {
+            /**
+             * Event
+             * @enum {string}
+             */
+            event: "turn_finished" | "proposal_received" | "proposal_blocked" | "proposal_pending" | "proposal_accepted" | "proposal_rejected" | "proposal_no_change" | "proposal_undone" | "proposal_redone" | "proposal_saved" | "proposal_expired";
+            /** Requestid */
+            requestId: string;
+            /** Turnid */
+            turnId: string;
+            /** Proposalid */
+            proposalId?: string | null;
+            /** Stepid */
+            stepId?: string | null;
+            /** Draftid */
+            draftId?: string | null;
+            /** Saverequestid */
+            saveRequestId?: string | null;
+            /** Operationid */
+            operationId?: string | null;
+            /** Outcome */
+            outcome?: string | null;
+        };
         /**
          * ChatRequest
          * @description 同一对话复用 conversationId。切换用户或档案时更换标识，按需提供编辑上下文。
@@ -1117,6 +1247,18 @@ export interface components {
                 [key: string]: string;
             };
         };
+        /** Condition */
+        Condition: {
+            /** Field */
+            field: string;
+            /**
+             * Op
+             * @enum {string}
+             */
+            op: "eq" | "ne" | "in" | "gt" | "gte" | "lt" | "lte" | "is_null" | "not_null";
+            /** Value */
+            value?: string | number | boolean | (string | number | boolean)[] | null;
+        };
         /**
          * ConnectionTest
          * @description 数据源和模型服务的独立连接测试结果。
@@ -1134,11 +1276,9 @@ export interface components {
             /** Latency Ms */
             latency_ms?: number;
         };
-        /**
-         * DataImported
-         * @description 把选好字段的 Excel/CSV 真正导进 ES 之后返回的统计。
-         */
+        /** DataImported */
         DataImported: {
+            dataset?: components["schemas"]["DatasetVersion"];
             /** Ok */
             ok: boolean;
             /** Filename */
@@ -1160,6 +1300,50 @@ export interface components {
             /** Fieldsrecognized */
             fieldsRecognized?: string[];
             archive?: components["schemas"]["ArchiveSummary"];
+        };
+        /** DatasetState */
+        DatasetState: {
+            /** Datasetid */
+            datasetId: string;
+            /** Version */
+            version: number;
+            /** Rowcount */
+            rowCount: number;
+            /** Createdat */
+            createdAt: string | null;
+            /** Writable */
+            writable: boolean;
+            /** Versions */
+            versions: components["schemas"]["DatasetVersion"][];
+        };
+        /** DatasetVersion */
+        DatasetVersion: {
+            /** Datasetid */
+            datasetId: string;
+            /** Version */
+            version: number;
+            /** Rowcount */
+            rowCount: number;
+            /** Createdat */
+            createdAt: string;
+            /** Imported */
+            imported: number;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "initial" | "append" | "replace";
+        };
+        /** Dimension */
+        Dimension: {
+            /** Key */
+            key: string;
+            /** Field */
+            field: string;
+            /** Label */
+            label?: string | null;
+            /** Grain */
+            grain?: ("day" | "week" | "month" | "quarter" | "year") | null;
         };
         /**
          * FieldImpact
@@ -1513,6 +1697,30 @@ export interface components {
             /** Count */
             count: number;
         };
+        /** Measure */
+        Measure: {
+            /** Key */
+            key: string;
+            /** Label */
+            label?: string | null;
+            /**
+             * Op
+             * @enum {string}
+             */
+            op: "count" | "sum" | "avg" | "distinct";
+            /** Field */
+            field?: string | null;
+            /**
+             * Precision
+             * @default 2
+             */
+            precision: number;
+            /**
+             * Unit
+             * @default
+             */
+            unit: string;
+        };
         /** MetricCreateRequest */
         MetricCreateRequest: {
             /** Id */
@@ -1523,6 +1731,7 @@ export interface components {
             params?: {
                 [key: string]: string | number | boolean | (string | number | boolean)[];
             };
+            analysis?: components["schemas"]["AnalysisSpec"] | null;
         };
         /** MetricCreated */
         MetricCreated: {
@@ -1614,6 +1823,12 @@ export interface components {
             params: components["schemas"]["ModuleParam"][];
             /** Output Fields */
             output_fields: string[];
+            /**
+             * Execution
+             * @default elasticsearch
+             * @enum {string}
+             */
+            execution: "portable" | "derived" | "elasticsearch";
             /** Output Shape */
             output_shape: string;
             /** Requires Llm */
@@ -1628,6 +1843,15 @@ export interface components {
         ModulesResponse: {
             /** Modules */
             modules: components["schemas"]["ModuleSchemaModel"][];
+        };
+        /** Period */
+        Period: {
+            /** Field */
+            field: string;
+            /** Start */
+            start?: string | null;
+            /** End */
+            end?: string | null;
         };
         /** PlanFinding */
         PlanFinding: {
@@ -1704,6 +1928,9 @@ export interface components {
             title?: string | null;
             /** Fields */
             fields?: components["schemas"]["PoolField"][] | null;
+            /** Engine */
+            engine?: ("duckdb" | "elasticsearch") | null;
+            analysis?: components["schemas"]["AnalysisSetup"] | null;
             /** Group Field */
             group_field?: string | null;
             /**
@@ -1739,6 +1966,7 @@ export interface components {
         };
         /** ProfileDetail */
         ProfileDetail: {
+            dataset?: components["schemas"]["DatasetState"];
             /** Revision */
             revision: string;
             /** Name */
@@ -1765,6 +1993,22 @@ export interface components {
             measures?: string[];
             /** Fields */
             fields?: components["schemas"]["SemanticField"][];
+        };
+        /**
+         * ProfileEditorContext
+         * @description 画布就绪后使用的指标定义与字段候选，不含版式、源文件和写入版本。
+         */
+        ProfileEditorContext: {
+            /** Parts */
+            parts: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+            /** Groupfields */
+            groupFields: string[];
+            /** Fields */
+            fields: components["schemas"]["SemanticField"][];
         };
         /**
          * ProfileMetaModel
@@ -1960,6 +2204,9 @@ export interface components {
             mock: boolean;
             /** Mock Reason */
             mock_reason?: string | null;
+            dataset?: components["schemas"]["DatasetState"] | null;
+            /** Sourcerevision */
+            sourceRevision?: string | null;
             /**
              * Title
              * @default
@@ -1970,6 +2217,10 @@ export interface components {
                 [key: string]: unknown;
             };
             theme?: components["schemas"]["ThemeSpec"] | null;
+            /** Columnnotes */
+            columnNotes?: {
+                [key: string]: string;
+            };
             /** Chapters */
             chapters?: components["schemas"]["ChapterModel"][];
         };
@@ -2219,8 +2470,25 @@ export interface components {
             /** Error */
             error?: string;
         };
+        /** Sort */
+        Sort: {
+            /** Key */
+            key: string;
+            /**
+             * Order
+             * @default asc
+             * @enum {string}
+             */
+            order: "asc" | "desc";
+        };
         /** SourceCheck */
         SourceCheck: {
+            /**
+             * Engine
+             * @enum {string}
+             */
+            engine?: "duckdb" | "elasticsearch";
+            dataset?: components["schemas"]["DatasetState"];
             /** Ok */
             ok: boolean;
             /** Profile */
@@ -2710,6 +2978,37 @@ export interface operations {
             };
         };
     };
+    get_editor_context_api_profiles__name__editor_context_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileEditorContext"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_profile_api_profiles__name__get: {
         parameters: {
             query?: never;
@@ -3014,6 +3313,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LedgerPreview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    record_chat_receipts_api_chat_receipts_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatReceiptBatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatReceiptAccepted"];
                 };
             };
             /** @description Validation Error */

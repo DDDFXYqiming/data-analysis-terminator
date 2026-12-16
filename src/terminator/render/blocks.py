@@ -204,7 +204,8 @@ def _table_html(block: Table, _html: Any) -> str:
             )
             + "</tr>"
         )
-    note = '<p class="table-note">%s</p>' % _html.escape(block.note) if block.note else ""
+    note = ('<p class="table-note">%s</p>' % _html.escape(block.note).replace("\n", "<br/>")
+            if block.note else "")
     return "<table><thead><tr>%s</tr></thead><tbody>%s</tbody></table>%s" % (head, "".join(body), note)
 
 def markdown_to_blocks(text: str) -> list[Block]:
@@ -235,9 +236,14 @@ def markdown_to_blocks(text: str) -> list[Block]:
             continue
 
         if stripped.startswith("<small"):
-            note_text = _strip_tags(stripped)
-            i += 1
-            if blocks and isinstance(blocks[-1], Table):
+            notes = []
+            while i < len(lines) and lines[i].strip().startswith("<small"):
+                note_text = _strip_tags(lines[i].strip())
+                if note_text:
+                    notes.append(note_text)
+                i += 1
+            notes_text = "\n".join(notes)
+            if blocks and isinstance(blocks[-1], Table) and notes_text:
                 last = blocks[-1]
                 blocks[-1] = Table(
                     headers=last.headers,
@@ -245,10 +251,10 @@ def markdown_to_blocks(text: str) -> list[Block]:
                     align=last.align,
                     widths=last.widths,
                     caption=last.caption,
-                    note=note_text or last.note,
+                    note="\n".join(filter(None, (last.note, notes_text))),
                 )
-            elif note_text:
-                blocks.append(Paragraph(text=note_text, size=8.5))
+            elif notes_text:
+                blocks.append(Paragraph(text=notes_text, size=8.5))
             continue
 
         if stripped.startswith("|") and i + 1 < len(lines) and _is_sep_row(lines[i + 1]):

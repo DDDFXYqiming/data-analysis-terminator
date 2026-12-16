@@ -8,6 +8,7 @@ import type {
 import type { components } from "./api-types.gen";
 import type { ChatMessage } from "./chat/types";
 import { finalNotices, isChatNotice, type ChatNotice } from "./chat/notices.ts";
+import type { ChatTrace } from "./chat/telemetry";
 
 type Schemas = components["schemas"];
 
@@ -37,11 +38,12 @@ export class ApiError extends Error {
   }
 }
 
-async function jsonFetch<T>(path: string, init?: RequestInit): Promise<T> {
+async function jsonFetch<T>(path: string, init?: RequestInit, onResponse?: (res: Response) => void): Promise<T> {
   const res = await fetch(BASE + path, {
     headers: { "Content-Type": "application/json" },
     ...init,
   });
+  onResponse?.(res);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new ApiError(
@@ -81,6 +83,30 @@ export function fetchPreview(
     `/api/reports/preview?${query}`,
     refresh || structure || mock ? { cache: "no-store" } : undefined,
   );
+}
+
+
+/** 只合并打开工作台时在途的同方案、同来源读取。主动取数、保存后刷新不进这里。 */
+const openingPreviews = new Map<string, Promise<ReportPreview>>();
+export function fetchOpeningPreview(profile: string, mock: boolean): Promise<ReportPreview> {
+  return shareRead(openingPreviews, JSON.stringify([profile, mock]), () =>
+    fetchPreview(profile, false, !mock, mock));
+}
+
+const editorContexts = new Map<string, Promise<Schemas["ProfileEditorContext"]>>();
+export function fetchEditorContext(profile: string): Promise<Schemas["ProfileEditorContext"]> {
+  return shareRead(editorContexts, profile, () => jsonFetch(
+    `/api/profiles/${encodeURIComponent(profile)}/editor-context`,
+  ));
+}
+
+function shareRead<T>(inFlight: Map<string, Promise<T>>, key: string, load: () => Promise<T>): Promise<T> {
+  const existing = inFlight.get(key);
+  if (existing) return existing;
+  const pending = load();
+  inFlight.set(key, pending);
+  void pending.finally(() => inFlight.delete(key)).catch(() => {});
+  return pending;
 }
 
 let modulesInFlight: Promise<Schemas["ModulesResponse"]> | null = null;
@@ -128,12 +154,13 @@ export function saveGroupField(profile: string, metricId: string, oldField: stri
 
 export function saveProfile(
   profile: string,
-  parts: Record<string, unknown>
+  parts: Record<string, unknown>,
+  onRequestId?: (requestId: string | null) => void,
 ): Promise<Schemas["ProfileSaved"]> {
   return jsonFetch(`/api/profiles/${encodeURIComponent(profile)}`, {
     method: "PUT",
     body: JSON.stringify({ parts }),
-  });
+  }, res => onRequestId?.(res.headers.get("X-Request-ID")));
 }
 
 export type ProfileField = Schemas["PoolField"] & {
@@ -141,16 +168,21 @@ export type ProfileField = Schemas["PoolField"] & {
   type: Exclude<Schemas["PoolField"]["type"], "empty">;
 };
 
+export type AnalysisSetup = Schemas["AnalysisSetup"];
+export type DatasetState = Schemas["DatasetState"];
+
 export function createProfile(
   name: string,
   from?: string,
   title?: string,
   fields?: ProfileField[],
-  groupField?: string
+  groupField?: string,
+  engine?: "duckdb" | "elasticsearch",
+  analysis?: AnalysisSetup,
 ): Promise<Schemas["ProfileCreated"]> {
   return jsonFetch("/api/profiles", {
     method: "POST",
-    body: JSON.stringify({ name, from, title, fields, group_field: groupField }),
+    body: JSON.stringify({ name, from, title, fields, group_field: groupField, engine, analysis }),
   });
 }
 
@@ -180,9 +212,9 @@ export function checkProfilePlan(plan: ProfilePlan, signal: AbortSignal): Promis
   });
 }
 
-export function createProfileFromPlan(plan: ProfilePlan): Promise<Schemas["ProfileCreated"]> {
+export function createProfileFromPlan(plan: ProfilePlan, engine?: "duckdb"): Promise<Schemas["ProfileCreated"]> {
   return jsonFetch("/api/profiles", {
-    method: "POST", body: JSON.stringify(profilePlanBody(plan)),
+    method: "POST", body: JSON.stringify({ ...profilePlanBody(plan), engine }),
   });
 }
 
@@ -312,6 +344,8 @@ export interface FileCheck {
 export type ArchiveSummary = Schemas["ArchiveSummary"];
 
 export interface HeaderPreview {
+  dataset?: DatasetState;
+  rowCount?: number;
   archive?: ArchiveSummary;
   archiveToken?: string;
   revision: string;
@@ -412,6 +446,11 @@ export function fetchLedgers(profile: string): Promise<LedgersResult> {
   return jsonFetch(`/api/profiles/${encodeURIComponent(profile)}/ledgers`);
 }
 
+const openingLedgers = new Map<string, Promise<LedgersResult>>();
+export function fetchOpeningLedgers(profile: string): Promise<LedgersResult> {
+  return shareRead(openingLedgers, profile, () => fetchLedgers(profile));
+}
+
 /**
  * 写回 `render.ledgers`。
  *
@@ -503,7 +542,7 @@ export function createMetric(
 ): Promise<Schemas["MetricCreated"]> {
   return jsonFetch(`/api/profiles/${encodeURIComponent(profile)}/metrics`, {
     method: "POST",
-    body: JSON.stringify({ id, module, params }),
+    body: JSON.stringify(module === "aggregate" ? { id, module, analysis: params } : { id, module, params }),
   });
 }
 
@@ -897,6 +936,7 @@ export async function chatWithAIStream(
       trialReceipt?: ChatMessage["trialReceipt"];
     }) => void;
     onError?: (message: string) => void;
+    onTrace?: (trace: ChatTrace) => void;
   },
 ): Promise<void> {
   let resp: Response;
@@ -920,6 +960,9 @@ export async function chatWithAIStream(
     return;
   }
 
+  const requestId = resp.headers.get("x-request-id");
+  const turnId = resp.headers.get("x-dat-turn-id");
+  if (requestId && turnId) handlers.onTrace?.({ requestId, turnId });
   if (!resp.ok) {
     let detail = "";
     try {
