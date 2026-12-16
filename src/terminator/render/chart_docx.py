@@ -237,6 +237,53 @@ def _kpi_spark(points, out_dir, name, primary, marker):
     return str(path)
 
 
+def _state_grid(data, cfg, out_dir, name, primary):
+    from matplotlib.colors import to_rgb
+    from matplotlib.patches import Rectangle
+    from terminator.render.state_grids import calendar, cohort
+
+    is_cal=cfg["chart_type"]=="calendar"
+    grid=calendar(data,cfg) if is_cal else cohort(data,cfg)
+    body, headers=grid["body"],grid["headers"]
+    if not body or len(body)>16 or len(headers)>12:
+        return ""
+    plt=_pyplot()
+    fig, ax=plt.subplots(figsize=(max(6.5, min(10,len(headers)*.85+1.4)),len(body)*.46+.68),dpi=210)
+    color=to_rgb(_series_palette(cfg.get("color") or primary or "#4f46c8",[])[0])
+    for y,row in enumerate(body):
+        for x,c in enumerate(row["cells"]):
+            st,v=c["state"],c["value"]
+            if st=="outside":
+                continue
+            face, edge,hatch,ls="#fff","#d4dae3",None,"-"
+            if st=="observed":
+                span=grid["high"]-grid["low"]
+                t=.09+.24*(v-grid["low"])/span if span>0 else .09 if v==0 else .23
+                face=tuple(s*t+1-t for s in color)
+            elif st=="pending":
+                face,hatch="#f7f8fa","///"
+            else:
+                ls="--"
+            ax.add_patch(Rectangle((x-.46,y-.43),.92,.86,facecolor=face,edgecolor=edge,linewidth=.6,linestyle=ls,hatch=hatch))
+            sub=c.get("sub")
+            if sub:
+                ax.text(x,y-.14 if is_cal else y+.17,sub[5:] if is_cal else sub,ha="center",va="center",fontsize=6,color="#49515e")
+            ax.text(x,y+.17 if is_cal else y-.14 if sub else y,c["label"],ha="center",va="center",fontsize=7,color="#20243a")
+    ax.set_xlim(-.5,len(headers)-.5)
+    ax.set_ylim(len(body)-.5,-.5)
+    ax.set_xticks(range(len(headers)),headers,fontsize=7)
+    ax.set_yticks(range(len(body)),[r["name"] for r in body],fontsize=7)
+    ax.xaxis.tick_top()
+    ax.tick_params(length=0)
+    for spine in ax.spines.values():
+        spine.set_visible(False)
+    fig.tight_layout()
+    path=_out(out_dir,name)
+    fig.savefig(path,bbox_inches="tight",pad_inches=.09)
+    plt.close(fig)
+    return str(path)
+
+
 def _distribution_chart(data, cfg, out_dir, name, primary):
     from terminator.render.distribution_charts import boxplot, histogram
 
@@ -854,6 +901,18 @@ def render_metric_chart(
     from terminator.render.table_section import _value
 
     data = _find_metric_data(raw, metric_id)
+    if chart_type == "state_grid":
+        import json
+        from urllib.parse import unquote
+
+        try:
+            cfg=json.loads(unquote(options.get("state_grid","")))
+        except (TypeError,ValueError):
+            return "", ""
+        if not isinstance(cfg,dict) or cfg.get("chart_type") not in ("calendar","cohort"):
+            return "", ""
+        name=f"state_grid_{len(list(out_dir.glob('*.png')))}"
+        return safe(_state_grid,data,cfg,out_dir,name,primary),title
     if chart_type == "distribution_chart":
         import json
         from urllib.parse import unquote
