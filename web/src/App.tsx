@@ -134,11 +134,19 @@ function App() {
     invalidateRealPreview } = source;
   const shelf = useRef({ search: "", scroll: 0 });
   const [immersive, setImmersive] = useState(false);
-  const [floatingChat, setFloatingChat] = useState(false);
+  const [floatingChat, setFloatingChat] = useState(() => {
+    try { return localStorage.getItem("terminator.chat-floating") === "true"; } catch { return false; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem("terminator.chat-floating", String(floatingChat)); } catch {}
+  }, [floatingChat]);
+  const designFromHome = useRef(false);
   const [home, setHome] = useState(!profile);
   const [guide, setGuide] = useState("");
   const [importVersion, setImportVersion] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [modelSettings,setModelSettings] = useState(false);
+  const [catalogTarget,setCatalogTarget] = useState("");
   const [historyOpen, setHistoryOpen] = useState(false);
   /** #42：运行确认窗的「去配置输出格式」→ 切到正文页并打开正文输出设置（信号 +1） */
   const [outputSettingsSignal, setOutputSettingsSignal] = useState(0);
@@ -509,6 +517,7 @@ function App() {
     setPlanReview(null);
     setReference("auto");
     previousReference.current = "auto";
+    designFromHome.current = false;
     if (name === profile) {
       reportChat.reset();
       designChat.reset();
@@ -723,7 +732,10 @@ function App() {
       return;
     }
     if (chatBusy) return;
-    if (!designing) previousReference.current = reference;
+    if (!designing) {
+      previousReference.current = reference;
+      designFromHome.current = home;
+    }
     setPlanReview(cur => cur && { ...cur, open: false });
     quoteCatalog("plan");
   };
@@ -731,9 +743,11 @@ function App() {
   const leaveDesign = () => {
     if (designChat.busy) return;
     setReference(previousReference.current);
-    if (!profile) {
-      closePanel();
+    if (!profile || designFromHome.current) {
+      if (!profile) closePanel();
+      designFromHome.current = false;
       setHome(true);
+      route("");
     }
   };
   const quotedTrial = currentTrial && autoBlock && (reference === "auto" || reference === autoBlock.value)
@@ -1117,7 +1131,11 @@ function App() {
           unsaved={anyDirty || !!pendingChanges.length || !!ledgerProposal || chatBusy}
           onOpen={changeProfile} onNew={openNewProfile} onRetry={source.retryList}
           onSettings={() => setSettingsOpen(true)}
-          onDesign={() => { setHome(false); setView("editor"); route(profile); continuePlan(); }} />
+          onDesign={() => {
+            if (chatBusy) { message.info("请先等本轮对话结束"); return; }
+            designFromHome.current = true;
+            setHome(false); setView("editor"); route(profile); continuePlan();
+          }} />
       )}
       <div style={{ display: home ? "none" : "contents" }}>
       <div className="app-header">
@@ -1135,7 +1153,7 @@ function App() {
           </button>
           <button
             className={"nav-link" + (view === "catalog" ? " active" : "")}
-            onClick={() => setView("catalog")}
+            onClick={() => {setCatalogTarget("");setView("catalog")}}
           >
             模块库
           </button>
@@ -1245,9 +1263,9 @@ function App() {
               <Button ref={dataButton} className="toolbar-btn data-source-trigger" size="small" aria-haspopup="menu"
                 disabled={!profile || loading || editingBusy || regrouping}
                 title={dataTitle} aria-label={`数据来源 · ${dataLabel}`}
-                data-state={previewError || previewStale || previewMode === "fallback" ? "error" :
-                  samplePage || mixed ? "example" : previewMode}
-                icon={refreshing ? <LoadingOutlined /> : previewError || previewStale ? <ExclamationCircleOutlined /> : <DatabaseOutlined />}>
+                data-state={refreshing ? "loading" : previewError || previewMode === "fallback" ? "error" :
+                  previewMode === "mock" ? "mock" : previewStale ? "stale" : samplePage || mixed ? "example" : previewMode}
+                icon={refreshing ? <LoadingOutlined /> : previewError || previewStale ? <ExclamationCircleOutlined /> : previewMode === "mock" ? <EyeOutlined /> : <DatabaseOutlined />}>
                 <span aria-live="polite"><span key={dataLabel}>{dataLabel}</span></span> <DownOutlined />
               </Button>
             </Dropdown>
@@ -1349,7 +1367,7 @@ function App() {
             showPane("chat");
           }} />}
         {view === "catalog" && (
-          <Catalog local={!!source.dataset} onQuote={quoteCatalog} modules={modules} profile={profile} definitions={metricDefs}
+          <Catalog initialModule={catalogTarget} local={!!source.dataset} onQuote={quoteCatalog} modules={modules} profile={profile} definitions={metricDefs}
             status={moduleStatus} onRetry={retryModules} fields={fields}
             title={profileTitle} sections={catalogSections} onCreate={openCreator} />
         )}
@@ -1864,8 +1882,16 @@ function App() {
               savedDraft={chat.draft}
               pinned={paneWidth.canSideBySide && !focusMode ? !floatingChat : undefined}
               onPin={() => switchPane(paneWidth.canSideBySide, () => setFloatingChat(v => !v))}
-              onLocate={reference === "auto" && autoBlock || blockRefs.some(b => b.value === reference) ? () => {
-                const item = reference === "auto" ? autoBlock : blockRefs.find(b => b.value === reference);
+              onModelSettings={() => { setModelSettings(true); setSettingsOpen(true); }}
+              onLocate={reference.startsWith("module:") ? () => {
+                setCatalogTarget(reference.slice(7)); setView("catalog");
+              } : reference.startsWith("section:") ? () => {
+                setEditorTab("body");
+                dispatch({type:"section",id:reference.slice(8)});
+                scrollRef.current?.scrollTo({top:0});
+                if (floating || paneWidth.overlay) closeChat();
+              } : reference === "auto" && autoBlock || blockRefs.some(b => b.value === reference || "metric:"+b.block.metric === reference) ? () => {
+                const item = reference === "auto" ? autoBlock : blockRefs.find(b => b.value === reference || "metric:"+b.block.metric === reference);
                 if (!item) return;
                 setEditorTab("body");
                 selectBlock(item.sec.section.id, item.idx);
@@ -1894,10 +1920,8 @@ function App() {
               }}
               reference={reference}
               options={scopeItems}
-              designLabel={reviewing ? "继续设计" : "设计新报告"}
-              onDesign={continuePlan}
               onReturn={leaveDesign}
-              hasProfile={!!profile}
+              hasProfile={!!profile && !designFromHome.current}
               onReference={changeReference}
               invalidReference={!resolveReference(reference)}
               onReset={() => { if (!designing) setReference("auto"); chat.reset(); }}
@@ -2236,14 +2260,14 @@ function App() {
       </Modal>
 
       <Modal
-        title="设置"
+        title={modelSettings ? "模型与思考档位" : "设置"}
         open={settingsOpen}
-        onCancel={() => setSettingsOpen(false)}
+        onCancel={() => {setSettingsOpen(false);setModelSettings(false)}}
         footer={null}
         width={720}
         destroyOnHidden
       >
-        {settingsOpen && <SettingsForm />}
+        {settingsOpen && <SettingsForm modelOnly={modelSettings} />}
       </Modal>
     </div>
   );

@@ -57,15 +57,13 @@ export default function Outline(props: Props) {
   useMovingSelection(panel, ".editor-tab.active", editorTab);
 
   return (
-    <div className="pane-outline" ref={panel}>
-      <div className="outline-head">
-        <span>{manual ? "报告结构" : "报告目录"}</span>
-        {manual && <>
+    <div className="pane-outline" role="navigation" aria-label="报告目录" ref={panel}>
+      <div className="outline-tools" aria-hidden={!manual} inert={!manual}><div className="outline-head">
+        <span>报告结构</span>
         <StructureLegend />
         <span className="outline-count">{chapters.reduce((n, c) => n + c.sections.length, 0)} 个小节</span>
         <button className="outline-new" onClick={onAddChapter}>＋ 新增章节</button>
-        </>}
-      </div>
+      </div></div>
       <div className="editor-tabs">
         {([["body","正文"], ["ledgers","台账"], ["fields","数据结构"]] as const).map(([tab,label]) => (
           <button key={tab} className={"editor-tab" + (editorTab === tab ? " active" : "")}

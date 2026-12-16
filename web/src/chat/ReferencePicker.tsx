@@ -53,7 +53,7 @@ export function ReferencePicker({ items, reference, onApply, onCancel }: Props) 
     (list.current?.children[index] as HTMLElement | undefined)?.focus();
   };
   return (
-    <Modal open centered width={506} title="调整 AI 视野" onCancel={onCancel}
+    <Modal open centered focusable={{focusTriggerAfterClose:false}} width={506} title="调整 AI 视野" onCancel={onCancel}
       footer={<>
         <Button onClick={onCancel}>取消</Button>
         <Button type="primary" disabled={!target} onClick={() => target && onApply(target)}>应用</Button>

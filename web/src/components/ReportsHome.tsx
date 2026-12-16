@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { Button, Dropdown, Empty, Input, message, Spin } from "antd";
 import {
-  ArrowRightOutlined, FileTextOutlined, MessageOutlined, PlusOutlined,
+  ArrowRightOutlined, FileTextOutlined, FileAddOutlined, PlusOutlined,
   SearchOutlined, SettingOutlined, MoreOutlined, LinkOutlined, CopyOutlined,
 } from "@ant-design/icons";
 import { shareSurface } from "../switchTemplateMode";
@@ -55,7 +55,12 @@ export default function ReportsHome({
   const matches = profiles.filter(p => !term || [p.name, p.description].some(
     text => text?.toLocaleLowerCase().includes(term),
   ));
-  const create = <Button type="primary" icon={<PlusOutlined />} onClick={onNew}>新建报告</Button>;
+  const create = <Dropdown trigger={["click"]} placement="bottomRight" menu={{items:[
+    {key:"new",icon:<FileTextOutlined/>,label:"从表格、空白或副本创建",onClick:onNew},
+    {key:"design",icon:<FileAddOutlined/>,label:"AI 设计新报告",onClick:onDesign},
+  ]}}>
+    <Button type="primary" aria-haspopup="menu" icon={<PlusOutlined />}>新建报告</Button>
+  </Dropdown>;
 
   const group = (samples: boolean) => {
     const rows = matches.filter(p => example(p) === samples)
@@ -123,7 +128,6 @@ export default function ReportsHome({
 
           </div>
           <div className="report-start">
-            <Button onClick={onDesign} icon={<MessageOutlined />}>AI 设计新报告</Button>
             {create}
           </div>
         </div>
