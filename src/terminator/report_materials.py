@@ -7,8 +7,8 @@ import hashlib
 import io
 import json
 import re
+from collections.abc import Callable
 from datetime import date
-from pathlib import Path
 from zipfile import ZipFile
 
 from openpyxl import load_workbook
@@ -50,7 +50,9 @@ class EvidenceTable(BaseModel):
     signature: str
 
 
-def inspect_material(name: str, data: bytes) -> list[EvidenceTable]:
+def inspect_material(
+    name: str, data: bytes, on_row: Callable[[str, list[str], list[str]], None] | None = None
+) -> list[EvidenceTable]:
     result: list[EvidenceTable] = []
     cells = 0
     rows = 0
@@ -108,6 +110,8 @@ def inspect_material(name: str, data: bytes) -> list[EvidenceTable]:
             if len(candidates) != 1:
                 undated += 1
             digest.update(json.dumps(values, ensure_ascii=False).encode() + b"\n")
+            if on_row:
+                on_row(label, head, values)
             rows += 1
             n += 1
             if rows > MAX_ROWS:
@@ -150,7 +154,7 @@ def inspect_material(name: str, data: bytes) -> list[EvidenceTable]:
             if len({i.filename for i in files}) != len(files):
                 raise ValueError("压缩包内有同名数据文件")
             for i in files:
-                scan(Path(i.filename).name, z.read(i))
+                scan(i.filename.replace(chr(92), "/"), z.read(i))
     else:
         scan(name, data)
     if not any(t.rows for t in result):

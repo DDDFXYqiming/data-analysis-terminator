@@ -1194,6 +1194,139 @@
         }
       }
     },
+    "/api/report-reviews/{key}/trial": {
+      "get": {
+        "summary": "Get Trial",
+        "operationId": "get_trial_api_report_reviews__key__trial_get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrialReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Run Trial",
+        "operationId": "run_trial_api_report_reviews__key__trial_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrialInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrialReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Decide Trial",
+        "operationId": "decide_trial_api_report_reviews__key__trial_put",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrialDecision"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrialReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/report-reviews/{key}/confirmed": {
       "put": {
         "summary": "Confirm",
@@ -9137,6 +9270,304 @@
           "field"
         ],
         "title": "TimeCategory"
+      },
+      "TrialDecision": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Revision"
+          },
+          "model": {
+            "type": "string",
+            "enum": [
+              "orders",
+              "rows",
+              "skip",
+              "pending"
+            ],
+            "title": "Model"
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision",
+          "model"
+        ],
+        "title": "TrialDecision"
+      },
+      "TrialFields": {
+        "properties": {
+          "order": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Order"
+          },
+          "status": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Status"
+          },
+          "complaint": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Complaint"
+          },
+          "cancelled": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Cancelled"
+          },
+          "flagged": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Flagged"
+          }
+        },
+        "type": "object",
+        "required": [
+          "order",
+          "status",
+          "complaint",
+          "cancelled",
+          "flagged"
+        ],
+        "title": "TrialFields"
+      },
+      "TrialInput": {
+        "properties": {
+          "order": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Order"
+          },
+          "status": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Status"
+          },
+          "complaint": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Complaint"
+          },
+          "cancelled": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Cancelled"
+          },
+          "flagged": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Flagged"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Revision"
+          }
+        },
+        "type": "object",
+        "required": [
+          "order",
+          "status",
+          "complaint",
+          "cancelled",
+          "flagged",
+          "revision"
+        ],
+        "title": "TrialInput"
+      },
+      "TrialMeasure": {
+        "properties": {
+          "numerator": {
+            "type": "integer",
+            "title": "Numerator"
+          },
+          "denominator": {
+            "type": "integer",
+            "title": "Denominator"
+          },
+          "rate": {
+            "type": "string",
+            "title": "Rate"
+          },
+          "mom": {
+            "type": "string",
+            "title": "Mom",
+            "default": ""
+          },
+          "yoy": {
+            "type": "string",
+            "title": "Yoy",
+            "default": ""
+          },
+          "matches_source": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matches Source"
+          }
+        },
+        "type": "object",
+        "required": [
+          "numerator",
+          "denominator",
+          "rate"
+        ],
+        "title": "TrialMeasure"
+      },
+      "TrialPeriod": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "default": ""
+          },
+          "source_rate": {
+            "type": "string",
+            "title": "Source Rate",
+            "default": ""
+          },
+          "tables": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Tables",
+            "default": []
+          },
+          "issues": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Issues",
+            "default": []
+          },
+          "input_rows": {
+            "type": "integer",
+            "title": "Input Rows",
+            "default": 0
+          },
+          "cancelled_rows": {
+            "type": "integer",
+            "title": "Cancelled Rows",
+            "default": 0
+          },
+          "duplicate_valid_rows": {
+            "type": "integer",
+            "title": "Duplicate Valid Rows",
+            "default": 0
+          },
+          "orders": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrialMeasure"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rows": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrialMeasure"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "month"
+        ],
+        "title": "TrialPeriod"
+      },
+      "TrialReview": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "fields": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrialFields"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Columns"
+          },
+          "suggested": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Suggested"
+          },
+          "periods": {
+            "items": {
+              "$ref": "#/components/schemas/TrialPeriod"
+            },
+            "type": "array",
+            "title": "Periods",
+            "default": []
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "orders",
+              "rows",
+              "skip",
+              "pending"
+            ],
+            "title": "Decision",
+            "default": "pending"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision",
+          "columns",
+          "suggested"
+        ],
+        "title": "TrialReview"
       },
       "ValidationError": {
         "properties": {

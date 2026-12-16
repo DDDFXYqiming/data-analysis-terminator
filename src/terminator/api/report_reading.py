@@ -19,6 +19,16 @@ from pydantic import BaseModel, Field
 from terminator.report_fragments import FragmentPlan, FragmentReview, candidates, project
 from terminator.report_materials import EvidenceTable, inspect_material, months
 from terminator.report_reading import read_report
+from terminator.report_reconciliation import (
+    TrialDecision,
+    TrialFields,
+    TrialInput,
+    TrialReview,
+    comparisons,
+    compute,
+    source_rate,
+    suggest,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -132,6 +142,8 @@ def review_router(directory: Path) -> APIRouter:
             draft TEXT PRIMARY KEY, plan TEXT NOT NULL)""")
         db.execute("""CREATE TABLE IF NOT EXISTS review_advice (
             draft TEXT,source INTEGER,record TEXT,PRIMARY KEY(draft,source))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS review_trials (
+            draft TEXT PRIMARY KEY, payload TEXT NOT NULL, inputs TEXT NOT NULL)""")
         return db
 
     def state(db, key):
@@ -508,6 +520,128 @@ def review_router(directory: Path) -> APIRouter:
             bump(db, key)
         logger.info("Historical advice review saved draft=%s block=%d action=%s", key, index, edit.action)
         return get_advice(key)
+
+    def trial_context(db, key):
+        if not db.execute("SELECT 1 FROM reviews WHERE id=?", (key,)).fetchone():
+            raise HTTPException(404, "核对草稿不存在")
+        cols = set()
+        for m in db.execute("SELECT tables FROM period_materials WHERE draft=?", (key,)):
+            for table in json.loads(m["tables"]):
+                cols.update(table["columns"])
+        months = [
+            m["month"]
+            for m in db.execute(
+                """
+          SELECT month FROM period_reports WHERE draft=? UNION SELECT month FROM period_materials WHERE draft=? ORDER BY month
+        """,
+                (key, key),
+            )
+        ]
+        inputs = {month: fingerprint(db, key, month) for month in months}
+        rev, _ = state(db, key)
+        return rev, sorted(cols), inputs
+
+    @router.get("/{key}/trial")
+    def get_trial(key: str) -> TrialReview:
+        with closing(connect()) as db:
+            db.execute("BEGIN")
+            revision, columns, inputs = trial_context(db, key)
+            row = db.execute("SELECT payload,inputs FROM review_trials WHERE draft=?", (key,)).fetchone()
+            saved = json.loads(row["payload"]) if row else {}
+            return TrialReview(
+                revision=revision,
+                columns=columns,
+                suggested=suggest(columns),
+                stale=bool(row and json.loads(row["inputs"]) != inputs),
+                **saved,
+            )
+
+    @router.post("/{key}/trial")
+    def run_trial(key: str, req: TrialInput) -> TrialReview:
+        if len({req.order, req.status, req.complaint}) != 3:
+            raise HTTPException(422, "请选择三列不同的订单号、状态和投诉标记")
+        if not req.cancelled.strip() or not req.flagged.strip():
+            raise HTTPException(422, "请填写取消和投诉对应的实际值")
+        with closing(connect()) as db:
+            db.execute("BEGIN")
+            revision, _, inputs = trial_context(db, key)
+            check_revision(revision, req.revision)
+            fields = TrialFields.model_validate(req.model_dump())
+            if not inputs or len(inputs) > 12:
+                raise HTTPException(422, "请先配对材料，一次最多试算 12 期")
+            results = []
+            for month in inputs:
+                original = db.execute(
+                    """SELECT r.name,r.blocks FROM period_reports p JOIN reviews r ON r.id=p.report
+                                       WHERE p.draft=? AND p.month=?""",
+                    (key, month),
+                ).fetchone()
+                data = db.execute(
+                    """SELECT m.name,m.original FROM period_materials p
+                                  JOIN materials m ON m.draft=p.draft AND m.digest=p.digest
+                                  WHERE p.draft=? AND p.month=? ORDER BY m.name,m.digest""",
+                    (key, month),
+                )
+                results.append(
+                    compute(
+                        month,
+                        original["name"] if original else "",
+                        source_rate(json.loads(original["blocks"])) if original else "",
+                        ((row["name"], row["original"]) for row in data),
+                        fields,
+                    )
+                )
+        comparisons(results)
+        payload = {
+            "fields": fields.model_dump(),
+            "periods": [r.model_dump() for r in results],
+            "decision": "pending",
+        }
+        with closing(connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            actual, _, actual_inputs = trial_context(db, key)
+            check_revision(actual, req.revision)
+            if inputs != actual_inputs:
+                raise HTTPException(409, "试算期间材料已更改，请重算")
+            db.execute(
+                """INSERT INTO review_trials VALUES (?,?,?) ON CONFLICT(draft) DO UPDATE
+                       SET payload=excluded.payload,inputs=excluded.inputs""",
+                (key, json.dumps(payload, ensure_ascii=False), json.dumps(inputs)),
+            )
+            bump(db, key)
+        logger.info(
+            "Historical trial calculated draft=%s periods=%d rows=%d",
+            key,
+            len(results),
+            sum(p.input_rows for p in results),
+        )
+        return get_trial(key)
+
+    @router.put("/{key}/trial")
+    def decide_trial(key: str, req: TrialDecision) -> TrialReview:
+        with closing(connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            rev, _, inputs = trial_context(db, key)
+            check_revision(rev, req.revision)
+            row = db.execute("SELECT payload,inputs FROM review_trials WHERE draft=?", (key,)).fetchone()
+            if not row:
+                raise HTTPException(422, "还没有试算结果")
+            if inputs != json.loads(row["inputs"]):
+                raise HTTPException(409, "原始材料或口径变化，请重算后再确认")
+            payload = json.loads(row["payload"])
+            if req.model in {"orders", "rows"} and (
+                not payload["periods"]
+                or not all(p.get(req.model) and p[req.model]["denominator"] for p in payload["periods"])
+            ):
+                raise HTTPException(422, "仍有期间无法核查，不能确认跨期口径")
+            payload["decision"] = req.model
+            db.execute(
+                "UPDATE review_trials SET payload=? WHERE draft=?",
+                (json.dumps(payload, ensure_ascii=False), key),
+            )
+            bump(db, key)
+        logger.info("Historical trial decision saved draft=%s choice=%s", key, req.model)
+        return get_trial(key)
 
     @router.put("/{key}/confirmed")
     def confirm(key: str, confirmed: list[int], if_match: str | None = Header(None)) -> ReportReview:

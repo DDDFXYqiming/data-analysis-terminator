@@ -235,3 +235,44 @@ def test_advice_is_separate_from_immutable_report_and_rules(api, tmp_path):
     assert api.get(f"{path}/{draft['id']}").json()["confirmed"] == []
     with sqlite3.connect(tmp_path / "reviews.sqlite3") as db:
         assert db.execute("SELECT original FROM reviews WHERE id=?", (draft["id"],)).fetchone()[0] == raw
+
+
+def test_historical_trial_uses_actual_rows_and_reports_missing_fields(api):
+    endpoint = "/api/report-reviews"
+    raw = "# 2026-06\n\n投诉率 50.00%".encode()
+    key = api.post(endpoint, files={"report": ("June.md", raw)}).json()["id"]
+    url = f"{endpoint}/{key}"
+    assert api.put(url + "/periods", json={"month": "2026-06", "key": key}).status_code == 200
+    data = b"order_id,order_date,status,complaint\n1,2026-06-01,ok,yes\n1,2026-06-01,ok,yes\n2,2026-06-01,ok,no\n3,2026-06-01,cancelled,no\n"
+    assert (
+        api.post(
+            url + "/materials", files={"material": ("June.csv", data)}, data={"month": "2026-06"}
+        ).status_code
+        == 200
+    )
+    boot = api.get(url + "/trial").json()
+    fields = {
+        "revision": boot["revision"],
+        "order": "order_id",
+        "status": "status",
+        "complaint": "complaint",
+        "cancelled": "cancelled",
+        "flagged": "yes",
+    }
+    wrong = api.post(url + "/trial", json={**fields, "order": "absent"}).json()
+    assert wrong["periods"][0]["issues"] and wrong["periods"][0]["orders"] is None
+    assert api.put(url + "/trial", json={"revision": wrong["revision"], "model": "orders"}).status_code == 422
+    correct = api.post(url + "/trial", json={**fields, "revision": wrong["revision"]}).json()
+    p = correct["periods"][0]
+    assert p["duplicate_valid_rows"] == 1 and p["cancelled_rows"] == 1
+    assert p["orders"]["rate"] == "50.00" and p["orders"]["matches_source"] is True
+    assert p["rows"]["rate"] == "66.67" and p["rows"]["matches_source"] is False
+    assert correct["decision"] == "pending"
+    assert (
+        api.put(url + "/trial", json={"revision": correct["revision"], "model": "orders"}).json()["decision"]
+        == "orders"
+    )
+    api.put(url + "/periods", json={"month": "2026-06", "key": key, "scope": "some narrower scope"})
+    after = api.get(url + "/trial").json()
+    assert after["stale"]
+    assert api.put(url + "/trial", json={"revision": after["revision"], "model": "rows"}).status_code == 409
