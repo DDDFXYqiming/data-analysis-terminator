@@ -49,7 +49,7 @@ function targets(rows:Row[],data:Row,cfg:Row):Grid {
     const a=row.actual,b=row.target,valid=numeric(a)&&numeric(b);
     const gap=row[total?"total_gap":"gap"],rate=row[total?"total_rate":"rate"];
     const status=!numeric(a)&&!numeric(b)?"缺实际与目标":!numeric(a)?"缺实际":!numeric(b)?"缺目标":
-      !b?"零目标":gap?"未达":upper||a===b?"达标":"超额";
+      !numeric(gap)?"缺少缺口":!b?(gap?"零目标·未达":"零目标·达标"):gap?"未达":upper||a===b?"达标":"超额";
     return [name,display(a),display(b),valid?display(a-b,true):"—",
       upper?"不适用":valid&&numeric(rate)&&b?display(rate*100,false,"%"):"不可算",
       valid?display(gap):"—",status,row.unit||cfg.unit];
@@ -60,7 +60,7 @@ function targets(rows:Row[],data:Row,cfg:Row):Grid {
     const units=new Set(data.rows.filter(isRow).map(r=>r.unit).filter(Boolean));
     const unit=units.size===1?[...units][0]:cfg.unit;
     summary.add(cells.length);
-    cells.push(numeric(t.total_gap)&&units.size<=1 ? line("总计（完整配对组）",{...t,unit},true)
+    cells.push(numeric(t.total_gap)&&units.size<=1&&!data.unit_conflict ? line("总计（完整配对组）",{...t,unit},true)
       : ["总计",null,null,null,null,null,t.total_gap_status||"无可比合计",null]);
     if(numeric(t.per_group_gap)&&t.complete&&units.size<=1&&!data.unit_conflict){
       summary.add(cells.length);

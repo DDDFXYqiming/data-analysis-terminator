@@ -58,7 +58,7 @@ def period(rows, options):
 
 
 def targets(rows, data, options):
-    if data.get("direction") not in ("upper", "lower") or not isinstance(data.get("totals"), dict):
+    if data.get("direction") not in ("upper", "lower") or not isinstance(data.get("totals"), dict) or not isinstance(data.get("rows"), list):
         raise ValueError("目标对照需要目标达成结果及方向")
     if data.get("duplicate_keys"):
         raise ValueError("同一分组重复，无法核对目标，请先去重")
@@ -72,7 +72,8 @@ def targets(rows, data, options):
         rate = row.get("total_rate" if total else "rate")
         status = ("缺实际与目标" if not number(a) and not number(b) else
                   "缺实际" if not number(a) else "缺目标" if not number(b) else
-                  "零目标" if not b else "未达" if gap else "达标" if upper or a == b else "超额")
+                  "缺少缺口" if not number(gap) else
+                  ("零目标·未达" if gap else "零目标·达标") if not b else "未达" if gap else "达标" if upper or a == b else "超额")
         return [name, display(a), display(b), display(a-b, signed=True) if valid else "—",
                 "不适用" if upper else display(rate*100, suffix="%") if valid and number(rate) and b else "不可算",
                 display(gap) if valid else "—", status, row.get("unit") or options.get("unit")]
@@ -81,7 +82,7 @@ def targets(rows, data, options):
     if result and options.get("total", True):
         units = {r.get("unit") for r in data["rows"] if r.get("unit")}
         unit = next(iter(units)) if len(units) == 1 else options.get("unit")
-        if number(t.get("total_gap")) and len(units) <= 1:
+        if number(t.get("total_gap")) and len(units) <= 1 and not data.get("unit_conflict"):
             result.append(cells("总计（完整配对组）", dict(t, unit=unit), True))
         else:
             result.append(["总计", None, None, None, None, None, t.get("total_gap_status") or "无可比合计", None])

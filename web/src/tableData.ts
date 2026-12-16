@@ -90,5 +90,5 @@ export function tableData({ data, config }: Block) {
   const pinned = new Set([...original.map(column => column.key), ...(Array.isArray(known) ? known : [])]);
   const columns = auto ? inferred : data?.pivotSeries ? [...original, ...inferred.filter(column => !pinned.has(column.key))] : original;
   const ranking = columns.map(sparkColumn).find(rule => rule?.order === "latest_desc") ?? undefined;
-  return { rowOptions, rowsKey, originalRows: rows, filteredRows: effective, rows: sortSparks(effective, ranking), columns, fields, auto, invalidFilter: filtered && !matches };
+  return { rowOptions, rowsKey, originalRows: rows, filteredRows: filtered ? effective : rows, rows: sortSparks(effective, ranking), columns, fields, auto, invalidFilter: filtered && !matches };
 }
