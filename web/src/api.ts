@@ -1064,3 +1064,18 @@ export async function chatWithAIStream(
     handlers.onError?.(`读取回复失败：${String((e as Error).message || e)}`);
   }
 }
+
+type LinkedDataset = {label:string;datasetId:string;fields:Record<string,string>;rowCount:number;version:number;createdAt:string|null};
+export type LinkedSources={primary:LinkedDataset;auxiliary:LinkedDataset};
+export type LinkFileAudit={summary:Record<string,unknown>;samples:Record<string,unknown>[];note:string};
+export const fetchLinkedSources=(name:string)=>jsonFetch<LinkedSources>("/api/profiles/"+encodeURIComponent(name)+"/linked-sources");
+export function auditLinkedFile(name:string,file:File,candidate:string) {
+  const form=new FormData();form.set("file",file);form.set("candidate",candidate);
+  return jsonFetch<LinkFileAudit>("/api/profiles/"+encodeURIComponent(name)+"/linked-sources/audit-file",
+    {method:"POST",headers:{},body:form});
+}
+export function saveLinkedDictionary(name:string,file:File,version:number) {
+  const form=new FormData();form.set("file",file);form.set("expected_version",String(version));
+  return jsonFetch<LinkedSources>("/api/profiles/"+encodeURIComponent(name)+"/linked-sources/auxiliary",
+    {method:"POST",headers:{},body:form});
+}

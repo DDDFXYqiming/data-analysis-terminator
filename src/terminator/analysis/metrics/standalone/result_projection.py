@@ -5,7 +5,7 @@ from math import isfinite
 
 from ..result_contract import describe, names
 
-ROW_SETS = frozenset({"rows","items","buckets","points","detail_rows","summary_rows","series_rows","groupRows","branchRows"})
+ROW_SETS = frozenset({"rows","items","buckets","points","detail_rows","summary_rows","series_rows","groupRows","branchRows","auditRows"})
 
 
 class Module:
@@ -37,7 +37,7 @@ def project(source,row_set,label,measure,key_name="key",value_name="value"):
     if any(not isinstance(k,str) or not k.strip() or len(k)>160 for k in (label,measure)) or label==measure:
         raise ValueError("请选择不同的标签列和数值列")
     rows=source.get(row_set)
-    partial=bool(source.get("approximate") or source.get("truncated") or source.get("rows_omitted") or source.get("complete") is False)
+    partial=bool(source.get("approximate") or source.get("truncated") or source.get("rows_omitted") or source.get("complete") is False or row_set in (source.get("truncatedRowSets") or ()))
     def fail(message):
         return dict(rows=[],status="incompatible",reason=message,complete=False,source_row_set=row_set)
     if source.get("_error") or source.get("errors") or source.get("status") == "incompatible":

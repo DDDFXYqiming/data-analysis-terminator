@@ -172,8 +172,6 @@ def _append(conn, records, schema: dict[str, str], identity: list[str]) -> tuple
 def import_local(
     profile: Path, data: dict[str, Any], source: Path, *, replace: bool, expected: int | None = None,
 ) -> dict[str, Any]:
-    start = time.monotonic()
-    root = directory(profile, data)
     if data.get("adapter") != "field_pool":
         raise ValueError("本地分析需要字段池，请先从文件提取字段")
     adapter = get_data_adapter(profile=data)
@@ -186,6 +184,22 @@ def import_local(
     if any(kind not in SQL_TYPES for kind in schema.values()):
         raise ValueError("数据集中有不支持的列类型")
     identity = data.get("identity_fields") or []
+
+    def load():
+        total, rows = adapter.load(source)
+        return total, map(derived.apply, rows) if derived.rules else rows
+
+    return publish_rows(profile, data, schema, load, identity=identity, replace=replace, expected=expected)
+
+
+def publish_rows(profile: Path, data: dict[str, Any], schema: dict[str, str], load, *,
+                 identity=None, replace: bool, expected: int | None = None) -> dict[str, Any]:
+    """Publish a validated record stream as a separate immutable version."""
+    start = time.monotonic()
+    root = directory(profile, data)
+    identity = identity if identity is not None else []
+    if not schema or any(kind not in SQL_TYPES for kind in schema.values()):
+        raise ValueError("数据集中有不支持的列类型")
     if not isinstance(identity, list) or any(not isinstance(k, str) or k not in schema for k in identity):
         raise ValueError("行标识只能使用当前数据集字段")
     identity_text = json.dumps(identity)
@@ -208,12 +222,12 @@ def import_local(
             mode = "replace" if replace and prev else "append" if prev else "initial"
             if mode == "append":
                 shutil.copyfile(prev.path, pending)
-            total, rows = adapter.load(source)
+            total, rows = load()
             with closing(connect(pending, read_only=False)) as conn:
                 if mode != "append":
                     ddl = ", ".join(f"c{i} {SQL_TYPES[kind]}" for i, kind in enumerate(schema.values()))
                     conn.execute(f"CREATE TABLE records ({ddl})")
-                imported, digest = _append(conn, map(derived.apply, rows) if derived.rules else rows, schema, identity)
+                imported, digest = _append(conn, rows, schema, identity)
                 row_count = conn.execute("SELECT count(*) FROM records").fetchone()[0]
                 expected_rows = imported + (prev.rows if mode == "append" else 0)
                 if row_count != expected_rows or imported != total:

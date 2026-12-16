@@ -13,6 +13,21 @@ from terminator.data.dataset import Snapshot, connect
 _OPERATORS = {"eq": "=", "ne": "<>", "gt": ">", "gte": ">=", "lt": "<", "lte": "<="}
 
 
+def scoped_filters(query: Query, names: dict[str, str]) -> tuple[list[str], list]:
+    params = []
+    filters = []
+    for pred in query.where:
+        field = names[pred.field]
+        if pred.op in {"is_null", "not_null"}:
+            filters.append(f"{field} IS {'NOT ' if pred.op == 'not_null' else ''}NULL")
+        elif pred.op == "in":
+            filters.append(f"{field} IN ({','.join('?' for _ in pred.values)})")
+        else:
+            filters.append(f"{field} {_OPERATORS[pred.op]} ?")
+        params.extend(pred.values)
+    return filters, params
+
+
 def _statement(query: Query, snap: Snapshot) -> tuple[str, list]:
     names = {name: f"c{idx}" for idx, name in enumerate(snap.schema)}
     for field in query.fields:
@@ -39,16 +54,8 @@ def _statement(query: Query, snap: Snapshot) -> tuple[str, list]:
             select.append(f"count({field})")
         else:
             select.extend((f"sum({field})", f"count({field})"))
-    filters = []
-    for pred in query.where:
-        field = names[pred.field]
-        if pred.op in {"is_null", "not_null"}:
-            filters.append(f"{field} IS {'NOT ' if pred.op == 'not_null' else ''}NULL")
-        elif pred.op == "in":
-            filters.append(f"{field} IN ({','.join('?' for _ in pred.values)})")
-        else:
-            filters.append(f"{field} {_OPERATORS[pred.op]} ?")
-        params.extend(pred.values)
+    filters, bindings = scoped_filters(query, names)
+    params.extend(bindings)
     sql = f"SELECT {', '.join(select)} FROM records"
     if filters:
         sql += " WHERE " + " AND ".join(filters)

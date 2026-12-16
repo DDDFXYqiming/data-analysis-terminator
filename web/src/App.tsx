@@ -87,6 +87,7 @@ import FirstReport from "./components/FirstReport";
 import ReportsHome, { recordVisit } from "./components/ReportsHome";
 import NewProfileModal from "./components/NewProfileModal";
 import ImportDataModal from "./components/ImportDataModal";
+import { LinkedSourcesModal } from "./components/LinkedSourcesModal";
 import BlockPicker from "./components/BlockPicker";
 import MetricCreator from "./components/MetricCreator";
 import Outline from "./components/Outline";
@@ -525,6 +526,7 @@ function App() {
     switchProfile(name);
     route(name);
   };
+  const [linkedSourcesOpen,setLinkedSourcesOpen]=useState(false);
   const [newProfileOpen, setNewProfileOpen] = useState(false);
   const openCreatedProfile = (name: string) => {
     const open = () => {
@@ -1237,6 +1239,7 @@ function App() {
                     icon: <CloudUploadOutlined />,
                     disabled: !profile || editingBusy || refreshing || loading || fieldDraft.dirty,
                     onClick: () => setImportOpen(true) },
+                  ...(source.dataset ? [{key:"linked",label:"数据源与辅助字典",onClick:()=>setLinkedSourcesOpen(true)}] : []),
                   { key: "refresh", label: dataAction,
                     icon: <ReloadOutlined />, title: "只更新画布数据，不生成报告文件",
                     disabled: !bodyView || !profile || loading || refreshing || editingBusy || regrouping || !refreshPreview,
@@ -2005,6 +2008,8 @@ function App() {
           onCreated={handleProfileCreated}
         />
       )}
+      {linkedSourcesOpen && profile && <LinkedSourcesModal key={profile} profile={profile}
+        onClose={()=>setLinkedSourcesOpen(false)} onImported={()=>{invalidateRealPreview();setImportVersion(v=>v+1)}} />}
       {importOpen && profile && (
         <ImportDataModal
           profile={profile}

@@ -4,7 +4,7 @@ from typing import Any
 
 from terminator.config.schema import MetricDefinition
 
-DERIVED = frozenset({"period_decomposition", "target_attainment", "direct_standardization", "region_flags", "result_projection", "rank_movement", "metric_formula"})
+DERIVED = frozenset({"period_decomposition", "target_attainment", "direct_standardization", "region_flags", "result_projection", "rank_movement", "metric_formula", "source_key_audit", "lookup_reconcile"})
 
 
 def _require_shape(result: dict, dimensions: list[str], measures: dict[str, set[str]]) -> None:

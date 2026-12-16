@@ -294,6 +294,8 @@ export const PURPOSE_ALIASES: Record<string, string> = {
   rank_correlation: "Spearman 秩相关",
   within_group_rank: "按组排名",
   pivot_matrix: "行列透视与汇总",
+  source_key_audit: "检查候选主键",
+  lookup_reconcile: "关联辅助字典与对账",
   scope_share: "按范围计算占比",
   metric_formula: "已保存指标四则公式",
   row_formula: "逐行派生数值",
@@ -412,7 +414,8 @@ export function formModule(schema: ModuleSchema) {
 }
 
 export function sourceRestriction(schema: ModuleSchema, local: boolean) {
-  if (!local || schema.execution === "portable" || ["result_projection", "rank_movement", "metric_formula"].includes(schema.name)) return "";
+  if (!local && ["source_key_audit","lookup_reconcile"].includes(schema.name)) return "只支持本地 DuckDB 数据源";
+  if (!local || schema.execution === "portable" || ["result_projection", "rank_movement", "metric_formula", "source_key_audit", "lookup_reconcile"].includes(schema.name)) return "";
   return schema.execution === "derived" ? "本地文件需先绑定完整的上游结果" : "需要 Elasticsearch，当前方案使用本地文件";
 }
 
