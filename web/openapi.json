@@ -8682,6 +8682,14 @@
             "type": "object",
             "maxProperties": 16,
             "title": "Display"
+          },
+          "references": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "maxProperties": 16,
+            "title": "References"
           }
         },
         "additionalProperties": false,

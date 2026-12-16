@@ -1996,15 +1996,29 @@ export interface components {
             /** Scope */
             scope: string[];
             /** Blocks */
-            blocks?: { [key: string]: string[] };
+            blocks?: {
+                [key: string]: string[];
+            };
             /** Tone */
-            tone?: { [key: string]: string };
+            tone?: {
+                [key: string]: string;
+            };
             /** Formats */
-            formats?: { [key: string]: string[] };
+            formats?: {
+                [key: string]: string[];
+            };
             /** Names */
-            names?: { [key: string]: string };
+            names?: {
+                [key: string]: string;
+            };
             /** Display */
-            display?: { [key: string]: string };
+            display?: {
+                [key: string]: string;
+            };
+            /** References */
+            references?: {
+                [key: string]: string;
+            };
         };
         /**
          * ChapterModel

@@ -5,6 +5,7 @@ import hashlib
 from io import BytesIO
 from copy import deepcopy
 import json
+from math import isfinite
 import re
 import time
 
@@ -29,6 +30,8 @@ from terminator.analysis.portable.query import bind
 from terminator.api.batch_naming import names
 from terminator.api.batch_jobs import Busy, Runner, dump, lease, reconcile
 from terminator.api.batch_receipt import signature, basis
+from terminator.api.batch_reference import (MIN_ROWS, approved_options, compare_policy, publication_stamp,
+                                            reference_catalog, safe_rows)
 from terminator.config.profile import read_profile
 from terminator.data import dataset
 from terminator.data.source import local
@@ -56,6 +59,7 @@ class Selection(BaseModel):
     formats: dict[str,list[str]] = Field(default_factory=dict,max_length=16)
     names: dict[str,str] = Field(default_factory=dict,max_length=16)
     display: dict[str,str] = Field(default_factory=dict,max_length=16)
+    references: dict[str,str] = Field(default_factory=dict,max_length=16)
 
 
 class Confirmation(BaseModel):
@@ -207,7 +211,9 @@ def config(cfg):
             # A summary may never emit grouped/detail records or fields.
             if (b.get("type")=="summary" and spec.dimensions) or (r.get("summary_only") and (b.get("detail") or spec.dimensions)):
                 raise ValueError(f"{rid} / {bid} 不可向简报角色暴露分组或明细")
-    return dict(org=org,roles=roles,allowed=set(authorized),region=region_field,store=store_field,metrics=metrics)
+    references=reference_catalog(opts.get("references",[]),org,metrics)
+    return dict(org=org,roles=roles,allowed=set(authorized),region=region_field,store=store_field,metrics=metrics,
+                references=references)
 
 
 def _lineage(org,mid):
@@ -270,7 +276,7 @@ def build(cfg, plan, snapshot, picks, start=None,end=None):
     role_ids=list(dict.fromkeys(picks.roles)); scope=set(picks.scope)
     if any(r not in plan["roles"] for r in role_ids) or not scope <= plan["allowed"]:
         raise ValueError("接收对象或角色已失效或无权生成，请重新选择")
-    if any(set(p)-set(role_ids) for p in (picks.blocks,picks.tone,picks.formats,picks.names,picks.display)):
+    if any(set(p)-set(role_ids) for p in (picks.blocks,picks.tone,picks.formats,picks.names,picks.display,picks.references)):
         raise ValueError("只能修改已选角色的内容与文风")
     total=sum(bool(scope.intersection(_lineage(plan["org"],oid))) for rid in role_ids for oid in plan["roles"][rid]["permitted"])
     if total>MAX_OUTPUTS:
@@ -347,6 +353,8 @@ def build(cfg, plan, snapshot, picks, start=None,end=None):
                                 numberFormats=[measures.get(key) for key,_ in columns], values=[row[spec.measures[0].key] for row in value["items"]] if b.get("type")=="chart" else []))
                         except ValueError as exc:
                             entry["problems"].append(f"{b['label']}：{exc}")
+                    if rid_ref:=picks.references.get(entry["roleId"]):
+                        attach_reference(cfg,plan,entry,rid_ref,ctx,locked)
         except ValueError as exc:
             for entry,_,_ in versions:
                 entry["problems"].append(str(exc))
@@ -354,6 +362,43 @@ def build(cfg, plan, snapshot, picks, start=None,end=None):
     receipts.sort(key=lambda entry:ranked[entry["id"]])
     names(receipts,_month(cfg),picks.names)
     return receipts
+
+
+def attach_reference(cfg,plan,entry,ref_id,ctx,snapshot):
+    if ctx.get("start_date") or ctx.get("end_date"):
+        entry["comparisonNote"]="本次额外时间筛选与固定总部参照不可比"
+        return
+    ref,reason=compare_policy(cfg,plan,entry,ref_id,snapshot.version)
+    if ref is None:
+        entry["comparisonNote"]=reason
+        return
+    metric=_spec(plan["metrics"][ref.metric])
+    measure=metric.measures[0]
+    # The only additional query runs inside the already authorized regional view.
+    sample_key="reference_sample_count" if measure.key!="reference_sample_count" else "reference_nonnull_count"
+    measured=metric.model_copy(update={"measures":[measure,Measure(key=sample_key,field=ref.field,op="count")]})
+    try:
+        res=execute(bind(measured,ctx),"batch_reference_local",snapshot)["items"]
+        value=res[0][measure.key] if res else None
+    except (ValueError,RuntimeError):
+        entry["comparisonNote"]="本区同口径数据暂无法核实"
+        return
+    if not res or res[0][sample_key]<MIN_ROWS or type(value) not in (float,int) or not isfinite(value) or not 0<=value<=100:
+        entry["comparisonNote"]="本区有效样本不足或比例无效，不提供对标"
+        return
+    entry["comparison"]={"company":f"{ref.value:.{ref.precision}f}%","local":f"{value:.{ref.precision}f}%","period":ref.period,
+                         "companyValue":ref.value,"localValue":value,"precision":ref.precision}
+    entry["referenceGrant"]={"id":ref.id,"seal":publication_stamp(ref)}
+    logger.info("batch reference matched metric=%s receiver=%s period=%s version=%d",
+                ref.metric,entry["objectId"],ref.period,snapshot.version)
+
+
+def access_proof(e):
+    proof={k:e[k] for k in ("id","roleId","objectId","formats")}
+    proof["blocks"]=[{"id":b["id"]} for b in e["blocks"]]
+    if e.get("referenceGrant"):
+        proof["referenceGrant"]=e["referenceGrant"]
+    return proof
 
 
 def _caption(entry, period, version):
@@ -390,6 +435,12 @@ def _render_html(entry,period,version,path):
         h.append('<table><thead><tr>'+"".join(f"<th>{_cell(c)}</th>" for c in b["headers"])+"</tr></thead><tbody>")
         h.extend("<tr>"+"".join(f"<td>{_cell(c)}</td>" for c in row)+"</tr>" for row in b["rows"])
         h.append("</tbody></table></section>")
+    if comparison:=entry.get("comparison"):
+        h.append('<section aria-label="授权对标"><h2>授权对标</h2><table><tbody>')
+        h.extend("<tr><th>"+_cell(label)+"</th><td>"+_cell(value)+"</td></tr>" for label,value in safe_rows(comparison))
+        h.append("</tbody></table></section>")
+    elif note:=entry.get("comparisonNote"):
+        h.append("<p>对标未使用："+_cell(note)+"</p>")
     style="body{max-width:900px;margin:32px auto;padding:0 20px;font:16px system-ui;color:#192b43}th,td{padding:8px 12px;border:1px solid #d8e0eb}table{border-collapse:collapse}section{margin:20px 0}p{color:#43566e}"
     path.write_text('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>'+_cell(entry["role"])+'</title><style>'+style+
                     '</style><body>'+"".join(h)+"</body></html>",encoding="utf-8")
@@ -411,15 +462,21 @@ def _render_docx(entry,period,version,path):
         for row in b["rows"]:
             for c,v in zip(table.add_row().cells,row,strict=True):
                 c.text=v
+    if comparison:=entry.get("comparison"):
+        d.add_heading("授权对标",1)
+        for label,value in safe_rows(comparison):
+            d.add_paragraph(f"{label}：{value}")
+    elif note:=entry.get("comparisonNote"):
+        d.add_paragraph("对标未使用："+note)
     d.save(path)
 
 
 def _render_xlsx(entry,period,version,path):
     from openpyxl import Workbook
     workbook=Workbook()
-    meta=workbook.active
-    meta.title="交付范围"
-    meta.append([entry["role"],_caption(entry,period,version)])
+    cover_sheet=workbook.active
+    cover_sheet.title="交付范围"
+    cover_sheet.append([entry["role"],_caption(entry,period,version)])
     for i,b in enumerate(entry["blocks"],1):
         sheet=workbook.create_sheet(f"内容-{i}")
         sheet.append([b["label"]])
@@ -431,7 +488,17 @@ def _render_xlsx(entry,period,version,path):
                 if meta:
                     places=meta["precision"]
                     sheet.cell(sheet.max_row,col).number_format="0"+("."+"0"*places if places else "")+("%" if meta.get("unit")=="%" else "")
-        # Organization and category text never become spreadsheet formulas.
+    if comparison:=entry.get("comparison"):
+        summary=workbook.create_sheet("授权对标")
+        for label,value in safe_rows(comparison):
+            summary.append([label,value])
+        for index,field in ((1,"localValue"),(2,"companyValue")):
+            cell=summary.cell(index,2,comparison[field]/100)
+            digits=comparison["precision"]
+            cell.number_format="0"+("."+"0"*digits if digits else "")+"%"
+    elif note:=entry.get("comparisonNote"):
+        cover_sheet.append(["对标未使用",note])
+    # Organization and category text never become spreadsheet formulas.
     for sheet in workbook:
         for row in sheet:
             for c in row:
@@ -445,6 +512,9 @@ def _plan_view(entries):
     public=[dict(e,blocks=[dict(b,rows=b["rows"][:PREVIEW_ROWS],values=b["values"][:PREVIEW_ROWS],rowCount=len(b["rows"]))
                            for b in e["blocks"]]) for e in entries]
     for entry in public:
+        entry.pop("referenceGrant",None)
+        if comparison:=entry.get("comparison"):
+            entry["comparison"]={k:comparison[k] for k in ("company","local","period")}
         for block in entry["blocks"]:
             block.pop("rawRows",None)
             block.pop("numberFormats",None)
@@ -513,7 +583,7 @@ def batch_router(profiles: Path, output: Path):
                     recipients=[dict(id=oid,label=r["label"],kind=r["kind"],parent=defined["org"].get(r.get("parent"),{}).get("label"))
                                 for oid,r in defined["org"].items() if oid in defined["allowed"]],
                     roles=[dict(id=rid,label=r["label"],formats=r["formats"],kind=r["kind"],
-                                blocks=[dict(id=bid,label=b["label"],kind=b.get("type","table")) for bid,b in r["blocks"].items()])
+                                references=approved_options(defined,rid),blocks=[dict(id=bid,label=b["label"],kind=b.get("type","table")) for bid,b in r["blocks"].items()])
                            for rid,r in defined["roles"].items() if r["permitted"]])
 
     @router.post("/{name}/review")
@@ -578,8 +648,7 @@ def batch_router(profiles: Path, output: Path):
             return Response(rendered.read_bytes(),media_type=FORMAT[kind],headers=headers)
 
     def async_manifest(batch,draft):
-        access={e["id"]:{k:e[k] for k in ("id","roleId","objectId","formats")} |
-                {"blocks":[{"id":b["id"]} for b in e["blocks"]]} for e in draft.plan}
+        access={e["id"]:access_proof(e) for e in draft.plan}
         entries=[{k:e[k] for k in ("id","role","recipient","objectId","rows","coverage")} |
                   {"formats":[{"format":fmt["format"],"status":"queued","attempts":0} for fmt in e["fileNames"]]}
                   for e in draft.plan]
@@ -744,9 +813,7 @@ def batch_router(profiles: Path, output: Path):
                         row.update(status="revoked",reason="授权已变化，本项未提供文件")
                 if not files:
                     raise HTTPException(409,"生成时授权已变更，没有可交付文件")
-            access={e["id"]:{"id":e["id"],"roleId":e["roleId"],"objectId":e["objectId"],"formats":e["formats"],
-                             "blocks":[{"id":b["id"]} for b in e["blocks"]]}
-                    for e in draft.plan if e["id"] not in revoked}
+            access={e["id"]:access_proof(e) for e in draft.plan if e["id"] not in revoked}
             manifest=dict(batch=body.token,version=active.version,period=draft.period,basis=draft.basis,
                           createdAt=datetime.now(timezone.utc).isoformat(),selection=draft.selection.model_dump(),
                           entries=lines,files=files,access=access,authorized=draft.authorized,stamp=draft.config)

@@ -4,6 +4,8 @@ from __future__ import annotations
 import hashlib
 import json
 
+from terminator.api.batch_reference import compare_policy, publication_stamp
+
 
 def signature(cfg, plan, entry, lineage, scope):
     """Stable description of the access boundary, not the current calculated result."""
@@ -36,6 +38,11 @@ def signature(cfg, plan, entry, lineage, scope):
     data=dict(dataset=d.get("dataset_id"),filters=d.get("row_filters",[]),region=plan["region"],store=plan["store"],
               objects=[(mid,org[mid]["kind"],org[mid].get("value")) for mid in sorted(lineage(org,receiver))],
               branch=[(org[r]["value"],key) for r,key in stores],summary=role.get("summary_only",False),blocks=blocks)
+    if proof:=entry.get("referenceGrant"):
+        current,_=compare_policy(cfg,plan,entry,proof["id"])
+        if current is None or publication_stamp(current)!=proof["seal"]:
+            return None
+        data["referenceGrant"]=proof
     return hashlib.sha256(json.dumps(data,sort_keys=True,ensure_ascii=False,default=str).encode()).hexdigest()
 
 

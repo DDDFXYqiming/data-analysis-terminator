@@ -198,3 +198,23 @@ recipients:
 批量任务：`POST /api/batch-reports/{name}/confirm` 的 `background: true` 在锁定原数据与规则后返回批次 ID，后台逐格式生成；旧同步调用兼容。用 `GET /api/batch-reports/{name}/{batch}/progress?q=…&status=…&offset=…&limit=…` 查看任务、分类汇总和最多 50 条分项，不打包正文。每个批次有独立可恢复的清单；刷新不会启动新批。服务中断后恢复读取会将未完成的分项明确标为中断，避免假报成功。
 
 向 `POST /api/batch-reports/{name}/{batch}/retry` 传空对象可重试获准的失败项，或传 `entry` 与可选 `format` 指定分项。任务只读原批渲染输入、重新检查当前权限，同批同时只能跑一个任务；成功文件和生成时间不变。原批输入丢失时必须新建。批次上限 384 份并保留 50,000 行上限，工作进程同时生成一批、最多接纳 4 批（含执行中的批）。
+
+**区域授权对标**：批量方案的 `batch_delivery.references` 可登记由数据负责人审批、独立发布的总部百分比均值。它不是本区重算外区数据的入口。示例：
+
+```yaml
+references:
+  - id: january-company
+    metric: complaint_rate
+    period: '202601'
+    version: 1
+    field: complaint_pct
+    month_field: order_month
+    value: 2.31
+    precision: 2
+    outside_samples:
+      east: [2260, 1810]
+```
+
+其中 `version` 是交付所用本地数据版本，`outside_samples` 是发布方审核后按获准区域登记的域外各店有效样本数，不附门店身份。一个指标只允许一个固定全公司汇总，重复发布、窄样本（至少两家域外门店，每家至少 20 个有效值）、额外组合筛选、非同字段/期间/版本都不提供对标；本区至少有 20 个同口径有效值。初版仅支持单一无额外筛选的百分比均值，最多两位小数。不得用未经审批的数值或样本声明代替正式发布，应用不会读取域外明细反向验证声明。下载与 ZIP 均按现行许可重查；期间或参照授权变更后不能重新获取含旧参照的成品，仍可生成不含对标的本区报告。
+
+`POST /api/batch-reports/{name}/review` 中的 `references` 是按角色 ID 指定参照 ID 的字典，默认空；工作区只列出可能获准的角色选项，最终逐个区域验授权。确认后按同一份结果渲染 HTML、DOCX、XLSX，仅输出本区均值、参考值、期间及口径，不输出外区样本、计数、链接或隐藏数据。

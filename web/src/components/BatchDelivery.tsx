@@ -5,19 +5,19 @@ import BatchProgress from "./BatchProgress";
 
 const DocxArtifact=lazy(()=>import("./DocxArtifact"));
 
-type Role = { id: string; label: string; kind: string; formats: string[];
+type Role = { id: string; label: string; kind: string; formats: string[]; references?:{id:string;label:string}[];
   blocks: {id:string; label:string; kind:string}[] };
 type Recipient = { id:string; label:string; kind:string; parent?:string };
 type Options = { title:string; period:string; ready:boolean; version?:number; reason?:string; roles:Role[]; recipients:Recipient[] };
 type Item = { id:string; role:string; recipient:string; recipientPath:string[]; formats:string[]; coverage:number; rows:number;
-  problems:string[]; fileNames?:{name:string;format:string}[]; blocks:{ id:string; label:string; kind:string; headers:string[]; rows:string[][]; rowCount?:number; values:number[] }[] };
+  problems:string[]; comparison?:{company:string;local:string;period:string}; comparisonNote?:string; fileNames?:{name:string;format:string}[]; blocks:{ id:string; label:string; kind:string; headers:string[]; rows:string[][]; rowCount?:number; values:number[] }[] };
 type Review = { entries: Item[]; count:number; recipientCount:number; fileCount:number; blockers:number; message?:string; token?:string; version?:number; period?:string;
   basis?:Record<string,{field:string;op:string;value?:unknown}[]> };
 type Filed = {name:string;format:string;recipient:string;role:string;available?:boolean};
 type Result = { batch:string; version:number; period:string; phase?:"running"|"settled"; createdAt?:string; limited?:boolean; selection?:Picks; basis?:Review["basis"]; entries:{id:string;status:string;recipient?:string;role?:string;reason?:string}[]; files:Filed[] };
 type HistoryRow = {batch:string;period:string;phase?:string;version:number;createdAt:string;count:number;files:number;limited:boolean};
 type PackagePlan = { token:string; label:string; count:number; files:string[]; excluded:{id:string;label:string;format?:string;reason:string}[]; tooLarge:boolean };
-type Picks = { roles:string[]; scope:string[]; blocks:Record<string,string[]>; tone:Record<string,string>; formats:Record<string,string[]>; names:Record<string,string>; display:Record<string,string> };
+type Picks = { roles:string[]; scope:string[]; blocks:Record<string,string[]>; tone:Record<string,string>; formats:Record<string,string[]>; names:Record<string,string>; display:Record<string,string>; references?:Record<string,string> };
 
 async function query<T>(url: string, method = "GET", body?: unknown): Promise<T> {
   const r=await fetch(url,{method,headers:{"Content-Type":"application/json"},...(body ? {body:JSON.stringify(body)} : {})});
@@ -39,7 +39,7 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
   const path="/api/batch-reports/"+encodeURIComponent(profile);
   const [options,setOptions]=useState<Options>();
   const [error,setError]=useState("");
-  const [choices,setChoices]=useState<Picks>({roles:[],scope:[],blocks:{},tone:{},formats:{},names:{},display:{}});
+  const [choices,setChoices]=useState<Picks>({roles:[],scope:[],blocks:{},tone:{},formats:{},names:{},display:{},references:{}});
   const [review,setReview]=useState<{key:string;data:Review}>();
   const [result,setResult]=useState<Result>();
   const [at,setAt]=useState("");
@@ -147,7 +147,7 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
     query<Options>(path).then(value=>{if(!live)return;
       setOptions(value);
       const roots=value.recipients.filter(r=>r.kind==="headquarters");
-      setChoices({roles:value.roles.map(r=>r.id),scope:(roots.length?roots:value.recipients).map(r=>r.id),blocks:{},tone:{},formats:{},names:{},display:{}});
+      setChoices({roles:value.roles.map(r=>r.id),scope:(roots.length?roots:value.recipients).map(r=>r.id),blocks:{},tone:{},formats:{},names:{},display:{},references:{}});
     }).catch(e=>live&&setError(humanError(e)));
     return ()=>{live=false};
   },[path,metadataAttempt]);
@@ -245,6 +245,9 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
           <h4>{item.role} · {item.recipient}</h4>
           <p>{item.recipientPath.join(" / ")} · {item.rows} 条获准记录</p>
           <Button size="small" disabled={!current?.token} onClick={()=>setPreviewFormat(item.formats[0]??"")}>查看版式预览</Button>
+          {item.comparison&&<Alert title="授权对标" type="info" showIcon
+            description={`本区 ${item.comparison.local} · 总部参考值 ${item.comparison.company} · ${item.comparison.period} · 同期同口径百分比均值，仅发布汇总`}/>}
+          {item.comparisonNote&&<Alert title="不使用对标" description={item.comparisonNote} type="info" showIcon/>}
           {item.blocks.map((b,i)=><div key={b.id}><h5>{i+1}. {b.label}</h5>
             {b.kind==="chart"&&<Space direction="vertical" style={{width:"100%"}}>{b.values.slice(0,12).map((v,j)=>
               <div key={j}><span>{b.rows[j]?.[0]}</span><div aria-hidden="true"
@@ -271,6 +274,7 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
               formats:Object.fromEntries(Object.entries(v.formats).filter(([k])=>k!==r.id)),
               names:Object.fromEntries(Object.entries(v.names).filter(([k])=>k!==r.id)),
               display:Object.fromEntries(Object.entries(v.display).filter(([k])=>k!==r.id)),
+              references:Object.fromEntries(Object.entries(v.references??{}).filter(([k])=>k!==r.id)),
             }))}>{r.label}</Checkbox><Tag>{r.formats.map(f=>formats[f]).join(" / ")}</Tag>
             {enabled&&<details><summary>内容与文风</summary>
               <Checkbox.Group disabled={dirty||submitting} options={r.blocks.map(b=>({value:b.id,label:b.label}))}
@@ -280,6 +284,16 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
                 size="small" disabled={dirty||submitting} options={[{value:"brief",label:"简报"},{value:"explain",label:"带说明"}]}
                 onChange={value=>setChoices(v=>({...v,tone:{...v.tone,[r.id]:value}}))}/>
             </details>}
+            {enabled&&r.kind==="region"&&!!r.references?.length&&<div style={{marginBlock:8}}>
+              <span>总部对标：</span>
+              <Select aria-label={r.label+"授权对标"} style={{minWidth:210}} disabled={dirty||submitting}
+                value={choices.references?.[r.id]??""}
+                options={[{value:"",label:"关闭对标"},...r.references.map(x=>({value:x.id,label:x.label}))]}
+                onChange={value=>setChoices(v=>{
+                  const next={...v.references};if(value)next[r.id]=value;else delete next[r.id];
+                  return {...v,references:next};
+                })}/>
+            </div>}
             {enabled&&<details><summary>输出与命名</summary>
               <Select mode="multiple" aria-label={r.label+"文件格式"} style={{width:"100%"}} disabled={dirty||submitting}
                 value={choices.formats[r.id]??r.formats} options={r.formats.map(f=>({value:f,label:formats[f]}))}
