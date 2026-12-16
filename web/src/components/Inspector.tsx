@@ -15,6 +15,8 @@ import { metricOptions, fieldAliasMap, type MetricLike } from "../metricLabels";
 import { tableData } from "../tableData";
 import { fixedBarRange } from "../tableDataBars";
 import { TableCellMarkEditor } from "./TableCellMarkEditor";
+import { TableSparkEditor } from "./TableSparkEditor";
+import { sparkColumn, type Sparkline } from "../tableSparklines";
 import { mappingLabels, rowLabelFor, tableColumnName } from "../ledgerLabels";
 import type { Block } from "../types";
 
@@ -281,6 +283,24 @@ export default function Inspector({
     if ("data_bar" in patch && !patch.data_bar) delete next.data_bar;
     if ("cell_mark" in patch && !patch.cell_mark) delete next.cell_mark;
     onUpdate({ columns: columns.map((c, idx) => idx === i ? next : c) });
+  };
+  const updateSparkline = (i: number, rule: Sparkline | undefined) => {
+    onUpdate({ columns: columns.map((c, index) => {
+      if (index === i) {
+        const next = { ...c };
+        if (rule) {
+          const { order, ...rest } = rule;
+          next.sparkline = order ? { ...rest, order } : rest;
+        } else delete next.sparkline;
+        return next;
+      }
+      const old = sparkColumn(c);
+      if (rule?.order === "latest_desc" && old?.order === "latest_desc") {
+        const { order: _order, ...rest } = old;
+        return { ...c, sparkline: rest };
+      }
+      return c;
+    }) });
   };
   const removeColumn = (i: number) => {
     if (columns.length <= 1) return;
@@ -727,6 +747,7 @@ export default function Inspector({
               {columns.map((c, i) => {
                 const columnName = tableColumnName(c, i);
                 const removeLabel = `删除列 ${columnName}`;
+                const trend = sparkColumn(c);
                 const bar = c.data_bar as { mode?: string; min?: number; max?: number } | undefined;
                 const fixed = fixedBarRange(bar?.min, bar?.max) ?? { min: -10, max: 10 };
                 const setBound = (which: "min" | "max", value: number | null) => {
@@ -797,7 +818,7 @@ export default function Inspector({
                         ]}
                       />
                     </Field>
-                    {c.threshold == null && <>
+                    {c.threshold == null && !trend && <>
                       <Field label="数据条" hint="只给有限数值绘制，不改原数。自动范围按筛选和限行后的数值计算，含显示的小计。">
                         <Select
                           size="small"
@@ -824,8 +845,11 @@ export default function Inspector({
                         </Field>
                       </>}
                     </>}
-                    {c.threshold == null && <TableCellMarkEditor name={columnName} value={c.cell_mark}
+                    {c.threshold == null && !trend && <TableCellMarkEditor name={columnName} value={c.cell_mark}
                       change={cell_mark => updateColumn(i, { cell_mark })} />}
+                    {c.threshold == null && c.data_bar == null && c.cell_mark == null &&
+                      <TableSparkEditor name={columnName} fields={fields} rule={trend}
+                        update={rule => updateSparkline(i, rule)} />}
                     <Field label="列注">
                       <Input
                         size="small"

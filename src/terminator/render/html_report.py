@@ -1114,6 +1114,10 @@ table.data-table tr:hover { background: #f8fafc; }
   border-radius: 3px; font-size: .86em; white-space: nowrap; color: #273346; background: #e9edf2; }
 .data-mark.is-bad { background: #fce1e1; color: #792720; }
 .data-mark.is-good { background: #dff2e6; color: #163e2a; }
+.table-spark { display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+.table-spark svg { width: 84px; height: 24px; flex: 0 1 84px; overflow: visible; }
+.table-spark polyline { fill: none; stroke: #4f46e5; stroke-width: 1.8; }
+.table-spark circle { fill: #4f46e5; }
 .rank-cell { font-weight: 760; color: #1d4ed8; }
 .num-cell { text-align: right; white-space: nowrap; }
 .num-cell.emph { color: #dc2626; font-weight: 760; }

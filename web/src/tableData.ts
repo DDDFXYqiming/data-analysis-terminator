@@ -1,4 +1,5 @@
 import { chartCell, chartNumber, chartRowOptions, chartRows, isRow } from "./chartData";
+import { sortSparks, sparkColumn } from "./tableSparklines";
 import type { Block } from "./types";
 
 type Column = Record<string, unknown> & { key: string };
@@ -81,5 +82,6 @@ export function tableData({ data, config }: Block) {
   const auto = raw === undefined || (Array.isArray(raw) && !raw.length);
   const columns: Column[] = auto ? fields.map((key) => ({ key, label: key }))
     : Array.isArray(raw) ? raw.filter(isColumn) : [];
-  return { rowOptions, rowsKey, rows: effective, columns, fields, auto, invalidFilter: filtered && !matches };
+  const ranking = columns.map(sparkColumn).find(rule => rule?.order === "latest_desc") ?? undefined;
+  return { rowOptions, rowsKey, rows: sortSparks(effective, ranking), columns, fields, auto, invalidFilter: filtered && !matches };
 }

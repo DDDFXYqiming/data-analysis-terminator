@@ -12,8 +12,39 @@ def _e(value: Any) -> str:
     return html.escape(str(value), quote=True)
 
 
-def _styled_td(text: str, bar: Any, mark: Any) -> str:
+def _spark_svg(raw: Any) -> str:
+    if not isinstance(raw, list) or not 1 <= len(raw) <= 12:
+        return ""
+    segments: list[list] = []
+    run: list = []
+    for point in [*raw, None]:
+        if point is None:
+            if run:
+                segments.append(run)
+                run = []
+        elif (isinstance(point, list) and len(point) == 2 and all(type(n) in (int, float) for n in point)
+              and 0 <= point[0] <= 100 and 0 <= point[1] <= 24):
+            run.append(point)
+        else:
+            return ""
+    if not segments:
+        return ""
+    parts = []
+    for segment in segments:
+        if len(segment) == 1:
+            x, y = segment[0]
+            parts.append(f'<circle cx="{x}" cy="{y}" r="2" />')
+        else:
+            points = " ".join(f"{x},{y}" for x, y in segment)
+            parts.append(f'<polyline points="{points}" />')
+    return '<svg viewBox="0 0 100 24" aria-hidden="true">' + "".join(parts) + "</svg>"
+
+
+def _styled_td(text: str, bar: Any, mark: Any, spark: Any) -> str:
     content = _e(text)
+    trend = _spark_svg(spark)
+    if trend:
+        return f'<td><span class="table-spark">{trend}<span>{content}</span></span></td>'
     if (isinstance(mark, list) and len(mark) == 2 and isinstance(mark[0], str) and
             isinstance(mark[1], str) and mark[1] in TONES):
         content += f'<span class="data-mark is-{mark[1]}">{_e(mark[0])}</span>'
@@ -71,7 +102,7 @@ def _md_table_to_html(lines: list[str], styles: dict | None = None) -> str:
 
     for row_index, row in enumerate(rows):
         html_out.append("<tr>" + "".join(
-            _styled_td(c, style_at("bars", row_index, i), style_at("marks", row_index, i))
+            _styled_td(c, style_at("bars", row_index, i), style_at("marks", row_index, i), style_at("sparks", row_index, i))
             for i, c in enumerate(row)
         ) + "</tr>")
     html_out.append("</tbody></table>")

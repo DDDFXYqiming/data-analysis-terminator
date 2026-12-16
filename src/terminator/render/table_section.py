@@ -11,6 +11,9 @@ from terminator.render.table_cell_marks import cell_mark, mark_legend, mark_rule
 from terminator.render.table_data_bars import bar_cell, bar_range
 from terminator.render.table_rows import filter_rows, table_cell
 from terminator.render.table_rows import path_value as _value
+from terminator.render.table_sparklines import (
+    sort_sparks, spark_ends, spark_extent, spark_points, spark_rule, spark_values,
+)
 
 
 class TableNumbering:
@@ -384,7 +387,13 @@ def _table(data: dict[str, Any], block: dict[str, Any], *, target: str = "markdo
     else:
         columns = [c for c in raw if isinstance(c, dict) and isinstance(c.get("key"), str)
                    and c["key"].strip()] if isinstance(raw, list) else []
-    rows = rows[: int(block.get("limit", 200))]
+    trends = [spark_rule(column) for column in columns]
+    ranking = next((rule for rule in trends if rule and rule.get("order") == "latest_desc"), None)
+    rows = sort_sparks(rows, ranking)[: int(block.get("limit", 200))]
+    has_trends = any(trends)
+    sequences = [[spark_values(row, rule) for row in rows] if rule else [] for rule in trends]
+    scales = [spark_extent(series) if rule and rule["scale"] == "column" else None
+              for rule, series in zip(trends, sequences)]
     ranges = [
         bar_range(c["data_bar"], [table_cell(row, c["key"]) for row in rows])
         if c.get("data_bar") and c.get("threshold") is None else None
@@ -410,18 +419,45 @@ def _table(data: dict[str, Any], block: dict[str, Any], *, target: str = "markdo
     if not rows or not columns:
         lines.extend([str(block.get("empty_text", "暂无数据。")), ""])
         return lines
-    if html_bars and (has_bars or has_marks):
+    if html_bars and (has_bars or has_marks or has_trends):
         styles = {}
         if has_bars:
             styles["bars"] = [[cell[0] if cell else None for cell in row] for row in cells_with_bars]
         if has_marks:
             styles["marks"] = [[list(cell[:2]) if cell else None for cell in row] for row in marked_cells]
+        if has_trends:
+            styles["sparks"] = [
+                [
+                    spark_points(sequences[i][r], scales[i] if trend["scale"] == "column" else spark_extent([sequences[i][r]]))
+                    if trend else None for i, trend in enumerate(trends)
+                ]
+                for r in range(len(rows))
+            ]
         lines.append("[表格展示] " + json.dumps(styles, separators=(",", ":")))
     lines.append("| " + " | ".join(_escape_table(column["key"] if column.get("label") is None else column["label"]) for column in columns) + " |")
     lines.append("| " + " | ".join("---:" if column.get("format") not in (None, "text") else "---" for column in columns) + " |")
     for row_index, row in enumerate(rows):
         cells = []
         for column_index, column in enumerate(columns):
+            trend = trends[column_index]
+            if trend:
+                seq = sequences[column_index][row_index]
+                ends = spark_ends(seq)
+                if ends is None:
+                    cells.append("无趋势数据")
+                else:
+                    first, last = ends
+                    fields = trend["fields"]
+                    fmt = str(column.get("format", "text"))
+                    latest = _format(table_cell(row, fields[last]), fmt)
+                    if html_bars:
+                        cells.append(latest)
+                    else:
+                        start = _format(table_cell(row, fields[first]), fmt)
+                        first_name = _plain_mark(fields[first], markdown=target == "markdown")
+                        last_name = _plain_mark(fields[last], markdown=target == "markdown")
+                        cells.append(f"首值 {start}（{first_name}）；末值 {latest}（{last_name}）")
+                continue
             bar = cells_with_bars[row_index][column_index] if has_bars else None
             key = column["key"]
             value = table_cell(row, key)
@@ -458,6 +494,13 @@ def _table(data: dict[str, Any], block: dict[str, Any], *, target: str = "markdo
             cells.append(label)
         lines.append("| " + " | ".join(cells) + " |")
     lines.append("")
+    if has_trends:
+        for column, trend in zip(columns, trends):
+            if not trend:
+                continue
+            name = _plain_mark(str(column.get("label") or column["key"]), markdown=target == "markdown")
+            mode = "展示行共用刻度，可对比绝对高低" if trend["scale"] == "column" else "逐行刻度，只比较各行自身走势"
+            lines.extend([f"{name}趋势：{mode}；缺值为断点。", ""])
     if has_marks:
         for column, rule in zip(columns, rules):
             if rule:
