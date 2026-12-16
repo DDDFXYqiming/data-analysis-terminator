@@ -93,11 +93,11 @@
     view-transition-name: none;
   }
 
-  :root[data-pane-transition="split"] .app-body .pane-center {
+  :root[data-pane-transition="split"]:not([data-motion-live]) .app-body .pane-center {
     view-transition-name: dat-paper;
   }
 
-  :root[data-pane-transition] .app-body .pane-inspector {
+  :root[data-pane-transition]:not([data-motion-live]) .app-body .pane-inspector {
     view-transition-name: dat-side;
   }
 
@@ -118,13 +118,11 @@
     overflow: clip;
   }
 
-  :root[data-pane-transition]::view-transition-old(dat-paper),
-  :root[data-pane-transition]::view-transition-new(dat-paper) {
-    object-fit: none;
-    object-position: top left;
+  :root[data-pane-transition]::view-transition-old(dat-paper) {
+    animation: dat-fade-out 250ms var(--ease) both;
   }
 
-  :root[data-pane-transition]::view-transition-new(dat-side):only-child {
+  :root[data-pane-transition][data-motion-live] .app-body .pane-inspector {
     animation: dat-drawer 250ms var(--ease) both;
   }
 
@@ -135,6 +133,10 @@
   :root[data-pane-transition]::view-transition-group(dat-side) {
     z-index: 2;
   }
+}
+
+@keyframes dat-fade-out {
+  to { opacity: 0; }
 }
 
 @keyframes dat-drawer {
@@ -196,7 +198,6 @@
   }
 }
 
-
 @media (prefers-reduced-motion: no-preference) {
   :root[data-shared-transition] {
     view-transition-name: none;
@@ -221,7 +222,7 @@
     view-transition-name: dat-module;
   }
 
-  :root[data-shared-transition="module"] .catalog-page {
+  :root[data-shared-transition="module"]:not([data-motion-live]) .catalog-page {
     view-transition-name: dat-catalog;
   }
 

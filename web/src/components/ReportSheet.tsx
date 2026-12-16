@@ -24,17 +24,29 @@ export default class ReportSheet extends Component<Props, object, Snapshot> {
 
   getSnapshotBeforeUpdate(prev: Props): Snapshot {
     const el = this.sheet.current;
-    if (!el || prev.blocks === this.props.blocks || reducedMotion()) return null;
-    if (this.props.updated && this.props.updated !== prev.updated) {
+    if (!el || prev.blocks === this.props.blocks) return null;
+    if (this.props.updated && this.props.updated !== prev.updated && !reducedMotion()) {
       return { cells: cells(el).map(cell => cell.textContent ?? "") };
     }
     if (prev.blocks.length === this.props.blocks.length) return null;
     return { height: el.offsetHeight, offsets: new Map(cards(el).map(row => [row, row.offsetTop])) };
   }
 
-  componentDidUpdate(_prev: Props, _state: object, before: Snapshot) {
+  componentDidUpdate(prev: Props, _state: object, before: Snapshot) {
     const el = this.sheet.current;
-    if (!el || !before) return;
+    if (!el) return;
+    if (this.props.blocks.length > prev.blocks.length) {
+      const row = el.querySelector<HTMLElement>(":scope > .block-card.selected");
+      const area = el.closest(".pane-center")?.getBoundingClientRect();
+      if (row && area && before && "offsets" in before && !before.offsets.has(row)) {
+        const rect = row.getBoundingClientRect();
+        if (rect.top < area.top || rect.top + 80 > area.bottom) {
+          const far = rect.top > area.bottom + area.height || rect.bottom < area.top - area.height;
+          row.scrollIntoView({ block: "nearest", behavior: far || reducedMotion() ? "instant" : "smooth" });
+        }
+      }
+    }
+    if (!before || reducedMotion()) return;
     if ("cells" in before) {
       const visible = el.closest(".pane-center")?.getBoundingClientRect();
       const changes = cells(el).filter((cell, i) => {

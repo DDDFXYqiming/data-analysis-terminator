@@ -116,7 +116,7 @@
     --sweep-direction: reverse;
   }
 
-  :root[data-template-transition] .app-body {
+  :root[data-template-transition]:not([data-motion-live]) .app-body {
     view-transition-name: report-workspace;
   }
 
@@ -146,24 +146,19 @@
 
   :root[data-template-transition]::view-transition-image-pair(report-workspace) {
     isolation: isolate;
-    background: color-mix(in srgb, var(--primary) 28%, var(--canvas));
+    background: linear-gradient(var(--sweep-axis), transparent 43%, color-mix(in srgb, var(--primary) 13%, transparent), transparent 57%) no-repeat;
+    background-size: 250% 250%;
+    animation: template-sweep var(--sweep-time) var(--sweep-ease) var(--sweep-direction) both;
   }
 
-  :root[data-template-transition]::view-transition-old(report-workspace),
-  :root[data-template-transition]::view-transition-new(report-workspace) {
+  :root[data-template-transition]::view-transition-old(report-workspace) {
     mix-blend-mode: normal;
+    mask-image: linear-gradient(var(--sweep-axis), transparent 43%, black 57%);
     mask-size: 250% 250%;
     mask-repeat: no-repeat;
     animation: template-sweep var(--sweep-time) var(--sweep-ease) var(--sweep-direction) both;
   }
 
-  :root[data-template-transition]::view-transition-old(report-workspace) {
-    mask-image: linear-gradient(var(--sweep-axis), transparent 43%, black 57%);
-  }
-
-  :root[data-template-transition]::view-transition-new(report-workspace) {
-    mask-image: linear-gradient(var(--sweep-axis), black 43%, transparent 57%);
-  }
 }
 
 @keyframes template-header {
@@ -172,6 +167,6 @@
 }
 
 @keyframes template-sweep {
-  from { mask-position: 0% 100%; }
-  to { mask-position: 100% 0%; }
+  from { mask-position: 0% 100%; background-position: 0% 100%; }
+  to { mask-position: 100% 0%; background-position: 100% 0%; }
 }
