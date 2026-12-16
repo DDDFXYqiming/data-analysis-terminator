@@ -237,6 +237,62 @@ def _kpi_spark(points, out_dir, name, primary, marker):
     return str(path)
 
 
+def _share_chart(data, cfg, out_dir, name, primary):
+    from terminator.render.share_charts import chart_data, donut_shares, stack_shares
+    from terminator.render.kpi_card import format_value
+
+    rows, opts, limit = chart_data(data, cfg)
+    label, value = cfg.get("label", "key"), cfg.get("value", "count")
+    if isinstance(value, list):
+        if len(value) != 1:
+            return ""
+        value = str(value[0])
+    color = cfg.get("color") or opts.get("color") or primary
+    colors = _series_palette(color or "#3b32f9", _GROUP_COLORS)
+    plt = _pyplot()
+    if cfg["chart_type"] == "stack_pct":
+        groups, items, partial = stack_shares(data, rows, label, cfg.get("group", ""), value, limit)
+        if not items or not any(not item[3] for item in items):
+            return ""
+        fig, ax = plt.subplots(figsize=(6.9, 3.4), dpi=220)
+        pos = list(range(len(items)))
+        bottoms = [0.0] * len(items)
+        for i, group in enumerate(groups):
+            values = [100 * cells.get(group, 0) / total if not problem else 0
+                      for _, cells, total, problem in items]
+            ax.bar(pos, values, bottom=bottoms, width=.62, label=group, color=colors[i % len(colors)])
+            bottoms = [a + b for a, b in zip(bottoms, values)]
+        ax.set_xticks(pos, [label for label, *_ in items], rotation=30, ha="right", fontsize=8)
+        ax.set_ylim(0, 100)
+        ax.set_yticks([0, 25, 50, 75, 100], ["0%", "25%", "50%", "75%", "100%"])
+        for i, (_, _, _, problem) in enumerate(items):
+            if problem:
+                ax.text(i, 2, "无基数" if problem == "无基数" else "不适用", fontsize=8, ha="center")
+        if partial:
+            ax.set_xlabel("仅已返回分项（可能截断）", fontsize=8)
+        ax.legend(loc="center left", bbox_to_anchor=(1.02, .5), frameon=False, fontsize=8)
+    else:
+        shares = value == "share_pct" or opts.get("donut_basis") == "percent"
+        result = donut_shares(data, rows, label, value, limit, shares, opts.get("donut_complete") is True, opts.get("donut_total") or "")
+        if result["problem"]:
+            return ""
+        fig, ax = plt.subplots(figsize=(6.4, 3.5), dpi=220)
+        items, center = result["items"], result["center"]
+        wedges, _ = ax.pie([p[2] for p in items], startangle=90, counterclock=False,
+            colors=["#868a97" if part[3] else colors[i % len(colors)] for i, part in enumerate(items)],
+            wedgeprops={"width": .35, "edgecolor": "white", "linewidth": .5})
+        text = "全量未知" if center is None else f"总量\n{format_value(center)}{opts.get('unit') or cfg.get('unit') or ''}"
+        ax.text(0, 0, text, va="center", ha="center", fontsize=10)
+        ax.legend(wedges, [f"{k} {format_value(share)}%" for k, _, share, _ in items],
+                  loc="center left", bbox_to_anchor=(1.02, .5), frameon=False, fontsize=8)
+    ax.set_title(str(cfg.get("title") or "构成占比"), fontsize=11)
+    path = _out(out_dir, name)
+    fig.tight_layout()
+    fig.savefig(path, bbox_inches="tight")
+    plt.close(fig)
+    return str(path)
+
+
 def bar(
     labels: Sequence[str],
     series: dict[str, Sequence[float]],
@@ -509,6 +565,18 @@ def render_metric_chart(
     from terminator.render.table_section import _value
 
     data = _find_metric_data(raw, metric_id)
+    if chart_type == "share_chart":
+        import json
+        from urllib.parse import unquote
+
+        try:
+            cfg = json.loads(unquote(options.get("share_chart", "")))
+        except (TypeError, ValueError):
+            return "", ""
+        if not isinstance(cfg, dict) or cfg.get("chart_type") not in ("stack_pct", "donut"):
+            return "", ""
+        name = f"share_{len(list(out_dir.glob('*.png')))}"
+        return safe(_share_chart, data, cfg, out_dir, name, primary), title
     if chart_type == "kpi_trend":
         import json
         from urllib.parse import unquote

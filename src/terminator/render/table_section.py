@@ -956,6 +956,19 @@ def _render_block_lines(
                     spec = quote(json.dumps({"rows": rows_key, "card": cfg}, ensure_ascii=False), safe="")
                     # The standard chart path puts the same image in HTML and Word.
                     lines.extend([f"[图表] {block.get('metric', '')}|items|key|count|kpi_trend|最近趋势||kpi={spec}", ""])
+    elif kind == "chart" and block.get("chart_type") in ("stack_pct", "donut"):
+        from urllib.parse import quote
+        from terminator.render.share_charts import describe
+
+        display, drawable = describe(data, block)
+        if isinstance(numbering, TableNumbering) and numbering.enabled and block.get("title"):
+            lines.extend(render_block_title({**block, "kind": "figure"}, data))
+        lines.extend(display)
+        if drawable and (profile_config or {}).get("_output_target", "markdown") != "markdown":
+            cfg = {k: block[k] for k in ("chart_type", "title", "rows", "label", "value", "group", "limit", "chart_options", "unit", "color") if k in block}
+            encoded = quote(json.dumps(cfg, ensure_ascii=False), safe="")
+            title = "环形图" if block["chart_type"] == "donut" else "百分比堆叠"
+            lines.extend([f"[图表] {block.get('metric', '')}|items|key|count|share_chart|{title}||share_chart={encoded}", ""])
     elif kind == "chart":
         chart_type = block.get("chart_type", "bar")
         standard = chart_type in ("bar", "pie", "line", "area") and not block.get("group")

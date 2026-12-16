@@ -7,7 +7,7 @@ import { GridComponent, TooltipComponent, VisualMapComponent } from "echarts/com
 import { SVGRenderer } from "echarts/renderers";
 import { chartAvailability, chartShapeOf } from "../chartCapabilities";
 import { longSeries } from "../longSeries";
-import { chartCell, chartNumber, chartRows, chartRowsKey } from "../chartData";
+import { chartCell, chartNumber, chartRowOptions, chartRows, chartRowsKey } from "../chartData";
 import { reducedMotion, panelTime } from "../motion";
 import { tableData } from "../tableData";
 import { mergeSpans } from "../tableMerge";
@@ -50,6 +50,8 @@ echarts.use([
 import { palette, reportPalette, groupColors, alpha } from "../palette";
 import { HintIcon } from "./HintIcon";
 import { KpiCard } from "./KpiCard";
+import { donutShares, shareNum, stackShares } from "../shareCharts";
+import "./ShareChart.css";
 
 const SERIES = [
   reportPalette.primaryDeep,
@@ -524,6 +526,82 @@ function HeatBlock({ block, theme }: { block: Block; theme?: Theme }) {
   );
 }
 
+function ShareChart({ block, theme }: { block: Block; theme?: Theme }) {
+  const cfg = block.config as any, data = block.data ?? {};
+  const rows = chartRows(data, cfg.rows ?? (chartRowOptions(data)[0] || "rows"));
+  const label = String(cfg.label || "key"), value = String(cfg.value || "count");
+  const limit = Number(cfg.limit) || 0;
+  const title = cfg.title && <div className="block-subtitle">{cfg.title}</div>;
+  const opts = cfg.chart_options ?? {};
+  const primary = cfg.color || opts.color || theme?.primary_color || SERIES[0];
+  const colors = [primary, ...groupColors.filter(c => c.toLowerCase() !== String(primary).toLowerCase())];
+  if (Array.isArray(cfg.value) && cfg.value.length !== 1) {
+    return <>{title}<div role="status" className="muted">请选择一个可加的数值字段</div></>;
+  }
+  if (cfg.chart_type === "stack_pct") {
+    const { groups, items, partial, limited } = stackShares(data, rows, label, String(cfg.group ?? ""), value, limit);
+    if (!items.length) return <>{title}<div role="status" className="muted">请配置类别、系列和可加数值。</div></>;
+    const option = {
+      grid: { left: 55, right: 16, top: 16, bottom: 38 },
+      tooltip: { trigger: "axis", renderMode: "richText", formatter: (args: any[]) => {
+        const item = items[args[0]?.dataIndex];
+        if (!item) return "";
+        if (item.problem) return `${item.label} · ${item.problem}`;
+        return [`${item.label} · 组内总数 ${shareNum(item.total)}`, ...groups.flatMap(group => {
+          const n = item.values.get(group);
+          return n === undefined ? [] : [`${group}：${shareNum(n)}（${shareNum(n/item.total*100)}%）`];
+        })].join("\n");
+      } },
+      xAxis: { type: "category", data: items.map(x => x.label) },
+      yAxis: { type: "value", min: 0, max: 100, axisLabel: { formatter: "{value}%" } },
+      series: groups.map((group, i) => ({
+        type: "bar", stack: "share", name: group, itemStyle: { color: colors[i % colors.length] },
+        data: items.map(row => row.problem ? null : (row.values.get(group) ?? 0) / row.total * 100),
+      })),
+    };
+    return <>{title}
+      <div className="chart-legend">{groups.map((g, i) => <span className="chart-legend-item" key={g}>
+        <span className="chart-legend-dot" style={{ background: colors[i % colors.length] }} />{g}</span>)}</div>
+      <div className="muted share-chart-note">{partial ? "数据可能截断，只展示已返回分项的构成。" : "按每个类别自身总数计算，图例不改变分母。"}
+        {limited && " 展示上限按完整类别计算。"}</div>
+      <div className="chart-frame"><DataChart option={option} block={block} /></div>
+      {items.some(item => item.problem) && <div role="status" className="muted share-chart-note">
+        {items.filter(item => item.problem).map(item => `${item.label}：${item.problem}`).join("；")}
+      </div>}
+      <details className="share-chart-data"><summary>查看各组原数与占比</summary>
+        {items.map(item => <div key={item.label}><strong>{item.label}</strong>
+          {item.problem ? ` · ${item.problem}` : <>
+            {" · 组内总数 " + shareNum(item.total)}
+            <ul>{groups.filter(g => item.values.has(g)).map(g => <li key={g}>
+              {g}：{shareNum(item.values.get(g)!)}（{shareNum(item.values.get(g)! / item.total * 100)}%）
+            </li>)}</ul></>}
+        </div>)}</details></>;
+  }
+  const percent = value === "share_pct" || opts.donut_basis === "percent";
+  const donut = donutShares(data, rows, label, value, limit, percent, opts.donut_complete === true, String(opts.donut_total || ""));
+  if (donut.problem) return <>{title}<div className="muted" role="status">{donut.problem}</div></>;
+  const unit = String(opts.unit || cfg.unit || "");
+  const note = percent ? "仅有全体占比，原始总量未知。" : donut.partial ? "全量未知，仅按已返回数据计算构成。" : "中心显示全量，灰色扇区为未单列部分。";
+  const option = {
+    tooltip: { trigger: "item", renderMode: "richText", formatter: (item: any) => {
+      const p = donut.items[item.dataIndex];
+      return p ? `${p.name}：${percent ? "" : shareNum(p.amount) + unit + " · "}${shareNum(p.share)}%` : "";
+    } },
+    series: [{ type: "pie", radius: ["51%", "77%"], center: ["50%", "50%"], stillShowZeroSum: false,
+      label: { show: false },
+      data: donut.items.map((p, i) => ({ name: p.name, value: p.share,
+        itemStyle: { color: p.rest ? reportPalette.inkTertiary : colors[i % colors.length] } })),
+    }],
+  };
+  return <>{title}<div className="chart-frame share-ring">
+    <DataChart option={option} block={block} />
+    <div className="share-ring-center"><strong>{donut.center === null ? "—" : shareNum(donut.center) + unit}</strong>
+      <span>{donut.center === null ? "全量未知" : "总量"}</span></div></div>
+    <div className="chart-legend">{donut.items.map((p, i) => <span className="chart-legend-item" key={p.name}>
+      <span className="chart-legend-dot" style={{ background: p.rest ? reportPalette.inkTertiary : colors[i % colors.length] }} />
+      {p.name} {shareNum(p.share)}%</span>)}</div><div className="muted share-chart-note">{note}</div></>;
+}
+
 function StackBlock({ block, theme }: { block: Block; theme?: Theme }) {
   const cfg = block.config as any;
   const data = (block.data ?? {}) as any;
@@ -606,6 +684,7 @@ function ChartBlock({
       </div>
     );
   }
+  if (["stack_pct", "donut"].includes(String(cfg.chart_type))) return <ShareChart block={block} theme={theme} />;
   if (String(cfg.chart_type ?? "bar") === "heat") return <HeatBlock block={block} theme={theme} />;
   if (String(cfg.chart_type ?? "bar") === "stack") return <StackBlock block={block} theme={theme} />;
   const blockColor = typeof cfg.color === "string" ? cfg.color.trim() : "";

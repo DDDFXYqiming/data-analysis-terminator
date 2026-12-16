@@ -1,0 +1,15 @@
+.share-ring { position: relative; }
+.share-ring-center {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  text-align: center;
+  pointer-events: none;
+}
+.share-ring-center strong { max-width: 18ch; overflow-wrap: anywhere; font-size: 1.45rem; }
+.share-ring-center span, .share-chart-note { font-size: 12px; }
+.share-chart-note { margin-block: 4px; }
+.share-chart-data { font-size: 12px; margin-block-start: 5px; }
+.share-chart-data summary { cursor: pointer; }
+.share-chart-data ul { margin-block: 1px 4px; padding-inline-start: 14px; }
