@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-APP = ROOT / "src" / "terminator" / "api" / "app.py"
+APP = ROOT / "src" / "terminator" / "api" / "settings_routes.py"
 FORM = ROOT / "web" / "src" / "components" / "SettingsForm.tsx"
 CSS = ROOT / "web" / "src" / "index.css"
 OPENAPI = ROOT / "web" / "openapi.json"

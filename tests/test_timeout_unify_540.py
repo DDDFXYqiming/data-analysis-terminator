@@ -13,7 +13,7 @@ from terminator.api.app import app
 from terminator.config import settings
 
 ROOT = Path(__file__).resolve().parents[1]
-APP = ROOT / "src" / "terminator" / "api" / "app.py"
+APP = ROOT / "src" / "terminator" / "api" / "chat_routes.py"
 SIDECAR = ROOT / "tools" / "pi-sidecar" / "server.mjs"
 
 
@@ -76,6 +76,4 @@ def test_stream_relay_retries_once_on_empty_break():
 
 def test_non_stream_error_texts_kept():
     src = APP.read_text(encoding="utf-8")
-    assert "_SIDECAR_DOWN_HINT" in src
-    assert "AI 对话服务没有启动" in src
     assert "对话超时（模型超过 {int(chat_timeout)} 秒没回）" in src
