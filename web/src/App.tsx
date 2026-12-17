@@ -1077,10 +1077,19 @@ function App() {
     }
   };
 
-  const applyTemplateMode = (next: boolean) => switchTemplateMode(next, () => {
+  const applyTemplateMode = (next: boolean, inspect?: { sectionId: string; index: number }) => switchTemplateMode(next, () => {
     setEditing(null);
     setOutputSettingsSignal(0);
-    if (next && layout.expanded && rightPane !== "chat") onRightTabChange("chat");
+    if (next && inspect) {
+      setReference("auto");
+      selectBlock(inspect.sectionId, inspect.index);
+      onRightTabChange("inspector");
+      requestAnimationFrame(() => {
+        document.querySelector<HTMLElement>(
+          '.right-panel:has(.inspector-body[role="region"]) .right-panel-tab[aria-selected="true"]',
+        )?.focus({ preventScroll: true });
+      });
+    } else if (next && layout.expanded && rightPane !== "chat") onRightTabChange("chat");
     else if (!layout.expanded && rightPane !== "inspector-empty") closePanel();
     setImmersive(false);
     setManual(next);
@@ -1640,6 +1649,8 @@ function App() {
 
               {/* 报告纸：块之间用发丝线连成一页纸，不是各自浮起来的卡 */}
               <ReportSheet key={activeSec.section.id} blocks={blocksOf(activeSec.section)}
+                onEditBlock={manual || editingBusy || loading || (designing && designChat.busy) ? undefined
+                  : (index) => applyTemplateMode(true, { sectionId: activeSec.section.id, index })}
                 updated={refreshFeedback === "updated" ? lastRealSuccessAt : null}>
               <SortableList disabled={!manual} key={activeSec.section.id} ids={blocksOf(activeSec.section).map(blockId)}
                 onMove={moveBlockTo} onArrange={groupBlocks}>
