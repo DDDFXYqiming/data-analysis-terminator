@@ -289,14 +289,26 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
     }
   };
 
-  const rememberRealPreview = (value: ReportPreview) => {
-    if (value.mock) return;
-    const lastSuccessAt = new Date().toISOString();
-    storeRealPreview(realPreviews, profile, { data: value, lastSuccessAt, stale: false });
-    setPreviewMode("real");
+  // A save authorizes new layout/config, not another analysis. Do not let a later
+  // failed explicit refresh bring back an entire pre-save canvas from the cache.
+  const refreshSavedStructure = async (): Promise<ReportPreview | null> => {
+    if (!profile || profile !== currentProfile.current) return null;
+    const requestId = ++previewRequest.current;
+    const previous = realPreviews.get(profile);
+    if (previous) {
+      forgetRealPreview(realPreviews, profile);
+      setLastRealSuccessAt(previous.lastSuccessAt);
+    }
+    setPreviewStale(Boolean(previous || lastRealSuccessAt));
+    setPreviewMode(mockPreview ? "mock" : "structure");
     setPreviewError(null);
-    setPreviewStale(false);
-    setLastRealSuccessAt(lastSuccessAt);
+    setRefreshFeedback("idle");
+    const fresh = await fetchPreview(profile, false, true, mockPreview);
+    if (profile !== currentProfile.current || requestId !== previewRequest.current) return null;
+    keepBlockIds(state.preview, fresh);
+    dispatch({ type: "loadError", message: null });
+    dispatch({ type: "preview", value: fresh });
+    return fresh;
   };
 
   const invalidateRealPreview = () => {
@@ -315,7 +327,7 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
     ...state, profiles, setProfiles, currentProfile,
     listStatus, retryList: () => setListAttempt(n => n + 1),
     mockPreview, setMockPreview, previewMode, previewError, previewStale, lastRealSuccessAt, refreshFeedback,
-    refreshRealPreview, rememberRealPreview, invalidateRealPreview,
+    refreshRealPreview, refreshSavedStructure, invalidateRealPreview,
     retryContext: () => { dispatch({ type: "fieldsLoading" }); setContextAttempt(n => n + 1); },
     retryLoad: () => { dispatch({ type: "loading" }); setReloadTick(tick => tick + 1); },
     setPreview: (value: SetStateAction<State["preview"]>) => dispatch({ type: "preview", value }),

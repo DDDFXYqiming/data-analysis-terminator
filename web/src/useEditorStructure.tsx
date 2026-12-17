@@ -7,7 +7,7 @@ import type { ChatTrace } from "./chat/telemetry";
 import { confirmAction } from "./operations";
 import { useDraftOps } from "./useDraftOps";
 import { message, Modal } from "antd";
-import { fetchPreview, fetchProfile, humanError, previewMetric, saveGroupField, saveProfile } from "./api";
+import { fetchProfile, humanError, previewMetric, saveGroupField, saveProfile } from "./api";
 import { chartAvailability, chartShapePatch, chartShapes, chartToTablePatch, tableToChartPatch, type ChartShape } from "./chartCapabilities";
 import type { Block, BlockData, Chapter, MetricPreviewResult, ReportPreview, Section } from "./types";
 import { blockId, patchBlock } from "./selection";
@@ -74,8 +74,8 @@ export function useEditorStructure(
   chatBusy: boolean,
   conversation: string,
 ) {
-  const { profile, currentProfile, preview, setPreview, loading, metricDefs, applyProfileMetrics, clearMetrics, mockPreview,
-    refreshRealPreview, rememberRealPreview, invalidateRealPreview } = source;
+  const { profile, currentProfile, preview, setPreview, loading, metricDefs, applyProfileMetrics, clearMetrics,
+    refreshRealPreview, refreshSavedStructure } = source;
   const { activeSection, selected, dispatch, selectBlock } = selection;
   const { running, resetRunState } = run;
   const [saving, setSaving] = useState(false);
@@ -1451,12 +1451,10 @@ export function useEditorStructure(
       }
       written = true;
       if (!isCurrent()) return false;
-      invalidateRealPreview();
-      const fresh = await fetchPreview(profile, false, false, mockPreview);
+      const fresh = await refreshSavedStructure();
       if (!isCurrent()) return false;
-      setPreview(fresh);
-      rememberRealPreview(fresh);
       commitWritten(submitted, savedWith);
+      if (!fresh) return true;
       message.success(`已保存「${fresh.title || profile}」的正文`);
       const sections = fresh.chapters.flatMap((c) => c.sections);
       if (!sections.some((s) => s.id === activeSection)) {
@@ -1519,12 +1517,10 @@ export function useEditorStructure(
       setLocalBlocks({});
       clearMetrics();
       message.success("共享指标分组已保存");
-      invalidateRealPreview();
-      const [full, fresh] = await Promise.all([fetchProfile(profile), fetchPreview(profile, false, false, mockPreview)]);
+      const [full, fresh] = await Promise.all([fetchProfile(profile), refreshSavedStructure()]);
       if (profile !== currentProfile.current) return;
       applyProfileMetrics(full);
-      setPreview(fresh);
-      rememberRealPreview(fresh);
+      if (!fresh) return;
       if (!fresh.chapters.some((chapter) => chapter.sections.some((section) => section.id === activeSection))) {
         dispatch({ type: "profile", first: fresh.chapters.flatMap((c) => c.sections)[0]?.id ?? "" });
       }
@@ -1668,7 +1664,7 @@ export function useEditorStructure(
   const handleRefreshPreview = async (force = false): Promise<boolean> => {
     if (!profile || profile !== currentProfile.current || loading || saving || refreshing || regrouping || trialBusy) return false;
     setTrialRef(null);
-    setRefreshing(true);
+    if (force) setRefreshing(true);
     try {
       let fresh: ReportPreview;
       if (force) {
@@ -1676,10 +1672,9 @@ export function useEditorStructure(
         if (!result.ok || !result.preview) return false;
         fresh = result.preview;
       } else {
-        invalidateRealPreview();
-        fresh = await fetchPreview(profile, false, false, mockPreview);
-        setPreview(fresh);
-        rememberRealPreview(fresh);
+        const layout = await refreshSavedStructure();
+        if (!layout) return false;
+        fresh = layout;
       }
       if (profile !== currentProfile.current) return false;
       if (force && fresh.mock === false) {
@@ -1708,7 +1703,7 @@ export function useEditorStructure(
       message.error(`报告配置读取失败：${e.message}`);
       return false;
     } finally {
-      setRefreshing(false);
+      if (force) setRefreshing(false);
     }
   };
 
