@@ -594,7 +594,7 @@ def _write_table(doc, block: Table, cfg: DocxConfig) -> None:
     if overflow_cm > 0:
         widths = [width * available / requested for width in widths]
 
-    def fill(row_obj, values: list[Any], header: bool = False) -> None:
+    def fill(row_obj, values: list[Any], header: bool = False, row_index: int = -1) -> None:
         for i, cell in enumerate(row_obj.cells):
             value = values[i] if i < len(values) else ""
             if i < len(widths):
@@ -624,6 +624,27 @@ def _write_table(doc, block: Table, cfg: DocxConfig) -> None:
             run = paragraph.add_run(_plain(str(value)))
             run.font.bold = header and cfg.table_header_bold
             _apply_run_font(run, cfg, size)
+            if not header and (block.display_alerts or block.display_links):
+                from docx.shared import RGBColor
+                from .number_display import display_link
+
+                alerts = block.display_alerts[row_index] if 0 <= row_index < len(block.display_alerts) else ()
+                links = block.display_links[row_index] if 0 <= row_index < len(block.display_links) else ()
+                link = display_link(links[i], {"kind": "link"}) if i < len(links) else None
+                if link:
+                    from docx.opc.constants import RELATIONSHIP_TYPE
+                    from docx.oxml import OxmlElement
+                    from docx.oxml.ns import qn
+
+                    relation = paragraph.part.relate_to(link, RELATIONSHIP_TYPE.HYPERLINK, is_external=True)
+                    hyperlink = OxmlElement("w:hyperlink")
+                    hyperlink.set(qn("r:id"), relation)
+                    run.font.color.rgb = RGBColor.from_string("216199")
+                    run.font.underline = True
+                    hyperlink.append(run._r)
+                    paragraph._p.append(hyperlink)
+                if i < len(alerts) and alerts[i] is True:
+                    run.font.color.rgb = RGBColor.from_string("A61D24")
 
     table_rows = iter(table.rows)
     if headers:
@@ -644,7 +665,7 @@ def _write_table(doc, block: Table, cfg: DocxConfig) -> None:
                     cell.paragraphs[0].paragraph_format.keep_with_next = True
     keep = set(block.keep_next)
     for idx, (row_obj, row) in enumerate(zip(table_rows, rows)):
-        fill(row_obj, row)
+        fill(row_obj, row, row_index=idx)
         if idx in keep:
             for cell in row_obj.cells:
                 cell.paragraphs[0].paragraph_format.keep_with_next = True

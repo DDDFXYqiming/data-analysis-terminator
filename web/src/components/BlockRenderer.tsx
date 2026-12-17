@@ -30,6 +30,8 @@ import { tableData } from "../tableData";
 import { mergeSpans } from "../tableMerge";
 import { tableNotes } from "../tableNotes";
 import { barCell, barRange } from "../tableDataBars";
+import { NumberDisplayContext } from "../numberDisplayContext";
+import { displayAlert, displayLabel, displayLink, displayRule, type ColumnDisplay } from "../numberDisplay";
 import { directionLegend, directionRule, matchRange, rangeLegend, rangeRule, tableMark } from "../tableCellMarks";
 import type { Block } from "../types";
 import { sparkColumn, sparkEnds, sparkExtent, sparkPoints, sparkSegments, sparkValues, type SparkPoint } from "../tableSparklines";
@@ -322,6 +324,7 @@ function BlockRowLayout({
 }
 
 function FieldsBlock({ block }: { block: Block }) {
+  const policy = useContext(NumberDisplayContext);
   const cfg = block.config as any;
   const data = (block.data ?? {}) as any;
   const items: any[] = cfg.items ?? [];
@@ -336,8 +339,12 @@ function FieldsBlock({ block }: { block: Block }) {
           item.key === "mom_pct" ||
           item.key === "growth" ||
           String(item.label ?? "").includes("环比");
+        const legacy = item.format ?? (isAccent ? "percent" : undefined);
+        const {rule} = displayRule(policy, block.metric, item.number_display as ColumnDisplay | undefined, legacy);
         let display: string;
-        if (isAccent && raw !== null && raw !== undefined && raw !== "") {
+        if (rule) {
+          display = displayLabel(raw, {...rule, sign: rule.sign ?? (isAccent && typeof raw === "number" && raw > 0)}, legacy);
+        } else if (isAccent && raw !== null && raw !== undefined && raw !== "") {
           const n = Number(raw);
           display = Number.isNaN(n)
             ? String(raw)
@@ -385,6 +392,7 @@ function LedgerOnlyTable({ block, children }: { block: Block; children: React.Re
 }
 
 function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record<string, string> }) {
+  const numberPolicy = useContext(NumberDisplayContext);
   const cfg = block.config as any;
   const table = tableData(block);
   const [expanded, setExpanded] = useState<{ticket:string; index:number}>();
@@ -408,6 +416,12 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
     : sourceRows.slice(0, limit);
   const omitted = cfg.table_view?.mode === "groups" ? 0 : Math.max(0, sourceRows.length - limit);
   if (cfg.province_column && !presentation && !pivot) columns = [...columns, {key: PROVINCE_COLUMN, label:"主要省份"}];
+  const displayRules = columns.map(c=>displayRule(numberPolicy, block.metric, c.number_display as ColumnDisplay | undefined, typeof c.format === "string" ? c.format : undefined).rule);
+  const cellLabel = (value: unknown, index: number) => {
+    const legacy = typeof columns[index].format === "string" ? columns[index].format as string : undefined;
+    const rule = displayRules[index];
+    return rule ? displayLabel(value, rule, legacy) : fmt(value, legacy);
+  };
   const notes = tableNotes(block, columns, columnNotes);
   const provinceValues = cfg.province_column ? provinceCells(block, rows) : undefined;
   const cellValue = (row: typeof rows[number], key: string) =>
@@ -487,10 +501,9 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
                   const seq = sequences[ci][ri];
                   const ends = sparkEnds(seq);
                   if (!ends) return <td key={ci} rowSpan={mergeSpan}>无趋势数据</td>;
-                  const format = typeof c.format === "string" ? c.format : undefined;
                   const extent = rule.scale === "column" ? scales[ci] : sparkExtent([seq]);
-                  const title = `首值 ${fmt(ends.firstValue, format)}（${rule.fields[ends.first]}）；末值 ${fmt(ends.lastValue, format)}（${rule.fields[ends.last]}）`;
-                  return <td key={ci} rowSpan={mergeSpan}><TableSpark points={sparkPoints(seq, extent)} latest={fmt(ends.lastValue, format)} title={title} /></td>;
+                  const title = `首值 ${cellLabel(ends.firstValue, ci)}（${rule.fields[ends.first]}）；末值 ${cellLabel(ends.lastValue, ci)}（${rule.fields[ends.last]}）`;
+                  return <td key={ci} rowSpan={mergeSpan}><TableSpark points={sparkPoints(seq, extent)} latest={cellLabel(ends.lastValue, ci)} title={title} /></td>;
                 }
                 const raw = cellValue(row, c.key);
                 if (c.threshold !== undefined && c.threshold !== null) {
@@ -506,7 +519,7 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
                     </td>
                   );
                 }
-                const label = fmt(raw, typeof c.format === "string" ? c.format : undefined);
+                const label = cellLabel(raw, ci);
                 const mark = tableMark(raw, marks[ci]);
                 const shown = mark?.plus && !label.startsWith("+") ? `+${label}` : label;
                 const field = c.key === "base" ? "valid" : c.key === "converted" ? "complaints" : c.key === "pct" ? "rate" : undefined;
@@ -517,15 +530,20 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
                   ? block.metric===ORDER_STORES ? {label:group,storeLabel:group,expected:{field,value:amount}}
                     : (block.metric===ORDER_TREND || block.metric===ORDER_COUNT) && /^\d{4}-(?:0[1-9]|1[0-2])$/.test(group)
                     ? {label:group,month:group,expected:{field,value:amount}} : undefined : undefined;
-                const content = basis ? <OrderEvidenceLink target={basis}>{shown}</OrderEvidenceLink> : mark ? <>{shown}<span className={`data-mark is-${mark.tone}`}>{mark.text}</span></> : shown;
+                const link = displayLink(raw, displayRules[ci]);
+                const content = basis ? <OrderEvidenceLink target={basis}>{shown}</OrderEvidenceLink>
+                  : link ? <a href={link} target="_blank" rel="noreferrer">{shown}</a>
+                  : mark ? <>{shown}<span className={`data-mark is-${mark.tone}`}>{mark.text}</span></> : shown;
+                const painted = displayAlert(raw,displayRules[ci])
+                  ? <span className="th-bad" title="超出显示阈值">{content}</span> : content;
                 const cell = barCell(raw, ranges[ci]);
-                if (!cell) return <td key={ci} rowSpan={mergeSpan}>{content}</td>;
+                if (!cell) return <td key={ci} rowSpan={mergeSpan}>{painted}</td>;
                 return <td key={ci} rowSpan={mergeSpan} className="data-bar-cell">
                   <div className="data-bar-track">
                     <span aria-hidden="true" className="data-bar-zero" style={{ left: `${cell.zero}%` }} />
                     {cell.width > 0 && <span aria-hidden="true" className={`data-bar-fill${cell.negative ? " is-negative" : ""}`}
                       style={{ left: `${cell.left}%`, width: `${cell.width}%` }} />}
-                    <span className="data-bar-value">{content}{cell.overflow && <small>（{cell.overflow}）</small>}</span>
+                    <span className="data-bar-value">{painted}{cell.overflow && <small>（{cell.overflow}）</small>}</span>
                   </div>
                 </td>;
               })}

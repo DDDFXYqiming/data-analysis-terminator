@@ -7,6 +7,7 @@ from html import escape
 from typing import Any
 
 from terminator.render.renderers_core import _escape_table, _find_metric_result
+from terminator.render.number_display import alert_color, display_link, display_text, select_rule
 from terminator.render.table_cell_marks import cell_mark, mark_legend, mark_rule
 from terminator.render.table_data_bars import bar_cell, bar_range
 from terminator.render.table_merge import merge_spans
@@ -411,13 +412,24 @@ def display_table(data: dict[str, Any], block: dict[str, Any]):
     return key, columns, rows, keep_next, note
 
 
-def _table(data: dict[str, Any], block: dict[str, Any], *, target: str = "markdown") -> list[str]:
+def _table(data: dict[str, Any], block: dict[str, Any], *, target: str = "markdown", display=None) -> list[str]:
     html_bars = target == "html"
     key, columns, rows, keep_next, limit_note = display_table(data, block)
     if block.get("province_column"):
         from terminator.render.table_provinces import append_column
 
         columns, rows = append_column(columns, rows, block, data)
+    metric = str(block.get("metric") or "")
+    display_rules = [select_rule(display, metric, column)[0] for column in columns]
+
+    def cell_label(value, index: int) -> str:
+        column = columns[index]
+        kind = column.get("format", "text")
+        rule = display_rules[index]
+        if rule is None:
+            return _format(value, str(kind))
+        return _plain_mark(display_text(value, rule, kind), markdown=target == "markdown")
+
     groups = [str(c.get("header_group") or "").strip() for c in columns]
     trends = [spark_rule(column) for column in columns]
     has_trends = any(trends)
@@ -465,10 +477,20 @@ def _table(data: dict[str, Any], block: dict[str, Any], *, target: str = "markdo
     if not rows or not columns:
         lines.extend([str(block.get("empty_text", "暂无数据。")), ""])
         return lines
+    style_links = [rule if rule and rule.get("kind") == "link" else None for rule in display_rules]
+    style_alerts = [rule if rule and ("alert_below" in rule or "alert_above" in rule) else None for rule in display_rules]
+    table_links = [[display_link(table_cell(row, c["key"]), rule) for c, rule in zip(columns, style_links)]
+                   for row in rows] if any(style_links) else []
+    table_alerts = [[alert_color(table_cell(row, c["key"]), rule) for c, rule in zip(columns, style_alerts)]
+                    for row in rows] if any(style_alerts) else []
     show_visual = html_bars and (has_bars or has_marks or has_trends)
-    emit_styles = show_visual or (target in ("html", "docx") and (has_merges or has_locks or any(groups)))
+    emit_styles = show_visual or (target in ("html", "docx") and (has_merges or has_locks or any(groups) or table_links or table_alerts))
     if emit_styles or (target == "docx" and keep_next):
         styles: dict[str, Any] = {}
+        if table_links:
+            styles["display_links"] = table_links
+        if table_alerts:
+            styles["display_alerts"] = table_alerts
         if show_visual:
             if has_bars:
                 styles["bars"] = [[cell[0] if cell else None for cell in row] for row in cells_with_bars]
@@ -510,12 +532,11 @@ def _table(data: dict[str, Any], block: dict[str, Any], *, target: str = "markdo
                 else:
                     first, last = ends
                     fields = trend["fields"]
-                    fmt = str(column.get("format", "text"))
-                    latest = _format(table_cell(row, fields[last]), fmt)
+                    latest = cell_label(table_cell(row, fields[last]), column_index)
                     if html_bars:
                         cells.append(latest)
                     else:
-                        start = _format(table_cell(row, fields[first]), fmt)
+                        start = cell_label(table_cell(row, fields[first]), column_index)
                         first_name = _plain_mark(fields[first], markdown=target == "markdown")
                         last_name = _plain_mark(fields[last], markdown=target == "markdown")
                         cells.append(f"首值 {start}（{first_name}）；末值 {latest}（{last_name}）")
@@ -545,7 +566,16 @@ def _table(data: dict[str, Any], block: dict[str, Any], *, target: str = "markdo
                     value = text[: max(limit - 1, 1)].rstrip("，。、；：,.;:") + "…"
                 else:
                     value = text
-            label = _format(value, str(column.get("format", "text")))
+            label = cell_label(value, column_index)
+            if target == "markdown":
+                link = table_links[row_index][column_index] if table_links else None
+                if link:
+                    from urllib.parse import quote
+
+                    target_link = quote(link, safe=":/?#[]@!$&'*+,;=%~")
+                    label = f"[{label}]({target_link})"
+                if table_alerts and table_alerts[row_index][column_index]:
+                    label += "（超出显示阈值）"
             mark = marked_cells[row_index][column_index] if has_marks else None
             if mark and mark[2] and not label.startswith("+"):
                 label = "+" + label
@@ -881,14 +911,20 @@ def _matrix(data: dict[str, Any], block: dict[str, Any]) -> list[str]:
     lines.append("")
     return lines
 
-def _fields(data: dict[str, Any], block: dict[str, Any]) -> list[str]:
+def _fields(data: dict[str, Any], block: dict[str, Any], *, display=None, markdown: bool = True) -> list[str]:
     lines = ["| %s | %s |" % (block.get("name_label", "指标"), block.get("value_label", "数值")), "| --- | ---: |"]
     for item in block.get("items", []):
         key = str(item.get("key", ""))
         raw = _value(data, key)
         if isinstance(raw, dict):
             raw = raw.get(item.get("pick", "count"))
-        lines.append("| %s | %s |" % (item.get("label", key), _format(raw, str(item.get("format", "text")))))
+        accent = key in ("mom_pct", "growth") or "环比" in str(item.get("label", ""))
+        kind = item.get("format") or ("percent" if accent else "text")
+        rule, _ = select_rule(display, str(block.get("metric") or ""), {**item, "format":kind})
+        label = _format(raw, str(item.get("format", "text"))) if rule is None else _plain_mark(
+            display_text(raw, {"sign": bool(accent and type(raw) in (int, float) and raw > 0), **rule}, kind), markdown=markdown
+        )
+        lines.append("| %s | %s |" % (item.get("label", key), label))
     lines.append("")
     return lines
 
@@ -986,7 +1022,11 @@ def _render_block_lines(
             coverage = aggregate_coverage(data)
             if coverage:
                 lines.extend([coverage, ""])
-        lines.extend(_table(data, block, target=(profile_config or {}).get("_output_target", "markdown")))
+        lines.extend(_table(data, block, target=(profile_config or {}).get("_output_target", "markdown"),
+                            display=(profile_config or {}).get("_number_display")))
+    elif kind == "fields":
+        config = profile_config or {}
+        lines.extend(_fields(data, block, display=config.get("_number_display"), markdown=config.get("_output_target") not in ("html","docx")))
     elif kind in _DATA_BLOCKS:
         lines.extend(_DATA_BLOCKS[kind](data, block))
     elif kind == "catalog":
