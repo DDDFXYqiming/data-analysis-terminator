@@ -24,7 +24,7 @@ from terminator.analysis.metrics.result_contract import validate_links
 from terminator.analysis.portable.query import Query, bind
 from terminator.config.schema import MetricDefinition
 from terminator.data.source import local
-from terminator.data.es_client import check_search_result, scroll_pages
+from terminator.data.es_client import IncompleteSearch, check_search_result, scroll_pages
 from terminator.logger import get_logger
 from terminator.progress import ProgressCallback, emit
 
@@ -76,6 +76,77 @@ def _scroll(es: Elasticsearch, index: str, body: dict[str, Any]) -> dict[str, An
         for page in pages:
             result["hits"]["hits"].extend(page["hits"]["hits"])
         return result
+
+
+def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_total):
+    """Show real document progress without treating it as completed metrics."""
+    mid = req.definition.id
+    started = monotonic()
+    last_update = started
+    wait = 0.0
+    pages_seen = scanned = processed = 0
+    exact = None
+    complete = False
+
+    def report(state, *, force=False):
+        nonlocal last_update
+        if on_progress is None:
+            return
+        now = monotonic()
+        if not force and now - last_update < 1:
+            return
+        last_update = now
+        count = f"{scanned:,}/{exact:,}" if exact else f"{scanned:,}"
+        emit(on_progress, "metrics", position, metric_total,
+             f"{mid}：{state} · 已扫描 {count} 条明细 · 本地已处理 {processed:,} 条")
+
+    def read_hits(pages):
+        nonlocal wait, exact, pages_seen, scanned, processed
+        while True:
+            before = monotonic()
+            try:
+                page = next(pages, None)
+            finally:
+                wait += monotonic() - before
+            if page is None:
+                if exact is not None and scanned != exact:
+                    raise IncompleteSearch("Elasticsearch 分页提前停止，未使用不完整结果")
+                report("正在归并结果" if scanned else "没有匹配明细，正在生成空结果", force=True)
+                return
+
+            hits = page["hits"]
+            if pages_seen == 0:
+                total = hits.get("total")
+                if isinstance(total, dict) and total.get("relation") == "eq":
+                    value = total.get("value")
+                    if type(value) is int and value >= 0:
+                        exact = value
+            rows = hits["hits"]
+            pages_seen += 1
+            scanned += len(rows)
+            if exact is not None and scanned > exact:
+                raise IncompleteSearch("Elasticsearch 分页数量和查询总数不一致")
+            if rows:
+                report("正在处理当前页", force=pages_seen == 1)
+                # The streaming collectors consume each page before requesting the next one.
+                yield rows
+                processed += len(rows)
+                if exact is None or scanned < exact:
+                    report("正在读取下一页", force=pages_seen == 1)
+
+    try:
+        with closing(scroll_pages(es, index, req.body)) as pages:
+            result = req.module.normalize_pages(
+                req.definition, read_hits(pages), {**req.context, "metric_inputs": inputs}
+            )
+        complete = True
+        return result
+    finally:
+        logger.info(
+            "Metric scan %s %s pages=%d scanned=%d processed=%d matched=%s fetch=%.3fs non_fetch=%.3fs",
+            mid, "finished" if complete else "incomplete", pages_seen, scanned, processed,
+            exact if exact is not None else "unknown", wait, max(0, monotonic() - started - wait),
+        )
 
 
 def _parallel_searches(es, index, requests, stack):
@@ -220,10 +291,7 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
             check_inputs(req.definition, inputs)
             streaming = req.scroll and hasattr(req.module, "normalize_pages")
             if streaming:
-                with closing(scroll_pages(es, index, req.body)) as pages:
-                    results[mid] = req.module.normalize_pages(
-                        req.definition, (page["hits"]["hits"] for page in pages), {**req.context, "metric_inputs": inputs}
-                    )
+                results[mid] = _normalize_scanned(es, index, req, inputs, on_progress, position, total_metrics)
                 continue
             if req.analysis is not None:
                 response = runtime.run(req.analysis, mid, req.context)
