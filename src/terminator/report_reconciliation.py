@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Literal
@@ -121,7 +122,10 @@ def rate(a: int, b: int) -> str:
     return f"{Decimal(a) * 100 / Decimal(b):.2f}" if b else ""
 
 
-def compute(month: str, source: str, expected: str, data, f: TrialFields, *, require_source: bool = True) -> TrialPeriod:
+def compute(
+    month: str, source: str, expected: str, data, f: TrialFields, *,
+    require_source: bool = True, progress: Callable[[int], None] | None = None,
+) -> TrialPeriod:
     p = TrialPeriod(month=month, source=source, source_rate=expected)
     if require_source and not source:
         p.issues.append("未配对该期成稿")
@@ -163,7 +167,8 @@ def compute(month: str, source: str, expected: str, data, f: TrialFields, *, req
                 c.flagged_ids.add(identity)
 
         try:
-            tables = inspect_material(name, raw, on_row=on_row)
+            tables = inspect_material(name, raw, on_row=on_row,
+                                      checkpoint=(lambda: progress(total_rows)) if progress else None)
         except ValueError as exc:
             p.issues.append(f"{name}：{exc}")
             continue
@@ -184,6 +189,8 @@ def compute(month: str, source: str, expected: str, data, f: TrialFields, *, req
                 joined.valid_ids.update(c.valid_ids)
                 joined.flagged_ids.update(c.flagged_ids)
                 joined.cancelled_ids.update(c.cancelled_ids)
+    if progress:
+        progress(total_rows)
     if not p.input_rows and not p.issues:
         p.issues.append("缺少该期明细")
     p.cancelled_rows = joined.cancelled
