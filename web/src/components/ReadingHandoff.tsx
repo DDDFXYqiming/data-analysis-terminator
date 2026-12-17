@@ -60,7 +60,9 @@ export default function ReadingHandoff({draft,close,open}:{draft:Draft;close:()=
     <Spin spinning={busy}>
       {review&&<>
         {!review.ready&&!review.profile&&<Alert type="info" showIcon title="尚未完成动态口径"
-          description="先配对本报告与同期原始订单，完成试算，并明确确认按订单号去重；其他口径暂不自动生成。"/>}
+          description={draft.archive
+            ? "先添加 "+draft.archive.next_month+" 的原始订单，完成试算并确认按订单号去重。归档原件仍保留在上期。"
+            : "先配对本报告与同期原始订单，完成试算，并明确确认按订单号去重；其他口径暂不自动生成。"}/>}
         <div className="store-settings">
           <label>独立方案标题 <Input aria-label="独立方案标题" value={title} maxLength={120} onChange={e=>setTitle(e.target.value)}/></label>
           <label>首次真实数据期间 <Select aria-label="首次真实数据期间" style={{minWidth:160}} value={month||undefined}

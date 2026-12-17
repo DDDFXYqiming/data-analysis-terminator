@@ -32,6 +32,7 @@ import { useProfile } from "./useProfile";
 import { useModuleCatalog } from "./useModuleCatalog";
 import { ArtifactPreview } from "./components/ArtifactPreview";
 import { HistoryReports } from "./components/HistoryReports";
+import ReportReviewDialog from "./components/ReportReviewDialog";
 import RunConfirmModal from "./components/RunConfirmModal";
 import BatchDelivery from "./components/BatchDelivery";
 import {
@@ -150,6 +151,7 @@ function App() {
   const [modelSettings,setModelSettings] = useState(false);
   const [catalogTarget,setCatalogTarget] = useState("");
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [archiveDraft, setArchiveDraft] = useState<Parameters<typeof ReportReviewDialog>[0]["initialDraft"]>();
   /** #42：运行确认窗的「去配置输出格式」→ 切到正文页并打开正文输出设置（信号 +1） */
   const [outputSettingsSignal, setOutputSettingsSignal] = useState(0);
   const [runDetail, setRunDetail] = useState<ProfileDetail | null>(null);
@@ -1380,6 +1382,7 @@ function App() {
         )}
         <div style={{ display: view === "editor" ? "contents" : "none" }}>
         <Outline key={profile} manual={manual} ledgerPending={!!ledgerProposal}
+          onOpenHistory={() => setHistoryOpen(true)}
           chapters={chapters}
           activeSection={activeSection}
           onSelect={(id) => {
@@ -2267,14 +2270,17 @@ function App() {
 
       <Modal
         title="历史报告"
-        open={historyOpen}
+        open={historyOpen && !archiveDraft}
         onCancel={() => setHistoryOpen(false)}
         footer={null}
         width={860}
         destroyOnHidden
       >
-        <HistoryReports profile={profile} />
+        <HistoryReports profile={profile} onContinue={setArchiveDraft} />
       </Modal>
+
+      {archiveDraft && <ReportReviewDialog initialDraft={archiveDraft} close={() => setArchiveDraft(undefined)}
+        openProfile={name => { setArchiveDraft(undefined); setHistoryOpen(false); source.retryList(); changeProfile(name); }} />}
 
       <Modal
         title={modelSettings ? "模型与思考档位" : "设置"}

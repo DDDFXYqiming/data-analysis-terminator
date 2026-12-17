@@ -751,6 +751,45 @@
         }
       }
     },
+    "/api/report-reviews/from-archive/{name}": {
+      "post": {
+        "summary": "Continue Archive",
+        "operationId": "continue_archive_api_report_reviews_from_archive__name__post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/report-reviews/{key}/periods": {
       "put": {
         "summary": "Pair Report",
@@ -4647,6 +4686,39 @@
         ],
         "title": "AnalysisSpec"
       },
+      "ArchiveBasis": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "profile": {
+            "type": "string",
+            "title": "Profile"
+          },
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "next_month": {
+            "type": "string",
+            "title": "Next Month"
+          },
+          "generated_at": {
+            "type": "string",
+            "title": "Generated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "profile",
+          "month",
+          "next_month",
+          "generated_at"
+        ],
+        "title": "ArchiveBasis"
+      },
       "ArchiveFile": {
         "properties": {
           "name": {
@@ -6501,6 +6573,39 @@
           "has_manifest": {
             "type": "boolean",
             "title": "Has Manifest"
+          },
+          "report_month": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Month"
+          },
+          "next_month": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Month"
+          },
+          "continuation_file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Continuation File"
           }
         },
         "type": "object",
@@ -7623,6 +7728,16 @@
             "type": "string",
             "title": "Created"
           },
+          "archive": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArchiveBasis"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "suggested_months": {
             "items": {
               "type": "string"
@@ -8407,6 +8522,16 @@
           "created": {
             "type": "string",
             "title": "Created"
+          },
+          "archive": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArchiveBasis"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -8819,6 +8944,16 @@
           "created": {
             "type": "string",
             "title": "Created"
+          },
+          "archive": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArchiveBasis"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "blocks": {
             "items": {

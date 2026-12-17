@@ -1062,6 +1062,9 @@ class HistoryEntryModel(BaseModel):
     formats: list[str]
     file_counts: dict[str, int]
     has_manifest: bool
+    report_month: str | None = None
+    next_month: str | None = None
+    continuation_file: str | None = None
 
 
 class ReportHistoryResponse(BaseModel):
@@ -1290,6 +1293,7 @@ def create_app() -> FastAPI:
     app.include_router(review_router(
         REPO_ROOT / "data" / "report_reviews", PROFILES_DIR,
         lambda plan, name: _new_profile_parts(ProfileCreateRequest.model_validate(plan), name),
+        outputs_root=REPO_ROOT / "outputs",
     ))
     app.add_middleware(
         CORSMiddleware,
@@ -3700,8 +3704,9 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
                 }
             )
         try:
-            from terminator.report_history import write_manifest
+            from terminator.report_history import archive_month, write_manifest
 
+            report_month = archive_month((cfg.get("data") or {}).get("target_month")) if not (use_mock or start or end) else ""
             write_manifest(
                 Path(out),
                 profile=Path(profile_path).name,
@@ -3709,6 +3714,7 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
                 generated_at=job.get("finishedAt") or time.time(),
                 outputs=produced or {},
                 extra={"job_id": job_id, "engine": engine_of(cfg.get("data", {})), "mock": use_mock,
+                       **({"report_month": report_month} if report_month else {}),
                        **({"dataset": pinned.info()} if pinned else {})},
             )
         except Exception as exc:  # noqa: BLE001

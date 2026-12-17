@@ -51,7 +51,9 @@ export default function ReadingTrial({draft,close}: {draft:Draft;close:()=>void}
     if(review)void request("PUT",{model,revision:review.revision});
   }
   const periods=review?.periods||[];
-  const hasAll=(model:"orders"|"rows")=>periods.length>0 && periods.every(p=>!!p[model]?.denominator);
+  const pendingMonth=draft.archive?.next_month;
+  const confirmable=periods.filter(p=>!pendingMonth || p.month===pendingMonth);
+  const hasAll=(model:"orders"|"rows")=>confirmable.length>0 && confirmable.every(p=>!!p[model]?.denominator);
   return <section className="reading-fragments" aria-label="投诉率口径试算">
     <Space wrap>
       <Button disabled={busy} onClick={()=>{if(!dirty||window.confirm("字段改动还没试算，返回会丢弃。继续？"))close();}}>返回原文核对</Button>
@@ -60,6 +62,7 @@ export default function ReadingTrial({draft,close}: {draft:Draft;close:()=>void}
       {(conflict || (!review&&error))&&<Button disabled={busy} onClick={()=>request("GET")}>读取最新版本</Button>}
     </Space>
     <p>先排除状态等于取消值的行，再比较按有效订单去重与按有效明细行计算。投诉标记等于指定值才算投诉；其他非空标记不计。试算不改原件、不写入正式方案</p>
+    {pendingMonth&&<p>仅确认 {pendingMonth} 的本期口径。上期原件作为参考，缺少可核查基期时不算环比。</p>}
     {error&&<Alert type="error" showIcon title={error}/>}
     <Spin spinning={busy}>
       {review&&<>
@@ -84,7 +87,7 @@ export default function ReadingTrial({draft,close}: {draft:Draft;close:()=>void}
           </Space>
           <div className="trial-periods">
             {periods.map(p=><article data-trial-month={p.month} key={p.month}>
-              <h4>{p.month} · {p.source||"未配对成稿"}</h4>
+              <h4>{p.month} · {p.source||(p.month===pendingMonth?"本期待生成":"未配对成稿")}</h4>
               <p>原件投诉率：{p.source_rate?p.source_rate+"%":"未识别到唯一口径"}</p>
               <p>读取 {p.input_rows?.toLocaleString("zh-CN")} 行，排除取消 {p.cancelled_rows?.toLocaleString("zh-CN")} 行，重复有效明细 {p.duplicate_valid_rows?.toLocaleString("zh-CN")} 行</p>
               {p.tables?.length ? <details><summary>明细来源 · {p.tables.length} 张表</summary><ul>{p.tables.map(t=><li key={t}>{t}</li>)}</ul></details> : null}

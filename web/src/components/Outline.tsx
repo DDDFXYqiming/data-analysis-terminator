@@ -37,6 +37,7 @@ type Props = {
   unsaved: Record<Props["editorTab"], boolean>;
   /** 打开系统配置（#67：入口固定在左侧栏底部，不再藏在档案下拉里） */
   onOpenSettings: () => void;
+  onOpenHistory: () => void;
 };
 
 /** 把 from 项挪到 to 位置，返回新数组（不改原数组） */
@@ -49,7 +50,7 @@ function move<T>(list: T[], from: number, to: number): T[] {
 
 export default function Outline(props: Props) {
   const { manual, ledgerPending, chapters, activeSection, countBlocks, onAddChapter,
-    editing, outputSettings, editorTab, onEditorTab, unsaved, onOpenSettings } = props;
+    editing, outputSettings, editorTab, onEditorTab, unsaved, onOpenSettings, onOpenHistory } = props;
   const events = useRef(props);
   useLayoutEffect(() => { events.current = props; });
   const counts = manual ? chapters.map(ch => ch.sections.map(countBlocks)) : [];
@@ -76,6 +77,7 @@ export default function Outline(props: Props) {
       <OutlineTree manual={manual} chapters={chapters} activeSection={activeSection}
         editing={editing} counts={counts} events={events} />
       <div className="outline-footer">
+        <button type="button" className="outline-settings" onClick={onOpenHistory}>报告档案</button>
         <button type="button" className="outline-settings" onClick={onOpenSettings} aria-label="系统配置">
           <SettingOutlined />
           <span>系统配置</span>

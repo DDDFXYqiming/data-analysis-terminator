@@ -24,8 +24,8 @@ async function read<T>(path = "", init?: RequestInit): Promise<T> {
   return response.json();
 }
 
-export default function ReportReviewDialog({close,openProfile}: {close: () => void;openProfile:(name:string)=>void}) {
-  const [draft, setDraft] = useState<Draft>();
+export default function ReportReviewDialog({close,openProfile,initialDraft}: {close: () => void;openProfile:(name:string)=>void;initialDraft?:Draft}) {
+  const [draft, setDraft] = useState<Draft | undefined>(initialDraft);
   const [list, setList] = useState<Summary[]>([]);
   const [file, setFile] = useState<File>();
   const [busy, setBusy] = useState(false);
@@ -36,7 +36,7 @@ export default function ReportReviewDialog({close,openProfile}: {close: () => vo
   const [trial,setTrial] = useState(false);
   const [advice,setAdvice] = useState(false);
   const [fragments,setFragments] = useState(false);
-  const [periods,setPeriods] = useState(false);
+  const [periods,setPeriods] = useState(Boolean(initialDraft?.archive));
   const [preview, setPreview] = useState(false);
   const [notes, setNotes] = useState<Record<number,string>>({});
   const [conflict,setConflict] = useState<{index:number;edit:Decision;stale:boolean}>();
@@ -45,8 +45,8 @@ export default function ReportReviewDialog({close,openProfile}: {close: () => vo
 
 
   useEffect(() => {
-    if (!draft) read<Summary[]>().then(setList).catch(e => setError(humanError(e)));
-  }, [draft]);
+    read<Summary[]>().then(setList).catch(e => setError(humanError(e)));
+  }, []);
 
   async function load(path: string, init?: RequestInit) {
     setBusy(true);
@@ -138,10 +138,12 @@ export default function ReportReviewDialog({close,openProfile}: {close: () => vo
         {list.map(item => <Button key={item.id} type="text" block disabled={busy}
           onClick={() => load("/" + item.id)}>
           <Typography.Text ellipsis>{item.name}</Typography.Text>
-          <small>{new Date(item.created).toLocaleString()} · {item.digest.slice(0,8)}</small>
+          <small>{item.archive ? item.archive.month+" → "+item.archive.next_month+" · "+item.archive.name : new Date(item.created).toLocaleString()} · {item.digest.slice(0,8)}</small>
         </Button>)}
       </div></>}
     </> : handoff ? <ReadingHandoff key={draft.id} draft={draft} open={openProfile} close={() => {setHandoff(false); void load("/"+draft.id);}}/> : trend ? <Suspense fallback={<Spin/>}><ReadingTrend key={draft.id} draft={draft} close={() => {setTrend(false); void load("/"+draft.id);}}/></Suspense> : stores ? <ReadingStores key={draft.id} draft={draft} close={() => {setStores(false); void load("/"+draft.id);}}/> : trial ? <ReadingTrial key={draft.id} draft={draft} close={() => {setTrial(false); void load("/"+draft.id);}}/> : advice ? <ReadingAdvice key={draft.id} draft={draft} close={() => {setAdvice(false); void load("/"+draft.id);}}/> : fragments ? <ReadingFragments key={draft.id} draft={draft} close={() => {setFragments(false); void load("/"+draft.id);}}/> : <>
+      {draft.archive && <p>续做 <strong>{draft.archive.next_month}</strong> · 基于 {draft.archive.profile} 的 {draft.archive.month}
+        {" "}归档（{draft.archive.name}，{draft.archive.generated_at.replace("T"," ")} 留存）。旧原件不改写，不自动沿用旧数据。</p>}
       <p>仅核对原文，不代表统计已核实。补充材料仅随草稿保存，不会自动导入或核算。</p>
       <Space wrap>
         <Button disabled={busy} onClick={() => setPeriods(!periods)}>{periods ? "返回原文核对" : "按期间配对材料"}</Button>
@@ -165,7 +167,7 @@ export default function ReportReviewDialog({close,openProfile}: {close: () => vo
       <p>来源 {draft.digest.slice(0,12)} · 已确认 {draft.confirmed.length} / {draft.blocks.length}
         {" · "}需人工处理 {draft.blocks.filter(b => b.note).length} · {busy ? "正在保存" : "草稿已保存"}</p>
       <Spin spinning={busy}>
-        {periods && <ReadingPeriods key={draft.id} draft={draft} reports={list} busy={busy} load={load}/>}
+        {periods && <ReadingPeriods key={draft.id} draft={draft} reports={list.some(item=>item.id===draft.id) ? list : [draft,...list]} busy={busy} load={load}/>}
         <div hidden={periods}>
         <ReadingWorkspace draft={draft} preview={preview} busy={busy || !!conflict} toggle={toggle} notes={notes} decide={decide}
           update={(index,text) => setNotes(old => ({...old,[index]:text}))}/>
