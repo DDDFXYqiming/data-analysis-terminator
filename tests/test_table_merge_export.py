@@ -88,14 +88,20 @@ def test_locked_widths_fit_the_page_and_split_containers():
     document = build_document(config)
     wide = Table(headers=("项目",) * 12, rows=(("甲",) * 12,), lock_widths=(2,) * 12)
     short = Table(headers=("名称", "金额"), rows=(("一", "100"),), lock_widths=(2, 3))
-    render_blocks(document, [wide, short, BlockRow(columns=((wide,), (wide,)), ratios=(1, 2))], config)
-    full, locked, split = document.tables
+    render_blocks(document, [wide, short,
+                             BlockRow(columns=((wide,), (wide,)), ratios=(1, 2)),
+                             BlockRow(columns=((short,), (short,)), ratios=(1, 2))], config)
+    full, locked, first_wide, second_wide, split = document.tables
     assert sum(column.width.cm for column in full.columns) == pytest.approx(17, abs=0.03)
     assert [column.width.cm for column in locked.columns] == pytest.approx([2, 3], abs=0.01)
     assert any("列宽提示" in paragraph.text for paragraph in document.paragraphs)
+    # Individually overwide tables get a full-width row, not two unusable half-width cells.
+    for table in (first_wide, second_wide):
+        assert sum(column.width.cm for column in table.columns) == pytest.approx(17, abs=0.03)
+    assert len(split.columns) == 2
     for cell in split.rows[0].cells:
         width = sum(column.width.cm for column in cell.tables[0].columns)
-        assert width == pytest.approx(cell.width.cm - 0.24, abs=0.03)
+        assert width <= cell.width.cm - 0.22
 
 
 def test_html_wide_table_shares_one_available_width():
