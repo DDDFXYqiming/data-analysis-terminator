@@ -1,6 +1,7 @@
 import { findingSignature, requiredMetrics } from "./findings";
 import { packRow, placeBlock, rowChildrenOf, rowRatios, type Placement } from "./blockRows";
 import { savedBlockShape } from "./blockPersistence";
+import { outlineHeadings, saveHeadingTitles } from "./headingNumbering";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { DraftSnapshot, OpSource, PendingChange, ReviewSignal, ReviewTarget } from "./useDraftOps";
@@ -203,7 +204,7 @@ export function useEditorStructure(
       if (next.length === list.length) list = next;
     }
 
-    return list.map((ch) => {
+    return outlineHeadings(list.map((ch) => {
       const cid = String(ch.id);
       const gone = new Set(removedSec[cid] ?? []);
       let secs = ch.sections.filter((s) => !gone.has(String(s.id)));
@@ -227,14 +228,14 @@ export function useEditorStructure(
       const chTitle = titles[`ch:${cid}`];
       return {
         ...ch,
-        title: chTitle ?? ch.title,
+        headingTitle: chTitle ?? ch.headingTitle ?? ch.title,
         overview: localStructure.overviews?.[cid] ?? ch.overview,
         sections: secs.map((s) => {
           const t = titles[`sec:${cid}:${String(s.id)}`];
-          return t == null ? s : { ...s, title: t };
+          return t == null ? s : { ...s, headingTitle: t };
         }),
       };
-    });
+    }));
   }
 
   const chapters = useMemo(
@@ -678,7 +679,8 @@ export function useEditorStructure(
     const target = (view: ProposalView) => isSection
       ? view.section(chapterId, sectionId)
       : view.chapter(chapterId);
-    const original = target(proposalView({ blocks: localBlocks, structure: localStructure }))?.title;
+    const node = target(proposalView({ blocks: localBlocks, structure: localStructure }));
+    const original = node?.headingTitle ?? node?.title;
     const label = original || (isSection ? `小节 ${chapterId}/${sectionId}` : `章节 ${chapterId}`);
     const targetId = isSection ? key : `ch:${chapterId}`;
     propose({
@@ -690,8 +692,9 @@ export function useEditorStructure(
       apply: applyProposal((view, draft) => {
         const live = target(view);
         if (!live || original == null) throw new Error("找不到要改名的章节或小节");
-        if (live.title === title) return draft;
-        if (live.title !== original) throw new Error("标题已变更，请重新确认");
+        const liveTitle = live.headingTitle ?? live.title;
+        if (liveTitle === title) return draft;
+        if (liveTitle !== original) throw new Error("标题已变更，请重新确认");
         const titles = { ...view.st.titles, [targetId]: title };
         return { ...draft, structure: { ...view.st, titles } };
       }),
@@ -702,7 +705,7 @@ export function useEditorStructure(
   const duplicateAddition = (view: ProposalView, title: string, parent?: string) => {
     const sameTitle = (value?: string | null) => value?.trim() === title.trim();
     const nodes = parent ? view.chapter(parent)?.sections : view.tree;
-    if (nodes?.some(node => sameTitle(node.title))) return `草稿中已有「${title}」，已跳过重复新增。`;
+    if (nodes?.some(node => sameTitle(node.headingTitle ?? node.title))) return `草稿中已有「${title}」，已跳过重复新增。`;
     if (draftOps.getPending().some(p => sameTitle(p.after) && (parent
       ? p.kind === "addSection" && p.targetId.startsWith(parent + ":")
       : p.kind === "addChapter"))) return `「${title}」已有待审提案，请先处理。`;
@@ -721,7 +724,7 @@ export function useEditorStructure(
       after: title,
       apply: applyProposal(({ st, tree, occupied }, draft) => {
         if (occupied(id)) throw new Error("章节编号已被占用");
-        if (resuming && tree.some(c => c.title?.trim() === title.trim())) {
+        if (resuming && tree.some(c => (c.headingTitle ?? c.title).trim() === title.trim())) {
           throw new Error("已存在同名章节，请核对后拒绝这项重复提案");
         }
         const chapter = { id, number: tree.length + 1, title, sections: [] };
@@ -752,7 +755,7 @@ export function useEditorStructure(
       apply: applyProposal(({ st, chapter, occupied }, draft) => {
         if (!chapter(chapterId)) throw new Error("要添加小节的章节已不存在");
         if (occupied(id)) throw new Error("小节编号已被占用");
-        if (resuming && chapter(chapterId)?.sections.some(s => s.title?.trim() === title.trim())) {
+        if (resuming && chapter(chapterId)?.sections.some(s => (s.headingTitle ?? s.title).trim() === title.trim())) {
           throw new Error("本章已存在同名小节，请核对后拒绝这项重复提案");
         }
         const order = st.sections?.[chapterId];
@@ -1354,15 +1357,19 @@ export function useEditorStructure(
             }
           }
 
-          const ct = titles[`ch:${cid}`];
-          if (ct != null) chapter.title = ct;
-          for (const s of chapter.sections) {
-            const st = titles[`sec:${cid}:${String(s.id)}`];
-            if (st != null) s.title = st;
-          }
         }
 
         report.chapters = reportChapters;
+        saveHeadingTitles(report, previewRef.current?.chapters ?? []);
+        for (const chapter of reportChapters) {
+          const cid = String(chapter.id);
+          const title = titles[`ch:${cid}`];
+          if (title != null) chapter.title = title;
+          for (const section of chapter.sections) {
+            const title = titles[`sec:${cid}:${String(section.id)}`];
+            if (title != null) section.title = title;
+          }
+        }
         changes.report = report;
       }
 

@@ -2967,6 +2967,10 @@ export interface components {
              * @default
              */
             title: string;
+            /** Headingtitle */
+            headingTitle?: string | null;
+            /** Legacytitle */
+            legacyTitle?: string | null;
             /** Summary */
             summary?: unknown | null;
             /**
@@ -4341,6 +4345,10 @@ export interface components {
              * @default
              */
             title: string;
+            /** Headingtitle */
+            headingTitle?: string | null;
+            /** Legacytitle */
+            legacyTitle?: string | null;
             /**
              * Renderer
              * @default

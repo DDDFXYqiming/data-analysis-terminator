@@ -6127,6 +6127,28 @@
             "title": "Title",
             "default": ""
           },
+          "headingTitle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headingtitle"
+          },
+          "legacyTitle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Legacytitle"
+          },
           "summary": {
             "anyOf": [
               {},
@@ -10843,6 +10865,28 @@
             "type": "string",
             "title": "Title",
             "default": ""
+          },
+          "headingTitle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headingtitle"
+          },
+          "legacyTitle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Legacytitle"
           },
           "renderer": {
             "type": "string",

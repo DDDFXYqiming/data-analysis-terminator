@@ -902,6 +902,8 @@ class SectionModel(BaseModel):
 
     id: str
     title: str = ""
+    headingTitle: str | None = None
+    legacyTitle: str | None = None
     renderer: str = ""
     metrics: list[str] = Field(default_factory=list)
     intro: str = ""
@@ -915,6 +917,8 @@ class ChapterModel(BaseModel):
     id: str
     number: int = 0
     title: str = ""
+    headingTitle: str | None = None
+    legacyTitle: str | None = None
     summary: Any | None = None
     guide: str = ""
     overview: str = ""
@@ -2833,6 +2837,8 @@ def create_app() -> FastAPI:
                     {
                         "id": sec.id,
                         "title": sec.title,
+                        "headingTitle": sec.heading_title,
+                        "legacyTitle": sec.legacy_title,
                         "renderer": sec.renderer,
                         "metrics": list(sec.metrics),
                         "intro": sec_conf.get("intro") or "",
@@ -2846,6 +2852,8 @@ def create_app() -> FastAPI:
                     "id": ch.id,
                     "number": ch.number,
                     "title": ch.title,
+                    "headingTitle": ch.heading_title,
+                    "legacyTitle": ch.legacy_title,
                     "summary": (templates.get("chapter_summaries") or {}).get(ch.id),
                     "guide": (templates.get("chapter_guides") or {}).get(ch.id, ""),
                     "overview": overview if isinstance(overview, str) else "",
