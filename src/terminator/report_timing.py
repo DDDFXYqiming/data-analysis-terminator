@@ -71,6 +71,18 @@ def _has_file(directory: Path, files: Iterable[object]) -> bool:
     return False
 
 
+def useful_timing_range(durations: list[float]) -> tuple[int, int] | None:
+    """A readable range of observed samples, not a forecast or confidence interval."""
+    if len(durations) < 2:
+        return None
+    shortest, longest = min(durations), max(durations)
+    if max(1, round(shortest)) == max(1, round(longest)):
+        return None
+    # Outward rounding keeps long-task estimates readable without narrowing history.
+    step = 60 if shortest >= 120 else 1
+    return max(1, math.floor(shortest / step) * step), math.ceil(longest / step) * step
+
+
 def measured_durations(outputs_dir: Path, profile: str, scope: str, live: Iterable[Mapping]) -> list[float]:
     """Recent real runs for this scope; archived successes do not restore the job."""
     base = outputs_dir.resolve()

@@ -1,6 +1,6 @@
 
 from terminator.report_history import manifest_path, write_manifest
-from terminator.report_timing import measured_durations, service_origin, timing_sample, timing_scope
+from terminator.report_timing import measured_durations, service_origin, timing_sample, timing_scope, useful_timing_range
 
 
 def test_scope_preserves_configuration_and_range_without_url_credentials():
@@ -59,3 +59,12 @@ def test_durable_and_live_durations_deduplicate_and_ignore_unproven_runs(tmp_pat
     assert measured_durations(tmp_path,"p",scope,[]) == [106,105,104,103,102]
     assert measured_durations(tmp_path,"p",scope,live) == [210,106,105,104,103]
     assert measured_durations(tmp_path,"not p",scope,[]) == []
+
+
+def test_useful_timing_range_comes_from_distinct_measured_samples():
+    assert useful_timing_range([]) is None
+    assert useful_timing_range([900.4]) is None
+    assert useful_timing_range([900.41, 900.45]) is None
+    assert useful_timing_range([0.5, 0.61]) is None
+    assert useful_timing_range([2.0, 5.25]) == (2, 6)
+    assert useful_timing_range([721.1, 900.34, 1079.3]) == (720, 1080)
