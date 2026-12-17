@@ -11,6 +11,8 @@ import {
 } from "@ant-design/icons";
 import { RightPanel } from "../components/RightPanel";
 import type { ChatMessage, ChatQueueAction, ChatQueueState } from "./types";
+import { DesignCardHost } from "./DesignCards";
+import type { DesignAnswer, SelectedDesignAnswer } from "./designCards";
 import {
   attachImageURL, CHAT_IMAGE_ACCEPT, CHAT_IMAGE_LIMIT, CHAT_IMAGES_BYTES, CHAT_IMAGE_BYTES, readChatImage,
   SETTINGS_SAVED_EVENT, type ChatDraft, type ChatImageDraft, type ChatImageTurn,
@@ -40,7 +42,9 @@ interface Props {
   onOperation: (proceed: boolean) => void;
   savedDraft: React.RefObject<ChatDraft>;
   draftSeed?: { text: string; nonce: number };
-  onSend: (text: string, target?: string, resuming?: boolean, trialId?: string, attachment?: ChatImageTurn) => boolean;
+  onSend: (text: string, target?: string, resuming?: boolean, trialId?: string, attachment?: ChatImageTurn, designAnswer?: DesignAnswer) => boolean;
+  cardScope: string;
+  onCardModule?: (name: string) => boolean;
   onRetryTrial?: (message: ChatMessage) => void;
   trial: { id: string; metric: string } | null;
   reference: string;
@@ -123,7 +127,7 @@ function ReplyMeta({ message }: { message: ChatMessage }) {
 export function ChatPanel({
   messages,
   savedDraft, draftSeed, operation, formalReview, onOperation, queue, delivered, settled, notices = [], enqueue,
-  onSend, reference, options, onReference, invalidReference, onReturn, hasProfile,
+  onSend, cardScope, onCardModule, reference, options, onReference, invalidReference, onReturn, hasProfile,
   onRetryTrial,
   onReset,
   onStop, onCompact, compacting, compactFeedback,
@@ -194,7 +198,9 @@ export function ChatPanel({
     requestAnimationFrame(() => adjustButton.current?.focus({ preventScroll: true }));
   };
   useEffect(() => { setShareTrial(false); }, [trial?.id, reference]);
+  const cardAnswer = useRef<SelectedDesignAnswer | undefined>(undefined);
   const onDraftChange = (text: string) => {
+    cardAnswer.current = undefined;
     savedDraft.current.text = text;
     if (!text.trim()) savedDraft.current.resuming = false;
     setDraft(text);
@@ -205,6 +211,22 @@ export function ChatPanel({
     onSeedUsed();
     taRef.current?.focus({ preventScroll: true });
   }, [draftSeed?.nonce]);
+  const fillAnswer = (selected: SelectedDesignAnswer) => {
+    if (busy || selected.scope !== cardScope || selected.expiresAt <= Date.now()) return;
+    if (draft.trim() && draft.trim() !== cardAnswer.current?.text) {
+      onDraftChange(draft + "\n" + selected.text);
+      message.info("已保留已有输入；发送时按普通文字处理。");
+    } else {
+      onDraftChange(selected.text);
+      cardAnswer.current = selected;
+    }
+    focusInput();
+  };
+  const fillModule = (name: string) => {
+    if (busy || (onCardModule && !onCardModule(name))) return;
+    if (designing) onDraftChange([draft, `模块参考：${name}`].filter(Boolean).join("\n"));
+    focusInput();
+  };
   const [queueBusy, setQueueBusy] = useState(false);
   const queueMessage = async (action: ChatQueueAction, messageId?: string) => {
     if (queueBusy || !busy || settled) return;
@@ -364,7 +386,14 @@ export function ChatPanel({
     const attachment = attachments.length && imageService ? {
       imageService, images: attachments.map(({ mimeType, data }) => ({ mimeType, data })),
     } : undefined;
-    if (!onSend(text, reference, savedDraft.current.resuming, shareTrial ? trial?.id : undefined, attachment)) return;
+    const selected = cardAnswer.current;
+    if (selected && (selected.scope !== cardScope || selected.expiresAt <= Date.now())) {
+      cardAnswer.current = undefined;
+      message.warning("这张口径卡已过期，原输入已保留。再次发送将按普通文字回答。");
+      return;
+    }
+    if (!onSend(text, reference, savedDraft.current.resuming, shareTrial ? trial?.id : undefined, attachment,
+      selected?.text === text ? selected.answer : undefined)) return;
     setImageProblem("");
     setShareTrial(false);
     onDraftChange("");
@@ -662,6 +691,9 @@ export function ChatPanel({
                     <Suspense fallback={<div className="chat-user-text">{m.content}</div>}>
                       <ChatMarkdown text={m.content} pending={m.status === "pending"} />
                     </Suspense>
+                    {m.cards?.map(card => <DesignCardHost key={card.cardId} card={card} scope={cardScope}
+                      interactive={!busy && m.status === "ok" && m === messages[messages.length - 1]}
+                      onAnswer={fillAnswer} onModule={fillModule} />)}
                   </>
                 ) : (
                   <div className="chat-user-text">

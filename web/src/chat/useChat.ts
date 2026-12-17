@@ -8,6 +8,7 @@ import { conversationFor, rememberTask, recoverTask, unfinishedTask, type Task }
 import { emptyChat, reduceChat, replyDetails, type ReplyDetails } from "./state";
 import { finalNotices, replaceNotice, settleNotices, type ChatNotice } from "./notices";
 import { traceEvent, type ChatTrace } from "./telemetry";
+import { addDesignCard, type DesignCard } from "./designCards";
 
 export function useChat(profile: string, design = false, enabled = true) {
   const scope = design ? `design/${profile}` : profile;
@@ -103,6 +104,7 @@ export function useChat(profile: string, design = false, enabled = true) {
     const controlId = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, "0")).join("");
     control.current = controlId;
     const supplements: string[] = [];
+    let cards: DesignCard[] = [];
     setQueue({ steering: [], followUp: [] });
     setDelivered([]);
     setSettled(false);
@@ -143,12 +145,12 @@ export function useChat(profile: string, design = false, enabled = true) {
           draft.current.attachments = [];
           draft.current.imageService = undefined;
         }
-      } else if (attachment?.images.length && !draft.current.text) {
+      } else if ((attachment?.images.length || context.designAnswer && (status === "error" || status === "stopped")) && !draft.current.text) {
         draft.current.text = text;
       }
       if (status === "error" || status === "stopped") rememberTask(scope, { ...task, phase: status });
       dispatch({ type: "reply", conversation, message: {
-        id: `a-${now}`, role: "assistant", content, createdAt: Date.now(), status, supplements: [...supplements], ...meta,
+        id: `a-${now}`, role: "assistant", content, createdAt: Date.now(), status, supplements: [...supplements], cards: status === "error" || status === "stopped" ? undefined : cards, ...meta,
       } });
     };
     try {
@@ -157,6 +159,12 @@ export function useChat(profile: string, design = false, enabled = true) {
         {
           onTrace: value => { trace = value; },
           onQueue: q => { if (control.current === controlId) setQueue(q); },
+          onUiCard: card => {
+            if (control.current !== controlId || controller.signal.aborted) return;
+            const previous = cards;
+            cards = addDesignCard(cards, card, (context.uiCards as {scope?: string} | undefined)?.scope, controlId);
+            if (cards !== previous) reply(streamed, "pending");
+          },
           onSettled: () => { if (control.current === controlId) setSettled(true); },
           onNotice: notice => {
             if (control.current !== controlId) return;

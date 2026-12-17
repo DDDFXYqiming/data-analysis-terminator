@@ -1,4 +1,5 @@
 import type { ChatNotice } from "./notices";
+import type { DesignCard } from "./designCards";
 
 export type ChatRole = "user" | "assistant";
 
@@ -35,4 +36,5 @@ export interface ChatMessage {
   restarted?: boolean;
   restoredTurns?: number;
   notices?: ChatNotice[];
+  cards?: DesignCard[];
 }

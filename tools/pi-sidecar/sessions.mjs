@@ -4,8 +4,10 @@ import { registeredTools } from "./turn-policy.mjs";
 import { createModelRuntime, compactionBudget } from "./model-selection.mjs";
 import { registerContext } from "./turn-context.mjs";
 import { buildTools } from "./editor-tools.mjs";
+import { createDesignCards, registerDesignCardTools } from "./design-cards.mjs";
 import {
   createAgentSession,
+  createEventBus,
   DefaultResourceLoader,
   SettingsManager,
   SessionManager,
@@ -51,6 +53,8 @@ async function createSession(conversationId, resolved, thinkingLevel, modelRunti
   };
   const draftOpRef = { emit: null };
 
+  const cardBus = createEventBus();
+  const designCards = createDesignCards();
   const settingsManager = SettingsManager.inMemory({ compaction: compactionBudget(resolved.contextWindow) });
   const resourceLoader = new DefaultResourceLoader({
     cwd: agentDir,
@@ -63,9 +67,11 @@ async function createSession(conversationId, resolved, thinkingLevel, modelRunti
     noSkills: true,
     noPromptTemplates: true,
     noContextFiles: true,
+    eventBus: cardBus,
     extensionFactories: [(pi) => {
       registerContext(pi, draftRef);
       buildTools(pi, profileRef, draftOpRef, draftRef);
+      registerDesignCardTools(pi, draftRef);
     }],
   });
   await resourceLoader.reload();
@@ -93,7 +99,7 @@ async function createSession(conversationId, resolved, thinkingLevel, modelRunti
   console.info("[pi-sidecar] active tools:", active.join(","));
 
   const entry = {
-    allowedTools, restored,
+    allowedTools, restored, cardBus, designCards,
     session,
     profileRef,
     draftOpRef,

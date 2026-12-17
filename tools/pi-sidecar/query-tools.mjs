@@ -2,6 +2,7 @@ import { catalogPage, CatalogQueryError } from "./catalog-query.mjs";
 import { randomBytes } from "node:crypto";
 import { queryStructure, totalText } from "./structure-query.mjs";
 import { needProfile, rejected } from "./tool-results.mjs";
+import { DESIGN_CARD_EVENT } from "./design-cards.mjs";
 
 const CATALOG_CURSOR_SECRET = randomBytes(32);
 
@@ -207,6 +208,9 @@ export function registerQueries(pi, { profileRef, draftRef, get, currentChapters
       });
       const scope = page.query ? `匹配“${page.query}”` : "全部";
       const range = page.matched ? `${page.offset + 1}-${page.end}` : "0";
+      if (draftRef.cardTurn?.enabled && !params.cursor) {
+        pi.events.emit(DESIGN_CARD_EVENT, { kind: "modules", stepId: _id, value: page });
+      }
       const more = page.hasMore
         ? `本页 ${range}/${page.matched}，后面还有 ${page.matched - page.end} 项。下一页原样传 cursor="${page.nextCursor}"，不要改 query 或 limit。参数详情用 module 单独传候选中的精确模块名查询。`
         : `已到结果末尾（${range}/${page.matched}）。参数详情用 module 传精确模块名查询。`;

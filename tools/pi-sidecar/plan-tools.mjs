@@ -114,6 +114,7 @@ export function registerPlanTools(pi, { profileRef, draftRef, emitOp }) {
   });
 
   async function previewPlan(_id, params) {
+    if (draftRef.cardTurn?.questionAsked) return rejected("已请用户核对口径，等待其明确回复后再送审。");
     if (draftRef.sent) return rejected("本轮已有一份方案送审，请等用户处理后继续");
     const result = await apiPost("/api/profiles/plan-check", params, profileRef.signal);
     if (!result.ok) {
