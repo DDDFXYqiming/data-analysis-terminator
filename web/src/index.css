@@ -929,8 +929,35 @@ textarea,
   font-weight: 400;
 }
 
+.block-tag .type-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .block-tools {
+  display: inline-flex;
+  gap: 1px;
+  flex-shrink: 0;
   margin-left: auto;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s var(--ease);
+}
+
+.block-card:is(:hover, .selected, :focus-within) > .block-tag > .block-tools {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.block-tools .ant-btn {
+  width: 24px;
+  min-width: 24px;
+  padding-inline: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .block-tools { transition: none; }
 }
 
 .block-sample {

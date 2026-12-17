@@ -76,7 +76,7 @@ export function makeShortEdit(
   chapters: Chapter[],
   metrics: ShortMetric[],
   identity: (block: Block) => string,
-  selected: { sectionId: string; idx: number } | null,
+  selected: { sectionId: string; idx: number; identity?: string } | null,
 ): ShortEditBinding {
   const blocks: ShortEditBinding["blocks"] = [];
   for (const chapter of chapters) {
@@ -110,7 +110,8 @@ export function makeShortEdit(
     }
   }
   const selectedRef = selected
-    ? blocks.find(item => item.sectionId === selected.sectionId && item.blockIndex === selected.idx + 1)?.ref ?? null
+    ? blocks.find(item => item.sectionId === selected.sectionId && item.blockIndex === selected.idx + 1 &&
+      (selected.identity === undefined || selected.identity === item.blockIdentity))?.ref ?? null
     : null;
   return {
     version: 1,

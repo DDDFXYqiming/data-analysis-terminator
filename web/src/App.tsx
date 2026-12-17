@@ -17,6 +17,7 @@ import { useEditorSelection } from "./useEditorSelection";
 import { createProposalGuard, relevantReceipts } from "./chat/receipts";
 import { traceEvent, type ChatTrace } from "./chat/telemetry";
 import { makeShortEdit } from "./shortEdit";
+import type { Block } from "./types";
 import { ChatPanel } from "./chat/ChatPanel";
 import type { ScopeItem } from "./chat/ReferencePicker";
 import PaneSplitter from "./components/PaneSplitter";
@@ -660,13 +661,16 @@ function App() {
   });
   const dataTitle = [dataNote, previewError, `最近成功：${successLabel}`].filter(Boolean).join(" · ");
   const needBlockRefs = layout.right === "chat" || chatBusy;
+  const describeBlock = (sec: NonNullable<typeof activeSec>, block: Block, idx: number) => ({
+    value: blockId(block), sec, block, idx,
+    title: String(block.config?.title || "").trim(),
+    label: `${sec.section.title || "未命名小节"} · 第${idx + 1}块（${blockNames[block.type] || "内容块"}）${block.config?.title || ""}`,
+  });
   const blockRefs = useMemo(() => !needBlockRefs ? [] : flatSections.flatMap((sec) =>
-    blocksOf(sec.section).map((block, idx) => ({
-      value: blockId(block), sec, block, idx,
-      title: String(block.config?.title || "").trim(),
-      label: `${sec.section.title || "未命名小节"} · 第${idx + 1}块（${blockNames[block.type] || "内容块"}）${block.config?.title || ""}`,
-    }))), [needBlockRefs, flatSections, blocksOf]);
-  const autoBlock = currentBlock && blockRefs.find((item) => item.block === currentBlock && item.sec === activeSec);
+    blocksOf(sec.section).map((block, idx) => describeBlock(sec, block, idx))), [needBlockRefs, flatSections, blocksOf]);
+  // The chip and outgoing request share the live selection, not an index rebuilt when a tab mounts.
+  const autoBlock = selected && currentBlock && activeSec?.section.id === selected.sectionId
+    ? describeBlock(activeSec, currentBlock, selected.idx) : undefined;
   const scopeItems = useMemo<ScopeItem[]>(() => {
     if (layout.right !== "chat") return [];
     const uses = new Map<string, (typeof blockRefs)[number]>();
@@ -712,7 +716,6 @@ function App() {
   };
   const liveBlocks = useRef(blockRefs);
   liveBlocks.current = blockRefs;
-  const selectionTarget = { activeSec, currentBlock, selected };
   const changeReference = (value: string) => {
     setReference(value);
   };
@@ -760,6 +763,7 @@ function App() {
   };
   const quotedTrial = currentTrial && autoBlock && (reference === "auto" || reference === autoBlock.value)
     ? currentTrial : null;
+  const selectionSection = activeSec;
   const handleChatSend = (text: string, target = reference, resuming = false, trialId?: string) => {
     if (chatBusy || saving || loading || (target === "plan") !== designing) return false;
     if (target === "plan") {
@@ -808,13 +812,12 @@ function App() {
     const refTarget = resolveReference(target);
     if (!refTarget) { message.info("引用已失效，请重选后再发送"); return false; }
     const pinned = blockRefs.find(item => item.value === target);
-    const { activeSec, currentBlock, selected } = target === "auto" ? selectionTarget : {
-      activeSec: pinned?.sec ?? flatSections.find(({ section }) => "section:" + section.id === target),
-      currentBlock: pinned?.block,
-      selected: pinned,
-    };
+    const selected = target === "auto" ? autoBlock : pinned;
+    const activeSec = selected?.sec ?? (target === "auto"
+      ? selectionSection
+      : flatSections.find(({ section }) => "section:" + section.id === target));
+    const currentBlock = selected?.block;
     const requestDraft = draftContext().draftId;
-    nextTurn();
     const context: Record<string, unknown> = { profile };
     if (ledgerSnapshot.current.profile === profile) {
       context.ledgerSnapshot = { ...ledgerSnapshot.current };
@@ -868,14 +871,20 @@ function App() {
       ...ch,
       sections: (ch.sections ?? []).map(sec => ({ ...sec, blocks: blocksOf(sec) })),
     }));
-    context.shortEdit = makeShortEdit(
+    const binding = makeShortEdit(
       profile,
       requestDraft,
       liveChapters,
       profileMetrics,
       blockId,
-      currentBlock && activeSec ? { sectionId: String(activeSec.section.id), idx: Number(selected?.idx ?? -1) } : null,
+      selected ? { sectionId: String(selected.sec.section.id), idx: selected.idx, identity: selected.value } : null,
     );
+    if (selected && !binding.selected) {
+      message.info("这一轮没有带上选区，请重新选择要引用的块。");
+      return false;
+    }
+    nextTurn();
+    context.shortEdit = binding;
     context.draftDirty = dirty;
     const stepByOp = new Map<string, string>();
     for (const msg of chat.messages) {
@@ -1718,8 +1727,17 @@ function App() {
                             <span className="metric-name"> · {block.metric}</span>
                           )}
                         </span>
-                        <span className="block-tools" onClick={e => e.stopPropagation()}>
-                          <Dropdown trigger={["click"]} onOpenChange={open => {
+                        <span className="block-tools" role="group" aria-label={`第 ${idx + 1} 块操作`} onClick={e => e.stopPropagation()}>
+                          <Button type="text" size="small" icon={<ArrowUpOutlined />} title="上移" aria-label="上移"
+                            disabled={idx === 0} onClick={() => moveBlockTo(idx, idx - 1)} />
+                          <Button type="text" size="small" icon={<ArrowDownOutlined />} title="下移" aria-label="下移"
+                            disabled={idx === blocksOf(activeSec.section).length - 1} onClick={() => moveBlockTo(idx, idx + 1)} />
+                          <Button type="text" size="small" icon={<CopyOutlined />} title="复制" aria-label="复制"
+                            onClick={() => duplicateBlock(idx)} />
+                          <Button type="text" size="small" danger icon={<DeleteOutlined />} title="删除内容块" aria-label="删除内容块"
+                            onClick={() => deleteBlock(idx)} />
+                          {(block.sample === true && refreshPreview || block.type === "chart" || block.type === "table" ||
+                            block.type === "row" || blocksOf(activeSec.section).length > 1) && <Dropdown trigger={["click"]} onOpenChange={open => {
                             const id = blockId(block);
                             setOpenBlockMenu(previous => open ? id : previous === id ? null : previous);
                           }} menu={{ items: [
@@ -1736,15 +1754,9 @@ function App() {
                                 { key: "group-down", label: "与下一块并排", onClick: () => groupBlocks(idx, idx + 1, "left") },
                               ] : []),
                             ]),
-                            { type: "divider" as const },
-                            { key: "up", label: "上移", icon: <ArrowUpOutlined />, disabled: idx === 0, onClick: () => moveBlockTo(idx, idx - 1) },
-                            { key: "down", label: "下移", icon: <ArrowDownOutlined />, disabled: idx === blocksOf(activeSec.section).length - 1, onClick: () => moveBlockTo(idx, idx + 1) },
-                            { key: "copy", label: "复制", icon: <CopyOutlined />, onClick: () => duplicateBlock(idx) },
-                            { type: "divider" },
-                            { key: "remove", label: "删除内容块", icon: <DeleteOutlined />, danger: true, onClick: () => deleteBlock(idx) },
                           ] }}>
-                            <Button type="text" size="small" icon={<MoreOutlined />} aria-label={`第 ${idx + 1} 块菜单`} />
-                          </Dropdown>
+                            <Button type="text" size="small" icon={<MoreOutlined />} title="更多块操作" aria-label={`第 ${idx + 1} 块更多操作`} />
+                          </Dropdown>}
                         </span>
                       </div>}
                       <ErrorBoundary

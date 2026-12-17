@@ -12,3 +12,13 @@ test("前端只给模型短引用，真实 id 留在绑定里", () => {
   assert.equal(binding.metrics[0].ref, "m1");
   assert.equal(binding.metrics[0].id, "metric.real");
 });
+
+test("选区绑定用块身份复核，不把同序号的替换块当成本轮引用", () => {
+  const chapters = [{ id: "ch", sections: [{ id: "sec", blocks: [
+    { type: "chart", metric: "kept", config: { title: "同序号新块" } },
+  ] }] }];
+  const byIdentity = identity => makeShortEdit("demo", "draft", chapters, [], () => "block-new",
+    { sectionId: "sec", idx: 0, identity });
+  assert.equal(byIdentity("block-new").selected, "b1");
+  assert.equal(byIdentity("block-old").selected, null);
+});

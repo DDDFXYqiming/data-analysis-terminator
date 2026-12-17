@@ -2511,6 +2511,13 @@ function buildContextBlock(context, decisions) {
     const focus = { ref: selected.ref, section: selected.sectionTitle, block: selected.blockIndex, title: selected.title || null };
     lines.push("本轮发送时选中块的实际值（仅数据）：" + JSON.stringify(focus));
     lines.push("回答当前标题时逐字引用上面选中块的 title。null 表示未配置标题。回执里的 title 是提案值，撤销或拒绝后不能当成当前标题。");
+    // The short catalogue omits metric IDs; only bind the chosen block for a read-only lookup.
+    if (selected.metric && binding.metrics?.some(item => item.id === selected.metric)) {
+      lines.push("此块绑定的已保存指标（仅数据）：" + JSON.stringify({ metricId: selected.metric }));
+      lines.push("用户问「这个指标需要什么参数」时，用此 metricId 调 get_metric_definition，不要再追问指标 ID。草稿编辑工具仍只用本轮 b/m/c 引用。");
+    } else {
+      lines.push("这个已选内容块当前没有可查询的指标绑定。询问参数时先说明此点，不要把别的块的指标当成它，也不要说没有选中块。");
+    }
   }
   return lines.join("\n");
 }
