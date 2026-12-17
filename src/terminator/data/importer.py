@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from elasticsearch import Elasticsearch
-from elasticsearch.helpers import bulk
+from elasticsearch.helpers import bulk, parallel_bulk
 
 from terminator.data.adapters import get_data_adapter
 from terminator.data.derived_fields import DerivedFields
@@ -98,6 +98,8 @@ def import_excel_to_es(
             success, failed = _rebuild(es, index, mapping, records, chunk_size, identity, **options)
         else:
             ensure_index(es, index, mapping=mapping)
+            if config.get("_archive_batch") and not identity and total >= 50000 and chunk_size == DEFAULT_CHUNK_SIZE:
+                options["parallel"] = True
             success, failed = _bulk_import_chunk(es, index, records, chunk_size, identity, **options)
             es.indices.refresh(index=index)
 
@@ -258,7 +260,7 @@ def _bulk_import_chunk(
     records: Iterable[dict[str, Any]],
     chunk_size: int = DEFAULT_CHUNK_SIZE,
     identity: list[str] | None = None,
-    *, batch: dict[str, int] | None = None,
+    *, batch: dict[str, int] | None = None, parallel: bool = False,
 ) -> tuple[int, int]:
     total_success = 0
     total_failed = 0
@@ -279,15 +281,22 @@ def _bulk_import_chunk(
             }
 
     try:
-        success, errors = bulk(
-            es,
-            gen_actions(),
-            chunk_size=chunk_size,
-            raise_on_error=False,
-        )
-        total_success = success
-        if isinstance(errors, list) and errors:
-            total_failed = len(errors)
+        if parallel:
+            errors = []
+            for ok, item in parallel_bulk(
+                es, gen_actions(), chunk_size=chunk_size, thread_count=2, queue_size=2,
+                max_chunk_bytes=4 * 1024**2, raise_on_error=False,
+            ):
+                if ok:
+                    total_success += 1
+                else:
+                    total_failed += 1
+                    if len(errors) < 5:
+                        errors.append(item)
+        else:
+            total_success, errors = bulk(es, gen_actions(), chunk_size=chunk_size, raise_on_error=False)
+            total_failed = len(errors) if isinstance(errors, list) else 0
+        if total_failed:
             for err in errors[:5]:
                 item = err.get("index", {})
                 logger.warning("写入被拒，状态 %s，类型 %s", item.get("status"), item.get("error", {}).get("type"))

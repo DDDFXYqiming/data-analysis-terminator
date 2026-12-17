@@ -5,7 +5,7 @@ from datetime import date, timedelta
 from decimal import Decimal, localcontext, ROUND_HALF_UP
 from typing import Any
 
-from terminator.analysis.portable.definition import INTEGER_OPS, AnalysisSpec, Condition, literal, offset_minutes
+from terminator.analysis.portable.definition import INTEGER_OPS, AnalysisSpec, Condition, Measure, literal, offset_minutes
 
 MAX_GROUPS = 100_000
 MAX_COMPOSITE_KEYS = 1_000_000
@@ -31,7 +31,7 @@ class Query:
         return self.spec.fields() | {p.field for p in self.where}
 
 
-def bind(spec: AnalysisSpec, context: dict[str, Any], *, preserve_measure_values=False) -> Query:
+def bind(spec: AnalysisSpec, context: dict[str, Any], *, preserve_measure_values=False, all_periods=False) -> Query:
     data = context["data_profile"]
     types = data.get("field_types") or {}
     spec.check_fields(types)
@@ -50,7 +50,7 @@ def bind(spec: AnalysisSpec, context: dict[str, Any], *, preserve_measure_values
             conditions.append(Condition(field=spec.period.field, op="gte", value=spec.period.start))
         if spec.period.end:
             conditions.append(Condition(field=spec.period.field, op="lt", value=spec.period.end))
-    if context.get("start_date") or context.get("end_date"):
+    if not all_periods and (context.get("start_date") or context.get("end_date")):
         field = data.get("date_field") or "timestamp"
         if types.get(field) not in {"date", "datetime"}:
             raise ValueError("方案未指定有效的日期字段，不能应用运行区间")
@@ -60,7 +60,7 @@ def bind(spec: AnalysisSpec, context: dict[str, Any], *, preserve_measure_values
             end = date.fromisoformat(context["end_date"][:10]) + timedelta(days=1)
             conditions.append(Condition(field=field, op="lt", value=end.isoformat()))
     month = str(data.get("target_month") or "").strip()
-    if month:
+    if month and not all_periods:
         field = data.get("month_field") or "data_month"
         conditions.append(Condition(field=field, op="eq", value=int(month) if types.get(field) == "integer" else month))
     from terminator.data.query_scope import query_context
@@ -76,6 +76,11 @@ def bind(spec: AnalysisSpec, context: dict[str, Any], *, preserve_measure_values
         raw = item.value if isinstance(item.value, list) else ([] if item.value is None else [item.value])
         predicates.append(Predicate(item.field, item.op, tuple(literal(v, types[item.field], timezone) for v in raw)))
     return Query(spec, types, tuple(predicates), timezone, preserve_measure_values)
+
+
+def primary_query(context: dict[str, Any], *, all_periods: bool = False) -> Query:
+    spec = AnalysisSpec(measures=[Measure(key="records", op="count")])
+    return bind(spec, context, all_periods=all_periods)
 
 
 def finish(

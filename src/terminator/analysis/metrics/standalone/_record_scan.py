@@ -2,12 +2,19 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections import Counter, deque
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass
 from datetime import timedelta
 from itertools import chain
 from typing import Any
 
 from terminator.config.schema import MetricDefinition
+
+@dataclass(frozen=True)
+class RecordCollector:
+    consume: Callable[[list[dict]], None]
+    finish: Callable[[], dict]
+
 
 _PAGE_SIZE = 10000
 

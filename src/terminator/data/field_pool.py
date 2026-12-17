@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Literal, get_args
+from typing import Any, Literal, TextIO, get_args
 
 from terminator.config.schema import ValidationResult
 
@@ -75,6 +76,22 @@ def _typed_value(value: Any, kind: str, zone: str) -> Any:
     return number
 
 
+@dataclass(frozen=True)
+class ReviewedRows:
+    stream: TextIO
+    columns: list[str]
+    total: int
+
+    def frames(self, fields):
+        import pandas as pd
+
+        self.stream.seek(0)
+        with pd.read_csv(self.stream, names=self.columns, header=None, dtype=object,
+                         keep_default_na=False, chunksize=10000) as chunks:
+            for frame in chunks:
+                yield frame.loc[:, fields]
+
+
 class FieldPoolExcelAdapter:
     id = "field_pool"
 
@@ -114,6 +131,12 @@ class FieldPoolExcelAdapter:
     def validate_source(self, path_or_dir: Path) -> ValidationResult:
         try:
             fields = selected_fields(self.data)
+            reviewed = self.data.get("_reviewed_rows")
+            if isinstance(reviewed, ReviewedRows):
+                check_field_names(reviewed.columns)
+                if set(fields) - set(reviewed.columns):
+                    raise ValueError("预检结果缺少已选字段")
+                return ValidationResult(ok=True)
             for path in self._files(path_or_dir):
                 self._read(path, fields, header_only=True)
         except Exception as exc:
@@ -129,8 +152,12 @@ class FieldPoolExcelAdapter:
         strict = portable_import(self.data)
         es_portable = strict and not local(self.data)
         fields = selected_fields(self.data)
-        files = self._files(path_or_dir)
-        total, frames = counted_frames(files, self.data.get("sheet_name"), lambda path: self._read(path, fields))
+        reviewed = self.data.get("_reviewed_rows")
+        if isinstance(reviewed, ReviewedRows):
+            total, frames = reviewed.total, reviewed.frames(fields)
+        else:
+            files = self._files(path_or_dir)
+            total, frames = counted_frames(files, self.data.get("sheet_name"), lambda path: self._read(path, fields))
         zone = self.data.get("timezone") or "UTC"
         convert = lru_cache(maxsize=2048, typed=True)(_typed_value)
         required = (self.data.get("no_empty_fields") or ()) if strict else ()

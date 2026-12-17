@@ -39,8 +39,8 @@ from terminator.api import mock_data, model_service, modules, operations, previe
 from terminator.api import response_types as responses
 from terminator.api.request_log import RequestLogMiddleware
 from terminator.api.chat_routes import chat_router
-from terminator.analysis.portable import AnalysisSpec, Measure
-from terminator.analysis.portable.query import bind
+from terminator.analysis.portable import AnalysisSpec
+from terminator.analysis.portable.query import bind, primary_query
 from terminator.analysis.portable.runtime import local_support
 from terminator.api.analysis_setup import AnalysisSetup, source_info, starter, validate_binding
 from terminator.api.backup import BackupDownload, export_index
@@ -1013,7 +1013,10 @@ def _llm_preview_scope(
 
 
 def create_app() -> FastAPI:
+    from terminator.analysis.preview_worker import preview_lifespan
+
     app = FastAPI(
+        lifespan=preview_lifespan,
         title="Terminator Report API",
         description="Profile 驱动的报告生成引擎的 HTTP 薄壳",
         version=__version__,
@@ -1439,7 +1442,7 @@ def create_app() -> FastAPI:
                 expected = source_info(target, cfg["data"])["version"] if is_local else None
                 if not is_local and not es_reachable(cfg):
                     raise HTTPException(503, "Elasticsearch 连不上，先启动 ES 再导入")
-                overrides = archive.write_parts(Path(tmp), cfg.get("data") or {}, mapping)
+                overrides = archive.write_parts(Path(tmp), cfg.get("data") or {}, mapping, direct=True)
                 if revision and _operation_version(target) != revision:
                     raise HTTPException(409, "方案或运行配置已变化，请重新选择 ZIP")
                 result = TerminatorAgent().import_data(
@@ -2227,11 +2230,14 @@ def create_app() -> FastAPI:
             reason = "上次真实分析失败，这份是缓存下来的示例数据（一分钟内有效）" if fallback else None
             return results, fallback, reason
 
+        worker = getattr(request.app.state, "preview_worker", None)
         preview_reused = False
         if mock_data.story_matches(cfg, profile):
             metric_results = mock_data.profile_metrics(cfg, profile_name=profile)
             is_mock, mock_reason = True, "方案自带的虚构数据，不读取外部数据源"
         elif structure_only:
+            if worker and not reuse:
+                worker.prepare(cfg, load_metric_requirements(str(target)).ids)
             # A saved layout may reuse a matching successful result, but cannot start a query.
             cached, fallback = cached_result() if reuse else (None, False)
             preview_reused = cached is not None and not fallback
@@ -2272,7 +2278,10 @@ def create_app() -> FastAPI:
                             options: dict[str, Any] = {"snapshot": snap} if snap else {}
                             if progress is not None:
                                 options["on_progress"] = progress
-                            metric_results = modules.analyze_profile(str(target), skip_llm=True, **options)
+                            if worker and progress and worker.prepare(cfg, load_metric_requirements(str(target)).ids):
+                                metric_results = worker.analyze(str(target), runtime_settings.get_settings(), snap, progress)
+                            else:
+                                metric_results = modules.analyze_profile(str(target), skip_llm=True, **options)
                             if progress:
                                 progress("done", 1, 1, "取数完成")
                             is_mock, mock_reason = False, None
@@ -2527,9 +2536,8 @@ def create_app() -> FastAPI:
                 snap = dataset.current(target, data_cfg)
                 if snap.version != info["version"]:
                     raise HTTPException(409, "本地数据正在更新，请重新核对")
-                spec = AnalysisSpec(measures=[Measure(key="records", op="count")])
                 try:
-                    matched = execute(bind(spec, {"data_profile": data_cfg}), "source_check", snap)["total"]
+                    matched = execute(primary_query({"data_profile": data_cfg}), "source_check", snap)["total"]
                 except ValueError as exc:
                     raise HTTPException(400, f"本地数据范围无法核对：{exc}") from exc
         elif not story and reachable and index_name:
@@ -2541,8 +2549,7 @@ def create_app() -> FastAPI:
                     if index_exists and includeStats and requires_real(cfg):
                         from terminator.analysis.portable.elasticsearch import ElasticAnalysis
 
-                        spec = AnalysisSpec(measures=[Measure(key="records", op="count")])
-                        query = bind(spec, {"data_profile": data_cfg})
+                        query = primary_query({"data_profile": data_cfg})
                         with ElasticAnalysis(es.options(request_timeout=3, max_retries=0), index_name) as session:
                             matched = session.execute(query, "source_check")["total"]
                     elif index_exists and includeStats:
