@@ -1,13 +1,20 @@
 from __future__ import annotations
 
+from abc import ABC, abstractmethod
+from collections import Counter, deque
+from collections.abc import Iterable, Iterator
+from datetime import timedelta
+from itertools import chain
 from typing import Any
 
+from terminator.config.schema import MetricDefinition
 
 _PAGE_SIZE = 10000
 
 
-def _body(context: dict[str, Any], source: list[str]) -> dict[str, Any]:
+def scan_query(context: dict[str, Any], source: list[str]) -> dict[str, Any]:
     return {
+        "__scroll__": True,
         "size": _PAGE_SIZE,
         "track_total_hits": True,
         "query": dict(context.get("query") or {"match_all": {}}),
@@ -15,8 +22,45 @@ def _body(context: dict[str, Any], source: list[str]) -> dict[str, Any]:
     }
 
 
-def scan_query(context: dict[str, Any], source: list[str]) -> dict[str, Any]:
-    return {**_body(context, source), "__scroll__": True}
+def chronological_query(query: dict, source: list[str], field: str, page_size: int) -> dict[str, Any]:
+    if page_size < 1:
+        raise ValueError("fetch_size 必须大于 0")
+    return {
+        "__scroll__": True,
+        "size": min(page_size, _PAGE_SIZE),
+        "query": query,
+        "sort": [{field: {"order": "asc"}}],
+        "_source": source,
+    }
+
+
+class ChronologicalMetric(ABC):
+    def normalize(self, definition: MetricDefinition, response: dict, context: dict) -> dict:
+        return self.normalize_hits(definition, response.get("hits", {}).get("hits", []), context)
+
+    def normalize_pages(self, definition: MetricDefinition, pages: Iterable[list[dict]], context: dict) -> dict:
+        return self.normalize_hits(definition, chain.from_iterable(pages), context)
+
+    @abstractmethod
+    def normalize_hits(self, definition: MetricDefinition, hits: Iterable[dict], context: dict) -> dict:
+        ...
+
+
+def window_counts(records: Iterable[dict], minutes: int, *, by_label: bool = True) -> Iterator[tuple[dict, int]]:
+    duration = timedelta(minutes=minutes)
+    counts = Counter()
+    active = deque()
+    for record in records:
+        key = record["label"] if by_label else None
+        counts[key] += 1
+        active.append((record["dt"], key))
+        start = record["dt"] - duration
+        while active and active[0][0] < start:
+            _, expired = active.popleft()
+            counts[expired] -= 1
+            if not counts[expired]:
+                del counts[expired]
+        yield record, counts[key]
 
 
 def labels(context: dict[str, Any]) -> dict[str, Any]:

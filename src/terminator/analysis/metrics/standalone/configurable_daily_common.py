@@ -1,13 +1,16 @@
 from __future__ import annotations
 
-from collections import Counter
-from datetime import datetime, timedelta
 import json
-from terminator.logger import get_logger
 import random
 import re
 import time
+from collections import Counter
+from collections.abc import Iterable
+from datetime import datetime, timedelta
 from typing import Any
+
+from terminator.analysis.metrics.standalone._record_scan import chronological_query
+from terminator.logger import get_logger
 
 logger = get_logger()
 
@@ -17,12 +20,7 @@ def build_source_query(params: dict[str, Any], context: dict[str, Any]) -> dict[
     fetch_size = int(params.get("fetch_size", 10000))
     end_date = params.get("query_end_date") or context.get("query_end_date") or params.get("end_date") or context.get("end_date")
     query = {"range": {date_field: {"lt": end_date}}} if end_date else {"match_all": {}}
-    return {
-        "size": fetch_size,
-        "query": query,
-        "sort": [{date_field: {"order": "asc"}}],
-        "_source": source_fields(params),
-    }
+    return chronological_query(query, source_fields(params), date_field, fetch_size)
 
 
 def source_fields(params: dict[str, Any]) -> list[str]:
@@ -43,7 +41,7 @@ def source_fields(params: dict[str, Any]) -> list[str]:
     return [str(v) for v in dict.fromkeys([*defaults, *configured]) if v]
 
 
-def records_from_hits(hits: list[dict[str, Any]], params: dict[str, Any]) -> list[dict[str, Any]]:
+def records_from_hits(hits: Iterable[dict[str, Any]], params: dict[str, Any]) -> list[dict[str, Any]]:
     date_field = str(params.get("date_field", "timestamp"))
     label_field = str(params.get("label_field", "label"))
     aliases = params.get("label_aliases") or {}
@@ -57,42 +55,6 @@ def records_from_hits(hits: list[dict[str, Any]], params: dict[str, Any]) -> lis
         label = aliases.get(raw_label, raw_label)
         records.append({"dt": dt, "label": label, "source": source})
     return records
-
-
-def records_from_response(response: dict[str, Any], params: dict[str, Any]) -> list[dict[str, Any]]:
-    return records_from_hits(response.get("hits", {}).get("hits", []), params)
-
-
-def scroll_fetch_all(es_client: Any, index: str, query_body: dict[str, Any]) -> list[dict[str, Any]]:
-    body = dict(query_body)
-    body["size"] = min(body.get("size", 1000), 10000)
-    source = body.pop("_source", None)
-    if source:
-        body["_source"] = source
-
-    resp = es_client.search(index=index, body=body, scroll="2m")
-    scroll_id = resp.get("_scroll_id")
-    if not scroll_id:
-        logger.warning("ES search returned no scroll_id, falling back to first page")
-        return resp.get("hits", {}).get("hits", [])
-
-    hits = resp.get("hits", {}).get("hits", [])
-    all_hits = list(hits)
-
-    while hits:
-        resp = es_client.scroll(scroll_id=scroll_id, scroll="2m")
-        scroll_id = resp.get("_scroll_id")
-        hits = resp.get("hits", {}).get("hits", [])
-        all_hits.extend(hits)
-
-    if scroll_id:
-        try:
-            es_client.clear_scroll(scroll_id=scroll_id)
-        except Exception:
-            pass
-
-    logger.info("Scroll fetched %s records from %s", len(all_hits), index)
-    return all_hits
 
 
 def resolve_windows(records: list[dict[str, Any]], params: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:

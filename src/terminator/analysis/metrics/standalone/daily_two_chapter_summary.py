@@ -1,21 +1,27 @@
 from __future__ import annotations
 
-from collections import Counter, defaultdict
 import concurrent.futures
-from datetime import datetime, timedelta
 import json
-from terminator.logger import get_logger
 import random
 import re
 import time
+from collections import Counter, defaultdict
+from collections.abc import Iterable
+from datetime import datetime, timedelta
 from typing import Any
 
+from terminator.analysis.metrics.standalone import _daily_window as daily
+from terminator.analysis.metrics.standalone._record_scan import (
+    ChronologicalMetric,
+    window_counts,
+)
 from terminator.config.schema import MetricDefinition
+from terminator.logger import get_logger
 
 logger = get_logger()
 
 
-class Module:
+class Module(ChronologicalMetric):
 
     module = "daily_two_chapter_summary"
     PARAM_KEYS = (
@@ -70,9 +76,7 @@ class Module:
     )
 
     def build_query(self, definition: MetricDefinition, context: dict[str, Any]) -> dict[str, Any]:
-        fetch_size = int(definition.params.get("fetch_size", 10000))
         date_field = str(definition.params.get("date_field", "timestamp"))
-        end_date = definition.params.get("end_date") or context.get("query_end_date") or context.get("end_date")
         fields = [
             date_field,
             str(definition.params.get("label_field", "label")),
@@ -82,15 +86,9 @@ class Module:
             str(definition.params.get("content_field", "content")),
             str(definition.params.get("category_field", "category")),
         ]
-        query = {"range": {date_field: {"lt": end_date}}} if end_date else {"match_all": {}}
-        return {
-            "size": fetch_size,
-            "query": query,
-            "sort": [{date_field: {"order": "asc"}}],
-            "_source": list(dict.fromkeys(fields)),
-        }
+        return daily.query(definition.params, context, list(dict.fromkeys(fields)))
 
-    def normalize(self, definition: MetricDefinition, response: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
+    def normalize_hits(self, definition: MetricDefinition, hits: Iterable[dict], context: dict[str, Any]) -> dict[str, Any]:
         params = dict(definition.params)
         if context.get("skip_llm"):
             params.update(llm_enrich=False, overall_llm_enrich=False, quote_llm=False)
@@ -99,16 +97,11 @@ class Module:
         label_aliases = params.get("label_aliases", {}) or {}
 
         records = []
-        for hit in response.get("hits", {}).get("hits", []):
-            source = hit.get("_source", {})
-            dt = _parse_dt(source.get(date_field))
-            label = _first_value(source.get(label_field))
-            if not dt or not label:
-                continue
+        for dt, label, source in daily.rows(hits, date_field, label_field):
             label = label_aliases.get(label, label)
             records.append({"dt": dt, "label": _sanitize_banned_words(label, params), "source": source})
 
-        start, end = _resolve_window(records, params, context)
+        start, end = daily.resolve(records, params, context)
         if not start:
             return _empty_result(definition.id, params)
 
@@ -287,7 +280,7 @@ class Module:
         reference_overall_counts = Counter(r["label"] for r in reference_overall_records)
         target_overall_counts = Counter(r["label"] for r in target_overall_records)
         province_field = str(params.get("province_field", "region"))
-        province_counts = Counter(_first_value(r["source"].get(province_field)) for r in overall_records)
+        province_counts = Counter(daily.first_value(r["source"].get(province_field)) for r in overall_records)
         province_counts.pop("", None)
         label_counts_overall = Counter(r["label"] for r in overall_records)
 
@@ -299,7 +292,7 @@ class Module:
         for label, count in target_overall_counts.most_common(3):
             share = round(count / target_overall * 100, 1) if target_overall else 0
             target_label_shares.append({"name": _short_label(label, params), "count": count, "share": share})
-        target_province_counts = Counter(_first_value(r["source"].get(province_field)) for r in target_overall_records)
+        target_province_counts = Counter(daily.first_value(r["source"].get(province_field)) for r in target_overall_records)
         target_province_counts.pop("", None)
         target_top3_provinces = [{"name": name, "count": count} for name, count in target_province_counts.most_common(3)]
 
@@ -307,12 +300,12 @@ class Module:
         for label, count in reference_overall_counts.most_common(3):
             share = round(count / reference_overall * 100, 1) if reference_overall else 0
             reference_label_shares.append({"name": _short_label(label, params), "count": count, "share": share})
-        reference_province_counts = Counter(_first_value(r["source"].get(province_field)) for r in reference_overall_records)
+        reference_province_counts = Counter(daily.first_value(r["source"].get(province_field)) for r in reference_overall_records)
         reference_province_counts.pop("", None)
         reference_top3_provinces = [{"name": name, "count": count} for name, count in reference_province_counts.most_common(3)]
 
         _, reference_prev_records = _classify_records(previous)
-        reference_prev_prov_counts = Counter(_first_value(r["source"].get(province_field)) for r in reference_prev_records)
+        reference_prev_prov_counts = Counter(daily.first_value(r["source"].get(province_field)) for r in reference_prev_records)
         reference_prev_prov_counts.pop("", None)
         province_growth_entries = []
         for prov, curr_cnt in reference_province_counts.most_common():
@@ -577,7 +570,7 @@ def _verify_quotes_match_label(selected: list[str], label: str, llm, params: dic
 def _top_provinces(records: list[dict[str, Any]], params: dict[str, Any]) -> str:
     field = str(params.get("province_field", "region"))
     size = int(params.get("province_top_n", 4))
-    counts = Counter(_first_value(rec["source"].get(field)) for rec in records)
+    counts = Counter(daily.first_value(rec["source"].get(field)) for rec in records)
     counts.pop("", None)
     return "、".join(label for label, _ in counts.most_common(size))
 
@@ -585,7 +578,7 @@ def _top_provinces(records: list[dict[str, Any]], params: dict[str, Any]) -> str
 def _province_label_counts(records: list[dict[str, Any]], province_field: str) -> dict[str, Counter]:
     result: dict[str, Counter] = defaultdict(Counter)
     for rec in records:
-        province = _first_value(rec["source"].get(province_field))
+        province = daily.first_value(rec["source"].get(province_field))
         label = str(rec.get("label") or "").strip()
         if province and label:
             result[province][label] += 1
@@ -629,43 +622,12 @@ def _short_label(label: str, params: dict[str, Any]) -> str:
     return result
 
 
-def _parse_dt(value: Any) -> datetime | None:
-    if not value:
-        return None
-    try:
-        return datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
-    except ValueError:
-        return None
-
-
-def _resolve_window(records: list[dict[str, Any]], params: dict[str, Any], context: dict[str, Any]) -> tuple[datetime | None, datetime | None]:
-    start_text = params.get("start_date") or context.get("start_date")
-    end_text = params.get("end_date") or context.get("end_date")
-    if start_text:
-        start = datetime.fromisoformat(str(start_text))
-        end = datetime.fromisoformat(str(end_text)) if end_text else start + timedelta(days=1)
-        return start, end
-    if not records:
-        return None, None
-    latest = max(r["dt"] for r in records)
-    start = datetime(latest.year, latest.month, latest.day)
-    return start, start + timedelta(days=1)
-
-
 def _as_bool(value: Any) -> bool:
     if isinstance(value, bool):
         return value
     if isinstance(value, str):
         return value.strip().lower() in {"1", "true", "yes", "y", "on"}
     return bool(value)
-
-
-def _first_value(value: Any) -> str:
-    if isinstance(value, list):
-        return str(value[0]).strip() if value else ""
-    if value is None:
-        return ""
-    return str(value).strip()
 
 
 def _growth(cur: int, prev: int) -> float | None:
@@ -709,13 +671,7 @@ def _compute_window_warning(records: list[dict[str, Any]], label: str, params: d
         return None
 
     max_level = None
-    left = 0
-    for right in range(len(label_records)):
-        window_start = label_records[right]["dt"] - timedelta(minutes=window_minutes)
-        while left <= right and label_records[left]["dt"] < window_start:
-            left += 1
-        count = right - left + 1
-
+    for _, count in window_counts(label_records, window_minutes):
         if count >= red:
             return "red"
         elif count >= orange:
@@ -730,7 +686,7 @@ def _compact_sample(source: dict[str, Any], params: dict) -> dict[str, str]:
     text = str(source.get(params.get("summary_field", "summary")) or "").strip()
     if not text:
         return {}
-    region = _first_value(source.get(params.get("province_field", "region")))
+    region = daily.first_value(source.get(params.get("province_field", "region")))
     return {"summary": _sanitize_banned_words(text[:300], params), "region": region}
 
 

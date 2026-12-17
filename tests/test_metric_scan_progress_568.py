@@ -85,3 +85,21 @@ def test_incomplete_scroll_never_marks_metric_done_or_produces_partial_result(ca
     assert isinstance(exc.value.__cause__, IncompleteSearch)
     assert scan.cleared == ["final"]
     assert not any(event[:3] == ("metrics", 1, 1) or "正在归并结果" in event[-1] for event in events)
+
+
+@pytest.mark.parametrize("total", [{"relation": "gte", "value": 3}, {"relation": "eq", "value": -1}])
+def test_invalid_or_unreached_total_is_not_complete(total):
+    scan = _two_pages(total)
+    with pytest.raises(RuntimeError) as exc:
+        _run(scan, [])
+    assert isinstance(exc.value.__cause__, IncompleteSearch)
+    assert scan.cleared == ["c" if total["relation"] == "gte" else "a"]
+
+
+def test_missing_cursor_with_more_rows_releases_last_known_cursor():
+    total = {"value": 3, "relation": "eq"}
+    scan = Scroll(_hits([{"topic": "甲"}], total, "a"), _hits([{"topic": "乙"}], total, None))
+    with pytest.raises(RuntimeError) as exc:
+        _run(scan, [])
+    assert isinstance(exc.value.__cause__, IncompleteSearch)
+    assert scan.cleared == ["a"]
