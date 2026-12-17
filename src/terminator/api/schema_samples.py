@@ -3,19 +3,19 @@ from __future__ import annotations
 
 from collections import defaultdict
 from contextlib import closing
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from functools import lru_cache
 import json
 
 from terminator.analysis.portable import AnalysisSpec, Dimension, Measure
-from terminator.analysis.portable.duckdb import execute_records
+from terminator.analysis.portable.duckdb import execute_records, scoped_filters
 from terminator.analysis.portable.query import bind
 from terminator.config.schema import MetricDefinition
 from terminator.data.dataset import SQL_TYPES
 
 _OLD = {"count_total", "terms_distribution", "terms_nested", "date_histogram", "date_histogram_nested", "stats_range"}
-_SUPPORTED = _OLD | {"aggregate","result_projection"}
+_SUPPORTED = _OLD | {"aggregate", "result_projection", "date_range", "sample_records", "subcategory_regions"}
 _SCOPE = ("field_types", "field_aliases", "target_month", "month_field", "date_field", "timezone", "row_filters")
 _ROWS = 24
 _LETTERS = "甲乙丙丁"
@@ -71,6 +71,24 @@ def _plan(m, data):
         spec=AnalysisSpec.model_validate({k:v for k,v in m.items() if k not in {"module","id","title","desc","inputs","scope"}})
     elif module=="count_total":
         spec=AnalysisSpec(measures=[Measure(key="count",op="count")])
+    elif module=="sample_records":
+        if m.get("filters"):
+            raise ValueError("不模拟 ES 明细过滤表达式")
+        _record_fields(m, data["field_types"])
+        spec=AnalysisSpec(measures=[Measure(key="count",op="count")])
+    elif module=="subcategory_regions":
+        if m.get("base_filter"):
+            raise ValueError("不模拟 ES 分类过滤表达式")
+        dimensions=[Dimension(key="group",field=m.get("field") or "subcategory"),
+                    Dimension(key="province",field=m.get("province_field") or "region")]
+        if m.get("parent_field"):
+            dimensions.append(Dimension(key="parent",field=m["parent_field"]))
+        spec=AnalysisSpec(dimensions=dimensions,measures=[Measure(key="count",op="count")])
+    elif module=="date_range":
+        field=m.get("field") or "timestamp"
+        if data["field_types"].get(field) not in {"date","datetime"}:
+            raise ValueError("日期范围需要明确的日期字段")
+        spec=AnalysisSpec(measures=[Measure(key="count",op="count")])
     else:
         temporal=module in {"date_histogram","date_histogram_nested"}
         field=m.get("field",data.get("date_field","timestamp")) if temporal else m.get("field")
@@ -104,6 +122,78 @@ def _plan(m, data):
     return bind(spec,{"data_profile":context})
 
 
+def _record_fields(metric, schema):
+    fields=metric.get("fields")
+    if not isinstance(fields,list) or not fields or len(fields)>24 or any(
+        not isinstance(k,str) or not isinstance(schema.get(k),str) or schema[k] not in SQL_TYPES for k in fields
+    ):
+        raise ValueError("缺少明细字段定义")
+    sorts=list(metric.get("sort") or ())
+    for order in sorts:
+        if order=="_doc":
+            continue
+        if not isinstance(order,dict) or len(order)!=1:
+            raise ValueError("不模拟 ES 自定义排序")
+        name,direction=next(iter(order.items()))
+        if (isinstance(direction,dict) and set(direction)=={"order"}):
+            direction=direction["order"]
+        if not isinstance(schema.get(name),str) or schema[name] not in SQL_TYPES or schema[name]=="string_list" or direction not in ("asc","desc"):
+            raise ValueError("不模拟 ES 自定义排序")
+    return fields, sorts
+
+
+def _record_reply(metric,query,schema,db):
+    requested, sorts=_record_fields(metric,schema)
+    names={name:f"c{i}" for i,name in enumerate(schema)}
+    filters,values=scoped_filters(query,names)
+    where=(" WHERE "+" AND ".join(filters)) if filters else ""
+    ordering=[]
+    for order in sorts:
+        if order=="_doc":
+            ordering.append("rowid")
+            break
+        name,direction=next(iter(order.items()))
+        if isinstance(direction,dict):
+            direction=direction["order"]
+        ordering.append(f"{names[name]} {'ASC' if direction=='asc' else 'DESC'} NULLS LAST")
+    ordering.append("rowid")
+    limit=min(_ROWS,max(0,int(metric.get("size",50))))
+    count=db.execute("SELECT count(*) FROM records"+where,values).fetchone()[0]
+    if not count:
+        raise ValueError("示例无匹配")
+    selected=", ".join(names[k] for k in requested)
+    records=db.execute(f"SELECT {selected} FROM records{where} ORDER BY {', '.join(ordering)} LIMIT ?",[*values,limit]).fetchall()
+    return {"hits":{"total":{"value":count},"hits":[{"_source":dict(zip(requested,row))} for row in records]}}
+
+
+def _region_reply(metric,result):
+    groups=defaultdict(list)
+    with_parent=bool(metric.get("parent_field"))
+    for row in result["items"]:
+        leaf=row["group"]
+        parent=row.get("parent")
+        if leaf is None or (with_parent and parent is None):
+            continue
+        groups[(parent,leaf) if with_parent else leaf].append(row)
+    buckets=[]
+    size=min(_ROWS,max(1,int(metric.get("size",15))))
+    province_size=min(_ROWS,max(1,int(metric.get("province_size",10)),int(metric.get("top_n",3))))
+    for key,part in groups.items():
+        provinces=sorted(
+            [{"key":r["province"],"doc_count":r["count"]} for r in part if r["province"] is not None],
+            key=lambda b:(-b["doc_count"],str(b["key"])),
+        )
+        buckets.append({"key":key,"doc_count":sum(r["count"] for r in part),"by_province":{"buckets":provinces[:province_size]}})
+    buckets.sort(key=lambda b:(-b["doc_count"],str(b["key"])))
+    return {"aggregations":{metric["id"]:{"buckets":buckets[:size]}}}
+
+
+def _period(value):
+    when=value if isinstance(value,datetime) else datetime.combine(value,datetime.min.time())
+    when=when.replace(tzinfo=timezone.utc) if when.tzinfo is None else when
+    return {"value":int(when.timestamp()*1000),"value_as_string":when.isoformat().replace("+00:00","Z")}
+
+
 def _normalized(m, result):
     from terminator.analysis.metrics._registry import metric_module
 
@@ -117,6 +207,8 @@ def _normalized(m, result):
         reply={"hits":{"total":{"value":result["total"]}}}
     elif module in {"date_histogram","date_histogram_nested","terms_distribution","terms_nested"}:
         reply={"hits":{"total":{"value":result["total"]}},"aggregations":{mid:{"buckets":_buckets(m,result)}}}
+    elif module=="subcategory_regions":
+        reply=_region_reply(m,result)
     else:
         values=[(float(r["group"]),r["count"]) for r in result["items"] if isinstance(r["group"],(int,float,Decimal))]
         if not values:
@@ -191,6 +283,13 @@ def _build_cached(key):
     if not planned:
         return "{}"
     used=set().union(*(q.fields for _,q in planned))
+    for m,_ in planned:
+        if m["module"]=="sample_records":
+            fields, sorts=_record_fields(m,schema)
+            used.update(fields)
+            used.update(next(iter(order)) for order in sorts if isinstance(order,dict))
+        elif m["module"]=="date_range":
+            used.add(m.get("field") or "timestamp")
     schema={k:v for k,v in schema.items() if k in used}
     if not schema:
         schema={"_sample_row":"integer"}
@@ -205,6 +304,8 @@ def _build_cached(key):
     start=_month(data)
     previous=(start-timedelta(days=1)).replace(day=1)
     month_field=data.get("month_field") or "data_month"
+    # Parent/child/province should not all follow the same label rotation.
+    province_fields={m.get("province_field") or "region" for m,_ in planned if m["module"]=="subcategory_regions"}
 
     def v(field,kind,i):
         if field==month_field and kind in {"string","text","keyword","integer"}:
@@ -213,7 +314,8 @@ def _build_cached(key):
         choices=hints[field]
         if choices:
             return choices[i%len(choices)]
-        return _samples(kind,(start,previous),i,(aliases.get(field) or field)[:30])
+        index=i+i//4 if field in province_fields and kind in {"string","text","keyword"} else i
+        return _samples(kind,(start,previous),index,(aliases.get(field) or field)[:30])
 
     rows=[tuple(v(k,kind,i) for k,kind in schema.items()) for i in range(_ROWS)]
     result={}
@@ -223,6 +325,21 @@ def _build_cached(key):
         db.executemany("INSERT INTO records VALUES ("+", ".join(["?"]*len(schema))+")",rows)
         for m,q in planned:
             try:
+                if m["module"]=="sample_records":
+                    from terminator.analysis.metrics.standalone.sample_records import Module
+                    definition=MetricDefinition(id=m["id"],module=m["module"],params=m)
+                    result[m["id"]]=Module().normalize(definition,_record_reply(m,q,schema,db),{})
+                    continue
+                if m["module"]=="date_range":
+                    names={name:f"c{i}" for i,name in enumerate(schema)}
+                    column=names[m.get("field") or "timestamp"]
+                    filters, values=scoped_filters(q,names)
+                    where=(" WHERE "+" AND ".join(filters)) if filters else ""
+                    first,last=db.execute(f"SELECT min({column}), max({column}) FROM records{where}",values).fetchone()
+                    if first is None:
+                        raise ValueError("示例无日期")
+                    result[m["id"]]={"id":m["id"],"period_min":_period(first),"period_max":_period(last)}
+                    continue
                 received=execute_records(q,m["id"],schema,db,engine="sample",version=None)
                 result[m["id"]]=_normalized(m,received)
             except (ValueError,KeyError,TypeError,AttributeError,duckdb.Error):
