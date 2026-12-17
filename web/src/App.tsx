@@ -1566,9 +1566,11 @@ function App() {
           </div>}
           {editorTab !== "body" ? null : source.loadError ? (
             <div className="empty-canvas load-error" role="alert">
-              <strong>加载方案失败</strong>
-              <span className="empty-hint">{source.loadError}</span>
-              <span className="empty-hint">可能是网络、后端服务或方案配置的问题。</span>
+              <strong>{source.backendUnavailable ? "暂时连不上后端服务" : "加载方案失败"}</strong>
+              <span className="empty-hint">{source.backendUnavailable
+                ? "已自动重试。后端就绪后可再试，不需要修改方案。"
+                : source.loadError}</span>
+              {!source.backendUnavailable && <span className="empty-hint">请检查方案是否存在或配置是否正确。</span>}
               <div className="load-error-actions">
                 <Button size="small" type="primary" onClick={() => source.retryLoad()}>重试</Button>
                 <Dropdown
@@ -1585,10 +1587,10 @@ function App() {
                 </Dropdown>
               </div>
             </div>
-          ) : loading || regrouping ? (
-            <div className="empty-canvas" aria-hidden="true">
+          ) : source.backendWaiting || loading || regrouping ? (
+            <div className="empty-canvas" role={source.backendWaiting ? "status" : undefined} aria-hidden={source.backendWaiting ? undefined : true}>
               <Spin />
-              <span className="empty-hint">{canvasLoadingLabel}</span>
+              <span className="empty-hint">{source.backendWaiting ? "正在等待后端服务就绪…" : canvasLoadingLabel}</span>
             </div>
           ) : !activeSec ? (
             <div className="empty-canvas">
