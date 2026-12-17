@@ -52,7 +52,8 @@ export interface Chapter {
 type GeneratedPreview =
   components["schemas"]["ReportPreviewResponse"];
 
-export interface ReportPreview extends Omit<GeneratedPreview, "chapters" | "theme"> {
+export interface ReportPreview extends Omit<GeneratedPreview, "chapters" | "theme" | "numberDisplay"> {
+  numberDisplay?: import("./numberDisplay").DisplayPolicy | null;
   chapters: Chapter[];
   theme?: {
     name?: string;

@@ -277,7 +277,8 @@ def load_render_runtime(profile_path: str | None = None) -> RenderRuntime:
         theme=render_config.get("theme", {}),
         components=tuple(components),
         html_nav=html_nav,
-        content_templates=render_config.get("content_templates", {}),
+        content_templates={**(render_config.get("content_templates") or {}),
+                           **({"_number_display":render_config["number_display"]} if render_config.get("number_display") else {})},
     )
 
 

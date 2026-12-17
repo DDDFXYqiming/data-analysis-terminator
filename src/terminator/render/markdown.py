@@ -93,6 +93,7 @@ def render_all_markdown(
     spec = load_report_spec(profile_path)
     profile = load_profile(profile_path)
     profile_config = dict(profile.get("render", {}).get("content_templates", {}) or {})
+    profile_config["_number_display"] = (profile.get("render") or {}).get("number_display")
     profile_config["numbering"] = _numbering_config(profile)
     profile_config["column_notes"] = dict(
         (profile.get("render", {}) or {}).get("column_notes") or {}

@@ -32,6 +32,8 @@ import { TableSparkEditor } from "./TableSparkEditor";
 import { sparkColumn, type Sparkline } from "../tableSparklines";
 import { mappingLabels, rowLabelFor, tableColumnName } from "../ledgerLabels";
 import type { Block } from "../types";
+import { ColumnNumberDisplay } from "./NumberDisplayFields";
+import type { ColumnDisplay, DisplayPolicy } from "../numberDisplay";
 
 export interface MetricOption extends MetricLike {
   module?: string;
@@ -54,6 +56,8 @@ interface Props {
   groupEditor?: React.ReactNode;
   theme?: { primary_color?: string };
   onPlanColor?: () => void;
+  onEditMetric?: () => void;
+  numberDisplay?: DisplayPolicy;
   sectionBlocks?: { label: string; sample?: boolean }[];
   onSelectBlock?: (index: number) => void;
   unsavedCount?: number;
@@ -150,6 +154,7 @@ export default function Inspector({
   onRightTabChange,
   theme,
   onPlanColor,
+  onEditMetric, numberDisplay,
   sectionBlocks,
   onSelectBlock,
   unsavedCount = 0,
@@ -330,6 +335,7 @@ export default function Inspector({
   const updateColumn = (i: number, patch: Record<string, unknown>) => {
     const next: Record<string, unknown> = { ...columns[i], ...patch };
     if ("format" in patch && !patch.format) delete next.format;
+    if ("number_display" in patch && !patch.number_display) delete next.number_display;
     if ("data_bar" in patch && !patch.data_bar) delete next.data_bar;
     if ("cell_mark" in patch && !patch.cell_mark) delete next.cell_mark;
     if ("merge" in patch && !patch.merge) delete next.merge;
@@ -444,6 +450,7 @@ export default function Inspector({
                 onChange={(e) => onUpdate({ metric: e.target.value })}
               />
             )}
+            {onEditMetric && block.metric && <Button size="small" onClick={onEditMetric}>编辑指标</Button>}
             {!optionalMetric && !String(block.metric ?? "").trim() && (
               <div className="ins-required-hint">还没选指标，这个块现在是空的。</div>
             )}
@@ -1101,10 +1108,18 @@ export default function Inspector({
                           { value: "float", label: "小数" },
                           { value: "percent", label: "百分比（小数位自动）" },
                           { value: "percent1", label: "百分比（1 位小数）" },
-                          { value: "hours", label: "小时" },
+                          { value: "hours", label: "时长（小时）" },
+                          { value: "money", label: "金额" },
+                          { value: "score", label: "评分" },
+                          { value: "share", label: "比例 0.01 → 1%" },
+                          { value: "pp", label: "百分点" },
                         ]}
                       />
                     </Field>
+                    <ColumnNumberDisplay title={`列格式 · ${columnName}`} value={c.number_display as ColumnDisplay | undefined}
+                      legacy={typeof c.format === "string" ? c.format : undefined}
+                      policy={numberDisplay} metric={block.metric || ""}
+                      onChange={number_display => updateColumn(i, { number_display })}/>
                     {c.threshold == null && !trend && <>
                       <Field label="数据条" hint="只给有限数值绘制，不改原数。自动范围按筛选和限行后的数值计算，含显示的小计。">
                         <Select

@@ -548,12 +548,17 @@ export async function createMetric(
   module: string,
   params: Record<string, unknown>,
   inputs?: Record<string, string>,
-  expectedCleaning?: string
+  expectedCleaning?: string,
+  edit?: { expected: string; removed?: string[] },
 ): Promise<Schemas["MetricCreated"] & { revision: MetricRevisionReceipt | null }> {
   let revision: MetricRevisionReceipt | null = null;
   const created = await jsonFetch<Schemas["MetricCreated"]>(`/api/profiles/${encodeURIComponent(profile)}/metrics`, {
     method: "POST",
-    body: JSON.stringify(module === "aggregate" ? { id, module, analysis: params } : { id, module, params, ...(inputs ? { inputs } : {}), ...(expectedCleaning ? {expected_cleaning:expectedCleaning} : {}) }),
+    body: JSON.stringify({
+      id, module, ...(module === "aggregate" ? { analysis: params } : { params }),
+      ...(inputs ? { inputs } : {}), ...(expectedCleaning ? {expected_cleaning:expectedCleaning} : {}),
+      ...(edit ? {expected_metric:edit.expected, remove_params:edit.removed ?? []} : {}),
+    }),
   }, res => {
     const before = res.headers.get("X-DAT-Revision-Before");
     const after = res.headers.get("X-DAT-Revision-After");

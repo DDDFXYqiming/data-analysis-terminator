@@ -13,6 +13,8 @@ import {
 } from "antd";
 import { DeleteOutlined, PlusOutlined, RightOutlined, SettingOutlined } from "@ant-design/icons";
 import { fetchProfile, saveProfile } from "../api";
+import { NumberDisplayFields } from "./NumberDisplayFields";
+import { displayRuleProblem, type DisplayCategory, type DisplayPolicy } from "../numberDisplay";
 import { reportPalette } from "../palette";
 import "./OutputSettings.css";
 
@@ -45,7 +47,7 @@ type Report = {
   chapters?: { id: string; title: string }[];
   outputs?: Partial<Record<Format, Output[]>>;
 };
-type Render = { markdown?: { layout?: string }; theme?: { publication?: string; primary_color?: string; font_family?: string }; docx?: Docx };
+type Render = { markdown?: { layout?: string }; theme?: { publication?: string; primary_color?: string; font_family?: string }; docx?: Docx; number_display?: DisplayPolicy };
 type Draft = { report: Report; render: Render };
 
 function withFormat(draft: Draft, kind: Format): Draft {
@@ -98,6 +100,9 @@ function problem({ report, render }: Draft, original?: Draft): string {
     }
   }
   if (!report.outputs?.markdown?.length) return "请至少保留一个 Markdown 文件";
+  const displayProblem = [render.number_display?.global,...Object.values(render.number_display?.categories ?? {})]
+    .map(rule=>rule && displayRuleProblem(rule)).find(Boolean);
+  if (displayProblem) return displayProblem;
   const theme = render.theme;
   if (theme?.primary_color != null && !/^#[0-9a-f]{6}$/i.test(theme.primary_color))
     return "主色请使用六位十六进制色值";
@@ -382,12 +387,13 @@ export default function OutputSettings({
 }: {
   profile: string;
   disabled: boolean;
-  onSaved: () => void;
+  onSaved: (display?: { policy: DisplayPolicy | undefined }) => void;
   openSignal?: number;
 }) {
   const [open, setOpen] = useState(false);
   const [original, setOriginal] = useState<Draft>();
   const [draft, setDraft] = useState<Draft>();
+  const [formatCategory, setFormatCategory] = useState<DisplayCategory | "">("");
   const [advanced, setAdvanced] = useState(false);
   const [docxOpen, setDocxOpen] = useState(false);
   const [kind, setKind] = useState<Format>("markdown");
@@ -453,7 +459,8 @@ export default function OutputSettings({
     setSaving(true);
     setError("");
     try {
-      const latest = readParts((await fetchProfile(profile)).parts);
+      const current = await fetchProfile(profile);
+      const latest = readParts(current.parts);
       const changes: Partial<Draft> = {};
       for (const part of ["report", "render"] as const) {
         if (draft[part] === original[part]) continue;
@@ -461,10 +468,14 @@ export default function OutputSettings({
           throw Error("配置已被修改，请关闭后重新打开再编辑");
         changes[part] = draft[part];
       }
-      await saveProfile(profile, changes);
+      const { number_display: priorDisplay, ...priorRender } = original.render;
+      const { number_display: policy, ...nextRender } = draft.render;
+      const displayOnly = !changes.report && JSON.stringify(priorRender) === JSON.stringify(nextRender)
+        && JSON.stringify(priorDisplay) !== JSON.stringify(policy);
+      await saveProfile(profile, changes, undefined, current.revision);
       setOpen(false);
-      message.success("输出设置已保存，重新运行报告后生效");
-      onSaved();
+      message.success(displayOnly ? "全局格式已应用，不需要重新取数" : "输出设置已保存，重新运行报告后生效");
+      onSaved(displayOnly ? { policy } : undefined);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -506,6 +517,34 @@ export default function OutputSettings({
         <div className="output-settings">
           {draft && <>
             <PlanColor draft={draft} update={setDraft}/>
+            <details>
+              <summary>数字格式 · 全局默认</summary>
+              <label>适用数值类型
+                <select aria-label="全局格式适用类型" value={formatCategory}
+                  onChange={e=>setFormatCategory(e.target.value as DisplayCategory|"")}>
+                  <option value="">全部未单独设置的列</option><option value="integer">整数</option>
+                  <option value="money">金额</option><option value="duration">时长</option>
+                  <option value="score">评分</option><option value="percent">百分比</option><option value="points">百分点</option>
+                </select>
+              </label>
+              <NumberDisplayFields title="全局默认" value={formatCategory ? draft.render.number_display?.categories?.[formatCategory]
+                : draft.render.number_display?.global} disabled={saving}
+                onChange={rule => {
+                  const number_display = {...draft.render.number_display};
+                  if (formatCategory) {
+                    const categories = {...number_display.categories};
+                    if (rule) categories[formatCategory] = rule;
+                    else delete categories[formatCategory];
+                    if (Object.keys(categories).length) number_display.categories = categories;
+                    else delete number_display.categories;
+                  } else if (rule) number_display.global = rule;
+                  else delete number_display.global;
+                  const render = {...draft.render};
+                  if (Object.keys(number_display).length) render.number_display = number_display;
+                  else delete render.number_display;
+                  setDraft({ ...draft, render });
+                }}/>
+            </details>
             <TemplateChoices draft={draft} update={setDraft} toggle={toggleFormat} saving={saving}/>
             <button type="button" className="output-disclosure" aria-expanded={advanced}
               onClick={() => setAdvanced(!advanced)}>

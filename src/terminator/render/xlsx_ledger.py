@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from copy import copy
 from pathlib import Path
 from typing import Any
 
 from terminator.logger import get_logger
 from terminator.render.markdown import _report_data_to_dict
+from terminator.render.number_display import alert_color, display_link, excel_format, select_rule
 from terminator.render.renderers_core import _find_metric_result
 from terminator.render.table_rows import filter_rows, table_cell
 
@@ -138,11 +140,57 @@ def _flatten(data: dict[str, Any], block: dict[str, Any]) -> tuple[list[str], li
     return _sheet_from_block(data, block)
 
 
-def _write_sheet(workbook, title: str, header: list[str], rows: list[list[Any]]) -> None:
-    sheet = workbook.create_sheet(title=title)
+def _write_rows(sheet, header: list[str], rows: list[list[Any]], display, metric: str,
+                columns: list[dict] | None = None) -> None:
+    from openpyxl.comments import Comment
+
     sheet.append(header)
+    header_index = sheet.max_row
+    columns = columns or []
+    rules = [select_rule(display, metric, columns[i] if i < len(columns) else {})[0] for i in range(len(header))]
+    if not any(rules):
+        for row in rows:
+            sheet.append(row)
+        return
+    for i, rule in enumerate(rules, 1):
+        if not rule:
+            continue
+        notes = []
+        if rule.get("compact"):
+            notes.append("正文的万/亿是显示简写，此列保留原始单位和数值，未换算。")
+        if rule.get("kind") == "ratio" and rule.get("symbol") is False:
+            notes.append("比例保留原值；Excel 百分比显示需要百分号。")
+        if rule.get("missing") not in (None, ""):
+            notes.append("无值单元格在 Excel 中仍留空，不写入替代文字。")
+        if rule.get("max_chars") or rule.get("kind") == "date":
+            notes.append("保留原始文本与类型，不将字符串改成日期或截断存值。")
+        if notes:
+            sheet.cell(header_index, i).comment = Comment("\n".join(notes), "DAT 显示格式")
     for row in rows:
         sheet.append(row)
+        index = sheet.max_row
+        for i, (value, rule) in enumerate(zip(row, rules), 1):
+            if not rule:
+                continue
+            cell = sheet.cell(index, i)
+            old = columns[i-1].get("format") if i <= len(columns) else None
+            native = excel_format(value, rule, old)
+            if native:
+                cell.number_format = native
+            link = display_link(value, rule)
+            if link:
+                cell.hyperlink = link
+                cell.style = "Hyperlink"
+            if alert_color(value, rule):
+                font = copy(cell.font)
+                font.color = "FFC00000"
+                cell.font = font
+
+
+def _write_sheet(workbook, title: str, header: list[str], rows: list[list[Any]], display=None, metric: str = "",
+                 columns: list[dict] | None = None) -> None:
+    sheet = workbook.create_sheet(title=title)
+    _write_rows(sheet, header, rows, display, metric, columns)
     for index, column in enumerate(header, 1):
         body = [_display_width(row[index - 1]) for row in rows if index - 1 < len(row)]
         body.sort()
@@ -158,6 +206,7 @@ def preview_sheet(data: dict[str, Any], block: dict[str, Any]) -> tuple[list[str
 
 def render_ledger(report_data, profile_config: dict | None, out_path: Path) -> Path | None:
     config = (profile_config or {}).get("ledgers") or {}
+    display = (profile_config or {}).get("number_display")
     data_dict = _report_data_to_dict(report_data)
     from openpyxl import Workbook
 
@@ -177,10 +226,13 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path) -> P
             if not header:
                 continue
             title = str(block.get("sheet_name") or block.get("title") or name)[:31]
-            _write_sheet(workbook, title, header, rows)
+            _write_sheet(workbook, title, header, rows, display, metric_id,
+                         None if block.get("nested") else block.get("columns"))
             written += 1
     for block in _section_sheets(profile_config):
-        data = _find_metric_result(data_dict, str(block["metric"]))
+        metric_id = str(block["metric"])
+        data = _find_metric_result(data_dict, metric_id)
+        columns = None
         routed = block.get("type") == "table" and block.get("ledger_append")
         if not data:
             if routed:
@@ -209,11 +261,9 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path) -> P
             if routed:
                 sheet = workbook[title]
                 sheet.append([])
-                sheet.append(header)
-                for row in rows:
-                    sheet.append(row)
+                _write_rows(sheet, header, rows, display, metric_id, columns)
             continue
-        _write_sheet(workbook, title, header, rows)
+        _write_sheet(workbook, title, header, rows, display, metric_id, columns)
         written += 1
     if not written:
         return None

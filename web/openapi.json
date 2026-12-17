@@ -9234,6 +9234,26 @@
               }
             ],
             "title": "Expected Cleaning"
+          },
+          "expected_metric": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 240000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Metric"
+          },
+          "remove_params": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Remove Params"
           }
         },
         "additionalProperties": false,
@@ -10938,6 +10958,18 @@
                 "type": "null"
               }
             ]
+          },
+          "numberDisplay": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Numberdisplay"
           },
           "columnNotes": {
             "additionalProperties": {
