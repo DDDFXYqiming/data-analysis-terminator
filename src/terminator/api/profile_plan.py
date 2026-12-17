@@ -8,8 +8,6 @@ from typing import Any
 from terminator.api.fields_io import FIELD_TYPES
 from terminator.api.metric_plan import valid_reference, validate_metric_plan
 
-#: 与创建端点逐字一致的名称规则：小写字母/数字/下划线/连字符，
-#: 首字符必须是字母或下划线，长度 2-49。名称要能安全地当 URL 段和 YAML 键。
 PROFILE_NAME_RE = re.compile(r"^[a-z_][a-z0-9_-]{1,48}$")
 
 NAME_HINT = "名称只能用小写字母、数字、下划线、连字符，长度 2-49，且不能以数字或连字符开头"
@@ -17,7 +15,6 @@ NAME_HINT = "名称只能用小写字母、数字、下划线、连字符，长�
 _FIELD_TYPES = frozenset(FIELD_TYPES) | {"empty"}
 _ROLES = frozenset({"display", "calculate"})
 
-#: 不绑指标的块：正文、核心发现（每项自己带 metric）、图（走文件路径）。
 _NO_METRIC_BLOCKS = frozenset({"text", "findings", "catalog", "figure"})
 
 _RENDERERS: set[str] | None = None
@@ -52,11 +49,6 @@ def format_findings(findings: Iterable[dict[str, Any]], limit: int = 5) -> str:
 
 
 def _normalize_fields(raw: Any, findings: list[dict[str, Any]]) -> list[dict[str, str]]:
-    """把 `fields` 收成 `{name, type, role, alias?}`，顺便记下明显的问题。
-
-    类型/用途不认识时仍然收下（用安全默认值），因为后面 `selected_fields`
-    才是权威 —— 让用户可以一次看到所有问题，而不是改一个报一个。
-    """
     if raw is None:
         return []
     if not isinstance(raw, list):
@@ -115,8 +107,6 @@ def _normalize_fields(raw: Any, findings: list[dict[str, Any]]) -> list[dict[str
             entry["alias"] = alias
         out.append(entry)
 
-    # 别名方向是「原始表头 → 字段名」（和 `data.field_aliases` 一致）。
-    # 两列指向同一个表头时，导入只会填其中一列，另一列悄悄变空。
     used: dict[str, str] = {}
     for field in out:
         key = field.get("alias") or field["name"]
@@ -135,7 +125,6 @@ def _normalize_fields(raw: Any, findings: list[dict[str, Any]]) -> list[dict[str
 def _check_structure(
     raw: dict[str, Any], metric_ids: set[str], findings: list[dict[str, Any]]
 ) -> dict[str, dict[str, Any]]:
-    """校验章节树与块，返回「小节 id → 小节配置」。"""
     chapters = raw.get("chapters")
     declared: dict[str, dict[str, Any]] = {}
 
@@ -258,7 +247,6 @@ def _check_blocks(
     metric_ids: set[str],
     findings: list[dict[str, Any]],
 ) -> None:
-    """校验小节的块：每块绑的指标要存在，而且被本节 `metrics` 引用。"""
     sections = raw.get("sections")
     if sections is not None and not isinstance(sections, dict):
         findings.append(_finding("bad_payload", "sections", "sections 必须是对象（键是小节 id）"))
@@ -416,8 +404,6 @@ def validate_profile_plan(plan: Any, profiles_dir: Path | None = None) -> dict[s
     field_names = [f["name"] for f in fields]
     field_types = {f["name"]: f["type"] for f in fields}
 
-    # 字段池的类型/用途/别名规则**复用导入侧那份**（`selected_fields`），
-    # 不在这里另写一套 —— 两套规则迟早会不一致。
     if field_names:
         try:
             from terminator.data.field_pool import selected_fields
@@ -440,8 +426,6 @@ def validate_profile_plan(plan: Any, profiles_dir: Path | None = None) -> dict[s
     positions = {m["id"]: i for i, m in enumerate(metric_list) if isinstance(m, dict) and valid_reference(m.get("id"))}
     metric_ids = set(positions)
 
-    # 混着传「复制」和「设计」时，设计会被静默丢掉（创建端点只认 `from`）。
-    # 用户以为建的是自己描述的那份，实际拿到的是来源档案的副本。
     source = str(raw.get("from") or "").strip()
     if source and (field_names or metric_list or raw.get("chapters") or raw.get("sections")):
         findings.append(
@@ -500,6 +484,5 @@ def validate_profile_plan(plan: Any, profiles_dir: Path | None = None) -> dict[s
         "metric_count": len(metric_ids),
         "chapter_count": len(chapters) if isinstance(chapters, list) else 0,
         "section_count": len(declared),
-        # #61：渲染器白名单 —— 待审方案的小节 renderer 下拉用，别在前端另抄一份。
         "renderers": sorted(known_renderers()),
     }

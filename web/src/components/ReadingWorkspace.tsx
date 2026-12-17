@@ -34,8 +34,6 @@ export default function ReadingWorkspace({draft, preview, busy, toggle, notes, u
   const selected = summary.items[current];
 
 
-  // Resize can expose a previously hidden pane or reflow a long table.
-  // Follow the actual row within its own scroller, never move the dialog.
   useLayoutEffect(() => {
     if (preview) return;
     const lists = root.current?.querySelectorAll<HTMLElement>("[data-list]");

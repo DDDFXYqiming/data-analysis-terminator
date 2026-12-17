@@ -2,7 +2,6 @@ import { chartCell, chartNumber, type Row } from "./chartData.ts";
 
 const name = (v: unknown) => typeof v === "string" || (typeof v === "number" && Number.isFinite(v)) ? String(v).trim() : "";
 
-// Order ISO dates and unpadded periods such as 2 月 / 10 月 alike, independently of host locale.
 function compare(a: string, b: string) {
   const natural = (s: string) => s.replace(/[0-9]+/g, (n) => n.padStart(20, "0"));
   const x = natural(a), y = natural(b);
@@ -13,7 +12,6 @@ export function seriesNames(rows: Row[], field: string) {
   return [...new Set(rows.map((row) => name(chartCell(row, field))).filter(Boolean))].sort(compare);
 }
 
-/** Long-form chart contract, mirrored in render/long_series.py. Missing cells never become zero. */
 export function longSeries(rows: Row[], label: string, field: string, value: string,
   line: boolean, limit: number, order?: string, sortSeries?: string) {
   const buckets = new Map<string, Map<string, number>>();

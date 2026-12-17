@@ -109,7 +109,6 @@ def _md_table_to_html(lines: list[str], styles: dict | None = None) -> str:
             return group[r][c]
         return None
 
-    # #324：merges 按列给 [(起始行, 跨行数)]，起始单元格挂 rowspan，被覆盖的格不再输出。
     merge_runs = (styles or {}).get("merges")
     starts: dict[tuple[int, int], int] = {}
     covered: set[tuple[int, int]] = set()

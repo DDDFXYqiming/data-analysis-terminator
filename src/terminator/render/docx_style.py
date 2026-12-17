@@ -29,7 +29,6 @@ _ROW_PADDING_CM = 0.12
 
 @dataclass
 class DocxConfig:
-
     template: str = ""
     page_size: str = "A4"
     margin_cm: tuple[float, float, float, float] = (2.5, 2.5, 2.5, 2.0)
@@ -40,9 +39,7 @@ class DocxConfig:
     body_font_latin: str = "Times New Roman"
     body_size: float = 10.5
     line_spacing: float = 1.5
-    # 行距用「磅」而不是倍数时填这里；两个都给时磅优先。
     line_spacing_pt: float = 0.0
-    # 正文首行缩进几个字（中文报告常用 2）。0 = 不缩进，保持老行为。
     body_first_line_chars: float = 0.0
     table_style: str = "three_line"
     table_font_size: float = 9.0
@@ -93,8 +90,6 @@ class DocxConfig:
                 for key in ("size", "space_before_pt", "space_after_pt", "first_line_chars"):
                     if item.get(key) is not None:
                         level[key] = float(item[key])
-                # bold 必须显式判 `is not None`：`False` 是有效值（「这一级不加粗」），
-                # 用 `or` 或 `if item.get(key)` 都会把它吞掉。
                 if item.get("bold") is not None:
                     level["bold"] = bool(item["bold"])
                 parsed.append(level)
@@ -207,8 +202,6 @@ def _apply_levels(doc, cfg: DocxConfig) -> bool:
         asia = level.get("asiatype", cfg.heading_font_asia)
         latin = level.get("latin", cfg.heading_font_latin)
         size = float(level.get("size", cfg.heading_size))
-        # bold 只在配置显式写了才设：没写就保留 Word 模板的默认（Title/Heading
-        # 在默认模板里是加粗的），不要凭空改成 False。
         bold = level.get("bold")
         _set_style_font(style, asia, latin, size, bold if bold is None else bool(bold))
         _set_style_paragraph(style, level)
@@ -221,12 +214,6 @@ def _apply_levels(doc, cfg: DocxConfig) -> bool:
 
 
 def _clear_theme_fonts(style) -> None:
-    """去掉样式里的主题字体/颜色引用，让显式字体和颜色生效。
-
-    `w:rFonts` 上如果带 `asciiTheme` / `eastAsiaTheme`，Word 会优先用主题字体，
-    显式设的 ascii/eastAsia 被忽略。标题的蓝色也是同一种情况（`w:color` 带
-    `themeColor`）。
-    """
     from docx.oxml.ns import qn
 
     rpr = style.element.find(qn("w:rPr"))
@@ -457,7 +444,6 @@ def _write_paragraph(doc, block: Paragraph, cfg: DocxConfig) -> None:
     else:
         paragraph.paragraph_format.line_spacing = cfg.line_spacing
     if cfg.body_first_line_chars:
-        # 居中和右对齐的段落不缩进（缩进 + 居中会偏移）
         if block.align not in (ALIGN_CENTER, ALIGN_RIGHT):
             _set_first_line_chars(paragraph._p.get_or_add_pPr(), cfg.body_first_line_chars, cfg.body_size)
     if block.align == ALIGN_CENTER:
@@ -673,7 +659,6 @@ def _date_like(value: object) -> bool:
 
 
 def _column_kind(header: object, values: list) -> str:
-    """#329 \uff1a\u6570\u503c / \u65e5\u671f / \u77ed\u6807\u7b7e / \u957f\u8bf4\u660e \u56db\u7c7b\u5bbd\u5ea6\u504f\u597d\uff0c\u6309\u5185\u5bb9\u5224\u5b9a\u3002"""
     filled = [v for v in values if v.strip()]
     header_text = str(header or "")
     if filled:
@@ -777,11 +762,6 @@ def _pr_put(parent, element, order: tuple[str, ...]) -> None:
 
 
 def _cell_margins(table, margin: float = 0.10) -> None:
-    """给整张表设单元格内边距（厘米）。
-
-    python-docx 不暴露这个，只能写 `w:tblCellMar`。默认 0.10cm —— Word
-    自己建表时的默认值就差不多是这个；不设的话文字会贴着格线，中文尤其挤。
-    """
     from docx.oxml import OxmlElement
     from docx.oxml.ns import qn
 
@@ -791,7 +771,7 @@ def _cell_margins(table, margin: float = 0.10) -> None:
     mar = OxmlElement("w:tblCellMar")
     for edge in ("top", "left", "bottom", "right"):
         item = OxmlElement("w:%s" % edge)
-        item.set(qn("w:w"), str(int(float(margin) * 567)))  # cm -> twip
+        item.set(qn("w:w"), str(int(float(margin) * 567)))
         item.set(qn("w:type"), "dxa")
         mar.append(item)
     _pr_put(tbl_pr, mar, _TBLPR_ORDER)

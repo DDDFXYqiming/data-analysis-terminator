@@ -32,7 +32,6 @@ def path_value(row: Any, key: str) -> Any:
 
 
 def table_cell(row: dict, key: str) -> Any:
-    # 跟正文展示一致：原始列名可以含点，只有找不到整列时才按路径解析。
     return row[key] if key in row else path_value(row, key)
 
 

@@ -89,7 +89,7 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
       if(epoch!==resultEpoch.current)return;
       const update=(v?:Result)=>v?.batch===id?item:v;
       (history?setPast:setResult)(update);
-    }).catch(()=>{ /* last verified progress stays visible */ });
+    }).catch(()=>{  });
   },[path,shown?.batch,!!past]);
   useEffect(()=>{
     if(!historyOpen)return;

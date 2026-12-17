@@ -10,13 +10,6 @@ import type { PreviewMode } from "./previewStatus";
 
 type ProfileData = Pick<ProfileDetail, "parts" | "fields" | "groupFields" | "dataset">;
 
-/**
- * 字段池里的一个字段。
- *
- * 只取 `type` —— 新建指标时判断「这个 field 参数能不能选这一列」用得到：
- * 时间轴要 datetime，分组要 string。`role` 在前端不需要，分组候选由
- * `groupFields` 单独给。
- */
 export type PoolField = { name: string; type: string; alias?: string };
 export type PreviewRefreshResult = {
   ok: boolean;
@@ -30,11 +23,6 @@ function poolFields(full: ProfileData | null): PoolField[] {
   const data = full?.parts.data as { required_fields?: unknown; field_types?: unknown } | null | undefined;
   const names = Array.isArray(data?.required_fields) ? data.required_fields : [];
   const types = (data?.field_types && typeof data.field_types === "object" ? data.field_types : {}) as Record<string, unknown>;
-  /*
-   * 只认字段池（`required_fields` + `field_types` 都在）。
-   * 老档案没有 field_types，或干脆是手写 YAML —— 这时返回空，
-   * 前端退回自由输入框，而不是猜字段名。
-   */
   const aliases = new Map(full?.fields?.map(f => [f.name, f.alias]));
   return names
     .filter((name): name is string => typeof name === "string" && !!name.trim())
@@ -94,7 +82,6 @@ function reduce(state: State, action: Action): State {
         ...state, fieldsStatus: "ready", dataset: action.full.dataset ?? state.dataset, groupFields: action.full.groupFields ?? [],
         fields: action.full.fields ?? [],
         poolFields: poolFields(action.full),
-        /* #25：下拉要显示中文名 —— 带上 title（指标自己起的名）和 field（绑定的字段，用来区分同模块的多个指标） */
         profileMetrics: list.map((m) => ({
           id: String(m.id),
           module: typeof m.module === "string" ? m.module : undefined,
@@ -108,7 +95,6 @@ function reduce(state: State, action: Action): State {
 }
 
 export function useProfile(select: ReturnType<typeof useEditorSelection>["dispatch"]) {
-  // 直接使用 URL 中的档案，避免启动时额外请求另一份报告。
   const [state, dispatch] = useReducer(reduce, undefined, () => initial(new URLSearchParams(location.search).get("profile") ?? ""));
   const { profile } = state;
   const currentProfile = useRef(profile);
@@ -120,7 +106,6 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
   const contextVersion = useRef(0);
   const { loading, loadError } = state;
 
-  // 画布先取报告结构；指标与字段随后用轻量接口读，避免冷启动并行解析同一套 YAML。
   useEffect(() => {
     if (!profile || loading || loadError) return;
     let cancelled = false;
@@ -149,10 +134,6 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
   }, [listAttempt]);
 
   const [reloadTick, setReloadTick] = useState(0);
-  /*
-   * #59：顶栏「用示例数据预览」开关。打开时 preview 请求带 mock=true ——
-   * 后端整份返回示例数据，不碰 ES；状态落 localStorage，刷新后还在。
-   */
   const [mockPreview, setMockPreviewState] = useState<boolean>(() => {
     try { return localStorage.getItem("dat.mockPreview") === "1"; } catch { return false; }
   });
@@ -171,13 +152,12 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
       : window.setTimeout(() => setRefreshFeedback("idle"), 6500);
     return () => window.clearTimeout(timer);
   }, [refreshFeedback]);
-  // 手选来源在下方清提示；示例页主动取数成功后自动切回真实，不应立刻吞掉“已更新”。
   useEffect(() => { setRefreshFeedback("idle"); }, [profile, reloadTick]);
   const setMockPreview = (on: boolean) => {
     if (on === mockPreview) return;
     setRefreshFeedback("idle");
     setMockPreviewState(on);
-    try { localStorage.setItem("dat.mockPreview", on ? "1" : "0"); } catch { /* ignore */ }
+    try { localStorage.setItem("dat.mockPreview", on ? "1" : "0"); } catch {  }
   };
 
   useEffect(() => {
@@ -251,7 +231,7 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
         setLastRealSuccessAt(lastSuccessAt);
         setRefreshFeedback("updated");
         setMockPreviewState(false);
-        try { localStorage.setItem("dat.mockPreview", "0"); } catch { /* ignore */ }
+        try { localStorage.setItem("dat.mockPreview", "0"); } catch {  }
         return { ok: true, kind: "real", preview: fresh, lastSuccessAt };
       }
       const error = fresh.mock_reason || "真实取数失败，当前显示示例数据";
@@ -293,7 +273,6 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
           setLastRealSuccessAt(cached.lastSuccessAt);
           setPreviewStale(cached.stale);
         } else {
-          // 请求中断不代表后端已经返回示例。沿用实际画布，不伪造一次回退。
           if (mockPreview) setPreviewMode("mock");
           setPreviewStale(cached?.stale ?? false);
         }

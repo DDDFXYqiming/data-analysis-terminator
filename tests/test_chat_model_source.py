@@ -7,8 +7,6 @@ import pytest
 def client():
     from fastapi.testclient import TestClient
 
-    # 注意：包 `terminator.api` 的 __init__ 把 `app` 这个名字指向了 FastAPI **实例**，
-    # 所以要按完整模块路径导入模块本身。
     import importlib
 
     app_module = importlib.import_module("terminator.api.app")
@@ -16,7 +14,6 @@ def client():
 
 
 def test_chat_forwards_current_model_and_timeout(client, monkeypatch):
-    """后端转发 /chat 时必须带上设置里的模型与超时。"""
     from terminator.config import settings as settings_module
     import httpx
 
@@ -67,13 +64,10 @@ def test_chat_forwards_current_model_and_timeout(client, monkeypatch):
         "设置里的模型必须随请求带过去 —— 不带就是旧行为（对话另走一套常量）"
     )
     assert "provider" not in payload
-    # 超时来自配置 + 10 秒兜底（issue #540）：真正的截止由 sidecar 计时，
-    # HTTP 层多留 10 秒，超时报文统一从 sidecar 出
     assert captured["timeout"] == 240.0 + 10, "超时要来自配置（+10 秒兜底），不能写死"
 
 
 def test_chat_timeout_follows_settings(client, monkeypatch):
-    """改超时，转发时的 timeout 跟着变 —— 证明它不是常量。"""
     from terminator.config import settings as settings_module
     import httpx
 
@@ -121,7 +115,6 @@ def test_chat_forwards_model_fallback_fields():
     )
     assert "model_fallback" in src, "转发层必须把 model_fallback 带出去"
     assert "requested_model" in src, "转发层必须把 requested_model 也带出去"
-    # 必须是在 /chat 的返回里，不是只出现在别处
     chat_seg = src[src.index("def chat_completion"):src.index("def chat_stream")]
     assert "model_fallback" in chat_seg, "要落在 /chat 的返回构造里"
 

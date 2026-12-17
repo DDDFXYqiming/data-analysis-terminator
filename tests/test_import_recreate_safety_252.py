@@ -87,7 +87,6 @@ class TestRecreateDoesNotDestroyOnFailure:
         assert _count(es, index) == 2, "recreate 失败之后旧数据没了"
 
     def test_write_failure_leaves_no_staging_residue(self, env, monkeypatch) -> None:
-        """失败之后不该留一堆临时索引让用户自己清。"""
         es, cfg, index, tmp = env
         src = _xlsx(tmp / "a.xlsx", [["2026-06-01", "东馆", "小说", "学生"]])
         import_excel_to_es(es, index, src, adapter_id=cfg.get("adapter"), profile=cfg)
@@ -131,7 +130,6 @@ class TestValidationFailureNeverTouchesIndex:
 
 class TestRecreateSuccessPath:
     def test_replaces_and_cleans_up(self, env) -> None:
-        """成功路径：旧数据被替换，不留临时索引。"""
         es, cfg, index, tmp = env
         old = _xlsx(tmp / "a.xlsx", [["2026-06-01", "东馆", "小说", "学生"]])
         import_excel_to_es(es, index, old, adapter_id=cfg.get("adapter"), profile=cfg)
@@ -152,7 +150,6 @@ class TestRecreateSuccessPath:
         assert residue == [], f"留下临时索引没清：{residue}"
 
     def test_first_import_with_recreate_works(self, env) -> None:
-        """索引原本不存在时，recreate 也该正常工作（不能因为「没旧的可保护」就炸）。"""
         es, cfg, index, tmp = env
         src = _xlsx(tmp / "a.xlsx", [["2026-06-01", "东馆", "小说", "学生"],
                                      ["2026-06-02", "西馆", "科普", "教师"]])

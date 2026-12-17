@@ -9,8 +9,6 @@ import pytest
 def client():
     from fastapi.testclient import TestClient
 
-    # 包 `terminator.api` 的 `__init__` 把 `app` 指向 FastAPI **实例**，
-    # 所以必须按完整模块路径导入模块本身。
     app_module = importlib.import_module("terminator.api.app")
     return TestClient(app_module.app)
 
@@ -33,10 +31,6 @@ def test_settings_items_do_not_gain_null_preview(client):
 
 
 def test_settings_masked_items_give_preview_not_value(client):
-    """脱敏项只给 `preview`，不给原值。
-
-    这条是安全约束：`.env` 里的 key 不该经这个接口出去。
-    """
     r = client.get("/api/settings")
     data = r.json()
 

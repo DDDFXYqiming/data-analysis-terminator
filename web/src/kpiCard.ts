@@ -17,8 +17,6 @@ const order = (a: string, b: string) => {
 export const kpiRowsKey = (data: Row | null, configured: unknown): string =>
   periodName(configured) || chartRowOptions(data)[0] || "rows";
 
-// Fill omitted calendar dates/months only when the entire period field uses
-// the same canonical calendar grain. Never invent ordering for mixed labels.
 function calendarTail(periods: string[], current: string, count: number): string[] {
   const part = /^\d{4}-\d\d$/.test(current) ? 7 : /^\d{4}-\d\d-\d\d$/.test(current) ? 10 : 0;
   const timestamp = (s: string) => new Date(part === 7 ? s + "-01T00:00:00Z" : s + "T00:00:00Z");

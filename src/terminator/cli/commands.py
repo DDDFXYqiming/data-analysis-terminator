@@ -15,8 +15,6 @@ logger = get_logger()
 
 
 @click.group()
-# 版本号从包读，不写第二份（版本随主项目走）。
-# 写死过一次，结果 `--version` 报 1.0.0 而包已经是 1.1.0。
 @click.version_option(version=__version__, prog_name="terminator")
 def cli():
     setup_logger()

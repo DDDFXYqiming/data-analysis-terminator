@@ -113,12 +113,6 @@ import { previewStatus } from "./previewStatus";
 import { ReadingTools } from "./components/ReadingTools";
 import { FullscreenExitOutlined, FullscreenOutlined, LoadingOutlined } from "@ant-design/icons";
 
-/**
- * 每轮对话最多带多少条操作回执（issue #538）。
- *
- * 条数上限在这里，字符预算在 sidecar（`RECEIPTS_BUDGET`）—— 前端不知道自己
- * 序列化后有多长，再算一遍是把同一件事做两遍。
- */
 const RECEIPT_CONTEXT_MAX = 30;
 const blockNames: Record<string, string> = {
   kpi: "对照指标卡", fields: "字段", table: "表格", chart: "图表", catalog: "目录", ranked: "排名",
@@ -159,7 +153,6 @@ function App() {
   /** #42：运行确认窗的「去配置输出格式」→ 切到正文页并打开正文输出设置（信号 +1） */
   const [outputSettingsSignal, setOutputSettingsSignal] = useState(0);
   const [runDetail, setRunDetail] = useState<ProfileDetail | null>(null);
-  /** 全屏视图：指标库是主工作台，不做弹窗 */
   const [view, setView] = useState<"editor" | "catalog">("editor");
   const [reference, setReference] = useState("auto");
   useEffect(() => {
@@ -199,20 +192,15 @@ function App() {
     fetchProfile(profile)
       .then((d) => { if (alive) setRunDetail(d); })
       .catch(() => { if (alive) setRunCheckError("读取方案失败，请检查方案后重试"); });
-    // 体检只读，不取数不调模型 —— 它能回答「这个索引在不在」，
-    // 免得用户点下去才发现失败。
     checkProfileSource(profile)
       .then((s) => { if (alive) setRunSource(s); })
       .catch(() => { if (alive) setRunCheckError("检查数据源失败，请检查服务后重试"); });
-    // 指标预检同样是只读的（读 ES 只发一次 `_mapping`），失败就当没查 ——
-    // 它不该因为自己挂了就把核对窗变成一个错误页。
     setRunMetrics(null);
     checkProfileMetrics(profile)
       .then((m) => { if (alive) setRunMetrics(m); })
       .catch(() => { if (alive) setRunMetrics(null); });
     return () => { alive = false; };
   }, [profile, confirmOpen, checkAttempt]);
-  /** 编辑器内部的子视图：正文 / 台账 */
   const [editorTab, setEditorTab] = useState<"body" | "ledgers" | "fields">("body");
   const [ledgerProposal, setLedgerProposal] = useState<{
     ledgerKey: string;
@@ -315,12 +303,6 @@ function App() {
   const lockedDraft = !!parked || recovery.state === "loading" || recovery.state === "conflict";
   const changedTabs = (Object.keys(unsaved) as Array<keyof typeof unsaved>).filter(key => unsaved[key]);
   const unsavedNames = changedTabs.map(key => tabNames[key]);
-  /*
-   * #70：这个字符串只回答「为什么现在不能保存」。原来它末尾还挂着
-   * 「已是最新」—— 那是**状态**，不是**原因**，被当成保存按钮的文案
-   * 和 title 渲染后，按钮长得像可点的操作，用户也看不出「最新」指
-   * 草稿还是数据。状态改由标题旁的小字和取数后的临时提示条表达。
-   */
   const saveBlocked = editingBusy ? "保存中…"
     : fieldDraft.dirty && source.fieldsStatus !== "ready" ? "等待数据结构载入"
     : ledgerDraft.dirty && ledgerDraft.loading ? "等待台账载入"
@@ -615,10 +597,6 @@ function App() {
     if (dup) return `已经有 profile 叫这个名了（${dup.name}）`;
     return "";
   })();
-  /*
-   * 同步的防重入闸。用 ref 而不是 `renameBusy`：state 是异步的，
-   * 同一个 tick 里连点的两次都会读到旧值 `false`，闸门形同虚设。
-   */
   const renameInFlight = useRef(false);
 
   const focusMode = immersive && bodyView && !manual && !home;
@@ -640,11 +618,6 @@ function App() {
   };
   const hidePane = () => switchPane(paneWidth.canSideBySide, closePanel);
 
-  /*
-   * #71：右栏常驻标签只留「属性 / 对话」。原来还有第三个「添加块」——
-   * 画布底部已经有一个带画布上下文的「+ 添加块」，右栏这个只是切走视角。
-   * 添加块面板（picker）仍在，从画布底部或小节标题旁的加号打开。
-   */
   const rightTabs = useMemo<RightPanelTab[]>(
     () => [
       ...(manual ? [{
@@ -661,12 +634,6 @@ function App() {
     [manual]
   );
 
-  /*
-   * #81（第三次）：高亮要反映右栏的真实状态 —— 只有右栏实际展开、且确实显示某个面板时，
-   * 那个面板的标签才点亮。收起（inspector-empty）或隐藏时不给任何标签点亮：
-   * 之前这里是「不是 chat 就是 inspector」，收起时也把 inspector 点亮，
-   * 制造了「属性面板已经打开、里面有东西」的假象。
-   */
   const rightActiveTab =
     layout.right === "chat" ? "chat" : layout.right === "inspector" ? "inspector" : undefined;
 
@@ -872,7 +839,6 @@ function App() {
       context.blockType = currentBlock.type;
       if (currentBlock.metric) context.blockMetric = currentBlock.metric;
       if (currentBlock.config) context.blockConfig = currentBlock.config;
-      // TS 不认为「currentBlock 非空」蕴含 selected/activeSec 非空，这里显式判
       if (selected && activeSec) {
         context.blockIndex = selected.idx + 1;
         context.blockIndexTotal = blocksOf(activeSec.section).length;
@@ -886,8 +852,6 @@ function App() {
       context.trialId = trialId;
     }
     context.metricCount = profileMetrics.length;
-    /* 每块带类型+指标+标题摘要（issue #530/#533）：只给块数量的话，
-     * 「把第 3 块换成折线」这种话 AI 只能靠猜；选中块之外的块也要能看见。 */
     context.draftChapters = chapters.map((ch) => ({
       id: String(ch.id),
       title: ch.title ?? "",
@@ -1018,11 +982,6 @@ function App() {
             op.summary,
           );
         }
-        /*
-         * 台账建议不进 `draftOps` —— 台账不在报告的草稿快照里。
-         * 放到独立 state，切到台账面板就能看到，应用与否由用户决定。
-         * 顺手把面板切过去：否则建议躺在看不见的标签页里，用户以为没发生。
-         */
         case "ledgerProposal":
           if (!op.ledgerKey) {
             return "台账建议缺少台账标识，未提交";
@@ -1046,7 +1005,6 @@ function App() {
           setEditorTab("ledgers");
           return;
         default:
-          // 未知动作：留个痕迹，别让它无声消失
           console.warn("未处理的草稿动作", op);
       }
     };
@@ -1118,7 +1076,6 @@ function App() {
         res.unchanged ? "名字没变" : `已改名为「${res.title}」`
       );
     } catch (e: any) {
-      // 后端把原因写在 `detail` 里，jsonFetch 抛的是带状态码的整串。
       message.error(`改名失败：${humanError(e)}`);
     } finally {
       renameInFlight.current = false;
@@ -1269,7 +1226,6 @@ function App() {
       <div className="app-header">
         <div className="brand">DAT</div>
 
-        {/* 视图切换：导航链接，不是 Segmented 灰色轨道 */}
         <nav className="nav-links">
           <button className="nav-link" disabled={editingBusy || refreshing || trialBusy || loading || running}
             onClick={goHome}>我的报告</button>
@@ -1320,7 +1276,6 @@ function App() {
         ] }}>
           <Button ref={profileMenu} className="toolbar-btn" size="small">方案 <DownOutlined /></Button>
         </Dropdown>
-        {/* #13：顶栏只留核心操作（运行报告 + 保存），其余收进「更多」分组菜单 */}
         <Dropdown trigger={["click"]} menu={{ items: [
           ...(!manual && bodyView ? [{ key: "focus", label: focusMode ? "退出沉浸阅读" : "沉浸阅读",
             icon: focusMode ? <FullscreenExitOutlined /> : <FullscreenOutlined />, onClick: () => setImmersive(!focusMode) }] : []),
@@ -1352,7 +1307,6 @@ function App() {
                   if (e.key === "Escape") dataButton.current?.focus({ preventScroll: true });
                 },
                 onClick: ({ key }) => {
-                  // 等菜单自己的键盘处理完成，避免 Enter 把焦点留在已隐藏的选项上。
                   if (key !== "import") requestAnimationFrame(() => {
                     if (document.activeElement?.closest(".data-source-menu") || document.activeElement === document.body) {
                       dataButton.current?.focus({ preventScroll: true });
@@ -1501,9 +1455,7 @@ function App() {
       )}
 
       <OperationRecovery displayedJob={runJob?.status === "done" ? runJob.id : recovered?.id} profile={profile} onHistory={() => setHistoryOpen(true)} />
-      {/* inert 不向辅助技术暴露画布内的提示。 */}
       {loading && <span className="sr-only" role="status">{canvasLoadingLabel}</span>}
-      {/* 主体 */}
       <div
         className="app-body"
         inert={loading || editingBusy}
@@ -1757,7 +1709,6 @@ function App() {
                 } as React.CSSProperties
               }
             >
-              {/* 页面头部：eyebrow（报告名）→ 大标题 → 元数据行 */}
               <header className="canvas-head">
                 <div className="canvas-eyebrow">
                   {preview?.title && <span>{preview.title}</span>}
@@ -1779,7 +1730,6 @@ function App() {
                     <h1 className="canvas-title">{activeSec.section.title}</h1>
                   </div>
                   {manual && !!blocksOf(activeSec.section).length && (
-                    /* #71：小节标题旁只留一个轻量加号图标（主入口是画布底部那个带上下文的「+ 添加块」） */
                     <Button
                       size="small"
                       type="text"
@@ -1792,7 +1742,6 @@ function App() {
                 </div>
               </header>
 
-              {/* 报告纸：块之间用发丝线连成一页纸，不是各自浮起来的卡 */}
               <ReportSheet key={activeSec.section.id} blocks={blocksOf(activeSec.section)}
                 onEditBlock={lockedDraft || manual || editingBusy || loading || (designing && designChat.busy) ? undefined
                   : (index) => applyTemplateMode(true, { sectionId: activeSec.section.id, index })}
@@ -1852,7 +1801,6 @@ function App() {
                       className={"block-card" + (isSel ? " selected" : "")}
                       onClick={() => focusBlock(idx)}
                     >
-                      {/* #87：元信息一行灰字（类型 · 来源），标题独占下方 block-subtitle */}
                       {manual && <div className="block-tag">
                         <SortHandle className="drag-dots" label={block.type === "row" ? `整行 ${idx + 1}` : `内容块 ${idx + 1}：${block.metric || block.type}`} />
                         <span className="type-name" title={[block.type, block.metric].filter(Boolean).join(" · ")}>
@@ -1939,23 +1887,9 @@ function App() {
 
         {bodyView && !home && <ScrollCue target={scrollRef} fade={false} />}
 
-        {/*
-          缩放坞：画布右下角的浮动控件。
-          放在 `.pane-center` 外面 —— 它在里面会被滚动带走。
-          `app-body` 是 `position: relative` 的锚点，这里是 `absolute`。
-        */}
         {bodyView && paneWidth.dockFits && !loading && (
           <div
             className="zoom-dock"
-            /*
-             * 右栏宽度会变（收起 44 / 展开 336），缩放坞的 `right` 要跟着走，
-             * 否则会压住那条竖条。两个数和 CSS 里的 `.pane-inspector` /
-             * `.pane-inspector-empty` 是同一份约定，改宽度时一起改。
-             */
-            /*
-             * 宽度从 `.app-body` 上的 `--right-pane-w` 继承过来
-             * （`usePaneWidth` 负责），这里不再单独写一份 —— 两份必然会漂移。
-             */
           >
             <Button
               size="small"
@@ -1999,11 +1933,6 @@ function App() {
           </div>
         )}
 
-        {/*
-          右侧栏：一块固定的地方，按 `layout.right` 换内容。
-          「该显示什么」的判断在 `layout` 里，这里只负责把对应的东西挂上去 ——
-          每种用途不再各写一套条件。
-        */}
         {layout.expanded && !floating && paneWidth.canSideBySide && (
           <PaneSplitter
             width={paneWidth.width}
@@ -2024,8 +1953,6 @@ function App() {
             blocks={flatSections.flatMap(({ section }) => blocksOf(section))}
             onAdd={(block) => addBlock(activeSec.section.id, block)}
             onClose={() => {
-              /* #72：点 × 就是关闭右栏——不能因为选中过块就切回属性页，那样要点两次才能关。
-                 与其他面板的 closePanel 同一口径。 */
               hidePane();
               scrollRef.current?.querySelector<HTMLButtonElement>(".add-btn")?.focus({ preventScroll: true });
             }} />
@@ -2126,9 +2053,7 @@ function App() {
               blockIndex={selected ? selected.idx + 1 : 1}
               blockTypeName={blockNames[currentBlock?.type ?? ""] || "内容块"}
               metrics={profileMetrics}
-              /* #25：指标下拉把指标绑定字段显示成中文名，靠字段池的别名 */
               fieldDefs={fields}
-              /* #20：没选中块时直接列出本节可点的块（标题 + 类型），点一下即选中 */
               sectionBlocks={(activeSec ? blocksOf(activeSec.section) : []).map((b) => ({
                 label: [String(b.config?.title ?? ""), blockNames[b.type] || "内容块", b.metric].filter(Boolean).join(" · "),
                 sample: b.sample === true,
@@ -2198,7 +2123,6 @@ function App() {
             void recovery.refreshBase().catch(() => {});
             setImportVersion(v => v + 1);
             invalidateRealPreview();
-            // #53：导入后字段池可能被后端回填，把 profile 重读一遍让字段/指标列表跟上
             void fetchProfile(profile).then((full) => {
               if (source.currentProfile.current === profile) applyProfileMetrics(full);
             }).catch(() => undefined);
@@ -2300,7 +2224,6 @@ function App() {
         open={runOpen}
         onCancel={closeRun}
         footer={
-          /* #15：异常态弹窗里给「知道了」，点了清掉异常状态；「关闭」只收起弹窗，状态条留着 */
           runError || runJob?.status === "error" ? (
             <>
               <Button type="primary" onClick={resetRunState}>知道了</Button>

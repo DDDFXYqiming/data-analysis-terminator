@@ -43,12 +43,10 @@ from typing import Any
 
 from terminator.config.schema import MetricDefinition
 
-#: 权重合计的容差。浮点累加会有尾差，1e-6 足够严也足够宽容。
 WEIGHT_TOLERANCE = 1e-6
 
 
 def _number(value: Any) -> float | None:
-    """转数字；转不了返回 None。布尔单独挡（`isinstance(True, int)` 为真）。"""
     if value is None or isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
@@ -65,7 +63,6 @@ def _number(value: Any) -> float | None:
 
 
 def _rows_of(payload: Any) -> list[dict[str, Any]]:
-    """从上游取行。裸数组 / `{rows:[...]}` / `{items:[...]}` 都吃。"""
     if isinstance(payload, list):
         return [row for row in payload if isinstance(row, dict)]
     if not isinstance(payload, dict):
@@ -94,11 +91,6 @@ def _group_key(row: dict[str, Any], group_field: str) -> str:
 
 
 def _normalize_weights(raw: Any) -> tuple[dict[str, float], str | None]:
-    """把权重表整理成 `{层: 权重}`，顺带校验。
-
-    返回 `(weights, error)`。error 非空时调用方必须拒绝计算 ——
-    权重表有问题时算出来的标准化率**看着完全正常**，这是最危险的一种错。
-    """
     if not isinstance(raw, dict) or not raw:
         return {}, "没有提供共同权重表（weights），无法做直接标准化"
     weights: dict[str, float] = {}
@@ -124,7 +116,6 @@ def _standardize(
     denominator_field: str,
     weights: dict[str, float],
 ) -> dict[str, Any]:
-    # group -> stratum -> [successes, denominator]
     buckets: dict[str, dict[str, list[float]]] = {}
     duplicate_keys: list[str] = []
     invalid_counts: list[str] = []
@@ -163,11 +154,10 @@ def _standardize(
 
         missing: list[str] = []
         zero_denom: list[str] = []
-        contributions: list[tuple[str, float, float]] = []  # (层, 层内率, 加权贡献)
+        contributions: list[tuple[str, float, float]] = []
 
         for stratum, weight in sorted(weights.items()):
             if weight <= 0:
-                # 权重为 0 的层不参与加权，缺了也不影响可比性
                 continue
             cell = layers.get(stratum)
             if cell is None:
@@ -200,8 +190,6 @@ def _standardize(
             "status": "ok",
         }
         if missing or zero_denom:
-            # 不可比：不补零、不重分权重 —— 那会让这个组的标准化率变成
-            # 「另一种参考结构下的结果」，和别的组并列就是错的
             item["status"] = "incomparable"
             reasons = []
             if missing:
@@ -211,8 +199,6 @@ def _standardize(
             item["reason"] = "；".join(reasons)
         else:
             item["standardized_rate"] = round(sum(c[2] for c in contributions), 6)
-            # 权重合计已校验为 1，所以贡献之和就是标准化率；
-            # 这里再核一遍，防止未来改权重校验时静默漂掉
             covered = sum(weights[s] for s, _, _ in contributions)
             if abs(covered - 1.0) > WEIGHT_TOLERANCE:
                 item["standardized_rate"] = None
@@ -220,8 +206,6 @@ def _standardize(
                 item["reason"] = f"参与加权的层只覆盖权重 {round(covered, 6)}"
         group_rows.append(item)
 
-    # 排序反转：粗率名次与标准化率名次不一致时显式标出来。
-    # 这正是这个模块存在的理由，不标出来读者只会看粗率。
     comparable = [
         g for g in group_rows if g["standardized_rate"] is not None and g["crude_rate"] is not None
     ]

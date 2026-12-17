@@ -13,9 +13,6 @@ def store(tmp_path, monkeypatch):
     return chat_history
 
 
-# ------------------------------------------------------------ 存储行为
-
-
 def test_append_and_read_roundtrip(store):
     store.append_user("c-1", "【块 · x】\n你好")
     store.append_assistant("c-1", "在的", model="m", modelFallback=True, restarted=True)
@@ -33,7 +30,6 @@ def test_unknown_conversation_is_empty_not_error(store):
 
 
 def test_bad_conversation_id_rejected(store):
-    """conversationId 进文件名，必须挡住路径穿越。"""
     with pytest.raises(store.ChatHistoryError):
         store.append_user("../etc/passwd", "x")
     with pytest.raises(store.ChatHistoryError):

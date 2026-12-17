@@ -23,7 +23,7 @@ UTF8 = "utf-8-sig"
 
 
 def auxiliary_data(profile: Path, data: dict) -> dict:
-    dataset.directory(profile, data)  # Validate main id and local engine; no file or directory is created.
+    dataset.directory(profile, data)
     name = data["dataset_id"] + ":" + profile.name + ":auxiliary:1"
     return {"engine": "duckdb", "dataset_id": "ds_" + hashlib.sha256(name.encode()).hexdigest()[:32]}
 

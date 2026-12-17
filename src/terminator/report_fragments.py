@@ -105,7 +105,6 @@ def month_text(value: str, original: str) -> str:
         return f"{y}年{m}月"
     if re.fullmatch(r"20\d{2}[-./]\d{1,2}", original):
         return f"{y}{original[4]}{m:02}"
-    # A full cutoff date is not a month. Never substitute a day implicitly.
     return original
 
 

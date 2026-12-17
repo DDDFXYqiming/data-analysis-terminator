@@ -19,7 +19,6 @@ def group_fields(data: dict[str, Any]) -> list[str]:
     out = []
     for name in selected_fields(data):
         role = (roles or {}).get(name)
-        # 显式声明优先：配了 calculate 的列不进分组候选。
         if role in ("calculate", "measure"):
             continue
         if str(types.get(name) or "").lower() in NUMERIC_TYPES:
@@ -58,13 +57,9 @@ def semantic_fields(data: dict[str, Any]) -> list[dict[str, str]]:
                 "type": type_name,
                 "role": role,
                 "required": name in required,
-                # 「来源表头」：Excel 里的列名常是英文或带空格，报告里要显示中文。
-                # 和字段名分开，两者都要能改。
                 "alias": aliases.get(name, "") if aliases.get(name) != name else "",
                 "format": str(formats.get(name) or ""),
                 "key": stable,
-                # 默认值 / 示例值。**空串表示没配**，和 `0` / `false` 不同 ——
-                # 后两者都是合法取值，所以这里必须原样带出字符串，不能 falsy 判断。
                 "default": "" if name not in defaults else str(defaults.get(name)),
                 "sample": "" if name not in samples else str(samples.get(name)),
                 "notEmpty": name in no_empty,

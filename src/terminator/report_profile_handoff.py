@@ -58,7 +58,6 @@ class HandoffCreated(BaseModel):
 
 
 def literal(value: str) -> str:
-    # Keep uploaded markup and template syntax inert, including Markdown links/images.
     escaped = html.escape(value, quote=False)
     return re.sub(r"[\[\]{}\\`*_:!#~]", lambda m: f"&#{ord(m[0])};", escaped)
 

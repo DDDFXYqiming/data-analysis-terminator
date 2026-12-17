@@ -63,7 +63,7 @@ def test_all_profiles_loadable():
     for name in ALL_PROFILES:
         try:
             load_profile(str(PROFILES_DIR / name))
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             broken.append(f"{name}: {exc}")
     assert broken == [], "这些档案加载失败：\n" + "\n".join(broken)
 

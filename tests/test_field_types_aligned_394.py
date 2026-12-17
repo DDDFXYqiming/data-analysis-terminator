@@ -16,11 +16,7 @@ def _read(p: Path) -> str:
     return p.read_text(encoding="utf-8")
 
 
-# ------------------------------------------------------------- 引用而非复制
-
-
 def test_plan_imports_field_types():
-    """白名单必须来自 `fields_io`，不能自己又写一份。"""
     src = _read(PLAN)
     assert "from terminator.api.fields_io import FIELD_TYPES" in src
     assert "_FIELD_TYPES = frozenset(FIELD_TYPES)" in src
@@ -36,31 +32,18 @@ def test_plan_does_not_redeclare_the_set():
 
 
 def test_empty_is_still_accepted():
-    """`empty` 保持接受（向后兼容）。
-
-    `importer._FIELD_TYPE_MAP` 认它并映射成 keyword，原白名单也允许过。
-    收窄一个已在用的值会打破既有配置。
-    """
     src = _read(PLAN)
     idx = src.index("_FIELD_TYPES = frozenset(FIELD_TYPES)")
     line = src[idx: idx + 60]
     assert '"empty"' in line
 
 
-# ------------------------------------------------------- 真实契约的依据
-
-
 def test_importer_knows_keyword():
-    """`keyword` 是 importer 认的真类型 —— 这是放宽的依据，不是猜的。"""
     src = _read(IMPORTER)
     assert '"keyword": "keyword"' in src
 
 
 def test_real_profile_uses_keyword():
-    """真实档案里确实在用 `keyword`。
-
-    如果哪天 `mock_library` 不用了，这条会红 —— 提醒重新确认契约。
-    """
     src = _read(DJ_DATA)
     assert "type: keyword" in src or ": keyword" in src
 
@@ -75,9 +58,6 @@ def test_fields_io_has_the_full_set():
     assert set(FIELD_TYPES) | {"empty"} == set(POOL_FIELD_TYPES) == _FIELD_TYPES == set(_FIELD_TYPE_MAP)
 
 
-# ------------------------------------------------------------------ 提示文案
-
-
 def test_hint_is_grouped_not_a_flat_list():
     src = _read(PLAN)
     idx = src.index("bad_field_type")
@@ -88,14 +68,10 @@ def test_hint_is_grouped_not_a_flat_list():
 
 
 def test_hint_mentions_keyword():
-    """最常被拒的就是 keyword —— 提示里必须出现它。"""
     src = _read(PLAN)
     idx = src.index("bad_field_type")
     chunk = src[idx: idx + 900]
     assert "keyword" in chunk
-
-
-# ------------------------------------------------------- 真实档案全量回归
 
 
 def test_every_real_profile_type_is_accepted():

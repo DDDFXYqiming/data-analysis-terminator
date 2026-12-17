@@ -64,7 +64,6 @@ def _rank_stats(rows,key,pair):
         return dict(out,status="insufficient",reason=f"只有 {n} 个有效配对，少于 3 对不可算")
     if len(counts_x)<2 or len(counts_y)<2:
         return dict(out,status="constant",reason="至少一列在有效样本内为常量，秩相关不可算")
-    # Store twice the centred average rank, an exact integer for sorted tie runs.
     def ranks(counts):
         rank={}
         preceding=0

@@ -10,7 +10,6 @@ function readPreference(): number {
     const n = raw === null ? NaN : Number(raw);
     if (Number.isFinite(n) && n >= MIN_WIDTH) return n;
   } catch {
-    /* 隐私模式下 localStorage 会抛 —— 用默认值就好，不该因此白屏 */
   }
   return DEFAULT_WIDTH;
 }

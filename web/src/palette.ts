@@ -1,4 +1,3 @@
-/** 工作台交互色。报告图表使用独立的 reportPalette，不跟随控件换肤。 */
 export const palette = {
   canvas: "#ffffff",
   surface: "#f8fafc",
@@ -21,7 +20,6 @@ export const palette = {
   dangerDeep: "#a03030",
 } as const;
 
-/** 保留既有图表的缺省系列、坐标轴、排名条和阈值色，块与档案主题仍优先。 */
 export const reportPalette = {
   primary: "#6056ff",
   primaryDeep: "#3b32f9",
@@ -30,7 +28,6 @@ export const reportPalette = {
   warn: "#b8791e",
 } as const;
 
-// 分类系列用不同色相，不复用旧图的同色渐变。和 chart_docx._GROUP_COLORS 对齐。
 export const groupColors = [
   reportPalette.teal, reportPalette.warn, palette.danger, reportPalette.inkTertiary,
   "#8147b5", "#217da8", "#61742a", "#c44882", "#735043", "#33475f", "#9b8319", "#527eb0",

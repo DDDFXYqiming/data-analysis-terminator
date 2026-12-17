@@ -28,9 +28,6 @@ def signature(cfg, plan, entry, lineage, scope):
         metric=plan["metrics"].get(mid)
         if not metric or metric.get("module")!="aggregate":
             return None
-        # A new numerical threshold or time interval in the same definition is
-        # not a revocation of the previously authorized artifact. A column or
-        # granularity change is treated conservatively.
         blocks.append([out["id"],mid,b.get("detail",False),b.get("type","table"),
                        metric.get("dimensions",[]),
                        [{k:v for k,v in m.items() if k in {"field","op","keys","weight","key"}}

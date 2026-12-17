@@ -67,7 +67,6 @@ export function reduceSelection(state: State, action: Action): State {
   }
 }
 
-// 同一指标可重复添加。运行时身份随块移动，既不依赖下标也不写入报告配置。
 const ids = new WeakMap<Block, string>();
 let nextId = 0;
 export function blockId(block: Block) {

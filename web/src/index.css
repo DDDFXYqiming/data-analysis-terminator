@@ -1,9 +1,3 @@
-/* ============================================================
-   DAT · Violet Ledger
-   规范源：DESIGN.md（Google Labs DESIGN.md alpha 格式）
-   纪律：白画布 / 发丝线 / 低彩度交互 / Sora 显示字 + Inter 正文
-   ============================================================ */
-
 :root {
 
   --shadow-card: 0 4px 16px rgb(13 22 47 / 8%);
@@ -63,13 +57,11 @@ textarea,
   user-select: none;
 }
 
-/* Firefox */
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--hairline) transparent;
 }
 
-/* Chromium / WebKit */
 *::-webkit-scrollbar {
   width: 8px;
   height: 8px;
@@ -82,7 +74,6 @@ textarea,
 *::-webkit-scrollbar-thumb {
   background-color: var(--hairline);
   border-radius: 9999px;
-  /* 留出 2px 内缩，细条不贴边，视觉更轻 */
   border: 2px solid transparent;
   background-clip: content-box;
 }
@@ -95,21 +86,16 @@ textarea,
   background-color: var(--ink-secondary);
 }
 
-/* 去掉两端的三角箭头按钮（WebKit 专有，Chromium 系会显示） */
 *::-webkit-scrollbar-button {
   display: none;
   width: 0;
   height: 0;
 }
 
-/* 右下角的交汇块不该出现一块灰 */
 *::-webkit-scrollbar-corner {
   background: transparent;
 }
 
-/* ============================================================
-   外壳 · 三栏
-   ============================================================ */
 
 .app-shell {
   display: flex;
@@ -119,7 +105,6 @@ textarea,
   background: var(--canvas);
 }
 
-/* 导航栏：65px，白底，底部发丝线 */
 .app-header {
   overflow-x: auto;
   display: flex;
@@ -164,7 +149,6 @@ textarea,
   flex: 1;
 }
 
-/* 导航栏里的竖分隔：发丝线，跟品牌区隔开 */
 .app-header .nav-divider {
   width: 1px;
   height: 20px;
@@ -172,7 +156,6 @@ textarea,
   flex-shrink: 0;
 }
 
-/* 导航链接：文字按钮，激活态才是主色 + 一条短下划线 */
 .nav-links {
   display: flex;
   align-items: center;
@@ -219,7 +202,6 @@ textarea,
   font-weight: 500;
 }
 
-/* 激活态的下划线：2px 主色短条，贴在文字下方 */
 .nav-link.active::after {
   content: "";
   position: absolute;
@@ -397,7 +379,6 @@ textarea,
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
-/* 有符号数据条在文字下铺色，各行共享零线。 */
 .data-bar-track { position: relative; min-width: 5.5rem; text-align: right; padding: 2px 4px; }
 .data-bar-zero, .data-bar-fill { position: absolute; top: 0; bottom: 0; pointer-events: none; }
 .data-bar-zero { z-index: 1; border-left: 1px solid var(--ink-tertiary); }
@@ -454,16 +435,11 @@ textarea,
   }
 }
 
-/* ============================================================
-   主体 · 三栏
-   ============================================================ */
 
 .app-body {
   display: flex;
   flex: 1;
   min-height: 0;
-  /* 缩放坞（`.zoom-dock`）的定位锚点。它要浮在画布右下角、又不跟着内容滚，
-     所以不能放在 `.pane-center`（那里 `overflow-y: auto` 会把它带走）。 */
   position: relative;
 }
 
@@ -522,7 +498,6 @@ textarea,
   text-align: right;
 }
 
-/* 大纲栏：248px，米白底（不是真灰），发丝线右边 */
 .pane-outline {
   width: var(--outline-width);
   flex-shrink: 0;
@@ -533,7 +508,6 @@ textarea,
   min-height: 0;
 }
 
-/* 画布：白底，1180px 内容上限（与 html_report.py 的 .shell 一致）居中 */
 .pane-center {
   flex: 1;
   min-width: 0;
@@ -567,7 +541,6 @@ textarea,
   min-height: 0;
 }
 
-/* 属性栏空态：只留一条 44px 竖提示，不白占 336px */
 .pane-inspector-empty {
   width: var(--right-pane-w);
   flex-shrink: 0;
@@ -588,15 +561,9 @@ textarea,
   letter-spacing: 0.16em;
   font-weight: 600;
   text-transform: uppercase;
-  /* #144：竖排文字的 line box 宽度 = line-height。按钮上的 line-height: 1 只有 10.5px，
-     装不下 12.67px 宽的字形，墨迹被挤偏右 0.5~1px；用 normal 让行盒按字形宽度对称居中，
-     图标与竖排文字共用同一条中轴。 */
   line-height: normal;
 }
 
-/* ============================================================
-   大纲
-   ============================================================ */
 
 .outline-head {
   white-space: nowrap;
@@ -663,7 +630,6 @@ textarea,
   padding: 0 8px 12px;
 }
 
-/* #67：系统配置固定在左侧栏底部，不再藏进档案下拉 */
 .outline-footer {
   display: flex;
   align-items: center;
@@ -765,31 +731,24 @@ textarea,
   background: var(--surface-sunken);
 }
 
-/* 拖动中的元素：半透明，明确「它正在被拿走」 */
 .outline-chapter.dragging,
 .outline-section.dragging {
   opacity: 0.4;
 }
 
-/* 拖到某个章节上：主色描边提示落点 */
 .outline-chapter.drop-target > .outline-chapter-title,
 .outline-section.drop-target {
   box-shadow: inset 0 0 0 1px var(--primary);
   background: var(--primary-soft);
 }
 
-/* 保留普通行的透明边占位；选中时只改变整行底色和文字，不挪动标题。 */
 .outline-section.active {
   background: var(--surface-sunken);
   color: var(--ink-secondary);
   font-weight: 600;
 }
 
-/* ============================================================
-   画布 · 标题与块
-   ============================================================ */
 
-/* 页面头部：一块完整的头，不是散落的几行小标题 */
 .canvas-head {
   padding-bottom: 14px;
   border-bottom: 1px solid var(--hairline);
@@ -826,7 +785,6 @@ textarea,
   color: var(--ink);
 }
 
-/* 报告纸：块之间只用发丝线相连，共同构成一页，不各自浮起 */
 .report-sheet {
   background: var(--canvas);
 }
@@ -843,7 +801,6 @@ textarea,
     box-shadow 0.15s var(--ease), padding 0.15s var(--ease);
 }
 
-/* 块之间：一条发丝线分隔 */
 .report-sheet .block-card + .block-card::before {
   content: "";
   position: absolute;
@@ -860,14 +817,12 @@ textarea,
   box-shadow: none;
 }
 
-/* 选中态不叠加光晕，拖拽落点与键盘焦点单独提示。 */
 .report-sheet .block-card.selected {
   background: var(--canvas);
   border-color: var(--primary);
   box-shadow: none;
 }
 
-/* 接受 AI 改动后的短暂高亮（issue #9）：告诉用户「改的是这里」，1.6 秒后自己淡掉 */
 .report-sheet .block-card.locate-flash {
   animation: block-locate-flash 1.6s ease-out 1;
 }
@@ -925,7 +880,6 @@ textarea,
   border-radius: 3px;
 }
 
-/* #87：来源指标名并入类型标签行，统一灰色小字 */
 .block-tag .metric-name {
   color: var(--ink-tertiary);
   font-weight: 400;
@@ -974,7 +928,6 @@ textarea,
   margin: -4px 0;
 }
 
-/* #87：示例状态移到右上角，不插在标题区中间 */
 .block-sample-badge {
   position: absolute;
   top: -9px;
@@ -992,7 +945,6 @@ textarea,
   user-select: none;
 }
 
-/* 添加块：两条发丝线中间一个小胶囊 */
 .add-block-row {
   display: flex;
   align-items: center;
@@ -1025,15 +977,7 @@ textarea,
   background: var(--canvas);
 }
 
-/* ============================================================
-   KPI 行 · 媒体满铺家族：零圆角、零内边距、透明底
-   ============================================================ */
 
-/*
- * 图表框：与真实报告完全一致。
- * html_report.py: `.chart-container { width: 100% !important; height: 420px !important; }`
- * 前端只是把报告摆出来，尺寸不自己发明 —— 要改图高，改那份渲染器，两端一起变。
- */
 .chart-unavailable {
   min-height: 180px;
   display: flex;
@@ -1106,8 +1050,6 @@ textarea,
   }
 }
 
-/* 块内小标题：规范里的 label-md */
-/* #87：标题独占一行、视觉第一层级 —— 字号字重与元信息拉开 */
 .block-subtitle {
   font-size: 15px;
   font-weight: 600;
@@ -1131,11 +1073,6 @@ textarea,
   padding-right: 0;
 }
 
-/*
- * KPI 数字：字号照抄真实报告（.num { font-size: 30px; line-height: 1.15 }）。
- * 字重没跟 780——规范里 Sora 是 400 展示字，780 会把标题压成营销口吻。
- * 数字靠字号和 tabular-nums 拉开层级，不靠加粗。
- */
 .kpi-cell .kpi-value {
   font-family: var(--font-display);
   font-size: 30px;
@@ -1146,7 +1083,6 @@ textarea,
   font-variant-numeric: tabular-nums;
 }
 
-/* 环比这类「值得看的变化」才用主色 */
 .kpi-cell .kpi-value.accent {
   color: var(--report-primary-deep);
 }
@@ -1158,9 +1094,6 @@ textarea,
   letter-spacing: 0;
 }
 
-/* ============================================================
-   表格 · 媒体满铺家族：零圆角
-   ============================================================ */
 
 .block-card > .block-scroll {
   overflow-x: auto;
@@ -1199,14 +1132,12 @@ textarea,
   white-space: nowrap;
 }
 
-/* 数值列右对齐 + 等宽数字（对应真实报告的 .num-cell） */
 .block-table tbody td:not(:first-child) {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   text-align: right;
 }
 
-/* 数值列的表头也要右对齐，否则表头与数字错位 */
 .block-table thead th:not(:first-child) {
   text-align: right;
 }
@@ -1236,7 +1167,6 @@ textarea,
   overflow-wrap: anywhere;
 }
 
-/* 阈值状态：土黄 / 青，不用纯橙纯红 */
 .th-bad {
   color: var(--report-warn);
   font-weight: 500;
@@ -1247,11 +1177,7 @@ textarea,
   font-weight: 500;
 }
 
-/* ============================================================
-   小部件
-   ============================================================ */
 
-/* 指标库条目 */
 .catalog-item {
   display: flex;
   gap: 11px;
@@ -1292,14 +1218,6 @@ textarea,
   line-height: 1.5;
 }
 
-/*
- * 排名条。
- *
- * 真实报告里没有这个组件（排行是表格），所以没有可以照抄的尺寸。
- * 按规范原则走：密度优先。条形不拉满 1147px —— 那会让「最大值」
- * 贴着页面最右、最小值跟它隔着一整片空白。整块收在 720px 以内，
- * 数字紧跟条形，读起来才是一组。
- */
 .ranked-list {
   max-width: 720px;
 }
@@ -1342,7 +1260,6 @@ textarea,
   font-weight: 500;
 }
 
-/* 模板文本 */
 .template-text {
   font-size: 14px;
   line-height: 1.75;
@@ -1350,7 +1267,6 @@ textarea,
   white-space: pre-wrap;
 }
 
-/* findings 框：米白底 + 发丝线，不用灰色块 */
 .findings-box {
   background: var(--surface);
   border: 1px solid var(--hairline);
@@ -1361,9 +1277,6 @@ textarea,
   color: var(--ink-secondary);
 }
 
-/* ============================================================
-   属性面板
-   ============================================================ */
 
 .inspector-head {
   display: flex;
@@ -1376,8 +1289,6 @@ textarea,
   white-space: nowrap;
 }
 
-/* #182：编辑器菜单（章节/小节/内容块）共用一套中性线性图标：
- * 普通项图标用三级墨色，危险项沿用 antd 的红，别让每一项都顶着高饱和色。 */
 .ant-dropdown-menu .ant-dropdown-menu-item .anticon {
   color: var(--ink-tertiary, #868a97);
 }
@@ -1411,7 +1322,6 @@ textarea,
   font-family: var(--font-mono);
 }
 
-/* #181：标题化的块定位 —— 中文类型 + 当前标题（无标题则本节第 N 块） */
 .ins-block-info .ins-block-kind {
   flex: 0 0 auto;
   font-size: 13px;
@@ -1562,14 +1472,12 @@ textarea,
   flex-shrink: 0;
 }
 
-/* 只读提示：灰一点，但保持可读 */
 .ins-hint {
   font-size: 12px;
   color: var(--ink-tertiary);
   line-height: 1.8;
 }
 
-/* 属性栏空态 */
 .inspector-empty {
   display: flex;
   flex-direction: column;
@@ -1580,9 +1488,6 @@ textarea,
   color: var(--ink-tertiary);
 }
 
-/* ============================================================
-   空态
-   ============================================================ */
 
 .empty-canvas {
   display: flex;
@@ -1602,20 +1507,15 @@ textarea,
   text-align: center;
 }
 
-/* ============================================================
-   指标库全屏页
-   ============================================================ */
 
 .catalog-page {
   flex: 1;
   min-width: 0;
-  /* 固定滚动槽，避免局部背景在稳定留白处被裁出一条白边。 */
   overflow: auto scroll;
   padding: 28px 40px 96px;
   background: var(--canvas);
 }
 
-/* 页首只画一层背景，随内容滚走；无额外定位层，控件和卡片保持实底。 */
 @media screen and (min-width: 1081px) and (forced-colors: none) {
   .reports-home, .catalog-page {
     background-image: radial-gradient(ellipse 340px 174px at right top, var(--mist), transparent);
@@ -1669,7 +1569,6 @@ textarea,
   white-space: nowrap;
 }
 
-/* 当前条件这一行：条件写成可点的 chip，每个都能单独撤销 */
 .catalog-active {
   display: flex;
   align-items: center;
@@ -1697,7 +1596,6 @@ textarea,
   color: var(--primary-deep);
 }
 
-/* 多值筛选按钮：用途、展示形式。同组多选，任一匹配 */
 .catalog-toolbar-sub {
   margin-top: -6px;
   margin-bottom: 14px;
@@ -1732,7 +1630,6 @@ textarea,
   font-weight: 600;
 }
 
-/* 分组标题：用途名 + 组内数量 + 一句人话 */
 .catalog-group {
   margin-bottom: 22px;
 }
@@ -1758,7 +1655,6 @@ textarea,
   padding: 0 6px;
 }
 
-/* 卡片标题：中文别名在前，技术名在后 */
 .catalog-title {
   display: flex;
   flex-direction: column;
@@ -1793,7 +1689,6 @@ textarea,
   border-color: color-mix(in srgb, var(--warn) 40%, transparent);
 }
 
-/* 详情里的事实区：用途 / 输出 / 依赖 / 本档案引用 / 下游 */
 .catalog-facts {
   display: flex;
   flex-direction: column;
@@ -1953,7 +1848,6 @@ textarea,
   color: var(--ink-tertiary);
 }
 
-/* 原子标签：规范的「pill」，灰底灰字，不是 antd 彩色 Tag */
 .pill {
   display: inline-flex;
   align-items: center;
@@ -1970,21 +1864,16 @@ textarea,
   font-variant-numeric: tabular-nums;
 }
 
-/* 必填：暗红，不用亮红 */
 .pill-required {
   background: rgba(192, 57, 43, 0.08);
   color: var(--danger);
 }
 
-/* 需 LLM：主色系但很淡，与「动作」区分开 */
 .pill-llm {
   background: var(--primary-soft);
   color: var(--primary-deep);
 }
 
-/* ============================================================
-   数据源设置表单
-   ============================================================ */
 
 .ledgers-view {
   flex: 1 1 auto;
@@ -2077,7 +1966,6 @@ textarea,
   font-size: 12px;
 }
 
-/* #175：台账 → 工作表 → 列定义 三层，各层有可辨标头 */
 .ledger-level {
   flex: none;
   font-size: 10.5px;
@@ -2111,7 +1999,6 @@ textarea,
   min-width: 0;
 }
 
-/* #28：台账名不再让人填，直接显示自动生成的名字（等宽小字） */
 .ledger-key-label {
   min-width: 120px;
   font-family: var(--font-mono);
@@ -2144,13 +2031,6 @@ textarea,
   font-size: 11px;
 }
 
-/*
- * #31：台账工作表「长什么样」的就地预览。
- *
- * 之前试跑结果的 dry-run-* 类在样式表里一个都没定义，表格按浏览器默认渲染 —— 无边框、
- * 表头 padding 1px，几张表挤成一团，这也是「看不出配出来是什么样」的一半原因。
- * 这里把预览表的观感钉死：发丝线边框、灰底表头、等宽数字靠右，和成品台账一致。
- */
 .sheet-preview {
   margin: 2px 14px 10px;
   border: 1px solid var(--hairline);
@@ -2244,7 +2124,6 @@ textarea,
   border-bottom: none;
 }
 
-/* #176：图标按钮点击区至少 32×32（DESIGN.md 二三级界面验收），并且有可辨别的动作+对象名 */
 .ledger-icon-btn.ant-btn {
   min-width: 32px;
   min-height: 32px;
@@ -2321,7 +2200,6 @@ textarea,
   color: var(--ink-primary);
 }
 
-/* 读得懂的名称在前；保留原始键来区分同名字段。 */
 .ledger-sources {
   display: flex;
   align-items: center;
@@ -2506,7 +2384,6 @@ textarea,
   line-height: 1;
 }
 
-/* #86：次级入口不用主色，改墨色 —— 主色只留给主 CTA 和激活态 */
 .outline-new, .block-sample-badge button {
   color: var(--ink-secondary);
   font-weight: 500;
@@ -2736,7 +2613,6 @@ textarea,
   font-size: 12.5px;
 }
 
-/* 拿不到的信息一律淡一档并写明原因，不做成空白让人以为是坏了 */
 .run-confirm-unknown {
   color: var(--ink-tertiary);
 }
@@ -2749,7 +2625,6 @@ textarea,
   color: var(--teal);
 }
 
-/* #42：输出格式没配时的说明——不是报错，是「按当前配置不生成文件」 */
 .run-confirm-empty-outputs {
   display: inline-flex;
   flex-wrap: wrap;
@@ -2875,7 +2750,6 @@ textarea,
   border-color: var(--primary);
 }
 
-/* 产物类型徽标：md / html / docx / xlsx */
 .run-kind {
   flex-shrink: 0;
   padding: 0 5px;
@@ -2894,7 +2768,6 @@ textarea,
   white-space: nowrap;
 }
 
-/* 产物区底下那句「画布只做结构示意」—— 它是解释，不是警告 */
 .run-hint {
   margin-top: 6px;
   color: var(--ink-tertiary);
@@ -2987,7 +2860,6 @@ textarea,
   font-size: 11.5px;
 }
 
-/* #56：中文名为主、原变量名缩成旁边小字；#57：敏感项常驻说明 */
 .settings-label {
   color: var(--ink-primary);
   font-size: 12.5px;
@@ -3010,7 +2882,6 @@ textarea,
   font-size: 11px;
   color: var(--ink-tertiary);
 }
-/* #65：ES 配置区顶部「当前生效」一行 —— .env 可空，输入框全空会被误以为没配。 */
 .settings-effective {
   display: flex;
   align-items: center;
@@ -3077,15 +2948,10 @@ textarea,
   background: var(--canvas);
 }
 
-/* ============================================================
-   antd 覆盖 · 让默认蓝彻底消失
-   ============================================================ */
 
-/* 颜色、禁用态和危险操作由同一套组件 token 决定。 */
 .ant-btn-primary { border-radius: 9999px; }
 .ant-btn-default { border-radius: 4.8px; }
 
-/* 使用独立焦点环，露出 2px 浅底间隔。组合输入只在最外层画一圈。 */
 :root[data-focus-modality="keyboard"] .ant-btn:not(:disabled):focus-visible,
 :root[data-focus-modality="keyboard"] .ant-modal-close:focus-visible,
 :root[data-focus-modality="keyboard"] .ant-input-outlined:focus-visible,
@@ -3103,7 +2969,6 @@ textarea,
   outline-offset: -2px;
 }
 
-/* 导航栏里的按钮：4.8px 方一点，不是胶囊 */
 .app-header .ant-btn {
   border-radius: 4.8px;
   height: 34px;
@@ -3114,7 +2979,6 @@ textarea,
   border-radius: 4.8px;
 }
 
-/* Segmented：米白底轨道，激活项用实底和字重区分 */
 .ant-segmented {
   background: var(--surface-sunken);
   border-radius: 6px;
@@ -3139,7 +3003,6 @@ textarea,
   background: rgba(255, 255, 255, 0.6);
 }
 
-/* 不用 !important 改边框，保留校验错误、禁用和焦点状态。 */
 .ant-input,
 .ant-input-number,
 .ant-select-selector {
@@ -3147,7 +3010,6 @@ textarea,
   font-family: var(--font-ui);
 }
 
-/* Tag：方一点，灰度为主 */
 .ant-tag {
   border-radius: 3px;
   font-size: 11px;
@@ -3158,7 +3020,6 @@ textarea,
   font-family: var(--font-ui);
 }
 
-/* Modal：实底浮层面板 */
 .ant-modal .ant-modal-content {
   border-radius: 12px;
   box-shadow: var(--shadow-card);
@@ -3178,7 +3039,6 @@ textarea,
   color: var(--ink);
 }
 
-/* Tooltip：深墨底，不是纯黑 */
 .ant-tooltip-inner {
   background: var(--ink-deep);
   border-radius: 4.8px;
@@ -3190,12 +3050,10 @@ textarea,
   background: var(--ink-deep);
 }
 
-/* Switch 关闭态：米白，不是灰 */
 .ant-switch.ant-switch-checked {
   background: var(--primary-deep);
 }
 
-/* 消息提示 */
 .ant-message-notice-content {
   border-radius: 8px;
   box-shadow: var(--shadow-card);
@@ -3203,7 +3061,6 @@ textarea,
   font-size: 13px;
 }
 
-/* 加载骨架 shimmer */
 @keyframes vl-shimmer {
   0% {
     background-position: -200% 0;
@@ -3225,19 +3082,16 @@ textarea,
   border-radius: 3px;
 }
 
-/* spinner */
 .ant-spin .ant-spin-dot-item {
   background-color: var(--primary-deep);
 }
 
-/* 空态 */
 .ant-empty-description {
   color: var(--ink-tertiary);
   font-size: 12.5px;
 }
 
 .chat-panel {
-  /* 复用 .pane-inspector 的宽度和边框，这里只补自己的排版约束 */
   min-height: 0;
 }
 
@@ -3271,7 +3125,6 @@ textarea,
   gap: 2px;
 }
 
-/* 消息列表：唯一的滚动区域 */
 .chat-list {
   flex: 1 1 auto;
   min-height: 0;
@@ -3283,11 +3136,9 @@ textarea,
   gap: 10px;
 }
 
-/* ---- 气泡 ---- */
 
 .chat-msg {
   display: flex;
-  /* 用户靠右、AI 靠左，一眼能分 */
   justify-content: flex-start;
 }
 
@@ -3296,10 +3147,6 @@ textarea,
 }
 
 .chat-bubble {
-  /*
-   * 上限 86%：留出一点空隙，否则长消息会顶满整栏，
-   * 看起来像一整块色块而不是「一说话的人」。
-   */
   max-width: 86%;
   min-width: 0;
   padding: 8px 11px;
@@ -3309,7 +3156,6 @@ textarea,
   color: var(--ink-secondary);
   background: var(--surface);
   border: 1px solid var(--hairline-soft);
-  /* 长单词 / URL 不撑破 */
   overflow-wrap: anywhere;
 }
 
@@ -3333,12 +3179,6 @@ textarea,
   gap: 6px;
 }
 
-/*
- * 这一轮的实情（issue #539 / #537）：模型降级、会话被重建。
- *
- * 用提示色而不是错误红 —— 这两件事不代表出了问题，只是「和你以为的不一样」。
- * 红色会让人以为对话失败了。
- */
 .chat-msg-meta {
   display: flex;
   flex-wrap: wrap;
@@ -3363,7 +3203,6 @@ textarea,
   border: 1px solid var(--warn-line, #f3d9a4);
 }
 
-/* Ant Design 的 link 按钮自带内边距，这里压平到和文字同高 */
 .chat-msg-error-tag .chat-retry {
   font-size: 11px;
   height: auto;
@@ -3378,7 +3217,6 @@ textarea,
 }
 
 .chat-user-text {
-  /* 用户消息按纯文本显示，保留换行 */
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -3408,10 +3246,6 @@ textarea,
   border-left-color: var(--danger);
 }
 
-/*
- * 三态不只靠颜色区分：符号（✓ / ✕ / ·）在任何显示器、任何色觉条件下
- * 都分得开，颜色只是辅助。失败那条会把工具自己给的原因显示出来。
- */
 
 .chat-review {
   margin-top: 9px;
@@ -3491,7 +3325,6 @@ textarea,
 
 .chat-step.is-failed .chat-step-note { color: var(--danger, #d64545); }
 
-/* ---- Markdown ---- */
 
 .chat-markdown > *:first-child {
   margin-top: 0;
@@ -3537,7 +3370,6 @@ textarea,
   word-break: break-all;
 }
 
-/* 代码块：横向滚动在这里，长行不折行 */
 .chat-codeblock-wrap {
   position: relative;
   margin: 6px 0;
@@ -3569,13 +3401,11 @@ textarea,
 }
 
 .chat-codeblock code {
-  /* 不折行，靠父级横向滚 */
   white-space: pre;
   background: none;
   padding: 0;
 }
 
-/* ---- 空态 ---- */
 
 .chat-empty {
   display: flex;
@@ -3616,7 +3446,6 @@ textarea,
   background: var(--primary-soft);
 }
 
-/* ---- 输入区 ---- */
 
 .chat-focus {
   display: flex;
@@ -3721,7 +3550,6 @@ textarea,
   height: 0;
 }
 
-/* 拖动条本身也别画出来：窄栏里那条 8px 的斜纹比滚动条还显眼 */
 .chat-input::-webkit-resizer {
   background: transparent;
   border: 0;
@@ -3743,7 +3571,6 @@ textarea,
   display: flex;
   align-items: center;
   gap: 4px;
-  /* #568：操作区（含关闭按钮）固定不参与压缩，永远完整可见 */
   flex: 0 0 auto;
 }
 
@@ -3774,13 +3601,6 @@ textarea,
   color: var(--ink-secondary);
 }
 
-/*
- * 底部固定区：不跟着内容滚动。
- *
- * 必须和 `.inspector-body { flex: 1; overflow-y: auto }` 配合 ——
- * body 吃掉剩余高度并自己滚，footer 靠 `flex-shrink: 0` 钉在底部。
- * 如果把 footer 塞进 body，用户往下翻字段时按钮会跟着跑掉。
- */
 .right-panel-footer {
   flex: 0 0 auto;
   padding: 10px 20px 14px;
@@ -3792,7 +3612,6 @@ textarea,
   margin-top: 4px;
 }
 
-/* 顶部条：行/列计数 + 表格/JSON 切换 */
 .trial-result-bar {
   display: flex;
   align-items: center;
@@ -3813,7 +3632,6 @@ textarea,
   margin-bottom: 8px;
 }
 
-/* 顶层标量（total / mock / model 这类）：一行小标签 */
 .trial-result-extras {
   display: flex;
   flex-wrap: wrap;
@@ -3846,13 +3664,11 @@ textarea,
   color: var(--ink-tertiary);
 }
 
-/* null / undefined 不渲染成空白，给一个可辨认的占位 */
 .trv-null {
   color: var(--ink-tertiary);
   opacity: 0.55;
 }
 
-/* 弹窗里的表格不要顶到边 */
 .trial-result .ant-table-wrapper {
   font-size: 12px;
 }
@@ -3863,7 +3679,6 @@ textarea,
   margin: 0;
 }
 
-/* 叙述型指标：一段话，按正文排版而不是等宽 */
 .trial-narrative {
   font-size: 13px;
   line-height: 1.85;
@@ -3883,7 +3698,6 @@ textarea,
   display: flex;
   align-items: center;
   gap: 2px;
-  /* #568：入口多时标签区自己横向滚动（滚动条藏掉），不许把关闭按钮挤出可视区 */
   flex: 0 1 auto;
   min-width: 0;
   overflow-x: auto;
@@ -3906,28 +3720,20 @@ textarea,
 }
 
 .right-panel-tab:hover:not(:disabled) {
-  /* #86：hover 加深阴影不改颜色（DESIGN.md）；
-     #81（第四次）：hover 只做轻微反馈——极淡底色 + 文字略深，
-     选中态要比 hover 更明确，不能反过来。 */
   background: var(--hairline-soft);
   color: var(--ink-secondary);
 }
 
 .right-panel-tab.active {
-  /* #81（第四次）：选中态——主色文字 + 淡主色底，用色彩不用描边（不套画布块的「1.5px 边 + 光环」）。
-     与 hover 叠加时仍是这一份样式（选中优先），不产生第三种样子。 */
   background: var(--primary-soft);
   color: var(--primary-deep);
 }
 
-/* #81（第四次）：选中态 hover 也不偏移——叠加后不要出现第三种样子 */
 .right-panel-tab.active:hover:not(:disabled) {
   background: var(--primary-soft);
   color: var(--primary-deep);
 }
 
-/* #81（第三次）：面板在、但里面没有内容（如属性面板没选中块）→ 激活态降为普通墨色；
-   #81（第四次）：降级态也不能带主色淡底，否则看起来还是「有内容」的强调 */
 .right-panel-tab.active.muted,
 .right-panel-tab.active.muted:hover:not(:disabled) {
   background: transparent;
@@ -3976,12 +3782,6 @@ textarea,
   line-height: 1;
 }
 
-/*
- * 解释性文字的收纳口（见 HintIcon.tsx）。
- *
- * 用 inline-flex 而不是 inline：图标和旁边的文字基线对齐会偏，
- * flex 让它在行内自己垂直居中。
- */
 .hint-icon {
   display: inline-flex;
   align-items: center;
@@ -3996,12 +3796,6 @@ textarea,
   color: var(--ink-secondary);
 }
 
-/*
- * 报告结构说明（issue #519）。
- *
- * 触发图标用 cursor: pointer 而不是 hint-icon 默认的 help —— 这个是点开看的，
- * 不是悬停提示。
- */
 .structure-legend-trigger {
   cursor: pointer;
 }
@@ -4074,7 +3868,6 @@ textarea,
   color: var(--ink-tertiary);
 }
 
-/* #20：没选中块时列出的本节块清单 —— 点一下就等于在画布上点了那个块 */
 .ins-no-block-list {
   list-style: none;
   margin: 10px 0 0;
@@ -4133,7 +3926,6 @@ textarea,
   line-height: 16px;
 }
 
-/* #22：必填标记 —— 「指标」这类空着就出不了内容的字段 */
 .ins-required {
   margin-left: 2px;
   color: var(--danger, #d4380d);
@@ -4146,7 +3938,6 @@ textarea,
   color: var(--ink-tertiary);
 }
 
-/* #22：块上直接说要选指标，别让块默默空着 */
 .block-empty-metric {
   display: flex;
   flex-direction: column;
@@ -4161,7 +3952,6 @@ textarea,
   color: var(--ink-tertiary);
 }
 
-/* #27：删除按钮在属性栏底部，和试跑按钮留一点距离，不当主按钮 */
 .ins-delete-btn {
   margin-top: 6px;
   width: 100%;
@@ -4189,7 +3979,6 @@ textarea,
   word-break: break-all;
 }
 
-/* 多份同类产物时用来切换（比如每个章节一份 md） */
 .artifact-picker {
   display: flex;
   flex-wrap: wrap;
@@ -4248,11 +4037,6 @@ textarea,
   white-space: nowrap;
 }
 
-/*
- * iframe 高度固定 60vh 而不是撑满：
- * 产物 HTML 自带整页样式，高度自适应会让 Modal 一路长到屏幕外，
- * 弹窗自己的标题栏就滚没了。内部滚动比整页滚动更好用。
- */
 .artifact-frame {
   width: 100%;
   height: 60vh;
@@ -4313,7 +4097,6 @@ textarea,
   font-weight: 500;
 }
 
-/* Markdown 的渲染 / 源码切换。只在这类产物上出现，不干扰其他 tab */
 .artifact-view-switch {
   display: inline-flex;
   flex: 0 0 auto;
@@ -4346,10 +4129,6 @@ textarea,
   border-radius: 4px;
 }
 
-/*
- * Markdown 按文档本身排版：中性黑白灰，不带报告主题色。
- * 主题色只属于画布图表和后端生成的 HTML，混进来会让「成品」失真。
- */
 .artifact-markdown {
   max-height: 60vh;
   overflow: auto;
@@ -4439,7 +4218,6 @@ textarea,
   max-width: 100%;
 }
 
-/* DOCX 是文件自己的版式，这里只提供灰色工作区和页面阴影 */
 .artifact-docx-stage {
   position: relative;
   max-height: 60vh;
@@ -4554,7 +4332,6 @@ textarea,
   font-variant-numeric: tabular-nums;
 }
 
-/* 归属未知要显眼一点：它直接决定用户敢不敢删这份产物 */
 .history-unknown {
   color: var(--warning, #ad6800);
 }
@@ -4568,7 +4345,6 @@ textarea,
   border-top: 1px dashed var(--hairline);
 }
 
-/* #180：共享列轨道 —— 文件/大小/操作固定列，操作列不再被长文件名推着走。 */
 .history-file-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 76px minmax(96px, auto);
@@ -4650,7 +4426,6 @@ textarea,
 }
 
 @media (max-width: 560px) {
-  /* 窄屏：次要信息换到下一行（文件/操作先一行，大小另起）。 */
   .history-file-row {
     grid-template-columns: minmax(0, 1fr) auto;
   }
@@ -4691,7 +4466,6 @@ textarea,
   word-break: break-word;
 }
 
-/* 归属确认：嵌在「归属：未知」那一段里，所以是 inline-flex */
 .history-adopt {
   display: inline-flex;
   align-items: center;
@@ -4735,7 +4509,6 @@ textarea,
   gap: 8px;
 }
 
-/* #48：目录候选默认给，手填绝对路径退到次要入口 */
 .history-import-toggle {
   padding: 0;
   border: 0;
@@ -4940,7 +4713,6 @@ textarea,
   padding: 2px 4px;
 }
 
-/* 冲突行要有明确视觉提示 —— 光靠文案容易被扫过去。 */
 .import-map-ambiguous td {
   background: #fff7ed;
 }
@@ -5086,7 +4858,6 @@ textarea,
   font-weight: 700;
 }
 
-/* 「怎么改」要显眼但不抢标题 —— 它是这段话里最有用的一半。 */
 .import-check-fix {
   margin-top: 3px;
   padding-left: 16px;
@@ -5108,23 +4879,12 @@ textarea,
   width: 8px;
   position: relative;
   background: transparent;
-  /* #75：系统 col-resize 在浅底/深底交界处会忽白忽黑。用自带 SVG 的左右箭头，
-     边缘填深色 + 白色描边，浅底深底都认得出。热点居中，不偏。 */
   cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M9 5 4 12l5 7M15 5l5 7-5 7' fill='none' stroke='%23fff' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M9 5 4 12l5 7M15 5l5 7-5 7' fill='none' stroke='%231a192b' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") 12 12, col-resize;
-  /* 拖动时别让浏览器把手势当成滚动/选字 */
   touch-action: none;
   user-select: none;
   outline: none;
 }
 
-/*
- * #153：分隔条改成「淡然」的三层状态 —— 不再变主题蓝粗竖线。
- *
- * 常态：1px 发丝线，没有握把点；
- * 悬停 / 聚焦 / 拖拽：淡灰、中间真正变粗、向上下两端连续收窄并渐隐，
- *   不加两侧淡紫底；热区仍是 8px（.pane-splitter 的 flex: 0 0 8px）。
- * 拖过收起阈值的那一档仍保留红色警示（will-collapse）。
- */
 .pane-splitter::after {
   content: "";
   position: absolute;
@@ -5136,7 +4896,6 @@ textarea,
   pointer-events: none;
 }
 
-/* 可见的那条线：常态 1px 发丝线，两端用 mask 让边缘消失不留硬头 */
 .pane-splitter::before {
   content: "";
   position: absolute;
@@ -5149,8 +4908,6 @@ textarea,
   z-index: 1;
 }
 
-/* 悬停 / 聚焦：淡灰，整块 8px 绘制区由轮廓逐步收成中央约 1.7px，再向两端收为 0。
- * 透明度同步由 11 档连续过渡到透明，边缘用亚像素抗锯齿；不换主题色，不铺底。 */
 .pane-splitter:hover::before,
 :root[data-focus-modality="keyboard"] .pane-splitter:focus-visible::before {
   width: 8px;
@@ -5162,7 +4919,6 @@ textarea,
   clip-path: var(--pane-splitter-profile);
 }
 
-/* 拖拽中：比 hover 稍深一点的淡灰（ink-tertiary 混一点 ink），同样的锥形渐隐 — 和 hover 分得开但不刺眼 */
 .pane-splitter.is-dragging::before {
   width: 8px;
   left: 0;
@@ -5173,10 +4929,6 @@ textarea,
   clip-path: var(--pane-splitter-profile);
 }
 
-/*
- * 拖过收起阈值时的预告：整条变红（保留）。松手才真的收起 ——
- * 拖动中途就收起会让「回拖取消」变得不可能。
- */
 .pane-splitter.will-collapse::before {
   background: var(--destructive, #d4380d);
   width: 3px;
@@ -5201,27 +4953,16 @@ textarea,
   box-shadow: -8px 0 24px rgb(0 0 0 / 12%);
 }
 
-/* 覆盖时中栏拿回整份宽度：右栏不再占用 flex 空间。 */
 .app-body[data-pane-overlay] .pane-center {
-  /* flex-basis 由内容决定，不加 flex-grow 才是「不被右栏挤」的原始状态 */
   flex: 1 1 auto;
   min-width: 0;
 }
 
-/* 覆盖时收起态的竖条仍然留在原位（它不是绝对定位的那个分支）。 */
 .app-body[data-pane-overlay] .pane-inspector-empty {
   position: relative;
   z-index: 30;
 }
 
-/*
- * 为什么整块用暖色底而不是普通卡片：
- * 它是一块「需要你做决定」的区域，不是内容。用和正文一样的白底，
- * 用户会把它当成又一个内容块直接滚过去。
- *
- * 但也不能红：红色是该警惕的信号，这里的状态是「等你确认」，
- * 不是「出错了」。
- */
 .pending-changes {
   margin: 0 0 14px;
   padding: 12px 14px;
@@ -5278,7 +5019,6 @@ textarea,
   color: var(--ink-tertiary);
 }
 
-/* 操作按钮靠右，但不把整行撑开 —— 组标题和按钮要能一起读到 */
 .pending-group-actions {
   margin-left: auto;
   display: flex;
@@ -5753,7 +5493,6 @@ textarea,
 :root[data-focus-modality="keyboard"] .catalog-quote-button.ant-btn:focus-visible {
   box-shadow: 0 0 0 2px var(--primary-soft);
 }
-/* #173 展开态：用途段、输出示意，参数与依赖收起 */
 .catalog-purpose {
   margin: 0;
   padding: 0 14px 8px;
@@ -5907,9 +5646,6 @@ textarea,
 .output-lock { padding: 4px 16px 8px; color: var(--ink-secondary); font-size: 12px; }
 
 
-/* ============================================================
-   #70 · 草稿保存态（标题旁小字）与数据新鲜度（临时提示条）
-   ============================================================ */
 .section-title-group {
   display: flex;
   align-items: baseline;
@@ -6018,7 +5754,6 @@ textarea,
   gap: 4px;
 }
 
-/* #61：待审方案的「报告结构」结构化编辑器（章节/小节不再直接编 JSON） */
 .plan-structure {
   display: flex;
   flex-direction: column;
@@ -6097,7 +5832,6 @@ textarea,
   overflow: auto;
 }
 
-/* #165 导入弹窗：标题带档案显示名 + 目标索引；上传区中性图标；导入方式分组 */
 .import-modal-title {
   display: flex;
   flex-direction: column;
@@ -6191,7 +5925,6 @@ textarea,
   color: var(--ink-secondary, #0d162f);
 }
 
-/* #50 表头映射：需要确认的行在前；已按推荐选好的折叠 */
 .import-map-group {
   margin-top: 6px;
 }

@@ -134,10 +134,6 @@ class Module:
                     "level1": level1,
                     "province": province,
                     "count": count,
-                    # 参考分支这里用的是被处理过的键名 `share_in_level1_pct`，
-                    # 值对、label 是「占该分类比例」，但键名不是可读字段名。
-                    # main 的 profiles 里 grep 到 0 处引用它，所以主键换成语义名
-                    # `share_pct`；旧键同时保留，让从参考分支搬来的配置照样取得到列。
                     "share_pct": _pct(count, level_total),
                     "share_in_level1_pct": _pct(count, level_total),
                     "share_in_province_pct": _pct(count, province_total.get(province, 0)),

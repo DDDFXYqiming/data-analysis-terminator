@@ -13,7 +13,6 @@ from terminator.logger import get_logger
 logger = get_logger()
 
 
-# 指标内部可能捕获模型异常并返回固定统计段。保留该次试跑的降级原因，不改变正式报告的回退行为。
 _preview: ContextVar[tuple[bool, list[str]] | None] = ContextVar("metric_preview", default=None)
 
 
@@ -28,7 +27,6 @@ def preview_inference(allowed: bool) -> Iterator[list[str]]:
 
 
 class OpenAICompatibleClient:
-
     def __init__(self, settings: Settings | None = None):
         from terminator.config.settings import get_settings
 
@@ -65,8 +63,6 @@ class OpenAICompatibleClient:
                 "Content-Type": "application/json",
             }
         if self.protocol == "anthropic-messages":
-            # Anthropic 用 x-api-key，不是 Bearer；另外必须带版本头，
-            # 缺了会被拒（400），而错误信息不会直说是少了这个头。
             return {
                 "x-api-key": api_key,
                 "anthropic-version": "2023-06-01",
@@ -127,13 +123,6 @@ class OpenAICompatibleClient:
             body["thinking"] = {"type": "disabled"}
 
     def _to_anthropic_payload(self, payload: dict[str, Any]) -> dict[str, Any]:
-        """OpenAI 形状 → Anthropic Messages。
-
-        两处结构差异必须在这里抹平，否则请求发出去也读不回来：
-
-        1. `system` 是顶层字段，不能留在 messages 里；
-        2. `max_tokens` 必填 —— OpenAI 侧可选，Anthropic 侧漏了直接 400。
-        """
         messages = list(payload.get("messages") or [])
         system = "\n".join(
             m.get("content", "") for m in messages if m.get("role") == "system"
@@ -142,7 +131,6 @@ class OpenAICompatibleClient:
         out: dict[str, Any] = {
             "model": payload.get("model"),
             "messages": rest,
-            # 4096 是够用的对话上限；报告里偶有长回答，给到 8192 更稳。
             "max_tokens": payload.get("max_tokens") or 8192,
         }
         if system:
@@ -153,11 +141,6 @@ class OpenAICompatibleClient:
         return out
 
     def _to_responses_payload(self, payload: dict[str, Any]) -> dict[str, Any]:
-        """OpenAI 形状 → Responses API。
-
-        它用 `input` 而不是 `messages`，且 `input` 接受 Chat 那种 role/content
-        数组，所以消息本身不用改写，只换键名。
-        """
         out: dict[str, Any] = {
             "model": payload.get("model"),
             "input": payload.get("messages") or [],
@@ -204,8 +187,6 @@ class OpenAICompatibleClient:
         response.raise_for_status()
         data = response.json()
         if protocol == "anthropic-messages":
-            # Anthropic 的 usage 是 input_tokens/output_tokens，按键名对不上，
-            # 统一成 OpenAI 的名字，免得下游日志里一半有一半没有。
             usage = data.get("usage") or {}
             return self._text_from_anthropic(data), {
                 "prompt_tokens": usage.get("input_tokens", 0),
@@ -218,9 +199,6 @@ class OpenAICompatibleClient:
         return data["choices"][0]["message"]["content"], data.get("usage") or {}
 
     def _stream(self, payload: dict[str, Any]) -> tuple[str, dict[str, Any]]:
-        # 只有 OpenAI Chat 实现了流式。另外两个协议退回非流式：它们的
-        # 流式事件格式各不相同，硬套一套 SSE 解析只会让人以为支持了其实没有。
-        # 宁可慢一次，也不要返回半截内容。
         if self.protocol != "openai-chat":
             return self._post(payload)
 

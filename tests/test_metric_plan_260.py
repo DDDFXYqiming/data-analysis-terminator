@@ -23,7 +23,6 @@ def test_unknown_module_is_named():
 
 
 def test_undeclared_param_is_reported():
-    """参数名不在 PARAM_KEYS 里会被静默忽略 —— 必须报出来。"""
     result = validate_metric_plan([{"id": "t", "module": "count_total", "bogus_param": 1}])
     assert kinds(result) == ["undeclared_param"]
     assert result["findings"][0]["where"] == "bogus_param"
@@ -48,7 +47,6 @@ def test_missing_input_target():
 
 
 def test_cycle_reported_once_with_full_path():
-    """同一个环从每个点各找一次，只报一条 —— 报三条会像三处独立问题。"""
     result = validate_metric_plan([
         {"id": "a", "module": "count_total", "inputs": {"u": "b"}},
         {"id": "b", "module": "count_total", "inputs": {"u": "c"}},
@@ -95,7 +93,6 @@ def test_known_field_passes():
 
 
 def test_field_param_checked_against_pool():
-    """参数里的列名也要能对上（kind: unknown_field）。"""
     result = validate_metric_plan(
         [{"id": "g", "module": "terms_distribution", "field": "ghost_col"}],
         ["real_col"],
@@ -115,7 +112,6 @@ def test_bad_payload():
 
 
 def test_every_finding_has_location():
-    """判据：每条都必须能指到地方，否则用户不知道改哪儿。"""
     result = validate_metric_plan([
         {"id": "a", "module": "no_such"},
         {"id": "b", "module": "count_total", "bogus": 1},

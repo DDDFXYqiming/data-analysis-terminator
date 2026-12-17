@@ -1,17 +1,3 @@
-"""导入弹窗两处 UX 修正（issue #50 / #165）。
-
-#50 表头映射是一张 N 行、每行一个下拉的大表，没有推荐值说明。
-现在：有推荐值（同名 / 别名 / 写法不同）的行默认折叠成「已按推荐选好 N 列」，
-     只把要人确认的行（未对应 / 冲突 / 手动改过）摆到前面；自动行挂「推荐」标。
-     分组逻辑抽到 `web/src/importMapping.ts` 的 `splitMappingRows`，node 行为测试见
-     `web/test/import-mapping.test.mjs`。
-
-#165 导入方式与风险说明挤在一起。
-现在：上传区下面独立「导入方式」单选组 —— 默认「合并更新（默认）」，另一项
-     「重建索引，整份替换现有数据」；只有选中替换才展开红色风险块（影响范围 /
-     不可撤销 / 再次确认 / 备份入口），退回合并即收起。标题用档案显示名 + 目标索引。
-"""
-
 from __future__ import annotations
 
 import re
@@ -26,9 +12,6 @@ LOGIC = ROOT / "web" / "src" / "importMapping.ts"
 def _read(p: Path) -> str:
     assert p.exists(), f"缺少 {p.name}"
     return p.read_text(encoding="utf-8")
-
-
-# ---------------------------------------------------------------- #50 表头映射
 
 
 def test_mapping_uses_split_helper() -> None:
@@ -56,9 +39,6 @@ def test_split_logic_defines_groups() -> None:
     assert "export function splitMappingRows" in src
     assert "export function duplicateTargets" in src
     assert "needsConfirm" in src and "autoMatched" in src
-
-
-# ---------------------------------------------------------------- #165 导入方式分组
 
 
 def test_import_method_is_a_radio_group() -> None:

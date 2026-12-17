@@ -16,7 +16,6 @@ const DocxArtifact = lazy(() => import("./DocxArtifact"));
 type Props = {
   profile: string;
   jobId?: string | null;
-  /** 打开时默认停在哪个 tab */
   defaultKind?: string;
   filename?: string;
   onHistory?: () => void;
@@ -30,7 +29,6 @@ const KIND_LABEL: Record<string, string> = {
   other: "其他",
 };
 
-/** tab 顺序按「最常看」排：HTML 成品第一，台账最后。 */
 const KIND_ORDER = ["html", "markdown", "docx", "xlsx", "other"];
 
 function formatSize(n: number): string {
@@ -50,12 +48,10 @@ function describeStale(reason: string | null | undefined): {
   const text = (reason || "").trim();
 
   if (!text) {
-    // 后端只说了 stale，没说为什么。不猜原因。
     return { message: "这份成品可能不是最新的。重新运行报告可查看最新结果。" };
   }
 
   if (text.includes("产物文件已不在磁盘上") || text.includes("文件已不在")) {
-    // 冒号后面是文件名，对用户有用（能知道缺的是哪个），留在 detail
     const files = text.split(/[:：]/).slice(1).join("：").trim();
     return {
       message: "这份成品有文件已经不在磁盘上，可能看不全。重新运行可生成完整版本。",
@@ -69,8 +65,6 @@ function describeStale(reason: string | null | undefined): {
     };
   }
 
-  // 认不出来的原因：原样放 detail，主提示给通用说法。
-  // 不把它塞进主提示 —— 那正是「内部诊断占主位」的问题。
   return {
     message: "这份成品可能不是最新的。重新运行报告可查看最新结果。",
     detail: text,
@@ -84,11 +78,6 @@ export function ArtifactPreview({ profile, jobId, defaultKind, filename, onHisto
   const [gone, setGone] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
-  /*
-   * 每次 profile / jobId 变化都重新取，旧请求的结果直接丢弃。
-   * 快速切 profile 时上一个请求可能后回来，不设这个开关就会把旧成品
-   * 显示在新 profile 的弹窗里 —— 正是“串号”最难查的那种。
-   */
   useEffect(() => {
     let alive = true;
     setLoaded(null);
@@ -214,7 +203,6 @@ export function ArtifactPreview({ profile, jobId, defaultKind, filename, onHisto
     );
   }
 
-  // 只算一次：同一份原因翻三遍既费事，也可能前后不一致
   const staleInfo = describeStale(loaded.staleReason);
 
   const current =

@@ -265,7 +265,6 @@ class Operations:
             self.change(op, "failed", job, "running")
             raise
         if not job:
-            # 仅即时回显包内文件名与列名；不把本地文件清单写进持久回执。
             self.change(op, "done", {k: v for k, v in result.items() if k not in ("conversionIssues", "archive")}, "running")
             return {**self.read(op), "result": result}
         return self.read(op)

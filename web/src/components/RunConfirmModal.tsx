@@ -6,7 +6,6 @@ import { runScope } from "../runScope";
 export interface RunConfirmProps {
   open: boolean;
   profile: string;
-  /** 已加载的档案详情；null 表示还在读 */
   detail: ProfileDetail | null;
   source: SourceCheck | null;
   checkError: string;
@@ -16,16 +15,13 @@ export interface RunConfirmProps {
   onUseSaved: (use: boolean) => void;
   changed: string[];
   blockedReason: string;
-  /** 正在提交（防重复点击） */
   submitting: boolean;
   onCancel: () => void;
   onConfirm: () => void;
-  /** #42：输出格式没配时「去配置输出格式」的入口（打开正文输出设置弹窗） */
   onOpenOutputSettings?: () => void;
   onOpenBatch?: () => void;
 }
 
-/** 从 data part 里取一个字符串字段，取不到给空串。 */
 function pick(data: Record<string, unknown> | null | undefined, key: string): string {
   const value = data?.[key];
   if (value == null) return "";
@@ -89,7 +85,6 @@ export default function RunConfirmModal({
     : source.index && source.indexExists === null ? "索引状态未知，请检查连接和访问权限"
     : "");
 
-  // 正文输出由 report.outputs 决定，render 里的样式不意味着会生成文件。
   const outputs = useMemo(() => {
     const parts = detail?.parts as Record<string, Record<string, unknown> | null> | undefined;
     const files = parts?.report?.outputs as Record<string, unknown[]> | undefined;
@@ -103,8 +98,6 @@ export default function RunConfirmModal({
     if (Object.keys(render?.ledgers ?? {}).length || Object.values(templates?.sections ?? {}).some(
       section => Array.isArray(section?.blocks) && section.blocks.some(b => b?.ledger_only && b.ledger_sheet && b.metric)
     )) out.push("Excel 台账");
-    // #42：没配任何输出格式时不再显示「未配置」——那看着像报错，用户不敢点确认。
-    // 返回空数组，由渲染处换成「按当前配置不运行不会生成文件」+ 配置入口。
     return out;
   }, [detail]);
 

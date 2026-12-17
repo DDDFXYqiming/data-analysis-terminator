@@ -488,7 +488,6 @@ def review_router(
 
     @router.post("/{key}/materials")
     def supplement(key: str, material: UploadFile, month: str = Form("")) -> ReportReview:
-        # Parse only the selected files for evidence; never activate a dataset.
         name = Path((material.filename or "").replace(chr(92), "/")).name
         if Path(name).suffix.lower() not in (".csv", ".xlsx", ".zip", ".png", ".jpg", ".jpeg"):
             raise HTTPException(422, "请选择 CSV、XLSX、ZIP 或 PNG、JPEG 原图")
@@ -577,7 +576,6 @@ def review_router(
                 raise HTTPException(422, "只能确认已识别的内容")
             revision, changes = state(db, key)
             check_revision(revision, edit.revision)
-            # Capture only inputs explicitly assigned to this decision. Text-only notes stay valid.
             changes[str(index)] = SavedDecision(
                 status=edit.status,
                 month=edit.month,
@@ -1223,7 +1221,6 @@ def review_router(
             if target.is_symlink():
                 raise HTTPException(409, "方案名称已被占用")
             if target.exists():
-                # Recover a completed disk publish if the response or SQLite receipt was interrupted.
                 try:
                     stored = read_profile(str(target))["data"]
                     versions = dataset.versions(target, stored) if stored.get("history_origin") == key else []
@@ -1249,9 +1246,6 @@ def review_router(
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from exc
             parts["report"]["outputs"]["docx"] = [{"key": "word", "filename": f"{name}.docx"}]
-            # Apply the confirmed validity rule to both numerator and denominator.
-            # object_conversion permits a key to match on different rows; cancelled
-            # rows must be outside its entire input, not only outside its base.
             parts["data"].update(
                 history_origin=key,
                 date_field="order_date",
@@ -1287,7 +1281,6 @@ def review_router(
 
     @router.put("/{key}/confirmed")
     def confirm(key: str, confirmed: list[int], if_match: str | None = Header(None)) -> ReportReview:
-        # Legacy clients may read the confirmation list; stale whole-list writes must not override newer decisions.
         with closing(connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT blocks,confirmed FROM reviews WHERE id=?", (key,)).fetchone()

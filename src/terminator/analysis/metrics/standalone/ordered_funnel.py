@@ -43,7 +43,6 @@ from terminator.config.schema import MetricDefinition
 
 
 def _number(value: Any) -> float | None:
-    """把可能是字符串/None/布尔的值转成数字。布尔要挡（`isinstance(True,int)`）。"""
     if value is None or isinstance(value, bool):
         return None
     try:
@@ -94,11 +93,6 @@ def _ts(value: Any) -> float | None:
 
 
 def _step_matches(row: dict[str, Any], step: dict[str, Any]) -> bool:
-    """这一行是否满足某一步的条件。
-
-    条件写法：`{field: value}` 的**等值**匹配。空条件表示「任何事件都算」，
-    那是「入口步」的常见写法（先有任一事件，再看后面的具体动作）。
-    """
     condition = step.get("match")
     if not isinstance(condition, dict) or not condition:
         return True
@@ -119,14 +113,6 @@ def _run_funnel(
     steps: list[dict[str, Any]],
     window_seconds: float | None,
 ) -> tuple[list[int], int, int, int]:
-    """按实体逐个走事件流，返回每一步的去重人数与排除统计。
-
-    **一次遍历一个实体**：同一实体的事件按时间排序后贪心匹配 —— 找到第 1 步
-    之后再找第 2 步，且第 2 步的时间必须**严格大于**第 1 步。重复操作因为
-    不满足「严格大于」而自然不增人数。
-
-    返回 `(counts, missing_key, bad_time, truncated)`。
-    """
     by_entity: dict[str, list[dict[str, Any]]] = {}
     missing_key = 0
     bad_time = 0
@@ -158,13 +144,10 @@ def _run_funnel(
                 cursor += 1
                 if not _step_matches(event, step):
                     continue
-                # 后续步骤要严格晚于起点；第一步不受限。
                 if index > 0 and start_ts is not None and event["__ts"] <= start_ts:
                     continue
                 if index == 0:
                     start_ts = event["__ts"]
-                # 窗口：只约束「起点之后多久内走完」。超窗就到此为止 ——
-                # 不能跳过它去找更晚的事件，那等于把窗口悄悄放宽。
                 if window_seconds is not None and start_ts is not None:
                     if event["__ts"] - start_ts > window_seconds:
                         expired = True
@@ -176,7 +159,6 @@ def _run_funnel(
             reached = index + 1
         for index in range(reached):
             counts[index] += 1
-        # 走了几步但没走完，且配了窗口 → 观察期可能不足
         if expired and 0 < reached < len(steps):
             truncated += 1
 
@@ -251,7 +233,6 @@ class Module:
             label = str(step.get("name") or step.get("label") or "step_%d" % (index + 1))
             count = counts[index]
             previous = counts[index - 1] if index > 0 else None
-            # 第一步没有上一步：dropped / drop_rate 留空，**不是 0**。
             dropped = None if previous is None else previous - count
             drop_rate = None
             if previous is not None and previous > 0:

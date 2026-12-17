@@ -31,7 +31,6 @@ function fillBlock(block: Block, data: BlockData): Block {
   return patchBlock(block, { data, sample: false });
 }
 
-/** 草稿相等判断。都是 JSON 可序列化的普通对象，深比一份就够。 */
 function sameDraft(a: unknown, b: unknown): boolean {
   return a === b || JSON.stringify(a) === JSON.stringify(b);
 }
@@ -82,11 +81,9 @@ export function useEditorStructure(
   const [trialBusy, setTrialBusy] = useState(false);
   const [locateSignal, setLocateSignal] = useState<ReviewSignal | null>(null);
   const [regrouping, setRegrouping] = useState(false);
-  // 右栏切换时属性组件会卸载，未保存的分组随当前块保留。
   const [groupDraft, setGroupDraft] = useState<{ key: string; value: string } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [localBlocks, setLocalBlocks] = useState<Record<string, Block[]>>({});
-  /** 按块身份追踪加载，拖动不会把加载状态留在原位置。 */
   const [blockLoading, setBlockLoading] = useState<Record<string, boolean>>({});
   const [localStructure, setLocalStructure] = useState<{
     chapters?: string[];
@@ -95,7 +92,6 @@ export function useEditorStructure(
     added?: { chapters: NewChapter[]; sections: Record<string, NewSection[]> };
     removed?: { chapters: string[]; sections: Record<string, string[]> };
   }>({});
-  // 只有结构或内容覆盖层非空才有待保存的修改，排序、删除和更新统一生效。
   const dirty = Object.keys(localStructure).length > 0 || Object.keys(localBlocks).length > 0;
 
   const snapshotRef = useRef<DraftSnapshot>({ blocks: {}, structure: {} });
@@ -106,7 +102,6 @@ export function useEditorStructure(
   const baseRevisionRef = useRef<string>("");
   const prevProfileRef = useRef<string>(profile);
   if (prevProfileRef.current !== profile) {
-    // 换档案 = 换草稿。不换的话，AI 的变更会应用到上一个档案上。
     prevProfileRef.current = profile;
     draftIdRef.current = `draft-${Date.now().toString(36)}`;
     baseRevisionRef.current = "";
@@ -178,10 +173,6 @@ export function useEditorStructure(
       r.status === "已应用" ? { ...r, status: "已撤销" } : r));
   };
 
-  /**
-   * 渲染用的章节树：把 preview 的原始顺序与 localStructure 里的「待存顺序」
-   * 合并。拖完立刻看到新顺序，不用等保存、也不用改接口返回的数据。
-   */
   type Structure = typeof localStructure;
   function mergeChapters(raw: Chapter[], localStructure: Structure) {
     if (Object.keys(localStructure).length === 0) return raw;
@@ -192,26 +183,21 @@ export function useEditorStructure(
     const addedCh = localStructure.added?.chapters ?? [];
     const addedSec = localStructure.added?.sections ?? {};
 
-    // 1) 删除
     let list = raw.filter((c) => !removedCh.has(String(c.id)));
 
-    // 2) 新增章节（排在末尾）
     list = [
       ...list,
       ...addedCh.map((chapter) => ({ ...chapter, summary: null, guide: "", sections: [] })),
     ];
 
-    // 3) 章节顺序
     if (localStructure.chapters?.length) {
       const byId = new Map(list.map((c) => [String(c.id), c]));
       const next = localStructure.chapters
         .map((id) => byId.get(id))
         .filter(Boolean) as typeof list;
-      // 长度不一致说明数据对不上（比如刚新增/删除还没同步顺序表），保留现有顺序
       if (next.length === list.length) list = next;
     }
 
-    // 4) 逐章处理小节：删除 → 新增 → 排序 → 改标题
     return list.map((ch) => {
       const cid = String(ch.id);
       const gone = new Set(removedSec[cid] ?? []);
@@ -314,7 +300,6 @@ export function useEditorStructure(
     try {
       const data = await fetchMetricData(target.metric);
       if (!data || pendingLoads.current.get(key) !== target) return;
-      // 保留取数期间的样式修改，已有手动试跑或刷新结果时不再覆盖。
       const matches = (b: Block) => blockId(b) === key && b.metric === target.metric && !b.data;
       setLocalBlocks((prev) => {
         const blocks = prev[sid];
@@ -507,8 +492,6 @@ export function useEditorStructure(
     });
   };
 
-  /* 删除类提案要危险分级（issue #535）：改标题和删章删节不能共用一个「接受」，
-   * 手抖点错不该丢一整章。接受前弹强确认，列出影响面；非删除类照旧一键接受。 */
   const confirmDestructive = (items: PendingChange[], onOk: () => void) => {
     const dels = items.filter(
       (it) => it.kind === "deleteChapter" || it.kind === "deleteSection" || it.kind === "removeBlock",
@@ -594,7 +577,6 @@ export function useEditorStructure(
     try {
       config = structuredClone(source.config ?? {});
     } catch {
-      // 老浏览器兜底：config 里不会有函数/循环引用，浅拷贝胜过直接失败
       config = { ...(source.config ?? {}) };
     }
 
@@ -630,9 +612,7 @@ export function useEditorStructure(
     dispatch({ type: "removeSections", ids, fallback: fallback?.section.id ?? "" });
   };
 
-  /* ---------- 结构编辑 ---------- */
 
-  /** 改标题：只记覆盖，不动 preview */
   const renameNode = (key: string, title: string, source: OpSource = "manual") => {
     runStructure(
       { kind: "renameNode", targetId: key, summary: `改标题为「${title}」`, source },
@@ -640,18 +620,12 @@ export function useEditorStructure(
     );
   };
 
-  /**
-   * 生成不冲突的 id。
-   * 章节/小节的 id 会作为 report.yaml 的键和 content_templates.sections 的键，
-   * 撞了就会覆盖别人的配置，所以必须查一遍现有的。
-   */
   const freshId = (prefix: string, taken: Set<string>) => {
     let n = 1;
     while (taken.has(`${prefix}_${n}`)) n += 1;
     return `${prefix}_${n}`;
   };
 
-  // 同轮前几项可能还没渲染，按传入的累计草稿重新合并预览。
   const proposalView = (draft: DraftSnapshot) => {
     const st = draft.structure as Structure;
     const raw = previewRef.current?.chapters ?? [];
@@ -681,7 +655,6 @@ export function useEditorStructure(
       return update(proposalView(draft), draft);
     };
 
-  // 与手动新增的 chapter_N、<章>_sec_N 分开编号。
   const proposalId = (view: ProposalView, kind: "chapter" | "section") => {
     const pending = draftOps.getPending();
     let id: string;
@@ -699,7 +672,6 @@ export function useEditorStructure(
     const target = (view: ProposalView) => isSection
       ? view.section(chapterId, sectionId)
       : view.chapter(chapterId);
-    // 使用发出请求时的标题，避免将模型回复期间的手改误算成提案的原值。
     const original = target(proposalView({ blocks: localBlocks, structure: localStructure }))?.title;
     const label = original || (isSection ? `小节 ${chapterId}/${sectionId}` : `章节 ${chapterId}`);
     const targetId = isSection ? key : `ch:${chapterId}`;
@@ -881,7 +853,6 @@ export function useEditorStructure(
     const type = opts?.type || "chart";
     const title = opts?.title;
     const label = title || metric || type;
-    /* 插入位置（issue #531）：1=最前，省略或超出末尾=追加。 */
     const place = (len: number) => {
       if (opts?.position == null || !Number.isFinite(opts.position)) return len;
       return Math.max(0, Math.min(len, Math.trunc(opts.position) - 1));
@@ -940,7 +911,6 @@ export function useEditorStructure(
         const next = [...live];
         const [moved] = next.splice(at, 1);
         next.splice(Math.max(0, Math.min(live.length - 1, to)), 0, moved);
-        // 小节顺序存在 `structure.sections[chapterId]`，不在 DraftSnapshot 顶层
         const st = draft.structure as Structure;
         return {
           ...draft,
@@ -1061,10 +1031,6 @@ export function useEditorStructure(
     if (!cur || blockId(original) !== blockId(cur)) return "目标块已变化，请重新引用后再修改";
     const label = String((cur.config as any)?.title || cur.metric || cur.type || "内容块");
 
-    /*
-     * `metric` 是块的**顶层字段**，不是 config 里的键（属性栏那条路径
-     * 也专门拆过这一处）。混进 config 会让渲染和取数读不到。
-     */
     const { metric: nextMetric, ...configPatch } = patch as {
       metric?: unknown;
       [k: string]: unknown;
@@ -1100,7 +1066,6 @@ export function useEditorStructure(
         }
         blocks[at] = patchBlock(target, {
           ...(typeof nextMetric === "string" ? { metric: nextMetric } : {}),
-          // 换指标必须丢旧数据，理由见上面的注释
           ...(metricChanged ? { data: null, sample: false } : {}),
           ...(Object.keys(configPatch).length
             ? { config: { ...(target.config as object), ...configPatch } }
@@ -1122,9 +1087,7 @@ export function useEditorStructure(
           chapters: [...(prev.removed?.chapters ?? []), chapterId],
           sections: prev.removed?.sections ?? {},
         },
-        // 顺序表里也要剔掉，否则保存时长度校验会不通过
         chapters: prev.chapters?.filter((id) => id !== chapterId),
-        // 同 deleteSection：本次新加的章要从 added 里摘掉，不能只记 removed
         added: prev.added
           ? {
               ...prev.added,
@@ -1165,11 +1128,6 @@ export function useEditorStructure(
           ],
         },
       },
-      /*
-       * 如果这个节是本次新加的，直接从 added 里摘掉。
-       * 只记进 removed 不够 —— 渲染是「先删后加」，加回来就又出现了，
-       * 而且保存时会把它当成新节写进 YAML，等于删了个寂寞。
-       */
       added: prev.added
         ? {
             ...prev.added,
@@ -1284,7 +1242,6 @@ export function useEditorStructure(
     if (metric && profile && !block.data) void loadBlock(sectionId, block);
   };
 
-  // 只清除本次已提交的配置。异步取数更新 data 不算手工修改。
   const commitWritten = (
     submitted: DraftSnapshot,
     savedWith?: { operationId?: string; saveRequestId?: string },
@@ -1315,7 +1272,6 @@ export function useEditorStructure(
     const hasStructure = Object.keys(submittedStructure).length > 0;
     if (sectionsToSave.length === 0 && !hasStructure) return false;
     setSaving(true);
-    // 写盘成功之后才置 true：catch 里靠它区分「没写进去」和「写进去了没读回来」
     let written = false;
     let savedWith: { operationId?: string; saveRequestId?: string } | undefined;
     try {
@@ -1325,7 +1281,6 @@ export function useEditorStructure(
       const parts = full.parts as Record<string, any>;
       const changes: Record<string, unknown> = {};
 
-      // block 配置的落点是 render.content_templates.sections
       const render = (parts.render ??= {});
       const templates = (render.content_templates ??= {});
       const templateSections = (templates.sections ??= {});
@@ -1336,10 +1291,6 @@ export function useEditorStructure(
         templateSections[sid] = { ...existing, blocks: clean };
       }
 
-      /*
-       * 结构的落点：report.yaml 的 chapters[]。
-       * 顺序、标题、增删都在这里一次性写回。
-       */
       if (sectionsToSave.length) changes.render = render;
       if (hasStructure) {
         const report = parts.report;
@@ -1352,27 +1303,22 @@ export function useEditorStructure(
         const addedCh = submittedStructure.added?.chapters ?? [];
         const addedSec = submittedStructure.added?.sections ?? {};
 
-        // 1) 删除章节
         let reportChapters: any[] = (report.chapters ?? []).filter(
           (c: any) => !removedCh.has(String(c.id))
         );
 
-        // 2) 新增章节
         if (addedCh.length) reportChapters = [...reportChapters, ...structuredClone(addedCh)];
 
-        // 3) 章节顺序
         if (submittedStructure.chapters?.length) {
           const byId = new Map(reportChapters.map((c) => [String(c.id), c]));
           const reordered = submittedStructure.chapters
             .map((id) => byId.get(id))
             .filter(Boolean);
-          // 防御：万一有 id 对不上（配置被外部改过），保留原数组不写坏
           if (reordered.length === reportChapters.length) {
             reportChapters = reordered;
           }
         }
 
-        // 4) 逐章：删小节 → 加小节 → 排小节 → 改标题
         for (const chapter of reportChapters) {
           const cid = String(chapter.id);
           if (!Array.isArray(chapter.sections)) chapter.sections = [];
@@ -1411,7 +1357,6 @@ export function useEditorStructure(
         changes.report = report;
       }
 
-      // 分析计划读取 report 中的指标，渲染读取 render 中的块。保留已有的汇总等隐式依赖。
       for (const sid of sectionsToSave) {
         const section = parts.report?.chapters?.flatMap((chapter: Chapter) => chapter.sections ?? [])
           .find((s: Section) => String(s.id) === sid);
@@ -1470,7 +1415,6 @@ export function useEditorStructure(
     }
   };
 
-  /** 拖拽排序：把 from 位置的 block 放到 to 位置 */
   const moveBlockTo = (from: number, to: number) => {
     if (!activeSec || from === to) return;
     const list = [...blocksOf(activeSec.section)];
@@ -1526,7 +1470,6 @@ export function useEditorStructure(
     }
   };
 
-  // 试跑会重新读取指标定义。初次异步载入目录不代表用户换了指标。
   const trialTarget = JSON.stringify([
     profile, conversation, draftIdRef.current, activeSection, currentBlock && blockId(currentBlock),
     currentBlock?.type, currentBlock?.metric, currentBlock?.config, currentBlock?.metric && metricDefs[currentBlock.metric],
@@ -1629,7 +1572,6 @@ export function useEditorStructure(
           blockId(b) === key && b.metric === metricName && sameDraft(b.config, currentBlock.config)
             ? fillBlock(b, payload) : b
         );
-        // 只更新已有覆盖层，避免试跑产生待保存的修改。
         setLocalBlocks((prev) => prev[sid] ? { ...prev, [sid]: update(prev[sid]) } : prev);
         setPreview((prev) => prev && ({ ...prev, chapters: prev.chapters.map((chapter) => ({
           ...chapter, sections: chapter.sections.map((s) =>
@@ -1702,10 +1644,6 @@ export function useEditorStructure(
     }
   };
 
-  /**
-   * 章节重排。
-   * 只记顺序，真正写回在保存时做 —— 和 block 改动同一套「攒着一起存」。
-   */
   const reorderChapters = (orderedIds: string[]) => {
     runStructure(
       { kind: "reorder", targetId: "chapters", summary: "调整章节顺序" },
@@ -1713,7 +1651,6 @@ export function useEditorStructure(
     );
   };
 
-  /** 某章内的小节重排 */
   const reorderSections = (chapterId: string, orderedIds: string[]) => {
     runStructure(
       { kind: "reorder", targetId: `sections:${chapterId}`, summary: "调整小节顺序" },

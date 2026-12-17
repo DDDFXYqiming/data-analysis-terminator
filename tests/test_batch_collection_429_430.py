@@ -30,7 +30,6 @@ def test_reopen_exact_batch_and_package_only_authorized_files(tmp_path,monkeypat
         assert sorted(zf.namelist())==sorted(current["files"])
         book=load_workbook(BytesIO(zf.read(ledger["name"])),data_only=True)
         assert any(1 in row for sheet in book for row in sheet.values)
-    # A later batch has the same name. The old reference must not resolve to it.
     later=review(api).json()
     assert api.post(BASE+"/confirm",json={"token":later["token"]}).is_success
     removed=(actual/ledger["name"]).read_bytes()

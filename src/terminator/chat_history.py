@@ -138,7 +138,6 @@ def completed_turns(conversation_id: str, scope: str) -> list[dict]:
             continue
         receipt = row.get("trialReceipt")
         if isinstance(receipt, dict) and receipt.get("status") == "attached":
-            # Older rows may have saved the receipt but not the user-side sensitive flag.
             continue
         user = users.get(row.get("turn"))
         if not user or not user.get("text") or not row.get("content"):
@@ -150,7 +149,6 @@ def completed_turns(conversation_id: str, scope: str) -> list[dict]:
         follow = [item for item in raw_follow if isinstance(item, str)] if isinstance(raw_follow, list) else []
         if follow:
             text = "\n".join([text, *follow])
-        # One huge paste or answer must not wipe every earlier completed turn.
         text = _bounded_message(text)
         answer = _bounded_message(row["content"])
         remaining -= len(text) + len(answer)

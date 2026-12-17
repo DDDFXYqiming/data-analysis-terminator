@@ -1,4 +1,3 @@
-"""#97：区分静态首段、模型分析确实缺失和已生成的正文。"""
 import pytest
 
 from terminator.analysis.metrics.standalone import period_summary as summary

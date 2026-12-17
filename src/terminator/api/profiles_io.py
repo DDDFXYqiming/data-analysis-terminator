@@ -39,7 +39,6 @@ def profile_to_json(cfg: dict[str, Any], profile_dir: Path) -> dict[str, Any]:
         if value is None:
             out["parts"][part] = None
             continue
-        # _dir 是 Path 对象，序列化时去掉
         cleaned = {k: v for k, v in value.items() if not k.startswith("_")}
         out["parts"][part] = cleaned
         if path is not None:

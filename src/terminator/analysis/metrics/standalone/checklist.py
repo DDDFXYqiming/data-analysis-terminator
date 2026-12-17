@@ -7,7 +7,6 @@ logger = get_logger()
 
 class Module:
     module = "checklist"
-    # 在 normalize 里同步调 llm.chat()，不能算进 preview 的串行路径
     REQUIRES_LLM = True
     PARAM_KEYS = (
         "label_field",

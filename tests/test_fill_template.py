@@ -15,7 +15,6 @@ def _data(name: str) -> dict:
 
 
 def _read_back(payload: bytes, data: dict) -> list[dict]:
-    """用真实导入路径读回，走的是 `import_data` 内部同一条。"""
     from pathlib import Path
     from tempfile import TemporaryDirectory
 
@@ -43,21 +42,15 @@ def _fill(payload: bytes, rows: list[list]) -> bytes:
 
 
 def test_headers_are_recognized_by_import() -> None:
-    """表头必须被导入认成这份档案的字段 —— 否则填完等于白填。"""
     for name in ("mock_library", "mock_compat193"):
         data = _data(name)
         columns = template_columns(data)
         assert columns, f"{name} 算不出任何列"
         expected = {c["field"] for c in columns}
-        # 每个必填字段都要出现在模板里，否则导入必失败
         assert set(data.get("required_fields") or []) <= expected
 
 
 def test_blank_template_yields_zero_records() -> None:
-    """空白模板不能造出假记录。
-
-    这是最容易翻的车：说明行/示例行一旦落进数据区，导入就会多出一条垃圾。
-    """
     data = _data("mock_library")
     payload = build_template(data)
     assert _read_back(payload, data) == []
@@ -127,7 +120,6 @@ def test_undeclared_type_is_not_invented() -> None:
 
 
 def test_numeric_and_date_samples_match_type() -> None:
-    """有类型声明时，示例值必须与该类型一致（别给日期列配文字示例）。"""
     data = _data("mock_library")
     by_field = {c["field"]: c for c in template_columns(data)}
     assert by_field["loan_date"]["sample"].startswith("2026-")
@@ -135,7 +127,6 @@ def test_numeric_and_date_samples_match_type() -> None:
 
 
 def test_guide_sheet_is_second_and_not_imported() -> None:
-    """说明页必须排在第二，导入只读第 0 个 sheet。"""
     from openpyxl import load_workbook
 
     book = load_workbook(io.BytesIO(build_template(_data("mock_library"))))
@@ -144,14 +135,12 @@ def test_guide_sheet_is_second_and_not_imported() -> None:
 
 
 def test_filename_has_no_path() -> None:
-    """下载文件名不能带本机路径。"""
     name = template_filename("mock_library")
     assert "/" not in name and "\\" not in name
     assert name.endswith(".xlsx")
 
 
 def test_profile_without_any_fields_raises() -> None:
-    """既没有 field_types 也没有 required_fields：明确报错，别导出空表。"""
     with pytest.raises(ValueError, match="字段定义"):
         build_template({"required_fields": [], "field_types": {}})
 

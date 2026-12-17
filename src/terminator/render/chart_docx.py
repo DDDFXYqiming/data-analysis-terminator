@@ -11,13 +11,10 @@ logger = get_logger()
 
 _FONT_CANDIDATES = ["Microsoft YaHei", "SimHei", "PingFang SC", "Noto Sans CJK SC", "WenQuanYi Zen Hei", "Arial Unicode MS"]
 
-# 主题色缺失时用的主色。和 `html_report.py`、画布的 `SERIES[0]` 同一个值 ——
-# 三处产出一份报告，默认色不该各不相同。
 _DEFAULT_PRIMARY = "#2563eb"
 
 
 def _is_hex_color(value: str) -> bool:
-    """`#rgb` / `#rrggbb` 才算颜色。别把用户随手写的字符串塞进 matplotlib。"""
     text = (value or "").strip()
     if not text.startswith("#"):
         return False
@@ -27,7 +24,6 @@ def _is_hex_color(value: str) -> bool:
     return all(ch in "0123456789abcdefABCDEF" for ch in body)
 
 
-# Match the categorical chart palette in web/src/palette.ts.
 _GROUP_COLORS = ("#0e9384", "#b8791e", "#9a4040", "#868a97", "#8147b5", "#217da8", "#61742a", "#c44882", "#735043", "#33475f", "#9b8319", "#527eb0")
 
 def _series_palette(primary: str, rest: Sequence[str]) -> list[str]:
@@ -46,11 +42,6 @@ def _pyplot():
     return plt
 
 def _plain_ticks(ax, axis: str = "y") -> None:
-    """坐标轴刻度的千分位格式。
-
-    matplotlib 默认写 `1000`、`10000`，中文报告里读起来费劲；也不统一小数位。
-    统一成 `1,000` / `1.00` 这种。
-    """
     from matplotlib.ticker import FuncFormatter
 
     target = ax.xaxis if axis == "x" else ax.yaxis
@@ -726,7 +717,6 @@ def bar(
     ax.set_title(title, fontsize=11)
     if count > 1:
         ax.legend(fontsize=8, frameon=False)
-    # 刻度带千分位：默认可读性差（10000 这种），中文报告里尤其明显
     _plain_ticks(ax, axis="x" if horizontal else "y")
     ax.grid(axis="x" if horizontal else "y", linestyle=":", linewidth=0.6, color="#cbd5e1")
     path = _out(out_dir, name)
@@ -1066,7 +1056,6 @@ def render_metric_chart(
         )
         if problem:
             return "", ""
-        # Matplotlib maps NaN to a gap for either line or bar, unlike a numeric zero.
         series = {g: [float("nan") if n is None else n for n in values] for g, values in aligned.items()}
         name = "%s_%s" % (metric_id, len(list(out_dir.glob("*.png"))))
         unit = options.get("unit", "")
@@ -1078,14 +1067,12 @@ def render_metric_chart(
                         options.get("xlabel") or caption, _flag("values"), unit=unit, primary=primary or "#3b32f9", grouped=True)
         return path, title
     ordered = order in ("asc", "desc")
-    # 历史配置按原始行数截断。显式排序时先汇总同名标签，再取前 N 项。
     if limit and not ordered:
         rows = rows[:limit]
     numerator = options.get("numerator") or ""
     share_pct = not legacy and value_key == "share_pct" and not numerator
     pct = _flag("pct") or bool(numerator) or share_pct
     unit = options.get("unit", "")
-    # 每条序列各自累加。标签顺序按首次出现记，单序列时与旧行为完全一致。
     totals_by_key: dict[str, dict[str, float]] = {key: {} for key in value_keys}
     label_order: list[str] = []
     for row in rows:
@@ -1106,8 +1093,6 @@ def render_metric_chart(
         label = row[label_key] if label_key in row else _value(row, label_key)
         if isinstance(label, bool) or not isinstance(label, (str, int, float)) or not str(label).strip():
             continue
-        # 先算出这一行每条序列的值；任何一条算不出来就整行跳过，
-        # 否则同一标签在不同序列里行数不一致，图会错位。
         cells: list[float] = []
         broken = False
         for key in value_keys:
@@ -1138,7 +1123,6 @@ def render_metric_chart(
             totals_by_key[key][name] = totals_by_key[key].get(name, 0.0) + value
     labels = label_order
     if ordered:
-        # 排序按第一条序列判定，多出来的序列跟着第一条走，避免序列间错位。
         first = totals_by_key[value_keys[0]]
         labels = sorted(labels, key=lambda label: first.get(label, 0.0), reverse=order == "desc")
         if limit:

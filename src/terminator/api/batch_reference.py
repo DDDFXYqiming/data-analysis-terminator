@@ -37,8 +37,6 @@ class PublishedReference(BaseModel):
 def reference_catalog(raw,org,metrics):
     if not isinstance(raw,list) or len(raw)>16:
         return {}
-    # Publication errors never disable base regional reports. Conflicting
-    # candidates all fail closed instead of picking the first one.
     entries=[]
     ids=Counter(r.get("id") for r in raw if isinstance(r,dict) and isinstance(r.get("id"),str))
     signatures=Counter(r.get("metric") for r in raw if isinstance(r,dict) and isinstance(r.get("metric"),str))

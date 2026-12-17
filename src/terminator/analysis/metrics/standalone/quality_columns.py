@@ -24,7 +24,6 @@ def _number(raw):
 
 
 def parse_rules(raw):
-    # The metric-create form transports scalar parameters; use a typed rule map internally.
     if isinstance(raw,str):
         if len(raw)>48_000:
             raise ValueError("规则内容过长")
@@ -73,8 +72,6 @@ def check_value(raw, rule, raw_text):
             return "format_error"
         value=raw
     else:
-        # For a typed snapshot, integral 1.0 represents the valid integer 1. For raw
-        # text, refuse a decimal spelling when the rule says integer format.
         value=_number(raw)
         if value is None or kind=="integer" and (value!=value.to_integral_value() or
                 isinstance(raw,str) and not raw.strip().lstrip("+-").isdigit()):

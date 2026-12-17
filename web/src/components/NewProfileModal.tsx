@@ -38,7 +38,6 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
   const fileInput = useRef<HTMLInputElement>(null);
   const [showErrors, setShowErrors] = useState(false);
   const [error, setError] = useState("");
-  /** #54：读表时告诉用户读的是哪张工作表（多表时别猜错） */
   const [sheets, setSheets] = useState<string[]>([]);
   const [activeSheet, setActiveSheet] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -78,12 +77,6 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
       inspectFile.current = file;
       setSheets(result.sheets ?? []);
       setActiveSheet(result.activeSheet ?? null);
-      // 用途给一个**能直接用的默认值**：不选就谁也不给 role，`picked` 会
-      // 一直是空的，而 `ready` 要求 `picked.length === selected.length`——
-      // 结果是「创建」按钮永远禁用，界面上又没有任何提示说明缺什么。
-      //
-      // 规则跟「这一列本来适合干什么」一致：时间/数值列去算，文本列去展示。
-      // 用户仍然可以逐列改。
       setFields(result.fields.map(({ name, type, sample }) => {
         const kind = type === "empty" ? "string" : type;
         return {
@@ -231,7 +224,7 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
             <input hidden ref={fileInput} type="file" accept=".xlsx,.xlsm,.xls,.csv"
               disabled={creating} onChange={(e) => {
                 const file = e.target.files?.[0];
-                e.target.value = ""; // 同名文件修正后也能重选
+                e.target.value = "";
                 void readFile(file);
               }} />
             <div className="inspect-file">

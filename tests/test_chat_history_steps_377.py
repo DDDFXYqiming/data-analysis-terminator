@@ -22,15 +22,8 @@ def test_message_type_has_steps():
 
 
 def test_types_does_not_import_use_chat():
-    """types.ts 不该反向依赖 useChat —— 那会成环。
-
-    所以这里用结构化字面量而不是 `ChatStep[]`。
-    """
     src = _read(TYPES)
     assert "from \"./useChat\"" not in src
-
-
-# ------------------------------------------------------------------- 渲染
 
 
 def test_panel_renders_history_steps():
@@ -40,17 +33,14 @@ def test_panel_renders_history_steps():
 
 
 def test_history_is_collapsed_by_default():
-    """默认收起 —— 展开是「我想核对」，不是每次都需要的。"""
     src = _read(PANEL)
     idx = src.index('className="chat-msg-steps"')
     chunk = src[max(0, idx - 200): idx + 60]
     assert "<details" in chunk
-    # <details> 不带 open 属性 = 默认收起
     assert " open=" not in chunk and "open={" not in chunk
 
 
 def test_history_shows_failure_reason():
-    """失败的历史步骤也要带原因 —— 这是回看的主要用途之一。"""
     src = _read(PANEL)
     idx = src.index("m.steps?.length")
     chunk = src[idx: idx + 1800]

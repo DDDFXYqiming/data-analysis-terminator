@@ -93,12 +93,7 @@ def render_all_markdown(
     spec = load_report_spec(profile_path)
     profile = load_profile(profile_path)
     profile_config = dict(profile.get("render", {}).get("content_templates", {}) or {})
-    # 编号配置只读一次，由 `build_markdown_content` 建 `TableNumbering`。
-    # 放在 content_templates 旁边而不是里面：它是渲染期参数，不是模板内容。
     profile_config["numbering"] = _numbering_config(profile)
-    # 列注写在 `render.yaml` 顶层（和 `theme` / `ledgers` 并列），不在
-    # `content_templates` 里面。不搬进来的话 `render_table_section` 拿到的是
-    # 空映射 —— 配了也静默不生效，成品里就是少一行说明。
     profile_config["column_notes"] = dict(
         (profile.get("render", {}) or {}).get("column_notes") or {}
     )
@@ -132,11 +127,6 @@ def _numbering_config(profile: dict) -> dict:
 
 
 def _chapter_number(chapter) -> int:
-    """章号取 `chapter.number`，取不到就按 `id` 里的数字，最后退回 0。
-
-    不在这里「按顺序数第几章」—— 章节可能被配置跳过，
-    顺序号会和标题里写死的号对不上。
-    """
     raw = getattr(chapter, "number", None)
     if raw is None:
         raw = getattr(chapter, "id", "")
@@ -183,7 +173,6 @@ def build_markdown_content(
 
     profile_config = dict(profile_config or {})
     numbering = TableNumbering(profile_config.get("numbering"))
-    # 塞进 profile_config 让 `_render_blocks` 能取到（见 `render_block_title`）
     profile_config["_numbering"] = numbering
 
     content = ""

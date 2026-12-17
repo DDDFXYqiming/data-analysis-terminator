@@ -42,13 +42,11 @@ interface Props {
   hasProfile: boolean;
   onReference: (value: string) => void;
   invalidReference: boolean;
-  /** 清空对话 */
   onReset: () => void;
   onStop?: () => void;
   onCompact: () => void;
   compacting: boolean;
   compactFeedback: string;
-  /** 请求中：禁用输入和发送 */
   busy?: boolean;
   steps?: ChatStep[];
   receipts: Receipt[];
@@ -64,7 +62,6 @@ interface Props {
   pinned?: boolean;
   onPin: () => void;
   onClose: () => void;
-  /** 右栏可切换的内容—— 由 App 统一定义，两种内容共用同一组标签 */
   rightTabs?: import("../components/RightPanel").RightPanelTab[];
   rightActiveTab?: string;
   onRightTabChange?: (key: string) => void;
@@ -91,12 +88,6 @@ function trialReceiptText(receipt: NonNullable<ChatMessage["trialReceipt"]>) {
   return "本轮未附 · 试跑摘要不可用";
 }
 
-/**
- * 「算不算在底部」的阈值（px）。
- *
- * 新消息自动滚到底，但**用户往上翻过就不拉回去** —— 这是聊天框最容易做错的
- * 地方：用户正在看上面的内容，一条新消息把他拽回底部，等于把他赶走。
- */
 const BOTTOM_THRESHOLD = 80;
 
 function ReplyMeta({ message }: { message: ChatMessage }) {
@@ -179,22 +170,14 @@ export function ChatPanel({
   };
   const listRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
-  /**
-   * 要不要跟着滚。
-   *
-   * 用 ref 不用 state：它只在滚动事件和 effect 里读写，改它不该触发重渲染。
-   * 初始 true —— 进面板时应该在底部（最新消息那边）。
-   */
   const stickRef = useRef(savedDraft.current.scroll === undefined);
 
   const manualHeightRef = useRef<number | null>(null);
 
-  /** 输入框自适应高度：内容多了长高，到上限后内部滚动 */
   useEffect(() => {
     const ta = taRef.current;
     if (!ta) return;
     if (manualHeightRef.current !== null) {
-      // 手动调过：保持用户选的高度，只做上限钳制
       ta.style.height = `${manualHeightRef.current}px`;
       return;
     }
@@ -202,18 +185,11 @@ export function ChatPanel({
     ta.style.height = `${Math.min(ta.scrollHeight, CHAT_INPUT_MAX)}px`;
   }, [draft]);
 
-  /**
-   * 拖动结束（松开）时记下高度。
-   *
-   * 监听 `mouseup` 而不是在 `onMouseUp` 里读：拖动是浏览器原生的
-   * resize 手势，React 拿不到中间过程，只能等它结束后量一次。
-   */
   useEffect(() => {
     const ta = taRef.current;
     if (!ta) return;
     const remember = () => {
       const h = ta.offsetHeight;
-      // 和自动高度算出来的值一致时不算「手动」，免得把自动增长也锁死
       manualHeightRef.current =
         h >= CHAT_INPUT_MAX - 1 ? CHAT_INPUT_MAX : h > CHAT_INPUT_MIN ? h : null;
     };
@@ -221,14 +197,12 @@ export function ChatPanel({
     return () => ta.removeEventListener("mouseup", remember);
   }, []);
 
-  /** 滚到底。用 `scrollTop` 而不是 `scrollIntoView` —— 后者会把整页也带着滚。 */
   const scrollToBottom = () => {
     const el = listRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
   };
 
-  /** 用户滚了就重新判断「还贴不贴着底」 */
   const handleScroll = () => {
     const el = listRef.current;
     if (!el) return;
@@ -241,7 +215,6 @@ export function ChatPanel({
     if (stickRef.current) scrollToBottom();
   }, [messages, steps]);
 
-  /** 面板首次挂载：直接贴底 */
   useEffect(() => {
     const list = listRef.current;
     if (!list) return;
@@ -286,12 +259,6 @@ export function ChatPanel({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    /*
-     * Enter 发送 / Shift+Enter 换行。
-     *
-     * 中文输入法组合期间不能拦 —— 否则选词时按回车就被当成发送了。
-     * `nativeEvent.isComposing` 是标准判据。
-     */
     if (e.key !== "Enter" || e.shiftKey) return;
     if (e.nativeEvent.isComposing) return;
     e.preventDefault();
@@ -349,10 +316,6 @@ export function ChatPanel({
   };
 
   return (
-    /*
-     * 也用 `RightPanel`——和属性面板同一块地方、同一套外壳。
-     * 这一单的价值就在这里：第二种内容进来时不用再写一遍宽度/标题/滚动。
-     */
     <RightPanel
       onClose={onClose}
       tabs={rightTabs}
@@ -519,7 +482,6 @@ export function ChatPanel({
                     <ChatMarkdown text={m.content} />
                   </>
                 ) : (
-                  // 用户消息按纯文本渲染：不解释他打的 Markdown，原样显示
                   <div className="chat-user-text">
                     {m.referenceLabel && <div className="chat-reference-label">{m.referenceLabel}</div>}
                     {m.trialReceipt && (
@@ -562,7 +524,6 @@ export function ChatPanel({
                     )}
                   </div>
                 )}
-                {/* 主动停止不是故障 —— 用中性标记，别用报错样式 */}
                 {m.status === "stopped" && (
                   <div className="chat-msg-stopped-tag">已停止</div>
                 )}

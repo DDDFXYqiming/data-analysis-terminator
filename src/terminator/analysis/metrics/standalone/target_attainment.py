@@ -40,16 +40,10 @@ from typing import Any
 
 from terminator.config.schema import MetricDefinition
 
-#: 汇总口径。只有 `sum` 的逐组值可以相加。
 AGG_SUM = "sum"
 
 
 def _number(value: Any) -> float | None:
-    """转数字；转不了返回 None。
-
-    布尔必须单独挡：`isinstance(True, int)` 为真，不挡的话 `flag: true`
-    会变成 1，凭空造出一个「实际完成 1」的组。
-    """
     if value is None or isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
@@ -66,7 +60,6 @@ def _number(value: Any) -> float | None:
 
 
 def _rows_of(payload: Any) -> list[dict[str, Any]]:
-    """从上游取行。裸数组 / `{rows:[...]}` / `{items:[...]}` 都吃。"""
     if isinstance(payload, list):
         return [row for row in payload if isinstance(row, dict)]
     if not isinstance(payload, dict):
@@ -83,7 +76,6 @@ def _rows_of(payload: Any) -> list[dict[str, Any]]:
 
 
 def _group_key(row: dict[str, Any], group_field: str) -> str:
-    """分组键。空值统一成 `(未填)`，别让 None 和 "" 分成两组。"""
     if not group_field:
         return ""
     value = row.get(group_field)
@@ -96,16 +88,7 @@ def _attainment(
     target: float,
     direction: str,
 ) -> dict[str, Any]:
-    """单组的达标判定与缺口。
-
-    返回 `{ok, gap, rate, status}`：
-
-    - `gap` 恒为非负，含义随方向变（下限=还差多少，上限=超了多少）
-    - `rate` 只在 `direction=lower` 且目标非零时有值；上限指标不报百分比，
-      因为「耗时达成 140%」是句反话
-    """
     if direction == "upper":
-        # 上限指标：实际越小越好，超出目标才是问题
         over = actual - target
         gap = over if over > 0 else 0.0
         ok = over <= 0
@@ -120,11 +103,6 @@ def _attainment(
     gap = short if short > 0 else 0.0
     ok = short <= 0
     if target == 0:
-        # 目标为零：能判定达没达标，但比值无定义。不写 0，也不写 inf。
-        #
-        # 这里的 `ok` 不能用上面的 `short <= 0` —— 目标 0、实际 5 时 short=-5
-        # 会判成达标，而「目标为零却完成了 5」是超额，不是达标。零目标只有
-        # 实际也为零才算刚好达标。
         return {
             "ok": actual <= 0,
             "gap": round(gap, 6),
@@ -147,7 +125,6 @@ def _attainment_rows(
     direction: str,
     agg: str,
 ) -> dict[str, Any]:
-    """把输入行变成逐组结果 + 两个口径的合计。"""
     groups: list[dict[str, Any]] = []
     seen: dict[str, int] = {}
     duplicates: list[str] = []
@@ -158,7 +135,6 @@ def _attainment_rows(
 
     for row in rows:
         key = _group_key(row, group_field)
-        # 重复键：同一组出现两次，上游多半合并错了。记下来但不猜哪行对。
         if key in seen:
             duplicates.append(key)
             continue
@@ -186,27 +162,19 @@ def _attainment_rows(
             "unit": unit,
         }
         if raw_actual is None or raw_target is None:
-            # 缺任何一边都不算缺口 —— 缺值当 0 是最容易骗过自己的错
             item.update({"ok": None, "gap": None, "rate": None, "status": "missing"})
         else:
             item.update(_attainment(raw_actual, raw_target, direction))
         groups.append(item)
 
-    # ---- 两个口径的合计 ----
     complete = [g for g in groups if g["actual"] is not None and g["target"] is not None]
 
-    # 跨组单位不一致同样不能加总：「3 单 + 2 件 = 5」是没有意义的数。
-    # 上面那个 `unit_conflict` 只抓「同一组出现两种单位」，抓不到这个 ——
-    # 那是上游同一行的错，这是不同组之间的口径不一致，两种都要拦。
     distinct_units = {g["unit"] for g in complete if g.get("unit")}
     if len(distinct_units) > 1 and not unit_conflict:
         unit_conflict = sorted(distinct_units)
 
-    # 逐组缺口：只加「没达标的那部分」，超额组贡献 0。
-    # 这一列才是「还有几家要追」，不会被超额掩盖。
     per_group_gap = round(sum(g["gap"] or 0.0 for g in complete), 6)
 
-    # 总缺口：目标之和 − 实际之和。超额在这里会抵消。
     summable = agg == AGG_SUM and not unit_conflict
     totals: dict[str, Any] = {
         "groups": len(groups),
@@ -234,7 +202,6 @@ def _attainment_rows(
         if not sum_target and direction != "upper":
             totals["total_rate_status"] = "目标合计为零，总达成率无定义"
     elif complete:
-        # 比例/均值不可加，或单位冲突 —— 明确说明，不硬算
         totals["total_gap"] = None
         totals["total_rate"] = None
         if unit_conflict:
@@ -314,8 +281,6 @@ class Module:
 
         inputs = context.get("metric_inputs") or {}
 
-        # 目标行可以从单独的上游来（`target_rows`），和实际行按组键合并。
-        # 两套行各来自不同指标是常态：目标写在计划表里，实际在流水里。
         actual_payload = params.get("rows") or params.get("data")
         if actual_payload is None:
             for value in inputs.values():
@@ -338,8 +303,6 @@ class Module:
 
         target_rows = _rows_of(params.get("target_rows"))
         if target_rows:
-            # 按组键把目标贴到实绩行上。目标行里找不到的组保持缺失，
-            # **不补零** —— 补零等于凭空宣布「这家目标为零、已完成」。
             target_by_key = {}
             for row in target_rows:
                 key = _group_key(row, group_field)

@@ -25,7 +25,6 @@ def test_button_lives_on_the_error_bubble():
 
 
 def test_only_the_latest_error_is_retryable():
-    """历史里的旧错误不该还能点。"""
     src = _read(PANEL)
     idx = src.index('className="chat-msg-error-tag"')
     chunk = src[idx: idx + 1600]
@@ -42,11 +41,7 @@ def test_resume_still_exists_and_keeps_its_prefix():
     assert "请先核对当前草稿和操作回执" in chunk
 
 
-# -------------------------------------------------------------------- 样式
-
-
 def test_error_tag_lays_out_horizontally():
-    """「出错了」和「重试」要横排 —— 竖排会把按钮挤到下一行。"""
     text = _read(CSS)
     m = re.search(r"\.chat-msg-error-tag\s*\{(.*?)\}", text, re.S)
     assert m, "没找到 `.chat-msg-error-tag` 的样式块"

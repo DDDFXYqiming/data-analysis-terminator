@@ -30,7 +30,6 @@
 .output-files-head {
   justify-content: space-between;
 }
-/* #36：解释长句换成三步路线，问号挂着原来的说明 */
 .output-steps {
   display: flex;
   align-items: center;
@@ -94,7 +93,6 @@
   }
 }
 
-/* #37：「保存设置」灰着时，把禁用原因摆出来，别让用户猜 */
 .output-modal-footer {
   display: flex;
   align-items: center;
@@ -112,11 +110,6 @@
   gap: 8px;
 }
 
-/*
- * #38：保存前的「会产出什么」清单。
- * 三种格式各占一行，空的那行压低存在感并明说「不产出」——
- * 用颜色差表达「这格还没有」，而不是让三行长得一样、让人以为都配好了。
- */
 .output-manifest {
   margin-top: 14px;
   padding-top: 12px;

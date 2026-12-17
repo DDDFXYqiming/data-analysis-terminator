@@ -88,11 +88,6 @@ export function PendingChanges({
                 <Button size="small" onClick={() => onRejectTurn(turn)}>
                   全部拒绝
                 </Button>
-                {/*
-                  「撤销整轮」和「全部拒绝」不是同一件事：前者还要把这一轮
-                  里**已经被接受**的改动退回去。所以两个按钮都留着，
-                  而不是让用户猜「拒绝」会不会管已经生效的。
-                */}
                 <Tooltip title="退回这一轮已经接受的改动，并丢弃还没决定的">
                   <Button size="small" type="text" onClick={() => onUndoRound(turn)}>
                     撤销整轮

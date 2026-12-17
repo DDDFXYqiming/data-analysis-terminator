@@ -145,7 +145,6 @@ def _html(source, add):
 
 
 def _word(data, add):
-    # Only parse named OOXML parts. No extraction, relationship traversal or linked resources.
     ns = {
         "w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
         "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",

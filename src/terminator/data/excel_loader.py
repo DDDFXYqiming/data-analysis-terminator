@@ -43,7 +43,6 @@ def _clean_datetime_string(val: Any) -> Any:
 
 
 def _archive_options(path: Path, pattern: str | None) -> dict[str, Any]:
-    # 分片由 DAT 自己生成。缺值只用空单元格，NA、NULL 等文本必须原样保留。
     if path.is_dir() and pattern == ARCHIVE_PARTS:
         return {"keep_default_na": False, "na_values": [""]}
     return {}
@@ -62,11 +61,8 @@ def _excel_files(path: Path, input_glob: str | None) -> list[Path]:
 
 
 class ConversionReport:
-
     def __init__(self) -> None:
-        #: 字段 -> {原因: 次数}
         self.by_field: dict[str, dict[str, int]] = {}
-        #: 前若干个具体位置，给用户能自己去改的那几条
         self.examples: list[dict[str, Any]] = []
 
     def note(self, field: str, reason: str, *, row: int | None = None) -> None:
@@ -95,26 +91,16 @@ class ConversionReport:
         parts = []
         for field, reasons in self.by_field.items():
             count = sum(reasons.values())
-            # 说清「转不过去」，不写「有缺失」—— 那是两件事。
             detail = "、".join(f"{reason} {n} 处" for reason, n in reasons.items())
             parts.append(f"「{field}」有 {count} 个值转不过去（{detail}）")
         return "；".join(parts)
 
 
 def _blank_count(column: pd.Series) -> int:
-    """这一列有多少格是「真的空」。
-
-    `pandas.isna` 覆盖 `NaN` / `None` / `NaT`，但**不覆盖空字符串** ——
-    而 Excel 里「打了个空格」或「公式算出空串」都会变成 `""`。用户说的
-    「空着」两种都算，所以这里单独补一条。
-
-    只含空白的字符串（`"   "`）也算空：它在报告里显示出来就是一片空白，
-    当成有值只是自欺。
-    """
     missing = column.isna()
     try:
         blank_str = column.astype("string").str.strip() == ""
-    except Exception:  # noqa: BLE001 — 极端类型（如全 object 混字典）退化为只判 NaN
+    except Exception:
         blank_str = None
     if blank_str is None:
         return int(missing.sum())
@@ -161,7 +147,6 @@ def validate_excel_source(
             original = reverse_aliases.get(field, field)
             actual = field if field in columns else original
             if actual not in columns:
-                # 列根本没有，上面那条必填检查已经报过了，不重复报。
                 continue
             blank = _blank_count(df[actual])
             if blank:
@@ -171,7 +156,6 @@ def validate_excel_source(
         errors.append(f"Failed to read Excel: {e}")
 
     for field, blank in empty_hits.items():
-        # 报具体数字，不写「有空值」这种没法追的话。
         errors.append(
             f"字段「{field}」被设为不许为空，但在前 {scanned_rows} 行里有 {blank} 个空单元格"
         )
@@ -232,8 +216,6 @@ def load_excel_files(
             for field, type_name in field_types.items():
                 if field not in df.columns:
                     continue
-                # 转换前先记住哪些格本来有值 —— 转完变空就是「转不过去」，
-                # 不是「本来就没有」。这两个在结果里长得一样，事后分不清。
                 before = df[field].notna() if report is not None else None
 
                 if type_name in ("datetime", "date"):
@@ -242,7 +224,6 @@ def load_excel_files(
                     if fmt:
                         df[field] = pd.to_datetime(df[field], format=fmt, errors="coerce")
                     else:
-                        # 没配格式时保持原行为（mixed），不改既有档案的解析结果
                         df[field] = pd.to_datetime(df[field], format="mixed", errors="coerce")
                 elif type_name == "string_list":
                     df[field] = df[field].apply(
@@ -259,9 +240,6 @@ def load_excel_files(
                             "date": "不是合法日期",
                             "number": "不是合法数字",
                         }.get(type_name, "转换失败")
-                        # 行号按 Excel 的习惯：表头占第 1 行，数据从第 2 行起。
-                        # 原始值已经在这一步被覆盖了，所以只报位置和原因 ——
-                        # 不编一个「value」出来给用户看，那会误导。
                         for pos in lost[lost].index:
                             report.note(field, reason, row=row_offset + int(pos) + 2)
 
@@ -279,7 +257,6 @@ def load_excel_files(
                         record[col] = None
                     elif (options and field_types.get(col) == "integer"
                           and isinstance(val, numbers.Real) and float(val).is_integer()):
-                        # 同一整型键不能因分片内有空值被推断成 7.0，导致与另一片的 7 生成不同 ID。
                         record[col] = int(val)
                     elif isinstance(val, datetime):
                         if field_types.get(col) == "date":

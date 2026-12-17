@@ -211,7 +211,6 @@ class Subscriptions:
 
 
 class LocalHandler(WSGIRequestHandler):
-    # 浏览器预建的空连接不能长期阻塞调度。
     timeout = 3
 
 

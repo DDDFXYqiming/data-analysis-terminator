@@ -1,15 +1,3 @@
-"""正文输出设置弹窗「保存设置」灰着不说明原因（issue #37）。
-
-改动前：`okButtonProps={{ disabled: !dirty || !!invalid }}` 让按钮灰着，
-但「为什么不能存」只可能藏在顶部 Alert 里（并且 invalid 时才有，无改动时什么都没有）。
-
-改后：footer 自绘（取消 + 保存设置）+ `.output-save-reason`：
-- 无改动 → 「没有改动，改完任意一项后「保存设置」才可用」
-- 非法 → 显示 invalid 的原因（与 Alert 同一句）
-- 能存 → 不显示
-按钮 disabled 条件与之前一致：`!dirty || !!invalid`。
-"""
-
 from __future__ import annotations
 
 from pathlib import Path

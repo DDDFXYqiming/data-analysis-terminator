@@ -7,7 +7,6 @@ function rowKey(data: BlockData) {
     ?? options[0] ?? chartRowsKey(data, undefined);
 }
 
-// 接口只提供参数说明。模块用途是展示文案，输入与样本仍取自当前档案。
 export const descriptions: Record<string, string> = {
   anomaly_province: "按地区识别异常波动",
   action_plan: "按配置把上游结果拼成计划表",
@@ -129,7 +128,6 @@ export function collectSamples(blocks: Block[]) {
   return { samples, titles };
 }
 
-/** #169/#170：某个指标在当前样例数据上适不适合某种块 —— 给卡片一个可判定的状态，而不是一句模糊提示。 */
 export type Fit = "ok" | "mismatch" | "unknown";
 
 export function fitFor(type: string, data: BlockData | undefined): Fit {
@@ -147,7 +145,6 @@ export function fitFor(type: string, data: BlockData | undefined): Fit {
   return first && (first.key != null || first.name != null) && first.count != null ? "ok" : "mismatch";
 }
 
-/** #170：当前类型不适配时，推荐哪种类型（能展示这份数据）；没有就给空。 */
 export function recommendType(type: string, data: BlockData | undefined): "table" | "fields" | "chart" | "summary" | "ranked" | null {
   if (fitFor(type, data) !== "mismatch") return null;
   for (const candidate of ["table", "fields", "chart", "summary", "ranked"] as const) {
@@ -218,7 +215,6 @@ export function initialConfig(type: string, data: BlockData | null, definition?:
   if (type === "fields") {
     config.items = cells(data).slice(0, 6).map(([key]) => ({ key, label: key }));
   }
-  // 表格保留自动选行、自动列，只有图表需要初始化坐标轴。
   if (type === "chart") {
     const key = rowKey(data);
     const fields = chartFields(chartRows(data, key), []);

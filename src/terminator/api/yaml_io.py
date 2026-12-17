@@ -37,12 +37,6 @@ def dump_yaml(data: Any) -> str:
 
 
 def _same_value(old: Any, new: Any) -> bool:
-    """两个值语义上是否相同（用于「没变就别动」的判断）。
-
-    round-trip 出来的节点是 CommentedSeq / CommentedMap，和普通 list / dict
-    不是同一个类型，所以先归一化成纯 Python 结构再比。
-    任何异常都当作「不同」—— 宁可多写一次，也不能漏改。
-    """
     def plain(x: Any) -> Any:
         if isinstance(x, dict):
             return {k: plain(v) for k, v in x.items()}
@@ -57,25 +51,11 @@ def _same_value(old: Any, new: Any) -> bool:
 
 
 def _assign_preserving_style(doc: Any, key: Any, val: Any) -> None:
-    """给 round-trip 文档的 key 赋值，尽量不动没变的节点。
-
-    两条约束叠在一起：
-
-    1. **风格**：ruamel 的 round-trip 会保留原节点的风格，但直接赋普通 Python
-       list 会把 `[a, b]` 展开成多行 —— 原文件里这种一行流式写法很常见。
-    2. **锚点**：一旦重新赋值，`&id001` / `*id001` 的共享关系就断了，
-       原本复用的 columns 会被展开成两份完整内容。
-
-    所以容器类型逐键递归下去，只有真正变了的叶子才写回。整棵子树都没变时，
-    原节点连同它的注释、锚点、风格一起留着。
-    """
     old = doc.get(key) if isinstance(doc, dict) else None
 
-    # 整棵子树都没变 → 原样留着
     if _same_value(old, val):
         return
 
-    # 两边都是容器 → 递归到子键，别整块替换
     if isinstance(val, dict) and isinstance(old, dict):
         for k in list(old.keys()):
             if k not in val:
@@ -92,7 +72,6 @@ def _assign_preserving_style(doc: Any, key: Any, val: Any) -> None:
             seq.fa.set_flow_style()
         for i, item in enumerate(val):
             if i < len(old) and isinstance(item, (dict, list)) and isinstance(old[i], type(item)):
-                # 同位置、同形状 → 逐键合并，保住里面没变的部分
                 merged = old[i]
                 _assign_preserving_style({"v": merged}, "v", item)
                 seq.append(merged)
@@ -131,7 +110,6 @@ def update_yaml_preserving_comments(original_text: str, new_value: Any) -> str:
         return dump_yaml(new_value)
 
     if isinstance(doc, dict) and isinstance(new_value, dict):
-        # 先删掉新值里没有的键，再逐键赋值
         for key in list(doc.keys()):
             if key not in new_value:
                 del doc[key]
@@ -141,7 +119,6 @@ def update_yaml_preserving_comments(original_text: str, new_value: Any) -> str:
         writer.dump(doc, buf)
         return buf.getvalue()
 
-    # 顶层不是 dict：round-trip 没有可合并的锚点，退回普通 dump
     return dump_yaml(new_value)
 
 
@@ -153,8 +130,6 @@ def load_yaml_file(path: Path) -> Any:
     return load_yaml_text(path.read_text(encoding="utf-8"))
 
 
-# ---------- .env ----------
-
 ENV_GROUPS: list[dict[str, Any]] = [
     {
         "key": "es",
@@ -165,8 +140,6 @@ ENV_GROUPS: list[dict[str, Any]] = [
         "key": "llm",
         "label": "模型服务",
         "fields": [
-            # 协议排第一：它决定了下面 base_url 该填什么、key 怎么带。
-            # 顺序照用户的实际决策顺序来，不是照代码里字段的声明顺序。
             "LLM_PROTOCOL",
             "LLM_BASE_URL",
             "LLM_MODEL",
@@ -207,9 +180,6 @@ def safe_endpoint(value: str | None) -> str:
         return ""
 
 
-# 有默认值、但可能还不在 `.env` 里的键。`read_env_masked` 只解析文件，
-# 所以旧配置里缺的键会整行不出现在设置页上 —— 老用户升级后看不到新选项。
-# 这里列一份兜底，值是 `Settings` 里的默认值。
 _ENV_DEFAULTS: dict[str, str] = {
     "LLM_PROTOCOL": "openai-chat",
 }
@@ -223,7 +193,6 @@ def read_env_masked() -> dict[str, Any]:
     path = _env_path()
     out: dict[str, Any] = {}
     if not path.is_file():
-        # 不读文件，但下面补默认值那段照样要跑
         return _env_with_defaults(out)
     for key, raw in dotenv_values(path, interpolate=False).items():
         value = raw or ""
@@ -235,9 +204,6 @@ def read_env_masked() -> dict[str, Any]:
             out[key] = {"masked": True, "preview": f"***（{len(value)} 字符）" if value else "", "filled": bool(value)}
         else:
             out[key] = {"masked": False, "value": value, "filled": bool(value)}
-    # 新增字段在旧 `.env` 里不存在。只读文件的实现会让它们在设置页上整行消失，
-    # 于是「有这个选项」和「能改它」同时不成立 —— 用户升级后根本看不到新功能。
-    # 这里给带默认值的键补一行空条目，页面照常渲染，值由后端默认值兜着。
     return _env_with_defaults(out)
 
 
@@ -251,7 +217,6 @@ def _env_with_defaults(out: dict[str, Any]) -> dict[str, Any]:
                 out[key] = {"masked": True, "preview": "", "filled": False}
             else:
                 out[key] = {"masked": False, "value": default, "filled": bool(default)}
-    # 兜一层：`_ENV_DEFAULTS` 里可能有 groups 没列出的键（比如将来加的），别吞掉
     for key, default in _ENV_DEFAULTS.items():
         if key not in out:
             out[key] = {"masked": False, "value": default, "filled": False}

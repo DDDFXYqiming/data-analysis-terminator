@@ -17,7 +17,6 @@ def _read(p: Path) -> str:
 
 
 def test_collapsed_width_is_the_44px_constant():
-    """确认 44 这个数确实来自 `COLLAPSED_WIDTH`，不是别处算出来的。"""
     src = _read(PANE)
     assert "COLLAPSED_WIDTH = 44" in src
     assert ": COLLAPSED_WIDTH" in src
@@ -26,16 +25,11 @@ def test_collapsed_width_is_the_44px_constant():
 def test_picker_renders_inside_inspector():
     src = _read(APP)
     assert "layout.right === \"picker\"" in src or 'rightPane === "picker"' in src
-    # picker 分支里出现 BlockPicker
     idx = src.find("BlockPicker")
     assert idx > 0, "App.tsx 里没有 BlockPicker —— 面板可能被挪走了"
 
 
 def test_width_comes_from_the_css_variable():
-    """右栏宽度只从 `--right-pane-w` 来。
-
-    修法的前提就是这一条：只要变量下发对了，面板就是对的。
-    """
     css = ROOT / "web" / "src" / "index.css"
     if not css.exists():
         import pytest

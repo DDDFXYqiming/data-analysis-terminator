@@ -182,8 +182,6 @@ def config(cfg):
             raise ValueError("只支持总部、区域、门店三类交付对象")
     if len(tops)!=1:
         raise ValueError("一个交付计划需要一个总部")
-    # The allowlist is pair-scoped by organization and version. A store's raw code
-    # is interpreted only together with its parent region, including duplicate labels/codes.
     values=[(x["kind"],x.get("parent"),x.get("value")) for x in org.values()]
     if len(set(values))!=len(values):
         raise ValueError("同一上级下的组织标识不能重复")
@@ -215,10 +213,8 @@ def config(cfg):
                 raise ValueError(f"{rid} / {bid} 的明细或空态设置必须是开关")
             mid=b.get("metric")
             if mid not in metrics:
-                # A missing metric is surfaced on its individual manifest item.
                 continue
             spec=_spec(metrics[mid])
-            # A summary may never emit grouped/detail records or fields.
             if (b.get("type")=="summary" and spec.dimensions) or (r.get("summary_only") and (b.get("detail") or spec.dimensions)):
                 raise ValueError(f"{rid} / {bid} 不可向简报角色暴露分组或明细")
     references=reference_catalog(opts.get("references",[]),org,metrics)
@@ -243,7 +239,6 @@ def _scope(cfg,plan, recipient,start,end):
         if node["kind"] in {"region","store"}:
             key=plan[node["kind"]]
             predicates.append(dict(field=key,op="eq",value=node["value"]))
-    # Do not automatically include unknown or denied shops even for a headquarters or regional artifact.
     visible=[(org[m]["parent"],org[m]["value"]) for m in sorted(plan["allowed"])
              if org[m]["kind"]=="store" and recipient in _lineage(org,m)]
     context=dict(data_profile={**cfg["data"],"row_filters":[*(cfg["data"].get("row_filters") or []),*predicates]},
@@ -260,8 +255,6 @@ def _authorized_db(snapshot, plan, visible):
         raise ValueError("此接收对象没有获准的数据覆盖")
     if not {region,store} <= positions.keys():
         raise ValueError("数据版本没有已配置的区域或门店字段")
-    # Partition first, then run the existing exact aggregate (including distinct)
-    # once, not a post-filter of a whole-company result or a sum of store statistics.
     marks=",".join("(?,?)" for _ in visible)
     predicate=f"({positions[region]},{positions[store]}) IN (VALUES {marks})"
     with TemporaryDirectory(prefix="dat-batch-scope-") as tmp:
@@ -400,7 +393,6 @@ def attach_reference(cfg,plan,entry,ref_id,ctx,snapshot):
         return
     metric=_spec(plan["metrics"][ref.metric])
     measure=metric.measures[0]
-    # The only additional query runs inside the already authorized regional view.
     sample_key="reference_sample_count" if measure.key!="reference_sample_count" else "reference_nonnull_count"
     measured=metric.model_copy(update={"measures":[measure,Measure(key=sample_key,field=ref.field,op="count")]})
     try:
@@ -526,7 +518,6 @@ def _render_xlsx(entry,period,version,path):
             cell.number_format="0"+("."+"0"*digits if digits else "")+"%"
     elif note:=entry.get("comparisonNote"):
         cover_sheet.append(["对标未使用",note])
-    # Organization and category text never become spreadsheet formulas.
     for sheet in workbook:
         for row in sheet:
             for c in row:
@@ -667,8 +658,6 @@ def batch_router(profiles: Path, output: Path):
                 block[k]=block[k][:40]
         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
                  "Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; sandbox"}
-        # This preview has no manifest or durable artifact; reuse the real renderer
-        # for the first 40 rows per block and preserve the locked denominator.
         with TemporaryDirectory(prefix="dat-batch-preview-") as tmp:
             rendered=Path(tmp)/("preview."+kind)
             renders[kind](subset,draft.period,draft.snapshot.version,rendered)
@@ -695,8 +684,6 @@ def batch_router(profiles: Path, output: Path):
         target=profiles.resolve()/_id(name)
         if target.resolve()!=target:
             return None
-        # Hash the exact current policy inputs, not dataset or artifact bytes.
-        # No device-local profile is trusted merely because its mtime did not change.
         parts=[]
         for part in ("data","metrics","report"):
             paths=[target/f"{part}.{ext}" for ext in ("yaml","yml","json")]
@@ -777,8 +764,6 @@ def batch_router(profiles: Path, output: Path):
                 if slot.get("reason"):
                     log["reason"]=slot["reason"]
                 dump(meta,reconcile(raw))
-        # Catch successful outputs from earlier slots if permission changed during this batch.
-        # Readers independently check real authorization on each open/ZIP, including later changes.
         logger.info("batch job settled batch=%s reports=%d",batch,len(raw["entries"]))
 
     def submit_first(name,folder,batch,draft):
@@ -846,8 +831,6 @@ def batch_router(profiles: Path, output: Path):
                 lines.append(row)
                 logger.info("batch delivery batch=%s item=%s snapshot=%d authorized_rows=%d coverage=%d result=%s",
                             body.token,entry["id"],active.version,entry["rows"],entry["coverage"],row["status"])
-            # Report rules and facts were locked at confirmation. Access is not:
-            # verify each artifact again against current operator and receiver scope.
             latest=read_profile(str(target))
             current=config(latest)
             revoked={e["id"] for e in draft.plan
@@ -1164,7 +1147,6 @@ def batch_router(profiles: Path, output: Path):
         try:
             with ZipFile(archive,"w",compression=ZIP_STORED) as zf:
                 for _,file,size,mtime in items:
-                    # Renderer output here is one self-contained file per format.
                     with file.open("rb") as src:
                         data=src.read(size+1)
                     if len(data)!=size or file.stat().st_mtime_ns!=mtime:

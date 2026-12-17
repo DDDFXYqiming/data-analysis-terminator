@@ -9,19 +9,10 @@ from terminator.data.source import has_analysis, local
 
 
 def _is_field_param(key: str) -> bool:
-    """这个参数的值是不是「字段名」。
-
-    只认 `field` 和 `*_field` 两种形状 —— 和 `MetricCreator` 的
-    `isFieldParam` 保持同一口径。
-
-    **不认 `fields`（复数）**：那是个字段列表，元素可能含别名写法，这里的
-    简单判断分不清，宁可漏检也不误报。
-    """
     return key == "field" or key.endswith("_field")
 
 
 def _field_params(metric: dict[str, Any]) -> list[tuple[str, str]]:
-    """这个指标里哪些参数的值是字段名。只认单值，不猜数组。"""
     out: list[tuple[str, str]] = []
     for key, value in metric.items():
         if not _is_field_param(key):
@@ -32,11 +23,6 @@ def _field_params(metric: dict[str, Any]) -> list[tuple[str, str]]:
 
 
 def _referenced_metrics(profile: dict[str, Any], profile_path: str | None) -> dict[str, list[str]]:
-    """报告里实际用到哪些指标，以及「谁在用」。
-
-    返回 `{metric_id: [出处, ...]}`。出处写成「章节 X / 小节 Y」这种能直接
-    点进去的说法，不是内部 id。
-    """
     used: dict[str, list[str]] = {}
 
     def note(metric_id: str, where: str) -> None:
@@ -46,7 +32,7 @@ def _referenced_metrics(profile: dict[str, Any], profile_path: str | None) -> di
 
     try:
         spec = load_report_spec(profile_path)
-    except Exception:  # noqa: BLE001 — 报告结构坏了由别的检查盯着
+    except Exception:
         spec = None
 
     if spec is not None:
@@ -63,7 +49,6 @@ def _referenced_metrics(profile: dict[str, Any], profile_path: str | None) -> di
     for mid in (profile.get("report") or {}).get("metrics") or ():
         note(str(mid), "报告级指标")
 
-    # 只从使用中的指标出发。孤立指标引用错误仅作提示，环路不会重复遍历。
     definitions = {str(m["id"]): m for m in (profile.get("metrics") or {}).get("metrics", []) if m.get("id")}
     pending = list(used)
     while pending:
@@ -81,7 +66,6 @@ def _referenced_metrics(profile: dict[str, Any], profile_path: str | None) -> di
 def _collect_mapping_paths(
     properties: dict[str, Any], prefix: str = "", out: dict[str, str] | None = None
 ) -> dict[str, str]:
-    """保留多字段、对象和嵌套字段的完整路径。"""
     if out is None:
         out = {}
     for name, spec in (properties or {}).items():
@@ -98,14 +82,8 @@ def _collect_mapping_paths(
 
 
 def _es_mapping_fields(cfg: dict[str, Any], index: str) -> dict[str, str] | None:
-    """读 ES 索引的真实字段路径与类型。读不到返回 None（**不是空字典**）。
-
-    区分这两者很重要：「索引里一个字段都没有」和「查不到索引」是两件事，
-    后者不该被当成前者去报「所有字段都缺失」。
-    """
     if not index:
         return None
-    # 预检和实际执行共用部署方的 ES 客户端，不向可编辑配置中的地址发请求。
     from terminator.data.es_client import create_es_client
 
     try:
@@ -120,7 +98,6 @@ def _es_mapping_fields(cfg: dict[str, Any], index: str) -> dict[str, str] | None
     return fields
 
 
-# 只检查确实把参数传给 terms 的模块。全文读取和 _source 取值不要求可聚合。
 _TERMS_PARAMS = {
     "terms_distribution": {"field"},
     "terms_nested": {"field"},
@@ -139,7 +116,6 @@ def check_profile(profile_path: str | None = None) -> dict[str, Any]:
     findings: list[dict[str, Any]] = []
     used = _referenced_metrics(cfg, profile_path)
 
-    # ---- 1. 被引用的指标存不存在 ----
     missing_metrics = sorted(mid for mid in used if mid not in by_id)
     for mid in missing_metrics:
         findings.append(
@@ -153,7 +129,6 @@ def check_profile(profile_path: str | None = None) -> dict[str, Any]:
             }
         )
 
-    # ---- 2. 上游依赖 ----
     for mid, metric in by_id.items():
         for key, upstream in (metric.get("inputs") or {}).items():
             if isinstance(upstream, str) and upstream and upstream not in by_id:
@@ -167,7 +142,6 @@ def check_profile(profile_path: str | None = None) -> dict[str, Any]:
                     }
                 )
 
-    # ---- 3. 字段引用 ----
     index = str(data_cfg.get("es_index") or "")
     is_local = local(data_cfg)
     es_fields = None if is_local else _es_mapping_fields(data_cfg, index)
@@ -206,7 +180,6 @@ def check_profile(profile_path: str | None = None) -> dict[str, Any]:
     }
 
     if es_fields is None and not is_local:
-        # 查不到 mapping 时**不报字段缺失** —— 那会变成「全都缺」的假警报。
         findings.append(
             {
                 "kind": "mapping_unavailable",

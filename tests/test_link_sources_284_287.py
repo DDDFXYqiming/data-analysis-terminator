@@ -42,7 +42,6 @@ def test_dictionary_has_independent_identity_versions_and_failed_replace_keeps_l
     assert auxiliary_current(profile,data).info()==second
     clone=profile.parent/"same_display_other_profile"
     clone.mkdir()
-    # Even when a copied profile references the exact same primary dataset, no dictionary is shared.
     assert inventories(clone,data)["auxiliary"]["version"]==0
     assert inventories(clone,data)["auxiliary"]["datasetId"]!=second["datasetId"]
 

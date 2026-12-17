@@ -18,11 +18,7 @@ def _read(p: Path) -> str:
     return p.read_text(encoding="utf-8")
 
 
-# ------------------------------------------------------------------ 取色函数
-
-
 def test_hex_validation_rejects_junk():
-    """不合法颜色不能塞进 matplotlib。"""
     import sys
 
     sys.path.insert(0, str(ROOT / "src"))
@@ -34,8 +30,8 @@ def test_hex_validation_rejects_junk():
     assert not _is_hex_color("red")
     assert not _is_hex_color("")
     assert not _is_hex_color("#zzzzzz")
-    assert not _is_hex_color("b45309")  # 少 #
-    assert not _is_hex_color("#b4530")  # 5 位
+    assert not _is_hex_color("b45309")
+    assert not _is_hex_color("#b4530")
 
 
 def test_primary_goes_first_and_others_follow():
@@ -49,7 +45,6 @@ def test_primary_goes_first_and_others_follow():
 
 
 def test_primary_is_not_duplicated_when_already_in_list():
-    """主色本来就在阶梯里时不能出现两次（否则两条序列同色）。"""
     import sys
 
     sys.path.insert(0, str(ROOT / "src"))
@@ -70,7 +65,6 @@ def test_empty_primary_falls_back_to_default():
 
 
 def test_default_matches_html_and_canvas():
-    """默认主色要和 HTML、画布同一个值 —— 三处产出一份报告。"""
     import sys
 
     sys.path.insert(0, str(ROOT / "src"))
@@ -82,13 +76,9 @@ def test_default_matches_html_and_canvas():
     )
 
 
-# ------------------------------------------------------- 不再有写死的主色
-
-
 def test_no_hardcoded_primary_left():
     src = _read(CHART)
     body = src.split("def _series_palette", 1)[1]
-    # 从 `_series_palette` 之后不该再出现裸的 #2563eb 列表字面量
     hardcoded = re.findall(r'\[\s*"#2563eb"', body)
     assert not hardcoded, (
         f"`_series_palette` 之后还有 {len(hardcoded)} 处写死的主色 —— "
@@ -97,7 +87,6 @@ def test_no_hardcoded_primary_left():
 
 
 def test_all_four_charts_use_the_palette_helper():
-    """pie / line / bar / area 四个图都要走同一个取色函数。"""
     src = _read(CHART)
     assert src.count("_series_palette(primary,") >= 4, (
         "四个绘图函数（pie/line/bar/area）都该用 _series_palette(primary, ...)"
@@ -105,18 +94,9 @@ def test_all_four_charts_use_the_palette_helper():
 
 
 def test_anomaly_red_is_not_themed():
-    """异常点的红是**语义色**，不该跟着主题色走。
-
-    修法只换调色板第一位；`#e11d48` 那些是「这是异常」的信号，刷成主题色
-    就丢掉含义了。
-    """
     src = _read(CHART)
     assert '"#e11d48"' in src
-    # 异常点绘制仍然是写死的红
     assert 'color="#e11d48"' in src
-
-
-# ------------------------------------------------------------ 参数透传链
 
 
 def test_render_metric_chart_accepts_color():
@@ -174,7 +154,6 @@ def test_html_passes_theme_color_down(tmp_path, monkeypatch):
 
 
 def test_theme_primary_reads_render_theme():
-    """读 `profile["render"]["theme"]["primary_color"]`，读不到返回空串不猜。"""
     for path in (DOCX, HTML):
         src = _read(path)
         m = re.search(r"def _theme_primary\(profile: dict\) -> str:(.*?)\n\ndef ", src, re.S)
@@ -185,11 +164,7 @@ def test_theme_primary_reads_render_theme():
         assert "primary_color" in body
 
 
-# -------------------------------------------------------------- 画布侧
-
-
 def test_canvas_reads_block_color_first():
-    """画布也要块级优先，否则编辑器里看到的和成品不一致。"""
     src = _read(TS)
     m = re.search(r'const blockColor = (.*?)\n', src)
     assert m, "没找到画布的块级取色"

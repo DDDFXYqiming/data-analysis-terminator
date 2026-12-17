@@ -12,7 +12,6 @@ from terminator.api.group_field import semantic_fields
 from terminator.config.profile import clear_profile_caches, read_profile
 from terminator.data.field_pool import FIELD_TYPES as FIELD_TYPES, NUMERIC_TYPES
 
-#: 字段用途。`display` = 用来分组/展示，`calculate` = 用来计算。
 FIELD_ROLES = ("display", "calculate", "dimension", "measure")
 
 FIELD_DATE_FORMATS = (
@@ -74,7 +73,6 @@ def normalize_fields(raw_fields: Any) -> list[dict[str, Any]]:
         name = _clean_name(item.get("name"))
         if not name:
             raise ValueError(f"第 {index} 行的字段名为空")
-        # 去空格后重名 —— 这是最容易发生的一种（复制粘贴常带尾随空格）
         if name in seen:
             raise ValueError(f"第 {index} 行与第 {seen[name]} 行字段名重复：{name}")
         seen[name] = index
@@ -84,7 +82,6 @@ def normalize_fields(raw_fields: Any) -> list[dict[str, Any]]:
         alias = _clean_alias(item.get("alias"))
         if alias:
             if alias == name:
-                # 别名和本名相同没有意义，但也无害；不报错，只是不单独记
                 alias = ""
             elif alias in seen and seen[alias] != index:
                 raise ValueError(f"第 {index} 行的来源表头「{alias}」与第 {seen[alias]} 行的字段名冲突")
@@ -96,8 +93,6 @@ def normalize_fields(raw_fields: Any) -> list[dict[str, Any]]:
         type_name = _normalize_type(item.get("type"))
         fmt = str(item.get("format") or "").strip()
         if fmt:
-            # 格式只对日期有意义。别的类型配了格式是前端该拦的事，
-            # 但既然后端是权威，就在这儿明确说不要，而不是静默存下来。
             if type_name != "datetime":
                 raise ValueError(f"第 {index} 行：只有日期类型能配格式（当前是 {type_name}）")
             if fmt not in FIELD_DATE_FORMATS:
@@ -109,9 +104,6 @@ def normalize_fields(raw_fields: Any) -> list[dict[str, Any]]:
         default_value = _clean_scalar(item.get("default"))
         sample_value = _clean_scalar(item.get("sample"))
         if default_value != "":
-            # 必填 + 默认值是硬冲突：必填的意思是「源数据必须有这一列」，
-            # 给它一个默认值等于把「缺失」悄悄补上，用户永远发现不了数据不全。
-            # 直接报错，而不是二选一取一个 —— 那两种取法都会让人以为配好了。
             if bool(item.get("required")):
                 raise ValueError(
                     f"第 {index} 行：必填字段「{name}」不能配默认值"
@@ -166,7 +158,6 @@ def _clean_scalar(value: Any) -> str:
 
 
 def _check_value_fits(value: str, type_name: str, fmt: str) -> str:
-    """默认值能不能放进这一列。返回空串表示没问题，否则返回问题描述。"""
     if type_name in NUMERIC_TYPES:
         try:
             parse = int if type_name == "integer" else float
@@ -175,8 +166,6 @@ def _check_value_fits(value: str, type_name: str, fmt: str) -> str:
             return f"「{value}」不是数字"
         return ""
     if type_name == "datetime":
-        # 日期只认「看起来像日期」的形状，不在这里做全量解析 ——
-        # 导入时会用真正的解析器，这里挡的是「明显填错」。
         import re
 
         pattern = {
@@ -212,7 +201,6 @@ def _derive_key(name: str) -> str:
 
 
 def _apply_fields(data: dict[str, Any], fields: list[dict[str, Any]]) -> dict[str, Any]:
-    """在**完整**的 data 对象上定点替换四个键，其余原样保留。"""
     updated = dict(data)
     updated["field_types"] = {f["name"]: f["type"] for f in fields}
     updated["field_roles"] = {f["name"]: f["role"] for f in fields}
@@ -267,9 +255,6 @@ def write_fields(target: Path, raw_fields: Any) -> dict[str, Any]:
 
     with TemporaryDirectory(dir=target) as temp:
         stage = Path(temp)
-        # `read_profile` 要求五个 part 齐备才肯读（它不做「缺一个也能凑合」）。
-        # 所以备份目录里要**放齐全套原件**，而不是只放我要改的那一个 ——
-        # 否则一进来就报 `Missing required profile part: metrics.json`。
         backups = stage / "original"
         backups.mkdir()
         originals: dict[str, Path] = {}
@@ -285,11 +270,8 @@ def write_fields(target: Path, raw_fields: Any) -> dict[str, Any]:
 
         old_names = list((cfg["data"].get("field_types") or {}))
         new_names = [f["name"] for f in fields]
-        # 只在「两边数量相等且允许一一对应」时推断改名：用户可能是删了两列又加了两列，
-        # 那种情况没有对应关系，硬配会把引用改到不相干的字段上。
         renames: dict[str, str] = {}
         if len(old_names) == len(new_names):
-            # 用「编辑后仍保留的名字」做锚点，按位置对不上的情况直接放弃配对。
             kept = set(old_names) & set(new_names)
             dropped = [n for n in old_names if n not in kept]
             added = [n for n in new_names if n not in kept]
@@ -306,7 +288,6 @@ def write_fields(target: Path, raw_fields: Any) -> dict[str, Any]:
         else:
             renamed_count = 0
 
-        # stage 里放**所有要写的 part** 的原件；其余不参与写出。
         for part in to_write:
             found = _find_part_file(target, part)
             if found is not None:
@@ -315,7 +296,6 @@ def write_fields(target: Path, raw_fields: Any) -> dict[str, Any]:
 
         replaced: list[Path] = []
         try:
-            # 并发保护：磁盘上那份 data 还是我读到的样子吗？
             if (target / data_path.name).read_bytes() != (backups / data_path.name).read_bytes():
                 raise FieldsConflict("配置已更改，请重新加载后再保存")
             for name in names:
@@ -336,6 +316,5 @@ def write_fields(target: Path, raw_fields: Any) -> dict[str, Any]:
         "ok": True,
         "written": names,
         "fields": semantic_fields(saved["data"]),
-        # 改了几处引用。0 表示没改名，或改的名字没有任何引用。
         "renamedRefs": renamed_count,
     }

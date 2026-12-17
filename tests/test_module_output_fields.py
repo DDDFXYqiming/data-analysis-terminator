@@ -14,12 +14,10 @@ from terminator.api.modules import (
     output_shape,
 )
 
-# 结果里每份都带的标识，不是数据字段
 NOT_DATA = {"id"}
 
 
 def _dict_keys(node: ast.AST) -> set[str]:
-    """递归收集字面量与 dict(...) 中实际写出的键。"""
     keys: set[str] = set()
     for sub in ast.walk(node):
         if isinstance(sub, ast.Dict):
@@ -50,18 +48,6 @@ def _returned_sources(expr: ast.AST) -> set[str]:
 
 
 def _normalize_keys(path: pathlib.Path) -> set[str]:
-    """静态取一个模块产出的字段名。
-
-    扫文件里**所有方法**，而不是只认 `normalize`：`classification_matrix` 的字段在
-    方法体里直接构造，`trend_stats` 走 `_assemble()`，`topic_facts`
-    走 `_build()`。只盯一个函数名会漏掉一半模块。
-
-    覆盖三种写法：
-
-    - `return {"a": ..., "b": ...}`
-    - `result = {...}; result["c"] = ...; return result`
-    - 字典值里再嵌字典
-    """
     tree = ast.parse(path.read_text(encoding="utf-8"))
     keys: set[str] = set()
     for node in ast.walk(tree):
@@ -72,7 +58,6 @@ def _normalize_keys(path: pathlib.Path) -> set[str]:
                 keys |= _dict_keys(sub.value)
                 if sources := _returned_sources(sub.value):
                     for assign in ast.walk(node):
-                        # `result = {...}` 与 `result: dict[str, Any] = {...}` 都算
                         named = []
                         if isinstance(assign, ast.Assign):
                             named = [t.id for t in assign.targets if isinstance(t, ast.Name)]
@@ -80,7 +65,6 @@ def _normalize_keys(path: pathlib.Path) -> set[str]:
                             named = [assign.target.id]
                         if sources.intersection(named) and assign.value is not None:
                             keys |= _dict_keys(assign.value)
-            # `result["c"] = ...` 这种后补的键
             if isinstance(sub, ast.Assign):
                 for target in sub.targets:
                     if isinstance(target, ast.Subscript) and isinstance(target.slice, ast.Constant):
@@ -98,7 +82,6 @@ def test_every_module_declares_a_shape():
 
     shapes = {name: output_shape(name) for name in modules}
     undeclared = [n for n, s in shapes.items() if s == "undeclared"]
-    # 未声明不是错误，但一个新模块悄悄进来时就该被发现
     assert not undeclared, f"这些模块没有输出字段声明，前端会显示「未声明」: {undeclared}"
 
 
@@ -115,7 +98,6 @@ def test_dynamic_modules_are_not_in_declared_mismatch():
 
 
 def test_declared_fields_come_from_normalize():
-    """声明必须能在模块源码里找到 —— 防止凭名字编字段。"""
     missing_from_source: list[tuple[str, str]] = []
     for name in _OUTPUT_FIELDS:
         if name in _DYNAMIC_OUTPUT_MODULES:

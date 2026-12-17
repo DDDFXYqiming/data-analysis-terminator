@@ -4,23 +4,16 @@ import { aggregateCoverage } from "../aggregateCoverage";
 
 type Row = Record<string, unknown>;
 
-/** 把一个值变成能塞进单元格的东西：对象展开成子列，其余原样 */
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
-/**
- * 从数据里认出「主体表格」。
- *
- * 返回 null 表示认不出来 —— 调用方退回 JSON。
- */
 function detectTable(data: unknown): {
   rows: Row[];
   columns: string[];
   other: [string, unknown][];
 } | null {
   if (!isPlainObject(data)) {
-    // 顶层就是数组：直接用
     if (Array.isArray(data) && data.length > 0 && isPlainObject(data[0])) {
       const rows = data.filter(isPlainObject);
       if (rows.length === 0) return null;
@@ -43,7 +36,6 @@ function detectTable(data: unknown): {
   for (const [k, v] of Object.entries(data)) {
     if (!Array.isArray(v) || v.length === 0) continue;
     const objs = v.filter(isPlainObject);
-    // 至少两列才有表格的意义；单列数组渲染成一列没信息量
     if (objs.length !== v.length) continue;
     if (Object.keys(objs[0]).length < 2) continue;
     if (!best || objs.length > best.length) {
@@ -53,12 +45,10 @@ function detectTable(data: unknown): {
   }
   if (!best) return null;
 
-  // 列：并集（有些行可能缺键），按首次出现顺序
   const cols: string[] = [];
   for (const r of best) {
     for (const k of Object.keys(r)) if (!cols.includes(k)) cols.push(k);
   }
-  // 嵌套对象展开成 `parent.child`
   const expanded: string[] = [];
   for (const c of cols) {
     const sample = best.find((r) => r[c] !== undefined)?.[c];
@@ -73,7 +63,6 @@ function detectTable(data: unknown): {
   return { rows: best, columns: expanded, other };
 }
 
-/** 取单元格的值，支持 `parent.child` */
 function cellValue(row: Row, col: string): unknown {
   const [head, ...rest] = col.split(".");
   let v: unknown = row[head];
@@ -83,12 +72,10 @@ function cellValue(row: Row, col: string): unknown {
   return v;
 }
 
-/** 值的可读形式：数字不加引号，布尔变是否，其余 JSON.stringify */
 function renderValue(v: unknown): React.ReactNode {
   if (v === null) return <span className="trv-null">null</span>;
   if (v === undefined) return <span className="trv-null">—</span>;
   if (typeof v === "number") {
-    // 浮点保留可读精度，但不要 12.300000000000001
     return Number.isInteger(v) ? String(v) : String(Number(v.toFixed(4)));
   }
   if (typeof v === "boolean") return v ? "是" : "否";
@@ -101,7 +88,6 @@ function renderValue(v: unknown): React.ReactNode {
   return JSON.stringify(v);
 }
 
-/** 顶部标量（total / mock / model 这类） */
 function otherSummary(other: [string, unknown][]): [string, React.ReactNode][] {
   return other
     .filter(([, v]) => !Array.isArray(v) || v.length === 0)
@@ -117,12 +103,6 @@ function otherSummary(other: [string, unknown][]): [string, React.ReactNode][] {
     ]);
 }
 
-/**
- * 叙述型指标：`{ id, text }` 这种。
- *
- * `period_summary` 这类模块跑出来的是一段话，不是表。画成表格是一行一列的
- * 巨大文本框，比 JSON 还难读；直接给 JSON 又等于没做。所以单独认出来。
- */
 function detectNarrative(data: unknown): { text: string; extras: [string, unknown][] } | null {
   if (!isPlainObject(data)) return null;
   const textKeys = ["text", "summary", "content", "message"];
@@ -163,7 +143,6 @@ export function TrialResultView({ data }: { data: unknown }) {
     );
   }
 
-  // 认不出形状就只能看 JSON —— 但不是「默认给 JSON」，是「没别的选择」
   if (!detected) {
     return (
       <div className="trial-result">

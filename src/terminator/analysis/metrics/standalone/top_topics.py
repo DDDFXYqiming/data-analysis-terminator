@@ -63,7 +63,6 @@ def topic_meanings(
 
 class Module:
     module = "top_topics"
-    # 在 normalize 里同步调 llm.chat()，不能算进 preview 的串行路径
     REQUIRES_LLM = True
     PARAM_KEYS = ("top_n", "composition_per_topic", "composition_limit", "meaning_prompt")
 

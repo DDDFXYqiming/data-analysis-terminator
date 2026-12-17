@@ -82,7 +82,6 @@ def _known(context: dict[str, Any]) -> list[str]:
 
 
 def _count(es: Any, index: str, query: dict[str, Any]) -> bool:
-    # 同名索引可能已重建，不能让上次报告的命中掩盖本次查询失败。
     reply = es.count(index=index, query=query)
     count = reply.get("count")
     if (reply.get("timed_out") or reply.get("error") or (reply.get("_shards") or {}).get("failed")
@@ -92,7 +91,6 @@ def _count(es: Any, index: str, query: dict[str, Any]) -> bool:
 
 
 def _tag_hit(es: Any, index: str, term: str, tag_fields) -> bool | None:
-    """任一字段命中即可确认；区分全部未命中和部分字段不可查。"""
     complete = True
     for field in tag_fields:
         try:

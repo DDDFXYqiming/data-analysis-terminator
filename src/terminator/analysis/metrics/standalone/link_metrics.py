@@ -114,7 +114,6 @@ class LookupReconcile:
         if not primary or not auxiliary:
             return dict(data,status="missing_source",scope="主表和辅助字典都需要有效版本才能关联",rows=[],auditRows=[],groupRows=[])
         p=settings(definition.params,primary,auxiliary)
-        # Snapshot/field restrictions are enforced before reading a single row.
         query=primary_query(context)
         selected=[name for name in primary.schema if name in query.types]
         if not set(p["left"]+[k for k in [p["amount"]] if k]) <= set(selected):

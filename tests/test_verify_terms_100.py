@@ -1,4 +1,3 @@
-"""校验失败不应冒充通过；保留原文、定位到指标且不泄露下游错误。"""
 from __future__ import annotations
 
 import logging

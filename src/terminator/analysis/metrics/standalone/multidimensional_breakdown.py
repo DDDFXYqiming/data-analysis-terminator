@@ -150,10 +150,6 @@ class Module:
                             "month": month,
                             "time_slot": slot,
                             "count": slot_count,
-                            # 参考分支这里写的是一个乱码键名（`share_in_level1_pct`），
-                            # 值确实是「时段在该品类里的占比」，键名却是坏的 ——
-                            # 下游按 `share_pct` 取会拿到 undefined，表格那一列永远是空。
-                            # 按同一模块其它行、以及本方法 rows 里的同名口径改成 share_pct。
                             "share_pct": _pct(slot_count, count),
                         })
                 province_items.append((province, province_count, province_slots))

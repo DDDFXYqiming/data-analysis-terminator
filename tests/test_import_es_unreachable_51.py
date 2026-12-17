@@ -1,20 +1,3 @@
-"""ES 连不上时不再只说「先启动 ES」（issue #51）。
-
-现象：ES 没启动时导入报「Elasticsearch 连不上，先启动 ES 再导入」——用户不知道
-ES 是什么、装在哪、怎么启动。
-
-查下来 `/api/settings/test-connection?kind=es` 早就存在（设置弹窗里的「测试 ES 连接」），
-但导入弹窗打开时不探活，等到点「开始导入」才 503。
-
-改法（`web/src/components/ImportDataModal.tsx` + App 传 `onOpenSettings`）：
-- 弹窗一打开就 `testConnection("es", {})` 探活；
-- 连不上时弹窗顶部显示 `.import-check-item.blocking` 指引：
-  「数据源（Elasticsearch）连不上，现在导入会失败。」+ 人话解释（它是按字段查询的数据库、
-  档案的统计和报告都从这里取数）+ 检查地址（默认 http://127.0.0.1:9200）/是否启动 + 诊断原文；
-- 指引里带「去设置里检查数据源」按钮，点了关掉导入弹窗并打开设置弹窗；
-- ES 正常时不显示任何东西（不误报）。
-"""
-
 from __future__ import annotations
 
 from pathlib import Path

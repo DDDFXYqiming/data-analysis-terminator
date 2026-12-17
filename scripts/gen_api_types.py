@@ -17,7 +17,7 @@ OUT_PATH = ROOT / "web" / "src" / "api-types.gen.ts"
 def dump_spec() -> dict:
     """把 FastAPI 的 OpenAPI 文档导出来（不需要起服务）。"""
     sys.path.insert(0, str(ROOT / "src"))
-    from terminator.api.app import app  # noqa: PLC0415  —— 需要先插入 sys.path
+    from terminator.api.app import app
 
     return app.openapi()
 

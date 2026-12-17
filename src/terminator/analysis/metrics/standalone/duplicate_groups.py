@@ -23,7 +23,6 @@ logger = get_logger()
 
 class Module:
     module = "duplicate_groups"
-    # 统计始终可预览，两个可选提示词仅在正式运行时生效。
     PARAM_SCHEMA = {
         "content_field": {"type": "string", "desc": "正文匹配字段"},
         "fallback_labels": {"type": "array", "itemType": "string", "desc": "兜底主题"},

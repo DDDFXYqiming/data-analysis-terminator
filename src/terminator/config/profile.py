@@ -58,7 +58,6 @@ def _load_config_file(path: Path) -> dict[str, Any]:
         try:
             return yaml.load(text, Loader=_SAFE_LOADER) or {}
         except yaml.YAMLError:
-            # 保留旧解析器对 libyaml 无法接受的配置的兼容性。
             pass
     return yaml.safe_load(text) or {}
 
@@ -315,8 +314,7 @@ def clear_profile_caches(*, keep_preview_results: bool = False) -> None:
         from terminator.api import preview_cache
 
         preview_cache.clear()
-    except Exception:  # noqa: BLE001
-        # 预览缓存只是优化，清不掉不该让「保存 profile」这件事失败
+    except Exception:
         pass
 
 

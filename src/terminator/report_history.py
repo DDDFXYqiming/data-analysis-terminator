@@ -70,7 +70,6 @@ def _record_owner(directory: Path, profile: str, title: str, mtime: float) -> No
         "formats": formats,
         "files": {},
     }
-    # 由文件系统独占创建，已损坏或正在写入的清单也不可覆盖。
     raw = json.dumps(payload, ensure_ascii=False, indent=1)
     target = manifest_path(directory)
     stream = target.open("x", encoding="utf-8")
@@ -189,7 +188,6 @@ def import_report_dir(
         raise FileExistsError(f"outputs/ 里已经有同名目录: {name}")
 
     base.mkdir(parents=True, exist_ok=True)
-    # 一个进程会处理多个请求，临时目录按请求隔离。
     with TemporaryDirectory(prefix=".import-", dir=base) as tmp:
         staging = Path(tmp) / "report"
         staging.mkdir()
@@ -197,7 +195,6 @@ def import_report_dir(
             shutil.copytree(src / fmt, staging / fmt, symlinks=True, ignore=_check_children)
         if profile:
             _record_owner(staging, profile, title, mtime)
-        # 未认领时，扫描和后续认领都使用源目录时间。
         os.utime(staging, (mtime, mtime))
         result = _publish(staging, target, on_conflict)
     return describe_report_dir(result)

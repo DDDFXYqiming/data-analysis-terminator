@@ -95,7 +95,6 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
     order = order_metric_dependencies(metric_ids, definitions)
     by_id = {m["id"]: m for m in metrics_config}
     validate_links((by_id[mid] for mid in order), by_id)
-    # 可选模型增强（重复主题释义等）在预览中只算统计值，保留下游可用的数值。
     metric_context = runtime.pin({**context, "es": es, "skip_llm": skip_llm})
     requests = [_request(definitions[mid], metric_context) for mid in order]
     portable = {req.definition.id for req in requests if req.analysis is not None}
@@ -136,9 +135,6 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
             responses[req.definition.id] = reply
         emit(on_progress, "query", 1, 1, f"批量查询返回 {len(replies)} 份结果")
 
-    # 模型指标单独计数（规则见 `_llm_usage`：模块声明 + 可选模型增强都算）。
-    # 一个 profile 常常一半时间耗在十来次模型回话上，「第 4/12 个模型指标」
-    # 比「第 63/100 个指标」更能解释为什么慢。
     llm_flags = [
         on_progress is not None and not skip_llm and metric_uses_llm({**req.definition.params, 'module': req.definition.module})
         for req in requests
@@ -146,8 +142,6 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
     llm_total = sum(llm_flags)
     llm_seen = 0
     results = {}
-    # 被跳过的指标 id —— 依赖它们的下游也得跳过，否则会在 `inputs[...]` 上
-    # 抛 KeyError，把整条 preview 拖进「真实分析失败，已降级为 mock」。
     skipped: set[str] = set()
     for position, req in enumerate(requests):
         mid = req.definition.id
@@ -166,8 +160,6 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
             emit(on_progress, "metrics", position + 1, total_metrics,
                  f"第 {position + 1}/{total_metrics} 个指标：{mid}（跳过，依赖 {missing[0]}）")
             continue
-        # 模型指标是最慢的一段（单次几十秒起步）。**执行前**打点，把「在等谁」
-        # 说出来 —— 等回来再报就晚了，用户已经盯着不动的进度条两分钟。
         if llm_flags[position]:
             llm_seen += 1
             model = f"（{model_name}）" if model_name else ""

@@ -1,18 +1,3 @@
-/**
- * 托管 web/dist 的生产静态服务器。
- *
- * 为什么不用 `vite preview`：它自己的文档写明「只用于本地预览，不是生产服务器」，
- * 端口、缓存、chunk 分发都偏开发。这边要的是你在生产构建上体验，
- * 所以这里只做生产该做的事：
- *   1. /assets/* 带内容 hash → 强缓存一年；index.html 不缓存
- *   2. /api 反代到 FastAPI 薄壳（127.0.0.1:8010）
- *
- * 传输层不预压缩：本机 localhost 走的是回环，gzip 省的带宽在这里是 0。
- * 若存在 assets 旁边的 .gz/.br（例如以后接了 compression 插件），会自动优先使用。
- *
- * 跑法：node scripts/serve_dist.mjs [--port 5180] [--api http://127.0.0.1:8010]
- */
-
 import { createServer } from "node:http";
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { extname, join, normalize, resolve } from "node:path";
@@ -58,7 +43,6 @@ function pickEncoding(req, file) {
 const server = createServer((req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
 
-  // ---- /api 反代到 FastAPI ----
   if (url.pathname.startsWith("/api/")) {
     const upstream = httpRequest(
       {
@@ -81,7 +65,6 @@ const server = createServer((req, res) => {
     return;
   }
 
-  // ---- 静态文件 ----
   const safe = normalize(url.pathname).replace(/^(\.\.[/\\])+/, "");
   let file = join(DIST, safe);
   let isFile = false;
@@ -92,7 +75,6 @@ const server = createServer((req, res) => {
   }
 
   if (url.pathname === "/" || !isFile) {
-    // SPA 单页：非资源路径一律回 index.html
     if (url.pathname.includes(".")) {
       res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
       res.end("Not Found");
@@ -107,7 +89,6 @@ const server = createServer((req, res) => {
   const isHashedAsset = url.pathname.startsWith("/assets/");
   const headers = {
     "content-type": MIME[ext] || "application/octet-stream",
-    // 带内容 hash 的产物可以长缓存；入口文件必须每次回源
     "cache-control": isHashedAsset ? "public, max-age=31536000, immutable" : "no-cache",
     vary: "accept-encoding",
   };

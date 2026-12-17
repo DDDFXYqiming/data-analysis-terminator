@@ -114,7 +114,6 @@ def test_acknowledged_user_stop_is_not_a_transport_error(caplog):
     trace.begin_chat(mode="edit", selection="block", trial="none",
                      requested_model="fixture/not-a-real-model", thinking="default", streaming=True)
     trace.mark_cancelled("user_stop")
-    # If the browser also closes its socket before the terminal frame, retain the cause.
     trace.mark_cancelled()
     trace.finish()
     summary = next(line for line in caplog.messages if "request id=" in line)

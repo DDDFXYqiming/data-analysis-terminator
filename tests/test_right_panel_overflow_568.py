@@ -1,10 +1,3 @@
-"""右栏标签栏溢出（issue #568）的合同。
-
-关闭按钮是唯一关闭入口，物理上不许被挤出可视区：
-- 标签区（.right-panel-tabs）可横向滚动、可压缩（flex: 0 1 auto, min-width: 0）；
-- 操作区（.right-panel-actions，含 ×）固定不缩（flex: 0 0 auto）。
-"""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -43,7 +36,6 @@ def test_actions_never_shrink():
 
 
 def test_tabs_compacted():
-    """间距收紧给关闭按钮让位。"""
     src = _read()
     tab = _block(src, ".right-panel-tab")
     assert "padding: 0 7px" in tab

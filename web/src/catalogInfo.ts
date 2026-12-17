@@ -1,7 +1,5 @@
-
 import type { ModuleSchema } from "./types";
 
-/** 能绑定的展示形式。一个模块可以同时适合多种（分布类既可画表也可画柱）。 */
 export type DisplayForm = "scalar" | "table" | "chart" | "text";
 
 export const DISPLAY_LABELS: Record<DisplayForm, string> = {
@@ -13,7 +11,6 @@ export const DISPLAY_LABELS: Record<DisplayForm, string> = {
 
 export const DISPLAY_ORDER: DisplayForm[] = ["scalar", "table", "chart", "text"];
 
-/** 分析用途。顺序即默认分组顺序。 */
 export type Purpose = "trend" | "distribution" | "cross" | "anomaly" | "narrative" | "other";
 
 export const PURPOSE_LABELS: Record<Purpose, string> = {
@@ -34,7 +31,6 @@ export const PURPOSE_ORDER: Purpose[] = [
   "other",
 ];
 
-/** 一句人话说明「这组能干什么」，避免只给一个分类名词 */
 export const PURPOSE_HINTS: Record<Purpose, string> = {
   trend: "按月/区间看变化，或两个时段对比",
   distribution: "数总量、看各类占比、找排行",
@@ -44,14 +40,6 @@ export const PURPOSE_HINTS: Record<Purpose, string> = {
   other: "其他统计与检查工具",
 };
 
-/**
- * 序列类键名：这些字段一出现，就说明模块能画趋势或柱状。
- *
- * 键名必须与后端 `_OUTPUT_FIELDS` 的声明一致 —— 那份表现在有测试
- * （`tests/test_module_output_fields.py`）用 AST 从源码取键来卡，
- * 两边对不上会立刻发现。原本这里多了一个 `high_share_items`，
- * 源码里并不存在（`terms_distribution` 返回的是数值 `high_share`）。
- */
 const SERIES_KEYS = new Set([
   "points",
   "buckets",
@@ -70,7 +58,6 @@ const SERIES_KEYS = new Set([
   "by_problem",
 ]);
 
-/** 标量类键名：单个数字，适合「数值」展示 */
 const SCALAR_KEYS = new Set([
   "total",
   "doc_count",
@@ -93,7 +80,6 @@ const SCALAR_KEYS = new Set([
   "count",
 ]);
 
-/** 文本类键名：需要模型或直接产出一段话 */
 const TEXT_KEYS = new Set([
   "text",
   "summary",
@@ -111,13 +97,6 @@ const TEXT_KEYS = new Set([
   "root_causes",
 ]);
 
-/**
- * 文本字段的命名规律：`*_text`（`hotspot_text` / `region_text` /
- * `data_source_text`）和 `by_problem`（治理建议逐问题给结论）。
- *
- * 单独留一条正则，是因为这类字段每个模块名字都不一样，
- * 列进集合里会漏；而规律本身是稳定的（代码里都是给报告正文用的句子）。
- */
 function isTextField(field: string) {
   return TEXT_KEYS.has(field) || field.endsWith("_text") || field === "by_problem";
 }
@@ -126,20 +105,11 @@ export type ModuleInfo = {
   schema: ModuleSchema;
   purpose: Purpose;
   forms: DisplayForm[];
-  /** 输出随参数命名，形状不唯一 —— 展示形式标「随参数变化」 */
   dynamic: boolean;
-  /** 没声明输出字段 */
   undeclared: boolean;
   needsUpstream: string[];
 };
 
-/**
- * 从真实输出字段推展示形式。
- *
- * `dynamic` 不猜：键名来自参数，静态给任何结论都会错。
- * `undeclared`（清单里没登记）也不猜 —— 显示「未声明」，
- * 而不是当作「没有输出」，更不是按模块名联想。
- */
 export function inferForms(schema: ModuleSchema): DisplayForm[] {
   const shape = schema.output_shape;
   if (shape === "dynamic") return [];
@@ -155,23 +125,10 @@ export function inferForms(schema: ModuleSchema): DisplayForm[] {
     if (SCALAR_KEYS.has(field)) forms.add("scalar");
     if (isTextField(field)) forms.add("text");
   }
-  // 有 items/points 这类数组但没有任何标量时，表格仍然成立（逐行看值）
   if (!forms.size && fields.length) forms.add("table");
   return DISPLAY_ORDER.filter((f) => forms.has(f));
 }
 
-/**
- * 用途归类。
- *
- * 判定顺序是有意的：**先看「这个模块要不要别人喂结果」，再看输出形状**。
- *
- * 因为 `topic_assessment` 这类模块的输出是逐问题的结论表
- * （`by_problem`），形状上像表格，但它存在的意义是「拿 facts 生成治理建议」——
- * 归进内容归纳才对得上使用者「我想找能写结论的模块」的诉求。
- *
- * 每个分支都能指着一条事实说清：需要模型 / 有上游 / 输出里有时间序列 /
- * 输出里有嵌套映射 / 输出里有计数。没有「名字像」这种判据。
- */
 export function inferPurpose(schema: ModuleSchema, forms: DisplayForm[]): Purpose {
   const name = schema.name;
   const fields = schema.output_fields ?? [];
@@ -179,33 +136,26 @@ export function inferPurpose(schema: ModuleSchema, forms: DisplayForm[]): Purpos
   if (["cohort_retention", "period_decomposition", "subcategory_series", "region_month"].includes(name)) return "trend";
   if (["direct_standardization", "pairwise_correlation", "multidimensional_breakdown"].includes(name)) return "cross";
 
-  // 依赖别的指标产出（facts / assessment）→ 归纳类：它的活是把上游结果写成结论
   if (upstream.length > 0) return "narrative";
 
-  // 需要模型产出文字 → 内容归纳
   if (schema.requires_llm && (forms.includes("text") || /facts|summary|root_causes/.test(name))) {
     return "narrative";
   }
 
-  // 产出整段正文（overall_text / hotspot_text / region_text）但本身不调模型
   if (forms.includes("text") && !forms.includes("chart") && name !== "sample_records") {
     return "narrative";
   }
 
-  // 趋势：时间序列输出
   if (fields.includes("points") || /histogram|trend|monthly_comparison|date_range/.test(name)) {
     return "trend";
   }
 
-  // 交叉：嵌套/映射，或「按两个维度摆开」
   if (fields.includes("mapping") || /nested|cross|top_hits_by_term|matrix/.test(name)) {
     return "cross";
   }
 
-  // 对比类：历史对历史、这个月对上个月 —— 输出是两组行
   if (/history_compare|comparison/.test(name)) return "trend";
 
-  // 异常 / 重复：名字与输出都围绕「找问题」
   if (
     /anomal|duplicate|low_volume|over24|warning|quality|gap|board|issue/.test(name) ||
     (forms.length === 0 && /anomal|duplicate|warning/.test(name))
@@ -213,7 +163,6 @@ export function inferPurpose(schema: ModuleSchema, forms: DisplayForm[]): Purpos
     return "anomaly";
   }
 
-  // 分布/总量
   if (
     fields.includes("items") ||
     fields.includes("total") ||
@@ -240,13 +189,6 @@ export function buildInfo(schema: ModuleSchema): ModuleInfo {
   };
 }
 
-/**
- * 一份 profile 里，模块依赖的「实际引用」。
- *
- * 后端的 `upstream_inputs` 说的是模块模板要什么；这里算的是**这份档案**
- * 真的把哪个指标接到了哪个上游键上（`inputs: {facts: lib_theme_facts}`）。
- * 两者要分开显示：模板要 facts，但当前档案可能一个都没接 —— 那就缺输入。
- */
 export function actualInputs(definitions: Record<string, Record<string, unknown>>) {
   type Instance = { id: string; dependsOn: { slot: string; metric: string }[] };
   const byModule = new Map<string, Instance[]>();
@@ -268,7 +210,6 @@ export function actualInputs(definitions: Record<string, Record<string, unknown>
   return byModule;
 }
 
-/** 谁在用某个指标（反查下游），用于卡片上的「下游谁在用」 */
 export function downstreamOf(metricId: string, definitions: Record<string, Record<string, unknown>>) {
   const out: string[] = [];
   for (const [id, def] of Object.entries(definitions)) {
@@ -279,10 +220,6 @@ export function downstreamOf(metricId: string, definitions: Record<string, Recor
   return out;
 }
 
-/**
- * 用途的补充说明。后端只有技术名与参数，没有中文用途名 ——
- * 一份人工维护的中文名表放在这里，未收录的回退到技术名（而不是编一个）。
- */
 export const PURPOSE_ALIASES: Record<string, string> = {
   cohort_retention: "分群留存分析",
   direct_standardization: "按统一权重比较各组",
@@ -382,10 +319,6 @@ export function aliasOf(name: string) {
   return PURPOSE_ALIASES[name] || "";
 }
 
-/**
- * 中文用途搜索词：把「按月趋势」这类说法映射到模块。
- * 只收录**能由输出形状证实**的说法，不为了好搜而编。
- */
 export const SEARCH_SYNONYMS: { match: RegExp; names: string[] }[] = [
   { match: /按月|月度|趋势|时间序列|走势/, names: ["date_histogram", "date_histogram_nested", "monthly_comparison", "trend_stats"] },
   { match: /分布|占比|分组|排行|排名/, names: ["terms_distribution", "classified_distribution", "emotion_dist", "terms_nested"] },

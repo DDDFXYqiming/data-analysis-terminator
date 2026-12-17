@@ -27,7 +27,6 @@ const FORMAT_LABEL: Record<string, string> = {
   ledger: "台账 XLSX",
 };
 
-/** #180：克制的文件类型图标（antd 线性图标，16px），辅助辨认文件名即可，不喧宾夺主。 */
 function historyFileIcon(kind: string, name: string) {
   const ext = name.toLowerCase().split(".").pop() || "";
   if (kind === "ledger" || ext === "xlsx" || ext === "xls") return <FileExcelOutlined />;
@@ -42,14 +41,6 @@ function formatSize(n: number): string {
   return `${(n / 1024).toFixed(1)} KB`;
 }
 
-/**
- * 从 `ApiError` 里取出后端给的 `detail`。
- *
- * `jsonFetch` 抛出来的是 `` `${status} ${statusText} ${原始body}` `` ——
- * 用来排查够了，但直接显示给用户会是一行
- * `409 Conflict {"detail":"outputs/ 里已经有同名目录: …"}`。
- * 这里只挑出那句人能读的；解析不出来就退回原消息。
- */
 function humanError(e: unknown): string {
   const raw = String((e as any)?.message ?? e);
   const start = raw.indexOf('{"detail"');
@@ -60,7 +51,6 @@ function humanError(e: unknown): string {
       if (typeof detail === "string" && detail) return detail;
       if (Array.isArray(detail) && detail[0]?.msg) return String(detail[0].msg);
     } catch {
-      /* 不是完整 JSON（被截断了），走下面的兜底 */
     }
   }
   return raw;
@@ -77,13 +67,10 @@ export function HistoryReports({ profile, onContinue }: { profile?: string; onCo
   const [continuationError, setContinuationError] = useState<{name: string; message: string}>();
   const [openName, setOpenName] = useState<string | null>(null);
   const [onlyMine, setOnlyMine] = useState(false);
-  /** 正在给哪一份补归属（null = 没在补） */
   const [adopting, setAdopting] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [profileOptions, setProfileOptions] = useState<string[]>([]);
 
-  // 可选的归属只能来自**真实存在的 profile** —— 写一个不存在的名字，
-  // 下次按 profile 筛选会看到「属于某个不存在的配置」的报告。
   useEffect(() => {
     fetchProfiles()
       .then((d) => setProfileOptions(d.profiles.map((p) => p.name)))
@@ -125,7 +112,6 @@ export function HistoryReports({ profile, onContinue }: { profile?: string; onCo
 
   const shown = useMemo(() => {
     const list = entries ?? [];
-    // 不勾选时全部显示（含归属未知的）；勾选时只留当前 profile 的
     if (!onlyMine || !profile) return list;
     return list.filter((e) => e.profile === profile);
   }, [entries, onlyMine, profile]);
@@ -315,7 +301,6 @@ function ImportForm({
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
-  // #48：别让用户对着「服务器绝对路径」发呆 —— 先把 import/ 下能导的目录列出来直接选。
   useEffect(() => {
     let alive = true;
     fetchHistoryImportCandidates()
@@ -386,7 +371,6 @@ function ImportForm({
             className="history-import-input"
             value={source}
             onChange={(e) => setSource(e.target.value)}
-            /* 用表达式而不是字符串字面量：`` 在 JSX 属性里会被当成回车 */
             placeholder={"例如 D:\归档\report_20261126_143107"}
           />
         </label>
@@ -453,13 +437,6 @@ function ImportForm({
   );
 }
 
-/**
- * 给一份归属未知的产物选 profile。
- *
- * **不预选任何值**。默认选中的那一项会被顺手点掉，而这里点错的后果是
- * 「这份报告属于别人」—— 用户之后按 profile 筛选就会把它当成自己的。
- * 宁可多点一下，也不默认。
- */
 function AdoptForm({
   name,
   profiles,
@@ -483,7 +460,6 @@ function AdoptForm({
         onDone();
       })
       .catch((e: any) => {
-        // 409 是设计的一部分（已有归属不能改），不是意外
         message.error(humanError(e));
         setBusy(false);
       });
@@ -542,7 +518,6 @@ function HistoryFileList({ name }: { name: string }) {
 
   return (
     <div className="history-files">
-      {/* #180：共用列轨道 —— 文件/大小/操作各占固定列，名字再长也不推走操作列。 */}
       <div className="history-file-row history-file-head" aria-hidden="true">
         <span className="history-file-col-name">文件</span>
         <span className="history-file-col-size">大小</span>
@@ -607,16 +582,6 @@ function HistoryFileList({ name }: { name: string }) {
   );
 }
 
-/**
- * 预览一个历史文件。
- *
- * HTML 走 `fetch` + `srcDoc`（和「产物预览」里 `HtmlArtifact` 同一做法）：
- * 下载端点默认是 `attachment`，直接把 URL 给 iframe 会是空白框 ——
- * 接口 200、文件几十 KB 都看不出来，只有框里真的出现标题和表格才知道成了。
- *
- * Markdown 拉文本按等宽显示。历史产物没有对应的渲染器配置，
- * 硬套渲染反而会显示成和成品不一样的样子。
- */
 function HistoryPreview({
   name,
   rel,

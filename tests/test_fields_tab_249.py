@@ -16,7 +16,6 @@ from terminator.api.fields_io import (
 
 
 def _make_profile(root: Path, name: str = "probe") -> Path:
-    """造一份最小可读的档案（data/metrics/report 三件套必须齐）。"""
     target = root / name
     target.mkdir(parents=True)
     (target / "data.json").write_text(
@@ -50,7 +49,6 @@ class TestNormalizeFields:
             normalize_fields([{"name": "  ", "type": "string"}])
 
     def test_rejects_duplicate_after_strip(self) -> None:
-        """最容易发生的一种：复制粘贴带尾随空格。"""
         with pytest.raises(ValueError, match="第 2 行与第 1 行字段名重复"):
             normalize_fields([{"name": "a", "type": "string"}, {"name": " a ", "type": "string"}])
 
@@ -84,7 +82,6 @@ class TestNormalizeFields:
 
 class TestSemanticFields:
     def test_lists_field_types_not_required_fields(self) -> None:
-        """清单以 field_types 为准 —— required_fields 只标必填。"""
         data = {
             "required_fields": ["月份"],
             "field_types": {"月份": "datetime", "借阅量": "number", "分馆": "string"},
@@ -101,17 +98,14 @@ class TestSemanticFields:
         assert roles["月份"] == "dimension"
 
     def test_declared_calculate_wins_over_type(self) -> None:
-        """显式声明优先：文本列被标成 calculate 时算度量。"""
         data = {"field_types": {"编号": "string"}, "field_roles": {"编号": "calculate"}}
         assert semantic_fields(data)[0]["role"] == "measure"
 
     def test_alias_survives(self) -> None:
-        """alias 必须出现在结果里 —— 少了它前端保存后会把整列刷空。"""
         data = {"field_types": {"借阅量": "number"}, "field_aliases": {"借阅量": "借书册数"}}
         assert semantic_fields(data)[0]["alias"] == "借书册数"
 
     def test_no_field_types_is_empty_not_error(self) -> None:
-        """空白档案是合法状态，不该抛异常。"""
         assert semantic_fields({}) == []
 
 
@@ -129,7 +123,6 @@ class TestApplyFieldsPreservesOtherKeys:
         out = _apply_fields(data, fields)
         assert out["adapter"] == "field_pool"
         assert out["es_index"] == "x_index"
-        # group_field 是别的键，同样不该被碰
         assert out["group_field"] == "a"
 
     def test_order_follows_input(self) -> None:
@@ -140,7 +133,6 @@ class TestApplyFieldsPreservesOtherKeys:
         assert list(_apply_fields(data, fields)["field_types"]) == ["z", "a", "m"]
 
     def test_alias_map_dropped_when_none_given(self) -> None:
-        """一个别名都没配时不留「自己映射到自己」的空表。"""
         data = {"field_types": {"a": "string"}, "field_aliases": {"a": "a"}}
         out = _apply_fields(data, normalize_fields([{"name": "a", "type": "string"}]))
         assert "field_aliases" not in out
@@ -148,7 +140,6 @@ class TestApplyFieldsPreservesOtherKeys:
 
 class TestWriteFields:
     def test_writes_only_data(self, tmp_path: Path) -> None:
-        """其它 part 的文件字节不变。"""
         target = _make_profile(tmp_path)
         before = {p.name: p.read_bytes() for p in target.iterdir() if p.name != "data.json"}
 
@@ -158,7 +149,6 @@ class TestWriteFields:
         assert before == after, "只该写 data.json"
 
     def test_roundtrip_includes_alias(self, tmp_path: Path) -> None:
-        """保存的返回值里必须带 alias —— 前端拿它重建草稿。"""
         target = _make_profile(tmp_path)
         result = write_fields(
             target,
@@ -167,7 +157,6 @@ class TestWriteFields:
         assert result["fields"][0]["alias"] == "借书册数"
 
     def test_saved_file_is_readable_again(self, tmp_path: Path) -> None:
-        """落盘后重新读，顺序与定义一致。"""
         target = _make_profile(tmp_path)
         write_fields(
             target,
@@ -203,7 +192,6 @@ class TestWriteFields:
             with pytest.raises(FieldsConflict):
                 write_fields(target, [{"name": "a", "type": "string"}])
 
-        # 别人的内容没被覆盖
         assert "hijacked" in data.read_text(encoding="utf-8")
 
     def test_missing_data_part_is_clear_error(self, tmp_path: Path) -> None:

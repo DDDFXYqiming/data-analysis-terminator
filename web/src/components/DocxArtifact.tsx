@@ -3,12 +3,6 @@ import { Alert, Button, Spin, Tooltip } from "antd";
 import { QuestionCircleOutlined } from "@ant-design/icons";
 import { artifactUrl } from "../api";
 
-/**
- * DOCX 成品：本地懒加载 docx-preview，把 Word 文件按自身版式渲染出来。
- *
- * 浏览器没有 Word 的分页引擎，字体和纸张也未必一致，所以这里只做近似预览；
- * 分页差异在界面上明说，最终以 Word 打开为准。
- */
 export default function DocxArtifact({
   jobId,
   name,
@@ -64,11 +58,6 @@ export default function DocxArtifact({
       setPages([]);
       setErr(null);
       el.innerHTML = "";
-      /*
-       * 每次渲染放进自己的 mount，而不是直接写 body。
-       * 快速切文件时旧的一次 renderAsync 可能还没结束，它会写进已经被
-       * 摘掉的节点，不会把新文件盖回旧内容。
-       */
       mount = document.createElement("div");
       mount.className = "artifact-docx-mount";
       el.appendChild(mount);
@@ -88,7 +77,6 @@ export default function DocxArtifact({
           breakPages: true,
           ignoreLastRenderedPageBreak: true,
           useBase64URL: true,
-          // altChunk 允许把原始 HTML 塞进文档，预览不执行它
           renderAltChunks: false,
         });
         if (alive) setPages(Array.from(target.querySelectorAll<HTMLElement>("section.artifact-docx-page")));

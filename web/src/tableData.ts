@@ -72,7 +72,6 @@ export function tableData({ data, config }: Block) {
     || ["items", "rows"].find((key) => rowOptions.includes(key))
     || rowOptions[0]
     || "items";
-  // 数组取不到时，退回到「整份 data 就是一行」这条（见 singleRow 的说明）。
   const filtered = "row_filter" in config;
   const matches = filtered && !config.nested ? rowFilter(config.row_filter) : null;
   const source = filtered && data && rowsKey.includes(".")

@@ -29,37 +29,28 @@ import { sparkColumn, type Sparkline } from "../tableSparklines";
 import { mappingLabels, rowLabelFor, tableColumnName } from "../ledgerLabels";
 import type { Block } from "../types";
 
-/** profile 里一条指标定义，只取前端展示要用的几个字段 */
 export interface MetricOption extends MetricLike {
   module?: string;
 }
 
 interface Props {
-  /** 右栏可切换的内容 —— 由 App 统一定义，两种内容共用同一组标签 */
   rightTabs?: import("./RightPanel").RightPanelTab[];
   rightActiveTab?: string;
   onRightTabChange?: (key: string) => void;
   block: Block | null;
-  /** 当前 profile 的指标清单，用于「指标」下拉 */
   metrics: MetricOption[];
-  /** 字段池（含中文别名）：指标下拉用它把 `field` 显示成中文名（#25） */
   fieldDefs?: { name: string; alias?: string }[];
   onUpdate: (patch: Record<string, unknown>) => void;
   onDelete: () => void;
-  /** 只关闭属性栏，不碰块本身。 */
   onClose: () => void;
   onPreviewMetric: () => void;
   trialBusy: boolean;
   groupEditor?: React.ReactNode;
   theme?: { primary_color?: string };
-  /** #20：没选中块时，直接列出本节可以点的块，点一下就选中 */
   sectionBlocks?: { label: string; sample?: boolean }[];
   onSelectBlock?: (index: number) => void;
-  /** #21：本会话里还没保存的改动步数（顶部显示「待保存 N 处」） */
   unsavedCount?: number;
-  /** #181：当前块在本节里的序号（1-based）——没有标题时用它区分同类块 */
   blockIndex?: number;
-  /** #181：当前块的中文类型名（表格/图表/摘要/文字…） */
   blockTypeName?: string;
 }
 
@@ -73,10 +64,8 @@ function Group({
 }: {
   title: string;
   icon?: React.ReactNode;
-  /** 这一组「是干什么的」。给了就挂在标题旁的问号里，不铺在组内占一行。 */
   hint?: React.ReactNode;
   children: React.ReactNode;
-  /** #21：常改组不折叠；其余组默认收起，点标题展开 */
   collapsible?: boolean;
   defaultOpen?: boolean;
 }) {
@@ -117,9 +106,7 @@ function Field({
   children,
 }: {
   label: string;
-  /** 这个控件的行为细节（排序规则、取值含义…）。给了就挂问号，不铺一行说明。 */
   hint?: React.ReactNode;
-  /** #22：必填字段在标签上打个星号 —— 之前「指标」可以空着，用户以为不填也行 */
   required?: boolean;
   children: React.ReactNode;
 }) {
@@ -165,7 +152,6 @@ export default function Inspector({
       <RightPanel
         tabs={rightTabs}
         activeTab={rightActiveTab}
-        /* #81（第三次）：没选中块 → 属性面板里没有内容，激活态不给「有选中内容」的强调 */
         mutedActive
         onTabChange={onRightTabChange}
         onClose={onClose}
@@ -174,7 +160,6 @@ export default function Inspector({
           <p>还没选中内容块。</p>
           {list.length > 0 && onSelectBlock ? (
             <>
-              {/* #20：别只说「没选中」—— 把本节可点的块直接摆出来 */}
               <p className="ins-no-block-hint">在画布上点一个块，或直接点下面任意一个：</p>
               <ul className="ins-no-block-list">
                 {list.map((b, i) => (
@@ -206,7 +191,6 @@ export default function Inspector({
   const isKpi = block.type === "kpi";
   const isCatalog = block.type === "catalog";
   const shapeAvailability = isChart ? chartAvailability(block) : null;
-  /** #25：指标下拉里把 `field` 显示成字段中文名（档案没写别名就退回字段名） */
   const aliasOfField = fieldAliasMap(fieldDefs);
 
   const table = isTable ? tableData(block) : null;
@@ -371,7 +355,6 @@ export default function Inspector({
     });
   };
 
-  /** catalog 条目编辑 */
   const updateItems = (items: any[]) => onUpdate({ items });
   const updateItem = (i: number, patch: Record<string, unknown>) => {
     const next = [...(cfg.items ?? [])];
@@ -387,7 +370,6 @@ export default function Inspector({
       onClose={onClose}
       footer={
         <>
-          {/* #86：试跑是次级操作，不能比顶部「运行报告」更醒目 —— 改 ghost 不用 primary */}
           <Button
             size="small"
             icon={<PlayCircleOutlined />}
@@ -397,7 +379,6 @@ export default function Inspector({
           >
             试跑当前指标
           </Button>
-          {/* #27：删除从面板头部（紧挨关闭 ×）挪到底部，离 × 远一点，避免手滑 */}
           <Button
             type="text"
             size="small"
@@ -414,8 +395,6 @@ export default function Inspector({
     >
         <div className="ins-block-info">
           {isChart ? <RiseOutlined /> : <SettingOutlined />}
-          {/* #181：用中文类型 + 当前标题定位这个块；没有标题就用「本节第 N 块」区分同类。
-              技术类型（summary/table…）不再占标题，挪到「显示」组里一行详情。 */}
           <span className="ins-block-kind">{blockTypeName || (isChart ? "图表" : isTable ? "表格" : isCatalog ? "条目" : "内容块")}</span>
           {String(cfg.title ?? "").trim() ? (
             <span className="ins-block-title" title={String(cfg.title ?? "")}>{String(cfg.title ?? "").trim()}</span>
@@ -424,19 +403,13 @@ export default function Inspector({
               第 {blockIndex ?? 1} 块
             </span>
           )}
-          {/* #21：改一下就生效，用户不知道存没存 —— 顶部直接给待保存处数 */}
           {unsavedCount > 0 && (
             <span className="ins-unsaved" role="status">待保存 {unsavedCount} 处</span>
           )}
         </div>
         <Group title="数据源">
           <Field label="指标" required={block.type !== "text" && block.type !== "catalog"}>
-            {/*
-              有清单时给下拉，清单为空时必须退回可编辑输入框 ——
-              否则 profile 里没有 metrics 的时候连手填都做不到，块就彻底绑不上指标。
-            */}
             {metrics.length > 0 ? (
-              /* #25：不再拼 `id · module`，改为中文名 + tooltip 里的 id/模块名 */
               <Select
                 size="small"
                 value={block.metric || undefined}
@@ -458,8 +431,6 @@ export default function Inspector({
                 onChange={(e) => onUpdate({ metric: e.target.value })}
               />
             )}
-            {/* #22：指标空着时直接把后果说出来，而不是让块在画布上默默空着。
-                text / catalog 本来就不需要指标（文字块靠正文），不报这条。 */}
             {block.type !== "text" && block.type !== "catalog" && !String(block.metric ?? "").trim() && (
               <div className="ins-required-hint">还没选指标，这个块现在是空的。</div>
             )}
@@ -477,7 +448,6 @@ export default function Inspector({
                   size="small"
                   aria-label="数据行"
                   value={isTable && !rowOptions.includes(rowsKey) ? undefined : rowsKey}
-                  /* #23：原占位符「找不到 xxx，请选择数据行」读起来像报错，用户以为自己弄坏了 */
                   placeholder={`当前数据里没有 ${rowsKey}，换一组`}
                   options={rowOptions.map((value) => ({
                     value, label: isChart ? rowLabelFor(value) : block.data?.pivotSeries
@@ -508,8 +478,6 @@ export default function Inspector({
               )}
             </Field>
           )}
-          {/* 常驻提示：当前配置里就已经对不上的映射（不是切换时才出现）。
-              换行集算一次、之后一直看得见，用户随时知道哪条序列是空的。 */}
           {Boolean(invalidKeys.length > 0 || invalidLabel) && (
             <div className="ins-mapping-warning">
               <span aria-hidden="true">⚠</span>
@@ -705,7 +673,6 @@ export default function Inspector({
                   </Field>
                 </>}
               </> : <>
-              {/* #24：标签选文字、数值选数字 —— 数值列不能再当标签（禁用），选项旁说清 */}
               <div className="ins-hint">
                 标签字段选文字字段，数值字段选数字字段（可多选，图上每条线/每根柱一个数值）。
               </div>
@@ -747,11 +714,6 @@ export default function Inspector({
                     placeholder={numericOptions.length ? "选数值字段（可多选）" : "这组数据没有数值字段"}
                     showSearch={{ optionFilterProp: "search" }}
                     onChange={(v: string[]) => {
-                      /*
-                       * 只选一个时存回字符串，不是单元素数组。
-                       * 配置里一条序列还是多条，肉眼要能看出来；老档案里全是
-                       * 字符串，一旦写成 ["count"] 整份 YAML 都会变样。
-                       */
                       const next = (v ?? []).filter(Boolean);
                       onUpdate({ value: next.length === 1 ? next[0] : next });
                     }}
@@ -1240,7 +1202,6 @@ export default function Inspector({
             defaultOpen={false}
             icon={<DownOutlined style={{ fontSize: 9 }} />}
           >
-            {/* 条目是「名称 + 说明」两张卡片，直接给输入框改。 */}
             {(cfg.items ?? []).length === 0 ? (
               <div className="ins-hint">（无条目）</div>
             ) : (

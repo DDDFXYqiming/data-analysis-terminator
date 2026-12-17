@@ -48,13 +48,6 @@ const NUM_KEYS = new Set([
   "IMPORT_BATCH_SIZE",
 ]);
 
-/**
- * #56：设置项的中文名 + 一句「填什么」+ 是否高级项。
- *
- * 标签不再直接裸露环境变量名（ES_URL、LLM_PROTOCOL 这种），
- * 而是中文名为主、原变量名缩成旁边的小字，让不懂开发的人也能看懂。
- * advanced=true 的项默认折叠，点开才显示。
- */
 const FIELD_META: Record<string, { label: string; hint: string; advanced?: boolean }> = {
   ES_URL: { label: "数据源地址", hint: "Elasticsearch 的地址，如 http://127.0.0.1:9200" },
   ES_INDEX: { label: "默认索引", hint: "数据所在的索引名，如 sample_orders" },
@@ -93,7 +86,6 @@ export default function SettingsForm({modelOnly = false}: {modelOnly?: boolean})
   const [draft, setDraft] = useState<Record<string, FieldVal>>({});
   const [testing, setTesting] = useState<"" | ConnectionTestResult["kind"]>("");
   const [testResult, setTestResult] = useState<ConnectionTestResult | null>(null);
-  // #56：高级项默认折叠，按组记录是否展开
   const [advancedOpen, setAdvancedOpen] = useState<Record<string, boolean>>({});
 
   const testVersion = useRef(0);
@@ -119,7 +111,6 @@ export default function SettingsForm({modelOnly = false}: {modelOnly?: boolean})
       setPayload(data);
       const init: Record<string, FieldVal> = {};
       for (const [k, v] of Object.entries(data.settings)) {
-        // masked 项不预填：显示空，代表「保持原值不变」
         init[k] = v.masked ? "" : v.value ?? "";
       }
       setDraft(init);
@@ -140,7 +131,6 @@ export default function SettingsForm({modelOnly = false}: {modelOnly?: boolean})
     const out: string[] = [];
     for (const [k, v] of Object.entries(payload.settings)) {
       if (v.masked) {
-        // 敏感项：只有用户真的输入了才算改动
         if (String(draft[k] ?? "").length > 0) out.push(k);
       } else {
         if (String(draft[k] ?? "") !== String(v.value ?? "")) out.push(k);
@@ -185,7 +175,6 @@ export default function SettingsForm({modelOnly = false}: {modelOnly?: boolean})
       const settings: Record<string, unknown> = {};
       for (const k of dirtyKeys) {
         const raw = draft[k];
-        // 敏感项留空 = 不修改，绝不回传空串把密钥清掉
         if (payload.settings[k]?.masked && String(raw ?? "").length === 0) continue;
         settings[k] = BOOL_KEYS.has(k) ? asBool(raw) : raw;
       }
@@ -310,7 +299,6 @@ export default function SettingsForm({modelOnly = false}: {modelOnly?: boolean})
             />
           )}
           {validation[k] && <div className="settings-inline-error" id={`setting-error-${k}`} role="alert">{validation[k]}</div>}
-          {/* #57：敏感项「已配置，留空不改」常驻显示，不只藏在占位符和「?」里 */}
           {meta.masked && (meta.filled || inheritedKey) && (
             <div className="settings-masked-note">{inheritedKey ? "已从运行环境读取，留空不改" : "已配置，留空不改"}</div>
           )}
@@ -347,8 +335,6 @@ export default function SettingsForm({modelOnly = false}: {modelOnly?: boolean})
         return (
         <div className="settings-group" key={g.key}>
           <div className="settings-group-label">{g.label}</div>
-          {/* #65：.env 可以是空的（靠进程环境变量提供），输入框全空会被误以为没配。
-              把当前进程真正在用的值摆出来。 */}
           {g.key === "es" && payload.effective && (() => {
             const eff = payload.effective as Record<string, unknown>;
             const url = String(eff.ES_URL ?? "").trim();
@@ -378,7 +364,6 @@ export default function SettingsForm({modelOnly = false}: {modelOnly?: boolean})
           {basic.map(renderRow)}
           {advancedSection(g.key)}
           {g.key === "io" && advancedSection("upload")}
-          {/* #83：测试按钮放进对应配置区块底部，改完即可就地测试 */}
           {(g.key === "es" || g.key === "llm") && (
             <div className="settings-test-row">
               <Button

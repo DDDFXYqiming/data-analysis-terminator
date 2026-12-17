@@ -53,12 +53,6 @@ __all__ = [
 ]
 
 
-# ---------- 异常体系 ----------
-#
-# 调用方应该能 `except terminator.ProfileNotFoundError` 而不是解析字符串。
-# 全部继承 TerminatorSDKError，所以「一把抓」也写得出。
-
-
 class TerminatorSDKError(Exception):
     """SDK 抛出的所有异常的基类。"""
 
@@ -75,9 +69,6 @@ class AnalysisError(TerminatorSDKError):
     """取数或指标执行失败。"""
 
 
-# ---------- 数据类 ----------
-
-
 @dataclass(frozen=True)
 class ProfileInfo:
     """一个 profile 的概要。刻意只放元信息 —— 完整配置用 `Profile.config`。"""
@@ -91,11 +82,6 @@ class ProfileInfo:
 
 
 def _profiles_root() -> Path:
-    """profile 根目录。
-
-    与 API 层保持一致：优先 `TERMINATOR_PROFILES_DIR` 环境变量，
-    否则仓库根的 `profiles/`。SDK 不另发明一套查找规则。
-    """
     import os
 
     env = os.environ.get("TERMINATOR_PROFILES_DIR")
@@ -104,9 +90,6 @@ def _profiles_root() -> Path:
     package = Path(__file__).resolve().parent
     bundled = package / "profiles"
     return bundled if bundled.is_dir() else package.parents[1] / "profiles"
-
-
-# ---------- 列表 / 打开 ----------
 
 
 def profiles() -> list[ProfileInfo]:
@@ -124,7 +107,6 @@ def profiles() -> list[ProfileInfo]:
         if not entry.is_dir() or entry.name.startswith((".", "_")):
             continue
         title = ""
-        # 标题读失败就当没有 —— 列表不该因为一个 profile 坏掉而全挂
         try:
             from terminator.config.profile import load_profile
 
@@ -136,7 +118,7 @@ def profiles() -> list[ProfileInfo]:
                 or (cfg.get("report") or {}).get("title")
                 or ""
             )
-        except Exception:  # noqa: BLE001
+        except Exception:
             title = ""
         out.append(ProfileInfo(name=entry.name, path=entry, title=title))
     return out
@@ -151,10 +133,6 @@ def open_profile(name: str, *, settings: Settings | None = None) -> "Profile":
     return Profile(name, settings=settings)
 
 
-# ---------- 资源式接口 ----------
-
-
-# 单个后台线程串行写报告，首次提交才启动。任务不依赖 HTTP 服务的作业表。
 _reports = ThreadPoolExecutor(max_workers=1, thread_name_prefix="terminator-report")
 
 
@@ -182,7 +160,6 @@ class ReportJob:
         try:
             return self._future.result(timeout=timeout)
         except FutureTimeout as exc:
-            # Python 3.10 的 FutureTimeout 和内置 TimeoutError 是两个异常类。
             raise TimeoutError("等待报告超时，可再次调用 wait()") from exc
 
 
@@ -199,7 +176,7 @@ class Profile:
         self._name = name
         self._path = (_profiles_root() / name).absolute()
         self._settings = settings
-        self._agent: Any = None  # 惰性
+        self._agent: Any = None
         self._config: dict[str, Any] | None = None
 
     @property
@@ -228,11 +205,10 @@ class Profile:
         if callable(close):
             try:
                 close()
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
         self._agent = None
 
-    # ---------- 配置 ----------
 
     @property
     def config(self) -> dict[str, Any]:
@@ -256,14 +232,8 @@ class Profile:
             or ""
         )
 
-    # ---------- 执行 ----------
 
     def _ensure_agent(self) -> Any:
-        """第一次真正要用时才建 agent（连 ES、建 LLM client）。
-
-        这一步是「惰性」的全部意义：`import terminator` 和
-        `profiles()` 都不该触发它。
-        """
         if self._agent is None:
             from terminator.agent_core import TerminatorAgent
 
@@ -279,9 +249,7 @@ class Profile:
         try:
             agent = self._ensure_agent()
             return agent.analyze(start_date, end_date, str(self._path))
-        except Exception as exc:  # noqa: BLE001
-            # 包一层：调用方不该为了区分「ES 连不上」和「指标配置错」
-            # 去 import elasticsearch 的异常
+        except Exception as exc:
             raise AnalysisError(f"分析失败: {exc}") from exc
 
     def preview_metric(self, metric_id: str) -> dict[str, Any]:
@@ -336,5 +304,5 @@ class Profile:
             out.mkdir(parents=True, exist_ok=True)
             agent = self._ensure_agent()
             return agent.generate_report(out, start_date, end_date, str(self._path))
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             raise AnalysisError(f"生成报告失败: {exc}") from exc

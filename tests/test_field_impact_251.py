@@ -17,7 +17,6 @@ from terminator.api.fields_io import FIELD_TYPES, write_fields
 
 
 def _real_cfg() -> dict:
-    """读真实档案 mock_library —— 它有 6 个字段、30+ 处引用。"""
     base = Path("profiles/mock_library")
     cfg: dict = {}
     for part, name in (
@@ -34,7 +33,6 @@ def _real_cfg() -> dict:
 
 class TestReferencesAgainstRealProfile:
     def test_finds_references_at_all(self) -> None:
-        """真实档案里必须有引用可找 —— 找不到就说明扫描整个失效了。"""
         refs = field_references(_real_cfg())
         assert len(refs) > 20, f"只找到 {len(refs)} 处，真实档案远不止这些"
 
@@ -45,21 +43,15 @@ class TestReferencesAgainstRealProfile:
         assert len(suffixes) > 1, f"只认到一种键名：{suffixes}"
 
     def test_data_part_is_scanned_but_definitions_are_not(self) -> None:
-        """`data` 要扫（`date_field` 是引用），但那五个定义键不算引用。
-
-        不跳过定义键的话，每个字段都会「自己引用自己」，报告全是噪音。
-        """
         cfg = _real_cfg()
         refs = field_references(cfg)
         data_refs = [r for r in refs if r["path"].startswith("data.")]
         assert data_refs, "data 里的引用（如 date_field）没被扫到"
         for ref in data_refs:
-            # 路径的第二段不能是定义键
             key = ref["path"].split(".")[1].split("[")[0]
             assert key not in DEFINITION_KEYS, f"定义键被当成了引用：{ref['path']}"
 
     def test_every_seen_field_is_reported(self) -> None:
-        """被引用的字段都要能查出来，不能只报第一个。"""
         cfg = _real_cfg()
         names = list((cfg["data"].get("field_types") or {}))
         seen = {r["field"] for r in field_references(cfg)}
@@ -81,13 +73,11 @@ class TestDescribeImpact:
         assert impact["blockers"] == []
 
     def test_retype_within_same_group_is_not_blocked(self) -> None:
-        """文本→文本（string↔keyword）不算破坏取数语义。"""
         cfg = {"data": {"field_types": {"a": "keyword"}}, "metrics": {"metrics": [{"field": "a"}]}}
         impact = describe_impact(cfg, "a", change="retype", new_type="string")
         assert impact["blockers"] == [], "同组换名不该拦"
 
     def test_retype_across_groups_is_blocked(self) -> None:
-        """日期→数值会改变取数语义，必须拦。"""
         cfg = {"data": {"field_types": {"a": "date"}}, "metrics": {"metrics": [{"field": "a"}]}}
         impact = describe_impact(cfg, "a", change="retype", new_type="number")
         assert impact["blockers"]
@@ -97,14 +87,12 @@ class TestDescribeImpact:
         impact = describe_impact(cfg, "loan_date", change="delete")
         owners = {o["owner"] for o in impact["byOwner"]}
         assert "指标" in owners
-        # 分组里每条路径都要带 count
         for group in impact["byOwner"]:
             assert group["count"] == len(group["paths"])
 
 
 class TestRenameReferences:
     def test_renames_every_occurrence(self) -> None:
-        """改名后旧名必须**一处不剩** —— 悬空引用不报错，只是取数空。"""
         cfg = _real_cfg()
         before = sum(1 for r in field_references(cfg) if r["field"] == "loan_date")
         assert before > 5
@@ -130,8 +118,6 @@ class TestRenameReferences:
         assert cfg["metrics"]["metrics"][1]["field"] == "c"
 
     def test_definition_keys_untouched(self) -> None:
-        """`field_types` 的 key 是字段定义，改名由 `_apply_fields` 负责，
-        不该被 `rename_references` 顺手改掉 —— 否则会改两次。"""
         cfg = {"data": {"field_types": {"a": "keyword"}}, "metrics": {"metrics": [{"field": "a"}]}}
         rename_references(cfg, {"a": "b"})
         assert cfg["data"]["field_types"] == {"a": "keyword"}
@@ -181,7 +167,7 @@ class TestWriteFieldsRenamesRefs:
             ],
         )
         assert "metrics.json" in result["written"], "改名的引用没写回 metrics"
-        assert result["renamedRefs"] == 2  # metrics.field + data.date_field
+        assert result["renamedRefs"] == 2
 
         saved_metrics = json.loads((target / "metrics.json").read_text(encoding="utf-8"))
         assert saved_metrics["metrics"][0]["field"] == "借阅日"
@@ -191,7 +177,6 @@ class TestWriteFieldsRenamesRefs:
         assert saved_data["es_index"] == "p_index", "不该碰的键被改了"
 
     def test_keyword_type_is_preserved(self, tmp_path: Path) -> None:
-        """保存时 keyword 不能被悄悄地改写成 string。"""
         target = self._profile(tmp_path)
         write_fields(
             target,
@@ -204,7 +189,6 @@ class TestWriteFieldsRenamesRefs:
         assert saved["field_types"]["门店"] == "keyword"
 
     def test_adding_a_field_does_not_rename_anything(self, tmp_path: Path) -> None:
-        """只加一列（数量变化）时不该做任何改名推断。"""
         target = self._profile(tmp_path)
         result = write_fields(
             target,
@@ -221,6 +205,5 @@ class TestWriteFieldsRenamesRefs:
 
 class TestFieldTypeWhitelist:
     def test_keyword_and_date_are_allowed(self) -> None:
-        """这两项最常用却曾被漏掉，单独钉一条。"""
         assert "keyword" in FIELD_TYPES
         assert "date" in FIELD_TYPES

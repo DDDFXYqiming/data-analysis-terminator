@@ -48,7 +48,6 @@ function ledgerConfig(drafts: Ledger[]): Record<string, unknown> {
           .map((column) => ({
             ...column.options,
             key: column.key.trim(),
-            // #29：没填显示名称时用中文默认名（数量 / 占比(%)…），不要回退成 count 这种键名
             label: column.label.trim() || columnLabelFor(column.key),
           })),
       })),
@@ -100,19 +99,11 @@ function ledgerFromConfig(key: string, config: Record<string, unknown>): Ledger 
   return {
     key,
     metric: String(metric ?? ""),
-    // 其余顶层键（chart / title 等）原样留着，别把不认识的配置吃掉
     options: rest,
     sheets: sheets.length ? sheets : [blankSheet("Sheet1")],
   };
 }
 
-/**
- * #31：一张工作表「长什么样」的就地预览。
- *
- * 试跑结果里每张表用 `ledger` + `sheetName` 定位 —— 与卡片上正在编辑的那一行对应。
- * 表头用**显示名**（用户配的就是它），不拿原始字段名糊上去：预览的意义是提前看见导出长什么样。
- * 没有试跑结果时给一句「还没试跑」，不编数据。
- */
 function SheetPreviewTable({
   ledger,
   sheet,
@@ -122,7 +113,6 @@ function SheetPreviewTable({
   ledger: Ledger;
   sheet: LedgerSheet;
   dryResult: Awaited<ReturnType<typeof dryRunLedgers>> | null;
-  /** 试跑之后又改过配置：结果还留着，但要说明它不是这一版的 */
   stale?: boolean;
 }) {
   if (!dryResult) {
@@ -141,7 +131,6 @@ function SheetPreviewTable({
   if (mine.error) {
     return <div className="sheet-preview-error">这张表取不到数：{mine.error}</div>;
   }
-  /* 表头改成显示名：没填显示名的那一列退回原字段名，并提示缺显示名 */
   const labels = (mine.header ?? []).map((h, i) => {
     const col = sheet.columns.find((c) => c.key === h) ?? sheet.columns[i];
     const label = String(col?.label ?? "").trim();
@@ -149,7 +138,6 @@ function SheetPreviewTable({
   });
   const unnamed = (mine.header ?? []).filter((h, i) => {
     const col = sheet.columns.find((c) => c.key === h) ?? sheet.columns[i];
-    /* #29：已知键（count→数量）保存时会自动补中文名，不算「没填显示名」 */
     const key = String(col?.key ?? "").trim();
     return !String(col?.label ?? "").trim() && columnLabelFor(key) === key;
   });
@@ -220,7 +208,6 @@ export default function Ledgers({
   saveRef: React.Ref<(revision?: string) => Promise<boolean>>;
   profile: string;
   definitions: Record<string, Record<string, unknown>>;
-  /** 当前 profile 的指标清单，用于「指标」下拉（与 Inspector 同源） */
   metrics?: { id: string; module?: string; title?: string; field?: string }[];
   proposal?: {
     ledgerKey: string;
@@ -233,7 +220,6 @@ export default function Ledgers({
     trace?: ChatTrace;
     draftId?: string;
   } | null;
-  /** 建议处理完（应用或丢弃）后通知外层清掉，避免重复提示 */
   onProposalDone?: () => void;
   snapshotRef: React.MutableRefObject<LedgerDraftSnapshot>;
 }) {
@@ -249,13 +235,11 @@ export default function Ledgers({
   const [loading, setLoading] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [saving, setSaving] = useState(false);
-  /** 试跑结果—— 按台账配置真取一次数，回前几行 */
   const [dryResult, setDryResult] = useState<Awaited<ReturnType<typeof dryRunLedgers>> | null>(null);
   const [drying, setDrying] = useState(false);
   const [dirty, setDirty] = useState(false);
   const loadFields = useMemo(() => createFieldLoader(profile, definitions), [profile, definitions]);
   const [testedDraft, setTestedDraft] = useState<Ledger[]>();
-  /** #28：台账名默认自动生成，只有点「改名」才展开输入框 */
   const [renaming, setRenaming] = useState<number | null>(null);
   const snapshot = useMemo<LedgerDraftSnapshot>(() => {
     if (loading || (!data && !loadFailed)) return { profile, status: "loading" };
@@ -304,10 +288,8 @@ export default function Ledgers({
     };
   }, [profile]);
 
-  /* #25：台账的「选指标」原来也是 `id · module` 拼接，和属性面板同一处毛病 */
   const metricOptions = useMemo(() => metricSelectOptions(metrics), [metrics]);
 
-  /** 改一个台账的某个字段。只碰这一层，别的台账不动。 */
   const patchLedger = (li: number, patch: Partial<Ledger>) => {
     setDrafts((prev) => prev.map((l, i) => (i === li ? { ...l, ...patch } : l)));
     setDirty(true);
@@ -351,7 +333,6 @@ export default function Ledgers({
     setDirty(true);
   };
 
-  /** #28：改名提交：不许空、不许重名 */
   const commitRename = (li: number, raw: string) => {
     const clean = raw.trim();
     if (!clean || clean === drafts[li]?.key.trim()) {
@@ -578,13 +559,6 @@ export default function Ledgers({
   };
   useImperativeHandle(saveRef, () => save);
 
-  /**
-   * 试跑：按当前草稿跑一遍取数。
-   *
-   * 台账的列绑定（`rows` 取哪个数组、`columns` 取哪些字段）对不对，
-   * 光看配置看不出来 —— 得真拿到数据。这个按钮就是干这个的，
-   * 不用先保存。
-   */
   const dryRun = async () => {
     setDrying(true);
     try {
@@ -646,7 +620,6 @@ export default function Ledgers({
       <header className="ledgers-header">
         <div className="ledgers-title-group">
           <h2>台账（XLSX）</h2>
-          {/* #70：草稿保存态用标题旁的小字，和正文/数据结构标题旁同一套 */}
           {(manual || dirty) && <span
             className={"draft-state" + (dirty ? " is-dirty" : "")}
             role="status"
@@ -690,11 +663,6 @@ export default function Ledgers({
         </div>
       </header>
 
-      {/*
-        试跑结果。
-        每个 sheet 一张小卡：表头 + 前 5 行 + 总数。数据源不可达时明确标 mock，
-        别让人把这几行当成真实台账。
-      */}
       {dryResult && testedDraft === drafts && (
         <section className="dry-run-result">
           <div className="dry-run-head">
@@ -786,8 +754,6 @@ export default function Ledgers({
             <section key={li} className="ledger-card" aria-label={`台账 ${l.key.trim() || `第 ${li + 1} 个`}`}>
               <div className="ledger-head">
                 <span className="ledger-level" aria-hidden="true">台账</span>
-                {/* #28：台账名是配置里的内部标识，自动生成就行；不再摆一个输入框让用户填。
-                    需要改名时用右边的「改名」按钮。 */}
                 {renaming === li ? (
                   <Input
                     size="small"
@@ -961,7 +927,6 @@ export default function Ledgers({
                     >
                       加一列
                     </Button>
-                    {/* #31：改完列定义就能看见这张表长什么样，不用先保存、也不用去顶部点试跑 */}
                     <Button
                       size="small"
                       type="text"
