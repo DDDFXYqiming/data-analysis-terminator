@@ -78,7 +78,8 @@ class TableDetails:
 
     def describe(self, path, cfg, block, result, revision):
         metric = block.get("metric")
-        if block.get("rows", "items") != "items" or (block.get("table_view") or {}).get("mode"):
+        view = block.get("table_view")
+        if block.get("rows", "items") != "items" or block.get("nested") or (isinstance(view, dict) and view.get("mode")):
             return None
         access = permission(path, cfg, metric)
         if not access:
@@ -93,15 +94,23 @@ class TableDetails:
         if result.get("version") is None or not isinstance(result.get("items"), list):
             return info
         items = result["items"]
-        visible = filter_rows(items, block["row_filter"]) if "row_filter" in block else items
+        try:
+            visible = filter_rows(items, block["row_filter"]) if "row_filter" in block else items
+            limit = int(block.get("limit", 200))
+        except (ValueError, TypeError):
+            return info
         rules = [spark_rule(c) for c in block.get("columns") or [] if isinstance(c, dict) and not c.get("header_hidden")]
         sort = next((r for r in rules if r and r.get("order") == "latest_desc"), None)
-        allowed = {id(r) for r in sort_sparks(visible, sort)[:int(block.get("limit", 200))]}
+        if limit < 1:
+            return info
+        allowed = {id(r) for r in sort_sparks(visible, sort)[:limit]}
         groups = {i:tuple(row[d.key] for d in query.spec.dimensions)
                   for i,row in enumerate(items) if id(row) in allowed}
         ticket = secrets.token_urlsafe(24)
         entry = Selection(path, revision, metric, grant, tuple(dict.fromkeys(selected)), groups, time.monotonic()+900)
         with self.lock:
+            while self.entries and next(iter(self.entries.values())).expires < time.monotonic():
+                self.entries.popitem(last=False)
             self.entries[ticket] = entry
             while len(self.entries) > 128:
                 self.entries.popitem(last=False)
@@ -115,9 +124,8 @@ class TableDetails:
         if req.index not in entry.keys:
             raise HTTPException(403, "当前行不在获准的展示范围内")
         try:
-            if self.revision(entry.path) != entry.revision:
-                raise HTTPException(409, "方案或数据版本已变化，请重新取数")
             cfg = read_profile(str(entry.path))
+
             def check():
                 access = permission(entry.path, cfg, entry.metric)
                 if not access or access[0] != entry.grant:
