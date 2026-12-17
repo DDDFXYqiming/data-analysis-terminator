@@ -94,3 +94,42 @@ def test_batch_summary_isolated_contract_and_retry(tmp_path,monkeypatch):
         finally:
             http.shutdown()
             thread.join(timeout=2)
+
+
+def test_capacity_is_separate_from_ordinary_artifact_count(tmp_path,monkeypatch):
+    api,cfg,publish,_,_=fixture(tmp_path,monkeypatch)
+    d=cfg["data"]["batch_delivery"]
+    stores=[{"id":f"s{i}","kind":"store","value":f"S{i}","parent":"w"} for i in range(17)]
+    d["recipients"]=d["recipients"][:2]+stores
+    d["allowed"]=[r["id"] for r in d["recipients"]]
+    d["roles"]=[{"id":"store","kind":"store","formats":["html","xlsx"],"summary_evidence":["count"],
+                 "blocks":[{"id":"count","metric":"n","type":"summary"}]}]
+    publish([dict(region="W",shop=s["value"],order=i,amount=5) for i,s in enumerate(stores)],1)
+
+    # No network transport here; the actual synthetic HTTP path is covered separately.
+    monkeypatch.setattr(batch_summary,"get_settings",lambda:Settings(_env_file=None,LLM_BASE_URL="",
+        LLM_API_KEY="",LLM_MODEL=""))
+    def choose(scope,summary_roles):
+        r=review(api,roles=["store"],scope=scope,summary_roles=summary_roles)
+        assert r.is_success,r.text
+        return r.json()
+
+    fits=choose([s["id"] for s in stores[:-1]],["store"])
+    assert fits["summary"]=={"requested":16,"planned":16,"limit":16,"overLimit":False}
+    assert fits["fileCount"]==32 and fits["token"]
+    assert not any(e["summaryPreview"]["ready"] for e in fits["entries"])
+
+    overflow=choose(["hq"],["store"])
+    assert overflow["summary"]=={"requested":17,"planned":0,"limit":16,"overLimit":True}
+    assert overflow["fileCount"]==34 and overflow["blockers"]==1 and "token" not in overflow
+    assert len(overflow["entries"])==17
+    assert not any("summaryPreview" in e for e in overflow["entries"])
+
+    ordinary=choose(["hq"],[])
+    assert ordinary["summary"]=={"requested":0,"planned":0,"limit":16,"overLimit":False}
+    assert ordinary["fileCount"]==34 and ordinary["blockers"]==0
+    assert ordinary["entries"]==overflow["entries"]
+    made=api.post(BASE+"/confirm",json={"token":ordinary["token"]})
+    assert made.is_success,made.text
+    assert len(made.json()["files"])==34
+    assert {f["format"] for f in made.json()["files"]}=={"html","xlsx"}

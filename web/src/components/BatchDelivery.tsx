@@ -12,6 +12,7 @@ type Options = { title:string; period:string; ready:boolean; version?:number; re
 type Item = { id:string; role:string; recipient:string; recipientPath:string[]; formats:string[]; coverage:number; rows:number;
   problems:string[]; summaryPreview?:{labels:string[];ready:boolean;note?:string}; comparison?:{company:string;local:string;period:string}; comparisonNote?:string; fileNames?:{name:string;format:string}[]; blocks:{ id:string; label:string; kind:string; headers:string[]; rows:string[][]; rowCount?:number; values:number[] }[] };
 type Review = { entries: Item[]; count:number; recipientCount:number; fileCount:number; blockers:number; message?:string; token?:string; version?:number; period?:string;
+  summary?:{requested:number;planned:number;limit:number;overLimit:boolean};
   basis?:Record<string,{field:string;op:string;value?:unknown}[]> };
 type Filed = {name:string;format:string;recipient:string;role:string;available?:boolean};
 type Result = { batch:string; version:number; period:string; phase?:"running"|"settled"; createdAt?:string; limited?:boolean; selection?:Picks; basis?:Review["basis"]; entries:{id:string;status:string;recipient?:string;role?:string;reason?:string}[]; files:Filed[] };
@@ -229,8 +230,12 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
       <section aria-label="生成清单">
         <h4>生成清单</h4>
         <p role="status">{working?"核对范围和真实数据…":current ?
-          `${current.count} 份 · ${current.recipientCount} 个接收对象 · ${current.fileCount} 个文件` : "请核对组织和版本"}</p>
+          `${current.count} 份 · ${current.recipientCount} 个接收对象 · ${current.fileCount} 个文件${current.summary?.requested ? "（普通） · "+current.summary.planned+" 份可选 AI 摘要" : ""}` : "请核对组织和版本"}</p>
         {current?.message&&<Alert type="info" title={current.message}/>}
+        {current?.summary?.overLimit&&<Alert type="warning" showIcon
+          title={`已选 ${current.summary.requested} 份 AI 摘要，每批最多 ${current.summary.limit} 份`}
+          description="没有自动删减任何接收对象或摘要。可取消部分角色的摘要，或关闭本批摘要后继续，普通文件范围不变。"
+          action={<Button onClick={()=>setChoices(v=>({...v,summary_roles:[]}))}>仅生成普通文件</Button>}/>}
         <ul style={{maxHeight:240,overflow:"auto",paddingInlineStart:16}}>
           {current?.entries.map(e=><li key={e.id}>
             <Button type="link" onClick={()=>setAt(e.id)}>{e.role} · {e.recipient}</Button>
@@ -337,8 +342,8 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
       okText="锁定范围并生成" cancelText="返回清单" destroyOnHidden
       onOk={()=>void confirm()} okButtonProps={{disabled:!current?.token || !!current?.blockers || working}}>
       <p>{current?.period} · 数据版本 v{current?.version}</p>
-      <p>{current?.count} 份报告 · {current?.recipientCount} 个接收对象 · {current?.fileCount} 个文件</p>
-      {!!choices.summary_roles?.length&&<Alert type="warning" showIcon title="隔离摘要会调用设置中的模型服务"
+      <p>{current?.count} 份报告 · {current?.recipientCount} 个接收对象 · {current?.fileCount} 个普通文件 · {current?.summary?.planned??0} 份可选 AI 摘要</p>
+      {!!current?.summary?.planned&&<Alert type="warning" showIcon title="隔离摘要会调用设置中的模型服务"
         description="模型只收到各对象获准的标量依据，不接收明细、附件或其他对象内容。摘要作为独立附件生成；失败不影响正文。"/>}
       <p>不会发送文件给接收人。数据、定义或权限变化时必须重新核对。</p>
       <details><summary>核对每份范围与规则</summary>

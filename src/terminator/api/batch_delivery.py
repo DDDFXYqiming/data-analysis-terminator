@@ -375,9 +375,7 @@ def build(cfg, plan, snapshot, picks, start=None,end=None):
     receipts.sort(key=lambda entry:ranked[entry["id"]])
     names(receipts,_month(cfg),picks.names)
     recipients=[e for e in receipts if e["roleId"] in opts]
-    if len(recipients)>MAX_SUMMARIES:
-        raise ValueError(f"同一批最多显式启用 {MAX_SUMMARIES} 份隔离摘要；可关闭其他角色摘要")
-    if recipients:
+    if 0<len(recipients)<=MAX_SUMMARIES:
         client,provider=service()
         for entry in recipients:
             role=plan["roles"][entry["roleId"]]
@@ -537,7 +535,9 @@ def _render_xlsx(entry,period,version,path):
     workbook.save(path)
 
 
-def _plan_view(entries):
+def _plan_view(entries, summary_roles):
+    requested=sum(e["roleId"] in summary_roles for e in entries)
+    over_limit=requested>MAX_SUMMARIES
     problems=sum(len(x["problems"]) for x in entries)
     public=[dict(e,blocks=[dict(b,rows=b["rows"][:PREVIEW_ROWS],values=b["values"][:PREVIEW_ROWS],rowCount=len(b["rows"]))
                            for b in e["blocks"]]) for e in entries]
@@ -550,7 +550,9 @@ def _plan_view(entries):
             block.pop("rawRows",None)
             block.pop("numberFormats",None)
     return dict(entries=public,count=len(entries),recipientCount=len({x["objectId"] for x in entries}),
-                fileCount=sum(len(x["formats"]) for x in entries), blockers=problems+int(not entries),
+                fileCount=sum(len(x["formats"]) for x in entries), blockers=problems+int(not entries)+int(over_limit),
+                summary=dict(requested=requested, planned=sum("summaryPlan" in e for e in entries),
+                             limit=MAX_SUMMARIES, overLimit=over_limit),
                 message="当前范围没有所选版本。请选择对应组织版本或扩大范围。" if not entries else None)
 
 
@@ -627,7 +629,7 @@ def batch_router(profiles: Path, output: Path):
             entries=build(cfg,defined,active,picks)
         except (ValueError,RuntimeError) as exc:
             raise HTTPException(400,str(exc)) from exc
-        view=_plan_view(entries)
+        view=_plan_view(entries,set(picks.summary_roles))
         if view["blockers"]:
             return view
         token=uuid4().hex
