@@ -28,7 +28,7 @@ def test_save_button_still_disabled_without_changes_or_with_invalid() -> None:
 def test_reason_shown_when_disabled() -> None:
     src = _read(OUTPUT_SETTINGS)
     assert "output-save-reason" in src
-    assert "没有改动，改完任意一项后「保存设置」才可用" in src
+    assert "暂无改动" in src
     assert "{invalid ||" in src, "invalid 时显示具体原因"
 
 

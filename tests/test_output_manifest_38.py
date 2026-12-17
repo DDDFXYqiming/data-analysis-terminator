@@ -14,7 +14,7 @@ def _read(p: Path) -> str:
 
 def test_manifest_lists_every_format() -> None:
     src = _read(OUTPUT)
-    assert "保存后会产出这些文件" in src
+    assert "输出清单" in src
     assert "{kinds.map((k) => {" in src, "三种格式都要列出来，不能只看当前 tab"
     assert 'className="output-manifest-format"' in src
 

@@ -1962,6 +1962,17 @@ function App() {
               onPreviewMetric={handlePreviewMetric}
               trialBusy={trialBusy}
               theme={preview?.theme}
+              onPlanColor={() => {
+                if (lockedDraft || changedTabs.length) {
+                  message.info("请先保存改动，再修改方案主色");
+                  return;
+                }
+                if (loading || refreshing || saving || running) {
+                  message.info("当前任务完成后可以修改方案主色");
+                  return;
+                }
+                setOutputSettingsSignal(n => n + 1);
+              }}
               unsavedCount={changeCount}
               groupEditor={currentBlock?.metric && metricDefs[currentBlock.metric]?.module==="source_cleaning" ? (
                 <Button size="small" disabled={editingBusy || refreshing || running} onClick={()=>{
