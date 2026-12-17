@@ -195,13 +195,16 @@ def story_matches(cfg: dict, name: str | None) -> bool:
 
 
 def _story_values(metrics: list[dict]) -> dict:
-    from terminator.analysis.metrics.standalone.target_attainment import Module
+    from terminator.analysis.metrics._registry import metric_module
     from terminator.config.schema import MetricDefinition
 
     result = {}
     for item in metrics:
         definition = MetricDefinition(id=item["id"], module=item["module"], params=item)
-        result[definition.id] = {"id": definition.id, **Module().normalize(definition, {}, {})}
+        if definition.module not in {"target_attainment", "ordered_funnel", "cohort_retention",
+                                      "direct_standardization", "pairwise_correlation", "period_decomposition"}:
+            raise ValueError("示例只支持内置行计算")
+        result[definition.id] = {"id": definition.id, **metric_module(definition.module).normalize(definition, {}, {})}
     return result
 
 

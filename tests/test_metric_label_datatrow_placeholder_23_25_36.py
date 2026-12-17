@@ -50,20 +50,19 @@ def test_metric_options_carry_field_from_profile() -> None:
     )
 
 
-def test_output_settings_replaces_explanatory_sentence_with_steps() -> None:
+def test_output_settings_shows_plan_color_before_file_details() -> None:
     src = _read(OUTPUT)
     assert "各格式共用正文结构、指标和叙事。保存后重新运行报告，才能预览新成品。" not in src, (
         "#36 解释长句不能直接摆在弹窗里"
     )
-    steps = src.split('className="output-steps"', 1)[1].split("</p>", 1)[0]
-    assert 'advanced ? "选格式 → 添加文件 → 保存设置"' in steps
-    assert "选择报告用途" in steps and "保存后，下次运行生效" in steps
-    assert '<HintIcon text="已有的分章文件、文件名和排版保持不变' in steps
-    assert "展开高级设置" in steps
-    assert ".output-steps" in _read(OUTPUT_CSS)
+    assert src.index("<PlanColor ") < src.index("<TemplateChoices ") < src.index("{draft && advanced")
+    assert "跟随主题色的画布图表" in src
+    assert 'className="output-disclosure" aria-expanded={advanced}' in src
+    assert "保存后下次生成生效" in src
+    assert ".output-disclosure" in _read(OUTPUT_CSS)
 
 
 def test_trial_and_save_buttons_untouched() -> None:
     src = _read(OUTPUT)
     assert "disabled={!dirty || !!invalid}" in src
-    assert "没有改动，改完任意一项后「保存设置」才可用" in src
+    assert "暂无改动" in src

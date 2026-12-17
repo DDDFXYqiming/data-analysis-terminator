@@ -860,7 +860,7 @@ def _series_from_rows(rows: Sequence[Any], label_key: str, value_key: str, group
     return {group: [mapping.get(label, 0.0) for label in ordered] for group, mapping in grouped.items()}
 
 
-def _matrix_from_rows(rows: Sequence[Any], row_key: str, col_key: str, transpose: bool = False) -> tuple[list[str], list[str], list[list[float]]]:
+def _matrix_from_rows(rows: Sequence[Any], row_key: str, col_key: str, transpose: bool = False, value_key: str = "count") -> tuple[list[str], list[str], list[list[float]]]:
     if not row_key or not col_key:
         return [], [], []
     table: dict[str, dict[str, float]] = {}
@@ -874,7 +874,7 @@ def _matrix_from_rows(rows: Sequence[Any], row_key: str, col_key: str, transpose
             pairs = [(str(item.get("key") or ""), float(item.get("count") or 0)) for item in cell if isinstance(item, dict)]
         else:
             try:
-                pairs = [(str(cell or ""), float(row.get("count") or 0))]
+                pairs = [(str(cell or ""), float(row.get(value_key) or 0))]
             except (TypeError, ValueError):
                 pairs = [(str(cell or ""), 0.0)]
         for c, value in pairs:
@@ -1043,6 +1043,19 @@ def render_metric_chart(
         rows = [{"key": key, "count": value} for key, value in rows.items()]
     if not isinstance(rows, (list, tuple)):
         return "", ""
+    if chart_type == "heat":
+        heat_rows, heat_cols, matrix = _matrix_from_rows(
+            rows,
+            positional[0] if positional else "",
+            positional[1] if len(positional) > 1 else "",
+            _flag("transpose"),
+            value_key,
+        )
+        if not heat_rows:
+            return "", ""
+        name = f"heat_{len(list(out_dir.glob('*.png')))}"
+        path = safe(heat, heat_rows, heat_cols, matrix, title, out_dir, name, positional[2] if len(positional) > 2 else "", "")
+        return path or "", title
     if not legacy:
         rows = [row for row in rows if isinstance(row, dict)]
     order = options.get("value_order") if not legacy else None
@@ -1168,16 +1181,6 @@ def render_metric_chart(
     elif chart_type in ("area", "stack"):
         series = _series_from_rows(rows, label_key, value_key, positional[0] if positional else "") if legacy else {value_label: values}
         path = safe(area, labels, series, title, out_dir, name, chart_type == "stack", value_label, primary=primary)
-    elif chart_type == "heat":
-        heat_rows, heat_cols, matrix = _matrix_from_rows(
-            rows,
-            positional[0] if positional else "",
-            positional[1] if len(positional) > 1 else "",
-            _flag("transpose"),
-        )
-        if not heat_rows:
-            return "", ""
-        path = safe(heat, heat_rows, heat_cols, matrix, title, out_dir, name, positional[2] if len(positional) > 2 else "", "")
     else:
         bar_series = (
             {key: series_values[key] for key in value_keys}

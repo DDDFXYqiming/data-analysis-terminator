@@ -137,3 +137,25 @@ metrics:
   - group: 29–30 日
     actual: 338
     target: null
+- id: stage_return
+  module: cohort_retention
+  entity_key: member
+  time_key: day
+  observation_end: "2026-06"
+  max_age: 2
+  rows:
+  - {member: A, day: "2026-04-03"}
+  - {member: B, day: "2026-04-05"}
+  - {member: C, day: "2026-04-09"}
+  - {member: D, day: "2026-04-25"}
+  - {member: A, day: "2026-05-04"}
+  - {member: B, day: "2026-05-08"}
+  - {member: E, day: "2026-05-09"}
+  - {member: F, day: "2026-05-16"}
+  - {member: G, day: "2026-05-19"}
+  - {member: A, day: "2026-06-02"}
+  - {member: F, day: "2026-06-12"}
+  - {member: G, day: "2026-06-14"}
+  - {member: H, day: "2026-06-15"}
+  - {member: I, day: "2026-06-18"}
+  - {member: J, day: "2026-06-19"}

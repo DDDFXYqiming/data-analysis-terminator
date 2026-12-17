@@ -66,7 +66,8 @@ jobs:
           node --experimental-strip-types --test web/test/*.test.mjs
       - name: Type-check and build production web
         working-directory: web
-        run: pnpm build
+        run: |
+          pnpm build
       - if: failure()
         run: echo "::warning::前端或 Pi 检查未通过，请查看对应步骤的日志。"
 

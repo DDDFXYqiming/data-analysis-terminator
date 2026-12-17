@@ -13,168 +13,31 @@ content_templates:
   sections:
     summary:
       blocks:
-      - type: text
-        text: 2026 年 6 月，接口调用为 1,160 万次，较五月增长 25.4%。四月延迟曾回落至半年最低，六月则伴随请求量抬升而反弹。成功率同步走低，值得先检查重试流量。
       - type: row
-        ratios:
-        - 1
-        - 1
-        - 1
+        ratios: [1, 2]
         blocks:
-        - type: kpi
-          title: 接口调用
-          metric: cloud_volume
-          rows: rows
-          period: group
-          value: actual
-          unit: 万次
-          current: 2026-06
-          baseline: 2026-05
-          trend: false
-          direction: higher
-        - type: kpi
-          title: 请求成功率
-          metric: cloud_quality
-          rows: rows
-          period: group
-          value: actual
-          unit: '%'
-          current: 2026-06
-          baseline: 2026-05
-          trend: false
-          direction: higher
-        - type: kpi
-          title: P95 延迟
-          metric: cloud_cost
-          rows: rows
-          period: group
-          value: actual
-          unit: 毫秒
-          current: 2026-06
-          baseline: 2026-05
-          trend: false
-          direction: lower
-      - type: chart
-        metric: cloud_volume
-        rows: rows
-        label: group
-        value: actual
-        chart_type: area
-        title: 上半年接口调用（万次）
-      - type: text
-        text: 前六个月合计 5,035 万次。6 月达到 1,160 万次，六月占半年总量的 23.0%。
-      - type: text
-        text: 阅读说明：本报告使用脚本生成的虚构数据。月度序列覆盖一至六月，分类图与计划对照只统计六月。
-    balance:
+        - {type: kpi, metric: cloud_cost, rows: rows, period: group, value: actual, unit: "毫秒", current: 2026-06, baseline: 2026-05, trend: false, direction: lower, title: 六月 P95}
+        - {type: chart, chart_type: line, metric: cloud_cost, rows: rows, label: group, value: actual, title: 慢请求的分界线（毫秒）}
+      - {type: text, text: "六月 P95 达到 307 毫秒。也就是说，约 95% 的请求在这个时间内完成。它既不是平均响应时间，也不是最慢一次的耗时。"}
+      - type: row
+        ratios: [1, 1]
+        blocks:
+        - {type: chart, chart_type: area, metric: cloud_volume, rows: rows, label: group, value: actual, title: 月调用量（万次）}
+        - {type: chart, chart_type: line, metric: cloud_quality, rows: rows, label: group, value: actual, title: 请求成功率（%）}
+      - {type: text, text: "调用量比五月增加 235 万次，成功率同时下降 0.6 个百分点。先把首次请求和重试拆开，避免把重试误当成新增用户。"}
+    hot:
       blocks:
-      - type: text
-        text: 与五月相比，请求成功率减少 0.6 个百分点，P95 延迟增加 92 毫秒。请求成功率在 4 月最高，达到 99.6%。
-      - type: row
-        ratios:
-        - 1
-        - 1
-        blocks:
-        - type: chart
-          metric: cloud_quality
-          rows: rows
-          label: group
-          value: actual
-          chart_type: line
-          title: 请求成功率（%）
-        - type: chart
-          metric: cloud_cost
-          rows: rows
-          label: group
-          value: actual
-          chart_type: bar
-          title: P95 延迟（毫秒）
-      - type: text
-        text: 平均值会掩盖长尾。P95 表示约九成五的请求在该时长内完成。各接口的 P95 不能直接相加，调用量较大的接口也未必是最慢的接口。
-    mix:
+      - {type: chart, chart_type: pareto, metric: cloud_split, rows: rows, mixed_label: group, mixed_a: actual, mixed_a_unit: 万次, pareto_complete: true, title: 按接口族累计请求量}
+      - {type: text, text: "文档检索、数据同步与图片处理合计 986 万次，占 85%。先给这三类请求加上分段计时，消息推送保留低比例采样。"}
+    clients:
       blocks:
-      - type: text
-        text: 六月，文档检索和数据同步合计 742 万次，占总量的 64.0%。其中，文档检索比数据同步多 162 万次。
       - type: row
-        ratios:
-        - 1
-        - 1
+        ratios: [1, 1]
         blocks:
-        - type: chart
-          metric: cloud_split
-          rows: rows
-          label: group
-          value: actual
-          chart_type: bar
-          title: 按接口族比较（万次）
-        - type: chart
-          metric: cloud_mix
-          rows: rows
-          label: group
-          value: actual
-          chart_type: pie
-          title: 按调用入口看构成
-      - type: text
-        text: 换一个角度看，网页端占 35.0%，对应 406 万次。左右两幅图都完整覆盖六月，合计应分别等于 1,160 万次。
-    rhythm:
+        - {type: chart, chart_type: barh, metric: cloud_mix, rows: rows, label: group, value: actual, title: 入口调用量（万次）}
+        - {type: text, text: "网页端 406 万次，服务端 371 万次。前者关注页面并发和预加载，后者检查超时重发。入口与接口族是不同切面，不能把两者相加。"}
+    probe:
       blocks:
-      - type: text
-        text: 将六月按七天一段拆开，前四段可以直接比较总量。最后一段只有两天，柱子较短并不意味着需求突然下降。
-      - type: row
-        ratios:
-        - 3
-        - 2
-        blocks:
-        - type: chart
-          metric: cloud_weeks
-          rows: rows
-          label: group
-          value: actual
-          chart_type: bar
-          title: 六月分段接口调用（万次）
-        - type: text
-          text: 15 至 21 日共 290 万次。月末两天日均 40.5 万次，全月日均 38.7 万次。按全月日均折算，两天的参考量为 77.3 万次。
-      - type: text
-        text: 复核时还要留意周末、假期和集中活动。按自然日平均只能消除天数差异，不能排除这些因素。
-    targets:
-      blocks:
-      - type: text
-        text: 六月接口调用计划为 1,174 万次，实际完成 98.8%。逐项核对时，超额部分不能自动抵消其他接口族的缺口。
-      - type: row
-        ratios:
-        - 1
-        - 1
-        blocks:
-        - type: chart
-          metric: cloud_split
-          rows: rows
-          label: group
-          value: actual
-          chart_type: bar
-          title: 六月实绩（万次）
-        - type: chart
-          metric: cloud_split
-          rows: rows
-          label: group
-          value: target
-          chart_type: bar
-          title: 六月计划（万次）
-      - type: text
-        text: 数据同步和消息推送尚未达到计划，两项合计还差 57 万次。下表的待补按每项单独计算，达到计划即记为零。
-      - type: table
-        metric: cloud_split
-        rows: rows
-        title: 六月接口族核对表（万次）
-        columns:
-        - key: group
-          label: 接口族
-        - key: actual
-          label: 实际
-          format: float
-        - key: target
-          label: 计划
-          format: float
-        - key: gap
-          label: 待补
-          format: float
-      - type: text
-        text: 下期安排。先对文档检索按缓存命中与否拆分耗时，再把首次请求和重试分开。选择一个非高峰时段做小流量验证，以成功率和 P95 同时恢复作为放量条件。
+      - {type: text, text: "预发布环境固定请求内容，分别用 10、20、30、40 个并发做四轮请求。每轮记录一次 P95，正相关越强，延迟越倾向于随并发同步上升。"}
+      - {type: table, metric: cloud_probe, rows: rows, title: 两条链路的配对测试（首行为合并样本）, columns: [{key: group, label: 链路}, {key: valid, label: 样本数}, {key: r, label: 相关系数}]}
+      - {type: text, text: "检索链路每轮都在变慢，缓存链路的波动较小。下一轮只调整检索的缓存策略，同时观察错误率，不能把压测结果直接外推到线上。"}

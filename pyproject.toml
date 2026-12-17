@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "terminator"
-version = "1.6.210"
+version = "1.6.212"
 description = "统一报告生成系统 - 配置驱动的模块化分析与报告渲染引擎"
 readme = "README.md"
 license = "MIT"
@@ -69,44 +69,42 @@ include = [
     "/docs/integration.docx",
     "/docs/integration.md",
     "/docs/interfaces.md",
-    "/profiles/_mock_assets/mock_cafe/订单记录_202606.xlsx",
-    "/profiles/_mock_assets/mock_cafe_history.xlsx",
-    "/profiles/_mock_assets/mock_gameops/事件记录_202606.xlsx",
-    "/profiles/_mock_assets/mock_gameops_history.xlsx",
-    "/profiles/_mock_assets/mock_library/借阅记录_202606.xlsx",
-    "/profiles/_mock_assets/mock_library_history.xlsx",
-    "/profiles/mock_cafe/data.yaml",
-    "/profiles/mock_cafe/metrics.yaml",
-    "/profiles/mock_cafe/render.yaml",
-    "/profiles/mock_cafe/report.yaml",
-    "/profiles/mock_compat193/data.yaml",
-    "/profiles/mock_compat193/metrics.yaml",
-    "/profiles/mock_compat193/render.yaml",
-    "/profiles/mock_compat193/report.yaml",
-    "/profiles/mock_e2e_340/data.yaml",
-    "/profiles/mock_e2e_340/metrics.yaml",
-    "/profiles/mock_e2e_340/render.yaml",
-    "/profiles/mock_e2e_340/report.yaml",
-    "/profiles/mock_e2e_342/data.yaml",
-    "/profiles/mock_e2e_342/metrics.yaml",
-    "/profiles/mock_e2e_342/render.yaml",
-    "/profiles/mock_e2e_342/report.yaml",
-    "/profiles/mock_e2e_funnel/data.yaml",
-    "/profiles/mock_e2e_funnel/metrics.yaml",
-    "/profiles/mock_e2e_funnel/render.yaml",
-    "/profiles/mock_e2e_funnel/report.yaml",
-    "/profiles/mock_e2e_newmods/data.yaml",
-    "/profiles/mock_e2e_newmods/metrics.yaml",
-    "/profiles/mock_e2e_newmods/render.yaml",
-    "/profiles/mock_e2e_newmods/report.yaml",
-    "/profiles/mock_gameops/data.yaml",
-    "/profiles/mock_gameops/metrics.yaml",
-    "/profiles/mock_gameops/render.yaml",
-    "/profiles/mock_gameops/report.yaml",
-    "/profiles/mock_library/data.yaml",
-    "/profiles/mock_library/metrics.yaml",
-    "/profiles/mock_library/render.yaml",
-    "/profiles/mock_library/report.yaml",
+    "/profiles/mock_story_care/data.yaml",
+    "/profiles/mock_story_care/report.yaml",
+    "/profiles/mock_story_care/render.yaml",
+    "/profiles/mock_story_care/metrics.yaml",
+    "/profiles/mock_story_cloud/data.yaml",
+    "/profiles/mock_story_cloud/report.yaml",
+    "/profiles/mock_story_cloud/render.yaml",
+    "/profiles/mock_story_cloud/metrics.yaml",
+    "/profiles/mock_story_harbor/data.yaml",
+    "/profiles/mock_story_harbor/report.yaml",
+    "/profiles/mock_story_harbor/render.yaml",
+    "/profiles/mock_story_harbor/metrics.yaml",
+    "/profiles/mock_story_museum/data.yaml",
+    "/profiles/mock_story_museum/report.yaml",
+    "/profiles/mock_story_museum/render.yaml",
+    "/profiles/mock_story_museum/metrics.yaml",
+    "/profiles/mock_story_orchard/data.yaml",
+    "/profiles/mock_story_orchard/report.yaml",
+    "/profiles/mock_story_orchard/render.yaml",
+    "/profiles/mock_story_orchard/metrics.yaml",
+    "/profiles/mock_story_rail/data.yaml",
+    "/profiles/mock_story_rail/report.yaml",
+    "/profiles/mock_story_rail/render.yaml",
+    "/profiles/mock_story_rail/metrics.yaml",
+    "/profiles/mock_story_shop/data.yaml",
+    "/profiles/mock_story_shop/report.yaml",
+    "/profiles/mock_story_shop/render.yaml",
+    "/profiles/mock_story_shop/metrics.yaml",
+    "/profiles/mock_story_stage/data.yaml",
+    "/profiles/mock_story_stage/report.yaml",
+    "/profiles/mock_story_stage/render.yaml",
+    "/profiles/mock_story_stage/metrics.yaml",
+    "/profiles/mock_story_wind/data.yaml",
+    "/profiles/mock_story_wind/report.yaml",
+    "/profiles/mock_story_wind/render.yaml",
+    "/profiles/mock_story_wind/metrics.yaml",
 ]
 
 [tool.hatch.build.targets.wheel]
@@ -118,44 +116,42 @@ only-packages = true
 "docs/integration.docx" = "terminator/docs/integration.docx"
 "docs/integration.md" = "terminator/docs/integration.md"
 "docs/interfaces.md" = "terminator/docs/interfaces.md"
-"profiles/_mock_assets/mock_cafe/订单记录_202606.xlsx" = "terminator/profiles/_mock_assets/mock_cafe/订单记录_202606.xlsx"
-"profiles/_mock_assets/mock_cafe_history.xlsx" = "terminator/profiles/_mock_assets/mock_cafe_history.xlsx"
-"profiles/_mock_assets/mock_gameops/事件记录_202606.xlsx" = "terminator/profiles/_mock_assets/mock_gameops/事件记录_202606.xlsx"
-"profiles/_mock_assets/mock_gameops_history.xlsx" = "terminator/profiles/_mock_assets/mock_gameops_history.xlsx"
-"profiles/_mock_assets/mock_library/借阅记录_202606.xlsx" = "terminator/profiles/_mock_assets/mock_library/借阅记录_202606.xlsx"
-"profiles/_mock_assets/mock_library_history.xlsx" = "terminator/profiles/_mock_assets/mock_library_history.xlsx"
-"profiles/mock_cafe/data.yaml" = "terminator/profiles/mock_cafe/data.yaml"
-"profiles/mock_cafe/metrics.yaml" = "terminator/profiles/mock_cafe/metrics.yaml"
-"profiles/mock_cafe/render.yaml" = "terminator/profiles/mock_cafe/render.yaml"
-"profiles/mock_cafe/report.yaml" = "terminator/profiles/mock_cafe/report.yaml"
-"profiles/mock_compat193/data.yaml" = "terminator/profiles/mock_compat193/data.yaml"
-"profiles/mock_compat193/metrics.yaml" = "terminator/profiles/mock_compat193/metrics.yaml"
-"profiles/mock_compat193/render.yaml" = "terminator/profiles/mock_compat193/render.yaml"
-"profiles/mock_compat193/report.yaml" = "terminator/profiles/mock_compat193/report.yaml"
-"profiles/mock_e2e_340/data.yaml" = "terminator/profiles/mock_e2e_340/data.yaml"
-"profiles/mock_e2e_340/metrics.yaml" = "terminator/profiles/mock_e2e_340/metrics.yaml"
-"profiles/mock_e2e_340/render.yaml" = "terminator/profiles/mock_e2e_340/render.yaml"
-"profiles/mock_e2e_340/report.yaml" = "terminator/profiles/mock_e2e_340/report.yaml"
-"profiles/mock_e2e_342/data.yaml" = "terminator/profiles/mock_e2e_342/data.yaml"
-"profiles/mock_e2e_342/metrics.yaml" = "terminator/profiles/mock_e2e_342/metrics.yaml"
-"profiles/mock_e2e_342/render.yaml" = "terminator/profiles/mock_e2e_342/render.yaml"
-"profiles/mock_e2e_342/report.yaml" = "terminator/profiles/mock_e2e_342/report.yaml"
-"profiles/mock_e2e_funnel/data.yaml" = "terminator/profiles/mock_e2e_funnel/data.yaml"
-"profiles/mock_e2e_funnel/metrics.yaml" = "terminator/profiles/mock_e2e_funnel/metrics.yaml"
-"profiles/mock_e2e_funnel/render.yaml" = "terminator/profiles/mock_e2e_funnel/render.yaml"
-"profiles/mock_e2e_funnel/report.yaml" = "terminator/profiles/mock_e2e_funnel/report.yaml"
-"profiles/mock_e2e_newmods/data.yaml" = "terminator/profiles/mock_e2e_newmods/data.yaml"
-"profiles/mock_e2e_newmods/metrics.yaml" = "terminator/profiles/mock_e2e_newmods/metrics.yaml"
-"profiles/mock_e2e_newmods/render.yaml" = "terminator/profiles/mock_e2e_newmods/render.yaml"
-"profiles/mock_e2e_newmods/report.yaml" = "terminator/profiles/mock_e2e_newmods/report.yaml"
-"profiles/mock_gameops/data.yaml" = "terminator/profiles/mock_gameops/data.yaml"
-"profiles/mock_gameops/metrics.yaml" = "terminator/profiles/mock_gameops/metrics.yaml"
-"profiles/mock_gameops/render.yaml" = "terminator/profiles/mock_gameops/render.yaml"
-"profiles/mock_gameops/report.yaml" = "terminator/profiles/mock_gameops/report.yaml"
-"profiles/mock_library/data.yaml" = "terminator/profiles/mock_library/data.yaml"
-"profiles/mock_library/metrics.yaml" = "terminator/profiles/mock_library/metrics.yaml"
-"profiles/mock_library/render.yaml" = "terminator/profiles/mock_library/render.yaml"
-"profiles/mock_library/report.yaml" = "terminator/profiles/mock_library/report.yaml"
+"profiles/mock_story_care/data.yaml" = "terminator/profiles/mock_story_care/data.yaml"
+"profiles/mock_story_care/report.yaml" = "terminator/profiles/mock_story_care/report.yaml"
+"profiles/mock_story_care/render.yaml" = "terminator/profiles/mock_story_care/render.yaml"
+"profiles/mock_story_care/metrics.yaml" = "terminator/profiles/mock_story_care/metrics.yaml"
+"profiles/mock_story_cloud/data.yaml" = "terminator/profiles/mock_story_cloud/data.yaml"
+"profiles/mock_story_cloud/report.yaml" = "terminator/profiles/mock_story_cloud/report.yaml"
+"profiles/mock_story_cloud/render.yaml" = "terminator/profiles/mock_story_cloud/render.yaml"
+"profiles/mock_story_cloud/metrics.yaml" = "terminator/profiles/mock_story_cloud/metrics.yaml"
+"profiles/mock_story_harbor/data.yaml" = "terminator/profiles/mock_story_harbor/data.yaml"
+"profiles/mock_story_harbor/report.yaml" = "terminator/profiles/mock_story_harbor/report.yaml"
+"profiles/mock_story_harbor/render.yaml" = "terminator/profiles/mock_story_harbor/render.yaml"
+"profiles/mock_story_harbor/metrics.yaml" = "terminator/profiles/mock_story_harbor/metrics.yaml"
+"profiles/mock_story_museum/data.yaml" = "terminator/profiles/mock_story_museum/data.yaml"
+"profiles/mock_story_museum/report.yaml" = "terminator/profiles/mock_story_museum/report.yaml"
+"profiles/mock_story_museum/render.yaml" = "terminator/profiles/mock_story_museum/render.yaml"
+"profiles/mock_story_museum/metrics.yaml" = "terminator/profiles/mock_story_museum/metrics.yaml"
+"profiles/mock_story_orchard/data.yaml" = "terminator/profiles/mock_story_orchard/data.yaml"
+"profiles/mock_story_orchard/report.yaml" = "terminator/profiles/mock_story_orchard/report.yaml"
+"profiles/mock_story_orchard/render.yaml" = "terminator/profiles/mock_story_orchard/render.yaml"
+"profiles/mock_story_orchard/metrics.yaml" = "terminator/profiles/mock_story_orchard/metrics.yaml"
+"profiles/mock_story_rail/data.yaml" = "terminator/profiles/mock_story_rail/data.yaml"
+"profiles/mock_story_rail/report.yaml" = "terminator/profiles/mock_story_rail/report.yaml"
+"profiles/mock_story_rail/render.yaml" = "terminator/profiles/mock_story_rail/render.yaml"
+"profiles/mock_story_rail/metrics.yaml" = "terminator/profiles/mock_story_rail/metrics.yaml"
+"profiles/mock_story_shop/data.yaml" = "terminator/profiles/mock_story_shop/data.yaml"
+"profiles/mock_story_shop/report.yaml" = "terminator/profiles/mock_story_shop/report.yaml"
+"profiles/mock_story_shop/render.yaml" = "terminator/profiles/mock_story_shop/render.yaml"
+"profiles/mock_story_shop/metrics.yaml" = "terminator/profiles/mock_story_shop/metrics.yaml"
+"profiles/mock_story_stage/data.yaml" = "terminator/profiles/mock_story_stage/data.yaml"
+"profiles/mock_story_stage/report.yaml" = "terminator/profiles/mock_story_stage/report.yaml"
+"profiles/mock_story_stage/render.yaml" = "terminator/profiles/mock_story_stage/render.yaml"
+"profiles/mock_story_stage/metrics.yaml" = "terminator/profiles/mock_story_stage/metrics.yaml"
+"profiles/mock_story_wind/data.yaml" = "terminator/profiles/mock_story_wind/data.yaml"
+"profiles/mock_story_wind/report.yaml" = "terminator/profiles/mock_story_wind/report.yaml"
+"profiles/mock_story_wind/render.yaml" = "terminator/profiles/mock_story_wind/render.yaml"
+"profiles/mock_story_wind/metrics.yaml" = "terminator/profiles/mock_story_wind/metrics.yaml"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

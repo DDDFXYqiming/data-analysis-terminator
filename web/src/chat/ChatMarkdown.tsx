@@ -1,6 +1,5 @@
 import { Component, lazy, memo, Suspense, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Image } from "antd";
-import {csvParseRows} from "d3-dsv";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -9,6 +8,7 @@ import rehypeSanitize from "rehype-sanitize";
 import rehypeKatex from "rehype-katex";
 import rehypeHighlight from "rehype-highlight";
 import { localStyles, schema } from "./chatMarkup";
+import { chatCsv, remarkStructuredContent } from "./chatStructuredContent";
 import "katex/dist/katex.min.css";
 import "./ChatMarkdown.css";
 
@@ -36,9 +36,10 @@ function Snippet({lang,text,children}:{lang:string;text:string;children:ReactNod
     </div>
     <pre>{numbers && <span aria-hidden="true">{text.split("\n").map((_,i)=>i+1).join("\n")}</span>}{children}</pre>
   </div>;
-  if(lang==="csv" && text.length<60000) {
-    const [headers,...rows]=csvParseRows(text);
-    if(headers?.length && headers.length<=50 && rows.length<=250 && rows.every(r=>r.length===headers.length)) return <>
+  const csv=lang==="csv"?chatCsv(text):undefined;
+  if(csv) {
+    const [headers,...rows]=csv;
+    return <>
       <div className="chat-table" tabIndex={0}><table>
         <thead><tr>{headers.map((cell,i)=><th key={i}>{cell}</th>)}</tr></thead>
         <tbody>{rows.map((row,i)=><tr key={i}>{row.map((v,j)=><td key={j}>{v}</td>)}</tr>)}</tbody>
@@ -93,7 +94,7 @@ const RenderedMessage=memo(function RenderedMessage({text,pending}:{text:string;
   const prefix="dat-"+useId()+"-";
   const components=useMemo(()=>renderComponents(prefix,pending),[prefix,pending]);
   return <div className="chat-markdown"><MessageBoundary text={text}>
-    <Markdown remarkPlugins={[remarkGfm,remarkMath]}
+    <Markdown remarkPlugins={[remarkGfm,remarkMath,[remarkStructuredContent,{enabled:!pending}]]}
       rehypePlugins={[rehypeRaw,localStyles,[rehypeSanitize,{...schema,clobberPrefix:prefix}],
         [rehypeKatex,{trust:false,maxSize:12,maxExpand:500,strict:"ignore"}],
         [rehypeHighlight,{plainText:["mermaid","math"]}]]}

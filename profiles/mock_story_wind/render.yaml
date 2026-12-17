@@ -13,168 +13,27 @@ content_templates:
   sections:
     summary:
       blocks:
-      - type: text
-        text: 2026 年 6 月，上网电量为 905 万千瓦时，较五月增长 8.8%。六月停机时长降到二十小时以内，但电量没有回到春季高点。复盘时要把设备可用时间与风资源条件分开。
       - type: row
-        ratios:
-        - 1
-        - 1
-        - 1
+        ratios: [2, 1]
         blocks:
-        - type: kpi
-          title: 上网电量
-          metric: wind_volume
-          rows: rows
-          period: group
-          value: actual
-          unit: 万千瓦时
-          current: 2026-06
-          baseline: 2026-05
-          trend: false
-          direction: higher
-        - type: kpi
-          title: 设备可利用率
-          metric: wind_quality
-          rows: rows
-          period: group
-          value: actual
-          unit: '%'
-          current: 2026-06
-          baseline: 2026-05
-          trend: false
-          direction: higher
-        - type: kpi
-          title: 停机时长
-          metric: wind_cost
-          rows: rows
-          period: group
-          value: actual
-          unit: 小时
-          current: 2026-06
-          baseline: 2026-05
-          trend: false
-          direction: lower
-      - type: chart
-        metric: wind_volume
-        rows: rows
-        label: group
-        value: actual
-        chart_type: line
-        title: 上半年上网电量（万千瓦时）
-      - type: text
-        text: 前六个月合计 5,737 万千瓦时。3 月达到 1,130 万千瓦时，六月占半年总量的 15.8%。
-      - type: text
-        text: 阅读说明：本报告使用脚本生成的虚构数据。月度序列覆盖一至六月，分类图与计划对照只统计六月。
-    balance:
+        - {type: chart, chart_type: bar, metric: wind_cost, rows: rows, label: group, value: actual, title: 每月停机时长（小时）}
+        - {type: kpi, metric: wind_quality, rows: rows, period: group, value: actual, unit: "%", current: 2026-06, baseline: 2026-05, trend: false, direction: higher, title: 设备可利用率}
+      - {type: text, text: "五月停机 46 小时，六月降到 19 小时。同期上网电量回升 73 万千瓦时，距离三月高点还差 225 万千瓦时。"}
+      - {type: chart, chart_type: area, metric: wind_volume, rows: rows, label: group, value: actual, title: 送入电网的电量（万千瓦时）}
+    pairs:
       blocks:
-      - type: text
-        text: 与五月相比，设备可利用率增加 3.4 个百分点，停机时长减少 27 小时。设备可利用率在 3 月最高，达到 97.5%。
-      - type: row
-        ratios:
-        - 1
-        - 1
-        blocks:
-        - type: chart
-          metric: wind_quality
-          rows: rows
-          label: group
-          value: actual
-          chart_type: line
-          title: 设备可利用率（%）
-        - type: chart
-          metric: wind_cost
-          rows: rows
-          label: group
-          value: actual
-          chart_type: bar
-          title: 停机时长（小时）
-      - type: text
-        text: 风况与设备要分开判断。送出通道承载的电量受并网安排影响，不能据此反推单台机组效率。场区排名只用于选择复核顺序。
-    mix:
+      - {type: text, text: "把每个月的停机小时和上网电量配成一对。相关系数接近 −1 表示两项往往反向变化，但不能代替相同风速下的功率曲线。"}
+      - {type: table, metric: wind_pairs, rows: rows, title: 上半年月度配对, columns: [{key: pair, label: 配对变量}, {key: valid, label: 有效月份}, {key: excluded, label: 剔除月份}, {key: r, label: 相关系数}]}
+      - {type: text, text: "三月和六月的停机时长只差两小时，电量却相差近两成。请调出这两个月的风速分布和限电记录，逐项分离影响。"}
+    dispatch:
       blocks:
-      - type: text
-        text: 六月，北岬和西岭合计 580 万千瓦时，占总量的 64.1%。其中，北岬比西岭多 36 万千瓦时。
       - type: row
-        ratios:
-        - 1
-        - 1
+        ratios: [1, 2]
         blocks:
-        - type: chart
-          metric: wind_split
-          rows: rows
-          label: group
-          value: actual
-          chart_type: bar
-          title: 按场区比较（万千瓦时）
-        - type: chart
-          metric: wind_mix
-          rows: rows
-          label: group
-          value: actual
-          chart_type: pie
-          title: 按送出通道看构成
-      - type: text
-        text: 换一个角度看，一号线占 47.0%，对应 425 万千瓦时。左右两幅图都完整覆盖六月，合计应分别等于 905 万千瓦时。
-    rhythm:
+        - {type: chart, chart_type: pie, metric: wind_mix, rows: rows, label: group, value: actual, title: 通道分配}
+        - {type: chart, chart_type: barh, metric: wind_split, rows: rows, label: group, value: actual, title: 场区上网量（万千瓦时）}
+      - {type: text, text: "一号线送出 425 万千瓦时，超过最大场区北岬的 308 万千瓦时。送出通道汇集多个场区，不能拿线路负荷判断单台机组效率。"}
+    repair:
       blocks:
-      - type: text
-        text: 将六月按七天一段拆开，前四段可以直接比较总量。最后一段只有两天，柱子较短并不意味着需求突然下降。
-      - type: row
-        ratios:
-        - 3
-        - 2
-        blocks:
-        - type: chart
-          metric: wind_weeks
-          rows: rows
-          label: group
-          value: actual
-          chart_type: bar
-          title: 六月分段上网电量（万千瓦时）
-        - type: text
-          text: 15 至 21 日共 235 万千瓦时。月末两天日均 32.0 万千瓦时，全月日均 30.2 万千瓦时。按全月日均折算，两天的参考量为 60.3 万千瓦时。
-      - type: text
-        text: 复核时还要留意周末、假期和集中活动。按自然日平均只能消除天数差异，不能排除这些因素。
-    targets:
-      blocks:
-      - type: text
-        text: 六月上网电量计划为 922 万千瓦时，实际完成 98.2%。逐项核对时，超额部分不能自动抵消其他场区的缺口。
-      - type: row
-        ratios:
-        - 1
-        - 1
-        blocks:
-        - type: chart
-          metric: wind_split
-          rows: rows
-          label: group
-          value: actual
-          chart_type: bar
-          title: 六月实绩（万千瓦时）
-        - type: chart
-          metric: wind_split
-          rows: rows
-          label: group
-          value: target
-          chart_type: bar
-          title: 六月计划（万千瓦时）
-      - type: text
-        text: 西岭和东港尚未达到计划，两项合计还差 48 万千瓦时。下表的待补按每项单独计算，达到计划即记为零。
-      - type: table
-        metric: wind_split
-        rows: rows
-        title: 六月场区核对表（万千瓦时）
-        columns:
-        - key: group
-          label: 场区
-        - key: actual
-          label: 实际
-          format: float
-        - key: target
-          label: 计划
-          format: float
-        - key: gap
-          label: 待补
-          format: float
-      - type: text
-        text: 下期安排。先复核五月停机台账，再按相同风速区间比较修前修后的功率曲线。把低风速、限电与故障造成的损失分别登记。
+      - {type: chart, chart_type: bullet, metric: wind_split, rows: rows, bullet_label: group, bullet_actual: actual, bullet_target: target, bullet_unit: 万千瓦时, title: 场区计划与实绩}
+      - {type: text, text: "两处场区各少发 24 万千瓦时。先按相同风速段对照机组功率，再决定是否安排停机检查，避免把低风速损失计入设备故障。"}

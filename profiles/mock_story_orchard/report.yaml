@@ -12,43 +12,18 @@ outputs:
     filename: mock_story_orchard.docx
 chapters:
 - id: opening
-  title: 本期观察
   number: 1
+  title: 采收日记
   sections:
-  - id: summary
-    title: 入库增速放缓，一级果率回升
-    renderer: table_section
-    metrics:
-    - orchard_volume
-    - orchard_quality
-    - orchard_cost
-  - id: balance
-    title: 规模之外的两条曲线
-    renderer: table_section
-    metrics:
-    - orchard_quality
-    - orchard_cost
+  - {id: summary, title: 五月装得更多，路上也损失得更多, renderer: table_section, metrics: [orchard_volume, orchard_quality, orchard_cost]}
 - id: structure
-  title: 结构与节奏
   number: 2
+  title: 抽箱检验
   sections:
-  - id: mix
-    title: 北坡与河谷贡献了多少
-    renderer: table_section
-    metrics:
-    - orchard_split
-    - orchard_mix
-  - id: rhythm
-    title: 六月哪一段最忙
-    renderer: table_section
-    metrics:
-    - orchard_weeks
+  - {id: cold, title: 哪一段运输更容易碰伤, renderer: table_section, metrics: [orchard_sample]}
+  - {id: mix, title: 先从青梨和北坡找样本, renderer: table_section, metrics: [orchard_split, orchard_mix]}
 - id: actions
-  title: 计划与行动
   number: 3
+  title: 下一车
   sections:
-  - id: targets
-    title: 整体进度与产区缺口
-    renderer: table_section
-    metrics:
-    - orchard_split
+  - {id: rhythm, title: 把复测排在第二周, renderer: table_section, metrics: [orchard_cost, orchard_weeks]}

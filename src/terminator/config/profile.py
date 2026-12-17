@@ -36,6 +36,8 @@ def _resolve_profile_path(profile_path: str | None = None) -> Path:
         p = Path(env)
     else:
         p = Path(__file__).parent.parent.parent.parent / "profiles" / "mock_library"
+        if not p.exists():
+            p = Path(__file__).resolve().parents[1] / "profiles" / "mock_story_rail"
 
     if not p.exists():
         raise ProfileError(f"Profile directory not found: {p}")

@@ -9,7 +9,7 @@ from terminator.render.renderers_core import _find_metric_data
 
 def chart_points(spec: str, raw: dict) -> list[tuple[str, float]]:
     fields = [field.strip() for field in spec.split("|")]
-    if len(fields) < 5 or fields[4] not in {"line", "bar", "pie", "area"}:
+    if len(fields) < 5 or fields[4] not in {"line", "bar", "barh", "pie", "area"}:
         return []
     if any(opt and not opt.startswith(("strict_rows=", "color=")) for opt in fields[7:]):
         return []
@@ -90,6 +90,24 @@ def markdown_charts(text: str, raw: dict, compact: bool = False) -> str:
         spec = match[1]
         fields = spec.split("|")
         title = fields[5].strip() if len(fields) > 5 else ""
+        if len(fields) >= 9 and fields[4].strip() == "heat":
+            from terminator.render.chart_docx import _matrix_from_rows
+
+            keys = [part.strip() for part in fields]
+            data = _find_metric_data(raw, keys[0])
+            rows = data.get(keys[1]) if isinstance(data, dict) else None
+            if isinstance(rows, list) and 0 < len(rows) <= 80 and all(
+                isinstance(row, dict) and all(isinstance(row.get(k), (str, int)) and row[k] for k in keys[7:9])
+                and type(row.get(keys[3])) in (int, float) and abs(row[keys[3]]) <= 1e100 for row in rows
+            ):
+                labels, columns, values = _matrix_from_rows(
+                    rows, keys[7], keys[8], any(v.lower() in ("transpose=true", "transpose=1", "transpose=yes") for v in keys[9:]), keys[3]
+                )
+                if labels and 0 < len(columns) <= 12 and len({(str(row[keys[7]]), str(row[keys[8]])) for row in rows}) == len(labels) * len(columns):
+                    lines = ["| 分组 | " + " | ".join(map(_literal, columns)) + " |", "| --- |" + " ---: |" * len(columns)]
+                    for label, cells in zip(labels, values):
+                        lines.append("| " + _literal(label) + " | " + " | ".join(f"{value:g}" for value in cells) + " |")
+                    return "\n".join(lines)
         points = chart_points(spec, raw)
         if not points:
             return "> " + (title or "图表") + " · 图形详见配套网页或 Word 报告。"
