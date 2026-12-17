@@ -11,10 +11,10 @@ type RecordEdit = components["schemas"]["AdviceRecord"];
 const labels={unknown:"来源未核实",human:"原报告人工判断",model:"原报告模型文字",mixed:"人机协作文字"} as const;
 const actions={retain:"保留本期原话并提醒复核",requirement:"另存为待确认分析要求",skip:"暂时跳过"} as const;
 
-export default function ReadingAdvice({draft,close}: {draft:Draft;close:()=>void}) {
+export default function ReadingAdvice({draft,close,initialSource}: {draft:Draft;close:()=>void;initialSource?:number}) {
   const choices=draft.blocks.flatMap((b,i)=>b.rows.length || b.image || b.note || b.kind==="代码示例" ? [] : [{value:i,label:b.position+" · "+b.text.slice(0,60)}]);
   const preferred=choices.find(i=>/开业未满|持续跟踪|建议/.test(draft.blocks[i.value].text)&&!draft.blocks[i.value].level)?.value;
-  const [source,setSource]=useState<number|undefined>(preferred ?? choices[0]?.value);
+  const [source,setSource]=useState<number|undefined>(initialSource ?? preferred ?? choices[0]?.value);
   const [review,setReview]=useState<Review>();
   const [edits,setEdits]=useState<Record<number,RecordEdit>>({});
   const [archiveOpen,setArchiveOpen] = useState(false);

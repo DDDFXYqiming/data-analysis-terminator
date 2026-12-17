@@ -162,6 +162,11 @@ def _discover_modules() -> dict[str, Any]:
     for rank_module in (WithinGroupRank(), RankMovement()):
         modules[rank_module.module] = rank_module
 
+    from terminator.analysis.metrics.standalone.archive_rollforward_series import Module as ArchiveRollforwardSeries
+
+    archive_series = ArchiveRollforwardSeries()
+    modules[archive_series.module] = archive_series
+
     from terminator.analysis.metrics.standalone import pivot_matrix
 
     modules["pivot_matrix"] = pivot_matrix.Module()

@@ -99,8 +99,18 @@ def test_output_isolated_and_malformed_metric_does_not_poison_siblings():
 
 def test_declared_registry_is_explicitly_covered_and_unknowns_remain_safe():
     from terminator.analysis.metrics._registry import get_metric_modules
-    from terminator.api.schema_samples import _SUPPORTED
-    assert set(get_metric_modules()) == _SUPPORTED
+    from terminator.api.schema_samples import _SUPPORTED, from_schema
+    handoff_only = {"archive_rollforward_series"}
+    assert handoff_only.isdisjoint(_SUPPORTED)
+    assert set(get_metric_modules()) == _SUPPORTED | handoff_only
+    cfg = config()
+    cfg["metrics"]["metrics"].append({"id":"confirmed_archive_only","module":"archive_rollforward_series",
+                                     "inputs":{"source":"months"}})
+    sample = from_schema(cfg,cfg["metrics"]["metrics"])
+    assert sample["months"]["buckets"] and "confirmed_archive_only" not in sample
+    example = profile_metrics(cfg)
+    assert not example["confirmed_archive_only"].get("groupRows")
+    assert not example["confirmed_archive_only"].get("history_note")
 
 
 def test_historical_rows_and_local_lookups_use_only_isolated_examples(monkeypatch):

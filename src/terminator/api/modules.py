@@ -122,6 +122,7 @@ _OUTPUT_FIELDS: dict[str, list[str]] = {
     "date_histogram_nested": ["items", "buckets"],
     "date_range": ["period_min", "period_max"],
     "monthly_comparison": ["buckets"],
+    "archive_rollforward_series": ["groupRows", "status", "history_note"],
     "result_projection": ["rows", "columns", "status", "reason", "complete", "source_row_set", "source_label", "source_measure",
                           "blank_labels", "blank_values"],
     "rank_correlation": [
@@ -339,6 +340,7 @@ def output_shape(name: str) -> str:
 
 
 _UPSTREAM_INPUTS: dict[str, list[str]] = {
+    "archive_rollforward_series": ["source"],
     "result_projection": ["source"],
     "rank_movement": ["current", "previous"],
     "topic_assessment": ["facts"],

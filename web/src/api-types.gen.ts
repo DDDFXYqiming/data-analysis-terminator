@@ -1651,6 +1651,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/report-reviews/{key}/archive-impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Archive Impact
+         * @description Two views consume this read-only projection of the same saved evidence and decisions.
+         */
+        get: operations["archive_impact_api_report_reviews__key__archive_impact_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -4704,6 +4724,48 @@ export interface components {
              * @default
              */
             suggestion_id: string;
+        };
+        /** ArchiveImpactItem */
+        ArchiveImpactItem: {
+            /** Id */
+            id: string;
+            /**
+             * Group
+             * @enum {string}
+             */
+            group: "figures" | "judgments" | "scope" | "missing";
+            /** Title */
+            title: string;
+            /** Detail */
+            detail: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "pending" | "handled" | "disclosed" | "context";
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "fragments" | "advice" | "trial" | "periods";
+            /** Source */
+            source?: number | null;
+            /**
+             * Fragment
+             * @default
+             */
+            fragment: string;
+        };
+        /** ArchiveImpactView */
+        ArchiveImpactView: {
+            /** Revision */
+            revision: number;
+            /** From Month */
+            from_month: string;
+            /** To Month */
+            to_month: string;
+            /** Items */
+            items: components["schemas"]["ArchiveImpactItem"][];
         };
     };
     responses: never;
@@ -8445,6 +8507,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JudgmentSuggestionView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    archive_impact_api_report_reviews__key__archive_impact_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArchiveImpactView"];
                 };
             };
             /** @description Validation Error */

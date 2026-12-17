@@ -9,6 +9,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from terminator.analysis.metrics.standalone.archive_rollforward_series import METRIC as ROLLFORWARD_METRIC
 from terminator.report_fragments import Fragment, candidates
 from terminator.report_materials import DATE_COLUMN, inspect_material
 
@@ -262,7 +263,8 @@ def _static_handoff(plan, blocks, confirmed, mapped, month, evidence):
 
 
 def profile_plan(req, fields, blocks, confirmed, name, fragment_decisions=None, stores=None,
-                 *, source_month=None, judgments=None, static_evidence=None, period_context=None):
+                 *, source_month=None, judgments=None, static_evidence=None, period_context=None,
+                 prior_trend=None, store_comparison=()):
     aliases = [fields["order"], fields["status"], fields["complaint"], req.date_field]
     if stores:
         aliases.extend((stores["store"], stores["days"]))
@@ -371,9 +373,29 @@ def profile_plan(req, fields, blocks, confirmed, name, fragment_decisions=None, 
                 },
             ],
         )
+        complaints_by_store = "history_store_complaints"
+        conversion = {k:v for k,v in plan["metrics"][0].items() if k!="conversion_month_field"}
+        plan["metrics"].append({**conversion,"id":complaints_by_store,"conversion_group_field":"store_name"})
+        section("live_store_complaints","本期分门店投诉订单",complaints_by_store,[
+            {"type":"text","text":"按同一期间和确认口径在门店内去重；跨门店出现的同一订单不能把各店结果相加充当全区结果。"},
+            {"type":"table","metric":complaints_by_store,"rows":"groupRows","title":"本期分门店投诉订单",
+             "columns":[{"key":"group","label":"门店"},{"key":"base","label":"有效订单","format":"int"},
+                         {"key":"converted","label":"投诉订单","format":"int"}]},
+        ])
+        if source_month:
+            if store_comparison:
+                text=[f"{source_month} → {req.month} 门店投诉变化（交接时两期已确认明细，各店按同名键对齐；不是重跑产生的本期事实）："]
+                for store,before,current in store_comparison:
+                    text.append(f"- {literal(str(store))}：{before} → {current}")
+                table="\n".join(text)
+            else:
+                table="缺少同门店键、同范围的已核历史明细，未作跨期门店投诉比较。"
+            plan["sections"]["live_store_complaints"]["blocks"].append({"type":"text","text":table})
     if req.include_trend:
         # Same confirmed numerator/denominator for headline, original prose and trend.
-        trend_metric = metric
+        trend_metric = ROLLFORWARD_METRIC if prior_trend else metric
+        if prior_trend:
+            plan["metrics"].append({"id":trend_metric,"module":ROLLFORWARD_METRIC,"inputs":{"source":metric}})
         section(
             "live_trend",
             "月度投诉率趋势",
@@ -405,6 +427,12 @@ def profile_plan(req, fields, blocks, confirmed, name, fragment_decisions=None, 
                 },
             ],
         )
+        if prior_trend:
+            plan["sections"]["live_trend"]["blocks"].insert(0,{"type":"template","metric":trend_metric,"text":"{history_note}"})
+        elif source_month:
+            plan["sections"]["live_trend"]["blocks"].insert(0,{
+                "type":"text","text":f"上期对照：{source_month} 缺少同口径、可核实试算，不向本期趋势补数。"
+            })
     decision = fragment_decisions or {}
     eligible = {f.id: f for f in eligible_fragments(blocks, confirmed, decision)}
     mapped: dict[int, list[Fragment]] = {}
@@ -524,6 +552,32 @@ def seed_rows(materials, fields, req, stores=None):
     if not pending:
         raise ValueError("没有同期明细可交接，请补充附件")
     return pending
+
+
+def comparable_store_complaints(prior_rows,current_rows,prior_fields,current_fields,prior_totals,current_totals):
+    """Only align unambiguous, exactly matching stable store names within matching scope."""
+    def counts(rows,fields,totals):
+        ownership, flagged = {}, set()
+        for row in rows:
+            if row["order_status"]==fields["cancelled"].strip():
+                continue
+            key,store=row["order_id"],row["store_name"]
+            if key in ownership and ownership[key]!=store:
+                return None
+            ownership[key]=store
+            if row["complaint_flag"]==fields["flagged"].strip():
+                flagged.add(key)
+        if len(ownership)!=totals["denominator"] or len(flagged)!=totals["numerator"]:
+            return None
+        stores=dict.fromkeys(ownership.values(),0)
+        for key in flagged:
+            stores[ownership[key]]+=1
+        return stores
+    before=counts(prior_rows,prior_fields,prior_totals)
+    current=counts(current_rows,current_fields,current_totals)
+    if before is None or current is None or set(before)!=set(current) or len(current)>60:
+        return []
+    return [(key,before[key],current[key]) for key in sorted(current)]
 
 
 def date_columns(columns):
