@@ -89,7 +89,7 @@ def _embed_metric_charts(
     content: str, raw: dict, output_dir: Path, primary_color: str = "", chart_defaults: dict | None = None
 ) -> str:
     from terminator.render.chart_docx import render_metric_chart
-    from terminator.render.publication import data_strip
+    from terminator.render.publication import data_strip, responsive_ring
     from terminator.render.share_charts import chart_details
 
     marker = re.compile(r'<div class="chart-placeholder">\[图表\]\s*([^<|]+\|[^<]+)</div>')
@@ -117,9 +117,15 @@ def _embed_metric_charts(
             from terminator.render.md_to_html import _md_to_html
 
             detail = _md_to_html(chr(10).join(details), in_row=True)
-            extra = f'<figcaption><details><summary>查看图中数据</summary>{detail}</details></figcaption>'
+            extra = responsive_ring(spec, raw, primary_color)
+            extra += f'<figcaption><details><summary>查看图中数据</summary>{detail}</details></figcaption>'
+        kind = fields[4].strip()
+        fit = ' data-fit="simple"' if kind in ("line", "area", "bar", "barh", "pie") else ""
+        color = next((v[6:] for v in fields[7:] if v.startswith("color=")), "")
+        if re.fullmatch(r"#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?", color):
+            fit += f' style="--accent:{color}"'
         return (
-            f'<figure class="chart-card"><img alt="{label}" style="width:100%;height:auto" '
+            f'<figure class="chart-card"{fit}><img alt="{label}" style="width:100%;height:auto" '
             f'src="data:image/png;base64,{image}">{extra}</figure>'
         )
 
@@ -1249,7 +1255,7 @@ def _script() -> str:
       if (!target) return;
       e.preventDefault();
       var nav = document.querySelector('.sticky-nav');
-      var narrow = window.matchMedia('(max-width: 900px)').matches;
+      var narrow = window.matchMedia('(max-width: 1100px)').matches;
       if (narrow && nav) nav.querySelector('details').open = false;
       var offset = narrow ? 60 : 20;
       var top = target.getBoundingClientRect().top + window.pageYOffset - offset;
@@ -1258,7 +1264,7 @@ def _script() -> str:
   });
 
   var toc = document.querySelector('.sticky-nav details');
-  var mobile = window.matchMedia('(max-width: 900px)');
+  var mobile = window.matchMedia('(max-width: 1100px)');
   function foldMenu() { toc.open = !mobile.matches; }
   foldMenu();
   mobile.addEventListener('change',foldMenu);
@@ -1287,8 +1293,46 @@ _PUBLICATION = """
 .main-content :is(.insight-box,.rule-box,.action-box){background:var(--wash);border-color:var(--accent);border-radius:0}
 .main-content .chart-card {margin:16px auto 26px;max-width:780px;break-inside:avoid}
 .chart-card img {display:block;max-width:100%;height:auto}
+.block-row {gap:clamp(12px,2vw,20px)}
+.block-row-cell:has(> .chart-card[data-fit], > .chart-card .report-ring):not(:has(> .row-table-scroll, > .publication-scroll)) {
+  min-width:min(100%,200px)
+}
+.block-row-cell:has(> .chart-card .report-ring) {min-width:min(100%,184px)}
+.block-row-cell.is-kpi {min-width:min(100%,140px)}
+.main-content .block-row-cell .chart-card {margin:10px 0;max-width:none}
+.chart-card {container-type:inline-size}
+.report-ring,.report-bars,.report-area {display:none}
+@media screen {
+  .chart-card:has(.report-ring,.report-bars,.report-area) > img {display:none}
+  .report-area {display:block;position:relative;height:clamp(140px,43cqw,265px);margin:38px 19px 56px;color:var(--accent);background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1' height='1' viewBox='0 0 1 1' preserveAspectRatio='none'%3E%3Cpath vector-effect='non-scaling-stroke' stroke='%23dae3e9' d='M0 .5h1'/%3E%3C/svg%3E") 0 100% / 100% 25%}
+  .report-area svg {width:100%;height:100%;display:block}
+  .report-area > small {position:absolute;left:0;top:calc(100% + 24px);font-size:11px}
+  .report-area span {position:absolute;inset-block:0;width:1px;font-size:clamp(11px,3.2cqw,14px)}
+  .report-area span:before,.report-area b,.report-area span small {position:absolute;left:0;transform:translateX(-50%);white-space:nowrap}
+  .report-area span:before {content:"";top:calc(var(--val) - 3px);width:6px;height:6px;background:var(--accent);border-radius:50%}
+  .report-area b {bottom:calc(100% - var(--val) + 4px)}
+  .report-area span small {top:calc(100% + 6px);color:var(--ink);font-size:inherit}
+  .report-area span:is(:hover,:focus-visible) {background:var(--line)}
+  .report-ring {display:grid;justify-items:center;gap:12px;color:var(--ink)}
+  .report-ring > div:first-child {width:clamp(128px,54cqw,200px);max-width:100%;aspect-ratio:1;border-radius:50%;display:grid;place-items:center}
+  .report-ring > div:first-child span {display:grid;align-content:center;text-align:center;width:67%;height:67%;background:var(--paper);border-radius:50%;font-size:12px;line-height:1.3}
+  .report-ring b {font-size:clamp(14px,5cqw,20px);overflow-wrap:anywhere}
+  .report-ring > div:last-child {display:flex;flex-wrap:wrap;justify-content:center;gap:3px 12px;font-size:12px}
+  .report-ring > div:last-child span::before {content:"";display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--key);margin-right:5px}
+  .report-bars {display:flex;gap:2%;height:clamp(150px,45cqw,270px);margin:34px 0 52px;border-bottom:1px solid var(--line);background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1' height='1' viewBox='0 0 1 1' preserveAspectRatio='none'%3E%3Cpath vector-effect='non-scaling-stroke' stroke='%23dae3e9' d='M0 .5h1'/%3E%3C/svg%3E") 0 100% / 100% 25%}
+  .bar-slot {position:relative;display:flex;align-items:end;justify-content:center;flex:1;min-width:0}
+  .bar-slot span {display:block;width:58%;max-width:62px;background:var(--accent);border-radius:3px 3px 0 0;position:relative}
+  .bar-slot b,.bar-slot small {position:absolute;left:50%;transform:translateX(-50%);font-size:clamp(11px,3cqw,14px);line-height:1.35;text-align:center}
+  .bar-slot b {bottom:calc(100% + 5px);white-space:nowrap}
+  .bar-slot small {top:calc(100% + 8px);width:100%;overflow-wrap:anywhere}
+  .bar-slot:is(:hover,:focus-visible) span {background:var(--ink)}
+  @container (max-width: 540px) {
+    .chart-card .vector {display:none}
+    .chart-card .vector + figcaption {margin-top:4px}
+  }
+}
 .vector {overflow:auto;color:var(--accent)}
-.chart-card:has(.vector) img {display:none}
+@container (min-width: 541px) { .chart-card:has(.vector) img {display:none} }
 .vector svg {display:block;width:100%;font:13px system-ui,sans-serif}
 .vector text {fill:var(--ink)}
 .vector g:hover,.vector g:focus {color:var(--ink)}
@@ -1342,11 +1386,11 @@ body.bulletin {--ink:#181818;--line:#aaa;--wash:#f5f5f5;--accent:#202020;font-fa
 .digest .main-content :is(h1,h3) {font-size:18px;margin:4px 0}
 .digest .main-content p {max-width:68em;line-height:1.7}
 .digest .main-content table.data-table :is(th,td) {font-size:13px;padding:5px 9px}
-@media(max-width:900px){
+@media(max-width:1100px){
   .business .sticky-nav {top:0;padding:0}
   .digest .nav-container {columns:1}
 }
-@media(max-width:900px){
+@media(max-width:1100px){
   .shell {margin:0 auto;padding-inline:clamp(18px,5vw,42px);width:100%}
   .hero {padding:22px 0 0}
   .hero h1 {font-size:26px}

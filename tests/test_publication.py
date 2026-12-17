@@ -59,3 +59,26 @@ def test_markdown_layouts_keep_facts_and_distinguish_output():
         assert ("章节索引" in rendered) == (mode == "archive")
         assert ("> 目标月" in rendered) == (mode == "brief")
         assert ("相对规模" in rendered) == (mode != "brief")
+
+
+def test_compact_charts_keep_axis_labels_without_a_fixed_viewport():
+    months = [(f"2026-{i:02d}", n) for i, n in enumerate([282, 241, 308, 324, 356, 382], 1)]
+    area = vector_plot("area", months)
+    assert 'class="report-area"' in area and "6月" in area and "2026-06 · 382" in area
+    bars = vector_plot("bar", [("早高峰", 122), ("午间", 73), ("晚高峰", 134), ("其他", 53)])
+    assert bars.count('class="bar-slot"') == 4 and "min-width" not in bars
+    assert not vector_plot("area", [("甲", -5), ("乙", 6)])
+
+
+def test_ring_uses_the_same_denominator_and_escapes_labels():
+    import json
+    from urllib.parse import quote
+    from terminator.render.publication import responsive_ring
+
+    cfg = {"chart_type": "donut", "rows": "rows", "chart_options": {"donut_complete": True}}
+    data = {"section": {"m": {"rows": [{"key": "<甲>", "count": 3}, {"key": "乙", "count": 1}]}}}
+    spec = "m|items|key|count|share_chart|分组||share_chart=" + quote(json.dumps(cfg))
+    result = responsive_ring(spec, data, "#236588")
+    assert "总量<b>4</b>" in result and "&lt;甲&gt; 75%" in result and "乙 25%" in result
+    data["section"]["m"]["truncated"] = True
+    assert "全量未知" in responsive_ring(spec, data, "#236588")
