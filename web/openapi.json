@@ -5095,6 +5095,204 @@
           }
         }
       }
+    },
+    "/api/report-reviews/{key}/advice/{index}/suggestion": {
+      "get": {
+        "summary": "Suggest View",
+        "operationId": "suggest_view_api_report_reviews__key__advice__index__suggestion_get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "index",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Index"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JudgmentSuggestionView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Suggest Start",
+        "operationId": "suggest_start_api_report_reviews__key__advice__index__suggestion_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "index",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Index"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JudgmentSuggestionStart"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JudgmentSuggestionView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Suggest Revoke",
+        "operationId": "suggest_revoke_api_report_reviews__key__advice__index__suggestion_delete",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "index",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Index"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JudgmentSuggestionView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/report-reviews/{key}/advice/{index}/suggestion/cancel": {
+      "post": {
+        "summary": "Suggest Cancel",
+        "operationId": "suggest_cancel_api_report_reviews__key__advice__index__suggestion_cancel_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "index",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Index"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JudgmentSuggestionView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -7898,6 +8096,12 @@
             "title": "Acknowledge Rate Conflict",
             "default": false
           },
+          "suggestion_id": {
+            "type": "string",
+            "pattern": "^(?:[a-f0-9]{32})?$",
+            "title": "Suggestion Id",
+            "default": ""
+          },
           "revision": {
             "type": "integer",
             "minimum": 0.0,
@@ -8025,6 +8229,11 @@
           "stale": {
             "type": "boolean",
             "title": "Stale",
+            "default": false
+          },
+          "ai_assisted": {
+            "type": "boolean",
+            "title": "Ai Assisted",
             "default": false
           }
         },
@@ -12526,6 +12735,78 @@
           "callback"
         ],
         "title": "PeriodFacts"
+      },
+      "JudgmentSuggestionStart": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Revision"
+          },
+          "excerpt": {
+            "type": "string",
+            "maxLength": 360,
+            "minLength": 4,
+            "title": "Excerpt"
+          },
+          "consent": {
+            "type": "boolean",
+            "const": true,
+            "title": "Consent"
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision",
+          "excerpt",
+          "consent"
+        ],
+        "title": "JudgmentSuggestionStart"
+      },
+      "JudgmentSuggestionView": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "local",
+              "running",
+              "available",
+              "unavailable",
+              "cancelled",
+              "revoked",
+              "changed"
+            ],
+            "title": "Status",
+            "default": "local"
+          },
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "facts": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Facts",
+            "default": {}
+          },
+          "candidate": {
+            "type": "string",
+            "title": "Candidate",
+            "default": ""
+          },
+          "suggestion_id": {
+            "type": "string",
+            "title": "Suggestion Id",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision"
+        ],
+        "title": "JudgmentSuggestionView"
       }
     }
   }

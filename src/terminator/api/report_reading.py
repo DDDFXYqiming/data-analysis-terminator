@@ -154,6 +154,7 @@ class JudgmentEdit(BaseModel):
     note: str = Field(max_length=800)
     candidate: str = Field("", max_length=800)
     acknowledge_rate_conflict: bool = False
+    suggestion_id: str = Field("", pattern=r"^(?:[a-f0-9]{32})?$")
     revision: int = Field(ge=0)
 
 
@@ -173,6 +174,7 @@ class JudgmentRecord(BaseModel):
     prior_rate: str = ""
     rate_conflict: bool = False
     stale: bool = False
+    ai_assisted: bool = False
 
 
 class JudgmentEvidence(BaseModel):
@@ -860,6 +862,12 @@ def review_router(
             check_revision(revision, edit.revision)
             row = db.execute("SELECT record FROM review_advice WHERE draft=? AND source=?", (key, index)).fetchone()
             advice = json.loads(row["record"]) if row else {}
+            if edit.suggestion_id:
+                available = db.execute("""SELECT 1 FROM historical_recognition
+                    WHERE draft=? AND token=? AND revision=? AND status='available'""",
+                    (f"{key}/judgment/{index}",edit.suggestion_id,revision)).fetchone()
+                if edit.action!="adopt" or not available:
+                    raise HTTPException(409,"建议已撤回或证据已变，未保存本期决定")
             archive = archived_basis(db,key)
             if not archive or advice.get("month") != archive["month"] or advice.get("action") != "retain":
                 raise HTTPException(422, "请先登记归档月的历史原话和来源")
@@ -874,7 +882,8 @@ def review_router(
                 raise HTTPException(422, "文字中的明确投诉率与本期试算不一致，请修正或说明后明确保留")
             record = JudgmentRecord(action=edit.action, note=note, candidate=candidate if edit.action!="retain" else "",
                                     month=evidence.month, basis=judgment_basis(basis,advice), current_rate=evidence.current_rate,
-                                    prior_rate=evidence.prior_rate if evidence.comparable else "", rate_conflict=conflict)
+                                    prior_rate=evidence.prior_rate if evidence.comparable else "", rate_conflict=conflict,
+                                    ai_assisted=bool(edit.suggestion_id))
             old = db.execute("SELECT record FROM archive_judgments WHERE draft=? AND source=? AND month=?",
                              (key,index,evidence.month)).fetchone()
             before = old["record"] if old else None
@@ -1649,5 +1658,23 @@ def review_router(
             bump(db, key)
         return review(key)
 
-    router.include_router(recognition_router(connect,state))
+    def suggestion_context(db,key,index):
+        archive=archived_basis(db,key)
+        blocks=fragment_blocks(db,key)
+        if not archive or not 0<=index<len(blocks):
+            raise HTTPException(422,"只能选择本续做草稿中的历史原话")
+        original=blocks[index]
+        if original["note"] or original["image"] or original["rows"] or original["kind"]=="代码示例":
+            raise HTTPException(422,"只允许发送一段可读文字的去身份摘录")
+        row=db.execute("SELECT record FROM review_advice WHERE draft=? AND source=?",(key,index)).fetchone()
+        source=json.loads(row["record"]) if row else {}
+        evidence,basis=judgment_evidence(db,key)
+        if source.get("action")!="retain" or source.get("month")!=archive["month"] or not evidence or not basis:
+            return original["text"],{}
+        facts={"current_month":evidence.month,"current_rate":evidence.current_rate}
+        if evidence.comparable:
+            facts.update(prior_month=archive["month"],prior_rate=evidence.prior_rate)
+        return original["text"],facts
+
+    router.include_router(recognition_router(connect,state,suggestion_context))
     return router
