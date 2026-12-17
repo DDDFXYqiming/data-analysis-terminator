@@ -1,4 +1,5 @@
 import "./isolation.mjs";
+import { FOLLOW_UP_ID, MAX_PENDING_CHAT_MESSAGES, pendingFollowUps } from "./pending-follow-ups.mjs";
 import http from "node:http";
 import { replyTracker } from "./turn-outcome.mjs";
 import { turnPolicy, stageLabels } from "./turn-policy.mjs";
@@ -87,16 +88,28 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === "POST" && url.pathname === "/chat/queue") {
     try {
-      const { conversationId, controlId, action, text } = JSON.parse(await readBody(req));
+      const { conversationId, controlId, action, text, messageId } = JSON.parse(await readBody(req));
       const entry = activeSession(conversationId);
       const live = entry?.control;
       if (!live || typeof controlId !== "string" || !controlId || live.id !== controlId) {
-        send(res, 409, { error: "本轮未开始或已结束，请保留输入并重新发送。" });
+        send(res, 409, { error: action === "withdraw" ? "这条追问已不在等待队列，不能撤回。" :
+          "本轮未开始或已结束，请保留输入并重新发送。" });
         return;
       }
       if (action === "stop" && ((!live.ended && !live.signal.aborted) || live.userStopped)) {
         live.stop();
         send(res, 200, { ok: true });
+        return;
+      }
+      if (action === "withdraw") {
+        if (typeof messageId !== "string" || !FOLLOW_UP_ID.test(messageId)) {
+          send(res, 400, { error: "缺少有效的待追问标识。" });
+        } else if (live.ended || live.signal.aborted || !live.followUps.withdraw(messageId)) {
+          send(res, 409, { error: "这条追问已开始投递或已不在等待队列，不能撤回。" });
+        } else {
+          live.emitQueue();
+          send(res, 200, { ok: true });
+        }
         return;
       }
       if (live.signal.aborted || !entry.session.isStreaming || live.ended || live.locked) {
@@ -107,24 +120,31 @@ const server = http.createServer(async (req, res) => {
       live.locked = true;
       try {
         if (action === "clear") {
+          live.followUps.clear();
           session.clearQueue();
+          live.emitQueue();
         } else {
           const value = typeof text === "string" ? text.trim() : "";
-          if (!value || value.length > 4000 || session.pendingMessageCount >= 6 ||
+          if (!value || value.length > 4000 || session.pendingMessageCount + live.followUps.size >= MAX_PENDING_CHAT_MESSAGES ||
               !["steer", "followUp"].includes(action)) {
             send(res, 400, { error: "每条限 4000 字，同时最多排队 6 条。" });
             return;
           }
-          if (session.getSteeringMessages().includes(value) || session.getFollowUpMessages().includes(value)) {
+          if (session.getSteeringMessages().includes(value) || live.followUps.has(value)) {
             send(res, 409, { error: "这条消息已经在排队。" });
             return;
           }
-          const disposition = action === "steer" ? await session.steer(value) : await session.followUp(value);
-          if (disposition !== "queued" || live.signal.aborted || live.ended) {
-            // An input hook may consume just this submission; do not clear unrelated pending messages.
-            if (live.signal.aborted || live.ended) session.clearQueue();
-            send(res, 409, { error: "这条消息未能入队，已保留输入。" });
-            return;
+          if (action === "followUp") {
+            live.followUps.push(value);
+            live.emitQueue();
+          } else {
+            const disposition = await session.steer(value);
+            if (disposition !== "queued" || live.signal.aborted || live.ended) {
+              // An input hook may consume just this submission; do not clear unrelated pending messages.
+              if (live.signal.aborted || live.ended) session.clearQueue();
+              send(res, 409, { error: "这条消息未能入队，已保留输入。" });
+              return;
+            }
           }
         }
         send(res, 200, { ok: true });
@@ -278,6 +298,7 @@ const server = http.createServer(async (req, res) => {
       const prefix = [replyGuide, ctxBlock, instructions].filter(Boolean).join("\n");
       entry.draftRef.catalog = { seen: new Set() };
       entry.draftRef.turnContext = prefix;
+      entry.draftRef.queuedFollowUp = false;
       if (stream) {
         res.writeHead(200, {
           "Content-Type": "application/x-ndjson; charset=utf-8",
@@ -286,9 +307,13 @@ const server = http.createServer(async (req, res) => {
         });
       }
       const supplements = [];
-      const control = { id: body.context?.controlId, signal, ended: false, locked: false, userStopped: false, stop() {
+      const followUps = pendingFollowUps();
+      const emitQueue = () => emit({ queue: { steering: entry.session.getSteeringMessages(), ...followUps.snapshot() } });
+      const control = { id: body.context?.controlId, signal, ended: false, locked: false, userStopped: false,
+        followUps, emitQueue, stop() {
         if (explicitlyStopped) return;
         explicitlyStopped = control.userStopped = true;
+        followUps.clear();
         entry.session.clearQueue();
         controller.abort(new Error("用户主动停止"));
         void entry.session.abort().catch(() => {});
@@ -307,7 +332,7 @@ const server = http.createServer(async (req, res) => {
           return;
         }
         if (event.type === "queue_update") {
-          emit({ queue: { steering: event.steering, followUp: event.followUp } });
+          emitQueue();
           return;
         }
         if (event.type === "message_start" && event.message.role === "user") {
@@ -317,6 +342,10 @@ const server = http.createServer(async (req, res) => {
             tracker.begin();
             supplements.push(delivered);
             emit({ supplement: delivered });
+            if (followUps.snapshot().delivering !== null) {
+              followUps.delivered();
+              emitQueue();
+            }
           }
           started = true;
         }
@@ -325,9 +354,8 @@ const server = http.createServer(async (req, res) => {
           if (value) outputs.push(tracker.end(value));
         }
         if (event.type === "agent_settled") {
-          control.ended = true;
+          // A Pi run has settled. The stream itself settles only once no DAT follow-up remains.
           control.aborted = event.aborted;
-          emit({ settled: true, aborted: event.aborted });
           return;
         }
         if (event.type === "tool_execution_start") {
@@ -441,19 +469,35 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (orderEvidence) evidenceStart = entry.session.messages.filter(message=>message.role!=="system").length;
-      await Promise.race([entry.session.prompt(text, { expandPromptTemplates: false, images }), stopped]);
-      signal.throwIfAborted();
-      if (!writable()) return;
-      const last = entry.session.messages?.at(-1);
-      if (
-        control.aborted || entry.session.isStreaming ||
-        (last?.role === "assistant" && ["error", "aborted"].includes(last.stopReason))
-      ) {
-        if (!control.aborted && last?.stopReason === "error" && endpointUnreachable(last.errorMessage)) {
-          throw new Error("AI 对话连接失败，请检查系统配置中的模型服务和对话服务状态。");
+      const prompt = (value, promptImages) => entry.session.prompt(value, {
+        expandPromptTemplates: false, ...(promptImages?.length ? { images: promptImages } : {}),
+      });
+      let input = { text };
+      let inputImages = images;
+      while (input) {
+        await Promise.race([prompt(input.text, inputImages), stopped]);
+        signal.throwIfAborted();
+        if (!writable()) return;
+        const last = entry.session.messages?.at(-1);
+        if (
+          control.aborted || entry.session.isStreaming ||
+          (last?.role === "assistant" && ["error", "aborted"].includes(last.stopReason))
+        ) {
+          if (!control.aborted && last?.stopReason === "error" && endpointUnreachable(last.errorMessage)) {
+            throw new Error("AI 对话连接失败，请检查系统配置中的模型服务和对话服务状态。");
+          }
+          throw new Error("模型调用出错或已中止");
         }
-        throw new Error("模型调用出错或已中止");
+        // No await between claiming the FIFO head and giving it to the same Pi session.
+        input = followUps.claim();
+        inputImages = undefined; // a text follow-up never carries the initial request's images
+        if (input) {
+          entry.draftRef.queuedFollowUp = true;
+          emitQueue();
+        }
       }
+      control.ended = true;
+      emit({ settled: true, aborted: false });
       const result = {
         content: supplements.length ? outputs.join("\n\n") : tracker.final(entry.session.getLastAssistantText() ?? ""),
         supplements,
@@ -519,6 +563,7 @@ const server = http.createServer(async (req, res) => {
         completed = false;
       }
       if (entry) {
+        entry.control?.followUps.clear();
         entry.control = null;
         entry.session.clearQueue();
         entry.profileRef.value = null;
@@ -527,6 +572,7 @@ const server = http.createServer(async (req, res) => {
         entry.draftRef.plan = null;
         entry.draftRef.catalog = null;
         entry.draftRef.turnContext = "";
+      entry.draftRef.queuedFollowUp = false;
         entry.draftRef.shortEdit = null;
         entry.draftRef.conversationId = "";
         entry.draftRef.turnId = "";

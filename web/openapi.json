@@ -7242,7 +7242,8 @@
               "steer",
               "followUp",
               "clear",
-              "stop"
+              "stop",
+              "withdraw"
             ],
             "title": "Action"
           },
@@ -7251,6 +7252,18 @@
             "maxLength": 4000,
             "title": "Text",
             "default": ""
+          },
+          "messageId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Messageid"
           }
         },
         "type": "object",

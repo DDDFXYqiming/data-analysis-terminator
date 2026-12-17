@@ -2,6 +2,14 @@ import type { ChatNotice } from "./notices";
 
 export type ChatRole = "user" | "assistant";
 
+export type ChatQueueAction = "steer" | "followUp" | "clear" | "withdraw";
+export type ChatQueueState = {
+  steering: string[];
+  followUp: string[];
+  followUpIds?: string[];
+  delivering?: string | null;
+};
+
 export type TrialReceipt = {
   status: "pending" | "attached" | "not_attached" | "not_sent" | "unconfirmed";
   reason?: string;

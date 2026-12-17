@@ -3291,12 +3291,14 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "steer" | "followUp" | "clear" | "stop";
+            action: "steer" | "followUp" | "clear" | "stop" | "withdraw";
             /**
              * Text
              * @default
              */
             text: string;
+            /** Messageid */
+            messageId?: string | null;
         };
         /** ChatReceiptAccepted */
         ChatReceiptAccepted: {
