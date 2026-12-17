@@ -64,6 +64,7 @@ import {
   ReloadOutlined,
   SaveOutlined,
   DownOutlined,
+  EllipsisOutlined,
   MoreOutlined,
   SettingOutlined,
   MessageOutlined,
@@ -597,6 +598,7 @@ function App() {
   const importOpen = !!importDialog;
   const setImportOpen = (open: boolean, file?: File) => setImportDialog(open ? { file } : null);
 
+  const [headerMenu, setHeaderMenu] = useState<"profile" | "more" | null>(null);
   const profileMenu = useRef<HTMLButtonElement | HTMLAnchorElement>(null);
   const renameInput = useRef<InputRef>(null);
   const profileTitle = profiles.find((p) => p.name === profile)?.description || preview?.title || profile;
@@ -1291,7 +1293,8 @@ function App() {
           disabled={editingBusy || refreshing || regrouping || trialBusy}
           onChange={changeProfile}
         />
-        <Dropdown trigger={["click"]} menu={{ items: [
+        <Dropdown trigger={["click"]} open={headerMenu === "profile"}
+          onOpenChange={open => setHeaderMenu(current => open ? "profile" : current === "profile" ? null : current)} menu={{ items: [
           { key: "design", label: reviewing ? "继续设计待审报告" : "AI 设计新报告", icon: <MessageOutlined />,
             disabled: loading || editingBusy || chatBusy, onClick: continuePlan },
           { key: "create", label: "新建或复制方案", icon: <PlusSquareOutlined />,
@@ -1305,9 +1308,10 @@ function App() {
           { key: "metric", label: "新建指标", icon: <PlusSquareOutlined />,
             disabled: !profile || loading || editingBusy || running, onClick: () => openCreator() }] : []),
         ] }}>
-          <Button ref={profileMenu} className="toolbar-btn" size="small">方案 <DownOutlined /></Button>
+          <Button ref={profileMenu} type="text" className="toolbar-btn header-menu" size="small" aria-haspopup="menu" aria-expanded={headerMenu === "profile"}>方案</Button>
         </Dropdown>
-        <Dropdown trigger={["click"]} menu={{ items: [
+        <Dropdown trigger={["click"]} open={headerMenu === "more"}
+          onOpenChange={open => setHeaderMenu(current => open ? "more" : current === "more" ? null : current)} menu={{ items: [
           ...(!manual && bodyView ? [{ key: "focus", label: focusMode ? "退出沉浸阅读" : "沉浸阅读",
             icon: focusMode ? <FullscreenExitOutlined /> : <FullscreenOutlined />, onClick: () => setImmersive(!focusMode) }] : []),
           { key: "refresh", label: "重新取数（不生成文件）", icon: <ReloadOutlined />,
@@ -1324,7 +1328,7 @@ function App() {
           { key: "history", label: "历史报告（查找以前的文件）", icon: <HistoryOutlined />,
             disabled: loading || !profile, onClick: () => setHistoryOpen(true) },
         ] }}>
-          <Button className="toolbar-btn" size="small" disabled={loading} icon={<MoreOutlined />}>更多 <DownOutlined /></Button>
+          <Button type="text" className="toolbar-btn header-menu more-menu" size="small" disabled={loading} aria-haspopup="menu" aria-expanded={headerMenu === "more"} title="更多" aria-label="更多" icon={<EllipsisOutlined />} />
         </Dropdown>
         <div className="spacer" />
         <div className="toolbar-actions">
