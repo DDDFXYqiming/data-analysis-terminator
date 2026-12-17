@@ -23,7 +23,13 @@ export function registerContext(pi, draftRef) {
     const boundary = visible.findLastIndex(m => m.role === "user");
     const binding = draftRef.shortEdit;
     const focus = binding?.blocks?.find(b => b.ref === binding.selected);
-    const updated = visible.map((m, i) => {
+    const updated = visible.map((original, i) => {
+      // A separately dispatched follow-up only authorizes text. Strip older image
+      // parts from the provider projection, never from Pi's original messages.
+      const m = draftRef.queuedFollowUp && i < boundary && original.role === "user" &&
+        Array.isArray(original.content) && original.content.some(part => part.type === "image")
+        ? { ...original, content: original.content.filter(part => part.type !== "image") }
+        : original;
       if (i === boundary && focus && Number.isSafeInteger(focus.blockIndex) && /^b[1-9]\d*$/.test(focus.ref)) {
         const target = focus.metric ? "已绑定指标，查询时以本轮选区为准" : "未绑定任何指标，不能沿用前一块的指标";
         const note = "〔DAT 本轮选区 " + focus.ref + "，本节第 " + Number(focus.blockIndex) + " 块，" + target + "〕";

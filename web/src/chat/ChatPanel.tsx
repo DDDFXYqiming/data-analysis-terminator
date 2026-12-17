@@ -10,7 +10,7 @@ import {
   StopOutlined,
 } from "@ant-design/icons";
 import { RightPanel } from "../components/RightPanel";
-import type { ChatMessage } from "./types";
+import type { ChatMessage, ChatQueueAction, ChatQueueState } from "./types";
 import {
   attachImageURL, CHAT_IMAGE_ACCEPT, CHAT_IMAGE_LIMIT, CHAT_IMAGES_BYTES, CHAT_IMAGE_BYTES, readChatImage,
   SETTINGS_SAVED_EVENT, type ChatDraft, type ChatImageDraft, type ChatImageTurn,
@@ -30,11 +30,11 @@ const ChatMarkdown = lazy(() => import("./ChatMarkdown").then(m => ({ default: m
 
 interface Props {
   messages: ChatMessage[];
-  queue: { steering: string[]; followUp: string[] };
+  queue: ChatQueueState;
   delivered: string[];
   settled: boolean;
   notices?: ChatNotice[];
-  enqueue: (action: "steer" | "followUp" | "clear", text: string) => Promise<{ok: boolean}>;
+  enqueue: (action: ChatQueueAction, text: string, messageId?: string) => Promise<{ok: boolean}>;
   operation: "generate" | "import" | "save" | null;
   onOperation: (proceed: boolean) => void;
   savedDraft: React.RefObject<ChatDraft>;
@@ -205,13 +205,15 @@ export function ChatPanel({
     taRef.current?.focus({ preventScroll: true });
   }, [draftSeed?.nonce]);
   const [queueBusy, setQueueBusy] = useState(false);
-  const queueMessage = async (action: "steer" | "followUp" | "clear") => {
+  const queueMessage = async (action: ChatQueueAction, messageId?: string) => {
     if (queueBusy || !busy || settled) return;
     setQueueBusy(true);
     try {
-      await enqueue(action, draft.trim());
-      if (action !== "clear" && savedDraft.current.text === draft) onDraftChange("");
+      const submitsText = action === "steer" || action === "followUp";
+      await enqueue(action, submitsText ? draft.trim() : "", messageId);
+      if (submitsText && savedDraft.current.text === draft) onDraftChange("");
       if (action === "clear") message.info("已清空尚未投递的消息");
+      if (action === "withdraw") message.success("已撤回这条待追问");
     } catch (e) {
       message.warning(humanError(e));
     } finally {
@@ -495,8 +497,15 @@ export function ChatPanel({
           )}
         {busy && <div className="chat-queue">
           {queue.steering.map((text, i) => <div key={"s"+i}>待补充 · {text}</div>)}
-          {queue.followUp.map((text, i) => <div key={"f"+i}>待追问 · {text}</div>)}
-          {delivered.map((text, i) => <div key={"d"+i}>已投递 · {text}</div>)}
+          {queue.followUp.map((text, i) => {
+            const id = queue.followUpIds?.[i];
+            return <div key={id ?? "f"+i}>待追问 · {text}
+              {id && <Button size="small" type="link" aria-label={`撤回待追问：${text}`}
+                disabled={queueBusy || settled} onClick={() => void queueMessage("withdraw", id)}>撤回</Button>}
+            </div>;
+          })}
+          {queue.delivering && <div role="status">正在投递 · {queue.delivering}（不能撤回）</div>}
+          {delivered.map((text, i) => <div key={"d"+i}>已投递 · {text}（不能撤回）</div>)}
           {queue.steering.length + queue.followUp.length > 0 &&
             <Button size="small" type="link" disabled={queueBusy || settled} onClick={() => void queueMessage("clear")}>清空未投递消息</Button>}
         </div>}

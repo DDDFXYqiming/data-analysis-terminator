@@ -7,7 +7,7 @@ import type {
 } from "./types";
 
 import type { components } from "./api-types.gen";
-import type { ChatMessage } from "./chat/types";
+import type { ChatMessage, ChatQueueAction, ChatQueueState } from "./chat/types";
 import { finalNotices, isChatNotice, type ChatNotice } from "./chat/notices.ts";
 import type { ChatTrace } from "./chat/telemetry";
 
@@ -869,9 +869,9 @@ export type DraftOp = { stepId?: string } & (
     }
 );
 
-export function changeQueue(conversationId: string, controlId: string, action: "steer" | "followUp" | "clear" | "stop", text: string, signal?: AbortSignal) {
+export function changeQueue(conversationId: string, controlId: string, action: ChatQueueAction | "stop", text: string, signal?: AbortSignal, messageId?: string) {
   return jsonFetch<{ok: boolean}>("/api/chat/queue", {
-    method: "POST", body: JSON.stringify({ conversationId, controlId, action, text }), signal,
+    method: "POST", body: JSON.stringify({ conversationId, controlId, action, text, messageId }), signal,
   });
 }
 
@@ -901,7 +901,7 @@ export async function chatWithAIStream(
     onTool?: (tool: string) => void;
     onToolStep?: (step: ToolStep) => void;
     onDraftOp?: (op: DraftOp) => void;
-    onQueue?: (queue: { steering: string[]; followUp: string[] }) => void;
+    onQueue?: (queue: ChatQueueState) => void;
     onSupplement?: (text: string) => void;
     onSettled?: () => void;
     onNotice?: (notice: ChatNotice) => void;

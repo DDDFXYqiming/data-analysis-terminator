@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react"
 import { flushSync } from "react-dom";
 import { changeQueue, chatWithAIStream, fetchChatHistory } from "../api";
 import type { DraftOp } from "../api";
-import type { ChatMessage } from "./types";
+import type { ChatMessage, ChatQueueAction, ChatQueueState } from "./types";
 import type { ChatDraft, ChatImageTurn } from "./chatImages";
 import { conversationFor, rememberTask, recoverTask, unfinishedTask, type Task } from "./task";
 import { emptyChat, reduceChat, replyDetails, type ReplyDetails } from "./state";
@@ -17,7 +17,7 @@ export function useChat(profile: string, design = false, enabled = true) {
   const draft = useRef<ChatDraft>({ text: "", resuming: false });
   const active = useRef(conversation);
   const control = useRef("");
-  const [queue, setQueue] = useState({ steering: [] as string[], followUp: [] as string[] });
+  const [queue, setQueue] = useState<ChatQueueState>({ steering: [], followUp: [] });
   const [delivered, setDelivered] = useState<string[]>([]);
   const [settled, setSettled] = useState(false);
   const [notices, setNotices] = useState<ChatNotice[]>([]);
@@ -309,9 +309,11 @@ export function useChat(profile: string, design = false, enabled = true) {
 
   return {
     ...state, send, draft, cancel, queue, settled, delivered, notices, compact, compacting, compactFeedback,
-    enqueue: (action: "steer" | "followUp" | "clear", text: string) => {
-      if (!control.current || active.current !== conversation) throw new Error("当前任务已结束");
-      return changeQueue(conversation, control.current, action, text);
+    enqueue: (action: ChatQueueAction, text: string, messageId?: string) => {
+      if (!control.current || active.current !== conversation) {
+        throw new Error(action === "withdraw" ? "这条追问已不在等待队列，不能撤回。" : "当前任务已结束");
+      }
+      return changeQueue(conversation, control.current, action, text, undefined, messageId);
     },
     reset: () => {
       draft.current = { text: "", resuming: false };

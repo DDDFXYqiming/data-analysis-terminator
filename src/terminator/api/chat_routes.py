@@ -55,8 +55,9 @@ class ChatReceiptAccepted(BaseModel):
 class ChatQueue(BaseModel):
     conversationId: str = Field(min_length=1, max_length=120)
     controlId: str = Field(pattern=r"^[a-f0-9]{32}$")
-    action: Literal["steer", "followUp", "clear", "stop"]
+    action: Literal["steer", "followUp", "clear", "stop", "withdraw"]
     text: str = Field(default="", max_length=4000)
+    messageId: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
 
 
 class ChatRequest(BaseModel):
