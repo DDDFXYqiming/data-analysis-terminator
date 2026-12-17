@@ -51,6 +51,7 @@ interface Props {
   trialBusy: boolean;
   groupEditor?: React.ReactNode;
   theme?: { primary_color?: string };
+  onPlanColor?: () => void;
   sectionBlocks?: { label: string; sample?: boolean }[];
   onSelectBlock?: (index: number) => void;
   unsavedCount?: number;
@@ -145,6 +146,7 @@ export default function Inspector({
   rightActiveTab,
   onRightTabChange,
   theme,
+  onPlanColor,
   sectionBlocks,
   onSelectBlock,
   unsavedCount = 0,
@@ -948,6 +950,10 @@ export default function Inspector({
                     </Button>
                   ) : (
                     <span className="chart-color-hint">跟随主题色</span>
+                  )}
+                  {onPlanColor && (
+                    <Button type="link" size="small" className="chart-color-reset"
+                      onClick={onPlanColor} title="在正文输出设置中修改方案主色">方案主色</Button>
                   )}
                 </div>
               </Field>

@@ -26,14 +26,6 @@
 .output-files-head {
   justify-content: space-between;
 }
-.output-steps {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin: 0 0 10px;
-  color: var(--ink-secondary);
-  font-size: 12px;
-}
 .output-grid,
 .output-file {
   display: grid;
@@ -60,14 +52,6 @@
 .output-grid .ant-input-number,
 .output-grid .ant-select {
   width: 100%;
-}
-.output-grid input[type="color"] {
-  width: 23px;
-  height: 23px;
-  border: none;
-  padding: 0;
-  background: transparent;
-  cursor: pointer;
 }
 .ledger-fields {
   font-size: 12px;
@@ -225,29 +209,75 @@
   gap: 3px;
   min-width: 0;
 }
-.output-quick {
+.output-color {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(168px, 1fr));
-  gap: 12px;
-  margin: 14px 0;
-}
-.output-quick .ant-checkbox-wrapper {
-  padding: 14px;
+  grid-template-columns: auto minmax(0,1fr) 154px;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 16px;
+  background: var(--surface);
   border: 1px solid var(--hairline);
-  border-radius: 8px;
-  align-items: flex-start;
-  margin: 0;
+  border-radius: 12px;
 }
-.output-quick .ant-checkbox-wrapper-checked { background: var(--primary-soft); }
-.output-quick strong { color: var(--ink); display: block; margin-bottom: 4px; }
-.output-quick strong + span { font-size: 12px; color: var(--ink-secondary); }
-
-.output-templates {margin:14px 0 6px;padding:12px 14px;background:var(--surface);border:1px solid var(--hairline-soft);border-radius:12px;}
-.output-template {display:grid;grid-template-columns:82px 145px 1fr;gap:12px;align-items:center;padding:6px 0;}
-.output-template strong {font-size:13px;color:var(--ink);font-weight:600;}
-.output-template > span,.output-templates small {font-size:12px;line-height:1.55;color:var(--ink-secondary);}
-.output-templates small {display:block;margin-top:6px;}
-@media(max-width:640px){
-  .output-template {grid-template-columns:82px minmax(0,1fr);gap:4px;}
-  .output-template > span {grid-column:1/-1;}
+.output-color small, .output-template > span, .output-templates small {
+  display: block;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+.output-color small { margin-top: 3px; }
+.output-color input[type=color] {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.output-color input::-webkit-color-swatch { border: 0; border-radius: 4px; }
+.output-color input.ant-input { font-family: var(--font-mono); }
+.output-templates { margin: 18px 0 16px; }
+.output-templates > strong { display: block; margin-bottom: 6px; }
+.output-template {
+  display: grid;
+  grid-template-columns: 122px 154px minmax(0,1fr);
+  gap: 14px;
+  align-items: center;
+  padding: 6px 0;
+}
+.output-template .ant-checkbox-wrapper-disabled > span:last-child { color: var(--ink-secondary); }
+.output-templates small { margin-top: 4px; }
+.output-disclosure {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  font: inherit;
+  color: var(--primary-deep);
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 9px;
+  cursor: pointer;
+  transition: background 180ms, border-color 180ms;
+}
+.output-disclosure:hover, .output-disclosure[aria-expanded=true] {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+}
+.output-disclosure > span:nth-last-child(2) { margin-left: auto; font-size: 12px; }
+.output-disclosure > span:last-child { transition: transform 220ms ease; }
+.output-disclosure[aria-expanded=true] > span:last-child { transform: rotate(90deg); }
+.output-disclosure:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.output-settings .ant-tabs-nav { margin-bottom: 4px; }
+.output-settings .output-grid.theme { grid-template-columns: minmax(0,1fr); }
+@media (max-width: 640px) {
+  .output-color { grid-template-columns: 1fr; gap: 8px; }
+  .output-color svg, .output-disclosure > span:first-child { display:none; }
+  .output-template { grid-template-columns: 110px minmax(0,1fr); gap: 5px; }
+  .output-template > span { grid-column: 1/-1; }
+  .output-disclosure { gap: 6px; padding: 10px 8px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .output-disclosure, .output-disclosure > span:last-child { transition: none; }
 }

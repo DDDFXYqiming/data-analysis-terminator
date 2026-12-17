@@ -11,12 +11,12 @@ import {
   Tabs,
   message,
 } from "antd";
-import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
+import { DeleteOutlined, PlusOutlined, RightOutlined, SettingOutlined } from "@ant-design/icons";
 import { fetchProfile, saveProfile } from "../api";
-import { HintIcon } from "./HintIcon";
+import { reportPalette } from "../palette";
 import "./OutputSettings.css";
 
-const formats = { markdown: "Markdown", html: "HTML", docx: "DOCX" };
+const formats = { markdown: "Markdown", html: "HTML", docx: "Word" };
 type Format = keyof typeof formats;
 const kinds = Object.keys(formats) as Format[];
 const extensions = { markdown: "md", html: "html", docx: "docx" };
@@ -155,28 +155,59 @@ function wordPreset(d:Docx,preset:string):Docx {
   };
 }
 
-function TemplateChoices({draft,update}:{draft:Draft; update:(draft:Draft)=>void}) {
-  const {render}=draft;
-  const chosen={html:render.theme?.publication??"journal",markdown:render.markdown?.layout??"report",docx:render.docx?.preset};
-  return <div className="output-templates">
+function PlanColor({draft, update}: {draft: Draft; update: (draft: Draft) => void}) {
+  const theme = draft.render.theme ?? {};
+  const value = theme.primary_color ?? "";
+  const color = /^#[0-9a-f]{6}$/i.test(value) ? value : reportPalette.primaryDeep;
+  const change = (primary_color: string) => update({
+    ...draft, render: {...draft.render, theme: {...theme, primary_color: primary_color || undefined}},
+  });
+  return <section className="output-color" aria-label="方案主色">
+    <svg width="62" height="40" viewBox="0 0 62 40" aria-hidden="true" style={{color}}>
+      {[14,24,18,34,28].map((height,index) =>
+        <rect key={index} x={index*13} y={37-height} width="9" height={height} rx="2"
+          fill="currentColor" opacity={index===3?1:0.26+index*0.1}/>)}
+    </svg>
+    <div><strong>方案主色</strong>
+      <small>用于网页报告和跟随主题色的画布图表。单独设色的图表保持原色。</small>
+    </div>
+    <Input aria-label="方案主色色值" value={value} placeholder="默认主色"
+      onChange={e=>change(e.target.value.trim())}
+      prefix={<input type="color" aria-label="选取主色" value={color} onChange={e=>change(e.target.value)} />}/>
+  </section>;
+}
+
+function TemplateChoices({draft, update, toggle, saving}: {
+  draft: Draft; update: (draft: Draft) => void; toggle: (key: Format, enabled: boolean) => void; saving: boolean;
+}) {
+  const {render} = draft;
+  const chosen = {html:render.theme?.publication??"journal",markdown:render.markdown?.layout??"report",docx:render.docx?.preset};
+  return <section className="output-templates" aria-label="输出格式与模板">
+    <strong>输出格式与模板</strong>
     {(["html","docx","markdown"] as const).map(key=>{
-      if(!draft.report.outputs?.[key]?.length) return null;
-      const label={html:"HTML",docx:"Word",markdown:"Markdown"}[key];
-      const options=layouts[key].map(([value,title])=>({value,label:title}));
-      const selected=layouts[key].find(item=>item[0]===chosen[key]);
+      const list = draft.report.outputs?.[key] ?? [];
+      const enabled = !!list.length;
+      const custom = list.length > 1 || !!list[0]?.chapter;
+      const label = formats[key];
+      const options = layouts[key].map(([value,title])=>({value,label:title}));
+      const selected = layouts[key].find(item=>item[0]===chosen[key]);
       return <div key={key} className="output-template">
-        <strong>{label}</strong>
-        <Select aria-label={label+" 模板"} placeholder="沿用方案排版" value={chosen[key]}
+        <Checkbox checked={enabled} disabled={saving || custom || (key==="markdown" && enabled)}
+          onChange={e=>toggle(key,e.target.checked)}>{label}</Checkbox>
+        <Select aria-label={label+" 模板"} disabled={!enabled || saving} placeholder="沿用方案排版" value={chosen[key]}
           options={options} onChange={value=>{
             const patch=key==="docx"?{docx:wordPreset(render.docx??{},value)}:
               key==="html"?{theme:{...render.theme,publication:value}}:{markdown:{...render.markdown,layout:value}};
             update({...draft,render:{...render,...patch}});
           }}/>
-        <span>{selected?.[2]??"保留已有字体、页边距和表格设置"}</span>
+        <span>{!enabled ? "未启用" : <>
+          {custom ? "分章文件请在下方调整 · " : key==="markdown" ? "必需 · " : ""}
+          {selected?.[2]??"沿用现有字体、页边距和表格设置"}
+        </>}</span>
       </div>;
     })}
-    <small>当前方案 · 已选格式分别生效。切换 Word 模板会替换排版，可在高级设置微调。</small>
-  </div>;
+    {!!draft.report.outputs?.docx?.length && <small>切换 Word 模板会替换当前排版。</small>}
+  </section>;
 }
 
 function WordOptions({ value: d, change }: { value: Docx; change: (patch: Docx) => void }) {
@@ -366,7 +397,19 @@ export default function OutputSettings({
   const theme = draft?.render.theme ?? {};
   const dirty = draft !== original;
   const invalid = draft && problem(draft, original);
+  const removed = useRef<Partial<Record<Format, Output[]>>>({});
+  const fileCount = kinds.reduce((total, k) => total + (draft?.report.outputs?.[k]?.length ?? 0), 0);
+  const toggleFormat = (key: Format, enabled: boolean) => {
+    if (!draft) return;
+    const outputs = draft.report.outputs;
+    if (!enabled) removed.current[key] = outputs?.[key];
+    const previous = removed.current[key] ?? original?.report.outputs?.[key];
+    if (enabled && !previous?.length) setDraft(withFormat(draft,key));
+    else setDraft({...draft, report:{...draft.report, outputs:{...outputs, [key]:enabled ? previous : []}}});
+    if (enabled) setKind(key);
+  };
   const show = useCallback(async () => {
+    removed.current = {};
     setError("");
     setAdvanced(false);
     setDocxOpen(false);
@@ -376,6 +419,7 @@ export default function OutputSettings({
     try {
       const parts = readParts((await fetchProfile(profile)).parts);
       setOriginal(parts);
+      setKind((["html","docx","markdown"] as const).find(k => parts.report.outputs?.[k]?.length) ?? "html");
       const configured = kinds.some(k => parts.report.outputs?.[k]?.length);
       setDraft(configured ? parts : withFormat(withFormat(parts, "markdown"), "html"));
     } catch (e) {
@@ -440,7 +484,7 @@ export default function OutputSettings({
           <div className="output-modal-footer">
             {!saving && (invalid || !dirty) && (
               <span className="output-save-reason" role="status">
-                {invalid || "没有改动，改完任意一项后「保存设置」才可用"}
+                {invalid || "暂无改动"}
               </span>
             )}
             <div className="output-modal-actions">
@@ -461,43 +505,16 @@ export default function OutputSettings({
       >
         <div className="output-settings">
           {draft && <>
-            <p className="output-steps">
-              {advanced ? "选格式 → 添加文件 → 保存设置" : "选择报告用途，自动生成完整报告并命名。保存后，下次运行生效。"}
-              <HintIcon text="已有的分章文件、文件名和排版保持不变。需要修改时，展开高级设置。" placement="bottom" />
-            </p>
-            {!advanced && (
-              <div className="output-quick">
-                {([["html", "网页浏览", "适合直接查看图表"], ["docx", "Word 文档", "适合编辑与打印"],
-                  ["markdown", "文字底稿", "保留报告结构，必需"]] as const).map(([k, label, hint]) => {
-                  const list = draft.report.outputs?.[k] ?? [];
-                  const custom = list.length > 1 || !!list[0]?.chapter;
-                  return (
-                    <Checkbox key={k} checked={!!list.length} disabled={saving || custom || (k === "markdown" && !!list.length)}
-                      onChange={e => {
-                        if (!e.target.checked) {
-                          setDraft({ ...draft, report: { ...draft.report, outputs: { ...draft.report.outputs, [k]: [] } } });
-                          return;
-                        }
-                        if (k === "docx") setDocxOpen(false);
-                        const saved = original?.report.outputs?.[k];
-                        if (saved?.length) {
-                          setDraft({ ...draft, report: { ...draft.report, outputs: { ...draft.report.outputs, [k]: saved } } });
-                        } else setDraft(withFormat(draft, k));
-                      }}>
-                      <strong>{label}</strong>
-                      <span>{custom ? "已分章配置，请在高级设置调整" : hint}</span>
-                    </Checkbox>
-                  );
-                })}
-              </div>
-            )}
-            <TemplateChoices draft={draft} update={setDraft}/>
-            <Button size="small" type="link" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>
-              {advanced ? "收起高级设置" : "高级设置 · 分章、文件名与样式"}
-            </Button>
+            <PlanColor draft={draft} update={setDraft}/>
+            <TemplateChoices draft={draft} update={setDraft} toggle={toggleFormat} saving={saving}/>
+            <button type="button" className="output-disclosure" aria-expanded={advanced}
+              onClick={() => setAdvanced(!advanced)}>
+              <SettingOutlined/><strong>分章、文件名与排版</strong>
+              <span>{advanced ? `${formats[kind]} · 收起` : `${fileCount} 个文件 · 展开`}</span>
+              <RightOutlined/>
+            </button>
           </>}
           {error && <Alert type="error" message={error} />}
-          {invalid && <Alert type="warning" message={invalid} />}
           {!draft && !error && <Spin />}
           {draft && advanced && (
             <>
@@ -564,40 +581,7 @@ export default function OutputSettings({
               )}
               {kind === "html" && (
                 <>
-                  <h4>页面主题</h4>
                   <div className="output-grid theme">
-                    <label>
-                      主色 · 同步到画布图表
-                      <Input
-                        aria-label="HTML 主色"
-                        value={theme.primary_color ?? "#2563eb"}
-                        prefix={
-                          <input
-                            type="color"
-                            aria-label="选取主色"
-                            value={theme.primary_color ?? "#2563eb"}
-                            onChange={(e) =>
-                              setDraft({
-                                ...draft,
-                                render: {
-                                  ...draft.render,
-                                  theme: { ...theme, primary_color: e.target.value },
-                                },
-                              })
-                            }
-                          />
-                        }
-                        onChange={(e) =>
-                          setDraft({
-                            ...draft,
-                            render: {
-                              ...draft.render,
-                              theme: { ...theme, primary_color: e.target.value },
-                            },
-                          })
-                        }
-                      />
-                    </label>
                     <label>
                       页面字体
                       <Input
@@ -621,7 +605,7 @@ export default function OutputSettings({
                       {(draft.render.docx?.page?.size ?? "A4")} · 页边距 {(draft.render.docx?.page?.margin_cm ?? [2.5, 2.5, 2.5, 2]).join(" / ")} cm · 正文 {draft.render.docx?.fonts?.body?.asiatype ?? "宋体"} {draft.render.docx?.fonts?.body?.size ?? 10.5} 磅
                     </span>
                   </div>
-                  <Button size="small" type="link" aria-expanded={docxOpen} onClick={() => setDocxOpen(!docxOpen)}>
+                  <Button size="small" icon={<RightOutlined rotate={docxOpen ? 90 : 0}/>} aria-expanded={docxOpen} onClick={() => setDocxOpen(!docxOpen)}>
                     {docxOpen ? "收起排版设置" : "展开排版设置"}
                   </Button>
                 </div>
@@ -640,8 +624,8 @@ export default function OutputSettings({
           {draft && (
             <div className="output-manifest">
               <div className="output-manifest-head">
-                <strong>保存后会产出这些文件</strong>
-                <span>运行报告时按这份清单生成，改完记得「保存设置」</span>
+                <strong>输出清单</strong>
+                <span>保存后下次生成生效</span>
               </div>
               <ul>
                 {kinds.map((k) => {
