@@ -19,6 +19,7 @@ from fastapi import APIRouter, Form, Header, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 from terminator.report_fragments import FragmentPlan, FragmentReview, candidates, project
+from terminator.report_history import archive_continuation, archive_month, read_manifest
 from terminator.report_materials import EvidenceTable, inspect_material, months
 from terminator.report_profile_handoff import (
     HandoffCreated,
@@ -58,11 +59,20 @@ from terminator.report_trend_review import sources as trend_sources
 logger = logging.getLogger(__name__)
 
 
+class ArchiveBasis(BaseModel):
+    name: str
+    profile: str
+    month: str
+    next_month: str
+    generated_at: str
+
+
 class ReadingSummary(BaseModel):
     id: str
     name: str
     digest: str
     created: str
+    archive: ArchiveBasis | None = None
 
 
 class ReadingBlock(BaseModel):
@@ -144,7 +154,8 @@ def source_months(name, blocks):
 
 
 def review_router(
-    directory: Path, profile_root: Path | None = None, build_profile: Callable | None = None
+    directory: Path, profile_root: Path | None = None, build_profile: Callable | None = None,
+    *, outputs_root: Path | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/report-reviews")
 
@@ -177,7 +188,13 @@ def review_router(
             draft TEXT PRIMARY KEY, payload TEXT NOT NULL, basis TEXT NOT NULL)""")
         db.execute("""CREATE TABLE IF NOT EXISTS review_handoffs (
             draft TEXT PRIMARY KEY, profile TEXT NOT NULL, rows INTEGER NOT NULL)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS archive_reviews (
+            name TEXT PRIMARY KEY, draft TEXT NOT NULL UNIQUE, basis TEXT NOT NULL)""")
         return db
+
+    def archived_basis(db, key):
+        row = db.execute("SELECT basis FROM archive_reviews WHERE draft=?", (key,)).fetchone()
+        return json.loads(row["basis"]) if row else None
 
     def state(db, key):
         row = db.execute("SELECT revision,items FROM review_decisions WHERE draft=?", (key,)).fetchone()
@@ -225,8 +242,12 @@ def review_router(
     def reviews() -> list[ReadingSummary]:
         with closing(connect()) as db:
             return [
-                ReadingSummary(**row)
-                for row in db.execute("SELECT id,name,digest,created FROM reviews ORDER BY created DESC")
+                ReadingSummary(id=row["id"], name=row["name"], digest=row["digest"], created=row["created"],
+                               archive=json.loads(row["basis"]) if row["basis"] else None)
+                for row in db.execute(
+                    """SELECT r.id,r.name,r.digest,r.created,a.basis FROM reviews r
+                       LEFT JOIN archive_reviews a ON r.id=a.draft ORDER BY r.created DESC"""
+                )
             ]
 
     @router.get("/{key}")
@@ -239,10 +260,12 @@ def review_router(
             if not row:
                 raise HTTPException(404, "核对草稿不存在")
             blocks = json.loads(row["blocks"])
+            archive = archived_basis(db, key)
             revision, changes = state(db, key)
             decisions = effective(db, key, json.loads(row["confirmed"]), changes)
             return ReportReview(
                 id=key,
+                archive=archive,
                 revision=revision,
                 decisions=decisions,
                 scopes={
@@ -281,10 +304,7 @@ def review_router(
                 ],
             )
 
-    @router.post("")
-    def recognize(report: UploadFile) -> ReportReview:
-        data = report.file.read(10_000_001)
-        name = Path((report.filename or "").replace("\\", "/")).name
+    def build_review(name: str, data: bytes) -> ReportReview:
         if not data:
             raise HTTPException(422, "文件为空，请重新选择报告")
         if len(data) > 10_000_000:
@@ -297,7 +317,7 @@ def review_router(
                 422,
                 "无法识别：请检查文件是否损坏、加密或内容过长，另存为普通 DOCX 或 UTF-8 Markdown、HTML 后重试",
             ) from exc
-        draft = ReportReview(
+        return ReportReview(
             id=uuid4().hex,
             name=name,
             digest=hashlib.sha256(data).hexdigest(),
@@ -307,21 +327,67 @@ def review_router(
             materials=[],
             suggested_months=source_months(name, blocks),
         )
+
+    def insert_review(db, draft, data):
+        db.execute("INSERT INTO reviews VALUES (?,?,?,?,?,?,?)",
+                   (draft.id, draft.name, draft.digest, draft.created, data, json.dumps([b.model_dump() for b in draft.blocks], ensure_ascii=False), "[]"))
+
+    @router.post("")
+    def recognize(report: UploadFile) -> ReportReview:
+        data = report.file.read(10_000_001)
+        name = Path((report.filename or "").replace(chr(92), "/")).name
+        draft = build_review(name, data)
         with closing(connect()) as db, db:
-            db.execute(
-                "INSERT INTO reviews VALUES (?,?,?,?,?,?,?)",
-                (
-                    draft.id,
-                    name,
-                    draft.digest,
-                    draft.created,
-                    data,
-                    json.dumps(blocks, ensure_ascii=False),
-                    "[]",
-                ),
-            )
-        logger.info("Report review saved id=%s blocks=%d", draft.id, len(blocks))
+            insert_review(db, draft, data)
+        logger.info("Report review saved id=%s blocks=%d", draft.id, len(draft.blocks))
         return draft
+
+    @router.post("/from-archive/{name}")
+    def continue_archive(name: str) -> ReportReview:
+        if outputs_root is None or not re.fullmatch(r"report_[0-9A-Za-z_-]+", name):
+            raise HTTPException(404, "归档不存在")
+        source_dir = outputs_root / name
+        if not source_dir.is_dir() or source_dir.is_symlink():
+            raise HTTPException(404, "归档不存在")
+        if (source_dir / "manifest.json").is_symlink():
+            raise HTTPException(422, "此归档没有可安全读取的清单")
+        manifest = read_manifest(source_dir) or {}
+        next_month, source = archive_continuation(source_dir, manifest)
+        if source is None:
+            raise HTTPException(422, "此归档缺少明确的统计月或唯一可读取的原件，仍可查看文件")
+        basis = ArchiveBasis(name=name, profile=manifest["profile"], month=archive_month(manifest["report_month"]),
+                             next_month=next_month, generated_at=str(manifest.get("generated_at", "")))
+        try:
+            with source.open("rb") as stream:
+                data = stream.read(10_000_001)
+        except OSError as exc:
+            raise HTTPException(422, "读不到归档原件，仍可查看归档文件") from exc
+        digest = hashlib.sha256(data).hexdigest()
+        def find_existing(db):
+            return db.execute(
+                """SELECT r.id,r.digest,a.basis FROM archive_reviews a JOIN reviews r ON a.draft=r.id WHERE a.name=?""",
+                (name,),
+            ).fetchone()
+
+        with closing(connect()) as db:
+            existing = find_existing(db)
+        draft = None if existing else build_review(source.name, data)
+        # Concurrent requests converge on one draft without touching the original.
+        with closing(connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = existing or find_existing(db)
+            if existing:
+                if existing["digest"] != digest or json.loads(existing["basis"]) != basis.model_dump():
+                    raise HTTPException(409, "归档内容或期间已变化，保留原草稿，请从草稿列表继续")
+                key = existing["id"]
+                logger.info("Archive review resumed archive=%s draft=%s month=%s", name, key, next_month)
+            else:
+                key = draft.id
+                insert_review(db, draft, data)
+                db.execute("INSERT INTO archive_reviews VALUES (?,?,?)", (name, key, basis.model_dump_json()))
+                db.execute("INSERT INTO period_reports VALUES (?,?,?)", (key, basis.month, key))
+                logger.info("Archive review saved archive=%s draft=%s month=%s", name, key, next_month)
+        return review(key)
 
     def validate_month(month: str):
         if not re.fullmatch(r"20[0-9]{2}-(0[1-9]|1[0-2])", month):
@@ -336,6 +402,11 @@ def review_router(
                 db.execute("SELECT 1 FROM reviews WHERE id=?", (k,)).fetchone() for k in (key, req.key)
             ):
                 raise HTTPException(404, "核对草稿不存在")
+            archive = archived_basis(db, key)
+            if archive:
+                base_month = archive["month"]
+                if (req.key == key) != (req.month == base_month):
+                    raise HTTPException(422, "归档成稿和统计月为固定依据，不能移动或替换")
             db.execute("DELETE FROM period_reports WHERE draft=? AND report=?", (key, req.key))
             db.execute(
                 "INSERT INTO period_reports VALUES (?,?,?) ON CONFLICT(draft,month) DO UPDATE SET report=excluded.report",
@@ -603,6 +674,7 @@ def review_router(
             if not inputs or len(inputs) > 12:
                 raise HTTPException(422, "请先配对材料，一次最多试算 12 期")
             results = []
+            archive = archived_basis(db, key)
             for month in inputs:
                 original = db.execute(
                     """SELECT r.name,r.blocks FROM period_reports p JOIN reviews r ON r.id=p.report
@@ -622,6 +694,7 @@ def review_router(
                         source_rate(json.loads(original["blocks"])) if original else "",
                         ((row["name"], row["original"]) for row in data),
                         fields,
+                        require_source=not archive or month != archive["next_month"],
                     )
                 )
         comparisons(results)
@@ -662,11 +735,12 @@ def review_router(
             if inputs != json.loads(row["inputs"]):
                 raise HTTPException(409, "原始材料或口径变化，请重算后再确认")
             payload = json.loads(row["payload"])
+            archive = archived_basis(db, key)
+            relevant = [p for p in payload["periods"] if not archive or p["month"] == archive["next_month"]]
             if req.model in {"orders", "rows"} and (
-                not payload["periods"]
-                or not all(p.get(req.model) and p[req.model]["denominator"] for p in payload["periods"])
+                not relevant or not all(p.get(req.model) and p[req.model]["denominator"] for p in relevant)
             ):
-                raise HTTPException(422, "仍有期间无法核查，不能确认跨期口径")
+                raise HTTPException(422, "本期明细无法核查，不能确认" if archive else "仍有期间无法核查，不能确认跨期口径")
             payload["decision"] = req.model
             db.execute(
                 "UPDATE review_trials SET payload=? WHERE draft=?",
@@ -880,14 +954,18 @@ def review_router(
         row = db.execute("SELECT payload,inputs FROM review_trials WHERE draft=?", (key,)).fetchone()
         raw = json.loads(row["payload"]) if row and inputs == json.loads(row["inputs"]) else {}
         fields = raw.get("fields") if raw.get("decision") == "orders" else None
+        archive = archived_basis(db, key)
+        future_month = archive["next_month"] if archive else None
         matches = [
             p["month"]
             for p in raw.get("periods", [])
             if p["orders"]
             and p["orders"]["denominator"]
-            and db.execute(
-                "SELECT 1 FROM period_reports WHERE draft=? AND month=? AND report=?", (key, p["month"], key)
-            ).fetchone()
+            and (
+                p["month"] == future_month if future_month else db.execute(
+                    "SELECT 1 FROM period_reports WHERE draft=? AND month=? AND report=?", (key, p["month"], key)
+                ).fetchone()
+            )
         ]
         report = db.execute("SELECT original,blocks,confirmed FROM reviews WHERE id=?", (key,)).fetchone()
         blocks = json.loads(report["blocks"])
