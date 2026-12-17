@@ -200,22 +200,28 @@ const OutlineTree = memo(function OutlineTree({ manual, chapters, activeSection,
         <span ref={selection} className="outline-selection-surface selection-surface" aria-hidden="true" />
         <SortableList disabled={!manual} ids={chapters.map(c => c.id)} onMove={(a,b) => events.current.onReorderChapters(move(chapters,a,b).map(c => c.id))}>
           {chapters.map((ch,i) => {
+            const toggle = () => setCollapsed(prev => ({ ...prev, [ch.id]: !prev[ch.id] }));
             const folded = collapsed[ch.id] && !editing?.startsWith("sec:" + ch.id + ":");
             return (
               <SortableRow className="outline-chapter" key={ch.id} id={ch.id}>
-                <div data-chapter={ch.id} className={"outline-chapter-title" + (manual && selectedChapter === ch.id ? " active" : "")}>
-                  {manual && <SortHandle label={`章节：${ch.title}`} />}
+                {!manual ? (
+                  <button type="button" data-chapter={ch.id} className="outline-chapter-title chapter-disclosure"
+                    aria-expanded={!folded} aria-label={(folded ? "展开" : "收起") + ch.title} onClick={toggle}>
+                    <span aria-hidden="true" className="outline-fold"><DownOutlined /></span>
+                    <span className="outline-title-text" title={ch.title}>{ch.title}</span>
+                  </button>
+                ) : (
+                <div data-chapter={ch.id} className={"outline-chapter-title" + (selectedChapter === ch.id ? " active" : "")}>
+                  <SortHandle label={`章节：${ch.title}`} />
                   <button className="outline-fold" aria-label={(folded ? "展开" : "收起") + ch.title}
-                    aria-expanded={!folded} onClick={() => setCollapsed(prev => ({ ...prev, [ch.id]: !prev[ch.id] }))}>
+                    aria-expanded={!folded} onClick={toggle}>
                     <DownOutlined />
                   </button>
                   {title("ch:" + ch.id, ch.title, () => {
                     setSelectedChapter(ch.id);
                     if (folded) setCollapsed(prev => ({ ...prev, [ch.id]: false }));
-                    if (manual) events.current.onEditOverview(ch.id);
-                    else if (ch.sections.length) events.current.onSelect(ch.sections[0].id);
+                    events.current.onEditOverview(ch.id);
                   })}
-                  {manual && <>
                   <button type="button" className="outline-new" aria-label={"新增小节 · " + ch.title}
                     onClick={() => {
                       setCollapsed(prev => ({ ...prev, [ch.id]: false }));
@@ -223,8 +229,8 @@ const OutlineTree = memo(function OutlineTree({ manual, chapters, activeSection,
                       events.current.onAddSection(ch.id);
                     }}>＋ 小节</button>
                   {actions("ch:" + ch.id, ch.title, i, chapters, ids => events.current.onReorderChapters(ids), () => events.current.onDeleteChapter(ch.id))}
-                  </>}
                 </div>
+                )}
                 <div className="outline-branch" inert={!!folded} aria-hidden={!!folded}>
                   <div>{sections[i]}</div>
                 </div>

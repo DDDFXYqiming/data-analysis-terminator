@@ -5,7 +5,7 @@ import { requiredMetrics } from "../findings";
 import { shareSurface } from "../switchTemplateMode";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Alert, Button, Empty, Input, Radio, Spin, Tooltip, message } from "antd";
-import { AppstoreOutlined, TableOutlined, CopyOutlined, CloseCircleOutlined, SearchOutlined } from "@ant-design/icons";
+import { NumberOutlined, AimOutlined, BarChartOutlined, CalendarOutlined, AppstoreOutlined, TableOutlined, CopyOutlined, CloseCircleOutlined, SearchOutlined } from "@ant-design/icons";
 import type { ModuleSchema, ParamSpec, Section } from "../types";
 import { matchesFieldType } from "../fieldTypes";
 import {
@@ -41,6 +41,18 @@ const tasks = [
   ["anomaly", "找异常", "定位波动、重复和超时", AlertOutlined],
   ["narrative", "写结论", "整理发现，生成摘要与建议", EditOutlined],
 ] as const;
+function galleryStyle(kind:string,purpose:string):[string,typeof TableOutlined] {
+  if (["unique","audit","latest","duplicate","match","clean","missing"].includes(kind)) return ["identity",CopyOutlined];
+  if (["matrix","sample","project"].includes(kind)) return ["grid",TableOutlined];
+  if (["target","conversion","retention"].includes(kind)) return ["anomaly",AimOutlined];
+  if (["rank","bars","pareto","movement","delta","problem"].includes(kind)) return ["rank",BarChartOutlined];
+  if (["rolling","trend","acc","series","change"].includes(kind)) return ["trend",AreaChartOutlined];
+  if (["share","rate","coverage","concentration","sentiment"].includes(kind)) return ["distribution",PieChartOutlined];
+  if (["filter","bands","funnel"].includes(kind)) return ["grid",FilterOutlined];
+  if (kind==="range") return ["trend",CalendarOutlined];
+  if (purpose==="distribution") return ["number",NumberOutlined];
+  return [purpose,tasks.find(([key])=>key===purpose)?.[3] ?? AppstoreOutlined];
+}
 const starters = new Set(["count_total", "terms_distribution", "date_histogram", "date_range", "monthly_comparison", "period_summary", "group_share", "calendar_rolling", "latest_key_rows", "explicit_distinct", "target_attainment", "pivot_matrix", "category_concentration", "filter_count", "ordered_funnel"]);
 const typeNames: Record<string, string> = {
   string: "文本", integer: "整数", number: "数值", boolean: "是或否",
@@ -406,7 +418,7 @@ export default function Catalog({
     }}>
       <div className="catalog-tasks">
         {tasks.map(([value, label, hint, Icon]) => (
-          <button key={value} type="button" aria-pressed={purposes.includes(value)}
+          <button key={value} data-tone={value} type="button" aria-pressed={purposes.includes(value)}
             onClick={() => setPurposes(purposes.length === 1 && purposes[0] === value ? [] : [value])}>
             <Icon /><strong>{label}</strong><span>{hint}</span>
           </button>
@@ -579,8 +591,9 @@ export default function Catalog({
               {items.map((info) => {
                 const m = info.schema;
                 const open = expanded === m.name;
-                const Icon = tasks.find(([purpose]) => purpose === info.purpose)?.[3] ??
-                  (info.purpose === "cross" ? TableOutlined : AppstoreOutlined);
+                const demo = exampleFor(m.name);
+                const kind = demo?.[0] ?? "";
+                const [tone,Icon] = galleryStyle(kind,info.purpose);
                 const instances = refs.get(m.name) ?? [];
                 const documented = m.params.filter(p => p.desc?.trim());
                 const blocked = sourceRestriction(m, local);
@@ -591,10 +604,9 @@ export default function Catalog({
                 const sentence = descriptions[m.name] && descriptions[m.name] !== label
                   ? descriptions[m.name]
                   : PURPOSE_HINTS[info.purpose];
-                const demo = exampleFor(m.name);
                 const sample = open ? outputSample(m.name, sections, definitions) : null;
                 return (
-                  <div className={"catalog-card" + (open ? " open" : "")} key={m.name} data-module={m.name}>
+                  <div className={"catalog-card" + (open ? " open" : "")} key={m.name} data-module={m.name} data-tone={tone}>
                     <button type="button" aria-expanded={open}
                       className="catalog-card-head" aria-label={`${label} ${m.name}`}
                       onClick={event => shareSurface("module", event.currentTarget.parentElement!, () => toggle(m.name))}
