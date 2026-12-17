@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from decimal import ROUND_HALF_UP, Decimal, localcontext
 from math import isfinite
 from pathlib import Path
 from typing import Any, Sequence
@@ -154,6 +155,15 @@ def pie(
     plt.close(fig)
     return str(path)
 
+def _line_value_label(value: float, unit: str) -> str:
+    # Match the canvas's grouped numeric label (up to three decimals), rather
+    # than rounding large values to integer ticks or changing the plot values.
+    with localcontext() as context:
+        context.prec = 320
+        rounded = Decimal(str(value)).quantize(Decimal(".001"), rounding=ROUND_HALF_UP)
+    return format(rounded, ",f").rstrip("0").rstrip(".") + unit
+
+
 def line(
     x: Sequence[str],
     series: dict[str, Sequence[float]],
@@ -166,6 +176,8 @@ def line(
     primary: str = "",
     grouped: bool = False,
     width_cm: float | None = None,
+    show_values: bool = False,
+    unit: str = "",
 ) -> str:
     plt = _pyplot()
     size = (7.2, 3.4)
@@ -175,6 +187,15 @@ def line(
     colors = _series_palette(primary, _GROUP_COLORS if grouped else ["#e11d48", "#f59e0b", "#10b981"])
     for idx, (label, values) in enumerate(series.items()):
         ax.plot(list(x), list(values), marker="o", markersize=2.5, linewidth=1.4, label=label, color=colors[idx % len(colors)])
+        if show_values:
+            for position, value in enumerate(values):
+                if value is None or not isfinite(value):
+                    continue
+                ax.annotate(_line_value_label(float(value), unit), (position, value),
+                            textcoords="offset points", xytext=(0, 5), fontsize=6.5,
+                            ha="center", va="bottom", color="#1f2937")
+    if show_values:
+        ax.margins(y=0.14)
     for mark in annotate_x:
         if mark in list(x):
             ax.axvline(list(x).index(mark), color="#94a3b8", linestyle="--", linewidth=0.8)
@@ -1099,7 +1120,9 @@ def render_metric_chart(
         unit = options.get("unit", "")
         caption = options.get("ylabel") or unit or value_key
         if chart_type == "line":
-            path = safe(line, labels, series, plot_title, out_dir, name, caption, width_cm=width_cm, primary=primary or "#3b32f9", grouped=True)
+            path = safe(line, labels, series, plot_title, out_dir, name, caption, width_cm=width_cm,
+                        primary=primary or "#3b32f9", grouped=True, show_values=_flag("values"),
+                        unit=unit or ("%" if value_key == "share_pct" or _flag("pct") else ""))
         else:
             path = safe(bar, labels, series, plot_title, out_dir, name, _flag("vertical"),
                         options.get("xlabel") or caption, _flag("values"), width_cm=width_cm, unit=unit, primary=primary or "#3b32f9", grouped=True)
@@ -1175,7 +1198,8 @@ def render_metric_chart(
     name = "%s_%s" % (metric_id, len(list(out_dir.glob("*.png"))))
     if chart_type == "line":
         line_series = {key: series_values[key] for key in value_keys}
-        path = safe(line, labels, line_series, plot_title, out_dir, name, value_label, primary=primary, width_cm=width_cm)
+        path = safe(line, labels, line_series, plot_title, out_dir, name, value_label, primary=primary,
+                    width_cm=width_cm, show_values=_flag("values"), unit=unit or ("%" if pct else ""))
     elif chart_type == "line_anomaly":
         points = []
         lookup = dict(zip(labels, values))
