@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Alert,
   Button,
@@ -259,7 +259,6 @@ export default function OutputSettings({
   profile: string;
   disabled: boolean;
   onSaved: () => void;
-  /** #42：外部要求打开（每次数字变化触发一次，来自运行确认窗的「去配置输出格式」） */
   openSignal?: number;
 }) {
   const [open, setOpen] = useState(false);
@@ -274,7 +273,7 @@ export default function OutputSettings({
   const theme = draft?.render.theme ?? {};
   const dirty = draft !== original;
   const invalid = draft && problem(draft, original);
-  const show = async () => {
+  const show = useCallback(async () => {
     setError("");
     setAdvanced(false);
     setDocxOpen(false);
@@ -289,11 +288,7 @@ export default function OutputSettings({
     } catch (e) {
       setError(String(e));
     }
-  };
-  // #42：运行确认窗里点了「去配置输出格式」→ 这里的信号 +1 → 打开弹窗。
-  // 用 ref 记住处理过的信号值，避免无关重渲染重复触发。
-  // 初值写 0 而不是 openSignal：从台账/数据结构页切回正文时组件是刚挂载的，
-  // 这时 openSignal 已经是 1，得让它触发一次。
+  }, [profile]);
   const handledSignal = useRef(0);
   useEffect(() => {
     const sig = openSignal ?? 0;
@@ -301,8 +296,7 @@ export default function OutputSettings({
       handledSignal.current = sig;
       void show();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [openSignal]);
+  }, [openSignal, show]);
 
   const updateFiles = (values: Output[]) => {
     if (draft)
@@ -324,7 +318,6 @@ export default function OutputSettings({
     try {
       const latest = readParts((await fetchProfile(profile)).parts);
       const changes: Partial<Draft> = {};
-      // PUT 会整体替换每个提交的部分，只提交改过的完整部分。
       for (const part of ["report", "render"] as const) {
         if (draft[part] === original[part]) continue;
         if (JSON.stringify(latest[part]) !== JSON.stringify(original[part]))
@@ -356,7 +349,6 @@ export default function OutputSettings({
         title="正文输出设置"
         open={open}
         width={750}
-        /* #37：footer 自绘 —— 「保存设置」灰着时把原因摆出来，别让用户猜 */
         footer={() => (
           <div className="output-modal-footer">
             {!saving && (invalid || !dirty) && (
@@ -557,13 +549,6 @@ export default function OutputSettings({
               </>}
             </>
           )}
-          {/*
-           * #38：保存前先看清这份设置会产出哪些文件。
-           *
-           * 原来只能保存 → 重新运行 → 打开产物预览，三步之后才知道文件名对不对、
-           * 章的归属对不对。这里提前：三种格式各自的文件清单一次列全，空的那格
-           * 明确写「不产出」，而不是让用户以为已经配好了。
-           */}
           {draft && (
             <div className="output-manifest">
               <div className="output-manifest-head">

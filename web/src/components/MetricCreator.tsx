@@ -9,10 +9,8 @@ import type { MetricPreviewResult, ModuleSchema } from "../types";
 import { AggregateFields, aggregateParams } from "./AggregateFields";
 import { aliasOf, formModule, moduleRestriction, omittedFormParams, sourceRestriction, requiredParam, usableModule } from "../catalogInfo";
 
-/** #168：参数分成「必填」「常用」「高级（折叠）」。必填永远排最前，不随 schema 顺序漂。 */
 function fieldGroup(param: Param): "required" | "common" | "advanced" {
   if (requiredParam(param)) return "required";
-  // 常用：一条结果里最常要调的粒度与数量
   if (["size", "sub_agg", "calendar_interval", "top_n", "top_size", "calendar_group_field", "calendar_measure", "calendar_value_field",
     "calendar_timezone", "calendar_as_of", "calendar_gaps", "calendar_reset", "shown_start", "shown_end",
     "reverse_display", "window_periods", "min_periods", "include_current", "rank_group_field", "rank_measure", "rank_value_field",
@@ -25,11 +23,9 @@ function fieldGroup(param: Param): "required" | "common" | "advanced" {
     "lookup_filter_value", "lookup_amount_field", "lookup_limit", "revision_mode", "revision_keys", "revision_time",
     "revision_version", "revision_amount", "revision_limit", "quality_source", "distinct_mode", "distinct_capacity", "clean_source", "clean_active", "clean_trim",
     "clean_aliases", "clean_fill", "clean_limit"].includes(param.key)) return "common";
-  // 其余（排除值、阈值、标记位、区间、来源组）都属「过滤与阈值」高级组
   return "advanced";
 }
 
-/** #168：参数级校验——数字要有限，百分比阈值限定 0–100。 */
 function paramProblem(param: Param, value: unknown): string {
   if (value === undefined || value === null || value === "") return "";
   if (param.key === "sub_agg" && param.type === "object") {
@@ -77,7 +73,6 @@ function isFieldParam(key: string) {
 
 function acceptsField(key: string, field: PoolField, declared?: unknown) {
   if (declared) return matchesFieldType(field.type, declared);
-  // 没声明就退回按名字推断（保持原行为）。
   if (/date|time|month/.test(key)) return field.type === "datetime";
   if (/categor|group|label|topic|theme|province/.test(key)) return field.type !== "datetime";
   return true;
@@ -86,13 +81,11 @@ function acceptsField(key: string, field: PoolField, declared?: unknown) {
 type Param = ModuleSchema["params"][number];
 type Draft = Record<string, unknown>;
 
-/** `PARAM_SCHEMA` 放行附加字段，所以 `itemType` / `options` / `default` 只能按需读 */
 function extra(param: Param): Record<string, unknown> {
   return param as unknown as Record<string, unknown>;
 }
 
 function isArrayParam(param: Param) {
-  // 后端 `PARAM_SCHEMA` 里 `array` 带 `itemType`，且只允许标量
   return param.type === "array" && typeof extra(param).itemType === "string";
 }
 
@@ -112,7 +105,6 @@ function buildDraft(schema: ModuleSchema): Draft {
   return draft;
 }
 
-/** 提交前清掉空值：没填的参数不写进 YAML，让模块自己用默认值 */
 function cleanParams(schema: ModuleSchema, draft: Draft) {
   const out: Record<string, unknown> = {};
   for (const param of schema.params) {
@@ -246,20 +238,7 @@ export default function MetricCreator({
   },[profile,moduleName]);
   const [trial, setTrial] = useState<MetricPreviewResult | null>(null);
   const [busy, setBusy] = useState<"" | "trial" | "save">("");
-  /** #168：高级选项默认收起；校验失败时自动展开并定位 */
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  const [advancedError, setAdvancedError] = useState(false);
-
-  /* #168：高级组里出现校验错误时自动展开，并把第一个出错的参数滚进视口。 */
-  useEffect(() => {
-    const bad = advancedParams.filter((param) => paramProblem(param, draft[param.key]));
-    setAdvancedError(bad.length > 0);
-    if (!bad.length) return;
-    /* #168：有错误时不允许把高级组收起来 —— 先把错的值改对 */
-    if (!advancedOpen) setAdvancedOpen(true);
-    const el = document.getElementById(`metric-param-${bad[0].key}`);
-    if (el) el.scrollIntoView({ block: "nearest", behavior: "smooth" });
-  }, [draft, moduleName, advancedOpen]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const skipped = modules.length - usable.length;
   const schema = usable.find((m) => m.name === moduleName);
@@ -284,6 +263,15 @@ export default function MetricCreator({
   const params = calc ? calc.params : portable ? aggregateParams(poolFields, draft) : schema ? cleanParams(schema, draft) : {};
   const missing = schema?.params.filter((param) => requiredParam(param) && !(param.key in params)) ?? [];
   const paramErrors = schema?.params.filter((param) => paramProblem(param, draft[param.key])) ?? [];
+  const advancedError = paramErrors.find(param => fieldGroup(param) === "advanced")?.key;
+  useEffect(() => {
+    if (!advancedError) return;
+    if (!advancedOpen) {
+      setAdvancedOpen(true);
+      return;
+    }
+    document.getElementById(`metric-param-${advancedError}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [advancedError, advancedOpen]);
   const revisionReady = moduleName !== "latest_key_rows" || draft.revision_mode === "keep_all" ||
     (Array.isArray(draft.revision_keys) && draft.revision_keys.length > 0 && typeof draft.revision_time === "string");
   const canTrial = !!schema && revisionReady && !busy && !missing.length && !paramErrors.length && (!(projection || movement) || !!inputs) && (!calc || !!calc.ok);
@@ -510,7 +498,6 @@ export default function MetricCreator({
       styles={{ body: { maxHeight: "72dvh", overflowY: "auto" } }}>
       <div className="metric-form">
           <div>保存到 · {profileLabel}</div>
-          {/* #69：小白用户看不懂「模块」「指标 ID」——顶部先说一句这个弹窗在干什么 */}
           <p className="metric-intro">
             指标就是一个分析问题的答案。选一种计算方式（模块），配置好要看的数据字段，系统就能算出结果放到报告里。
           </p>
@@ -536,8 +523,6 @@ export default function MetricCreator({
             })}
             onChange={(name)=>{if(!editId)chooseModule(name)}}
           />
-          {/* #69：原来这里是一长串「N 个模块参数可用表单填写。另有 M 个暂不支持…」——
-              太技术了，收进 ? 气泡，外面只留一句「还有别的」的入口。 */}
           <p className="metric-note">
             {usable.length} 种算法可以直接在这里配置
             {local ? " · 当前使用本地文件，依赖 Elasticsearch 的模块不可用" : skipped > 0 && (
@@ -567,7 +552,6 @@ export default function MetricCreator({
             ownerId={id} saved={draft} busy={!!busy} onChange={next=>changeParams(next)} /> : portable ? (
             <AggregateFields fields={poolFields} draft={draft} change={changeParams} disabled={!!busy} />
           ) : schema?.params.length ? (() => {
-            /* #168：按「必填 → 常用 → 高级（折叠）」排，不再按 schema 顺序漂 */
             const renderOne = (param: Param) => {
               const problem = paramProblem(param, draft[param.key]);
               return (
@@ -651,7 +635,6 @@ export default function MetricCreator({
           {trial && <ResultView result={trial} />}
           {error && <p role="alert" className="metric-error">{error}</p>}
           <div className="metric-actions">
-            {/* antd Tooltip 对 disabled 按钮不触发 hover —— 外面包一层 span 让停用时也能看到说明 */}
             <Tooltip title="先算一遍看看结果对不对，不会保存。">
               <span>
                 <Button size="small" block loading={busy === "trial"} disabled={!canTrial} onClick={runTrial}>
