@@ -25,7 +25,7 @@ from terminator.data.query_scope import query_context
 from terminator.analysis.portable.duckdb import execute_records, scoped_filters
 from terminator.analysis.portable.query import bind
 from terminator.config.schema import MetricDefinition
-from terminator.data.dataset import SQL_TYPES
+from terminator.data.dataset import SQL_TYPES, connect
 
 _OLD = {"count_total", "terms_distribution", "terms_nested", "date_histogram", "date_histogram_nested", "stats_range"}
 _BASE = _OLD | {"aggregate", "result_projection", "date_range", "sample_records", "subcategory_regions"}
@@ -442,14 +442,30 @@ def _build_cached(key):
             row[k] = labels[row[day].weekday()]
         for alias, original in keyword_aliases.items():
             row[alias] = row[original]
-    rows = [tuple(row.get(k, i + 1) for k in schema) for i, row in enumerate(facts)]
     result={}
     with ExitStack() as stack:
-        db = stack.enter_context(closing(duckdb.connect(":memory:", config={
-            "enable_external_access": "false", "threads": "1",
-            "autoinstall_known_extensions": "false", "autoload_known_extensions": "false",
-        })))
-        insert_facts(db, schema, rows)
+        db = primary = folder = None
+        local_definitions = [d for d in definitions.values() if d.module in _LOCAL]
+        if local_definitions:
+            try:
+                # One materialized source serves both analysis plans and the
+                # existing direct snapshot readers. A read-only anchor keeps
+                # DuckDB from reopening the same store for each direct lookup.
+                folder = Path(stack.enter_context(TemporaryDirectory(prefix="dat-schema-example-")))
+                primary = snapshot(folder / "primary.duckdb", full_schema, facts)
+                db = stack.enter_context(closing(connect(primary.path)))
+                schema = full_schema
+            except (OSError, duckdb.Error, ValueError, AttributeError):
+                # The store is optional: typed in-memory plans and fake ES
+                # projections still work when a snapshot cannot be materialized.
+                primary = None
+        if db is None:
+            db = stack.enter_context(closing(duckdb.connect(":memory:", config={
+                "enable_external_access": "false", "threads": "1",
+                "autoinstall_known_extensions": "false", "autoload_known_extensions": "false",
+            })))
+            rows = [tuple(row.get(k, i + 1) for k in schema) for i, row in enumerate(facts)]
+            insert_facts(db, schema, rows)
         computed = {}
         def calculate(q, mid):
             # Share one execution for identical pick-limits, scopes and bindings
@@ -459,13 +475,7 @@ def _build_cached(key):
                 computed[signature] = execute_records(q, mid, schema, db, engine="sample", version=None)
             return {**deepcopy(computed[signature]), "id": mid}
 
-        local_definitions = [d for d in definitions.values() if d.module in _LOCAL]
-        if local_definitions:
-            # The direct local analysis modules share a real snapshot reader. Give
-            # them only files created here, with no production dataset identifier
-            # or profile path. The temporary directory disappears on every exit.
-            folder = Path(stack.enter_context(TemporaryDirectory(prefix="dat-schema-example-")))
-            primary = snapshot(folder / "primary.duckdb", full_schema, facts)
+        if primary is not None:
             for i, definition in enumerate(local_definitions):
                 mid = definition.id
                 scope_contexts[mid]["snapshot"] = primary
@@ -473,7 +483,7 @@ def _build_cached(key):
                     aux = auxiliary_example(definition, full_schema, facts, folder / f"aux-{i}.duckdb")
                     if aux:
                         scope_contexts[mid]["aux_snapshot"] = aux
-                except (ValueError, KeyError, TypeError, duckdb.Error):
+                except (OSError, ValueError, KeyError, TypeError, duckdb.Error):
                     continue
         for m,q in planned:
             try:
