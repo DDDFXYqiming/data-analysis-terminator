@@ -331,7 +331,6 @@ def _list_text(items: Any, depth: int, opts: dict[str, Any], parent_count: Any =
         text = name
         if count is not None:
             text += " %s单" % _num(count)
-        # 增幅榜的本期数量可能相同，不能把它压成普通的名称和数量。
         if row.get("growth_pct") is not None:
             if row.get("previous") is not None:
                 text += "，上期%s单" % _num(row["previous"])
@@ -486,7 +485,6 @@ class Module:
             return text
 
         def unverified(reason: str, body: str = text) -> str:
-            # 不把模型原文、ES 地址或异常消息写进报告/日志。
             logger.warning(
                 "本节术语校验未完成：指标 %s，章节 %s，%s",
                 definition.id, definition.text_param("chapter_id") or "未指定", reason,

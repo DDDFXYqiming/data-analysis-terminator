@@ -46,7 +46,6 @@ _PROFILE_METRICS: dict[str, Any] = {
     "lib_emotion": {'id': 'lib_emotion', 'items': [{'key': '平静', 'count': 12400}, {'key': '满意', 'count': 8620}, {'key': '焦急', 'count': 940}, {'key': '不满', 'count': 2180}]},
     "lib_theme_coverage": {'id': 'lib_theme_coverage', 'items': [{'key': '逾期未还', 'count': 1284, 'emerging': False}, {'key': '预约未取', 'count': 862, 'emerging': False}, {'key': '图书破损', 'count': 610, 'emerging': False}, {'key': '馆藏不足', 'count': 421, 'emerging': True}, {'key': '服务态度', 'count': 296, 'emerging': True}]},
     "lib_summary": {'id': 'lib_summary', 'text': '2026 年上半年，云海市图书馆八处分馆累计借阅 199,970 册次，6 月创半年新高（39,450 册次），环比增长 9.22%。文学小说占比最高，云海总馆为借阅量第一分馆。平均借期 14.6 天，P95 为 28.0 天；逾期集中在逾期未还一类，建议优先优化热门书目的复本配比。'},
-    # ---- 星尘远征（虚构游戏） ----
     "game_total": {'id': 'game_total', 'total': 199970},
     "game_date_range": {'id': 'game_date_range', 'min': '2026-01-01', 'max': '2026-06-30', 'days': 181},
     "game_month_trend": {'id': 'game_month_trend', 'points': [{'key': '2026-01', 'count': 29840}, {'key': '2026-02', 'count': 28120}, {'key': '2026-03', 'count': 32460}, {'key': '2026-04', 'count': 33980}, {'key': '2026-05', 'count': 36120}, {'key': '2026-06', 'count': 39450}], 'buckets': [{'key_as_string': '2026-01', 'doc_count': 29840}, {'key_as_string': '2026-02', 'doc_count': 28120}, {'key_as_string': '2026-03', 'doc_count': 32460}, {'key_as_string': '2026-04', 'doc_count': 33980}, {'key_as_string': '2026-05', 'doc_count': 36120}, {'key_as_string': '2026-06', 'doc_count': 39450}]},
@@ -90,8 +89,6 @@ _PROFILE_METRICS: dict[str, Any] = {
     "game_emotion": {'id': 'game_emotion', 'items': [{'key': '平静', 'count': 12400}, {'key': '满意', 'count': 8620}, {'key': '焦急', 'count': 940}, {'key': '不满', 'count': 2180}]},
     "game_theme_coverage": {'id': 'game_theme_coverage', 'items': [{'key': '闪退卡顿', 'count': 1284, 'emerging': False}, {'key': '活动奖励未到账', 'count': 862, 'emerging': False}, {'key': '匹配超时', 'count': 610, 'emerging': False}, {'key': '充值异常', 'count': 421, 'emerging': True}, {'key': '客服响应慢', 'count': 296, 'emerging': True}]},
     "game_summary": {'id': 'game_summary', 'text': '2026 年上半年，星尘远征八个服务器累计在线 199,970 人次，6 月创半年新高（39,450 人次），环比增长 9.22%。主线副本参与占比最高，星陨一服为活跃第一服务器。平均单次在线 42.6 分钟，P95 为 96.0 分钟；反馈集中在闪退卡顿一类，建议优先排查高负载时段的客户端稳定性。'},
-    # ==== 星屿咖啡连锁（纯虚构）完整 mock 数据 ====
-    # 门店/城市/品类均为杜撰，仅供前端渲染测试。
     "cafe_total": {"id": "cafe_total", "total": 199970},
     "cafe_date_range": {"id": "cafe_date_range", "min": "2026-01-01", "max": "2026-06-30", "days": 181},
     "cafe_month_trend": {"id": "cafe_month_trend", "points": [{"key": "2026-01", "count": 29840}, {"key": "2026-02", "count": 28120}, {"key": "2026-03", "count": 32460}, {"key": "2026-04", "count": 33980}, {"key": "2026-05", "count": 36120}, {"key": "2026-06", "count": 39450}], "buckets": [{"key_as_string": "2026-01", "doc_count": 29840}, {"key_as_string": "2026-02", "doc_count": 28120}, {"key_as_string": "2026-03", "doc_count": 32460}, {"key_as_string": "2026-04", "doc_count": 33980}, {"key_as_string": "2026-05", "doc_count": 36120}, {"key_as_string": "2026-06", "doc_count": 39450}]},
@@ -208,7 +205,6 @@ def metric_preview(module: str, metric: dict[str, Any]) -> dict[str, Any]:
 
 
 def _generic_metric(metric_id: str, module: str) -> dict[str, Any]:
-    """未知指标给一份形状安全的通用数据，保证前端不会崩。"""
     if module == "count_total":
         return {"id": metric_id, "total": 0}
     if module in ("date_histogram", "date_histogram_nested"):

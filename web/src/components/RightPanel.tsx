@@ -5,44 +5,21 @@ import { Button, Dropdown, Modal, Tooltip } from "antd";
 import { HintIcon } from "./HintIcon";
 import { CloseOutlined, SettingOutlined, MoreOutlined, FullscreenOutlined, FullscreenExitOutlined, ClearOutlined, ReloadOutlined } from "@ant-design/icons";
 
-/**
- * 右栏的一个内容位。
- *
- * 右栏「能放什么」应该是**可见**的：用户不该只能从顶部导航绕进去，
- * 也不该在点块之后才发现对话被换掉了。这里把可选内容列成标签，
- * 框架只负责画，选中谁由调用方的 `layout.right` 决定。
- */
 export interface RightPanelTab {
-  /** 与 `layout.right` 的枚举值对应 */
   key: string;
-  /** 标签文字（很短：属性 / 对话） */
   label: string;
   icon?: React.ReactNode;
-  /** 不可用时的说明，比如没选中块时的属性页 */
   disabledHint?: string;
 }
 
 export interface RightPanelProps {
   onClose: () => void;
-  /** 头部右侧的自定义操作（比如「新对话」） */
   actions?: React.ReactNode;
   floating?: boolean;
   clear?: { scope: string; disabled: boolean; run: () => void };
-  /**
-   * 这一栏还能放什么 —— 画成标签，让用户看得见、点得到。
-   *
-   * 不传就不画（比如将来的台账配置页只有一种内容时没必要）。
-   */
   tabs?: RightPanelTab[];
-  /** 当前激活的 tab key */
   activeTab?: string;
-  /**
-   * #81（第三次）：当前标签是「有内容的当前标签」还是「只是当前标签」。
-   * true 时激活态降为普通墨色（不点主色）—— 属性面板没选中块时里面没有内容，
-   * 不该给出「有选中内容」那种强调态。
-   */
   mutedActive?: boolean;
-  /** 切换 tab */
   onTabChange?: (key: string) => void;
   footer?: React.ReactNode;
   children: React.ReactNode;

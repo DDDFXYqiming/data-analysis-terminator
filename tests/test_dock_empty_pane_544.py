@@ -23,7 +23,6 @@ def test_collapsed_width_is_44():
 
 
 def test_dock_offset_follows_the_css_variable():
-    """坞的 `right` = `--right-pane-w` + 20。变量对了，坞就对了。"""
     text = _read(CSS)
     m = re.search(r"\.zoom-dock\s*\{[^}]*?right:\s*calc\(var\(--right-pane-w[^)]*\)\s*\+\s*(\d+)px\)", text, re.S)
     assert m, "没找到 `.zoom-dock` 的 `right: calc(var(--right-pane-w...))`"
@@ -31,6 +30,5 @@ def test_dock_offset_follows_the_css_variable():
 
 
 def test_variable_is_written_by_app():
-    """变量由 App 下发到 `.app-body`，坞和右栏都从那里读。"""
     src = _read(APP)
     assert '"--right-pane-w"' in src

@@ -35,7 +35,6 @@ test("#173 标题滚到视口上方：只拉回到贴顶，不整页跳顶", () 
 test("#173 卡片在视口底部展开：往下挪到首屏可见，但不超过标题贴顶", () => {
   const delta = expandScrollDelta({ headTop: 622, purposeBottom: 712, revealBottom: 900, viewTop: 65, viewBottom: 720 });
   assert.equal(delta, 900 - (720 - 8));
-  // 需要挪的比「标题贴顶」还多时，停在标题贴顶为止
   const capped = expandScrollDelta({ headTop: 200, purposeBottom: 300, revealBottom: 900, viewTop: 65, viewBottom: 720 });
   assert.equal(capped, 200 - 65 - 8);
 });

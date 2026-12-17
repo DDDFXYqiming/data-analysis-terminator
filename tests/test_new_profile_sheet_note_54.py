@@ -1,19 +1,3 @@
-"""新建档案「从 Excel / CSV 提取字段」时，直接说出读的是哪张工作表（issue #54）。
-
-现象：多工作表 Excel 只读第一张，新建档案的读表流程不告诉用户读的是哪张；
-读出来的字段是另一张表的，用户不会想到是工作表问题。
-
-后端 `/api/data/inspect` 早已返回 `sheets` 和 `activeSheet`，前端 `NewProfileModal`
-的 `readFile` 拿到了却没展示。
-
-改法（`web/src/components/NewProfileModal.tsx`）：
-- 加 `sheets` / `activeSheet` 两个 state，`readFile` 成功时从 `result` 里存；
-- 读表成功后、字段列表上方，显示一行 `.inspect-note.inspect-sheet-note`：
-  多表时「这个文件有 N 个工作表，读的是「X」。需要别的工作表，先在 Excel 里把它挪到第一张。」
-  单表时「读的是工作表「X」。」；
-- `clearInspection` 一并清掉这两个 state（重新选文件 / 换模式时不留旧提示）。
-"""
-
 from __future__ import annotations
 
 from pathlib import Path

@@ -1,5 +1,3 @@
-"""#232：真实 XLSX、CSV、ZIP 与 FastAPI 确认协议，不访问用户目录。"""
-
 from __future__ import annotations
 
 import csv

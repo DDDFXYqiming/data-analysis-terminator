@@ -19,7 +19,6 @@ from terminator.render.table_sparklines import (
 
 
 class TableNumbering:
-
     def __init__(self, config: dict[str, Any] | None = None) -> None:
         config = config if isinstance(config, dict) else {}
         self.enabled = bool(config.get("enabled"))
@@ -58,8 +57,6 @@ class TableNumbering:
         label = f"{prefix} {number}"
         if title:
             key = (self.chapter, kind, str(title))
-            # 同名标题只认第一个 —— 后面出现同名的表不该覆盖前面的编号，
-            # 否则正文里「见表 X」会指到最后一个同名的东西上
             self.registry.setdefault(key, label)
         return label
 
@@ -72,21 +69,12 @@ def _number_only(label: str) -> str:
     return label.split(" ", 1)[1] if " " in label else label
 
 
-# `{table_ref: 标题}` / `{figure_no: 标题}`；允许双花括号（模板转义写法）
 _REF_RE = re.compile(
     r"\{\{(table|figure)_(ref|no)\s*:\s*([^{}]+?)\s*\}\}|\{(table|figure)_(ref|no)\s*:\s*([^{}]+?)\s*\}"
 )
 
 
 def _apply_refs(text: str, numbering: TableNumbering | None) -> str:
-    """把正文里的编号引用替换成真实编号。
-
-    `_ref` 出全称（「表 3-2」），`_no` 只出号（「3-2」）——
-    有些句子写「见 3-2」不重复「表」字。
-
-    **查不到就原样留着**，不输出空串：空串会让句子读起来少一截，
-    而原样留着至少能一眼看出「这里配错了」。
-    """
     if numbering is None or not numbering.enabled or numbering.collect_only:
         return text
     if "{" not in str(text):
@@ -104,10 +92,6 @@ def _apply_refs(text: str, numbering: TableNumbering | None) -> str:
     return _REF_RE.sub(repl, str(text))
 
 
-# 会产出表格的块类型。列注只对这些有意义 —— 给 summary/text/chart 块
-# 加「列名=说明」是在解释一个不存在的表格。
-#
-# `chart` 不在里面：图表的「列」是图例/轴，不是表格列，列注用不上。
 _NOTE_KINDS = frozenset({"table", "ranked", "stats", "pairs", "pairs_long",
                          "matrix", "filters", "fields", "catalog", "count"})
 
@@ -135,7 +119,6 @@ def column_note(
         text = str(text or "").strip()
         if not label or not text or label in covered:
             return
-        # 去掉句尾标点，最后由统一的 `；` + `。` 收口
         parts.append(f"{label}={text.rstrip('。；;.')}")
         covered.add(label)
 
@@ -236,8 +219,6 @@ def render_block_title(
     text = _render_text(title, data)
     numbering = block.get("_numbering")
     if numbered and isinstance(numbering, TableNumbering) and numbering.enabled:
-        # 图表块用 figure，其余都算表。这里只判 `kind` 字段，
-        # 因为 `_ranked`/`_ratio` 这些也是表格，只是渲染形状不同。
         kind = "figure" if str(block.get("kind") or "") == "figure" else "table"
         return [f"**{numbering.label(kind, title)} {text}**", ""]
     return [f"**{text}**", ""]
@@ -253,8 +234,6 @@ def _template_value(data: dict, match: Any) -> str:
         return _format(value, "int")
     if isinstance(value, float):
         return _format(value, "float")
-    # 列表直接 `str()` 会印成 `['高新分馆', '北湖分馆']` —— 那是 Python 的 repr，
-    # 不是中文报告里的句子。按中文顿号连接；元素是数字时照样走格式化。
     if isinstance(value, (list, tuple)):
         parts = []
         for item in value:
@@ -302,14 +281,10 @@ _WAN_KINDS = frozenset({"wan", "w"})
 def format_scalar(value: float, kind: str) -> str:
     number = float(value)
     if kind in _WAN_KINDS:
-        # 中文报告里「万」是个量级词，不是单位后缀：不足一万就写原数，
-        # 写成「0.6万」这种反而要读者自己换算回去。
         if abs(number) >= 10000:
             return "%.1f万" % (number / 10000.0)
         return "{:,}".format(int(round(number)))
     if kind == "share":
-        # `share` 是 0~1 的小数，`pct` 是已经乘过 100 的百分数 ——
-        # 这两个混用会让 61% 印成 6100%，所以分开。
         return "%.2f%%" % (number * 100)
     if kind in _PCT_KINDS:
         return "%.2f%%" % number
@@ -318,8 +293,6 @@ def format_scalar(value: float, kind: str) -> str:
     if kind in _SIGN_KINDS:
         return "%+.2f%%" % number
     if kind == "dirpct":
-        # 「上升/下降」比一个正负号更贴中文句子的读法：
-        # 「环比-12.34%」要读者自己翻译，「环比下降12.34%」不用。
         return ("上升%.2f%%" if number >= 0 else "下降%.2f%%") % abs(number)
     if kind == "pp":
         return "%+.2fPP" % number
@@ -371,7 +344,6 @@ def _table(data: dict[str, Any], block: dict[str, Any], *, target: str = "markdo
     source = _value(data, str(key)) if "." in str(key) else data.get(str(key))
     if source is None:
         source = data.get(str(key))
-    # 显式指定来源的条件表不能在缺失时从别的数组中筛出貌似正确的行。
     if source is None and not ("row_filter" in block and block.get("rows") is not None):
         for fallback in ("rows", "items", "points"):
             if isinstance(data.get(fallback), (list, dict)):
@@ -442,7 +414,6 @@ def _table(data: dict[str, Any], block: dict[str, Any], *, target: str = "markdo
     else:
         cells_with_bars = []
     placeholders = (data.get("_column_placeholders") or {}).get(str(key), {})
-    # #324：勾选「合并相邻同值」的列按从左到右作为分组层级，在最终展示行序上算连续区段。
     merge_indexes = [i for i, (c, trend) in enumerate(zip(columns, trends)) if c.get("merge") and not trend]
     spans_by_key = merge_spans(rows, [columns[i]["key"] for i in merge_indexes], get_cell=table_cell) if merge_indexes else {}
     merges_payload: list[list[list[int]]] = []
@@ -467,8 +438,6 @@ def _table(data: dict[str, Any], block: dict[str, Any], *, target: str = "markdo
     if not rows or not columns:
         lines.extend([str(block.get("empty_text", "暂无数据。")), ""])
         return lines
-    # #324：合并区段与列宽锁定随「表格展示」指令下发给 HTML 与 Word；
-    # 纯文本（markdown）目标不下发，重复显示原值，导出仍是原有明细行数。
     show_visual = html_bars and (has_bars or has_marks or has_trends)
     emit_styles = show_visual or (target in ("html", "docx") and (has_merges or has_locks or any(groups)))
     if emit_styles or (target == "docx" and keep_next):
@@ -587,11 +556,6 @@ def _ranked(data: dict[str, Any], block: dict[str, Any]) -> list[str]:
     if rows is None:
         rows = data.get("items") or data.get("points") or []
     lines: list[str] = []
-    # 标题（含编号）先输出，再判空。
-    #
-    # 反过来会让空表连编号一起吞掉：不只是「这张表没号」，而是计数器少走
-    # 一格，后面所有表**整体往前错位**。用户看到「表 3-5」后面直接跳「表 3-7」
-    # 会以为是排版坏了，实际是这里提前 return。
     lines.extend(render_block_title(block, data))
     if not rows:
         lines.extend([str(block.get("empty_text", "暂无数据。")), ""])
@@ -743,8 +707,6 @@ def _render_text(template: str, data: dict[str, Any]) -> str:
                 whole, dot, frac = text.partition(".")
                 text = "{:,}".format(int(whole)) + dot + frac
             return text
-        # 列表/字典不是「没有值」，不该印成「—」—— 那是 Python repr 以外的另一种
-        # 丢信息方式。按顿号摊平，和 `_template_value` 保持一致。
         if isinstance(value, (list, tuple)):
             return "、".join(str(item) for item in value) if value else "—"
         if isinstance(value, dict):
@@ -776,7 +738,6 @@ def _findings(report_data: dict[str, Any], block: dict[str, Any]) -> list[str]:
         return []
     lines.extend(["**%s**" % block.get("title", "核心发现"), ""])
     if block.get("paragraph") is True:
-        # Word 按 Markdown 行拆段；合并模板内部换行，保留各项原有标点。
         lines.append(" ".join(line.strip() for text in rendered for line in text.splitlines() if line.strip()))
     else:
         lines.extend("- %s" % text for text in rendered)
@@ -820,7 +781,6 @@ def _catalog(block: dict[str, Any], report_data: dict[str, Any], data: dict[str,
         )
     lines.append("")
     return lines
-
 
 
 def _enum(data: dict[str, Any], block: dict[str, Any]) -> list[str]:
@@ -998,7 +958,6 @@ def _render_block_lines(
                     cfg = {k: block[k] for k in ("period", "value", "group_field", "group_value", "current", "baseline", "points", "mark_latest") if k in block}
                     cfg["trend"] = True
                     spec = quote(json.dumps({"rows": rows_key, "card": cfg}, ensure_ascii=False), safe="")
-                    # The standard chart path puts the same image in HTML and Word.
                     lines.extend([f"[图表] {block.get('metric', '')}|items|key|count|kpi_trend|最近趋势||kpi={spec}", ""])
     elif kind == "chart" and block.get("chart_type") == "bullet":
         from urllib.parse import quote
@@ -1115,8 +1074,6 @@ def _render_block_lines(
             str(block.get("value", "count")), str(chart_type), str(block.get("title", "")),
             str(block.get("limit", "")),
         ]
-        # Inspector saves multiple value fields as a list. The chart spec uses
-        # comma-separated keys; a Python list literal would lose both series.
         if chart_type in ("line", "bar") and isinstance(block.get("value"), list):
             parts[3] = ",".join(str(key) for key in block["value"])
         if block.get("group"):
@@ -1255,7 +1212,6 @@ def _scope_text(text: str, report_data: dict, data: dict | None = None, config: 
         found = _field_anywhere(report_data, prefix)
         if found is not None:
             pool[prefix] = found
-    # 四个全局键排在后面：块自己的数据里若真有同名字段，以块为准。
     for key, value in replacements.items():
         pool.setdefault(key, value)
 
@@ -1266,7 +1222,6 @@ def _scope_text(text: str, report_data: dict, data: dict | None = None, config: 
             return replacements[key]
         value = _value(pool, key)
         if value is None or value == "":
-            # 明确「这个字段没有」，而不是把 `{covered_count}` 原样漏进成品。
             return "—"
         if isinstance(value, bool):
             return "是" if value else "否"
@@ -1282,26 +1237,12 @@ def _scope_text(text: str, report_data: dict, data: dict | None = None, config: 
             return "、".join(str(item) for item in value) if value else "—"
         if isinstance(value, dict):
             return "、".join("%s %s" % (k, v) for k, v in value.items()) if value else "—"
-        # `lead` / `tail` / `note` 里引用日期只写原值（`2026-11`），
-        # 不套 `_render_text` 的「2026年11月」本地化 ——
-        # 那是正文句子的写法，引导行里改成中文会让一句话读起来两种腔调。
         return str(value)
 
     return _TEMPLATE_RE.sub(repl, text)
 
 
 def _field_anywhere(report_data: dict, key: str) -> Any:
-    """在整份报告里找 `key` 这个字段，返回第一个非 None 的值。
-
-    找的范围和 `_find_metric_result` 一致：`metric_results` → `raw` 各章 →
-    **顶层直接放指标结果**。最后一种不是猜测 —— `_find_metric_result` 的
-    最后一行就是 `report_data.get(metric_id)`，说明这个布局是支持的，
-    漏掉它会让单测里那种「扁平报告」查不到跨指标字段。
-
-    只认 dict 里的一层，不递归：正文里写的前缀就是指标输出的一层键
-    （`group_summary_rows`、`rows`），递归会把同名嵌套字段串到别的指标上，
-    那比找不到更难查。
-    """
     pools: list[dict] = []
     metrics = report_data.get("metric_results")
     if isinstance(metrics, dict):
@@ -1311,7 +1252,6 @@ def _field_anywhere(report_data: dict, key: str) -> Any:
         for chapter in raw.values():
             if isinstance(chapter, dict):
                 pools.extend(v for v in chapter.values() if isinstance(v, dict))
-    # 顶层：`{"m_rows": {...}, "m_other": {...}}` 这种扁平布局
     pools.extend(v for v in report_data.values() if isinstance(v, dict))
     pools.append(report_data)
     for pool in pools:

@@ -48,20 +48,12 @@ from typing import Any
 
 from terminator.config.schema import MetricDefinition
 
-#: 没有分组值的行归到这个键。**单列而不是丢弃** —— 丢掉会让两期合计对不上，
-#: 而对不上正是这个模块最需要保住的性质。
 MISSING_GROUP = "(未填)"
 
-#: 上游分桶可能因为 `size` 截断。这些标记说明「最后一项不是全量」。
 _TRUNCATION_FLAGS = ("doc_count_error_upper_bound", "sum_other_doc_count")
 
 
 def _number(value: Any) -> float | None:
-    """把一个可能是字符串/None/布尔的值转成数字。转换不了就是 None。
-
-    布尔要单独挡掉：`isinstance(True, int)` 在 Python 里成立，不挡的话
-    某个 `flag: true` 会被当成 1 加进总量。
-    """
     if value is None or isinstance(value, bool):
         return None
     try:
@@ -71,7 +63,6 @@ def _number(value: Any) -> float | None:
 
 
 def _clean_number(value: float) -> int | float:
-    """整数就用 int 输出，别写成 `10.0` —— 计数没有小数位。"""
     if value == int(value):
         return int(value)
     return round(value, 6)
@@ -91,8 +82,6 @@ def _count_of(row: dict[str, Any], count_key: str) -> float | None:
     value = _number(row.get(count_key))
     if value is not None:
         return value
-    # 上游常见写法：`doc_count`、`count`、`total`。按顺序兜底，
-    # 但**不猜** `value` —— 那在不同模块里含义不一样。
     for key in ("doc_count", "count", "total"):
         if key == count_key:
             continue
@@ -103,7 +92,6 @@ def _count_of(row: dict[str, Any], count_key: str) -> float | None:
 
 
 def _is_truncated(payload: Any) -> bool:
-    """上游这一桶是不是被截断过。"""
     if not isinstance(payload, dict):
         return False
     for flag in _TRUNCATION_FLAGS:
@@ -114,10 +102,6 @@ def _is_truncated(payload: Any) -> bool:
 
 
 def _rows_of(payload: Any) -> list[dict[str, Any]]:
-    """从上游结果里取行。`rows` 优先，其次 `items`。
-
-    两者都存在时取 `rows`：那是有序、已经算过派生字段的那一份。
-    """
     if isinstance(payload, list):
         return [row for row in payload if isinstance(row, dict)]
     if not isinstance(payload, dict):
@@ -130,19 +114,6 @@ def _rows_of(payload: Any) -> list[dict[str, Any]]:
 
 
 def _upstream(payload: Any) -> Any:
-    """把上游结果剥到「能取出行」的那一层。
-
-    见得到的三种形状：
-
-    1. `{id, rows: [...]}` / `{items: [...]}` —— 直接就是行
-    2. `{aggregations: {by_group: {buckets: [...]}}}` —— 自己 `build_query`
-       拉回来的 ES 响应，桶在 `by_group` 下面
-    3. `[...]` —— 裸数组
-
-    第 2 种要往下钻两层。不钻的话 `_rows_of` 拿到 `{"by_group": {...}}`，
-    里面既没有 `rows` 也没有 `items`，最后报「计数读不出来」—— 错误地点
-    离真正的问题（形状没剥到位）隔了两层。
-    """
     if not isinstance(payload, dict):
         return payload
     if "rows" in payload or "items" in payload:
@@ -153,7 +124,6 @@ def _upstream(payload: Any) -> Any:
             return _upstream(inner)
         if isinstance(inner, list):
             return inner
-    # ES 聚合层：`{by_group: {buckets: [...]}}`
     for value in payload.values():
         if isinstance(value, dict) and "buckets" in value:
             return _upstream(value)
@@ -163,11 +133,6 @@ def _upstream(payload: Any) -> Any:
 def _period_counts(
     payload: Any, group_key: str, count_key: str
 ) -> dict[str, float] | None:
-    """把一期结果整理成 `{组名: 计数}`。有任何一行取不到计数就返回 None。
-
-    返回 None 而不是「跳过那一行」：跳过会让这一期的合计变小，而合计变小
-    在下游会表现成「这期少了」，读者根本看不出是数据问题。
-    """
     rows = _rows_of(_upstream(payload))
     if not rows:
         return None
@@ -182,13 +147,6 @@ def _period_counts(
 
 
 def _pick(direct: Any, inputs: dict[str, Any], metric_key: Any, default_key: str = "") -> Any:
-    """按优先级取一期数据：配置里直接给的 > 上游按指标名取的 > 上游的
-    `before`/`after` 约定键。
-
-    写成函数而不是一串 `or`：`or` 链里空列表 `[]` 是假值，会被静默跳过，
-    于是「上游明明给了一个空结果」被当成「没给」，最后报的错误是关于另一
-    件事的 —— 排查时会往完全错的方向找。
-    """
     if direct is not None:
         return direct
     if metric_key:
@@ -282,7 +240,6 @@ class Module:
             params.get("after"), inputs, params.get("after_metric"), "after"
         )
 
-        # 没给上游时，用 build_query 拉回来的两份聚合
         if before_payload is None and isinstance(response, dict):
             before_payload = response.get("before")
         if after_payload is None and isinstance(response, dict):
@@ -342,7 +299,6 @@ class Module:
                 }
             )
 
-        # 差额大的排前面；同额按本期的量排。读者想看的是「谁在动」。
         rows.sort(
             key=lambda row: (-abs(float(row["delta"])), -float(row["after"]), str(row["group"]))
         )
@@ -354,8 +310,6 @@ class Module:
 
         before_total = sum(before.values())
         after_total = sum(after.values())
-        # 合计**按全量算**，不受 top_n 影响：限行只影响展示。
-        # 否则「净变化」会随着 top_n 变，那不是报告，那是抽样。
         increase = sum(delta for delta in all_deltas.values() if delta > 0)
         decrease = sum(-delta for delta in all_deltas.values() if delta < 0)
 

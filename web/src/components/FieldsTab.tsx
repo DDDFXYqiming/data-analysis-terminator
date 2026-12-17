@@ -1,4 +1,3 @@
-
 import { useEffect, useImperativeHandle, useState } from "react";
 import { Alert, Button, Empty, Input, Modal, Select, message } from "antd";
 import { ArrowDownOutlined, ArrowUpOutlined, DeleteOutlined, DownloadOutlined, PlusOutlined, ReloadOutlined } from "@ant-design/icons";
@@ -6,7 +5,6 @@ import { fetchFieldImpact, humanError, saveProfileFields } from "../api";
 import { HintIcon } from "./HintIcon";
 import { fieldTypes as TYPES } from "../fieldTypes";
 
-/** 角色推导：数值类算度量，其余算维度。与后端 `semantic_fields` 一致。 */
 function roleForType(type: string): "measure" | "dimension" {
   return ["number", "integer", "float"].includes(type) ? "measure" : "dimension";
 }
@@ -24,12 +22,6 @@ export type FieldDef = {
   notEmpty?: boolean;
 };
 
-/**
- * 日期格式白名单，与后端 `FIELD_DATE_FORMATS` 逐条对齐。
- *
- * 不让用户手打 strftime 串：pandas 的 format 语法和 strftime 不完全一样
- * （`%f`、`%z` 的边界差很多），让业务用户自己填只是把错误往后推。
- */
 const DATE_FORMATS = [
   { value: "", label: "自动识别" },
   { value: "%Y-%m-%d", label: "2026-12-13" },
@@ -42,7 +34,6 @@ const DATE_FORMATS = [
   { value: "%m/%d/%Y", label: "12/13/2026" },
 ];
 
-/** `date` 和 `datetime` 都是日期型：日期格式与格式选择器对两者都适用。 */
 function isDateType(type: string): boolean {
   return type === "date" || type === "datetime";
 }
@@ -108,9 +99,7 @@ export default function FieldsTab({
   onDraftState: (state: { dirty: boolean; saving: boolean }) => void;
   saveRef: React.Ref<() => Promise<boolean>>;
   profile: string;
-  /** 从 `GET /api/profiles/{name}` 读到的当前字段定义 */
   fields: FieldDef[];
-  /** 保存成功后把新定义回传给上层，避免整页重取 */
   onSaved: (fields: FieldDef[]) => void;
   onImport: () => void;
   disabled?: boolean;
@@ -121,10 +110,8 @@ export default function FieldsTab({
   const [advanced, setAdvanced] = useState(false);
   const [focusedRule, setFocusedRule] = useState<string | null>(null);
   const [shownFor, setShownFor] = useState(profile);
-  // #53：导入数据后后端可能把字段池补上（草稿此前是空的），这里跟上外部来的新定义。
   const [syncedFrom, setSyncedFrom] = useState(fields);
 
-  // 切换档案时重建草稿。不这么写会看到上一个档案的字段停在屏幕上。
   if (shownFor !== profile) {
     setShownFor(profile);
     setAdvanced(false);
@@ -133,7 +120,6 @@ export default function FieldsTab({
     setSyncedFrom(fields);
     setError("");
   } else if (fields !== syncedFrom && !draft.length && fields.length) {
-    // 本地还没有字段草稿（空白档案）→ 接受后端回填；有草稿时不抢用户的编辑。
     setSyncedFrom(fields);
     setDraft(toDraft(fields));
   }
@@ -152,7 +138,6 @@ export default function FieldsTab({
         d.stable !== stableKey(o) ||
         (d.default ?? "") !== (o.default ?? "") ||
         (d.sample ?? "") !== (o.sample ?? "") ||
-        // 「不许为空」也是新列，漏进 dirty 判定就会变成「勾了保存不了」。
         (d.notEmpty ?? false) !== (o.notEmpty ?? false)
       );
     });
@@ -195,7 +180,6 @@ export default function FieldsTab({
           if (!window.confirm(lines.join("\n"))) return;
         }
       } catch {
-        /* 查不到影响就不拦：网络抖动不该挡着删一行 */
       }
     }
     setDraft((rows) => rows.filter((r) => r.key !== key));
@@ -224,14 +208,10 @@ export default function FieldsTab({
     setSaving(true);
     setError("");
     try {
-      // 提交前把 `stable` 映射成后端的 `key`：前端这个字段叫 stable 是为了
-      // 不和 React 列表用的 `key` 撞名，后端那边它就是稳定标识本身。
       const saved = await saveProfileFields(
         profile,
         draft.map(({ key: _key, stable, ...rest }) => ({ ...rest, key: stable ?? "" })),
       );
-      // 用后端回传的字段重建草稿：那是落盘后重新读出来的样子，
-      // 与「下次打开这一屏会看到什么」一致。
       setDraft(toDraft(saved.fields));
       onSaved(saved.fields);
       message.success("字段定义已保存");
@@ -246,15 +226,11 @@ export default function FieldsTab({
   };
   useImperativeHandle(saveRef, () => save);
 
-  /**
-   * 导出空白填报模板。未保存时先拦住 —— 见按钮上的注释。
-   */
   const exportTemplate = () => {
     if (dirty) {
       message.warning("字段定义有未保存的改动，请先保存再导出");
       return;
     }
-    // 走后端 GET，直接让浏览器按 Content-Disposition 下载。
     // 不用 fetch + blob：中文文件名靠服务端的 RFC 5987 头，前端再拼一遍容易错。
     const url = `/api/profiles/${encodeURIComponent(profile)}/template`;
     const a = document.createElement("a");
@@ -314,7 +290,6 @@ export default function FieldsTab({
       <div className="fields-head">
         <div className="fields-title">
           <b>字段定义</b>
-          {/* #70：草稿保存态用标题旁的小字，和正文标题旁同一套（原来是橙色 Tag，像可点） */}
           <span
             className={"draft-state" + (dirty ? " is-dirty" : "")}
             role="status"
@@ -414,11 +389,6 @@ export default function FieldsTab({
                 />
               </td>
               <td>
-                {/*
-                  「来源表头」与「字段名」分开：Excel 里的列名常常是英文或带空格，
-                  而报告里要显示中文。两者都要能改，且不能互相覆盖。
-                  留空表示与字段名相同。
-                */}
                 <Input
                   size="small"
                   value={row.alias ?? ""}
@@ -435,14 +405,11 @@ export default function FieldsTab({
                   style={{ width: "100%" }}
                   options={TYPES}
                   onChange={(value) => {
-                    // 类型改了，角色要跟着走：数值默认能被求和，文本默认用来分组。
-                    // 不跟着走的话，会出现「文本 + 度量」这种自相矛盾的行。
                     const warning = losingByTypeChange(row, value);
                     if (warning && !window.confirm(warning)) return;
                     patch(row.key, {
                       type: value,
                       role: roleForType(value),
-                      // 离开日期类型时清掉格式 —— 留着它就是一个永远不生效的字段
                       format: value === "datetime" || value === "date" ? row.format : "",
                     });
                   }}
@@ -476,9 +443,6 @@ export default function FieldsTab({
                       !window.confirm("设为必填会清除该字段的默认值，是否继续？")) return;
                     patch(row.key, {
                       required: e.target.checked,
-                      // 勾上必填就清掉默认值：两者在语义上互斥（必填 = 源数据
-                      // 必须有这一列，给默认值等于把缺失悄悄补上）。前端先清，
-                      // 后端也会拒，双保险。
                       ...(e.target.checked ? { default: "" } : {}),
                     });
                   }}
@@ -508,7 +472,6 @@ export default function FieldsTab({
                 <input
                   type="checkbox"
                   checked={row.notEmpty ?? false}
-                  // 必填和「不能为空」互不依赖：必填只保证列在，不保证格子有值。
                   disabled={saving || disabled}
                   aria-label={`${row.name || "该字段"}是否要求单元格非空`}
                   title={ruleSummary(row)}

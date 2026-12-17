@@ -13,12 +13,6 @@
 
 __version__ = "1.6.190"
 
-# 惰性导出：`from terminator import profiles` 第一次访问时才 import sdk。
-#
-# 为什么不在文件顶部直接 `from terminator.sdk import ...`：
-# sdk 会连带拉起 config / agent_core / elasticsearch，
-# 让「只想看看版本号」的用法付出几百毫秒和一堆副作用。
-# PEP 562 的模块级 __getattr__ 就是为这个场景准备的。
 _LAZY = {
     "TerminatorSDKError",
     "ProfileNotFoundError",

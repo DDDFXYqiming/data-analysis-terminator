@@ -90,13 +90,6 @@ def _nested_sheet(data: dict[str, Any], block: dict[str, Any]) -> tuple[list[str
 
 
 def _section_sheets(profile_config: dict | None) -> list[dict[str, Any]]:
-    """收集正文里标了 `ledger_only` + `ledger_sheet` 的块。
-
-    这类块不出现在正文（`ledger_only`），只在 Excel 里成一张 sheet。
-    按 `report.chapters` 里小节的**出现顺序**收集，保证工作表顺序跟着
-    文档结构走，而不是 `sections` 字典的插入顺序 —— 后者在配置被手工
-    编辑过之后不一定还对。
-    """
     sections = ((profile_config or {}).get("content_templates") or {}).get("sections") or {}
     chapters = ((profile_config or {}).get("report") or {}).get("chapters") or []
     names = [str(item.get("id")) for chapter in chapters for item in (chapter.get("sections") or [])]
@@ -111,11 +104,6 @@ def _section_sheets(profile_config: dict | None) -> list[dict[str, Any]]:
 
 
 def _flatten(data: dict[str, Any], block: dict[str, Any]) -> tuple[list[str], list[list[Any]]]:
-    """把 `pairs`/`pairs_long`/`matrix`/`ranked` 四种正文块摊成平表。
-
-    这几种块的正文形态是为阅读设计的（缩进、嵌套、只列前几名），Excel 需要
-    的是「一行一个观测」。所以按形状分别摊，其余形状退回 `_sheet_from_block`。
-    """
     kind = str(block.get("type", "table"))
     sub_name = str(block.get("sub_name") or ("by_value"))
     if kind in ("pairs", "pairs_long"):
@@ -148,11 +136,6 @@ def _flatten(data: dict[str, Any], block: dict[str, Any]) -> tuple[list[str], li
 
 
 def _write_sheet(workbook, title: str, header: list[str], rows: list[list[Any]]) -> None:
-    """写一张 sheet，并按内容自适应列宽。
-
-    抽出来是因为台账现在有**两路**（显式 `ledgers` 与正文里的
-    `ledger_only` 块），两边都要这套列宽逻辑 —— 复制一遍迟早改漏一处。
-    """
     sheet = workbook.create_sheet(title=title)
     sheet.append(header)
     for row in rows:

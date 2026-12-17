@@ -13,7 +13,6 @@ export function useChat(profile: string, design = false, enabled = true) {
   const historyProfile = design ? "" : profile;
   const [state, dispatch] = useReducer(reduceChat, undefined, () => emptyChat(conversationFor(scope)));
   const { conversation } = state;
-  // 草稿跨面板卸载保留，打字只更新 ChatPanel。
   const draft = useRef({ text: "", resuming: false });
   const active = useRef(conversation);
   const control = useRef("");
@@ -57,7 +56,6 @@ export function useChat(profile: string, design = false, enabled = true) {
         rows.forEach((row, i) => {
           const createdAt = row.at ? Date.parse(row.at) || Date.now() : Date.now();
           if (row.role === "user") {
-            // 发送时把引用拼成了「【label】\n正文」，这里按同一切法拆回去
             const m = row.referenceLabel ? null : /^【([^】]*)】\n([\s\S]*)$/.exec(row.text || "");
             const userMessage: ChatMessage = {
               id: `t-u-${i}`, role: "user",
@@ -86,10 +84,6 @@ export function useChat(profile: string, design = false, enabled = true) {
     return () => { alive = false; };
   }, [scope, conversation, enabled, historyProfile, design]);
 
-  /**
-   * `onDraftOp` 由调用方提供（App 层），因为只有它拿得到编辑器的 `renameNode`。
-   * useChat 只负责把事件透过去，不关心草稿怎么应用。
-   */
   const send = async (
     text: string,
     profile: string,
@@ -292,7 +286,6 @@ export function useChat(profile: string, design = false, enabled = true) {
     if (!turn || !current || stopPending.current === turn) return;
     stopPending.current = turn;
     setSettled(true);
-    // Stop the Pi run before closing the local stream; closing a proxy is not a stop receipt.
     void changeQueue(conversation,turn,"stop","",AbortSignal.timeout(2200))
       .then(result => { if (!result.ok) stopUnconfirmed.current = turn; })
       .catch(() => { if (control.current === turn) stopUnconfirmed.current = turn; })

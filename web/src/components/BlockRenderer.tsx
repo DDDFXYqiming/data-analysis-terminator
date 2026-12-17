@@ -79,7 +79,6 @@ const SERIES = [
   "#D8DAE0",
 ];
 
-/** profile 的主题。后端 preview 接口返回 render.theme。 */
 export interface Theme {
   primary_color?: string;
   font_family?: string;
@@ -121,7 +120,6 @@ function fmt(value: unknown, format?: string): string {
     case "hours":
       return Number.isNaN(num) ? String(value) : num.toFixed(1);
   }
-  // 没声明 format 时：数值去掉浮点噪声（6.420000000000001 → 6.42），大整数加千分位
   if (typeof value === "number" && !Number.isInteger(value)) {
     return String(Number(value.toFixed(2)));
   }
@@ -142,15 +140,8 @@ function pick(row: unknown, key: string): unknown {
   return cur;
 }
 
-/**
- * pairs 类 block 的列键形如 by_value_及时 / by_value_超时：
- * 真实数据里是 by_value 数组 [{"key":"及时","count":123}, ...]，
- * 要按标签取出对应计数。
- */
 function pickPair(row: any, key: string): unknown {
-  // 形态一：行里直接带扁平键 by_value_及时=123
   if (row && typeof row === "object" && key in row) return row[key];
-  // 形态二：行里是 by_value: [{key:"及时", count:123}, ...]
   const prefix = "by_value_";
   if (key.startsWith(prefix)) {
     const label = key.slice(prefix.length);
@@ -163,10 +154,6 @@ function pickPair(row: any, key: string): unknown {
   return pick(row, key);
 }
 
-/**
- * 阈值列的取值：配置里 key 可能指向嵌套对象（如 score → {avg: 4.12}），
- * 这时要取出可比较的数字，否则 Number({...}) 得到 NaN，判断永远落空。
- */
 function thresholdValue(raw: unknown): number {
   if (raw !== null && typeof raw === "object") {
     const obj = raw as Record<string, unknown>;
@@ -292,7 +279,6 @@ function BlockRowLayout({
   );
 }
 
-// ---------- fields（KPI 数字组） ----------
 function FieldsBlock({ block }: { block: Block }) {
   const cfg = block.config as any;
   const data = (block.data ?? {}) as any;
@@ -308,7 +294,6 @@ function FieldsBlock({ block }: { block: Block }) {
           item.key === "mom_pct" ||
           item.key === "growth" ||
           String(item.label ?? "").includes("环比");
-        // 环比是百分数：数据是 17.25，展示成 +17.25%
         let display: string;
         if (isAccent && raw !== null && raw !== undefined && raw !== "") {
           const n = Number(raw);
@@ -342,7 +327,6 @@ function TableSpark({ points, latest, title }: { points: SparkPoint[]; latest: s
   </span>;
 }
 
-// ---------- table ----------
 function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record<string, string> }) {
   const cfg = block.config as any;
   const table = tableData(block);
@@ -371,7 +355,6 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
   const autoBars = columns.some((c, i) => ranges[i] && (c.data_bar as { mode: string }).mode === "auto");
   const marks = columns.map(c => c.threshold == null ? rangeRule(c.cell_mark) ?? directionRule(c.cell_mark) : null);
   const trends = columns.map(c => sparkColumn(c));
-  // #324：勾选「合并相邻同值」的列（趋势列除外）按从左到右作为分组层级算连续区段。
   const mergeOn = columns.map((c, ci) => Boolean(c.merge) && !trends[ci]);
   const mergeKeys = [...new Set(columns.filter((_, ci) => mergeOn[ci]).map((c) => c.key))];
   const mergeMap = mergeKeys.length ? mergeSpans(rows, mergeKeys) : {};
@@ -755,7 +738,6 @@ function StackBlock({ block, theme }: { block: Block; theme?: Theme }) {
   );
 }
 
-// ---------- chart ----------
 function ChartBlock({
   block,
   theme,
@@ -794,7 +776,6 @@ function ChartBlock({
   if (String(cfg.chart_type ?? "bar") === "stack") return <StackBlock block={block} theme={theme} />;
   const blockColor = typeof cfg.color === "string" ? cfg.color.trim() : "";
   const primary = blockColor || theme?.primary_color || SERIES[0];
-  /** 主色的半透明版本，给面积图填充用。默认那条是靛紫的 14%。 */
   const primarySoft = (() => {
     if (!primary) return C.primarySoft;
     const h = primary.replace("#", "");
@@ -842,8 +823,6 @@ function ChartBlock({
       const label = chartCell(row, labelKey);
       if ((typeof label !== "string" && typeof label !== "number") || !String(label).trim()) continue;
       const name = String(label);
-      /* 先算出这一行每条序列的值；任何一条算不出来就整行跳过，
-         否则同一个标签在不同序列里会有不同的行数，图就错位了。 */
       const cells: (number | null)[] = [];
       for (const key of valueKeys) {
         let value = chartNumber(chartCell(row, numerator || key));
@@ -855,11 +834,10 @@ function ChartBlock({
         }
         cells.push(value);
       }
-      /* 全部序列都没值，这一行没有任何可画的，跳过。 */
       if (cells.every((v) => v === null)) continue;
       if (!labelOrder.includes(name)) labelOrder.push(name);
       cells.forEach((value, i) => {
-        if (value === null) return;  // 缺值不参与累加，但标签已经记下了
+        if (value === null) return;
         const totals = seriesTotals[i];
         totals.set(name, (totals.get(name) ?? 0) + value);
       });
@@ -885,7 +863,6 @@ function ChartBlock({
       if (limit > 0) labels = labels.slice(0, limit);
     }
   }
-  /* 缺值的标签留 null：ECharts 会留空位，横轴不会塌。 */
   const seriesKeys = split?.groups ?? valueKeys;
   const seriesValues = split?.values ?? seriesTotals.map((totals) => labels.map((label) => totals.has(label) ? totals.get(label)! : null));
   const values = seriesValues[0];
@@ -902,8 +879,6 @@ function ChartBlock({
     if (!a || !b) return false;
     return Math.max(a, b) / Math.min(a, b) >= 20;
   })();
-  /* 饼图只画一条序列：饼的每一块是一个标签，不是一条序列。
-     配了多条时取第一条，和「饼图只有一维占比」的语义一致。 */
   const points: [string, number][] = labels.map((label, i) => [label, values[i] ?? 0]);
 
   const isLine = chartType === "line" || chartType === "line_anomaly" || chartType === "area";
@@ -916,7 +891,6 @@ function ChartBlock({
   const formatValue = (value: unknown) => split && (value == null || value === "-") ? "缺失" : (rawShare ? Number(value).toFixed(2) : Number(value).toLocaleString("en-US")) + unit;
   const pieData: { name: string; value: number; itemStyle?: { color: string } }[] = isPie
     ? points.map(([name, value]) => ({ name, value })) : [];
-  /* 饼图只认有值的块：null 代表「这一项没有数据」，不该当成 0 参与占比。 */
   const pieValues = values.filter((v): v is number => v !== null);
   if (isPie && rawShare && unit === "%" && pieValues.length && pieValues.every((v) => v >= 0)) {
     const gap = 100 - pieValues.reduce((sum, v) => sum + v, 0);
@@ -992,8 +966,6 @@ function ChartBlock({
           : {
               type: "value",
               name: axisLabel,
-              // 柱状/面积必须从 0 起，否则柱长不表示绝对量，读图会误导。
-              // 折线可以缩放区间——它表达的是趋势形状，不是面积。
               scale: isLine,
               splitLine: { lineStyle: { color: C.hairlineSoft } },
               axisLabel: {
@@ -1010,16 +982,10 @@ function ChartBlock({
           smooth: false,
           symbol: "circle",
           symbolSize: 5,
-          /* 双轴时第 2 条序列挂右轴（yAxisIndex 1），其余仍在左轴。 */
           yAxisIndex: dualAxis && i === 1 ? 1 : 0,
           itemStyle: { color: series[i % series.length], borderRadius: isLine ? 0 : [3, 3, 0, 0] },
           lineStyle: { width: 2, color: series[i % series.length] },
           areaStyle: chartType === "area" ? { color: primarySoft } : undefined,
-          /*
-           * 柱宽/间距一律不写死：真实报告（html_report.py 的 Bar()）
-           * 没设 barMaxWidth 也没设 category_gap，全部交给 ECharts 默认。
-           * 前端硬编码任何值都会让预览与产出报告长得不一样。
-           */
           label: cfg.chart_options?.values
             ? {
                 show: true,
@@ -1068,7 +1034,6 @@ function ChartBlock({
       )}
       {labels.length === 0 ? (
         <div className="muted" style={{ fontSize: 12, padding: "24px 0" }}>
-          {/* 取数要十几秒，期间和「真的没数据」看起来一样，必须区分开 */}
           {loading ? (
             <>
               取数中…
@@ -1107,7 +1072,6 @@ function ChartBlock({
   );
 }
 
-// ---------- catalog ----------
 function CatalogBlock({ block }: { block: Block }) {
   const cfg = block.config as any;
   const items: any[] = cfg.items ?? [];
@@ -1136,7 +1100,6 @@ function CatalogBlock({ block }: { block: Block }) {
   );
 }
 
-// ---------- ranked ----------
 function RankedBlock({ block }: { block: Block }) {
   const cfg = block.config as any;
   const data = (block.data ?? {}) as any;
@@ -1169,18 +1132,12 @@ function RankedBlock({ block }: { block: Block }) {
   );
 }
 
-// ---------- summary / template / text ----------
 function TextBlock({ block }: { block: Block }) {
   const cfg = block.config as any;
   const data = (block.data ?? {}) as any;
   if (block.type === "summary") {
-    // 后端把「为什么没内容」放在 `_error` 里（例如 preview 跳过需要调用大模型的
-    // 指标）。只读 `text` 就会掉进 `empty_text`，于是用户看到的是 profile 里那句
-    // 「摘要为空（mock 未命中）」—— 明明不是 mock 的问题，却把矛头指向 mock。
     const err = typeof data._error === "string" ? data._error : "";
     if (!data.text && err) {
-      // 用内联样式而不是新类名：`index.css` 此刻有别人未提交的改动，
-      // 往同一个文件里追加规则会让两边的 diff 混在一起。
       return (
         <div className="template-text" style={{ color: "#868a97" }}>
           {err}
@@ -1198,7 +1155,6 @@ function TextBlock({ block }: { block: Block }) {
   return <div className="template-text">{text}</div>;
 }
 
-// ---------- pairs / pairs_long ----------
 function PairsBlock({ block }: { block: Block }) {
   const cfg = block.config as any;
   const data = (block.data ?? {}) as any;
@@ -1233,7 +1189,6 @@ function PairsBlock({ block }: { block: Block }) {
               {columns.length > 0 ? (
                 columns.map((c: any, ci: number) => {
                   const raw = pickPair(r, String(c.key));
-                  // 阈值列：低于 threshold 显示 threshold_text，否则 threshold_ok_text
                   if (c.threshold !== undefined && c.threshold !== null) {
                     const n = thresholdValue(raw);
                     const bad = !Number.isNaN(n) && n < Number(c.threshold);
@@ -1262,7 +1217,6 @@ function PairsBlock({ block }: { block: Block }) {
   );
 }
 
-// ---------- stats（统计量组） ----------
 function StatsBlock({ block }: { block: Block }) {
   const cfg = block.config as any;
   const data = (block.data ?? {}) as any;
@@ -1291,7 +1245,6 @@ function StatsBlock({ block }: { block: Block }) {
   );
 }
 
-// ---------- findings ----------
 function FindingsBlock({ block }: { block: Block }) {
   const cfg = block.config as any;
   const items: any[] = cfg.items ?? [];
@@ -1309,12 +1262,10 @@ function FindingsBlock({ block }: { block: Block }) {
   );
 }
 
-/* #22：这些块类型不靠 metric 取数（文字块用正文、条目块用 items），别误报「没选指标」 */
 const METRIC_OPTIONAL_TYPES = new Set(["text", "catalog", "row"]);
 
 export default memo(function BlockRenderer(props: BlockRendererProps) {
   const { block, theme, loading, columnNotes } = props;
-  // #22：指标空着时别让块默默空着 —— 直接在块里说清楚要去右边选指标
   if (!METRIC_OPTIONAL_TYPES.has(block.type) && !String(block.metric ?? "").trim()) {
     return (
       <div className="block-empty-metric">
@@ -1329,7 +1280,6 @@ export default memo(function BlockRenderer(props: BlockRendererProps) {
   if (block.sample !== true) return inner;
   return (
     <div className="block-sample">
-      {/* #87：示例胶囊只留状态，「取真实数据」收进 ⋮ 菜单 */}
       <div className="block-sample-badge">示例</div>
       {inner}
     </div>

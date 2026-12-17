@@ -2,7 +2,6 @@ import type { components } from "./api-types.gen";
 
 type Block = components["schemas"]["ReadingBlock"];
 
-// Each row is a location inside one immutable source, not a search for its heading text.
 export function readingChecklist(blocks: Block[], confirmed: number[], decisions: components["schemas"]["ReportReview"]["decisions"] = {}) {
   const done = new Set(confirmed);
   let headings = 0, agreed = 0, pictures = 0, tables = 0;

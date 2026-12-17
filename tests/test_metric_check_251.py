@@ -28,11 +28,7 @@ def _profile(tmp_path: Path, *, metrics: str, data: str | None = None, render: s
     return str(root)
 
 
-# ---------- 指标存在性 ----------
-
-
 def test_missing_referenced_metric_is_blocking(tmp_path: Path, monkeypatch) -> None:
-    """报告章节引用了一个没定义的指标 —— 那节跑出来一定是空的。"""
     from terminator.api import metric_check
 
     monkeypatch.setattr(metric_check, "_es_mapping_fields", lambda cfg, index: {"a": "keyword"})
@@ -93,9 +89,6 @@ def test_unused_broken_metric_is_not_blocking(tmp_path: Path, monkeypatch) -> No
     assert warn and warn[0]["severity"] == "warning"
 
 
-# ---------- 字段引用 ----------
-
-
 def test_field_missing_from_es_mapping_is_blocking(tmp_path: Path, monkeypatch) -> None:
     from terminator.api import metric_check
 
@@ -131,7 +124,6 @@ def test_field_missing_from_es_mapping_is_blocking(tmp_path: Path, monkeypatch) 
 
 
 def test_field_present_in_es_passes(tmp_path: Path, monkeypatch) -> None:
-    """反向：字段真在索引里就不能报。只测「拦住了」等于没测。"""
     from terminator.api import metric_check
 
     monkeypatch.setattr(metric_check, "_es_mapping_fields", lambda cfg, index: {"a": "keyword", "b": "keyword"})
@@ -154,17 +146,11 @@ def test_field_present_in_es_passes(tmp_path: Path, monkeypatch) -> None:
 
 
 def test_uses_es_mapping_not_field_types(tmp_path: Path, monkeypatch) -> None:
-    """**判据是 ES mapping，不是 `field_types`。**
-
-    真实案例：`mock_library` 只声明 6 个字段，索引里有 16 个。拿声明当全集
-    会把 10 个真实存在的字段全判成缺失。
-    """
     from terminator.api import metric_check
 
     monkeypatch.setattr(metric_check, "_es_mapping_fields", lambda cfg, index: {"a": "keyword", "undeclared_but_real": "keyword"})
     path = _profile(
         tmp_path,
-        # 只声明了 a，b 没声明
         data=textwrap.dedent(
             """
             adapter: excel
@@ -192,11 +178,7 @@ def test_uses_es_mapping_not_field_types(tmp_path: Path, monkeypatch) -> None:
     )
 
 
-# ---------- 拿不到 mapping 时不猜 ----------
-
-
 def test_mapping_unavailable_is_info_not_fake_errors(tmp_path: Path, monkeypatch) -> None:
-    """ES 连不上时只给一条 info，不冒出几十条「字段不存在」。"""
     from terminator.api import metric_check
 
     monkeypatch.setattr(metric_check, "_es_mapping_fields", lambda cfg, index: None)
@@ -222,7 +204,6 @@ def test_mapping_unavailable_is_info_not_fake_errors(tmp_path: Path, monkeypatch
 
 
 def test_checked_reports_what_was_actually_looked_at(tmp_path: Path, monkeypatch) -> None:
-    """`checked` 要能回答「到底查了什么」——「没报」不等于「没查」。"""
     from terminator.api import metric_check
 
     monkeypatch.setattr(metric_check, "_es_mapping_fields", lambda cfg, index: {"a": "keyword", "b": "keyword", "c": "keyword"})
@@ -248,16 +229,13 @@ def test_checked_reports_what_was_actually_looked_at(tmp_path: Path, monkeypatch
     assert checked["fields"]["esFieldCount"] == 3
 
 
-# ---------- 字段参数识别 ----------
-
-
 @pytest.mark.parametrize(
     "key,expected",
     [
         ("field", True),
         ("date_field", True),
         ("province_field", True),
-        ("fields", False),  # 复数不猜
+        ("fields", False),
         ("limit", False),
         ("prompt", False),
     ],

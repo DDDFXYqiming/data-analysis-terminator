@@ -1,17 +1,3 @@
-"""引用下拉分组（#555）与删除类提案危险分级（#535）的合同。
-
-## #555
-
-引用入口把整篇报告的块平铺成一个长列表，用户只能上下滚动碰运气。
-现在由独立选择器按对象类型筛选；章节、名称和标识仍须可搜索，引用通过唯一值解析。
-
-
-## #535
-
-删章删节和改标题共用一个「接受」，手抖点错会丢一整章。
-改法：接受前对删除类提案弹危险确认并列出影响面；非删除类照旧一键接受。
-"""
-
 from __future__ import annotations
 
 import re
@@ -69,9 +55,6 @@ def test_empty_or_filtered_out_ref_cannot_be_applied():
     assert "disabled={!target}" in src
 
 
-# --------------------------------------------------- #535 危险分级确认
-
-
 def test_confirm_destructive_gates_both_accepts():
     src = _read(STRUCT)
     assert "confirmDestructive" in src
@@ -96,7 +79,6 @@ def test_confirm_destructive_lists_impact_and_has_danger_button():
 
 
 def test_non_destructive_passes_through():
-    """没有删除项时必须直接放行 —— 不能给改标题也弹确认。"""
     src = _read(STRUCT)
     m = re.search(r"if \(!dels\.length\) \{\s*onOk\(\);\s*return;\s*\}", src)
     assert m

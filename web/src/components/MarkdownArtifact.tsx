@@ -4,12 +4,6 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { artifactUrl } from "../api";
 
-/**
- * Markdown 成品：默认按文档渲染（GFM 表格可用），也可切到源码。
- *
- * 这里只吃后端生成本地文件，不把正文交给任何外部渲染服务；
- * raw HTML 不启用，正文里出现的 HTML 标签按文本显示，避免把报告内容当页面执行。
- */
 export default function MarkdownArtifact({
   jobId,
   name,

@@ -1,14 +1,3 @@
-"""#53：空白档案导入后自动回填字段池；#48：历史报告导入可直接选目录。
-
-#53 原来：空白档案导完数据，字段池还是空的（导入不写 field_types），建指标时字段只能手打。
-现在：导入成功后若字段池为空，后端按文件表头回填 required_fields/field_types/field_roles，
-     返回 fieldsRecognized，前端在结果里显示「已识别 N 个字段」并刷新档案。
-
-#48 原来：历史报告的「导入报告」要手填服务器绝对路径。
-现在：默认给「允许导入目录」下可选的报告目录下拉（GET /api/reports/history/import-candidates），
-     手填路径收进「找不到？手动填写服务器绝对路径」。
-"""
-
 from __future__ import annotations
 
 import io
@@ -55,9 +44,6 @@ def _xlsx_bytes(rows: list[list[object]]) -> bytes:
     buf = io.BytesIO()
     book.save(buf)
     return buf.getvalue()
-
-
-# ---------- 后端：回填 ----------
 
 
 def test_backfill_fills_empty_field_pool() -> None:
@@ -127,9 +113,6 @@ def test_backfill_uses_mapping_target_names() -> None:
         assert data["field_types"]["Amt"] == "number"
 
 
-# ---------- 前端：显示与入口 ----------
-
-
 def test_modal_shows_fields_recognized() -> None:
     src = MODAL.read_text(encoding="utf-8")
     assert "fieldsRecognized" in src
@@ -150,7 +133,6 @@ def test_history_import_uses_candidates_first() -> None:
     assert "fetchHistoryImportCandidates" in src
     assert "选择报告目录" in src
     assert "手动填写服务器绝对路径" in src
-    # 绝对路径输入仍在，但藏在 manual 分支里
     assert "source 目录（绝对路径）" not in src
     assert "来源目录（绝对路径）" in src
 

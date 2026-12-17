@@ -1,5 +1,3 @@
-"""#181 内容块属性标题用中文类型+当前标题；#182 编辑器三处菜单图标统一。"""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -16,8 +14,6 @@ def _read(p: Path) -> str:
     return p.read_text(encoding="utf-8")
 
 
-# ---------- #181 ----------
-
 def test_inspector_header_uses_chinese_kind_and_title() -> None:
     src = _read(INSPECTOR)
     assert "blockTypeName" in src and "blockIndex" in src
@@ -29,11 +25,11 @@ def test_inspector_header_uses_chinese_kind_and_title() -> None:
 
 def test_tech_type_moves_to_detail() -> None:
     src = _read(INSPECTOR)
-    # 顶部不再直接放 block.type 标签
-    header = src[src.index('className="ins-block-info"'): src.index('className="ins-block-info"') + 800]
+    header = src.split('className="ins-block-info"', 1)[1].split("</div>", 1)[0]
     assert 'className="ins-type"' not in header
-    assert "技术类型" in src and "block.type" in src
-    assert "ins-tech" in src
+    detail = src.split('<details className="ins-tech">', 1)[1].split("</details>", 1)[0]
+    assert "<summary>配置标识</summary>" in detail
+    assert "类型 <code>{block.type}</code>" in detail
 
 
 def test_app_passes_block_index_and_type_name() -> None:
@@ -47,8 +43,6 @@ def test_block_header_css_exists() -> None:
     for cls in (".ins-block-kind", ".ins-block-title", ".ins-block-ord", ".ins-tech"):
         assert cls in css, cls
 
-
-# ---------- #182 ----------
 
 def test_outline_chapter_section_menu_icons() -> None:
     src = _read(OUTLINE)

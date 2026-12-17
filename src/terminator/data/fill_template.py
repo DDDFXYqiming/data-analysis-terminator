@@ -4,11 +4,8 @@ import re
 from pathlib import Path
 from typing import Any
 
-# 判断「这列像编号」用的名字线索。宁可少判也不错判：错判成编号只会让
-# 示例值带上引号，错判成数字会让 `007` 变成 `7` 且无法恢复。
 _ID_LIKE = re.compile(r"(?:^|_)(?:id|code|no|num|number)(?:$|_)", re.I)
 
-# 各类型给什么示例。全部是明显的假值，不会与真实业务数据混淆。
 _SAMPLE_BY_TYPE = {
     "datetime": "2026-01-01 09:00:00",
     "date": "2026-01-01",
@@ -21,7 +18,6 @@ _SAMPLE_BY_TYPE = {
     "keyword": "示例文本",
 }
 
-# 各类型的中文说明，写进批注。
 _NOTE_BY_TYPE = {
     "datetime": "日期时间，例：2026-01-01 09:00:00",
     "date": "日期，例：2026-01-01",
@@ -49,7 +45,6 @@ def template_columns(data: dict[str, Any]) -> list[dict[str, Any]]:
     types = data.get("field_types") or {}
     required = list(data.get("required_fields") or [])
 
-    # 反向：内部字段名 -> 原始表头。别名表是「表头 -> 字段名」。
     header_of = {}
     for header, name in aliases.items():
         if isinstance(name, str) and name and name not in header_of:
@@ -76,7 +71,6 @@ def template_columns(data: dict[str, Any]) -> list[dict[str, Any]]:
                 "required": name in required,
                 "sample": sample,
                 "note": note,
-                # 只有「像编号的文本列」需要文本格式，其余交给 Excel 自己判断。
                 "as_text": type_name in {"keyword", "string", "text", "empty"} and bool(_ID_LIKE.search(name)),
             }
         )
@@ -116,15 +110,12 @@ def build_template(profile_data: dict[str, Any], *, title: str = "") -> bytes:
         cell.font = head_font
         cell.fill = head_fill
         cell.alignment = Alignment(vertical="center")
-        # 说明写进批注，不占数据行 —— 否则多一行就多一条假记录。
         cell.comment = Comment(col["note"], "terminator")
-        # 列宽按表头长度给个下限，别让中文表头挤成一团。
         dim = sheet.column_dimensions[cell.column_letter]
         dim.width = max(12, len(str(col["header"])) * 2 + 4)
         if col["as_text"]:
             dim.number_format = "@"
 
-    # 说明页：只给人看，导入不读它。
     guide = book.create_sheet("填写说明")
     guide.append(["字段", "表头（照抄）", "类型", "必填", "示例", "说明"])
     for cell in guide[1]:
@@ -135,7 +126,6 @@ def build_template(profile_data: dict[str, Any], *, title: str = "") -> bytes:
             [
                 col["field"],
                 col["header"],
-                # 没声明类型就写「未声明」，别拿 "text" 冒充。
                 _FIELD_TYPE_MAP.get(col["type"], col["type"] or "未声明"),
                 "是" if col["required"] else "否",
                 col["sample"],
@@ -145,7 +135,6 @@ def build_template(profile_data: dict[str, Any], *, title: str = "") -> bytes:
     for letter, width in (("A", 22), ("B", 22), ("C", 12), ("D", 8), ("E", 22), ("F", 40)):
         guide.column_dimensions[letter].width = width
     if title:
-        # 标题只放在说明页顶上，不碰数据页 —— 数据页第 1 行必须是表头。
         guide.insert_rows(1)
         guide["A1"] = title
         guide["A1"].font = Font(bold=True, size=13)

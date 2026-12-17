@@ -60,7 +60,6 @@ def _skip(info: ZipInfo) -> str:
 
 
 def _header(value: Any) -> str:
-    # 仅解码表头中的数字实体；绝不对数据单元格做 HTML 反转义。
     return (
         re.sub(
             r"&#(?:[xX][0-9a-fA-F]{1,6}|\d{1,7});",
@@ -104,7 +103,6 @@ class _Budget:
     remaining: int = MAX_UNPACKED_XLSX
 
     def check_excel(self, stream: BinaryIO) -> None:
-        # XLSX 本身也是 ZIP；不能只限制外层解压量。
         with ZipFile(stream) as book:
             if len(book.infolist()) > 4096:
                 raise ArchiveLimit("XLSX 内部条目过多，请拆分后导入")
@@ -151,7 +149,6 @@ class Archive:
         if set(mapping) != set(self.headers):
             raise ValueError("表头与预检不一致，请重新检查映射")
         apply(mapping, self.headers, data)
-        # 未建字段池时，沿用普通文件的原表头回填逻辑。
         columns = [(i, mapping[h] if data.get("field_types") else h) for i, h in enumerate(self.headers)]
         selected = [(i, name) for i, name in columns if name]
         fields = [name for _, name in selected]
@@ -279,7 +276,6 @@ def _scan(archive: ZipFile, data: dict[str, Any], result: Archive) -> None:
             except Exception:
                 reason = "表格损坏、工作表不存在或格式无法读取"
             if reason:
-                # 后段解析失败时整表撤回，绝不把前半截作为成功记录。
                 result.stream.seek(offset)
                 result.stream.truncate()
             elif not summary.get("baseline"):

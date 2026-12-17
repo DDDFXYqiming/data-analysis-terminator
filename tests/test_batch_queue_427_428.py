@@ -61,7 +61,6 @@ def test_locked_retry_keeps_other_format_file_and_proves_original_data(tmp_path,
     old={f["name"]:(sha256((folder/f["name"]).read_bytes()).hexdigest(),(folder/f["name"]).stat().st_mtime_ns)
          for f in history["files"]}
     assert not any(p.is_dir() for p in folder.glob(".render-*"))
-    # Same immutable scope but different new data: a successful retry must not read it.
     publish([dict(r,amount=r["amount"]+800) for r in records],1)
     allow.set()
     assert api.post(base+"/retry",json={"entry":"store--a","format":"html"}).is_success
@@ -80,7 +79,6 @@ def test_locked_retry_keeps_other_format_file_and_proves_original_data(tmp_path,
         assert (sha256(p.read_bytes()).hexdigest(),p.stat().st_mtime_ns)==state
     assert api.post(base+"/retry",json={}).status_code==409
 
-    # Simulate a persisted running item after an abrupt exit; no lease is held.
     import json
     manifest_path=folder/"manifest.json"
     raw=json.loads(manifest_path.read_text())

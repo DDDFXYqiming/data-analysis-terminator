@@ -42,7 +42,6 @@ def _annotation(cells: list[str], marks: dict[str, Any]) -> dict[str, str]:
 
 class Module:
     module = "topic_assessment"
-    # 在 normalize 里同步调 llm.chat()，不能算进 preview 的串行路径
     REQUIRES_LLM = True
     PARAM_KEYS = ("evidence_limit", "prompt")
 

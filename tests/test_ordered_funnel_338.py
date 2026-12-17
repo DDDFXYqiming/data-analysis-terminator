@@ -67,7 +67,6 @@ def test_issue_sample_drops_and_rates():
 
 
 def test_duplicate_action_does_not_double_count():
-    """甲加购两次，只算一次。"""
     rows = [{"uid": "a", "ts": i, "act": "cart"} for i in range(5)]
     rows.insert(0, {"uid": "a", "ts": -1, "act": "view"})
     rows.append({"uid": "a", "ts": 9, "act": "pay"})
@@ -76,7 +75,6 @@ def test_duplicate_action_does_not_double_count():
 
 
 def test_reversed_order_does_not_convert():
-    """丙先加购后浏览，不能算一次转化。"""
     rows = [
         {"uid": "丙", "ts": 0, "act": "cart"},
         {"uid": "丙", "ts": 1, "act": "view"},
@@ -88,7 +86,6 @@ def test_reversed_order_does_not_convert():
 
 
 def test_same_timestamp_is_not_ordered():
-    """同一秒无法判定先后，宁可不算。"""
     rows = [
         {"uid": "a", "ts": 5, "act": "view"},
         {"uid": "a", "ts": 5, "act": "cart"},
@@ -98,7 +95,6 @@ def test_same_timestamp_is_not_ordered():
 
 
 def test_window_excludes_late_step():
-    """丁 25 小时才付款，24 小时窗口内不算。"""
     rows = [
         {"uid": "丁", "ts": 0, "act": "view"},
         {"uid": "丁", "ts": 3600, "act": "cart"},
@@ -111,8 +107,6 @@ def test_window_excludes_late_step():
 
 
 def test_no_window_allows_late_step():
-    """不配窗口时，25 小时付款也算 —— 反过来验窗口不是写死的。"""
-    # 三步都齐全，只是间隔 25 小时。不配窗口就不该拦。
     rows = [
         {"uid": "丁", "ts": 0, "act": "view"},
         {"uid": "丁", "ts": 3600, "act": "cart"},
@@ -133,7 +127,6 @@ def test_unrelated_events_in_between_are_allowed():
 
 
 def test_entities_never_mix():
-    """甲的浏览 + 乙的加购不算一次转化。"""
     rows = [
         {"uid": "甲", "ts": 0, "act": "view"},
         {"uid": "乙", "ts": 1, "act": "cart"},
@@ -157,7 +150,6 @@ def test_missing_entity_and_bad_time_are_reported():
 
 
 def test_zero_first_step_leaves_rates_empty():
-    """首步为 0 时不填率（0/0 无定义）。"""
     result = _run([{"uid": "a", "ts": 0, "act": "nothing"}])
     assert result["rows"][0]["count"] == 0
     assert result["rows"][0]["cumulative_rate"] is None

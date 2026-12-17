@@ -57,7 +57,7 @@ def previous_year(d, grain):
             return date.fromisocalendar(iso.year - 1, iso.week, 1)
         return d.replace(year=d.year - 1)
     except ValueError:
-        return None  # Feb 29 and ISO week 53 never switch to another period.
+        return None
 
 
 def key_of(d, grain):
@@ -66,7 +66,6 @@ def key_of(d, grain):
 
 def observed(value, zone):
     if value:
-        # Native ISO offset semantics; local boundaries always use the same zone as the query.
         return instant(value, zone) + timedelta(minutes=offset_minutes(zone))
     utc = datetime.now(timezone.utc).replace(tzinfo=None)
     return utc.replace(microsecond=(utc.microsecond // 1000) * 1000) + timedelta(minutes=offset_minutes(zone))
@@ -81,7 +80,6 @@ def limits(params, context, zone):
     end = day(params.get("period_end"), "计算止日")
     if end < lo:
         raise ValueError("计算止日不能早于起日")
-    # Even a query clipped by profile boundaries cannot allocate an unlimited output.
     grain = params.get("calendar_interval", "month")
     if grain not in {"day", "week", "month"}:
         raise ValueError("周期粒度必须为日、周或月")
@@ -172,13 +170,11 @@ class CalendarSeries:
         if operation != "count":
             columns.append(Measure(key="value", op=operation, field=amount))
         if profile.get("field_types", {}).get(time_field) != "datetime":
-            # A date-only record has no time; an observed part-day includes its date.
             end = hi.date() + (DAY if hi.time() != time.min else timedelta())
             bound = end.isoformat()
         else:
-            bound = hi.isoformat(timespec="milliseconds")  # local to the selected offset
+            bound = hi.isoformat(timespec="milliseconds")
         if hi <= midnight(lo):
-            # A bounded empty interval with contradictory predicates, not an unrestricted query.
             from terminator.analysis.portable import Condition
             date_str = lo.isoformat()
             return AnalysisSpec(dimensions=dims, measures=columns, timezone=zone,

@@ -34,7 +34,6 @@ export type DraftSnapshot = {
 export type DraftContext = {
   profileId: string;
   draftId: string;
-  /** 预留给服务端修订号，目前保存接口不校验。 */
   baseRevision: string;
 };
 
@@ -57,7 +56,6 @@ export type PendingChange = Action & {
   after?: string;
   movedSection?: string;
   fields?: { key: string; from: unknown; to: unknown }[];
-  /** 只计算新快照。整批通过后才提交给 React，冲突抛错时保留原队列。 */
   apply: (snapshot: Snapshot) => DraftSnapshot;
   trace?: ChatTrace;
   stepId?: string;
@@ -94,7 +92,6 @@ export function useDraftOps(context: () => DraftContext, onReview: (signal: Revi
   const turn = useRef(0);
   const [nextUndo, setNextUndo] = useState<DraftOperation | null>(null);
   const [nextRedo, setNextRedo] = useState<DraftOperation | null>(null);
-  /** #21：属性面板顶部「待保存 N 处」——本会话里还没保存的改动步数 */
   const [changeCount, setChangeCount] = useState(0);
   const [pending, setPending] = useState<PendingChange[]>([]);
   const pendingRef = useRef<PendingChange[]>([]);
@@ -110,7 +107,6 @@ export function useDraftOps(context: () => DraftContext, onReview: (signal: Revi
     traceEvent({ trace, event, proposalId: id, stepId, draftId: context().draftId, ...extra });
   }, [context]);
 
-  // 同一响应的多个事件可能在 React 下一次渲染前连续到达。
   const updatePending = useCallback((items: PendingChange[]) => {
     pendingRef.current = items;
     setPending(items);
@@ -254,7 +250,6 @@ export function useDraftOps(context: () => DraftContext, onReview: (signal: Revi
     updatePending(pendingRef.current.filter((p) => p.turn !== n));
   }, [emit, updatePending, updateStatus]);
 
-  // 逐项接受各占一步，全部接受只占一步。所有计算都基于前一项的结果。
   const accept = useCallback((
     selection: string | number, snapshot: Snapshot,
     locate: (items: PendingChange[], before: DraftSnapshot, after: DraftSnapshot) => ReviewTarget | undefined,
@@ -300,7 +295,6 @@ export function useDraftOps(context: () => DraftContext, onReview: (signal: Revi
     const stack = undoStack.current;
     const belongs = (e: HistoryEntry) => e.op.source === "ai" && e.op.turn === n;
     const first = stack.findIndex(belongs);
-    // 快照不能越过手改或其他轮次。先检查整段，再决定是否动栈和待审队列。
     if (first >= 0 && !stack.slice(first).every(belongs)) {
       throw new Error("这轮之后还有手改或其他轮次的操作。已保留全部改动，请按顺序撤销，或只拒绝待审项。");
     }

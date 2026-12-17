@@ -1,4 +1,3 @@
-"""同一指标可以有全量表和条件子表；条件针对原始值，且先于 limit。"""
 from __future__ import annotations
 
 from copy import deepcopy

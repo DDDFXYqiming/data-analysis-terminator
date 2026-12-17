@@ -10,16 +10,11 @@ from terminator.api.profiles_io import PARTS
 
 _MAX_ENTRIES = 8
 
-# 成功结果：只要配置没变就一直有效（真实数据不会自己变旧 —— 要新数据是「运行报告」的事）
-# 失败兜底：60 秒。够压掉一次页面加载里的连打，又不至于把临时故障钉死
 _FAILURE_TTL_SECONDS = 60.0
 
 _cache: dict[str, tuple[str, dict[str, Any], float, bool]] = {}
 
 # uvicorn 默认在线程池里跑同步端点，两个请求可能同时进 `put`。
-# 不加锁时最坏情况是 `while len(_cache) > _MAX_ENTRIES` 里 `next(iter(...))`
-# 撞上刚被别的线程清空的字典 → StopIteration。概率低，但接口崩在一个
-# 字典遍历上很难看。这些操作都是微秒级、不碰 IO，锁的代价可以忽略。
 _lock = threading.Lock()
 _es_writes: dict[str, str] = {}
 
@@ -63,7 +58,6 @@ def get_cached(
     if mock_flag:
         return None, False
 
-    # 指纹（读磁盘）放在锁外面：它慢，而且不需要和字典保持一致。
     fingerprint_now = config_fingerprint(profile_dir) if fingerprint is None else fingerprint
     name = profile_dir.name
 
@@ -74,13 +68,10 @@ def get_cached(
 
         fingerprint, results, stored_at, is_fallback = entry
         if fingerprint != fingerprint_now:
-            # 配置变了，这份结果已经不能代表当前 profile
             _cache.pop(name, None)
             return None, False
 
         if is_fallback and (time.monotonic() - stored_at) > _FAILURE_TTL_SECONDS:
-            # 失败兜底过期：让下一次请求重新试一遍真实分析。
-            # 不在这里无限续期 —— 用户修好 ES 之后该尽快看到真的。
             _cache.pop(name, None)
             return None, False
 

@@ -10,7 +10,6 @@ interface PreviewStatus {
   refreshFeedback: "idle" | "updated";
 }
 
-/** 来源只说明选择，不能证明取过数。时间、操作和提示必须来自同一份真实结果。 */
 export function previewStatus({
   previewMode, previewError, previewStale, lastRealSuccessAt, refreshing, refreshFeedback, hasSamples = false,
 }: PreviewStatus) {

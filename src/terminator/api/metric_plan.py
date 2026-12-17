@@ -86,7 +86,6 @@ def _finding(kind, metric, where, hint):
     return {"kind": kind, "metric": metric, "where": where, "hint": hint}
 
 
-#: 算「日期型」的写法。ES mapping 会给 `date`，方案的 field_types 也可能是 `datetime`。
 _DATE_TYPES = frozenset({"date", "datetime"})
 _NUMERIC_TYPES = frozenset({
     "number", "integer", "float", "double", "long", "short", "byte",
@@ -95,21 +94,6 @@ _NUMERIC_TYPES = frozenset({
 
 
 def _type_conflict(module_name, param_key, field_name, types):
-    """字段类型和模块要求对不上时返回一句人能读的说明，对得上返回 None。
-
-    规则表在 `modules._FIELD_TYPE_RULES`（`(模块, 参数名) -> 要求`），
-    这里**不另写一份** —— 那份已经在 `module_schema()` 下发成 `fieldType`
-    给前端用，两处各维护一遍迟早对不上。
-
-    字段要求：
-    - `datetime`：这个参数要的是时间列。给个 keyword 列，取数会返回空或报错。
-    - `not_datetime`：这个参数要的是分类列。给个日期列，分出来的是每一天，不是「类别」。
-
-    - `numeric`：数值统计要数值列，例如时长或分位数。
-
-    字段不在 `types` 里（调用方没给这个字段的类型）就不判 —— 和
-    `available_fields` 同一个原则：没有依据就不下结论。
-    """
     from terminator.api.modules import _FIELD_TYPE_RULES
 
     want = _FIELD_TYPE_RULES.get((module_name, param_key))
@@ -278,9 +262,6 @@ def _topological_order(dependencies, findings):
                 ready.append(nxt)
 
     remaining = dependencies.keys() - set(order)
-    # 同一个环会从环上每个点各找到一次（a->b->c->a、b->c->a->b、c->a->b->c）。
-    # 只报一条 —— 报三条会让用户以为有三处独立问题。
-    # 判重看**环上节点集合**，不看起点顺序。
     seen_cycles = set()
     for mid in sorted(remaining):
         path = _find_cycle(mid, dependencies, remaining)

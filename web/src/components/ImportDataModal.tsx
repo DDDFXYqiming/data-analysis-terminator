@@ -13,7 +13,6 @@ import { ArchiveDetails } from "./ArchiveDetails";
 const importLimitMB = 100;
 const archiveLimitMB = 256;
 
-/** 导入前预览映射，重建索引需单独勾选。 */
 export default function ImportDataModal({
   profile,
   onClose,
@@ -27,7 +26,6 @@ export default function ImportDataModal({
   onImported: (value: DataImported) => void;
   initialFile?: File;
   onPreview: () => void;
-  /** #51：ES 连不上时给一个「去设置里检查数据源」的入口 */
   onOpenSettings?: () => void;
 }) {
   const [file, setFile] = useState<File | null>(null);
@@ -43,13 +41,10 @@ export default function ImportDataModal({
   }, [error]);
   const [result, setResult] = useState<DataImported | null>(null);
   const [preview, setPreview] = useState<HeaderPreview | null>(null);
-  /** 用户改过的行：source -> target。空串 = 这一列不要。 */
   const [overrides, setOverrides] = useState<Record<string, string>>({});
   const [reading, setReading] = useState(false);
   const [saving, setSaving] = useState(false);
-  /** #51：弹窗一打开就探活，别等导入时才报「先启动 ES」 */
   const [esCheck, setEsCheck] = useState<ConnectionTestResult | null>(null);
-  /** #165：标题用档案的显示名，旁边保留可核对的目标索引 */
   const [dataset, setDataset] = useState<DatasetState>();
   const [targetInfo, setTargetInfo] = useState<{ title: string; index: string }>({ title: "", index: "" });
   useEffect(() => {
@@ -79,7 +74,6 @@ export default function ImportDataModal({
     if (!preview || saving) return;
     const changed = Object.entries(overrides).filter(([source, target]) => {
       const row = preview.mapping.rows.find((r) => r.source === source);
-      // 用户没动过这一行（和后端给的建议一样）就不存
       if (!row) return false;
       return target !== "" && target !== row.target;
     });
@@ -98,7 +92,6 @@ export default function ImportDataModal({
           return;
         }
         setPreview(head);
-        // 保存别名后，新的跨表冲突可能使基准表发生变化。
         if (head.archive) setOverrides(Object.fromEntries(head.mapping.rows.map(row => [
           row.source, row.status === "ambiguous" ? "" : row.target,
         ])));
@@ -116,7 +109,6 @@ export default function ImportDataModal({
   useEffect(() => () => discardArchive(archiveToken), [archiveToken]);
 
   useEffect(() => {
-    // 换档案时把上一次的结果清掉，否则会把 A 档案的条数显示在 B 上。
     headerRequest.current++;
     setReading(false);
     setRecreate(false);
@@ -209,7 +201,6 @@ export default function ImportDataModal({
     claimed.add(target);
   }
   const missing = mapping?.required.filter((field) => !claimed.has(field)) ?? [];
-  // #50：有推荐值的行已经按推荐选好，不必逐行过目 —— 只把要人确认的行摆到前面。
   const { needsConfirm, autoMatched } = splitMappingRows(mapping?.rows, overrides);
   const problems = (preview?.check?.problems ?? []).filter((item) => item.kind !== "missing_required");
   const archiveComplete = Boolean(result && preview?.archive);
@@ -327,7 +318,7 @@ export default function ImportDataModal({
           setError("");
           setRecreate(false);
           void readHeaders(picked);
-          return false; // 不自动上传，等用户点「开始导入」
+          return false;
         }}
         onRemove={() => {
           headerRequest.current++;
@@ -366,7 +357,6 @@ export default function ImportDataModal({
         <ArchiveDetails summary={result?.archive ?? preview.archive} result={result} />
       )}
 
-      {/* #165：导入方式独立成组 —— 默认合并更新；整份替换单独一组，选中后才摆出影响范围、确认和备份入口 */}
       {!archiveComplete && !result && (local || targetInfo.title) && <div className="import-method" role="radiogroup" aria-label="导入方式">
         <div className="import-method-title">导入方式</div>
         <div className={`import-method-option${!recreate ? " is-selected" : ""}`}>

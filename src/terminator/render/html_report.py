@@ -61,7 +61,6 @@ def render_all_html(
             runtime=runtime,
         )
         content = sanitize_output_protecting_labels(content, banned_words, protected_labels)
-        # 在文本清理后嵌图，避免清理规则改写图片编码。
         content = _embed_metric_charts(
             content, data_dict.get("raw") or {}, output_dir, _theme_primary(profile),
             runtime.content_templates.get("chart_defaults"),
@@ -95,7 +94,6 @@ def _embed_metric_charts(
         fields = spec.split("|")
         label = _e((fields[5] if len(fields) > 5 else "") or fields[0])
         fallback = f'<p class="chart-fallback-note">{label} 暂无可用图表</p>'
-        # 共享渲染器将指标名用于临时图片文件名。
         if not re.fullmatch(r"[\w.-]+", fields[0]):
             return fallback
         try:

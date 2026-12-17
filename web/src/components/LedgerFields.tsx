@@ -8,7 +8,6 @@ type Choices = { groups: Map<string, string[]>; mock?: boolean; note?: string };
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 
-// XLSX 的列键按点号逐层取值。合并样本各行，避免首行缺值就漏掉整列。
 function collectKeys(row: Record<string, unknown>, keys: Set<string>, prefix = "") {
   for (const [key, value] of Object.entries(row)) {
     if (!key || key.includes(".")) continue;
@@ -30,7 +29,6 @@ async function discover(profile: string, metric: Record<string, unknown>): Promi
           for (const row of value.slice(0, 500)) if (isRecord(row)) collectKeys(row, keys);
           if (keys.size) groups.set(name, [...keys]);
         } else if (isRecord(value) && Object.keys(value).length) {
-          // 对应 xlsx_ledger._sheet_from_block 对字典的转换。
           groups.set(name, ["key", "count"]);
         }
       }
@@ -77,7 +75,6 @@ export default function LedgerFields({
   const [choices, setChoices] = useState<Choices>();
   const [requested, setRequested] = useState(auto);
   const toggleRef = useRef<HTMLButtonElement | HTMLAnchorElement>(null);
-  // 选择器只在「应用」时改工作表。外层手动编辑或切换表格后，不覆盖新列定义。
   const [draft, setDraft] = useState<{
     base: LedgerSheet;
     rows: string;
@@ -117,7 +114,6 @@ export default function LedgerFields({
   const changed = pending && (pending.rows !== sheet.rows || selected.size !== original.size ||
     [...selected].some((key) => !original.has(key)));
   const apply = () => {
-    // 保留原有顺序、重复映射和自定义列名；新勾选的字段才使用默认中文名。
     const columns = sheet.columns.filter((c) => c.key.trim() ? selected.has(c.key) : c.label.trim());
     for (const key of selected) {
       if (!original.has(key)) columns.push({ key, label: columnLabelFor(key), options: {} });

@@ -19,12 +19,6 @@ import {
   SettingsManager,
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
-/*
- * 不 import `@sinclair/typebox`：它只是 Pi 的 peer dependency，装 pi 的机器上不一定有。
- *
- * `registerTool` 的 `parameters` 要的是 JSON Schema（TypeBox 的 `Type.Object`
- * 运行时生成的就是这个形状），所以直接写字面量就够 —— 少一个运行时依赖。
- */
 function totalText({ chapters, sections, blocks }) {
   const text = [`${chapters} 章`];
   text.push(sections == null ? "小节总数未知" : `${sections} 节`);
@@ -137,7 +131,6 @@ const schema = {
     },
     additionalProperties: false,
   },
-  /* 看成品（issue #529）：两个都只读，不碰磁盘也不触发分析。 */
   listReports: {
     type: "object",
     properties: {
@@ -185,11 +178,6 @@ const schema = {
       },
       title: { type: "string", description: "新的标题文本" },
     },
-    /*
-     * 不把 chapterId 设成 required：用户和模型手上常常只有标题。
-     * 「必须先查出 id 才能改名」是个多余的门槛 —— 尤其是查询工具的
-     * 输出还可能被模型改写掉。
-     */
     required: ["targetType", "title"],
     additionalProperties: false,
   },
@@ -418,9 +406,6 @@ const schema = {
   },
 };
 
-/* ------------------------------------------------------------------ *
- * 配置
- * ------------------------------------------------------------------ */
 
 function endpointUnreachable(message) {
   return /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|fetch failed|connection (?:error|refused|failed)|could not connect|unable to connect/i.test(String(message ?? ""));
@@ -433,32 +418,15 @@ function resolveThinkingLevel(body) {
   return THINKING_LEVELS.has(raw) ? raw : undefined;
 }
 
-/** 空闲多久回收一个会话（毫秒）。不回收会一直占着上下文。 */
 const SESSION_TTL_MS = Number(process.env.PI_SIDECAR_TTL || 30 * 60 * 1000);
 
-/**
- * 被回收过、后来又重建的会话 id（issue #537）。
- *
- * 只用来回答「这一轮是不是接不上旧会话了」。不存内容、不跨进程，
- * 重启 sidecar 就清空 —— 那之后本来就没人有上下文了。
- */
 const revived = new Set();
-/** 单个会话最多跑多久，超时强制中止 */
 const RUN_TIMEOUT_MS = Number(process.env.PI_SIDECAR_TIMEOUT || 90 * 1000);
 const ABORT_SETTLE_MS = Number(process.env.PI_SIDECAR_ABORT_SETTLE || 3000);
 
-// 首次创建期间 sessions 里还没有条目，两个入口必须先按 id 占用。
 const sessions = new Map();
 const busy = new Set();
 
-/* ------------------------------------------------------------------ *
- * 工具
- * ------------------------------------------------------------------ *
- *
- * 只给「读」不给「写」：这个对话是用来问「这节怎么改」「这个指标要什么参数」的，
- * 不是让它去改文件。所有工具都走 HTTP 打回 Python 后端，不碰文件系统 ——
- * 这样 Pi 的 cwd 给它哪个目录都不重要。
- */
 
 const API_BASE = process.env.PI_SIDECAR_API || "http://127.0.0.1:8010";
 const CATALOG_CURSOR_SECRET = randomBytes(32);
@@ -477,13 +445,11 @@ async function apiPost(path, body, signal) {
     signal,
   });
   if (!res.ok) {
-    // 400 之类会带具体原因，直接透给模型看，比只报状态码有用
     let detail = "";
     try {
       const data = await res.json();
       detail = data?.detail ?? data?.message ?? "";
     } catch {
-      /* 不是 JSON 就算了 */
     }
     throw new Error(`${path} -> ${res.status}${detail ? ` ${detail}` : ""}`);
   }
@@ -517,8 +483,6 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
   });
 
   pi.on("session_before_compact", ({ preparation }) => {
-    // This process has no durable transcript of live tool receipts or scoped trial evidence.
-    // Do not turn private evidence or transient action results into long-lived model context.
     if (draftRef.sensitiveTurnSeen) return { cancel: true };
     const project = messages => messages.flatMap(message => {
       if (message.role === "user") {
@@ -778,10 +742,6 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
         lines.push(`章节：${chapter.title}（${chapter.id}）`);
         lines.push(`  小节：${section.title}（${section.id}，第 ${section.position} 节，${section.blockCount == null ? "块数未知" : `共 ${section.blockCount} 块`}${section.storedBlocks ? "" : "，草稿没有块索引或配置"}）`);
         if (s.blocks.length) {
-          /*
-           * 默认首包只列章目录和当前小节局部索引；逐块渲染在这里按需进行，
-           * 只报块数的话 AI 只能靠猜，而全量塞进默认上下文又会淹没重点。
-           */
           for (const b of s.blocks) {
             const title = b.title ?? b?.config?.title;
             const bits = [`第${b.no ?? "?"}块`, b.type, b.metric, title].filter(Boolean).join(" · ");
@@ -799,18 +759,6 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
     },
   });
 
-  /*
-   * 看成品（issue #529 里唯一能直接做的那条）。
-   *
-   * issue 列了五个缺口：跑报告 / 看成品 / 导入数据 / 改档案名 / 改字段。
-   * 后四个都有副作用 —— 跑报告会起后台任务、导入数据会改 ES 索引、改名和改
-   * 字段会写磁盘。按 #258 定的规矩，AI 不直接碰磁盘，这类只能走「提案 →
-   * 用户接受」。**但「看成品」是纯读**，`GET /api/reports/history` 扫的是
-   * `outputs/` 目录，既不改文件也不触发分析，可以直接给。
-   *
-   * 它解决的是真痛点：用户问「上次跑出来的报告长什么样」「Word 生成了吗」，
-   * 现在的 AI 只能干瞪眼 —— 它连有没有产物都不知道。
-   */
   pi.registerTool({
     name: "list_reports",
     executionMode: "parallel",
@@ -881,10 +829,6 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
       "用户问「那份报告的 Word 文件名是什么」「HTML 生成了几个」时调这个。",
     parameters: schema.reportFiles,
     execute: async (_id, params) => {
-      /*
-       * 产物是**档案的**产物 —— 没选档案时别让模型去翻别人的目录。
-       * 端点的 `list` 只看目录名，不认档案归属，这层守卫只能在 sidecar 加。
-       */
       const profile = profileRef.value;
       if (!profile) return needProfile("查成品文件");
       const name = String(params?.name ?? "").trim();
@@ -914,7 +858,6 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
           details: { ok: true, count: 0 },
         };
       }
-      /* 字段名以实际返回为准：`rel` / `name` / `format` / `size`（别猜成 rel_path） */
       const lines = files.map((f) => {
         const rel = f.rel ?? f.name ?? "";
         const fmt = f.format ?? "";
@@ -1017,7 +960,6 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
     return preview?.chapters ?? [];
   }
 
-  // 变更提案只用唯一的明确目标。短标题和重名都可能指向另一章。
   const norm = (s) => String(s ?? "").replace(/\s+/g, "");
   function locate(items, id, title) {
     const key = String(id ?? "").trim();
@@ -1294,12 +1236,6 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
         };
       }
       const metric = String(params?.metric ?? "").trim();
-      /*
-       * 指标必须真的在这个 profile 里 —— 模型会编指标名。
-       *
-       * 不查就发出去的话，编辑器会建一个指向不存在指标的块，画布上
-       * 永远「暂无数据」，而属性栏里那个指标名看不出是假的。
-       */
       if (metric) {
         const data = await get(`/api/profiles/${encodeURIComponent(profile)}`);
         const list = data?.parts?.metrics?.metrics ?? [];
@@ -1321,7 +1257,6 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
       const blockType = String(params?.blockType ?? "chart");
       const title = String(params?.title ?? "").trim();
       const label = title || metric || "空白块";
-      /* 插入位置（issue #531）：1=最前，省略或超出末尾=追加。 */
       const rawPos = params?.position;
       const position =
         rawPos == null || rawPos === "" || !Number.isFinite(Number(rawPos))
@@ -1380,7 +1315,6 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
     return { lines, count: raw.length, detail: true, note: "" };
   }
 
-  /** 序号越界时的统一回复：把真实清单给出来，让模型自己改。 */
   function outOfRange(sec, list) {
     return {
       content: [
@@ -1395,7 +1329,6 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
     };
   }
 
-  /* ---------------------------- 移动小节 ---------------------------- */
   pi.registerTool({
     name: "move_section",
     label: "移动小节",
@@ -1474,7 +1407,6 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
     },
   });
 
-  /* ----------------------------- 移动块 ----------------------------- */
   pi.registerTool({
     name: "move_block",
     label: "移动内容块",
@@ -1541,7 +1473,6 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
     },
   });
 
-  /* ----------------------------- 复制块 ----------------------------- */
   pi.registerTool({
     name: "duplicate_block",
     label: "复制内容块",
@@ -1600,7 +1531,6 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
     },
   });
 
-  /* --------------------- 绑定已有指标 / 改块配置 --------------------- */
   const shortBinding = () => bindShortEdit(draftRef.shortEdit, {
     profile: profileRef.value,
     conversationId: draftRef.conversationId,
@@ -1693,12 +1623,6 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
         };
       }
 
-      /*
-       * 指标存在性**必须在这里查**。
-       *
-       * 绑一个不存在的指标不会报错：块建得出来，只是永远取不到数、画布一片空。
-       * 用户会以为是数据有问题，而不是「AI 写错了名字」。
-       */
       let metricInfo = "";
       if (nextMetric) {
         let known = new Set();
@@ -1708,7 +1632,6 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
           const metrics = parts?.metrics?.metrics ?? doc?.metrics ?? [];
           known = new Set((Array.isArray(metrics) ? metrics : []).map((m) => String(m?.id ?? "")));
         } catch {
-          // 读不到指标表就跳过这项检查，别把「查不了」说成「不存在」
           known = new Set();
         }
         if (known.size && !known.has(nextMetric)) {
@@ -1852,7 +1775,6 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
     },
   });
 
-  /* ------------------------ 配置台账工作表及输出 ------------------------ */
   pi.registerTool({
     name: "add_ledger_sheet",
     label: "给已有台账加一张工作表",
@@ -1978,10 +1900,6 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
         };
       }
 
-      /*
-       * 校验每一张表：`rows` 空会让取数找不到数组、`columns` 空会导出空表头。
-       * 这两样都是「生成了文件但内容是空的」，比报错更难查。
-       */
       const problems = [];
       const sheets = rawSheets.map((s, i) => {
         const name = String(s?.sheetName ?? "").trim();
@@ -2011,7 +1929,6 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
         };
       }
 
-      // 已存在就是修改 —— 界面的措辞和「新增」不一样
       stage("existing");
       let isNew = true;
       try {
@@ -2048,7 +1965,6 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
     },
   });
 
-  /* ------------------------ 生成前校验指标设计 ------------------------ */
   pi.registerTool({
     name: "check_metric_plan",
     executionMode: "parallel",
@@ -2187,9 +2103,6 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
   });
 }
 
-/* ------------------------------------------------------------------ *
- * 会话
- * ------------------------------------------------------------------ */
 
 function restoreConversation(history, model) {
   const manager = SessionManager.inMemory(agentDir);
@@ -2211,12 +2124,6 @@ function restoreConversation(history, model) {
 }
 
 async function createSession(conversationId, resolved, thinkingLevel, modelRuntime, model, history) {
-  /*
-   * `profileRef` 是个可变盒子：工具执行时读它。
-   *
-   * 不能直接把 profile 闭包进工具里 —— 一个会话可能中途换 profile
-   * （用户切了项目再问同一个对话），盒子让工具跟着变。
-   */
   const profileRef = { value: null, signal: null };
   const draftRef = {
     value: null, turnContext: "", decisions: new Map(),
@@ -2275,7 +2182,6 @@ async function createSession(conversationId, resolved, thinkingLevel, modelRunti
     api: resolved.api,
     contextWindow: resolved.contextWindow,
     modelRuntime,
-    /* 实际用的思考等级；Pi 可能按模型能力钳过，读回来的是真实值 */
     defaultThinking,
     requestedThinking: thinkingLevel,
     thinkingLevel: thinkingLevel ? session.thinkingLevel : null,
@@ -2283,7 +2189,6 @@ async function createSession(conversationId, resolved, thinkingLevel, modelRunti
   return entry;
 }
 
-// SDK 的 abort 可能要等模型退出；先隔离会话，清理失败也不能影响下一轮。
 function discard(entry, cancel = false) {
   const { session, conversationId } = entry;
   if (sessions.get(conversationId) === entry) sessions.delete(conversationId);
@@ -2292,24 +2197,20 @@ function discard(entry, cancel = false) {
       try {
         await session.abort();
       } catch {
-        /* 仍要继续 dispose */
       }
       try {
-        // 等 loop 真停下再 dispose —— 否则工具还会在后台跑一段
         await session.waitForIdle?.();
       } catch {
       }
       try {
         await session.dispose();
       } catch {
-        /* 已从缓存移除 */
       }
     })();
   }
   try {
     Promise.resolve(session.dispose()).catch(() => {});
   } catch {
-    /* 已从缓存移除 */
   }
   return Promise.resolve();
 }
@@ -2336,7 +2237,6 @@ async function getOrCreate(conversationId, resolved, thinkingLevel, signal, scop
   signal.throwIfAborted();
   const entry = await createSession(conversationId, resolved, thinkingLevel, runtime, model, history);
   entry.scope = scope;
-  // 创建本身不能取消，迟到的结果不能覆盖下一轮的会话。
   if (signal.aborted) {
     discard(entry);
     throw signal.reason;
@@ -2347,21 +2247,16 @@ async function getOrCreate(conversationId, resolved, thinkingLevel, signal, scop
   return entry;
 }
 
-/** 定期回收空闲会话 */
 setInterval(() => {
   const now = Date.now();
   for (const [id, entry] of sessions) {
     if (!busy.has(id) && now - entry.lastUsed > SESSION_TTL_MS) {
       discard(entry);
-      // 记下来：下次同一个 id 再建会话就是「重建」，要告诉前端（#537）
       revived.add(id);
     }
   }
 }, 60_000).unref();
 
-/* ------------------------------------------------------------------ *
- * HTTP
- * ------------------------------------------------------------------ */
 
 function readBody(req) {
   return new Promise((resolve, reject) => {
@@ -2369,7 +2264,6 @@ function readBody(req) {
     let size = 0;
     req.on("data", (c) => {
       size += c.length;
-      // 别让一个超大请求把内存吃光
       if (size > 1_000_000) {
         reject(new Error("请求体过大"));
         req.destroy();
@@ -2481,7 +2375,6 @@ function buildContextBlock(context, decisions) {
       "本轮没有可用的试跑汇总。问及实际数据时应说明无法确认，建议先在属性中试跑并勾选引用。不能从历史结果、画布示例或配置上限推断当前数值。");
   }
   if (context.blockConfig) {
-    /* 配置预算 800→4000（issue #533）：截断不能是静默的，标记出来。 */
     const cfgText = JSON.stringify(context.blockConfig);
     lines.push(
       `- 该块配置：${cfgText.length > 4000 ? cfgText.slice(0, 4000) + `…（已截断，全文 ${cfgText.length} 字）` : cfgText}`,
@@ -2652,8 +2545,6 @@ const server = http.createServer(async (req, res) => {
     const stopped = new Promise((resolve) => {
       signal.addEventListener("abort", () => resolve(undefined), { once: true });
     });
-    // 超时口径统一（issue #540）：优先用后端随请求下发的 `timeoutSeconds`，
-    // 它来自同一份设置（LLM_TIMEOUT_SECONDS）；没下发时才用环境变量默认。
     const runTimeoutMs = Number(body.timeoutSeconds) > 0
       ? Number(body.timeoutSeconds) * 1000
       : RUN_TIMEOUT_MS;
@@ -2663,7 +2554,6 @@ const server = http.createServer(async (req, res) => {
     const writable = () => !res.destroyed && !res.writableEnded;
     const emit = (obj) => {
       if (!stream || signal.aborted || !writable()) return false;
-      // write 返回 false 只表示背压，数据已经入队。
       res.write(JSON.stringify(obj) + "\n");
       return true;
     };
@@ -2739,7 +2629,6 @@ const server = http.createServer(async (req, res) => {
       const control = { id: body.context?.controlId, signal, ended: false, locked: false, userStopped: false, stop() {
         if (explicitlyStopped) return;
         explicitlyStopped = control.userStopped = true;
-        // Clear before aborting: Pi can drain its native queue as the current request settles.
         entry.session.clearQueue();
         controller.abort(new Error("用户主动停止"));
         void entry.session.abort().catch(() => {});
@@ -2829,13 +2718,6 @@ const server = http.createServer(async (req, res) => {
           const step = toolSteps.find((s) => s.id === stepId);
           tracker.finish(stepId, failed);
           if (step) step.state = failed ? "failed" : "done";
-          /*
-           * 失败时把**工具自己给的原因**带出去。
-           *
-           * 只说「失败了」等于让用户去猜。校验类工具（plan-check /
-           * preview_profile_plan）的返回值本身就是给人看的修正清单，
-           * 丢掉它等于白跑一趟。
-           */
           let reason = null;
           if (failed) {
             const res = event.result;
@@ -2900,7 +2782,6 @@ const server = http.createServer(async (req, res) => {
       await Promise.race([entry.session.prompt(text, { expandPromptTemplates: false }), stopped]);
       signal.throwIfAborted();
       if (!writable()) return;
-      // Pi 也可能把失败记在最后一条消息里，prompt 本身正常返回。
       const last = entry.session.messages?.at(-1);
       if (
         control.aborted || entry.session.isStreaming ||
@@ -2921,8 +2802,6 @@ const server = http.createServer(async (req, res) => {
         thinking_level: entry.thinkingLevel,
         ...(entry.restored ? { restoredTurns: entry.restored } : {}),
         settled: control.ended,
-        // 这一轮的会话是重建的（issue #537）。前端据此提示「模型已经不记得上文」，
-        // 否则用户接着问只会得到莫名其妙的回答，还以为 AI 变笨了。
         ...(entry.restarted ? { restarted: true } : {}),
       };
       const terminal = {
@@ -2963,7 +2842,6 @@ const server = http.createServer(async (req, res) => {
         ? "AI 对话连接失败，请检查系统配置中的模型服务和对话服务状态。"
         : entry ? "模型调用失败，请在系统配置中测试模型连接并核对工具调用支持。" : "无法建立 AI 会话，请在系统配置中测试模型连接。";
       if (res.headersSent) {
-        // 超时后只允许这条错误记录收尾，不再转发 SDK 事件。
         res.end(JSON.stringify({ error, toolsUsed, errorCode: code }) + "\n");
       } else {
         send(res, entry ? 502 : 500, entry ? { error, toolsUsed, errorCode: code } : { error, errorCode: code });

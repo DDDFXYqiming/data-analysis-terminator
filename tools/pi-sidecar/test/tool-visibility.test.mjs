@@ -85,7 +85,6 @@ test("真实 Pi 请求限定本轮工具：历史只读、并发 409、拒绝编
     }),
   });
   const first = ask("/chat/stream", { draftChapters: [] });
-  // 等待模型收到第一轮后再发请求，不靠 sleep 猜测两轮是否重叠。
   await Promise.race([firstRequest, once(child, "exit", { signal: t.signal }).then(() => assert.fail("侧车提前退出"))]);
   const busy = await ask("/chat", {});
   assert.equal(busy.status, 409);

@@ -1,12 +1,3 @@
-/**
- * 正文表格「合并相邻同值」的运行区段计算（issue #324）。
- *
- * 与 src/terminator/render/table_merge.py 同规则：
- * - 显式勾选的合并列按从左到右构成分组层级，后者以前者的原值为父组；
- * - 只合并连续、同父组、同原值的行；空值不合并；
- * - 小计/总计行作断点，自身不合并并终止区段；
- * - 筛选、排序、限行之后再算，导出仍是原有明细行数。
- */
 import { chartCell, isRow } from "./chartData";
 
 const BREAK_ROW_TYPES = new Set(["subtotal", "total", "小计", "总计", "合计", "共计"]);
@@ -29,7 +20,6 @@ export function isBreakRow(row: unknown): boolean {
   return Object.values(row).some((v) => typeof v === "string" && BREAK_TEXTS.has(v.trim()));
 }
 
-/** 按列返回 {列 key: {起始行: 跨行数}}，只收录跨 ≥2 行的区段。keys 顺序即分组层级。 */
 export function mergeSpans(rows: unknown[], keys: string[]): Record<string, Record<number, number>> {
   const out: Record<string, Record<number, number>> = {};
   keys.forEach((key, index) => {

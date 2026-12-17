@@ -26,7 +26,6 @@ def test_connection_error_is_translated():
 
 
 def test_missing_index_is_translated():
-    """mock_cafe 实际撞上的：profile 配的索引在 ES 里根本不存在。"""
     exc = RuntimeError(
         "Metric x failed: NotFoundError(404, 'index_not_found_exception', "
         "'no such index [mock_cafe_orders]', mock_cafe_orders, index_or_alias)"
@@ -37,16 +36,11 @@ def test_missing_index_is_translated():
 
 
 def test_unknown_error_keeps_type_and_truncates():
-    """认不出的错误不要硬编成「未知错误」—— 保留类型和原文，截断即可。"""
     exc = ValueError("x" * 900)
     msg = _describe_failure(exc)
 
     assert msg.startswith("ValueError"), "保留类型，排障时能搜"
     assert len(msg) < 340, "要截断，不能把 900 字符整段塞进响应"
-
-# 说明：这里只测「把异常说成人话」这一半。
-# 另一半（接口真的把 mock_reason 带出去、前端真的显示）
-# 只在真实运行的页面里验过 —— 用 TestClient 造出来的 mock 不算数。
 
 
 def test_date_histogram_text_error_is_translated():
@@ -65,11 +59,6 @@ def test_date_histogram_text_error_is_translated():
 
 
 def test_shard_connection_lost_is_not_reported_as_unreachable():
-    """分片间通信断了 ≠ 连不上 ES。
-
-    这条的请求**已经成功到达** ES（否则不会进到 analyze_profile），
-    说成「连不上」会让人去查网络和进程，方向完全错。
-    """
     exc = RuntimeError(
         "Metric lib_org_dist failed: search_phase_execution_exception: "
         "connection between shard and node lost while computing aggregations"
@@ -88,7 +77,6 @@ def test_query_timeout_is_distinguished_from_unreachable():
 
 
 def test_real_connection_error_still_says_unreachable():
-    """真连不上时还得说连不上 —— 上面两条不能把这条也顺手改没了。"""
     for exc in (
         RuntimeError("ConnectionError(('127.0.0.1', 9200))"),
         RuntimeError("Connection refused"),

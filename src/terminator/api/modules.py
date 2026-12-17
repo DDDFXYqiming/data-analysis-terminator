@@ -48,7 +48,6 @@ _FIELD_TYPE_RULES: dict[tuple[str, str], str] = {
     ("classified_distribution", "field"): "not_datetime",
 }
 
-# 参数名 -> 类型推断规则。任何模块没显式声明 PARAM_SCHEMA 时用这套兜底。
 _TYPE_HINTS: dict[str, dict[str, Any]] = {
     "allowed_regions": {"type": "array", "desc": "允许参与统计的区域值"},
     "category_field": {"type": "string", "desc": "类别字段名"},
@@ -111,13 +110,12 @@ _TYPE_HINTS: dict[str, dict[str, Any]] = {
 from terminator.analysis.metrics._llm_usage import metric_uses_llm  # noqa: E402
 
 _OUTPUT_FIELDS: dict[str, list[str]] = {
-    # 聚合类
     "count_total": ["total"],
     "terms_distribution": ["items", "total", "buckets"],
     "terms_nested": ["items", "buckets"],
     "classified_distribution": ["items", "totals"],
     "filter_count": ["doc_count", "value", "total", "share_pct"],
-    "filters": ["total"],  # 每个 filter 的名字是动态键，见 get_output_fields
+    "filters": ["total"],
     "stats_range": ["stats", "buckets"],
     "date_histogram": ["points", "buckets"],
     "date_histogram_nested": ["items", "buckets"],
@@ -223,7 +221,6 @@ _OUTPUT_FIELDS: dict[str, list[str]] = {
     "top_hits_by_term": ["buckets"],
     "emotion_dist": ["items", "total"],
     "duration_percentiles": ["percentiles", "stats", "over_24h", "over_48h"],
-    # 主题分析
     "anomaly_province": ["rows", "anomalies", "province_count", "avg_rate",
                          "reference_analysis", "llm_analysis"],
     "sliding_window_warning": ["events", "params", "summary", "top_events"],
@@ -301,30 +298,21 @@ _OUTPUT_FIELDS: dict[str, list[str]] = {
     "subcategory_objects": ["rows", "covered_count", "covered_share", "first_objects"],
     "category_anomaly_series": ["categories", "series_rows", "totals", "anomaly_points"],
     "action_plan": ["rows", "row_count"],
-    # 固定部分；每个 check 的摊平键由 params.checks[].name 决定，见 _DYNAMIC_OUTPUT_MODULES。
     "region_flags": ["checks"],
-    # 输出是固定的：正文一段 + 压平后的载荷 + 命中数字个数。
-    # 注意 `payload` 的**键**随配置的 inputs 变，但那不影响顶层形状。
     "chapter_summary": ["chapter_id", "numbers", "text", "payload"],
     "terminology_check": ["text", "dropped_terms", "checked_terms", "text_kept"],
-    # 输出随参数命名，声明不出唯一形状 —— 留空但**不是**「没有输出」
     "configurable_daily_overall": [],
     "configurable_ranked_group": [],
     "daily_two_chapter_summary": ["target_rows", "focus_rows", "overall_text", "llm_status", "params"],
 }
 
-# 输出结构由参数决定、声明不出唯一形状的模块。
-# 和「没写进 _OUTPUT_FIELDS」区别开：那是遗漏，这里是已知的不确定。
 _DYNAMIC_OUTPUT_MODULES = frozenset({
     "configurable_daily_overall",
     "configurable_ranked_group",
-    "source_cleaning",  # The user names the derived output column.
-    "latest_key_rows",  # Retained row fields depend on the source.
-    "lookup_reconcile",  # Detail columns come from the selected sources and output prefix.
-    "filters",  # 键名来自 params.filters[].name
-    # 每个 check 都会额外摊平一组 `<check>_names` / `<check>_count` / `<check>_all`
-    # / `<check>_max_key` … —— 键名由 params.checks[].name 决定，声明不出唯一形状。
-    # 固定的那两个（`id`、`checks`）仍然写在 _OUTPUT_FIELDS 里。
+    "source_cleaning",
+    "latest_key_rows",
+    "lookup_reconcile",
+    "filters",
     "region_flags",
 })
 
@@ -356,13 +344,7 @@ _UPSTREAM_INPUTS: dict[str, list[str]] = {
     "topic_coverage": ["facts"],
     "top_topics": ["facts", "assessment"],
     "issue_summary": ["facts"],
-    # 别名由 `params.checks[].source` 决定（source 指向 inputs 里的某个别名），
-    # 所以这里写不出固定列表 —— 但「它一定需要上游」这件事是确定的。
-    # 界面按这个标记提示「需要上游」，具体接哪一个由配置自己说。
     "region_flags": ["checks[].source"],
-    # 同上：它把上游结果压平成一段正文，接哪几个别名全看配置的 `inputs` /
-    # `pick`，写不出固定列表。「它一定需要上游」是确定的 —— 没有上游就没有
-    # 可压平的内容，`numbers` 够不到 `min_numbers` 就直接返回空文本。
     "chapter_summary": ["inputs（配置自定义别名）"],
 }
 
@@ -380,7 +362,7 @@ def module_schema(name: str) -> dict[str, Any] | None:
     """返回单个 module 的 schema（含参数类型）。"""
     try:
         inst = metric_module(name)
-    except Exception:  # noqa: BLE001  (未知 module 直接抛 ValueError)
+    except Exception:
         return None
     if inst is None:
         return None
@@ -491,7 +473,6 @@ def preview_plan(
         ):
             raise ValueError(f"指标 {mid} 的 inputs 必须是非空字符串之间的映射")
         if item["module"] == "topic_hotspots":
-            # 高频场景试跑仅取事实统计，不运行原因评估。
             facts = inputs.get("facts")
             if not facts or (facts in saved and saved[facts].get("module") != "topic_facts"):
                 raise ValueError("高频场景试跑需要绑定主题事实指标")
@@ -543,7 +524,7 @@ def run_metric_preview(
         raise ValueError("试跑指标或其上游可能调用大模型，需要确认")
 
     agent = TerminatorAgent(settings)
-    ctx = agent._build_context(None, None, plan.data)  # noqa: SLF001
+    ctx = agent._build_context(None, None, plan.data)
     es = None if local(plan.data) else agent.es
     ctx.update(es=es, data_profile=plan.data, profile_path=str(plan.path), snapshot=snapshot)
     if es is not None:
@@ -583,7 +564,6 @@ def es_reachable(cfg: dict[str, Any], timeout: float = 0.6) -> bool:
 
     from terminator.config.settings import get_settings
 
-    # 与 TerminatorAgent 的真实查询保持同一服务地址。
     url = get_settings().es_url
     try:
         parsed = urlparse(url)

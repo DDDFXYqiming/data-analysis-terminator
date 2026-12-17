@@ -24,7 +24,6 @@ def test_chart_renders_when_data_present(tmp_path):
 
 
 def test_failed_chart_becomes_visible_callout(tmp_path):
-    """有位置、有配置，但没画出来 —— 必须让人看见。"""
     out = _blocks_with_charts([_placeholder()], {"raw": {"overview": {}}}, tmp_path, True)
     assert len(out) == 1, "占位符不能凭空消失"
     assert isinstance(out[0], Callout)
@@ -33,7 +32,6 @@ def test_failed_chart_becomes_visible_callout(tmp_path):
 
 
 def test_disabled_charts_also_flagged(tmp_path):
-    """`charts: false` 是配置选择，不是失败 —— 但也不能一声不响。"""
     out = _blocks_with_charts([_placeholder()], {"raw": _raw()}, tmp_path, False)
     assert len(out) == 1
     assert isinstance(out[0], Callout)
@@ -42,7 +40,6 @@ def test_disabled_charts_also_flagged(tmp_path):
 
 
 def test_disabled_and_failed_are_different_messages(tmp_path):
-    """两者不能合成一句话：前者是配置，后者要人去查。"""
     off = _blocks_with_charts([_placeholder()], {"raw": {"overview": {}}}, tmp_path, False)
     failed = _blocks_with_charts([_placeholder()], {"raw": {"overview": {}}}, tmp_path, True)
     assert off[0].text != failed[0].text
@@ -58,7 +55,6 @@ def test_non_chart_blocks_pass_through(tmp_path):
 
 
 def test_all_placeholders_accounted_for(tmp_path):
-    """每个占位符都要变成「图」或「提示」，一个都不能消失。"""
     blocks = [_placeholder(metric=f"m{i}", title=f"图{i}") for i in range(4)]
     out = _blocks_with_charts(blocks, {"raw": {"overview": {}}}, tmp_path, True)
     assert len(out) == 4

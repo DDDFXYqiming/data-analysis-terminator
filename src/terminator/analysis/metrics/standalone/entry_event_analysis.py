@@ -172,7 +172,6 @@ def cohort(data,p):
         earliest=begins[0]
         group=local_bucket(earliest)
         members[group]+=1
-        # Repeated activity in the same period only contributes once per entity.
         ages={(local_bucket(t)-group)//step for t,a,_ in events if a==active and t>=earliest}
         for age in ages:
             if 0<=age<=n:

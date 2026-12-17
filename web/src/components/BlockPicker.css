@@ -46,14 +46,12 @@
 
 .metric-form { display: flex; flex-direction: column; gap: 6px; padding: 4px 6px 10px; }
 .metric-form > label { font-weight: 600; color: var(--ink); margin-top: 4px; display: inline-flex; align-items: center; gap: 2px; }
-/* #69：顶部一句大白话说明这个弹窗在干什么 */
 .metric-intro { margin: 0 0 2px; font-size: 12.5px; line-height: 1.6; color: var(--ink-secondary); }
 .metric-param { display: flex; flex-direction: column; gap: 3px; margin-top: 6px; min-width: 0; }
 .metric-param > label { font-size: 13px; color: var(--ink-secondary); }
 .metric-note { font-size: 12px; color: var(--ink-tertiary); margin: 2px 0 0; overflow-wrap: anywhere; }
 .metric-id-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
 .metric-error { font-size: 12px; color: var(--danger); overflow-wrap: anywhere; }
-/* #168：必填标记 + 高级选项折叠（校验失败时由组件自动展开） */
 .metric-required { margin-left: 4px; font-size: 11px; font-weight: 500; color: var(--ink-tertiary); border: 1px solid var(--hairline); border-radius: 4px; padding: 0 4px; line-height: 15px; }
 .metric-advanced { margin-top: 8px; border: 1px solid var(--hairline); border-radius: 8px; background: var(--surface); }
 .metric-advanced-toggle { display: flex; align-items: center; gap: 6px; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; cursor: pointer; font: inherit; font-size: 13px; font-weight: 600; color: var(--ink); text-align: left; }

@@ -8,8 +8,6 @@ from terminator.analysis.metrics.execution import execute_metrics
 
 
 class _ExplodingModule:
-    """被调用就炸 —— 用来证明它没被调用。"""
-
     module = "fake_llm_module"
     PARAM_KEYS: tuple[str, ...] = ()
     REQUIRES_LLM = True
@@ -25,8 +23,6 @@ class _ExplodingModule:
 
 
 class _CheapModule:
-    """普通模块，正常出数。"""
-
     module = "fake_cheap_module"
     PARAM_KEYS: tuple[str, ...] = ()
 
@@ -38,10 +34,7 @@ class _CheapModule:
 
 
 class _FakeES:
-    """只实现 execute_metrics 用到的那几个方法。"""
-
     def msearch(self, index: str, searches: list[Any]):
-        # 每两个元素是一组 (header, body)；回一个和 batch 等长的 responses
         n = len(searches) // 2
         return {"responses": [{"hits": {"total": {"value": 0}, "hits": []}}] * n}
 
@@ -57,7 +50,6 @@ class _FakeES:
 
 @pytest.fixture()
 def patched_registry(monkeypatch):
-    """把假模块塞进注册表，让 `_request` 能拿到它们。"""
     from terminator.analysis.metrics import _registry
 
     mapping = {
@@ -65,7 +57,6 @@ def patched_registry(monkeypatch):
         "fake_cheap_module": _CheapModule(),
     }
     monkeypatch.setattr(_registry, "metric_module", lambda name: mapping.get(name))
-    # `_request` 从 execution 模块里 import 了 `metric_module`，那条引用也要换
     monkeypatch.setattr(
         "terminator.analysis.metrics.execution.metric_module",
         lambda name: mapping.get(name),
@@ -74,11 +65,6 @@ def patched_registry(monkeypatch):
 
 
 def test_llm_module_is_skipped_not_normalized(patched_registry):
-    """`skip_llm=True`（preview）时，`REQUIRES_LLM=True` 的模块直接跳过。
-
-    如果哪天有人把这个 `continue` 删了，`_ExplodingModule.normalize`
-    会抛 AssertionError —— 这条测试立刻红。
-    """
     metrics_config = [
         {"id": "llm_metric", "module": "fake_llm_module"},
         {"id": "cheap_metric", "module": "fake_cheap_module"},
@@ -92,10 +78,8 @@ def test_llm_module_is_skipped_not_normalized(patched_registry):
         skip_llm=True,
     )
 
-    # 普通模块照常出数
     assert results["cheap_metric"] == {"ok": True}
 
-    # LLM 模块被跳过，带一句能显示给用户的原因
     assert "_error" in results["llm_metric"], (
         "跳过的指标要留下原因，否则前端只能显示空白，用户不知道为什么没数"
     )
@@ -105,8 +89,6 @@ def test_llm_module_is_skipped_not_normalized(patched_registry):
 def test_llm_module_runs_when_not_preview(patched_registry):
     metrics_config = [{"id": "llm_metric", "module": "fake_llm_module"}]
 
-    # `execute_metrics` 会把模块抛的异常包成 RuntimeError("Metric ... failed")，
-    # 所以断言打在包装后的消息上：只要能提到「被 normalize」就说明它真的跑了。
     with pytest.raises(RuntimeError, match="被 normalize"):
         execute_metrics(
             _FakeES(),
@@ -117,11 +99,11 @@ def test_llm_module_runs_when_not_preview(patched_registry):
 
 
 def test_real_llm_modules_are_marked():
+    import ast
     import inspect
 
     from terminator.analysis.metrics import metric_module
 
-    # 这些是**必须**标 REQUIRES_LLM 的（源码里确实在调模型）。
     known_llm_modules = [
         "checklist",
         "period_summary",
@@ -132,14 +114,12 @@ def test_real_llm_modules_are_marked():
     ]
     known_plain_modules = ["topic_facts"]
 
-    llm_markers = ("get_llm_client", "llm.chat", ".chat(")
-
     def calls_llm(module) -> bool:
-        try:
-            source = inspect.getsource(type(module))
-        except (OSError, TypeError):  # pragma: no cover - 动态模块取不到源码
-            return False
-        return any(marker in source for marker in llm_markers)
+        source = inspect.getsource(inspect.getmodule(type(module)))
+        return any(
+            isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "chat"
+            for node in ast.walk(ast.parse(source))
+        )
 
     for name in known_llm_modules:
         module = metric_module(name)
@@ -163,7 +143,6 @@ def test_real_llm_modules_are_marked():
 
 
 def test_ordinary_modules_are_not_marked():
-    """普通模块不该被误标 —— 标错了会让它永远不出数。"""
     from terminator.analysis.metrics import metric_module
 
     for name in ("count_total", "date_range", "terms_distribution"):

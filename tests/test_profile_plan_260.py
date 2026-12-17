@@ -18,9 +18,6 @@ def client(tmp_path, monkeypatch):
 
     import terminator.api.app  # noqa: F401 — 确保模块已加载
 
-    # 不能用 `import terminator.api.app as m` —— `terminator/api/__init__.py`
-    # 里 `from terminator.api.app import app` 把模块属性 `app` 覆盖成了
-    # FastAPI 实例，所以那样 import 拿到的是 app 对象，不是模块。
     app_mod = sys.modules["terminator.api.app"]
 
     monkeypatch.setattr(app_mod, "PROFILES_DIR", profiles)
@@ -66,7 +63,6 @@ def test_plan_creates_requested_structure(client):
     chapters = report["chapters"]
     assert len(chapters) == 1
     assert [s["id"] for s in chapters[0]["sections"]] == ["s_m", "s_b"]
-    # 不是自动推导的那一个 —— 用户要的才在
     assert [s["metrics"] for s in chapters[0]["sections"]] == [["m_month"], ["m_branch"]]
 
     metrics = json.loads((profiles / "plan_ok" / "metrics.json").read_text(encoding="utf-8"))
@@ -74,7 +70,6 @@ def test_plan_creates_requested_structure(client):
 
 
 def test_plan_sections_land_in_render(client):
-    """render.yaml 的 sections 键必须和小节 id 一致，否则块挂不上。"""
     test_client, profiles = client
     assert test_client.post("/api/profiles", json=_payload("plan_render")).status_code == 200
     text = (profiles / "plan_render" / "render.yaml").read_text(encoding="utf-8")
@@ -91,7 +86,6 @@ def test_unknown_module_rejected_and_nothing_written(client):
     resp = test_client.post("/api/profiles", json=bad)
     assert resp.status_code == 400
     assert "没有这个模块" in resp.text
-    # 关键：没有留下半成品
     assert not (profiles / "plan_badmod").exists()
 
 
@@ -106,7 +100,6 @@ def test_metric_reference_must_exist(client):
 
 
 def test_renderer_required(client):
-    """renderer 拼错会渲染成「此章节使用占位渲染器」—— 产物看着有内容其实是假的。"""
     test_client, profiles = client
     bad = _payload("plan_badrender")
     del bad["chapters"][0]["sections"][0]["renderer"]
@@ -128,7 +121,6 @@ def test_duplicate_name_does_not_overwrite(client):
 
 
 def test_plan_without_metrics_rejected(client):
-    """给了章节就必须给指标 —— 章节里引用的指标得有定义。"""
     test_client, profiles = client
     bad = _payload("plan_nometrics")
     bad["metrics"] = []
@@ -139,7 +131,6 @@ def test_plan_without_metrics_rejected(client):
 
 
 def test_without_plan_keeps_auto_inference(client):
-    """不给计划时行为一个字不变 —— 只测新路径等于没测。"""
     test_client, profiles = client
     plain = {
         "name": "plan_auto",

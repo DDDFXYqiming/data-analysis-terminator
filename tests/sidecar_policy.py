@@ -1,4 +1,3 @@
-"""读取实际的 Pi 工具策略，避免再复制一份会与 JS 漂移的名单。"""
 from __future__ import annotations
 
 import json
@@ -11,7 +10,6 @@ SIDE = Path(__file__).resolve().parents[1] / "tools" / "pi-sidecar"
 
 @lru_cache(maxsize=1)
 def active_tools() -> dict[str, list[str]]:
-    # turn-policy 是无依赖 ES 模块；不用安装 SDK 或访问任何服务。
     script = """
       import { registeredTools, turnPolicy } from './turn-policy.mjs';
       import assert from 'node:assert/strict';

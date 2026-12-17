@@ -32,8 +32,6 @@ def estimate(records, field, capacity):
             skipped += 1
             continue
         valid += 1
-        # The schema fixes the field's type. repr preserves exact Python str and
-        # int identities; normalize the two representations of floating-point zero.
         if isinstance(value, float) and not value:
             value = 0.0
         key = int.from_bytes(blake2b(repr(value).encode("utf-8"),digest_size=16,person=b"DAT-KMV-v1").digest(),"big")
@@ -50,8 +48,6 @@ def estimate(records, field, capacity):
                 retained.add(key)
     if not overflow:
         return len(retained),valid,skipped,False
-    # Rank-k hash mapped to (0,1]; round from integer arithmetic, then clamp to
-    # the independently known valid row count (never a claim about accuracy).
     r = -heap[0] + 1
     result = ((capacity-1)*_HASH_RANGE+r//2)//r
     return min(valid,max(capacity,result)),valid,skipped,True

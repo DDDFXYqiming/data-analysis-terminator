@@ -5,7 +5,6 @@ from typing import Any
 
 def metric_uses_llm(metric: dict[str, Any]) -> bool:
     """模块声明优先。可选增强按 normalize 的实际开关判断。"""
-    # 延迟导入：`_registry` 会去发现模块，模块又可能反向导入本包。
     from terminator.analysis.metrics._registry import metric_module
     from terminator.analysis.metrics.standalone.configurable_daily_common import as_bool
 

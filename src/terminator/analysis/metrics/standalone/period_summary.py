@@ -12,7 +12,6 @@ from terminator.logger import get_logger
 logger = get_logger()
 
 
-# 在截断前按分句识别写作要求。数字中的千分位逗号不能切断统计值。
 _WRITING_RULE = re.compile(
     r"(?:账期|报告期|范围|统计范围)(?:统一)?写(?:为|成)?"
     r"|(?:不得|不要|禁止|不应|应当|必须)(?:在正文中)?(?:把|将)[^。！？；，\n]*?(?:写成|写为|表述为)"
@@ -21,12 +20,10 @@ _WRITING_RULE = re.compile(
 
 
 def _summary_text(text: str) -> str:
-    # 模型有时将范围字段当作正文名词，例如 sample_total 范围内。
     text = re.sub(r"(?<![\w.])`?(?:sample_total|exact_duplicates\.sample_size)`?(?![a-zA-Z0-9_])", "样本总量", text, flags=re.ASCII)
     text = re.sub(r"样本总量\s*范围内", "本次统计范围内", text)
     lines = []
     for line in text.splitlines():
-        # 业务要求（如「应当核查」）不属于写作指令，不能改变其约束强度。
         parts = re.split(r"([，；。！？;]|,(?!\d))", line)
         kept = ""
         for i in range(0, len(parts), 2):
@@ -105,7 +102,6 @@ def _month_label(raw: str) -> str:
 
 class Module:
     module = "period_summary"
-    # 在 normalize 里同步调 llm.chat()，不能算进 preview 的串行路径
     REQUIRES_LLM = True
     PARAM_KEYS = (
         "l2_field",
@@ -235,11 +231,9 @@ class Module:
         first = definition.text_param("first_paragraph")
         unit = definition.text_param("unit_text", default="条")
         if prompt.strip() and not text.strip():
-            # 无配置、请求中断或清理后空回复都只能证实“未生成”，不能断言服务宕机。
             rendered = self._fill(first, payload, unit) if first else ""
             text = self._missing_analysis(rendered, definition)
         elif definition.param("max_total", "max_paragraph") is None:
-            # 未配置新参数时保留原有首段替换和长度分配。
             text = self._override_first(self._limit(text, 500), first, payload, unit)
         else:
             total_limit = max(0, definition.int_param("max_total", default=500))
@@ -255,19 +249,16 @@ class Module:
         return {"id": definition.id, "text": text, "payload": payload}
 
     def _missing_analysis(self, rendered: str, definition: MetricDefinition) -> str:
-        """优先保留一条完整的状态提示，正文沿用现有限长和数字截断规则。"""
         total = max(0, definition.int_param("max_total", default=500))
         bounded = definition.param("max_total", "max_paragraph") is not None
         paragraph = max(0, definition.int_param("max_paragraph", default=160 if bounded else 500))
         notices = ("本期摘要的模型分析未生成。", "模型分析未生成", "未生成")
         available = [item for item in notices if len(item) <= min(total, paragraph)]
-        # 原本一整段统计和较短的提示能同时放下时，不为长版提示裁掉统计。
         for item in available:
             if rendered and len(rendered) <= paragraph and len(rendered) + 2 + len(item) <= total:
                 return f"{rendered}\n\n{item}"
         notice = available[0] if available else ""
         if not notice:
-            # 不突破显式关闭或过小的长度限制，也不输出半截提示。
             return self._bounded_text([rendered], paragraph, total)
         first = self._bounded_text([rendered], paragraph, total - len(notice) - 2)
         return "\n\n".join(filter(None, (first, notice)))
@@ -351,7 +342,6 @@ class Module:
             return ""
 
     def _bounded_text(self, parts: list[str], paragraph: int, total: int) -> str:
-        # 先替换首段再计数，段间两个换行也占用全文预算。
         kept = []
         for part in parts:
             remaining = total - (2 if kept else 0)
@@ -360,7 +350,6 @@ class Module:
             limit = min(remaining, paragraph)
             piece = self._cut(part, limit)
             if len(part) > limit and piece and piece[-1] not in "。！？!?":
-                # 限长后不要把半个数值当作事实展示。
                 boundary = max(piece.rfind(mark) for mark in "，；、 ")
                 if boundary > 2:
                     piece = piece[:boundary] + "。"

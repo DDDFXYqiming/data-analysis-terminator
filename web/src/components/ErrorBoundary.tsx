@@ -6,7 +6,6 @@ export type BoundaryLevel = "page" | "block";
 
 interface Props {
   level?: BoundaryLevel;
-  /** 出问题时显示的位置标识，例如「第2章 · 块3」 */
   label?: string;
   children: React.ReactNode;
 }
@@ -24,12 +23,9 @@ export default class ErrorBoundary extends React.Component<Props, State> {
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
-    // 留一份组件栈在 state 里：页面上折叠显示，控制台里也打一份。
-    // 生产环境用户不会开控制台，页面上那份才是他们能拿到的唯一线索。
     this.setState({
       errorInfo: (info.componentStack || "").trim().split("\n").slice(0, 8).join("\n"),
     });
-    // eslint-disable-next-line no-console
     console.error("[ErrorBoundary]", this.props.label || this.props.level || "", error, info);
   }
 

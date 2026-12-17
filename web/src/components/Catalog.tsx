@@ -183,9 +183,7 @@ export default function Catalog({
   fields: FieldDef[];
   sections: Section[];
   onQuote: (value: string, starter?: string) => void;
-  /** 当前 profile 名，仅用于说明「依赖引用来自哪份档案」；未选 profile 也能浏览 */
   profile?: string;
-  /** 当前 profile 的指标定义，用于把模块模板依赖与实际引用分开显示 */
   definitions?: Record<string, Record<string, unknown>>;
   local?: boolean;
 }) {
@@ -199,12 +197,7 @@ export default function Catalog({
   const [purposes, setPurposes] = useState<Purpose[]>([]);
   const [forms, setForms] = useState<DisplayForm[]>([]);
   const [expanded, setExpanded] = useState<string | null>(null);
-  /**
-   * #173：展开时先把标题与首段用途留在视口里，只在它真的看不见时才挪最少的一段；
-   * 收起时回到展开前的浏览位置（筛选和搜索条件本来就不随展开变化）。
-   */
   const pageRef = useRef<HTMLDivElement | null>(null);
-  /** 展开前记账：卡片名 + 当时滚动量。收起时靠它还原。 */
   const pendingReveal = useRef<{ name: string; saved: number } | null>(null);
   const pendingRestore = useRef<{ name: string; saved: number } | null>(null);
 
@@ -257,7 +250,6 @@ export default function Catalog({
 
   const list = useMemo(() => {
     const kw = q.trim().toLowerCase();
-    // 中文说法 → 模块名。没有这层，「按月趋势」搜不到 date_histogram。
     const synced = new Set<string>();
     if (kw) {
       for (const rule of SEARCH_SYNONYMS) {
@@ -286,14 +278,12 @@ export default function Catalog({
           return false;
         }
       }
-      // 两个维度各自判定后取交集；任一维度为「不限」就不参与过滤。
       if (model === "no-llm" && m.requires_llm) return false;
       if (model === "llm" && !m.requires_llm) return false;
       if (params === "has" && m.params.length === 0) return false;
       if (params === "none" && m.params.length > 0) return false;
       if (dependency === "standalone" && info.needsUpstream.length > 0) return false;
       if (dependency === "upstream" && info.needsUpstream.length === 0) return false;
-      // 多值组：同组任一匹配即可
       if (purposes.length && !purposes.includes(info.purpose)) return false;
       if (forms.length && !forms.some((f) => info.forms.includes(f))) return false;
       return true;
@@ -322,10 +312,6 @@ export default function Catalog({
     setForms([]);
   };
 
-  /**
-   * 多值维度切换。写成两个具体函数而不是泛型：泛型在这里推不出 `T`，
-   * `(p) => ...` 的参数会退化成隐式 any（tsc 直接报 TS7006）。
-   */
   const togglePurpose = (value: Purpose) => {
     setPurposes((prev) =>
       prev.includes(value) ? prev.filter((x) => x !== value) : [...prev, value]
@@ -430,7 +416,6 @@ export default function Catalog({
         </div>
       </div>
 
-      {/* 多值维度单独一行：用途、展示形式都能多选，同组任一匹配 */}
       <div className="catalog-toolbar catalog-toolbar-sub">
         <MultiToggle
           label="分析用途"
@@ -451,10 +436,6 @@ export default function Catalog({
       </div>
 
       </div>}
-      {/*
-        当前条件单独一行：勾了什么必须写在界面上，不能只靠按钮的高亮
-        让人回忆。每个条件都能单独撤销，另有「重置筛选」一键清空。
-      */}
       {(active.length > 0 || q.trim()) && (
         <div className="catalog-active">
           <span className="muted">当前条件</span>
@@ -511,10 +492,6 @@ export default function Catalog({
       )}
 
       {list.length === 0 ? (
-        /*
-         * 空结果**不放宽条件**，也不说「没有这个模块」—— 条件还在，
-         * 只是没有同时满足的。得让人看见是什么条件卡住了，并能就地解除。
-         */
         <Empty
           style={{ marginTop: 72 }}
           description={
@@ -576,7 +553,6 @@ export default function Catalog({
                       </span>
                     </button>
 
-                    {/* 卡片上直接写「能做什么」与「能出什么」，不用展开 */}
                     <p className="catalog-purpose">
                       {sentence}
 

@@ -16,14 +16,12 @@ class Block:
 
 @dataclass(frozen=True)
 class Heading(Block):
-
     text: str
     level: int = 2
 
 
 @dataclass(frozen=True)
 class Paragraph(Block):
-
     text: str
     lead: str = ""
     size: float | None = None
@@ -32,22 +30,18 @@ class Paragraph(Block):
 
 @dataclass(frozen=True)
 class BulletList(Block):
-
     items: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class Table(Block):
-
     headers: tuple[str, ...] = ()
     rows: tuple[tuple[Any, ...], ...] = ()
     align: tuple[str, ...] = ()
     widths: tuple[float, ...] = ()
     caption: str = ""
     note: str = ""
-    # #324：按列的合并区段 ((起始行, 跨行数), ...)；空列为空元组。
     merges: tuple[tuple[tuple[int, int], ...], ...] = ()
-    # #329：按列的锁定列宽（厘米），None 表示自动分配。
     lock_widths: tuple[float | None, ...] = ()
     groups: tuple[str, ...] = ()
     repeat_headers: bool | None = None
@@ -56,7 +50,6 @@ class Table(Block):
 
 @dataclass(frozen=True)
 class Figure(Block):
-
     image_path: str
     caption: str = ""
     width_cm: float = 15.5
@@ -64,7 +57,6 @@ class Figure(Block):
 
 @dataclass(frozen=True)
 class Callout(Block):
-
     text: str
     title: str = ""
     kind: str = "info"
@@ -77,19 +69,16 @@ class PageBreak(Block):
 
 @dataclass(frozen=True)
 class ChartPlaceholder(Block):
-
     text: str = ""
 
 
 @dataclass(frozen=True)
 class RawMarkdown(Block):
-
     text: str = ""
 
 
 @dataclass(frozen=True)
 class BlockRow(Block):
-
     columns: tuple[tuple["Block", ...], ...] = ()
     ratios: tuple[float, ...] = ()
 
@@ -272,7 +261,6 @@ def markdown_to_blocks(text: str) -> list[Block]:
             continue
 
         if stripped.startswith("[表格展示]"):
-            # #324/#329：合并区段与列宽锁定的样式指令；Word 侧消费后附到下一张表。
             try:
                 raw = json.loads(stripped[len("[表格展示]"):].lstrip()) if stripped[len("[表格展示]"):].strip() else {}
             except (ValueError, RecursionError):
@@ -445,13 +433,11 @@ def _strip_tags(text: str) -> str:
 
 @dataclass
 class BlockList(list):
-
     _items: list[Block] = field(default_factory=list)
 
     def add(self, block: Block) -> "BlockList":
         self.append(block)
         return self
-
 
 
 def header_groups(styles, count):

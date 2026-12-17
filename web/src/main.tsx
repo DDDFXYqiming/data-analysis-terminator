@@ -11,28 +11,17 @@ import "./canvasMode.css";
 import "./motion.css";
 import "./workspace.css";
 
-// 字体自托管（不依赖外网 CDN）：Sora 只负责展示，Inter 负责其他一切
 import "@fontsource/sora/400.css";
 import "@fontsource/sora/500.css";
 import "@fontsource/inter/400.css";
 import "@fontsource/inter/500.css";
 import "@fontsource/inter/600.css";
 
-/*
- * 把 palette 写进 :root。
- *
- * 这是「CSS 从 antd 派生」那条路的实现：变量值来自 `palette.ts`，
- * 和下面 antd token 读的是**同一个常量**，所以两边不可能再漂。
- *
- * 用内联 style 而不是再生成一个 css 文件：这一份变量只有十几个，
- * 内联在首屏 HTML 里直接生效，不需要额外的请求或构建步骤。
- */
 for (const [name, value] of Object.entries(cssVars())) {
   document.documentElement.style.setProperty(name, value);
 }
 installFocusModality();
 
-// 普通组件与 Modal.confirm 等独立挂载的静态弹窗共用状态色。
 const provider: ConfigProviderProps = {
   locale: zhCN,
   wave: { disabled: true },

@@ -15,7 +15,6 @@ function contrast(fg, bg) {
   return Math.max(a, b) / Math.min(a, b);
 }
 
-// 线性 sRGB → OKLab；C = hypot(a, b)。门槛与 DESIGN.md 保持一致。
 function chroma(hex) {
   const [r, g, b] = linear(hex);
   const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);

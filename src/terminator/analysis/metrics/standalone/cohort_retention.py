@@ -69,11 +69,6 @@ def _rows_of(payload: Any) -> list[dict[str, Any]]:
 
 
 def _period_of(value: Any) -> str | None:
-    """把时间值归一成  期字符串。
-
-    数字按 Unix 秒处理；字符串取前 7 位（ /  / 
-    都能对上）。解析不了返回 None —— 不猜。
-    """
     if value is None or isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
@@ -88,7 +83,6 @@ def _period_of(value: Any) -> str | None:
     head = text[:7]
     if len(head) == 7 and head[4] == "-" and head[:4].isdigit() and head[5:].isdigit():
         return head
-    # ISO 带时区等写法
     from datetime import datetime
 
     try:
@@ -98,7 +92,6 @@ def _period_of(value: Any) -> str | None:
 
 
 def _month_index(period: str) -> int | None:
-    """ → 从纪元起的月序，用来算期龄。"""
     try:
         year, month = period.split("-")
         return int(year) * 12 + int(month) - 1
@@ -156,7 +149,6 @@ class Module:
         observation_end = _period_of(params.get("observation_end")) if params.get("observation_end") else None
         end_index = _month_index(observation_end) if observation_end else None
 
-        # 每人每期只算一次
         seen: dict[str, set[str]] = {}
         missing_key = 0
         bad_time = 0
@@ -179,7 +171,6 @@ class Module:
                 "errors": ["没有一行同时有实体键和有效时间"],
             }
 
-        # 每人归入首次出现的那一期
         cohort_of: dict[str, str] = {}
         for entity, periods in seen.items():
             cohort_of[entity] = min(periods)
@@ -210,7 +201,6 @@ class Module:
             if max_age is not None:
                 top_age = max(top_age, int(max_age))
             else:
-                # 没配 max_age 时至少给一期「未到期」，让 pending 可见
                 top_age = max(top_age, (end_index - base + 1) if end_index is not None else 1)
             top_age = max(top_age, 0)
             for age in range(0, top_age + 1):

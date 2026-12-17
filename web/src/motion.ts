@@ -53,8 +53,6 @@ export function useSlidingSelection<T extends HTMLElement, S extends HTMLElement
     previous.current = rect && rect.width && rect.height ? next : null;
     const running = () => layer.getAnimations().find(a => a.id === "dat-selection-surface");
     const active = running();
-    // Measure the composited surface before stopping the previous animation so
-    // a fast reverse starts at the painted position, not at the previous goal.
     const fromRect = active ? layer.getBoundingClientRect() : old?.getBoundingClientRect();
     const fromOpacity = active ? getComputedStyle(layer).opacity : "1";
     active?.cancel();
@@ -96,9 +94,6 @@ export function useSlidingSelection<T extends HTMLElement, S extends HTMLElement
       }
     }
 
-    // ResizeObserver delivers an initial callback after starting the slide.
-    // CSSOM rounds fractional pixels in the serialized transform; compare the
-    // measured geometry instead, and only interrupt on an actual layout change.
     const observer = new ResizeObserver(() => {
       const current = geometry(next.getBoundingClientRect(), scroller.getBoundingClientRect());
       if (current.x === destination.x && current.y === destination.y &&

@@ -67,7 +67,6 @@ def align(rows, label, field, value, line, limit=0, order=None, sort_series=None
 
 
 def readable(labels, series, title):
-    # Plain Markdown fallback: no internal chart placeholder, no raw HTML from data.
     from html import escape
 
     def clean(s):

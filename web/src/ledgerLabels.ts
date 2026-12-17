@@ -1,12 +1,3 @@
-/**
- * #29 台账列键 → 默认中文显示名。
- *
- * 列定义的「对应字段」是数据里的键名（count / share_pct / mom_pct 这种），
- * 用户看不懂，又要在「显示名称」里手填一遍。这里给常见键配一份中文默认名：
- * 勾选字段时直接用它当显示名称，还没填的行把它当占位提示。
- *
- * 只收录确定含义的键；不认识的键原样回退，不编名字。
- */
 export const COLUMN_KEY_LABELS: Record<string, string> = {
   key: "名称",
   name: "名称",
@@ -22,14 +13,12 @@ export const COLUMN_KEY_LABELS: Record<string, string> = {
   rank: "排名",
 };
 
-/** 已知键取中文名；未知键回退到 fallback（默认是键本身）。 */
 export function columnLabelFor(key: string, fallback?: string): string {
   const trimmed = key.trim();
   if (!Object.prototype.hasOwnProperty.call(COLUMN_KEY_LABELS, trimmed)) return fallback ?? trimmed;
   return COLUMN_KEY_LABELS[trimmed] ?? fallback ?? trimmed;
 }
 
-/** 数据来源是指标结果里的行组，不是原始表的字段。 */
 const ROW_LABELS = new Map([
   ["series_rows", "分组逐期明细"], ["group_summary_rows", "分组汇总"],
   ["points", "趋势数据点"], ["buckets", "分组统计"],
@@ -40,7 +29,6 @@ export function rowLabelFor(key: string): string {
   return ROW_LABELS.get(key) ?? key;
 }
 
-/** 同名选项必须带键才能区分。时间直方图中的 key 是时间维度，不是类别名。 */
 export function mappingLabels(keys: string[], module?: string): Map<string, string> {
   const labels = new Map<string, string>();
   const counts = new Map<string, number>();
@@ -56,7 +44,6 @@ export function mappingLabels(keys: string[], module?: string): Map<string, stri
   return labels;
 }
 
-/** 序号始终可见，改名或重名时键盘用户仍能确定操作的是哪一列。 */
 export function tableColumnName(column: { label?: unknown; key: string }, index: number): string {
   const name = String(column.label ?? "").trim() || column.key.trim();
   return `第 ${index + 1} 列` + (name ? ` · ${name}` : "");

@@ -40,7 +40,6 @@ function rowsOf(fields: PlanField[] | undefined): Row[] {
   }));
 }
 
-/** 字段行 → 白名单字段（不把 key 发出去）。 */
 function fieldsOf(rows: Row[]): PlanField[] {
   return rows.map(({ name, type, role, alias }) => ({
     name: name.trim(),
@@ -67,8 +66,6 @@ function outline(chapters: unknown[] | undefined, sections: Record<string, unkno
   });
 }
 
-/** #61：章节/小节结构化编辑的纯函数 —— 改标题、改小节、改小节 renderer/metrics。
- *  都以「重新生成完整的 chapters 数组」返回，交给 onChange 写回 plan。 */
 function chapterListOf(chapters: unknown): Record<string, unknown>[] {
   return (Array.isArray(chapters) ? chapters : []) as Record<string, unknown>[];
 }
@@ -87,7 +84,6 @@ function updateSection(
   });
 }
 
-/** 小节引用不了没定义的指标 —— 下拉里只给已定义的 id。 */
 function metricIdsOf(metrics: Metric[]): string[] {
   return metrics.map((m) => text(m.id).trim()).filter(Boolean);
 }
@@ -100,7 +96,6 @@ export function ProfilePlanReview({
   open: boolean;
   created: string | null;
   profiles: ProfileMeta[];
-  /* #61：模块下拉的候选项 —— 不让用户手打英文模块名 */
   modules: ModuleSchema[];
   initialErrors?: InvalidEdits;
   onChange: (plan: ProfilePlan, invalid?: InvalidEdits) => void;
@@ -122,10 +117,6 @@ export function ProfilePlanReview({
   const jsonError = Object.values(jsonDrafts).some((d) => d.error);
   const [busy, setBusy] = useState(false);
 
-  /*
-   * 外部换方案时才重置本地编辑。`plan` 是父级持有的唯一真相；用户自己的
-   * 修改会立刻通过 `onChange` 写回去，所以这里的重置只会发生在「新方案到了」。
-   */
   useEffect(() => { setRows(prev => rowsOf(plan.fields).map((r,i) => ({ ...r, key: prev[i]?.key ?? r.key }))); }, [plan.fields]);
 
   const metrics = useMemo(
@@ -138,8 +129,6 @@ export function ProfilePlanReview({
   );
   const tree = useMemo(() => outline(chapters, plan.sections as Record<string, unknown>), [chapters, plan.sections]);
 
-  /* #61：模块 select 的候选。中文别名摆在前面（和指标库同一套 aliasOf），英文名跟在括号里。
-   * 当前值万一不在 /api/modules 列表里（自定义/旧数据），也补进选项，不改动原值。 */
   const moduleOptions = useMemo(() => {
     const seen = new Set<string>();
     const opts = modules.map((m) => {
@@ -218,8 +207,6 @@ export function ProfilePlanReview({
     onChange({ ...plan, ...patch }, edits(jsonDrafts));
   };
 
-  /* #61：结构化编辑章节/小节 —— 直接改 plan.chapters，不再让人去编辑 JSON。
-   * 如果 JSON 时代留下的 chapters/sections 草稿错误还在，改结构就等于改好了，清掉它。 */
   const changeChapters = (nextChapters: Record<string, unknown>[]) => {
     identity.clearError();
     const next = { ...jsonDrafts };
@@ -253,7 +240,6 @@ export function ProfilePlanReview({
     change({ fields: fieldsOf(next), metrics: rebindField(metrics, old, name) });
   };
 
-  /** 改指标 id 时把章节里的引用一起改掉 —— 否则绑定当场断，用户还得逐节找。 */
   const renameMetric = (index: number, id: string) => {
     const old = changeIdFrom.current.get(metrics[index]) ?? text(metrics[index]?.id);
     const next = metrics.map((m, i) => (i === index ? { ...m, id } : m));
@@ -333,7 +319,6 @@ export function ProfilePlanReview({
       }, local ? "duckdb" : undefined);
       onCreated(identity.name);
     } catch (e) {
-      // 不关窗、不重置：失败方案要能就地改完再试。
       identity.fail(e);
     } finally {
       setBusy(false);
@@ -439,7 +424,6 @@ export function ProfilePlanReview({
                 <Input value={text(metric.id)} disabled={busy || !!created || jsonError} aria-label="指标 id" style={{ width: 190 }}
                   onClick={(e) => e.stopPropagation()}
                   onChange={(e) => renameMetric(index, e.target.value)} />
-                {/* #61：模块从下拉里选 —— 不再让用户手打英文模块名；中文别名在前，英文名在括号里 */}
                 <Select
                   value={text(metric.module) || undefined}
                   disabled={busy || !!created || !!jsonDrafts[index]?.error}
@@ -517,8 +501,6 @@ export function ProfilePlanReview({
                             onChange={(e) => changeChapters(updateSection(chapters, ci, si, { title: e.target.value }))} />
                           <Select size="small" aria-label={`小节 ${section.id} 渲染器`} value={section.renderer === "（缺 renderer）" ? undefined : section.renderer}
                             disabled={busy || !!created} placeholder="（缺 renderer）" style={{ width: 160 }}
-                            /* #61：渲染器候选来自后端 known_renderers（plan-check 的 renderers 字段），
-                             * 不和渲染侧的白名单各抄一份；当前值万一不在表里也留着，不改原值。 */
                             options={[...new Set([section.renderer === "（缺 renderer）" ? "" : section.renderer, ...(current?.result?.renderers ?? [])].filter(Boolean))].map((r) => ({ value: r, label: r }))}
                             onChange={(value) => changeChapters(updateSection(chapters, ci, si, { renderer: value }))} />
                         </div>

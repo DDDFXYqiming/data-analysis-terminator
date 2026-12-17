@@ -8,7 +8,6 @@ from terminator.config.profile import load_metric_requirements
 from terminator.render.renderers_core import report_period_label
 
 
-# These modules emit month/month_key values consumed by report_period_label.
 _MONTH_MODULES = {
     'period_summary', 'trend_stats', 'subcategory_series', 'multidimensional_breakdown',
     'multi_level_anomaly', 'region_month', 'category_anomaly_series',
@@ -27,7 +26,6 @@ def estimate_period(cfg: dict[str, Any], path: str, es) -> str:
     data = cfg['data']
     defs = build_metric_definitions(cfg['metrics']['metrics'])
     order = order_metric_dependencies(load_metric_requirements(path).ids, defs)
-    # Reuse the actual run's target-month filter and per-metric scope overrides.
     ctx = TerminatorAgent.query_context(None, None, data, data['es_index'])
     ctx['data_profile'] = data
     groups = {}
@@ -36,7 +34,6 @@ def estimate_period(cfg: dict[str, Any], path: str, es) -> str:
             continue
         body = _request(defs[mid], ctx).body or {}
         query = body.get('query', {'match_all': {}})
-        # Province breakdown returns a single focus month, not the entire histogram.
         focus_only = defs[mid].module == 'region_month'
         for field in _dates(body.get('aggs', {})):
             groups[(field, repr(query), focus_only)] = query

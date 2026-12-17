@@ -12,13 +12,9 @@ def _row(**kw):
     return base
 
 
-# ---------- 稳定标识 ----------
-
-
 def test_key_is_derived_from_name_when_missing() -> None:
-    """没显式配时按名字推一个，且形状可用作标识。"""
     out = normalize_fields([_row(name="借阅日期")])
-    assert out[0]["key"] == "field"  # 中文全部被替换掉，退回兜底名
+    assert out[0]["key"] == "field"
 
 
 def test_explicit_key_is_kept() -> None:
@@ -45,11 +41,7 @@ def test_duplicate_key_rejected() -> None:
         normalize_fields([_row(name="a", key="same"), _row(name="b", key="same")])
 
 
-# ---------- 默认值 ----------
-
-
 def test_zero_and_false_are_real_values() -> None:
-    """0 和 false 是合法默认值，**不是**「没配」。"""
     out = normalize_fields([
         _row(name="n", type="integer", default=0),
         _row(name="b", type="boolean", default=False),
@@ -69,7 +61,6 @@ def test_default_must_fit_number_type() -> None:
 
 
 def test_default_must_fit_date_format() -> None:
-    """格式是年月，默认值却写成完整日期 —— 明显填错，要拦。"""
     with pytest.raises(ValueError, match="日期格式"):
         normalize_fields([_row(type="datetime", format="%Y-%m", default="2026-01-01")])
 
@@ -80,7 +71,6 @@ def test_default_ok_when_date_matches_format() -> None:
 
 
 def test_date_format_regexes_match_whitelist() -> None:
-    """白名单里每种格式都要能过 —— 否则「格式可选但默认值永远填不进」。"""
     from terminator.api.fields_io import FIELD_DATE_FORMATS, _check_value_fits
 
     samples = {
@@ -99,21 +89,13 @@ def test_date_format_regexes_match_whitelist() -> None:
 
 
 def test_required_field_cannot_have_default() -> None:
-    """必填 + 默认值是硬冲突：会把缺失悄悄补上，掩盖源数据不全。"""
     with pytest.raises(ValueError, match="必填字段.*不能配默认值"):
         normalize_fields([_row(required=True, default="x")])
 
 
-# ---------- 示例值 ----------
-
-
 def test_sample_is_never_validated() -> None:
-    """示例只用来给人看，不该因为「类型不符」被拒。"""
     out = normalize_fields([_row(type="number", sample="比如 12 左右")])
     assert out[0]["sample"] == "比如 12 左右"
-
-
-# ---------- 落盘与回读 ----------
 
 
 def test_round_trip_keeps_new_attributes() -> None:
@@ -133,7 +115,6 @@ def test_round_trip_keeps_new_attributes() -> None:
 
 
 def test_empty_maps_are_dropped() -> None:
-    """一张都没配时不留空表 —— 否则「有没有配」永远为真。"""
     fields = normalize_fields([_row(name="a", key="a")])
     stored = _apply_fields({"field_types": {}}, fields)
     assert "field_defaults" not in stored
@@ -148,20 +129,16 @@ def test_old_profile_without_new_keys_loads() -> None:
     assert back[0]["sample"] == ""
 
 
-# ---------- 类型白名单不能漂移 ----------
-
-
 def test_field_types_cover_importer_map() -> None:
     from terminator.api.fields_io import FIELD_TYPES
     from terminator.data.importer import _FIELD_TYPE_MAP
 
-    known = set(_FIELD_TYPE_MAP) - {"empty"}  # empty 是「什么都没声明」，不是可选类型
+    known = set(_FIELD_TYPE_MAP) - {"empty"}
     missing = known - set(FIELD_TYPES)
     assert not missing, f"这些导入器认识的类型在字段编辑里选不到：{sorted(missing)}"
 
 
 def test_keyword_round_trips() -> None:
-    """`keyword` 既能存也能读 —— 用真实档案里那种配置走一遍。"""
     fields = normalize_fields([
         _row(name="分馆", type="keyword", required=True),
         _row(name="读者类型", type="keyword"),
@@ -181,7 +158,6 @@ def test_semantic_field_typeddict_declares_new_keys() -> None:
 
 
 def test_semantic_fields_returns_new_keys() -> None:
-    """值层面也要真的带出来，且没配时是空串不是 None。"""
     stored = _apply_fields({"field_types": {"a": "keyword"}}, normalize_fields([_row(name="a", key="a")]))
     row = semantic_fields(stored)[0]
     assert row["key"] == "a"

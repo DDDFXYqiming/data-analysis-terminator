@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from typing import Any
 
-#: `data` 里属于「字段定义本身」的键 —— 扫引用时要跳过，否则每个字段都自己引用自己。
 DEFINITION_KEYS = (
     "field_types",
     "field_roles",
@@ -35,8 +34,6 @@ def _walk(
                 if value in names:
                     out.append({"path": child, "field": value})
             elif isinstance(value, list):
-                # 字符串列表（`metrics: ["a", "b"]`、`columns: [...]` 里的 key）也要看，
-                # 否则「章节里挂了哪些指标」这类引用会整片漏掉。
                 _walk(value, child, names, out, depth=depth + 1)
             elif isinstance(value, dict):
                 _walk(value, child, names, out, depth=depth + 1)
@@ -76,11 +73,6 @@ def _part_of(path: str) -> str:
 
 
 def _owner_label(path: str) -> str:
-    """把引用路径翻成一句人话，说明「谁在用这个字段」。
-
-    为什么值得做：`metrics.metrics[3].sub_agg.field` 对用户是噪音。他要知道的是
-    「第 4 个指标用它做子分组」。指标有 `id` 就用 id —— 那是他在界面上看到的名字。
-    """
     if path.startswith("metrics.metrics["):
         return "指标"
     if path.startswith("report."):
@@ -110,7 +102,6 @@ def describe_impact(
     if change == "rename" and refs:
         blockers.append(f"改名要同步 {len(refs)} 处引用，否则它们还指向旧名")
     if change == "retype" and current_type and new_type and new_type != current_type:
-        # 只有「改成不兼容的类型」才值得拦。文本→文本（string→keyword）不算。
         groups = {
             "text": {"string", "keyword", "text"},
             "number": {"number", "integer"},

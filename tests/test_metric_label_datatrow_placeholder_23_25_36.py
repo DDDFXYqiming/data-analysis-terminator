@@ -1,14 +1,3 @@
-"""属性面板与正文输出设置的三处文案（issue #23 / #25 / #36）。
-
-#23 「数据行」下拉的 placeholder 原来是「找不到 xxx，请选择数据行」——
-     读起来像报错，用户以为自己把哪儿弄坏了。改成「当前数据里没有 xxx，换一组」。
-#25 指标下拉原来是 `id · module` 拼接，小白看不懂。改成中文名（指标 title →
-     模块用途 + 字段中文名 → 模块用途 → id 兜底），id 和模块名进 tooltip。
-     台账页的「选指标」是同一处毛病，一起换。
-#36 正文输出设置弹窗顶上那句解释长句（「各格式共用正文结构、指标和叙事…」）
-     用户不会读。改成「选格式 → 添加文件 → 保存设置」三步路线；简版说明用途，问号解释保留的设置。
-"""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -36,7 +25,6 @@ def test_metric_select_uses_shared_label_helper() -> None:
     src = _read(INSPECTOR)
     assert "metricOptions(metrics, aliasOfField)" in src, "指标下拉要走中文名 helper"
     assert "${m.id}  ·  ${m.module}" not in src, "#25 不许再拼 id 与模块名当显示名"
-    # tooltip 里仍要能看到 id / 模块名
     assert "option.data.title" in src
 
 
@@ -76,7 +64,6 @@ def test_output_settings_replaces_explanatory_sentence_with_steps() -> None:
 
 
 def test_trial_and_save_buttons_untouched() -> None:
-    """这几张是文案题，动手范围要收住：按钮与禁用条件不能被动到。"""
     src = _read(OUTPUT)
     assert "disabled={!dirty || !!invalid}" in src
     assert "没有改动，改完任意一项后「保存设置」才可用" in src

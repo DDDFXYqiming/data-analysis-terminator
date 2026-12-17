@@ -1,9 +1,3 @@
-"""历史报告文件列表用共享列轨道，操作列不再随文件名漂移（issue #180）。
-
-现象：同一报告里几个文件按内容宽度逐行排版，操作列位置随文件名移动，右侧大片留白，
-多个操作都只叫「预览」「下载」。
-"""
-
 from __future__ import annotations
 
 from pathlib import Path

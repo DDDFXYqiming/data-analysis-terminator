@@ -87,7 +87,6 @@ class Module:
         province_field = str(params.get("province_field", "region"))
         phrase_field = str(params.get("phrase_field", "匹配短语"))
         if not object_field:
-            # 旧配置只认正文包含短语，主题必须同时命中正文，不扩大匹配范围。
             filters = {}
             for index, row in enumerate(rows):
                 phrase = row.get(phrase_field, "")
@@ -190,7 +189,6 @@ class Module:
                 phrase_count = int(legacy_buckets.get(key, {}).get("doc_count", 0))
                 province_count = int(legacy_buckets.get(key + "_p", {}).get("doc_count", 0))
                 theme_count = int(legacy_buckets.get(key + "_t", {}).get("doc_count", 0))
-            # 新配置按命中通道加总。total_matches 单独给出不重复的文档数。
             total = phrase_count if legacy else phrase_count + theme_count + object_count
             matched = []
             if phrase_count and not (legacy and theme_count):

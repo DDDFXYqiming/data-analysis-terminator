@@ -144,7 +144,6 @@ def test_frontend_offers_backup_link_next_to_recreate() -> None:
     assert "/backup" in src and "encodeURIComponent(profile)" in src
     assert "先导出一次备份" in src
     assert "DownloadOutlined" in src
-    # 链接放在「重建索引」勾选区下面
     a = src.index("import-recreate")
     b = src.index("import-backup-row")
     assert a < b

@@ -35,11 +35,9 @@ type Props = {
   editorTab: "body" | "ledgers" | "fields";
   onEditorTab: (tab: Props["editorTab"]) => void;
   unsaved: Record<Props["editorTab"], boolean>;
-  /** 打开系统配置（#67：入口固定在左侧栏底部，不再藏在档案下拉里） */
   onOpenSettings: () => void;
 };
 
-/** 把 from 项挪到 to 位置，返回新数组（不改原数组） */
 function move<T>(list: T[], from: number, to: number): T[] {
   const next = [...list];
   const [item] = next.splice(from, 1);

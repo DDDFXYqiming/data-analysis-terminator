@@ -53,7 +53,6 @@ def test_january_cohort_50_percent_both_months():
 
 
 def test_gap_month_still_counts():
-    """乙一月来、二月没来、三月来 → 三月仍算留存（不能套漏斗的连续递增）。"""
     result = _run(_issue_rows(), observation_end="2026-03", max_age=2)
     feb = _by_age(result, "2026-02")
     assert feb[1]["retained"] == 0, "乙二月确实没来"
@@ -61,7 +60,6 @@ def test_gap_month_still_counts():
 
 
 def test_february_cohort_zero_vs_pending():
-    """二月组：第 1 月 0%（真的没人回来），第 2 月 pending（还没到）。"""
     result = _run(_issue_rows(), observation_end="2026-03", max_age=2)
     feb = _by_age(result, "2026-02")
     assert feb[1]["cohort_size"] == 1
@@ -80,7 +78,6 @@ def test_zero_and_pending_are_distinguishable():
 
 
 def test_denominator_is_fixed_to_cohort_size():
-    """分母始终是原组人数，不随月份缩水。"""
     result = _run(_issue_rows(), observation_end="2026-03", max_age=2)
     for row in result["rows"]:
         assert row["cohort_size"] == 2 if row["cohort"] == "2026-01" else row["cohort_size"] == 1
@@ -100,7 +97,6 @@ def test_repeat_visits_in_same_month_count_once():
 
 
 def test_each_entity_belongs_to_one_cohort():
-    """甲一月和三月都来过，只入一月组。"""
     rows = [
         {"u": "a", "t": "2026-01-01"},
         {"u": "a", "t": "2026-03-01"},
@@ -137,7 +133,6 @@ def test_missing_params_are_errors():
 
 
 def test_period_formats_are_normalized():
-    """2026/01/05、2026-01-05、2026-01、Unix 秒都要归到同期。"""
     from terminator.analysis.metrics.standalone.cohort_retention import _period_of
     assert _period_of("2026-01-05") == "2026-01"
     assert _period_of("2026/01/05") == "2026-01"

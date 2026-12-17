@@ -1,4 +1,3 @@
-
 from .test_batch_delivery_417_424 import fixture, review
 from terminator.api import batch_delivery as delivery
 

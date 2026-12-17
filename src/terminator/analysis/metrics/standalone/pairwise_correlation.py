@@ -45,17 +45,10 @@ from typing import Any
 
 from terminator.config.schema import MetricDefinition
 
-#: 少于这么多有效对就不出系数。3 是数学下限（2 点必然完美共线），
-#: 但要给出有意义的 r 至少得有自由度。
 MIN_PAIRS = 3
 
 
 def _number(value: Any) -> float | None:
-    """转成数字；转不了返回 None。
-
-    布尔要挡掉：`isinstance(True, int)` 为真，不挡的话 `flag: true` 会变成 1
-    参与相关计算，凭空制造一对样本。
-    """
     if value is None or isinstance(value, bool):
         return None
     if isinstance(value, str):
@@ -73,7 +66,6 @@ def _number(value: Any) -> float | None:
 
 
 def _rows_of(payload: Any) -> list[dict[str, Any]]:
-    """从上游取行。裸数组 / `{rows:[...]}` / `{items:[...]}` 都吃。"""
     if isinstance(payload, list):
         return [row for row in payload if isinstance(row, dict)]
     if not isinstance(payload, dict):
@@ -90,12 +82,6 @@ def _rows_of(payload: Any) -> list[dict[str, Any]]:
 
 
 def _pearson(pairs: list[tuple[float, float]]) -> tuple[float | None, str]:
-    """Pearson r。返回 `(系数, 状态说明)`。
-
-    两种数学上算不出来的情况分开返回，因为它们的修法完全不同：
-    - `constant`：某一列没有方差 → 换列，或者换观察口径
-    - `insufficient`：样本太少 → 扩大范围
-    """
     n = len(pairs)
     if n < MIN_PAIRS:
         return None, "insufficient"
@@ -111,7 +97,6 @@ def _pearson(pairs: list[tuple[float, float]]) -> tuple[float | None, str]:
         return None, "constant"
     cov = sum(a * b for a, b in zip(dx, dy))
     r = cov / math.sqrt(var_x * var_y)
-    # 浮点误差可能给出 1.0000000000000002
     r = max(-1.0, min(1.0, r))
     return round(r, 6), "ok"
 
@@ -119,12 +104,6 @@ def _pearson(pairs: list[tuple[float, float]]) -> tuple[float | None, str]:
 def _pair_stats(
     rows: list[dict[str, Any]], field_x: str, field_y: str, label: str
 ) -> dict[str, Any]:
-    """对一组行算配对统计。
-
-    **逐行判定**：同一行两列都能转成数字才进 `pairs`。这是整个模块最容易
-    写错的地方 —— 一旦写成「先把 x 列过滤出来、再把 y 列过滤出来」，配对
-    就错位了，而且结果看着依然合理。
-    """
     pairs: list[tuple[float, float]] = []
     for row in rows:
         x = _number(row.get(field_x))
@@ -191,7 +170,6 @@ class Module:
         inputs = context.get("metric_inputs") or {}
         payload = params.get("rows") or params.get("data")
         if payload is None:
-            # 上游只给了一个指标名时，取第一个能取到行的
             for value in inputs.values():
                 if _rows_of(value):
                     payload = value

@@ -6,7 +6,6 @@ from terminator.logger import get_logger
 
 logger = get_logger()
 
-#: 四参进度回调：阶段 key、已完成数、总数、给人看的一句话。
 ProgressCallback = Callable[[str, int, int, str], None]
 
 STAGES: dict[str, tuple[str, int, int]] = {
@@ -64,5 +63,5 @@ def emit(
         return
     try:
         cb(stage, done, total, message)
-    except Exception as exc:  # noqa: BLE001 —— 打点不许拖垮报告
+    except Exception as exc:
         logger.warning("进度回调失败（不影响报告）：%s", exc)

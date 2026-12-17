@@ -33,9 +33,8 @@ def from_schema(cfg, unknown):
         key = json.dumps([{k:data[k] for k in _SCOPE if k in data}, items], ensure_ascii=False, sort_keys=True)
         if len(key)>180_000:
             return {}
-        # Cache only synthetic results. Never hand the same mutable object to two callers.
         return json.loads(_build_cached(key))
-    except Exception:  # Shape-safe fallback; no source file, model or network is touched.
+    except Exception:
         return {}
 
 
@@ -194,7 +193,6 @@ def _build_cached(key):
     used=set().union(*(q.fields for _,q in planned))
     schema={k:v for k,v in schema.items() if k in used}
     if not schema:
-        # The profile contains only unconditional record counts.
         schema={"_sample_row":"integer"}
     hints={k:[] for k in schema}
     for _,q in planned:
@@ -229,7 +227,6 @@ def _build_cached(key):
                 result[m["id"]]=_normalized(m,received)
             except (ValueError,KeyError,TypeError,AttributeError,duckdb.Error):
                 continue
-    # A projection only consumes an already-generated upstream result, never a model or live data.
     pending={m["id"]:m for m in items if m["module"]=="result_projection"}
     while pending:
         made=False

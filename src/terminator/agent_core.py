@@ -21,7 +21,6 @@ from terminator.progress import ProgressCallback, emit
 logger = get_logger()
 
 class TerminatorAgent:
-
     def __init__(self, settings: Settings | None = None):
         self.settings = settings or get_settings()
         self.snapshot = None
@@ -44,7 +43,6 @@ class TerminatorAgent:
         overrides: dict[str, Any] | None = None,
         expected_version: int | None = None,
     ) -> dict[str, Any]:
-        # 使用本轮磁盘上的配置；本次列映射和 ZIP 分片规则不能污染共享缓存。
         full_profile = read_profile(profile_path)
         dp = full_profile.get("data", {})
         if overrides:

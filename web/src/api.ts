@@ -86,7 +86,6 @@ export function fetchPreview(
 }
 
 
-/** 只合并打开工作台时在途的同方案、同来源读取。主动取数、保存后刷新不进这里。 */
 const openingPreviews = new Map<string, Promise<ReportPreview>>();
 export function fetchOpeningPreview(profile: string, mock: boolean): Promise<ReportPreview> {
   return shareRead(openingPreviews, JSON.stringify([profile, mock]), () =>
@@ -218,17 +217,6 @@ export function createProfileFromPlan(plan: ProfilePlan, engine?: "duckdb"): Pro
   });
 }
 
-/**
- * 改 profile 的**显示名**（`report.yaml` 的 `title`），不动目录名。
- *
- * 为什么只改显示名：目录名同时是 URL 参数（`?profile=mock_library`）、
- * ES 索引前缀、报告产物路径。跟着一起改的话，一个人改名字会让所有分享链接
- * 失效、历史产物对不上。业务人员要的是「我看得懂这个叫什么」，不是
- * 「帮我重构目录结构」。
- *
- * 校验全在后端（空白 / 超长 / 非法字符 / 重名），前端只把它的原话显示出来 ——
- * 同一套规则写两遍迟早会不一致，而且后端的规则才是真正生效的那条。
- */
 export function renameProfile(
   name: string,
   title: string
@@ -239,7 +227,6 @@ export function renameProfile(
   });
 }
 
-/** 读表头的返回结构 */
 export type ProfileDetail = Schemas["ProfileDetail"];
 export type InspectField = Schemas["InspectField"];
 export type InspectResult = Schemas["InspectResult"];
@@ -260,7 +247,6 @@ export async function inspectData(file: File, signal?: AbortSignal): Promise<Ins
       const j = await res.json();
       detail = j.detail || detail;
     } catch {
-      /* 非 JSON 响应就只报状态码 */
     }
     throw new Error(detail);
   }
@@ -286,31 +272,22 @@ export type DataImported = Schemas["DataImported"] & {
 };
 
 export interface HeaderMatchRow {
-  /** 文件里真实写着的列名，一个字没改 */
   source: string;
   /** 对上的字段名；空串表示还没对上 */
   target: string;
-  /** `exact` / `alias` / `normalized` / `ambiguous` / `unmatched` */
   status: string;
-  /** `ambiguous` 时的候选字段 */
   candidates: string[];
   required: boolean;
   samples?: string[];
-  /**
-   * 从样例推断的类型：`datetime` / `number` / `text` / `mixed` / `empty`。
-   * **只用于显示，不参与匹配** —— 它帮你判断指得对不对，不会替你指。
-   */
   sampleType?: string;
 }
 
 export interface HeaderMapping {
   fieldLabels?: Record<string, string>;
   rows: HeaderMatchRow[];
-  /** 必填字段里，没有任何列对上的 */
   missingRequired: string[];
   /** 档案里有定义、但文件里没对应列的（不阻塞） */
   unusedFields: string[];
-  /** 文件里有、没有字段认领的列 */
   extraColumns: string[];
   ok: boolean;
   fields: string[];
@@ -318,16 +295,12 @@ export interface HeaderMapping {
 }
 
 export interface FileProblem {
-  /** `empty_file` / `header_only` / `wrong_sheet` / `header_row_offset` / `blank_header` / `missing_required` / `unsupported_format` */
   kind: string;
   severity: "blocking" | "warning";
-  /** 哪里不对 */
   message: string;
-  /** 怎么改 —— 只说错不说改，用户还是卡着 */
   fix: string;
 }
 
-/** 文件格式信息。区分「格式不支持」和「内容有问题」。 */
 export interface FileFormatInfo {
   supported: boolean;
   extensions?: string[];
@@ -358,7 +331,6 @@ export interface HeaderPreview {
 
 export function discardArchive(token?: string) {
   if (!token) return;
-  // 页面退出未送达时，服务端仍在 10 分钟后自动释放。
   void fetch("/api/operations/discard-archive", {
     method: "POST", body: new URLSearchParams({ token }), keepalive: true,
   }).catch(() => undefined);
@@ -377,7 +349,6 @@ export async function readImportHeaders(name: string, file: File): Promise<Heade
       const j = await res.json();
       if (j?.detail) detail = String(j.detail);
     } catch {
-      /* 保留状态码 */
     }
     throw new Error(detail);
   }
@@ -399,7 +370,6 @@ export async function saveFieldAliases(
       const j = await res.json();
       if (j?.detail) detail = String(j.detail);
     } catch {
-      /* 保留状态码 */
     }
     throw new Error(detail);
   }
@@ -413,7 +383,6 @@ export async function importProfileData(
 ): Promise<DataImported> {
   const form = new FormData();
   form.append("file", file);
-  // 只在用户真的确认过映射时才带这个字段 —— 不传就是原行为。
   if (options.mapping !== undefined) {
     form.append("mapping", JSON.stringify(options.mapping));
   }
@@ -429,14 +398,12 @@ export async function importProfileData(
       const j = await res.json();
       detail = j.detail || detail;
     } catch {
-      /* 非 JSON 响应就只报状态码 */
     }
     throw new Error(detail);
   }
   return res.json();
 }
 
-/** 台账配置。台账是正文之外的另一套结构，读 `render.ledgers`。 */
 export type LedgerColumn = Schemas["LedgerColumn"];
 export type LedgerSheet = Schemas["LedgerSheet"];
 export type Ledger = Schemas["Ledger"];
@@ -451,12 +418,6 @@ export function fetchOpeningLedgers(profile: string): Promise<LedgersResult> {
   return shareRead(openingLedgers, profile, () => fetchLedgers(profile));
 }
 
-/**
- * 写回 `render.ledgers`。
- *
- * 后端只替换 `render.ledgers` 这一个键，其余 render 字段（theme / components /
- * content_templates）原样保留 —— 台账和主题、正文模板是并列的，改一个不该动另一个。
- */
 export function saveLedgers(
   profile: string,
   ledgers: Record<string, unknown>
@@ -468,16 +429,6 @@ export function saveLedgers(
   });
 }
 
-/**
- * 按台账配置跑一遍取数，回前几行。
- *
- * 台账的列绑定是 `rows`（取哪个数组）+ `columns`（按 key 取哪些字段），
- * 这两样对不对**只有真拿到数据才知道**。这个端点复用 xlsx 写盘前那一步
- * （`preview_sheet`），但不碰 openpyxl、不写文件 —— 所见即产物。
- *
- * `config` 传草稿即可，不用先保存。
- * 数据源不可达时会回退 mock 数据，返回里带 `mock: true` + `mockReason`。
- */
 export function dryRunLedgers(
   profile: string,
   config: Record<string, unknown>,
@@ -553,7 +504,6 @@ export function artifactUrl(jobId: string, name: string): string {
   return `${BASE}/api/reports/jobs/${encodeURIComponent(jobId)}/files/${encodeURIComponent(name)}`;
 }
 
-/** 按扩展名判断产物类型，决定下载后的打开方式。 */
 export function artifactKind(name: string): "markdown" | "html" | "docx" | "xlsx" | "other" {
   const ext = name.toLowerCase().split(".").pop() || "";
   if (ext === "md") return "markdown";
@@ -586,11 +536,9 @@ export function checkProfileSource(profile: string): Promise<SourceCheck> {
 
 export interface MetricFinding {
   kind: string;
-  /** `blocking` 会影响产物；`warning` / `info` 只是提醒。 */
   severity: "blocking" | "warning" | "info";
   target: string;
   message: string;
-  /** 出在哪个章节/小节/台账，只有 missing_metric 才有。 */
   where?: string[];
   fix?: string;
 }
@@ -653,18 +601,10 @@ export type HistoryFiles = components["schemas"]["HistoryFilesResponse"];
 export type HistoryImportCandidates = components["schemas"]["HistoryImportCandidatesResponse"];
 export type HistoryImportCandidate = components["schemas"]["HistoryImportCandidateModel"];
 
-/** #48：允许导入目录下可选的报告目录（后端扫 `import/` 与 TERMINATOR_IMPORT_ROOTS）。 */
 export function fetchHistoryImportCandidates(): Promise<HistoryImportCandidates> {
   return jsonFetch(`/api/reports/history/import-candidates`);
 }
 
-/**
- * `outputs/` 下的历史产物。
- *
- * 和 `fetchLatestReport` 的区别是**它不看内存**：`latest` 只查当前进程的
- * 任务表，服务一重启就空；这个直接扫磁盘，所以 CLI 跑出来的、
- * 或重启前生成的报告都能找回来。
- */
 export function fetchReportHistory(profile?: string): Promise<ReportHistory> {
   const q = profile ? `?profile=${encodeURIComponent(profile)}` : "";
   return jsonFetch(`/api/reports/history${q}`);
@@ -697,25 +637,12 @@ export function importHistoryReport(payload: {
   });
 }
 
-/**
- * 历史产物里某个文件的 URL。
- *
- * `rel` 是相对产物目录的路径（`html/report.html`），后端会再校验一次
- * 「必须仍在那个目录里」，所以这里不需要（也不该）自己拼绝对路径。
- */
 export function historyFileUrl(name: string, rel: string, inline = false): string {
   const q = new URLSearchParams({ path: rel });
   if (inline) q.set("inline", "1");
   return `${BASE}/api/reports/history/${encodeURIComponent(name)}/files?${q.toString()}`;
 }
 
-/**
- * AI 对话—— 转发到后端的 Pi agent。
- *
- * 形状跟 Pi 走：一段对话一个 `conversationId`，历史由 Pi 自己维护，
- * 这里不传 messages 数组。`context` 是编辑器上下文，
- * 让模型知道「这一节」是哪一节。
- */
 export function chatWithAI(payload: Schemas["ChatRequest"]): Promise<Schemas["ChatResponse"]> {
   return jsonFetch("/api/chat", {
     method: "POST",
@@ -723,7 +650,6 @@ export function chatWithAI(payload: Schemas["ChatRequest"]): Promise<Schemas["Ch
   });
 }
 
-/** 服务端按会话落盘的对话行（issue #536：刷新页面后恢复历史用）。 */
 export type ChatHistoryRow = {
   referenceLabel?: string;
   trialReceipt?: ChatMessage["trialReceipt"];
@@ -825,7 +751,6 @@ export type DraftOp = { stepId?: string } & (
       metric: string;
       blockType?: string;
       title?: string;
-      /** 插入位置（1=最前；省略或超出末尾=追加到末尾）。issue #531 */
       position?: number;
       summary: string;
     }
@@ -835,7 +760,6 @@ export type DraftOp = { stepId?: string } & (
       chapterTitle?: string;
       sectionId: string;
       sectionTitle?: string;
-      /** 目标位置，1-based（用户说「挪到第 2 个」就是这个数） */
       position: number;
       summary: string;
     }
@@ -844,9 +768,7 @@ export type DraftOp = { stepId?: string } & (
       sectionId: string;
       sectionTitle?: string;
       chapterId?: string;
-      /** 被移动的块序号，1-based */
       blockIndex: number;
-      /** 目标位置，1-based */
       position: number;
       summary: string;
     }
@@ -855,7 +777,6 @@ export type DraftOp = { stepId?: string } & (
       sectionId: string;
       sectionTitle?: string;
       chapterId?: string;
-      /** 被复制的块序号，1-based */
       blockIndex: number;
       summary: string;
     }
@@ -864,21 +785,15 @@ export type DraftOp = { stepId?: string } & (
       sectionId: string;
       sectionTitle?: string;
       chapterId?: string;
-      /** 要改的块序号，1-based */
       blockIndex: number;
-      /** 新指标 id（可选；只改配置时不传） */
       metric?: string;
-      /** 要合并进 config 的键（columns / rows / label / value 等，可选） */
       patch?: Record<string, unknown>;
       summary: string;
     }
   | {
       kind: "ledgerProposal";
-      /** 台账键名。已存在则视为修改，不存在则视为新增 */
       ledgerKey: string;
-      /** 完整台账配置（metric + sheets），形状同 `render.ledgers.<key>` */
       config: Record<string, unknown>;
-      /** 这是新增还是修改，给界面选措辞用 */
       isNew: boolean;
       summary: string;
       baseText?: string;
@@ -897,13 +812,9 @@ export type ToolStep = {
   target?: string;
   stepId: string;
   tool: string;
-  /** running = 进行中；done = 跑完；failed = 工具自己报了错 */
   state: "running" | "done" | "failed";
-  /** 耗时（毫秒），只有结束事件带 */
   ms?: number;
-  /** 当前真实阶段码 */
   stage?: string;
-  /** 失败原因，只取工具返回值的前 300 字 */
   error?: string | null;
 };
 
@@ -925,7 +836,6 @@ export async function chatWithAIStream(
     onSettled?: () => void;
     onNotice?: (notice: ChatNotice) => void;
     signal?: AbortSignal;
-    /** 用户主动取消（不是故障）。上层据此保留已出的内容并标记中断。 */
     onAborted?: () => void;
     onDone?: (final: {
       content: string;
@@ -935,7 +845,6 @@ export async function chatWithAIStream(
       toolSteps?: { id: string; tool: string; state: string }[];
       modelFallback?: boolean;
       requestedModel?: string | null;
-      /** sidecar 这一轮新建了会话（旧会话已被回收）—— issue #537。 */
       restarted?: boolean;
       restoredTurns?: number;
       notices?: ChatNotice[];
@@ -954,10 +863,6 @@ export async function chatWithAIStream(
       signal: handlers.signal,
     });
   } catch (e) {
-    /*
-     * 用户主动取消不是错误 —— 说成「请求失败」会让人以为出了故障。
-     * AbortError 单独走 onDone，由上层决定怎么收尾（比如保留已出的内容）。
-     */
     if ((e as Error)?.name === "AbortError") {
       handlers.onAborted?.();
       return;
@@ -974,7 +879,6 @@ export async function chatWithAIStream(
     try {
       detail = humanError(await resp.text());
     } catch {
-      /* 读不出来就算了，下面用状态码 */
     }
     handlers.onError?.(`对话服务返回 ${resp.status}${detail ? `：${detail.slice(0, 200)}` : ""}`);
     return;
@@ -994,7 +898,6 @@ export async function chatWithAIStream(
       if (done) break;
       buf += decoder.decode(value, { stream: true });
 
-      // 按行切。最后一段可能是不完整的行，留在 buf 里等下一块。
       let nl = buf.indexOf("\n");
       while (nl >= 0) {
         const line = buf.slice(0, nl).trim();
@@ -1055,14 +958,11 @@ export async function chatWithAIStream(
               return;
             }
           } catch {
-            // 单行解析失败不该打断整条流：宁可漏一块增量，
-            // 也不要让用户已经看到的文字全废掉。
           }
         }
         nl = buf.indexOf("\n");
       }
     }
-    // 流断了但没收到 `done` —— 服务端异常退出。
     handlers.onError?.("连接中断，回复可能不完整");
   } catch (e) {
     if ((e as Error)?.name === "AbortError" || handlers.signal?.aborted) {

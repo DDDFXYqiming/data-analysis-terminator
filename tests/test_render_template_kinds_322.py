@@ -13,23 +13,17 @@ from terminator.render.table_section import (
 )
 
 
-# ---------- 格式名 ----------
-
-
 @pytest.mark.parametrize(
     "kind, value, expected",
     [
         ("wan", 1422151, "142.2万"),
-        # 不足一万写原数：中文报告里「万」是量级词，写「0.8万」要读者换算回去
         ("wan", 8500, "8,500"),
         ("pct", 61.01, "61.01%"),
         ("pct2", 61.01, "61.01%"),
-        # `share` 是 0~1 的小数，`pct` 是已乘 100 的百分数 —— 混用会把 61% 印成 6100%
         ("share", 0.6101, "61.01%"),
         ("pct1", 61.04, "61.0%"),
         ("signpct", -11.95, "-11.95%"),
         ("signpct", 8.5, "+8.50%"),
-        # `dirpct` 是句子里的读法，不只是一个符号
         ("dirpct", 12.345, "上升12.35%"),
         ("dirpct", -12.345, "下降12.35%"),
         ("dirpct", 0, "上升0.00%"),
@@ -42,15 +36,10 @@ def test_format_scalar(kind, value, expected):
 
 
 def test_unknown_kind_returns_empty_so_caller_falls_back():
-    """不认识的格式名不能吃掉值 —— 返回空串让调用方走通用格式化。"""
     assert format_scalar(1234, "no_such_kind") == ""
 
 
-# ---------- 带格式的占位符 ----------
-
-
 def test_render_text_supports_format_spec():
-    """`pct2` 自带 `%`，模板里不要再写一个 —— 那是配置的写法，不是实现的锅。"""
     out = _render_text("累计{total:wan}单、占{share:pct2}", {"total": 1422151, "share": 61.01})
     assert out == "累计142.2万单、占61.01%"
 
@@ -62,9 +51,6 @@ def test_render_text_still_handles_plain_placeholder():
 
 def test_render_text_missing_field_becomes_dash_even_with_format():
     assert _render_text("{nope:wan}单", {}) == "—单"
-
-
-# ---------- 本块字段 ----------
 
 
 def _section():
@@ -107,7 +93,6 @@ def test_text_block_supports_format_on_own_fields():
 
 
 def test_text_block_resolves_field_from_another_metric():
-    """句子引用别家指标的字段也要能取到（前缀扫全份 metric_results）。"""
     out = _render([
         {"type": "text", "metric": "m_other", "text": "最大类目是{group_summary_rows.0.group}。"}
     ])
@@ -116,7 +101,6 @@ def test_text_block_resolves_field_from_another_metric():
 
 
 def test_text_block_missing_field_is_dash_not_raw_placeholder():
-    """取不到就是「—」，不许把 `{...}` 漏进成品 —— 用户不该看到模板语法。"""
     out = _render([{"type": "text", "metric": "m_rows", "text": "不存在的 {nope} 与 {nope2:wan}"}])
     assert "{" not in out
     assert "不存在的 — 与 —" in out
@@ -128,12 +112,8 @@ def test_scope_text_keeps_raw_date_for_lead_lines():
 
 
 def test_scope_text_does_not_eat_global_placeholder_with_format():
-    """四个全局键带格式时也该走格式化，不能落回「—」。"""
     out = _scope_text("{month_count}", {"month_trend_stats": {"month_count": 2}})
     assert out == "2"
-
-
-# ---------- 矩阵表编号 ----------
 
 
 def _numbering():
@@ -176,7 +156,6 @@ def test_matrix_block_gets_number_and_title():
 
 
 def test_matrix_block_registers_number_for_body_reference():
-    """正文里「见表 X」必须拿到 matrix 的号，而不是原样漏出。"""
     n = _numbering()
     data = {
         "m_matrix": {"items": [{"key": "2026-09", "by_slot": [{"key": "上午", "count": 10}]}]},
@@ -209,7 +188,6 @@ def test_matrix_block_registers_number_for_body_reference():
             },
         )
 
-    # 两遍扫描：第一遍登记，第二遍替换
     n.collect_only = True
     build()
     n.collect_only = False
@@ -220,7 +198,6 @@ def test_matrix_block_registers_number_for_body_reference():
 
 
 def test_empty_matrix_still_takes_its_number():
-    """空表也要占号，否则后面所有表整体错一位。"""
     n = _numbering()
     data = {"m_matrix": {"items": []}}
     out = render_table_section(
@@ -250,7 +227,6 @@ def test_empty_matrix_still_takes_its_number():
 
 
 def test_matrix_without_numbering_keeps_old_output_shape():
-    """没配编号时行为不变：只出粗体标题，不加号。"""
     data = {"m_matrix": {"items": [{"key": "2026-09", "by_slot": [{"key": "上午", "count": 10}]}]}}
     out = render_table_section(
         data,
@@ -274,9 +250,6 @@ def test_matrix_without_numbering_keeps_old_output_shape():
     )
     assert "**月度交叉表**" in out
     assert "表 1-" not in out and "表 2-" not in out
-
-
-# ---------- note 里的引用 ----------
 
 
 def test_note_resolves_table_reference():

@@ -6,8 +6,6 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-# `terminator.api.app` 里的 `app` 是 FastAPI 实例，不是模块 ——
-# 要拿模块本身（里面有 `_jobs` / `_jobs_lock`）得走 importlib。
 app_module = importlib.import_module("terminator.api.app")
 
 
@@ -18,7 +16,6 @@ def client() -> TestClient:
 
 @pytest.fixture()
 def clean_jobs():
-    """每个用例前后都把内存任务表清空，避免互相干扰。"""
     with app_module._jobs_lock:
         saved = dict(app_module._jobs)
         app_module._jobs.clear()
@@ -46,7 +43,6 @@ def _job(job_id: str, profile: str, status: str, *, progress: int = 0, created: 
 
 
 def test_returns_jobs_of_requested_profile_only(client: TestClient, clean_jobs) -> None:
-    """必须按 profile 过滤 —— 否则用户会拿 A 的进度解释 B 的页面。"""
     with app_module._jobs_lock:
         app_module._jobs["aaa"] = _job("aaa", "mock_library", "running", progress=25)
         app_module._jobs["bbb"] = _job("bbb", "mock_cafe", "running", progress=80)
@@ -59,7 +55,6 @@ def test_returns_jobs_of_requested_profile_only(client: TestClient, clean_jobs) 
 
 
 def test_newest_first(client: TestClient, clean_jobs) -> None:
-    """最新在前 —— 前端要拿第一条当「当前任务」。"""
     now = time.time()
     with app_module._jobs_lock:
         app_module._jobs["old"] = _job("old", "p", "done", created=now - 100)
@@ -70,7 +65,6 @@ def test_newest_first(client: TestClient, clean_jobs) -> None:
 
 
 def test_summary_has_no_logs(client: TestClient, clean_jobs) -> None:
-    """列表不塞日志：刷新时请求会变大好几倍，日志等真要看时再拉。"""
     with app_module._jobs_lock:
         app_module._jobs["aaa"] = _job("aaa", "p", "running")
 
@@ -80,23 +74,17 @@ def test_summary_has_no_logs(client: TestClient, clean_jobs) -> None:
 
 
 def test_empty_profile_rejected(client: TestClient, clean_jobs) -> None:
-    """空 profile 是调用方写错了，明确 400 比返回全部任务安全。"""
     res = client.get("/api/reports/jobs", params={"profile": "  "})
     assert res.status_code == 400
 
 
 def test_no_jobs_returns_empty_list(client: TestClient, clean_jobs) -> None:
-    """服务重启过、任务表空了：返回空列表，不是 404。
-
-    前端据此静默处理 —— 弹「找不到任务」对用户没有意义。
-    """
     res = client.get("/api/reports/jobs", params={"profile": "nothing_here"})
     assert res.status_code == 200
     assert res.json()["jobs"] == []
 
 
 def test_limit_is_capped(client: TestClient, clean_jobs) -> None:
-    """limit 夹在 1..20 —— 别让一次请求把几百条都拽出来。"""
     now = time.time()
     with app_module._jobs_lock:
         for i in range(30):

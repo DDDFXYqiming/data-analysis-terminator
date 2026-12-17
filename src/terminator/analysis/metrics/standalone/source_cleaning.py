@@ -69,7 +69,7 @@ def clean_rows(records, source, dest, trim, mapping, fill, limit):
             stats["changedRows"]+=1
             if len(trace)<100:
                 trace.append(dict(result,rule="、".join(tags)))
-        group[clean]+=1  # None, "", text "0", and numeric 0 are distinct keys.
+        group[clean]+=1
     grouped=[{dest:scalar(k),"count":n} for k,n in sorted(group.items(),key=lambda item:(item[0] is None,str(item[0])))[:2000]]
     truncated=(["rows"] if stats["totalRows"]>len(rows) else [])+(["auditRows"] if stats["changedRows"]>len(trace) else [])+(
         ["groupRows"] if len(group)>len(grouped) else [])

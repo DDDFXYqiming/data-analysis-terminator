@@ -1,17 +1,3 @@
-"""台账工作表「长什么样」的就地预览（issue #31）。
-
-现象：台账里唯一能看数据效果的方式是点顶部「试跑看前 5 行」，而且结果表格
-**没有任何样式**（`.dry-run-*` 类在样式表里一个都没定义，表头 padding 1px、
-零边框），几张表挤成一团 —— 用户看不出自己配出来的 Excel 长什么样。
-
-改法：
-- 每张工作表卡片底部给「看这张表长什么样」，结果就地渲染在这张卡片里；
-- 表头用**显示名**（用户配的就是它），没填显示名的列退回字段名并点名提示；
-- 试跑后再改配置不清空结果，改挂「配置已改，点上面的按钮重新取一次」，避免让人
-  把旧结果当成新的；
-- 补 `.sheet-preview*` 样式（发丝线边框、灰底表头）。
-"""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -43,7 +29,6 @@ def test_preview_headers_use_display_names() -> None:
 def test_preview_survives_edits_with_stale_hint() -> None:
     src = _read(LEDGERS)
     assert "stale={testedDraft !== drafts}" in src
-    # 不能再用「草稿变了就整个消失」的写法
     assert "dryResult={testedDraft === drafts ? dryResult : null}" not in src
     assert "配置已改，点上面的按钮重新取一次" in src
 

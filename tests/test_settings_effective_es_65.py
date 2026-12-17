@@ -1,13 +1,3 @@
-"""系统配置：ES 显示当前生效值（issue #65 第 1 条）。
-
-现象：ES_URL / ES_INDEX 输入框全空、ES_VERIFY_CERTS 开关关着，但服务实际连着 ES。
-原因是 .env 可以不写这些键（由进程环境变量提供），`read_env_masked` 读文件看到的是空。
-
-改法：/api/settings 的 `effective` 补上 ES_URL / ES_INDEX / ES_VERIFY_CERTS（当前进程
-真正生效的值，URL 经 safe_endpoint 去掉凭据）；前端在 Elasticsearch 分组顶部摆一行
-「当前生效」，让用户知道数据源是配好的。
-"""
-
 from __future__ import annotations
 
 from pathlib import Path

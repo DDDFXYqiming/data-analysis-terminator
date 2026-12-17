@@ -1,5 +1,3 @@
-"""单月没有环比时，跨类别/地区检查也必须在内置的最小标签集下工作。"""
-
 from terminator.analysis.metrics.standalone.multi_level_anomaly import Module
 from terminator.config.schema import MetricDefinition
 

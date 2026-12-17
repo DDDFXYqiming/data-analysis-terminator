@@ -144,7 +144,6 @@ def directional(source, top_n=None):
                    increase_pct=ratio(d,inc) if d>0 else None,decrease_pct=ratio(-d,dec) if d<0 else None)
               for g,a,b,d in shown]
     if remaining:
-        # Explicit remaining row keeps export-friendly reconciliation; it is not a ranked category.
         result.append(dict(group="其余组（合计）",
                            before=numeric(sum((a or D0 for _,a,_,_ in remaining),D0)),
                            after=numeric(sum((b or D0 for _,_,b,_ in remaining),D0)),
@@ -204,7 +203,6 @@ def coverage(source,target,boundary,top_n=None):
         w=next((m for m in measures if m["key"] in {"weight","count"}),None)
         if not w or w["op"] not in {"count","sum"} or len(source.get("dimensions",[]))!=1:
             return blank("invalid","累计贡献只接收一列分类和可加的 weight 或 count")
-        # For a source sum, the total can mask negative contributions; require exact signed-value metadata.
         if w["op"]=="sum" and not all("negative_count" in row for row in rows):
             return blank("invalid","上游和可能抵消负数，请提供 negative_count 或使用原始数据入口")
     by=defaultdict(Decimal)
@@ -221,7 +219,6 @@ def coverage(source,target,boundary,top_n=None):
         negative+=n or int(weight is not None and weight<0)
         missing+=missing_n or int(weight is None)
         if key is None or key=="" or weight is None:
-            # Non-negative weight without any category is explicitly excluded and counted separately.
             if weight is not None:
                 missing+=1
             continue

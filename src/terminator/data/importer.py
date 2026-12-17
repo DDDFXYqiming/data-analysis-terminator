@@ -85,7 +85,6 @@ def import_excel_to_es(
     if config.get("portable"):
         fields = {k: "number" if v == "float" else v for k, v in fields.items()}
     mapping = build_es_mapping(fields, config.get("keyword_subfields"))
-    # 跨月 ZIP 有明确业务主键时沿用“后写更新”；普通文件和无主键重复行不改变。
     batch = {"updated": 0} if config.get("_archive_batch") and identity else None
     options = {"batch": batch} if batch is not None else {}
 
@@ -134,7 +133,6 @@ def _import_slot(index: str) -> Iterator[None]:
 
 
 def _discard_copy(es: Elasticsearch, name: str) -> None:
-    # 清理失败不改变已确认的替换结果，更不能触发回滚。
     try:
         es.indices.delete(index=name)
     except Exception:
@@ -157,7 +155,6 @@ def _mappings(es: Elasticsearch, name: str) -> dict[str, Any]:
 
 
 def _copy_verified(es: Elasticsearch, source: str, dest: str, expected: int) -> None:
-    """目标已经独占创建。reindex 即便返回 200 也可能超时或仅复制部分文档。"""
     response = es.reindex(
         source={"index": source}, dest={"index": dest, "op_type": "create"}, wait_for_completion=True,
     )
@@ -251,7 +248,6 @@ def _build_doc_id(record: dict[str, Any], identity: list[str] | None = None) -> 
         key = json.dumps(values, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":"))
         return hashlib.sha256(key.encode("utf-8")).hexdigest()
 
-    # `sort_keys` + 固定分隔符：同一份内容必须算出同一个串，不受字段顺序影响。
     payload = json.dumps(record, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":"))
     return hashlib.md5(payload.encode("utf-8")).hexdigest()
 
@@ -268,7 +264,6 @@ def _bulk_import_chunk(
     total_failed = 0
 
     def gen_actions():
-        # 批次内同键记录按出现次数区分，跨 chunk 延续计数。
         seen: dict[str, int] = {}
         for record in records:
             base = _build_doc_id(record, identity)

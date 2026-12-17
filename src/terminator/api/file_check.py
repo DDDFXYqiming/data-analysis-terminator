@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from typing import Any
 
-#: 能导入的格式。**和 `import_profile_data` 的白名单保持一致** ——
-#: 两边各写一份，早晚会漂移，所以这里引用的就是那句提示的原文。
 SUPPORTED_FORMATS = (".xlsx", ".xlsm", ".xls", ".csv", ".zip")
 
 
@@ -19,7 +17,6 @@ def _looks_like_header_row(cells: list[str], fields: set[str], *, typical_width:
     if hits >= 2:
         return True
 
-    # 判据 2：格子数与整表接近，且没有日期/数字那种「数据」长相的特别信号
     if typical_width and _fills(cells) >= max(2, typical_width - 1):
         return True
     return False
@@ -51,7 +48,6 @@ def diagnose(
     problems: list[dict[str, Any]] = []
     lowered = filename.lower()
     if not lowered.endswith(SUPPORTED_FORMATS):
-        # 正常情况下走不到这里（端点会先 400），但诊断自己也要说得清。
         problems.append(
             {
                 "kind": "unsupported_format",
@@ -65,7 +61,6 @@ def diagnose(
     fields = {str(k) for k in (data.get("field_types") or {})}
     required = [str(x) for x in (data.get("required_fields") or [])]
 
-    # ---- 1. 空表 ----
     if not headers:
         problems.append(
             {
@@ -82,7 +77,6 @@ def diagnose(
 
     has_any_sample = any(any(str(v).strip() for v in row) for row in sample_rows)
 
-    # ---- 2. 只有表头，没有数据行 ----
     if not has_any_sample:
         problems.append(
             {
@@ -93,9 +87,6 @@ def diagnose(
             }
         )
 
-    # ---- 3. 多工作表：不是第一个 ----
-    #
-    # 这条最容易让人白忙一场：文件里明明有数据，导入却读了另一页。
     DATA_SHEET_WORDS = ("数据", "明细", "记录", "明细表", "data", "Data", "DATA")
 
     def _looks_like_data_sheet(name: str) -> bool:
@@ -119,13 +110,9 @@ def diagnose(
             )
 
     if sample_rows and fields:
-        # 整表大概有几列：取所有行里「有值的格子数」的最大值。
-        # 用它判断「这一行是不是撑满了整表」。
         typical_width = max(
             [_fills(headers)] + [_fills([str(v) for v in row]) for row in sample_rows]
         )
-        # 第 1 行「没撑满」才值得往后找 —— 撑满了它自己就是表头，
-        # 往后找只会把数据行当成表头，那是误报。
         if _fills(headers) < max(2, typical_width - 1):
             for offset, row in enumerate(sample_rows[:5], start=2):
                 cells = [str(v) for v in row]
@@ -146,7 +133,6 @@ def diagnose(
                     )
                     break
 
-    # ---- 5. 表头里有空格子 ----
     blank = [i for i, h in enumerate(headers) if not str(h).strip()]
     if blank:
         problems.append(
@@ -158,11 +144,6 @@ def diagnose(
             }
         )
 
-    # ---- 6. 缺必填字段 ----
-    #
-    # 这条和 `header_map.suggest` 的 `missingRequired` 是一回事，但那边是
-    # 「映射对不对」，这边是「文件本身有没有」。两处都说一遍是有意的：
-    # 一个在映射表里标红，一个在最上面用一句话说清「这个文件导不了」。
     if required:
         from terminator.api.header_map import suggest
 
@@ -173,9 +154,6 @@ def diagnose(
                 {
                     "kind": "missing_required",
                     "severity": "blocking",
-                    # 措辞要和映射表下面那条区分开：那条说「你还差几个」，
-                    # 会随用户的操作实时变；这条说「文件里没有这几列」，
-                    # 是文件本身的属性。两处都写「缺必填字段」会被当成同一件事。
                     "message": f"这个文件里没有对应字段的列：{'、'.join(missing)}",
                     "fix": "在下面的映射表里把列指过去；文件里真的没有的话，补上这一列再导",
                 }

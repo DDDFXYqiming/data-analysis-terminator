@@ -1,6 +1,3 @@
-"""#59 / #205：选择示例不触发真实计算，显式取数不受预览来源限制。"""
-
-
 from __future__ import annotations
 
 from pathlib import Path

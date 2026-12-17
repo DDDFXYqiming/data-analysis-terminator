@@ -2,14 +2,13 @@ from __future__ import annotations
 
 from typing import Any
 
-#: 一列的匹配状态。
-MATCH_EXACT = "exact"  # 源表头就是目标字段名
-MATCH_ALIAS = "alias"  # 通过方案配的别名对上
-MATCH_NORMALIZED = "normalized"  # 去空白/下划线/大小写之后同名
-MATCH_MANUAL = "manual"  # 用户手动指定的
-MATCH_UNMATCHED = "unmatched"  # 没对上，需要人指
-MATCH_AMBIGUOUS = "ambiguous"  # 有多个候选，需要人选
-MATCH_IGNORED = "ignored"  # 用户明确忽略这一列
+MATCH_EXACT = "exact"
+MATCH_ALIAS = "alias"
+MATCH_NORMALIZED = "normalized"
+MATCH_MANUAL = "manual"
+MATCH_UNMATCHED = "unmatched"
+MATCH_AMBIGUOUS = "ambiguous"
+MATCH_IGNORED = "ignored"
 
 
 def normalize(name: str) -> str:
@@ -58,11 +57,6 @@ def guess_type(values: list[str]) -> str:
 
 
 def _field_list(data: dict[str, Any]) -> list[str]:
-    """方案里定义了哪些字段。以 `field_types` 为准。
-
-    不以 `required_fields` 为准 —— 那个只说明「导入时必须有」，不是全集
-    （`mock_library` 就是 6 个类型、4 个必填）。
-    """
     return [str(k) for k in (data.get("field_types") or {})]
 
 
@@ -109,22 +103,19 @@ def suggest(
         normalized_aliases.setdefault(normalize(alias), []).extend(targets)
 
     rows: list[dict[str, Any]] = []
-    claimed: dict[str, list[str]] = {}  # 目标字段 -> [源表头]
+    claimed: dict[str, list[str]] = {}
 
     for source in headers:
         text = str(source)
         candidates: list[str] = []
         status = MATCH_UNMATCHED
 
-        # 1. 精确同名
         if text in fields:
             candidates = [text]
             status = MATCH_EXACT
-        # 2. 显式别名
         elif text in aliases:
             candidates = list(dict.fromkeys(aliases[text]))
             status = MATCH_ALIAS if len(candidates) == 1 else MATCH_AMBIGUOUS
-        # 3. 规范化后同名（先比字段名，再比别名）
         else:
             norm = normalize(text)
             if norm in normalized_fields:
@@ -150,12 +141,10 @@ def suggest(
                 "candidates": candidates,
                 "required": bool(target and target in required),
                 "samples": samples,
-                # 只是提示，不参与匹配 —— 别让这个字段影响 target。
                 "sampleType": guess_type(samples),
             }
         )
 
-    # 一个目标字段被两个源列认领 —— 文件里有重复列，必须问人。
     for target, sources in claimed.items():
         if len(sources) > 1:
             for row in rows:
@@ -190,20 +179,13 @@ def apply(resolution: dict[str, str], headers: list[str], data: dict[str, Any]) 
             continue
         wanted = str(target or "").strip()
         if not wanted:
-            # 用户说这一列不要。**记下来，不静默丢** —— 调用方要能区分
-            # 「用户明确忽略」和「没人管这一列」，前者可以放心导，后者可能
-            # 意味着界面上漏了一行。
             ignored.append(str(source))
-            # 这一列不参与本次导入：临时别名表里也不该留着它，否则
-            # `load_excel_files` 还是会把这一列读进来。
             base.pop(str(source), None)
             continue
         if wanted not in fields:
             raise ValueError(f"「{source}」映射到了不存在的字段「{wanted}」")
         base[str(source)] = wanted
 
-    # 同一列被指给两个字段时，后一个会覆盖前一个 —— Python dict 就是这样。
-    # 但「两个不同的源列指向同一个字段」是内容冲突，这里不静默接受。
     seen: dict[str, str] = {}
     for source, target in base.items():
         if source not in {str(h) for h in headers}:

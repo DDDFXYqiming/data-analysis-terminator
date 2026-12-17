@@ -1,11 +1,5 @@
 import type { BlockData, Section } from "./types";
 
-/**
- * 从当前档案的真实输出里挑一张「输出示意」。
- *
- * 不编示例：只在档案里已经有这个模块的非降级输出时，才拿它的头几行做示意。
- * 优先用真实数据，没有真实数据再看示例块（并标明「示例数据」）。
- */
 export type SampleRow = { label: string; value: string; weight: number };
 
 export type OutputSample =
@@ -88,7 +82,6 @@ function fromBlock(data: BlockData, from: string, example: boolean): OutputSampl
   return textFrom(data, from, example) ?? rankedFrom(data, from, example) ?? scalarFrom(data, from, example);
 }
 
-/** 在档案的已渲染块里找属于 `moduleName` 的输出；没有就返回 null。 */
 export function outputSample(
   moduleName: string,
   sections: Section[],

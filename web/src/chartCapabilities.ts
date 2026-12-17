@@ -85,7 +85,6 @@ export function chartAvailability(block: Block): ShapeAvailability {
     donut: { enabled: basic, reason: basic ? "" : basicReason },
     area: { enabled: basic, reason: basic ? "" : basicReason },
     stack: { enabled: !stackReason, reason: stackReason },
-    // Allow selecting this shape before choosing the series in its inspector.
     stack_pct: { enabled: basic, reason: basic ? "" : basicReason },
     scatter: { enabled: fields.filter(f => f.numeric).length >= 2,
       reason: fields.filter(f => f.numeric).length >= 2 ? "" : "需要两列同一行的数值" },

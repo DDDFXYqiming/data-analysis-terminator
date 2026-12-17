@@ -11,7 +11,6 @@ import { Dropdown, type MenuProps } from "antd";
 import { startCanvasDrag } from "./canvasDrag";
 import { CSS } from "@dnd-kit/utilities";
 
-// 指针移到别章时取消落点。键盘没有指针坐标，按同列表的元素中心定位。
 const collision: CollisionDetection = (args) =>
   args.pointerCoordinates ? pointerWithin(args) : closestCenter(args);
 
@@ -98,7 +97,6 @@ interface RowProps {
 export function SortableRow({ id, className, onClick, zoom = 1, kind, label, children }: RowProps) {
   const row = useSortable({ id });
   const { transform, transition, isDragging, isOver } = row;
-  // dnd-kit 测量的是视口像素。画布使用 CSS zoom，位移换回纸面坐标。
   const { activatorEvent } = useDndContext();
   const preview = kind && activatorEvent instanceof PointerEvent;
   const translation = preview ? null : transform && { ...transform, x: 0, y: transform.y / zoom };
