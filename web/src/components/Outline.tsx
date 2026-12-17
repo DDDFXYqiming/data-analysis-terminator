@@ -10,7 +10,6 @@ import {
   DownOutlined,
   EditOutlined,
   MoreOutlined,
-  SettingOutlined,
 } from "@ant-design/icons";
 import { SortHandle, SortableList, SortableRow } from "./SortableList";
 import type { Chapter, Section } from "../types";
@@ -95,10 +94,7 @@ export default function Outline(props: Props) {
         editing={editing} counts={counts} events={events} />
       <div className="outline-footer">
         <button type="button" className="outline-settings" onClick={onOpenHistory}>报告档案</button>
-        <button type="button" className="outline-settings" onClick={onOpenSettings} aria-label="系统配置">
-          <SettingOutlined />
-          <span>系统配置</span>
-        </button>
+        <button type="button" className="outline-settings" onClick={onOpenSettings}>系统配置</button>
         {manual && editorTab === "body" && outputSettings}
       </div>
     </div>

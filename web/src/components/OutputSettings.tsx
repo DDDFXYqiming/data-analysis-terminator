@@ -11,7 +11,7 @@ import {
   Tabs,
   message,
 } from "antd";
-import { DeleteOutlined, PlusOutlined, SettingOutlined } from "@ant-design/icons";
+import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
 import { fetchProfile, saveProfile } from "../api";
 import { HintIcon } from "./HintIcon";
 import "./OutputSettings.css";
@@ -336,15 +336,9 @@ export default function OutputSettings({
   };
   return (
     <>
-      <Button
-        className="output-trigger"
-        size="small"
-        disabled={disabled || !profile}
-        icon={<SettingOutlined />}
-        onClick={show}
-      >
+      <button type="button" className="outline-settings output-trigger" disabled={disabled || !profile} onClick={show}>
         正文输出设置
-      </Button>
+      </button>
       <Modal
         title="正文输出设置"
         open={open}

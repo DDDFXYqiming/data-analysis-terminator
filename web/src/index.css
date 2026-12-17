@@ -625,14 +625,15 @@ textarea,
   align-items: center;
   flex-wrap: wrap;
   flex-shrink: 0;
+  gap: 2px;
   border-top: 1px solid var(--hairline);
-  padding: 8px;
+  padding: 8px 3px;
 }
 .outline-settings {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
+  flex: 1 0 auto;
+  min-height: 30px;
+  white-space: nowrap;
+  padding: 6px 2px;
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -641,7 +642,11 @@ textarea,
   font-size: 12px;
   cursor: pointer;
 }
-.outline-settings:hover {
+.outline-settings:disabled {
+  opacity: .5;
+  cursor: default;
+}
+.outline-settings:hover:not(:disabled) {
   background: var(--surface-sunken);
   color: var(--ink-primary);
 }
@@ -2388,6 +2393,7 @@ textarea,
 
 .outline-blocks {
   flex-shrink: 0;
+  white-space: nowrap;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   color: var(--ink-secondary);
