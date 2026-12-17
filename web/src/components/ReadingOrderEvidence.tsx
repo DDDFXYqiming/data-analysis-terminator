@@ -1,10 +1,12 @@
 import {createContext, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode} from "react";
+import {orderBindingLabel, orderNumberAmount, type OrderBindingField, type OrderNumberSpan, type StoredOrderNumberBinding} from "../archiveOrderBinding";
 import {Alert, Button, Descriptions, Drawer, Input, Pagination, Select, Space, Spin, Table} from "antd";
 import "./ReadingOrderEvidence.css";
 
 export type OrderAnchor = {
   label?: string; month?: string; storeLabel?: string; store?: string;
-  expected?: {field: "rate"|"valid"|"complaints"; value: number};
+  expected?: {field: OrderBindingField; value: number; datasetVersion?: number; valid?: number; complaints?: number};
+  choose?: {span:OrderNumberSpan;field:OrderBindingField;onPick:(binding:StoredOrderNumberBinding)=>void};
 };
 export type EvidenceFocus = {draft:string; basis:string; month:string; store:string; label:string};
 export type EvidenceSession = {draft:string; profile:string; datasetVersion:number};
@@ -149,6 +151,8 @@ export default function ReadingOrderEvidence({session,target,close,ask}:{
       const initial=await evidenceFetch<View>(baseline,controller.signal);
       if(initial.profile!==profile || initial.dataset_version!==datasetVersion)
         throw new Error("画布与依据使用的数据版本不同，请重新取数再核对");
+      if(!choice && target.expected?.datasetVersion !== undefined && target.expected.datasetVersion !== initial.dataset_version)
+        throw new Error("这个门店数字绑定的是旧数据版，请回模板重新核对");
       if(run===generation.current&&!controller.signal.aborted)
         setNavigation({current_month:initial.current_month,choices:initial.choices});
       const fromTable=target.storeLabel && initial.choices.find(x=>x.month===initial.current_month&&x.label===target.storeLabel);
@@ -157,10 +161,12 @@ export default function ReadingOrderEvidence({session,target,close,ask}:{
       const value=selected.month===initial.current_month && !selected.store ? initial
         : await evidenceFetch<View>(baseline+"&"+new URLSearchParams({month:selected.month,store:selected.store}),controller.signal);
       if(value.profile!==profile || value.basis!==delivery.basis)throw new Error("报告引用已变，请重新核对");
-      if(!choice&&target.expected&&value.point){
-        const {field,value:shown}=target.expected;
-        const actual=field==="rate"?Number(value.rate):value.point[field];
-        if(!Number.isFinite(shown)||shown!==actual)throw new Error("选中的数字与该范围的真实依据不一致，未自动替换");
+      if(!choice&&target.expected){
+        const {field,value:shown,valid,complaints}=target.expected;
+        const actual=value.point&&(field==="rate"?(value.rate===""?null:Number(value.rate)):value.point[field]);
+        if(!Number.isFinite(shown)||shown!==actual||(valid!==undefined&&valid!==value.point?.valid)
+          ||(complaints!==undefined&&complaints!==value.point?.complaints))
+          throw new Error("选中的数字与该范围的真实依据不一致，未自动替换；请回模板重新核对");
       }
       if(run===generation.current&&!controller.signal.aborted)setView(value);
     };
@@ -171,6 +177,12 @@ export default function ReadingOrderEvidence({session,target,close,ask}:{
     return ()=>controller.abort();
   },[draft,profile,datasetVersion,target,choice,retry]);
   const point=view?.point;
+  const choose=target.choose;
+  const choosingAmount=choose ? orderNumberAmount(choose.span.text,choose.field) : null;
+  const pointAmount=point&&choose&&view
+    ? choose.field==="rate"?(point.valid>0&&view.rate!==""?Number(view.rate):null):point[choose.field]
+    : null;
+  const canChoose=!!(view && point?.store && choosingAmount!==null && choosingAmount===pointAmount);
   const select=(value:Choice)=>{
     ++generation.current;
     setView(undefined);setError("");setDetails(false);setChoice(value);
@@ -204,11 +216,20 @@ export default function ReadingOrderEvidence({session,target,close,ask}:{
           ...(point.duplicate_rows?[{key:"duplicate",label:"重复记录合并",children:number(point.duplicate_rows)+" 行"}]:[]),
         ]}/>
         <p>按订单号去重，重复投诉只计一次；取消订单不进入分子或分母。</p>
-        <Space wrap>
+        {choose ? <div aria-label="确认模板数字引用">
+          <p>将“{choose.span.text}”绑定为{orderBindingLabel[choose.field]}；只绑定确认的门店和期次，不改文字。</p>
+          {!canChoose&&<p role="status">{point.store?"数字与该门店的已核计算不一致":"先选择一个已核门店，不用全区代替"}</p>}
+          <Button disabled={!canChoose} onClick={()=>{
+            if(!canChoose)return;
+            choose.onPick({...choose.span,field:choose.field,store:point.store,month:point.month,
+              datasetVersion:view.dataset_version,valid:point.valid,complaints:point.complaints});
+            close();
+          }}>选为模板数字依据</Button>
+        </div> : <Space wrap>
           {view.details==="available"?<Button ref={backFromDetail} onClick={()=>setDetails(true)}>查看订单明细</Button>
             : <span role="status">{view.details==="historical_unavailable"?"历史明细不可用；如需查单，请恢复对应版台账":"无权查看订单；可联系数据负责人"}</span>}
           {ask&&point.valid>0&&<Button onClick={()=>ask({draft,basis:view.basis,month:point.month,store:point.store,label:point.month+" · "+point.label})}>在 AI 对话中追问</Button>}
-        </Space>
+        </Space>}
       </>}
     </>}
   </Drawer>;

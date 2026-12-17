@@ -891,7 +891,7 @@ function App() {
         if(!draft){message.info("这份报告没有绑定已核归档依据");return;}
         evidenceOrigin.current=origin;
         const value={session:{draft,profile:requested,datasetVersion:evidenceVersion},target};
-        previousEvidence.current=value;
+        if(!target.choose)previousEvidence.current=value;
         setReadingEvidence(value);
       }).catch(error=>{if(!controller.signal.aborted)message.info(humanError(error));});
     } : null;
@@ -2118,6 +2118,7 @@ function App() {
               blockIndex={selected ? selected.idx + 1 : 1}
               blockTypeName={blockNames[currentBlock?.type ?? ""] || "内容块"}
               metrics={profileMetrics}
+              openBindingEvidence={openOrderEvidence??undefined}
               fieldDefs={fields}
               sectionBlocks={(activeSec ? blocksOf(activeSec.section) : []).map((b) => ({
                 label: [String(b.config?.title ?? ""), blockNames[b.type] || "内容块", b.metric].filter(Boolean).join(" · "),
