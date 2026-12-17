@@ -92,10 +92,17 @@ export default class ReportSheet extends Component<Props, object, Snapshot> {
     if (card?.parentElement === sheet) return card.dataset.sortId;
   }
 
+  private plainPress(event: MouseEvent<HTMLDivElement>) {
+    return event.button === 0 && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
+  }
+
   private noteReadPress = (event: MouseEvent<HTMLDivElement>) => {
-    const pressed = this.editableCard(event);
+    const pressed = this.plainPress(event) ? this.editableCard(event) : undefined;
     if (event.detail === 1) this.readPressCard = pressed;
     else if (this.readPressCard !== pressed) this.readPressCard = undefined;
+    else if (pressed && event.detail === 2 && !event.currentTarget.ownerDocument.getSelection()?.toString().trim()) {
+      event.preventDefault();
+    }
   };
 
   private editBlock = (event: MouseEvent<HTMLDivElement>) => {
@@ -104,7 +111,7 @@ export default class ReportSheet extends Component<Props, object, Snapshot> {
     const pressed = this.readPressCard;
     this.readPressCard = undefined;
     if (!onEditBlock || !pressed || pressed !== this.editableCard(event) || event.defaultPrevented ||
-        event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        !this.plainPress(event)) return;
     if (event.currentTarget.ownerDocument.getSelection()?.toString().trim()) return;
     const index = blocks.findIndex(block => blockId(block) === pressed);
     if (index >= 0) onEditBlock(index);

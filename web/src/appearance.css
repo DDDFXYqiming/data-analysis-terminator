@@ -42,7 +42,7 @@
   font-weight: 600;
   box-shadow: 0 2px 8px rgb(28 52 70 / 10%);
 }
-.skin-options button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+:root[data-focus-modality="keyboard"] .skin-options button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .glass-fallback { display: block; margin-top: 9px; }
 @media (max-width: 520px) {
   .skin-options { width: 100%; }
@@ -294,6 +294,6 @@
   font-family: inherit;
 }
 .app-shell .chapter-disclosure:hover { background: var(--surface-sunken); }
-.app-shell .chapter-disclosure:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+:root[data-focus-modality="keyboard"] .app-shell .chapter-disclosure:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .app-shell .chapter-disclosure .outline-fold { pointer-events: none; }
 .chapter-disclosure[aria-expanded=false] .anticon { transform: rotate(-90deg); }

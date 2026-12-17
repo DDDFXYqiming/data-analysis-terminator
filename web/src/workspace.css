@@ -410,7 +410,12 @@
   z-index: 1;
 }
 
-:where(.app-shell, .ant-modal, .ant-drawer) :where(div, section, aside, main, nav, article, pre, ul, ol, figure, table, [tabindex]):focus-visible {
+:root[data-focus-modality="pointer"] :where(.app-shell, .ant-modal, .ant-drawer, .ant-dropdown, .ant-popover, .ant-select-dropdown)
+  :focus-visible:not(input, textarea, select, [contenteditable], [role="textbox"]) {
+  outline: none;
+}
+
+:root[data-focus-modality="keyboard"] :where(.app-shell, .ant-modal, .ant-drawer) :where(div, section, aside, main, nav, article, pre, ul, ol, figure, table, [tabindex]):focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: -2px;
 }

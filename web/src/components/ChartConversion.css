@@ -42,4 +42,4 @@
 .shape-options button[aria-pressed=true] { font-weight: 600; }
 .shape-options button:disabled { cursor: not-allowed; color: var(--ink-tertiary); background: transparent; }
 .shape-options small { display: block; font-size: 12px; line-height: 1.45; }
-.shape-options button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+:root[data-focus-modality="keyboard"] .shape-options button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
