@@ -15,7 +15,7 @@ NAME_HINT = "名称只能用小写字母、数字、下划线、连字符，长�
 _FIELD_TYPES = frozenset(FIELD_TYPES) | {"empty"}
 _ROLES = frozenset({"display", "calculate"})
 
-_NO_METRIC_BLOCKS = frozenset({"text", "findings", "catalog", "figure"})
+_NO_METRIC_BLOCKS = frozenset({"text", "scope", "findings", "catalog", "figure"})
 
 _RENDERERS: set[str] | None = None
 

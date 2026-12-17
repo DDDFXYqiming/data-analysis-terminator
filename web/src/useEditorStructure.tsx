@@ -1689,9 +1689,15 @@ export function useEditorStructure(
     receipts: draftOps.receipts.filter(r => r.source === "ai" && r.status === "已应用"),
   } : undefined, [dirty, localBlocks, localStructure, draftOps.receipts]);
   const recoverBody = (value: NonNullable<typeof bodyDraft>) => {
-    const originals = previewRef.current?.chapters.flatMap(ch => ch.sections).flatMap(section => section.blocks) ?? [];
-    const blocks = Object.fromEntries(Object.entries(value.blocks).map(([id, items]) => [id, items.map(item => {
-      const source = originals.find(b => b.metric && b.metric === item.metric);
+    const sections = previewRef.current?.chapters.flatMap(ch => ch.sections) ?? [];
+    const originals = sections.flatMap(section => section.blocks);
+    const blocks = Object.fromEntries(Object.entries(value.blocks).map(([id, items]) => [id, items.map((item, index) => {
+      const local = sections.find(section => section.id === id)?.blocks ?? [];
+      const same = (b: Block) => b.type === item.type && b.metric === item.metric;
+      const source = item.type === "scope" || item.type === "enum"
+        ? local.find(b => same(b) && b.config.text === item.config.text && b.config.template === item.config.template)
+          ?? (local[index] && same(local[index]) ? local[index] : undefined)
+        : originals.find(b => b.metric && b.metric === item.metric);
       return source ? { ...item, data: source.data, sample: source.sample } : item;
     })]));
     restore({ ...value, blocks });

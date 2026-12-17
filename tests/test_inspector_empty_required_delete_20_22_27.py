@@ -42,7 +42,7 @@ def test_list_item_labels_are_human_readable() -> None:
 
 def test_metric_field_has_required_marker() -> None:
     src = _read(INSPECTOR)
-    assert 'required={block.type !== "text" && block.type !== "catalog"}' in src
+    assert 'required={!optionalMetric}' in src
     assert 'className="ins-required"' in src
     assert 'title="必填"' in src
 
@@ -58,7 +58,8 @@ def test_empty_metric_block_shows_message_on_canvas() -> None:
     assert "METRIC_OPTIONAL_TYPES" in src
     assert "这个块还没有绑定指标。" in src
     assert "block-empty-metric" in src
-    assert '"text", "catalog"' in src
+    assert "METRIC_OPTIONAL_TYPES.has(block.type)" in src
+    assert "METRIC_OPTIONAL_TYPES.has(block.type)" in _read(INSPECTOR)
 
 
 def test_delete_button_is_no_longer_in_the_header() -> None:

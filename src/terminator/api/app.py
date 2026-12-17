@@ -2727,6 +2727,17 @@ def create_app() -> FastAPI:
                 "config": {k: v for k, v in block.items() if k not in ("metric",)},
                 "data": data,
             }
+            if btype == "enum":
+                from terminator.render.table_section import _enum
+
+                entry["data"] = {**(data or {}), "_enumText": _enum(data or {}, block)[0]}
+            if btype == "scope":
+                from terminator.render.table_section import scope_preview
+
+                resolved = scope_preview(block, data or {}, metric_results, templates)
+                entry["data"] = {**(data or {}), "_scopePreview": resolved}
+                if structure_only and not preview_reused and not strict and resolved["values"]:
+                    entry["sample"] = True
             if btype == "table" and is_local and not is_mock and (not structure_only or preview_reused) and isinstance(data, dict):
                 option = details.describe(target, cfg, block, data, source_revision)
                 if option:

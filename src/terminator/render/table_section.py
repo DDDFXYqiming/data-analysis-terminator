@@ -870,7 +870,22 @@ _DATA_BLOCKS = {
     "filters": _filters,
     "fields": _fields,
 }
-TABLE_BLOCK_TYPES = frozenset(_DATA_BLOCKS) | {"text", "summary", "template", "catalog", "findings", "chart", "row", "kpi"}
+TABLE_BLOCK_TYPES = frozenset(_DATA_BLOCKS) | {"scope", "text", "summary", "template", "catalog", "findings", "chart", "row", "kpi"}
+
+
+def scope_template(block: dict, data: dict) -> str:
+    for value in (block.get("text"), data.get("scope"), data.get("text"), block.get("empty_text")):
+        if isinstance(value, str) and value.strip():
+            return value
+    return "本节暂无口径说明。"
+
+
+def scope_preview(block: dict, data: dict, results: dict, config: dict) -> dict:
+    text = scope_template(block, data)
+    report = {"metric_results": results}
+    values = {key: _scope_text(key, report, data, config)
+              for key in dict.fromkeys(match.group(0) for match in _TEMPLATE_RE.finditer(text))}
+    return {"text": text, "values": values}
 
 
 def _render_block_lines(
@@ -890,9 +905,9 @@ def _render_block_lines(
     block_start = len(lines)
     if numbering is not None:
         block = {**block, "_numbering": numbering}
-    if kind == "text":
-        body = str(block.get("text", ""))
+    if kind in ("text", "scope"):
         body_data = _find_metric_result(report_data, str(block.get("metric", "")))
+        body = scope_template(block, body_data) if kind == "scope" else str(block.get("text", ""))
         body = _apply_refs(_scope_text(body, report_data, body_data, profile_config), numbering)
         lines.extend([body, ""])
         return
