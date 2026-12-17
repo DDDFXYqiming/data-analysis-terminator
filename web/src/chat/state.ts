@@ -2,12 +2,15 @@ import type { ChatMessage } from "./types";
 import { finalNotices, type ChatNotice } from "./notices.ts";
 
 export type ReplyDetails = Pick<ChatMessage,
-  "model" | "thinkingLevel" | "modelFallback" | "requestedModel" | "restarted" | "notices"
+  "model" | "thinkingLevel" | "modelFallback" | "requestedModel" | "restarted" | "restoredTurns" | "notices"
 >;
 
 export function replyDetails(source: ReplyDetails, progress?: ChatNotice[]): ReplyDetails {
-  const { model, thinkingLevel, modelFallback, requestedModel, restarted, notices } = source;
-  return { model, thinkingLevel, modelFallback, requestedModel, restarted, notices: notices ?? finalNotices(progress) };
+  const { model, thinkingLevel, modelFallback, requestedModel, restarted, restoredTurns, notices } = source;
+  return {
+    model, thinkingLevel, modelFallback, requestedModel, restarted,
+    ...(restoredTurns ? { restoredTurns } : {}), notices: notices ?? finalNotices(progress),
+  };
 }
 
 export type ChatStep = NonNullable<ChatMessage["steps"]>[number];

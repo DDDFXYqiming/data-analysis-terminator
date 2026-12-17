@@ -1,6 +1,6 @@
 import { aggregateCoverage } from "../aggregateCoverage";
 import { rowChildrenOf, rowRatios } from "../blockRows";
-import { memo, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { Fragment, memo, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import ReactEChartsCore from "echarts-for-react/lib/core";
 import * as echarts from "echarts/core";
 import { BarChart, BoxplotChart, CustomChart, HeatmapChart, LineChart, PieChart, ScatterChart, SunburstChart, TreemapChart } from "echarts/charts";
@@ -10,6 +10,7 @@ import { chartAvailability, chartShapeOf } from "../chartCapabilities";
 import { longSeries } from "../longSeries";
 import { chartCell, chartNumber, chartRowOptions, chartRows, chartRowsKey } from "../chartData";
 import { reducedMotion, panelTime } from "../motion";
+import { DetailPanel, detailSource } from "./TableDetails";
 import { TableHeaders } from "./TableHeaders";
 import { tableView } from "../tableViews";
 import { tableData } from "../tableData";
@@ -345,6 +346,11 @@ function TableSpark({ points, latest, title }: { points: SparkPoint[]; latest: s
 function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record<string, string> }) {
   const cfg = block.config as any;
   const table = tableData(block);
+  const [expanded, setExpanded] = useState<{ticket:string; index:number}>();
+  const source = detailSource(block);
+  const requested = Array.isArray(cfg.detail_fields) && cfg.detail_fields.length > 0 && !cfg.table_view?.mode;
+  const ticket = requested && JSON.stringify(cfg.detail_fields)===JSON.stringify(source?.selected) ? source?.ticket : undefined;
+  const indexes = new Map(ticket ? table.originalRows.map((row,i)=>[row,i] as const) : []);
   let presentation;
   try {
     presentation = tableView(block.data, cfg, table.originalRows, table.filteredRows);
@@ -415,7 +421,7 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
       )}
       <div className="block-scroll">
       <table className="block-table" data-width={columns.length >= 6 ? "wide" : "compact"}>
-        <TableHeaders columns={columns}/>
+        <TableHeaders columns={ticket ? [...columns,{key:"",label:"核对"}] : columns}/>
         <tbody>
           {!rows.length && (
             <tr><td colSpan={columns.length || 1}>{block.metric && block.data == null ? "尚未取数" :
@@ -423,8 +429,11 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
               cfg.empty_text ?? (cfg.rows && block.data && !(cfg.rows in block.data) ?
                 `未返回「${cfg.rows}」数据，请核对数据行映射。` : "当前范围没有符合条件的记录。")}</td></tr>
           )}
-          {rows.map((row, ri) => (
-            <tr key={ri} className={presentation?.summary?.has(ri) ? "table-summary" : undefined}>
+          {rows.map((row, ri) => {
+            const index = indexes.get(row);
+            const open = ticket && index !== undefined && expanded?.ticket === ticket && expanded.index === index;
+            return <Fragment key={ri}>
+            <tr className={presentation?.summary?.has(ri) ? "table-summary" : undefined}>
               {columns.map((c, ci) => {
                 if (coveredRows[ci]?.has(ri)) return null;
                 const mergeSpan = spanOf(ci, ri);
@@ -467,11 +476,21 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
                   </div>
                 </td>;
               })}
+              {ticket && <td><button className="detail-link" disabled={index===undefined} aria-expanded={!!open}
+                aria-label={`${open?"收起":"查看"}第${ri+1}行明细`}
+                onClick={e=>{e.stopPropagation();setExpanded(open || index===undefined ? undefined : {ticket,index});}}>
+                {open?"收起":"明细"}</button></td>}
             </tr>
-          ))}
+            {open && <tr><td colSpan={columns.length+1}>
+              <DetailPanel key={ticket+index} ticket={ticket} index={index} close={()=>setExpanded(undefined)}/>
+            </td></tr>}
+            </Fragment>;
+          })}
         </tbody>
       </table>
       </div>
+      {requested && !ticket && <p className="table-notes">{!source && block.data?.engine==="duckdb"
+        ? "未获明细权限或当前来源不支持下钻。" : "未加载明细。请保存配置后重新取数。"}</p>}
       {autoBars && <p className="table-notes">数据条自动范围按本表当前显示的数值行计算（含显示的小计）。</p>}
       {legends.length > 0 && <div className="table-notes" role="note">{legends}</div>}
       {trendLegend.length > 0 && <div className="table-notes" role="note">{trendLegend}</div>}

@@ -11,6 +11,8 @@ export interface RunConfirmProps {
   checkError: string;
   onRetry: () => void;
   metrics: MetricCheck | null;
+  useSaved: boolean;
+  onUseSaved: (use: boolean) => void;
   changed: string[];
   blockedReason: string;
   /** 正在提交（防重复点击） */
@@ -30,8 +32,30 @@ function pick(data: Record<string, unknown> | null | undefined, key: string): st
   return String(value);
 }
 
+function duration(seconds: number): string {
+  if (seconds < 60) return `${seconds} 秒`;
+  const minutes = Math.floor(seconds / 60);
+  const remainder = seconds % 60;
+  return remainder ? `${minutes} 分 ${remainder} 秒` : `${minutes} 分钟`;
+}
+
+function timingLabel(stats: SourceCheck): string {
+  if (stats.estimatedSeconds == null) return "暂无同方案的成功记录";
+  const samples = stats.timingSamples ?? 0;
+  const bounds = stats.timingRangeSeconds;
+  if (samples > 1 && bounds && bounds[0] < bounds[1]) {
+    const [lo, hi] = bounds;
+    const span = hi < 60 ? `${lo}–${hi} 秒`
+      : lo >= 60 && lo % 60 === 0 && hi % 60 === 0 ? `${lo / 60}–${hi / 60} 分钟`
+      : `${duration(lo)}–${duration(hi)}`;
+    return `约 ${span}（最近 ${samples} 次实测范围）`;
+  }
+  return `约 ${duration(stats.estimatedSeconds)}${samples === 1 ? "（参考最近 1 次成功运行）"
+    : samples ? `（最近 ${samples} 次的中位数）` : ""}`;
+}
+
 export default function RunConfirmModal({
-  open, profile, detail, source, metrics, changed, blockedReason, submitting, onCancel, onConfirm, checkError, onRetry,
+  open, profile, detail, source, metrics, changed, useSaved, onUseSaved, blockedReason, submitting, onCancel, onConfirm, checkError, onRetry,
   onOpenOutputSettings, onOpenBatch,
 }: RunConfirmProps) {
   const data = useMemo(() => {
@@ -102,7 +126,7 @@ export default function RunConfirmModal({
         <Button key="cancel" onClick={onCancel} disabled={submitting}>取消</Button>,
         <Button key="run" type="primary" loading={submitting} disabled={blocked}
           onClick={() => { if (!blocked) onConfirm(); }}>
-          {changed.length ? "先保存并重新核对" : "确认运行"}
+          {useSaved ? "使用已保存版本生成" : changed.length ? "先保存并重新核对" : "确认运行"}
         </Button>,
       ]}
     >
@@ -124,13 +148,14 @@ export default function RunConfirmModal({
               {source?.dataset && " · 各指标再按筛选条件计算"}
             </dd>
             <dt>预估耗时</dt>
-            <dd>{stats.estimatedSeconds == null ? "暂无同方案的成功记录" :
-              `约 ${stats.estimatedSeconds} 秒（参考最近 ${stats.timingSamples} 次成功运行的中位数）`}</dd>
+            <dd>{timingLabel(stats)}</dd>
           </>}
           {stats && !!stats.llmMetrics.length && <><dt>模型调用</dt>
             <dd>涉及 {stats.llmMetrics.length} 个指标{stats.llmModel ? ` · ${stats.llmModel}` : ""}</dd></>}
         </dl>
-        {!!changed.length && <Alert type="warning" showIcon
+        {!!changed.length && <label className="draft-run"><input type="checkbox" checked={useSaved}
+          onChange={event => onUseSaved(event.target.checked)} /> 使用已保存版本生成，保留当前草稿</label>}
+        {!!changed.length && !useSaved && <Alert type="warning" showIcon
           title={`将先保存${changed.join("、")}`}
           description="全部保存成功后再核对实际配置，确认后才生成报告。中途失败时保留已保存的部分，其他改动可继续编辑。" />}
         {loaded && !outputs.length && <div className="run-confirm-unknown">

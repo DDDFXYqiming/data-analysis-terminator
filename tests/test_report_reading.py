@@ -359,3 +359,122 @@ def test_trend_table_never_invents_missing_month_or_extrapolates(api):
         api.put(path, json={"revision": result["revision"], "choice": "series"}).json()["decision"]
         == "series"
     )
+
+
+def test_profile_handoff_is_idempotent_and_separates_static_from_live(tmp_path):
+    from terminator.api.app import ProfileCreateRequest, _new_profile_parts
+    from terminator.config.profile import read_profile
+    from terminator.data import dataset
+
+    profile_root = tmp_path / "profiles"
+    app = FastAPI()
+    app.include_router(
+        review_router(
+            tmp_path / "drafts",
+            profile_root,
+            lambda plan, name: _new_profile_parts(ProfileCreateRequest.model_validate(plan), name),
+        )
+    )
+    with TestClient(app) as local_api:
+        path = "/api/report-reviews"
+        raw = "# 2026-06\n\n投诉率 50.00%\n\n保留经营原话".encode()
+        key = local_api.post(path, files={"report": ("June.md", raw)}).json()["id"]
+        base = f"{path}/{key}"
+        assert local_api.put(base + "/periods", json={"month": "2026-06", "key": key}).is_success
+        data = b"order_id,order_date,status,complaint\n1,2026-06-01,ok,yes\n2,2026-06-01,ok,no\n"
+        assert local_api.post(
+            base + "/materials", files={"material": ("x.csv", data)}, data={"month": "2026-06"}
+        ).is_success
+        fields = {
+            "revision": 2,
+            "order": "order_id",
+            "status": "status",
+            "complaint": "complaint",
+            "cancelled": "cancelled",
+            "flagged": "yes",
+        }
+        assert local_api.post(base + "/trial", json=fields).is_success
+        assert local_api.put(base + "/trial", json={"revision": 3, "model": "orders"}).is_success
+        assert local_api.put(base + "/decisions/2", json={"revision": 4, "status": "confirmed"}).is_success
+        args = {
+            "revision": 5,
+            "title": "History",
+            "date_field": "order_date",
+            "month": "2026-06",
+            "keep_static": False,
+        }
+        assert local_api.post(base + "/handoff", json=args).status_code == 422 and not profile_root.exists()
+        result = local_api.post(base + "/handoff", json={**args, "keep_static": True}).json()
+        target = profile_root / result["profile"]
+        profile = read_profile(str(target))
+        assert dataset.versions(target, profile["data"])[0].rows == 2
+        assert profile["metrics"]["metrics"][0]["module"] == "object_conversion"
+        assert profile["report"]["outputs"]["docx"]
+        retry = local_api.post(base + "/handoff", json={**args, "keep_static": True}).json()
+        assert (
+            retry["profile"] == result["profile"]
+            and retry["reused"]
+            and len(list(profile_root.iterdir())) == 1
+        )
+        assert local_api.get(base).json()["blocks"][2]["text"] == "保留经营原话"
+
+
+def test_bound_sentence_uses_exact_fragments_and_keeps_other_values_static():
+    from terminator.report_fragments import candidates
+    from terminator.report_profile_handoff import HandoffRequest, profile_plan
+
+    report = "6 月有效订单共 10,000 单，涉及投诉 231 单，投诉率 2.31%；门店 001、试行 30 天，另记 231。"
+    blocks = read_report("june.md", report.encode())
+    fs = candidates(blocks)
+    decision = {f.id: {"confirmed": True, "kind": f.kind} for f in fs}
+    config = dict(revision=0, title="Bound", month="2026-06", date_field="日期")
+    mapping = {f.id: k for f, k in zip(fs[:4], ("period", "valid", "complaints", "rate"), strict=True)}
+    fields = {"order": "订单号", "status": "状态", "complaint": "投诉", "cancelled": "取消", "flagged": "是"}
+    args = HandoffRequest(**config, bindings=mapping)
+    plan = profile_plan(args, fields, blocks, [0], "history_case", decision)
+    last = plan["sections"]["live_stats"]["blocks"][-1]
+    assert last["metric"] == "history_order_conversion"
+    assert (
+        last["text"]
+        == "{monthLabelSpaced}有效订单共 {baseObjects} 单，涉及投诉 {convertedObjects} 单，投诉率 {rate:pct}；门店 001、试行 30 天，另记 231〔历史值，未绑定〕。"
+    )
+    fixed = HandoffRequest(**config, bindings={fs[4].id: "valid"})
+    with pytest.raises(ValueError, match="片段未确认"):
+        profile_plan(fixed, fields, blocks, [0], "history_case", decision)
+    with pytest.raises(ValueError, match="片段未确认"):
+        profile_plan(args, fields, blocks, [], "history_case", decision)
+
+
+def test_formal_handoff_view_plan_uses_registered_metrics():
+    from terminator.api.app import ProfileCreateRequest, _new_profile_parts
+    from terminator.report_profile_handoff import HandoffRequest, profile_plan
+    from terminator.report_reading import read_report
+
+    fields = {"order": "订单号", "status": "状态", "complaint": "投诉", "cancelled": "取消", "flagged": "是"}
+    mapping = {"store": "门店", "days": "营业天数", "order": "订单号", "status": "状态", "cancelled": "取消"}
+    req = HandoffRequest(
+        revision=0,
+        title="Views",
+        month="2026-06",
+        date_field="订单日期",
+        include_trend=True,
+        include_stores=True,
+    )
+    plan = profile_plan(req, fields, read_report("june.md", b"# June"), [0], "history_views", stores=mapping)
+    parts = _new_profile_parts(ProfileCreateRequest.model_validate(plan), "history_views")
+    assert parts["data"]["field_aliases"]["营业天数"] == "operating_days"
+    by_days = profile_plan(
+        req,
+        fields,
+        read_report("june.md", b"# June"),
+        [0],
+        "history_views",
+        stores={**mapping, "sort": "days"},
+    )
+    ranking = next(item for item in by_days["metrics"] if item["id"] == "history_store_ranking")
+    assert ranking["sort"][0] == {"key": "days_max", "order": "desc"}
+    assert parts["metrics"]["metrics"][0]["conversion_month_field"] == "order_date"
+    blocks = parts["render"]["content_templates"]["sections"]["live_trend"]["blocks"]
+    assert blocks[0]["rows"] == "groupRows"
+    assert blocks[0]["chart_type"] == "line"
+    assert blocks[0]["metric"] == parts["metrics"]["metrics"][0]["id"]

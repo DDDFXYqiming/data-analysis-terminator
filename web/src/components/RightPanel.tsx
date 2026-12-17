@@ -2,7 +2,6 @@ import { ScrollCue } from "./ScrollCue";
 import React from "react";
 import { useFreePanel } from "./useFreePanel";
 import { Button, Dropdown, Modal, Tooltip } from "antd";
-import { HintIcon } from "./HintIcon";
 import { CloseOutlined, SettingOutlined, MoreOutlined, FullscreenOutlined, FullscreenExitOutlined, ClearOutlined, ReloadOutlined } from "@ant-design/icons";
 
 /**
@@ -55,9 +54,6 @@ export function RightPanelEmpty({ onClick }: { onClick: () => void }) {
         <SettingOutlined />
         <span className="ins-empty-text">属性</span>
       </button>
-      <span className="empty-rail-help">
-        <HintIcon text="选中画布中的内容块后，可查看和编辑它的属性" placement="left" />
-      </span>
     </div>
   );
 }

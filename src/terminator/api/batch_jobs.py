@@ -7,18 +7,29 @@ import json
 import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from threading import BoundedSemaphore
+from threading import BoundedSemaphore, Lock
+
+
+_publication = Lock()
 
 
 class Busy(RuntimeError):
     pass
 
 
+def read_batch(path: Path):
+    with _publication:
+        if not path.is_file() or path.resolve() != path.absolute():
+            raise FileNotFoundError(path)
+        contents = path.read_bytes()
+    return json.loads(contents)
+
+
 def dump(path: Path, payload):
     with NamedTemporaryFile(dir=path.parent, prefix=".dat-", delete=False, mode="w",encoding="utf-8") as tmp:
         shadow=Path(tmp.name)
         try:
-            json.dump(payload,tmp,ensure_ascii=False,default=str,separators=(",",":"))
+            tmp.write(json.dumps(payload,ensure_ascii=False,default=str,separators=(",",":")))
             tmp.flush()
             os.fsync(tmp.fileno())
         except BaseException:
@@ -26,7 +37,8 @@ def dump(path: Path, payload):
             shadow.unlink(missing_ok=True)
             raise
     try:
-        os.replace(shadow,path)
+        with _publication:
+            os.replace(shadow,path)
     finally:
         shadow.unlink(missing_ok=True)
 
@@ -67,7 +79,7 @@ def lease(folder: Path):
 class Runner:
     def __init__(self,max_pending=4):
         self.pending=BoundedSemaphore(max_pending)
-        self.executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix="dat-batch")
+        self.executor=ThreadPoolExecutor(max_workers=min(2,max_pending),thread_name_prefix="dat-batch")
 
     def submit_locked(self,lock,work):
         """The caller owns the lock; transfer it to the bounded worker on success."""
@@ -83,8 +95,10 @@ class Runner:
         try:
             work()
         finally:
-            lock.__exit__(None,None,None)
-            self.pending.release()
+            try:
+                lock.__exit__(None,None,None)
+            finally:
+                self.pending.release()
 
 
 def row_status(row):

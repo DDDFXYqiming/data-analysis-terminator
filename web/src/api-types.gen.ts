@@ -22,6 +22,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/report-reviews/{key}/advice/{index}/judgment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Save Judgment */
+        put: operations["save_judgment_api_report_reviews__key__advice__index__judgment_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/report-reviews/{key}/archive-original": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Archive Original */
+        get: operations["archive_original_api_report_reviews__key__archive_original_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/report-reviews/from-archive/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Continue Archive */
+        post: operations["continue_archive_api_report_reviews_from_archive__name__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/report-reviews/{key}/handoff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Inspect Handoff */
+        get: operations["inspect_handoff_api_report_reviews__key__handoff_get"];
+        put?: never;
+        /** Create Handoff */
+        post: operations["create_handoff_api_report_reviews__key__handoff_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/report-reviews/{key}/trend": {
         parameters: {
             query?: never;
@@ -921,6 +990,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/reports/table-details": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Table Details */
+        post: operations["table_details_api_reports_table_details_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/reports/preview": {
         parameters: {
             query?: never;
@@ -1442,6 +1528,166 @@ export interface components {
             /** Identity Fields */
             identity_fields?: string[];
         };
+        /** JudgmentRecord */
+        JudgmentRecord: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "retain" | "reject";
+            /** Note */
+            note: string;
+            /** Candidate */
+            candidate: string;
+            /** Month */
+            month: string;
+            /** Basis */
+            basis: string;
+            /**
+             * Stale
+             * @default false
+             */
+            stale: boolean;
+        };
+        /** JudgmentEvidence */
+        JudgmentEvidence: {
+            /** Month */
+            month: string;
+            /**
+             * Current Rate
+             * @default
+             */
+            current_rate: string;
+            /**
+             * Prior Rate
+             * @default
+             */
+            prior_rate: string;
+            /**
+             * Comparable
+             * @default false
+             */
+            comparable: boolean;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ready" | "pending" | "changed";
+        };
+        /** JudgmentEdit */
+        JudgmentEdit: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "retain" | "reject";
+            /** Note */
+            note: string;
+            /**
+             * Candidate
+             * @default
+             */
+            candidate: string;
+            /** Revision */
+            revision: number;
+        };
+        /** ArchiveBasis */
+        ArchiveBasis: {
+            /** Name */
+            name: string;
+            /** Profile */
+            profile: string;
+            /** Month */
+            month: string;
+            /** Next Month */
+            next_month: string;
+            /** Generated At */
+            generated_at: string;
+        };
+        /** HandoffReview */
+        HandoffReview: {
+            /** Revision */
+            revision: number;
+            /** Ready */
+            ready: boolean;
+            /** Periods */
+            periods: string[];
+            /** Date Fields */
+            date_fields: string[];
+            /** Static Positions */
+            static_positions: string[];
+            /** Pending */
+            pending: number;
+            /**
+             * Stores Ready
+             * @default false
+             */
+            stores_ready: boolean;
+            /**
+             * Trend Ready
+             * @default false
+             */
+            trend_ready: boolean;
+            /**
+             * Judgment Count
+             * @default 0
+             */
+            judgment_count: number;
+            /**
+             * Fragments
+             * @default []
+             */
+            fragments: components["schemas"]["Fragment"][];
+            /**
+             * Profile
+             * @default
+             */
+            profile: string;
+        };
+        /** HandoffRequest */
+        HandoffRequest: {
+            /** Revision */
+            revision: number;
+            /** Title */
+            title: string;
+            /** Month */
+            month: string;
+            /** Date Field */
+            date_field: string;
+            /**
+             * Keep Static
+             * @default false
+             */
+            keep_static: boolean;
+            /**
+             * Include Stores
+             * @default false
+             */
+            include_stores: boolean;
+            /**
+             * Include Trend
+             * @default false
+             */
+            include_trend: boolean;
+            /**
+             * Include Judgments
+             * @default false
+             */
+            include_judgments: boolean;
+            /** Bindings */
+            bindings?: {
+                [key: string]: "valid" | "complaints" | "rate" | "period";
+            };
+        };
+        /** HandoffCreated */
+        HandoffCreated: {
+            /** Profile */
+            profile: string;
+            /** Seed Rows */
+            seed_rows: number;
+            /** Reused */
+            reused: boolean;
+        };
         /** TrendSource */
         TrendSource: {
             /** Index */
@@ -1821,6 +2067,14 @@ export interface components {
             records: {
                 [key: string]: components["schemas"]["AdviceRecord"];
             };
+            evidence?: components["schemas"]["JudgmentEvidence"] | null;
+            /**
+             * Judgments
+             * @default {}
+             */
+            judgments: {
+                [key: string]: components["schemas"]["JudgmentRecord"];
+            };
         };
         /** AdviceRecord */
         AdviceRecord: {
@@ -2058,6 +2312,7 @@ export interface components {
             digest: string;
             /** Created */
             created: string;
+            archive?: components["schemas"]["ArchiveBasis"] | null;
             /** Suggested Months */
             suggested_months: string[];
         };
@@ -2339,7 +2594,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "steer" | "followUp" | "clear";
+            action: "steer" | "followUp" | "clear" | "stop";
             /**
              * Text
              * @default
@@ -2394,9 +2649,11 @@ export interface components {
             conversationId: string;
             /**
              * Text
-             * @description 用户这一句
+             * @description 用户这一句；手动压缩时为空
              */
             text: string;
+            /** Maintenance */
+            maintenance?: "compact" | null;
             /**
              * Profile
              * @description 当前 profile
@@ -2519,6 +2776,23 @@ export interface components {
              * @enum {string}
              */
             mode: "initial" | "append" | "replace";
+        };
+        /** DetailRequest */
+        DetailRequest: {
+            /** Ticket */
+            ticket: string;
+            /** Index */
+            index: number;
+            /**
+             * Verifyonly
+             * @default false
+             */
+            verifyOnly: boolean;
+            /**
+             * Page
+             * @default 1
+             */
+            page: number;
         };
         /** Dimension */
         Dimension: {
@@ -2686,6 +2960,12 @@ export interface components {
             };
             /** Has Manifest */
             has_manifest: boolean;
+            /** Report Month */
+            report_month?: string | null;
+            /** Next Month */
+            next_month?: string | null;
+            /** Continuation File */
+            continuation_file?: string | null;
         };
         /**
          * HistoryFileModel
@@ -3323,6 +3603,7 @@ export interface components {
             digest: string;
             /** Created */
             created: string;
+            archive?: components["schemas"]["ArchiveBasis"] | null;
         };
         /** Receipt */
         Receipt: {
@@ -3453,6 +3734,11 @@ export interface components {
             /** Sourcerevision */
             sourceRevision?: string | null;
             /**
+             * Previewreused
+             * @default false
+             */
+            previewReused: boolean;
+            /**
              * Title
              * @default
              */
@@ -3479,6 +3765,7 @@ export interface components {
             digest: string;
             /** Created */
             created: string;
+            archive?: components["schemas"]["ArchiveBasis"] | null;
             /** Blocks */
             blocks: components["schemas"]["ReadingBlock"][];
             /** Confirmed */
@@ -3704,6 +3991,8 @@ export interface components {
             LLM_REASONING_EFFORT?: string | null;
             /** Llm Timeout Seconds */
             LLM_TIMEOUT_SECONDS?: number | null;
+            /** Llm Context Window */
+            LLM_CONTEXT_WINDOW?: number | null;
             /** Llm Api Key */
             LLM_API_KEY?: string | null;
             /** Es Url */
@@ -3809,6 +4098,11 @@ export interface components {
             matchedRows?: number | null;
             /** Estimatedseconds */
             estimatedSeconds?: number | null;
+            /** Timingrangeseconds */
+            timingRangeSeconds?: [
+                number,
+                number
+            ] | null;
             /** Timingsamples */
             timingSamples?: number;
             /** Requiredfields */
@@ -3907,6 +4201,172 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReadingSummary"][];
+                };
+            };
+        };
+    };
+    save_judgment_api_report_reviews__key__advice__index__judgment_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+                index: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JudgmentEdit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdviceReview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    archive_original_api_report_reviews__key__archive_original_get: {
+        parameters: {
+            query?: {
+                download?: boolean;
+            };
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    continue_archive_api_report_reviews_from_archive__name__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportReview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_handoff_api_report_reviews__key__handoff_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HandoffRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HandoffCreated"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    inspect_handoff_api_report_reviews__key__handoff_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HandoffReview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -6040,6 +6500,41 @@ export interface operations {
             };
         };
     };
+    table_details_api_reports_table_details_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DetailRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     report_preview_api_reports_preview_get: {
         parameters: {
             query?: {
@@ -6047,6 +6542,7 @@ export interface operations {
                 mock?: boolean;
                 refresh?: boolean;
                 structure?: boolean;
+                    reuse?: boolean;
             };
             header?: never;
             path?: never;

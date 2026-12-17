@@ -104,13 +104,10 @@ def rate(a: int, b: int) -> str:
     return f"{Decimal(a) * 100 / Decimal(b):.2f}" if b else ""
 
 
-def compute(month: str, source: str, expected: str, data, f: TrialFields) -> TrialPeriod:
+def compute(month: str, source: str, expected: str, data, f: TrialFields, *, require_source: bool = True) -> TrialPeriod:
     p = TrialPeriod(month=month, source=source, source_rate=expected)
-    if not source:
+    if require_source and not source:
         p.issues.append("未配对该期成稿")
-    if not data:
-        p.issues.append("缺少该期明细")
-        return p
     joined = Counts()
     total_rows = 0
     seen = set()
@@ -170,6 +167,8 @@ def compute(month: str, source: str, expected: str, data, f: TrialFields) -> Tri
                 joined.valid_ids.update(c.valid_ids)
                 joined.flagged_ids.update(c.flagged_ids)
                 joined.cancelled_ids.update(c.cancelled_ids)
+    if not p.input_rows and not p.issues:
+        p.issues.append("缺少该期明细")
     p.cancelled_rows = joined.cancelled
     p.duplicate_valid_rows = joined.valid - len(joined.valid_ids)
     if joined.valid_ids & joined.cancelled_ids:

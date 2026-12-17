@@ -253,9 +253,10 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
           {item.summaryPreview&&<Alert title="已选择隔离摘要" type="info" showIcon
             description={item.summaryPreview.ready?("确认后只发送本对象获准汇总："+item.summaryPreview.labels.join("、"))
               :(item.summaryPreview.note??"模型服务不可用")+"；正文仍能生成，摘要状态单独显示。"}/>}
-          {item.comparison&&<Alert title="授权对标" type="info" showIcon
-            description={`本区 ${item.comparison.local} · 总部参考值 ${item.comparison.company} · ${item.comparison.period} · 同期同口径百分比均值，仅发布汇总`}/>}
-          {item.comparisonNote&&<Alert title="不使用对标" description={item.comparisonNote} type="info" showIcon/>}
+          {item.comparison&&<p className="inline-explanation">
+            授权对标 · 本区 {item.comparison.local} · 总部参考值 {item.comparison.company} · {item.comparison.period} · 同期同口径百分比均值，仅发布汇总
+          </p>}
+          {item.comparisonNote&&<p className="inline-explanation">不使用对标 · {item.comparisonNote}</p>}
           {item.blocks.map((b,i)=><div key={b.id}><h5>{i+1}. {b.label}</h5>
             {b.kind==="chart"&&<Space direction="vertical" style={{width:"100%"}}>{b.values.slice(0,12).map((v,j)=>
               <div key={j}><span>{b.rows[j]?.[0]}</span><div aria-hidden="true"

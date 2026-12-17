@@ -86,3 +86,26 @@ def test_real_es_respects_profile_rules_and_merges_objects_across_groups():
         if es.indices.exists(index=index):
             es.indices.delete(index=index)
         es.close()
+
+
+def test_monthly_conversion_keeps_only_observed_months_and_explicit_gaps():
+    items=[
+        {"group":"2026-06","object_key":"a","records":1,"base_hits":1,"conversion_hits":1},
+        {"group":"2026-06","object_key":"b","records":1,"base_hits":1,"conversion_hits":0},
+        {"group":"2026-08","object_key":"a","records":1,"base_hits":1,"conversion_hits":0},
+    ]
+    out=object_conversion(source(items),True,monthly=True)
+    assert out["rows"][0]["group"]=="全部"
+    assert [(r["group"],r["base"],r["pct"]) for r in out["groupRows"]]==[
+        ("2026-06",2,50.0),("2026-07",None,None),("2026-08",1,0.0)]
+
+
+def test_actual_month_labels_follow_observed_data_and_disclose_missing_dates():
+    from datetime import date
+    from terminator.analysis.metrics.standalone.scope_metrics import actual_month_labels
+
+    single=actual_month_labels([date(2026,7,1)],True)
+    assert single["monthLabelSpaced"]=="7 月"
+    assert single["monthLabelIso"]=="2026-07"
+    assert actual_month_labels([date(2026,6,1),date(2026,7,1)],True)["monthLabel"]=="2026年6月至2026年7月"
+    assert actual_month_labels([date(2026,7,1)],False)["monthLabelShort"]=="期间待核对"

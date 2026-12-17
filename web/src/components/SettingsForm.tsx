@@ -44,6 +44,7 @@ const SELECT_KEYS: Record<string, { value: string; label: string; hint?: string 
 };
 const NUM_KEYS = new Set([
   "LLM_TIMEOUT_SECONDS",
+  "LLM_CONTEXT_WINDOW",
   "IMPORT_BATCH_SIZE",
 ]);
 
@@ -63,6 +64,7 @@ const FIELD_META: Record<string, { label: string; hint: string; advanced?: boole
   LLM_MODEL: { label: "模型名", hint: "按服务商提供的原名填写，可保留斜杠" },
   LLM_API_KEY: { label: "API 密钥", hint: "服务商给的 API Key" },
   LLM_AUTH_TYPE: { label: "鉴权方式", hint: "默认 bearer；特殊网关用 x-server-param", advanced: true },
+  LLM_CONTEXT_WINDOW: { label: "对话上下文上限", hint: "按模型服务商的实际 token 上限填写（8,192–2,000,000），供 Pi 判定何时压缩，不改变报告设置。", advanced: true },
   LLM_TIMEOUT_SECONDS: { label: "超时（秒）", hint: "单次请求最长等待时间，默认 120", advanced: true },
   LLM_REASONING_EFFORT: { label: "思考档位", hint: "适用于报告和 AI 对话，具体档位取决于模型支持情况。" },
   IMPORT_BATCH_SIZE: { label: "导入批量大小", hint: "每批写入多少条文档", advanced: true },

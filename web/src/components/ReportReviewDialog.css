@@ -69,3 +69,38 @@
 .store-preview { padding: 10px 12px; border: 1px solid #eef0f3; border-radius: 8px; }
 .store-preview th, .store-preview td { text-align: left; padding: 4px 7px; }
 .store-preview th { background: #f1f2f9; }
+
+.archive-impact {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.archive-impact :is(th, td) {
+  padding: 8px;
+  text-align: start;
+  border-block-end: 1px solid var(--hairline);
+}
+
+.reading-archive-excerpt {
+  max-block-size: 52vh;
+  margin-block-start: 12px;
+  overflow: auto;
+  padding-inline: 12px;
+  border: 1px solid var(--hairline);
+}
+
+.reading-archive-excerpt article {
+  padding-block: 8px;
+  border-block-end: 1px solid var(--hairline);
+}
+
+.reading-archive-excerpt p {
+  margin: 4px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.reading-archive-excerpt img {
+  max-width: 100%;
+}

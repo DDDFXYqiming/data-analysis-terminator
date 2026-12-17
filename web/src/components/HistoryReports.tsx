@@ -17,6 +17,7 @@ import {
   historyFileUrl,
   importHistoryReport,
 } from "../api";
+import type { components } from "../api-types.gen";
 import type { HistoryEntry, HistoryFiles, HistoryImportCandidate } from "../api";
 
 const FORMAT_LABEL: Record<string, string> = {
@@ -65,9 +66,15 @@ function humanError(e: unknown): string {
   return raw;
 }
 
-export function HistoryReports({ profile }: { profile?: string }) {
+type ReadingDraft = components["schemas"]["ReportReview"];
+type ReadingSummary = components["schemas"]["ReadingSummary"];
+
+export function HistoryReports({ profile, onContinue }: { profile?: string; onContinue: (draft: ReadingDraft) => void }) {
   const [entries, setEntries] = useState<HistoryEntry[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [drafts, setDrafts] = useState<ReadingSummary[]>([]);
+  const [continuing, setContinuing] = useState("");
+  const [continuationError, setContinuationError] = useState<{name: string; message: string}>();
   const [openName, setOpenName] = useState<string | null>(null);
   const [onlyMine, setOnlyMine] = useState(false);
   /** 正在给哪一份补归属（null = 没在补） */
@@ -86,6 +93,10 @@ export function HistoryReports({ profile }: { profile?: string }) {
   const load = useCallback(() => {
     setEntries(null);
     setErr(null);
+    fetch("/api/report-reviews")
+      .then(r => r.ok ? r.json() : [])
+      .then(setDrafts)
+      .catch(() => setDrafts([]));
     fetchReportHistory()
       .then((d) => setEntries(d.entries))
       .catch((e: any) => setErr(String(e?.message || e)));
@@ -94,6 +105,23 @@ export function HistoryReports({ profile }: { profile?: string }) {
   useEffect(() => {
     load();
   }, [load]);
+
+  async function continueFrom(entry: HistoryEntry) {
+    setContinuing(entry.name);
+    setContinuationError(undefined);
+    try {
+      const response = await fetch("/api/report-reviews/from-archive/" + encodeURIComponent(entry.name), { method: "POST" });
+      if (!response.ok) {
+        const error = await response.json().catch(() => ({}));
+        throw new Error(typeof error.detail === "string" ? error.detail : "无法继续此归档，请重试");
+      }
+      onContinue(await response.json());
+    } catch (error) {
+      setContinuationError({ name: entry.name, message: error instanceof Error ? error.message : "无法继续此归档" });
+    } finally {
+      setContinuing("");
+    }
+  }
 
   const shown = useMemo(() => {
     const list = entries ?? [];
@@ -246,6 +274,19 @@ export function HistoryReports({ profile }: { profile?: string }) {
                   {openName === entry.name ? "收起" : "查看文件"}
                 </Button>
               </div>
+              <div className="history-meta">
+                <span>{entry.report_month ? "归档统计月 " + entry.report_month : "未记录正式统计月"}</span>
+                {entry.continuation_file && entry.next_month
+                  ? <>
+                    <Button size="small" type="link" disabled={Boolean(continuing && continuing !== entry.name)}
+                      loading={continuing === entry.name} onClick={() => void continueFrom(entry)}>
+                      {drafts.some(draft => draft.archive?.name === entry.name) ? "继续 " : "续做 "}{entry.next_month} 报告
+                    </Button>
+                    <span>原件：{entry.continuation_file}</span>
+                  </>
+                  : <span>{entry.next_month ? "缺少唯一可核对原件，只能查看文件" : "仅供查看，不猜测报告期"}</span>}
+              </div>
+              {continuationError?.name === entry.name && <Alert type="warning" showIcon title={continuationError.message} />}
               {openName === entry.name && <HistoryFileList name={entry.name} />}
             </li>
           ))}
@@ -316,12 +357,11 @@ function ImportForm({
 
   return (
     <div className="history-import">
-      <Alert
-        type="info"
-        showIcon
-        message="导入的是磁盘上已有的产物目录"
-        description={`从服务端 import/ 里已有的目录中选一个。只复制 markdown、html、docx 和 ledger 子目录，保留原件。${roots.length ? `允许的导入目录：${roots.join("、")}` : ""}`}
-      />
+      <details className="inline-explanation">
+        <summary>可导入哪些目录？</summary>
+        从服务端 import/ 选择已有报告目录。只复制 markdown、html、docx 和 ledger 子目录，保留原件。
+        {!!roots.length && <div>允许的导入目录：{roots.join("、")}</div>}
+      </details>
       {!manual && (
         <label className="history-import-row">
           <span>选择报告目录</span>

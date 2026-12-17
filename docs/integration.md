@@ -1,6 +1,6 @@
 # DAT 报告服务接入规范
 
-**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.33　｜　适用版本 v1.6.186　｜　2026-12-17　｜　[下载 Word 版](integration.docx)
+**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.35　｜　适用版本 v1.6.196　｜　2026-12-17　｜　[下载 Word 版](integration.docx)
 
 ## 文档变更记录
 
@@ -40,6 +40,8 @@
 | 32 | 通用聚合增加有效率、条件统计、组合去重、分位数、离散程度及加权均值 | V1.31 | 2026-12-16 | DAT 项目组 |
 | 33 | 统一方案称呼，时间嵌套统计可传入分类字段与数量 | V1.32 | 2026-12-17 | DAT 项目组 |
 | 34 | 度量参数规则、结果列定义、依赖校验和投影改名 | V1.33 | 2026-12-17 | DAT 项目组 |
+| 35 | 本地汇总表按授权查看明细与版本复核 | V1.34 | 2026-12-17 | DAT 项目组 |
+| 36 | 编辑器草稿按浏览器隔离，恢复与正式保存分开 | V1.35 | 2026-12-17 | DAT 项目组 |
 
 **目录**　[1 概述](#1-概述) · [2 接入流程](#2-接入流程) · [3 报告交付](#3-报告交付) · [4 数据和方案](#4-数据和方案) · [5 指标和台账](#5-指标和台账) · [6 对话](#6-对话) · [7 运维接口](#7-运维接口) · [8 异常处理与验收](#8-异常处理与验收)
 
@@ -257,6 +259,10 @@ curl -fS "$BASE/api/reports/jobs/$JOB/files/index.html" -o report.html
 
 表格块可在 `config` 中设置 `source_note`、`period_note`、`filter_note` 和 `note`，分别表示来源显示名、统计期、筛选摘要和补充说明。列注取 `columns[].note`，再按当前可见列名匹配 `columnNotes`。未显式配置统计期时，可从本次结果顶层或 `payload` 的 `period`、`month`、`report_period` 或 `period_min`/`period_max` 安全标量中取值。来源只采用结果声明的公开名称，不读取路径、凭据或内部查询。隐藏列后其列注不再输出，表下注释只在表格末尾出现一次。
 
+本地普通分组表按需查看明细。管理员在服务端 `data/table_access.json` 按方案名、指标 ID 两级配置 `dataset`、完整分组映射 `keys`、字段与显示名 `fields`。配置的 `filters`、`row_filters`、`period`、`target_month` 必须与当前统计一致。缺少授权时默认关闭。真实预览的 `data._tableDetail` 列出可选字段。将选定字段键写入表格 `config.detail_fields`，保存后重新取数。
+
+调用 `POST /api/reports/table-details`，传 `ticket`、`index` 和 `page`。凭据取自该块的 `data._tableDetail.ticket`，仅当前进程有效，最长 15 分钟。行号按原始 `items` 从 0 起算，页码从 1 起算，每页 20 条。返回 `version`、`total`、`page`、`columns` 与 `rows`，单元格为文本或空值。`verifyOnly=true` 仅核对版本和权限，返回版本。403 表示未获授权，409 需重新取数，503 可重试。失败时清空旧明细，禁止缓存、转发凭据或把临时记录写入成品。
+
 结构模式下 `mock=false` 仍可能看到 `sample=true` 的版式示意，须明确标注。禁止将示意值或运行时标记写回配置。计算预览跳过 `REQUIRES_LLM` 指标及其下游，缺失值不得补零。单指标试跑见 5.1。
 
 本地及通用分析失败不回退示例。按方案、`dataset` 和 `sourceRevision` 复用。ES 外部写入需刷新。
@@ -357,6 +363,8 @@ curl -fsSG "$BASE/api/reports/jobs" \
 摘要含 `id`、`profile`、`status`、`progress`、`createdAt`、`finishedAt`、`outputs`、`error`。这里的 `outputs` 是文件数量。核对原任务号后用 3.2 取详情与文件清单。列表只覆盖当前进程，服务重启后先查 3.6，避免重复生成和重复计费。
 
 ## 4 数据和方案
+
+编辑器内部恢复　GET 和 PUT /api/editor-recovery/{name} 以 X-Draft-Key 区分浏览器，不纳入外部接入。读取返回 revision、token、content。写入提交 previous、token、content，成功返回 token，空内容清除草稿。版本冲突返回 409，不覆盖其他窗口。草稿不修改方案，不参与报告生成。正文、字段 PUT 可带 expectedRevision，正式版本变化返回 409。
 
 ### 4.1 探查表头
 

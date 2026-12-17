@@ -4,7 +4,7 @@ import type { components } from "../api-types.gen";
 
 type Draft = components["schemas"]["ReportReview"];
 type Summary = components["schemas"]["ReadingSummary"];
-const initialMonth = (draft: Draft) => draft.suggested_months.length === 1 ? draft.suggested_months[0] : "";
+const initialMonth = (draft: Draft) => draft.archive?.next_month ?? (draft.suggested_months.length === 1 ? draft.suggested_months[0] : "");
 const valid = (m:string) => /^20[0-9]{2}-(0[1-9]|1[0-2])$/.test(m);
 function monthForm(month:string) {
   const form = new FormData(); form.append("month",month); return form;
@@ -20,6 +20,7 @@ export default function ReadingPeriods({draft, reports, busy, load}: {
   const file = useRef<HTMLInputElement>(null);
   const periods = [...new Set([...Object.keys(draft.periods), ...draft.evidence.map(e=>e.month)])].sort().reverse();
   const base = "/" + draft.id;
+  const reserved = draft.archive && (month === draft.archive.month ? report !== draft.id : report === draft.id);
   function pair() {
     const already = draft.periods[month];
     const oldMonth = Object.keys(draft.periods).find(m=>draft.periods[m].id===report);
@@ -34,7 +35,7 @@ export default function ReadingPeriods({draft, reports, busy, load}: {
       <label>归档月份 <input type="month" aria-label="归档月份" value={month} onChange={e=>setMonth(e.target.value)}/></label>
       <Select aria-label="选择要配对的成稿" value={report} onChange={setReport} style={{minWidth:220}}
         options={reports.map(r=>({value:r.id,label:r.name+" · "+r.digest.slice(0,8)}))}/>
-      <Button disabled={busy || !valid(month)} onClick={pair}>配对成稿</Button>
+      <Button disabled={busy || !valid(month) || Boolean(reserved)} onClick={pair}>配对成稿</Button>
       <Button disabled={busy || !valid(month)} onClick={()=>file.current?.click()}>添加 CSV、Excel 或 ZIP 明细</Button>
       <input type="file" hidden ref={file} aria-label="选择期间明细" accept=".csv,.xlsx,.zip" onChange={e=>{
         const f=e.target.files?.[0]; if (!f) return;
@@ -42,6 +43,7 @@ export default function ReadingPeriods({draft, reports, busy, load}: {
         load(base+"/materials",{method:"POST",body:form});
       }}/>
     </Space>
+    {reserved && <p>归档原件只对应 {draft.archive?.month}，下期材料可直接导入，不必先配一份成稿。</p>}
     {periods.length===0 && <p>还没有期间。可先配对成稿，无需附表。</p>}
     {periods.map(m=>{
       const entries = draft.evidence.filter(e=>e.month===m);
@@ -50,8 +52,8 @@ export default function ReadingPeriods({draft, reports, busy, load}: {
       const basis = first ? [...first.columns].sort().join("\n") : "";
       const notes = new Set<string>();
       const paired = draft.periods[m];
-      if (!paired) notes.add("未配对成稿");
-      else if (paired.suggested_months.length && !paired.suggested_months.includes(m)) {
+      if (!paired && m!==draft.archive?.next_month) notes.add("未配对成稿");
+      else if (paired?.suggested_months.length && !paired.suggested_months.includes(m)) {
         notes.add("成稿标题或文件名提及 "+paired.suggested_months.join("、")+"，与归档月不同");
       }
       if (!entries.length) notes.add("缺少明细，待核对");
@@ -67,7 +69,7 @@ export default function ReadingPeriods({draft, reports, busy, load}: {
       }
       return <article key={m} data-month={m}>
         <h4>{m} · {entries.length} 份附件 · {rows.toLocaleString("zh-CN")} 行原始记录</h4>
-        <p>{paired ? "成稿："+paired.name+" · "+paired.digest.slice(0,8) : "未配对成稿"}</p>
+        <p>{paired ? "成稿："+paired.name+" · "+paired.digest.slice(0,8) : m===draft.archive?.next_month ? "本期待生成" : "未配对成稿"}</p>
         {paired && <Space wrap>
           <label>订单范围（人工核对） <Input aria-label={"订单范围 "+m}
             value={scope[m] ?? draft.scopes[m] ?? ""} maxLength={500}

@@ -135,9 +135,8 @@ def test_rail_hover_is_lighter_than_expanded_chat_button():
 
 
 def test_rail_entry_has_no_duplicate_tooltip():
-    """#117：按钮不再套重复提示；解释性问号单独可用。"""
     rail = _read(PANEL).split("function RightPanelEmpty(", 1)[1].split("</div>", 1)[0]
     button, rest = rail.split("</button>", 1)
     assert 'className="empty-rail-main"' in button and 'aria-label="属性"' in button
     assert "<Tooltip" not in button and "title=" not in button
-    assert '<span className="empty-rail-help">' in rest and "<HintIcon" in rest
+    assert "empty-rail-help" not in rest and "<HintIcon" not in rest

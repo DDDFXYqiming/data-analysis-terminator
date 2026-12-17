@@ -1,3 +1,4 @@
+import { hasRecovery } from "../editorRecovery";
 import ReportReviewDialog from "./ReportReviewDialog";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Button, Dropdown, Empty, Input, message, Spin } from "antd";
@@ -98,7 +99,7 @@ export default function ReportsHome({
                 </time> : p.name}</span>
                 <span className="report-link">
                   {active ? "继续编辑" : "打开报告"} <ArrowRightOutlined />
-                  {active && unsaved && <em>未保存或待审</em>}
+                  {hasRecovery(p.name) ? <em>有草稿</em> : active && unsaved && <em>待处理</em>}
                 </span>
               </button>
               <Dropdown trigger={["click"]} menu={{ items: [
@@ -117,7 +118,7 @@ export default function ReportsHome({
 
   return (
     <div className="reports-home" ref={root} onScroll={e => { memory.current.scroll = e.currentTarget.scrollTop; }}>
-      {review && <ReportReviewDialog close={() => setReview(false)} />}
+      {review && <ReportReviewDialog close={() => setReview(false)} openProfile={name => {setReview(false);onRetry();onOpen(name);}} />}
       <header className="app-header">
         <div className="brand">DAT</div>
         <span className="nav-divider" />
