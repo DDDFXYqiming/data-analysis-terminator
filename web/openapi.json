@@ -5813,6 +5813,362 @@
           }
         }
       }
+    },
+    "/api/business-rules/{name}/targets": {
+      "get": {
+        "summary": "Targets",
+        "operationId": "targets_api_business_rules__name__targets_get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/business-rules/{name}/status": {
+      "post": {
+        "summary": "Status",
+        "operationId": "status_api_business_rules__name__status_post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Target"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/business-rules/{name}/preview": {
+      "post": {
+        "summary": "Preview",
+        "operationId": "preview_api_business_rules__name__preview_post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Preview"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/business-rules/{name}/confirm": {
+      "post": {
+        "summary": "Confirm",
+        "operationId": "confirm_api_business_rules__name__confirm_post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/terminator__api__business_rule_routes__Confirmation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/business-rules/{name}/terminology/targets": {
+      "get": {
+        "summary": "Term Targets",
+        "operationId": "term_targets_api_business_rules__name__terminology_targets_get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/business-rules/{name}/terminology/status": {
+      "post": {
+        "summary": "Term Status",
+        "operationId": "term_status_api_business_rules__name__terminology_status_post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NarrativeSelection"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/business-rules/{name}/terminology/preview": {
+      "post": {
+        "summary": "Term Preview",
+        "operationId": "term_preview_api_business_rules__name__terminology_preview_post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NarrativePreview"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/business-rules/{name}/terminology/confirm": {
+      "post": {
+        "summary": "Term Confirm",
+        "operationId": "term_confirm_api_business_rules__name__terminology_confirm_post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NarrativeConfirmation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -14218,6 +14574,397 @@
           "token"
         ],
         "title": "EvidenceChatToken"
+      },
+      "Target": {
+        "properties": {
+          "contract": {
+            "$ref": "#/components/schemas/Contract"
+          },
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "ranking",
+              "exception"
+            ],
+            "title": "Purpose",
+            "default": "ranking"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^20\\d\\d-\\d\\d-\\d\\d$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start"
+          },
+          "end": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^20\\d\\d-\\d\\d-\\d\\d$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "contract"
+        ],
+        "title": "Target"
+      },
+      "Contract": {
+        "properties": {
+          "metric": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_.-]{0,95}$",
+            "title": "Metric"
+          },
+          "shop": {
+            "type": "string",
+            "title": "Shop"
+          },
+          "orders": {
+            "type": "string",
+            "title": "Orders"
+          },
+          "min_days": {
+            "type": "string",
+            "title": "Min Days"
+          },
+          "max_days": {
+            "type": "string",
+            "title": "Max Days"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "metric",
+          "shop",
+          "orders",
+          "min_days",
+          "max_days"
+        ],
+        "title": "Contract"
+      },
+      "Preview": {
+        "properties": {
+          "contract": {
+            "$ref": "#/components/schemas/Contract"
+          },
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "ranking",
+              "exception"
+            ],
+            "title": "Purpose",
+            "default": "ranking"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^20\\d\\d-\\d\\d-\\d\\d$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start"
+          },
+          "end": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^20\\d\\d-\\d\\d-\\d\\d$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End"
+          },
+          "mutation": {
+            "$ref": "#/components/schemas/Mutation"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "contract",
+          "mutation"
+        ],
+        "title": "Preview"
+      },
+      "Mutation": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "apply",
+              "disable",
+              "restore"
+            ],
+            "title": "Action"
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Decision"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "previous": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "title": "Mutation"
+      },
+      "Decision": {
+        "properties": {
+          "scope": {
+            "type": "string",
+            "enum": [
+              "once",
+              "profile",
+              "general"
+            ],
+            "title": "Scope"
+          },
+          "threshold": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 3650.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Threshold"
+          },
+          "terminology": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TerminologyCriterion"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "orders_above": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100000000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Orders Above"
+          },
+          "targets": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 12,
+            "minItems": 1,
+            "title": "Targets"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "scope",
+          "targets"
+        ],
+        "title": "Decision"
+      },
+      "TerminologyCriterion": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "pattern": "^[㐀-鿿A-Za-z ]{2,36}$",
+            "title": "Source"
+          },
+          "preferred": {
+            "type": "string",
+            "pattern": "^[㐀-鿿A-Za-z ]{2,36}$",
+            "title": "Preferred"
+          },
+          "section": {
+            "type": "string",
+            "pattern": "^[a-zA-Z_][a-zA-Z0-9_.-]{0,95}$",
+            "title": "Section"
+          },
+          "avoid_unsupported_causality": {
+            "type": "boolean",
+            "title": "Avoid Unsupported Causality",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "source",
+          "preferred",
+          "section"
+        ],
+        "title": "TerminologyCriterion"
+      },
+      "terminator__api__business_rule_routes__Confirmation": {
+        "properties": {
+          "contract": {
+            "$ref": "#/components/schemas/Contract"
+          },
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "ranking",
+              "exception"
+            ],
+            "title": "Purpose",
+            "default": "ranking"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^20\\d\\d-\\d\\d-\\d\\d$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start"
+          },
+          "end": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^20\\d\\d-\\d\\d-\\d\\d$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End"
+          },
+          "token": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{32}$",
+            "title": "Token"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "contract",
+          "token"
+        ],
+        "title": "Confirmation"
+      },
+      "NarrativeSelection": {
+        "properties": {
+          "contract": {
+            "$ref": "#/components/schemas/NarrativeTarget"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "contract"
+        ],
+        "title": "NarrativeSelection"
+      },
+      "NarrativeTarget": {
+        "properties": {
+          "section": {
+            "type": "string",
+            "pattern": "^[a-zA-Z_][a-zA-Z0-9_.-]{0,95}$",
+            "title": "Section"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "section"
+        ],
+        "title": "NarrativeTarget"
+      },
+      "NarrativePreview": {
+        "properties": {
+          "contract": {
+            "$ref": "#/components/schemas/NarrativeTarget"
+          },
+          "mutation": {
+            "$ref": "#/components/schemas/Mutation"
+          },
+          "sample": {
+            "type": "string",
+            "maxLength": 700,
+            "title": "Sample",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "contract",
+          "mutation"
+        ],
+        "title": "NarrativePreview"
+      },
+      "NarrativeConfirmation": {
+        "properties": {
+          "contract": {
+            "$ref": "#/components/schemas/NarrativeTarget"
+          },
+          "token": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{32}$",
+            "title": "Token"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "contract",
+          "token"
+        ],
+        "title": "NarrativeConfirmation"
       }
     }
   }

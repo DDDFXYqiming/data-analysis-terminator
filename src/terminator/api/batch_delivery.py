@@ -34,6 +34,7 @@ from terminator.api.batch_reference import (MIN_ROWS, approved_options, compare_
                                             reference_catalog, safe_rows)
 from terminator.api.batch_summary import (MAX_FACTS, MAX_SUMMARIES, SUMMARY_KIND, SummaryBlocked,
                                           render_summary, selected_facts, service, summary_allowed)
+from terminator.business_rules import observed_rules, period_of, ranking_overlay, ranking_table, rule_revision
 from terminator.config.profile import read_profile
 from terminator.data import dataset
 from terminator.data.source import local
@@ -88,6 +89,7 @@ class Draft:
     period: str
     basis: dict
     authorized: dict
+    rules: str = ""
 
 
 def _id(raw):
@@ -275,7 +277,7 @@ def _coverage(snapshot,ctx,plan):
     return r["total"],r["groups"]
 
 
-def build(cfg, plan, snapshot, picks, start=None,end=None):
+def build(cfg, plan, snapshot, picks, start=None,end=None,*,rules=()):
     role_ids=list(dict.fromkeys(picks.roles)); scope=set(picks.scope)
     opts=set(picks.summary_roles)
     if not opts<=set(role_ids):
@@ -327,6 +329,8 @@ def build(cfg, plan, snapshot, picks, start=None,end=None):
             ctx,visible=_scope(cfg,plan,oid,start,end)
             with _authorized_db(snapshot,plan,visible) as locked:
                 number,covered=_coverage(locked,ctx,plan)
+                rule_views={}
+                confirmed_period=period_of(cfg["data"],start,end)
                 logger.info("batch scope recipient=%s snapshot=%d authorized_rows=%d coverage=%d cache=none",
                             oid,snapshot.version,number,covered)
                 for entry,role,blocks in versions:
@@ -341,7 +345,15 @@ def build(cfg, plan, snapshot, picks, start=None,end=None):
                             spec=_spec(plan["metrics"][b["metric"]],detail=b.get("detail",False))
                             if b.get("type","table")=="chart" and not (len(spec.dimensions)==1 and len(spec.measures)==1):
                                 raise ValueError("图表只支持单分类和单数值指标")
-                            value=execute(bind(spec,ctx),b["metric"],locked)
+                            bound=bind(spec,ctx)
+                            value=execute(bound,b["metric"],locked)
+                            presentation=None
+                            if rules and b.get("type","table")=="table" and not b.get("detail",False):
+                                if b["metric"] not in rule_views:
+                                    rule_views[b["metric"]]=ranking_overlay(bound,b["metric"],confirmed_period,rules,
+                                                                             lambda q,m:execute(q,m,locked))
+                                if overlay:=rule_views[b["metric"]]:
+                                    presentation=ranking_table({**value,"businessRanking":overlay},{"rows":"items"})
                             if not value["complete"]:
                                 raise ValueError("结果超出该版展示范围，不能用截断结果交付")
                             if scoped_rows+len(value["items"])>MAX_BATCH_ROWS:
@@ -349,13 +361,19 @@ def build(cfg, plan, snapshot, picks, start=None,end=None):
                             scoped_rows+=len(value["items"])
                             measures={m.key:m.model_dump() for m in spec.measures}
                             columns=[(col["key"],value["labels"][col["key"]]) for col in value["columns"]]
+                            shown=value["items"]
+                            if presentation:
+                                shown=presentation["rows"]
+                                columns=[("rule_rank","正式名次"),*columns]
+                                recorded_rules=entry.setdefault("businessRules",{})
+                                recorded_rules[b["metric"]]=dict(version=overlay["rule_version"],note=presentation["note"])
                             table=[[(_formatted(row[key],measures[key]) if key in measures else str(row[key] if row[key] is not None else "未标注"))
-                                    for key,_ in columns] for row in value["items"]]
+                                    for key,_ in columns] for row in shown]
                             if not table and not b.get("allow_empty"):
                                 raise ValueError("真实指标结果为空")
                             if not table:
                                 table=[["当前范围无此类记录", *(["—"]*(len(columns)-1))]]
-                            entry["blocks"].append(dict(id=k,label=b["label"],kind=b.get("type","table"),headers=[x[1] for x in columns],rows=table,rawRows=[[row[key] for key,_ in columns] for row in value["items"]],
+                            entry["blocks"].append(dict(id=k,label=b["label"],kind=b.get("type","table"),headers=[x[1] for x in columns],rows=table,rawRows=[[row[key] for key,_ in columns] for row in shown],
                                 numberFormats=[measures.get(key) for key,_ in columns], values=[row[spec.measures[0].key] for row in value["items"]] if b.get("type")=="chart" else []))
                         except ValueError as exc:
                             entry["problems"].append(f"{b['label']}：{exc}")
@@ -424,7 +442,8 @@ def access_proof(e):
 def _caption(entry, period, version):
     scope=" / ".join(entry["recipientPath"])
     middle=f"{period} · 本地数据 v{version} · {entry['coverage']} 家门店 · {entry['rows']} 条获准记录"
-    return scope + " · " + middle
+    rule_notes=[v["note"] for v in entry.get("businessRules",{}).values()]
+    return " · ".join([scope,middle,*rule_notes])
 
 
 def _cell(s):
@@ -617,7 +636,11 @@ def batch_router(profiles: Path, output: Path):
             raise HTTPException(403,"此方案没有批量授权")
         try:
             active=dataset.current(target,cfg["data"])
-            entries=build(cfg,defined,active,picks)
+            rules=[s for s in observed_rules(target) if s.purpose=="ranking"]
+            rule_stamp=",".join(str(s.version) for s in rules)
+            entries=build(cfg,defined,active,picks,rules=rules)
+            if rule_revision(target,"ranking")!=rule_stamp:
+                raise HTTPException(409,"核对过程中业务规则已变化，请重新核对")
         except (ValueError,RuntimeError) as exc:
             raise HTTPException(400,str(exc)) from exc
         view=_plan_view(entries,set(picks.summary_roles))
@@ -632,10 +655,12 @@ def batch_router(profiles: Path, output: Path):
             if len(drafts)>=12:
                 raise HTTPException(429,"核对记录过多，请稍后再试。")
             locked_basis=basis(cfg,defined,entries)
+            if rule_versions:=sorted({v["version"] for e in entries for v in e.get("businessRules",{}).values()}):
+                locked_basis["businessRuleVersions"]=rule_versions
             authorized={e["id"]:signature(cfg,defined,e,_lineage,_scope) for e in entries}
             if not all(authorized.values()):
                 raise HTTPException(409,"有交付项缺少可确认的范围，请检查配置")
-            drafts[(name,token)]=Draft(active,_stamp(cfg),picks,entries,now+480,_month(cfg),locked_basis,authorized)
+            drafts[(name,token)]=Draft(active,_stamp(cfg),picks,entries,now+480,_month(cfg),locked_basis,authorized,rule_stamp)
         return dict(view,token=token,version=active.version,period=_month(cfg),basis=locked_basis)
 
     @router.get("/{name}/preview/{token}/{entry_id}/{kind}")
@@ -647,7 +672,7 @@ def batch_router(profiles: Path, output: Path):
             draft=drafts.get((name,token))
         if draft is None or draft.expires<=time.monotonic():
             raise HTTPException(409,"清单已经过期或使用，请重新预览")
-        if _stamp(cfg)!=draft.config or dataset.current(target,cfg["data"])!=draft.snapshot:
+        if _stamp(cfg)!=draft.config or dataset.current(target,cfg["data"])!=draft.snapshot or rule_revision(target,"ranking")!=draft.rules:
             raise HTTPException(409,"数据或规则已变化，请重新核对后再预览")
         proof=next((e for e in draft.plan if e["id"]==entry_id and kind in e["formats"]),None)
         if not proof or signature(cfg,defined,proof,_lineage,_scope)!=draft.authorized[entry_id]:
@@ -663,6 +688,7 @@ def batch_router(profiles: Path, output: Path):
             renders[kind](subset,draft.period,draft.snapshot.version,rendered)
             current=read_profile(str(target))
             if (_stamp(current)!=draft.config or dataset.current(target,current["data"])!=draft.snapshot
+                or rule_revision(target,"ranking")!=draft.rules
                 or signature(current,config(current),proof,_lineage,_scope)!=draft.authorized[entry_id]):
                 raise HTTPException(409,"生成预览时数据或权限已变化，请重新核对")
             if kind=="xlsx":
@@ -793,7 +819,7 @@ def batch_router(profiles: Path, output: Path):
         if draft is None or draft.expires<=time.monotonic():
             raise HTTPException(409,"核对已过期或已使用，请重新检查。")
         active=dataset.current(target,cfg["data"])
-        if active!=draft.snapshot or _stamp(cfg)!=draft.config:
+        if active!=draft.snapshot or _stamp(cfg)!=draft.config or rule_revision(target,"ranking")!=draft.rules:
             raise HTTPException(409,"数据、定义或范围与确认时不同，请重新核对。")
         folder=output/name/body.token
         if folder.resolve() != folder.absolute():

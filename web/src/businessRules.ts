@@ -1,0 +1,81 @@
+export type RankingContract = { metric:string;shop:string;orders:string;min_days:string;max_days:string };
+export type RulePurpose = "ranking"|"exception";
+export type RuleScope = "once"|"profile"|"general";
+export type RuleMutation =
+  | {action:"apply";decision:{scope:RuleScope;threshold:number;targets:string[];orders_above?:number}}
+  | {action:"disable"|"restore";previous:number};
+export type RuleRange = {start?:string;end?:string};
+type RuleVersion = {version:number;scope:RuleScope;period:string;threshold:number;enabled:boolean;operation:string;created:number;orders_above?:number|null};
+type Rank = {row:Record<string,unknown>;status:"ranked"|"new"|"missing";rank:number|null};
+export type Ranking = {rows:Rank[];total_orders:number;ranked:number;new:number;missing:number;threshold:number|null};
+export type RulePreview = {
+  period:string;token:string;rule_version:number;
+  impact:Record<string,{before:Ranking;after:Ranking;dataset_version:number;overridden:boolean;alerts?:{id:string;title:string;reference:string;detail:string}[]}>;
+};
+type Available = {targets:{contract:RankingContract;label:string;compatible_profiles:string[]}[];period:string;reason?:string|null};
+type Status = {period:string;version:number;active:RuleVersion|null;history:RuleVersion[]};
+
+export const scopes: Record<RuleScope,string> = {once:"仅本期",profile:"当前方案",general:"通用规则"};
+async function call<T>(profile:string, action:string, data?:unknown, signal?:AbortSignal):Promise<T>{
+  const res=await fetch("/api/business-rules/"+encodeURIComponent(profile)+"/"+action,{
+    cache:"no-store",signal,...(data===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)}),
+  });
+  const result=await res.json().catch(()=>null);
+  if(!res.ok)throw new Error(typeof result?.detail==="string"?result.detail:"未能完成本次业务规则操作");
+  return result as T;
+}
+export const targetsFor=(profile:string,signal:AbortSignal)=>call<Available>(profile,"targets",undefined,signal);
+export const statusOf=(profile:string,contract:RankingContract,range:RuleRange,signal:AbortSignal,purpose:RulePurpose="ranking")=>
+  call<Status>(profile,"status",{contract,purpose,...range},signal);
+export const previewRule=(profile:string,contract:RankingContract,range:RuleRange,mutation:RuleMutation,signal:AbortSignal,purpose:RulePurpose="ranking")=>
+  call<RulePreview>(profile,"preview",{contract,purpose,...range,mutation},signal);
+export const confirmRule=(profile:string,contract:RankingContract,range:RuleRange,token:string,signal:AbortSignal,purpose:RulePurpose="ranking")=>
+  call<RuleVersion>(profile,"confirm",{contract,purpose,...range,token},signal);
+
+export function rankingTable(data:Record<string,unknown>|null,config:Record<string,unknown>){
+  const supplied=data?.businessRanking;
+  if(!supplied||typeof supplied!=="object"||config.business_ranking===false||
+    (config.rows!==undefined&&config.rows!==""&&config.rows!=="items")||config.nested||
+    config.row_filter||config.table_order||config.table_view||config.detail_fields||data?.pivotSeries)return undefined;
+  const rank=supplied as Ranking&{review?:string;rule_version:number;period:string;store_key:string;orders_key:string};
+  if(rank.review)return {review:"门店排行规则需要人工核对，未将旧排名显示为已应用"};
+  if(!Array.isArray(rank.rows))return undefined;
+  const keys=Array.isArray(config.columns)?new Set(config.columns.filter(c=>c?.key&&!c.header_hidden).map(c=>c.key)):null;
+  if(keys?.size&&(!keys.has(rank.store_key)||!keys.has(rank.orders_key)))return undefined;
+  return {rows:rank.rows.map(r=>({...r.row,rule_rank:r.rank??(r.status==="new"?"新店单列":"缺依据，待人工核对")})),
+    column:{key:"rule_rank",label:"正式名次",number_display:{kind:"raw"}},
+    note:`规则 v${rank.rule_version} · ${rank.period||"本次数据"} · ${rank.threshold} 天以下单列 ${rank.new} 家，缺依据 ${rank.missing} 家；全部范围有效订单 ${rank.total_orders.toLocaleString("en-US")}，不因单列减少。`};
+}
+
+export type ChatRuleSuggestion = {kind:"ranking";threshold:number;scope:RuleScope} | {kind:"needs_scope"};
+
+/** Only directly typed requests are eligible; the result is a review shortcut, never a write. */
+export function rankingSuggestion(text:string,hasAttachments=false):ChatRuleSuggestion|null {
+  if(hasAttachments || !text || text.length>180 || /[“”「」`{}]|用户说|示例|引用/.test(text))return null;
+  const plain=text.trim();
+  if(/^(?:以后|今后|下次|这次|本期)?\s*(?:新开店|新店|开业不足的门店)[不别]算[。！!？?\s]*$/.test(plain))return {kind:"needs_scope"};
+  const [match]=plain.match(/(?:营业|开业|经营)\s*(?:未满|不满|不到|少于|不足)\s*([1-9]\d{0,3})\s*天/)??[];
+  if(!match)return null;
+  const threshold=Number(match.match(/\d+/)?.[0]);
+  if(!Number.isInteger(threshold)||threshold>3650)return null;
+  if(/(?:剔除|排除|不算)(?:其|这些|新店的)?(?:订单|销量)|(?:不计|不纳入)(?:入)?总量/.test(plain))return {kind:"needs_scope"};
+  if(!/(?:排名|榜单|排行|参排)/.test(plain)||!/(?:单列|不(?:参加|参与|纳入|计入|算进|放进|进)|别(?:算进|放进)|不要(?:参加|参与|纳入|计入|放进|进))/.test(plain))
+    return {kind:"needs_scope"};
+  return {kind:"ranking",threshold,scope:/本期|这次|本月|仅此/.test(plain)?"once":"profile"};
+}
+
+export type TermChoice = {id:string;label:string};
+export type TermMapping = {section:string;source:string;preferred:string;avoid_unsupported_causality:boolean};
+export type TermPreview = {period:string;token:string;before:string;after:string;warnings:string[];overridden:boolean};
+export type TermVersion = Omit<RuleVersion,"threshold"> & {terminology:TermMapping|null};
+type TermMutation =
+  | {action:"apply";decision:{scope:"once"|"profile";targets:string[];terminology:TermMapping}}
+  | {action:"disable"|"restore";previous:number};
+export const termTargets=(profile:string,signal:AbortSignal)=>
+  call<{sections:TermChoice[];period:string}>(profile,"terminology/targets",undefined,signal);
+export const termStatus=(profile:string,section:string,signal:AbortSignal)=>
+  call<{active:TermVersion|null;history:TermVersion[];period:string}>(profile,"terminology/status",{contract:{section}},signal);
+export const termPreview=(profile:string,section:string,mutation:TermMutation,sample:string,signal:AbortSignal)=>
+  call<TermPreview>(profile,"terminology/preview",{contract:{section},mutation,sample},signal);
+export const termConfirm=(profile:string,section:string,token:string,signal:AbortSignal)=>
+  call<{version:number}>(profile,"terminology/confirm",{contract:{section},token},signal);

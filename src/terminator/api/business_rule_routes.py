@@ -1,0 +1,268 @@
+"""Explicit preview and confirm routes for business rules; not a chat tool."""
+from __future__ import annotations
+
+from contextlib import closing
+from dataclasses import fields
+from pathlib import Path
+from typing import Literal
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+
+from terminator.analysis.portable.definition import AnalysisSpec
+from terminator.analysis.portable.duckdb import execute
+from terminator.analysis.portable.query import bind
+from terminator.api.profile_plan import PROFILE_NAME_RE
+from terminator.business_rules import Contract, Mutation, NarrativeTarget, RuleConflict, RuleError, RuleStore, approved_rule_scope, disposition, exact_ranking_inputs, fingerprint, period_of, proposed_state, scoped_signature
+from terminator.business_rule_review import ExceptionCriterion, NarrativeSegment, approved_narrative, store_exception_checks
+from terminator.config.profile import ProfileError, read_profile
+from terminator.data import dataset
+from terminator.data.source import local
+from terminator.logger import get_logger
+
+log=get_logger(__name__)
+
+
+class Target(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True)
+    contract:Contract
+    purpose:Literal['ranking','exception']='ranking'
+    start:str|None=Field(default=None,pattern=r"^20\d\d-\d\d-\d\d$")
+    end:str|None=Field(default=None,pattern=r"^20\d\d-\d\d-\d\d$")
+
+
+class Preview(Target):
+    mutation:Mutation
+
+
+class Confirmation(Target):
+    token:str=Field(pattern=r"^[A-Za-z0-9_-]{32}$")
+
+
+class NarrativeSelection(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True)
+    contract:NarrativeTarget
+
+
+class NarrativePreview(NarrativeSelection):
+    mutation:Mutation
+    sample:str=Field(default="",max_length=700)
+
+
+class NarrativeConfirmation(NarrativeSelection):
+    token:str=Field(pattern=r"^[A-Za-z0-9_-]{32}$")
+
+
+def business_rule_routes(profiles: Path, directory: Path):
+    router=APIRouter(prefix="/api/business-rules")
+    store=RuleStore(directory/"business_rules.sqlite3")
+
+    def profile_path(name):
+        if not PROFILE_NAME_RE.fullmatch(name):
+            raise HTTPException(404,"此方案不可编辑")
+        root=profiles.resolve()
+        target=root/name
+        if not target.is_dir() or target.resolve()!=target:
+            raise HTTPException(404,"此方案不可编辑")
+        return target
+
+    def writable_group(name, names):
+        if names==[name]:
+            return [name]
+        # Only the installation operator can supply cross-profile editing scope.
+        # A profile config, report or conversation cannot promote its own scope.
+        approved=approved_rule_scope(directory,name)
+        if name not in names or any(x!=name and x not in approved for x in names):
+            raise HTTPException(403,"无法对未获准编辑的方案应用通用规则")
+        return names
+
+    def load_target(name, body):
+        path=profile_path(name)
+        try:
+            profile=read_profile(str(path))
+            data=profile["data"]
+            if not local(data):
+                raise RuleError("请先选使用真实本地台账的方案")
+            metric=next((m for m in profile["metrics"]["metrics"] if m["id"]==body.contract.metric and m.get("module")=="aggregate"),None)
+            if metric is None:
+                raise RuleError("缺少此规则依赖的实际汇总指标")
+            spec=AnalysisSpec.model_validate({k:v for k,v in metric.items() if k not in {"id","module","title","desc"}})
+            snapshot=dataset.current(path,data)
+            query=bind(spec,{"data_profile":data,"start_date":body.start,"end_date":body.end})
+            stamp=scoped_signature(body.contract,query,body.purpose)
+            period=period_of(data,body.start,body.end)
+            basis=fingerprint({"profile":name,"contract":stamp,"data":data,"spec":spec.model_dump(),
+                                "version":snapshot.info(),"start":body.start,"end":body.end})
+            return stamp,period,basis,snapshot,query
+        except (ProfileError,ValueError,RuntimeError) as exc:
+            raise HTTPException(422,str(exc)) from exc
+
+    @router.get("/{name}/targets")
+    def targets(name: str):
+        path=profile_path(name)
+        try:
+            cfg=read_profile(str(path))
+            if not local(cfg["data"]):
+                return dict(targets=[],reason="请先选使用真实本地台账的方案",period="")
+            snapshot=dataset.current(path,cfg["data"])
+        except (ProfileError,ValueError,RuntimeError):
+            return dict(targets=[],reason="请先导入可以核对的本期真实台账",period="")
+        available=[]
+        for m in cfg["metrics"]["metrics"]:
+            dims=m.get("dimensions") or []
+            measures=m.get("measures") or []
+            if m.get("module")!="aggregate" or len(dims)!=1 or not isinstance(dims[0],dict):
+                continue
+            order=next((x for x in measures if x.get("op")=="distinct" and not x.get("where")),None)
+            bounds=[(lo,hi) for lo in measures for hi in measures
+                    if lo.get("op")=="min" and hi.get("op")=="max" and lo.get("field")==hi.get("field")
+                    and snapshot.schema.get(lo.get("field"))=="integer"]
+            if not order or len(bounds)!=1:
+                continue
+            low,high=bounds[0]
+            try:
+                contract=Contract(metric=m["id"],shop=dims[0]["key"],orders=order["key"],min_days=low["key"],max_days=high["key"])
+                query=Target(contract=contract)
+                signature,_,_,_,_=load_target(name,query)
+            except (KeyError,ValueError,HTTPException):
+                continue
+            permitted=[]
+            for other in sorted(approved_rule_scope(directory,name)-{name}):
+                try:
+                    if load_target(other,query)[0]==signature:
+                        permitted.append(other)
+                except HTTPException:
+                    continue
+            available.append(dict(contract=contract,label=m.get("title") or contract.metric,compatible_profiles=permitted))
+        return dict(targets=available,period=period_of(cfg["data"]),
+                    reason=None if available else "没有同时带门店键、去重订单和整数营业天数上下限的榜单")
+
+    @router.post("/{name}/status")
+    def status(name: str, req: Target):
+        stamp,period,_,snapshot,_=load_target(name,req)
+        with closing(store.connect()) as db:
+            states=store.states(db,stamp,name)
+            active=store.active(states,period)
+        safe=lambda a: {f.name:getattr(a,f.name) for f in fields(a) if f.name not in {"profile","targets","contract","target"}}
+        return dict(period=period,version=snapshot.version,active=safe(active) if active else None,
+                    history=[safe(a) for a in states if a.profile==name])
+
+    @router.post("/{name}/preview")
+    def preview(name: str, req: Preview):
+        stamp,period,basis,snapshot,query=load_target(name,req)
+        try:
+            with closing(store.connect()) as db:
+                db.execute("BEGIN")
+                states=store.states(db,stamp,name)
+                version=store.version(db)
+                proposed=proposed_state(name,stamp,req.contract,req.purpose,period,version+1,req.mutation,states)
+                records={}
+                for target in writable_group(name,list(proposed.targets)):
+                    other,other_period,base,snap,q=load_target(target,req)
+                    if other!=stamp:
+                        raise HTTPException(422,"存在缺字段或不符合同一统计口径的获准方案，未创建规则")
+                    relevant=store.states(db,stamp,target)
+                    before=store.active(relevant,other_period)
+                    after=store.active([proposed,*relevant],other_period)
+                    records[target]=(base,snap,q,before,after,other_period)
+            view={}
+            for target,(base,snap,bound,before,after,current_period) in records.items():
+                with closing(dataset.connect(snap.path)) as conn:
+                    _,grouped,total=exact_ranking_inputs(req.contract,bound,lambda q,m:execute(q,m,snap,connection=conn))
+                ranking=req.purpose=="ranking"
+                view[target]={"before":disposition(req.contract,grouped,total,before.threshold if before and ranking else None),
+                              "after":disposition(req.contract,grouped,total,after.threshold if after and ranking else None),
+                              "dataset_version":snap.version,"overridden":after is not None and after!=proposed and proposed.enabled}
+                if after and not ranking:
+                    view[target]["alerts"]=[c.model_dump() for c in store_exception_checks(
+                        ExceptionCriterion(days_below=after.threshold,orders_above=after.orders_above),
+                        req.contract,grouped,total,rule_version=after.version,month=current_period,location="门店排行")]
+            token=store.preview(name,stamp,req.contract,req.purpose,period,fingerprint({k:v[0] for k,v in records.items()}),version,req.mutation)
+            log.info("business rule preview profile=%s period=%s version=%d targets=%d operation=%s",name,period,version,len(records),req.mutation.action)
+            return dict(token=token,period=period,rule_version=version,impact=view)
+        except RuleConflict as exc:
+            raise HTTPException(409,str(exc)) from exc
+        except RuleError as exc:
+            raise HTTPException(422,str(exc)) from exc
+
+    @router.post("/{name}/confirm")
+    def confirm(name: str, req: Confirmation):
+        profile_path(name)
+        def committed_basis(mutation,states):
+            stamp,period,_,_,_=load_target(name,req)
+            proposed=proposed_state(name,stamp,req.contract,req.purpose,period,0,mutation,states)
+            return fingerprint({target:load_target(target,req)[2] for target in writable_group(name,list(proposed.targets))})
+        try:
+            state=store.confirm(name,req.token,committed_basis)
+        except RuleConflict as exc:
+            raise HTTPException(409,str(exc)) from exc
+        log.info("business rule confirmed profile=%s period=%s version=%d scope=%s operation=%s",name,state.period,state.version,state.scope,state.operation)
+        return dict(version=state.version,scope=state.scope,period=state.period,threshold=state.threshold,enabled=state.enabled,purpose=state.purpose)
+    def term_inputs(name,contract):
+        path=profile_path(name)
+        try:
+            cfg=read_profile(str(path))
+            ch=cfg["narrative"].get("chapters",{}).get(contract.section)
+            if not ch or not ch.get("prompt_path"):
+                raise RuleError("请选择此方案确实配置的新摘要；原报告和人工文字不作为目标")
+            signature=fingerprint({"purpose":"terminology","section":contract.section})
+            period=period_of(cfg["data"])
+            basis=fingerprint({"profile":name,"signature":signature,"period":period,"narrative":ch,
+                               "template":cfg["report"].get("chapters",[])})
+            return signature,period,basis
+        except (ProfileError,KeyError,ValueError,TypeError) as exc:
+            raise HTTPException(422,str(exc)) from exc
+
+    @router.get("/{name}/terminology/targets")
+    def term_targets(name: str):
+        path=profile_path(name)
+        cfg=read_profile(str(path))
+        sections=cfg["narrative"].get("chapters",{})
+        titles={c["id"]:c.get("title") or c["id"] for c in cfg["report"].get("chapters",[]) if c.get("id")}
+        return dict(period=period_of(cfg["data"]),sections=[dict(id=k,label=titles.get(k,k)) for k,ch in sections.items()
+                    if ch.get("prompt_path")])
+
+    @router.post("/{name}/terminology/status")
+    def term_status(name: str,req: NarrativeSelection):
+        signature,period,_=term_inputs(name,req.contract)
+        with closing(store.connect()) as db:
+            states=store.states(db,signature,name)
+            active=store.active(states,period)
+        def safe(r):
+            return {f.name:getattr(r,f.name) for f in fields(r) if f.name not in {"profile","targets","contract","target"}}
+        return dict(period=period,active=safe(active) if active else None,history=[safe(s) for s in states])
+
+    @router.post("/{name}/terminology/preview")
+    def term_preview(name: str, req: NarrativePreview):
+        signature,period,basis=term_inputs(name,req.contract)
+        with closing(store.connect()) as db:
+            db.execute("BEGIN")
+            states=store.states(db,signature,name)
+            version=store.version(db)
+        try:
+            proposed=proposed_state(name,signature,req.contract,"terminology",period,version+1,req.mutation,states)
+            if proposed.targets!=(name,) or proposed.scope=="general":
+                raise RuleError("术语只可用于当前已选摘要，不批量修改其他方案")
+            visible=store.active([proposed,*states],period)
+            demo=[NarrativeSegment(kind="generated_summary",text=req.sample)]
+            after,items=approved_narrative(visible.terminology,section=req.contract.section,segments=demo,
+                generated=bool(req.sample.strip()),causal_evidence=False,rule_version=visible.version,period=period) if visible else (demo,[])
+            token=store.preview(name,signature,req.contract,"terminology",period,basis,version,req.mutation)
+            return dict(token=token,period=period,before=req.sample,after=after[0].text,
+                        warnings=[item.detail for item in items],overridden=visible is not None and visible!=proposed and proposed.enabled)
+        except RuleConflict as exc:
+            raise HTTPException(409,str(exc)) from exc
+        except RuleError as exc:
+            raise HTTPException(422,str(exc)) from exc
+
+    @router.post("/{name}/terminology/confirm")
+    def term_confirm(name: str, req: NarrativeConfirmation):
+        try:
+            state=store.confirm(name,req.token,lambda _mutation,_states:term_inputs(name,req.contract)[2])
+        except RuleConflict as exc:
+            raise HTTPException(409,str(exc)) from exc
+        if state.purpose!="terminology":
+            raise HTTPException(409,"这不是术语预览的确认回执")
+        log.info("business terminology confirmed profile=%s period=%s version=%d scope=%s",name,state.period,state.version,state.scope)
+        return dict(version=state.version,enabled=state.enabled,scope=state.scope)
+    return router
