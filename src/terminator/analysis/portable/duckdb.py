@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from contextlib import closing
+from collections import OrderedDict
+from contextlib import closing, nullcontext
+from threading import Lock
 from decimal import Decimal, localcontext
 from typing import Any
 
@@ -8,7 +10,7 @@ from terminator.analysis.portable.definition import bucket_name, offset_minutes
 from terminator.analysis.portable.query import MAX_GROUPS, Query, finish
 from .statistics import columns, compute, extended
 from .query import MAX_COMPOSITE_KEYS
-from terminator.data.dataset import Snapshot, connect
+from terminator.data.dataset import Snapshot, append_parent, connect
 
 _OPERATORS = {"eq": "=", "ne": "<>", "gt": ">", "gte": ">=", "lt": "<", "lte": "<="}
 
@@ -28,7 +30,7 @@ def scoped_filters(query: Query, names: dict[str, str]) -> tuple[list[str], list
     return filters, params
 
 
-def _statement(query: Query, schema: dict[str, str], source_name: str) -> tuple[str, list]:
+def _statement(query: Query, schema: dict[str, str], source_name: str, *, offset: int = 0) -> tuple[str, list]:
     names = {name: f"c{idx}" for idx, name in enumerate(schema)}
     for field in query.fields:
         if schema.get(field) != query.types[field]:
@@ -56,6 +58,9 @@ def _statement(query: Query, schema: dict[str, str], source_name: str) -> tuple[
             select.extend((f"sum({field})", f"count({field})"))
     filters, bindings = scoped_filters(query, names)
     params.extend(bindings)
+    if offset:
+        filters.append("rowid >= ?")
+        params.append(offset)
     sql = f"SELECT {', '.join(select)} FROM records"
     if filters:
         sql += " WHERE " + " AND ".join(filters)
@@ -66,20 +71,60 @@ def _statement(query: Query, schema: dict[str, str], source_name: str) -> tuple[
     return f"{sql} LIMIT {MAX_GROUPS + 1}", params
 
 
-def execute(query: Query, metric_id: str, snap: Snapshot) -> dict[str, Any]:
-    with closing(connect(snap.path)) as conn:
+_partials = OrderedDict()
+_cache_lock = Lock()
+
+
+def _merge(before, delta, dimensions):
+    groups = {row[:dimensions]: row for row in before}
+    with localcontext() as ctx:
+        ctx.prec = 50
+        for row in delta:
+            key = row[:dimensions]
+            prev = groups.get(key)
+            if prev is None:
+                groups[key] = row
+                continue
+            groups[key] = key + tuple(
+                a if b is None else b if a is None else a + b
+                for a, b in zip(prev[dimensions:], row[dimensions:], strict=True)
+            )
+    return list(groups.values())
+
+
+def _partial_rows(conn, query, snap, source_name):
+    sql, params = _statement(query, snap.schema, source_name)
+    key = (sql, tuple(params), tuple(snap.schema.items()))
+    parent = append_parent(snap)
+    with _cache_lock:
+        previous = _partials.get((parent, key)) if parent else None
+    if previous is not None:
+        sql, params = _statement(query, snap.schema, source_name, offset=snap.rows - snap.imported)
+    values = conn.execute(sql, params).fetchall()
+    if previous is not None:
+        values = _merge(previous, values, len(query.spec.dimensions))
+    if len(values) <= 2048 and sum(len(str(row)) for row in values) <= 256 * 1024:
+        with _cache_lock:
+            _partials[snap.path, key] = values
+            while len(_partials) > 32:
+                _partials.popitem(last=False)
+    return values
+
+
+def execute(query: Query, metric_id: str, snap: Snapshot, *, connection=None) -> dict[str, Any]:
+    with (closing(connect(snap.path)) if connection is None else nullcontext(connection)) as conn:
         result = execute_records(query, metric_id, snap.schema, conn, engine="duckdb", version=snap.version,
-                                 source_name=f"本地数据 v{snap.version} ")
+                                 source_name=f"本地数据 v{snap.version} ", snapshot=snap)
     result["datasetId"] = snap.dataset
     return result
 
 
 def execute_records(query: Query, metric_id: str, schema: dict[str, str], conn, *, engine: str, version: int | None,
-                    source_name: str = "示例数据") -> dict[str, Any]:
+                    source_name: str = "示例数据", snapshot: Snapshot | None = None) -> dict[str, Any]:
     """Execute the same bound query on a caller-owned database containing canonical c0…cN columns."""
-    sql, params = _statement(query, schema,source_name)
-    cursor = conn.execute(sql, params)
     if extended(query):
+        sql, params = _statement(query, schema, source_name)
+        cursor = conn.execute(sql, params)
         def source():
             dimensions = query.spec.dimensions
             while batch := cursor.fetchmany(4096):
@@ -89,7 +134,11 @@ def execute_records(query: Query, metric_id: str, schema: dict[str, str], conn, 
                     yield group, parts[len(dimensions):-1], parts[-1]
 
         return compute(query, metric_id, source(), engine, version)
-    values = cursor.fetchall()
+    if snapshot is not None and all(m.op in {"count", "sum", "avg"} for m in query.spec.measures):
+        values = _partial_rows(conn, query, snapshot, source_name)
+    else:
+        sql, params = _statement(query, schema, source_name)
+        values = conn.execute(sql, params).fetchall()
     rows = []
     total = 0
     with localcontext() as ctx:
@@ -113,3 +162,32 @@ def execute_records(query: Query, metric_id: str, schema: dict[str, str], conn, 
                 row[m.key] = value
             rows.append(row)
     return finish(query, metric_id, rows, total, engine, version)
+
+
+def projected_batches(snap: Snapshot, fields: list[str], query: Query | None, *, limit: int | None = None):
+    names = {name: f"c{idx}" for idx, name in enumerate(snap.schema)}
+    filters, args = [], []
+    if query:
+        for name in set(fields) | query.fields:
+            if name not in names or snap.schema[name] != query.types.get(name):
+                raise ValueError(f"字段「{name}」不符合当前固定的数据版本")
+        filters, args = scoped_filters(query, names)
+    selection = ", ".join([*(names[k] for k in fields), "rowid"])
+    sql = f"SELECT {selection} FROM records"
+    if filters:
+        sql += " WHERE " + " AND ".join(filters)
+    sql += " ORDER BY rowid"
+    if limit is not None:
+        sql += " LIMIT ?"
+        args.append(limit)
+    with closing(connect(snap.path)) as conn:
+        cursor = conn.execute(sql, args)
+        while rows := cursor.fetchmany(10000):
+            yield rows
+
+
+def record_pages(query: Query, snap: Snapshot, fields: list[str]):
+    selected = list(dict.fromkeys(name for name in fields if name in query.types))
+    for rows in projected_batches(snap, selected, query):
+        hits = [{"_source": dict(zip(selected, row[:-1], strict=True))} for row in rows]
+        yield {"hits": {"hits": hits}}

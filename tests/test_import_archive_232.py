@@ -378,3 +378,79 @@ def test_archive_to_word_in_unicode_path(tmp_path):
     report = draft.rename(folder / "城市 报告.docx")
     assert any("北市、西市、南市" in p.text for p in Document(report).paragraphs)
     report.unlink()
+
+
+def test_parallel_preserves_order_aliases_skips_and_limits(tmp_path, monkeypatch):
+    content = [
+        ("3.xlsx", excel(["city", "编号", "金额"], ["乙", "002", 3])),
+        ("2.xlsx", excel(["编号", "城市", "金额"], ["999", "跳过", 4], [1, 2, 3, 4])),
+        ("1.xlsx", excel(["编号", "城市", "金额"], ["001", "甲", 2])),
+        ("4.csv", "编号,城市,金额\n003,丙,5\n"),
+    ]
+    data = {**DATA, "adapter": "field_pool"}
+    expected = az.read_archive(pack(*content), data)
+    monkeypatch.setattr(az, "_PARALLEL_BYTES", 0)
+    monkeypatch.setattr(az, "_WORKERS", 2)
+    actual = az.read_archive(pack(*content), data)
+    with actual.stream, expected.stream:
+        assert actual.summary == expected.summary
+        assert actual.summary["rows"] == 3
+        assert actual.summary["skipped"] == 1
+        part = expected.write_parts(tmp_path, data, None)
+        direct = actual.write_parts(tmp_path, data, None, direct=True)
+        assert "_reviewed_rows" in direct
+        for options in (part, direct):
+            source = get_data_adapter("field_pool", {**data, **options})
+            assert source.validate_source(tmp_path).ok
+            total, rows = source.load(tmp_path)
+            assert total == 3
+            assert [(r["id"], r["city"], r["amount"]) for r in rows] == [
+                ("001", "甲", 2), ("002", "乙", 3), ("003", "丙", 5)
+            ]
+
+
+def test_reviewed_stream_cannot_skip_selected_column_validation(tmp_path):
+    data = {**DATA, "adapter": "field_pool"}
+    archive = az.read_archive(pack(("x.csv", "id,city,amount\n001,甲,\n")), data)
+    with archive.stream, pytest.raises(ValueError, match="不允许为空"):
+        archive.write_parts(tmp_path, {**data, "no_empty_fields": ["amount"]}, None, direct=True)
+
+
+def test_parallel_bulk_counts_all_failures_and_preserves_duplicate_ids(monkeypatch):
+    actions = []
+
+    def write(es, records, **options):
+        assert options["thread_count"] == 2 and options["queue_size"] == 2
+        for record in records:
+            actions.append(record["_id"])
+            yield len(actions) <= 2, {"index": {"status": 400, "error": {"type": "bad_value"}}}
+
+    monkeypatch.setattr(importer, "parallel_bulk", write)
+    rows = [{"city": "甲"}] * 11
+    assert importer._bulk_import_chunk(None, "test", rows, parallel=True) == (2, 9)
+    assert len(set(actions)) == len(rows)
+    assert actions[1] == actions[0] + "#dup1"
+
+
+def test_large_archive_with_identity_keeps_sequential_updates(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    total = 50000
+    adapter = SimpleNamespace(
+        validate_source=lambda path: SimpleNamespace(ok=True),
+        load=lambda path: (total, ({"id": "1", "n": n} for n in range(total))),
+    )
+    monkeypatch.setattr(importer, "get_data_adapter", lambda *a, **kw: adapter)
+    monkeypatch.setattr("terminator.data.es_client.ensure_index", lambda *a, **kw: None)
+    storage = {}
+
+    def write(es, records, **options):
+        for action in records:
+            storage[action["_id"]] = action["_source"]
+        return total, []
+
+    monkeypatch.setattr(importer, "bulk", write)
+    client = SimpleNamespace(indices=SimpleNamespace(refresh=lambda **kw: None))
+    result = importer.import_excel_to_es(client, "test", tmp_path, profile={"_archive_batch": True, "identity_fields": ["id"]})
+    assert result["updated"] == total - 1
+    assert list(storage.values()) == [{"id": "1", "n": total - 1}]

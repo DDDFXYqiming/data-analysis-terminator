@@ -5,24 +5,29 @@ from __future__ import annotations
 import csv
 import html
 import io
+import multiprocessing
+import os
 import re
 import secrets
 import shutil
 import stat
+import sys
 import threading
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Iterator
-from contextlib import contextmanager
+from concurrent.futures import ProcessPoolExecutor
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from tempfile import SpooledTemporaryFile, TemporaryFile
+from tempfile import SpooledTemporaryFile, TemporaryDirectory, TemporaryFile
 from typing import Any, BinaryIO, TextIO
 from zipfile import BadZipFile, ZipFile, ZipInfo
 
 from openpyxl import load_workbook
 
 from terminator.api.header_map import apply, normalize, suggest
-from terminator.data.excel_loader import ARCHIVE_PARTS
+from terminator.data.excel_loader import ARCHIVE_PARTS, ReviewedParts
+from terminator.data.field_pool import ReviewedRows
 
 UPLOAD_MIB = 256
 EXPANDED_MIB = 512
@@ -35,6 +40,9 @@ PART_ROWS = 10_000
 PART_BYTES = 8 * 1024**2
 TTL_SECONDS = 600
 MAX_PENDING = 4
+_PARALLEL_BYTES = 8 * 1024**2
+_WORKERS = min(3, max(1, (os.cpu_count() or 1) // 2))
+_decode_slot = threading.BoundedSemaphore(1)
 
 
 class ArchiveLimit(ValueError):
@@ -123,14 +131,20 @@ def _rows(archive: ZipFile, info: ZipInfo, data: dict[str, Any], budget: _Budget
         with SpooledTemporaryFile(max_size=8 * 1024**2) as source:
             shutil.copyfileobj(member, source, length=1024**2)
             budget.check_excel(source)
-            book = load_workbook(source, read_only=True, data_only=True, keep_links=False)
-            try:
-                selected = data.get("sheet_name") or 0
-                sheet = book.worksheets[selected] if isinstance(selected, int) else book[selected]
-                sheet.reset_dimensions()
-                yield sheet.iter_rows(values_only=True)
-            finally:
-                book.close()
+            with _excel_rows(source, data.get("sheet_name")) as rows:
+                yield rows
+
+
+@contextmanager
+def _excel_rows(source, sheet_name):
+    book = load_workbook(source, read_only=True, data_only=True, keep_links=False)
+    try:
+        selected = sheet_name or 0
+        sheet = book.worksheets[selected] if isinstance(selected, int) else book[selected]
+        sheet.reset_dimensions()
+        yield sheet.iter_rows(values_only=True)
+    finally:
+        book.close()
 
 
 @dataclass
@@ -141,7 +155,7 @@ class Archive:
     summary: dict[str, Any]
 
     def write_parts(
-        self, directory: Path, data: dict[str, Any], mapping: dict[str, str] | None
+        self, directory: Path, data: dict[str, Any], mapping: dict[str, str] | None, *, direct: bool = False
     ) -> dict[str, Any]:
         """只写用户选中的列。所有分片作为一批交给原适配器与原重建事务。"""
         if mapping is None:
@@ -161,6 +175,8 @@ class Archive:
                 raise ValueError(f"「{entry['name']}」与选中字段没有交集，请调整映射或移除该文件")
         nonempty = set(data.get("no_empty_fields") or [])
         self.stream.seek(0)
+        if direct and data.get("adapter") == "field_pool" and len(fields) == len(self.headers) and not nonempty:
+            return {"_archive_batch": True, "_reviewed_rows": ReviewedRows(self.stream, fields, self.summary["rows"])}
         reader = csv.reader(self.stream, strict=True)
         written = 0
         part = 0
@@ -185,6 +201,7 @@ class Archive:
             "field_aliases": {name: name for name in fields},
             "input_glob": ARCHIVE_PARTS,
             "_archive_batch": True,
+            "_reviewed_parts": ReviewedParts(written),
         }
 
 
@@ -238,6 +255,27 @@ def _add_table(result: Archive, raw_rows: Iterator, names: ColumnNames) -> dict[
     }
 
 
+def _read_table(result, rows, names):
+    try:
+        with rows as source:
+            return _add_table(result, source, names), ""
+    except ArchiveLimit:
+        raise
+    except BadTable as exc:
+        return {}, str(exc)
+    except UnicodeDecodeError:
+        return {}, "CSV 不是 UTF-8 编码"
+    except (OSError, MemoryError):
+        raise
+    except Exception:
+        return {}, "表格损坏、工作表不存在或格式无法读取"
+
+
+def _decode(source, sheet_name, headers, names):
+    with source.with_suffix(".csv").open("w", encoding="utf-8", newline="") as output:
+        return _read_table(Archive(output, headers, [], {}), _excel_rows(source, sheet_name), names)
+
+
 def _scan(archive: ZipFile, data: dict[str, Any], result: Archive) -> None:
     entries = archive.infolist()
     if len(entries) > MAX_ENTRIES or sum(e.file_size for e in entries) > EXPANDED_MIB * 1024**2:
@@ -250,41 +288,78 @@ def _scan(archive: ZipFile, data: dict[str, Any], result: Archive) -> None:
     budget = _Budget()
     summary = result.summary
     summary["entries"] = len(entries)
-    seen: set[str] = set()
-    for info in sorted(entries, key=lambda item: item.filename.replace("\\", "/")):
-        reason = _skip(info)
-        path = str(PurePosixPath(info.filename.replace("\\", "/")))
-        if not reason:
+    ordered = sorted(entries, key=lambda item: item.filename.replace("\\", "/"))
+    seen = set()
+    for info in ordered:
+        if not _skip(info):
+            path = str(PurePosixPath(info.filename.replace("\\", "/")))
             if path in seen:
                 raise ValueError(f"ZIP 内有重复的表格路径「{path}」，请先重命名")
             seen.add(path)
-        entry: dict[str, Any] = {"name": info.filename, "status": "skipped"}
-        if not reason:
-            summary["tables"] += 1
-            offset = result.stream.tell()
-            try:
-                with _rows(archive, info, data, budget) as rows:
-                    entry.update(_add_table(result, rows, names))
-            except ArchiveLimit:
-                raise
-            except BadTable as exc:
-                reason = str(exc)
-            except UnicodeDecodeError:
-                reason = "CSV 不是 UTF-8 编码"
-            except (OSError, MemoryError):
-                raise
-            except Exception:
-                reason = "表格损坏、工作表不存在或格式无法读取"
-            if reason:
-                result.stream.seek(offset)
-                result.stream.truncate()
-            elif not summary.get("baseline"):
-                summary["baseline"] = info.filename
+
+    def record(info, reason, details):
+        entry = {"name": info.filename, "status": "skipped", **details}
         if reason:
             entry["reason"] = reason
+        elif not summary.get("baseline"):
+            summary["baseline"] = info.filename
         summary["files"].append(entry)
         summary[entry["status"]] += 1
         summary["rows"] += entry.get("rows", 0)
+
+    def merge():
+        info, job, path = pending.popleft()
+        details, reason = job.result()
+        if not reason:
+            if result.stream.tell() + path.stat().st_size > MAX_OUTPUT:
+                raise ArchiveLimit("合并结果超过 1 GiB，请拆分后导入")
+            with path.open(encoding="utf-8", newline="") as source:
+                shutil.copyfileobj(source, result.stream)
+        path.unlink(missing_ok=True)
+        record(info, reason, details)
+
+    parallel = (_WORKERS > 1 and not multiprocessing.current_process().daemon and not getattr(sys, "frozen", False)
+                and sum(i.file_size for i in ordered if i.filename.lower().endswith(".xlsx")) >= _PARALLEL_BYTES)
+    pending = deque()
+    with ExitStack() as stack:
+        pool = None
+        for ordinal, info in enumerate(ordered):
+            reason = _skip(info)
+            if not reason:
+                summary["tables"] += 1
+            if parallel and result.headers and not reason and info.filename.lower().endswith(".xlsx"):
+                if pool is None:
+                    stack.enter_context(_decode_slot)
+                    folder = Path(stack.enter_context(TemporaryDirectory(prefix="dat_xlsx_")))
+                    pool = stack.enter_context(ProcessPoolExecutor(
+                        max_workers=_WORKERS, mp_context=multiprocessing.get_context("spawn")
+                    ))
+                if len(pending) >= _WORKERS:
+                    merge()
+                source = folder / f"{ordinal}.xlsx"
+                try:
+                    with archive.open(info) as member, source.open("w+b") as stream:
+                        shutil.copyfileobj(member, stream, 1024**2)
+                        stream.seek(0)
+                        budget.check_excel(stream)
+                except (BadZipFile, NotImplementedError, RuntimeError):
+                    reason = "表格损坏、工作表不存在或格式无法读取"
+                if not reason:
+                    job = pool.submit(_decode, source, data.get("sheet_name"), result.headers, names)
+                    pending.append((info, job, source.with_suffix(".csv")))
+                    continue
+            while pending:
+                merge()
+            details = {}
+            if not reason:
+                offset = result.stream.tell()
+                details, reason = _read_table(result, _rows(archive, info, data, budget), names)
+                if reason:
+                    result.stream.seek(offset)
+                    result.stream.truncate()
+            record(info, reason, details)
+        while pending:
+            merge()
     if not result.headers:
         first = next(
             (e["reason"] for e in summary["files"] if e["name"].lower().endswith((".xlsx", ".csv"))), ""

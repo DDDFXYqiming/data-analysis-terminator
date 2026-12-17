@@ -5,7 +5,7 @@ import re
 from collections import Counter, defaultdict
 from typing import Any
 
-from terminator.analysis.metrics.standalone._record_scan import label_map, scan_query
+from terminator.analysis.metrics.standalone._record_scan import RecordCollector, label_map, scan_query
 from terminator.analysis.metrics.standalone.top_topics import _meanings
 from terminator.config.schema import MetricDefinition
 from terminator.llm_client import get_llm_client
@@ -103,9 +103,12 @@ class Module:
     )
 
     def build_query(self, definition: MetricDefinition, context: dict[str, Any]) -> dict[str, Any]:
-        return scan_query(context, self._source(definition))
+        return scan_query(context, self.scan_fields(definition))
 
-    def _source(self, definition: MetricDefinition) -> list[str]:
+    def required_scan_field(self, definition: MetricDefinition) -> str:
+        return definition.text_param("content_field", default="content")
+
+    def scan_fields(self, definition: MetricDefinition) -> list[str]:
         return [
             definition.text_param("content_field", default="content"),
             definition.text_param("grid_field", default="entity_id"),
@@ -117,12 +120,15 @@ class Module:
         ]
 
     def normalize(self, definition: MetricDefinition, response: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
-        return self._build(definition, self._collect(definition, [response["hits"]["hits"]]), context)
+        return self.normalize_pages(definition, [response["hits"]["hits"]], context)
 
     def normalize_pages(self, definition: MetricDefinition, pages, context: dict[str, Any]) -> dict[str, Any]:
-        return self._build(definition, self._collect(definition, pages), context)
+        collector = self.record_collector(definition, context)
+        for page in pages:
+            collector.consume(page)
+        return collector.finish()
 
-    def _collect(self, definition: MetricDefinition, pages) -> dict[str, Any]:
+    def record_collector(self, definition: MetricDefinition, context: dict[str, Any]) -> RecordCollector:
         params = definition.params
         content_field = str(params.get("content_field", "content"))
         grid_field = str(params.get("grid_field", "entity_id"))
@@ -147,7 +153,9 @@ class Module:
         record_field = definition.text_param("record_field", default="record_id")
         province_totals: Counter[str] = Counter()
         total = 0
-        for page in pages:
+
+        def consume(page):
+            nonlocal kept, total
             for hit in page:
                 src = hit.get("_source") or {}
                 total += 1
@@ -213,15 +221,20 @@ class Module:
                         bucket["count"] += 1
                         bucket["provinces"].add(province)
                         bucket["dates"].add(day)
-        return {
-            "details": details,
-            "semantic": semantic,
-            "total": total,
-            "buckets": theme_buckets,
-            "theme_totals": theme_totals,
-            "theme_provinces": theme_provinces,
-            "province_totals": province_totals,
-        }
+
+        def finish():
+            state = {
+                "details": details,
+                "semantic": semantic,
+                "total": total,
+                "buckets": theme_buckets,
+                "theme_totals": theme_totals,
+                "theme_provinces": theme_provinces,
+                "province_totals": province_totals,
+            }
+            return self._build(definition, state, context)
+
+        return RecordCollector(consume, finish)
 
     def _build(
         self,

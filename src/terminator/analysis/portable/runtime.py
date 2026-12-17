@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import time
+from contextlib import closing
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from terminator.analysis.portable.derived import DERIVED
-from terminator.analysis.portable.query import Query
+from terminator.analysis.portable.query import Query, primary_query
 from terminator.data import dataset
 from terminator.data.source import engine_of
 from terminator.logger import get_logger
@@ -21,7 +23,7 @@ def build_analysis(module: Any, definition: Any, context: dict[str, Any]):
 
 
 def execution_kind(name: str, module: Any) -> str:
-    if callable(getattr(module, "build_analysis", None)):
+    if callable(getattr(module, "build_analysis", None)) or callable(getattr(module, "record_collector", None)):
         return "portable"
     return "derived" if name in DERIVED else "elasticsearch"
 
@@ -36,16 +38,44 @@ def local_support(name: str, inputs: dict | None, module: Any) -> None:
     raise ValueError(f"模块「{name}」需要 Elasticsearch，当前方案使用本地文件。请改用通用聚合指标")
 
 
-def run(query: Query, mid: str, context: dict[str, Any]) -> dict[str, Any]:
+def record_scope(module, definition, context: dict) -> Query:
+    types = context["data_profile"].get("field_types") or {}
+    required = {module.required_scan_field(definition)}
+    required.update(v for k, v in definition.params.items() if k.endswith("_field"))
+    for field in required:
+        if field not in types:
+            raise ValueError(f"指标 {definition.id} 的明细字段「{field}」没有声明类型")
+    return primary_query(context, all_periods=definition.params.get("scope") == "all")
+
+
+def record_pages(scope, context, fields):
     engine = engine_of(context["data_profile"])
-    started = time.monotonic()
+    if engine == "duckdb":
+        from terminator.analysis.portable.duckdb import record_pages as pages
+
+        return pages(scope, context["snapshot"], fields)
+    raise ValueError(f"引擎 {engine} 不支持明细读取")
+
+
+def open_executor(stack, context: dict, index: str):
+    engine = engine_of(context["data_profile"])
     if engine == "duckdb":
         from terminator.analysis.portable.duckdb import execute
 
         snap = context["snapshot"]
-        result = execute(query, mid, snap)
-    else:
-        result = context["engine_session"].execute(query, mid)
+        conn = stack.enter_context(closing(dataset.connect(snap.path)))
+        return partial(execute, snap=snap, connection=conn)
+    if engine == "elasticsearch":
+        from terminator.analysis.portable.elasticsearch import ElasticAnalysis
+
+        return stack.enter_context(ElasticAnalysis(context["es"], index)).execute
+    raise ValueError(f"没有可用的分析引擎：{engine}")
+
+
+def run(query: Query, mid: str, context: dict[str, Any]) -> dict[str, Any]:
+    engine = engine_of(context["data_profile"])
+    started = time.monotonic()
+    result = context["execute_analysis"](query, mid)
     logger.info("analysis metric=%s engine=%s version=%s matched=%d groups=%d returned=%d ms=%d",
                 mid, engine, result.get("version"), result["total"], result["groups"], len(result["items"]),
                 (time.monotonic() - started) * 1000)

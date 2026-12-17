@@ -1,6 +1,14 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
+
+
+@dataclass(frozen=True)
+class RecordCollector:
+    consume: Callable[[list[dict]], None]
+    finish: Callable[[], dict]
 
 
 _PAGE_SIZE = 10000

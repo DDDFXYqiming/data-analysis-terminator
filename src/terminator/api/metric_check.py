@@ -150,25 +150,32 @@ def check_profile(profile_path: str | None = None) -> dict[str, Any]:
         from terminator.analysis.metrics._registry import metric_module
         from terminator.analysis.metrics._query_plan import build_metric_definitions
         from terminator.analysis.portable.query import bind
-        from terminator.analysis.portable.runtime import build_analysis, local_support
+        from terminator.analysis.portable.runtime import build_analysis, local_support, record_scope
         from terminator.data import dataset
 
         active = dataset.versions(cfg["_dir"], data_cfg) if is_local else []
         for mid, metric in by_id.items():
             try:
                 name = metric["module"]
-                if is_local:
-                    local_support(name, metric.get("inputs"), metric_module(name))
                 module = metric_module(name)
-                if callable(getattr(module, "build_analysis", None)):
+                if is_local:
+                    local_support(name, metric.get("inputs"), module)
+                if is_local and hasattr(module, "record_collector"):
+                    definition = build_metric_definitions([metric])[mid]
+                    bound = record_scope(module, definition, {"data_profile": data_cfg})
+                    fields = bound.fields | set(module.scan_fields(definition)).intersection(declared)
+                elif callable(getattr(module, "build_analysis", None)):
                     definition = build_metric_definitions([metric])[mid]
                     analysis_context = {"data_profile": data_cfg}
                     spec = build_analysis(module, definition, analysis_context)
                     if spec is None:
                         continue
                     bound = bind(spec, analysis_context)
-                    if active and any(active[0].schema.get(k) != declared.get(k) for k in bound.fields):
-                        raise ValueError("本地数据版本的列结构有变化，请重新导入匹配的文件")
+                    fields = bound.fields
+                else:
+                    continue
+                if active and any(active[0].schema.get(k) != declared.get(k) for k in fields):
+                    raise ValueError("本地数据版本的列结构有变化，请重新导入匹配的文件")
             except (KeyError, ValueError, TypeError) as exc:
                 findings.append({"kind": "analysis", "severity": "blocking" if mid in used else "warning",
                                  "target": mid, "message": f"{mid}：{exc}", "fix": "核对指标字段与方案数据源"})

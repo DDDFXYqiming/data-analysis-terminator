@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from time import monotonic
 from contextlib import ExitStack, closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from elasticsearch import Elasticsearch
@@ -40,6 +40,7 @@ class _Request:
     standalone: bool
     scroll: bool
     analysis: Query | None = None
+    record_scope: Query | None = None
 
 
 def _request(definition: MetricDefinition, context: dict[str, Any]) -> _Request:
@@ -55,6 +56,10 @@ def _request(definition: MetricDefinition, context: dict[str, Any]) -> _Request:
         if spec is not None:
             query = bind(spec, context, preserve_measure_values=getattr(module, "EXACT_RESULT_VALUES", False))
             return _Request(definition, module, metric_context, None, False, False, query)
+    if is_local and hasattr(module, "record_collector"):
+        fields = module.scan_fields(definition)
+        scope = runtime.record_scope(module, definition, context)
+        return _Request(definition, module, metric_context, {"_source": fields}, True, True, record_scope=scope)
     query = module.build_query(definition, metric_context)
     if query is not None and (context.get("data_profile") or {}).get("row_filters"):
         raise ValueError("此方案含行级限制，旧版查询不能绕过限制，请使用通用聚合")
@@ -78,9 +83,35 @@ def _scroll(es: Elasticsearch, index: str, body: dict[str, Any]) -> dict[str, An
         return result
 
 
-def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_total):
+def _scan_groups(requests):
+    pending = {}
+    groups = {}
+    for req in requests:
+        if not req.scroll or not hasattr(req.module, "record_collector") or req.definition.inputs:
+            continue
+        body = {k: v for k, v in req.body.items() if k != "_source"}
+        try:
+            serialized = json.dumps(body, ensure_ascii=False, separators=(",", ":"))
+        except (TypeError, ValueError):
+            continue
+        key = serialized, req.record_scope.where if req.record_scope else None
+        other = pending.get(key)
+        if other is None or other.module is req.module:
+            pending[key] = req
+            continue
+        fields = list(dict.fromkeys(other.body["_source"] + req.body["_source"]))
+        if any(any(c in name for c in ".*?") for name in fields):
+            continue
+        groups[other.definition.id] = (replace(other, body={**other.body, "_source": fields}), req)
+        del pending[key]
+    return groups
+
+
+def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_total, partner=None):
     """Show real document progress without treating it as completed metrics."""
     mid = req.definition.id
+    if partner:
+        mid += " + " + partner.definition.id
     started = monotonic()
     last_update = started
     wait = 0.0
@@ -135,10 +166,21 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
                     report("正在读取下一页", force=pages_seen == 1)
 
     try:
-        with closing(scroll_pages(es, index, req.body)) as pages:
-            result = req.module.normalize_pages(
-                req.definition, read_hits(pages), {**req.context, "metric_inputs": inputs}
-            )
+        if req.record_scope is not None:
+            source = runtime.record_pages(req.record_scope, req.context, req.body["_source"])
+        else:
+            source = scroll_pages(es, index, req.body)
+        with closing(source) as pages:
+            context = {**req.context, "metric_inputs": inputs}
+            if partner is None:
+                result = req.module.normalize_pages(req.definition, read_hits(pages), context)
+            else:
+                first = req.module.record_collector(req.definition, context)
+                second = partner.module.record_collector(partner.definition, {**partner.context, "metric_inputs": {}})
+                for page in read_hits(pages):
+                    first.consume(page)
+                    second.consume(page)
+                result = first.finish(), second.finish
         complete = True
         return result
     finally:
@@ -220,13 +262,13 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
     batch = [req for req in requests if req.body is not None and not req.standalone]
     index = context.get("es_index", "")
     responses: dict[str, Any] = {}
-    if not local(context.get("data_profile") or {}) and any(req.analysis for req in requests):
-        from terminator.analysis.portable.elasticsearch import ElasticAnalysis
-
-        session = stack.enter_context(ElasticAnalysis(es, index))
+    groups = _scan_groups(requests)
+    deferred = {}
+    if portable:
+        execute = runtime.open_executor(stack, metric_context, index)
         for req in requests:
             if req.analysis:
-                req.context["engine_session"] = session
+                req.context["execute_analysis"] = execute
     logger.info("Metric plan: %d unique metrics (%d batched, %d standalone, %d derived, %d portable)",
                 len(requests), len(batch), sum(req.standalone for req in requests),
                 sum(req.body is None and req.analysis is None for req in requests),
@@ -291,7 +333,15 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
             check_inputs(req.definition, inputs)
             streaming = req.scroll and hasattr(req.module, "normalize_pages")
             if streaming:
-                results[mid] = _normalize_scanned(es, index, req, inputs, on_progress, position, total_metrics)
+                if mid in deferred:
+                    results[mid] = deferred.pop(mid)()
+                elif mid in groups:
+                    merged, partner = groups[mid]
+                    results[mid], deferred[partner.definition.id] = _normalize_scanned(
+                        es, index, merged, inputs, on_progress, position, total_metrics, partner
+                    )
+                else:
+                    results[mid] = _normalize_scanned(es, index, req, inputs, on_progress, position, total_metrics)
                 continue
             if req.analysis is not None:
                 response = runtime.run(req.analysis, mid, req.context)

@@ -101,9 +101,12 @@ def test_derivation_requires_exact_compatible_inputs(local_dataset, monkeypatch)
     calls = []
     execute = duckdb.execute
 
-    def record(query, mid, snap):
+    connections = []
+
+    def record(query, mid, snap, *, connection):
         calls.append(mid)
-        return execute(query, mid, snap)
+        connections.append(connection)
+        return execute(query, mid, snap, connection=connection)
 
     monkeypatch.setattr(duckdb, "execute", record)
     group = [{"key": "group", "field": "store"}]
@@ -112,6 +115,7 @@ def test_derivation_requires_exact_compatible_inputs(local_dataset, monkeypatch)
     change = {"id": "change", "module": "period_decomposition", "inputs": {"before": "jan", "after": "feb"}}
     result = run(root, data, [first, second, change])
     assert calls == ["jan", "feb"]
+    assert connections[0] is connections[1] and connections[0] is not None
     assert (result["before_total"], result["after_total"], result["delta_total"]) == (3, 1, -2)
     for bad, reason in [({"limit": 1}, "截断"), ({"dimensions": []}, "分组粒度"),
                         ({"measures": [{"key": "count", "op": "distinct", "field": "order_id"}]}, "计算方式")]:
@@ -160,3 +164,52 @@ def test_incomplete_es_pages_are_not_results(problem):
     with pytest.raises(IncompleteSearch), ElasticAnalysis(client, "idx") as engine:
         engine.execute(query, "by_store")
     assert closed == ["second"]
+
+
+def test_append_merges_only_new_rows_before_sort_rounding_and_limit(local_dataset, monkeypatch):
+    from terminator.analysis.portable import duckdb
+
+    root, data, write = local_dataset
+    base = measure(dimensions=[{"field": "store", "key": "store"}], limit=1,
+                   sort=[{"key": "sum", "order": "desc"}])
+    base["measures"].pop()
+    statement = duckdb._statement
+    offsets = []
+
+    def capture(*args, **kwargs):
+        offsets.append(kwargs.get("offset", 0))
+        return statement(*args, **kwargs)
+
+    monkeypatch.setattr(duckdb, "_statement", capture)
+    initial = run(root, data, [base])
+    assert initial["items"][0]["store"] == "甲"
+    write("g,007,乙,2026-03-01,paid,11.11\nh,008,乙,2026-03-01,paid,\ni,009,甲,2026-03-01,cancel,88", 1)
+    delta = run(root, data, [base])
+    assert offsets[-1] == 4
+    assert delta["items"] == [{"store": "乙", "count": 3, "valid": 2, "sum": 11.11, "avg": 5.56}]
+    assert delta["total"] == 5 and delta["version"] == 2 and delta["groups"] == 2
+    duckdb._partials.clear()
+    assert run(root, data, [base]) == delta
+    assert offsets[-1] == 0
+    other = {**data, "row_filters": []}
+    write("j,010,甲,2026-03-01,paid,10", 2)
+    assert run(root, other, [base])["total"] == 8
+    assert offsets[-1] == 0
+    write("k,011,乙,2026-03-01,paid,0.01", 3, True)
+    assert run(root, other, [base])["total"] == 1
+    assert offsets[-1] == 0
+
+
+def test_distinct_across_appends_is_recomputed(local_dataset, monkeypatch):
+    from terminator.analysis.portable import duckdb
+
+    root, data, write = local_dataset
+    metric = measure(measures=[{"key": "orders", "op": "distinct", "field": "order_id"}])
+
+    def refuse_partial(*args, **kwargs):
+        pytest.fail("跨批去重不能相加")
+
+    monkeypatch.setattr(duckdb, "_partial_rows", refuse_partial)
+    assert run(root, data, [metric])["items"] == [{"orders": 2}]
+    write("e,001,甲,2026-03-01,paid,1.23\nf,005,丙,2026-03-01,paid,2.34", 1)
+    assert run(root, data, [metric])["items"] == [{"orders": 3}]

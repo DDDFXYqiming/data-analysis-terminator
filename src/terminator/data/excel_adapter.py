@@ -47,6 +47,7 @@ class ExcelAdapter:
             sheet_name=self._sheet_name,
             input_glob=self._input_glob,
             field_formats=self._field_formats,
+            reviewed_parts=self._profile.get("_reviewed_parts"),
             report=report,
         )
         return total, records
