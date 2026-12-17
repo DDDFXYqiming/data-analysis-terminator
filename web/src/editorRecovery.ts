@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { useEditorStructure } from "./useEditorStructure";
-import type { Ledger } from "./api";
+import type { Ledger, MetricRevisionReceipt } from "./api";
 import type { FieldDraft } from "./components/FieldsTab";
 
 export type Changes = { body?: ReturnType<typeof useEditorStructure>["bodyDraft"]; ledgers?: Ledger[]; fields?: FieldDraft[] };
@@ -202,6 +202,15 @@ export function useRecovery(profile: string, changes: Changes, busy: boolean) {
     retry: () => {
       if (!current.current.ready) retry(n => n + 1);
       else { previous.current = ""; status("pending"); }
+    },
+    advanceMetricRevision: (receipt: MetricRevisionReceipt, readback: string) => {
+      const session = current.current;
+      const savedDraft = cached(profile);
+      if (!session.ready || session.profile !== profile || dirty || offered || state === "conflict"
+          || savedDraft.copy || savedDraft.token !== session.token
+          || receipt.before !== session.base || receipt.after !== readback) return false;
+      session.base = session.revision = receipt.after;
+      return true;
     },
     refreshBase: async () => {
       const session = current.current;

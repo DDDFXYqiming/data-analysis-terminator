@@ -528,18 +528,26 @@ export function previewMetric(
   });
 }
 
-export function createMetric(
+export type MetricRevisionReceipt = Readonly<{ before: string; after: string }>;
+
+export async function createMetric(
   profile: string,
   id: string,
   module: string,
   params: Record<string, unknown>,
   inputs?: Record<string, string>,
   expectedCleaning?: string
-): Promise<Schemas["MetricCreated"]> {
-  return jsonFetch(`/api/profiles/${encodeURIComponent(profile)}/metrics`, {
+): Promise<Schemas["MetricCreated"] & { revision: MetricRevisionReceipt | null }> {
+  let revision: MetricRevisionReceipt | null = null;
+  const created = await jsonFetch<Schemas["MetricCreated"]>(`/api/profiles/${encodeURIComponent(profile)}/metrics`, {
     method: "POST",
     body: JSON.stringify(module === "aggregate" ? { id, module, analysis: params } : { id, module, params, ...(inputs ? { inputs } : {}), ...(expectedCleaning ? {expected_cleaning:expectedCleaning} : {}) }),
+  }, res => {
+    const before = res.headers.get("X-DAT-Revision-Before");
+    const after = res.headers.get("X-DAT-Revision-After");
+    if (before && after) revision = { before, after };
   });
+  return { ...created, revision };
 }
 
 export function artifactUrl(jobId: string, name: string): string {
