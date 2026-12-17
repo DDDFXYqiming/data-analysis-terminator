@@ -2,31 +2,46 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from contextlib import closing
+from copy import deepcopy
+from contextlib import ExitStack, closing
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from functools import lru_cache
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
+from terminator.analysis.metrics._query_plan import build_metric_definitions
+from terminator.analysis.metrics._registry import get_metric_modules
 from terminator.analysis.portable import AnalysisSpec, Dimension, Measure
+from terminator.analysis.portable.runtime import build_analysis
+from terminator.api.schema_sample_adapters import (
+    EMBEDDED_FACTS, EXAMPLE_SUFFIXES as _LETTERS, EXTENSIONS,
+    _DEMO_TEXT, _LOCAL, _PORTABLE, _PROJECTION_QUERY, _QUERY,
+    auxiliary_example, extension_result, insert_facts, projection_body, query_hints,
+    sample_month as _month, snapshot,
+)
+from terminator.data.query_scope import query_context
 from terminator.analysis.portable.duckdb import execute_records, scoped_filters
 from terminator.analysis.portable.query import bind
 from terminator.config.schema import MetricDefinition
 from terminator.data.dataset import SQL_TYPES
 
 _OLD = {"count_total", "terms_distribution", "terms_nested", "date_histogram", "date_histogram_nested", "stats_range"}
-_SUPPORTED = _OLD | {"aggregate", "result_projection", "date_range", "sample_records", "subcategory_regions"}
-_SCOPE = ("field_types", "field_aliases", "target_month", "month_field", "date_field", "timezone", "row_filters")
+_BASE = _OLD | {"aggregate", "result_projection", "date_range", "sample_records", "subcategory_regions"}
+_SUPPORTED = _BASE | EXTENSIONS
+_SCOPE = ("field_types", "field_aliases", "target_month", "month_field", "date_field", "timezone", "row_filters", "labels", "province_names", "keyword_subfields")
 _ROWS = 24
-_LETTERS = "甲乙丙丁"
 
 
 def from_schema(cfg, unknown):
     data = cfg.get("data") or {}
     if not isinstance(data.get("field_types"), dict) or not data["field_types"]:
         return {}
-    items = [m for m in unknown if m.get("module") in _SUPPORTED
-             and (m.get("module")=="result_projection" or not m.get("inputs"))][:160]
+    items = [{k: v for k, v in m.items() if k not in {
+        "prompt", "reason_prompt", "meaning_prompt", "source_path", "feedback_path",
+    }} for m in unknown if m.get("module") in _SUPPORTED
+             and not (EMBEDDED_FACTS - {"source_path"}) & m.keys()][:160]
     if not items:
         return {}
     try:
@@ -35,15 +50,8 @@ def from_schema(cfg, unknown):
             return {}
         return json.loads(_build_cached(key))
     except Exception:
+        # Example generation must never break a valid canvas response.
         return {}
-
-
-def _month(data):
-    try:
-        text=str(data.get("target_month") or "").replace("-","")
-        return date(int(text[:4]),int(text[4:6]),1)
-    except ValueError:
-        return date(2026,6,1)
 
 
 def _samples(kind, months, index, label):
@@ -58,7 +66,7 @@ def _samples(kind, months, index, label):
     if kind=="integer":
         return (index % 9 + 1) * 7
     if kind in {"number","float"}:
-        return Decimal(index % 9 + 1)*Decimal("4.25")
+        return (index % 9 + 1) * 4.25
     return bool(index % 3)
 
 
@@ -202,7 +210,8 @@ def _normalized(m, result):
     if not result["total"]:
         raise ValueError("示例无匹配")
     if module=="aggregate":
-        return result
+        definition=MetricDefinition(id=mid,module=module,params=m,inputs={})
+        return metric_module(module).normalize(definition,result,{})
     if module=="count_total":
         reply={"hits":{"total":{"value":result["total"]}}}
     elif module in {"date_histogram","date_histogram_nested","terms_distribution","terms_nested"}:
@@ -268,19 +277,34 @@ def _build_cached(key):
     import duckdb
 
     data,items=json.loads(key)
+    if data.get("target_month"):
+        # A selected period declares the synthetic scope even on older ES
+        # profiles whose month bookkeeping column is absent from field_types.
+        data["field_types"].setdefault(data.get("month_field") or "data_month", "keyword")
+    keyword_aliases = {}
+    for field in data.get("keyword_subfields") or ():
+        if not isinstance(field, str) or data["field_types"].get(field) not in {"keyword", "string", "text"}:
+            continue
+        alias = field + ".keyword"
+        if alias not in data["field_types"]:
+            data["field_types"][alias] = "keyword"
+            keyword_aliases[alias] = field
     schema={k:v for k,v in data["field_types"].items() if isinstance(v,str) and v in SQL_TYPES}
     if not schema or len(schema)>128:
         return "{}"
     aliases={v:k for k,v in (data.get("field_aliases") or {}).items() if isinstance(v,str) and isinstance(k,str)}
     planned=[]
     for m in items:
-        if m["module"]=="result_projection":
+        if m["module"] not in _BASE or m["module"]=="result_projection" or m.get("inputs"):
             continue
         try:
             planned.append((m,_plan(m,data)))
         except (ValueError,KeyError,TypeError):
             continue
-    if not planned:
+    planned_ids = {m["id"] for m, _ in planned}
+    extension = [m for m in items if m["module"] not in _BASE or
+                 m["id"] not in planned_ids and m["module"] in _PROJECTION_QUERY]
+    if not planned and not extension and not any(m["module"]=="result_projection" for m in items):
         return "{}"
     used=set().union(*(q.fields for _,q in planned))
     for m,_ in planned:
@@ -290,39 +314,167 @@ def _build_cached(key):
             used.update(next(iter(order)) for order in sorts if isinstance(order,dict))
         elif m["module"]=="date_range":
             used.add(m.get("field") or "timestamp")
+    full_schema = schema
+    scope_contexts = {}
+    definitions = {}
+    cached_bodies = {}
+    extended_plans = {}
+    modules = get_metric_modules() if extension else {}
+    start = _month(data)
+    following = (start.replace(day=28) + timedelta(days=4)).replace(day=1)
+    for m in extension:
+        mid = m["id"]
+        try:
+            definition = build_metric_definitions([m])[mid]
+            module = modules[definition.module]
+            if (EMBEDDED_FACTS & definition.params.keys()) - ({"source_path"} if m["module"] == "history_compare" else set()):
+                continue
+            # Dates and declared labels are configuration. Source paths, real
+            # counts, model/client settings and dataset IDs are not provided.
+            semantic_profile = dict(data)
+            if m.get("scope") == "all":
+                semantic_profile.pop("target_month", None)
+            ctx = query_context(None, None, semantic_profile, "schema-example")
+            ctx.update(data_profile=semantic_profile, skip_llm=True)
+            if m["module"] in _PORTABLE:
+                # Calendar builders need a stable as-of date, not today's date,
+                # so the same draft is identical across refreshes.
+                if m["module"].startswith("calendar_") and not definition.params.get("calendar_as_of"):
+                    definition = MetricDefinition(id=mid, module=m["module"], inputs=definition.inputs,
+                                                  params={**definition.params, "calendar_as_of": following.isoformat()})
+                spec = build_analysis(module, definition, ctx)
+                if spec is not None:
+                    if spec.limit is None or spec.limit > _ROWS:
+                        spec = spec.model_copy(update={"limit": _ROWS})
+                    q = bind(spec, {"data_profile": semantic_profile},
+                             preserve_measure_values=getattr(module, "EXACT_RESULT_VALUES", False))
+                    used.update(q.fields)
+                    extended_plans[mid] = q
+            elif m["module"] in _QUERY | _DEMO_TEXT | _PROJECTION_QUERY:
+                if m["module"] not in {"topic_assessment", "low_volume_catalog", "history_compare"} and not definition.inputs:
+                    cached_bodies[mid] = projection_body(definition, module.build_query(definition, ctx), full_schema)
+            scope_contexts[mid] = ctx
+            definitions[mid] = definition
+        except (ValueError, KeyError, TypeError, ArithmeticError, AttributeError, RuntimeError):
+            continue
+
     schema={k:v for k,v in schema.items() if k in used}
     if not schema:
         schema={"_sample_row":"integer"}
-    hints={k:[] for k in schema}
-    for _,q in planned:
+    hints={k:[] for k in full_schema}
+    for q in [q for _, q in planned] + list(extended_plans.values()):
         for p in q.where:
             if p.field not in hints or p.op not in {"eq","in"}:
                 continue
             for v in p.values[:4]:
                 if v not in hints[p.field] and len(hints[p.field])<4:
                     hints[p.field].append(v)
-    start=_month(data)
     previous=(start-timedelta(days=1)).replace(day=1)
     month_field=data.get("month_field") or "data_month"
+    month_style = "%Y-%m" if "-" in str(data.get("target_month") or "") else "%Y%m"
+    pivot_fields = {m.get(key) for m in extension if m["module"] == "pivot_matrix"
+                    for key in ("pivot_row_field", "pivot_column_field")}
+    events = {}
+    weekday = {}
+    for metric in extension:
+        if metric["module"] == "time_slot_distribution":
+            day = metric.get("day_field") or data.get("date_field")
+            tag = metric.get("weekday_field") or "weekday_name"
+            tag = keyword_aliases.get(tag, tag)
+            if full_schema.get(day) in {"date", "datetime"} and full_schema.get(tag) in {"keyword", "string", "text"}:
+                names = metric.get("weekday_names")
+                if not isinstance(names, list) or len(names) != 7 or not all(isinstance(n, str) for n in names):
+                    names = list("一二三四五六日")
+                    names = [f"周{n}" for n in names]
+                weekday.setdefault(tag, (day, names))
+        if metric["module"] not in {"entry_channel_funnel", "event_retention"}:
+            continue
+        stamp, kind = metric.get("event_time_field"), metric.get("event_action_field")
+        if full_schema.get(stamp) != "datetime" or full_schema.get(kind) not in {"keyword", "string", "text"}:
+            continue
+        labels = (metric.get("event_steps") if metric["module"] == "entry_channel_funnel"
+                  else [metric.get("register_event"), metric.get("retained_event")])
+        if not isinstance(labels, list) or not 2 <= len(labels) <= 8 or not all(
+                isinstance(label, str) and 0 < len(label) <= 80 for label in labels):
+            continue
+        for key, role in ((stamp, "stamp"), (kind, "action"),
+                          (metric.get("event_entity_field"), "key"), (metric.get("entry_channel_field"), "channel")):
+            if key in full_schema and key != month_field:
+                events.setdefault(key, (role, labels))
     # Parent/child/province should not all follow the same label rotation.
     province_fields={m.get("province_field") or "region" for m,_ in planned if m["module"]=="subcategory_regions"}
 
     def v(field,kind,i):
+        if kind == "integer" and (field == "hour" or field.endswith("_hour")):
+            return 8 + (i // 2) % 12
+        if field == data.get("date_field") and kind in {"keyword", "string", "text"}:
+            return ((start, previous)[i % 2] + timedelta(days=i // 2 * 2)).isoformat()
         if field==month_field and kind in {"string","text","keyword","integer"}:
-            m=(start,previous)[i%2].strftime("%Y%m")
-            return int(m) if kind=="integer" else m
+            order_month = (start,previous)[i%2]
+            return int(order_month.strftime("%Y%m")) if kind=="integer" else order_month.strftime(month_style)
+        if event := events.get(field):
+            role, labels = event
+            group, stage = divmod(i // 2, len(labels))
+            if role == "action":
+                return labels[stage]
+            if role == "stamp":
+                when = (start, previous)[i % 2] + timedelta(days=group)
+                return datetime.combine(when, datetime.min.time()) + timedelta(hours=8, minutes=10 * stage)
+            if kind in {"keyword", "text", "string"}:
+                return f"{(aliases.get(field) or field)[:30]}示例{_LETTERS[group % 4]}"
+            if role == "key" and kind in {"integer", "number", "float"}:
+                return group + 1 + (i % 2) * 20
         choices=hints[field]
         if choices:
-            return choices[i%len(choices)]
+            return choices[(i//2) % len(choices)] if (i//2) % 4 != 3 else _samples(kind,(start,previous),i,(aliases.get(field) or field)[:30])
         index=i+i//4 if field in province_fields and kind in {"string","text","keyword"} else i
-        return _samples(kind,(start,previous),index,(aliases.get(field) or field)[:30])
+        label = (aliases.get(field) or field)[:30]
+        if kind in {"string", "keyword", "text"} and field in pivot_fields:
+            return f"{label}示例{_LETTERS[(i + i // 7) % 3]}"
+        return _samples(kind,(start,previous),index,label)
 
-    rows=[tuple(v(k,kind,i) for k,kind in schema.items()) for i in range(_ROWS)]
+    if extension:
+        for body in cached_bodies.values():
+            query_hints(body, full_schema, hints)
+    facts = [{k:v(k,kind,i) for k,kind in full_schema.items()} for i in range(_ROWS)]
+    for row in facts:
+        for k, (day, labels) in weekday.items():
+            row[k] = labels[row[day].weekday()]
+        for alias, original in keyword_aliases.items():
+            row[alias] = row[original]
+    rows = [tuple(row.get(k, i + 1) for k in schema) for i, row in enumerate(facts)]
     result={}
-    with closing(duckdb.connect(":memory:",config={"enable_external_access":"false","threads":"1",
-             "autoinstall_known_extensions":"false","autoload_known_extensions":"false"})) as db:
-        db.execute("CREATE TABLE records ("+", ".join(f"c{i} {SQL_TYPES[kind]}" for i,kind in enumerate(schema.values()))+")")
-        db.executemany("INSERT INTO records VALUES ("+", ".join(["?"]*len(schema))+")",rows)
+    with ExitStack() as stack:
+        db = stack.enter_context(closing(duckdb.connect(":memory:", config={
+            "enable_external_access": "false", "threads": "1",
+            "autoinstall_known_extensions": "false", "autoload_known_extensions": "false",
+        })))
+        insert_facts(db, schema, rows)
+        computed = {}
+        def calculate(q, mid):
+            # Share one execution for identical pick-limits, scopes and bindings
+            # in the archive. Result identity stays with the configured metric.
+            signature = (q.spec.model_dump_json(), q.where, q.timezone, q.preserve_measure_values)
+            if signature not in computed:
+                computed[signature] = execute_records(q, mid, schema, db, engine="sample", version=None)
+            return {**deepcopy(computed[signature]), "id": mid}
+
+        local_definitions = [d for d in definitions.values() if d.module in _LOCAL]
+        if local_definitions:
+            # The direct local analysis modules share a real snapshot reader. Give
+            # them only files created here, with no production dataset identifier
+            # or profile path. The temporary directory disappears on every exit.
+            folder = Path(stack.enter_context(TemporaryDirectory(prefix="dat-schema-example-")))
+            primary = snapshot(folder / "primary.duckdb", full_schema, facts)
+            for i, definition in enumerate(local_definitions):
+                mid = definition.id
+                scope_contexts[mid]["snapshot"] = primary
+                try:
+                    aux = auxiliary_example(definition, full_schema, facts, folder / f"aux-{i}.duckdb")
+                    if aux:
+                        scope_contexts[mid]["aux_snapshot"] = aux
+                except (ValueError, KeyError, TypeError, duckdb.Error):
+                    continue
         for m,q in planned:
             try:
                 if m["module"]=="sample_records":
@@ -340,28 +492,33 @@ def _build_cached(key):
                         raise ValueError("示例无日期")
                     result[m["id"]]={"id":m["id"],"period_min":_period(first),"period_max":_period(last)}
                     continue
-                received=execute_records(q,m["id"],schema,db,engine="sample",version=None)
-                result[m["id"]]=_normalized(m,received)
+                result[m["id"]]=_normalized(m,calculate(q,m["id"]))
             except (ValueError,KeyError,TypeError,AttributeError,duckdb.Error):
                 continue
-    pending={m["id"]:m for m in items if m["module"]=="result_projection"}
-    while pending:
-        made=False
-        for mid,m in list(pending.items()):
-            inputs=m.get("inputs")
-            source=inputs.get("source") if isinstance(inputs,dict) and set(inputs)=={"source"} else None
-            if not isinstance(source,str) or source not in result:
-                continue
-            from terminator.analysis.metrics.standalone.result_projection import Module
-            definition=MetricDefinition(id=mid,module=m["module"],params=m,inputs=inputs)
-            try:
-                result[mid]=Module().normalize(definition,{},{"metric_inputs":{"source":result[source]}})
-                made=True
-            except (ValueError,KeyError,TypeError):
-                pass
-            del pending[mid]
-        if not made:
-            break
+        for m in items:
+            if m["module"] == "result_projection":
+                try:
+                    definitions.update(build_metric_definitions([m]))
+                except (ValueError, KeyError, TypeError):
+                    continue
+        pending = dict(definitions)
+        while pending:
+            made = False
+            for mid, definition in list(pending.items()):
+                if not all(value in result for value in definition.inputs.values()):
+                    continue
+                inputs = {k: result[v] for k, v in definition.inputs.items()}
+                try:
+                    value = extension_result(definition, scope_contexts.get(mid, {}), inputs, facts, full_schema,
+                                       calculate, extended_plans.get(mid), cached_bodies)
+                    if value is not None:
+                        result[mid] = value
+                        made = True
+                except (ValueError, KeyError, TypeError, AttributeError, ArithmeticError, RuntimeError, duckdb.Error):
+                    pass
+                del pending[mid]
+            if not made:
+                break
     return json.dumps(result,ensure_ascii=False,default=_json_value)
 
 
