@@ -114,15 +114,18 @@ def test_only_next_period_can_be_confirmed_without_its_own_finished_report(tmp_p
     assert result["ready"] and result["periods"] == ["2026-06"]
 
 
-def test_archive_original_download_is_the_exact_version_and_never_falls_back(tmp_path):
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_archive_original_download_is_the_exact_version_and_never_falls_back(tmp_path, newline):
     client, outputs = client_for(tmp_path)
     file = archive(outputs)
+    expected = SOURCE.replace("\n", newline).encode()
+    file.write_bytes(expected)
     other = archive(outputs, "report_newer")
     draft = client.post(route(file)).json()
     endpoint = "/api/report-reviews/" + draft["id"] + "/archive-original"
     assert client.get(endpoint).json() == {"status": "available"}
     original = client.get(endpoint + "?download=true")
-    assert original.content == SOURCE.encode()
+    assert original.content == expected
     assert original.headers["content-disposition"].startswith("attachment;")
     file.write_text("# 同名但不同版本", encoding="utf-8")
     assert client.get(endpoint).json() == {"status": "changed"}
