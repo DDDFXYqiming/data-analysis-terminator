@@ -13,6 +13,8 @@ from pydantic import BaseModel, Field
 from terminator.report_materials import inspect_material
 
 Model = Literal["orders", "rows"]
+# Bump whenever the underlying saved period result or calculation semantics change.
+TRIAL_REUSE_VERSION = 1
 ALIASES = {
     "order": {"订单号", "订单编号", "订单id", "order_id", "order_no"},
     "status": {"取消状态", "订单状态", "状态", "status", "order_status"},
@@ -70,6 +72,7 @@ class TrialReview(BaseModel):
     suggested: dict[str, str]
     period_candidates: dict[str, dict[str, list[str]]] = {}
     period_columns: dict[str, TrialColumns] = {}
+    reused_periods: list[str] = []
     periods: list[TrialPeriod] = []
     decision: Literal["orders", "rows", "skip", "pending"] = "pending"
     stale: bool = False

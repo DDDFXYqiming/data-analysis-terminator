@@ -523,6 +523,18 @@ def test_historical_handoff_uses_confirmed_columns_and_date_availability_from_se
         assert [(p["month"],p["orders"]["denominator"],p["orders"]["numerator"]) for p in data["periods"]]==[
             ("2026-05",2,1),("2026-06",2,0),
         ]
+        assert data["reused_periods"]==[]
+        changed=c.post(url+"/trial", json={**fields,"revision":data["revision"],
+                       "period_columns":{"2026-06":{**current,"order":"订单号"}}}).json()
+        assert changed["reused_periods"]==["2026-05"]
+        assert changed["periods"][0]["orders"]==data["periods"][0]["orders"]
+        assert changed["periods"][1]["orders"]["denominator"]==1
+        # A change to a shared filter affects every period, even with the same files.
+        broad=c.post(url+"/trial", json={**fields,"revision":changed["revision"],"flagged":"否",
+                       "period_columns":{"2026-06":current}}).json()
+        assert broad["reused_periods"]==[]
+        assert broad["periods"][1]["orders"]["numerator"]==2
+        data=c.post(url+"/trial",json={**fields,"revision":broad["revision"],"period_columns":{"2026-06":current}}).json()
         confirmed=c.put(url+"/trial",json={"revision":data["revision"],"model":"orders"})
         assert confirmed.is_success
         proposal=c.get(url+"/handoff").json()

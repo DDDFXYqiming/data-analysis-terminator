@@ -173,6 +173,8 @@ export default function ReadingTrial({draft,close}: {draft:Draft;close:()=>void}
             {periods.map(p=><article data-trial-month={p.month} key={p.month}>
               <h4>{p.month} · {p.source||(p.month===pendingMonth?"本期待生成":"未配对成稿")}</h4>
               <p>原件投诉率：{p.source_rate?p.source_rate+"%":"未识别到唯一口径"}</p>
+              {!review.stale&&!dirty&&review.reused_periods?.includes(p.month)&&
+                <p>证据和字段未变，沿用此期试算；跨期比较已更新。</p>}
               <p>读取 {p.input_rows?.toLocaleString("zh-CN")} 行，排除取消 {p.cancelled_rows?.toLocaleString("zh-CN")} 行，重复有效明细 {p.duplicate_valid_rows?.toLocaleString("zh-CN")} 行</p>
               {p.tables?.length ? <details><summary>明细来源 · {p.tables.length} 张表</summary><ul>{p.tables.map(t=><li key={t}>{t}</li>)}</ul></details> : null}
               {p.issues?.length ? <Alert showIcon type="warning" title={p.issues.join("；")}/> : null}
