@@ -1813,5 +1813,30 @@ def review_router(
             facts.update(prior_month=archive["month"],prior_rate=evidence.prior_rate)
         return original["text"],facts
 
+    def delivery_context(db,key):
+        from terminator.report_delivery_review import OrderFacts
+        archive=archived_basis(db,key)
+        if not archive or profile_root is None:
+            raise HTTPException(404,"仅归档续做有指定本期正式交付")
+        handoff=db.execute("SELECT profile FROM review_handoffs WHERE draft=?",(key,)).fetchone()
+        if handoff is None:
+            raise HTTPException(409,"先创建本期常规方案，再检查正式交付稿")
+        revision,_,inputs=trial_context(db,key)
+        saved=db.execute("SELECT payload,inputs FROM review_trials WHERE draft=?",(key,)).fetchone()
+        if not saved or json.loads(saved["inputs"])!=inputs:
+            raise HTTPException(409,"本期试算未完成或已过期；请先重新确认真实来源")
+        trial=json.loads(saved["payload"])
+        if trial.get("decision")!="orders":
+            raise HTTPException(409,"先确认按订单号去重的投诉率口径")
+        previous=archive["month"]
+        current=archive["next_month"]
+        order=next((stay.get("orders") for stay in trial.get("periods",[]) if stay["month"]==previous),None)
+        prior=OrderFacts(previous,order["denominator"],order["numerator"]) if order and order.get("denominator") else None
+        scopes={r["month"]:r["scope"].strip() for r in db.execute("SELECT month,scope FROM period_scopes WHERE draft=?",(key,))}
+        comparable=scopes.get(previous,"")==scopes.get(current,"") and trial_fields_for(trial,previous)==trial_fields_for(trial,current)
+        return profile_root/handoff["profile"],current,revision,inputs,prior,comparable,archive_facts(db,key,archive)
+
+    from terminator.api.report_delivery_routes import delivery_router
+    router.include_router(delivery_router(directory,connect,delivery_context))
     router.include_router(recognition_router(connect,state,suggestion_context))
     return router

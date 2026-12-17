@@ -1671,6 +1671,92 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/report-reviews/{key}/delivery-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read */
+        get: operations["read_api_report_reviews__key__delivery_check_get"];
+        put?: never;
+        /** Initialize */
+        post: operations["initialize_api_report_reviews__key__delivery_check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/report-reviews/{key}/delivery-check/items/{item}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Decide */
+        put: operations["decide_api_report_reviews__key__delivery_check_items__item__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/report-reviews/{key}/delivery-check/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Verify */
+        post: operations["verify_api_report_reviews__key__delivery_check_verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/report-reviews/{key}/delivery-check/jobs/{job}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Cancel */
+        delete: operations["cancel_api_report_reviews__key__delivery_check_jobs__job__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/report-reviews/{key}/delivery-check/jobs/{job}/files/{file}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download */
+        get: operations["download_api_report_reviews__key__delivery_check_jobs__job__files__file__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -4682,6 +4768,15 @@ export interface components {
              * @enum {string}
              */
             kind: "archive" | "attachment" | "";
+            /** Numerator */
+            numerator?: number | null;
+            /** Denominator */
+            denominator?: number | null;
+            /**
+             * Count Source
+             * @default
+             */
+            count_source: string;
         };
         /** PeriodFacts */
         PeriodFacts: {
@@ -4774,6 +4869,119 @@ export interface components {
             to_month: string;
             /** Items */
             items: components["schemas"]["ArchiveImpactItem"][];
+        };
+        /** DeliveryCheck */
+        DeliveryCheck: {
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "required" | "suggested";
+            /** Rule */
+            rule: string;
+            /** Title */
+            title: string;
+            /** Detail */
+            detail: string;
+            /**
+             * Reference
+             * @default
+             */
+            reference: string;
+            /**
+             * Location
+             * @default
+             */
+            location: string;
+            /**
+             * Disclosure
+             * @default false
+             */
+            disclosure: boolean;
+            patch?: components["schemas"]["DeliveryPatch"] | null;
+        };
+        /** DeliveryPatch */
+        DeliveryPatch: {
+            /** Section */
+            section: string;
+            /** Block */
+            block: number[];
+            /** Start */
+            start: number;
+            /** End */
+            end: number;
+            /** Expected */
+            expected: string;
+            /** Replacement */
+            replacement: string;
+            /**
+             * Metric
+             * @default
+             */
+            metric: string;
+        };
+        /** DeliveryState */
+        DeliveryState: {
+            /** Basis */
+            basis: string;
+            /** Profile */
+            profile: string;
+            /** Month */
+            month: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "needs_check" | "listed" | "running" | "checked" | "error" | "cancelled" | "outdated";
+            /** Items */
+            items?: components["schemas"]["DeliveryCheck"][];
+            /** Decisions */
+            decisions?: {
+                [key: string]: string;
+            };
+            /** Files */
+            files?: components["schemas"]["DeliveryReceipt"][];
+            /**
+             * Job
+             * @default
+             */
+            job: string;
+            /**
+             * Error
+             * @default
+             */
+            error: string;
+        };
+        /** DeliveryReceipt */
+        DeliveryReceipt: {
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Label */
+            label: string;
+        };
+        /** DeliveryDecision */
+        DeliveryDecision: {
+            /** Basis */
+            basis: string;
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "apply" | "disclose" | "retain" | "undo";
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+        };
+        /** DeliveryRequest */
+        DeliveryRequest: {
+            /** Basis */
+            basis: string;
         };
     };
     responses: never;
@@ -8547,6 +8755,212 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ArchiveImpactView"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_api_report_reviews__key__delivery_check_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    initialize_api_report_reviews__key__delivery_check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeliveryRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decide_api_report_reviews__key__delivery_check_items__item__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+                item: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeliveryDecision"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    verify_api_report_reviews__key__delivery_check_verify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeliveryRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_api_report_reviews__key__delivery_check_jobs__job__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+                job: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeliveryRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_api_report_reviews__key__delivery_check_jobs__job__files__file__get: {
+        parameters: {
+            query?: {
+                inline?: boolean;
+            };
+            header?: never;
+            path: {
+                key: string;
+                job: string;
+                file: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
