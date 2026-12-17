@@ -244,7 +244,47 @@ def _apply_fields(data: dict[str, Any], fields: list[dict[str, Any]]) -> dict[st
     return updated
 
 
-def write_fields(target: Path, raw_fields: Any) -> dict[str, Any]:
+def _apply_one_field(data: dict[str, Any], old: str, action: str, row: dict[str, Any]) -> dict[str, Any]:
+    """Only change the selected field; keep explicitly stored sibling metadata, even for legacy profiles."""
+    updated = dict(data)
+    if action == "type":
+        updated["field_types"] = {**(data.get("field_types") or {}), old: row["type"]}
+        return updated
+    aliases = data.get("field_aliases") or {}
+    canonical = {k: v for k, v in aliases.items() if v == old}
+    legacy = aliases.get(old)
+    inverse = isinstance(legacy, str) and legacy not in (data.get("field_types") or {})
+    if action == "alias":
+        mapping = dict(aliases)
+        primary = next(reversed(canonical), None)
+        if primary is not None:
+            del mapping[primary]
+        elif inverse:
+            del mapping[old]
+        if row["alias"]:
+            mapping[row["alias"]] = old
+        if mapping:
+            updated["field_aliases"] = mapping
+        else:
+            updated.pop("field_aliases", None)
+        return updated
+
+    new = row["name"]
+    for property in ("field_types", "field_roles", "field_formats", "field_keys", "field_defaults", "field_samples"):
+        if old in (data.get(property) or {}):
+            updated[property] = {new if k == old else k: v for k, v in data[property].items()}
+    # A derived field identity must not change when the user renames its label.
+    if new not in (updated.get("field_keys") or {}):
+        updated["field_keys"] = {**(updated.get("field_keys") or {}), new: row["key"]}
+    for property in ("required_fields", "no_empty_fields"):
+        if old in (data.get(property) or []):
+            updated[property] = [new if item == old else item for item in data[property]]
+    if canonical or inverse:
+        updated["field_aliases"] = {new if inverse and k == old else k: new if v == old else v for k, v in aliases.items()}
+    return updated
+
+
+def write_fields(target: Path, raw_fields: Any, *, formal: tuple[str, str] | None = None) -> dict[str, Any]:
     fields = normalize_fields(raw_fields)
     if target.resolve() != target or not target.is_dir():
         raise ValueError(f"profile 不存在: {target.name}")
@@ -278,7 +318,16 @@ def write_fields(target: Path, raw_fields: Any) -> dict[str, Any]:
             if len(dropped) == len(added) and len(dropped) <= 2:
                 renames = dict(zip(dropped, added))
 
-        cfg["data"] = _apply_fields(cfg["data"], fields)
+        if formal is None:
+            cfg["data"] = _apply_fields(cfg["data"], fields)
+        else:
+            old, action = formal
+            row = next((item for item in fields if item["name"] == renames.get(old, old)), None)
+            if old not in old_names or row is None or (action == "rename" and set(renames) != {old}) or (action != "rename" and renames):
+                raise FieldsConflict("待确认的字段已变化，请核对正式配置")
+            cfg["data"] = _apply_one_field(cfg["data"], old, action, row)
+            if action == "rename" and old + ".keyword" not in old_names:
+                renames[old + ".keyword"] = row["name"] + ".keyword"
         to_write: dict[str, Any] = {"data": cfg["data"]}
         if renames:
             changed, moved = rename_references(cfg, renames)
@@ -298,6 +347,12 @@ def write_fields(target: Path, raw_fields: Any) -> dict[str, Any]:
         try:
             if (target / data_path.name).read_bytes() != (backups / data_path.name).read_bytes():
                 raise FieldsConflict("配置已更改，请重新加载后再保存")
+            if formal is not None and any(
+                (present := _find_part_file(target, part)) != originals.get(part)
+                or (present is not None and present.read_bytes() != (backups / present.name).read_bytes())
+                for part in ("data", "metrics", "report", "render", "narrative")
+            ):
+                raise FieldsConflict("正式配置已变化，请重新核对影响")
             for name in names:
                 (stage / name).replace(target / name)
                 replaced.append(target / name)

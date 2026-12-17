@@ -3,7 +3,7 @@ import { useRecovery, type Changes } from "./editorRecovery";
 import { Popover } from "antd";
 import "./recovery.css";
 import { ScrollCue } from "./components/ScrollCue";
-import { execute, prepare, reject, OperationRecovery, type Approval } from "./operations";
+import { confirmAction, execute, prepare, reject, OperationRecovery, type Approval } from "./operations";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useChat } from "./chat/useChat";
 import type { ChatImageTurn } from "./chat/chatImages";
@@ -35,6 +35,14 @@ import { useEditorStructure } from "./useEditorStructure";
 import { useProfile } from "./useProfile";
 import { useModuleCatalog } from "./useModuleCatalog";
 import { ArtifactPreview } from "./components/ArtifactPreview";
+import type { ArchiveSelection, ProfileChangeProposal } from "./api";
+
+type FormalProfileReview = {
+  proposal: ProfileChangeProposal;
+  profile: string;
+  conversation: string;
+  revision: string;
+};
 import { HistoryReports } from "./components/HistoryReports";
 import ReportReviewDialog from "./components/ReportReviewDialog";
 import RunConfirmModal from "./components/RunConfirmModal";
@@ -363,6 +371,62 @@ function App() {
   const [approvalError, setApprovalError] = useState("");
   const [intent, setIntent] = useState<{ action: "generate" | "import" | "save"; conversation: string } | null>(null);
   const requested = intent?.conversation === chat.conversation ? intent.action : null;
+  const [formalReview, setFormalReview] = useState<FormalProfileReview | null>(null);
+  const formalPending = useRef<FormalProfileReview | null>(null);
+  const formalLock = useRef(false);
+  const [formalBusy, setFormalBusy] = useState(false);
+  const [archiveOffer, setArchiveOffer] = useState<{ selection: ArchiveSelection; conversation: string } | null>(null);
+  const [archiveToOpen, setArchiveToOpen] = useState<ArchiveSelection | null>(null);
+  const formalScope = useRef({ profile, conversation: chat.conversation, blocked: false });
+  formalScope.current = { profile, conversation: chat.conversation,
+    blocked: !!changedTabs.length || !!pendingChanges.length || !!ledgerProposal || !!lockedDraft || editingBusy || running || loading };
+  useEffect(() => {
+    formalPending.current = null;
+    setFormalReview(null);
+    setArchiveOffer(null);
+  }, [profile, chat.conversation]);
+  useEffect(() => {
+    if (archiveToOpen && archiveToOpen.profile !== profile) {
+      setArchiveToOpen(null); closeArtifact();
+    }
+  }, [profile, archiveToOpen, closeArtifact]);
+  const finishArchivePreview = () => { setArchiveToOpen(null); closeArtifact(); };
+  const inspectFormal = async (item: FormalProfileReview) => {
+    const valid = () => formalPending.current === item && formalScope.current.profile === item.profile
+      && formalScope.current.conversation === item.conversation && !formalScope.current.blocked
+      && recovery.savedRevision() === item.revision && source.currentProfile.current === item.profile;
+    if (formalLock.current || !valid()) {
+      message.info("方案、草稿或正式版本已变化，请核对后重新提出");
+      return;
+    }
+    formalLock.current = true;
+    setFormalBusy(true);
+    let applied = false;
+    try {
+      const result = await confirmAction({ ...item.proposal, profile: item.profile, revision: item.revision }, valid);
+      if (!result) { message.info("已拒绝，没有落盘"); return; }
+      applied = true;
+      if (source.currentProfile.current !== item.profile) return;
+      if (item.proposal.kind === "rename-profile" && typeof result.title === "string") {
+        const title = result.title;
+        setPreview(current => current?.profile === item.profile ? { ...current, title } : current);
+        source.retryList();
+      } else {
+        invalidateRealPreview();
+        source.retryContext();
+        await source.refreshSavedStructure();
+      }
+      await recovery.refreshBase();
+      if (source.currentProfile.current === item.profile) message.success("已确认并保存");
+    } catch (error) {
+      if (source.currentProfile.current === item.profile) message.warning(applied
+        ? "已保存，但当前页面未能刷新，请重新读取方案" : humanError(error));
+    } finally {
+      if (formalPending.current === item) { formalPending.current = null; setFormalReview(null); }
+      formalLock.current = false;
+      setFormalBusy(false);
+    }
+  };
   useEffect(() => {
     let active = true;
     let ticket: Approval | undefined;
@@ -1026,6 +1090,7 @@ function App() {
       : flatSections.find(({ section }) => "section:" + section.id === target));
     const currentBlock = selected?.block;
     const requestDraft = draftContext().draftId;
+    const formalRevision = formalScope.current.blocked ? "" : recovery.savedRevision();
     const context: Record<string, unknown> = { profile };
     if (ledgerSnapshot.current.profile === profile) {
       context.ledgerSnapshot = { ...ledgerSnapshot.current };
@@ -1116,6 +1181,23 @@ function App() {
         return;
       }
       switch (op.kind) {
+        case "formalProfile": {
+          if (!/^[a-f0-9]{64}$/.test(formalRevision) || formalScope.current.blocked
+              || recovery.savedRevision() !== formalRevision) return "当前方案有未保存改动或版本不明，未提交正式变更";
+          if (formalPending.current) return "已有一项正式变更等待核对，未覆盖";
+          if (!op.change || !["rename-profile", "edit-field"].includes(op.change.kind)) return "无法识别正式变更";
+          const item = { proposal: op.change, profile, conversation: chat.conversation, revision: formalRevision };
+          formalPending.current = item;
+          setFormalReview(item);
+          return;
+        }
+        case "archiveSelection": {
+          const chosen = op.selection;
+          if (!chosen || chosen.profile !== profile || !chosen.filename || !chosen.archive ||
+              !/^[a-f0-9]{64}$/.test(chosen.version)) return "成品身份与当前方案不符，没有打开";
+          setArchiveOffer({ selection: chosen, conversation: chat.conversation });
+          return;
+        }
         case "operation":
           if (!["import", "generate", "save"].includes(op.action)) return "无法识别这项操作";
           setIntent({ action: op.action, conversation: chat.conversation });
@@ -2059,6 +2141,25 @@ function App() {
           <ErrorBoundary level="block" label="对话面板">
             <ChatPanel
               queue={chat.queue} delivered={chat.delivered} settled={chat.settled} notices={chat.notices} enqueue={chat.enqueue}
+              formalReview={(formalReview?.profile === profile && formalReview.conversation === chat.conversation ||
+                archiveOffer?.selection.profile === profile && archiveOffer.conversation === chat.conversation) && <>
+                {formalReview?.profile === profile && formalReview.conversation === chat.conversation && (
+                  <div className="operation-proposal">
+                    <span>{formalReview.proposal.kind === "rename-profile" ? "请求修改当前档案显示名" : `请求修改字段「${formalReview.proposal.field}」`}</span>
+                    <Button size="small" disabled={chatBusy || formalBusy} onClick={() => void inspectFormal(formalReview)}>核对变更影响</Button>
+                    <Button size="small" disabled={formalBusy} onClick={() => { formalPending.current = null; setFormalReview(null); }}>拒绝请求</Button>
+                  </div>
+                )}
+                {archiveOffer?.selection.profile === profile && archiveOffer.conversation === chat.conversation && (
+                  <div className="operation-proposal">
+                    <span>指定成品 · {archiveOffer.selection.filename} · {archiveOffer.selection.generatedAt}</span>
+                    <Button size="small" disabled={chatBusy} onClick={() => {
+                      if (source.currentProfile.current !== archiveOffer.selection.profile) return;
+                      setArchiveToOpen(archiveOffer.selection); showArtifact(null); setArchiveOffer(null);
+                    }}>打开这份成品</Button>
+                  </div>
+                )}
+              </>}
               operation={requested}
               onOperation={proceed => {
                 if (!requested) return;
@@ -2435,15 +2536,17 @@ function App() {
       {artifactOpen && <Modal
         title="产物预览"
         open
-        onCancel={closeArtifact}
+        onCancel={finishArchivePreview}
         footer={null}
         width="100%"
         className="artifact-screen"
         destroyOnHidden
       >
-        <ArtifactPreview key={JSON.stringify([profile, artifactJobId, artifactFile])} profile={profile} jobId={artifactJobId} filename={artifactFile}
-          onClose={closeArtifact} hasUnsavedDraft={changedTabs.length>0} onLocateDelivery={locateDelivery}
-          onHistory={() => { closeArtifact(); setHistoryOpen(true); }} />
+        <ArtifactPreview key={JSON.stringify([profile, artifactJobId, artifactFile, archiveToOpen?.version])}
+          profile={profile} jobId={artifactJobId} filename={artifactFile}
+          selection={archiveToOpen?.profile === profile ? archiveToOpen : undefined}
+          onClose={finishArchivePreview} hasUnsavedDraft={changedTabs.length>0} onLocateDelivery={locateDelivery}
+          onHistory={() => { finishArchivePreview(); setHistoryOpen(true); }} />
       </Modal>}
 
       <Modal

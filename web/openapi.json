@@ -174,7 +174,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Confirmation"
+                "$ref": "#/components/schemas/terminator__api__batch_delivery__Confirmation"
               }
             }
           }
@@ -4473,6 +4473,12 @@
                   },
                   {
                     "$ref": "#/components/schemas/SaveLedgers"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RenameProfile"
+                  },
+                  {
+                    "$ref": "#/components/schemas/EditProfileField"
                   }
                 ],
                 "title": "Spec",
@@ -4482,7 +4488,9 @@
                     "generate": "#/components/schemas/Generate",
                     "import": "#/components/schemas/ImportRows",
                     "body": "#/components/schemas/SaveBody",
-                    "ledgers": "#/components/schemas/SaveLedgers"
+                    "ledgers": "#/components/schemas/SaveLedgers",
+                    "rename-profile": "#/components/schemas/RenameProfile",
+                    "edit-field": "#/components/schemas/EditProfileField"
                   }
                 }
               }
@@ -6347,6 +6355,253 @@
           }
         }
       }
+    },
+    "/api/profiles/{profile}/archive-selection": {
+      "get": {
+        "summary": "Choose",
+        "operationId": "choose_api_profiles__profile__archive_selection_get",
+        "parameters": [
+          {
+            "name": "profile",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Profile"
+            }
+          },
+          {
+            "name": "archive",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Archive"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "html",
+                "markdown",
+                "docx",
+                "xlsx"
+              ],
+              "type": "string",
+              "title": "Kind"
+            }
+          },
+          {
+            "name": "filename",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Filename"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArchiveSelection"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/profiles/{profile}/archive-selection/file": {
+      "get": {
+        "summary": "Selected File",
+        "operationId": "selected_file_api_profiles__profile__archive_selection_file_get",
+        "parameters": [
+          {
+            "name": "profile",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Profile"
+            }
+          },
+          {
+            "name": "archive",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Archive"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "html",
+                "markdown",
+                "docx",
+                "xlsx"
+              ],
+              "type": "string",
+              "title": "Kind"
+            }
+          },
+          {
+            "name": "filename",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Filename"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$",
+              "title": "Version"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/profiles/{profile}/archive-selection/sheets": {
+      "get": {
+        "summary": "Selected Sheet",
+        "operationId": "selected_sheet_api_profiles__profile__archive_selection_sheets_get",
+        "parameters": [
+          {
+            "name": "profile",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Profile"
+            }
+          },
+          {
+            "name": "archive",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Archive"
+            }
+          },
+          {
+            "name": "filename",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Filename"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$",
+              "title": "Version"
+            }
+          },
+          {
+            "name": "sheet",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "title": "Sheet"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkbookPreview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -7641,26 +7896,6 @@
           "op"
         ],
         "title": "Condition"
-      },
-      "Confirmation": {
-        "properties": {
-          "token": {
-            "type": "string",
-            "pattern": "^[a-f0-9]{32}$",
-            "title": "Token"
-          },
-          "background": {
-            "type": "boolean",
-            "title": "Background",
-            "default": false
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "token"
-        ],
-        "title": "Confirmation"
       },
       "ConnectionTest": {
         "properties": {
@@ -11043,7 +11278,9 @@
               "generate",
               "import",
               "body",
-              "ledgers"
+              "ledgers",
+              "rename-profile",
+              "edit-field"
             ],
             "title": "Kind"
           },
@@ -11764,7 +12001,9 @@
               "generate",
               "import",
               "body",
-              "ledgers"
+              "ledgers",
+              "rename-profile",
+              "edit-field"
             ],
             "title": "Kind"
           },
@@ -15256,6 +15495,190 @@
           "token"
         ],
         "title": "SampleConfirmation"
+      },
+      "ArchiveSelection": {
+        "properties": {
+          "profile": {
+            "type": "string",
+            "title": "Profile"
+          },
+          "archive": {
+            "type": "string",
+            "title": "Archive"
+          },
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "html",
+              "markdown",
+              "docx",
+              "xlsx"
+            ],
+            "title": "Format"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "generatedAt": {
+            "type": "string",
+            "title": "Generatedat"
+          },
+          "month": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Month"
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "profile",
+          "archive",
+          "filename",
+          "format",
+          "title",
+          "generatedAt",
+          "month",
+          "size",
+          "version"
+        ],
+        "title": "ArchiveSelection"
+      },
+      "EditProfileField": {
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Requestid"
+          },
+          "profile": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Profile"
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Revision"
+          },
+          "kind": {
+            "type": "string",
+            "const": "edit-field",
+            "title": "Kind"
+          },
+          "field": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Field"
+          },
+          "change": {
+            "type": "string",
+            "enum": [
+              "rename",
+              "type",
+              "alias"
+            ],
+            "title": "Change"
+          },
+          "value": {
+            "type": "string",
+            "maxLength": 128,
+            "title": "Value"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "requestId",
+          "profile",
+          "revision",
+          "kind",
+          "field",
+          "change",
+          "value"
+        ],
+        "title": "EditProfileField"
+      },
+      "RenameProfile": {
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Requestid"
+          },
+          "profile": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Profile"
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Revision"
+          },
+          "kind": {
+            "type": "string",
+            "const": "rename-profile",
+            "title": "Kind"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 50,
+            "minLength": 1,
+            "title": "Title"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "requestId",
+          "profile",
+          "revision",
+          "kind",
+          "title"
+        ],
+        "title": "RenameProfile"
+      },
+      "terminator__api__batch_delivery__Confirmation": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Token"
+          },
+          "background": {
+            "type": "boolean",
+            "title": "Background",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "title": "Confirmation"
       }
     }
   }

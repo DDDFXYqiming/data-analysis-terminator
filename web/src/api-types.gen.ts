@@ -1940,6 +1940,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/profiles/{profile}/archive-selection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Choose */
+        get: operations["choose_api_profiles__profile__archive_selection_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/profiles/{profile}/archive-selection/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Selected File */
+        get: operations["selected_file_api_profiles__profile__archive_selection_file_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/profiles/{profile}/archive-selection/sheets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Selected Sheet */
+        get: operations["selected_sheet_api_profiles__profile__archive_selection_sheets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3185,16 +3236,6 @@ export interface components {
             /** Expected Version */
             expected_version: number;
         };
-        /** Confirmation */
-        Confirmation: {
-            /** Token */
-            token: string;
-            /**
-             * Background
-             * @default false
-             */
-            background: boolean;
-        };
         /** RetryFormats */
         RetryFormats: {
             /** Entry */
@@ -4342,7 +4383,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "generate" | "import" | "body" | "ledgers";
+            kind: "generate" | "import" | "body" | "ledgers" | "rename-profile" | "edit-field";
             /**
              * Status
              * @enum {string}
@@ -4583,7 +4624,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "generate" | "import" | "body" | "ledgers";
+            kind: "generate" | "import" | "body" | "ledgers" | "rename-profile" | "edit-field";
             /**
              * Status
              * @enum {string}
@@ -5361,6 +5402,79 @@ export interface components {
         EvidenceChatToken: {
             /** Token */
             token: string;
+        };
+        /** ArchiveSelection */
+        ArchiveSelection: {
+            /** Profile */
+            profile: string;
+            /** Archive */
+            archive: string;
+            /** Filename */
+            filename: string;
+            /**
+             * Format
+             * @enum {string}
+             */
+            format: "html" | "markdown" | "docx" | "xlsx";
+            /** Title */
+            title: string;
+            /** Generatedat */
+            generatedAt: string;
+            /** Month */
+            month: string | null;
+            /** Size */
+            size: number;
+            /** Version */
+            version: string;
+        };
+        /** EditProfileField */
+        EditProfileField: {
+            /** Requestid */
+            requestId: string;
+            /** Profile */
+            profile: string;
+            /** Revision */
+            revision: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "edit-field";
+            /** Field */
+            field: string;
+            /**
+             * Change
+             * @enum {string}
+             */
+            change: "rename" | "type" | "alias";
+            /** Value */
+            value: string;
+        };
+        /** RenameProfile */
+        RenameProfile: {
+            /** Requestid */
+            requestId: string;
+            /** Profile */
+            profile: string;
+            /** Revision */
+            revision: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "rename-profile";
+            /** Title */
+            title: string;
+        };
+        /** Confirmation */
+        terminator__api__batch_delivery__Confirmation: {
+            /** Token */
+            token: string;
+            /**
+             * Background
+             * @default false
+             */
+            background: boolean;
         };
     };
     responses: never;
@@ -6820,7 +6934,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Confirmation"];
+                "application/json": components["schemas"]["terminator__api__batch_delivery__Confirmation"];
             };
         };
         responses: {
@@ -6830,9 +6944,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */
@@ -8717,7 +8829,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Generate"] | components["schemas"]["ImportRows"] | components["schemas"]["SaveBody"] | components["schemas"]["SaveLedgers"];
+                "application/json": components["schemas"]["Generate"] | components["schemas"]["ImportRows"] | components["schemas"]["SaveBody"] | components["schemas"]["SaveLedgers"] | components["schemas"]["RenameProfile"] | components["schemas"]["EditProfileField"];
             };
         };
         responses: {
@@ -9504,6 +9616,112 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DetailView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    choose_api_profiles__profile__archive_selection_get: {
+        parameters: {
+            query: {
+                archive: string;
+                kind: "html" | "markdown" | "docx" | "xlsx";
+                filename?: string | null;
+                version?: string | null;
+            };
+            header?: never;
+            path: {
+                profile: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArchiveSelection"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    selected_file_api_profiles__profile__archive_selection_file_get: {
+        parameters: {
+            query: {
+                archive: string;
+                kind: "html" | "markdown" | "docx" | "xlsx";
+                filename: string;
+                version: string;
+            };
+            header?: never;
+            path: {
+                profile: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    selected_sheet_api_profiles__profile__archive_selection_sheets_get: {
+        parameters: {
+            query: {
+                archive: string;
+                filename: string;
+                version: string;
+                sheet?: number;
+            };
+            header?: never;
+            path: {
+                profile: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkbookPreview"];
                 };
             };
             /** @description Validation Error */

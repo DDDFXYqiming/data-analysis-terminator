@@ -36,6 +36,7 @@ interface Props {
   notices?: ChatNotice[];
   enqueue: (action: ChatQueueAction, text: string, messageId?: string) => Promise<{ok: boolean}>;
   operation: "generate" | "import" | "save" | null;
+  formalReview?: React.ReactNode;
   onOperation: (proceed: boolean) => void;
   savedDraft: React.RefObject<ChatDraft>;
   draftSeed?: { text: string; nonce: number };
@@ -121,7 +122,7 @@ function ReplyMeta({ message }: { message: ChatMessage }) {
 
 export function ChatPanel({
   messages,
-  savedDraft, draftSeed, operation, onOperation, queue, delivered, settled, notices = [], enqueue,
+  savedDraft, draftSeed, operation, formalReview, onOperation, queue, delivered, settled, notices = [], enqueue,
   onSend, reference, options, onReference, invalidReference, onReturn, hasProfile,
   onRetryTrial,
   onReset,
@@ -483,6 +484,7 @@ export function ChatPanel({
           )}
           {showFocus && <ReferencePicker reference={reference} items={options} onCancel={closePicker}
             onApply={value => { onReference(value); setShowFocus(false); focusInput(); }} />}
+          {formalReview}
           {operation && <div className="operation-proposal">
             <strong>等待你核对 · 尚未执行</strong>
             <div>{operation === "generate" ? "按当前方案生成新报告，可能调用模型。" :

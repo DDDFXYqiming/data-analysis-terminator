@@ -5,6 +5,18 @@ const history = /^(?:根据|关于|你问的|你提到的|在|就|回顾|从)?(?
 const trigger = /已|刚|成功|提交|送审|送达|发出|推送|待审|接受|拒绝|保存|写入|应用|进入|等待你|\b(?:I|proposal|changes)\b/i;
 const quoted = /「[^」\n]*」|『[^』\n]*』|“[^”\n]*”|"[^"\n]*"|`[^`\n]*`/g;
 
+const archiveHint = /打开|阅读|读取|读过|读完|正文|成品|报告|\b(?:open|opened|read|report|artifact)\b/i;
+const archiveClaim = /(?:我(?:已(?:经)?|刚(?:刚|才)?|刚刚为你)|已经|已为你|已帮你|已成功|成功|刚刚|已)(?:实际|为你|帮你|亲自)?(?:打开|阅读|读取|读过|读完|看完|看过|查看)|(?:成品|正文|报告)(?:里|内|中|内容)(?:显示|写到|写明|显示出|表明|如下|是)|\b(?:i(?:'ve| have)?|i already)\s+(?:just\s+)?(?:opened|read|reviewed)\b|\b(?:the report|the artifact)\s+(?:says|shows|contains)\b/i;
+
+function unsupportedArchive(line) {
+  if (/^\s*>/.test(line) || /[？?]\s*$/.test(line)) return false;
+  const plain = line.replace(quoted, "…").replace(/[*_~#]/g, "").trim();
+  const chinese = plain.replace(/\s/g, "").replace(/^[\d.、)-]+/, "");
+  if (/^(?:用户|你(?:已|刚|确认|打开)|若|如果|此前|历史|上一次|已打开的|据你所述)/.test(chinese)
+      || /^(?:you |if |previously |after )/i.test(plain)) return false;
+  return archiveClaim.test(plain) || archiveClaim.test(chinese);
+}
+
 function unsupported(line, proof) {
   if (/^\s*>/.test(line) || /[？?]\s*$/.test(line)) return false;
   const plain = line.replace(quoted, "…").replace(/[*_~#]/g, "").trim();
@@ -36,13 +48,22 @@ function correction(proof) {
 export function verifiedReply(content, proof) {
   let warned = false;
   let fenced = false;
+  let archiveWarned = false;
   const parts = content.split(/(?<=[。！？!?；;\n])/u);
   return parts.map(part => {
     if (/^\s*(?:```|~~~)/.test(part)) {
       fenced = !fenced;
       return part;
     }
-    if (fenced || !trigger.test(part) || !unsupported(part, proof)) return part;
+    if (fenced) return part;
+    if (proof.archiveAttempt && archiveHint.test(part) && unsupportedArchive(part)) {
+      if (archiveWarned) return "";
+      archiveWarned = true;
+      const outcome = proof.archiveOffered ? "已准备成品打开入口，请在页面查看。没有读取正文。"
+        : "没有打开成品或读取正文，请从历史报告核对准确版本。";
+      return outcome + (part.endsWith("\n") ? "\n" : "");
+    }
+    if (!trigger.test(part) || !unsupported(part, proof)) return part;
     const prefix = warned ? "" : correction(proof);
     warned = true;
     const suggestion = part.match(/(?:改为|改成|改名为|标题为|新标题是|新标题为|标题提案[：:]|标题[：:])\s*[「“"]([^」”"\n]{1,160})[」”"]/);
@@ -62,6 +83,7 @@ export function replyTracker() {
     begin() {
       sent.clear();
       proof.proposed = proof.requested = proof.failed = proof.queried = false;
+      proof.archiveAttempt = proof.archiveOffered = false;
       buffer = "";
       guarded = false;
       prefix = "";
@@ -70,18 +92,24 @@ export function replyTracker() {
     sent(op) {
       if (op.stepId) sent.set(op.stepId, op.kind);
     },
-    finish(stepId, failed) {
+    finish(stepId, failed, tool) {
+      const kind = sent.get(stepId);
+      if (tool === "open_report_artifact" || kind === "archiveSelection") {
+        proof.archiveAttempt = true;
+        if (!failed && kind === "archiveSelection") proof.archiveOffered = true;
+      }
       if (failed) proof.failed = true;
-      else if (sent.get(stepId) === "operation") proof.requested = true;
+      else if (kind === "archiveSelection") proof.queried = true;
+      else if (kind === "operation" || kind === "formalProfile") proof.requested = true;
       else if (sent.has(stepId)) proof.proposed = true;
       else proof.queried = true;
     },
     delta(value) {
       buffer += value;
-      if (!guarded && trigger.test(prefix + value)) guarded = true;
+      if (!guarded && (trigger.test(prefix + value) || proof.archiveAttempt && archiveHint.test(prefix + value))) guarded = true;
       if (guarded) {
         if (!/[。！？!?；;\n]/.test(value)) return "";
-        if (verifiedReply(prefix + buffer, {}) !== prefix + buffer) return "";
+        if (verifiedReply(prefix + buffer, {archiveAttempt: proof.archiveAttempt}) !== prefix + buffer) return "";
         if (!/[。！？!?；;\n]\s*$/.test(buffer)) return "";
         guarded = false;
       }
