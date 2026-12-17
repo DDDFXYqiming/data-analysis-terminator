@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { buildContextBlock, replyGuide } from "../turn-context.mjs";
 
 test("试跑摘要只参与授权轮及该轮的工具调用，普通对话历史保留", { timeout: 90000 }, async (t) => {
   const agentDir = await mkdtemp(join(tmpdir(), "dat-turn-"));
@@ -121,6 +122,8 @@ test("试跑摘要只参与授权轮及该轮的工具调用，普通对话历�
     const users = messages.filter(m => m.role === "user");
     assert.doesNotMatch(JSON.stringify(users), /当前编辑器上下文|不要转发|73159|58261/);
     const system = messages.filter(m => ["system", "developer"].includes(m.role));
+    assert.equal(system.length, 1);
+    assert.equal(system[0].content.split(replyGuide).length, 2);
     assert.match(JSON.stringify(system), /当前编辑器上下文/);
   }
   const occurrences = value => requests.map(r => JSON.stringify(r).split(value).length - 1);
@@ -135,4 +138,33 @@ test("试跑摘要只参与授权轮及该轮的工具调用，普通对话历�
   assert.match(JSON.stringify(requests.at(-1).at(-1)), /本轮选区 b2.*未绑定任何指标/);
   await ask("/chat", "第七问");
   assert.doesNotMatch(JSON.stringify(requests.at(-1)), /本轮选区 b2/);
+});
+
+test("用真实选区区分待审和属性，累计列不是累计线的必要条件", () => {
+  const selected = {
+    ref: "b5", blockType: "chart", blockIndex: 1, sectionTitle: "调用结构", title: "本月接口调用", metric: "api_split", columns: [],
+  };
+  const context = {
+    blockConfig: { chart_type: "pareto", mixed_a: "count", pareto_complete: true }, blockMetric: "api_split",
+    shortEdit: { selected: "b5", blocks: [selected], metrics: [{ id: "api_split", ref: "m1", label: "接口请求" }] },
+  };
+  const streaming = buildContextBlock(context, new Map(), { stream: true });
+  assert.match(streaming, /我可送审改标题；属性可调图表类型、字段映射/);
+  assert.match(streaming, /没有累计列，只要可核实全量也能算累计占比；未核实不保证/);
+  assert.match(streaming, /试跑汇总.*实际数据时应说明无法确认/);
+  assert.match(streaming, /b5 = .*本月接口调用/);
+  assert.match(streaming, /"metricId":"api_split"/);
+  assert.doesNotMatch(streaming, /核对兼容后换指标/);
+  const nonStreaming = buildContextBlock(context, new Map());
+  assert.match(nonStreaming, /属性可调图表类型、字段映射/);
+  assert.doesNotMatch(nonStreaming, /我可送审/);
+  const table = { ...selected, blockType: "table", columns: [
+    { ref: "c1", label: "接口" }, { ref: "c2", label: "调用量" },
+  ] };
+  const tableText = buildContextBlock({ ...context, shortEdit: { ...context.shortEdit, blocks: [table] } }, new Map(), { stream: true });
+  assert.match(tableText, /我可送审改标题、选择或重排已有列；属性可调选择指标、配置表格列/);
+  assert.doesNotMatch(tableText, /累计贡献图|核对兼容后换指标|属性可调图表类型/);
+  assert.match(tableText, /c2 = 调用量/);
+  const noSelection = buildContextBlock({ ...context, shortEdit: { ...context.shortEdit, selected: null } }, new Map(), { stream: true });
+  assert.doesNotMatch(noSelection, /本块：|累计贡献图/);
 });

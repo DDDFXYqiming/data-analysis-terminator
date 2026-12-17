@@ -24,6 +24,8 @@ test("短引用只解析成受控真实对象", () => {
   assert.equal(resolveShortTarget(bound, "b1").sectionId, "sec");
   assert.equal(resolveShortTarget(bound, "selected").ref, "b1");
   assert.deepEqual(resolveColumns(bound, "b1", ["c1"]), [{ key: "a", label: "甲", numeric: true }]);
+  assert.match(shortEditPrompt(bound), /工具专用短参数（不是给用户的选单）/);
+  assert.match(shortEditPrompt(bound), /明确要改表格或图表标题时用 set_block_title_short/);
   assert.match(shortEditPrompt(bound), /b1 =/);
   assert.doesNotMatch(shortEditPrompt(bound), /metric\.real/);
 });
