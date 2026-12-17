@@ -271,6 +271,11 @@ def load_excel_files(
                 row_offset += len(df)
             columns = tuple(df.columns)
             matrix = df.values
+            if (isinstance(reviewed_rows, ReviewedRows) and matrix.dtype.kind == "O"
+                    and all(field_types.get(col) in {"keyword", "string", "text", "number"} for col in columns)):
+                for values in df.to_numpy(dtype=object, na_value=None).tolist():
+                    yield dict(zip(columns, values))
+                continue
             rows = df.itertuples(index=False, name=None) if matrix.dtype.kind == "M" else matrix
             for values in rows:
                 record: dict[str, Any] = {}

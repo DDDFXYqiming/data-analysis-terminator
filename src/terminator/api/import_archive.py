@@ -46,7 +46,7 @@ PART_BYTES = 8 * 1024**2
 TTL_SECONDS = 600
 MAX_PENDING = 4
 _PARALLEL_BYTES = 8 * 1024**2
-_WORKERS = min(3, max(1, (os.cpu_count() or 1) // 2))
+_WORKERS = min(5, max(1, (os.cpu_count() or 1) // 2))
 _decode_slot = threading.BoundedSemaphore(1)
 
 
@@ -128,15 +128,26 @@ class _Budget:
         stream.seek(0)
 
 
+def _copy_book(member, dest, info, history):
+    if not history or info.filename in history.members:
+        shutil.copyfileobj(member, dest, length=1024**2)
+        return
+    key = hashlib.sha256()
+    for chunk in iter(lambda: member.read(1024**2), b""):
+        key.update(chunk)
+        dest.write(chunk)
+    history.members[info.filename] = {"sha": key.hexdigest()}
+
+
 @contextmanager
-def _rows(archive: ZipFile, info: ZipInfo, data: dict[str, Any], budget: _Budget):
+def _rows(archive: ZipFile, info: ZipInfo, data: dict[str, Any], budget: _Budget, history=None):
     with archive.open(info) as member:
         if info.filename.lower().endswith(".csv"):
             with io.TextIOWrapper(member, encoding="utf-8-sig", newline="") as stream:
                 yield csv.reader(stream, strict=True)
             return
         with SpooledTemporaryFile(max_size=8 * 1024**2) as source:
-            shutil.copyfileobj(member, source, length=1024**2)
+            _copy_book(member, source, info, history)
             budget.check_excel(source)
             with _excel_rows(source, data.get("sheet_name")) as rows:
                 yield rows
@@ -254,20 +265,23 @@ def _add_table(result: Archive, raw_rows: Iterator, names: ColumnNames) -> dict[
     writer = csv.writer(result.stream)
     count = 0
     samples = []
+    aligned = positions == list(range(len(headers)))
+    cell_limit = csv.field_size_limit()
     for values in raw_rows:
         if not any(v is not None and str(v).strip() for v in values):
             continue
         if len(values) > len(headers) and any(v not in ("", None) for v in values[len(headers) :]):
             raise BadTable("数据行有未命名的多余列，请核对表头")
-        row = [
+        row = values if aligned and len(values) == len(headers) and all(type(v) is str for v in values) else [
             str(values[i]) if i is not None and i < len(values) and values[i] is not None else ""
             for i in positions
         ]
-        if any("\x00" in v or len(v) > csv.field_size_limit() for v in row):
+        combined = "".join(row)
+        if "\x00" in combined or (len(combined) > cell_limit and any(len(v) > cell_limit for v in row)):
             raise BadTable("有无效或过长的数据单元格")
-        if not any(v.strip() for v in row):
+        if not aligned and not any(v.strip() for v in row):
             raise BadTable("有数据行只在被丢弃的列中有值，无法安全合并")
-        if sum(map(len, row)) > 2 * 1024**2:
+        if len(combined) > 2 * 1024**2:
             raise ArchiveLimit("表格单行内容过长，请拆分后导入")
         if len(samples) < 5:
             samples.append([v[:200] for v in row])
@@ -338,7 +352,7 @@ def _scan(archive: ZipFile, data: dict[str, Any], result: Archive) -> None:
     reused = {}
     if history:
         for info in ordered:
-            if _skip(info):
+            if _skip(info) or (not history.previous and info.filename.lower().endswith(".xlsx")):
                 continue
             key = hashlib.sha256()
             with archive.open(info) as file:
@@ -372,8 +386,9 @@ def _scan(archive: ZipFile, data: dict[str, Any], result: Archive) -> None:
         if not reason:
             if result.stream.tell() + path.stat().st_size > MAX_OUTPUT:
                 raise ArchiveLimit("合并结果超过 4 GiB，请检查重复文件或无关数据")
-            with path.open(encoding="utf-8", newline="") as source:
-                shutil.copyfileobj(source, result.stream)
+            result.stream.flush()
+            with path.open("rb") as source:
+                shutil.copyfileobj(source, result.stream.buffer, 1024**2)
         path.unlink(missing_ok=True)
         record(info, reason, details)
 
@@ -419,7 +434,7 @@ def _scan(archive: ZipFile, data: dict[str, Any], result: Archive) -> None:
                 source = folder / f"{ordinal}.xlsx"
                 try:
                     with archive.open(info) as member, source.open("w+b") as stream:
-                        shutil.copyfileobj(member, stream, 1024**2)
+                        _copy_book(member, stream, info, history)
                         stream.seek(0)
                         budget.check_excel(stream)
                 except (BadZipFile, NotImplementedError, RuntimeError):
@@ -433,7 +448,7 @@ def _scan(archive: ZipFile, data: dict[str, Any], result: Archive) -> None:
             details = {}
             if not reason:
                 offset = result.stream.tell()
-                details, reason = _read_table(result, _rows(archive, info, data, budget), names)
+                details, reason = _read_table(result, _rows(archive, info, data, budget, history), names)
                 if reason:
                     result.stream.seek(offset)
                     result.stream.truncate()
