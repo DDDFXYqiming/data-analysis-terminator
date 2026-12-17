@@ -8,6 +8,7 @@ type Draft=components["schemas"]["ReportReview"];
 type Fields=components["schemas"]["TrialFields"];
 type Columns=components["schemas"]["TrialColumns"];
 type Period=components["schemas"]["TrialPeriod"];
+type PeriodFact=components["schemas"]["PeriodFact"];
 type Choice=components["schemas"]["TrialDecision"]["model"];
 const names={orders:"按订单号去重",rows:"按有效明细行",skip:"暂时跳过",pending:"待人工确认"} as const;
 const labels={order:"订单号列",status:"取消状态列",complaint:"投诉标记列"} as const;
@@ -43,18 +44,29 @@ function ArchiveImpact({draft,review,dirty}:{draft:Draft;review:Review;dirty:boo
     if(!fresh||!data?.denominator)return "未核实";
     return key==="rate" ? data.rate+"%" : data[key].toLocaleString("zh-CN");
   };
+  const facts=review.period_facts ?? {};
+  const showFact=(fact:PeriodFact|undefined,key:"response"|"callback")=>{
+    if(fact?.status==="conflict")return "材料口径冲突，待核对";
+    if(fact?.status!=="recorded")return key==="callback"?"缺少回访依据，无法核实":"时限待核对";
+    return <>{fact.value}{key==="response"?" 分钟":"%"}<br/><small>{fact.source}</small></>;
+  };
   return <section className="reading-advice-list" aria-labelledby="archive-impact-heading">
     <h4 id="archive-impact-heading">更新前核对 · 订单影响</h4>
     <p>下表按订单号去重试算。保留所选上期原件和已有人工判断，不覆盖原方案；确认只针对当前字段、范围和附件，不会立即生成报告。</p>
     <table className="archive-impact">
       <thead><tr><th scope="col">已读明细</th><th scope="col">归档期 {archive.month}</th><th scope="col">续做期 {archive.next_month}</th></tr></thead>
-      <tbody>{rows.map(({label,key})=><tr key={key}><th scope="row">{label}</th><td>{show(prior,key)}</td><td>{show(current,key)}</td></tr>)}</tbody>
+      <tbody>{rows.map(({label,key})=><tr key={key}><th scope="row">{label}</th><td>{show(prior,key)}</td><td>{show(current,key)}</td></tr>)}
+        <tr><th scope="row">首次响应时限</th><td>{showFact(facts[archive.month]?.response,"response")}</td>
+          <td>{showFact(facts[archive.next_month]?.response,"response")}</td></tr>
+        <tr><th scope="row">回访满意度</th><td>{showFact(facts[archive.month]?.callback,"callback")}</td>
+          <td>{showFact(facts[archive.next_month]?.callback,"callback")}</td></tr>
+      </tbody>
     </table>
     {!fresh ? <p>字段、期间或附件已变化，请重新试算后再确认。</p>
       : !prior?.denominator || !current?.denominator ? <p>缺少可核实的两期订单明细，不计算环比。</p>
       : !sameScope ? <p>两期登记的范围不同，不计算环比。</p>
       : comparable && current?.mom ? <p>投诉率变化：{current.mom} 个百分点</p> : null}
-    <p>首次响应时限与回访满意度不在本次订单试算中，需另核依据。</p>
+    <p>时限与回访来自标注的期间材料，不由订单明细推算；回访缺少依据时不填零。</p>
   </section>;
 }
 

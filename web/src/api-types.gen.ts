@@ -1597,6 +1597,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/report-reviews/{key}/period-facts/{month}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Attach Period Facts */
+        put: operations["attach_period_facts_api_report_reviews__key__period_facts__month__put"];
+        post?: never;
+        /** Detach Period Facts */
+        delete: operations["detach_period_facts_api_report_reviews__key__period_facts__month__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2243,6 +2261,13 @@ export interface components {
              * @default false
              */
             stale: boolean;
+            /**
+             * Period Facts
+             * @default {}
+             */
+            period_facts: {
+                [key: string]: components["schemas"]["PeriodFacts"];
+            };
         };
         /** TrialPeriod */
         TrialPeriod: {
@@ -4139,6 +4164,13 @@ export interface components {
             scopes: {
                 [key: string]: string;
             };
+            /**
+             * Period Facts
+             * @default {}
+             */
+            period_facts: {
+                [key: string]: components["schemas"]["PeriodFacts"];
+            };
         };
         /** ReportRunRequest */
         ReportRunRequest: {
@@ -4541,6 +4573,51 @@ export interface components {
              * @default
              */
             error: string;
+        };
+        /** Body_attach_period_facts_api_report_reviews__key__period_facts__month__put */
+        Body_attach_period_facts_api_report_reviews__key__period_facts__month__put: {
+            /**
+             * Material
+             * Format: binary
+             */
+            material: string;
+            /** Revision */
+            revision: number;
+        };
+        /** PeriodFact */
+        PeriodFact: {
+            /**
+             * Status
+             * @default missing
+             * @enum {string}
+             */
+            status: "recorded" | "missing" | "conflict";
+            /**
+             * Value
+             * @default
+             */
+            value: string;
+            /**
+             * Source
+             * @default
+             */
+            source: string;
+            /**
+             * Kind
+             * @default
+             * @enum {string}
+             */
+            kind: "archive" | "attachment" | "";
+        };
+        /** PeriodFacts */
+        PeriodFacts: {
+            response: components["schemas"]["PeriodFact"];
+            callback: components["schemas"]["PeriodFact"];
+            /**
+             * Attachment
+             * @default
+             */
+            attachment: string;
         };
     };
     responses: never;
@@ -8080,6 +8157,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DraftTrialRun"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    attach_period_facts_api_report_reviews__key__period_facts__month__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+                month: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_attach_period_facts_api_report_reviews__key__period_facts__month__put"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportReview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    detach_period_facts_api_report_reviews__key__period_facts__month__delete: {
+        parameters: {
+            query: {
+                revision: number;
+            };
+            header?: never;
+            path: {
+                key: string;
+                month: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportReview"];
                 };
             };
             /** @description Validation Error */

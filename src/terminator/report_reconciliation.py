@@ -12,6 +12,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from terminator.report_materials import inspect_material
+from terminator.report_period_facts import PeriodFacts
 
 Model = Literal["orders", "rows"]
 # Bump whenever the underlying saved period result or calculation semantics change.
@@ -77,6 +78,7 @@ class TrialReview(BaseModel):
     periods: list[TrialPeriod] = []
     decision: Literal["orders", "rows", "skip", "pending"] = "pending"
     stale: bool = False
+    period_facts: dict[str, PeriodFacts] = {}
 
 
 @dataclass

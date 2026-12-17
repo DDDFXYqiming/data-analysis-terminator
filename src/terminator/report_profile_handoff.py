@@ -262,7 +262,7 @@ def _static_handoff(plan, blocks, confirmed, mapped, month, evidence):
 
 
 def profile_plan(req, fields, blocks, confirmed, name, fragment_decisions=None, stores=None,
-                 *, source_month=None, judgments=None, static_evidence=None):
+                 *, source_month=None, judgments=None, static_evidence=None, period_context=None):
     aliases = [fields["order"], fields["status"], fields["complaint"], req.date_field]
     if stores:
         aliases.extend((stores["store"], stores["days"]))
@@ -427,6 +427,14 @@ def profile_plan(req, fields, blocks, confirmed, name, fragment_decisions=None, 
             )
             editing.append(mapped_text)
         plan["sections"]["live_stats"]["blocks"].extend(editing)
+    if period_context:
+        plan["chapters"][0]["sections"].append({
+            "id":"handoff_period_facts","title":"续做时的两期口径记录","renderer":"table_section","metrics":[],
+        })
+        plan["sections"]["handoff_period_facts"]={"blocks":[
+            {"type":"text","text":"下面是交接时核对的指定期间记录，不是重新计算的指标，也不沿用至后续月份。"},
+            *[{"type":"text","text":literal(line)} for line in period_context],
+        ]}
     static = _static_handoff(plan, blocks, confirmed, mapped_positions, source_month or req.month, static_evidence or {})
     if judgments:
         section_id = "judgment_archive"
