@@ -17,7 +17,7 @@ from urllib.parse import quote
 from uuid import uuid4
 from zipfile import BadZipFile
 
-from fastapi import APIRouter, Form, Header, HTTPException, UploadFile, Response
+from fastapi import APIRouter, BackgroundTasks, Form, Header, HTTPException, UploadFile, Response
 from pydantic import BaseModel, Field
 
 from terminator.api.report_recognition import recognition_router, recognition_table
@@ -64,6 +64,9 @@ from terminator.report_store_review import (
     historical,
     source_tables,
     unique_labels,
+)
+from terminator.report_trial_work import (
+    DraftTrialRun, TrialAbandoned, TrialRunControl, cancel_run, read_run, start_run, trial_run_table,
 )
 from terminator.report_trend_review import TrendConfig, TrendDecision, TrendReview, table_points, trial_points
 from terminator.report_trend_review import sources as trend_sources
@@ -247,6 +250,7 @@ def review_router(
             draft TEXT, month TEXT, seq INTEGER, source INTEGER, before TEXT, after TEXT NOT NULL,
             applied INTEGER NOT NULL, PRIMARY KEY (draft,month,seq))""")
         recognition_table(db)
+        trial_run_table(db)
         return db
 
     def archived_basis(db, key):
@@ -928,12 +932,13 @@ def review_router(
                 **saved,
             )
 
-    @router.post("/{key}/trial")
-    def run_trial(key: str, req: TrialInput) -> TrialReview:
+    def trial_input(req: TrialInput):
         if any(len({m.order,m.status,m.complaint}) != 3 for m in [req,*req.period_columns.values()]):
             raise HTTPException(422, "每期请选择三列不同的订单号、状态和投诉标记")
         if not req.cancelled.strip() or not req.flagged.strip():
             raise HTTPException(422, "请填写取消和投诉对应的实际值")
+
+    def calculate_trial(key: str, req: TrialInput, job: TrialRunControl, *, require_current: bool) -> TrialReview:
         with closing(connect()) as db:
             db.execute("BEGIN")
             revision, _, inputs = trial_context(db, key)
@@ -945,21 +950,16 @@ def review_router(
                 raise HTTPException(422, "逐期映射必须对应本草稿有明细的期间")
             overrides = {m:v.model_dump() for m,v in req.period_columns.items()
                          if any(getattr(fields,k) != value for k,value in v.model_dump().items())}
-            results = []
-            reused = []
-            scanned_rows = 0
             archive = archived_basis(db, key)
             base = fields.model_dump()
             saved = db.execute("SELECT payload,inputs FROM review_trials WHERE draft=?", (key,)).fetchone()
             old = json.loads(saved["payload"]) if saved else {}
             old_inputs = json.loads(saved["inputs"]) if saved else {}
             previous = {p["month"]:p for p in old.get("periods", [])} if old.get("reuse_version")==TRIAL_REUSE_VERSION else {}
+            frozen = {}
             for month in inputs:
-                effective_fields = {**base, **overrides.get(month,{})}
-                if (month in previous and old_inputs.get(month)==inputs[month]
-                        and trial_fields_for(old,month)==effective_fields):
-                    results.append(TrialPeriod.model_validate(previous[month]))
-                    reused.append(month)
+                effective = {**base, **overrides.get(month,{})}
+                if month in previous and old_inputs.get(month)==inputs[month] and trial_fields_for(old,month)==effective:
                     continue
                 original = db.execute(
                     """SELECT r.name,r.blocks FROM period_reports p JOIN reviews r ON r.id=p.report
@@ -972,46 +972,130 @@ def review_router(
                                   WHERE p.draft=? AND p.month=? ORDER BY m.name,m.digest""",
                     (key, month),
                 )
-                result = compute(
-                    month,
-                    original["name"] if original else "",
-                    source_rate(json.loads(original["blocks"])) if original else "",
-                    ((row["name"], row["original"]) for row in data),
-                    TrialFields.model_validate(effective_fields),
-                    require_source=not archive or month != archive["next_month"],
-                )
-                results.append(result)
-                scanned_rows += result.input_rows
+                frozen[month] = (original, [(row["name"], row["original"]) for row in data], effective)
+        # Never retain a SQLite read transaction during parsing, or cancel's write
+        # can wait behind the very work that it is trying to stop.
+        results, reused = [], []
+        scanned_rows = 0
+        processed_rows = 0
+        for month in inputs:
+            if month not in frozen:
+                job.progress("复用当期已核材料", month, processed_rows, force=True)
+                results.append(TrialPeriod.model_validate(previous[month]))
+                reused.append(month)
+                continue
+            original, data, effective = frozen[month]
+            current_rows = 0
+            def collect_progress(rows):
+                nonlocal current_rows
+                current_rows = rows
+                job.progress("读取明细", month, processed_rows+rows)
+            job.progress("读取明细", month, processed_rows, force=True)
+            result = compute(
+                month, original["name"] if original else "",
+                source_rate(json.loads(original["blocks"])) if original else "", data,
+                TrialFields.model_validate(effective), require_source=not archive or month != archive["next_month"],
+                progress=collect_progress,
+            )
+            results.append(result)
+            scanned_rows += result.input_rows
+            processed_rows += current_rows
+        if require_current and archive:
+            current = next((p for p in results if p.month==archive["next_month"]), None)
+            if not current or not current.orders or not current.orders.denominator:
+                issues = "；".join(current.issues) if current else "缺少续做期附件"
+                raise HTTPException(422, issues or "续做期没有可核实的有效订单")
         comparisons(results)
         payload = {
-            "fields": base,
-            "periods": [r.model_dump() for r in results],
-            "decision": "pending",
-            "reuse_version": TRIAL_REUSE_VERSION,
-            "reused_periods": reused,
+            "fields": base, "periods": [r.model_dump() for r in results], "decision": "pending",
+            "reuse_version": TRIAL_REUSE_VERSION, "reused_periods": reused,
         }
         if overrides:
             payload["period_columns"] = overrides
+        job.progress("核对并提交", "", processed_rows, force=True)
         with closing(connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             actual, _, actual_inputs = trial_context(db, key)
             check_revision(actual, req.revision)
             if inputs != actual_inputs:
                 raise HTTPException(409, "试算期间材料已更改，请重算")
+            job.finish(db)
             db.execute(
                 """INSERT INTO review_trials VALUES (?,?,?) ON CONFLICT(draft) DO UPDATE
                        SET payload=excluded.payload,inputs=excluded.inputs""",
                 (key, json.dumps(payload, ensure_ascii=False), json.dumps(inputs)),
             )
             bump(db, key)
-        logger.info(
-            "Historical trial calculated draft=%s periods=%d rows=%d reused=%d",
-            key,
-            len(results)-len(reused),
-            scanned_rows,
-            len(reused),
-        )
+        logger.info("Historical trial calculated draft=%s periods=%d rows=%d reused=%d",
+                    key,len(results)-len(reused),scanned_rows,len(reused))
         return get_trial(key)
+
+    def execute_trial_run(key: str, req: TrialInput, token: str, *, synchronous: bool = False) -> TrialReview | None:
+        job = TrialRunControl(connect,key,token)
+        try:
+            return calculate_trial(key,req,job,require_current=not synchronous)
+        except TrialAbandoned as exc:
+            logger.info("Historical trial stopped without result draft=%s run=%s", key,token)
+            if synchronous:
+                raise HTTPException(409, "本次试算已取消、超时或被替换，未写入结果") from exc
+        except HTTPException as exc:
+            job.fail(str(exc.detail))
+            if synchronous:
+                raise
+        except Exception as exc:
+            logger.warning("Historical trial could not read data draft=%s type=%s",key,type(exc).__name__)
+            job.fail("明细未读完或试算失败；未写入本次结果，可用原附件重新读取。")
+            if synchronous:
+                raise
+        return None
+
+    def require_trial_draft(db,key):
+        if not db.execute("SELECT 1 FROM reviews WHERE id=?", (key,)).fetchone():
+            raise HTTPException(404, "核对草稿不存在")
+
+    @router.get("/{key}/trial/run")
+    def trial_run_state(key: str) -> DraftTrialRun:
+        with closing(connect()) as db:
+            require_trial_draft(db,key)
+            return read_run(db,key)
+
+    def claim_trial(key: str, req: TrialInput) -> tuple[DraftTrialRun, bool]:
+        trial_input(req)
+        signature = hashlib.sha256(json.dumps(req.model_dump(),sort_keys=True).encode()).hexdigest()
+        with closing(connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            require_trial_draft(db,key)
+            actual, _ = state(db,key)
+            check_revision(actual,req.revision)
+            return start_run(db,key,signature)
+
+    @router.post("/{key}/trial")
+    def run_trial(key: str, req: TrialInput) -> TrialReview:
+        # Existing manual clients still get a synchronous result or error, but
+        # never bypass the same global/draft lease or atomic cancellation guard.
+        job, created = claim_trial(key,req)
+        if not created:
+            raise HTTPException(409, "本草稿已有正在运行的试算")
+        result = execute_trial_run(key,req,job.id,synchronous=True)
+        assert result is not None
+        return result
+
+    @router.post("/{key}/trial/run", status_code=202)
+    def start_trial_run(key: str, req: TrialInput, background: BackgroundTasks) -> DraftTrialRun:
+        job, created = claim_trial(key,req)
+        if created:
+            background.add_task(execute_trial_run,key,req,job.id)
+            logger.info("Historical trial started draft=%s run=%s",key,job.id)
+        return job
+
+    @router.post("/{key}/trial/run/{token}/cancel")
+    def stop_trial_run(key: str, token: str) -> DraftTrialRun:
+        with closing(connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            require_trial_draft(db,key)
+            job = cancel_run(db,key,token)
+        logger.info("Historical trial cancel requested draft=%s run=%s status=%s",key,token,job.status)
+        return job
 
     @router.put("/{key}/trial")
     def decide_trial(key: str, req: TrialDecision) -> TrialReview:

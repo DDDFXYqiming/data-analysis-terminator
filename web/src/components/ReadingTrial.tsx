@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Input, Select, Space, Spin } from "antd";
 import type { components } from "../api-types.gen";
 import { humanError } from "../api";
+type Attempt=components["schemas"]["DraftTrialRun"];
 type Review=components["schemas"]["TrialReview"];
 type Draft=components["schemas"]["ReportReview"];
 type Fields=components["schemas"]["TrialFields"];
@@ -66,6 +67,12 @@ export default function ReadingTrial({draft,close}: {draft:Draft;close:()=>void}
   const [busy,setBusy]=useState(true);
   const [error,setError]=useState("");
   const [conflict,setConflict]=useState(false);
+  const [attempt,setAttempt]=useState<Attempt>();
+  const [cancelling,setCancelling]=useState(false);
+  const latestAttempt=useRef<Attempt | undefined>(undefined);
+  const requesting=useRef(false);
+  const loaded=useRef("");
+  const running=attempt?.status==="running";
   const endpoint="/api/report-reviews/"+draft.id+"/trial";
   const tables = draft.evidence.flatMap(material=>material.tables.filter(t=>t.rows>0).map(table=>({
     ...table, month:material.month, material:material.name, id:material.id,
@@ -99,13 +106,76 @@ export default function ReadingTrial({draft,close}: {draft:Draft;close:()=>void}
     } catch(e){setError(humanError(e));}
     finally{setBusy(false);}
   }
-  useEffect(()=>{void request("GET");},[endpoint]);
+  function acceptAttempt(next:Attempt, readResult=false) {
+    const prior=latestAttempt.current;
+    if (prior?.id===next.id && prior.status!=="running" && next.status==="running") return;
+    latestAttempt.current=next;
+    setAttempt(next);
+    if (readResult && next.status==="complete" && next.id && loaded.current!==next.id) {
+      loaded.current=next.id;
+      void request("GET");
+    }
+  }
+  async function readAttempt() {
+    const r=await fetch(endpoint+"/run");
+    if(!r.ok)throw new Error(await r.text());
+    return (await r.json()) as Attempt;
+  }
+  useEffect(()=>{
+    let present=true;
+    void request("GET");
+    void readAttempt().then(r=>{if(present && !latestAttempt.current)acceptAttempt(r);})
+                     .catch(e=>{if(present)setError(humanError(e));});
+    return ()=>{present=false;};
+  },[endpoint]);
+  useEffect(()=>{
+    if(!running || !attempt?.id)return;
+    let present=true;
+    const id=attempt.id;
+    let timer:ReturnType<typeof setTimeout>;
+    async function tick(){
+      try {
+        const r=await readAttempt();
+        if(!present || latestAttempt.current?.id!==id)return;
+        acceptAttempt(r,true);
+      } catch(e) {
+        if(present)setError("暂时读不到试算状态，可等待重试。"+humanError(e));
+      }
+      if(present && latestAttempt.current?.status==="running")timer=setTimeout(tick,400);
+    }
+    timer=setTimeout(tick,200);
+    return ()=>{present=false;clearTimeout(timer);};
+  },[endpoint,attempt?.id,running]);
   function update(key:keyof Columns,value:string) {
     setSelection(old=>({...old,[selected]:{...fields,[key]:value}}));setDirty(true);
   }
-  function run() {
-    if(!canCompute || !flags.cancelled.trim() || !flags.flagged.trim())return;
-    void request("POST",{...selection[months[0]],...flags,period_columns:selection,revision:review?.revision});
+  async function run() {
+    if(!canCompute || !flags.cancelled.trim() || !flags.flagged.trim() || !review ||
+        requesting.current || latestAttempt.current?.status==="running")return;
+    requesting.current=true;
+    setBusy(true);setError("");
+    try {
+      const r=await fetch(endpoint+"/run",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({...selection[months[0]],...flags,period_columns:selection,revision:review.revision})});
+      if(r.status===409)setConflict(true);
+      if(!r.ok)throw new Error(await r.text());
+      acceptAttempt(await r.json(),true);
+    } catch(e){
+      setError(humanError(e));
+      try { const status=await readAttempt(); if(status.status==="running")acceptAttempt(status); }
+      catch { /* The next read reconciles the rejected or lost response. */ }
+    } finally { requesting.current=false;setBusy(false); }
+  }
+  async function cancel() {
+    const active=latestAttempt.current;
+    if(active?.status!=="running" || !active.id || cancelling)return;
+    setCancelling(true);setError("");
+    try {
+      const r=await fetch(endpoint+"/run/"+encodeURIComponent(active.id)+"/cancel",{method:"POST"});
+      if(!r.ok)throw new Error(await r.text());
+      if(latestAttempt.current?.id===active.id)acceptAttempt(await r.json(),true);
+    } catch(e){setError(humanError(e));}
+    finally{setCancelling(false);}
   }
   function candidateLabel(key:keyof Columns) {
     const candidates=review?.period_candidates?.[selected]?.[key] ?? [];
@@ -122,15 +192,20 @@ export default function ReadingTrial({draft,close}: {draft:Draft;close:()=>void}
   const hasAll=(model:"orders"|"rows")=>confirmable.length>0 && confirmable.every(p=>!!p[model]?.denominator);
   return <section className="reading-fragments" aria-label="投诉率口径试算">
     <Space wrap>
-      <Button disabled={busy} onClick={()=>{if(!dirty||window.confirm("字段改动还没试算，返回会丢弃。继续？"))close();}}>返回原文核对</Button>
-      {review && <Button type="primary" loading={busy} disabled={conflict || !canCompute || !flags.cancelled.trim()||!flags.flagged.trim()}
-        onClick={run}>按真实附件试算</Button>}
-      {(conflict || (!review&&error))&&<Button disabled={busy} onClick={()=>request("GET")}>读取最新版本</Button>}
+      <Button disabled={busy||running} onClick={()=>{if(!dirty||window.confirm("字段改动还没试算，返回会丢弃。继续？"))close();}}>返回原文核对</Button>
+      {review && <Button type="primary" loading={busy} disabled={running || conflict || !canCompute || !flags.cancelled.trim()||!flags.flagged.trim()}
+        onClick={()=>void run()}>{["cancelled","failed","interrupted"].includes(attempt?.status??"") ? "重新读取并试算" : "按真实附件试算"}</Button>}
+      {running&&<Button loading={cancelling} onClick={()=>void cancel()}>取消本次更新</Button>}
+      {(conflict || (!review&&error))&&<Button disabled={busy||running} onClick={()=>request("GET")}>读取最新版本</Button>}
     </Space>
     <p>先排除状态等于取消值的行，再比较按有效订单去重与按有效明细行计算。投诉标记等于指定值才算投诉；其他非空标记不计。试算不改原件、不写入正式方案</p>
     {pendingMonth&&<p>仅确认 {pendingMonth} 的本期口径。上期原件作为参考，缺少可核查基期时不算环比。</p>}
     {error&&<Alert type="error" showIcon title={error}/>}
-    <Spin spinning={busy}>
+    {running&&<p role="status">{attempt.stage}{attempt.month?" · "+attempt.month:""} · 已读取 {(attempt.rows??0).toLocaleString("zh-CN")} 行</p>}
+    {attempt?.status==="cancelled"&&<Alert type="info" showIcon title="已取消本次试算，未写入结果；原件及附件不变，可重新读取"/>}
+    {(attempt?.status==="failed"||attempt?.status==="interrupted")&&
+      <Alert type="warning" showIcon title={attempt.error || "本次未完成，未写入结果"} description="现有草稿、附件和上次已保存结果未改变"/>}
+    <Spin spinning={busy||running}>
       {review&&<>
         {!months.length ? <p>请先在“按期间配对材料”中选择含记录的明细。</p> : <>
           <section className="reading-advice-list" aria-label="逐期字段映射">
@@ -164,10 +239,10 @@ export default function ReadingTrial({draft,close}: {draft:Draft;close:()=>void}
           <h4>{review.stale ? "材料已变化，试算待复核" : "口径状态："+names[review.decision||"pending"]}</h4>
           {dirty&&<Alert type="info" title="字段已改；下方仍是上次试算，需重跑后再确认"/>}
           <Space wrap>
-            {(["orders","rows"] as const).map(m=><Button key={m} disabled={busy||dirty||review.stale||conflict||!hasAll(m)}
+            {(["orders","rows"] as const).map(m=><Button key={m} disabled={busy||running||dirty||review.stale||conflict||!hasAll(m)}
               onClick={()=>decide(m)}>确认{names[m]}</Button>)}
-            <Button disabled={busy||review.stale||conflict||dirty} onClick={()=>decide("skip")}>暂时跳过口径</Button>
-            {review.decision!=="pending"&&<Button disabled={busy||review.stale||conflict||dirty} onClick={()=>decide("pending")}>撤回口径决定</Button>}
+            <Button disabled={busy||running||review.stale||conflict||dirty} onClick={()=>decide("skip")}>暂时跳过口径</Button>
+            {review.decision!=="pending"&&<Button disabled={busy||running||review.stale||conflict||dirty} onClick={()=>decide("pending")}>撤回口径决定</Button>}
           </Space>
           <div className="trial-periods">
             {periods.map(p=><article data-trial-month={p.month} key={p.month}>
