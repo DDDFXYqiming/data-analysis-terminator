@@ -13,6 +13,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from terminator import chat_history as chat_store
+from terminator.api.chat_images import BoundedChatRoute, ChatImage, MAX_IMAGES, verified_images
 from terminator.api import model_service, order_evidence_reference, sidecar, trial_context
 from terminator.api import response_types as responses
 from terminator.api.request_log import RequestTrace, safe_token
@@ -64,6 +65,8 @@ class ChatRequest(BaseModel):
     conversationId: str = Field(..., description="对话 id，同一段对话用同一个")
     text: str = Field(..., description="用户这一句；手动压缩时为空")
     maintenance: Literal["compact"] | None = None
+    images: list[ChatImage] = Field(default_factory=list, max_length=MAX_IMAGES)
+    imageService: str | None = Field(None, pattern=r"^[a-f0-9]{64}$")
     profile: str | None = Field(None, description="当前 profile")
     context: dict[str, Any] | None = Field(
         None, description="编辑器上下文（当前小节、选中的块等）"
@@ -72,9 +75,9 @@ class ChatRequest(BaseModel):
 
 def _chat_payload(req: ChatRequest, profiles: Path) -> tuple[dict[str, Any], model_service.ModelTurn]:
     compact_only = req.maintenance == "compact"
-    if compact_only and req.text.strip():
+    if compact_only and (req.text.strip() or req.images):
         raise HTTPException(400, "压缩不发送新消息，请清空请求正文")
-    if not req.text.strip() and not compact_only:
+    if not req.text.strip() and not compact_only and not req.images:
         raise HTTPException(400, "text 不能为空")
     if not req.conversationId.strip():
         raise HTTPException(400, "conversationId 必填")
@@ -86,6 +89,14 @@ def _chat_payload(req: ChatRequest, profiles: Path) -> tuple[dict[str, Any], mod
     except OSError:
         history = []
     live = runtime_settings.get_settings()
+    if req.images:
+        if (req.context or {}).get("orderEvidenceToken") is not None:
+            raise HTTPException(400, "数字依据引用仅支持文字，保留图片并改用普通对话")
+        service = model_service.image_service(live)
+        if service is None:
+            raise HTTPException(409, "当前模型未开启图片输入，图片没有发送")
+        if req.imageService != service:
+            raise HTTPException(409, "模型服务已变化，请先核对图片要发往哪个模型")
     model_turn = model_service.ModelTurn(live)
     if compact_only:
         control_id = (req.context or {}).get("controlId")
@@ -134,6 +145,10 @@ def _chat_payload(req: ChatRequest, profiles: Path) -> tuple[dict[str, Any], mod
         "context": resolved_context,
         **model_turn.selection(),
     }
+    if req.images:
+        payload["images"] = verified_images(req.images)
+        if not req.text.strip():
+            payload["text"] = "请查看本轮附带的图片。"
     if trial_receipt is not None:
         payload["trialReceipt"] = trial_receipt
     return payload, model_turn
@@ -216,12 +231,15 @@ def _begin_chat(request: Request, req: ChatRequest, profiles: Path, *, streaming
         requested_model=meta["requested_model"], thinking=meta["thinking"], streaming=streaming,
     )
     _log_chat_start(trace, turn_id, meta)
-    sidecar.require_strict_model_selection()
+    if req.images:
+        sidecar.require_strict_model_selection(images=True)
+    else:
+        sidecar.require_strict_model_selection()
     return _ChatTurn(payload, model, receipt, trace, turn_id)
 
 
 def chat_router(profiles: Path) -> APIRouter:
-    router = APIRouter()
+    router = APIRouter(route_class=BoundedChatRoute)
 
     @router.post("/api/chat/receipts", response_model=ChatReceiptAccepted)
     def record_chat_receipts(batch: ChatReceiptBatch) -> dict[str, Any]:
@@ -280,6 +298,7 @@ def chat_router(profiles: Path) -> APIRouter:
             out["trialReceipt"] = context.receipt
         try:
             chat_store.append_user(req.conversationId, req.text, scope=req.profile or "", turn=turn,
+                                   imageCount=len(req.images) or None,
                                    sensitive=bool((req.context or {}).get("trialId") or
                                                   context.payload.get("context", {}).get("orderEvidence")))
             chat_store.record_reply(
@@ -305,6 +324,7 @@ def chat_router(profiles: Path) -> APIRouter:
             try:
                 label = (req.context or {}).get("referenceLabel")
                 chat_store.append_user(req.conversationId, req.text, scope=scope, turn=turn,
+                                       imageCount=len(req.images) or None,
                                        referenceLabel=label[:240] if isinstance(label, str) else None,
                                        sensitive=bool((req.context or {}).get("trialId") or
                                                   context.payload.get("context", {}).get("orderEvidence")))

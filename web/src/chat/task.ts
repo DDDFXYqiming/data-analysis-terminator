@@ -23,6 +23,7 @@ export type Task = {
   text: string;
   reference: string;
   referenceLabel: string;
+  imageCount?: number;
   phase: "running" | "stopped" | "error";
   completed: number;
   proposed: number;
@@ -44,7 +45,8 @@ export function unfinishedTask(profile: string, conversation: string): Task | un
     const t = JSON.parse(raw);
     const age = Date.now() - t.at;
     if (t.conversation === conversation && age >= 0 && age < maxAge &&
-        typeof t.text === "string" && t.text.trim() && typeof t.reference === "string" &&
+        typeof t.text === "string" && (t.text.trim() || (Number.isInteger(t.imageCount) && t.imageCount > 0 && t.imageCount <= 4))
+        && typeof t.reference === "string" &&
         typeof t.referenceLabel === "string" && ["running", "stopped", "error"].includes(t.phase) &&
         Number.isSafeInteger(t.completed) && Number.isSafeInteger(t.proposed)) return t;
   } catch {
@@ -54,7 +56,7 @@ export function unfinishedTask(profile: string, conversation: string): Task | un
 }
 
 export function retryRequest(message: ChatMessage | undefined, busy = false) {
-  if (busy || message?.role !== "user") return;
+  if (busy || message?.role !== "user" || message.imageCount) return;
   return { text: message.content, reference: message.reference ?? "none" };
 }
 
@@ -64,6 +66,7 @@ export function recoverTask(messages: ChatMessage[], task: Task) {
     id: "task-" + task.at, role: "user", content: task.text, referenceLabel: task.referenceLabel,
     reference: task.reference.startsWith("block-") ? "expired" : task.reference,
     createdAt: task.at, status: "ok",
+    imageCount: task.imageCount,
   };
   if (last?.role === "user" && last.content === user.content && last.referenceLabel === user.referenceLabel) {
     messages[messages.length - 1] = user;

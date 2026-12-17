@@ -6,6 +6,7 @@ import { ScrollCue } from "./components/ScrollCue";
 import { execute, prepare, reject, OperationRecovery, type Approval } from "./operations";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useChat } from "./chat/useChat";
+import type { ChatImageTurn } from "./chat/chatImages";
 import { usePlanReview } from "./usePlanReview";
 import { aliasOf } from "./catalogInfo";
 import { blockNames, descriptions } from "./components/blockChoices";
@@ -913,8 +914,9 @@ function App() {
       setReference("order-evidence");setReadingEvidence(undefined);showPane("chat");
     }).catch(error=>{if(!controller.signal.aborted)message.info(humanError(error));});
   };
-  const handleChatSend = (text: string, target = reference, resuming = false, trialId?: string) => {
+  const handleChatSend = (text: string, target = reference, resuming = false, trialId?: string, attachment?: ChatImageTurn) => {
     if (target==="order-evidence") {
+      if (attachment?.images.length) return false;
       if(chatBusy||loading||saving||designing)return false;
       if(focusedEvidence?.profile!==profile||focusedEvidence.conversation!==chat.conversation){
         message.info("数字依据引用已变化，请重新选取");return false;
@@ -964,7 +966,7 @@ function App() {
           setPlanReview({ plan, summary, open: true, touched: false, created: null });
         }
         return undefined;
-      }, planOption.label, "plan");
+      }, planOption.label, "plan", attachment);
       setReference("plan");
       return true;
     }
@@ -1177,7 +1179,7 @@ function App() {
         }
       }
       return submitProposal(op, getPending, value => applyDraftOp(value, trace));
-    }, label + instruction, target === "auto" ? originalTarget : target);
+    }, label + instruction, target === "auto" ? originalTarget : target, attachment);
     setReference("auto");
     return true;
   };

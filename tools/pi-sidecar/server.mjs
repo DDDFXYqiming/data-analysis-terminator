@@ -27,15 +27,15 @@ const ABORT_SETTLE_MS = Number(process.env.PI_SIDECAR_ABORT_SETTLE || 3000);
 const busy = new Set();
 setInterval(() => expireSessions(busy), 60_000).unref();
 
-function readBody(req) {
+function readBody(req, maximum = 1_000_000) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
     req.on("data", (c) => {
       size += c.length;
-      if (size > 1_000_000) {
-        reject(new Error("请求体过大"));
-        req.destroy();
+      if (size > maximum) {
+        chunks.length = 0;
+        reject(Object.assign(new Error("请求体过大"), { status: 413 }));
         return;
       }
       chunks.push(c);
@@ -70,6 +70,7 @@ const server = http.createServer(async (req, res) => {
       fallbacks: [],
       modelSelectionProtocol: MODEL_SELECTION_PROTOCOL,
       strictModelSelection: true,
+      chatImageProtocol: 1,
     });
     return;
   }
@@ -140,9 +141,9 @@ const server = http.createServer(async (req, res) => {
   if (req.method === "POST" && (stream || url.pathname === "/chat")) {
     let body;
     try {
-      body = JSON.parse(await readBody(req)) ?? {};
+      body = JSON.parse(await readBody(req, 12 * 1024 * 1024)) ?? {};
     } catch (e) {
-      send(res, 400, { error: `请求体解析失败: ${e.message}` });
+      send(res, e.status || 400, { error: e.status === 413 ? "对话请求过大，请缩小图片" : "对话请求格式无效" });
       return;
     }
 
@@ -160,6 +161,18 @@ const server = http.createServer(async (req, res) => {
 
     if (res.destroyed) return;
     const orderEvidence = Boolean(body.context?.orderEvidence);
+    const images = body.images ?? [];
+    if (!Array.isArray(images) || images.length > 4 || images.some(
+      part => part?.type !== "image" || !["image/png", "image/jpeg", "image/webp"].includes(part.mimeType)
+        || typeof part.data !== "string" || !part.data || part.data.length > 4 * 1024 * 1024
+    ) || images.reduce((n, part) => n + part.data.length, 0) > 8 * 1024 * 1024 + 12) {
+      send(res, 422, { error: "图片内容无效或超过大小限制" });
+      return;
+    }
+    if (images.length && (body.imageInput !== true || compactOnly || orderEvidence)) {
+      send(res, 409, { error: "本轮不支持图片输入，图片没有发送" });
+      return;
+    }
     const mode = orderEvidence ? "order_evidence" : body.context?.planMode ? "design" : body.profile ? "edit" : "chat";
     console.info("[pi-sidecar] turn request=%s turn=%s phase=start mode=%s requested_model=%s thinking=%s",
       requestId, turnId, mode, logToken(body.model, "missing"), logToken(body.thinkingLevel, "default"));
@@ -218,6 +231,8 @@ const server = http.createServer(async (req, res) => {
       const tools = readOnly ? [] : policy.tools;
       entry.draftRef.permits = readOnly ? () => false : policy.permits;
       if (body.context?.trialSummary || orderEvidence) entry.draftRef.sensitiveTurnSeen = true;
+      // Image turns can reuse existing text context, but never compact or retain raw attachments.
+      if (images.length) entry.session.setAutoCompactionEnabled(false);
       entry.session.setActiveToolsByName(tools);
       const active = entry.session.getActiveToolNames();
       if (active.length !== tools.length || tools.some(name => !active.includes(name))) {
@@ -426,7 +441,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (orderEvidence) evidenceStart = entry.session.messages.filter(message=>message.role!=="system").length;
-      await Promise.race([entry.session.prompt(text, { expandPromptTemplates: false }), stopped]);
+      await Promise.race([entry.session.prompt(text, { expandPromptTemplates: false, images }), stopped]);
       signal.throwIfAborted();
       if (!writable()) return;
       const last = entry.session.messages?.at(-1);
@@ -518,7 +533,10 @@ const server = http.createServer(async (req, res) => {
         entry.draftRef.decisions.clear();
         entry.draftRef.permits = null;
         entry.draftOpRef.emit = null;
-        if (completed) {
+        if (completed && images.length) {
+          // The next turn restores normal text history via FastAPI using the same conversation id.
+          await discard(entry);
+        } else if (completed) {
           if (evidenceStart !== null) {
             const transient = entry.draftRef.evidenceMessages ??= new Set();
             for (const message of entry.session.messages.filter(m=>m.role!=="system").slice(evidenceStart)) {

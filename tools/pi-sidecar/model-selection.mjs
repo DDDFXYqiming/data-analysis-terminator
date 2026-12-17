@@ -27,7 +27,7 @@ export function resolveModel(body) {
   if (!Number.isInteger(contextWindow) || contextWindow < 8192 || contextWindow > 2000000) {
     throw new ModelSelectionError("对话上下文上限无效。请在系统配置填写服务商支持的 token 上限。");
   }
-  return { key, api, token: body.modelToken, contextWindow };
+  return { key, api, token: body.modelToken, contextWindow, imageInput: body.imageInput === true };
 }
 
 export async function createModelRuntime(resolved, apiBase) {
@@ -40,7 +40,7 @@ export async function createModelRuntime(resolved, apiBase) {
     baseUrl,
     api: resolved.api,
     models: [{
-      id: resolved.key, name: resolved.key, input: ["text", "image"], reasoning: true,
+      id: resolved.key, name: resolved.key, input: resolved.imageInput ? ["text", "image"] : ["text"], reasoning: true,
       contextWindow: resolved.contextWindow, maxTokens: Math.min(8192, Math.floor(resolved.contextWindow / 4)),
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       ...(resolved.api === "openai-completions" ? { compat: {

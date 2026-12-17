@@ -11,6 +11,7 @@ export interface ChatMessage {
   id: string;
   role: ChatRole;
   content: string;
+  imageCount?: number;
   historical?: boolean;
   supplements?: string[];
   reference?: string;

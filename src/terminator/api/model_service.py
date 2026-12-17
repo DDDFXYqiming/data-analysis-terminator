@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json
 import secrets
 import time
 from contextlib import contextmanager
@@ -17,6 +20,21 @@ router = APIRouter()
 _ROUTES = {"openai-chat": "chat/completions", "openai-responses": "responses", "anthropic-messages": "messages"}
 _lock = Lock()
 _turns: dict[str, ModelTurn] = {}
+_image_service_key = secrets.token_bytes(32)
+
+
+def image_service(settings: Settings) -> str | None:
+    if not settings.llm_chat_images:
+        return None
+    try:
+        client = configured(settings)
+    except HTTPException:
+        return None
+    identity = json.dumps(
+        [client.endpoint(), client.protocol, client.model, settings.llm_auth_type, settings.llm_api_key],
+        separators=(",", ":"),
+    ).encode()
+    return hmac.new(_image_service_key, identity, hashlib.sha256).hexdigest()
 
 
 def configured(settings: Settings, *, require_name: bool = True) -> OpenAICompatibleClient:
@@ -86,6 +104,7 @@ class ModelTurn:
         self.effort = (settings.llm_reasoning_effort or "").strip().lower()
         self.timeout = settings.llm_timeout_seconds or 120
         self.context_window = settings.llm_context_window
+        self.image_service = image_service(settings)
         self.expires = 0.0
         self.error = ""
 
@@ -96,6 +115,7 @@ class ModelTurn:
             "thinkingLevel": self.effort or None,
             "timeoutSeconds": float(self.timeout),
             "contextWindow": self.context_window,
+            "imageInput": self.image_service is not None,
         }
 
     @contextmanager

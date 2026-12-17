@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     llm_context_window: int = Field(default=500_000, ge=8192, le=2_000_000, alias="LLM_CONTEXT_WINDOW")
     llm_reasoning_effort: str | None = Field(default=None, alias="LLM_REASONING_EFFORT")
     llm_disable_thinking: bool = Field(default=True, alias="LLM_DISABLE_THINKING")
+    llm_chat_images: bool = Field(default=False, alias="LLM_CHAT_IMAGES")
     llm_stream: bool = Field(default=False, alias="LLM_STREAM")
 
     report_profile: str | None = Field(default=None, alias="REPORT_PROFILE")
@@ -127,6 +128,8 @@ def _check_destinations(
     ):
         if key in changes and changes[key] != effective:
             raise ValueError(f"{key} 由进程环境变量覆盖，请先核对启动配置")
+    if "LLM_CHAT_IMAGES" in changes and changes["LLM_CHAT_IMAGES"].lower() != str(candidate.llm_chat_images).lower():
+        raise ValueError("图片输入由进程环境变量覆盖，请先核对启动配置")
     if any(k.startswith("LLM_") for k in changes):
         validate_model_connection(candidate)
     if "LLM_API_KEY" in changes:

@@ -713,6 +713,7 @@ export function chatWithAI(payload: Schemas["ChatRequest"]): Promise<Schemas["Ch
 }
 
 export type ChatHistoryRow = {
+  imageCount?: number;
   referenceLabel?: string;
   trialReceipt?: ChatMessage["trialReceipt"];
   thinkingLevel?: string;
@@ -887,6 +888,8 @@ export async function chatWithAIStream(
     profile?: string;
     context?: Record<string, unknown>;
     maintenance?: "compact";
+    images?: Schemas["ChatImage"][];
+    imageService?: string;
   },
   handlers: {
     onDelta?: (delta: string) => void;

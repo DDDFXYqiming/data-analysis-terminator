@@ -1,16 +1,20 @@
 import "./ChatPanel.css";
 import { ScrollCue } from "../components/ScrollCue";
 import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { humanError } from "../api";
+import { fetchSettings, humanError } from "../api";
 import { Button, Checkbox, Dropdown, Tooltip, message } from "antd";
 import {
   AppstoreOutlined, BarChartOutlined, FileTextOutlined, TableOutlined, ToolOutlined, PushpinOutlined, PushpinFilled, MessageOutlined, ArrowRightOutlined, AimOutlined, CloseOutlined,
   LoadingOutlined,
-  SendOutlined,
+  SendOutlined, PictureOutlined,
   StopOutlined,
 } from "@ant-design/icons";
 import { RightPanel } from "../components/RightPanel";
 import type { ChatMessage } from "./types";
+import {
+  attachImageURL, CHAT_IMAGE_ACCEPT, CHAT_IMAGE_LIMIT, CHAT_IMAGES_BYTES, CHAT_IMAGE_BYTES, readChatImage,
+  SETTINGS_SAVED_EVENT, type ChatDraft, type ChatImageDraft, type ChatImageTurn,
+} from "./chatImages";
 import { noticeText, type ChatNotice } from "./notices";
 import { ChangeDiff } from "../components/PendingChanges";
 import type { PendingChange, Receipt } from "../useDraftOps";
@@ -33,9 +37,9 @@ interface Props {
   enqueue: (action: "steer" | "followUp" | "clear", text: string) => Promise<{ok: boolean}>;
   operation: "generate" | "import" | "save" | null;
   onOperation: (proceed: boolean) => void;
-  savedDraft: React.RefObject<{ text: string; resuming: boolean; scroll?: number }>;
+  savedDraft: React.RefObject<ChatDraft>;
   draftSeed?: { text: string; nonce: number };
-  onSend: (text: string, target?: string, resuming?: boolean, trialId?: string) => boolean;
+  onSend: (text: string, target?: string, resuming?: boolean, trialId?: string, attachment?: ChatImageTurn) => boolean;
   onRetryTrial?: (message: ChatMessage) => void;
   trial: { id: string; metric: string } | null;
   reference: string;
@@ -130,6 +134,50 @@ export function ChatPanel({
   onRightTabChange,
 }: Props) {
   const [draft, setDraft] = useState(() => savedDraft.current.text);
+  const [attachments, setAttachments] = useState(() => savedDraft.current.attachments ?? []);
+  const [imageService, setImageService] = useState<string | null>();
+  const [imageConfigProblem, setImageConfigProblem] = useState("");
+  const [imageProblem, setImageProblem] = useState("");
+  const [readingImages, setReadingImages] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
+  const imageReadBusy = useRef(false);
+  const activeDraft = useRef<ChatDraft | null>(null);
+  useEffect(() => {
+    let generation = 0;
+    const refresh = (event?: Event) => {
+      const version = ++generation;
+      if (event?.type === SETTINGS_SAVED_EVENT) setImageService(undefined);
+      void fetchSettings().then(settings => {
+        if (version !== generation) return;
+        const service = settings.effective?.CHAT_IMAGE_SERVICE;
+        const enabled = settings.effective?.LLM_CHAT_IMAGES === true;
+        const available = enabled && typeof service === "string";
+        setImageService(available ? service : null);
+        setImageConfigProblem(available ? "" : enabled
+          ? "当前模型服务配置不完整，暂不能接收图片" : "当前模型未开启图片输入，可到系统配置修改");
+      }).catch(() => {
+        if (version === generation) {
+          setImageService(null);
+          setImageConfigProblem("暂无法核对模型是否支持图片，图片没有发送");
+        }
+      });
+    };
+    refresh();
+    window.addEventListener(SETTINGS_SAVED_EVENT, refresh);
+    window.addEventListener("focus", refresh);
+    return () => {
+      generation++;
+      activeDraft.current = null;
+      window.removeEventListener(SETTINGS_SAVED_EVENT, refresh);
+      window.removeEventListener("focus", refresh);
+    };
+  }, []);
+  useEffect(() => {
+    if (!busy) {
+      setAttachments(savedDraft.current.attachments ?? []);
+      setDraft(savedDraft.current.text);
+    }
+  }, [busy, messages, savedDraft]);
   const [shareTrial, setShareTrial] = useState(false);
   const [showFocus, setShowFocus] = useState(false);
   const adjustButton = useRef<HTMLButtonElement | HTMLAnchorElement>(null);
@@ -230,11 +278,64 @@ export function ChatPanel({
     return () => observer.disconnect();
   }, []);
 
-  const canSend = draft.trim().length > 0 && !busy && !invalidReference;
+  const imageUnavailable = reference === "order-evidence" ? "数字依据仅支持文字，请改用普通对话"
+    : imageService === undefined ? "正在核对模型能否接收图片"
+    : !imageService ? imageConfigProblem || "当前模型不支持图片"
+    : "";
+  const imageMoved = Boolean(attachments.length && imageService && savedDraft.current.imageService !== imageService);
+  const canSend = Boolean(draft.trim() || attachments.length) && !busy && !invalidReference && !readingImages
+    && (!attachments.length || (!imageUnavailable && !imageMoved));
+  const updateAttachments = (next: ChatImageDraft[]) => {
+    savedDraft.current.attachments = next;
+    if (!next.length) savedDraft.current.imageService = undefined;
+    setAttachments(next);
+  };
+  const addImages = async (files: File[]) => {
+    if (!files.length || busy || imageReadBusy.current) return;
+    if (imageUnavailable || imageMoved || !imageService) {
+      setImageProblem(imageUnavailable || "图片仍绑定先前模型，请先确认要发送给当前模型");
+      return;
+    }
+    imageReadBusy.current = true;
+    setReadingImages(true);
+    setImageProblem("");
+    const owner = savedDraft.current;
+    activeDraft.current = owner;
+    const next = [...(owner.attachments ?? [])];
+    let size = next.reduce((n, item) => n + item.bytes, 0);
+    const problems = new Set<string>();
+    try {
+      for (const file of files) {
+        if (next.length >= CHAT_IMAGE_LIMIT) { problems.add("每轮最多 4 张图片，部分图片没有加入"); break; }
+        if (file.size > CHAT_IMAGE_BYTES) { problems.add("每张图片不得超过 3 MiB"); continue; }
+        if (size + file.size > CHAT_IMAGES_BYTES) { problems.add("一轮图片总大小不得超过 6 MiB"); continue; }
+        try {
+          const image = await readChatImage(file);
+          if (activeDraft.current !== owner || savedDraft.current !== owner) return;
+          next.push(image);
+          size += image.bytes;
+        } catch (error) { problems.add(humanError(error)); }
+      }
+      if (activeDraft.current === owner && savedDraft.current === owner) {
+        if (next.length) owner.imageService = imageService;
+        updateAttachments(next);
+        setImageProblem([...problems].join("；"));
+      }
+    } finally {
+      imageReadBusy.current = false;
+      if (activeDraft.current === owner && savedDraft.current === owner) setReadingImages(false);
+    }
+  };
   const interrupted = ["stopped", "error"].includes(messages[messages.length - 1]?.status ?? "")
     ? messages[messages.length - 2] : undefined;
   const resume = () => {
     if (interrupted?.role !== "user" || draft.trim()) return;
+    if (interrupted.imageCount) {
+      onDraftChange(interrupted.content);
+      setImageProblem("这轮包含图片，请检查或重新附图后再发送");
+      focusInput();
+      return;
+    }
     onReference(interrupted.reference ?? "none");
     savedDraft.current.resuming = true;
     const prefix = "请先核对当前草稿和操作回执，只继续尚未完成的部分，避免重复创建。原需求：";
@@ -242,6 +343,12 @@ export function ChatPanel({
     taRef.current?.focus();
   };
   const retry = () => {
+    if (interrupted?.imageCount) {
+      if (!draft.trim()) onDraftChange(interrupted.content);
+      setImageProblem("这轮包含图片，请检查或重新附图后再发送");
+      focusInput();
+      return;
+    }
     const request = retryRequest(interrupted, busy);
     if (!request) return;
     onReference(request.reference);
@@ -251,7 +358,11 @@ export function ChatPanel({
   const send = () => {
     if (!canSend) return;
     const text = draft.trim();
-    if (!onSend(text, reference, savedDraft.current.resuming, shareTrial ? trial?.id : undefined)) return;
+    const attachment = attachments.length && imageService ? {
+      imageService, images: attachments.map(({ mimeType, data }) => ({ mimeType, data })),
+    } : undefined;
+    if (!onSend(text, reference, savedDraft.current.resuming, shareTrial ? trial?.id : undefined, attachment)) return;
+    setImageProblem("");
     setShareTrial(false);
     onDraftChange("");
     manualHeightRef.current = null;
@@ -389,6 +500,27 @@ export function ChatPanel({
           {queue.steering.length + queue.followUp.length > 0 &&
             <Button size="small" type="link" disabled={queueBusy || settled} onClick={() => void queueMessage("clear")}>清空未投递消息</Button>}
         </div>}
+        {attachments.length > 0 && <ul className="chat-image-preview" aria-label="待发送图片">
+          {attachments.map(item => <li key={item.id}>
+            <img src={attachImageURL(item)} alt={item.name}/>
+            <button type="button" aria-label={`移除图片 ${item.name}`} disabled={busy || readingImages}
+              onClick={() => { updateAttachments(attachments.filter(image => image.id !== item.id)); setImageProblem(""); }}>
+              <CloseOutlined/>
+            </button>
+          </li>)}
+        </ul>}
+        {attachments.length > 0 && imageUnavailable && <div className="chat-image-note" role="status">{imageUnavailable}，选图已保留</div>}
+        {attachments.length > 0 && imageMoved && !imageUnavailable && <div className="chat-image-note" role="status">
+          图片尚未发送。模型已变化，可切回原模型，或
+          <button type="button" disabled={busy || readingImages} onClick={() => {
+            savedDraft.current.imageService = imageService ?? undefined;
+            setAttachments([...attachments]);
+            setImageProblem("");
+          }}>使用当前模型</button>
+        </div>}
+        {imageProblem && <div className="chat-image-note" role="alert">{imageProblem}</div>}
+        <input hidden aria-label="选择对话图片文件" ref={picker} type="file" multiple accept={CHAT_IMAGE_ACCEPT}
+          onChange={e => { const files = Array.from(e.currentTarget.files ?? []); e.currentTarget.value = ""; void addImages(files); }}/>
         <textarea
           ref={taRef}
           className="chat-input"
@@ -397,6 +529,14 @@ export function ChatPanel({
           placeholder={busy ? "补充条件或排队追问" : designing ? "描述报告需求或要补充的内容" : "询问报告或描述想做的修改"}
           onChange={(e) => onDraftChange(e.target.value)}
           onKeyDown={handleKeyDown}
+          onPaste={e => {
+            const files = Array.from(e.clipboardData.items).filter(item => item.kind === "file")
+              .map(item => item.getAsFile()).filter((file): file is File => file !== null);
+            if (!files.length) return;
+            if (!e.clipboardData.getData("text/plain")) e.preventDefault();
+            if (busy) { setImageProblem("本轮正在运行，请等它结束后再附图"); return; }
+            void addImages(files);
+          }}
           rows={1}
         />
         <div className="chat-input-bar">
@@ -418,6 +558,16 @@ export function ChatPanel({
           ]}}>
             <Button size="small" type="text" aria-label="对话工具" aria-haspopup="menu" icon={<ToolOutlined/>}/>
           </Dropdown>
+          <Tooltip trigger={["hover", "focus"]} title={imageUnavailable || (imageMoved
+            ? "请先确认使用哪个模型" : "添加图片，也可粘贴截图")}>
+            <Button size="small" type="text" aria-label="添加图片" aria-disabled={!!imageUnavailable || imageMoved || busy || readingImages}
+              className="chat-add-image" icon={<PictureOutlined/>}
+              onClick={() => {
+                if (busy || readingImages || imageMoved) return;
+                if (imageUnavailable) { setImageProblem(imageUnavailable); return; }
+                picker.current?.click();
+              }}/>
+          </Tooltip>
           <span className="chat-input-space"/>
           {busy && onStop ? (
             <>
@@ -505,6 +655,7 @@ export function ChatPanel({
                 ) : (
                   <div className="chat-user-text">
                     {m.referenceLabel && <div className="chat-reference-label">{m.referenceLabel}</div>}
+                    {!!m.imageCount && <div className="chat-reference-label">附带 {m.imageCount} 张图片</div>}
                     {m.trialReceipt && (
                       <div className={`chat-trial-receipt is-${m.trialReceipt.status}`} role="status">
                         <span>{trialReceiptText(m.trialReceipt)}</span>

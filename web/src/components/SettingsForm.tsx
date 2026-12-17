@@ -5,10 +5,12 @@ import { fetchSettings, humanError, saveSettings, testConnection, type Connectio
 import { HintIcon } from "./HintIcon";
 import "./SettingsForm.css";
 import type { SettingsPayload } from "../types";
+import { SETTINGS_SAVED_EVENT } from "../chat/chatImages";
 
 type FieldVal = string | number | boolean | undefined;
 
-const BOOL_KEYS = new Set(["ES_VERIFY_CERTS", "UPLOAD_REPORT_ENABLED"]);
+const BOOL_KEYS = new Set(["ES_VERIFY_CERTS", "UPLOAD_REPORT_ENABLED", "LLM_CHAT_IMAGES"]);
+const MODEL_IDENTITY_KEYS = new Set(["LLM_BASE_URL", "LLM_MODEL", "LLM_PROTOCOL"]);
 
 const SELECT_KEYS: Record<string, { value: string; label: string; hint?: string }[]> = {
   LLM_REASONING_EFFORT: [
@@ -56,6 +58,7 @@ const FIELD_META: Record<string, { label: string; hint: string; advanced?: boole
   LLM_PROTOCOL: { label: "接口协议", hint: "模型服务走哪种协议，默认 OpenAI Chat" },
   LLM_BASE_URL: { label: "模型地址", hint: "如 https://api.deepseek.com/v1（到 /v1 为止）" },
   LLM_MODEL: { label: "模型名", hint: "按服务商提供的原名填写，可保留斜杠" },
+  LLM_CHAT_IMAGES: { label: "对话支持图片输入", hint: "仅在服务商确认当前模型支持看图时开启。换模型、地址或接口后默认关闭；图片只在你发送时交给当前模型。" },
   LLM_API_KEY: { label: "API 密钥", hint: "服务商给的 API Key" },
   LLM_AUTH_TYPE: { label: "鉴权方式", hint: "默认 bearer；特殊网关用 x-server-param", advanced: true },
   LLM_CONTEXT_WINDOW: { label: "对话上下文上限", hint: "按模型服务商的实际 token 上限填写（8,192–2,000,000），供 Pi 判定何时压缩，不改变报告设置。", advanced: true },
@@ -97,7 +100,10 @@ export default function SettingsForm({modelOnly = false}: {modelOnly?: boolean})
   };
   const change = (key: string, value: FieldVal) => {
     invalidateTest();
-    setDraft(prev => ({ ...prev, [key]: value }));
+    setDraft(prev => ({
+      ...prev, [key]: value,
+      ...(MODEL_IDENTITY_KEYS.has(key) && prev[key] !== value ? { LLM_CHAT_IMAGES: false } : {}),
+    }));
   };
 
   const readVersion = useRef(0);
@@ -112,7 +118,8 @@ export default function SettingsForm({modelOnly = false}: {modelOnly?: boolean})
       setPayload(data);
       const init: Record<string, FieldVal> = {};
       for (const [k, v] of Object.entries(data.settings)) {
-        init[k] = v.masked ? "" : v.value ?? "";
+        init[k] = k === "LLM_CHAT_IMAGES" && data.effective?.LLM_CHAT_IMAGES !== undefined
+          ? !!data.effective.LLM_CHAT_IMAGES : v.masked ? "" : v.value ?? "";
       }
       setDraft(init);
     } catch (e: any) {
@@ -133,6 +140,8 @@ export default function SettingsForm({modelOnly = false}: {modelOnly?: boolean})
     for (const [k, v] of Object.entries(payload.settings)) {
       if (v.masked) {
         if (String(draft[k] ?? "").length > 0) out.push(k);
+      } else if (k === "LLM_CHAT_IMAGES") {
+        if (asBool(draft[k]) !== (payload.effective?.LLM_CHAT_IMAGES ?? asBool(v.value ?? ""))) out.push(k);
       } else {
         if (String(draft[k] ?? "") !== String(v.value ?? "")) out.push(k);
       }
@@ -183,7 +192,9 @@ export default function SettingsForm({modelOnly = false}: {modelOnly?: boolean})
         message.info("没有需要写入的改动");
         return;
       }
+      if (dirtyKeys.some(k => MODEL_IDENTITY_KEYS.has(k))) settings.LLM_CHAT_IMAGES = asBool(draft.LLM_CHAT_IMAGES);
       const res = await saveSettings(settings);
+      window.dispatchEvent(new Event(SETTINGS_SAVED_EVENT));
       const changes = Object.keys(settings);
       const notices = [`已写入 ${res.written} 项并重载当前 API 配置。`];
       if (changes.some(k => k.startsWith("LLM_"))) {
