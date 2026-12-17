@@ -6518,6 +6518,11 @@
             "title": "Include Trend",
             "default": false
           },
+          "include_judgments": {
+            "type": "boolean",
+            "title": "Include Judgments",
+            "default": false
+          },
           "bindings": {
             "additionalProperties": {
               "type": "string",
@@ -6586,6 +6591,11 @@
             "type": "boolean",
             "title": "Trend Ready",
             "default": false
+          },
+          "judgment_count": {
+            "type": "integer",
+            "title": "Judgment Count",
+            "default": 0
           },
           "fragments": {
             "items": {

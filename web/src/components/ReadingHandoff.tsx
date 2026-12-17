@@ -17,6 +17,7 @@ export default function ReadingHandoff({draft,close,open}:{draft:Draft;close:()=
   const [keep,setKeep]=useState(false);
   const [stores,setStores]=useState(false);
   const [trend,setTrend]=useState(false);
+  const [judgments,setJudgments]=useState(false);
   const [bindings,setBindings]=useState<Bindings>({});
   const [busy,setBusy]=useState(true);
   const [error,setError]=useState("");
@@ -28,7 +29,7 @@ export default function ReadingHandoff({draft,close,open}:{draft:Draft;close:()=
       const r=await fetch(endpoint);
       if(!r.ok)throw new Error(await r.text());
       const next:Review=await r.json();
-      setReview(next);setConflict(false);setBindings({});setStores(false);setTrend(false);
+      setReview(next);setConflict(false);setBindings({});setStores(false);setTrend(false);setJudgments(false);
       setMonth(next.periods[0]||"");setDate(next.date_fields.length===1?next.date_fields[0]:"");
     }catch(e){setError(humanError(e));}finally{setBusy(false);}
   }
@@ -38,7 +39,7 @@ export default function ReadingHandoff({draft,close,open}:{draft:Draft;close:()=
     setBusy(true);setError("");
     try{
       const r=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({revision:review.revision,title:title.trim(),month,date_field:date,keep_static:keep,include_stores:stores,include_trend:trend,bindings})});
+        body:JSON.stringify({revision:review.revision,title:title.trim(),month,date_field:date,keep_static:keep,include_stores:stores,include_trend:trend,include_judgments:judgments&&keep,bindings})});
       if(r.status===409)setConflict(true);
       if(!r.ok)throw new Error(await r.text());
       const result:Created=await r.json();
@@ -92,9 +93,15 @@ export default function ReadingHandoff({draft,close,open}:{draft:Draft;close:()=
               })}/></label>
           </article>)}
         </section>}
-        {!!remaining&&<Checkbox checked={keep} onChange={e=>setKeep(e.target.checked)}>
-          明确保留已确认正文为历史静态参考（{remaining} 项，带原文位置）
+        {!!(remaining||review.judgment_count)&&<Checkbox checked={keep} onChange={e=>setKeep(e.target.checked)}>
+          {remaining ? "明确保留已确认正文为历史静态参考（"+remaining+" 项，带原文位置）" : "允许保留固定历史参考"}
         </Checkbox>}
+        {!!review.judgment_count && <div className="reading-advice-list">
+          <Checkbox checked={judgments&&keep} disabled={!keep} onChange={e=>setJudgments(e.target.checked)}>
+            随成品保留 {review.judgment_count} 条本期人工决定
+          </Checkbox>
+          <p>只带走未过期、已确认原话对应的做法和说明。带原月份的固定快照，重跑仍保留，不是本期结果或以后规则。不带入被拒绝的建议。</p>
+        </div>}
       </>}
     </Spin>
   </section>;

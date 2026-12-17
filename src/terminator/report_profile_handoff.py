@@ -33,6 +33,7 @@ class HandoffRequest(BaseModel):
     keep_static: bool = False
     include_stores: bool = False
     include_trend: bool = False
+    include_judgments: bool = False
     bindings: dict[str, Binding] = Field(default_factory=dict, max_length=200)
 
 
@@ -45,6 +46,7 @@ class HandoffReview(BaseModel):
     pending: int
     stores_ready: bool = False
     trend_ready: bool = False
+    judgment_count: int = 0
     fragments: list[Fragment] = []
     profile: str = ""
 
@@ -106,7 +108,8 @@ def bound_paragraph(text, selected, all_in_block, known):
     return {"type": "text", "metric": LIVE_METRIC, "text": "".join(parts)}
 
 
-def profile_plan(req, fields, blocks, confirmed, name, fragment_decisions=None, stores=None):
+def profile_plan(req, fields, blocks, confirmed, name, fragment_decisions=None, stores=None,
+                 *, source_month=None, judgments=None):
     aliases = [fields["order"], fields["status"], fields["complaint"], req.date_field]
     if stores:
         aliases.extend((stores["store"], stores["days"]))
@@ -291,7 +294,7 @@ def profile_plan(req, fields, blocks, confirmed, name, fragment_decisions=None, 
                 {"id": "source_intro", "title": "已确认原文", "renderer": "table_section", "metrics": []}
             )
             plan["sections"]["source_intro"] = {"blocks": []}
-        prefix = f"历史静态资料 · {req.month} · {b['position']}（不是本期结果）"
+        prefix = f"历史静态资料 · {source_month or req.month} · {b['position']}（不是本期结果）"
         if b["rows"]:
             lines = ["| " + " | ".join(literal(x) for x in row) + " |" for row in b["rows"]]
             split = "| " + " | ".join("---" for _ in b["rows"][0]) + " |"
@@ -311,6 +314,28 @@ def profile_plan(req, fields, blocks, confirmed, name, fragment_decisions=None, 
         plan["chapters"].append(
             {"id": "historical", "number": 2, "title": "历史静态参考", "sections": static}
         )
+    if judgments:
+        section_id = "judgment_archive"
+        section = {"id": section_id, "title": "人工复核留痕", "renderer": "table_section", "metrics": []}
+        if not static:
+            plan["chapters"].append({"id": "historical", "number": 2, "title": "历史静态参考", "sections": [section]})
+        else:
+            static.append(section)
+        notes = [{
+            "type": "text",
+            "text": "以下是交接时保留的历史复核快照；不是本次计算结果、因果证明或以后期间的规则。",
+        }]
+        labels = {"human": "原报告人工判断", "model": "原报告模型文字", "mixed": "人机协作文字"}
+        for index, (judgment, advice) in sorted(judgments.items()):
+            b = blocks[index]
+            action = "保留原话" if judgment.action == "retain" else "拒绝建议"
+            terms = [
+                f"人工决定 · {judgment.month} · {action}",
+                f"原话 · {source_month} · {b['position']} · {labels.get(advice.get('author'), '来源未核实')}：{b['text']}",
+                f"复核说明：{judgment.note}",
+            ]
+            notes.append({"type": "text", "text": "\n\n".join(literal(t) for t in terms)})
+        plan["sections"][section_id] = {"blocks": notes}
     return plan
 
 

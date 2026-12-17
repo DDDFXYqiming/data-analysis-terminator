@@ -1629,6 +1629,11 @@ export interface components {
              */
             trend_ready: boolean;
             /**
+             * Judgment Count
+             * @default 0
+             */
+            judgment_count: number;
+            /**
              * Fragments
              * @default []
              */
@@ -1664,6 +1669,11 @@ export interface components {
              * @default false
              */
             include_trend: boolean;
+            /**
+             * Include Judgments
+             * @default false
+             */
+            include_judgments: boolean;
             /** Bindings */
             bindings?: {
                 [key: string]: "valid" | "complaints" | "rate" | "period";
