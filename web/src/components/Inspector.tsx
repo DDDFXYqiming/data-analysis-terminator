@@ -20,6 +20,7 @@ import { chartCell, chartFields, chartRowOptions, chartRows, chartRowsKey } from
 import { metricOptions, fieldAliasMap, type MetricLike } from "../metricLabels";
 import { tableData } from "../tableData";
 import { fixedBarRange } from "../tableDataBars";
+import { DetailFields } from "./TableDetails";
 import { HeaderEditor } from "./TableHeaders";
 import { TableViewEditor } from "./TableViewEditor";
 import { TableCellMarkEditor } from "./TableCellMarkEditor";
@@ -467,6 +468,7 @@ export default function Inspector({
             fields={fields} update={table_view=>onUpdate({table_view})}/>}
           {isTable && !cfg.nested && !block.data?.pivotSeries && !cfg.table_view?.mode && columns.length > 0 &&
             <HeaderEditor columns={columns} repeat={cfg.repeat_headers} update={onUpdate}/>}
+          {isTable && !cfg.nested && !cfg.table_view?.mode && <DetailFields block={block} update={onUpdate}/>}
           {(isChart || isTable) && groupEditor}
           {(isChart || isTable) && (
             <Field label="数据行">

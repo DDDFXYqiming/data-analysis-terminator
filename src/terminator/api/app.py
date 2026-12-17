@@ -27,7 +27,8 @@ from tempfile import TemporaryDirectory
 from typing import Any, BinaryIO, Literal
 
 import httpx
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from terminator.api.table_details import DetailRequest, TableDetails
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
@@ -2625,6 +2626,13 @@ def create_app() -> FastAPI:
 
     # ---------- 报告预览（前端画真表格用） ----------
 
+    details = TableDetails(_operation_version)
+
+    @app.post("/api/reports/table-details")
+    def table_details(req: DetailRequest, response: Response) -> dict[str, Any]:
+        response.headers["Cache-Control"] = "no-store"
+        return details.fetch(req)
+
     @app.get("/api/reports/preview", response_model=ReportPreviewResponse)
     def report_preview(
         profile: str = "mock_library",
@@ -2758,6 +2766,10 @@ def create_app() -> FastAPI:
                 "config": {k: v for k, v in block.items() if k not in ("metric",)},
                 "data": data,
             }
+            if btype == "table" and is_local and not is_mock and not structure_only and isinstance(data, dict):
+                option = details.describe(target, cfg, block, data, source_revision)
+                if option:
+                    entry["data"] = {**data, "_tableDetail": option}
             if is_sample:
                 entry["sample"] = True
             return entry
