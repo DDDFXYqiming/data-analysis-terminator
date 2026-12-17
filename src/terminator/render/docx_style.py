@@ -47,6 +47,11 @@ class DocxConfig:
     body_first_line_chars: float = 0.0
     table_style: str = "three_line"
     table_font_size: float = 9.0
+    table_full: bool = False
+    table_line_pt: float = 0
+    dense_size: float = 0
+    formal: bool = False
+    business: bool = False
     table_header_bold: bool = True
     repeat_header_row: bool = True
     header_text: str = ""
@@ -99,6 +104,11 @@ class DocxConfig:
                 parsed.append(level)
             cfg.levels = parsed
         table = raw.get("table", {}) or {}
+        cfg.formal = raw.get("preset") in ("formal", "business", "bulletin", "digest")
+        cfg.business = raw.get("preset") == "business"
+        cfg.table_full = table.get("width") == "full"
+        cfg.table_line_pt = float(table.get("line_spacing_pt") or 0)
+        cfg.dense_size = float(table.get("dense_size") or 0)
         cfg.table_style = str(table.get("style", cfg.table_style))
         cfg.table_font_size = float(table.get("font_size", cfg.table_font_size))
         cfg.table_header_bold = bool(table.get("header_bold", cfg.table_header_bold))
@@ -209,6 +219,12 @@ def _apply_levels(doc, cfg: DocxConfig) -> bool:
         bold = level.get("bold")
         _set_style_font(style, asia, latin, size, bold if bold is None else bool(bold))
         _set_style_paragraph(style, level)
+        if cfg.formal:
+            from docx.shared import Pt, RGBColor
+            style.font.color.rgb = RGBColor(30, 66, 92) if cfg.business else RGBColor(0, 0, 0)
+            style.paragraph_format.keep_with_next = True
+            if cfg.line_spacing_pt:
+                style.paragraph_format.line_spacing = Pt(cfg.line_spacing_pt)
         # 标题里的中文字体常常被 Word 主题字体盖掉（w:rFonts 的 eastAsiaTheme）。
         # 显式清掉主题字体引用，配置的 asiatype 才真的生效 —— 这是「配置写了
         # 黑体、Word 里却是宋体」那类问题的根因。
@@ -245,6 +261,9 @@ def _apply_styles(doc, cfg: DocxConfig) -> None:
         else:
             normal_pf.line_spacing = cfg.line_spacing
         normal_pf.space_after = 0
+        if cfg.formal:
+            normal_pf.space_before = 0
+            _clear_theme_fonts(doc.styles["Normal"])
     except Exception:
         pass
     if _apply_levels(doc, cfg):
@@ -473,6 +492,16 @@ def _write_paragraph(doc, block: Paragraph, cfg: DocxConfig) -> None:
         run = paragraph.add_run(_plain(block.text))
         _apply_run_font(run, cfg, block.size)
 
+    if cfg.formal and re.match(r"^(图|表)\s*\d", paragraph.text):
+        from docx.shared import Pt
+        paragraph.paragraph_format.keep_with_next = True
+        paragraph.paragraph_format.line_spacing = Pt(20)
+        paragraph.paragraph_format.space_before = Pt(6)
+        _zero_indent(paragraph._p.get_or_add_pPr())
+        for part in paragraph.runs:
+            part.font.size = Pt(12)
+
+
 def _apply_run_font(run, cfg: DocxConfig, size: float | None = None) -> None:
     from docx.oxml import OxmlElement
     from docx.oxml.ns import qn
@@ -504,8 +533,10 @@ def _write_table(doc, block: Table, cfg: DocxConfig) -> None:
         cap = doc.add_paragraph()
         _zero_indent(cap._p.get_or_add_pPr())
         cap_run = cap.add_run(_plain(block.caption))
+        if cfg.formal:
+            cap.paragraph_format.keep_with_next = True
         cap_run.font.bold = True
-        _apply_run_font(cap_run, cfg)
+        _apply_run_font(cap_run, cfg, 12 if cfg.formal else None)
 
     from .blocks import header_runs
 
@@ -514,7 +545,7 @@ def _write_table(doc, block: Table, cfg: DocxConfig) -> None:
     table = doc.add_table(rows=offset + len(rows), cols=cols)
     table.alignment = WD_TABLE_ALIGNMENT.CENTER
     table.autofit = False
-    style_name = "Table Grid"
+    style_name = "Normal Table" if cfg.formal else "Table Grid"
     try:
         styles = getattr(doc, "styles", None)
         if styles is not None:
@@ -531,7 +562,13 @@ def _write_table(doc, block: Table, cfg: DocxConfig) -> None:
     else:
         widths = _auto_widths(headers or [""] * cols, rows, available, block.lock_widths)
     requested = sum(widths)
+    if cfg.table_full and not block.widths and requested < available:
+        flexible = [i for i in range(cols) if i >= len(block.lock_widths) or not block.lock_widths[i]]
+        if flexible:
+            for i in flexible:
+                widths[i] += (available - requested) / len(flexible)
     overflow_cm = requested - available
+    size = cfg.dense_size if cfg.dense_size and (cols >= 6 or overflow_cm > .01) else cfg.table_font_size
     if overflow_cm > 0:
         widths = [width * available / requested for width in widths]
 
@@ -542,8 +579,20 @@ def _write_table(doc, block: Table, cfg: DocxConfig) -> None:
                 cell.width = Cm(widths[i])
             if header and groups and not value:
                 continue
+            if header and cfg.business:
+                from docx.oxml import OxmlElement
+                from docx.oxml.ns import qn
+                tint = OxmlElement("w:shd")
+                tint.set(qn("w:fill"), "E6EFF5")
+                _pr_put(cell._tc.get_or_add_tcPr(), tint, _TCPR_ORDER)
             paragraph = cell.paragraphs[0]
-            paragraph.paragraph_format.line_spacing = 1.0
+            from docx.shared import Pt
+            pf = paragraph.paragraph_format
+            pf.line_spacing = Pt(max(size + 2, cfg.table_line_pt)) if cfg.table_line_pt else 1.0
+            if cfg.formal:
+                pf.space_before = pf.space_after = Pt(0)
+                _zero_indent(paragraph._p.get_or_add_pPr())
+                pf.keep_with_next = header
             if header:
                 paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
             elif aligns[i] == ALIGN_RIGHT:
@@ -552,7 +601,7 @@ def _write_table(doc, block: Table, cfg: DocxConfig) -> None:
                 paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
             run = paragraph.add_run(_plain(str(value)))
             run.font.bold = header and cfg.table_header_bold
-            _apply_run_font(run, cfg, cfg.table_font_size)
+            _apply_run_font(run, cfg, size)
 
     table_rows = iter(table.rows)
     if headers:
@@ -583,6 +632,16 @@ def _write_table(doc, block: Table, cfg: DocxConfig) -> None:
 
     if cfg.table_style == "three_line":
         _three_line_borders(table, has_header=bool(headers))
+    elif cfg.formal:
+        from docx.oxml import OxmlElement
+        from docx.oxml.ns import qn
+        borders = OxmlElement("w:tblBorders")
+        for side in ("top", "left", "bottom", "right", "insideH", "insideV"):
+            border = OxmlElement("w:" + side)
+            for key, value in (("val", "single"), ("sz", "4"), ("color", "444444")):
+                border.set(qn("w:" + key), value)
+            borders.append(border)
+        _pr_put(table._tbl.tblPr, borders, _TBLPR_ORDER)
 
     if block.note:
         note_para = doc.add_paragraph()
@@ -607,7 +666,10 @@ def _write_table(doc, block: Table, cfg: DocxConfig) -> None:
                 table.cell(0, i).merge(table.cell(0, end - 1))
     if block.merges:
         _apply_vmerge(table, block.merges, offset)
-    doc.add_paragraph()
+    gap = doc.add_paragraph()
+    if cfg.formal:
+        from docx.shared import Pt
+        gap.paragraph_format.line_spacing = Pt(7)
 
 def _fixed_layout(table, widths: list[float]) -> None:
     from docx.oxml import OxmlElement
@@ -797,6 +859,10 @@ def _write_figure(doc, block: Figure, cfg: DocxConfig) -> None:
     paragraph = doc.add_paragraph()
     paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
     run = paragraph.add_run()
+    if cfg.line_spacing_pt:
+        paragraph.paragraph_format.line_spacing = 1.0
+    if block.caption:
+        paragraph.paragraph_format.keep_with_next = True
     run.add_picture(BytesIO(block.image_bytes) if block.image_bytes is not None else source, width=Cm(width))
     _zero_indent(paragraph._p.get_or_add_pPr())
     if block.caption:

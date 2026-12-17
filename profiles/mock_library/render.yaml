@@ -1,13 +1,33 @@
 # 云海市图书馆借阅月报（虚构测试） 版式层：11 种块类型全覆盖，19 节。
 theme:
+  publication: journal
   name: mock_library
   primary_color: '#0e7490'
   font_family: 微软雅黑
 components: []
 # #196：正文首行缩进 2 字（老配置不写这段 -> 不缩进，产物一字不变）
 docx:
+  preset: formal
+  page:
+    size: A4
+    margin_cm: [2.54, 2.54, 3.17, 3.17]
+  table:
+    width: full
+    style: grid
+    font_size: 10.5
+    dense_size: 9
+    line_spacing_pt: 16
+    repeat_header_row: true
   fonts:
+    levels:
+    - {asiatype: 华文中宋, latin: Times New Roman, size: 22, align: center, bold: false, space_before_pt: 0, space_after_pt: 14}
+    - {asiatype: 黑体, latin: Times New Roman, size: 16, bold: false, space_before_pt: 14, space_after_pt: 0}
+    - {asiatype: 楷体_GB2312, latin: Times New Roman, size: 16, bold: true, space_before_pt: 7, space_after_pt: 0}
     body:
+      asiatype: 仿宋_GB2312
+      latin: Times New Roman
+      size: 16
+      line_spacing_pt: 28
       first_line_chars: 2
   numbering:
     enabled: true
@@ -25,7 +45,7 @@ content_templates:
   chapter_summaries:
     overview:
     - metric: lib_total
-      text: 累计 {total}
+      text: 目标月借阅量 {total} 册次
     - metric: lib_month_stats
       text: 最新月 {latest.month}（{latest.count}），环比 {mom_pct}%
   sections:
@@ -42,10 +62,10 @@ content_templates:
         metric: lib_month_stats
         items:
         - key: total
-          label: 累计借阅量
+          label: 全期累计借阅量（册次）
           format: int
         - key: average
-          label: 月均
+          label: 全期月均
           format: int
         - key: month_count
           label: 统计月数
@@ -88,7 +108,7 @@ content_templates:
         title: 本节速览
         items:
         - metric: lib_total
-          text: 累计 {total} 册次
+          text: 目标月借阅量 {total} 册次
     trend:
       blocks:
       - type: chart
@@ -96,7 +116,7 @@ content_templates:
         rows: points
         label: key
         value: count
-        chart_type: bar
+        chart_type: line
         title: 月度趋势（折线）
       - type: table
         metric: lib_month_stats
@@ -120,11 +140,14 @@ content_templates:
         title: 月度对比（柱状）
       - type: template
         metric: lib_month_stats
-        text: 本期累计 {total}，峰值 {peak.month} 达 {peak.count}。
+        text: 全期累计借阅量 {total} 册次，峰值 {peak.month} 达 {peak.count}。
       - type: chart
         metric: lib_org_dist
-        title: ''
+        title: 目标月各分馆借阅量
         rows: items
+        label: key
+        value: count
+        chart_type: bar
     trend_group:
       blocks:
       - type: table
@@ -274,7 +297,7 @@ content_templates:
         label: key
         value: count
         chart_type: bar
-        title: 类别占比
+        title: 各类别借阅量
       - type: table
         metric: lib_category_classified
         rows: items
@@ -458,7 +481,7 @@ content_templates:
         label: key
         value: count
         chart_type: bar
-        title: 满意度占比
+        title: 各满意度等级记录数
       - type: pairs
         metric: lib_satisf_nested
         sub_name: score

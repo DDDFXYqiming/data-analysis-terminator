@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from base64 import b64encode
+from datetime import date
 from html import unescape
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -29,6 +30,8 @@ def render_all_html(
     output_dir: Path,
     profile_path: str | None = None,
 ) -> dict[str, Path]:
+    from terminator.render.markdown import _numbering_config
+
     spec = load_report_spec(profile_path)
     profile = load_profile(profile_path)
     runtime = load_render_runtime(profile_path)
@@ -54,6 +57,7 @@ def render_all_html(
             page_id = output_spec.key or "index"
 
         content = _render_page(
+            numbering_config=_numbering_config(profile),
             title=title,
             page_id=page_id,
             chapters=chapters,
@@ -85,6 +89,7 @@ def _embed_metric_charts(
     content: str, raw: dict, output_dir: Path, primary_color: str = "", chart_defaults: dict | None = None
 ) -> str:
     from terminator.render.chart_docx import render_metric_chart
+    from terminator.render.publication import data_strip
 
     marker = re.compile(r'<div class="chart-placeholder">\[图表\]\s*([^<|]+\|[^<]+)</div>')
     if not marker.search(content):
@@ -107,7 +112,7 @@ def _embed_metric_charts(
             return fallback
         return (
             f'<figure class="chart-card"><img alt="{label}" style="width:100%;height:auto" '
-            f'src="data:image/png;base64,{image}"></figure>'
+            f'src="data:image/png;base64,{image}">{data_strip(spec, raw)}</figure>'
         )
 
     with TemporaryDirectory(dir=output_dir) as directory:
@@ -170,8 +175,14 @@ def _render_page(
     report_data: dict[str, Any],
     narratives: dict[str, str],
     runtime: Any,
+    numbering_config: dict | None = None,
 ) -> str:
     pc = dict(runtime.content_templates or {})
+    from terminator.render.markdown import _chapter_number
+    from terminator.render.table_section import TableNumbering
+
+    numbering = TableNumbering(numbering_config)
+    pc["_numbering"] = numbering
     theme = runtime.theme or {}
     nav_links = runtime.nav_links(page_id) or _nav_from_chapters(chapters)
     date_text = _format_config_template(pc.get("report_date_text", ""), report_data, pc)
@@ -187,6 +198,14 @@ def _render_page(
     chapter_overviews = pc.get("chapter_overviews", {}) or {}
     emitted = set()
     for chapter in chapters:
+        numbering.begin_chapter(_chapter_number(chapter))
+        if numbering.enabled:
+            numbering.collect_only = True
+            for item in chapter.sections:
+                if item.renderer == "table_section":
+                    _render_section(item, report_data, narratives, pc)
+            numbering.collect_only = False
+            numbering.rewind()
         for section in chapter.sections:
             if section.renderer == "daily_title":
                 continue
@@ -206,7 +225,7 @@ def _render_page(
                             for para in re.split(r"\n[ \t]*\n", overview_text) if para.strip()
                         ))
                     )
-                else:
+                elif len(chapter.sections) != 1 or section.title not in (chapter.title, "本期" + chapter.title):
                     body_sections.append(
                         '<section class="chapter-overview"><h1>%s</h1></section>'
                         % _e(getattr(chapter, "title", ""))
@@ -220,13 +239,21 @@ def _render_page(
                     )
             body_sections.append(_render_section(section, report_data, narratives, pc))
 
-    primary = theme.get("primary_color", "#2563eb")
+    primary = str(theme.get("primary_color") or "#2563eb")
+    if not re.fullmatch(r"#[0-9a-fA-F]{6}", primary):
+        primary = "#2563eb"
     font_family = theme.get(
         "font_family",
         "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif",
     )
 
-    badges = _render_badges(period, total, report_data, pc) if pc.get("html_show_hero_badges", True) else ""
+    if not re.fullmatch(r"[\w ,'-]+", str(font_family)):
+        font_family = "sans-serif"
+    if not subtitle_bits and pc.get("html_show_hero_period", True):
+        coverage = report_period_label(report_data)
+        if coverage:
+            subtitle_bits.append("数据覆盖 " + coverage)
+    badges = _render_badges("", total, report_data, pc) if pc.get("html_show_hero_badges", True) else ""
     badge_block = '<div class="hero-kicker">%s</div>' % badges if badges else ""
     count_text = str(pc.get("html_total_template", "共 {total} 条")).replace("{total}", str(total)) if total else ""
     footer_meta = _e(" | ".join(bit for bit in (period, count_text) if bit))
@@ -235,6 +262,9 @@ def _render_page(
         "<p>%s</p>" % footer_meta if pc.get("html_show_footer_meta", True) and footer_meta else ""
     )
 
+    edition = theme.get("publication", "journal")
+    if edition not in ("journal", "paper", "bulletin", "business", "digest"):
+        edition = "journal"
     return """<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -245,19 +275,21 @@ def _render_page(
 {css}
 </style>
 </head>
-<body>
+<body class="{edition}">
 <div class="scroll-indicator" id="scrollIndicator"></div>
 <header class="hero">
   <div class="shell">
+    <div class="dateline"><span>{category}</span><time>生成于 {generated}</time></div>
     {badge_block}
     <h1>{title}</h1>
     {subtitle}
   </div>
 </header>
 <nav class="sticky-nav" aria-label="报告导航">
+  <details open><summary>报告目录</summary>
   <div class="shell nav-container" id="topNav">
     {nav}
-  </div>
+  </div></details>
 </nav>
 <main class="shell main-content">
   {sections}
@@ -272,33 +304,14 @@ def _render_page(
 <script>
 {script}
 </script>
-<script>
-document.addEventListener('DOMContentLoaded', function() {{
-  var resizeTimer;
-  function resizeAllCharts() {{
-    for (var key in window) {{
-      if (key.indexOf('chart_') === 0 && typeof window[key] === 'object' && window[key].resize) {{
-        window[key].resize();
-      }}
-    }}
-  }}
-  var initTimer = setInterval(function() {{
-    if (document.querySelectorAll('.chart-container').length > 0) {{
-      setTimeout(resizeAllCharts, 200);
-      clearInterval(initTimer);
-    }}
-  }}, 100);
-  window.addEventListener('resize', function() {{
-    clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(resizeAllCharts, 200);
-  }});
-}});
-</script>
 </body>
 </html>
 """.format(
         title=_e(title),
         css=_css(font_family, primary),
+        edition=edition,
+        category={"business":"经营分析", "bulletin":"统计公报", "digest":"内部简报"}.get(edition,"分析报告"),
+        generated=date.today().isoformat(),
         badge_block=badge_block,
         subtitle=_render_subtitle(subtitle_bits),
         nav=_render_nav(nav_links),
@@ -326,7 +339,8 @@ def _render_section(
     elif renderer == "table_section":
         from terminator.render.markdown import render_section
 
-        inner = _md_to_html(render_section(report_data, narratives, section, {**pc, "_output_target": "html"}))
+        body = _md_to_html(render_section(report_data, narratives, section, {**pc, "_output_target": "html"}))
+        inner = f'<div class="section-card-body">{body}</div>'
     else:
         inner = _render_generic_section(section, narratives)
     return '<section id="%s" class="section-card">%s</section>' % (_e(getattr(section, "id", "")), inner)
@@ -974,44 +988,27 @@ def _as_bool(value: Any) -> bool:
 
 def _css(font_family: str, primary: str) -> str:
     return """
-* { box-sizing: border-box; margin: 0; padding: 0; }
-html { scroll-behavior: smooth; }
-body {
-  font-family: %s;
-  background: #f1f5f9;
-  color: #334155;
-  line-height: 1.65;
-}
-.shell { max-width: 1180px; margin: 0 auto; padding: 0 24px; }
-.scroll-indicator {
-  position: fixed; top: 0; left: 0; height: 4px; width: 0%%;
-  background: linear-gradient(90deg, %s, #7c3aed); z-index: 60;
-}
-.hero {
-  background: linear-gradient(135deg, #1e40af 0%%, #4f46e5 58%%, #7c3aed 100%%);
-  color: #fff; padding: 46px 0 34px;
-}
-.hero-kicker { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
-.hero-kicker span {
-  background: rgba(255,255,255,.18); border: 1px solid rgba(255,255,255,.22);
-  border-radius: 999px; padding: 4px 12px; font-size: 13px;
-}
-.hero h1 { font-size: 34px; line-height: 1.25; font-weight: 760; }
-.hero-subtitle { margin-top: 10px; color: #dbeafe; font-size: 15px; }
-.sticky-nav {
-  position: sticky; top: 0; z-index: 45;
-  background: rgba(255,255,255,.96); backdrop-filter: blur(10px);
-  border-bottom: 1px solid #e2e8f0;
-}
-.nav-container { display: flex; gap: 8px; overflow-x: auto; padding-top: 12px; padding-bottom: 12px; }
-.nav-link {
-  transition: all .2s; text-decoration: none; color: #64748b;
-  padding: 8px 14px; border-radius: 8px; white-space: nowrap;
-  display: inline-block; font-size: 14px; font-weight: 600;
-}
-.nav-link:hover { background: rgba(37,99,235,.10); color: %s; }
-.nav-link.active { background: %s; color: #fff; }
-.main-content { padding-top: 30px; padding-bottom: 36px; }
+* {box-sizing:border-box;margin:0;padding:0}
+:root {--accent:%s;--ink:#192d39;--line:#d6dfe2;--wash:color-mix(in srgb,var(--accent) 6%%,white);--paper:white}
+body {font:16px/1.8 %s;color:var(--ink);background:var(--paper);font-variant-numeric:tabular-nums}
+body.paper {--paper:#fffdf8;--ink:#302f2a;--line:#dfdbd1}
+.paper :is(h1,h2,h3){font-family:Georgia,"Source Han Serif SC","SimSun",serif}
+.shell {width:min(940px,calc(100%% - 320px));margin-left:max(280px,calc(50%% - 340px));padding-inline:32px}
+.scroll-indicator {position:fixed;top:0;left:0;height:3px;background:var(--accent);z-index:60}
+.hero {padding:54px 0 0}
+.hero .shell {padding-bottom:28px;border-bottom:1px solid var(--line)}
+.dateline,.hero-kicker {display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;color:var(--accent);font-size:13px}
+.dateline {border-top:4px solid var(--accent);padding:12px 0 24px;letter-spacing:.08em;font-weight:600}
+.dateline time {color:#566670;letter-spacing:0;font-weight:400}
+.hero h1 {font-size:clamp(26px,3vw,42px);line-height:1.4;letter-spacing:.015em;overflow-wrap:anywhere}
+.hero-subtitle {margin-top:12px;color:#596974}
+.sticky-nav {position:fixed;top:52px;left:max(18px,calc(50%% - 615px));width:230px;z-index:5;background:var(--paper);border-right:1px solid var(--line)}
+.sticky-nav summary {padding:6px 14px;font-weight:bold;cursor:pointer;color:var(--accent)}
+.nav-container {position:relative;max-height:calc(100vh - 122px);overflow:auto;scrollbar-width:thin;margin:10px 0 0;width:auto;padding:0 12px 0 0}
+.nav-link {display:block;padding:6px 12px;border-left:2px solid transparent;color:#4e606a;text-decoration:none;font-size:14px;line-height:1.55}
+.nav-link:hover,.nav-link.active {background:var(--wash);border-color:var(--accent);color:var(--accent)}
+.nav-link.active {font-weight:600}
+.main-content {padding-block:8px 40px}
 .chart-card { margin-bottom: 20px; }
 .chart-card .chart-container { width: 100%% !important; height: 420px !important; }
 .region-layout { display: flex; flex-direction: column; gap: 4px; }
@@ -1063,7 +1060,7 @@ body {
 }
 .section-card-header {
   padding: 22px 28px; border-bottom: 1px solid #e2e8f0;
-  background: linear-gradient(180deg, #ffffff 0%%, #f8fafc 100%%);
+  background: var(--wash);
 }
 .section-card-header h2 { font-size: 22px; color: #0f172a; font-weight: 760; }
 .section-card-body { padding: 26px 28px 32px; }
@@ -1076,9 +1073,9 @@ body {
   color: #fff; border-radius: 12px; padding: 18px 20px;
   min-height: 104px; display: flex; flex-direction: column; justify-content: center;
 }
-.metric-card { background: linear-gradient(135deg, #2563eb 0%%, #3b82f6 100%%); }
-.metric-card-alt { background: linear-gradient(135deg, #7c3aed 0%%, #8b5cf6 100%%); }
-.metric-card-success { background: linear-gradient(135deg, #059669 0%%, #10b981 100%%); }
+.metric-card { background: var(--wash); }
+.metric-card-alt { background: var(--wash); }
+.metric-card-success { background: var(--wash); }
 .num { font-size: 30px; line-height: 1.15; font-weight: 780; overflow-wrap: anywhere; }
 .label { font-size: 13px; opacity: .9; margin-top: 6px; }
 .insight-box, .rule-box, .action-box {
@@ -1178,12 +1175,32 @@ blockquote { margin-top: 8px; padding-left: 12px; border-left: 3px solid #fdba74
   .metric-grid { grid-template-columns: 1fr; }
   .chart-card .chart-container { height: 320px !important; }
 }
-""" % (str(font_family), str(primary), str(primary), str(primary), str(primary))
+""" % (primary, font_family, primary) + _PUBLICATION
 
 
 def _script() -> str:
     return """
 (function() {
+  document.querySelectorAll('.section-card-body > table.data-table').forEach(function(table) {
+    var wrap = document.createElement('div');
+    wrap.className = 'publication-scroll';
+    wrap.tabIndex = 0;
+    table.parentNode.insertBefore(wrap,table);
+    wrap.appendChild(table);
+    table.style.minWidth = Math.max(0,table.querySelectorAll('col').length * 96) + 'px';
+  });
+  document.querySelectorAll('.data-table td').forEach(function(cell){
+    if (/^[+−-]?[0-9,.]+%?$/.test(cell.textContent.trim())) cell.classList.add('numeric');
+  });
+  document.querySelectorAll('.vector g').forEach(function(mark) {
+    var caption = mark.closest('figure').querySelector('summary');
+    function show() {caption.textContent = mark.getAttribute('aria-label');}
+    function hide() {caption.textContent = '查看图中数据';}
+    mark.addEventListener('mouseenter',show);
+    mark.addEventListener('focus',show);
+    mark.addEventListener('mouseleave',hide);
+    mark.addEventListener('blur',hide);
+  });
   var scrollIndicator = document.getElementById('scrollIndicator');
   var navLinks = Array.prototype.slice.call(document.querySelectorAll('.nav-link'));
   var sections = navLinks.map(function(link) {
@@ -1197,12 +1214,18 @@ def _script() -> str:
     var docHeight = document.documentElement.scrollHeight - window.innerHeight;
     var scrollPercent = docHeight > 0 ? Math.min((scrollTop / docHeight) * 100, 100) : 0;
     scrollIndicator.style.width = scrollPercent + '%';
-    var current = null;
+    var current = sections[0];
     sections.forEach(function(section) {
       if (section.el.getBoundingClientRect().top <= 120) current = section;
     });
     navLinks.forEach(function(link) { link.classList.remove('active'); });
-    if (current) current.link.classList.add('active');
+    if (current) {
+      current.link.classList.add('active');
+      var box = current.link.parentElement;
+      var y = current.link.offsetTop;
+      if (y < box.scrollTop || y + current.link.offsetHeight > box.scrollTop + box.clientHeight)
+        box.scrollTop = y - box.clientHeight / 2;
+    }
   }
 
   navLinks.forEach(function(link) {
@@ -1212,13 +1235,126 @@ def _script() -> str:
       if (!target) return;
       e.preventDefault();
       var nav = document.querySelector('.sticky-nav');
-      var offset = nav ? nav.offsetHeight + 16 : 16;
+      var narrow = window.matchMedia('(max-width: 900px)').matches;
+      if (narrow && nav) nav.querySelector('details').open = false;
+      var offset = narrow ? 60 : 20;
       var top = target.getBoundingClientRect().top + window.pageYOffset - offset;
-      window.scrollTo({ top: top, behavior: 'smooth' });
+      window.scrollTo({ top: top, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     });
   });
 
+  var toc = document.querySelector('.sticky-nav details');
+  var mobile = window.matchMedia('(max-width: 900px)');
+  function foldMenu() { toc.open = !mobile.matches; }
+  foldMenu();
+  mobile.addEventListener('change',foldMenu);
   window.addEventListener('scroll', updateScrollIndicator, { passive: true });
   updateScrollIndicator();
 })();
+"""
+
+_PUBLICATION = """
+.main-content :is(.section-card,.chapter-overview,.chapter-summary,.section-card-header,.chart-card) {
+  border:0;border-radius:0;box-shadow:none;background:transparent;color:var(--ink);margin:0;overflow:visible
+}
+.main-content .chapter-overview {margin:40px 0 6px;padding:22px 0 0;border-top:2px solid var(--accent)}
+.chapter-overview h1 {font-size:26px;line-height:1.4;color:var(--ink)}
+.main-content .overview {font-size:17px;color:var(--accent);font-weight:500;margin:12px 0}
+.main-content .section-card {border-bottom:1px solid var(--line);padding:0}
+.main-content .section-card:has(+.chapter-overview) {border-bottom:0}
+.main-content .section-card-header {padding:24px 0 0}
+.main-content .section-card-body {padding:22px 0 30px;overflow-wrap:anywhere}
+.section-card-body > h3 {font-size:21px;font-weight:650;color:var(--ink);margin-bottom:16px}
+.main-content p {max-width:46em;margin:10px 0;line-height:1.95}
+.main-content .section-card:first-child .section-card-body {font-size:17px}
+.main-content .section-card:first-child h3 {color:var(--accent)}
+.main-content .section-card:first-child p:first-of-type {font-weight:550}
+.main-content :is(.metric-card,.metric-card-alt,.metric-card-success){color:var(--accent);border-radius:0;border-top:2px solid var(--accent)}
+.main-content :is(.insight-box,.rule-box,.action-box){background:var(--wash);border-color:var(--accent);border-radius:0}
+.main-content .chart-card {margin:16px auto 26px;max-width:780px;break-inside:avoid}
+.chart-card img {display:block;max-width:100%;height:auto}
+.vector {overflow:auto;color:var(--accent)}
+.chart-card:has(.vector) img {display:none}
+.vector svg {display:block;width:100%;font:13px system-ui,sans-serif}
+.vector text {fill:var(--ink)}
+.vector g:hover,.vector g:focus {color:var(--ink)}
+.vector g:hover text,.vector g:focus text {fill:var(--accent);font-weight:700}
+.chart-card summary {color:var(--accent);cursor:pointer;font-size:13px;padding:6px 0}
+.chart-card figcaption ul {list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:4px}
+.chart-card li {display:flex;gap:8px;justify-content:space-between;padding:4px 10px;background:var(--wash);font-size:13px}
+.chart-card li:hover,.chart-card li:focus {outline:1px solid var(--accent)}
+.main-content table.data-table {margin:0;font-size:14px;line-height:1.55}
+.main-content table.data-table :is(th,td) {padding:10px 12px;border-bottom:1px solid var(--line);overflow-wrap:anywhere;color:var(--ink)}
+.main-content table.data-table th {background:var(--wash);border-top:1px solid var(--accent);color:var(--accent)}
+.main-content table.data-table tr:nth-child(even) td {background:color-mix(in srgb,var(--accent) 2.7%,var(--paper))}
+.main-content table.data-table tr:hover td {background:var(--wash)}
+.main-content table.data-table .numeric {text-align:right;white-space:nowrap}
+.publication-scroll {max-width:100%;overflow:auto;margin:14px 0 22px}
+.page-footer {background:var(--wash);color:var(--ink);padding:24px 0;font-size:13px}
+.page-footer p + p {color:var(--ink)}
+body.bulletin {--ink:#181818;--line:#aaa;--wash:#f5f5f5;--accent:#202020;font-family:"SimSun","Songti SC",serif}
+.bulletin .hero .shell {text-align:center;border-bottom:3px double var(--ink)}
+.bulletin .hero h1 {font-family:"STZhongsong","SimSun",serif;font-weight:500;font-size:clamp(25px,2.4vw,36px)}
+.bulletin .dateline {border-top:0;color:#444;letter-spacing:.12em}
+.bulletin .hero-subtitle {font-size:15px;color:#444}
+.bulletin .chapter-overview {border:0;padding-top:0}
+.bulletin .main-content p {text-indent:2em;text-align:justify}
+.bulletin .main-content h1 {font:600 23px/1.6 "SimHei",sans-serif}
+.bulletin .main-content h3 {font-family:"KaiTi",serif}
+.bulletin .main-content table.data-table th {border-bottom:1px solid var(--ink);background:transparent}
+.bulletin .main-content table.data-table td {border:0;background:transparent}
+.bulletin .main-content table.data-table tr:last-child td {border-bottom:1px solid var(--ink)}
+.business {--accent:#265370;--wash:#eef4f7;--ink:#152d40}
+.business .hero {background:#18354a;padding:32px 0 12px;color:white}
+.business .hero .shell {border:0}
+.business .hero :is(.dateline,time,.hero-subtitle) {color:#d5e6ef;border-color:#96becf}
+.business .hero h1 {font-size:clamp(24px,2.6vw,36px)}
+.business .main-content .chapter-overview {border:0;border-left:5px solid var(--accent);padding:12px 18px;background:var(--wash)}
+.business .main-content .overview {margin:4px 0 0}
+.business .main-content table.data-table th {color:white;background:var(--accent)}
+.business .section-card:first-child p:first-of-type {padding:14px 20px;background:var(--wash);border-left:3px solid var(--accent)}
+.business .sticky-nav {top:24px;max-height:calc(100vh - 48px);padding:12px 0;border:1px solid var(--line)}
+.digest {font-size:14px;line-height:1.6}
+.digest .hero {padding-top:22px}
+.digest .hero h1 {font-size:27px}
+.digest .dateline {padding-bottom:10px}
+.digest .hero .shell {padding-bottom:12px}
+.digest .shell {width:min(100%,1080px);margin:auto}
+.digest .sticky-nav {position:static;width:min(100%,1080px);margin:auto;padding-inline:16px;border:0}
+.digest .nav-container {columns:3;max-height:none;overflow:visible}
+.digest .nav-link {break-inside:avoid;font-size:13px;padding:3px 8px}
+.digest .main-content .section-card-body {padding:14px 0}
+.digest .main-content .chapter-overview {margin-top:15px;padding-top:10px}
+.digest .main-content :is(h1,h3) {font-size:18px;margin:4px 0}
+.digest .main-content p {max-width:68em;line-height:1.7}
+.digest .main-content table.data-table :is(th,td) {font-size:13px;padding:5px 9px}
+@media(max-width:900px){
+  .business .sticky-nav {top:0;padding:0}
+  .digest .nav-container {columns:1}
+}
+@media(max-width:900px){
+  .shell {margin:0 auto;padding-inline:clamp(18px,5vw,42px);width:100%}
+  .hero {padding:22px 0 0}
+  .hero h1 {font-size:26px}
+  .sticky-nav {position:sticky;top:0;width:100%;border:0;border-bottom:1px solid var(--line)}
+  .nav-container {max-height:52vh}
+  .chapter-overview h1 {font-size:23px}
+}
+@media print{
+  @page {margin:18mm}
+  .business .hero,.business .hero :is(.dateline,time,.hero-subtitle),.business .main-content table.data-table th {color:#222;background:white}
+  .sticky-nav,.scroll-indicator,.chart-card figcaption,.page-footer {display:none}
+  .shell {width:100%;padding:0;margin:0}
+  .hero {padding:0}
+  .main-content :is(h1,h2,h3,thead) {break-after:avoid}
+  .main-content tr {break-inside:avoid}
+  .main-content thead {display:table-header-group}
+  .main-content table.data-table {min-width:0!important;width:100%;font-size:9pt}
+  .main-content table.data-table :is(td,th) {white-space:normal;padding:4pt}
+  .publication-scroll,.row-table-scroll {overflow:visible}
+  .block-row {display:block}
+  .chart-card .vector {display:none}
+  .chart-card:has(.vector) img {display:block}
+  .chart-card img {max-height:65vh;object-fit:contain}
+}
 """

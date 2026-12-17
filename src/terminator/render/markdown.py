@@ -108,8 +108,13 @@ def render_all_markdown(
     filename_vars = period_vars
 
     result = {}
+    from terminator.render.publication import markdown_layout
+
+    layout = ((profile.get("render") or {}).get("markdown") or {}).get("layout", "report")
+    profile_config["_publication"] = True
     for output_spec in spec.markdown_outputs:
         content = build_markdown_content(spec, output_spec, data_dict, narratives, profile_config)
+        content = markdown_layout(content, data_dict.get("raw") or {}, layout, period_vars["report_period"]).strip() + "\n"
         content = sanitize_output_protecting_labels(content, banned_words, protected_labels)
         resolved_filename = _resolve_filename(output_spec.filename, filename_vars)
         output_path = output_dir / resolved_filename
@@ -179,10 +184,21 @@ def build_markdown_content(
     from terminator.render.chapter_overview import render_chapter_overview
 
     chapter_overviews = (profile_config or {}).get("chapter_overviews", {}) or {}
+    publication = profile_config.get("_publication")
     if chapter:
         numbering.begin_chapter(_chapter_number(chapter))
         overview = render_chapter_overview(chapter_overviews.get(chapter.id), data_dict)
-        if overview:
+        if publication:
+            content += f"# {chapter.title}\n\n"
+            if profile_config.get("report_title"):
+                content += f"> {profile_config['report_title']}\n\n"
+            if overview:
+                content += overview + "\n\n"
+            from terminator.render.table_section import chapter_summary_items
+            caption = chapter_summary_items(chapter.id, data_dict, profile_config)
+            if caption:
+                content += caption + "\n\n"
+        elif overview:
             content += f"# {chapter.title}\n\n{overview}\n\n"
         content += _render_sections(
             list(chapter.sections), data_dict, narratives, profile_config, numbering
@@ -199,7 +215,10 @@ def build_markdown_content(
             nested = False
             chapter_summaries = (profile_config or {}).get("chapter_summaries", {}) or {}
             overview = render_chapter_overview(chapter_overviews.get(cid), data_dict)
-            if cid and cid not in emitted and (overview or cid in chapter_summaries):
+            show_chapter = publication and not any(sec.renderer in title_renderers for sec in ch.sections)
+            if len(ch.sections) == 1 and ch.sections[0].title in (ch.title, "本期" + ch.title):
+                show_chapter = False
+            if cid and cid not in emitted and (show_chapter or overview or cid in chapter_summaries):
                 emitted.add(cid)
                 content += "## %s\n\n" % getattr(ch, "title", "")
                 if overview:

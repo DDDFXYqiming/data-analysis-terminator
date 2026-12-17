@@ -5948,3 +5948,20 @@ textarea,
     display: none;
   }
 }
+
+.publication-reader .artifact-markdown {
+  --paper-bg:#fff;--paper-text:#203744;--paper-tint:#eff5f8;--paper-line:#dce5ea;
+  padding:32px max(22px, calc(50% - 392px));max-height:65vh;
+  font-size:15px;line-height:1.9;background:var(--paper-bg);color:var(--paper-text);
+}
+.publication-reader[data-night=true] .artifact-markdown {
+  --paper-bg:#19262f;--paper-text:#e0eaf1;--paper-tint:#263944;--paper-line:#3c515e;
+}
+.publication-reader .artifact-markdown :is(h1,h2,h3,h4) {color:inherit;line-height:1.45;margin:1.5em 0 .7em}
+.publication-reader .artifact-markdown h1:first-child {font-size:26px;margin-top:0}
+.publication-reader .artifact-markdown h2 {border-top:1px solid var(--paper-line);padding-top:18px;font-size:21px}
+.publication-reader .artifact-markdown :is(th,td) {border:0;border-bottom:1px solid var(--paper-line);padding:8px 12px;min-width:6em}
+.publication-reader .artifact-markdown :is(th,tr:nth-child(even) td,blockquote,code) {background:var(--paper-tint);color:inherit}
+.publication-reader .artifact-markdown table {font-variant-numeric:tabular-nums;color:inherit;font-size:14px}
+.publication-reader .md-scroll {overflow:auto}
+.publication-reader select {max-width: min(44vw, 360px)}

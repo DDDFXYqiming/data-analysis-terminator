@@ -462,7 +462,7 @@
   border-radius: 0;
 }
 .artifact-screen .ant-modal-header { margin: 0 0 4px; }
-.artifact-screen :is(.ant-modal-body,.artifact-preview,.artifact-body,.artifact-docx,.workbook-preview) {
+.artifact-screen :is(.ant-modal-body,.artifact-preview,.artifact-body,.publication-reader,.artifact-docx,.workbook-preview) {
   display: flex;
   flex: 1;
   flex-direction: column;

@@ -1,9 +1,34 @@
 # 星屿咖啡连锁（纯虚构）测试版式层：19 节，块类型覆盖 summary/fields/table/chart/ranked/pairs/pairs_long/stats/catalog/template/text。
 theme:
+  publication: paper
   name: mock_cafe
   primary_color: '#b45309'
   font_family: 微软雅黑
 components: []
+docx:
+  preset: formal
+  page:
+    size: A4
+    margin_cm: [2.54, 2.54, 3.17, 3.17]
+  table:
+    width: full
+    style: grid
+    font_size: 10.5
+    dense_size: 9
+    line_spacing_pt: 16
+    repeat_header_row: true
+  fonts:
+    levels:
+    - {asiatype: 华文中宋, latin: Times New Roman, size: 22, align: center, bold: false, space_before_pt: 0, space_after_pt: 14}
+    - {asiatype: 黑体, latin: Times New Roman, size: 16, bold: false, space_before_pt: 14, space_after_pt: 0}
+    - {asiatype: 楷体_GB2312, latin: Times New Roman, size: 16, bold: true, space_before_pt: 7, space_after_pt: 0}
+    body:
+      asiatype: 仿宋_GB2312
+      latin: Times New Roman
+      size: 16
+      line_spacing_pt: 28
+      first_line_chars: 2
+  numbering: {enabled: true, by_chapter: true}
 content_templates:
   report_title: 星屿咖啡连锁经营分析（虚构测试）
   chapter_guides:
@@ -15,7 +40,7 @@ content_templates:
   chapter_summaries:
     overview:
     - metric: cafe_total
-      text: 累计订单{total}单
+      text: 目标月订单 {total} 单
     - metric: cafe_month_stats
       text: 最新月{latest.month}（{latest.count}单），环比{mom_pct}%
   sections:
@@ -32,7 +57,7 @@ content_templates:
         value_label: 数值
         items:
         - key: total
-          label: 累计订单
+          label: 全期累计订单（单）
           format: int
         - key: average
           label: 月均订单
@@ -107,7 +132,7 @@ content_templates:
         - key: group
           label: 门店
         - key: total
-          label: 累计订单
+          label: 全期累计订单（单）
           format: int
         - key: latest
           label: 末月订单
@@ -141,7 +166,7 @@ content_templates:
           format: int
       - type: template
         metric: cafe_month_stats
-        text: 本期累计 {total} 单，峰值 {peak.month} 达 {peak.count} 单。
+        text: 全期累计 {total} 单，峰值 {peak.month} 达 {peak.count} 单。
     store_rank:
       blocks:
       - type: ranked
@@ -268,7 +293,7 @@ content_templates:
         label: key
         value: count
         chart_type: bar
-        title: 品类占比
+        title: 各品类订单量
       - type: table
         metric: cafe_category_classified
         rows: items
@@ -446,7 +471,7 @@ content_templates:
         label: key
         value: count
         chart_type: bar
-        title: 满意度占比
+        title: 各满意度等级记录数
       - type: pairs
         metric: cafe_satisf_nested
         sub_name: score
