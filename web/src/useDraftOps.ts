@@ -327,6 +327,10 @@ export function useDraftOps(context: () => DraftContext, onReview: (signal: Revi
   return {
     run, undo, redo, undoAccepted, undoableIds: undoable(), reset, nextTurn, context, nextUndo, nextRedo,
     canUndo: Boolean(nextUndo), canRedo: Boolean(nextRedo), changeCount,
+    restoreReceipts: (rows: Receipt[]) => {
+      receiptsRef.current = rows;
+      setReceipts(rows);
+    },
     receipts, pending, getPending, propose, accept, reject, acceptTurn: accept, rejectTurn, undoRound, pendingTurns,
   };
 }

@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import deque
 from typing import Any
 
+from terminator.analysis.metrics.result_contract import FACT_INPUTS, check_facts
 from terminator.analysis.metrics._registry import UNIVERSAL_PARAMS, metric_module
 
 _META_KEYS = ("id", "module", "inputs", "required_fields", "title", "desc")
@@ -27,20 +28,37 @@ _FIELD_PARAMS = (
     "category_two_field",
 )
 
-_FACT_CONSUMERS = frozenset({"topic_coverage", "topic_assessment", "top_topics", "issue_summary", "subcategory_topics"})
-
-
 def _check_inputs(metric_id, item, by_id, findings):
     inputs = item.get("inputs", {})
     if not isinstance(inputs, dict):
         return
     module = item["module"]
-    if module in _FACT_CONSUMERS:
-        if "facts" not in inputs:
-            findings.append(_finding("missing_input", metric_id, "inputs.facts", "请选择 topic_facts 生成的上游指标"))
-        elif isinstance(inputs["facts"], str) and inputs["facts"] in by_id:
-            if by_id[inputs["facts"]].get("module") != "topic_facts":
-                findings.append(_finding("input_type", metric_id, "inputs.facts", "这个槽位需要 topic_facts 的主题统计结果"))
+    if module == "metric_formula" and all(isinstance(x, str) for x in inputs.values()):
+        from terminator.analysis.metrics.standalone.formulas import check_formula_links
+
+        try:
+            check_formula_links(item, by_id)
+        except ValueError as exc:
+            findings.append(_finding("formula", metric_id, "formula_expression", str(exc)))
+    if module == "result_projection":
+        from terminator.analysis.metrics.standalone.result_projection import check_binding
+
+        try:
+            check_binding(item, by_id)
+        except ValueError as exc:
+            findings.append(_finding("input_type", metric_id, "inputs.source", str(exc)))
+    if module == "rank_movement" and all(isinstance(x, str) for x in inputs.values()):
+        from terminator.analysis.metrics.standalone.group_ranking import check_ranking_links
+
+        try:
+            check_ranking_links(item, by_id)
+        except ValueError as exc:
+            findings.append(_finding("input_type", metric_id, "inputs", str(exc)))
+    if module in FACT_INPUTS and isinstance(inputs.get("facts", ""), str):
+        try:
+            check_facts(item, by_id)
+        except ValueError as exc:
+            findings.append(_finding("input_type" if "facts" in inputs else "missing_input", metric_id, "inputs.facts", str(exc)))
     if module == "period_decomposition" and (inputs or item.get("before_metric") or item.get("after_metric")):
         for phase in ("before", "after"):
             if item.get(phase) is not None:
@@ -68,7 +86,7 @@ def _finding(kind, metric, where, hint):
     return {"kind": kind, "metric": metric, "where": where, "hint": hint}
 
 
-#: 算「日期型」的写法。ES mapping 会给 `date`，档案的 field_types 也可能是 `datetime`。
+#: 算「日期型」的写法。ES mapping 会给 `date`，方案的 field_types 也可能是 `datetime`。
 _DATE_TYPES = frozenset({"date", "datetime"})
 _NUMERIC_TYPES = frozenset({
     "number", "integer", "float", "double", "long", "short", "byte",
@@ -185,7 +203,7 @@ def validate_metric_plan(metrics, available_fields=None, field_types=None):
             try:
                 if inputs:
                     raise ValueError("通用聚合只能从当前数据集取数")
-                spec = AnalysisSpec.model_validate({k: v for k, v in item.items() if k not in {"id", "module", "inputs"}})
+                spec = AnalysisSpec.model_validate({k: v for k, v in item.items() if k not in {"id", "module", "inputs", "title", "desc"}})
                 if field_pool is not None and not spec.fields() <= field_pool:
                     raise ValueError("字段不在当前方案中：" + "、".join(sorted(spec.fields() - field_pool)))
                 if field_types:
@@ -193,6 +211,18 @@ def validate_metric_plan(metrics, available_fields=None, field_types=None):
             except ValueError as exc:
                 findings.append(_finding("bad_analysis", metric_id, "measures", str(exc)))
             continue
+        if callable(getattr(module, "build_analysis", None)) and (types or not getattr(module, "ANALYSIS_NEEDS_CONTEXT", False)):
+            from terminator.analysis.portable.runtime import build_analysis
+            from terminator.config.schema import MetricDefinition
+
+            try:
+                spec = build_analysis(module, MetricDefinition(metric_id, module_name,
+                    params={k:v for k,v in item.items() if k not in _META_KEYS},
+                    inputs=inputs if isinstance(inputs, dict) else {}), {"data_profile": {"field_types": types or {}}})
+                if spec is not None and types:
+                    spec.check_fields(types)
+            except (ValueError, TypeError) as exc:
+                findings.append(_finding("bad_analysis", metric_id, "fields", str(exc)))
         if module_name == "trend_stats":
             if field_pool is not None and "field" not in item and "created_at" not in field_pool:
                 findings.append(_finding("missing_field", metric_id, "field", "请指定趋势分析使用的时间列"))

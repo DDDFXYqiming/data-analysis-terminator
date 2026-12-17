@@ -111,7 +111,7 @@ def test_unreadable_or_ambiguous_member_does_not_leak_earlier_rows(tmp_path):
         assert archive.summary["baseline"] == "01.csv"
         assert archive.summary["skipped"] == 5
         archive.write_parts(tmp_path, DATA, None)
-        with next(tmp_path.glob("*.csv")).open() as output:
+        with next(tmp_path.glob("*.csv")).open(encoding="utf-8", newline="") as output:
             assert list(csv.reader(output)) == [
                 ["id", "city", "amount"],
                 ["1", "北市", "7"],

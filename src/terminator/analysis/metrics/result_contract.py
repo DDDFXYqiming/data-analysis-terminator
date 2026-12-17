@@ -1,0 +1,180 @@
+from __future__ import annotations
+
+
+FACT_INPUTS = {
+    "topic_coverage": ("sample_size", "ranked[].count", "label_counts", "fallback_labels", "emerging"),
+    "topic_assessment": (),
+    "top_topics": (),
+    "issue_summary": (),
+    "subcategory_topics": (),
+}
+
+
+def column(kind, unit="", *, nullable=False, group=False):
+    return {"type": kind, "unit": unit, "nullable": nullable, "group": group}
+
+
+def names(params):
+    values = []
+    for param, default in (("key_name", "key"), ("value_name", "value")):
+        name = params.get(param, default)
+        if (not isinstance(name, str) or not name.strip() or len(name) > 80 or name != name.strip()
+                or any(c in name for c in ".[]\r\n\t") or name in {"__proto__", "prototype", "constructor"}):
+            raise ValueError(f"{param} 请使用不含路径符号的列名，长度为 1 至 80")
+        values.append(name)
+    if values[0] == values[1]:
+        raise ValueError(f"value_name 与 key_name 重复：{values[0]}")
+    return tuple(values)
+
+
+def describe(module, params=None, result=None):
+    count = column("integer", "条")
+    label = column("scalar", group=True)
+    share = column("number", "%", nullable=True)
+    buckets = {"key": label, "doc_count": count}
+    rowsets, scalars = {}, {}
+    status = "declared"
+    if module in {"count_total", "terms_distribution", "filters"}:
+        scalars["total"] = count
+    if module == "terms_distribution":
+        rowsets = {"items": {"key": label, "count": count, "share_pct": share}, "buckets": buckets}
+        if params and params.get("anomaly_flag") is not None:
+            rowsets["rows"] = {**rowsets["items"], "anomaly": column("string")}
+    elif module == "date_histogram":
+        rowsets = {"points": {"key": column("string", group=True), "count": count},
+                   "buckets": {**buckets, "key": column("integer", "ms", group=True), "key_as_string": column("string")}}
+    elif module == "filters":
+        status = "dynamic"
+    elif module == "metric_formula":
+        scalars["value"] = column("number",nullable=True)
+        rowsets["rows"] = {"expression":column("string"),"shown":column("scalar",nullable=True),"state":column("string")}
+    elif module in {"row_formula", "case_calculation"}:
+        value = column("string" if module=="case_calculation" and (params or {}).get("case_kind","text")=="text" else "number",nullable=True)
+        scalars = {"total":column("number",nullable=True),"valid":count,"excluded":count}
+        rowsets["rows"] = {"key":column("scalar",nullable=True,group=True),"group":label,"value":value,"records":count,"state":column("string")}
+        rowsets["groupRows"] = {"group":label,"value":value,"records":count}
+        if module == "case_calculation":
+            rowsets["branchRows"] = {"branch":column("string",group=True),"expression":column("string"),"records":count}
+        status = "dynamic"
+    elif module == "scope_share":
+        number = column("number",nullable=True)
+        rowsets["rows"] = {"parent": column("scalar",nullable=True,group=True),"key": column("scalar",nullable=True,group=True),
+                          "numerator":number,"denominator":number,"pct":share,"basis":column("string"),"state":column("string")}
+        scalars = {"allTotal":number,"selectedTotal":number,"groups":count,"listed":count}
+    elif module == "object_conversion":
+        rowsets["rows"] = {"group":column("scalar",nullable=True,group=True),"scopeType":column("string"),
+                          "base":count,"converted":count,"only_conversion":count,"excluded":count,"pct":share,"state":column("string")}
+        rowsets["groupRows"] = (
+            {**rowsets["rows"], **{name:column("integer",nullable=True)
+               for name in ("base","converted","only_conversion","excluded")}}
+            if (params or {}).get("conversion_month_field") else rowsets["rows"]
+        )
+        scalars = {"baseObjects":count,"convertedObjects":count,"rate":share,"onlyConversion":count,"excluded":count}
+        if (params or {}).get("conversion_month_field"):
+            scalars.update({f"monthLabel{tail}":column("string")
+                            for tail in ("","Short","Spaced","Iso","Slash","Dot")})
+    elif module == "within_group_rank":
+        ranking = {"group": column("scalar", nullable=True, group=True), "key": label,
+                   "rank": column("integer"), "value": column("number")}
+        rowsets = {"rows": ranking, "ranking": ranking}
+        scalars = {"ranked": count, "listed": count}
+    elif module == "rank_movement":
+        rowsets["rows"] = {"group": column("scalar", nullable=True, group=True), "key": label,
+                         "current_rank": column("integer", nullable=True), "previous_rank": column("integer", nullable=True),
+                         "rank_change": column("integer", nullable=True), "movement": column("string"),
+                         "current_value": column("number", nullable=True), "previous_value": column("number", nullable=True)}
+        scalars["total"] = count
+    elif module == "result_projection" and params is not None:
+        key, value = names(params)
+        rowsets["rows"] = {key: column("scalar", nullable=True, group=True), value: column("number", nullable=True)}
+    elif module == "aggregate" and params and params.get("measures"):
+        if not all(isinstance(x, dict) and isinstance(x.get("key"), str) for x in
+                   [*(params.get("dimensions") or []), *params["measures"]]):
+            return {"status": "unknown", "scalars": {}, "rowSets": {}}
+        dims = {d["key"]: column("scalar", nullable=True, group=True) for d in (params.get("dimensions") or [])}
+        measures = {m["key"]: column("number", m.get("unit", ""), nullable=True) for m in params["measures"]}
+        if dims:
+            rowsets["items"] = {**dims, **measures}
+        else:
+            scalars = {"values." + key: spec for key, spec in measures.items()}
+    elif module == "source_cleaning":
+        if not params:
+            status = "dynamic"
+        else:
+            from .standalone.source_cleaning import output_key
+
+            named = output_key(params.get("clean_column"))
+            value = column("scalar", nullable=True, group=True)
+            derived = {named: value} if params.get("clean_active", True) else {}
+            evidence = {"original":value, "sourceRow":count, "changed":column("boolean"), **derived}
+            rowsets = {"rows":evidence, "groupRows":{**(derived or {"original":value}),"count":count},
+                       "auditRows":{**evidence,"rule":column("string")}}
+            scalars = dict.fromkeys(("totalRows","changedRows","trimHits","aliasHits","fillHits"),count)
+    elif module == "explicit_distinct":
+        scalars = {**dict.fromkeys(("distinct", "validRows", "skippedRows"), count),
+                   "capacity": column("integer", nullable=True), "mode": label}
+        rowsets["rows"] = {**scalars, "sampled": column("boolean"), "engine": label}
+    elif module == "column_quality":
+        scalars = dict.fromkeys(("total", "affectedRows", "uncertainRows"), count)
+        rowsets = {"rows": {"field": label, **dict.fromkeys(("total", "blank", "format_error", "out_of_range",
+                                                          "unknown", "valid"), count)},
+                   "auditRows": {"field": label, "row": count, "reason": label}}
+    elif module == "latest_key_rows":
+        status = "dynamic"
+        amount = column("number", nullable=True)
+        scalars = {**dict.fromkeys(("beforeRows", "keptRows", "excludedRows", "ambiguousGroups"), count),
+                   **dict.fromkeys(("beforeAmount", "keptAmount", "excludedAmount"), amount)}
+        rowsets = {"summaryRows": scalars,
+                   "auditRows": {"key": label, "reason": label, "affected": count, "positions": column("string")}}
+    elif module in {"source_key_audit", "lookup_reconcile"}:
+        num = column("number", nullable=True)
+        rowsets["auditRows"] = {"category": label, "key": column("string", nullable=True, group=True),
+                                 "affected": count, "positions": column("string")}
+        if module == "source_key_audit":
+            scalars = dict.fromkeys(("completeRows", "missingRows", "duplicateGroups", "duplicateRows", "uniqueKeys"), count)
+            rowsets["rows"] = {"source": label, "version": count, **scalars, "status": label}
+        else:
+            status = "dynamic"
+            rowsets["auditRows"]["amount"] = num
+            rowsets["groupRows"] = {"group": column("string", nullable=True, group=True), "rows": count, "amount": num}
+            scalars = {**dict.fromkeys(("mainRows", "matchingRows", "emptyKeys", "orphanRows", "unusedDictionaryKeys",
+                                      "mainUniqueKeys", "matchingUniqueKeys", "resultRows"), count),
+                       "matchingPct": share, "resultAmount": num, "mainAmount": num, "matchingAmount": num}
+    elif module in {"result_projection", "aggregate", "pivot_matrix"}:
+        status = "dynamic"
+    elif module != "count_total":
+        status = "unknown"
+    shape = {"status": status, "scalars": scalars, "rowSets": rowsets}
+    if module == "topic_coverage":
+        shape["requires"] = {"facts": {"module": "topic_facts", "paths": list(FACT_INPUTS[module])}}
+    return shape
+
+
+def check_facts(item, definitions):
+    if item["module"] not in FACT_INPUTS:
+        return
+    sid = (item.get("inputs") or {}).get("facts")
+    prefix = f"指标 {item.get('id')} 的 inputs.facts"
+    if not sid:
+        raise ValueError(f"{prefix} 缺少上游，请选择 topic_facts")
+    if not isinstance(sid, str) or sid not in definitions:
+        raise ValueError(f"{prefix} → {sid} 不存在")
+    if definitions[sid].get("module") != "topic_facts":
+        paths = "、".join(FACT_INPUTS[item["module"]]) or "主题统计"
+        raise ValueError(f"{prefix} → {sid} 需要 topic_facts，缺少 {paths}")
+
+
+def validate_links(items, definitions):
+    from .standalone.result_projection import check_binding
+    from .standalone.group_ranking import check_ranking_links
+    from .standalone.formulas import check_formula_links
+
+    for item in items:
+        if item["module"] == "metric_formula":
+            check_formula_links(item,definitions)
+        if item["module"] == "rank_movement":
+            check_ranking_links(item,definitions)
+        if item["module"] == "result_projection":
+            check_binding(item, definitions)
+        if item["module"] == "topic_coverage":
+            check_facts(item, definitions)

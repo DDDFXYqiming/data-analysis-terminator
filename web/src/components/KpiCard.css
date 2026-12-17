@@ -1,0 +1,38 @@
+.comparison-kpi {
+  display: grid;
+  gap: 5px;
+  padding: 13px 15px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.comparison-kpi-period, .comparison-kpi-baseline, .comparison-kpi-periods {
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
+.comparison-kpi-value { font-size: clamp(18px, 2.5vw, 27px); line-height: 1.2; }
+.comparison-kpi-change { display: flex; align-items: baseline; flex-wrap: wrap; gap: 7px; font-size: 12px; }
+.comparison-kpi-verdict { padding-inline: 5px; border-radius: 4px; background: var(--selection); }
+.comparison-kpi-verdict[data-result="改善"] { color: var(--teal); }
+.comparison-kpi-verdict[data-result="变差"] { color: var(--danger); }
+
+.comparison-kpi-trend {
+  padding-block-start: 6px;
+  margin-block-start: 4px;
+  border-top: 1px solid var(--hairline-soft);
+  font-size: 12px;
+}
+.comparison-kpi-trend svg { display: block; width: 100%; max-width: 260px; height: 46px; color: var(--primary); }
+.comparison-kpi-trend polyline { fill: none; stroke: currentColor; stroke-width: 1.1; stroke-linecap: round; }
+.comparison-kpi-trend circle { fill: currentColor; }
+.comparison-kpi-trend circle.comparison-kpi-last { fill: var(--canvas); stroke: currentColor; stroke-width: 1.1; }
+.comparison-kpi-periods { display: flex; flex-wrap: wrap; gap: 5px 12px; }
+.comparison-kpi-trend summary { cursor: pointer; margin-block-start: 5px; }
+.comparison-kpi-trend dl { display: grid; gap: 2px 8px; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); margin-block: 5px 0; }
+.comparison-kpi-trend dl > div { display: flex; flex-wrap: wrap; gap: 5px; }
+.comparison-kpi-trend dd { margin: 0; }

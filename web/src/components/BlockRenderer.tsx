@@ -1,14 +1,18 @@
+import { aggregateCoverage } from "../aggregateCoverage";
 import { rowChildrenOf, rowRatios } from "../blockRows";
-import { memo, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { Fragment, memo, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import ReactEChartsCore from "echarts-for-react/lib/core";
 import * as echarts from "echarts/core";
-import { BarChart, HeatmapChart, LineChart, PieChart, ScatterChart } from "echarts/charts";
-import { GridComponent, TooltipComponent, VisualMapComponent } from "echarts/components";
+import { BarChart, BoxplotChart, CustomChart, HeatmapChart, LineChart, PieChart, ScatterChart, SunburstChart, TreemapChart } from "echarts/charts";
+import { GridComponent, TooltipComponent, VisualMapComponent, MarkLineComponent, MarkPointComponent } from "echarts/components";
 import { SVGRenderer } from "echarts/renderers";
 import { chartAvailability, chartShapeOf } from "../chartCapabilities";
 import { longSeries } from "../longSeries";
-import { chartCell, chartNumber, chartRows, chartRowsKey } from "../chartData";
+import { chartCell, chartNumber, chartRowOptions, chartRows, chartRowsKey } from "../chartData";
 import { reducedMotion, panelTime } from "../motion";
+import { DetailPanel, detailSource } from "./TableDetails";
+import { TableHeaders } from "./TableHeaders";
+import { tableView } from "../tableViews";
 import { tableData } from "../tableData";
 import { mergeSpans } from "../tableMerge";
 import { tableNotes } from "../tableNotes";
@@ -17,7 +21,9 @@ import { directionLegend, directionRule, matchRange, rangeLegend, rangeRule, tab
 import type { Block } from "../types";
 import { sparkColumn, sparkEnds, sparkExtent, sparkPoints, sparkSegments, sparkValues, type SparkPoint } from "../tableSparklines";
 
-function DataChart({ option, block }: { option: Record<string, any>; block: Block }) {
+function DataChart({ option, block, onClick }: {
+  option: Record<string, any>; block: Block; onClick?: (event: any) => void;
+}) {
   const { title: _title, ...shape } = block.config;
   const series = option.series.map((s: { type: string; name?: string }) => [s.type, s.name]);
   const motion = {
@@ -30,25 +36,40 @@ function DataChart({ option, block }: { option: Record<string, any>; block: Bloc
   return (
     <ReactEChartsCore
       key={JSON.stringify([block.metric, shape, series, option.yAxis?.length])}
-      echarts={echarts} option={{ ...option, ...motion }}
+      echarts={echarts} option={{ ...option, ...motion }} onEvents={onClick ? { click: onClick } : undefined}
       style={{ height: "100%", width: "100%" }} opts={{ renderer: "svg" }}
     />
   );
 }
 
 echarts.use([
+  BoxplotChart, CustomChart,
   BarChart,
   HeatmapChart,
   LineChart,
   PieChart,
   ScatterChart,
+  SunburstChart,
+  TreemapChart,
   GridComponent,
   TooltipComponent,
   VisualMapComponent,
+  MarkLineComponent,
+  MarkPointComponent,
   SVGRenderer,
 ]);
 import { palette, reportPalette, groupColors, alpha } from "../palette";
 import { HintIcon } from "./HintIcon";
+import { KpiCard } from "./KpiCard";
+import { SequenceChart } from "./SequenceChart";
+import { HierarchyChart } from "./HierarchyChart";
+import { MixedChart } from "./MixedChart";
+import { DistributionChart } from "./DistributionChart";
+import { StateGrid } from "./StateGrid";
+import { BulletChart } from "./BulletChart";
+import { donutShares, shareNum, stackShares } from "../shareCharts";
+import { bubbleDiameter, pairedPoints, type Point } from "../pairedPoints";
+import "./ShareChart.css";
 
 const SERIES = [
   reportPalette.primaryDeep,
@@ -325,9 +346,23 @@ function TableSpark({ points, latest, title }: { points: SparkPoint[]; latest: s
 function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record<string, string> }) {
   const cfg = block.config as any;
   const table = tableData(block);
-  const { columns } = table;
+  const [expanded, setExpanded] = useState<{ticket:string; index:number}>();
+  const source = detailSource(block);
+  const requested = Array.isArray(cfg.detail_fields) && cfg.detail_fields.length > 0 && !cfg.table_view?.mode;
+  const ticket = requested && JSON.stringify(cfg.detail_fields)===JSON.stringify(source?.selected) ? source?.ticket : undefined;
+  const indexes = new Map(ticket ? table.originalRows.map((row,i)=>[row,i] as const) : []);
+  let presentation;
+  try {
+    presentation = tableView(block.data, cfg, table.originalRows, table.filteredRows);
+  } catch (error) {
+    return <div role="alert">{String(error instanceof Error ? error.message : error)}</div>;
+  }
+  const columns: typeof table.columns = presentation?.columns ?? (block.data?.pivotSeries ? table.columns : table.columns.filter(c => !c.header_hidden));
   if (table.invalidFilter) return <div role="alert">表格筛选条件无效，请检查 row_filter 的列名、运算符和取值。</div>;
-  const rows = columns.length ? table.rows.slice(0, Number(cfg.limit ?? 200)) : [];
+  const rows: typeof table.rows = presentation ? presentation.rows : !columns.length ? [] : block.data?.pivotSeries
+    ? [...table.rows.filter(row => row.pivot_kind !== "汇总").slice(0, Number(cfg.limit ?? 2000)),
+       ...table.rows.filter(row => row.pivot_kind === "汇总")]
+    : table.rows.slice(0, Number(cfg.limit ?? 200));
   const notes = tableNotes(block, columns, columnNotes);
   const cellValue = (row: typeof rows[number], key: string) =>
     chartCell(row, key) ?? (key.startsWith("by_value_") ? pickPair(row, key) : undefined);
@@ -386,13 +421,7 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
       )}
       <div className="block-scroll">
       <table className="block-table" data-width={columns.length >= 6 ? "wide" : "compact"}>
-        <thead>
-          <tr>
-            {columns.map((c, i) => (
-              <th key={i}>{String(c.label ?? c.key)}</th>
-            ))}
-          </tr>
-        </thead>
+        <TableHeaders columns={ticket ? [...columns,{key:"",label:"核对"}] : columns}/>
         <tbody>
           {!rows.length && (
             <tr><td colSpan={columns.length || 1}>{block.metric && block.data == null ? "尚未取数" :
@@ -400,8 +429,11 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
               cfg.empty_text ?? (cfg.rows && block.data && !(cfg.rows in block.data) ?
                 `未返回「${cfg.rows}」数据，请核对数据行映射。` : "当前范围没有符合条件的记录。")}</td></tr>
           )}
-          {rows.map((row, ri) => (
-            <tr key={ri}>
+          {rows.map((row, ri) => {
+            const index = indexes.get(row);
+            const open = ticket && index !== undefined && expanded?.ticket === ticket && expanded.index === index;
+            return <Fragment key={ri}>
+            <tr className={presentation?.summary?.has(ri) ? "table-summary" : undefined}>
               {columns.map((c, ci) => {
                 if (coveredRows[ci]?.has(ri)) return null;
                 const mergeSpan = spanOf(ci, ri);
@@ -444,11 +476,21 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
                   </div>
                 </td>;
               })}
+              {ticket && <td><button className="detail-link" disabled={index===undefined} aria-expanded={!!open}
+                aria-label={`${open?"收起":"查看"}第${ri+1}行明细`}
+                onClick={e=>{e.stopPropagation();setExpanded(open || index===undefined ? undefined : {ticket,index});}}>
+                {open?"收起":"明细"}</button></td>}
             </tr>
-          ))}
+            {open && <tr><td colSpan={columns.length+1}>
+              <DetailPanel key={ticket+index} ticket={ticket} index={index} close={()=>setExpanded(undefined)}/>
+            </td></tr>}
+            </Fragment>;
+          })}
         </tbody>
       </table>
       </div>
+      {requested && !ticket && <p className="table-notes">{!source && block.data?.engine==="duckdb"
+        ? "未获明细权限或当前来源不支持下钻。" : "未加载明细。请保存配置后重新取数。"}</p>}
       {autoBars && <p className="table-notes">数据条自动范围按本表当前显示的数值行计算（含显示的小计）。</p>}
       {legends.length > 0 && <div className="table-notes" role="note">{legends}</div>}
       {trendLegend.length > 0 && <div className="table-notes" role="note">{trendLegend}</div>}
@@ -521,6 +563,138 @@ function HeatBlock({ block, theme }: { block: Block; theme?: Theme }) {
       )}
     </>
   );
+}
+
+function PairedChart({ block, theme }: { block: Block; theme?: Theme }) {
+  const cfg = block.config, data = block.data ?? {};
+  const title = cfg.title ? <div className="block-subtitle">{String(cfg.title)}</div> : null;
+  const xv = String(cfg.scatter_x || ""), yv = String(cfg.scatter_y || "");
+  if (!xv || !yv || xv === yv) return <>{title}<div role="status" className="muted">请选择两个不同的数值字段作为 X、Y。</div></>;
+  const rows = chartRows(data, typeof cfg.rows === "string" ? cfg.rows : chartRowOptions(data)[0] || "rows");
+  const { shown, accepted, rejected, partial, sized, scale, clipped } = pairedPoints(rows, cfg);
+  const groups = [...new Set(shown.map(p => p.group))].sort();
+  const primary = String(cfg.color || theme?.primary_color || SERIES[0]);
+  const colors = [primary, ...groupColors.filter(c => c.toLowerCase() !== primary.toLowerCase())];
+  const unit = String(cfg.scatter_unit || "");
+  const sizeText = (p: Point) => p.size === null ? "缺失" : p.size < 0 ? `${shareNum(p.size)}${unit}（负值，不编码）` :
+    `${shareNum(p.size)}${unit}${p.size > scale ? "（截顶）" : ""}`;
+  const option = {
+    grid: { left: 58, right: 45, top: 30, bottom: 56, containLabel: true },
+    xAxis: { type: "value", scale: true, boundaryGap: ["5%", "5%"], name: xv, nameLocation: "middle", nameGap: 30 },
+    yAxis: { type: "value", scale: true, boundaryGap: ["8%", "8%"], name: yv },
+    tooltip: { trigger: "item", renderMode: "richText", formatter: ({ data }: { data: { sample: Point } }) => {
+      const p = data.sample;
+      return [p.name || p.group, `${xv}：${shareNum(p.x)} · ${yv}：${shareNum(p.y)}`,
+        sized ? "大小：" + sizeText(p) : "", `同坐标 ${p.overlap} 条`].filter(Boolean).join("\n");
+    } },
+    series: groups.map((group, i) => ({
+      name: group, type: "scatter",
+      itemStyle: { color: colors[i % colors.length], opacity: .74 },
+      data: shown.filter(p => p.group === group).map(p => ({
+        value: [p.x, p.y], sample: p,
+        symbol: !sized || (p.size !== null && p.size > 0) ? "circle" :
+          p.size === null ? "emptyDiamond" : p.size === 0 ? "emptyCircle" : "rect",
+        symbolRotate: p.size !== null && p.size < 0 ? 45 : 0,
+        symbolSize: sized ? bubbleDiameter(p.size, scale) : 8,
+      })),
+    })),
+  };
+  const legend = scale > 0 ? [scale / 9, scale * 4 / 9, scale] : [];
+  return <>{title}
+    <div className="paired-axis-label">有效配对 {accepted} 行 · 排除 {rejected} 行
+      {partial ? ` · 按输入顺序仅显示前 ${shown.length} 行` : ""}</div>
+    {!shown.length ? <div className="muted" role="status">当前没有有效数值对。</div> : <>
+      {groups.length > 1 && <div className="chart-legend">{groups.map((g, i) =>
+        <span className="chart-legend-item" key={g}><span className="chart-legend-dot"
+          style={{ background: colors[i % colors.length] }} />{g}</span>)}</div>}
+      <div className="chart-frame paired-chart"><DataChart option={option} block={block} /></div>
+      {sized && <><div className="paired-size-legend">{legend.map(n => <span key={n}>
+        <svg width="26" height="26" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r={bubbleDiameter(n, scale)/2} /></svg>
+        {shareNum(n)}{unit}</span>)}</div>
+        <div className="muted share-chart-note">面积按正数原值编码，极小点保留可见标记。
+          空心圆为零，空心菱形为缺失，实心菱形为负值。{clipped ? ` ${clipped} 个截顶。` : ""}</div></>}
+      <details className="share-chart-data"><summary>查看已展示配对</summary>
+        <table className="paired-details-table"><thead><tr><th>X</th><th>Y</th><th>样本</th>{sized && <th>大小</th>}<th>同坐标条数</th></tr></thead>
+          <tbody>{shown.map((p, i) => <tr key={i}><td>{shareNum(p.x)}</td><td>{shareNum(p.y)}</td>
+            <td>{p.name || p.group}</td>{sized && <td>{sizeText(p)}</td>}<td>{p.overlap}</td></tr>)}</tbody></table></details>
+    </>}
+  </>;
+}
+
+function ShareChart({ block, theme }: { block: Block; theme?: Theme }) {
+  const cfg = block.config as any, data = block.data ?? {};
+  const rows = chartRows(data, cfg.rows ?? (chartRowOptions(data)[0] || "rows"));
+  const label = String(cfg.label || "key"), value = String(cfg.value || "count");
+  const limit = Number(cfg.limit) || 0;
+  const title = cfg.title && <div className="block-subtitle">{cfg.title}</div>;
+  const opts = cfg.chart_options ?? {};
+  const primary = cfg.color || opts.color || theme?.primary_color || SERIES[0];
+  const colors = [primary, ...groupColors.filter(c => c.toLowerCase() !== String(primary).toLowerCase())];
+  if (Array.isArray(cfg.value) && cfg.value.length !== 1) {
+    return <>{title}<div role="status" className="muted">请选择一个可加的数值字段</div></>;
+  }
+  if (cfg.chart_type === "stack_pct") {
+    const { groups, items, partial, limited } = stackShares(data, rows, label, String(cfg.group ?? ""), value, limit);
+    if (!items.length) return <>{title}<div role="status" className="muted">请配置类别、系列和可加数值。</div></>;
+    const option = {
+      grid: { left: 55, right: 16, top: 16, bottom: 38 },
+      tooltip: { trigger: "axis", renderMode: "richText", formatter: (args: any[]) => {
+        const item = items[args[0]?.dataIndex];
+        if (!item) return "";
+        if (item.problem) return `${item.label} · ${item.problem}`;
+        return [`${item.label} · 组内总数 ${shareNum(item.total)}`, ...groups.flatMap(group => {
+          const n = item.values.get(group);
+          return n === undefined ? [] : [`${group}：${shareNum(n)}（${shareNum(n/item.total*100)}%）`];
+        })].join("\n");
+      } },
+      xAxis: { type: "category", data: items.map(x => x.label) },
+      yAxis: { type: "value", min: 0, max: 100, axisLabel: { formatter: "{value}%" } },
+      series: groups.map((group, i) => ({
+        type: "bar", stack: "share", name: group, itemStyle: { color: colors[i % colors.length] },
+        data: items.map(row => row.problem ? null : (row.values.get(group) ?? 0) / row.total * 100),
+      })),
+    };
+    return <>{title}
+      <div className="chart-legend">{groups.map((g, i) => <span className="chart-legend-item" key={g}>
+        <span className="chart-legend-dot" style={{ background: colors[i % colors.length] }} />{g}</span>)}</div>
+      <div className="muted share-chart-note">{partial ? "数据可能截断，只展示已返回分项的构成。" : "按每个类别自身总数计算，图例不改变分母。"}
+        {limited && " 展示上限按完整类别计算。"}</div>
+      <div className="chart-frame"><DataChart option={option} block={block} /></div>
+      {items.some(item => item.problem) && <div role="status" className="muted share-chart-note">
+        {items.filter(item => item.problem).map(item => `${item.label}：${item.problem}`).join("；")}
+      </div>}
+      <details className="share-chart-data"><summary>查看各组原数与占比</summary>
+        {items.map(item => <div key={item.label}><strong>{item.label}</strong>
+          {item.problem ? ` · ${item.problem}` : <>
+            {" · 组内总数 " + shareNum(item.total)}
+            <ul>{groups.filter(g => item.values.has(g)).map(g => <li key={g}>
+              {g}：{shareNum(item.values.get(g)!)}（{shareNum(item.values.get(g)! / item.total * 100)}%）
+            </li>)}</ul></>}
+        </div>)}</details></>;
+  }
+  const percent = value === "share_pct" || opts.donut_basis === "percent";
+  const donut = donutShares(data, rows, label, value, limit, percent, opts.donut_complete === true, String(opts.donut_total || ""));
+  if (donut.problem) return <>{title}<div className="muted" role="status">{donut.problem}</div></>;
+  const unit = String(opts.unit || cfg.unit || "");
+  const note = percent ? "仅有全体占比，原始总量未知。" : donut.partial ? "全量未知，仅按已返回数据计算构成。" : "中心显示全量，灰色扇区为未单列部分。";
+  const option = {
+    tooltip: { trigger: "item", renderMode: "richText", formatter: (item: any) => {
+      const p = donut.items[item.dataIndex];
+      return p ? `${p.name}：${percent ? "" : shareNum(p.amount) + unit + " · "}${shareNum(p.share)}%` : "";
+    } },
+    series: [{ type: "pie", radius: ["51%", "77%"], center: ["50%", "50%"], stillShowZeroSum: false,
+      label: { show: false },
+      data: donut.items.map((p, i) => ({ name: p.name, value: p.share,
+        itemStyle: { color: p.rest ? reportPalette.inkTertiary : colors[i % colors.length] } })),
+    }],
+  };
+  return <>{title}<div className="chart-frame share-ring">
+    <DataChart option={option} block={block} />
+    <div className="share-ring-center"><strong>{donut.center === null ? "—" : shareNum(donut.center) + unit}</strong>
+      <span>{donut.center === null ? "全量未知" : "总量"}</span></div></div>
+    <div className="chart-legend">{donut.items.map((p, i) => <span className="chart-legend-item" key={p.name}>
+      <span className="chart-legend-dot" style={{ background: p.rest ? reportPalette.inkTertiary : colors[i % colors.length] }} />
+      {p.name} {shareNum(p.share)}%</span>)}</div><div className="muted share-chart-note">{note}</div></>;
 }
 
 function StackBlock({ block, theme }: { block: Block; theme?: Theme }) {
@@ -605,6 +779,17 @@ function ChartBlock({
       </div>
     );
   }
+  if (cfg.chart_type === "bullet") return <BulletChart block={block} primary={theme?.primary_color} />;
+  if (["calendar", "cohort"].includes(String(cfg.chart_type))) return <StateGrid block={block} />;
+  if (["histogram", "boxplot"].includes(String(cfg.chart_type))) return <DistributionChart block={block}
+    primary={theme?.primary_color} chart={option => <DataChart option={option} block={block} />} />;
+  if (["combo", "pareto"].includes(String(cfg.chart_type))) return <MixedChart block={block}
+    primary={theme?.primary_color} chart={(option)=><DataChart option={option} block={block} />} />;
+  if (["treemap", "sunburst"].includes(String(cfg.chart_type))) return <HierarchyChart block={block}
+    primary={theme?.primary_color} chart={(option,onClick)=><DataChart option={option} block={block} onClick={onClick} />} />;
+  if (cfg.chart_type === "scatter") return <PairedChart block={block} theme={theme} />;
+  if (["funnel", "waterfall"].includes(String(cfg.chart_type))) return <SequenceChart block={block} />;
+  if (["stack_pct", "donut"].includes(String(cfg.chart_type))) return <ShareChart block={block} theme={theme} />;
   if (String(cfg.chart_type ?? "bar") === "heat") return <HeatBlock block={block} theme={theme} />;
   if (String(cfg.chart_type ?? "bar") === "stack") return <StackBlock block={block} theme={theme} />;
   const blockColor = typeof cfg.color === "string" ? cfg.color.trim() : "";
@@ -1155,8 +1340,12 @@ function renderBlock(block: Block, theme?: Theme, loading?: boolean, columnNotes
   switch (block.type) {
     case "fields":
       return <FieldsBlock block={block} />;
-    case "table":
-      return <TableBlock block={block} columnNotes={columnNotes} />;
+    case "kpi":
+      return <KpiCard block={block} />;
+    case "table": {
+      const coverage = aggregateCoverage(block.data) || ((block.data?.calendarSeries || block.data?.rankSeries || block.data?.pivotSeries || block.data?.scopeSeries) ? String(block.data.scope || "") : "");
+      return coverage ? <><p className="trial-result-note">{coverage}</p><TableBlock block={block} columnNotes={columnNotes} /></> : <TableBlock block={block} columnNotes={columnNotes} />;
+    }
     case "chart":
       return <ChartBlock block={block} theme={theme} loading={loading} />;
     case "catalog":

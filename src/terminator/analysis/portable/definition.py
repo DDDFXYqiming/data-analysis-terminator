@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr, model_validator
 
@@ -24,26 +24,13 @@ class Dimension(StrictModel):
     key: Key
     field: Name
     label: Name | None = None
-    grain: Literal["day", "week", "month", "quarter", "year"] | None = None
+    grain: Literal["day", "week", "month", "quarter", "year", "instant"] | None = None
 
 
-class Measure(StrictModel):
-    key: Key
-    label: Name | None = None
-    op: Literal["count", "sum", "avg", "distinct"]
-    field: Name | None = None
-    precision: int = Field(default=2, ge=0, le=10)
-    unit: str = Field(default="", max_length=40)
-
-    @model_validator(mode="after")
-    def check_op(self) -> Measure:
-        if self.op != "count" and self.field is None:
-            raise ValueError(f"{self.op} 需要指定字段")
-        if self.op in {"count", "distinct"}:
-            if "precision" in self.model_fields_set and self.precision != 0:
-                raise ValueError("计数和去重只能使用整数精度")
-            self.precision = 0
-        return self
+def condition_value(op: str) -> str:
+    if op in {"is_null", "not_null"}:
+        return "forbidden"
+    return "list" if op == "in" else "scalar"
 
 
 class Condition(StrictModel):
@@ -53,15 +40,81 @@ class Condition(StrictModel):
 
     @model_validator(mode="after")
     def check_value(self) -> Condition:
-        if self.op == "in":
+        form = condition_value(self.op)
+        if form == "list":
             if not isinstance(self.value, list) or not 1 <= len(self.value) <= 500:
                 raise ValueError("in 需要 1 至 500 个值")
-        elif self.op in {"is_null", "not_null"}:
+        elif form == "forbidden":
             if self.value is not None:
                 raise ValueError("空值判断不接受额外参数")
         elif self.value is None or isinstance(self.value, list):
             raise ValueError(f"{self.op} 需要单个非空值")
         return self
+
+
+KEY_OPS = {"key_count", "key_missing", "key_distinct", "duplicate_groups", "extra_rows", "duplicate_rows",
+           "extra_pct", "duplicate_pct"}
+WEIGHT_OPS = {"weighted_avg", "weighted_sum", "weight_total", "pair_missing"}
+PRESENCE_OPS = {"present", "missing", "valid_pct"}
+INTEGER_OPS = {"count", "distinct", "present", "missing", "pair_missing"} | (KEY_OPS - {"extra_pct", "duplicate_pct"})
+BASE_OPS = {"count", "distinct", "avg", "sum"}
+
+
+def measure_rule(op: str) -> dict:
+    field = "forbidden" if op in KEY_OPS else "optional" if op == "count" else "required"
+    numeric = op not in KEY_OPS | PRESENCE_OPS | {"count", "distinct"}
+    return {
+        "field": field,
+        "fieldTypes": sorted(NUMERIC if numeric else NUMERIC | DATES | TEXT | {"boolean"}) if field != "forbidden" else [],
+        "keysRequired": op in KEY_OPS,
+        "weightRequired": op in WEIGHT_OPS,
+        "percentileRequired": op == "percentile",
+        "defaultPrecision": 0 if op in INTEGER_OPS else Measure.model_fields["precision"].default,
+    }
+
+
+class Measure(StrictModel):
+    key: Key
+    label: Name | None = None
+    op: Literal[
+        "count", "sum", "avg", "distinct", "min", "max", "present", "missing", "valid_pct",
+        "key_count", "key_missing", "key_distinct", "duplicate_groups", "extra_rows", "duplicate_rows",
+        "extra_pct", "duplicate_pct", "percentile", "var_pop", "var_samp", "stddev_pop", "stddev_samp",
+        "weighted_sum", "weight_total", "weighted_avg", "pair_missing",
+    ]
+    field: Name | None = None
+    keys: list[Name] | None = Field(default=None, min_length=1, max_length=6)
+    weight: Name | None = None
+    percentile: float | None = Field(default=None, ge=0, le=100)
+    where: list[Condition] | None = Field(default=None, min_length=1, max_length=16)
+    precision: int = Field(default=2, ge=0, le=10)
+    unit: str = Field(default="", max_length=40)
+
+    @model_validator(mode="after")
+    def check_op(self) -> Measure:
+        rule = measure_rule(self.op)
+        if rule["keysRequired"]:
+            if not self.keys or len(set(self.keys)) != len(self.keys) or self.field:
+                raise ValueError("业务键统计需要不重复的 keys，不接受 field")
+        elif self.keys or (rule["field"] == "required" and not self.field):
+            raise ValueError(f"度量 {self.key} 的 {self.op} 需要指定 field，不接受 keys")
+        if rule["weightRequired"] != bool(self.weight):
+            raise ValueError("仅加权运算必须指定 weight")
+        if rule["percentileRequired"] != (self.percentile is not None):
+            raise ValueError("仅分位数必须指定百分位 percentile（0–100）")
+        if rule["defaultPrecision"] == 0:
+            if "precision" in self.model_fields_set and self.precision != 0:
+                raise ValueError("计数和去重只能使用整数精度")
+            self.precision = 0
+        return self
+
+
+def measure_catalog() -> dict:
+    return {
+        "operations": {op: measure_rule(op) for op in get_args(Measure.model_fields["op"].annotation)},
+        "where": {op: condition_value(op) for op in get_args(Condition.model_fields["op"].annotation)},
+        "weightTypes": sorted(NUMERIC),
+    }
 
 
 class Period(StrictModel):
@@ -93,6 +146,7 @@ class AnalysisSpec(StrictModel):
     period: Period | None = None
     sort: list[Sort] = Field(default_factory=list, max_length=12)
     limit: int | None = Field(default=None, ge=1, le=100_000)
+    full_group_totals: bool | None = None
 
     @model_validator(mode="after")
     def validate_keys(self) -> AnalysisSpec:
@@ -106,6 +160,11 @@ class AnalysisSpec(StrictModel):
 
     def fields(self) -> set[str]:
         names = {item.field for item in [*self.dimensions, *self.measures, *self.filters] if item.field}
+        for m in self.measures:
+            names.update(m.keys or [])
+            names.update(c.field for c in m.where or [])
+            if m.weight:
+                names.add(m.weight)
         if self.period:
             names.add(self.period.field)
         return names
@@ -118,14 +177,19 @@ class AnalysisSpec(StrictModel):
             if kind not in NUMERIC | DATES | TEXT | {"boolean"}:
                 raise ValueError(f"字段「{name}」类型 {kind} 暂不支持通用分析")
         for d in self.dimensions:
+            if d.grain == "instant" and types[d.field] != "datetime":
+                raise ValueError(f"事件时间「{d.field}」需要带时分秒的日期时间，纯日期无法判断顺序")
             if (types[d.field] in DATES) != bool(d.grain):
                 raise ValueError(f"只有日期字段可按时间分桶，日期维度「{d.field}」必须指定 grain")
-        for m in self.measures:
-            if m.op in {"avg", "sum"} and types[m.field] not in NUMERIC:
-                raise ValueError(f"{m.op} 需要数值字段，不能使用「{m.field}」")
+        for i, m in enumerate(self.measures):
+            path = f"measures[{i}]（{m.key}）"
+            if m.weight and types[m.weight] not in NUMERIC:
+                raise ValueError(f"{path}.weight 权重需要数值字段，不能使用「{m.weight}」")
+            if m.field and types[m.field] not in measure_rule(m.op)["fieldTypes"]:
+                raise ValueError(f"{path}.field {m.op} 需要数值字段，不能使用「{m.field}」")
         if self.period and types[self.period.field] not in DATES:
             raise ValueError("统计区间需要日期字段")
-        for f in self.filters:
+        for f in [*self.filters, *(c for m in self.measures for c in m.where or [])]:
             if f.op in {"gt", "gte", "lt", "lte"} and types[f.field] not in NUMERIC | DATES:
                 raise ValueError("范围比较只支持数值和日期")
             if f.value is not None:
@@ -202,6 +266,10 @@ def decimal_value(value: Any) -> Decimal:
 
 
 def bucket_name(value: date | datetime, grain: str) -> str:
+    if grain == "instant":
+        if not isinstance(value, datetime):
+            raise ValueError("事件流需要带时分秒的日期时间")
+        return value.isoformat(timespec="milliseconds") + "Z"
     if grain == "year":
         return f"{value.year:04d}"
     if grain == "quarter":

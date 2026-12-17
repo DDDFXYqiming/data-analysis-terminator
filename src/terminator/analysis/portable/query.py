@@ -5,7 +5,7 @@ from datetime import date, timedelta
 from decimal import Decimal, localcontext, ROUND_HALF_UP
 from typing import Any
 
-from terminator.analysis.portable.definition import AnalysisSpec, Condition, literal, offset_minutes
+from terminator.analysis.portable.definition import INTEGER_OPS, AnalysisSpec, Condition, literal, offset_minutes
 
 MAX_GROUPS = 100_000
 MAX_COMPOSITE_KEYS = 1_000_000
@@ -24,13 +24,14 @@ class Query:
     types: dict[str, str]
     where: tuple[Predicate, ...]
     timezone: str
+    preserve_measure_values: bool = False
 
     @property
     def fields(self) -> set[str]:
         return self.spec.fields() | {p.field for p in self.where}
 
 
-def bind(spec: AnalysisSpec, context: dict[str, Any]) -> Query:
+def bind(spec: AnalysisSpec, context: dict[str, Any], *, preserve_measure_values=False) -> Query:
     data = context["data_profile"]
     types = data.get("field_types") or {}
     spec.check_fields(types)
@@ -74,7 +75,7 @@ def bind(spec: AnalysisSpec, context: dict[str, Any]) -> Query:
             raise ValueError(f"筛选字段「{item.field}」没有声明类型")
         raw = item.value if isinstance(item.value, list) else ([] if item.value is None else [item.value])
         predicates.append(Predicate(item.field, item.op, tuple(literal(v, types[item.field], timezone) for v in raw)))
-    return Query(spec, types, tuple(predicates), timezone)
+    return Query(spec, types, tuple(predicates), timezone, preserve_measure_values)
 
 
 def finish(
@@ -95,11 +96,27 @@ def finish(
         known.sort(key=lambda row: row[key], reverse=desc)
         rows = known + [row for row in rows if row[key] is None]
     result = rows[:spec.limit]
+    full_totals = {}
     with localcontext() as ctx:
         ctx.prec = 50
+        if spec.full_group_totals:
+            for m in spec.measures:
+                if m.op not in {"count", "sum", "present", "missing"}:
+                    continue
+                cells = [row[m.key] for row in rows if row[m.key] is not None]
+                if m.op in INTEGER_OPS:
+                    full_totals[m.key] = sum(cells)
+                elif not cells:
+                    full_totals[m.key] = None
+                else:
+                    value = sum((Decimal(v) for v in cells), Decimal(0))
+                    value = value.quantize(Decimal(1).scaleb(-m.precision), rounding=ROUND_HALF_UP)
+                    if Decimal(str(float(value))) != value:
+                        raise ValueError(f"度量 {m.key} 的全量合计超出可精确显示范围，请换算单位")
+                    full_totals[m.key] = float(value)
         for row in result:
             for m in spec.measures:
-                if m.op in ("sum", "avg") and row[m.key] is not None:
+                if not query.preserve_measure_values and m.op not in INTEGER_OPS and row[m.key] is not None:
                     rounded = Decimal(row[m.key]).quantize(Decimal(1).scaleb(-m.precision), rounding=ROUND_HALF_UP)
                     if Decimal(str(float(rounded))) != rounded:
                         raise ValueError(f"度量 {m.key} 超出可精确显示范围，请换算单位")
@@ -107,15 +124,17 @@ def finish(
     samples = [row.pop("_samples", {}) for row in result]
     return {
         "id": metric_id,
-        "sampleCounts": {m.key: [s[m.key] for s in samples] for m in spec.measures if m.op in {"avg", "sum"}},
+        **({"groupCoverage":{"all":len(rows),"listed":len(result),"omitted":len(rows)-len(result)},
+            "fullMeasureTotals":full_totals} if spec.full_group_totals else {}),
+        "sampleCounts": {m.key: [s.get(m.key, 0) for s in samples] for m in spec.measures if m.op in {"avg", "sum"} or any(m.key in s for s in samples)},
         "items": result,
         "dataset": spec.dataset,
         "columns": [
             {"key": d.key, "type": "string" if d.grain else query.types[d.field], "nullable": True}
             for d in spec.dimensions
         ] + [
-            {"key": m.key, "type": "integer" if m.op in {"count", "distinct"} else "number",
-             "nullable": m.op in {"sum", "avg"}}
+            {"key": m.key, "type": "integer" if m.op in INTEGER_OPS else "number",
+             "nullable": m.op not in INTEGER_OPS}
             for m in spec.measures
         ],
         "total": total,

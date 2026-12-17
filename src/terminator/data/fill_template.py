@@ -102,7 +102,7 @@ def build_template(profile_data: dict[str, Any], *, title: str = "") -> bytes:
 
     columns = template_columns(profile_data)
     if not columns:
-        raise ValueError("这个档案还没有字段定义，无法导出模板")
+        raise ValueError("这个方案还没有字段定义，无法导出模板")
 
     book = Workbook()
     sheet = book.active

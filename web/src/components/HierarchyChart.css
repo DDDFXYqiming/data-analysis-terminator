@@ -1,0 +1,8 @@
+.hierarchy-toolbar { display:flex; flex-wrap:wrap; gap:6px; margin-block:6px; }
+.hierarchy-toolbar button, .hierarchy-path button {
+  border:1px solid var(--hairline); background:var(--canvas); color:var(--primary-deep);
+  border-radius:4px; padding:2px 6px; cursor:pointer; overflow-wrap:anywhere;
+}
+.hierarchy-toolbar button:disabled { border-color:transparent; color:var(--ink-secondary); cursor:default; }
+.hierarchy-path { overflow-wrap:anywhere; }
+.hierarchy-details { max-height:220px; overflow:auto; }

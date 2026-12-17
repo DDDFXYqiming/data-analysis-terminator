@@ -52,6 +52,9 @@ class Table(Block):
     merges: tuple[tuple[tuple[int, int], ...], ...] = ()
     # #329：按列的锁定列宽（厘米），None 表示自动分配。
     lock_widths: tuple[float | None, ...] = ()
+    groups: tuple[str, ...] = ()
+    repeat_headers: bool | None = None
+    keep_next: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -274,11 +277,16 @@ def markdown_to_blocks(text: str) -> list[Block]:
             table, i = _parse_table(lines, i)
             if table:
                 if pending_styles:
+                    keep = pending_styles.get("keep_next")
                     merges = pending_styles.get("merges")
                     widths = pending_styles.get("widths")
                     table = replace(
                         table,
                         merges=parse_merges(merges, len(table.rows), len(table.headers)),
+                        keep_next=tuple(i for i in keep if type(i) is int and 0 <= i < len(table.rows)-1)
+                        if isinstance(keep, list) else (),
+                        groups=header_groups(pending_styles, len(table.headers)),
+                        repeat_headers=pending_styles.get("repeat_headers"),
                         lock_widths=tuple(
                             float(w) if isinstance(w, (int, float)) and not isinstance(w, bool) and w > 0 else None
                             for w in (widths if isinstance(widths, list) else [])
@@ -422,3 +430,20 @@ class BlockList(list):
         self.append(block)
         return self
 
+
+
+def header_groups(styles, count):
+    values = (styles or {}).get("groups")
+    if isinstance(values, list) and len(values) == count and all(isinstance(v, str) for v in values) and any(values):
+        return tuple(values)
+    return ()
+
+
+def header_runs(groups):
+    start = 0
+    while start < len(groups):
+        end = start + 1
+        while end < len(groups) and groups[start] and groups[end] == groups[start]:
+            end += 1
+        yield start, end, groups[start]
+        start = end

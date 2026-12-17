@@ -43,5 +43,6 @@ export interface ChatMessage {
    * 还挂着，模型却已经不记得了，接着问就得到莫名其妙的回答。
    */
   restarted?: boolean;
+  restoredTurns?: number;
   notices?: ChatNotice[];
 }

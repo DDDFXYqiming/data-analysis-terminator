@@ -11,6 +11,7 @@ const formats = [
   ["table", "表格", TableOutlined, "按行列展示明细"],
   ["chart", "图表", BarChartOutlined, "默认柱状图，可在属性中调整坐标轴"],
   ["fields", "字段组", NumberOutlined, "并排展示单个数值或文字字段"],
+  ["kpi", "对照指标卡", NumberOutlined, "从同组周期行读取本期、基期和最近趋势"],
   ["ranked", "排行", OrderedListOutlined, "按类别展示数量条形，需要分组和计数"],
   ["summary", "摘要", FileTextOutlined, "展示指标返回的 text 文本"],
   ["catalog", "清单", ProfileOutlined, "在属性中编辑名称、公式和备注"],
@@ -118,7 +119,7 @@ export default function BlockPicker({
             {moduleStatus.label} {moduleStatus.retry && <Button size="small" onClick={moduleStatus.retry}>重试</Button>}
           </p>}
         </div>
-        {!visible.length && (metrics.length ? <p>没有匹配的指标，请换个关键词或筛选条件</p> : <p>当前档案没有指标，请先点击上方的「新建指标」。</p>)}
+        {!visible.length && (metrics.length ? <p>没有匹配的指标，请换个关键词或筛选条件</p> : <p>当前方案没有指标，请先点击上方的「新建指标」。</p>)}
         {visible.map(({ id, module = "" }) => {
           const schema = schemas.get(module);
           const data = samples.get(id);

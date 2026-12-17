@@ -150,7 +150,7 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
   };
 
   return (
-    <Modal open centered title="新建档案" width={mode === "inspect" ? 780 : 700}
+    <Modal open centered title="新建方案" width={mode === "inspect" ? 780 : 700}
       styles={{ body: { maxHeight: "70dvh", overflowY: "auto" } }}
       onCancel={() => {
         if (!submitting.current) {
@@ -172,7 +172,7 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
           {([
             ["inspect", FileExcelOutlined, "从表格创建", "提取字段，设置分析口径"],
             ["blank", FileAddOutlined, "空白创建", "先编排章节，稍后接入 ES"],
-            ["copy", CopyOutlined, "复制档案", "沿用来源的字段与结构"],
+            ["copy", CopyOutlined, "复制方案", "沿用来源的字段与结构"],
           ] as const).map(([value, Icon, label, hint]) => (
             <label key={value} className={"new-profile-mode" + (mode === value ? " on" : "")}>
               <input
@@ -199,9 +199,9 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
 
         {mode === "copy" && (
           <>
-            <label htmlFor="profile-source">来源档案</label>
+            <label htmlFor="profile-source">来源方案</label>
             <Select id="profile-source" value={source} allowClear showSearch={{ optionFilterProp: "label" }}
-              disabled={creating} aria-describedby="profile-shared-index" placeholder="选择要复制的档案"
+              disabled={creating} aria-describedby="profile-shared-index" placeholder="选择要复制的方案"
               options={profiles.map((p) => ({ value: p.name, label: p.description ? p.description + " · " + p.name : p.name }))}
               onChange={(value) => { identity.clearError(); setSource(value); }} />
             <div id="profile-shared-index">
@@ -211,7 +211,7 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
         )}
         {mode === "blank" && (
           <p className="add-hint">
-            创建后直接进入新档案，可以先编排章节、保存草稿，再到「数据结构」页签加字段。
+            创建后直接进入新方案，可以先编排章节、保存草稿，再到「数据结构」页签加字段。
           </p>
         )}
         {mode === "inspect" && (

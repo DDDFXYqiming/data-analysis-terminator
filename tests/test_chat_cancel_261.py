@@ -76,8 +76,8 @@ def test_use_chat_exposes_cancel():
 def test_cancel_clears_handle_on_finish():
     src = _read(USE_CHAT)
     start = src.index("} finally {")
-    chunk = src[start: start + 320]
-    assert "abortRef.current = null" in chunk
+    cleanup = src[start:src.index("  const cancel =",start)]
+    assert "if (abortRef.current === controller) abortRef.current = null" in cleanup
 
 
 def test_aborted_keeps_partial_content():
@@ -91,9 +91,22 @@ def test_aborted_status_is_not_error():
     """主动停止用 `stopped`，不用 `error` —— 两者该给不一样的颜色和措辞。"""
     src = _read(USE_CHAT)
     start = src.index("onAborted:")
-    chunk = src[start: start + 400]
-    assert '"stopped"' in chunk
-    assert '"error"' not in chunk
+    callback = src[start:src.index("        },\n      );",start)]
+    assert '"stopped"' in callback
+    assert '"error"' not in callback
+
+
+def test_user_stop_posts_control_and_clears_native_queue_before_disconnecting():
+    src = _read(USE_CHAT)
+    stop = src.split("const cancel = () =>",1)[1].split("  return {",1)[0]
+    assert stop.index('changeQueue(conversation,turn,"stop"') < stop.index("current.abort()")
+    assert "abortRef.current === current && control.current === turn" in stop
+    sidecar = _read(SERVER)
+    native = sidecar.split("if (explicitlyStopped) return;",1)[1].split("} };",1)[0]
+    assert native.index("entry.session.clearQueue()") < native.index("controller.abort(")
+    assert "entry.session.abort()" in native
+    assert "live.id !== controlId" in sidecar
+    assert '{ settled: true, aborted: true, userStopped: true }' in sidecar
 
 
 # ------------------------------------------------------------------ 界面层

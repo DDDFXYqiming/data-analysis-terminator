@@ -1,0 +1,21 @@
+.share-ring { position: relative; }
+.share-ring-center {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  text-align: center;
+  pointer-events: none;
+}
+.share-ring-center strong { max-width: 18ch; overflow-wrap: anywhere; font-size: 1.45rem; }
+.share-ring-center span, .share-chart-note { font-size: 12px; }
+.share-chart-note { margin-block: 4px; }
+.share-chart-data { font-size: 12px; margin-block-start: 5px; }
+.share-chart-data summary { cursor: pointer; }
+.share-chart-data ul { margin-block: 1px 4px; padding-inline-start: 14px; }
+.paired-axis-label { color: var(--ink-muted); margin-block: 4px; font-size: 12px; }
+.paired-size-legend { display: flex; align-items: end; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; }
+.paired-size-legend > span { display: inline-flex; align-items: center; gap: 3px; }
+.paired-size-legend svg { display: block; fill: var(--primary); color: var(--primary); }
+.paired-details-table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.paired-details-table th, .paired-details-table td { padding: 4px 8px; text-align: left; border-bottom: 1px solid var(--hairline-soft); }

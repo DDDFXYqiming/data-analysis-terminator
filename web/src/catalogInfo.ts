@@ -289,6 +289,29 @@ export const PURPOSE_ALIASES: Record<string, string> = {
   category_anomaly_series: "分类异常变化趋势",
   chapter_summary: "章节摘要",
   category_concentration: "集中度分析",
+  directional_contribution: "两期增减贡献",
+  cumulative_contribution: "累计覆盖贡献",
+  rank_correlation: "Spearman 秩相关",
+  within_group_rank: "按组排名",
+  pivot_matrix: "行列透视与汇总",
+  source_cleaning: "生成可核对的清洗列",
+  explicit_distinct: "字段去重（精确或估算）",
+  latest_key_rows: "按业务键保留最新或最早",
+  column_quality: "按字段检查数据质量",
+  source_key_audit: "检查候选主键",
+  lookup_reconcile: "关联辅助字典与对账",
+  scope_share: "按范围计算占比",
+  metric_formula: "已保存指标四则公式",
+  row_formula: "逐行派生数值",
+  case_calculation: "条件分支与新分类",
+  object_conversion: "对象交集与转化率",
+  rank_movement: "两期名次变化",
+  calendar_series: "连续周期",
+  calendar_comparison: "周期环比同比",
+  calendar_accumulation: "逐期累计",
+  calendar_rolling: "滑动窗口",
+  result_projection: "组合分析 · 结果投影",
+  monthly_target_comparison: "按店按月对照目标",
   multidimensional_breakdown: "四维交叉统计",
   group_share: "分组占比",
   topic_hotspots: "全国及分地区热点",
@@ -305,6 +328,8 @@ export const PURPOSE_ALIASES: Record<string, string> = {
   pairwise_correlation: "两项数值的相关性",
   period_decomposition: "分组拆解两期增减",
   target_attainment: "目标达成情况",
+  entry_channel_funnel: "按首入口渠道对照漏斗",
+  event_retention: "注册事件 · 短周期留存",
   aggregate: "通用聚合",
   count_total: "总量计数",
   terms_distribution: "按字段分组统计",
@@ -374,8 +399,12 @@ export const SEARCH_SYNONYMS: { match: RegExp; names: string[] }[] = [
 
 export const AI_USAGE = "需要 AI 模型，运行会花时间和额度";
 
+function hasCategoryControl(schema: ModuleSchema, param: ModuleSchema["params"][number]) {
+  return schema.name === "date_histogram_nested" && param.key === "sub_agg" && param.type === "object";
+}
+
 export function omittedFormParams(schema: ModuleSchema) {
-  return schema.params.filter(p => !requiredParam(p) && typeof p.formOmit === "string" && p.formOmit.trim());
+  return schema.params.filter(p => !hasCategoryControl(schema, p) && !requiredParam(p) && typeof p.formOmit === "string" && p.formOmit.trim());
 }
 
 export function formModule(schema: ModuleSchema) {
@@ -389,14 +418,15 @@ export function formModule(schema: ModuleSchema) {
 }
 
 export function sourceRestriction(schema: ModuleSchema, local: boolean) {
-  if (!local || schema.execution === "portable") return "";
+  if (!local && ["source_key_audit","lookup_reconcile","latest_key_rows","column_quality","explicit_distinct","source_cleaning"].includes(schema.name)) return "只支持本地 DuckDB 数据源";
+  if (!local || schema.execution === "portable" || ["result_projection", "rank_movement", "metric_formula", "source_key_audit", "lookup_reconcile", "latest_key_rows", "column_quality", "explicit_distinct", "source_cleaning"].includes(schema.name)) return "";
   return schema.execution === "derived" ? "本地文件需先绑定完整的上游结果" : "需要 Elasticsearch，当前方案使用本地文件";
 }
 
 export function usableModule(schema: ModuleSchema) {
-  if (schema.name === "aggregate") return true;
+  if (["aggregate", "result_projection", "rank_movement", "metric_formula", "row_formula", "case_calculation", "column_quality"].includes(schema.name)) return true;
   return !schema.requires_llm && !schema.upstream_inputs.length && formModule(schema).params.every(p =>
-    ["string", "integer", "number", "enum"].includes(p.type) ||
+    ["string", "integer", "number", "enum", "boolean"].includes(p.type) || hasCategoryControl(schema, p) ||
     (p.type === "array" && p.itemType === "string")
   );
 }

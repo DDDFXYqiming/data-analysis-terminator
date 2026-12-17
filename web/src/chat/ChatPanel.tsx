@@ -1,8 +1,9 @@
+import { ScrollCue } from "../components/ScrollCue";
 import React, { useEffect, useRef, useState } from "react";
 import { humanError } from "../api";
-import { Button, Checkbox, Tooltip, message } from "antd";
+import { Button, Checkbox, Dropdown, Tooltip, message } from "antd";
 import {
-  ClearOutlined, PushpinOutlined, PushpinFilled, MessageOutlined, ArrowRightOutlined, AimOutlined, CloseOutlined,
+  AppstoreOutlined, BarChartOutlined, FileTextOutlined, TableOutlined, ToolOutlined, PushpinOutlined, PushpinFilled, MessageOutlined, ArrowRightOutlined, AimOutlined, CloseOutlined,
   LoadingOutlined,
   SendOutlined,
   StopOutlined,
@@ -30,15 +31,13 @@ interface Props {
   enqueue: (action: "steer" | "followUp" | "clear", text: string) => Promise<{ok: boolean}>;
   operation: "generate" | "import" | "save" | null;
   onOperation: (proceed: boolean) => void;
-  savedDraft: React.RefObject<{ text: string; resuming: boolean }>;
+  savedDraft: React.RefObject<{ text: string; resuming: boolean; scroll?: number }>;
   draftSeed?: { text: string; nonce: number };
   onSend: (text: string, target?: string, resuming?: boolean, trialId?: string) => boolean;
   onRetryTrial?: (message: ChatMessage) => void;
   trial: { id: string; metric: string } | null;
   reference: string;
   options: ScopeItem[];
-  designLabel: string;
-  onDesign: () => void;
   onReturn: () => void;
   hasProfile: boolean;
   onReference: (value: string) => void;
@@ -46,6 +45,9 @@ interface Props {
   /** 清空对话 */
   onReset: () => void;
   onStop?: () => void;
+  onCompact: () => void;
+  compacting: boolean;
+  compactFeedback: string;
   /** 请求中：禁用输入和发送 */
   busy?: boolean;
   steps?: ChatStep[];
@@ -58,6 +60,7 @@ interface Props {
   focusLabel: string;
   onSeedUsed: () => void;
   onLocate?: () => void;
+  onModelSettings: () => void;
   pinned?: boolean;
   onPin: () => void;
   onClose: () => void;
@@ -82,7 +85,7 @@ function trialReceiptText(receipt: NonNullable<ChatMessage["trialReceipt"]>) {
   if (receipt.status === "not_sent") return "本轮请求未发送成功，试跑摘要未附";
   if (receipt.status === "unconfirmed") return "本轮回复未确认完成，试跑摘要未附";
   if (receipt.reason === "expired") return "本轮未附 · 试跑摘要已过期";
-  if (receipt.reason === "stale") return "本轮未附 · 统计条件或档案已变化";
+  if (receipt.reason === "stale") return "本轮未附 · 统计条件或方案已变化";
   if (receipt.reason === "mismatch") return "本轮未附 · 试跑摘要与当前选区不匹配";
   if (receipt.reason === "invalid") return "本轮未附 · 试跑摘要引用无效";
   return "本轮未附 · 试跑摘要不可用";
@@ -121,13 +124,13 @@ function ReplyMeta({ message }: { message: ChatMessage }) {
 export function ChatPanel({
   messages,
   savedDraft, draftSeed, operation, onOperation, queue, delivered, settled, notices = [], enqueue,
-  onSend, reference, options, onReference, invalidReference, designLabel, onDesign, onReturn, hasProfile,
+  onSend, reference, options, onReference, invalidReference, onReturn, hasProfile,
   onRetryTrial,
   onReset,
-  onStop,
+  onStop, onCompact, compacting, compactFeedback,
   busy = false,
   steps = [], receipts, pending, undoableIds, trial,
-  onAccept, onReject, onUndo, focusLabel, onSeedUsed, pinned, onPin, onLocate,
+  onAccept, onReject, onUndo, focusLabel, onSeedUsed, pinned, onPin, onLocate, onModelSettings,
   onClose,
   rightTabs,
   rightActiveTab,
@@ -136,8 +139,14 @@ export function ChatPanel({
   const [draft, setDraft] = useState(() => savedDraft.current.text);
   const [shareTrial, setShareTrial] = useState(false);
   const [showFocus, setShowFocus] = useState(false);
-  const adjustButton = useRef<HTMLButtonElement>(null);
+  const adjustButton = useRef<HTMLButtonElement | HTMLAnchorElement>(null);
   const designing = reference === "plan";
+  const pinnedScope = options.find(item => item.value === reference);
+  const scopeIcon = pinnedScope?.kind === "module" ? <AppstoreOutlined/> :
+    pinnedScope?.kind === "section" ? <FileTextOutlined/> :
+    pinnedScope?.kind === "metric" ? <BarChartOutlined/> : <TableOutlined/>;
+  const adjust = () => setShowFocus(true);
+  const focusInput = () => requestAnimationFrame(() => taRef.current?.focus({preventScroll:true}));
   const closePicker = () => {
     setShowFocus(false);
     requestAnimationFrame(() => adjustButton.current?.focus({ preventScroll: true }));
@@ -176,7 +185,7 @@ export function ChatPanel({
    * 用 ref 不用 state：它只在滚动事件和 effect 里读写，改它不该触发重渲染。
    * 初始 true —— 进面板时应该在底部（最新消息那边）。
    */
-  const stickRef = useRef(true);
+  const stickRef = useRef(savedDraft.current.scroll === undefined);
 
   const manualHeightRef = useRef<number | null>(null);
 
@@ -225,6 +234,7 @@ export function ChatPanel({
     if (!el) return;
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
     stickRef.current = distance < BOTTOM_THRESHOLD;
+    savedDraft.current.scroll = stickRef.current ? undefined : el.scrollTop;
   };
 
   useEffect(() => {
@@ -233,8 +243,16 @@ export function ChatPanel({
 
   /** 面板首次挂载：直接贴底 */
   useEffect(() => {
-    stickRef.current = true;
-    scrollToBottom();
+    const list = listRef.current;
+    if (!list) return;
+    stickRef.current = savedDraft.current.scroll === undefined;
+    if (stickRef.current) scrollToBottom();
+    else list.scrollTop = savedDraft.current.scroll ?? 0;
+    const observer = new ResizeObserver(() => {
+      if (stickRef.current) scrollToBottom();
+    });
+    observer.observe(list);
+    return () => observer.disconnect();
   }, []);
 
   const canSend = draft.trim().length > 0 && !busy && !invalidReference;
@@ -319,7 +337,7 @@ export function ChatPanel({
       <li key={step.stepId} data-step-id={step.stepId} data-operation-id={step.operationId}
         className={`chat-step is-${step.state}`}>
         <span className="chat-step-tool">{step.tool === "request_operation" ? "请求人工核对" : step.tool === "extend_profile_plan" ? "校验补充方案"
-          : step.tool === "preview_profile_plan" ? "校验新档案方案" : step.tool}</span>
+          : step.tool === "preview_profile_plan" ? "校验新方案草稿" : step.tool}</span>
         <span className="chat-step-note">{label}{step.stage ? ` · ${step.summary || step.stage}` : ""}{step.ms != null && ` · ${step.ms} ms`}</span>
         {(step.target || receipt) && <span className="chat-target">
           {[step.target, receipt?.title, receipt?.targetId].filter(Boolean).join(" · ")}
@@ -340,34 +358,25 @@ export function ChatPanel({
       tabs={rightTabs}
       activeTab={rightActiveTab}
       onTabChange={onRightTabChange}
+      floating={pinned === false}
+      clear={{scope:designing?"本次设计对话":"当前报告对话",disabled:busy || (!messages.length && !draft),run:onReset}}
       actions={<>
         {pinned !== undefined && <Tooltip title={pinned ? "改为临时浮窗" : "固定到右侧"}>
           <Button size="small" type="text" aria-label={pinned ? "改为临时浮窗" : "固定到右侧"}
             aria-pressed={pinned} icon={pinned ? <PushpinFilled /> : <PushpinOutlined />} onClick={onPin} />
         </Tooltip>}
-        <Tooltip title="清空对话">
-          <Button
-            size="small"
-            type="text"
-            icon={<ClearOutlined />}
-            onClick={onReset}
-            aria-label="清空对话"
-            disabled={busy || messages.length === 0}
-          />
-        </Tooltip>
       </>}
       footer={
         <div className="chat-input-wrap">
-          {!designing && <div className="chat-focus" role="status">
-            {onLocate && !invalidReference && <Tooltip title="回到引用位置">
-              <button type="button" aria-label="回到引用位置" onClick={onLocate}><AimOutlined /></button>
-            </Tooltip>}
-            <span title={focusLabel}>{invalidReference ? "引用已失效，请重新选择" : reference === "none" ? "当前未引用选区" : `引用 · ${focusLabel}`}</span>
-            {reference !== "none" && (
-              <button type="button" onClick={() => onReference("none")} disabled={busy} title="取消引用" aria-label="取消引用"><CloseOutlined /></button>
-            )}
-            <button type="button" ref={adjustButton} aria-haspopup="dialog" aria-expanded={showFocus}
-              onClick={() => setShowFocus(true)} disabled={busy}>调整</button>
+          {!designing && (pinnedScope || invalidReference) && <div className="chat-pin">
+            <Tooltip title={invalidReference ? "重新选择引用" : focusLabel} trigger={["hover","focus"]}>
+              <button type="button" className="chat-pin-name" disabled={busy && !onLocate}
+                onClick={invalidReference || !onLocate ? adjust : onLocate}>
+                {scopeIcon}<span>{invalidReference ? "引用已失效，请重新选择" : pinnedScope?.name}</span>
+              </button>
+            </Tooltip>
+            <button type="button" disabled={busy} aria-label="取消引用"
+              onClick={()=>{onReference("none");focusInput()}}><CloseOutlined/></button>
           </div>}
           {trial && (
             <Checkbox checked={shareTrial} disabled={busy} onChange={e => setShareTrial(e.target.checked)}>
@@ -378,11 +387,11 @@ export function ChatPanel({
             <div className="chat-trial-pending" role="status">已选试跑摘要 · 尚未发送，等待服务端核验</div>
           )}
           {showFocus && <ReferencePicker reference={reference} items={options} onCancel={closePicker}
-            onApply={value => { onReference(value); closePicker(); }} />}
+            onApply={value => { onReference(value); setShowFocus(false); focusInput(); }} />}
           {operation && <div className="operation-proposal">
             <strong>等待你核对 · 尚未执行</strong>
-            <div>{operation === "generate" ? "按当前档案生成新报告，可能调用模型。" :
-              operation === "import" ? "请亲自选择文件，核对列映射和目标索引。" : "将已接受的更改写入当前档案。"}</div>
+            <div>{operation === "generate" ? "按当前方案生成新报告，可能调用模型。" :
+              operation === "import" ? "请亲自选择文件，核对列映射和目标索引。" : "将已接受的更改写入当前方案。"}</div>
             <Button type="primary" size="small" disabled={busy} onClick={() => onOperation(true)}>
               {operation === "generate" ? "核对生成报告" : operation === "import" ? "选择导入文件" : "核对保存"}
             </Button>
@@ -402,46 +411,69 @@ export function ChatPanel({
           ref={taRef}
           className="chat-input"
           value={draft}
-          placeholder={busy ? "补充条件或排队追问" : reference === "plan" ? "描述报告需求或要补充的内容" : "Enter 发送，Shift+Enter 换行"}
+          aria-label="对话输入"
+          placeholder={busy ? "补充条件或排队追问" : designing ? "描述报告需求或要补充的内容" : "询问报告或描述想做的修改"}
           onChange={(e) => onDraftChange(e.target.value)}
           onKeyDown={handleKeyDown}
           rows={1}
         />
         <div className="chat-input-bar">
+          {!designing && <Tooltip trigger={["hover","focus"]} title={
+            reference === "none" ? "未引用选区 · 调整 AI 视野" : "调整 AI 视野 · " + focusLabel}>
+            <Button size="small" type="text" ref={adjustButton} aria-label="调整 AI 视野" aria-haspopup="dialog"
+              aria-expanded={showFocus} aria-pressed={reference !== "none"}
+              disabled={busy} onClick={adjust} icon={<AimOutlined/>}/>
+          </Tooltip>}
+          <Dropdown trigger={["click"]} placement="topLeft" menu={{items:[
+            {key:"model",label:"模型与思考档位",onClick:onModelSettings},
+            ...(!designing ? [{key:"compact",label:"压缩较早的对话",
+              disabled:busy || !messages.some(m => m.role === "assistant" && m.status === "ok"),onClick:onCompact}] : []),
+            ...(!designing && reference !== "none" ? [{key:"stop",label:"取消引用并停止跟随",disabled:busy,
+              onClick:()=>{onReference("none");focusInput()}}] : []),
+            ...(!designing && reference !== "auto" ? [{key:"auto",label:"跟随当前选区",disabled:busy,
+              onClick:()=>{onReference("auto");focusInput()}}] : []),
+            ...(onLocate && !invalidReference ? [{key:"locate", label:"回到引用位置", onClick:onLocate}] : []),
+          ]}}>
+            <Button size="small" type="text" aria-label="对话工具" aria-haspopup="menu" icon={<ToolOutlined/>}/>
+          </Dropdown>
+          <span className="chat-input-space"/>
           {busy && onStop ? (
             <>
-              <Button size="small" disabled={!draft.trim() || queueBusy || settled} onClick={() => void queueMessage("steer")}>中途补充</Button>
-              <Button size="small" disabled={!draft.trim() || queueBusy || settled} onClick={() => void queueMessage("followUp")}>排队追问</Button>
-              <Button size="small" danger icon={<StopOutlined />} onClick={onStop}>停止</Button>
+              {!compacting && <>
+                <Button size="small" disabled={!draft.trim() || queueBusy || settled} onClick={() => void queueMessage("steer")}>中途补充</Button>
+                <Button size="small" disabled={!draft.trim() || queueBusy || settled} onClick={() => void queueMessage("followUp")}>排队追问</Button>
+              </>}
+              <Button size="small" danger icon={<StopOutlined />} disabled={settled} onClick={onStop}>停止</Button>
             </>
           ) : (
+            <Tooltip title="Enter 发送，Shift + Enter 换行" trigger={["hover","focus"]}>
             <Button
               type="primary"
               size="small"
+              aria-label="发送"
               icon={<SendOutlined />}
               onClick={send}
               disabled={!canSend}
               loading={busy}
-            >
-              发送
-            </Button>
+            />
+            </Tooltip>
           )}
         </div>
         </div>
       }
     >
-      <div className={"chat-context-bar" + (designing ? " is-design" : "")}>
-        <strong>{designing ? "正在设计新报告" : "当前报告对话"}</strong>
-        <button type="button" onClick={designing ? onReturn : onDesign} disabled={busy}>
-          {designing ? hasProfile ? "返回当前档案" : "返回我的报告" : designLabel}
+      {designing && <div className="chat-context-bar is-design">
+        <strong>正在设计新报告</strong>
+        <button type="button" onClick={onReturn} disabled={busy}>
+          {hasProfile ? "返回当前方案" : "返回我的报告"}
         </button>
-      </div>
-      <div className="chat-list" ref={listRef} onScroll={handleScroll}>
+      </div>}
+      <div className="chat-list" aria-label="对话记录" role="region" ref={listRef} onScroll={handleScroll}>
         {messages.length === 0 ? (
           <div className="chat-empty">
             {designing ? <div className="design-intro">
               <strong>{focusLabel}</strong>
-              <p>说说数据来自哪里、希望回答什么问题。先审阅方案，确认后再创建档案。</p>
+              <p>说说数据来自哪里、希望回答什么问题。先审阅草稿，确认后再创建方案。</p>
             </div> : <div className="chat-welcome">
               <MessageOutlined />
               <strong>想怎样调整报告？</strong>
@@ -538,6 +570,7 @@ export function ChatPanel({
             </div>
           ))
         )}
+        {!!compactFeedback && <p className="chat-notice" role="status">{compactFeedback}</p>}
         {(steps.length > 0 || busy) && (
           <div className="chat-msg chat-msg-assistant">
             <div className="chat-bubble chat-typing">
@@ -552,14 +585,14 @@ export function ChatPanel({
                 </ul>
               ) : (
                 <>
-                  <LoadingOutlined /> 正在想…
+                  <LoadingOutlined /> {compacting ? "压缩较早的对话…" : "正在想…"}
                 </>
               )}
             </div>
           </div>
         )}
       </div>
-
+      <ScrollCue target={listRef} />
     </RightPanel>
   );
 }

@@ -386,7 +386,7 @@ def _check_blocks(
 
 
 def validate_profile_plan(plan: Any, profiles_dir: Path | None = None) -> dict[str, Any]:
-    """校验「新建档案」的整套设计，返回可执行的修正清单。
+    """校验「新建方案」的整套设计，返回可执行的修正清单。
 
     `profiles_dir` 给了才判重名（创建端点自己用 `mkdir` 的 FileExistsError
     转 409，不需要在这儿重复判）。不给就只判名字规则。
@@ -397,19 +397,19 @@ def validate_profile_plan(plan: Any, profiles_dir: Path | None = None) -> dict[s
         findings.append(_finding("bad_payload", None, "设计必须是一个对象"))
 
     if not isinstance(raw.get("name", ""), str):
-        findings.append(_finding("bad_payload", "name", "档案名必须是字符串"))
+        findings.append(_finding("bad_payload", "name", "方案名必须是字符串"))
     if raw.get("title") is not None and not isinstance(raw["title"], str):
         findings.append(_finding("bad_payload", "title", "报告标题必须是字符串"))
     if raw.get("group_field") is not None:
         findings.append(_finding("mixed_group", "group_field", "按方案建档时请在指标中指定分组字段"))
     name = str(raw.get("name") or "").strip()
     if not name:
-        findings.append(_finding("missing_name", "name", "缺少档案名"))
+        findings.append(_finding("missing_name", "name", "缺少方案名"))
     elif not PROFILE_NAME_RE.fullmatch(name):
         findings.append(_finding("bad_name", "name", NAME_HINT))
     elif profiles_dir is not None and (Path(profiles_dir) / name).exists():
         findings.append(
-            _finding("name_taken", "name", "档案 %s 已经存在 —— 新建不会覆盖它，换一个名字" % name)
+            _finding("name_taken", "name", "方案 %s 已经存在 —— 新建不会覆盖它，换一个名字" % name)
         )
 
     fields = _normalize_fields(raw.get("fields"), findings)
@@ -448,7 +448,7 @@ def validate_profile_plan(plan: Any, profiles_dir: Path | None = None) -> dict[s
             _finding(
                 "mixed_copy",
                 "from",
-                "复制已有档案和给一套设计是两条路：给了 from 就不要再给 fields/metrics/chapters/sections",
+                "复制已有方案和给一套设计是两条路：给了 from 就不要再给 fields/metrics/chapters/sections",
             )
         )
 

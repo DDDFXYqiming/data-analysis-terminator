@@ -1,7 +1,9 @@
+import { hasRecovery } from "../editorRecovery";
+import ReportReviewDialog from "./ReportReviewDialog";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Button, Dropdown, Empty, Input, message, Spin } from "antd";
 import {
-  ArrowRightOutlined, FileTextOutlined, MessageOutlined, PlusOutlined,
+  ArrowRightOutlined, FileTextOutlined, FileAddOutlined, PlusOutlined,
   SearchOutlined, SettingOutlined, MoreOutlined, LinkOutlined, CopyOutlined,
 } from "@ant-design/icons";
 import { shareSurface } from "../switchTemplateMode";
@@ -39,6 +41,7 @@ export default function ReportsHome({
   profiles, memory, status, current, unsaved, onRetry, onOpen, onNew, onDesign, onSettings,
 }: Props) {
   const [search, setSearch] = useState(memory.current.search);
+  const [review, setReview] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (root.current && status === "ready") root.current.scrollTop = memory.current.scroll;
@@ -55,7 +58,13 @@ export default function ReportsHome({
   const matches = profiles.filter(p => !term || [p.name, p.description].some(
     text => text?.toLocaleLowerCase().includes(term),
   ));
-  const create = <Button type="primary" icon={<PlusOutlined />} onClick={onNew}>新建报告</Button>;
+  const create = <Dropdown trigger={["click"]} placement="bottomRight" menu={{items:[
+    {key:"new",icon:<FileTextOutlined/>,label:"从表格、空白或副本创建",onClick:onNew},
+    {key:"review",icon:<FileTextOutlined/>,label:"从已有报告创建",onClick:()=>setReview(true)},
+    {key:"design",icon:<FileAddOutlined/>,label:"AI 设计新报告",onClick:onDesign},
+  ]}}>
+    <Button type="primary" aria-haspopup="menu" icon={<PlusOutlined />}>新建报告</Button>
+  </Dropdown>;
 
   const group = (samples: boolean) => {
     const rows = matches.filter(p => example(p) === samples)
@@ -63,8 +72,8 @@ export default function ReportsHome({
         recent(b.name, "open") - recent(a.name, "open"));
     if (!rows.length) return null;
     return (
-      <section className="report-shelf" aria-label={samples ? "示例报告" : "报告档案"}>
-        <h2>{samples ? "示例报告" : "报告档案"} <span>{rows.length}</span></h2>
+      <section className="report-shelf" aria-label={samples ? "示例报告" : "报告方案"}>
+        <h2>{samples ? "示例报告" : "报告方案"} <span>{rows.length}</span></h2>
         {samples && <p>仅含虚构数据</p>}
         <div className="report-grid">
           {rows.map(p => {
@@ -90,7 +99,7 @@ export default function ReportsHome({
                 </time> : p.name}</span>
                 <span className="report-link">
                   {active ? "继续编辑" : "打开报告"} <ArrowRightOutlined />
-                  {active && unsaved && <em>未保存或待审</em>}
+                  {hasRecovery(p.name) ? <em>有草稿</em> : active && unsaved && <em>待处理</em>}
                 </span>
               </button>
               <Dropdown trigger={["click"]} menu={{ items: [
@@ -109,6 +118,7 @@ export default function ReportsHome({
 
   return (
     <div className="reports-home" ref={root} onScroll={e => { memory.current.scroll = e.currentTarget.scrollTop; }}>
+      {review && <ReportReviewDialog close={() => setReview(false)} openProfile={name => {setReview(false);onRetry();onOpen(name);}} />}
       <header className="app-header">
         <div className="brand">DAT</div>
         <span className="nav-divider" />
@@ -123,7 +133,6 @@ export default function ReportsHome({
 
           </div>
           <div className="report-start">
-            <Button onClick={onDesign} icon={<MessageOutlined />}>AI 设计新报告</Button>
             {create}
           </div>
         </div>

@@ -1,6 +1,6 @@
 # 报告引擎开发与维护指南
 
-配置新档案看第 1–2 节，查指标依赖和模块契约看第 3–4 节，核对产物和维护分支看第 5–6 节。命令、环境变量与推送见[运行与配置](interfaces.md)，外部系统接入见[对接规范](integration.md)。
+配置新方案看第 1–2 节，查指标依赖和模块契约看第 3–4 节，核对产物和维护分支看第 5–6 节。命令、环境变量与推送见[运行与配置](interfaces.md)，外部系统接入见[对接规范](integration.md)。
 
 ## 1. 配置一份 Profile
 
@@ -9,7 +9,7 @@
 
 在 `profiles/demo_loans/` 创建以下四个文件。在仓库根目录准备 `loans.xlsx`，工作表名为「借阅」，首行依次填写「编号」「日期」「类别」。录入三条编号各异、日期有效的记录，类别依次为文学、文学、历史。
 
-确认 ES 可用并使用新的 `demo_loans` 索引，执行 `python -m terminator run --profile profiles/demo_loans --input loans.xlsx`。核对导入成功 3 行、失败 0 行。章小结应为 3 册次，正文和台账应列出文学 2 册次、历史 1 册次。HTML 页脚说明可由档案设置。
+确认 ES 可用并使用新的 `demo_loans` 索引，执行 `python -m terminator run --profile profiles/demo_loans --input loans.xlsx`。核对导入成功 3 行、失败 0 行。章小结应为 3 册次，正文和台账应列出文学 2 册次、历史 1 册次。HTML 页脚说明可由方案设置。
 
 ```yaml
 # data.yaml
@@ -98,7 +98,7 @@ ledgers:
 - [`--input`](../src/terminator/data/excel_loader.py) 指向单文件时直接读取。目录默认选 `.xlsx` 和 `.xlsm`，跳过 `~$` 临时文件。`excel` 可用 `input_glob` 筛选目录。`sheet_name` 省略时读首张表。
 - `field_aliases` 把表头映射到内部名，`required_fields` 写内部名。普通适配器校验首个工作簿。`field_pool` 是默认适配器，使用[字段池](../src/terminator/data/field_pool.py)逐本校验，只导入所选列。
 - `field_pool` 从 `required_fields` 读取选中列。可选的 `field_types`、`field_roles` 和 `field_aliases` 必须覆盖所选列。类型包括 `string`、`keyword`、`text`、`number`、`float`、`integer`、`date`、`datetime`、`boolean` 和 `string_list`。字符串分组列可用 `string` 和 `display`，数值计算列可用 `number` 和 `calculate`。
-- [导入器](../src/terminator/data/importer.py)优先用 `es_index`，缺省用 `ES_INDEX`。新建索引时 `string` 映射为 ES 的 `keyword`。更改配置不会自动修改既有映射。档案宜使用独立索引，同一文档 ID 重导会覆盖原记录。
+- [导入器](../src/terminator/data/importer.py)优先用 `es_index`，缺省用 `ES_INDEX`。新建索引时 `string` 映射为 ES 的 `keyword`。更改配置不会自动修改既有映射。方案宜使用独立索引，同一文档 ID 重导会覆盖原记录。
 - [`_build_context()`](../src/terminator/agent_core.py)按 `date_field` 过滤，默认 `timestamp`。`--start-date` 和 `--end-date` 都含当天。设置 `target_month: "202610"` 后，还须匹配 `month_field`，默认 `data_month`。
 - `scope: all` 将本指标的基础查询改为当前索引的 `match_all`。模块可追加过滤。上下游各用自己的范围。
 - [`top_hits_by_term`](../src/terminator/analysis/metrics/standard/top_hits_by_term.py) 按 `group_field` 分组，`top_size` 控制每组条数，`source_fields` 限定返回字段。统计总量用 `count_total`。
@@ -118,7 +118,7 @@ derived_fields:
   collection: {op: lookup, source: category, values: {文学: 文艺, 历史: 社科}, default: 其他}
 ```
 
-另可用 `quarter` 取季度，用 `hour_range` 按 `ranges` 中的 `start`、`end`、`label` 分时段（含起点、不含终点），用 `elapsed_hours` 取 `source` 至 `end` 两列的小时差。`threshold` 在数值严格大于 `limit` 时为 1，否则为 0。字段值只在用户自己的档案中定义。
+另可用 `quarter` 取季度，用 `hour_range` 按 `ranges` 中的 `start`、`end`、`label` 分时段（含起点、不含终点），用 `elapsed_hours` 取 `source` 至 `end` 两列的小时差。`threshold` 在数值严格大于 `limit` 时为 1，否则为 0。字段值只在用户自己的方案中定义。
 
 正文表格列可选 `data_bar: {mode: auto}` 或 `data_bar: {mode: fixed, min: -10, max: 20}`。固定范围包含零；自动范围只使用筛选和限行后的展示行（含展示的小计）。此项不改变指标或原始值。画布和 HTML 绘制共用零线，Word 与 Markdown 显示数值和超界说明，不绘制色条。
 
@@ -128,7 +128,7 @@ derived_fields:
 
 ## 3. 指标依赖与结果
 
-模块库默认不假定复杂参数能省略。旧 ES 模块可在 `PARAM_SCHEMA` 用 `formOmit` 说明省略的后果；`formOmitChangesShape` 还会在卡片和表单上提示变化。省略项不会从表单写入方案，仍由原执行器处理。对需要复杂输入的枚举选项，可用 `formOptions` 限制表单范围，例如条件过滤计数只开放缺失或有值，原有精确匹配和范围配置不受影响。
+模块库默认不假定复杂参数能省略。时间嵌套聚合可显式选用字段池里的分类字段和每期数量，关闭细分时省略 `sub_agg`，原有配置不变。旧 ES 模块可在 `PARAM_SCHEMA` 用 `formOmit` 说明省略的后果；`formOmitChangesShape` 还会在卡片和表单上提示变化。省略项不会从表单写入方案，仍由原执行器处理。对需要复杂输入的枚举选项，可用 `formOptions` 限制表单范围，例如条件过滤计数只开放缺失或有值，原有精确匹配和范围配置不受影响。
 
 [`load_metric_requirements()`](../src/terminator/config/profile.py)合并五处声明，按指标 ID 去重。
 
@@ -183,8 +183,9 @@ metrics:
 
 - 列定义与字段校验见 [definition.py](../src/terminator/analysis/portable/definition.py)。将模块注册到 [注册表](../src/terminator/analysis/metrics/_registry.py)，声明 `PARAM_SCHEMA`、`PARAM_KEYS` 和输出形状。引擎只接收 [bind](../src/terminator/analysis/portable/query.py) 校验过的定义。接入前检查两端同样本、空集和错误路径。不要将计数、求和、均值或去重当成可任意互换的数字。
 - 统一结果带 `engine`、`dataset`、`version`、`columns`、`labels` 和 `filtered`。本地另含 `datasetId`。ES 的 `version` 为空，执行快照只在本次通用指标运行中有效。数据源与行级约束由方案控制，接口不能用指标参数更改它们。历史 ES 方案仍用原来的 msearch、独立搜索、scroll 和派生顺序。
-- [DuckDB](../src/terminator/analysis/portable/duckdb.py) 只读本次固定的数据文件，外部文件和扩展自动加载均关闭。数值最多 26 位整数和 12 位小数，输入日期时间支持到毫秒。每次保存完整本地版本会使用额外磁盘空间。仅在同机、支持文件锁的本地文件系统使用。共享同一数据集的配置只读，更新由首个写入档案发起。备份和迁移需要同时保留档案与数据目录。
+- [DuckDB](../src/terminator/analysis/portable/duckdb.py) 只读本次固定的数据文件，外部文件和扩展自动加载均关闭。数值最多 26 位整数和 12 位小数，输入日期时间支持到毫秒。每次保存完整本地版本会使用额外磁盘空间。仅在同机、支持文件锁的本地文件系统使用。共享同一数据集的配置只读，更新由首个写入方案发起。备份和迁移需要同时保留方案与数据目录。
 - [Elasticsearch](../src/terminator/analysis/portable/elasticsearch.py) 使用单索引的时间点快照（PIT）。先核对映射、匹配总数和字段单值性，再用 composite 遍历维度与度量的组合键。每个非空值桶贡献一次精确去重，求和与均值按桶内记录数加权。文本使用未归一化的 keyword，数值使用 double 或兼容整数，日期使用 date。数值以引擎实际保存的值为准。禁止把估算的 cardinality 或部分分桶当成精确结果。每字段最多 100 万组合键、每指标最多 10 万组，分页预算 120 秒。超限、分片错误、超时或分页不完整均停止返回统计值。
+- 扩展度量由两端按维度和所需字段联合分桶，再用 [statistics.py](../src/terminator/analysis/portable/statistics.py) 按频次计算。每条查询最多 100 万个组合桶。先执行方案与指标筛选，再执行度量自身的 `where`。仅检查字段存在性时 ES 可按文档有无索引值统计多值字段。组合去重、分位数、方差和加权统计必须在目标粒度重算，不能累加分组结果。
 - [纯派生检查](../src/terminator/analysis/portable/derived.py)验证上游完整性、列和粒度。例如将两份按 `group` 分组、`count` 计行且区间不同的通用指标，传给 `period_decomposition` 的 `inputs.before` 和 `inputs.after`。两期各读一次，派生本身不再取数。`target_attainment`、`direct_standardization` 和 `region_flags` 只支持符合其输入形状的完整结果。接入新的派生时在同一处声明约束，缺少上游或不支持的参数必须报错。
 
 ### 原有接口与渲染扩展
@@ -195,12 +196,13 @@ metrics:
 4. `__standalone__: true` 或 `size > 0` 且没有 `aggs` 时单独查询。完整明细用 `__scroll__: true`。大批量数据可实现 [`normalize_pages(definition, pages, context)`](../src/terminator/analysis/metrics/standalone/topic_facts.py) 逐页处理。
 5. `normalize(definition, response, context)` 在上游完成后读取 `metric_inputs`，返回含 `id` 和 `items`、`rows` 或 `total` 等字段的字典。可参照[分布指标](../src/terminator/analysis/metrics/standard/terms_distribution.py)。
 6. 调用模型的模块标记 `REQUIRES_LLM = True`。同步检查[指标库与单项试跑](../src/terminator/api/modules.py)的 `_LLM_MODULES`、输出字段和参数表单。可用 `PARAM_SCHEMA` 补充类型。
-7. 新正文渲染器实现 `renderer(report_data, narratives, section, profile_config) -> str`。在[入口](../src/terminator/render/renderers.py)导出并加入 [Markdown 小节注册表](../src/terminator/render/markdown.py)。DOCX 复用 Markdown，[HTML 分派](../src/terminator/render/html_report.py)需另外接入。
-8. 自定义叙事实现 `NarrativeEngine.render(prompt_path, fields, llm, fallback_path, llm_config)`，返回文本。注册到 `NARRATIVE_ENGINES` 后还需修改 `generate_narratives()` 的调用处，当前固定选择 `default`。指标内的摘要和研判由各模块处理。
+7. 通用度量从 measure_catalog 读取参数规则。结果契约见 [result_contract.py](../src/terminator/analysis/metrics/result_contract.py)。模块目录和试跑共用 describe。已知输入冲突在依赖排序后、请求构造前检查，动态列保留运行时校验。投影只读上游行，不重查数据源，零行保留声明列。
+8. 新正文渲染器实现 `renderer(report_data, narratives, section, profile_config) -> str`。在[入口](../src/terminator/render/renderers.py)导出并加入 [Markdown 小节注册表](../src/terminator/render/markdown.py)。DOCX 复用 Markdown，[HTML 分派](../src/terminator/render/html_report.py)需另外接入。
+9. 自定义叙事实现 `NarrativeEngine.render(prompt_path, fields, llm, fallback_path, llm_config)`，返回文本。注册到 `NARRATIVE_ENGINES` 后还需修改 `generate_narratives()` 的调用处，当前固定选择 `default`。指标内的摘要和研判由各模块处理。
 
 ## 5. 正文画布与实际产物
 
-- 章节、章内小节和小节内的块都能用[排序手柄](../web/src/components/SortableList.tsx)拖动。键盘操作时聚焦手柄，按空格提起，用上下键移动，再按空格放下或按 Esc 取消。保存后顺序才会写入档案。
+- 章节、章内小节和小节内的块都能用[排序手柄](../web/src/components/SortableList.tsx)拖动。键盘操作时聚焦手柄，按空格提起，用上下键移动，再按空格放下或按 Esc 取消。保存后顺序才会写入方案。
 - [表格块](../web/src/tableData.ts)未配置列或配置空数组时，按各行字段首次出现的顺序补列，嵌套字段用点号连接。对外交付时显式列出需要的字段，避免新增数据列自动出现在成品中。通用图表指定 `value_order: asc` 或 `desc` 时，先合计同名标签再排序并截取前 N 项。
 - [刷新画布](../web/src/useEditorStructure.tsx)会重新取数，保留编辑草稿，不生成文件。`/api/reports/preview` 跳过标有 `REQUIRES_LLM` 的指标及其下游。检查 `mock`、`mock_reason` 和 `blocks[].data._error`。
 - 先保存，再点「运行报告」。[网页任务](../src/terminator/api/app.py)在 Elasticsearch（ES）不可达时也能用示例数据生成文件。交付前核对本次任务的 `logs`、索引和样本量。
@@ -212,11 +214,11 @@ metrics:
 
 ## 6. 维护与评审
 
-每轮检查新增的工作记录、调试日志和临时验收文件。开发过程和单次测试结果留在 PR 中，代码及文档只保留当前行为、约束和可复用的验收条件。清理本地文件前先核对归属和占用，保留运行日志、业务档案、审阅稿和正式产物。
+每轮检查新增的工作记录、调试日志和临时验收文件。开发过程和单次测试结果留在 PR 中，代码及文档只保留当前行为、约束和可复用的验收条件。清理本地文件前先核对归属和占用，保留运行日志、业务方案、审阅稿和正式产物。
 
 - 运行外部改动前检查工作流、安装脚本、依赖锁定和新增读写。核对生成工具版本、问答服务实际启用的工具及发给模型的字段。遇到用途不明的外连先请作者说明。
-- 合并前在目标分支和候选分支复现同一用例，区分原有失败和新增回归。重构对话时要实际验证刷新、换档案、迟到事件和重试。只匹配函数名、源码片段或 HTTP 200 的测试不能作为合并依据。
-- 除了审查增量，每轮选一条用户操作跨模块检查。大报告取数后连续改标题，观察缓存读取、目录和无关块的渲染次数。用同一档案对照优化前后，验证选区、撤销重做和保存重开，区分开发模式计时与生产表现。
+- 合并前在目标分支和候选分支复现同一用例，区分原有失败和新增回归。重构对话时要实际验证刷新、换方案、迟到事件和重试。只匹配函数名、源码片段或 HTTP 200 的测试不能作为合并依据。
+- 除了审查增量，每轮选一条用户操作跨模块检查。大报告取数后连续改标题，观察缓存读取、目录和无关块的渲染次数。用同一方案对照优化前后，验证选区、撤销重做和保存重开，区分开发模式计时与生产表现。
 - 用两个虚构 Profile 验收生产构建。核对同一次操作的页面、请求路径和后端日志，记录示例数据或回退。新增小节后打开、编辑、保存再重开，检查 `blocks`。切换时分别验证取消、丢弃草稿和迟到的响应。
 - [保存配置](../src/terminator/api/profiles_io.py)后分别用正式读取器重读 YAML 和 JSON。改名时核对列表、画布和成品标题，覆盖原名确认、大小写重名及 `{report_period}` 前后缀。
 - 复制时把来源和目标都限制在 Profile 目录内，保留子目录里的提示词。失败时只回滚本次创建的目录。
@@ -229,7 +231,7 @@ metrics:
 
 [基础检查](../.github/workflows/advisory-ci.yml)只在向 `main` 提交或更新 PR 时运行，纯文档改动跳过。Linux 并行检查 Python、Web 生产构建与 Pi、PR 密钥，每项最多 3 分钟，新提交替换旧运行。检查仅提供反馈，不要求等待、额外审批或重跑才能合并和发版。请查看各步骤的结果，工作流成功也可能包含警告。
 
-- 涉及后端、启动脚本、Pi 侧车、Python 依赖、档案或本检查本身时，追加 Windows 兼容性检查（最多 5 分钟）。通过 CMD 启动 CLI，在中文空格路径读取含 Excel 与 CSV 的 ZIP，生成、改名、回读并删除 Word 示例。仅改 Web 时跳过 Windows。此项不覆盖真实桌面、ES 和模型服务。
+- 涉及后端、启动脚本、Pi 侧车、Python 依赖、方案或本检查本身时，追加 Windows 兼容性检查（最多 5 分钟）。通过 CMD 启动 CLI，在中文空格路径读取含 Excel 与 CSV 的 ZIP，生成、改名、回读并删除 Word 示例。仅改 Web 时跳过 Windows。此项不覆盖真实桌面、ES 和模型服务。
 - 先读失败步骤。用同一最小用例对照目标分支和 PR，区分本次回归、历史问题和网络或依赖故障。后两类记录原因，交给维护轮次跟进，不为无关问题改业务代码或反复推送。
 - 本次引入的可复现错误应先修复。对同一失败最多修复并复测两次，仍未解决就停止重试，在 PR 记录复现方式、已尝试的办法和剩余风险。确认的密钥泄露或数据破坏风险应暂停合并并通知维护者，日志和评论中不得贴出密钥原文。
 - 不为变绿删除有效测试、放宽断言、扩大忽略范围或绕过检查。测试因需求变化而过时，先说明原来保护的行为，再用新用例验证仍需保留的约束。
@@ -244,7 +246,7 @@ metrics:
 - 预检和创建共用校验规则。分别传入数组形式的 `inputs`、两端带空格的上游 ID、无效的小节引用和未绑定的嵌套块。预检应指出错误位置，创建失败不得留下目录。成功后用正式读取器核对依赖顺序、别名和渲染结果。
 - 在高级编辑框中将指标设为 `null`、章节设为 `[null]`。两段 JSON 均可解析，但结构不符。分别只修正其中一项，确认另一项仍阻止提交。工具被业务规则拒绝时，步骤应显示失败。
 - 对话读取当前草稿，显式空数组也代表有效状态。打开和保存回读用 `structure=true`。按块识别 `sample`，示意数据和标记不得写入配置。
-- 用真实模型一次提议新增两章，检查顺序、唯一标识、整批接受和撤销。同字段冲突应阻止整批应用，保留逐项处理能力。接受后手动改名再撤销，不能覆盖手改。切换档案后忽略迟到的提案。
+- 用真实模型一次提议新增两章，检查顺序、唯一标识、整批接受和撤销。同字段冲突应阻止整批应用，保留逐项处理能力。接受后手动改名再撤销，不能覆盖手改。切换方案后忽略迟到的提案。
 - 用虚构数据检查发给模型的完整消息。勾选试跑摘要后，本轮及工具返回后的请求应各带一份。下一轮不勾选、重试或引用过期时，旧摘要不得随历史重发。若临时上下文写入会话历史，先修复再合并。
 - 核对实际工具清单、会话重入、断流和过期回执。分别验证工具执行、提案送达、人工接受和保存。保存前不得发送配置 PUT。只记录必要的工具名和状态，不保留模型原文或业务明细。
 - 流式回复要单独验证只在结束事件中返回的结果。对照当前气泡、刷新后的历史和普通对话接口，区分终态列表为空、字段缺失、网络中断和用户主动停止。
@@ -253,7 +255,7 @@ metrics:
 
 - 模型连接以 DAT 的 `LLM_*` 设置为准。[模型服务](../src/terminator/api/model_service.py)在单轮请求期间授权固定的协议与模型，调用端复用报告客户端的地址和鉴权。对话服务使用独立内存配置，协议版本为 3。验收时用空用户目录和冲突的 Pi 环境分别执行，核对测试、下一轮工具调用和报告成品。改地址但保留模型名时也要验证新密钥生效。
 - 保存服务地址时，用虚构凭据覆盖进程环境、上级目录和项目配置三种来源。分别验证地址和密钥被覆盖的情况，并用本地接收器核对重载后的实际去向。若旧凭据可能发往新地址，或保存失败改动了原文件，先修复再合并。
-- 档案详情和结构预览分别返回。提前打开数据结构时，不能保存空表或误报未保存。用不同的表头和字段名建档，改别名后保存、重开、读 Excel，检查磁盘映射方向为来源表头到内部字段名。
+- 方案详情和结构预览分别返回。提前打开数据结构时，不能保存空表或误报未保存。用不同的表头和字段名建档，改别名后保存、重开、读 Excel，检查磁盘映射方向为来源表头到内部字段名。
 - 改两次标题，撤销一步后保存，再尝试撤销、重做和重开。核对页面、实际 PUT 和磁盘标题。写入失败保留草稿和历史，写入成功但预览失败须提示已保存。迟到回执不得清空新编辑。
 - 用独立的虚构索引验证日期列、派生值、字段映射和聚合计数，排除模拟回退。修改既有映射前先备份，再用完整源文件重建。
 - 重建、备份和恢复分别检查超时、失败项、条数和字段映射。备份不完整不得删除原索引。验收空文件、部分拒写、全部拒写和中途失败，确认旧记录完整。清理失败不触发回滚。
@@ -264,17 +266,17 @@ metrics:
 
 - 故障测试独立声明所需列，确认旧数据已写入再触发失败，核对行数和残留索引。另用仓库样例核对字段池、度量和模板，覆盖 `float` 与 `integer`。根据注册表定位模块实现，文件名不同不得跳过整组检查。
 - 按文件格式分别验证表头预检、成功行数和实际入库结果。仅检查扩展名或 HTTP 状态码无法确认导入成功。
-- 从空目录导入第一份无归属的报告，核对文件、原目录时间和筛选结果，再确认归属并刷新。认领时独占创建清单，保护已有或损坏的原件。资源目录不得认作档案。
+- 从空目录导入第一份无归属的报告，核对文件、原目录时间和筛选结果，再确认归属并刷新。认领时独占创建清单，保护已有或损坏的原件。资源目录不得认作方案。
 - 并发导入两份同名、内容不同的报告。默认只允许一份成功，自动改名要保留两份完整内容。暂存目录须按请求隔离，检查格式目录及内部链接的来源边界。
 
 ### 指标试跑与交付的合并条件
 
 - 表格用含竖线的表头和明细、重复父子分组、小计行逐列核对画布与生成的 HTML、Word、Markdown。筛选后重新核对行数和金额。用连续合并的长表观察行访问次数，宽表同时检查整页和并排容器，打开实际打印版确认首尾列可见。
-- 分别从已保存和有草稿的状态建块、换指标、试跑。验证真实回填和失败回退。数据源不可达时，逐章对照示例报告与档案声明的指标，不能让异常处理把缺失的章节悄悄归入共享指标。示例、模型跳过提示和派生说明不得回填为真实数据，也不得改变保存状态。
-- 试跑可预览不等于可以分享。未保存的分组字段须属于当前档案的分组候选。更换实际数据源、索引、账号或指标配置后，旧引用必须失效。用档案专属索引验证全局默认值变化不会误伤。
+- 分别从已保存和有草稿的状态建块、换指标、试跑。验证真实回填和失败回退。数据源不可达时，逐章对照示例报告与方案声明的指标，不能让异常处理把缺失的章节悄悄归入共享指标。示例、模型跳过提示和派生说明不得回填为真实数据，也不得改变保存状态。
+- 试跑可预览不等于可以分享。未保存的分组字段须属于当前方案的分组候选。更换实际数据源、索引、账号或指标配置后，旧引用必须失效。用方案专属索引验证全局默认值变化不会误伤。
 - 确认和执行共用依赖计划。用仅上游调用模型的指标核对共享依赖去重、循环和缺失拦截。区分可能调用模型的指标数和实际请求次数。
 - 分别验证取消、确认、连点、切换内容块及弹窗打开后修改上游。旧确认不得继续执行。核对后端调用、用量和回填。试跑不得启动报告或保存配置。
-- 让全局默认索引与档案索引不同，覆盖分页、补查和模型取样。分别验证全文读取、`text` 父字段分组及 `keyword` 子字段分组。仅沿实际引用和 `inputs` 追踪依赖。
+- 让全局默认索引与方案索引不同，覆盖分页、补查和模型取样。分别验证全文读取、`text` 父字段分组及 `keyword` 子字段分组。仅沿实际引用和 `inputs` 追踪依赖。
 - 邮件订阅用本机接收器验证附件、去重和失败状态，不能据此声称外部邮箱已收到。服务说明并入[运行指南](interfaces.md)。
 - 收尾分别检查 Windows 和 WSL 的监听端口与进程归属。
 

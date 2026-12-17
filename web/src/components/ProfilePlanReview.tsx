@@ -341,10 +341,10 @@ export function ProfilePlanReview({
   };
 
   return (
-    <Modal open={open} centered width={880} title="待审的新档案方案"
+    <Modal open={open} centered width={880} title="待审的新方案草稿"
       onCancel={() => { if (!busy) onClose(); }}
       footer={created ? [
-        <Button key="open" type="primary" onClick={() => onOpenProfile(created)}>打开档案</Button>,
+        <Button key="open" type="primary" onClick={() => onOpenProfile(created)}>打开方案</Button>,
         <Button key="close" onClick={onClose}>关闭</Button>,
       ] : [
         <Button key="cancel" onClick={onClose} disabled={busy}>稍后再看</Button>,
@@ -360,10 +360,12 @@ export function ProfilePlanReview({
         {summary && <p className="plan-summary">{summary}</p>}
         {created ? (
           <Alert type="success" showIcon title={`已创建 ${created}`}
-            description="当前档案的未保存草稿和待审提案都还在原处。要看新档案请点「打开档案」。" />
+            description="当前方案的未保存草稿和待审提案都还在原处。要看新方案请点「打开方案」。" />
         ) : (
-          <Alert type="info" showIcon title="AI 只提方案，不会自己创建"
-            description="手改后可以让 AI 继续补充。新增项需你审阅，原有内容会保留。点「确认创建」才会写入新档案。" />
+          <details className="inline-explanation">
+            <summary>确认创建后才会写入新方案</summary>
+            AI 只提供建议。手动修改后仍可让 AI 补充，新增项需你审阅，原有内容会保留。
+          </details>
         )}
         {eligible && metrics.length > 0 && (
           <div role="status" className="plan-validation">
@@ -456,14 +458,21 @@ export function ProfilePlanReview({
                   aria-label={`删除指标 ${metricLabel(metric, index)}`}
                   onClick={(e) => {
                     e.preventDefault();
-                    const next = { ...jsonDrafts };
-                    for (let i = index; i < metrics.length; i++) {
-                      if (jsonDrafts[i + 1]) next[i] = jsonDrafts[i + 1];
-                      else delete next[i];
-                    }
-                    setJsonDrafts(next);
-                    identity.clearError();
-                    onChange({ ...plan, metrics: metrics.filter((_, i) => i !== index) }, edits(next));
+                    const remove = () => {
+                      const next = { ...jsonDrafts };
+                      for (let i = index; i < metrics.length; i++) {
+                        if (jsonDrafts[i + 1]) next[i] = jsonDrafts[i + 1];
+                        else delete next[i];
+                      }
+                      setJsonDrafts(next);
+                      identity.clearError();
+                      onChange({ ...plan, metrics: metrics.filter((_, i) => i !== index) }, edits(next));
+                    };
+                    const affected = metrics.filter((m,i)=>i!==index && isRecord(m.inputs) && Object.values(m.inputs).includes(metric.id));
+                    if(affected.length) {
+                      Modal.confirm({title:"删除会使下游失去来源",content:"受影响指标："+affected.map(metricLabel).join("、")+"。保留下游定义，但须重新绑定才能运行。",
+                        okText:"删除此指标",cancelText:"取消",onOk:remove});
+                    } else remove();
                   }} />
               </summary>
               {isRecord(metric.inputs) && Object.entries(metric.inputs).map(([slot, upstream]) => (

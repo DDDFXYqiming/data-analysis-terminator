@@ -27,7 +27,8 @@ from tempfile import TemporaryDirectory
 from typing import Any, BinaryIO, Literal
 
 import httpx
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from terminator.api.table_details import DetailRequest, TableDetails
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
@@ -35,6 +36,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from terminator import __version__
 from terminator import chat_history as chat_store
 from terminator.analysis.metrics._registry import UNIVERSAL_PARAMS, metric_module
+from terminator.api.editor_recovery import recovery_router
 from terminator.api import mock_data, model_service, modules, operations, preview_cache, profiles_io, trial_context, yaml_io
 from terminator.api import response_types as responses
 from terminator.api.request_log import RequestLogMiddleware, RequestTrace, safe_token
@@ -132,11 +134,11 @@ def _read_header_and_rows(
 
 def _backfill_field_pool(target: Path, headers: list[str], mapping: dict[str, str],
                          sample_rows: list[list[str]]) -> list[str]:
-    """#53：空白档案导完数据后字段池还是空的 —— 导入成功后按文件表头把字段池补上。
+    """#53：空白方案导完数据后字段池还是空的 —— 导入成功后按文件表头把字段池补上。
 
-    只在字段池为空时回填（已有字段的档案不动）。字段名取映射后的目标名，
+    只在字段池为空时回填（已有字段的方案不动）。字段名取映射后的目标名，
     没映射的列按原表头；类型按前五行样例推断（日期 / 数字 / 文本），
-    和新建档案读表那一步同一套判断。用户仍可在「数据结构」页改。
+    和新建方案读表那一步同一套判断。用户仍可在「数据结构」页改。
     """
     from terminator.api.header_map import guess_type
     from terminator.api.profiles_io import write_profile
@@ -233,6 +235,11 @@ def _profile_config_snapshot(profile_path: str) -> dict[str, tuple[str, int, int
                 if active:
                     v = active[0]
                     snapshot["dataset"] = (v.dataset, v.version, v.rows, v.path.name)
+                from terminator.data.link_sources import auxiliary_current
+
+                auxiliary = auxiliary_current(root, data)
+                if auxiliary:
+                    snapshot["auxiliary"] = (auxiliary.dataset, auxiliary.version, auxiliary.rows, auxiliary.path.name)
     return snapshot
 
 
@@ -242,12 +249,29 @@ def _operation_version(target: Path) -> str:
                               live.model_dump(mode="json")])
 
 
-def _preview_version(target: Path, data: dict[str, Any]) -> str:
-    revision = _operation_version(target)
-    if local(data):
-        return revision
-    index = data.get("es_index") or runtime_settings.get_settings().es_index
-    return operations.digest([revision, preview_cache.es_revision(index)])
+def _report_timing_scope(target: Path, start: str | None = None, end: str | None = None,
+                         snapshot: dict | None = None) -> str:
+    from terminator.report_timing import service_origin, timing_scope
+
+    settings = runtime_settings.get_settings()
+    runtime = (service_origin(settings.es_url), settings.es_index, service_origin(settings.llm_base_url), settings.llm_model,
+               settings.llm_protocol, settings.llm_reasoning_effort, settings.llm_disable_thinking,
+               settings.llm_stream, settings.llm_timeout_seconds)
+    return timing_scope(target.name, snapshot if snapshot is not None else _profile_config_snapshot(str(target)),
+                        start, end, runtime)
+
+
+def _preview_versions(target: Path, data: dict[str, Any]) -> tuple[str, str]:
+    snapshot = _profile_config_snapshot(str(target))
+    settings = runtime_settings.get_settings()
+    runtime = settings.model_dump(mode="json")
+    source = None if local(data) else preview_cache.es_revision(data.get("es_index") or settings.es_index)
+    requirements = load_metric_requirements(str(target))
+    revision = operations.digest([target.name, snapshot, runtime])
+    # Match the actual inputs to analyze(); output formatting is not an analysis input.
+    inputs = [snapshot.get(part) for part in ("data", "metrics", "dataset", "auxiliary")]
+    analysis = operations.digest([target.name, inputs, runtime, source, requirements.ids, requirements.by_chapter])
+    return (revision if source is None else operations.digest([revision, source])), analysis
 
 
 def _job_staleness(job: dict[str, Any]) -> tuple[bool, str | None]:
@@ -375,7 +399,7 @@ class PoolField(BaseModel):
 
 
 class ProfileCreateRequest(BaseModel):
-    """以字段池、完整设计方案或已有档案为来源创建档案。复制时不接受新的设计。"""
+    """以字段池、完整设计方案或已有方案为来源创建方案。复制时不接受新的设计。"""
 
     model_config = {"extra": "forbid"}
 
@@ -400,6 +424,14 @@ class ProfileCreateRequest(BaseModel):
 ScalarParam = str | int | float | bool
 
 
+class TimeCategory(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+
+    type: Literal["terms"]
+    field: str = Field(min_length=1)
+    size: int = Field(default=20, ge=1, le=1000)
+
+
 class MetricCreateRequest(BaseModel):
     model_config = {"extra": "forbid", "strict": True, "allow_inf_nan": False}
 
@@ -407,8 +439,10 @@ class MetricCreateRequest(BaseModel):
     module: str
     # `params` 允许省略：`count_total` / `emotion_dist` 这类模块一个参数都没有，
     # 强制传 `{}` 只是让前端多写一次空对象。
-    params: dict[str, ScalarParam | list[ScalarParam]] = Field(default_factory=dict)
+    params: dict[str, ScalarParam | list[ScalarParam] | TimeCategory] = Field(default_factory=dict)
     analysis: AnalysisSpec | None = None
+    inputs: dict[str, str] = Field(default_factory=dict)
+    expected_cleaning: str | None = Field(None, max_length=48_000)
 
 
 def _append_metric(target: Path, req: MetricCreateRequest) -> list[str]:
@@ -420,6 +454,8 @@ def _append_metric(target: Path, req: MetricCreateRequest) -> list[str]:
             raise ValueError("通用聚合请用 analysis 提交统计定义，不能混用旧参数")
     elif req.analysis is not None:
         raise ValueError("只有通用聚合模块接受 analysis 定义")
+    if req.inputs and req.module not in {"result_projection", "rank_movement", "metric_formula"}:
+        raise ValueError("此新增指标表单不支持绑定上游")
     unknown = req.params.keys() - allowed
     if unknown:
         raise ValueError(f"含未声明参数：{', '.join(sorted(unknown))}")
@@ -439,26 +475,63 @@ def _append_metric(target: Path, req: MetricCreateRequest) -> list[str]:
                 shutil.copy2(path, original / path.name)
         cfg = read_profile(str(original))
         metrics = cfg["metrics"]["metrics"]
-        if any(m.get("id") == req.id for m in metrics):
+        existing = next((m for m in metrics if m.get("id")==req.id),None)
+        if req.expected_cleaning is not None and req.module!="source_cleaning":
+            raise ValueError("这个入口只支持编辑本地清洗规则")
+        if existing is not None and req.expected_cleaning is None:
             raise HTTPException(409, f"指标 id 已存在：{req.id}")
         try:
             pool = selected_fields(cfg["data"])
         except ValueError:
             pool = []
+        params = dict(req.params)
         for key, value in req.params.items():
+            category = req.module == "date_histogram_nested" and key == "sub_agg"
+            if isinstance(value, TimeCategory):
+                if not category:
+                    raise ValueError("仅时间嵌套统计的 sub_agg 支持分类对象")
+                if value.field not in pool:
+                    raise ValueError("sub_agg.field 必须来自当前字段池")
+                params[key] = value.model_dump()
+            elif category:
+                raise ValueError("sub_agg 请使用包含 type、field、size 的分类对象")
             if pool and key.endswith("field"):
                 if any(v not in pool for v in (value if isinstance(value, list) else [value])):
                     raise ValueError(f"{key} 必须来自当前字段池")
         if local(cfg["data"]):
-            local_support(req.module, None, metric_module(req.module))
-        params = req.params
+            local_support(req.module, req.inputs, metric_module(req.module))
         if req.analysis is not None:
-            bind(req.analysis, {"data_profile": cfg["data"]})
+            try:
+                bind(req.analysis, {"data_profile": cfg["data"]})
+            except ValueError as exc:
+                raise ValueError(f"指标 {req.id}：{exc}") from exc
             params = req.analysis.model_dump(exclude_none=True)
-        metrics.append({"id": req.id, "module": req.module, **params})
+        definition = {"id": req.id, "module": req.module, **params}
+        if req.module in {"result_projection", "rank_movement", "metric_formula"}:
+            from terminator.analysis.metrics.result_contract import validate_links
+
+            definition["inputs"] = req.inputs
+            validate_links([definition], {m["id"]: m for m in metrics})
+            plan = modules.preview_plan(target.name, definition, profiles_dir=target.parent, profile_config=cfg)
+            plan.require_complete()
+            if plan.llm_ids:
+                raise ValueError("此组合入口仅支持可直接核对的非模型结果")
+        if req.module in {"row_formula", "case_calculation"}:
+            from terminator.analysis.metrics.standalone.formulas import prepare
+
+            prepare(req.module,params,{"data_profile":cfg["data"]})
+        if req.module=="source_cleaning":
+            from terminator.api.cleaning_edit import prepare_cleaning_change
+            if not local(cfg["data"]):
+                raise ValueError("清洗规则只支持本地 DuckDB 方案")
+            prepare_cleaning_change(existing,metrics,cfg.get("render") or {},definition,req.expected_cleaning)
+        if existing is None:
+            metrics.append(definition)
+        else:
+            metrics[metrics.index(existing)]=definition
         source = _find_config_file(original, "metrics")
         if source is None:
-            raise ValueError("这个 profile 没有 metrics 配置，无法新增指标")
+            raise ValueError("这个方案没有指标配置，无法新增指标")
         shutil.copy2(source, stage / source.name)
         written = profiles_io.write_profile(stage, {"metrics": cfg["metrics"]})
         staged = stage / source.name
@@ -656,15 +729,16 @@ class ChatReceiptAccepted(BaseModel):
 class ChatQueue(BaseModel):
     conversationId: str = Field(min_length=1, max_length=120)
     controlId: str = Field(pattern=r"^[a-f0-9]{32}$")
-    action: Literal["steer", "followUp", "clear"]
+    action: Literal["steer", "followUp", "clear", "stop"]
     text: str = Field(default="", max_length=4000)
 
 
 class ChatRequest(BaseModel):
-    """同一对话复用 conversationId。切换用户或档案时更换标识，按需提供编辑上下文。"""
+    """同一对话复用 conversationId。切换用户或方案时更换标识，按需提供编辑上下文。"""
 
     conversationId: str = Field(..., description="对话 id，同一段对话用同一个")
-    text: str = Field(..., description="用户这一句")
+    text: str = Field(..., description="用户这一句；手动压缩时为空")
+    maintenance: Literal["compact"] | None = None
     profile: str | None = Field(None, description="当前 profile")
     context: dict[str, Any] | None = Field(
         None, description="编辑器上下文（当前小节、选中的块等）"
@@ -683,7 +757,10 @@ def _chat_service_error(resp: httpx.Response) -> str:
 
 
 def _chat_payload(req: ChatRequest) -> tuple[dict[str, Any], model_service.ModelTurn]:
-    if not req.text.strip():
+    compact_only = req.maintenance == "compact"
+    if compact_only and req.text.strip():
+        raise HTTPException(400, "压缩不发送新消息，请清空请求正文")
+    if not req.text.strip() and not compact_only:
         raise HTTPException(400, "text 不能为空")
     if not req.conversationId.strip():
         raise HTTPException(400, "conversationId 必填")
@@ -696,6 +773,16 @@ def _chat_payload(req: ChatRequest) -> tuple[dict[str, Any], model_service.Model
         history = []
     live = runtime_settings.get_settings()
     model_turn = model_service.ModelTurn(live)
+    if compact_only:
+        control_id = (req.context or {}).get("controlId")
+        if not isinstance(control_id, str) or not re.fullmatch(r"[a-f0-9]{32}", control_id):
+            raise HTTPException(400, "缺少本轮压缩操作标识")
+        return {
+            "conversationId": req.conversationId, "text": "", "maintenance": "compact",
+            "history": history, "profile": req.profile, "context": {"controlId": control_id},
+            **model_turn.selection(),
+        }, model_turn
+
     resolved_context, trial_receipt = trial_context.resolve_with_receipt(
         req.profile, req.conversationId, req.context, PROFILES_DIR, live
     )
@@ -885,6 +972,7 @@ class ReportPreviewResponse(BaseModel):
     mock_reason: str | None = None
     dataset: responses.DatasetState | None = None
     sourceRevision: str | None = None
+    previewReused: bool = False
     title: str = ""
     outputs: dict[str, Any] = Field(default_factory=dict)
     theme: ThemeSpec | None = None
@@ -920,6 +1008,7 @@ class ModuleSchemaModel(BaseModel):
     params: list[ModuleParam]
     output_fields: list[str]
     execution: Literal["portable", "derived", "elasticsearch"] = "elasticsearch"
+    result_schema: dict[str, Any] = Field(default_factory=dict)
     output_shape: str
     requires_llm: bool
     upstream_inputs: list[str]
@@ -945,7 +1034,7 @@ class ProfilesResponse(BaseModel):
 
 
 class HealthResponse(BaseModel):
-    """服务版本、项目根目录与档案目录状态。数据源和模型连接需单独检查。"""
+    """服务版本、项目根目录与方案目录状态。数据源和模型连接需单独检查。"""
 
     ok: bool
     version: str
@@ -992,6 +1081,9 @@ class HistoryEntryModel(BaseModel):
     formats: list[str]
     file_counts: dict[str, int]
     has_manifest: bool
+    report_month: str | None = None
+    next_month: str | None = None
+    continuation_file: str | None = None
 
 
 class ReportHistoryResponse(BaseModel):
@@ -1038,7 +1130,7 @@ class HistoryImportRequest(BaseModel):
 
 
 class HistoryAdoptRequest(BaseModel):
-    """为尚无归属的历史报告指定档案和可选标题。"""
+    """为尚无归属的历史报告指定方案和可选标题。"""
 
     profile: str
     title: str = ""
@@ -1047,6 +1139,7 @@ class HistoryAdoptRequest(BaseModel):
 class MetricPreviewResponse(BaseModel):
     """单指标试跑结果。先检查 requiresLLM 和 scope，确认后再允许推理。回退数据和错误提示不能作为真实统计结果。"""
 
+    result_schema: dict[str, Any] | None = None
     requiresLLM: bool | None = None
     module: str | None = None
     reason: str | None = None
@@ -1093,6 +1186,7 @@ class SettingsEffectiveModel(BaseModel):
     LLM_AUTH_TYPE: str | None = None
     LLM_REASONING_EFFORT: str | None = None
     LLM_TIMEOUT_SECONDS: float | None = None
+    LLM_CONTEXT_WINDOW: int | None = None
     LLM_API_KEY: str | None = None
     # #65：ES 的实际生效值（地址 / 默认索引 / 是否校验证书）
     ES_URL: str | None = None
@@ -1210,7 +1304,17 @@ def create_app() -> FastAPI:
         description="Profile 驱动的报告生成引擎的 HTTP 薄壳",
         version=__version__,
     )
+    from terminator.api.report_reading import review_router
+
     app.include_router(model_service.router)
+    app.include_router(recovery_router(PROFILES_DIR, REPO_ROOT / "data" / "editor-recovery.sqlite3", _operation_version))
+    from terminator.api.batch_delivery import batch_router
+    app.include_router(batch_router(PROFILES_DIR, REPO_ROOT / "batch-delivery"))
+    app.include_router(review_router(
+        REPO_ROOT / "data" / "report_reviews", PROFILES_DIR,
+        lambda plan, name: _new_profile_parts(ProfileCreateRequest.model_validate(plan), name),
+        outputs_root=REPO_ROOT / "outputs",
+    ))
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:3000"],
@@ -1238,7 +1342,7 @@ def create_app() -> FastAPI:
                     guarded = [j["profile"] for j in _jobs.values() if j.get("operationId")
                                and j["status"] in ("queued", "running")]
                 if guarded and (path == "/api/settings" or path.split("/")[3] in guarded):
-                    return JSONResponse({"detail": "报告正在生成，请完成后再修改档案或设置"}, status_code=409)
+                    return JSONResponse({"detail": "报告正在生成，请完成后再修改方案或设置"}, status_code=409)
             return await call_next(request)
 
     app.add_middleware(RequestLogMiddleware)
@@ -1297,7 +1401,7 @@ def create_app() -> FastAPI:
                 raise HTTPException(404, f"来源 profile 不存在: {source}")
 
         if source and {"metrics", "chapters", "sections", "fields", "engine", "analysis"} & req.model_fields_set:
-            raise HTTPException(400, "复制档案时不能同时提交新设计")
+            raise HTTPException(400, "复制方案时不能同时提交新设计")
         if source and req.group_field is not None:
             raise HTTPException(400, "复制 Profile 时不能指定分组字段")
         try:
@@ -1346,7 +1450,7 @@ def create_app() -> FastAPI:
 
     @app.post("/api/profiles/plan-check", response_model=responses.ProfilePlanCheck)
     def check_profile_plan(req: dict[str, Any]) -> dict[str, Any]:
-        """校验新档案的名称、字段、指标依赖、章节与内容块引用。返回方案和 findings，不创建目录或保留名称。"""
+        """校验新方案的名称、字段、指标依赖、章节与内容块引用。返回方案和 findings，不创建目录或保留名称。"""
         from terminator.api.profile_plan import validate_profile_plan
 
         return validate_profile_plan(req, PROFILES_DIR)
@@ -1354,15 +1458,16 @@ def create_app() -> FastAPI:
     # ---------- 读表头 ----------
 
     @app.post("/api/data/inspect", response_model=responses.InspectResult)
-    async def inspect_data(file: UploadFile = File(...)) -> dict[str, Any]:
+    def inspect_data(file: UploadFile = File(...)) -> dict[str, Any]:
         name = (file.filename or "").lower()
         if not name.endswith((".xlsx", ".xlsm", ".xls", ".csv")):
             raise HTTPException(400, "请选择 Excel 或 UTF-8 CSV 文件")
         limit = 20 * 1024 * 1024
-        raw = await file.read(limit + 1)
-        if not raw:
+        size = file.file.seek(0, io.SEEK_END)
+        file.file.seek(0)
+        if not size:
             raise HTTPException(400, "文件是空的")
-        if len(raw) > limit:
+        if size > limit:
             raise HTTPException(400, "文件超过 20MB，请先在本地裁剪")
 
         import datetime as dt
@@ -1372,15 +1477,18 @@ def create_app() -> FastAPI:
         sheet_names = []
         try:
             if name.endswith(".csv"):
-                with io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8-sig", newline="") as stream:
+                stream = io.TextIOWrapper(file.file, encoding="utf-8-sig", newline="")
+                try:
                     reader = csv.reader(stream, strict=True)
                     headers = next(reader, [])
                     rows = list(islice(reader, 20))
+                finally:
+                    stream.detach()
                 if any(len(row) != len(headers) for row in rows if row):
                     raise ValueError("样例行的列数与表头不一致")
                 rows = [row or [""] * len(headers) for row in rows]
             else:
-                with pd.ExcelFile(io.BytesIO(raw)) as book:
+                with pd.ExcelFile(file.file) as book:
                     sheet_names = list(book.sheet_names)
                     frame = book.parse(0, header=None, nrows=21, dtype=object, keep_default_na=False)
                 records = frame.itertuples(index=False, name=None)
@@ -1427,6 +1535,62 @@ def create_app() -> FastAPI:
             "fields": fields,
         }
 
+    def linked_profile(name: str):
+        target = PROFILES_DIR.resolve() / name
+        if not target.is_dir() or target.resolve() != target or target.parent != PROFILES_DIR.resolve():
+            raise HTTPException(404, "未找到这个方案")
+        data = read_profile(str(target)).get("data") or {}
+        if not local(data):
+            raise HTTPException(400, "辅助字典只可在本地 DuckDB 方案中使用")
+        return target, data
+
+    @app.get("/api/profiles/{name}/linked-sources")
+    def linked_sources(name: str) -> dict[str, Any]:
+        from terminator.data.link_sources import inventories
+
+        try:
+            target, data = linked_profile(name)
+            return inventories(target, data)
+        except (ValueError, ProfileError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    def dictionary_csv(file: UploadFile):
+        from terminator.data.link_sources import MAX_BYTES
+
+        if not (file.filename or "").lower().endswith(".csv"):
+            raise HTTPException(400, "请选择 CSV；编号会按原文本读取")
+        raw = file.file.read(MAX_BYTES + 1)
+        if len(raw) > MAX_BYTES:
+            raise HTTPException(400, "辅助字典文件不能超过 12 MiB")
+        return raw
+
+    @app.post("/api/profiles/{name}/linked-sources/audit-file")
+    def audit_link_file(name: str, file: UploadFile = File(...), candidate: str = Form(...)) -> dict[str, Any]:
+        from terminator.data.link_sources import csv_rows, key_audit, keys
+
+        try:
+            linked_profile(name)
+            fields = keys(candidate)
+            headers, rows = csv_rows(dictionary_csv(file))
+            if not set(fields) <= set(headers):
+                raise ValueError("文件缺候选键字段：" + "、".join(sorted(set(fields)-set(headers))))
+            stats, samples, note = key_audit(enumerate(rows, 2), fields, "本次所选原始 CSV（未导入）")
+            return {"summary": stats, "samples": samples, "note": note}
+        except (ValueError, ProfileError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.post("/api/profiles/{name}/linked-sources/auxiliary")
+    def write_auxiliary(name: str, file: UploadFile = File(...), expected_version: int = Form(...)) -> dict[str, Any]:
+        from terminator.data.link_sources import inventories, publish_auxiliary
+
+        try:
+            target, data = linked_profile(name)
+            publish_auxiliary(target, data, dictionary_csv(file), expected_version)
+            preview_cache.clear(target)
+            return inventories(target, data)
+        except (ValueError, ProfileError) as exc:
+            raise HTTPException(409 if "版本" in str(exc) and "变更" in str(exc) else 400, str(exc)) from exc
+
     @app.post("/api/profiles/{name}/import/headers")
     def read_import_headers(name: str, file: UploadFile = File(...)) -> dict[str, Any]:
         """预检 Excel / CSV（100 MiB）或按列名合并的 ZIP（256 MiB），返回映射、缺列及跳过清单。"""
@@ -1459,11 +1623,8 @@ def create_app() -> FastAPI:
                 if not archive:
                     file.file.seek(0)
                     suffix = ".csv" if lowered.endswith(".csv") else ".xlsx"
-                    with TemporaryDirectory(prefix="dat_rows_") as tmp:
-                        staged = Path(tmp) / ("input" + suffix)
-                        with staged.open("wb") as output:
-                            shutil.copyfileobj(file.file, output)
-                        rows = len(read_sheet(staged, sheet_name=data.get("sheet_name") or 0, usecols=[0], engine=_engine()))
+                    rows = len(read_sheet(file.file, suffix=suffix, sheet_name=data.get("sheet_name") or 0,
+                                          usecols=[0], engine=_engine()))
                 else:
                     rows = archive.summary["rows"]
                 local_info = {"dataset": source_info(target, data), "rowCount": rows}
@@ -1496,7 +1657,7 @@ def create_app() -> FastAPI:
 
     @app.post("/api/profiles/{name}/field-aliases")
     async def save_field_aliases(name: str, body: dict[str, Any]) -> dict[str, Any]:
-        """将 aliases 中的来源表头映射到内部字段名，按 remove 列表删除旧表头。只更新档案的 field_aliases。单次导入的临时映射不会自动保存。"""
+        """将 aliases 中的来源表头映射到内部字段名，按 remove 列表删除旧表头。只更新方案的 field_aliases。单次导入的临时映射不会自动保存。"""
         target = PROFILES_DIR / name
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {name}")
@@ -1557,7 +1718,7 @@ def create_app() -> FastAPI:
         try:
             write_profile(target, {"data": data})
         except ValueError as exc:
-            raise HTTPException(400, f"写档案失败：{exc}") from exc
+            raise HTTPException(400, f"写方案失败：{exc}") from exc
 
         return {"ok": True, "changed": changed, "fieldAliases": merged}
 
@@ -1582,6 +1743,8 @@ def create_app() -> FastAPI:
                     Path(tmp), recreate_index=recreate, profile_path=str(target), overrides=overrides,
                     **({"expected_version": expected} if is_local else {}),
                 )
+                if not is_local and result.get("success"):
+                    preview_cache.mark_es_import(result["index"])
                 clear_profile_caches()
             except (ValueError, ProfileError) as exc:
                 raise HTTPException(400, f"导入失败：{exc}") from exc
@@ -1593,8 +1756,6 @@ def create_app() -> FastAPI:
 
         recognized: list[str] = []
         if result["success"]:
-            if not is_local:
-                preview_cache.mark_es_import(result["index"])
             try:
                 recognized = _backfill_field_pool(target, archive.headers, mapping or {}, archive.samples)
             except Exception:
@@ -1706,14 +1867,15 @@ def create_app() -> FastAPI:
         # #53：空白档案导完数据后字段池别还是空的 —— 按这次的表头把字段补上。
         # 回填失败不影响已经写进索引的数据，只在返回里少一个字段。
         fields_recognized: list[str] = []
-        try:
-            file.file.seek(0)
-            headers_for_pool, sample_rows, _, _ = _read_header_and_rows(file.file, lowered)
-            fields_recognized = _backfill_field_pool(
-                target, headers_for_pool, applied_mapping or {}, sample_rows
-            )
-        except Exception:  # noqa: BLE001 — 辅助步骤，不推翻已完成的导入
-            logger.warning("回填字段池失败: %s", name, exc_info=True)
+        if not cfg["data"].get("field_types"):
+            try:
+                file.file.seek(0)
+                headers_for_pool, sample_rows, _, _ = _read_header_and_rows(file.file, lowered)
+                fields_recognized = _backfill_field_pool(
+                    target, headers_for_pool, applied_mapping or {}, sample_rows
+                )
+            except Exception:
+                logger.warning("回填字段池失败: %s", name, exc_info=True)
 
         return {
             "ok": True,
@@ -1730,7 +1892,7 @@ def create_app() -> FastAPI:
 
     @app.get("/api/profiles/{name}/template")
     def download_template(name: str) -> StreamingResponse:
-        """按档案字段导出空白 Excel 模板。首张工作表使用来源表头，缺少别名时使用字段名。说明和示例不占用数据行。"""
+        """按方案字段导出空白 Excel 模板。首张工作表使用来源表头，缺少别名时使用字段名。说明和示例不占用数据行。"""
         target = PROFILES_DIR / name
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {name}")
@@ -1770,8 +1932,8 @@ def create_app() -> FastAPI:
                 "content": {"application/x-ndjson": {"schema": {"type": "string", "format": "binary"}}},
                 "headers": {"X-Backup-Records": {"schema": {"type": "integer", "minimum": 0}}},
             },
-            400: {"description": "档案配置无效"},
-            404: {"description": "档案或索引不存在"},
+            400: {"description": "方案配置无效"},
+            404: {"description": "方案或索引不存在"},
             503: {"description": "无法完整导出备份"},
         },
     )
@@ -1791,7 +1953,7 @@ def create_app() -> FastAPI:
             raise HTTPException(400, "当前方案有行级筛选，不能导出完整索引")
         index = str((cfg.get("data") or {}).get("es_index") or settings.es_index or "").strip()
         if not index:
-            raise HTTPException(400, "这个档案没有配置索引名（data.es_index），不知道要备份哪个索引")
+            raise HTTPException(400, "这个方案没有配置索引名（data.es_index），不知道要备份哪个索引")
         if not modules.es_reachable(cfg):
             raise HTTPException(503, "Elasticsearch 连不上，无法导出备份。先确认数据源可用再试。")
         return export_index(name, index, settings)
@@ -1800,7 +1962,7 @@ def create_app() -> FastAPI:
 
     @app.get("/api/profiles/{name}/ledgers", response_model=responses.LedgersResult)
     def get_ledgers(name: str) -> dict[str, Any]:
-        """读取档案的台账配置及工作表定义，不执行指标或生成文件。"""
+        """读取方案的台账配置及工作表定义，不执行指标或生成文件。"""
         target = PROFILES_DIR / name
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {name}")
@@ -1990,10 +2152,12 @@ def create_app() -> FastAPI:
 
     @app.put("/api/profiles/{name}/fields", response_model=responses.FieldsSaved)
     def put_profile_fields(name: str, body: dict[str, Any]) -> dict[str, Any]:
-        """更新档案字段定义并回读，保留其他配置。若写入前档案已被其他操作修改，返回 409。"""
+        """更新方案字段定义并回读，保留其他配置。若写入前方案已被其他操作修改，返回 409。"""
         target = PROFILES_DIR / name
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {name}")
+        if body.get("expectedRevision") is not None and body["expectedRevision"] != _operation_version(target):
+            raise HTTPException(409, "正式版本已变化，重新打开报告核对草稿")
         with _jobs_lock:
             if any(job["profile"] == name and job["status"] in ("queued", "running") for job in _jobs.values()):
                 raise HTTPException(409, "报告正在运行，暂不能更改字段定义")
@@ -2022,7 +2186,7 @@ def create_app() -> FastAPI:
 
     @app.put("/api/profiles/{name}/title", response_model=responses.ProfileRenamed)
     def put_profile_title(name: str, body: dict[str, Any]) -> dict[str, Any]:
-        """仅修改报告标题，保留档案标识、章节和输出配置。标题不能为空、超过 50 个字符或包含路径分隔符及控制字符。"""
+        """仅修改报告标题，保留方案标识、章节和输出配置。标题不能为空、超过 50 个字符或包含路径分隔符及控制字符。"""
         target = PROFILES_DIR / name
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {name}")
@@ -2078,6 +2242,8 @@ def create_app() -> FastAPI:
         target = PROFILES_DIR / name
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {name}")
+        if body.get("expectedRevision") is not None and body["expectedRevision"] != _operation_version(target):
+            raise HTTPException(409, "正式版本已变化，重新打开报告核对草稿")
         try:
             validate_binding(body, read_profile(str(target))["data"])
             written = profiles_io.write_profile(target, body)
@@ -2087,7 +2253,8 @@ def create_app() -> FastAPI:
         # 必须清掉全部 profile 缓存 —— 只清 load_profile 的话，
         # load_report_spec 仍会返回改写前的章节，页面存完再看还是旧的（已复现）。
         try:
-            clear_profile_caches()
+            keep_results = all(Path(filename).stem in {"report", "render"} for filename in written)
+            clear_profile_caches(keep_preview_results=keep_results)
             reloaded = load_profile(str(target))
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(500, f"写回后无法重新加载: {exc}") from exc
@@ -2133,7 +2300,8 @@ def create_app() -> FastAPI:
         trial_id = trial_context.record(
             req.profile, req.trialFor, plan, result, coverage, live,
         ) if req.trialFor else None
-        return {"mock": False, "data": result, "trialId": trial_id}
+        return {"mock": False, "data": result, "trialId": trial_id,
+                "result_schema": modules.describe(module_name, metric, result)}
 
     @app.post("/api/profiles/{name}/ledgers/dry-run", response_model=responses.LedgerPreview)
     def dry_run_ledgers(name: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -2273,6 +2441,8 @@ def create_app() -> FastAPI:
     @app.post("/api/chat", response_model=responses.ChatResponse)
     def chat_completion(request: Request, req: ChatRequest) -> dict[str, Any]:
         """使用 conversationId 关联会话，返回完整回复、工具列表和模型信息。需要逐步接收提案时使用 /api/chat/stream。"""
+        if req.maintenance is not None:
+            raise HTTPException(400, "手动压缩仅通过流式对话入口执行")
         payload, model_turn = _chat_payload(req)
         trial_receipt = payload.pop("trialReceipt", None)
         trace = _request_trace(request)
@@ -2363,13 +2533,14 @@ def create_app() -> FastAPI:
         upstream = f"{_pi_sidecar_url()}/chat/stream"
         trace_headers = {"X-Request-ID": trace.request_id, "X-DAT-Turn-ID": turn}
         scope = req.profile or ""
-        try:
-            label = (req.context or {}).get("referenceLabel")
-            chat_store.append_user(req.conversationId, req.text, scope=scope, turn=turn,
-                                   referenceLabel=label[:240] if isinstance(label, str) else None,
-                                   sensitive=bool((req.context or {}).get("trialId")))
-        except OSError:
-            logger.warning("chat history unavailable turn=%s", turn)
+        if req.maintenance is None:
+            try:
+                label = (req.context or {}).get("referenceLabel")
+                chat_store.append_user(req.conversationId, req.text, scope=scope, turn=turn,
+                                       referenceLabel=label[:240] if isinstance(label, str) else None,
+                                       sensitive=bool((req.context or {}).get("trialId")))
+            except OSError:
+                logger.warning("chat history unavailable turn=%s", turn)
 
         async def relay():
             with model_turn.authorize(payload):
@@ -2411,19 +2582,25 @@ def create_app() -> FastAPI:
                                     evt = json.loads(line)
                                 except (ValueError, TypeError):
                                     evt = None
-                                if isinstance(evt, dict) and evt.get("error") and model_turn.error:
+                                if (isinstance(evt, dict) and evt.get("error") and model_turn.error
+                                        and evt.get("maintenance") != "compact"):
                                     evt["error"] = model_turn.error
                                     line = json.dumps(evt, ensure_ascii=False)
+                                if isinstance(evt, dict) and evt.get("userStopped") is True:
+                                    trace.mark_cancelled("user_stop")
+                                    yield line + "\n"
+                                    return
                                 if isinstance(evt, dict) and evt.get("done"):
                                     if trial_receipt is not None:
                                         evt["trialReceipt"] = trial_receipt
                                         line = json.dumps(evt, ensure_ascii=False)
-                                    try:
-                                        chat_store.record_reply(
-                                            req.conversationId, evt, scope=scope, turn=turn, trial_receipt=trial_receipt,
-                                        )
-                                    except OSError:
-                                        logger.warning("chat history unavailable turn=%s", turn)
+                                    if req.maintenance is None:
+                                        try:
+                                            chat_store.record_reply(
+                                                req.conversationId, evt, scope=scope, turn=turn, trial_receipt=trial_receipt,
+                                            )
+                                        except OSError:
+                                            logger.warning("chat history unavailable turn=%s", turn)
                                 yield line + "\n"
                         return
                 except asyncio.CancelledError:
@@ -2500,32 +2677,40 @@ def create_app() -> FastAPI:
 
     # ---------- 报告预览（前端画真表格用） ----------
 
+    details = TableDetails(_operation_version)
+
+    @app.post("/api/reports/table-details")
+    def table_details(req: DetailRequest, response: Response) -> dict[str, Any]:
+        response.headers["Cache-Control"] = "no-store"
+        return details.fetch(req)
+
     @app.get("/api/reports/preview", response_model=ReportPreviewResponse)
     def report_preview(
         profile: str = "mock_library",
         mock: bool = False,
         refresh: bool = False,
         structure: bool = False,
+        reuse: bool = False,
     ) -> dict[str, Any]:
         """返回报告结构和预览块。
 
         structure=true 只读配置，不执行指标。可提供版式示意的块带 sample=true，
         其余未计算的块 data 为空。mock=true 优先，整份响应使用示例数据。
-        默认模式返回指标结果或带 mock 标记的回退数据。
+        默认模式返回指标结果或带 mock 标记的回退数据。reuse=true 只允许复用
+        验证过且仍匹配分析输入的真实数据，绝不启动计算。
         """
         request_mock_flag = mock
         structure_only = structure and not mock
         target = PROFILES_DIR / profile
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {profile}")
-        fingerprint = preview_cache.config_fingerprint(target)
         try:
             cfg = load_profile(str(target))
         except ProfileError as exc:
             raise HTTPException(400, str(exc)) from exc
 
         strict = requires_real(cfg)
-        source_revision = _preview_version(target, cfg["data"]) if strict else None
+        source_revision, analysis_revision = _preview_versions(target, cfg["data"])
         is_local = local(cfg["data"])
         info = source_info(target, cfg["data"]) if is_local else None
         snap = None
@@ -2537,71 +2722,70 @@ def create_app() -> FastAPI:
                     raise HTTPException(400, str(exc)) from exc
                 if info["version"] != snap.version:
                     raise HTTPException(409, "本地数据正在更新，请重新取数")
-        if strict:
-            fingerprint = operations.digest([fingerprint, source_revision])
         spec = load_report_spec(str(target))
         render = cfg.get("render") or {}
         templates = render.get("content_templates") or {}
         section_cfg = templates.get("sections") or {}
 
-        # 先查缓存：同一份 YAML 连读 N 次只该跑一次分析。
-        #
-        # 键里带配置指纹（五个 part 文件的 mtime+size），所以改完 YAML
-        # 下一次请求必然 miss —— 不会出现「存完再看还是旧的」那种事。
-        # `?mock=true` 不进缓存，见 preview_cache 里的说明。
-        if refresh and not request_mock_flag and not structure_only:
-            preview_cache.clear(target)
-        cached, cached_is_fallback = (None, False) if refresh or structure_only else preview_cache.get_cached(
-            target, bool(request_mock_flag), fingerprint=fingerprint
-        )
-        is_mock = True
-        force_mock = request_mock_flag
-        mock_reason: str | None = None
+        def cached_result():
+            return preview_cache.get_cached(target, fingerprint=analysis_revision)
 
+        def reuse_cached(results: dict[str, Any], fallback: bool):
+            reason = "上次真实分析失败，这份是缓存下来的示例数据（一分钟内有效）" if fallback else None
+            return results, fallback, reason
+
+        preview_reused = False
         if structure_only:
-            metric_results = {}
-            is_mock = False
-        elif cached is not None:
-            metric_results = cached
-            is_mock = cached_is_fallback
-            if is_mock:
-                # 命中失败兜底时原因没存进缓存（缓存的是指标结果，不是失败原因），
-                # 这里给一句不撒谎的话：至少能说清「这一屏不是真的」。
-                mock_reason = "上次真实分析失败，这份是缓存下来的示例数据（一分钟内有效）"
+            # A saved layout may reuse a matching successful result, but cannot start a query.
+            cached, fallback = cached_result() if reuse else (None, False)
+            preview_reused = cached is not None and not fallback
+            metric_results = cached if preview_reused else (
+                {} if strict else mock_data.profile_metrics(cfg, profile_name=profile))
+            is_mock, mock_reason = False, None
+        elif request_mock_flag:
+            metric_results = mock_data.profile_metrics(cfg, profile_name=profile)
+            is_mock, mock_reason = True, "请求显式要求 mock（?mock=true）"
         else:
-            # 探测一次就够，别在同一个请求里握两次手
-            ready = not force_mock and (is_local or modules.es_reachable(cfg))
-            if not ready and strict and not force_mock:
-                raise HTTPException(503, "Elasticsearch 无法连接，未执行真实分析")
-            if ready:
-                try:
-                    # preview 跳过调模型的指标：它们同步等回话，两个就吃掉 50 秒，
-                    # 而用户这一屏只是想看配置对不对。正式报告不传，必须跑全。
-                    metric_results = modules.analyze_profile(str(target), skip_llm=True, **({"snapshot": snap} if snap else {}))
-                    is_mock = False
-                    preview_cache.put(target, metric_results, fingerprint=fingerprint)
-                except Exception as exc:  # noqa: BLE001
-                    if strict:
-                        raise HTTPException(400, f"真实分析失败：{_describe_failure(exc)}") from exc
-                    metric_results = mock_data.profile_metrics(cfg)
-                    mock_reason = _describe_failure(exc)
-                    logger.warning(
-                        "reports/preview profile=%s 真实分析失败，已降级为 mock：%s",
-                        profile,
-                        mock_reason,
-                    )
-                    # 失败也缓存，但只活一分钟 —— 一次页面加载会连打四次预览。
-                    preview_cache.put(target, metric_results, fallback=True, fingerprint=fingerprint)
+            cached, fallback = (None, False) if refresh else cached_result()
+            if cached is not None:
+                metric_results, is_mock, mock_reason = reuse_cached(cached, fallback)
             else:
-                metric_results = mock_data.profile_metrics(cfg)
-                mock_reason = (
-                    "请求显式要求 mock（?mock=true）"
-                    if force_mock
-                    else "Elasticsearch 连不上，无法取真实数据"
-                )
-                if not force_mock:
-                    # ES 连不上：同样是暂时状态，短缓存避免每个请求都去等握手超时
-                    preview_cache.put(target, metric_results, fallback=True, fingerprint=fingerprint)
+                with preview_cache.computation_slot(target) as acquired:
+                    if not acquired:
+                        # Only say this authorized profile is busy; never expose another request or result.
+                        raise HTTPException(409, {"code": "preview_in_progress", "message": "本方案已有取数请求，请稍后重试"})
+                    if refresh:
+                        preview_cache.clear(target)
+                    else:
+                        # A competing preview may have finished between the first lookup and the claim.
+                        cached, fallback = cached_result()
+                    if cached is not None:
+                        metric_results, is_mock, mock_reason = reuse_cached(cached, fallback)
+                    elif not (is_local or modules.es_reachable(cfg)):
+                        if strict:
+                            raise HTTPException(503, "Elasticsearch 无法连接，未执行真实分析")
+                        metric_results = mock_data.profile_metrics(cfg, profile_name=profile)
+                        is_mock, mock_reason = True, "Elasticsearch 连不上，无法取真实数据"
+                        preview_cache.put(target, metric_results, fallback=True, fingerprint=analysis_revision)
+                    else:
+                        try:
+                            # Keep preview distinct from a formal run: no model analysis.
+                            metric_results = modules.analyze_profile(str(target), skip_llm=True, **({"snapshot": snap} if snap else {}))
+                            is_mock, mock_reason = False, None
+                        except Exception as exc:  # noqa: BLE001
+                            if strict:
+                                raise HTTPException(400, f"真实分析失败：{_describe_failure(exc)}") from exc
+                            metric_results = mock_data.profile_metrics(cfg, profile_name=profile)
+                            is_mock, mock_reason = True, _describe_failure(exc)
+                            logger.warning(
+                                "reports/preview profile=%s 真实分析失败，已降级为 mock：%s",
+                                profile, mock_reason,
+                            )
+                            preview_cache.put(target, metric_results, fallback=True, fingerprint=analysis_revision)
+                        else:
+                            if (source_revision, analysis_revision) != _preview_versions(target, cfg["data"]):
+                                raise HTTPException(409, "数据或配置已更新，请重新取数")
+                            preview_cache.put(target, metric_results, fingerprint=analysis_revision)
 
         def build_block_entry(block: dict[str, Any]) -> dict[str, Any]:
             btype = str(block.get("type", "table"))
@@ -2622,17 +2806,20 @@ def create_app() -> FastAPI:
                 return entry
             data = metric_results.get(metric_id) if metric_id else None
             if is_mock and data is None and metric_id:
-                data = mock_data.metric_by_id(metric_id)
-            is_sample = False
-            if structure_only and data is None and metric_id and not strict:
-                data = mock_data.metric_by_id(metric_id)
-                is_sample = data is not None
+                data = mock_data.metric_by_id(metric_id,profile_name=profile)
+            if structure_only and not preview_reused and data is None and metric_id and not strict:
+                data = mock_data.metric_by_id(metric_id,profile_name=profile)
+            is_sample = structure_only and not preview_reused and data is not None
             entry = {
                 "type": btype,
                 "metric": metric_id,
                 "config": {k: v for k, v in block.items() if k not in ("metric",)},
                 "data": data,
             }
+            if btype == "table" and is_local and not is_mock and (not structure_only or preview_reused) and isinstance(data, dict):
+                option = details.describe(target, cfg, block, data, source_revision)
+                if option:
+                    entry["data"] = {**data, "_tableDetail": option}
             if is_sample:
                 entry["sample"] = True
             return entry
@@ -2665,13 +2852,14 @@ def create_app() -> FastAPI:
                 }
             )
 
-        if strict and source_revision != _preview_version(target, cfg["data"]):
+        if (source_revision, analysis_revision) != _preview_versions(target, cfg["data"]):
             raise HTTPException(409, "数据或配置已更新，请重新取数")
         return {
             "profile": profile,
             "mock": is_mock,
             "dataset": info,
             "sourceRevision": source_revision,
+            "previewReused": preview_reused,
             # 为什么是 mock —— 前端拿它显示提示，用户不必靠运气判断数据真假。
             # 真实分析成功时这里是 None，前端就没有任何理由弹提示。
             "mock_reason": None if not is_mock else mock_reason,
@@ -2703,7 +2891,7 @@ def create_app() -> FastAPI:
                 j["profile"] == req.profile and j["status"] in ("queued", "running")
                 and (operation or j.get("operationId")) for j in _jobs.values()
             ):
-                raise HTTPException(409, "该档案已有任务，请查看进度")
+                raise HTTPException(409, "该方案已有任务，请查看进度")
             _jobs[job_id] = {
                 "operationId": operation,
                 "id": job_id,
@@ -2738,7 +2926,7 @@ def create_app() -> FastAPI:
 
     @app.get("/api/reports/latest", response_model=ReportLatestResponse)
     def get_latest_report(profile: str) -> dict[str, Any]:
-        """查询当前进程中指定档案最近一次成功生成的报告及文件列表。未找到时返回 404。"""
+        """查询当前进程中指定方案最近一次成功生成的报告及文件列表。未找到时返回 404。"""
         with _jobs_lock:
             candidates = [
                 dict(job)
@@ -2765,7 +2953,7 @@ def create_app() -> FastAPI:
 
     @app.get("/api/reports/history", response_model=ReportHistoryResponse)
     def get_report_history(profile: str | None = None) -> dict[str, Any]:
-        """扫描磁盘上的历史报告，包含命令行生成的产物。可按档案筛选，不执行分析或修改文件。"""
+        """扫描磁盘上的历史报告，包含命令行生成的产物。可按方案筛选，不执行分析或修改文件。"""
         from terminator.report_history import scan_history
 
         return {"entries": scan_history(REPO_ROOT / "outputs", profile=profile)}
@@ -2869,17 +3057,19 @@ def create_app() -> FastAPI:
         stats = {}
         if includeStats:
             from statistics import median
+            from terminator.report_timing import measured_durations, useful_timing_range
 
             with _jobs_lock:
-                completed = sorted(
-                    (j["finishedAt"], j["finishedAt"] - j["startedAt"]) for j in _jobs.values()
-                    if j.get("profile") == name and j.get("status") == "done" and not j.get("mock")
-                    and j.get("finishedAt") and j.get("startedAt") and j["finishedAt"] >= j["startedAt"]
-                )[-5:]
+                live_jobs = [dict(j) for j in _jobs.values() if j.get("profile") == name and j.get("status") == "done"]
+            try:
+                completed = measured_durations(REPO_ROOT / "outputs", name, _report_timing_scope(target), live_jobs)
+            except (OSError, ValueError, RuntimeError):
+                completed = []
             stats = {
                 "matchedRows": matched,
-                "estimatedSeconds": max(1, round(median(t for _, t in completed))) if completed else None,
+                "estimatedSeconds": max(1, round(median(completed))) if completed else None,
                 "timingSamples": len(completed),
+                "timingRangeSeconds": useful_timing_range(completed),
             }
 
         return {
@@ -2944,7 +3134,7 @@ def create_app() -> FastAPI:
 
     @app.get("/api/reports/jobs")
     def list_jobs(profile: str, limit: int = 5) -> dict[str, Any]:
-        """按创建时间倒序列出指定档案在当前进程中的任务摘要。limit 默认为 5，限制在 1 至 20 之间。outputs 为产物数量。"""
+        """按创建时间倒序列出指定方案在当前进程中的任务摘要。limit 默认为 5，限制在 1 至 20 之间。outputs 为产物数量。"""
         if not profile.strip():
             raise HTTPException(400, "profile 不能为空")
         capped = max(1, min(int(limit), 20))
@@ -2976,6 +3166,7 @@ def create_app() -> FastAPI:
             raise HTTPException(404, "job 不存在")
         stale, stale_reason = _job_staleness(job)
         job.pop("configStamp", None)
+        job.pop("timing", None)
         return {**job, "stale": stale, "staleReason": stale_reason}
 
     @app.get(
@@ -3019,11 +3210,11 @@ def create_app() -> FastAPI:
         name = raw.strip()
         path = PROFILES_DIR / name
         if not name or name.startswith(".") or path.name != name or path.resolve().parent != PROFILES_DIR.resolve():
-            raise HTTPException(400, "请从档案列表选择归属")
+            raise HTTPException(400, "请从方案列表选择归属")
         try:
             read_profile(str(path))
         except (ProfileError, OSError, ValueError) as exc:
-            raise HTTPException(400, f"档案不存在或无法读取: {name}") from exc
+            raise HTTPException(400, f"方案不存在或无法读取: {name}") from exc
         return name
 
     @app.get("/api/reports/history/import-candidates", response_model=HistoryImportCandidatesResponse)
@@ -3175,6 +3366,7 @@ def create_app() -> FastAPI:
                 "LLM_AUTH_TYPE": live.llm_auth_type,
                 "LLM_REASONING_EFFORT": live.llm_reasoning_effort or "",
                 "LLM_TIMEOUT_SECONDS": live.llm_timeout_seconds,
+                "LLM_CONTEXT_WINDOW": live.llm_context_window,
                 "LLM_API_KEY": (
                     f"***（{len(live.llm_api_key)} 字符）" if live.llm_api_key else None
                 ),
@@ -3312,11 +3504,11 @@ def create_app() -> FastAPI:
     def prepare_action(spec: operations.Spec, file: UploadFile | None) -> Path:
         target = operations.target_for(PROFILES_DIR, spec.profile)
         if _operation_version(target) != spec.revision:
-            raise HTTPException(409, "档案或运行配置已变化，请重新读取后再确认")
+            raise HTTPException(409, "方案或运行配置已变化，请重新读取后再确认")
         with _jobs_lock:
             if any(j["profile"] == spec.profile and j["status"] in ("queued", "running")
                    for j in _jobs.values()):
-                raise HTTPException(409, "当前档案正在生成报告，请先核对任务进度")
+                raise HTTPException(409, "当前方案正在生成报告，请先核对任务进度")
         if isinstance(spec, operations.ImportRows):
             from terminator.api.header_map import apply
             try:
@@ -3379,7 +3571,7 @@ def _build_mock_report_data(profile_path: str):
     from terminator.analysis.normalize import normalize_aggregations
 
     cfg = load_profile(profile_path)
-    metric_results = mock_data.profile_metrics(cfg)
+    metric_results = mock_data.profile_metrics(cfg,profile_name=Path(profile_path).name)
     by_chapter = load_metric_requirements(profile_path).by_chapter
     return normalize_aggregations(metric_results, by_chapter)
 
@@ -3439,8 +3631,13 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
         logger.info("report job=%s stage=%s %s/%s %s", job_id, stage, done, total, message)
 
     try:
+        started = time.monotonic()
         with _jobs_lock:
             job.update(status="running", startedAt=time.time())
+        try:
+            timing_scope = _report_timing_scope(Path(profile_path), start, end, job.get("configStamp"))
+        except (OSError, ValueError, RuntimeError):
+            timing_scope = None
         progress("profile")
         log("加载 profile")
 
@@ -3480,7 +3677,16 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
 
         use_mock = bool(cfg and not requires_real(cfg) and not modules.es_reachable(cfg))
         pinned = None
+        pinned_aux = None
         if cfg and local(cfg["data"]):
+            from terminator.data.link_sources import auxiliary_current
+
+            pinned_aux = auxiliary_current(Path(profile_path), cfg["data"])
+            confirmed_aux = job.get("configStamp", {}).get("auxiliary")
+            if (confirmed_aux[3] if confirmed_aux else None) != (pinned_aux.path.name if pinned_aux else None):
+                raise ValueError("辅助字典版本与确认时不一致，请重新生成")
+            if pinned_aux:
+                log(f"辅助字典 · {pinned_aux.dataset} · v{pinned_aux.version} · {pinned_aux.rows} 行")
             pinned = dataset.current(Path(profile_path), cfg["data"])
             stamp = job.get("configStamp", {}).get("dataset")
             if stamp and stamp[3] != pinned.path.name:
@@ -3496,6 +3702,8 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
             agent = TerminatorAgent()
             if pinned:
                 agent.snapshot = pinned
+                agent.aux_snapshot = pinned_aux
+                agent.aux_pinned = True
             log(f"分析指标 → 输出目录 {out.name}")
             produced = agent.generate_report(out, start, end, profile_path, on_progress=progress)
         progress("manifest")
@@ -3530,16 +3738,30 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
                     "rel": rel,
                 }
             )
-        try:
-            from terminator.report_history import write_manifest
+        produced_at = time.time()
+        elapsed = time.monotonic() - started
+        timing = None
+        if outputs and not use_mock and timing_scope:
+            from terminator.report_timing import timing_sample
 
+            try:
+                if timing_scope == _report_timing_scope(Path(profile_path), start, end):
+                    timing = timing_sample(timing_scope, produced_at, elapsed)
+            except (OSError, ValueError, RuntimeError):
+                pass
+        try:
+            from terminator.report_history import archive_month, write_manifest
+
+            report_month = archive_month((cfg.get("data") or {}).get("target_month")) if not (use_mock or start or end) else ""
             write_manifest(
                 Path(out),
                 profile=Path(profile_path).name,
                 title=_report_display_title(cfg, Path(profile_path).name),
-                generated_at=job.get("finishedAt") or time.time(),
+                generated_at=produced_at,
                 outputs=produced or {},
                 extra={"job_id": job_id, "engine": engine_of(cfg.get("data", {})), "mock": use_mock,
+                       **({"timing": timing} if timing else {}),
+                       **({"report_month": report_month} if report_month else {}),
                        **({"dataset": pinned.info()} if pinned else {})},
             )
         except Exception as exc:  # noqa: BLE001
@@ -3548,6 +3770,8 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
         with _jobs_lock:
             job["outputs"] = outputs
             job["mock"] = use_mock
+            if timing:
+                job["timing"] = timing
             job.update(progress=100, stage="done", stageLabel=stage_label("done"), message="", updatedAt=time.time())
             job["finishedAt"] = time.time()
             job["status"] = "done"

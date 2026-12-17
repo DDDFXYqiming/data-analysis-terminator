@@ -219,6 +219,448 @@ def line(
     plt.close(fig)
     return str(path)
 
+def _kpi_spark(points, out_dir, name, primary, marker):
+    plt = _pyplot()
+    fig, ax = plt.subplots(figsize=(3.8, .74), dpi=180)
+    color = _series_palette(primary, [])[0]
+    steps = list(range(len(points)))
+    values = [float("nan") if v is None else v for _, v in points]
+    ax.plot(steps, values, color=color, linewidth=1.4, marker="o", markersize=3)
+    if marker and points[-1][1] is not None:
+        ax.plot(steps[-1], values[-1], linestyle="none", marker="o", markersize=5,
+                markeredgecolor=color, markerfacecolor="white")
+    ax.set_xlim(-.25, max(.25, len(points) - .75))
+    ax.axis("off")
+    path = _out(out_dir, name)
+    fig.savefig(path, bbox_inches="tight", pad_inches=.04)
+    plt.close(fig)
+    return str(path)
+
+
+def _bullet_chart(data, cfg, out_dir, name, primary):
+    from terminator.render.bullet_charts import bullet
+
+    model=bullet(data,cfg)
+    bars=model["bars"]
+    if not bars:
+        return ""
+    color=_series_palette(cfg.get("color") or primary or "#4f46c8",[])[0]
+    plt=_pyplot()
+    fig,ax=plt.subplots(figsize=(7.1,min(16,max(2.1,len(bars)*.35+.95))),dpi=210)
+    for y,b in enumerate(bars):
+        if b["lo"] is not None:
+            ax.barh(y,b["hi"]-b["lo"],left=b["lo"],height=.75,color=color,alpha=.15)
+        if b["actual"] is not None:
+            ax.barh(y,b["actual"],height=.30,color=color)
+            if b["actual"]==0:
+                ax.vlines(0,y-.10,y+.10,color=color,linewidth=2)
+        if b["target"] is not None:
+            ax.vlines(b["target"],y-.35,y+.35,color="#20243a",linewidth=1.6)
+    span=model["max"]-model["min"] or 1
+    ax.set_xlim(model["min"]-span*.025,model["max"]+span*.025)
+    ax.set_ylim(len(bars)-.5,-.5)
+    ax.set_yticks(range(len(bars)),[b["name"] for b in bars],fontsize=8)
+    ax.set_xlabel("共同数轴"+("（"+model["unit"]+"）" if model["unit"] else ""))
+    ax.grid(axis="x",alpha=.18)
+    fig.tight_layout()
+    path=_out(out_dir,name)
+    fig.savefig(path,bbox_inches="tight",pad_inches=.1)
+    plt.close(fig)
+    return str(path)
+
+
+def _state_grid(data, cfg, out_dir, name, primary):
+    from matplotlib.colors import to_rgb
+    from matplotlib.patches import Rectangle
+    from terminator.render.state_grids import calendar, cohort
+
+    is_cal=cfg["chart_type"]=="calendar"
+    grid=calendar(data,cfg) if is_cal else cohort(data,cfg)
+    body, headers=grid["body"],grid["headers"]
+    if not body or len(body)>16 or len(headers)>12:
+        return ""
+    plt=_pyplot()
+    fig, ax=plt.subplots(figsize=(max(6.5, min(10,len(headers)*.85+1.4)),len(body)*.46+.68),dpi=210)
+    color=to_rgb(_series_palette(cfg.get("color") or primary or "#4f46c8",[])[0])
+    for y,row in enumerate(body):
+        for x,c in enumerate(row["cells"]):
+            st,v=c["state"],c["value"]
+            if st=="outside":
+                continue
+            face, edge,hatch,ls="#fff","#d4dae3",None,"-"
+            if st=="observed":
+                span=grid["high"]-grid["low"]
+                t=.09+.24*(v-grid["low"])/span if span>0 else .09 if v==0 else .23
+                face=tuple(s*t+1-t for s in color)
+            elif st=="pending":
+                face,hatch="#f7f8fa","///"
+            else:
+                ls="--"
+            ax.add_patch(Rectangle((x-.46,y-.43),.92,.86,facecolor=face,edgecolor=edge,linewidth=.6,linestyle=ls,hatch=hatch))
+            sub=c.get("sub")
+            if sub:
+                ax.text(x,y-.14 if is_cal else y+.17,sub[5:] if is_cal else sub,ha="center",va="center",fontsize=6,color="#49515e")
+            ax.text(x,y+.17 if is_cal else y-.14 if sub else y,c["label"],ha="center",va="center",fontsize=7,color="#20243a")
+    ax.set_xlim(-.5,len(headers)-.5)
+    ax.set_ylim(len(body)-.5,-.5)
+    ax.set_xticks(range(len(headers)),headers,fontsize=7)
+    ax.set_yticks(range(len(body)),[r["name"] for r in body],fontsize=7)
+    ax.xaxis.tick_top()
+    ax.tick_params(length=0)
+    for spine in ax.spines.values():
+        spine.set_visible(False)
+    fig.tight_layout()
+    path=_out(out_dir,name)
+    fig.savefig(path,bbox_inches="tight",pad_inches=.09)
+    plt.close(fig)
+    return str(path)
+
+
+def _distribution_chart(data, cfg, out_dir, name, primary):
+    from terminator.render.distribution_charts import boxplot, histogram
+
+    hist = cfg["chart_type"] == "histogram"
+    model = histogram(data, cfg) if hist else boxplot(data, cfg)
+    if model["problem"] or not model.get("bins" if hist else "groups"):
+        return ""
+    plt = _pyplot()
+    fig, ax = plt.subplots(figsize=(7.1, 4.1), dpi=210)
+    color, special = _series_palette(cfg.get("color") or primary or "#3b32f9", _GROUP_COLORS)[:2]
+    unit = "（"+model["unit"]+"）" if model["unit"] else ""
+    if hist:
+        bins = model["bins"]
+        ax.bar([b["a"] for b in bins], [b["n"] for b in bins], width=[b["b"]-b["a"] for b in bins],
+               align="edge", color=color, edgecolor="white", linewidth=.8)
+        ax.set_xlim(bins[0]["a"], bins[-1]["b"])
+        ax.set_ylim(bottom=0)
+        ax.set_xlabel("数值"+unit)
+        ax.set_ylabel("频数")
+        from matplotlib.ticker import MaxNLocator
+        ax.yaxis.set_major_locator(MaxNLocator(integer=True))
+    else:
+        boxes=[]
+        for group in model["groups"]:
+            low,q1,mid,q3,high=group["stats"]
+            boxes.append(dict(label=group["name"],whislo=low,q1=q1,med=mid,q3=q3,whishi=high,fliers=group["out"]))
+        ax.bxp(boxes, showfliers=True, patch_artist=True,
+               boxprops={"edgecolor":color,"facecolor":"#f2f5ff"},medianprops={"color":color,"linewidth":1.8},
+               capprops={"color":color},whiskerprops={"color":color},
+               flierprops={"marker":"o","markerfacecolor":special,"markeredgecolor":special,"markersize":4})
+        ax.set_ylabel("数值"+unit)
+        labels=ax.get_xticklabels()
+        for i,tick in enumerate(labels):
+            if i % max(1,(len(labels)+11)//12):
+                tick.set_visible(False)
+            if len(labels)>6:
+                tick.set_rotation(30)
+                tick.set_ha("right")
+    ax.grid(axis="y",alpha=.15)
+    fig.tight_layout()
+    path = _out(out_dir, name)
+    fig.savefig(path, bbox_inches="tight", pad_inches=.10)
+    plt.close(fig)
+    return str(path)
+
+
+def _mixed_chart(data, cfg, out_dir, name, primary):
+    from matplotlib.ticker import PercentFormatter
+    from terminator.render.mixed_charts import mixed
+
+    model = mixed(data, cfg)
+    if not model["labels"]:
+        return ""
+    plt = _pyplot()
+    fig, left = plt.subplots(figsize=(7.1, 4.1), dpi=210)
+    axes = [left, left.twinx()]
+    colors = _series_palette(cfg.get("color") or primary or "#3b32f9", _GROUP_COLORS)
+    positions = range(len(model["labels"]))
+    handles = []
+    for side, ax in enumerate(axes):
+        assigned = [s for s in model["series"] if s["axis"] == side]
+        if not assigned:
+            ax.yaxis.set_visible(False)
+            continue
+        ax.set_ylabel(assigned[0]["unit"] or " / ".join(s["field"] for s in assigned))
+        if assigned[0]["percent"]:
+            ax.yaxis.set_major_formatter(PercentFormatter(xmax=100))
+    bar_series = [s for s in model["series"] if s["kind"] == "bar"]
+    for i, series in enumerate(model["series"]):
+        ax = axes[series["axis"]]
+        label = series["field"]
+        if series["kind"] == "bar":
+            w = .62 / len(bar_series)
+            offset = (bar_series.index(series) - (len(bar_series) - 1) / 2) * w
+            vals = [(x + offset, y) for x, y in zip(positions, series["values"]) if y is not None]
+            if vals:
+                handles.append(ax.bar([v[0] for v in vals], [v[1] for v in vals], width=w, color=colors[i], label=label))
+        elif any(y is not None for y in series["values"]):
+            ys = [float("nan") if y is None else y for y in series["values"]]
+            handles.extend(ax.plot(positions, ys, color=colors[i], marker="o", markersize=3, label=label))
+            if cfg["chart_type"] == "pareto" and model["threshold"] is not None:
+                ax.axhline(model["threshold"], color=colors[i], linestyle="--", linewidth=.8)
+                cross = model["cross"]
+                if cross >= 0:
+                    ax.scatter(cross, ys[cross], edgecolor=colors[i], facecolor="white", zorder=5)
+    for side, ax in enumerate(axes):
+        assigned = [s for s in model["series"] if s["axis"] == side]
+        if not assigned:
+            continue
+        if assigned[0]["percent"] and (cfg["chart_type"] == "pareto" or cfg.get("mixed_fixed_percent") is True):
+            ax.set_ylim(0, 100)
+        elif any(s["kind"] == "bar" for s in assigned):
+            lower, upper = ax.get_ylim()
+            ax.set_ylim(min(lower, 0), max(upper, 0))
+    step = max(1, (len(model["labels"]) + 11) // 12)
+    left.set_xticks(list(positions)[::step], model["labels"][::step], rotation=30 if len(model["labels"]) > 6 else 0, ha="right" if len(model["labels"]) > 6 else "center")
+    left.grid(axis="y", alpha=.15)
+    if handles:
+        left.legend(handles=handles, loc="upper left", frameon=False)
+    fig.tight_layout()
+    path = _out(out_dir, name)
+    fig.savefig(path, bbox_inches="tight", pad_inches=.10)
+    plt.close(fig)
+    return str(path)
+
+
+def _hierarchy_chart(data, cfg, out_dir, name, primary):
+    from matplotlib.patches import Rectangle, Wedge
+    from terminator.render.hierarchy_charts import hierarchy, format_value
+
+    model = hierarchy(data,cfg)
+    root = model.get("root")
+    if not root or not root["value"]:
+        return ""
+    plt = _pyplot()
+    fig, ax = plt.subplots(figsize=(7.1, 4.1), dpi=210)
+    colors = _series_palette(cfg.get("color") or primary or "#3b32f9", _GROUP_COLORS)
+    total = root["value"]
+    radial = cfg.get("chart_type") == "sunburst"
+    if radial:
+        from math import cos, radians, sin
+
+        def draw_radial(node,a,b,level,color):
+            ax.add_patch(Wedge((0,0),level/3, a,b,width=1/3,facecolor=color,
+                               edgecolor="white",linewidth=1,alpha=(.95 if level==1 else .8 if level==2 else .65)))
+            if b-a >= 17:
+                t, r = radians((a+b)/2),(level-.5)/3
+                text = node["name"] if len(node["name"])<=8 else node["name"][:6]+"…"
+                ax.text(r*cos(t),r*sin(t),text,ha="center",va="center",fontsize=7,
+                        color="white" if level<3 else "#0d162f")
+            cursor = a
+            for child in node["children"]:
+                if child["value"] <= 0:
+                    continue
+                end = cursor+(b-a)*child["value"]/node["value"]
+                draw_radial(child,cursor,end,level+1,color)
+                cursor = end
+        cursor = 90
+        for i, parent in enumerate(root["children"]):
+            if parent["value"] <= 0:
+                continue
+            end = cursor+360*parent["value"]/total
+            draw_radial(parent,cursor,end,1,colors[i % len(colors)])
+            cursor = end
+        ax.set_xlim(-1.05,1.05)
+        ax.set_ylim(-1.05,1.05)
+        ax.set_aspect("equal")
+    else:
+        x = 0
+        for i, parent in enumerate(root["children"]):
+            if parent["value"] <= 0:
+                continue
+            width = parent["value"]/total
+            y = 0
+            color = colors[i % len(colors)]
+            for child in parent["children"]:
+                if child["value"] <= 0:
+                    continue
+                height = child["value"]/parent["value"]
+                tile = Rectangle((x,y),width,height,edgecolor="white",linewidth=1.5,facecolor=color,alpha=.84)
+                ax.add_patch(tile)
+                if width >= .13 and height >= .13:
+                    text = child["name"] if len(child["name"])<=9 else child["name"][:7]+"…"
+                    label = ax.text(x+width/2,y+height/2,f"{text} {format_value(child['value'])}",
+                                    ha="center",va="center",color="white",fontsize=8,clip_on=True)
+                    label.set_clip_path(tile)
+                y += height
+            if width >= .1:
+                ax.text(x+width/2,1.033,parent["name"]+" "+format_value(parent["value"]),
+                        ha="center",va="center",fontsize=8,clip_on=True)
+            x += width
+        ax.set_xlim(0,1)
+        ax.set_ylim(0,1.07)
+    ax.axis("off")
+    caption = str(cfg.get("title") or "层级构成")
+    if model["partial"]:
+        caption += "（已返回部分）"
+    ax.set_title(caption,fontsize=11)
+    path = _out(out_dir,name)
+    fig.tight_layout()
+    fig.savefig(path,bbox_inches="tight")
+    plt.close(fig)
+    return str(path)
+
+
+def _sequence_chart(data, cfg, out_dir, name, primary):
+    from terminator.render.sequence_charts import funnel, waterfall, format_value
+
+    plt = _pyplot()
+    color = _series_palette(primary, [])[0]
+    if cfg["chart_type"] == "funnel":
+        valid, incomplete, rows = funnel(data, cfg)
+        if not valid or not rows:
+            return ""
+        fig, ax = plt.subplots(figsize=(6.8, max(2.4,.32*len(rows)+.8)), dpi=220)
+        count = [row[2] for row in rows]
+        pos = list(range(len(rows)))
+        ax.barh(pos, count, left=[-n/2 for n in count], height=.6, color=color)
+        ax.set_yticks(pos, [row[0] for row in rows], fontsize=8)
+        ax.invert_yaxis()
+        m = max(count) or 1
+        for i, n in enumerate(count):
+            ax.text(n/2 + m*.025, i, format_value(n), va="center", fontsize=8)
+        ax.set_xlim(-m*.55,m*.70)
+        ax.xaxis.set_visible(False)
+        ax.spines[["left","right","top","bottom"]].set_visible(False)
+        if incomplete:
+            ax.text(0.5,-.11,"观察窗口不足或来源截断", transform=ax.transAxes, ha="center",fontsize=8)
+    else:
+        steps, problem, partial, diff = waterfall(data,cfg)
+        if problem or not steps:
+            return ""
+        fig, ax = plt.subplots(figsize=(6.8,3.4),dpi=220)
+        for i, (_, delta, before, after, boundary) in enumerate(steps):
+            ax.bar(i,abs(after-before),bottom=min(before,after),width=.64,
+                   color=color if boundary else "#286858" if delta>=0 else "#9a4040")
+            label = ("+" if delta>0 and not boundary else "")+format_value(delta)
+            ax.annotate(label,(i,max(before,after)),xytext=(0,3), textcoords="offset points",ha="center",fontsize=8)
+            if i < len(steps)-1:
+                next_row = steps[i+1]
+                link = next_row[3] if next_row[4] else next_row[2]
+                if abs(link-after)<1e-8:
+                    ax.plot([i+.32,i+1-.32],[after,after],linestyle="--",linewidth=.7,color="#626879")
+        ax.axhline(0,linewidth=.7,color="#626879")
+        ax.set_xticks(list(range(len(steps))),[s[0] for s in steps],rotation=30,ha="right",fontsize=8)
+        _plain_ticks(ax)
+        if partial or abs(diff or 0)>1e-8:
+            ax.set_xlabel("来源不完整" if partial else f"总额不闭合，差 {format_value(diff)}",fontsize=8)
+    ax.set_title(str(cfg.get("title") or "有序过程"),fontsize=10)
+    path = _out(out_dir,name)
+    fig.tight_layout()
+    fig.savefig(path,bbox_inches="tight")
+    plt.close(fig)
+    return str(path)
+
+
+def _paired_chart(data, cfg, out_dir, name, primary):
+    from terminator.render.paired_points import collect_pairs, diameter, format_value
+
+    points, _, _, sized, scale, clipped = collect_pairs(data, cfg)
+    if not points:
+        return ""
+    colors = _series_palette(cfg.get("color") or primary or "#3b32f9", _GROUP_COLORS)
+    plt = _pyplot()
+    fig, ax = plt.subplots(figsize=(6.8, 3.9), dpi=220)
+    groups = sorted({p[3] for p in points})
+    for i, group in enumerate(groups):
+        color = colors[i % len(colors)]
+        batch = [p for p in points if p[3] == group]
+        for tag, marker, hollow in (("positive", "o", False), ("zero", "o", True),
+                                     ("missing", "D", True), ("negative", "D", False)):
+            def kind(p):
+                n = p[4]
+                return "positive" if not sized or (n is not None and n > 0) else (
+                    "missing" if n is None else "zero" if n == 0 else "negative")
+            subset = [p for p in batch if kind(p) == tag]
+            if not subset:
+                continue
+            ax.scatter([p[0] for p in subset], [p[1] for p in subset],
+                       s=[(diameter(p[4], scale) if sized else 8) ** 2 * .55 for p in subset],
+                       marker=marker, edgecolors=color, facecolors="none" if hollow else color, alpha=.72,
+                       linewidths=.6, label=group if tag == kind(batch[0]) else "_nolegend_")
+    ax.set_xlabel(str(cfg["scatter_x"]))
+    ax.set_ylabel(str(cfg["scatter_y"]))
+    title = str(cfg.get("title") or "逐行散点")
+    if sized and scale > 0:
+        title += "\n气泡面积上限 " + format_value(scale) + str(cfg.get("scatter_unit") or "")
+        if clipped:
+            title += f"，截顶 {clipped} 处"
+    ax.set_title(title, fontsize=10)
+    handles, labels = ax.get_legend_handles_labels()
+    if len(groups) < 2:
+        handles, labels = [], []
+    if sized and scale > 0:
+        unit = str(cfg.get("scatter_unit") or "")
+        for n in (scale / 9, 4 * scale / 9, scale):
+            handles.append(ax.scatter([], [], s=diameter(n, scale) ** 2 * .55, color=colors[0], alpha=.72))
+            labels.append(format_value(n) + unit)
+    if handles:
+        ax.legend(handles, labels, loc="center left", bbox_to_anchor=(1.02, .5), frameon=False, fontsize=8)
+    _plain_ticks(ax)
+    ax.grid(alpha=.17)
+    path = _out(out_dir, name)
+    fig.tight_layout()
+    fig.savefig(path, bbox_inches="tight")
+    plt.close(fig)
+    return str(path)
+
+
+def _share_chart(data, cfg, out_dir, name, primary):
+    from terminator.render.share_charts import chart_data, donut_shares, stack_shares
+    from terminator.render.kpi_card import format_value
+
+    rows, opts, limit = chart_data(data, cfg)
+    label, value = cfg.get("label", "key"), cfg.get("value", "count")
+    if isinstance(value, list):
+        if len(value) != 1:
+            return ""
+        value = str(value[0])
+    color = cfg.get("color") or opts.get("color") or primary
+    colors = _series_palette(color or "#3b32f9", _GROUP_COLORS)
+    plt = _pyplot()
+    if cfg["chart_type"] == "stack_pct":
+        groups, items, partial = stack_shares(data, rows, label, cfg.get("group", ""), value, limit)
+        if not items or not any(not item[3] for item in items):
+            return ""
+        fig, ax = plt.subplots(figsize=(6.9, 3.4), dpi=220)
+        pos = list(range(len(items)))
+        bottoms = [0.0] * len(items)
+        for i, group in enumerate(groups):
+            values = [100 * cells.get(group, 0) / total if not problem else 0
+                      for _, cells, total, problem in items]
+            ax.bar(pos, values, bottom=bottoms, width=.62, label=group, color=colors[i % len(colors)])
+            bottoms = [a + b for a, b in zip(bottoms, values)]
+        ax.set_xticks(pos, [label for label, *_ in items], rotation=30, ha="right", fontsize=8)
+        ax.set_ylim(0, 100)
+        ax.set_yticks([0, 25, 50, 75, 100], ["0%", "25%", "50%", "75%", "100%"])
+        for i, (_, _, _, problem) in enumerate(items):
+            if problem:
+                ax.text(i, 2, "无基数" if problem == "无基数" else "不适用", fontsize=8, ha="center")
+        if partial:
+            ax.set_xlabel("仅已返回分项（可能截断）", fontsize=8)
+        ax.legend(loc="center left", bbox_to_anchor=(1.02, .5), frameon=False, fontsize=8)
+    else:
+        shares = value == "share_pct" or opts.get("donut_basis") == "percent"
+        result = donut_shares(data, rows, label, value, limit, shares, opts.get("donut_complete") is True, opts.get("donut_total") or "")
+        if result["problem"]:
+            return ""
+        fig, ax = plt.subplots(figsize=(6.4, 3.5), dpi=220)
+        items, center = result["items"], result["center"]
+        wedges, _ = ax.pie([p[2] for p in items], startangle=90, counterclock=False,
+            colors=["#868a97" if part[3] else colors[i % len(colors)] for i, part in enumerate(items)],
+            wedgeprops={"width": .35, "edgecolor": "white", "linewidth": .5})
+        text = "全量未知" if center is None else f"总量\n{format_value(center)}{opts.get('unit') or cfg.get('unit') or ''}"
+        ax.text(0, 0, text, va="center", ha="center", fontsize=10)
+        ax.legend(wedges, [f"{k} {format_value(share)}%" for k, _, share, _ in items],
+                  loc="center left", bbox_to_anchor=(1.02, .5), frameon=False, fontsize=8)
+    ax.set_title(str(cfg.get("title") or "构成占比"), fontsize=11)
+    path = _out(out_dir, name)
+    fig.tight_layout()
+    fig.savefig(path, bbox_inches="tight")
+    plt.close(fig)
+    return str(path)
+
+
 def bar(
     labels: Sequence[str],
     series: dict[str, Sequence[float]],
@@ -491,6 +933,118 @@ def render_metric_chart(
     from terminator.render.table_section import _value
 
     data = _find_metric_data(raw, metric_id)
+    if chart_type == "bullet_chart":
+        import json
+        from urllib.parse import unquote
+
+        try:
+            cfg=json.loads(unquote(options.get("bullet_chart","")))
+        except (TypeError,ValueError):
+            return "", ""
+        if not isinstance(cfg,dict) or cfg.get("chart_type")!="bullet":
+            return "", ""
+        name=f"bullet_{len(list(out_dir.glob('*.png')))}"
+        return safe(_bullet_chart,data,cfg,out_dir,name,primary),title
+    if chart_type == "state_grid":
+        import json
+        from urllib.parse import unquote
+
+        try:
+            cfg=json.loads(unquote(options.get("state_grid","")))
+        except (TypeError,ValueError):
+            return "", ""
+        if not isinstance(cfg,dict) or cfg.get("chart_type") not in ("calendar","cohort"):
+            return "", ""
+        name=f"state_grid_{len(list(out_dir.glob('*.png')))}"
+        return safe(_state_grid,data,cfg,out_dir,name,primary),title
+    if chart_type == "distribution_chart":
+        import json
+        from urllib.parse import unquote
+
+        try:
+            cfg = json.loads(unquote(options.get("distribution_chart", "")))
+        except (TypeError, ValueError):
+            return "", ""
+        if not isinstance(cfg, dict) or cfg.get("chart_type") not in ("histogram", "boxplot"):
+            return "", ""
+        name = f"distribution_{len(list(out_dir.glob('*.png')))}"
+        return safe(_distribution_chart, data, cfg, out_dir, name, primary), title
+    if chart_type == "mixed_chart":
+        import json
+        from urllib.parse import unquote
+
+        try:
+            cfg = json.loads(unquote(options.get("mixed_chart", "")))
+        except (TypeError, ValueError):
+            return "", ""
+        if not isinstance(cfg, dict) or cfg.get("chart_type") not in ("combo", "pareto"):
+            return "", ""
+        name = f"mixed_{len(list(out_dir.glob('*.png')))}"
+        return safe(_mixed_chart, data, cfg, out_dir, name, primary), title
+    if chart_type == "hierarchy_chart":
+        import json
+        from urllib.parse import unquote
+
+        try:
+            cfg = json.loads(unquote(options.get("hierarchy_chart", "")))
+        except (TypeError, ValueError):
+            return "", ""
+        if not isinstance(cfg, dict) or cfg.get("chart_type") not in ("treemap","sunburst"):
+            return "", ""
+        name = f"hierarchy_{len(list(out_dir.glob('*.png')))}"
+        return safe(_hierarchy_chart, data, cfg, out_dir, name, primary), title
+    if chart_type == "sequence_chart":
+        import json
+        from urllib.parse import unquote
+
+        try:
+            cfg = json.loads(unquote(options.get("sequence_chart", "")))
+        except (TypeError, ValueError):
+            return "", ""
+        if not isinstance(cfg, dict) or cfg.get("chart_type") not in ("funnel","waterfall"):
+            return "", ""
+        name = f"sequence_{len(list(out_dir.glob('*.png')))}"
+        return safe(_sequence_chart, data, cfg, out_dir, name, primary), title
+    if chart_type == "paired_chart":
+        import json
+        from urllib.parse import unquote
+
+        try:
+            cfg = json.loads(unquote(options.get("paired_chart", "")))
+        except (TypeError, ValueError):
+            return "", ""
+        if not isinstance(cfg, dict) or not cfg.get("scatter_x") or not cfg.get("scatter_y") or cfg["scatter_x"] == cfg["scatter_y"]:
+            return "", ""
+        name = f"pairs_{len(list(out_dir.glob('*.png')))}"
+        return safe(_paired_chart, data, cfg, out_dir, name, primary), title
+    if chart_type == "share_chart":
+        import json
+        from urllib.parse import unquote
+
+        try:
+            cfg = json.loads(unquote(options.get("share_chart", "")))
+        except (TypeError, ValueError):
+            return "", ""
+        if not isinstance(cfg, dict) or cfg.get("chart_type") not in ("stack_pct", "donut"):
+            return "", ""
+        name = f"share_{len(list(out_dir.glob('*.png')))}"
+        return safe(_share_chart, data, cfg, out_dir, name, primary), title
+    if chart_type == "kpi_trend":
+        import json
+        from urllib.parse import unquote
+        from terminator.render.kpi_card import evaluate
+
+        try:
+            spec = json.loads(unquote(options.get("kpi", "")))
+            cfg = spec["card"]
+            card = evaluate(data.get(spec["rows"]), cfg)
+        except (TypeError, ValueError, KeyError, AttributeError):
+            return "", ""
+        points = card.get("points", ())
+        if not any(v is not None for _, v in points):
+            return "", ""
+        name = f"kpi_{len(list(out_dir.glob('*.png')))}"
+        return safe(_kpi_spark, points, out_dir, name, primary, cfg.get("mark_latest") is not False), title
     legacy = chart_type in ("stack", "heat", "line_anomaly") or (chart_type == "area" and bool(positional))
     rows = data.get(rows_key)
     if not rows and (legacy or not _flag("strict_rows")):

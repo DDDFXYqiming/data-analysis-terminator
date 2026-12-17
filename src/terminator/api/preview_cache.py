@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import threading
 import time
+from contextlib import contextmanager
+from collections.abc import Iterator
 from pathlib import Path
 from uuid import uuid4
 from typing import Any
@@ -22,6 +24,23 @@ _cache: dict[str, tuple[str, dict[str, Any], float, bool]] = {}
 # 字典遍历上很难看。这些操作都是微秒级、不碰 IO，锁的代价可以忽略。
 _lock = threading.Lock()
 _es_writes: dict[str, str] = {}
+_computing: set[Path] = set()
+
+
+@contextmanager
+def computation_slot(profile_dir: Path) -> Iterator[bool]:
+    """Claim one real preview per resolved profile in this API process, without waiting."""
+    key = profile_dir.resolve()
+    with _lock:
+        acquired = key not in _computing
+        if acquired:
+            _computing.add(key)
+    try:
+        yield acquired
+    finally:
+        if acquired:
+            with _lock:
+                _computing.remove(key)
 
 
 def es_revision(index: str) -> str:

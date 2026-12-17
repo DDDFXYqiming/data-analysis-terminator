@@ -46,10 +46,16 @@ def test_data_menu_has_one_selection_and_two_explicit_choices() -> None:
 def test_explicit_refresh_is_real() -> None:
     editor = _read(EDITOR)
     assert "refreshRealPreview(true)" in editor
-    assert "fetchPreview(profile, false, false, mockPreview)" in editor
+    assert "fetchPreview(profile, false, false" not in editor
     profile = _read(PROFILE)
-    refresh = profile.split("const refreshRealPreview =", 1)[1].split("const rememberRealPreview =", 1)[0]
+    refresh = profile.split("const refreshRealPreview =", 1)[1].split("const refreshSavedStructure =", 1)[0]
     assert "fetchPreview(profile, force, false, false)" in refresh
+    structure = profile.split("const refreshSavedStructure =", 1)[1].split("const invalidateRealPreview =", 1)[0]
+    assert "fetchPreview(profile, false, true, mockPreview, Boolean(previous && !previous.stale))" in structure
+    assert "forgetRealPreview" in structure
+    verified = structure.split("if (previous && !previous.stale && fresh.previewReused && !mockPreview)", 1)[1]
+    assert "storeRealPreview" in verified
+    assert 'query.set("reuse", "true")' in _read(API).split("if (reuse && structure && !mock)", 1)[1]
 
 
 def test_source_details_remain_available_from_the_same_button() -> None:

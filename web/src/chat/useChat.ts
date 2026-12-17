@@ -21,8 +21,12 @@ export function useChat(profile: string, design = false, enabled = true) {
   const [delivered, setDelivered] = useState<string[]>([]);
   const [settled, setSettled] = useState(false);
   const [notices, setNotices] = useState<ChatNotice[]>([]);
+  const [compacting, setCompacting] = useState(false);
+  const [compactFeedback, setCompactFeedback] = useState("");
   const inFlight = useRef<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const stopPending = useRef("");
+  const stopUnconfirmed = useRef("");
 
   const profileRef = useRef(scope);
   useLayoutEffect(() => {
@@ -35,6 +39,8 @@ export function useChat(profile: string, design = false, enabled = true) {
     setQueue({ steering: [], followUp: [] });
     setDelivered([]);
     setNotices([]);
+    setCompacting(false);
+    setCompactFeedback("");
     dispatch({ type: "reset", conversation: active.current });
   }, [scope]);
 
@@ -119,6 +125,7 @@ export function useChat(profile: string, design = false, enabled = true) {
       trialReceipt: requestedTrial ? { status: "pending" } : undefined,
     } });
     let streamed = "";
+    let stoppedByProvider = false;
     let trace: ChatTrace | undefined;
     const blocked = new Map<string, string>();
     const proposals = new Map<string, string>();
@@ -161,7 +168,7 @@ export function useChat(profile: string, design = false, enabled = true) {
           onDraftOp: (op) => {
             traceEvent({ trace, event: "proposal_received", stepId: op.stepId });
             if (active.current !== conversation) return;
-            if (controller.signal.aborted || (op.stepId && proposals.has(op.stepId))) {
+            if (controller.signal.aborted || stopPending.current === controlId || (op.stepId && proposals.has(op.stepId))) {
               traceEvent({ trace, event: "proposal_blocked", stepId: op.stepId, outcome: "duplicate_or_cancelled" });
               return;
             }
@@ -212,9 +219,11 @@ export function useChat(profile: string, design = false, enabled = true) {
           },
           signal: controller.signal,
           onAborted: () => {
+            stoppedByProvider = true;
             traceEvent({ trace, event: "turn_finished", outcome: "cancelled" });
             if (requestedTrial) markTrial({ status: "unconfirmed", reason: "cancelled" });
-            reply(streamed ? `${streamed}\n\n（已停止，上面是中断前的内容）` : "（已停止）", "stopped", {
+            const status = stopUnconfirmed.current === controlId ? "已停止本页接收，未确认后台已停止" : "已停止";
+            reply(streamed ? `${streamed}\n\n（${status}，上面是中断前的内容）` : `（${status}）`, "stopped", {
               notices: settleNotices(turnNotices),
             });
           },
@@ -233,18 +242,67 @@ export function useChat(profile: string, design = false, enabled = true) {
         control.current = "";
         setNotices([]);
       }
+      if (stopPending.current === controlId) stopPending.current = "";
+      if (stopUnconfirmed.current === controlId) stopUnconfirmed.current = "";
       if (abortRef.current === controller) abortRef.current = null;
       if (inFlight.current === conversation) inFlight.current = null;
-      dispatch({ type: "finish", conversation, stopped: controller.signal.aborted });
+      dispatch({ type: "finish", conversation, stopped: controller.signal.aborted || stoppedByProvider });
+    }
+  };
+
+  const compact = async () => {
+    if (design || state.busy || inFlight.current === conversation || active.current !== conversation) return;
+    const controller = new AbortController();
+    const turn = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, "0")).join("");
+    inFlight.current = conversation;
+    abortRef.current = controller;
+    control.current = turn;
+    setCompacting(true);
+    setSettled(false);
+    setCompactFeedback("");
+    setNotices([]);
+    const show = (text: string) => {
+      if (control.current === turn) setCompactFeedback(text);
+    };
+    try {
+      await chatWithAIStream({conversationId: conversation, profile: profile || undefined, text: "",
+        context: {controlId: turn}, maintenance: "compact"}, {
+        signal: controller.signal,
+        onNotice: notice => { if (control.current === turn) setNotices(v => replaceNotice(v, notice)); },
+        onDone: final => show(final.content),
+        onAborted: () => show(stopUnconfirmed.current === turn ? "已停止本页接收，未确认后台已停止。" : "已停止压缩。"),
+        onError: show,
+      });
+    } finally {
+      if (control.current === turn) {
+        control.current = "";
+        setNotices([]);
+        setCompacting(false);
+      }
+      if (abortRef.current === controller) abortRef.current = null;
+      if (inFlight.current === conversation) inFlight.current = null;
+      if (stopPending.current === turn) stopPending.current = "";
+      if (stopUnconfirmed.current === turn) stopUnconfirmed.current = "";
     }
   };
 
   const cancel = () => {
-    abortRef.current?.abort();
+    const turn = control.current;
+    const current = abortRef.current;
+    if (!turn || !current || stopPending.current === turn) return;
+    stopPending.current = turn;
+    setSettled(true);
+    // Stop the Pi run before closing the local stream; closing a proxy is not a stop receipt.
+    void changeQueue(conversation,turn,"stop","",AbortSignal.timeout(2200))
+      .then(result => { if (!result.ok) stopUnconfirmed.current = turn; })
+      .catch(() => { if (control.current === turn) stopUnconfirmed.current = turn; })
+      .finally(() => {
+        if (abortRef.current === current && control.current === turn) current.abort();
+      });
   };
 
   return {
-    ...state, send, draft, cancel, queue, settled, delivered, notices,
+    ...state, send, draft, cancel, queue, settled, delivered, notices, compact, compacting, compactFeedback,
     enqueue: (action: "steer" | "followUp" | "clear", text: string) => {
       if (!control.current || active.current !== conversation) throw new Error("当前任务已结束");
       return changeQueue(conversation, control.current, action, text);
@@ -253,6 +311,8 @@ export function useChat(profile: string, design = false, enabled = true) {
       draft.current = { text: "", resuming: false };
       abortRef.current?.abort();
       active.current = conversationFor(scope, true);
+      setCompacting(false);
+      setCompactFeedback("");
       dispatch({ type: "reset", conversation: active.current });
     },
   };

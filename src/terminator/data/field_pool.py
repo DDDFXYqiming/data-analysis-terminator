@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from decimal import Decimal
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal, get_args
 
@@ -104,7 +105,8 @@ class FieldPoolExcelAdapter:
             raise ValueError(f"{path.name} 缺少所选列：{', '.join(missing)}")
         if header_only:
             return
-        indices = sorted(mapped.index(name) for name in fields)
+        positions = {name: index for index, name in enumerate(mapped)}
+        indices = sorted(positions[name] for name in fields)
         frame = read_sheet(path, **options, usecols=indices)
         frame.columns = [mapped[i] for i in indices]
         return frame.iloc[1:].loc[:, fields]
@@ -120,7 +122,7 @@ class FieldPoolExcelAdapter:
 
     def load(self, path_or_dir: Path) -> tuple[int, Iterable[dict[str, Any]]]:
         import pandas as pd
-        from terminator.data.excel_loader import _engine, _clean_datetime_string, read_sheet
+        from terminator.data.excel_loader import _clean_datetime_string, counted_frames
 
         from terminator.data.source import local, portable_import
 
@@ -128,18 +130,25 @@ class FieldPoolExcelAdapter:
         es_portable = strict and not local(self.data)
         fields = selected_fields(self.data)
         files = self._files(path_or_dir)
-        total = sum(len(read_sheet(path, sheet_name=self.data.get("sheet_name") or 0, usecols=[0], engine=_engine())) for path in files)
+        total, frames = counted_frames(files, self.data.get("sheet_name"), lambda path: self._read(path, fields))
+        zone = self.data.get("timezone") or "UTC"
+        convert = lru_cache(maxsize=2048, typed=True)(_typed_value)
+        required = (self.data.get("no_empty_fields") or ()) if strict else ()
+
+        def text(value):
+            if isinstance(value, str):
+                return value or None
+            return str(value) if pd.notna(value) else None
 
         def records():
-            for path in files:
-                frame = self._read(path, fields)
+            for frame in frames:
                 for field in fields:
                     kind = self.data["field_types"][field]
                     if strict and kind in (*NUMERIC_TYPES, "datetime", "date"):
                         converted = []
                         for i, value in enumerate(frame[field], 2):
                             try:
-                                parsed = _typed_value(value, kind, self.data.get("timezone") or "UTC")
+                                parsed = convert(value, kind, zone)
                                 if es_portable and isinstance(parsed, Decimal) and Decimal(str(float(parsed))) != parsed:
                                     raise ValueError("超出双精度数值范围")
                                 converted.append(parsed)
@@ -171,22 +180,14 @@ class FieldPoolExcelAdapter:
                             lambda v: [part.strip() for part in str(v).split(",") if part.strip()] if pd.notna(v) else []
                         )
                     else:
-                        frame[field] = frame[field].map(lambda v: str(v) if pd.notna(v) and v != "" else None)
-                for line, values in enumerate(frame.itertuples(index=False, name=None), 2):
-                    row = {}
-                    for key, value in zip(fields, values):
-                        if isinstance(value, list):
-                            row[key] = value
-                        elif pd.isna(value):
-                            row[key] = None
-                        elif self.data["field_types"][key] == "integer":
-                            row[key] = int(value)
-                        else:
-                            row[key] = value
-                    if strict:
-                        for name in self.data.get("no_empty_fields") or []:
-                            if row.get(name) in (None, "", []) or isinstance(row.get(name), str) and not row[name].strip():
-                                raise ValueError(f"第 {line} 行「{name}」不能为空")
+                        frame[field] = frame[field].map(text)
+                columns = [frame[field].to_numpy(dtype=object, na_value=None) for field in fields]
+                for line, values in enumerate(zip(*columns), 2):
+                    row = dict(zip(fields, values))
+                    for name in required:
+                        value = row.get(name)
+                        if value in (None, "", []) or isinstance(value, str) and not value.strip():
+                            raise ValueError(f"第 {line} 行「{name}」不能为空")
                     yield row
 
         return total, records()

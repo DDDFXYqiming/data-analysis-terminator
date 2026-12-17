@@ -88,8 +88,20 @@ def _md_table_to_html(lines: list[str], styles: dict | None = None) -> str:
     html_out.append("<colgroup>")
     html_out.append("".join(f'<col style="width:{p}%">' for p in col_pcts))
     html_out.append("</colgroup>")
+    from .blocks import header_groups, header_runs
+
+    groups = header_groups(styles, len(headers))
     html_out.append("<thead><tr>")
-    html_out.append("".join(f"<th>{_e(h)}</th>" for h in headers))
+    if groups:
+        for i, end, group in header_runs(groups):
+            if group:
+                html_out.append(f'<th scope="colgroup" colspan="{end-i}">{_e(group)}</th>')
+            else:
+                html_out.append(f'<th scope="col" rowspan="2">{_e(headers[i])}</th>')
+        html_out.append("</tr><tr>")
+        html_out.extend(f'<th scope="col">{_e(h)}</th>' for h, g in zip(headers, groups) if g)
+    else:
+        html_out.append("".join(f"<th>{_e(h)}</th>" for h in headers))
     html_out.append("</tr></thead><tbody>")
     def style_at(name: str, r: int, c: int):
         group = (styles or {}).get(name)

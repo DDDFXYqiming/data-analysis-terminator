@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "terminator"
-version = "1.6.182"
+version = "1.6.196"
 description = "统一报告生成系统 - 配置驱动的模块化分析与报告渲染引擎"
 readme = "README.md"
 license = "MIT"
@@ -38,6 +38,9 @@ dependencies = [
     "jinja2>=3.1.0",
     "python-dotenv>=1.0.0",
     "paramiko>=3.4.0",
+    "markdown-it-py>=4.0.0",
+    "lxml>=5.0.0",
+    "pillow>=11.0.0",
     "python-docx>=1.1.0",
     "matplotlib>=3.8.0",
 ]

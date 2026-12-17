@@ -18,7 +18,7 @@ async function request<T>(path: string, body?: string | FormData): Promise<T> {
   });
   if (!response.ok) {
     const data = await response.json().catch(() => null);
-    throw new Error(typeof data?.detail === "string" ? data.detail : "操作未通过核对，请检查参数和当前档案。");
+    throw new Error(typeof data?.detail === "string" ? data.detail : "操作未通过核对，请检查参数和当前方案。");
   }
   return response.json();
 }
@@ -106,7 +106,7 @@ export async function confirmAction(
   const approval = await prepare(input);
   if (!stillCurrent()) {
     await reject(approval);
-    throw new Error("当前档案或草稿已变化，请重新核对。");
+    throw new Error("当前方案或草稿已变化，请重新核对。");
   }
   const accepted = await new Promise<boolean>(resolve => {
     Modal.confirm({
@@ -128,7 +128,7 @@ export async function confirmAction(
   });
   if (!accepted || !stillCurrent()) {
     await reject(approval);
-    if (accepted) throw new Error("当前档案或草稿已变化，请重新核对。");
+    if (accepted) throw new Error("当前方案或草稿已变化，请重新核对。");
     return null;
   }
   onOperation?.(approval.ticket.id);

@@ -3,9 +3,1895 @@
   "info": {
     "title": "Terminator Report API",
     "description": "Profile 驱动的报告生成引擎的 HTTP 薄壳",
-    "version": "1.6.181"
+    "version": "1.6.196"
   },
   "paths": {
+    "/api/batch-reports/{name}": {
+      "get": {
+        "summary": "Get Options",
+        "operationId": "get_options_api_batch_reports__name__get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/batch-reports/{name}/review": {
+      "post": {
+        "summary": "Review",
+        "operationId": "review_api_batch_reports__name__review_post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Selection"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/batch-reports/{name}/preview/{token}/{entry_id}/{kind}": {
+      "get": {
+        "summary": "Preview",
+        "operationId": "preview_api_batch_reports__name__preview__token___entry_id___kind__get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Token"
+            }
+          },
+          {
+            "name": "entry_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Entry Id"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Kind"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/batch-reports/{name}/confirm": {
+      "post": {
+        "summary": "Confirm",
+        "operationId": "confirm_api_batch_reports__name__confirm_post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Confirmation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/batch-reports/{name}/{batch}/progress": {
+      "get": {
+        "summary": "Progress",
+        "operationId": "progress_api_batch_reports__name___batch__progress_get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "batch",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Batch"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100,
+              "default": "",
+              "title": "Q"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Status"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 30,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/batch-reports/{name}/{batch}/retry": {
+      "post": {
+        "summary": "Retry Formats",
+        "operationId": "retry_formats_api_batch_reports__name___batch__retry_post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "batch",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Batch"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetryFormats"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/batch-reports/{name}/history": {
+      "get": {
+        "summary": "History",
+        "operationId": "history_api_batch_reports__name__history_get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Period"
+            }
+          },
+          {
+            "name": "organization",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Organization"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/batch-reports/{name}/history/{batch}": {
+      "get": {
+        "summary": "History Detail",
+        "operationId": "history_detail_api_batch_reports__name__history__batch__get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "batch",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Batch"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/batch-reports/{name}/{batch}/files/{file}": {
+      "get": {
+        "summary": "Download",
+        "operationId": "download_api_batch_reports__name___batch__files__file__get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "batch",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Batch"
+            }
+          },
+          {
+            "name": "file",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "File"
+            }
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "View"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/batch-reports/{name}/{batch}/package": {
+      "get": {
+        "summary": "Package Plan",
+        "operationId": "package_plan_api_batch_reports__name___batch__package_get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "batch",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Batch"
+            }
+          },
+          {
+            "name": "organization",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Organization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Package",
+        "operationId": "package_api_batch_reports__name___batch__package_post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "batch",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Batch"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PackageConfirmation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/report-reviews": {
+      "get": {
+        "summary": "Reviews",
+        "operationId": "reviews_api_report_reviews_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ReadingSummary"
+                  },
+                  "type": "array",
+                  "title": "Response Reviews Api Report Reviews Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Recognize",
+        "operationId": "recognize_api_report_reviews_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_recognize_api_report_reviews_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/report-reviews/{key}": {
+      "get": {
+        "summary": "Review",
+        "operationId": "review_api_report_reviews__key__get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/report-reviews/from-archive/{name}": {
+      "post": {
+        "summary": "Continue Archive",
+        "operationId": "continue_archive_api_report_reviews_from_archive__name__post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/report-reviews/{key}/archive-original": {
+      "get": {
+        "summary": "Archive Original",
+        "operationId": "archive_original_api_report_reviews__key__archive_original_get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "download",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Download"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/report-reviews/{key}/periods": {
+      "put": {
+        "summary": "Pair Report",
+        "operationId": "pair_report_api_report_reviews__key__periods_put",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PeriodReport"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/report-reviews/{key}/materials": {
+      "post": {
+        "summary": "Supplement",
+        "operationId": "supplement_api_report_reviews__key__materials_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_supplement_api_report_reviews__key__materials_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/report-reviews/{key}/materials/{digest}": {
+      "put": {
+        "summary": "Move Material",
+        "operationId": "move_material_api_report_reviews__key__materials__digest__put",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "digest",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Digest"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_move_material_api_report_reviews__key__materials__digest__put"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Remove Material",
+        "operationId": "remove_material_api_report_reviews__key__materials__digest__delete",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "digest",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Digest"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/report-reviews/{key}/decisions/{index}": {
+      "put": {
+        "summary": "Decide",
+        "operationId": "decide_api_report_reviews__key__decisions__index__put",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "index",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Index"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecisionEdit"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/report-reviews/{key}/fragments": {
+      "get": {
+        "summary": "Fragments",
+        "operationId": "fragments_api_report_reviews__key__fragments_get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FragmentReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Save Fragments",
+        "operationId": "save_fragments_api_report_reviews__key__fragments_put",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FragmentPlan"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FragmentReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/report-reviews/{key}/advice": {
+      "get": {
+        "summary": "Get Advice",
+        "operationId": "get_advice_api_report_reviews__key__advice_get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdviceReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/report-reviews/{key}/advice/{index}/judgment": {
+      "put": {
+        "summary": "Save Judgment",
+        "operationId": "save_judgment_api_report_reviews__key__advice__index__judgment_put",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "index",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Index"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JudgmentEdit"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdviceReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/report-reviews/{key}/advice/{index}": {
+      "put": {
+        "summary": "Save Advice",
+        "operationId": "save_advice_api_report_reviews__key__advice__index__put",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "index",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Index"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdviceEdit"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdviceReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/report-reviews/{key}/trial": {
+      "get": {
+        "summary": "Get Trial",
+        "operationId": "get_trial_api_report_reviews__key__trial_get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrialReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Run Trial",
+        "operationId": "run_trial_api_report_reviews__key__trial_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrialInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrialReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Decide Trial",
+        "operationId": "decide_trial_api_report_reviews__key__trial_put",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrialDecision"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrialReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/report-reviews/{key}/stores": {
+      "get": {
+        "summary": "Get Stores",
+        "operationId": "get_stores_api_report_reviews__key__stores_get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Run Stores",
+        "operationId": "run_stores_api_report_reviews__key__stores_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StoreRun"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Adopt Stores",
+        "operationId": "adopt_stores_api_report_reviews__key__stores_put",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StoreAdopt"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/report-reviews/{key}/trend": {
+      "get": {
+        "summary": "Get Trend",
+        "operationId": "get_trend_api_report_reviews__key__trend_get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrendReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Build Trend",
+        "operationId": "build_trend_api_report_reviews__key__trend_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrendConfig"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrendReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Decide Trend",
+        "operationId": "decide_trend_api_report_reviews__key__trend_put",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrendDecision"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrendReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/report-reviews/{key}/handoff": {
+      "get": {
+        "summary": "Inspect Handoff",
+        "operationId": "inspect_handoff_api_report_reviews__key__handoff_get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandoffReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Create Handoff",
+        "operationId": "create_handoff_api_report_reviews__key__handoff_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HandoffRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandoffCreated"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/report-reviews/{key}/confirmed": {
+      "put": {
+        "summary": "Confirm",
+        "operationId": "confirm_api_report_reviews__key__confirmed_put",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                },
+                "title": "Confirmed"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/modules": {
       "get": {
         "summary": "List Modules",
@@ -81,7 +1967,7 @@
     "/api/profiles/plan-check": {
       "post": {
         "summary": "Check Profile Plan",
-        "description": "校验新档案的名称、字段、指标依赖、章节与内容块引用。返回方案和 findings，不创建目录或保留名称。",
+        "description": "校验新方案的名称、字段、指标依赖、章节与内容块引用。返回方案和 findings，不创建目录或保留名称。",
         "operationId": "check_profile_plan_api_profiles_plan_check_post",
         "requestBody": {
           "content": {
@@ -157,6 +2043,149 @@
         }
       }
     },
+    "/api/profiles/{name}/linked-sources": {
+      "get": {
+        "summary": "Linked Sources",
+        "operationId": "linked_sources_api_profiles__name__linked_sources_get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Linked Sources Api Profiles  Name  Linked Sources Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/profiles/{name}/linked-sources/audit-file": {
+      "post": {
+        "summary": "Audit Link File",
+        "operationId": "audit_link_file_api_profiles__name__linked_sources_audit_file_post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_audit_link_file_api_profiles__name__linked_sources_audit_file_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Audit Link File Api Profiles  Name  Linked Sources Audit File Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/profiles/{name}/linked-sources/auxiliary": {
+      "post": {
+        "summary": "Write Auxiliary",
+        "operationId": "write_auxiliary_api_profiles__name__linked_sources_auxiliary_post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_write_auxiliary_api_profiles__name__linked_sources_auxiliary_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Write Auxiliary Api Profiles  Name  Linked Sources Auxiliary Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/profiles/{name}/import/headers": {
       "post": {
         "summary": "Read Import Headers",
@@ -212,7 +2241,7 @@
     "/api/profiles/{name}/field-aliases": {
       "post": {
         "summary": "Save Field Aliases",
-        "description": "将 aliases 中的来源表头映射到内部字段名，按 remove 列表删除旧表头。只更新档案的 field_aliases。单次导入的临时映射不会自动保存。",
+        "description": "将 aliases 中的来源表头映射到内部字段名，按 remove 列表删除旧表头。只更新方案的 field_aliases。单次导入的临时映射不会自动保存。",
         "operationId": "save_field_aliases_api_profiles__name__field_aliases_post",
         "parameters": [
           {
@@ -326,7 +2355,7 @@
     "/api/profiles/{name}/template": {
       "get": {
         "summary": "Download Template",
-        "description": "按档案字段导出空白 Excel 模板。首张工作表使用来源表头，缺少别名时使用字段名。说明和示例不占用数据行。",
+        "description": "按方案字段导出空白 Excel 模板。首张工作表使用来源表头，缺少别名时使用字段名。说明和示例不占用数据行。",
         "operationId": "download_template_api_profiles__name__template_get",
         "parameters": [
           {
@@ -398,10 +2427,10 @@
             }
           },
           "400": {
-            "description": "档案配置无效"
+            "description": "方案配置无效"
           },
           "404": {
-            "description": "档案或索引不存在"
+            "description": "方案或索引不存在"
           },
           "503": {
             "description": "无法完整导出备份"
@@ -422,7 +2451,7 @@
     "/api/profiles/{name}/ledgers": {
       "get": {
         "summary": "Get Ledgers",
-        "description": "读取档案的台账配置及工作表定义，不执行指标或生成文件。",
+        "description": "读取方案的台账配置及工作表定义，不执行指标或生成文件。",
         "operationId": "get_ledgers_api_profiles__name__ledgers_get",
         "parameters": [
           {
@@ -758,7 +2787,7 @@
     "/api/profiles/{name}/fields": {
       "put": {
         "summary": "Put Profile Fields",
-        "description": "更新档案字段定义并回读，保留其他配置。若写入前档案已被其他操作修改，返回 409。",
+        "description": "更新方案字段定义并回读，保留其他配置。若写入前方案已被其他操作修改，返回 409。",
         "operationId": "put_profile_fields_api_profiles__name__fields_put",
         "parameters": [
           {
@@ -859,7 +2888,7 @@
     "/api/profiles/{name}/title": {
       "put": {
         "summary": "Put Profile Title",
-        "description": "仅修改报告标题，保留档案标识、章节和输出配置。标题不能为空、超过 50 个字符或包含路径分隔符及控制字符。",
+        "description": "仅修改报告标题，保留方案标识、章节和输出配置。标题不能为空、超过 50 个字符或包含路径分隔符及控制字符。",
         "operationId": "put_profile_title_api_profiles__name__title_put",
         "parameters": [
           {
@@ -1215,10 +3244,50 @@
         }
       }
     },
+    "/api/reports/table-details": {
+      "post": {
+        "summary": "Table Details",
+        "operationId": "table_details_api_reports_table_details_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DetailRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Table Details Api Reports Table Details Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/reports/preview": {
       "get": {
         "summary": "Report Preview",
-        "description": "返回报告结构和预览块。\n\nstructure=true 只读配置，不执行指标。可提供版式示意的块带 sample=true，\n其余未计算的块 data 为空。mock=true 优先，整份响应使用示例数据。\n默认模式返回指标结果或带 mock 标记的回退数据。",
+        "description": "返回报告结构和预览块。\n\nstructure=true 只读配置，不执行指标。可提供版式示意的块带 sample=true，\n其余未计算的块 data 为空。mock=true 优先，整份响应使用示例数据。\n默认模式返回指标结果或带 mock 标记的回退数据。reuse=true 只允许复用\n验证过且仍匹配分析输入的真实数据，绝不启动计算。",
         "operationId": "report_preview_api_reports_preview_get",
         "parameters": [
           {
@@ -1259,6 +3328,16 @@
               "type": "boolean",
               "default": false,
               "title": "Structure"
+            }
+          },
+          {
+            "name": "reuse",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Reuse"
             }
           }
         ],
@@ -1327,7 +3406,7 @@
     "/api/reports/latest": {
       "get": {
         "summary": "Get Latest Report",
-        "description": "查询当前进程中指定档案最近一次成功生成的报告及文件列表。未找到时返回 404。",
+        "description": "查询当前进程中指定方案最近一次成功生成的报告及文件列表。未找到时返回 404。",
         "operationId": "get_latest_report_api_reports_latest_get",
         "parameters": [
           {
@@ -1367,7 +3446,7 @@
     "/api/reports/history": {
       "get": {
         "summary": "Get Report History",
-        "description": "扫描磁盘上的历史报告，包含命令行生成的产物。可按档案筛选，不执行分析或修改文件。",
+        "description": "扫描磁盘上的历史报告，包含命令行生成的产物。可按方案筛选，不执行分析或修改文件。",
         "operationId": "get_report_history_api_reports_history_get",
         "parameters": [
           {
@@ -1547,7 +3626,7 @@
     "/api/reports/jobs": {
       "get": {
         "summary": "List Jobs",
-        "description": "按创建时间倒序列出指定档案在当前进程中的任务摘要。limit 默认为 5，限制在 1 至 20 之间。outputs 为产物数量。",
+        "description": "按创建时间倒序列出指定方案在当前进程中的任务摘要。limit 默认为 5，限制在 1 至 20 之间。outputs 为产物数量。",
         "operationId": "list_jobs_api_reports_jobs_get",
         "parameters": [
           {
@@ -2373,6 +4452,175 @@
   },
   "components": {
     "schemas": {
+      "AdviceEdit": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "retain",
+              "requirement",
+              "skip"
+            ],
+            "title": "Action"
+          },
+          "author": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "human",
+              "model",
+              "mixed"
+            ],
+            "title": "Author",
+            "default": "unknown"
+          },
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence"
+          },
+          "requirement": {
+            "type": "string",
+            "maxLength": 800,
+            "title": "Requirement",
+            "default": ""
+          },
+          "review_month": {
+            "type": "string",
+            "title": "Review Month",
+            "default": ""
+          },
+          "review_evidence": {
+            "type": "string",
+            "maxLength": 800,
+            "title": "Review Evidence",
+            "default": ""
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Revision"
+          }
+        },
+        "type": "object",
+        "required": [
+          "action",
+          "month",
+          "revision"
+        ],
+        "title": "AdviceEdit"
+      },
+      "AdviceRecord": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "retain",
+              "requirement",
+              "skip"
+            ],
+            "title": "Action"
+          },
+          "author": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "human",
+              "model",
+              "mixed"
+            ],
+            "title": "Author",
+            "default": "unknown"
+          },
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence"
+          },
+          "requirement": {
+            "type": "string",
+            "maxLength": 800,
+            "title": "Requirement",
+            "default": ""
+          },
+          "review_month": {
+            "type": "string",
+            "title": "Review Month",
+            "default": ""
+          },
+          "review_evidence": {
+            "type": "string",
+            "maxLength": 800,
+            "title": "Review Evidence",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "action",
+          "month"
+        ],
+        "title": "AdviceRecord"
+      },
+      "AdviceReview": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "records": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AdviceRecord"
+            },
+            "type": "object",
+            "title": "Records"
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JudgmentEvidence"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "judgments": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JudgmentRecord"
+            },
+            "type": "object",
+            "title": "Judgments",
+            "default": {}
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision",
+          "records"
+        ],
+        "title": "AdviceReview"
+      },
       "AnalysisSetup": {
         "properties": {
           "amount_field": {
@@ -2551,6 +4799,17 @@
               }
             ],
             "title": "Limit"
+          },
+          "full_group_totals": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Full Group Totals"
           }
         },
         "additionalProperties": false,
@@ -2559,6 +4818,39 @@
           "measures"
         ],
         "title": "AnalysisSpec"
+      },
+      "ArchiveBasis": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "profile": {
+            "type": "string",
+            "title": "Profile"
+          },
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "next_month": {
+            "type": "string",
+            "title": "Next Month"
+          },
+          "generated_at": {
+            "type": "string",
+            "title": "Generated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "profile",
+          "month",
+          "next_month",
+          "generated_at"
+        ],
+        "title": "ArchiveBasis"
       },
       "ArchiveFile": {
         "properties": {
@@ -2724,6 +5016,26 @@
         "title": "BlockModel",
         "description": "一个渲染块。`type` 决定前端用哪个组件画。"
       },
+      "Body_audit_link_file_api_profiles__name__linked_sources_audit_file_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          },
+          "candidate": {
+            "type": "string",
+            "title": "Candidate"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file",
+          "candidate"
+        ],
+        "title": "Body_audit_link_file_api_profiles__name__linked_sources_audit_file_post"
+      },
       "Body_confirm_api_operations__op__confirm_post": {
         "properties": {
           "proof": {
@@ -2809,6 +5121,19 @@
         ],
         "title": "Body_inspect_data_api_data_inspect_post"
       },
+      "Body_move_material_api_report_reviews__key__materials__digest__put": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "title": "Month"
+          }
+        },
+        "type": "object",
+        "required": [
+          "month"
+        ],
+        "title": "Body_move_material_api_report_reviews__key__materials__digest__put"
+      },
       "Body_read_import_headers_api_profiles__name__import_headers_post": {
         "properties": {
           "file": {
@@ -2823,6 +5148,61 @@
           "file"
         ],
         "title": "Body_read_import_headers_api_profiles__name__import_headers_post"
+      },
+      "Body_recognize_api_report_reviews_post": {
+        "properties": {
+          "report": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "Report"
+          }
+        },
+        "type": "object",
+        "required": [
+          "report"
+        ],
+        "title": "Body_recognize_api_report_reviews_post"
+      },
+      "Body_supplement_api_report_reviews__key__materials_post": {
+        "properties": {
+          "material": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "Material"
+          },
+          "month": {
+            "type": "string",
+            "title": "Month",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "material"
+        ],
+        "title": "Body_supplement_api_report_reviews__key__materials_post"
+      },
+      "Body_write_auxiliary_api_profiles__name__linked_sources_auxiliary_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          },
+          "expected_version": {
+            "type": "integer",
+            "title": "Expected Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file",
+          "expected_version"
+        ],
+        "title": "Body_write_auxiliary_api_profiles__name__linked_sources_auxiliary_post"
       },
       "ChapterModel": {
         "properties": {
@@ -2887,7 +5267,8 @@
             "enum": [
               "steer",
               "followUp",
-              "clear"
+              "clear",
+              "stop"
             ],
             "title": "Action"
           },
@@ -3063,7 +5444,19 @@
           "text": {
             "type": "string",
             "title": "Text",
-            "description": "用户这一句"
+            "description": "用户这一句；手动压缩时为空"
+          },
+          "maintenance": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "compact"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maintenance"
           },
           "profile": {
             "anyOf": [
@@ -3097,7 +5490,7 @@
           "text"
         ],
         "title": "ChatRequest",
-        "description": "同一对话复用 conversationId。切换用户或档案时更换标识，按需提供编辑上下文。"
+        "description": "同一对话复用 conversationId。切换用户或方案时更换标识，按需提供编辑上下文。"
       },
       "ChatResponse": {
         "properties": {
@@ -3241,6 +5634,26 @@
           "op"
         ],
         "title": "Condition"
+      },
+      "Confirmation": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Token"
+          },
+          "background": {
+            "type": "boolean",
+            "title": "Background",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "title": "Confirmation"
       },
       "ConnectionTest": {
         "properties": {
@@ -3441,6 +5854,74 @@
         ],
         "title": "DatasetVersion"
       },
+      "DecisionEdit": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "confirmed",
+              "pending",
+              "skipped"
+            ],
+            "title": "Status"
+          },
+          "month": {
+            "type": "string",
+            "title": "Month",
+            "default": ""
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Note",
+            "default": ""
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Revision"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "revision"
+        ],
+        "title": "DecisionEdit"
+      },
+      "DetailRequest": {
+        "properties": {
+          "ticket": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Ticket"
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Index"
+          },
+          "verifyOnly": {
+            "type": "boolean",
+            "title": "Verifyonly",
+            "default": false
+          },
+          "page": {
+            "type": "integer",
+            "maximum": 10000000.0,
+            "minimum": 1.0,
+            "title": "Page",
+            "default": 1
+          }
+        },
+        "type": "object",
+        "required": [
+          "ticket",
+          "index"
+        ],
+        "title": "DetailRequest"
+      },
       "Dimension": {
         "properties": {
           "key": {
@@ -3476,7 +5957,8 @@
                   "week",
                   "month",
                   "quarter",
-                  "year"
+                  "year",
+                  "instant"
                 ]
               },
               {
@@ -3493,6 +5975,50 @@
           "field"
         ],
         "title": "Dimension"
+      },
+      "EvidenceTable": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "rows": {
+            "type": "integer",
+            "title": "Rows"
+          },
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Columns"
+          },
+          "months": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Months"
+          },
+          "undated": {
+            "type": "integer",
+            "title": "Undated"
+          },
+          "signature": {
+            "type": "string",
+            "title": "Signature"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "rows",
+          "columns",
+          "months",
+          "undated",
+          "signature"
+        ],
+        "title": "EvidenceTable"
       },
       "FieldImpact": {
         "properties": {
@@ -3682,6 +6208,181 @@
         "title": "FindingsModel",
         "description": "小节顶部的速览信息，由标题和指标条目组成。"
       },
+      "Fragment": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "block": {
+            "type": "integer",
+            "title": "Block"
+          },
+          "start": {
+            "type": "integer",
+            "title": "Start"
+          },
+          "end": {
+            "type": "integer",
+            "title": "End"
+          },
+          "original": {
+            "type": "string",
+            "title": "Original"
+          },
+          "context": {
+            "type": "string",
+            "title": "Context"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "fixed",
+              "period",
+              "metric",
+              "unknown"
+            ],
+            "title": "Kind"
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit",
+            "default": ""
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "block",
+          "start",
+          "end",
+          "original",
+          "context",
+          "kind"
+        ],
+        "title": "Fragment"
+      },
+      "FragmentDraft": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "fixed",
+              "period",
+              "metric",
+              "unknown"
+            ],
+            "title": "Kind"
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 160,
+            "title": "Source",
+            "default": ""
+          },
+          "confirmed": {
+            "type": "boolean",
+            "title": "Confirmed",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "FragmentDraft"
+      },
+      "FragmentPlan": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Revision"
+          },
+          "decisions": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/FragmentDraft"
+            },
+            "type": "object",
+            "maxProperties": 600,
+            "title": "Decisions"
+          },
+          "next_month": {
+            "type": "string",
+            "title": "Next Month",
+            "default": ""
+          },
+          "values": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "maxProperties": 600,
+            "title": "Values"
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision"
+        ],
+        "title": "FragmentPlan"
+      },
+      "FragmentReview": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Revision"
+          },
+          "decisions": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/FragmentDraft"
+            },
+            "type": "object",
+            "maxProperties": 600,
+            "title": "Decisions"
+          },
+          "next_month": {
+            "type": "string",
+            "title": "Next Month",
+            "default": ""
+          },
+          "values": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "maxProperties": 600,
+            "title": "Values"
+          },
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/Fragment"
+            },
+            "type": "array",
+            "title": "Candidates"
+          },
+          "preview": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Preview"
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision",
+          "candidates",
+          "preview"
+        ],
+        "title": "FragmentReview"
+      },
       "Generate": {
         "properties": {
           "requestId": {
@@ -3756,6 +6457,171 @@
         "type": "object",
         "title": "HTTPValidationError"
       },
+      "HandoffCreated": {
+        "properties": {
+          "profile": {
+            "type": "string",
+            "title": "Profile"
+          },
+          "seed_rows": {
+            "type": "integer",
+            "title": "Seed Rows"
+          },
+          "reused": {
+            "type": "boolean",
+            "title": "Reused"
+          }
+        },
+        "type": "object",
+        "required": [
+          "profile",
+          "seed_rows",
+          "reused"
+        ],
+        "title": "HandoffCreated"
+      },
+      "HandoffRequest": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Revision"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "date_field": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Date Field"
+          },
+          "keep_static": {
+            "type": "boolean",
+            "title": "Keep Static",
+            "default": false
+          },
+          "include_stores": {
+            "type": "boolean",
+            "title": "Include Stores",
+            "default": false
+          },
+          "include_trend": {
+            "type": "boolean",
+            "title": "Include Trend",
+            "default": false
+          },
+          "include_judgments": {
+            "type": "boolean",
+            "title": "Include Judgments",
+            "default": false
+          },
+          "bindings": {
+            "additionalProperties": {
+              "type": "string",
+              "enum": [
+                "valid",
+                "complaints",
+                "rate",
+                "period"
+              ]
+            },
+            "type": "object",
+            "maxProperties": 200,
+            "title": "Bindings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision",
+          "title",
+          "month",
+          "date_field"
+        ],
+        "title": "HandoffRequest"
+      },
+      "HandoffReview": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "ready": {
+            "type": "boolean",
+            "title": "Ready"
+          },
+          "periods": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Periods"
+          },
+          "date_fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Date Fields"
+          },
+          "static_positions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Static Positions"
+          },
+          "pending": {
+            "type": "integer",
+            "title": "Pending"
+          },
+          "stores_ready": {
+            "type": "boolean",
+            "title": "Stores Ready",
+            "default": false
+          },
+          "trend_ready": {
+            "type": "boolean",
+            "title": "Trend Ready",
+            "default": false
+          },
+          "judgment_count": {
+            "type": "integer",
+            "title": "Judgment Count",
+            "default": 0
+          },
+          "fragments": {
+            "items": {
+              "$ref": "#/components/schemas/Fragment"
+            },
+            "type": "array",
+            "title": "Fragments",
+            "default": []
+          },
+          "profile": {
+            "type": "string",
+            "title": "Profile",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision",
+          "ready",
+          "periods",
+          "date_fields",
+          "static_positions",
+          "pending"
+        ],
+        "title": "HandoffReview"
+      },
       "HealthResponse": {
         "properties": {
           "ok": {
@@ -3783,7 +6649,7 @@
           "profiles"
         ],
         "title": "HealthResponse",
-        "description": "服务版本、项目根目录与档案目录状态。数据源和模型连接需单独检查。"
+        "description": "服务版本、项目根目录与方案目录状态。数据源和模型连接需单独检查。"
       },
       "HistoryAdoptRequest": {
         "properties": {
@@ -3802,7 +6668,7 @@
           "profile"
         ],
         "title": "HistoryAdoptRequest",
-        "description": "为尚无归属的历史报告指定档案和可选标题。"
+        "description": "为尚无归属的历史报告指定方案和可选标题。"
       },
       "HistoryEntryModel": {
         "properties": {
@@ -3850,6 +6716,39 @@
           "has_manifest": {
             "type": "boolean",
             "title": "Has Manifest"
+          },
+          "report_month": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Month"
+          },
+          "next_month": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Month"
+          },
+          "continuation_file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Continuation File"
           }
         },
         "type": "object",
@@ -4207,6 +7106,121 @@
         ],
         "title": "JobArtifact"
       },
+      "JudgmentEdit": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "retain",
+              "reject"
+            ],
+            "title": "Action"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 800,
+            "title": "Note"
+          },
+          "candidate": {
+            "type": "string",
+            "maxLength": 800,
+            "title": "Candidate",
+            "default": ""
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Revision"
+          }
+        },
+        "type": "object",
+        "required": [
+          "action",
+          "note",
+          "revision"
+        ],
+        "title": "JudgmentEdit"
+      },
+      "JudgmentEvidence": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "current_rate": {
+            "type": "string",
+            "title": "Current Rate",
+            "default": ""
+          },
+          "prior_rate": {
+            "type": "string",
+            "title": "Prior Rate",
+            "default": ""
+          },
+          "comparable": {
+            "type": "boolean",
+            "title": "Comparable",
+            "default": false
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "pending",
+              "changed"
+            ],
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "month",
+          "status"
+        ],
+        "title": "JudgmentEvidence"
+      },
+      "JudgmentRecord": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "retain",
+              "reject"
+            ],
+            "title": "Action"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          },
+          "candidate": {
+            "type": "string",
+            "title": "Candidate"
+          },
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "basis": {
+            "type": "string",
+            "title": "Basis"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "action",
+          "note",
+          "candidate",
+          "month",
+          "basis"
+        ],
+        "title": "JudgmentRecord"
+      },
       "Ledger": {
         "properties": {
           "key": {
@@ -4404,7 +7418,29 @@
               "count",
               "sum",
               "avg",
-              "distinct"
+              "distinct",
+              "min",
+              "max",
+              "present",
+              "missing",
+              "valid_pct",
+              "key_count",
+              "key_missing",
+              "key_distinct",
+              "duplicate_groups",
+              "extra_rows",
+              "duplicate_rows",
+              "extra_pct",
+              "duplicate_pct",
+              "percentile",
+              "var_pop",
+              "var_samp",
+              "stddev_pop",
+              "stddev_samp",
+              "weighted_sum",
+              "weight_total",
+              "weighted_avg",
+              "pair_missing"
             ],
             "title": "Op"
           },
@@ -4420,6 +7456,66 @@
               }
             ],
             "title": "Field"
+          },
+          "keys": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 255,
+                  "minLength": 1
+                },
+                "type": "array",
+                "maxItems": 6,
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keys"
+          },
+          "weight": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight"
+          },
+          "percentile": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Percentile"
+          },
+          "where": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Condition"
+                },
+                "type": "array",
+                "maxItems": 16,
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Where"
           },
           "precision": {
             "type": "integer",
@@ -4487,6 +7583,9 @@
                     ]
                   },
                   "type": "array"
+                },
+                {
+                  "$ref": "#/components/schemas/TimeCategory"
                 }
               ]
             },
@@ -4502,6 +7601,25 @@
                 "type": "null"
               }
             ]
+          },
+          "inputs": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Inputs"
+          },
+          "expected_cleaning": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 48000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Cleaning"
           }
         },
         "additionalProperties": false,
@@ -4583,6 +7701,18 @@
       },
       "MetricPreviewResponse": {
         "properties": {
+          "result_schema": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Schema"
+          },
           "requiresLLM": {
             "anyOf": [
               {
@@ -4729,6 +7859,11 @@
             "title": "Execution",
             "default": "elasticsearch"
           },
+          "result_schema": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Result Schema"
+          },
           "output_shape": {
             "type": "string",
             "title": "Output Shape"
@@ -4774,6 +7909,111 @@
         "title": "ModulesResponse",
         "description": "/api/modules 的响应。"
       },
+      "OriginalStoreTable": {
+        "properties": {
+          "index": {
+            "type": "integer",
+            "title": "Index"
+          },
+          "position": {
+            "type": "string",
+            "title": "Position"
+          },
+          "headers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Headers"
+          },
+          "suggested": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Suggested"
+          }
+        },
+        "type": "object",
+        "required": [
+          "index",
+          "position",
+          "headers",
+          "suggested"
+        ],
+        "title": "OriginalStoreTable"
+      },
+      "PackageConfirmation": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Token"
+          },
+          "organization": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Organization"
+          }
+        },
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "title": "PackageConfirmation"
+      },
+      "PairedReport": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "digest": {
+            "type": "string",
+            "title": "Digest"
+          },
+          "created": {
+            "type": "string",
+            "title": "Created"
+          },
+          "archive": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArchiveBasis"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "suggested_months": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Suggested Months"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "digest",
+          "created",
+          "suggested_months"
+        ],
+        "title": "PairedReport"
+      },
       "Period": {
         "properties": {
           "field": {
@@ -4811,6 +8051,67 @@
           "field"
         ],
         "title": "Period"
+      },
+      "PeriodMaterial": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "tables": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenceTable"
+            },
+            "type": "array",
+            "title": "Tables"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "month",
+          "tables"
+        ],
+        "title": "PeriodMaterial"
+      },
+      "PeriodReport": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope"
+          }
+        },
+        "type": "object",
+        "required": [
+          "month",
+          "key"
+        ],
+        "title": "PeriodReport"
       },
       "PlanFinding": {
         "properties": {
@@ -5084,7 +8385,7 @@
           "name"
         ],
         "title": "ProfileCreateRequest",
-        "description": "以字段池、完整设计方案或已有档案为来源创建档案。复制时不接受新的设计。"
+        "description": "以字段池、完整设计方案或已有方案为来源创建方案。复制时不接受新的设计。"
       },
       "ProfileCreated": {
         "properties": {
@@ -5407,6 +8708,98 @@
         ],
         "title": "ProfilesResponse",
         "description": "/api/profiles 的响应。"
+      },
+      "ReadingBlock": {
+        "properties": {
+          "position": {
+            "type": "string",
+            "title": "Position"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "original": {
+            "type": "string",
+            "title": "Original"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "rows": {
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "title": "Rows"
+          },
+          "image": {
+            "type": "string",
+            "title": "Image"
+          },
+          "level": {
+            "type": "integer",
+            "title": "Level"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "position",
+          "kind",
+          "original",
+          "text",
+          "rows",
+          "image",
+          "level",
+          "note"
+        ],
+        "title": "ReadingBlock"
+      },
+      "ReadingSummary": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "digest": {
+            "type": "string",
+            "title": "Digest"
+          },
+          "created": {
+            "type": "string",
+            "title": "Created"
+          },
+          "archive": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArchiveBasis"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "digest",
+          "created"
+        ],
+        "title": "ReadingSummary"
       },
       "Receipt": {
         "properties": {
@@ -5749,6 +9142,11 @@
             ],
             "title": "Sourcerevision"
           },
+          "previewReused": {
+            "type": "boolean",
+            "title": "Previewreused",
+            "default": false
+          },
           "title": {
             "type": "string",
             "title": "Title",
@@ -5791,6 +9189,113 @@
         ],
         "title": "ReportPreviewResponse",
         "description": "/api/reports/preview 的响应。\n\n`mock` 是这份响应的诚信标记：为 true 时页面显示的是示例数据，\n不是真实分析结果。`mock_reason` 说明为什么降级 —— 后端把异常\n压成一句人话，前端直接显示，不自己猜。"
+      },
+      "ReportReview": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "digest": {
+            "type": "string",
+            "title": "Digest"
+          },
+          "created": {
+            "type": "string",
+            "title": "Created"
+          },
+          "archive": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArchiveBasis"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/ReadingBlock"
+            },
+            "type": "array",
+            "title": "Blocks"
+          },
+          "confirmed": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Confirmed"
+          },
+          "materials": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Materials"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/PeriodMaterial"
+            },
+            "type": "array",
+            "title": "Evidence",
+            "default": []
+          },
+          "periods": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PairedReport"
+            },
+            "type": "object",
+            "title": "Periods",
+            "default": {}
+          },
+          "suggested_months": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Suggested Months",
+            "default": []
+          },
+          "revision": {
+            "type": "integer",
+            "title": "Revision",
+            "default": 0
+          },
+          "decisions": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SavedDecision"
+            },
+            "type": "object",
+            "title": "Decisions",
+            "default": {}
+          },
+          "scopes": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Scopes",
+            "default": {}
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "digest",
+          "created",
+          "blocks",
+          "confirmed",
+          "materials"
+        ],
+        "title": "ReportReview"
       },
       "ReportRunRequest": {
         "properties": {
@@ -5838,6 +9343,37 @@
         ],
         "title": "ReportRunResponse",
         "description": "后台任务已受理。使用 jobId 查询生成进度和产物。"
+      },
+      "RetryFormats": {
+        "properties": {
+          "entry": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 98
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry"
+          },
+          "format": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 4
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Format"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "RetryFormats"
       },
       "Review": {
         "properties": {
@@ -6016,6 +9552,45 @@
         ],
         "title": "SaveLedgers"
       },
+      "SavedDecision": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "confirmed",
+              "skipped",
+              "pending"
+            ],
+            "title": "Status"
+          },
+          "month": {
+            "type": "string",
+            "title": "Month",
+            "default": ""
+          },
+          "basis": {
+            "type": "string",
+            "title": "Basis",
+            "default": ""
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Note",
+            "default": ""
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "SavedDecision"
+      },
       "SectionModel": {
         "properties": {
           "id": {
@@ -6068,6 +9643,87 @@
         ],
         "title": "SectionModel",
         "description": "一个小节。"
+      },
+      "Selection": {
+        "properties": {
+          "roles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 16,
+            "title": "Roles"
+          },
+          "scope": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 384,
+            "title": "Scope"
+          },
+          "blocks": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "maxProperties": 16,
+            "title": "Blocks"
+          },
+          "tone": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "maxProperties": 16,
+            "title": "Tone"
+          },
+          "formats": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "maxProperties": 16,
+            "title": "Formats"
+          },
+          "names": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "maxProperties": 16,
+            "title": "Names"
+          },
+          "display": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "maxProperties": 16,
+            "title": "Display"
+          },
+          "references": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "maxProperties": 16,
+            "title": "References"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "roles",
+          "scope"
+        ],
+        "title": "Selection"
       },
       "SemanticField": {
         "properties": {
@@ -6124,7 +9780,7 @@
           "required"
         ],
         "title": "SemanticField",
-        "description": "档案字段的类型、用途、来源表头和校验规则。dimension 表示维度，measure 表示度量。"
+        "description": "方案字段的类型、用途、来源表头和校验规则。dimension 表示维度，measure 表示度量。"
       },
       "SettingItemModel": {
         "properties": {
@@ -6234,6 +9890,17 @@
               }
             ],
             "title": "Llm Timeout Seconds"
+          },
+          "LLM_CONTEXT_WINDOW": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Llm Context Window"
           },
           "LLM_API_KEY": {
             "anyOf": [
@@ -6523,6 +10190,27 @@
             ],
             "title": "Estimatedseconds"
           },
+          "timingRangeSeconds": {
+            "anyOf": [
+              {
+                "prefixItems": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ],
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timingrangeseconds"
+          },
           "timingSamples": {
             "type": "integer",
             "title": "Timingsamples"
@@ -6580,6 +10268,319 @@
         ],
         "title": "SourceCheck"
       },
+      "StoreAdopt": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Revision"
+          },
+          "choice": {
+            "type": "string",
+            "enum": [
+              "original",
+              "computed",
+              "pending"
+            ],
+            "title": "Choice"
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision",
+          "choice"
+        ],
+        "title": "StoreAdopt"
+      },
+      "StoreMapping": {
+        "properties": {
+          "store": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Store"
+          },
+          "order": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Order"
+          },
+          "days": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Days"
+          },
+          "status": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Status"
+          },
+          "cancelled": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Cancelled"
+          }
+        },
+        "type": "object",
+        "required": [
+          "store",
+          "order",
+          "days",
+          "status",
+          "cancelled"
+        ],
+        "title": "StoreMapping"
+      },
+      "StoreOutcome": {
+        "properties": {
+          "original": {
+            "$ref": "#/components/schemas/StoreProjection"
+          },
+          "computed": {
+            "items": {
+              "$ref": "#/components/schemas/StoreRow"
+            },
+            "type": "array",
+            "title": "Computed",
+            "default": []
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "default": 0
+          },
+          "facts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Facts",
+            "default": []
+          },
+          "issues": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Issues",
+            "default": []
+          },
+          "read": {
+            "type": "integer",
+            "title": "Read",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "original"
+        ],
+        "title": "StoreOutcome"
+      },
+      "StoreProjection": {
+        "properties": {
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/StoreRow"
+            },
+            "type": "array",
+            "title": "Rows"
+          },
+          "totals": {
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "title": "Totals"
+          },
+          "footnotes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Footnotes"
+          },
+          "orders": {
+            "type": "integer",
+            "title": "Orders"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rows",
+          "totals",
+          "footnotes",
+          "orders"
+        ],
+        "title": "StoreProjection"
+      },
+      "StoreReview": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/OriginalStoreTable"
+            },
+            "type": "array",
+            "title": "Sources"
+          },
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Columns"
+          },
+          "suggested": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Suggested"
+          },
+          "periods": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Periods"
+          },
+          "config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StoreRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StoreOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "adopted": {
+            "type": "string",
+            "enum": [
+              "original",
+              "computed",
+              "pending"
+            ],
+            "title": "Adopted",
+            "default": "pending"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision",
+          "sources",
+          "columns",
+          "suggested",
+          "periods"
+        ],
+        "title": "StoreReview"
+      },
+      "StoreRow": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "orders": {
+            "type": "integer",
+            "title": "Orders"
+          },
+          "days": {
+            "type": "integer",
+            "title": "Days"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "orders",
+          "days"
+        ],
+        "title": "StoreRow"
+      },
+      "StoreRun": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Revision"
+          },
+          "original": {
+            "type": "integer",
+            "title": "Original"
+          },
+          "original_columns": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Original Columns"
+          },
+          "original_month": {
+            "type": "string",
+            "title": "Original Month"
+          },
+          "month": {
+            "type": "string",
+            "title": "Month",
+            "default": ""
+          },
+          "mapping": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StoreMapping"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sort": {
+            "type": "string",
+            "enum": [
+              "orders",
+              "days",
+              "store"
+            ],
+            "title": "Sort",
+            "default": "orders"
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision",
+          "original",
+          "original_columns",
+          "original_month"
+        ],
+        "title": "StoreRun"
+      },
       "ThemeSpec": {
         "properties": {
           "name": {
@@ -6619,6 +10620,555 @@
         "type": "object",
         "title": "ThemeSpec",
         "description": "`render.theme` —— 报告主题色。前端拿它画画布与图表。"
+      },
+      "TimeCategory": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "terms",
+            "title": "Type"
+          },
+          "field": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Field"
+          },
+          "size": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Size",
+            "default": 20
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type",
+          "field"
+        ],
+        "title": "TimeCategory"
+      },
+      "TrendConfig": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Revision"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "image",
+              "table",
+              "trial"
+            ],
+            "title": "Mode"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image"
+          },
+          "table": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table"
+          },
+          "month_col": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Month Col",
+            "default": 0
+          },
+          "value_col": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Value Col",
+            "default": 1
+          },
+          "unit": {
+            "type": "string",
+            "maxLength": 30,
+            "title": "Unit",
+            "default": ""
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 120,
+            "title": "Title",
+            "default": ""
+          },
+          "original_month": {
+            "type": "string",
+            "title": "Original Month"
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision",
+          "mode",
+          "original_month"
+        ],
+        "title": "TrendConfig"
+      },
+      "TrendDecision": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Revision"
+          },
+          "choice": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "image",
+              "series"
+            ],
+            "title": "Choice"
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision",
+          "choice"
+        ],
+        "title": "TrendDecision"
+      },
+      "TrendPoint": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "month",
+          "value"
+        ],
+        "title": "TrendPoint"
+      },
+      "TrendReview": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/TrendSource"
+            },
+            "type": "array",
+            "title": "Sources"
+          },
+          "trial_available": {
+            "type": "boolean",
+            "title": "Trial Available",
+            "default": false
+          },
+          "config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrendConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/TrendPoint"
+            },
+            "type": "array",
+            "title": "Points",
+            "default": []
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "image",
+              "series"
+            ],
+            "title": "Decision",
+            "default": "pending"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision",
+          "sources"
+        ],
+        "title": "TrendReview"
+      },
+      "TrendSource": {
+        "properties": {
+          "index": {
+            "type": "integer",
+            "title": "Index"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "table",
+              "image"
+            ],
+            "title": "Kind"
+          },
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Columns",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "index",
+          "label",
+          "kind"
+        ],
+        "title": "TrendSource"
+      },
+      "TrialDecision": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Revision"
+          },
+          "model": {
+            "type": "string",
+            "enum": [
+              "orders",
+              "rows",
+              "skip",
+              "pending"
+            ],
+            "title": "Model"
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision",
+          "model"
+        ],
+        "title": "TrialDecision"
+      },
+      "TrialFields": {
+        "properties": {
+          "order": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Order"
+          },
+          "status": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Status"
+          },
+          "complaint": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Complaint"
+          },
+          "cancelled": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Cancelled"
+          },
+          "flagged": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Flagged"
+          }
+        },
+        "type": "object",
+        "required": [
+          "order",
+          "status",
+          "complaint",
+          "cancelled",
+          "flagged"
+        ],
+        "title": "TrialFields"
+      },
+      "TrialInput": {
+        "properties": {
+          "order": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Order"
+          },
+          "status": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Status"
+          },
+          "complaint": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Complaint"
+          },
+          "cancelled": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Cancelled"
+          },
+          "flagged": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Flagged"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Revision"
+          }
+        },
+        "type": "object",
+        "required": [
+          "order",
+          "status",
+          "complaint",
+          "cancelled",
+          "flagged",
+          "revision"
+        ],
+        "title": "TrialInput"
+      },
+      "TrialMeasure": {
+        "properties": {
+          "numerator": {
+            "type": "integer",
+            "title": "Numerator"
+          },
+          "denominator": {
+            "type": "integer",
+            "title": "Denominator"
+          },
+          "rate": {
+            "type": "string",
+            "title": "Rate"
+          },
+          "mom": {
+            "type": "string",
+            "title": "Mom",
+            "default": ""
+          },
+          "yoy": {
+            "type": "string",
+            "title": "Yoy",
+            "default": ""
+          },
+          "matches_source": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matches Source"
+          }
+        },
+        "type": "object",
+        "required": [
+          "numerator",
+          "denominator",
+          "rate"
+        ],
+        "title": "TrialMeasure"
+      },
+      "TrialPeriod": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "default": ""
+          },
+          "source_rate": {
+            "type": "string",
+            "title": "Source Rate",
+            "default": ""
+          },
+          "tables": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Tables",
+            "default": []
+          },
+          "issues": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Issues",
+            "default": []
+          },
+          "input_rows": {
+            "type": "integer",
+            "title": "Input Rows",
+            "default": 0
+          },
+          "cancelled_rows": {
+            "type": "integer",
+            "title": "Cancelled Rows",
+            "default": 0
+          },
+          "duplicate_valid_rows": {
+            "type": "integer",
+            "title": "Duplicate Valid Rows",
+            "default": 0
+          },
+          "orders": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrialMeasure"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rows": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrialMeasure"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "month"
+        ],
+        "title": "TrialPeriod"
+      },
+      "TrialReview": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "fields": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrialFields"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Columns"
+          },
+          "suggested": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Suggested"
+          },
+          "periods": {
+            "items": {
+              "$ref": "#/components/schemas/TrialPeriod"
+            },
+            "type": "array",
+            "title": "Periods",
+            "default": []
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "orders",
+              "rows",
+              "skip",
+              "pending"
+            ],
+            "title": "Decision",
+            "default": "pending"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision",
+          "columns",
+          "suggested"
+        ],
+        "title": "TrialReview"
       },
       "ValidationError": {
         "properties": {

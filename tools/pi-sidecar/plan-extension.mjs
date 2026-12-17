@@ -63,7 +63,7 @@ export function designPrompt(plan) {
     + "先判断要统计的数据范围和单位。设计中凡是直接读原始列的参数，都必须使用 fields 声明过的内部字段名，不能用来源表头。多个模块通过 inputs 连接，键为模块所需的槽位，值为已声明的上游指标 id，不能传模块名或引用自己。topic_coverage、topic_assessment、top_topics 和 issue_summary 的 inputs.facts 需要 topic_facts 指标。period_decomposition 使用上游数据时，inputs.before 和 inputs.after 分别绑定两期可比的分组计数，不能用单个总数。"
     + "按月分组比较记录笔数可用 trend_stats，field 是日期列，calendar_interval 为 month，group_field 为分组列，group_size 是每月取回分组数上限，growth_top_n 指定增幅排行条数。可在多张表复用同一个指标，按月分组表 rows 取 series_rows，列用 month、group、count、rank、share_pct。最近两期以非零上期为基数，按增幅排序的表 rows 取 growth_top_rows，列用 key、previous、count、growth_pct。没有完整分组依据时说明范围限制，不能承诺全量排行。"
     + '指标参数直接放在指标对象顶层，如 {"id":"groups","module":"terms_distribution","field":"region"}，不要包在 parameters 或 params 里。小节使用 renderer="table_section"。分组表格用 {"type":"table","metric":"groups","rows":"items","columns":[{"key":"key","label":"分组"},{"key":"count","label":"记录数"}]}。count_total 只返回 total，总数展示用 {"type":"fields","metric":"指标ID","items":[{"key":"total","label":"总数","format":"int"}]}。以上仅说明格式，以本次设计的实际标识和口径为准。' +
-    "你正在设计尚未创建的新档案。只处理设计，不操作已打开的档案。统计范围、计数单位、日期或分组有重要歧义时，先集中追问，用户明确的条件不重复询问。没有数据不得编造统计值。提交工具成功也只代表送审，创建必须由用户确认。";
+    "你正在设计尚未创建的新方案。只处理设计，不操作已打开的方案。统计范围、计数单位、日期或分组有重要歧义时，先集中追问，用户明确的条件不重复询问。没有数据不得编造统计值。提交工具成功也只代表送审，创建必须由用户确认。";
   if (!plan) return rules + "需求明确后调用 preview_profile_plan 提交完整方案。每个小节要声明 metrics 并在 sections 提供对应 blocks。";
   const summary = {
     fields: rows(plan.fields, "字段").map(({ name, type, role }) => ({ name, type, role })),
