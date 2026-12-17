@@ -102,6 +102,7 @@ interface BlockRendererProps {
   theme?: Theme;
   columnNotes?: Record<string, string>;
   loading?: boolean;
+  editingTable?: boolean;
   interactive?: boolean;
   onRatiosChange?: (ratios: number[]) => void;
   childHandle?: (index: number, label: string) => React.ReactNode;
@@ -256,7 +257,7 @@ function BlockRowLayout({
               ×
             </button>
           )}
-          {renderBlock(child, theme, loading, columnNotes)}
+          {renderBlock(child, theme, loading, columnNotes, interactive)}
         </div>
       ))}
       {interactive && onRatiosChange && positions.map((position, index) => (
@@ -330,7 +331,7 @@ function TableSpark({ points, latest, title }: { points: SparkPoint[]; latest: s
   </span>;
 }
 
-function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record<string, string> }) {
+function TableBlock({ block, columnNotes, editing }: { editing?: boolean; block: Block; columnNotes?: Record<string, string> }) {
   const cfg = block.config as any;
   const table = tableData(block);
   const [expanded, setExpanded] = useState<{ticket:string; index:number}>();
@@ -346,10 +347,13 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
   }
   const columns: typeof table.columns = presentation?.columns ?? (block.data?.pivotSeries ? table.columns : table.columns.filter(c => !c.header_hidden));
   if (table.invalidFilter) return <div role="alert">表格筛选条件无效，请检查 row_filter 的列名、运算符和取值。</div>;
-  const rows: typeof table.rows = presentation ? presentation.rows : !columns.length ? [] : block.data?.pivotSeries
-    ? [...table.rows.filter(row => row.pivot_kind !== "汇总").slice(0, Number(cfg.limit ?? 2000)),
-       ...table.rows.filter(row => row.pivot_kind === "汇总")]
-    : table.rows.slice(0, Number(cfg.limit ?? 200));
+  const pivot = block.data?.pivotSeries;
+  const sourceRows = presentation ? table.filteredRows : pivot ? table.rows.filter(row => row.pivot_kind !== "汇总") : table.rows;
+  const limit = cfg.limit_unbounded ? sourceRows.length : Number(cfg.limit ?? (pivot ? 2000 : 200));
+  const rows: typeof table.rows = presentation ? presentation.rows : !columns.length ? [] : pivot
+    ? [...sourceRows.slice(0, limit), ...table.rows.filter(row => row.pivot_kind === "汇总")]
+    : sourceRows.slice(0, limit);
+  const omitted = cfg.table_view?.mode === "groups" ? 0 : Math.max(0, sourceRows.length - limit);
   const notes = tableNotes(block, columns, columnNotes);
   const cellValue = (row: typeof rows[number], key: string) =>
     chartCell(row, key) ?? (key.startsWith("by_value_") ? pickPair(row, key) : undefined);
@@ -381,7 +385,7 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
     if (!rule) return [];
     return [<p key={i}>{String(column.label ?? column.key)}趋势：{rule.scale === "column"
       ? "展示行共用刻度，可对比绝对高低" : "逐行刻度，只比较各行自身走势"}
-      {rule.order === "latest_desc" ? "；按末值降序，空值在末尾" : ""}。</p>];
+      {rule.order === "latest_desc" && !cfg.table_order ? "；按末值降序，空值在末尾" : ""}。</p>];
   });
   const legends = columns.flatMap((column, i) => {
     const rule = marks[i];
@@ -477,6 +481,10 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
       </div>
       {requested && !ticket && <p className="table-notes">{!source && block.data?.engine==="duckdb"
         ? "未获明细权限或当前来源不支持下钻。" : "未加载明细。请保存配置后重新取数。"}</p>}
+      {omitted > 0 && cfg.show_limit_note !== false && <p className="table-notes" role="note">
+        共 {sourceRows.length} 条，{table.orderNote}展示前 {limit} 条。
+      </p>}
+      {editing && omitted > 0 && <p className="muted">还有 {omitted} 行未展示</p>}
       {autoBars && <p className="table-notes">数据条自动范围按本表当前显示的数值行计算（含显示的小计）。</p>}
       {legends.length > 0 && <div className="table-notes" role="note">{legends}</div>}
       {trendLegend.length > 0 && <div className="table-notes" role="note">{trendLegend}</div>}
@@ -1318,7 +1326,7 @@ export default memo(function BlockRenderer(props: BlockRendererProps) {
   const { block, theme, loading, columnNotes } = props;
   const inner = block.type === "row"
     ? <BlockRowLayout {...props} />
-    : renderBlock(block, theme, loading, columnNotes);
+    : renderBlock(block, theme, loading, columnNotes, props.editingTable);
   if (inner === null) {
     return <div className="muted" style={{ fontSize: 12 }}>此内容暂不支持画布预览，原配置已保留。</div>;
   }
@@ -1339,7 +1347,7 @@ export default memo(function BlockRenderer(props: BlockRendererProps) {
   );
 });
 
-function renderBlock(block: Block, theme?: Theme, loading?: boolean, columnNotes?: Record<string, string>) {
+function renderBlock(block: Block, theme?: Theme, loading?: boolean, columnNotes?: Record<string, string>, editing?: boolean) {
   switch (block.type) {
     case "scope":
       return <ScopeBlock block={block} />;
@@ -1355,7 +1363,13 @@ function renderBlock(block: Block, theme?: Theme, loading?: boolean, columnNotes
       return <KpiCard block={block} />;
     case "table": {
       const coverage = aggregateCoverage(block.data) || ((block.data?.calendarSeries || block.data?.rankSeries || block.data?.pivotSeries || block.data?.scopeSeries) ? String(block.data.scope || "") : "");
-      return coverage ? <><p className="trial-result-note">{coverage}</p><TableBlock block={block} columnNotes={columnNotes} /></> : <TableBlock block={block} columnNotes={columnNotes} />;
+      const table = <>{coverage && <p className="trial-result-note">{coverage}</p>}
+        <TableBlock block={block} columnNotes={columnNotes} editing={editing} /></>;
+      return block.config.ledger_only ? <div style={{ background:"rgba(128,128,128,.07)", borderLeft:"3px solid #829194", padding:10 }}>
+        <strong>仅台账 · {String(block.config.ledger_sheet || "未指定工作表")}</strong>
+        <div className="muted">{editing ? "这张表不进正文" : String(block.config.title || block.metric) + "（不进正文）"}</div>
+        {editing && table}
+      </div> : table;
     }
     case "chart":
       return <ChartBlock block={block} theme={theme} loading={loading} />;

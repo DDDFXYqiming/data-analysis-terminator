@@ -118,7 +118,7 @@ export function tableView(data:unknown,config:Row,original:Row[],rows:Row[]) {
   if(!isRow(data)||!isRow(settings)||!settings.mode)return null;
   if(data.pivotSeries||config.nested)throw Error("对照列组仅支持普通表格");
   if(config.rows&&!Array.isArray(chartCell(data,String(config.rows))))throw Error("对照表缺少指定行集，请检查来源");
-  const limit=Number(config.limit||200);
+  const limit=config.limit_unbounded ? Math.max(rows.length,1) : Number(config.limit||200);
   const visible=rows.slice(0,limit);
   const grid=settings.mode==="target"?targets(visible,data,settings)
     :settings.mode==="period"?period(visible,settings)

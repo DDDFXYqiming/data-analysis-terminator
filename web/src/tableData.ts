@@ -59,6 +59,23 @@ function rowFilter(rule: unknown): ((row: Record<string, unknown>) => boolean) |
   };
 }
 
+function orderRows(rows: Record<string, unknown>[], rule: Record<string, unknown>) {
+  const key = String(rule.key);
+  const direction = rule.direction === "desc" ? -1 : 1;
+  const rank = (row: Record<string, unknown>) => {
+    const value = chartCell(row, key);
+    if (value == null || value === "") return null;
+    return chartNumber(value) ?? String(value);
+  };
+  return rows.map(row => ({row, value: rank(row)})).sort(({value:a}, {value:b}) => {
+    if (a === b) return 0;
+    if (a === null) return 1;
+    if (b === null) return -1;
+    if (typeof a !== typeof b) return typeof a === "number" ? -direction : direction;
+    return a < b ? -direction : direction;
+  }).map(item => item.row);
+}
+
 export function tableData({ data, config }: Block) {
   const rowOptions = data?.pivotSeries
     ? ["rows", "transposed"].filter(key => Array.isArray(data[key]) && (data[key] as unknown[]).length > 0)
@@ -88,6 +105,12 @@ export function tableData({ data, config }: Block) {
   const known = data?.pivotSeries && isRow(config.pivot_known_columns) ? config.pivot_known_columns[rowsKey] : undefined;
   const pinned = new Set([...original.map(column => column.key), ...(Array.isArray(known) ? known : [])]);
   const columns = auto ? inferred : data?.pivotSeries ? [...original, ...inferred.filter(column => !pinned.has(column.key))] : original;
-  const ranking = columns.map(sparkColumn).find(rule => rule?.order === "latest_desc") ?? undefined;
-  return { rowOptions, rowsKey, originalRows: rows, filteredRows: filtered ? effective : rows, rows: sortSparks(effective, ranking), columns, fields, auto, invalidFilter: filtered && !matches };
+  const ranking = columns.filter(c => !c.header_hidden || data?.pivotSeries).map(sparkColumn).find(rule => rule?.order === "latest_desc") ?? undefined;
+  const order = isRow(config.table_order) && config.table_order.key ? config.table_order : undefined;
+  const ordered = order ? orderRows(effective, order) : sortSparks(effective, ranking);
+  const label = order && (columns.find(c => c.key === order.key)?.label || order.key);
+  const orderNote = order ? "按" + label + (order.direction === "desc" ? "降序" : "升序")
+    : ranking ? "按趋势末值降序" : "按数据原始顺序";
+  return { rowOptions, rowsKey, originalRows: rows, filteredRows: order ? ordered : filtered ? effective : rows,
+    rows: ordered, columns, fields, auto, orderNote, invalidFilter: filtered && !matches };
 }

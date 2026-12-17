@@ -24,6 +24,10 @@ def test_detail_grants_are_scoped_to_visible_rows_and_rechecked(tmp_path, monkey
     assert "ticket" not in service.describe(profile, cfg, dict(block, detail_fields=["private"]), result, "v1")
     assert "ticket" not in service.describe(profile, cfg, dict(block, row_filter={}), result, "v1")
     entry = service.describe(profile, cfg, block, result, "v1")
+    ordered = service.describe(profile, cfg, dict(block, table_order=dict(key="shop", direction="desc")), result, "v1")
+    assert set(service.entries[ordered["ticket"]].keys) == {1}
+    unlimited = service.describe(profile, cfg, dict(block, limit_unbounded=True), result, "v1")
+    assert set(service.entries[unlimited["ticket"]].keys) == {0, 1}
     monkeypatch.setattr("terminator.api.table_details.read_profile", lambda _: cfg)
     with pytest.raises(HTTPException) as hidden:
         service.fetch(DetailRequest(ticket=entry["ticket"], index=1))

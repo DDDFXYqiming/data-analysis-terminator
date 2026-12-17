@@ -97,9 +97,12 @@ def _section_sheets(profile_config: dict | None) -> list[dict[str, Any]]:
     blocks: list[dict[str, Any]] = []
     for name in names:
         section = sections.get(name) or {}
-        for block in section.get("blocks") or []:
-            if isinstance(block, dict) and block.get("ledger_only") and block.get("ledger_sheet") and block.get("metric"):
-                blocks.append({"count_label": (profile_config.get("content_templates") or {}).get("count_label", "数量"), **block})
+        for row in section.get("blocks") or []:
+            if not isinstance(row, dict):
+                continue
+            for block in (row.get("blocks") or []) if row.get("type") == "row" else [row]:
+                if isinstance(block, dict) and block.get("ledger_only") and block.get("ledger_sheet") and block.get("metric"):
+                    blocks.append({"count_label": (profile_config.get("content_templates") or {}).get("count_label", "数量"), **block})
     return blocks
 
 
@@ -178,9 +181,17 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path) -> P
             written += 1
     for block in _section_sheets(profile_config):
         data = _find_metric_result(data_dict, str(block["metric"]))
+        routed = block.get("type") == "table" and block.get("ledger_append")
         if not data:
+            if routed:
+                raise ValueError(f"台账表格缺少指标结果：{block['metric']}")
             continue
-        if block.get("nested"):
+        if routed:
+            from terminator.render.table_section import display_table
+            _, columns, visible, _, _ = display_table(data, block)
+            header = [str(c.get("label") or c["key"]) for c in columns]
+            rows = [[_cell(table_cell(row, c["key"])) for c in columns] for row in visible]
+        elif block.get("nested"):
             header, rows = _nested_sheet(data, block)
         elif block.get("type") in ("pairs", "pairs_long", "matrix", "ranked"):
             header, rows = _flatten(data, block)
@@ -190,6 +201,12 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path) -> P
             continue
         title = str(block.get("ledger_sheet"))[:31]
         if title in workbook.sheetnames:
+            if routed:
+                sheet = workbook[title]
+                sheet.append([])
+                sheet.append(header)
+                for row in rows:
+                    sheet.append(row)
             continue
         _write_sheet(workbook, title, header, rows)
         written += 1

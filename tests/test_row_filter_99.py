@@ -40,7 +40,10 @@ def test_contains_is_literal_and_can_use_non_display_column():
             {"key": "丙", "desc": ["书.屋"]}, {"key": "丁", "desc": "书.屋 2"}]
     block = {"row_filter": {"key": "desc", "op": "contains", "value": "书.屋"},
              "limit": 1, "columns": COLUMNS}
-    assert render(rows, block).splitlines()[-1] == "| 乙 |"
+    output = render(rows, block).splitlines()
+    assert [line for line in output if line.startswith("| ")][2:] == ["| 乙 |"]
+    assert output[-1] == "共 2 条，按数据原始顺序展示前 1 条。"
+    assert render(rows, dict(block, show_limit_note=False)).splitlines()[-1] == "| 乙 |"
     assert preview_sheet({"items": rows}, block) == (["地区"], [["乙"]])
 
 
