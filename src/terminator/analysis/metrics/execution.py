@@ -24,7 +24,7 @@ from terminator.analysis.metrics.result_contract import validate_links
 from terminator.analysis.portable.query import Query, bind
 from terminator.config.schema import MetricDefinition
 from terminator.data.source import local
-from terminator.data.es_client import IncompleteSearch, check_search_result, scroll_pages
+from terminator.data.es_client import IncompleteSearch, check_search_result, exact_hit_count, scroll_pages
 from terminator.logger import get_logger
 from terminator.progress import ProgressCallback, PreviewCancelled, emit
 
@@ -86,7 +86,7 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
     wait = 0.0
     pages_seen = scanned = processed = 0
     exact = None
-    complete = False
+    complete = exhausted = False
 
     def report(state, *, force=False):
         nonlocal last_update
@@ -101,7 +101,7 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
              f"{mid}：{state} · 已扫描 {count} 条明细 · 本地已处理 {processed:,} 条")
 
     def read_hits(pages):
-        nonlocal wait, exact, pages_seen, scanned, processed
+        nonlocal wait, exact, pages_seen, scanned, processed, exhausted
         while True:
             before = monotonic()
             try:
@@ -109,26 +109,18 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
             finally:
                 wait += monotonic() - before
             if page is None:
-                if exact is not None and scanned != exact:
-                    raise IncompleteSearch("Elasticsearch 分页提前停止，未使用不完整结果")
+                exhausted = True
                 report("正在归并结果" if scanned else "没有匹配明细，正在生成空结果", force=True)
                 return
 
             hits = page["hits"]
             if pages_seen == 0:
-                total = hits.get("total")
-                if isinstance(total, dict) and total.get("relation") == "eq":
-                    value = total.get("value")
-                    if type(value) is int and value >= 0:
-                        exact = value
+                exact = exact_hit_count(hits)
             rows = hits["hits"]
             pages_seen += 1
             scanned += len(rows)
-            if exact is not None and scanned > exact:
-                raise IncompleteSearch("Elasticsearch 分页数量和查询总数不一致")
             if rows:
                 report("正在处理当前页", force=pages_seen == 1)
-                # The streaming collectors consume each page before requesting the next one.
                 yield rows
                 processed += len(rows)
                 if exact is None or scanned < exact:
@@ -139,6 +131,8 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
             result = req.module.normalize_pages(
                 req.definition, read_hits(pages), {**req.context, "metric_inputs": inputs}
             )
+        if not exhausted:
+            raise IncompleteSearch("指标未读取全部分页，未使用不完整结果")
         complete = True
         return result
     finally:

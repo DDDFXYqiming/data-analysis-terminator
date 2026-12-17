@@ -1,19 +1,22 @@
 from __future__ import annotations
 
-from collections import Counter, defaultdict
-from datetime import datetime, timedelta
 import json
-from terminator.logger import get_logger
 import re
+from collections import Counter, defaultdict
+from collections.abc import Iterable
+from datetime import datetime, timedelta
 from typing import Any
 
+from terminator.analysis.metrics.standalone import _daily_window as daily
+from terminator.analysis.metrics.standalone._record_scan import ChronologicalMetric
 from terminator.analysis.metrics.standalone._samples import sample_fields, sample_source
 from terminator.config.schema import MetricDefinition
+from terminator.logger import get_logger
 
 logger = get_logger()
 
 
-class Module:
+class Module(ChronologicalMetric):
 
     module = "daily_top_problems"
     PARAM_KEYS = (
@@ -36,7 +39,6 @@ class Module:
     )
 
     def build_query(self, definition: MetricDefinition, context: dict[str, Any]) -> dict[str, Any]:
-        fetch_size = int(definition.params.get("fetch_size", 10000))
         date_field = str(definition.params.get("date_field", "timestamp"))
         problem_field = str(definition.params.get("problem_field", "label"))
         category_field = str(definition.params.get("category_field", "category"))
@@ -46,20 +48,9 @@ class Module:
             if field not in fields:
                 fields.append(field)
 
-        end_date = definition.params.get("end_date") or context.get("query_end_date") or context.get("end_date")
-        if end_date:
-            query = {"range": {date_field: {"lt": end_date}}}
-        else:
-            query = {"match_all": {}}
+        return daily.query(definition.params, context, fields)
 
-        return {
-            "size": fetch_size,
-            "query": query,
-            "sort": [{date_field: {"order": "asc"}}],
-            "_source": fields,
-        }
-
-    def normalize(self, definition: MetricDefinition, response: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
+    def normalize_hits(self, definition: MetricDefinition, hits: Iterable[dict], context: dict[str, Any]) -> dict[str, Any]:
         params = dict(definition.params)
         date_field = str(params.get("date_field", "timestamp"))
         problem_field = str(params.get("problem_field", "label"))
@@ -68,15 +59,10 @@ class Module:
 
         fields = sample_fields(params)
         records = []
-        for hit in response.get("hits", {}).get("hits", []):
-            source = hit.get("_source", {})
-            dt = _parse_dt(source.get(date_field))
-            problem = _first_value(source.get(problem_field))
-            if not dt or not problem:
-                continue
-            records.append({"dt": dt, "problem": problem, "category": _first_value(source.get(category_field)), "source": sample_source(source, fields)})
+        for dt, problem, source in daily.rows(hits, date_field, problem_field):
+            records.append({"dt": dt, "problem": problem, "category": daily.first_value(source.get(category_field)), "source": sample_source(source, fields)})
 
-        start, end = _resolve_window(records, params, context)
+        start, end = daily.resolve(records, params, context)
         if start:
             current_records = [r for r in records if r["dt"] >= start and (not end or r["dt"] < end)]
             cumulative_records = [r for r in records if r["dt"] < start]
@@ -159,40 +145,8 @@ class Module:
         }
 
 
-def _parse_dt(value: Any) -> datetime | None:
-    if not value:
-        return None
-    text = str(value).strip().replace("Z", "+00:00")
-    try:
-        return datetime.fromisoformat(text)
-    except ValueError:
-        return None
-
-
 def _format_cn_date(value: datetime) -> str:
     return "%d年%d月%d日" % (value.year, value.month, value.day)
-
-
-def _resolve_window(records: list[dict[str, Any]], params: dict[str, Any], context: dict[str, Any]) -> tuple[datetime | None, datetime | None]:
-    start_text = params.get("start_date") or context.get("start_date")
-    end_text = params.get("end_date") or context.get("query_end_date") or context.get("end_date")
-    if start_text:
-        start = datetime.fromisoformat(str(start_text))
-        end = datetime.fromisoformat(str(end_text)) if end_text else start + timedelta(days=1)
-        return start, end
-    if not records:
-        return None, None
-    latest = max(r["dt"] for r in records)
-    start = datetime(latest.year, latest.month, latest.day)
-    return start, start + timedelta(days=1)
-
-
-def _first_value(value: Any) -> str:
-    if isinstance(value, list):
-        return str(value[0]).strip() if value else ""
-    if value is None:
-        return ""
-    return str(value).strip()
 
 
 def _pick_text(samples: list[dict[str, Any]], fields: list[str]) -> str:
