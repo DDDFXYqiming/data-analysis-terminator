@@ -7,6 +7,7 @@ from terminator.config.profile import load_profile, load_report_spec
 from terminator.logger import get_logger
 from terminator.render.blocks import (
     ALIGN_CENTER,
+    BlockRow,
     Callout,
     ChartPlaceholder,
     Figure,
@@ -118,36 +119,45 @@ def _blocks_with_charts(
 ) -> list:
     raw = report_data.get("raw", {}) or {}
     numbered = bool(numbering is not None and getattr(numbering, "enabled", False))
-    out: list = []
     chapter = 0
     index = 0
-    for block in blocks:
-        if isinstance(block, Heading):
-            if re.match(r"^[一二三四五六七八九十]+、", str(getattr(block, "text", ""))):
-                chapter += 1
-                index = 0
-            out.append(block)
-            continue
-        if not isinstance(block, ChartPlaceholder):
-            out.append(block)
-            continue
-        label = _placeholder_label(block.text)
-        if not charts_enabled:
-            out.append(Callout(text=f"{label}：本报告未启用图表。", kind="info"))
-            continue
-        path, title = chart_for_placeholder(block.text, raw, chart_dir, primary_color, chart_defaults)
-        if path:
-            caption = ""
-            if not numbered:
-                index += 1
-                caption = "图%d-%d %s" % (chapter or 1, index, title)
-                if period and period not in caption:
-                    caption = "%s（%s）" % (caption, period)
-            out.append(Figure(image_path=path, width_cm=15.5, caption=caption))
-            continue
-        logger.warning("图表未能生成，已在文档中标注: %s", label)
-        out.append(Callout(text=f"{label}：图表生成失败，数据可能缺失。", kind="warning"))
-    return out
+
+    def visit(blocks: list) -> list:
+        nonlocal chapter, index
+        out = []
+        for block in blocks:
+            if isinstance(block, BlockRow):
+                out.append(BlockRow(tuple(tuple(visit(list(column))) for column in block.columns), block.ratios))
+                continue
+            if isinstance(block, Heading):
+                if re.match(r"^[一二三四五六七八九十]+、", str(getattr(block, "text", ""))):
+                    chapter += 1
+                    index = 0
+                out.append(block)
+                continue
+            if not isinstance(block, ChartPlaceholder):
+                out.append(block)
+                continue
+            label = _placeholder_label(block.text)
+            if not charts_enabled:
+                out.append(Callout(text=f"{label}：本报告未启用图表。", kind="info"))
+                continue
+            path, title = chart_for_placeholder(block.text, raw, chart_dir, primary_color, chart_defaults)
+            if path:
+                caption = ""
+                if not numbered:
+                    index += 1
+                    caption = "图%d-%d %s" % (chapter or 1, index, title)
+                    if period and period not in caption:
+                        caption = "%s（%s）" % (caption, period)
+                out.append(Figure(image_path=path, width_cm=15.5, caption=caption))
+                continue
+            logger.warning("图表未能生成，已在文档中标注: %s", label)
+            out.append(Callout(text=f"{label}：图表生成失败，数据可能缺失。", kind="warning"))
+        return out
+
+
+    return visit(blocks)
 
 
 def _period_from_title(title: str) -> str:

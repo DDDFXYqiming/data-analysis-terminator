@@ -1091,12 +1091,19 @@ body {
 h3 { font-size: 17px; color: #0f172a; margin: 22px 0 12px; }
 .table-wrap { overflow-x: auto; border: 1px solid #e2e8f0; border-radius: 10px; margin-bottom: 20px; }
 .block-row {
-  display: grid;
+  display: flex;
+  flex-wrap: wrap;
   gap: 20px;
-  align-items: start;
+  align-items: flex-start;
   margin: 18px 0 22px;
 }
-.block-row-cell { min-width: 0; }
+.block-row-cell {
+  flex: var(--block-grow, 1) 0 min(100%%, var(--block-min, 140px));
+  min-width: 0;
+  max-width: 100%%;
+  overflow-wrap: anywhere;
+}
+.row-table-scroll { overflow-x: auto; max-width: 100%%; }
 .block-row-cell > :last-child { margin-bottom: 0; }
 .chapter-summary { background: #fff; border-radius: 12px; box-shadow: 0 1px 3px rgba(15,23,42,.10); padding: 22px 28px; margin-bottom: 36px; border: 1px solid #e5e7eb; font-size: 14px; line-height: 1.7; }
 table.data-table { width: 100%%; border-collapse: collapse; font-size: 14px; }
@@ -1170,7 +1177,6 @@ blockquote { margin-top: 8px; padding-left: 12px; border-left: 3px solid #fdba74
   .section-card-header, .section-card-body { padding-left: 18px; padding-right: 18px; }
   .metric-grid { grid-template-columns: 1fr; }
   .chart-card .chart-container { height: 320px !important; }
-  .block-row { grid-template-columns: 1fr !important; }
 }
 """ % (str(font_family), str(primary), str(primary), str(primary), str(primary))
 

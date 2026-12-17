@@ -23,6 +23,10 @@ from terminator.render.blocks import (
     markdown_to_blocks,
 )
 
+from terminator.render.export_layout import (
+    CELL_PADDING_CM, CELL_UNIT_CM, PX_PER_CM, fitted_rows, ratios_for, readable_px, table_measures,
+)
+
 logger = get_logger()
 _ROW_PADDING_CM = 0.12
 
@@ -362,22 +366,26 @@ def _write_heading(doc, block: Heading, cfg: DocxConfig) -> None:
 
 
 def _write_block_row(doc, block: BlockRow, cfg: DocxConfig, image_dir: Path | None = None) -> None:
+    ratios = ratios_for(block.ratios, len(block.columns))
+    cells = [(column, ratio) for column, ratio in zip(block.columns, ratios) if column]
+    if not cells:
+        return
+    columns, ratios = zip(*cells)
+    available = _text_width(cfg, doc)
+    minima = [readable_px(column) / PX_PER_CM + 2 * _ROW_PADDING_CM for column in columns]
+    for start, widths in fitted_rows(minima, ratios, available):
+        if len(widths) == 1:
+            render_blocks(doc, list(columns[start]), cfg, image_dir)
+        else:
+            _write_row_cells(doc, columns[start:start + len(widths)], widths, cfg, image_dir)
+
+
+def _write_row_cells(doc, columns, widths, cfg, image_dir) -> None:
     from docx.enum.table import WD_CELL_VERTICAL_ALIGNMENT
     from docx.oxml import OxmlElement
     from docx.oxml.ns import qn
     from docx.shared import Cm
 
-    columns = tuple(column for column in block.columns if column)
-    if not columns:
-        return
-    if len(columns) == 1:
-        render_blocks(doc, list(columns[0]), cfg, image_dir)
-        return
-    ratios = tuple(block.ratios or ()) + tuple(1.0 for _ in columns)
-    ratios = tuple(max(0.1, float(value)) for value in ratios[: len(columns)])
-    text_width = _text_width(cfg, doc)
-    total = sum(ratios) or 1.0
-    widths = [text_width * value / total for value in ratios]
     table = doc.add_table(rows=1, cols=len(columns))
     table.autofit = False
     table.alignment = 1
@@ -593,11 +601,6 @@ def _write_table(doc, block: Table, cfg: DocxConfig) -> None:
         _apply_vmerge(table, block.merges, offset)
     doc.add_paragraph()
 
-def _display_len(value: object) -> int:
-    text = str(value)
-    return sum(2 if ord(ch) > 0x2E80 else 1 for ch in text)
-
-
 def _fixed_layout(table, widths: list[float]) -> None:
     from docx.oxml import OxmlElement
     from docx.oxml.ns import qn
@@ -632,61 +635,10 @@ def _text_width(cfg: DocxConfig, container) -> float:
     return text_width if text_width > 0 else 16.0
 
 
-_NUMBER_SUFFIXES = ("%", "\uff05", "\u5143", "\u4e07\u5143", "\u4e07", "\u4eba", "\u6b21", "\u7b14", "\u5355", "\u5c0f\u65f6", "\u5206\u949f", "\u5929")
-
-
-def _number_like(value: object) -> bool:
-    text = str(value).strip().replace(",", "").replace("\uff0c", "")
-    if not text:
-        return False
-    for suffix in _NUMBER_SUFFIXES:
-        if text.endswith(suffix):
-            text = text[: -len(suffix)].strip()
-            break
-    if text.startswith("-"):
-        text = text[1:]
-    return bool(text) and text.replace(".", "", 1).isdigit() and text.count(".") <= 1
-
-
-def _date_like(value: object) -> bool:
-    text = str(value).strip()
-    if not text:
-        return False
-    for pattern in (r"^\d{4}[-/.\u5e74]\d{1,2}([-/.\u6708]\d{1,2}\u65e5?)?$", r"^\d{4}\u5e74\d{1,2}\u6708(\d{1,2}\u65e5)?$"):
-        if re.match(pattern, text):
-            return True
-    return False
-
-
-def _column_kind(header: object, values: list) -> str:
-    filled = [v for v in values if v.strip()]
-    header_text = str(header or "")
-    if filled:
-        numeric_hits = sum(1 for v in filled if _number_like(v))
-        if numeric_hits / len(filled) >= 0.6:
-            return "numeric"
-        date_hits = sum(1 for v in filled if _date_like(v))
-        if date_hits / len(filled) >= 0.6:
-            return "date"
-    longest = max((_display_len(v) for v in filled), default=0)
-    if longest and longest <= 6 and _display_len(header_text) <= 8:
-        return "short"
-    return "long"
-
-
 def _auto_widths(headers: list, rows: list, text_width: float, locks: tuple = ()) -> list[float]:
-    unit = 0.19
-    padding = 0.36
-    needs = []
-    widths = []
-    caps = []
-    for idx, header in enumerate(headers):
-        values = [str(row[idx]) if idx < len(row) else "" for row in rows]
-        kind = _column_kind(header, values)
-        body = sorted(_display_len(v) for v in values if v.strip())
-        widest = body[-1] if body else 0
-        p90 = body[min(len(body) - 1, int(len(body) * 0.9))] if body else 0
-        head_len = _display_len(header)
+    unit, padding = CELL_UNIT_CM, CELL_PADDING_CM
+    needs, widths, caps = [], [], []
+    for kind, head_len, widest, p90, lock in table_measures(headers, rows, locks):
         if kind in ("numeric", "date"):
             need = max(head_len, widest)
             floor = min(unit * max(widest, 6) + padding, text_width * 0.5)
@@ -699,9 +651,8 @@ def _auto_widths(headers: list, rows: list, text_width: float, locks: tuple = ()
             need = max(head_len, p90)
             floor = 1.5
             cap = text_width * 0.55
-        lock = locks[idx] if idx < len(locks) else None
-        if isinstance(lock, (int, float)) and not isinstance(lock, bool) and lock > 0:
-            floor = cap = float(lock)
+        if lock is not None:
+            floor = cap = lock
         needs.append(max(need, 0.1))
         widths.append(round(floor, 2))
         caps.append(round(max(cap, floor), 2))

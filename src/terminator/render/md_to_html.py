@@ -5,6 +5,8 @@ import json
 import re
 from typing import Any
 
+from terminator.render.blocks import markdown_to_blocks
+from terminator.render.export_layout import ratios_for, readable_px, table_floors_px
 from terminator.render.table_cell_marks import TONES
 from terminator.render.table_merge import parse_merges
 from terminator.render.table_rows import split_table_row
@@ -68,7 +70,7 @@ def _styled_td(text: str, bar: Any, mark: Any, spark: Any) -> str:
     )
 
 
-def _md_table_to_html(lines: list[str], styles: dict | None = None) -> str:
+def _md_table_to_html(lines: list[str], styles: dict | None = None, *, in_row: bool = False) -> str:
     if len(lines) < 2:
         return ""
     headers = split_table_row(lines[0])
@@ -78,13 +80,21 @@ def _md_table_to_html(lines: list[str], styles: dict | None = None) -> str:
         if len(cells) == len(headers):
             rows.append(cells)
 
-    col_lens = [max(len(h), 2) for h in headers]
-    total = sum(col_lens)
-    weights = [max(0.08 * total, length) for length in col_lens]
+    if not headers:
+        return ""
+    if in_row:
+        raw_widths = (styles or {}).get("widths")
+        locks = raw_widths if isinstance(raw_widths, list) else ()
+        weights = table_floors_px(headers, rows, locks)
+        root = '<div class="row-table-scroll" role="region" tabindex="0" aria-label="报告表格">'
+        html_out = [root, f'<table class="data-table" style="table-layout:fixed;min-width:{sum(weights)}px">']
+    else:
+        col_lens = [max(len(h), 2) for h in headers]
+        total = sum(col_lens)
+        weights = [max(0.08 * total, length) for length in col_lens]
+        html_out = ['<table class="data-table" style="table-layout:fixed">']
     weight_sum = sum(weights)
     col_pcts = [round(100 * weight / weight_sum, 4) for weight in weights]
-
-    html_out = ['<table class="data-table" style="table-layout:fixed">']
     html_out.append("<colgroup>")
     html_out.append("".join(f'<col style="width:{p}%">' for p in col_pcts))
     html_out.append("</colgroup>")
@@ -128,13 +138,29 @@ def _md_table_to_html(lines: list[str], styles: dict | None = None) -> str:
             cells_html.append(cell_html)
         html_out.append("<tr>" + "".join(cells_html) + "</tr>")
     html_out.append("</tbody></table>")
+    if in_row:
+        html_out.append("</div>")
     return "".join(html_out)
 
 
-def _md_to_html(md: str) -> str:
+def _read_row(lines: list[str], start: int) -> tuple[list[str], int] | None:
+    columns: list[list[str]] = []
+    for i in range(start+1, len(lines)):
+        marker = lines[i].strip()
+        if marker == "[并排列]":
+            columns.append([])
+        elif marker == "[并排结束]":
+            return (["\n".join(column) for column in columns], i+1) if columns else None
+        elif marker.startswith("[并排开始]") or (marker and not columns):
+            return None
+        elif columns:
+            columns[-1].append(lines[i])
+    return None
+
+
+def _md_to_html(md: str, *, in_row: bool = False) -> str:
     lines = md.split("\n")
     out = []
-    row_cell_open = False
     styles = None
     i = 0
     while i < len(lines):
@@ -143,33 +169,23 @@ def _md_to_html(md: str) -> str:
         if not stripped:
             i += 1
             continue
-        if stripped.startswith("[并排开始]"):
-            raw = stripped.replace("[并排开始]", "", 1).strip()
-            ratios = []
-            for part in raw.split("|"):
-                try:
-                    ratios.append(max(0.1, float(part)))
-                except (TypeError, ValueError):
-                    ratios.append(1.0)
-            columns = " ".join("%gfr" % value for value in ratios) or "1fr"
-            out.append('<div class="block-row" style="grid-template-columns:%s">' % columns)
-            row_cell_open = False
-            i += 1
-            continue
-        if stripped == "[并排列]":
-            if row_cell_open:
-                out.append("</div>")
-            out.append('<div class="block-row-cell">')
-            row_cell_open = True
-            i += 1
-            continue
-        if stripped == "[并排结束]":
-            if row_cell_open:
-                out.append("</div>")
-            out.append("</div>")
-            row_cell_open = False
-            i += 1
-            continue
+        if not in_row and stripped.startswith("[并排开始]"):
+            row = _read_row(lines, i)
+            if row is not None:
+                columns, i = row
+                parts = stripped.removeprefix("[并排开始]").strip().split("|")
+                cells = []
+                for md_column, grow in zip(columns, ratios_for(parts, len(columns))):
+                    if not md_column.strip():
+                        continue
+                    minimum = round(readable_px(markdown_to_blocks(md_column), for_html=True))
+                    cell = _md_to_html(md_column, in_row=True)
+                    cells.append(
+                        f'<div class="block-row-cell" style="--block-min:{minimum}px;--block-grow:{grow:g}">{cell}</div>'
+                    )
+                if cells:
+                    out.append('<div class="block-row">' + "".join(cells) + '</div>')
+                continue
         if stripped.startswith("[表格展示] ") and i + 2 < len(lines) and all(
             line.strip().startswith("|") for line in lines[i + 1:i + 3]
         ):
@@ -195,7 +211,7 @@ def _md_to_html(md: str) -> str:
                     if table_lines:
                         table_lines[-1] = table_lines[-1].rstrip("|").rstrip() + " " + cur_s
                     i += 1
-            out.append(_md_table_to_html(table_lines, styles))
+            out.append(_md_table_to_html(table_lines, styles, in_row=in_row))
             styles = None
             continue
         if stripped.startswith("## "):
