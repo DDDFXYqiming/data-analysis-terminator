@@ -1,5 +1,8 @@
 import asyncio
+import hashlib
+import importlib
 import io
+import json
 from decimal import Decimal
 
 import pandas as pd
@@ -109,3 +112,30 @@ def test_inspection_does_not_parse_spreadsheets_in_the_event_loop(monkeypatch):
     assert response.json()["fields"] == [{"name": "数量", "type": "number", "sample": ["0", "1", "2"]}]
     csv = client.post("/api/data/inspect", files={"file": ("rows.csv", "编号\n001\n".encode())})
     assert csv.json()["fields"][0]["sample"] == ["001"]
+
+
+@pytest.mark.parametrize("suffix", ["csv", "xlsx"])
+def test_preflight_counts_upload_in_place_and_keeps_digest(tmp_path, monkeypatch, suffix):
+    api = importlib.import_module("terminator.api.app")
+    profile = tmp_path / "profiles" / "demo"
+    profile.mkdir(parents=True)
+    data = {"dataset_id": dataset.new_id(), "engine": "duckdb", "adapter": "field_pool",
+            "required_fields": ["code"], "field_types": {"code": "keyword"}}
+    for name, value in (("data", data), ("metrics", {}), ("report", {"title": "Test"})):
+        (profile / f"{name}.json").write_text(json.dumps(value), encoding="utf8")
+    monkeypatch.setattr(api, "PROFILES_DIR", profile.parent)
+    frame = pd.DataFrame({"code": ["001", "002", "003"]})
+    buf = io.BytesIO()
+    if suffix == "csv":
+        frame.to_csv(buf, index=False)
+    else:
+        frame.to_excel(buf, index=False)
+    raw = buf.getvalue()
+    with TestClient(api.app) as client:
+        response = client.post("/api/profiles/demo/import/headers", files={"file": (f"rows.{suffix}", raw)})
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["rowCount"] == 3
+    assert result["sha256"] == hashlib.sha256(raw).hexdigest()
+    assert result["headers"] == ["code"]
+    assert not dataset.versions(profile, data)

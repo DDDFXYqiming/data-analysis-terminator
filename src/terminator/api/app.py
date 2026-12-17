@@ -1623,11 +1623,8 @@ def create_app() -> FastAPI:
                 if not archive:
                     file.file.seek(0)
                     suffix = ".csv" if lowered.endswith(".csv") else ".xlsx"
-                    with TemporaryDirectory(prefix="dat_rows_") as tmp:
-                        staged = Path(tmp) / ("input" + suffix)
-                        with staged.open("wb") as output:
-                            shutil.copyfileobj(file.file, output)
-                        rows = len(read_sheet(staged, sheet_name=data.get("sheet_name") or 0, usecols=[0], engine=_engine()))
+                    rows = len(read_sheet(file.file, suffix=suffix, sheet_name=data.get("sheet_name") or 0,
+                                          usecols=[0], engine=_engine()))
                 else:
                     rows = archive.summary["rows"]
                 local_info = {"dataset": source_info(target, data), "rowCount": rows}

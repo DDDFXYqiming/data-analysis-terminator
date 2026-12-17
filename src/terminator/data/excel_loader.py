@@ -4,7 +4,7 @@ import numbers
 from collections.abc import Callable, Collection, Iterable
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 import pandas as pd
 
@@ -23,8 +23,12 @@ def _engine() -> str | None:
     return "calamine"
 
 
-def read_sheet(path: Path, *, sheet_name=0, engine=None, **kwargs) -> pd.DataFrame:
-    if path.suffix.lower() == ".csv":
+def read_sheet(path: Path | BinaryIO, *, sheet_name=0, engine=None, suffix: str | None = None, **kwargs) -> pd.DataFrame:
+    if isinstance(path, Path):
+        suffix = path.suffix.lower()
+    elif suffix is None:
+        raise ValueError("读取上传文件时需要指定文件格式")
+    if suffix == ".csv":
         return pd.read_csv(path, encoding="utf-8-sig", **kwargs)
     return pd.read_excel(path, sheet_name=sheet_name, engine=engine, **kwargs)
 
