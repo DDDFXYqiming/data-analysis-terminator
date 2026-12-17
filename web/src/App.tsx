@@ -37,6 +37,7 @@ import { ArtifactPreview } from "./components/ArtifactPreview";
 import { HistoryReports } from "./components/HistoryReports";
 import ReportReviewDialog from "./components/ReportReviewDialog";
 import RunConfirmModal from "./components/RunConfirmModal";
+import {deliveryAnchor, useArchiveDeliveryRoute, type DeliveryLocation} from "./components/ReadingDeliveryChecks";
 import BatchDelivery from "./components/BatchDelivery";
 import {
   Alert,
@@ -168,6 +169,11 @@ function App() {
     confirmOpen, cancelConfirm, resetRunState, closeRun, showArtifact, closeArtifact,
     recovered, dismissRecovered, lostJobId, ackLost, reopenRun,
   } = run;
+  const runDelivery = useArchiveDeliveryRoute(runDetail, profile, confirmOpen);
+  const [deliveryJump,setDeliveryJump]=useState<DeliveryLocation>();
+  const [deliveryReturn,setDeliveryReturn]=useState<DeliveryLocation>();
+  const returnToDelivery=deliveryReturn?.profile===profile ? deliveryReturn : undefined;
+  useEffect(()=>{setDeliveryReturn(undefined);setDeliveryJump(undefined);},[profile]);
   const [runSource, setRunSource] = useState<SourceCheck | null>(null);
   const [timing, setTiming] = useState<{ id: string; source: SourceCheck | null }>();
   const historyTiming = timing?.id === runJob?.id ? timing?.source ?? undefined : undefined;
@@ -341,7 +347,8 @@ function App() {
     let ticket: Approval | undefined;
     setApproval(null);
     setApprovalError("");
-    if (!confirmOpen || !runDetail || runDetail.name !== profile || (!useSaved && (dirty || fieldDraft.dirty || ledgerDraft.dirty)) || savingAll) return;
+    if (!confirmOpen || runDelivery.kind !== "ordinary" || !runDetail || runDetail.name !== profile ||
+        (!useSaved && (dirty || fieldDraft.dirty || ledgerDraft.dirty)) || savingAll) return;
     void prepare({ kind: "generate", profile, revision: runDetail.revision }).then(value => {
       if (!active) { void reject(value).catch(() => {}); return; }
       ticket = value;
@@ -351,10 +358,10 @@ function App() {
       active = false;
       if (ticket && !consumed.current.has(ticket.ticket.id)) void reject(ticket).catch(() => {});
     };
-  }, [confirmOpen, runDetail, profile, dirty, fieldDraft.dirty, ledgerDraft.dirty, savingAll, useSaved]);
+  }, [confirmOpen, runDelivery.kind, runDetail, profile, dirty, fieldDraft.dirty, ledgerDraft.dirty, savingAll, useSaved]);
   const consumed = useRef(new Set<string>());
   const startApproved = async () => {
-    if (!approval || approval.ticket.profile !== profile || consumed.current.has(approval.ticket.id)) return;
+    if (runDelivery.kind!=="ordinary" || !approval || approval.ticket.profile !== profile || consumed.current.has(approval.ticket.id)) return;
     consumed.current.add(approval.ticket.id);
     await submitRun(async () => {
       const result = await execute(approval);
@@ -517,6 +524,88 @@ function App() {
       clear();
     };
   }, [locateSignal, activeSection, editorTab, profile, home, view]);
+
+  const deliverySections = useRef(()=>flatSections.map(({section})=>({...section,blocks:blocksOf(section)})));
+  deliverySections.current=()=>flatSections.map(({section})=>({...section,blocks:blocksOf(section)}));
+  const locateDelivery = (location:DeliveryLocation) => {
+    if(location.profile!==profile || profile!==source.currentProfile.current || changedTabs.length){
+      message.warning("当前方案或未保存内容已变化，请保存后重新核对");
+      return;
+    }
+    const anchor=deliveryAnchor(location,deliverySections.current());
+    if(!anchor){message.warning("原句或依据已移动，请重新读取本期检查");return;}
+    setDeliveryReturn(location);
+    setDeliveryJump(location);
+    cancelConfirm();
+    closeArtifact();
+    setView("editor");
+    setEditorTab("body");
+    setOverviewSelection(undefined);
+    dispatch({type:"section",id:anchor.section});
+  };
+  useEffect(()=>{
+    if(!deliveryJump || profile!==deliveryJump.profile || confirmOpen || artifactOpen || view!=="editor" || editorTab!=="body")return;
+    const candidate=deliveryAnchor(deliveryJump,deliverySections.current());
+    if(!candidate || candidate.section!==activeSection)return;
+    let focused:HTMLElement|null=null;
+    let tabIndex:string|null=null;
+    let timer=0;
+    let frame=0;
+    let fading=false;
+    const timeout=performance.now()+800;
+    const paint=()=>{
+        const blocker=Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]'))
+          .some(panel=>panel.getClientRects().length>0);
+        if(blocker || !fading){
+          fading=!blocker;
+          if(performance.now()<timeout)frame=requestAnimationFrame(paint);
+          return;
+        }
+        const area=scrollRef.current;
+        if(!area || profile!==source.currentProfile.current || area.querySelector<HTMLElement>(".canvas-zoom")?.dataset.section!==candidate.section)return;
+        const live=deliveryAnchor(deliveryJump,deliverySections.current());
+        if(!live || live.outer!==candidate.outer){message.warning("画布已变化，请返回交付检查重新定位");return;}
+        let target=area.querySelector<HTMLElement>(`.report-sheet .block-card[data-sort-id="${CSS.escape(blockId(live.outer))}"]`);
+        for(const column of live.nested){
+          const row:HTMLElement|null|undefined=target?.querySelector<HTMLElement>(".block-row-layout");
+          target=row?.querySelector<HTMLElement>(`:scope > .block-row-cell[data-column="${column}"]`)??null;
+        }
+        focused=target?.querySelector<HTMLElement>(".template-text")??null;
+        if(!focused){message.warning("画布未找到原句，请返回交付检查后重新核对");return;}
+        if(!focused.hasAttribute("data-delivery-focus")){
+          tabIndex=focused.getAttribute("tabindex");
+          focused.setAttribute("tabindex","-1");
+          focused.dataset.deliveryFocus="";
+        }
+        focused.focus({preventScroll:true});
+        if(document.activeElement!==focused){
+          if(performance.now()<timeout)frame=requestAnimationFrame(paint);
+          return;
+        }
+        focused.scrollIntoView({block:"nearest",behavior:reducedMotion()?"instant":"smooth"});
+        focused.classList.add("locate-flash");
+        const text=focused.firstChild;
+        if(live.quote && text instanceof Text && focused.childNodes.length===1){
+          const at=text.data.indexOf(live.quote);
+          if(at>=0 && at===text.data.lastIndexOf(live.quote)){
+            const selected=document.createRange();
+            selected.setStart(text,at);selected.setEnd(text,at+live.quote.length);
+            const selection=window.getSelection();
+            selection?.removeAllRanges();selection?.addRange(selected);
+          }
+        }
+        timer=window.setTimeout(()=>focused?.classList.remove("locate-flash"),1600);
+    };
+    frame=requestAnimationFrame(paint);
+    return ()=>{
+      cancelAnimationFrame(frame);window.clearTimeout(timer);
+      if(focused){
+        delete focused.dataset.deliveryFocus;
+        focused.classList.remove("locate-flash");
+        if(tabIndex===null)focused.removeAttribute("tabindex");else focused.setAttribute("tabindex",tabIndex);
+      }
+    };
+  },[deliveryJump,profile,confirmOpen,artifactOpen,view,editorTab,activeSection]);
 
   const route = (name: string) => {
     const url = new URL(window.location.href);
@@ -1342,7 +1431,7 @@ function App() {
               onClick={() => setImmersive(false)}>退出沉浸</Button>}
             <Button className="toolbar-btn" size="small" icon={<PlayCircleOutlined />}
               disabled={!profile || running || editingBusy || loading || refreshing || regrouping}
-              onClick={handleRun}>生成报告</Button>
+              onClick={handleRun}>{returnToDelivery ? "返回交付检查" : "生成报告"}</Button>
             {runJob?.status === "done" && <Tooltip title={`上次生成 ${runJob.outputs.length} 个文件 · 回看结果`}>
               <Button className="toolbar-btn recent-result" aria-label="回看结果" type="text"
                 icon={<HistoryOutlined />} onClick={reopenRun}>{runJob.outputs.length}</Button>
@@ -2081,7 +2170,11 @@ function App() {
         changed={unsavedNames} useSaved={useSaved} onUseSaved={setUseSaved}
         blockedReason={saveBlocked || ((useSaved || !changedTabs.length) && !approval ? "正在核对执行版本" : "")}
         submitting={savingAll || (running && runJob === null)}
-        onCancel={cancelConfirm}
+        deliveryRoute={runDelivery}
+        deliveryItem={returnToDelivery?.item}
+        deliveryShowResolved={returnToDelivery?.showResolved}
+        onLocateDelivery={locateDelivery}
+        onCancel={() => { cancelConfirm(); setDeliveryReturn(undefined);setDeliveryJump(undefined); }}
         onOpenHistory={() => { cancelConfirm(); setHistoryOpen(true); }}
         onOpenBatch={()=>{cancelConfirm();setBatchProfile(profile)}}
         onConfirm={() => useSaved ? void startApproved() : void saveCurrent(true)}
@@ -2228,6 +2321,7 @@ function App() {
         destroyOnHidden
       >
         <ArtifactPreview key={JSON.stringify([profile, artifactJobId, artifactFile])} profile={profile} jobId={artifactJobId} filename={artifactFile}
+          onClose={closeArtifact} hasUnsavedDraft={changedTabs.length>0} onLocateDelivery={locateDelivery}
           onHistory={() => { closeArtifact(); setHistoryOpen(true); }} />
       </Modal>}
 

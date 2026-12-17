@@ -1,6 +1,9 @@
 import {useEffect, useRef, useState} from "react";
 import {Alert, Button, Checkbox, Input, Space, Spin} from "antd";
 import {humanError} from "../api";
+import type {ProfileDetail} from "../api";
+import {rowChildrenOf} from "../blockRows";
+import type {Section} from "../types";
 import type {components} from "../api-types.gen";
 
 type Check=components["schemas"]["DeliveryCheck"];
@@ -9,13 +12,91 @@ type Wire=components["schemas"]["DeliveryState"];
 type Delivery=Wire & {items:Check[];decisions:Record<string,string>;files:Receipt[]};
 type Action=components["schemas"]["DeliveryDecision"]["action"];
 
-export default function ReadingDeliveryChecks({draft,close}:{draft:string;close:()=>void}) {
+export type DeliveryLocation = {
+  draft: string;
+  profile: string;
+  item: string;
+  basis: string;
+  showResolved: boolean;
+  target: "statement" | "source";
+  patch: components["schemas"]["DeliveryPatch"];
+};
+
+export function deliveryAnchor(location:DeliveryLocation,sections:Section[]) {
+  const {patch}=location;
+  if(location.target==="source"){
+    // The generated archive rollover uses this canonical, typed summary. A
+    // same-looking note or another metric is never a substitute for it.
+    const section=sections.find(s=>s.id==="live_stats");
+    const matches=section?.blocks.filter(b=>b.type==="template" && b.metric===patch.metric &&
+      typeof b.config.text==="string" && b.config.text.startsWith("本期投诉率") && b.config.text.includes("{shown}"))??[];
+    if(!section || matches.length!==1 || !patch.metric)return null;
+    return {section:section.id,outer:matches[0],nested:[] as number[],quote:""};
+  }
+  const section=sections.find(s=>s.id===patch.section);
+  if(!section || !patch.block.length || patch.block.some(n=>!Number.isInteger(n)||n<0))return null;
+  const outer=section.blocks[patch.block[0]];
+  let current=outer;
+  const nested=patch.block.slice(1);
+  for(const index of nested){
+    if(!current || current.type!=="row")return null;
+    current=rowChildrenOf(current)[index];
+  }
+  if(!current || !["text","template"].includes(current.type) || current.config.text!==patch.expected)return null;
+  return {section:section.id,outer,nested,quote:patch.expected.slice(patch.start,patch.end)};
+}
+
+// The archive handoff registers this stable key. Other kinds of profile may
+// contain an old provenance field after copying, but are not formal handoffs.
+const formalHandoff=(profile:string)=>/^history_[a-f0-9]{16}$/.test(profile);
+
+export async function resolveArchiveDelivery(detail: ProfileDetail, profile: string, signal?: AbortSignal): Promise<string|null> {
+  if (detail.name !== profile) throw new Error("收到的是其他方案，请重新读取当前方案");
+  if (!formalHandoff(profile))return null;
+  const origin=detail.parts.data?.history_origin;
+  if (origin == null || origin === "") return null;
+  if (typeof origin !== "string" || !/^[a-f0-9]{32}$/.test(origin)) throw new Error("方案的归档关系无效");
+  const response=await fetch("/api/report-reviews/"+encodeURIComponent(origin),{signal,cache:"no-store"});
+  if(!response.ok)throw new Error("暂时读不到这份方案的来源，请重试");
+  const draft:components["schemas"]["ReportReview"]=await response.json();
+  if(draft.id!==origin)throw new Error("归档草稿与当前方案不匹配");
+  return draft.archive ? draft.id : null;
+}
+
+export type ArchiveDeliveryRoute =
+  | {kind:"pending"}
+  | {kind:"ordinary"}
+  | {kind:"archive";draft:string}
+  | {kind:"error";message:string};
+
+export function useArchiveDeliveryRoute(detail:ProfileDetail|null,profile:string,enabled:boolean):ArchiveDeliveryRoute {
+  const [resolved,setResolved]=useState<{profile:string;detail:ProfileDetail;route:ArchiveDeliveryRoute}>();
+  const claim=detail?.parts.data?.history_origin;
+  const hasOrigin=formalHandoff(profile) && claim!=null && claim!=="";
+  useEffect(()=>{
+    setResolved(undefined);
+    if(!enabled || !detail || detail.name!==profile || !hasOrigin)return;
+    const controller=new AbortController();
+    void resolveArchiveDelivery(detail,profile,controller.signal)
+      .then(draft=>{if(!controller.signal.aborted)setResolved({profile,detail,route:draft?{kind:"archive",draft}:{kind:"ordinary"}});})
+      .catch(e=>{if(!controller.signal.aborted)setResolved({profile,detail,route:{kind:"error",message:humanError(e)}});});
+    return ()=>controller.abort();
+  },[enabled,profile,detail,hasOrigin]);
+  if(!enabled || !detail || detail.name!==profile)return {kind:"pending"};
+  if(!hasOrigin)return {kind:"ordinary"};
+  return resolved?.profile===profile && resolved.detail===detail ? resolved.route : {kind:"pending"};
+}
+
+export default function ReadingDeliveryChecks({draft,close,closeLabel="返回本期变化",expectedProfile,initialItem,initialShowResolved=false,onLocate}:{
+  draft:string;close:()=>void;closeLabel?:string;expectedProfile?:string;
+  initialItem?:string; initialShowResolved?:boolean; onLocate?:(target:DeliveryLocation)=>void;
+}) {
   const endpoint="/api/report-reviews/"+encodeURIComponent(draft)+"/delivery-check";
   const [value,setValue]=useState<Delivery>();
   const [error,setError]=useState("");
   const [busy,setBusy]=useState(false);
-  const [showDone,setShowDone]=useState(false);
-  const [selected,setSelected]=useState<string>();
+  const [showDone,setShowDone]=useState(initialShowResolved);
+  const [selected,setSelected]=useState<string|undefined>(initialItem);
   const [note,setNote]=useState("");
   const [preview,setPreview]=useState<Receipt>();
   const heading=useRef<HTMLHeadingElement>(null);
@@ -35,6 +116,10 @@ export default function ReadingDeliveryChecks({draft,close}:{draft:string;close:
         ...(method==="GET"?{}:{headers:{"Content-Type":"application/json"},body:JSON.stringify({basis:value?.basis,...extra})})});
       if(!response.ok)throw new Error(await response.text());
       const wire:Wire=await response.json();
+      if(expectedProfile && wire.profile!==expectedProfile){
+        if(sequence===generation.current){setValue(undefined);setPreview(undefined);}
+        throw new Error("正式版本不属于当前方案。请返回核对后重试");
+      }
       const next:Delivery={...wire,items:wire.items??[],decisions:wire.decisions??{},files:wire.files??[]};
       if(sequence!==generation.current)return;
       setValue(next);
@@ -48,17 +133,17 @@ export default function ReadingDeliveryChecks({draft,close}:{draft:string;close:
     return ()=>{generation.current++;active.current?.abort();};
   // The endpoint changes only when switching to a different archive draft.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[endpoint]);
+  },[endpoint,expectedProfile]);
   useEffect(()=>{
     if(value?.status!=="running"||busy)return;
     const timer=window.setTimeout(()=>void request(),450);
     return ()=>window.clearTimeout(timer);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   },[value,busy]);
-  useEffect(()=>{if(selected)detail.current?.focus();},[selected]);
   const pending=(value?.items??[]).filter(x=>!(x.id in (value?.decisions??{})));
   const disclosed=(value?.items??[]).filter(x=>x.disclosure&&value?.decisions[x.id]==="disclose");
   const current=value?.items.find(x=>x.id===selected);
+  useEffect(()=>{if(current)detail.current?.focus();},[current?.id]);
   function select(item:Check){setSelected(item.id);setNote("");}
   function back(){
     const target=selected;
@@ -70,11 +155,37 @@ export default function ReadingDeliveryChecks({draft,close}:{draft:string;close:
     await request("/items/"+current.id,"PUT",{action,note});
     back();
   }
+  async function locate(target:DeliveryLocation["target"]){
+    if(!value || !current?.patch || !onLocate) return;
+    const sequence=++generation.current;
+    active.current?.abort();
+    const controller=new AbortController();
+    active.current=controller;
+    setBusy(true);setError("");
+    try {
+      const response=await fetch(endpoint,{cache:"no-store",signal:controller.signal});
+      if(!response.ok)throw new Error(await response.text());
+      if(sequence!==generation.current)return;
+      const checked:Wire=await response.json();
+      const fresh=checked.items?.find(item=>item.id===current.id);
+      if(sequence!==generation.current)return;
+      if(checked.profile!==value.profile || checked.basis!==value.basis || !fresh?.patch){
+        setValue(checked.profile===value.profile?{...checked,items:checked.items??[],decisions:checked.decisions??{},files:checked.files??[]}:undefined);
+        setPreview(undefined);
+        throw new Error("正式稿已变化，请重新检查后再定位");
+      }
+      onLocate({draft,profile:value.profile,item:current.id,basis:value.basis,showResolved:showDone,patch:fresh.patch,target});
+    }catch(e){
+      if(!controller.signal.aborted&&sequence===generation.current)setError(humanError(e));
+    }finally{
+      if(sequence===generation.current)setBusy(false);
+    }
+  }
   const download=(file:Receipt)=>endpoint+"/jobs/"+value?.job+"/files/"+file.id;
   const label={needs_check:"尚未检查",listed:"处理后仍须复查",running:"正在复查并生成",checked:"已复查 · 可预览与导出",error:"复查未完成",cancelled:"复查已取消",outdated:"正式稿或来源已变化，需重新检查"} as const;
   return <section className="reading-advice-list" aria-label="正式交付检查">
     <h4 tabIndex={-1} ref={heading}>正式交付检查 {value?.month}</h4>
-    <Space wrap><Button onClick={close}>返回本期变化</Button><Button onClick={()=>void request()} disabled={busy}>刷新检查状态</Button></Space>
+    <Space wrap><Button onClick={close}>{closeLabel}</Button><Button onClick={()=>void request()} disabled={busy}>刷新检查状态</Button></Space>
     {error&&<Alert showIcon type="error" title={error}/>}
     {!value&&!error&&<Spin/>}
     {value&&<>
@@ -98,8 +209,11 @@ export default function ReadingDeliveryChecks({draft,close}:{draft:string;close:
         </>}
         {current&&<section aria-label="检查问题详情">
           <h5 tabIndex={-1} ref={detail}>{current.title}</h5><p>{current.location}</p><p>{current.detail}</p>
-          {current.reference&&<details><summary>查看依据</summary><p>{current.reference}</p></details>}
+          {current.reference&&<details><summary>查看依据</summary><p>{current.reference}</p>
+            {onLocate&&current.patch?.metric&&<Button disabled={busy} onClick={()=>void locate("source")}>在画布定位依据</Button>}
+          </details>}
           {current.patch&&<details open><summary>定位正文变化</summary>
+            {onLocate&&<Button disabled={busy} onClick={()=>void locate("statement")}>在画布定位原句</Button>}
             <p>{current.patch.expected}</p>
             <p>替换“{current.patch.expected.slice(current.patch.start,current.patch.end)}” → {current.patch.metric?"引用本期实际投诉率":current.patch.replacement}</p>
           </details>}
