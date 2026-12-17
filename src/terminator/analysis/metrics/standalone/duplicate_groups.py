@@ -136,9 +136,10 @@ class Module:
         bucket_cap = int(params.get("similar_bucket", 40))
         similar_budget = int(params.get("similar_limit", 400000))
         kept = 0
-        counts: dict[int, int] = {}
+        # Singletons and promoted groups are mutually exclusive. Keep first-row
+        # evidence only until promotion, then count directly in the full group.
         details: dict[int, list[Any]] = {}
-        pending: dict[int, tuple[Any, ...]] = {}
+        pending: dict[int, tuple[str, str, str]] = {}
         semantic: dict[tuple, dict[str, Any]] = {}
         theme_totals: Counter[str] = Counter()
         theme_provinces: dict[str, Counter[str]] = defaultdict(Counter)
@@ -165,8 +166,6 @@ class Module:
                     province_totals[province] += 1
                 if len(content) >= min_chars and content.strip("*＊"):
                     key = hash((grid, content))
-                    count = counts.get(key, 0) + 1
-                    counts[key] = count
                     item = details.get(key)
                     if item is None:
                         first = pending.pop(key, None)
@@ -174,7 +173,7 @@ class Module:
                             seen: Counter[str] = Counter({first[0]: 1})
                             seen[province] += 1
                             details[key] = [
-                                count,
+                                2,
                                 content[:160],
                                 seen,
                                 {first[1], day},
@@ -186,7 +185,7 @@ class Module:
                         else:
                             pending[key] = (province, day, order)
                     else:
-                        item[0] = count
+                        item[0] += 1
                         item[2][province] += 1
                         item[3].add(day)
                         item[4].add(order)
