@@ -75,3 +75,37 @@ def test_sample_cap_preserves_custom_identity_and_reuses_same_dataset():
     original=profile_metrics(cfg,profile_name="mock_library")
     assert original["lib_total"]["total"]==199970
     assert original["dynamic_99"]["total"]==12
+
+
+def test_custom_region_and_record_samples_agree_and_do_not_read_imported_records():
+    cfg=profile()
+    data=cfg["data"]
+    data["field_types"].update(province="keyword", parent="keyword")
+    data["field_aliases"].update({"区域":"province","大类":"parent"})
+    data["dataset_id"]="not-a-real-dataset"
+    data["example_rows"]=[{"place":"PERSONAL-SENTINEL-NEVER-USE"}]
+    cfg["metrics"]["metrics"] += [
+        {"id":"dates","module":"date_range","field":"t"},
+        {"id":"regions","module":"subcategory_regions","field":"type","parent_field":"parent","province_field":"province"},
+        {"id":"records","module":"sample_records","fields":["place","t","sum_val","province"],"sort":[{"sum_val":"desc"}],"size":5},
+        {"id":"short_date","module":"date_range","field":"unset"},
+        {"id":"bad_records","module":"sample_records","fields":["unset"]},
+        {"id":"filtered_records","module":"sample_records","fields":["place"],"filters":[{"exists":{"field":"other"}}]},
+    ]
+    result=profile_metrics(cfg)
+    assert "PERSONAL-SENTINEL" not in repr(result)
+    assert result["dates"]["period_min"]["value_as_string"]=="2026-12-01T00:00:00Z"
+    assert result["dates"]["period_max"]["value_as_string"]=="2026-12-23T00:00:00Z"
+    assert result["regions"]["total"]==result["sample_count"]["total"]==result["records"]["total"]==12
+    regions=result["regions"]["rows"]
+    assert regions and any(len(row["by_province"])>1 for row in regions)
+    for row in regions:
+        assert row["level1"].startswith("大类示例") and row["level2"].startswith("品类示例")
+        assert sum(entry["count"] for entry in row["by_province"])==row["count"]
+        assert all(entry["province"].startswith("区域示例") for entry in row["by_province"])
+    records=result["records"]["rows"]
+    assert result["records"]["shown"]==len(records)==5 and result["records"]["has_more"]
+    assert all(row["t"].startswith("2026-12") and row["place"].startswith("园区示例") for row in records)
+    assert [row["sum_val"] for row in records]==sorted((row["sum_val"] for row in records),reverse=True)
+    for mid in ("short_date","bad_records","filtered_records"):
+        assert result[mid]["rows"]==[] and result[mid]["total"]==0
