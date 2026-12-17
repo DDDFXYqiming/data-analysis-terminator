@@ -436,7 +436,7 @@ export function ChatPanel({
             <>
               <Button size="small" disabled={!draft.trim() || queueBusy || settled} onClick={() => void queueMessage("steer")}>中途补充</Button>
               <Button size="small" disabled={!draft.trim() || queueBusy || settled} onClick={() => void queueMessage("followUp")}>排队追问</Button>
-              <Button size="small" danger icon={<StopOutlined />} onClick={onStop}>停止</Button>
+              <Button size="small" danger icon={<StopOutlined />} disabled={settled} onClick={onStop}>停止</Button>
             </>
           ) : (
             <Tooltip title="Enter 发送，Shift + Enter 换行" trigger={["hover","focus"]}>

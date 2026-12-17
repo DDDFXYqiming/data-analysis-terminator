@@ -710,7 +710,7 @@ class ChatReceiptAccepted(BaseModel):
 class ChatQueue(BaseModel):
     conversationId: str = Field(min_length=1, max_length=120)
     controlId: str = Field(pattern=r"^[a-f0-9]{32}$")
-    action: Literal["steer", "followUp", "clear"]
+    action: Literal["steer", "followUp", "clear", "stop"]
     text: str = Field(default="", max_length=4000)
 
 
@@ -2535,6 +2535,10 @@ def create_app() -> FastAPI:
                                 if isinstance(evt, dict) and evt.get("error") and model_turn.error:
                                     evt["error"] = model_turn.error
                                     line = json.dumps(evt, ensure_ascii=False)
+                                if isinstance(evt, dict) and evt.get("userStopped") is True:
+                                    trace.mark_cancelled("user_stop")
+                                    yield line + "\n"
+                                    return
                                 if isinstance(evt, dict) and evt.get("done"):
                                     if trial_receipt is not None:
                                         evt["trialReceipt"] = trial_receipt

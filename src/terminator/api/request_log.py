@@ -132,13 +132,13 @@ class RequestTrace:
         if self.error_code == "none":
             self.error_code = safe_token(code, "unknown", 64)
 
-    def mark_cancelled(self) -> None:
+    def mark_cancelled(self, code: str = "client_disconnect") -> None:
         if self.business != "success":
             self.business = "cancelled"
             if self.error_stage == "none":
                 self.error_stage = "stream"
             if self.error_code == "none":
-                self.error_code = "client_disconnect"
+                self.error_code = safe_token(code, "client_disconnect", 64)
 
     def complete_chat_response(self, data: dict[str, Any]) -> None:
         self.actual_model = _model_field(data.get("model"))

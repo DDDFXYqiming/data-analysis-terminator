@@ -2409,7 +2409,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "steer" | "followUp" | "clear";
+            action: "steer" | "followUp" | "clear" | "stop";
             /**
              * Text
              * @default

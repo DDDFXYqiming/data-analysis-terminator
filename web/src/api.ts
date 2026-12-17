@@ -885,9 +885,9 @@ export type DraftOp = { stepId?: string } & (
     }
 );
 
-export function changeQueue(conversationId: string, controlId: string, action: "steer" | "followUp" | "clear", text: string) {
+export function changeQueue(conversationId: string, controlId: string, action: "steer" | "followUp" | "clear" | "stop", text: string, signal?: AbortSignal) {
   return jsonFetch<{ok: boolean}>("/api/chat/queue", {
-    method: "POST", body: JSON.stringify({ conversationId, controlId, action, text }),
+    method: "POST", body: JSON.stringify({ conversationId, controlId, action, text }), signal,
   });
 }
 
@@ -1003,6 +1003,9 @@ export async function chatWithAIStream(
               handlers.onQueue?.(obj.queue);
             } else if (isChatNotice(obj.notice)) {
               handlers.onNotice?.(obj.notice);
+            } else if (obj.userStopped === true && obj.aborted === true) {
+              handlers.onAborted?.();
+              return;
             } else if (obj.settled && !obj.done) handlers.onSettled?.();
             else if (typeof obj.supplement === "string") handlers.onSupplement?.(obj.supplement);
             else if (typeof obj.delta === "string") handlers.onDelta?.(obj.delta);
