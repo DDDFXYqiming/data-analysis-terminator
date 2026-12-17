@@ -1,12 +1,50 @@
 import importlib
 import json
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 
 import pytest
 from fastapi.testclient import TestClient
 
 from terminator.analysis.metrics import _registry
 from terminator.api import modules
+
+
+def test_parallel_yaml_round_trips_keep_each_profiles_own_values_and_comments():
+    from terminator.api.yaml_io import dump_yaml, load_yaml_text, update_yaml_preserving_comments
+
+    start = Barrier(4)
+
+    def save(index):
+        doc = {"name": f"报表{index}", "rows": [{"id": n, "value": index} for n in range(80)]}
+        start.wait(timeout=5)
+        text = dump_yaml(doc)
+        assert load_yaml_text(text) == doc
+        doc["name"] += "（修改）"
+        updated = update_yaml_preserving_comments(f"# 说明{index}\n" + text, doc)
+        assert f"# 说明{index}" in updated
+        assert load_yaml_text(updated) == doc
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(save, range(4)))
+
+
+def test_profile_yaml_matches_fallback_and_rejects_object_construction(tmp_path, monkeypatch):
+    import yaml
+    from terminator.config import profile
+
+    part = tmp_path / "render.yaml"
+    part.write_text("label: &label '001'\nrow: [*label, 0, true, null, 2026-01-01]\n", encoding="utf8")
+    expected = yaml.safe_load(part.read_text(encoding="utf8"))
+    for parser in (getattr(yaml, "CSafeLoader", None), None):
+        monkeypatch.setattr(profile, "_SAFE_LOADER", parser)
+        assert profile._load_config_file(part) == expected
+    part.write_text("name: !!python/tuple [1, 2]\n", encoding="utf8")
+    for parser in (getattr(yaml, "CSafeLoader", None), None):
+        monkeypatch.setattr(profile, "_SAFE_LOADER", parser)
+        with pytest.raises(yaml.YAMLError):
+            profile._load_config_file(part)
 
 
 @pytest.fixture
@@ -95,9 +133,9 @@ def test_listing_preserves_title_alias_fallback_and_invalid_documents(fixture_pr
     data.write_text("es_index: fallback_index\n", encoding="utf-8")
     expected = {"profiles": [{"name": "demo", "description": "各店报表"}]}
     assert client.get("/api/profiles").json() == expected
-    monkeypatch.setattr(profile, "_LISTING_LOADER", None)
+    monkeypatch.setattr(profile, "_SAFE_LOADER", None)
     assert client.get("/api/profiles").json() == expected
-    monkeypatch.setattr(profile, "_LISTING_LOADER", getattr(yaml, "CSafeLoader", None))
+    monkeypatch.setattr(profile, "_SAFE_LOADER", getattr(yaml, "CSafeLoader", None))
     report.write_text("title: '{report_period}'\nchapters: []\n", encoding="utf-8")
     assert client.get("/api/profiles").json()["profiles"][0]["description"] == "fallback_index"
     report.write_text("title: 有标题\nchapters: [\n", encoding="utf-8")
