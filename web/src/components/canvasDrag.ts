@@ -1,6 +1,7 @@
 import "./canvasDrag.css";
 
 import type { Placement as Position } from "../blockRows";
+import { canvasRowElement, hasRoomForDrop, NO_ROOM } from "../canvasRowLayout";
 
 type Side = "left" | "right";
 type Drop = { id: string; position: Position; child?: number };
@@ -14,6 +15,8 @@ export function startCanvasDrag(start: PointerEvent, source: HTMLElement) {
   const child = handle ? Number(handle.dataset.child) : undefined;
   const cell = handle?.closest<HTMLElement>(".block-row-cell");
   const whole = source.dataset.kind === "row" && !cell;
+  const sourceWidth = Number((cell ?? source).dataset.readableWidth);
+  const sourceSample = cell ? cell.dataset.sampleBlock === "true" : !!source.querySelector(":scope > .block-sample");
   if (cell) {
     source.dataset.movingChild = "";
     cell.dataset.moving = "";
@@ -29,7 +32,10 @@ export function startCanvasDrag(start: PointerEvent, source: HTMLElement) {
   kind.textContent = cell ? "单块" : source.querySelector(".type-name")?.firstChild?.textContent ?? "";
   const icon = document.createElement("span");
   icon.textContent = source.dataset.kind === "table" ? "▦" : source.dataset.kind === "chart" ? "▥" : "☰";
-  card.append(icon, title, kind);
+  const feedback = document.createElement("span");
+  feedback.className = "canvas-drag-feedback";
+  feedback.textContent = NO_ROOM;
+  card.append(icon, title, kind, feedback);
   document.body.append(card);
   const { width, height } = card.getBoundingClientRect();
   let target: HTMLElement | null = null;
@@ -50,6 +56,8 @@ export function startCanvasDrag(start: PointerEvent, source: HTMLElement) {
   function clearTarget() {
     if (!target) return;
     delete target.dataset.drop;
+    delete target.dataset.dropBlocked;
+    delete card.dataset.blocked;
     target.querySelectorAll<HTMLElement>("[data-insert]").forEach(el => delete el.dataset.insert);
   }
 
@@ -60,6 +68,13 @@ export function startCanvasDrag(start: PointerEvent, source: HTMLElement) {
       clearPending();
     }
     if (node && position !== undefined) {
+      if (position !== "before" && position !== "after" && !hasRoomForDrop(node, sourceWidth, node === source, sourceSample)) {
+        clearTarget();
+        node.dataset.dropBlocked = "";
+        card.dataset.blocked = "";
+        drop = null;
+        return;
+      }
       if (node.dataset.drop !== String(position)) {
         clearTarget();
         node.dataset.drop = String(position);
@@ -71,6 +86,7 @@ export function startCanvasDrag(start: PointerEvent, source: HTMLElement) {
       }
       drop = { id: node.dataset.sortId!, position, child };
     } else {
+      clearTarget();
       drop = null;
     }
   }
@@ -91,12 +107,16 @@ export function startCanvasDrag(start: PointerEvent, source: HTMLElement) {
     const edge = Math.min(100, (right - left) * .2);
     const middle = y > top + band && y < bottom - band;
     if (!whole && middle && node.dataset.kind === "row") {
-      const cells = Array.from(node.querySelectorAll<HTMLElement>(".block-row-cell"));
-      const index = cells.findIndex(el => {
-        const box = el.getBoundingClientRect();
-        return x < box.left + box.width / 2;
-      });
-      const slot = index < 0 ? cells.length : index;
+      const cells = Array.from(canvasRowElement(node)?.querySelectorAll<HTMLElement>(":scope > .block-row-cell") ?? []);
+      const boxes = cells.map(el => el.getBoundingClientRect());
+      const nearest = boxes.reduce((best, box, i) => {
+        const distance = (b: DOMRect) => y < b.top ? b.top - y : Math.max(0, y - b.bottom);
+        return best < 0 || distance(box) < distance(boxes[best]) ? i : best;
+      }, -1);
+      const top = boxes[nearest]?.top;
+      const line = boxes.map((box, i) => ({ box, i })).filter(({ box }) => Math.abs(box.top - top) < 3);
+      const index = line.find(({ box }) => x < box.left + box.width / 2);
+      const slot = index?.i ?? ((line[line.length - 1]?.i ?? -1) + 1);
       clearPending();
       if (!cells.length || (node === source && (slot === child || slot - 1 === child))) show(null);
       else show(node, slot);
@@ -109,6 +129,11 @@ export function startCanvasDrag(start: PointerEvent, source: HTMLElement) {
     if (!side) {
       clearPending();
       show(node, sort);
+      return;
+    }
+    if (!hasRoomForDrop(node, sourceWidth, node === source, sourceSample)) {
+      clearPending();
+      show(node, side);
       return;
     }
     const horizontal = Math.abs(dx) > Math.abs(dy) && (side === "left" ? dx < -2 : dx > 2);

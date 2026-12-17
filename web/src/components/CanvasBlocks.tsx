@@ -1,5 +1,7 @@
 import { memo, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { Button, Dropdown } from "antd";
+import { Button, Dropdown, message } from "antd";
+import { hasRoomForDrop, NO_ROOM, readableCanvasWidth } from "../canvasRowLayout";
+import { rowChildrenOf } from "../blockRows";
 import { ArrowDownOutlined, ArrowUpOutlined, CopyOutlined, DeleteOutlined, MoreOutlined, ReloadOutlined } from "@ant-design/icons";
 import { blockId } from "../selection";
 import { chartAvailability, chartShapeOf } from "../chartCapabilities";
@@ -79,6 +81,19 @@ const CanvasCard = memo(function CanvasCard({
 }: CardProps) {
   const [anchor, setAnchor] = useState<HTMLElement>();
   const more = useRef<HTMLButtonElement | HTMLAnchorElement>(null);
+  const element = useRef<HTMLDivElement>(null);
+  const readableWidth = readableCanvasWidth(block);
+  const fits = (to: number, child?: number) => {
+    const sheet = element.current?.parentElement;
+    const target = sheet?.querySelectorAll<HTMLElement>(":scope > .block-card")[to];
+    const moving = child === undefined ? block : rowChildrenOf(block)[child];
+    return !!target && !!moving && hasRoomForDrop(target,
+      child === undefined ? readableWidth : readableCanvasWidth(moving), to === idx, moving.sample === true);
+  };
+  const place = (to: number, position: number | "left" | "right", child?: number) => {
+    if (!fits(to, child)) { message.info(NO_ROOM); return; }
+    events.current.groupBlocks(idx, to, position, child);
+  };
   const convertible = block.type === "chart" || block.type === "table";
   useLayoutEffect(() => {
     if (anchor && (!manual || !convertible)) setAnchor(undefined);
@@ -86,12 +101,13 @@ const CanvasCard = memo(function CanvasCard({
   const destinations = (child?: number) => (targets ?? []).flatMap((dest, to) => {
     if (child === undefined && (to === idx || dest.type !== "row")) return [];
     const count = Array.isArray(dest.config.blocks) ? dest.config.blocks.length : 1;
-    const slots = Array.from({ length: count + 1 }, (_, slot) => ({
+    const room = fits(to, child);
+    const slots = room ? Array.from({ length: count + 1 }, (_, slot) => ({
       key: `slot-${to}-${slot}`,
       label: slot === 0 ? "最左侧" : slot === count ? "最右侧" : `第 ${slot} 列之后`,
       disabled: to === idx && (slot === child || slot - 1 === child),
-      onClick: () => events.current.groupBlocks(idx, to, slot, child),
-    }));
+      onClick: () => place(to, slot, child),
+    })) : [{ key: `no-room-${to}`, label: NO_ROOM, disabled: true }];
     return [{
       key: `dest-${to}`,
       label: `第 ${to + 1} 行 · ${dest.config.title || blockNames[dest.type] || "内容块"}`,
@@ -105,7 +121,7 @@ const CanvasCard = memo(function CanvasCard({
   const existingRows = targets && block.type !== "row" ? destinations() : [];
   return (
     <SortableRow
-      id={blockId(block)}
+      id={blockId(block)} elementRef={element} readableWidth={readableWidth}
       zoom={zoom}
       kind={block.type}
       label={label}
@@ -143,10 +159,10 @@ const CanvasCard = memo(function CanvasCard({
             ] : [
               ...(existingRows.length ? [{ key: "insert", label: "插入并排组", children: existingRows }] : []),
               ...(previous !== undefined && previous !== "row" ? [
-                { key: "group-up", label: "与上一块并排", onClick: () => events.current.groupBlocks(idx, idx - 1, "right") },
+                { key: "group-up", label: fits(idx - 1) ? "与上一块并排" : NO_ROOM, disabled: !fits(idx - 1), onClick: () => place(idx - 1, "right") },
               ] : []),
               ...(next !== undefined && next !== "row" ? [
-                { key: "group-down", label: "与下一块并排", onClick: () => events.current.groupBlocks(idx, idx + 1, "left") },
+                { key: "group-down", label: fits(idx + 1) ? "与下一块并排" : NO_ROOM, disabled: !fits(idx + 1), onClick: () => place(idx + 1, "left") },
               ] : []),
             ]),
           ] }}>
