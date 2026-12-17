@@ -4,7 +4,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from time import monotonic
-from contextlib import ExitStack, closing
+from contextlib import ExitStack, closing, nullcontext
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -131,12 +131,14 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
         emit(on_progress, "metrics", position, metric_total,
              f"{mid}：{state} · 已扫描 {count} 条明细 · 本地已处理 {processed:,} 条")
 
-    def read_hits(pages):
+    def read_hits(pages, pool=None):
         nonlocal wait, exact, pages_seen, scanned, processed, exhausted
+        pending_page = None
         while True:
             before = monotonic()
             try:
-                page = next(pages, None)
+                page = next(pages, None) if pending_page is None else pending_page.result()
+                pending_page = None
             finally:
                 wait += monotonic() - before
             if page is None:
@@ -152,6 +154,8 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
             scanned += len(rows)
             if rows:
                 report("正在处理当前页", force=pages_seen == 1)
+                if pool is not None and exact is not None and scanned < exact:
+                    pending_page = pool.submit(next, pages, None)
                 yield rows
                 processed += len(rows)
                 if exact is None or scanned < exact:
@@ -169,9 +173,10 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
             else:
                 first = req.module.record_collector(req.definition, context)
                 second = partner.module.record_collector(partner.definition, {**partner.context, "metric_inputs": {}})
-                for page in read_hits(pages):
-                    first.consume(page)
-                    second.consume(page)
+                with (ThreadPoolExecutor(max_workers=1) if req.record_scope is None else nullcontext()) as pool:
+                    for page in read_hits(pages, pool):
+                        first.consume(page)
+                        second.consume(page)
                 result = first.finish(), second.finish
         if not exhausted:
             raise IncompleteSearch("指标未读取全部分页，未使用不完整结果")
@@ -179,7 +184,7 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
         return result
     finally:
         logger.info(
-            "Metric scan %s %s pages=%d scanned=%d processed=%d matched=%s fetch=%.3fs non_fetch=%.3fs",
+            "Metric scan %s %s pages=%d scanned=%d processed=%d matched=%s page_wait=%.3fs processing=%.3fs",
             mid, "finished" if complete else "incomplete", pages_seen, scanned, processed,
             exact if exact is not None else "unknown", wait, max(0, monotonic() - started - wait),
         )
