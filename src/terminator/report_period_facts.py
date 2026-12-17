@@ -1,5 +1,5 @@
 """Period-labelled operational evidence, kept separate from raw order calculations."""
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 import re
 from typing import Literal
@@ -15,6 +15,10 @@ ATTACH_HEADERS = {
     "response": {"首次响应时限(分钟)", "首次响应时限"},
     "callback": {"回访满意度(%)", "回访满意度"},
 }
+COUNT_HEADERS = {
+    "response": ("首次响应达标单数", "首次响应适用单数"),
+    "callback": ("满意回访数", "有效回访数"),
+}
 SOURCE_PATTERNS = {
     "response": re.compile(r"(?:首次响应|首响)时限\s*(?:[:：]|为|是)?\s*(\d{1,4})\s*分钟"),
     "callback": re.compile(r"回访满意度\s*(?:[:：]|为|是)?\s*(\d{1,3}(?:\.\d{1,4})?)\s*[%％]"),
@@ -27,6 +31,9 @@ class PeriodFact(BaseModel):
     value: str = ""
     source: str = ""
     kind: Literal["archive","attachment",""] = ""
+    numerator: int | None = None
+    denominator: int | None = None
+    count_source: str = ""
 
 
 class PeriodFacts(BaseModel):
@@ -81,6 +88,32 @@ def read_fact_attachment(name: str, raw: bytes, month: str) -> dict[str,str]:
             found=value_string(key,row[i],"(" in headers[i])
             if found:
                 output[key]=found
+    for key, labels in COUNT_HEADERS.items():
+        indexes=[[i for i,h in enumerate(headers) if h==label] for label in labels]
+        if not any(indexes):
+            continue
+        if any(len(items)!=1 for items in indexes):
+            raise ValueError(f"{LABELS[key]}的两列计数必须唯一且同时填写")
+        raw=[row[items[0]].strip() for items in indexes]
+        if not any(raw):
+            continue
+        if not all(re.fullmatch(r"\d{1,12}",value) for value in raw):
+            raise ValueError(f"{LABELS[key]}的分子与分母须来自同月明细或汇总整数")
+        n,d=map(int,raw)
+        if not d or n>d:
+            raise ValueError(f"{LABELS[key]}的分母须大于零且不小于分子")
+        if key=="response" and key not in output:
+            raise ValueError("首次响应计数必须同时注明两列所使用的本期响应时限")
+        if key=="callback":
+            derived=Decimal(n)*100/d
+            if key in output:
+                shown=Decimal(output[key])
+                digits=Decimal(1).scaleb(shown.as_tuple().exponent)
+                if derived.quantize(digits,rounding=ROUND_HALF_UP)!=shown:
+                    raise ValueError("回访汇总比率与同表分子分母不一致")
+            else:
+                output[key]=format(derived.quantize(Decimal(".01"),rounding=ROUND_HALF_UP).normalize(),"f")
+        output[key+"_numerator"],output[key+"_denominator"]=str(n),str(d)
     if not output:
         raise ValueError("未填可核对的首次响应时限或回访满意度")
     return output
@@ -122,7 +155,12 @@ def period_values(blocks: list[dict], attachment: dict | None, month: str) -> Pe
             found[key]=PeriodFact()
         else:
             value,(kind,source)=next(iter(candidates.items()))
-            found[key]=PeriodFact(status="recorded",value=value,kind=kind,source=source)
+            count={}
+            values=attachment["values"] if attachment else {}
+            if values.get(key)==value and key+"_numerator" in values and key+"_denominator" in values:
+                count={"numerator":int(values[key+"_numerator"]),"denominator":int(values[key+"_denominator"]),
+                       "count_source":"期间口径表 · "+attachment["name"]}
+            found[key]=PeriodFact(status="recorded",value=value,kind=kind,source=source,**count)
     return PeriodFacts(**found,attachment=attachment["name"] if attachment else "")
 
 
