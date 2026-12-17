@@ -3,6 +3,7 @@ import { Alert, Button, Input, Select, Space, Spin } from "antd";
 import type { components } from "../api-types.gen";
 import { humanError } from "../api";
 import ReadingJudgment from "./ReadingJudgment";
+import ReadingArchiveOriginal from "./ReadingArchiveOriginal";
 
 type Draft = components["schemas"]["ReportReview"];
 type Review = components["schemas"]["AdviceReview"];
@@ -16,21 +17,35 @@ export default function ReadingAdvice({draft,close}: {draft:Draft;close:()=>void
   const [source,setSource]=useState<number|undefined>(preferred ?? choices[0]?.value);
   const [review,setReview]=useState<Review>();
   const [edits,setEdits]=useState<Record<number,RecordEdit>>({});
+  const [archiveOpen,setArchiveOpen] = useState(false);
   const [month,setMonth]=useState("");
   const [busy,setBusy]=useState(true);
   const [error,setError]=useState("");
   const [conflict,setConflict]=useState(false);
   const endpoint="/api/report-reviews/"+draft.id+"/advice";
-  async function read() {
+  async function read(reset=true) {
     setBusy(true);setError("");
     try {
       const r=await fetch(endpoint);
       if (!r.ok) throw new Error(await r.text());
-      setReview(await r.json());setConflict(false);setEdits({});
-    } catch(e) {setError(humanError(e));}
+      setReview(await r.json());setConflict(false);if(reset)setEdits({});
+      return true;
+    } catch(e) {setError(humanError(e));return false;}
     finally {setBusy(false);}
   }
   useEffect(()=>{void read();},[endpoint]);
+  async function replay(action:"undo"|"redo", index:number) {
+    if (!review || busy) return;
+    setBusy(true);setError("");
+    try {
+      const r=await fetch(endpoint+"/judgment-history",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({action,source:index,revision:review.revision})});
+      if (r.status===409)setConflict(true);
+      if (!r.ok) throw new Error(await r.text());
+      setReview(await r.json());setSource(index);
+    } catch(e) {setError(humanError(e));}
+    finally {setBusy(false);}
+  }
   const current:RecordEdit|undefined = source===undefined ? undefined : edits[source] || review?.records[source] || {
     action:"retain",author:"unknown",month:draft.suggested_months.length===1 ? draft.suggested_months[0] : "",
   };
@@ -52,13 +67,25 @@ export default function ReadingAdvice({draft,close}: {draft:Draft;close:()=>void
   }
   const unsaved=Object.keys(edits).length>0;
   const showing=month || current?.review_month || "";
+  const listed = Object.entries(review?.records ?? {}).filter(([,record]) =>
+    record.action === "retain" && record.month === draft.archive?.month);
+  const reviewed = listed.filter(([id]) => {
+    const judgment = review?.judgments?.[+id];
+    return judgment && !judgment.stale;
+  }).length;
   return <section className="reading-fragments" aria-label="经营建议复核">
     <Space wrap>
       <Button disabled={busy} onClick={()=>{if(!unsaved||window.confirm("未保存的经营建议会丢失。继续？"))close();}}>返回原文核对</Button>
+      {draft.archive && <Button onClick={()=>setArchiveOpen(true)}>回看 {draft.archive.month} 归档原件</Button>}
+      {draft.archive && review && <>
+        <Button disabled={busy||conflict||review.undo_source==null} onClick={()=>void replay("undo",review.undo_source!)}>撤销本期决定</Button>
+        <Button disabled={busy||conflict||review.redo_source==null} onClick={()=>void replay("redo",review.redo_source!)}>重做本期决定</Button>
+      </>}
       {conflict && <Button disabled={busy} onClick={()=>{if(window.confirm("读取最新决定会丢弃未保存内容。继续？"))void read();}}>读取最新版本</Button>}
-      {!review && error && <Button onClick={read}>重新读取</Button>}
+      {!review && error && <Button onClick={()=>void read()}>重新读取</Button>}
     </Space>
     <p>保留的判断仅属于原报告期间。提炼出的要求只留在草稿，未采纳前不会执行或修改排名</p>
+    {draft.archive && review && <p role="status">{draft.archive.next_month} 人工判断：{listed.length-reviewed} 项待判断或复核 · {reviewed} 项已处理。不是交付复查结论。</p>}
     {error && <Alert type="error" showIcon title={error}/>}
     <Spin spinning={busy}>
       {review && <Space direction="vertical" style={{width:"100%"}}>
@@ -108,9 +135,11 @@ export default function ReadingAdvice({draft,close}: {draft:Draft;close:()=>void
           {draft.archive && review.records[source]?.action==="retain" &&
             <ReadingJudgment key={source} endpoint={endpoint+"/"+source+"/judgment"} review={review} source={source}
               original={draft.blocks[source].text} author={labels[review.records[source].author||"unknown"]}
-              refresh={setReview} disabled={!!edits[source]||busy}/>}
+              refresh={setReview} reload={()=>read(false)} peek={()=>setArchiveOpen(true)}
+              disabled={!!edits[source]||busy||conflict}/>}
         </div>}
       </Space>}
     </Spin>
+    {archiveOpen&&<ReadingArchiveOriginal draft={draft} close={()=>setArchiveOpen(false)}/>}
   </section>;
 }

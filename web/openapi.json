@@ -1280,6 +1280,55 @@
         }
       }
     },
+    "/api/report-reviews/{key}/advice/judgment-history": {
+      "post": {
+        "summary": "Step Judgment",
+        "operationId": "step_judgment_api_report_reviews__key__advice_judgment_history_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JudgmentHistoryEdit"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdviceReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/report-reviews/{key}/advice/{index}": {
       "put": {
         "summary": "Save Advice",
@@ -4801,6 +4850,28 @@
             "type": "object",
             "title": "Judgments",
             "default": {}
+          },
+          "undo_source": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo Source"
+          },
+          "redo_source": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Redo Source"
           }
         },
         "type": "object",
@@ -7306,7 +7377,9 @@
             "type": "string",
             "enum": [
               "retain",
-              "reject"
+              "reject",
+              "adopt",
+              "revise"
             ],
             "title": "Action"
           },
@@ -7320,6 +7393,11 @@
             "maxLength": 800,
             "title": "Candidate",
             "default": ""
+          },
+          "acknowledge_rate_conflict": {
+            "type": "boolean",
+            "title": "Acknowledge Rate Conflict",
+            "default": false
           },
           "revision": {
             "type": "integer",
@@ -7373,13 +7451,44 @@
         ],
         "title": "JudgmentEvidence"
       },
+      "JudgmentHistoryEdit": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "undo",
+              "redo"
+            ],
+            "title": "Action"
+          },
+          "source": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Source"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Revision"
+          }
+        },
+        "type": "object",
+        "required": [
+          "action",
+          "source",
+          "revision"
+        ],
+        "title": "JudgmentHistoryEdit"
+      },
       "JudgmentRecord": {
         "properties": {
           "action": {
             "type": "string",
             "enum": [
               "retain",
-              "reject"
+              "reject",
+              "adopt",
+              "revise"
             ],
             "title": "Action"
           },
@@ -7398,6 +7507,21 @@
           "basis": {
             "type": "string",
             "title": "Basis"
+          },
+          "current_rate": {
+            "type": "string",
+            "title": "Current Rate",
+            "default": ""
+          },
+          "prior_rate": {
+            "type": "string",
+            "title": "Prior Rate",
+            "default": ""
+          },
+          "rate_conflict": {
+            "type": "boolean",
+            "title": "Rate Conflict",
+            "default": false
           },
           "stale": {
             "type": "boolean",

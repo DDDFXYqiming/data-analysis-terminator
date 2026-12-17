@@ -374,12 +374,21 @@ def profile_plan(req, fields, blocks, confirmed, name, fragment_decisions=None, 
         labels = {"human": "原报告人工判断", "model": "原报告模型文字", "mixed": "人机协作文字"}
         for index, (judgment, advice) in sorted(judgments.items()):
             b = blocks[index]
-            action = "保留原话" if judgment.action == "retain" else "拒绝建议"
+            action = {"retain":"保留原话", "reject":"拒绝建议", "adopt":"采纳经人工审阅的建议",
+                      "revise":"人工修订"}[judgment.action]
             terms = [
                 f"人工决定 · {judgment.month} · {action}",
                 f"原话 · {source_month} · {b['position']} · {labels.get(advice.get('author'), '来源未核实')}：{b['text']}",
                 f"复核说明：{judgment.note}",
             ]
+            if judgment.action in ("adopt", "revise"):
+                terms.append(f"{judgment.month} 审阅正文：{judgment.candidate}")
+            current_rate = getattr(judgment, "current_rate", "")
+            if current_rate:
+                terms.append(f"留存证据：{judgment.month} 订单投诉率 {current_rate}%"
+                             + (f"；上期同口径 {judgment.prior_rate}%" if judgment.prior_rate else ""))
+            if getattr(judgment, "rate_conflict", False):
+                terms.append("人工保留了与本期试算不同的数字表述；不可作为已核实统计。")
             notes.append({"type": "text", "text": "\n\n".join(literal(t) for t in terms)})
         plan["sections"][section_id] = {"blocks": notes}
     return plan
