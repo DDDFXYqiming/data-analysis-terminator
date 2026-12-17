@@ -1,5 +1,5 @@
 import { ScrollCue } from "../components/ScrollCue";
-import React, { useEffect, useRef, useState } from "react";
+import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { humanError } from "../api";
 import { Button, Checkbox, Dropdown, Tooltip, message } from "antd";
 import {
@@ -9,7 +9,6 @@ import {
   StopOutlined,
 } from "@ant-design/icons";
 import { RightPanel } from "../components/RightPanel";
-import { ChatMarkdown } from "./ChatMarkdown";
 import type { ChatMessage } from "./types";
 import { noticeText, type ChatNotice } from "./notices";
 import { ChangeDiff } from "../components/PendingChanges";
@@ -21,6 +20,8 @@ import { ReferencePicker, type ScopeItem } from "./ReferencePicker";
 
 const CHAT_INPUT_MIN = 37;
 const CHAT_INPUT_MAX = 240;
+
+const ChatMarkdown = lazy(() => import("./ChatMarkdown").then(m => ({ default: m.ChatMarkdown })));
 
 interface Props {
   messages: ChatMessage[];
@@ -495,7 +496,9 @@ export function ChatPanel({
                         {noticeText(notice)}
                       </div>
                     ))}
-                    <ChatMarkdown text={m.content} />
+                    <Suspense fallback={<div className="chat-user-text">{m.content}</div>}>
+                      <ChatMarkdown text={m.content} pending={m.status === "pending"} />
+                    </Suspense>
                   </>
                 ) : (
                   <div className="chat-user-text">
