@@ -33,7 +33,7 @@ function fillBlock(block: Block, data: BlockData): Block {
 
 /** 草稿相等判断。都是 JSON 可序列化的普通对象，深比一份就够。 */
 function sameDraft(a: unknown, b: unknown): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+  return a === b || JSON.stringify(a) === JSON.stringify(b);
 }
 
 export function locateOf(
@@ -100,15 +100,7 @@ export function useEditorStructure(
 
   const snapshotRef = useRef<DraftSnapshot>({ blocks: {}, structure: {} });
   snapshotRef.current = { blocks: localBlocks, structure: localStructure };
-  const snapshot = useCallback((): DraftSnapshot => {
-    // 深拷一份，否则栈里存的会是同一个对象引用，撤销时「改回旧值」等于没改
-    const original = snapshotRef.current;
-    const copy = JSON.parse(JSON.stringify(original)) as DraftSnapshot;
-    for (const [id, blocks] of Object.entries(copy.blocks)) {
-      copy.blocks[id] = blocks.map((block, i) => patchBlock(original.blocks[id][i], block));
-    }
-    return copy;
-  }, []);
+  const snapshot = useCallback(() => snapshotRef.current, []);
 
   const draftIdRef = useRef<string>(`draft-${Date.now().toString(36)}`);
   const baseRevisionRef = useRef<string>("");
@@ -1301,7 +1293,7 @@ export function useEditorStructure(
     setLocalBlocks((prev) => {
       const next = { ...prev };
       for (const [sid, blocks] of Object.entries(submitted.blocks)) {
-        if (next[sid] && sameDraft(shape(next[sid]), shape(blocks))) delete next[sid];
+        if (next[sid] === blocks || (next[sid] && sameDraft(shape(next[sid]), shape(blocks)))) delete next[sid];
       }
       return Object.keys(next).length === Object.keys(prev).length ? prev : next;
     });

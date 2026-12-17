@@ -1,6 +1,30 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { paneLayout } from "../src/paneLayout.ts";
+import { fitZoom, paneGeometry, paneLayout } from "../src/paneLayout.ts";
+
+test("窄屏覆盖，宽屏保留画布，收起后复位为 44", () => {
+  for (let screen = 320; screen <= 3840; screen++) {
+    for (const preferred of [300, 360, 800, 4000]) {
+      const pane = paneGeometry(screen, preferred, true);
+      const room = screen - pane.outlineWidth - 8 - 598;
+      assert.equal(pane.canSideBySide, room >= 300);
+      assert.equal(pane.overlay, !pane.canSideBySide);
+      assert.equal(pane.width, pane.canSideBySide
+        ? Math.min(preferred, screen * .45, room)
+        : Math.min(preferred, Math.max(300, screen - pane.outlineWidth - 24)));
+      assert.equal(paneGeometry(screen, preferred, false).width, 44);
+    }
+  }
+});
+
+test("适宽只跟随有效的宽高约束，保持缩放边界", () => {
+  for (const width of [0, 320, 590, 900, 1180, 1920]) {
+    for (const height of [0, 120, 121, 500, 615, 800]) {
+      assert.equal(fitZoom(width, height), width <= 0 ? 1 :
+        Math.min(1, Math.max(.5, Math.min(width / 1180, height > 120 ? height / 615 : 1))));
+    }
+  }
+});
 
 const tabs = ["body", "ledgers", "fields"];
 const panes = ["chat", "inspector", "picker", "inspector-empty"];

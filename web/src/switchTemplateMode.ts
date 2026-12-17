@@ -1,5 +1,6 @@
 import { flushSync } from "react-dom";
 import { reducedMotion } from "./motion";
+import { reverseOffset } from "./transitionTiming";
 
 let active: ViewTransition | undefined;
 
@@ -24,8 +25,15 @@ function transition(
     return;
   }
 
-  active?.skipTransition();
   const root = document.documentElement;
+  const reversing = active && key === "templateTransition" &&
+    root.dataset.templateTransition && root.dataset.templateTransition !== value;
+  const previous = reversing ? document.getAnimations().find(animation =>
+    animation instanceof CSSAnimation && animation.animationName === "template-sweep") : undefined;
+  const offset = reverseOffset(previous?.effect?.getComputedTiming());
+  active?.skipTransition();
+  if (offset) root.style.setProperty("--sweep-offset", String(-offset));
+  else root.style.removeProperty("--sweep-offset");
   delete root.dataset.motionLive;
   delete root.dataset.templateTransition;
   delete root.dataset.paneTransition;
@@ -39,11 +47,13 @@ function transition(
   });
   active = transition;
   void transition.ready.catch(() => {});
-  void transition.finished.finally(() => {
+  const finish = () => {
     if (active !== transition) return;
     if (source) delete source.dataset.motionOrigin;
+    root.style.removeProperty("--sweep-offset");
     delete root.dataset.motionLive;
     delete root.dataset[key];
     active = undefined;
-  });
+  };
+  void transition.finished.then(finish, finish);
 }

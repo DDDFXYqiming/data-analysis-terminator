@@ -1902,7 +1902,7 @@ function App() {
                           theme={preview?.theme}
                           columnNotes={preview?.columnNotes}
                           loading={blockLoading[blockId(block)]}
-                          interactive={manual}
+                          interactive={manual && block.type === "row"}
                           onRatiosChange={manual && block.type === "row" ? (ratios) => setRowRatios(idx, ratios) : undefined}
                           childHandle={manual && block.type === "row" ? (i, label) =>
                             <ChildHandle index={i} label={label} items={destinations(i)} /> : undefined}
@@ -2008,6 +2008,8 @@ function App() {
           <PaneSplitter
             width={paneWidth.width}
             minWidth={paneWidth.minWidth}
+            maxWidth={paneWidth.maxWidth}
+            defaultWidth={paneWidth.defaultWidth}
             onPreview={paneWidth.preview}
             onCancel={paneWidth.endPreview}
             onCommit={paneWidth.commit}
