@@ -73,13 +73,17 @@ def connect(path: Path, *, read_only: bool = True):
     })
 
 
+class DatasetVersionUnavailable(ValueError):
+    """A retained version has no usable local snapshot file."""
+
+
 def _snapshot(root: Path, row: tuple) -> Snapshot:
     version, token, schema, count, created, imported, mode, owner = row
     if not re.fullmatch(r"[a-f0-9]{32}", token):
         raise ValueError("数据版本标识无效")
     path = root / f"v{version}-{token}.duckdb"
     if path.resolve() != path or not path.is_file():
-        raise ValueError(f"本地数据版本 v{version} 文件缺失或不可用，请恢复数据后重试")
+        raise DatasetVersionUnavailable(f"本地数据版本 v{version} 文件缺失或不可用，请恢复数据后重试")
     return Snapshot(root.name, version, path, json.loads(schema), count, created, imported, mode, owner)
 
 
@@ -102,7 +106,7 @@ def versions(profile: Path, data: dict[str, Any], limit: int = 1) -> list[Snapsh
 def current(profile: Path, data: dict[str, Any]) -> Snapshot:
     items = versions(profile, data)
     if not items:
-        raise ValueError("这个本地数据集还没有有效版本，请先导入文件")
+        raise DatasetVersionUnavailable("这个本地数据集还没有有效版本，请先导入文件")
     return items[0]
 
 
