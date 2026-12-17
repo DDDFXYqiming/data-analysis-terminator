@@ -23,6 +23,8 @@ export function useChat(profile: string, design = false, enabled = true) {
   const [notices, setNotices] = useState<ChatNotice[]>([]);
   const inFlight = useRef<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const stopPending = useRef("");
+  const stopUnconfirmed = useRef("");
 
   const profileRef = useRef(scope);
   useLayoutEffect(() => {
@@ -119,6 +121,7 @@ export function useChat(profile: string, design = false, enabled = true) {
       trialReceipt: requestedTrial ? { status: "pending" } : undefined,
     } });
     let streamed = "";
+    let stoppedByProvider = false;
     let trace: ChatTrace | undefined;
     const blocked = new Map<string, string>();
     const proposals = new Map<string, string>();
@@ -161,7 +164,7 @@ export function useChat(profile: string, design = false, enabled = true) {
           onDraftOp: (op) => {
             traceEvent({ trace, event: "proposal_received", stepId: op.stepId });
             if (active.current !== conversation) return;
-            if (controller.signal.aborted || (op.stepId && proposals.has(op.stepId))) {
+            if (controller.signal.aborted || stopPending.current === controlId || (op.stepId && proposals.has(op.stepId))) {
               traceEvent({ trace, event: "proposal_blocked", stepId: op.stepId, outcome: "duplicate_or_cancelled" });
               return;
             }
@@ -212,9 +215,11 @@ export function useChat(profile: string, design = false, enabled = true) {
           },
           signal: controller.signal,
           onAborted: () => {
+            stoppedByProvider = true;
             traceEvent({ trace, event: "turn_finished", outcome: "cancelled" });
             if (requestedTrial) markTrial({ status: "unconfirmed", reason: "cancelled" });
-            reply(streamed ? `${streamed}\n\n（已停止，上面是中断前的内容）` : "（已停止）", "stopped", {
+            const status = stopUnconfirmed.current === controlId ? "已停止本页接收，未确认后台已停止" : "已停止";
+            reply(streamed ? `${streamed}\n\n（${status}，上面是中断前的内容）` : `（${status}）`, "stopped", {
               notices: settleNotices(turnNotices),
             });
           },
@@ -233,14 +238,27 @@ export function useChat(profile: string, design = false, enabled = true) {
         control.current = "";
         setNotices([]);
       }
+      if (stopPending.current === controlId) stopPending.current = "";
+      if (stopUnconfirmed.current === controlId) stopUnconfirmed.current = "";
       if (abortRef.current === controller) abortRef.current = null;
       if (inFlight.current === conversation) inFlight.current = null;
-      dispatch({ type: "finish", conversation, stopped: controller.signal.aborted });
+      dispatch({ type: "finish", conversation, stopped: controller.signal.aborted || stoppedByProvider });
     }
   };
 
   const cancel = () => {
-    abortRef.current?.abort();
+    const turn = control.current;
+    const current = abortRef.current;
+    if (!turn || !current || stopPending.current === turn) return;
+    stopPending.current = turn;
+    setSettled(true);
+    // Stop the Pi run before closing the local stream; closing a proxy is not a stop receipt.
+    void changeQueue(conversation,turn,"stop","",AbortSignal.timeout(2200))
+      .then(result => { if (!result.ok) stopUnconfirmed.current = turn; })
+      .catch(() => { if (control.current === turn) stopUnconfirmed.current = turn; })
+      .finally(() => {
+        if (abortRef.current === current && control.current === turn) current.abort();
+      });
   };
 
   return {

@@ -5022,7 +5022,8 @@
             "enum": [
               "steer",
               "followUp",
-              "clear"
+              "clear",
+              "stop"
             ],
             "title": "Action"
           },

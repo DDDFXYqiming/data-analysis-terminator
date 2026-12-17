@@ -2530,8 +2530,16 @@ const server = http.createServer(async (req, res) => {
       const { conversationId, controlId, action, text } = JSON.parse(await readBody(req));
       const entry = sessions.get(conversationId);
       const live = entry?.control;
-      if (!live || typeof controlId !== "string" || !controlId || live.id !== controlId ||
-          live.signal.aborted || !entry.session.isStreaming || live.ended || live.locked) {
+      if (!live || typeof controlId !== "string" || !controlId || live.id !== controlId) {
+        send(res, 409, { error: "本轮未开始或已结束，请保留输入并重新发送。" });
+        return;
+      }
+      if (action === "stop" && ((!live.ended && !live.signal.aborted) || live.userStopped)) {
+        live.stop();
+        send(res, 200, { ok: true });
+        return;
+      }
+      if (live.signal.aborted || !entry.session.isStreaming || live.ended || live.locked) {
         send(res, 409, { error: "本轮未开始或已结束，请保留输入并重新发送。" });
         return;
       }
@@ -2553,7 +2561,8 @@ const server = http.createServer(async (req, res) => {
           }
           const disposition = action === "steer" ? await session.steer(value) : await session.followUp(value);
           if (disposition !== "queued" || live.signal.aborted || live.ended) {
-            session.clearQueue();
+            // An input hook may consume just this submission; do not clear unrelated pending messages.
+            if (live.signal.aborted || live.ended) session.clearQueue();
             send(res, 409, { error: "这条消息未能入队，已保留输入。" });
             return;
           }
@@ -2605,6 +2614,7 @@ const server = http.createServer(async (req, res) => {
     let entry;
     let unsubscribe;
     let completed = false;
+    let explicitlyStopped = false;
     const toolsUsed = [];
     const toolSteps = [];
     const controller = new AbortController();
@@ -2701,7 +2711,14 @@ const server = http.createServer(async (req, res) => {
         });
       }
       const supplements = [];
-      const control = { id: body.context?.controlId, signal, ended: false, locked: false };
+      const control = { id: body.context?.controlId, signal, ended: false, locked: false, userStopped: false, stop() {
+        if (explicitlyStopped) return;
+        explicitlyStopped = control.userStopped = true;
+        // Clear before aborting: Pi can drain its native queue as the current request settles.
+        entry.session.clearQueue();
+        controller.abort(new Error("用户主动停止"));
+        void entry.session.abort().catch(() => {});
+      } };
       if (stream) entry.control = control;
       let started = false;
       const outputs = [];
@@ -2871,6 +2888,11 @@ const server = http.createServer(async (req, res) => {
       }
       completed = true;
     } catch (e) {
+      if (explicitlyStopped) {
+        console.info("[pi-sidecar] turn request=%s turn=%s phase=stream outcome=cancelled code=user_stop", requestId, turnId);
+        if (writable()) res.end(JSON.stringify({ settled: true, aborted: true, userStopped: true }) + "\n");
+        return;
+      }
       const cancelled = !writable();
       const timeout = signal.reason instanceof Error && signal.reason.message === "对话超时";
       const code = cancelled ? "client_disconnect" : timeout ? "upstream_timeout"
