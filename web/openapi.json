@@ -3,7 +3,7 @@
   "info": {
     "title": "Terminator Report API",
     "description": "Profile 驱动的报告生成引擎的 HTTP 薄壳",
-    "version": "1.6.189"
+    "version": "1.6.190"
   },
   "paths": {
     "/api/batch-reports/{name}": {
@@ -3100,6 +3100,46 @@
         }
       }
     },
+    "/api/reports/table-details": {
+      "post": {
+        "summary": "Table Details",
+        "operationId": "table_details_api_reports_table_details_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DetailRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Table Details Api Reports Table Details Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/reports/preview": {
       "get": {
         "summary": "Report Preview",
@@ -5631,6 +5671,39 @@
           "revision"
         ],
         "title": "DecisionEdit"
+      },
+      "DetailRequest": {
+        "properties": {
+          "ticket": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Ticket"
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Index"
+          },
+          "verifyOnly": {
+            "type": "boolean",
+            "title": "Verifyonly",
+            "default": false
+          },
+          "page": {
+            "type": "integer",
+            "maximum": 10000000.0,
+            "minimum": 1.0,
+            "title": "Page",
+            "default": 1
+          }
+        },
+        "type": "object",
+        "required": [
+          "ticket",
+          "index"
+        ],
+        "title": "DetailRequest"
       },
       "Dimension": {
         "properties": {

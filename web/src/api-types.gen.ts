@@ -939,6 +939,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/reports/table-details": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Table Details */
+        post: operations["table_details_api_reports_table_details_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/reports/preview": {
         parameters: {
             query?: never;
@@ -2589,6 +2606,23 @@ export interface components {
              * @enum {string}
              */
             mode: "initial" | "append" | "replace";
+        };
+        /** DetailRequest */
+        DetailRequest: {
+            /** Ticket */
+            ticket: string;
+            /** Index */
+            index: number;
+            /**
+             * Verifyonly
+             * @default false
+             */
+            verifyOnly: boolean;
+            /**
+             * Page
+             * @default 1
+             */
+            page: number;
         };
         /** Dimension */
         Dimension: {
@@ -6153,6 +6187,41 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    table_details_api_reports_table_details_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DetailRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
