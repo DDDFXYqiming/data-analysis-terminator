@@ -500,7 +500,15 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
 
   pi.on("context", ({ messages }) => {
     const boundary = messages.findLastIndex(m => m.role === "user");
+    const binding = draftRef.shortEdit;
+    const focus = binding?.blocks?.find(b => b.ref === binding.selected);
     const updated = messages.map((m, i) => {
+      if (i === boundary && focus && Number.isSafeInteger(focus.blockIndex) && /^b[1-9]\d*$/.test(focus.ref)) {
+        const target = focus.metric ? "已绑定指标，查询时以本轮选区为准" : "未绑定任何指标，不能沿用前一块的指标";
+        const note = "〔DAT 本轮选区 " + focus.ref + "，本节第 " + Number(focus.blockIndex) + " 块，" + target + "〕";
+        const content = typeof m.content === "string" ? [{ type: "text", text: m.content }] : m.content;
+        return { ...m, content: [...content, { type: "text", text: note }] };
+      }
       if (i >= boundary) return m;
       if (m.role === "assistant" && Array.isArray(m.content)) {
         const content = m.content.map(part => part.type === "text"
