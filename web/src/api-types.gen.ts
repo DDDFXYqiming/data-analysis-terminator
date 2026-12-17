@@ -39,6 +39,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/report-reviews/{key}/advice/judgment-history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Step Judgment */
+        post: operations["step_judgment_api_report_reviews__key__advice_judgment_history_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/report-reviews/{key}/archive-original": {
         parameters: {
             query?: never;
@@ -1554,7 +1571,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "retain" | "reject";
+            action: "retain" | "reject" | "adopt" | "revise";
             /** Note */
             note: string;
             /** Candidate */
@@ -1563,6 +1580,21 @@ export interface components {
             month: string;
             /** Basis */
             basis: string;
+            /**
+             * Current Rate
+             * @default
+             */
+            current_rate: string;
+            /**
+             * Prior Rate
+             * @default
+             */
+            prior_rate: string;
+            /**
+             * Rate Conflict
+             * @default false
+             */
+            rate_conflict: boolean;
             /**
              * Stale
              * @default false
@@ -1600,7 +1632,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "retain" | "reject";
+            action: "retain" | "reject" | "adopt" | "revise";
             /** Note */
             note: string;
             /**
@@ -1608,6 +1640,22 @@ export interface components {
              * @default
              */
             candidate: string;
+            /**
+             * Acknowledge Rate Conflict
+             * @default false
+             */
+            acknowledge_rate_conflict: boolean;
+            /** Revision */
+            revision: number;
+        };
+        JudgmentHistoryEdit: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "undo" | "redo";
+            /** Source */
+            source: number;
             /** Revision */
             revision: number;
         };
@@ -2095,6 +2143,10 @@ export interface components {
             judgments: {
                 [key: string]: components["schemas"]["JudgmentRecord"];
             };
+            /** Undo Source */
+            undo_source?: number | null;
+            /** Redo Source */
+            redo_source?: number | null;
         };
         /** AdviceRecord */
         AdviceRecord: {
@@ -4262,6 +4314,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["JudgmentEdit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdviceReview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_judgment_api_report_reviews__key__advice_judgment_history_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JudgmentHistoryEdit"];
             };
         };
         responses: {

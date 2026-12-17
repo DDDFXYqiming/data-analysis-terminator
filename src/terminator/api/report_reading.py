@@ -10,6 +10,7 @@ import sqlite3
 from collections.abc import Callable
 from contextlib import closing
 from datetime import datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 from urllib.parse import quote
@@ -135,18 +136,28 @@ class AdviceEdit(AdviceRecord):
 
 
 class JudgmentEdit(BaseModel):
-    action: Literal["retain", "reject"]
+    action: Literal["retain", "reject", "adopt", "revise"]
     note: str = Field(max_length=800)
     candidate: str = Field("", max_length=800)
+    acknowledge_rate_conflict: bool = False
+    revision: int = Field(ge=0)
+
+
+class JudgmentHistoryEdit(BaseModel):
+    action: Literal["undo", "redo"]
+    source: int = Field(ge=0)
     revision: int = Field(ge=0)
 
 
 class JudgmentRecord(BaseModel):
-    action: Literal["retain", "reject"]
+    action: Literal["retain", "reject", "adopt", "revise"]
     note: str
     candidate: str
     month: str
     basis: str
+    current_rate: str = ""
+    prior_rate: str = ""
+    rate_conflict: bool = False
     stale: bool = False
 
 
@@ -163,6 +174,8 @@ class AdviceReview(BaseModel):
     records: dict[int, AdviceRecord]
     evidence: JudgmentEvidence | None = None
     judgments: dict[int, JudgmentRecord] = {}
+    undo_source: int | None = None
+    redo_source: int | None = None
 
 
 class ReportReview(ReadingSummary):
@@ -220,6 +233,9 @@ def review_router(
             name TEXT PRIMARY KEY, draft TEXT NOT NULL UNIQUE, basis TEXT NOT NULL)""")
         db.execute("""CREATE TABLE IF NOT EXISTS archive_judgments (
             draft TEXT, source INTEGER, month TEXT, record TEXT, PRIMARY KEY (draft,source,month))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS archive_judgment_steps (
+            draft TEXT, month TEXT, seq INTEGER, source INTEGER, before TEXT, after TEXT NOT NULL,
+            applied INTEGER NOT NULL, PRIMARY KEY (draft,month,seq))""")
         return db
 
     def archived_basis(db, key):
@@ -656,8 +672,12 @@ def review_router(
         periods = {p["month"]: p for p in saved.get("periods", [])}
         past = periods.get(previous, {}).get("orders") or {}
         latest = periods.get(current, {}).get("orders") or {}
-        evidence.current_rate = latest.get("rate", "")
-        evidence.prior_rate = past.get("rate", "")
+        def verified_rate(result):
+            value = result.get("rate")
+            return value if isinstance(value, str) and re.fullmatch(r"\d{1,3}(?:\.\d+)?", value) else ""
+
+        evidence.current_rate = verified_rate(latest)
+        evidence.prior_rate = verified_rate(past)
         scopes = {r["month"]: r["scope"].strip() for r in db.execute(
             "SELECT month,scope FROM period_scopes WHERE draft=?", (key,)
         )}
@@ -693,6 +713,30 @@ def review_router(
                 result[row["source"]] = (item, advice)
         return result
 
+    def step_for(db, key, month, undo):
+        order = "DESC" if undo else "ASC"
+        return db.execute(
+            f"""SELECT seq,source,before,after FROM archive_judgment_steps
+                WHERE draft=? AND month=? AND applied=? ORDER BY seq {order} LIMIT 1""",
+            (key, month, int(undo)),
+        ).fetchone()
+
+    def write_judgment(db, key, index, month, record):
+        if record is None:
+            db.execute("DELETE FROM archive_judgments WHERE draft=? AND source=? AND month=?", (key,index,month))
+        else:
+            db.execute(
+                """INSERT INTO archive_judgments VALUES (?,?,?,?) ON CONFLICT(draft,source,month)
+                   DO UPDATE SET record=excluded.record""", (key,index,month,record),
+            )
+
+    def judgment_step_source(step, basis, records):
+        if step and basis:
+            source = step["source"]
+            if JudgmentRecord.model_validate_json(step["after"]).basis == judgment_basis(basis, records.get(source, {})):
+                return source
+        return None
+
     @router.get("/{key}/advice")
     def get_advice(key: str) -> AdviceReview:
         with closing(connect()) as db:
@@ -704,38 +748,84 @@ def review_router(
             records = {r["source"]: json.loads(r["record"]) for r in items}
             evidence, basis = judgment_evidence(db, key)
             judgments = {}
+            undo = redo = None
             if evidence:
                 for row in db.execute("SELECT source,record FROM archive_judgments WHERE draft=? AND month=?",
                                       (key, evidence.month)):
                     item = JudgmentRecord.model_validate_json(row["record"])
                     item.stale = item.basis != judgment_basis(basis, records.get(row["source"], {}))
                     judgments[row["source"]] = item
-            return AdviceReview(revision=revision, records=records, judgments=judgments, evidence=evidence)
+                undo = judgment_step_source(step_for(db,key,evidence.month,True),basis,records)
+                redo = judgment_step_source(step_for(db,key,evidence.month,False),basis,records)
+            return AdviceReview(revision=revision, records=records, judgments=judgments, evidence=evidence,
+                                undo_source=undo, redo_source=redo)
 
     @router.put("/{key}/advice/{index}/judgment")
     def save_judgment(key: str, index: int, edit: JudgmentEdit) -> AdviceReview:
         note, candidate = edit.note.strip(), edit.candidate.strip()
-        if not note or (edit.action == "reject" and not candidate):
-            raise HTTPException(422, "请填写本期复核说明；拒绝时还需填写要拒绝的明确建议")
+        if not note or (edit.action != "retain" and not candidate):
+            raise HTTPException(422, "请填写本期复核说明及这次决定对应的内容")
         with closing(connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             revision, _ = state(db, key)
             check_revision(revision, edit.revision)
             row = db.execute("SELECT record FROM review_advice WHERE draft=? AND source=?", (key, index)).fetchone()
-            if not row or json.loads(row["record"]).get("action") != "retain":
-                raise HTTPException(422, "请先登记要保留的历史原话和来源")
+            advice = json.loads(row["record"]) if row else {}
+            archive = archived_basis(db,key)
+            if not archive or advice.get("month") != archive["month"] or advice.get("action") != "retain":
+                raise HTTPException(422, "请先登记归档月的历史原话和来源")
             evidence, basis = judgment_evidence(db, key)
             if not evidence or not basis:
                 raise HTTPException(422, "请先用本期明细试算并确认按订单号去重")
-            record = JudgmentRecord(action=edit.action, note=note, candidate=candidate if edit.action=="reject" else "",
-                                    month=evidence.month, basis=judgment_basis(basis, json.loads(row["record"])))
-            db.execute(
-                """INSERT INTO archive_judgments VALUES (?,?,?,?) ON CONFLICT(draft,source,month)
-                   DO UPDATE SET record=excluded.record""",
-                (key,index,evidence.month,record.model_dump_json()),
+            declared = re.findall(r"投诉率\s*(?:为|是|：|:)?\s*(\d{1,3}(?:\.\d+)?)\s*[%％]", candidate)
+            conflict = edit.action in ("adopt","revise") and any(
+                Decimal(value) != Decimal(evidence.current_rate) for value in declared
             )
-            bump(db,key)
+            if conflict and not edit.acknowledge_rate_conflict:
+                raise HTTPException(422, "文字中的明确投诉率与本期试算不一致，请修正或说明后明确保留")
+            record = JudgmentRecord(action=edit.action, note=note, candidate=candidate if edit.action!="retain" else "",
+                                    month=evidence.month, basis=judgment_basis(basis,advice), current_rate=evidence.current_rate,
+                                    prior_rate=evidence.prior_rate if evidence.comparable else "", rate_conflict=conflict)
+            old = db.execute("SELECT record FROM archive_judgments WHERE draft=? AND source=? AND month=?",
+                             (key,index,evidence.month)).fetchone()
+            before = old["record"] if old else None
+            after = record.model_dump_json()
+            if before != after:
+                db.execute("DELETE FROM archive_judgment_steps WHERE draft=? AND month=? AND applied=0",
+                           (key,evidence.month))
+                seq = db.execute("SELECT COALESCE(MAX(seq),0)+1 FROM archive_judgment_steps WHERE draft=? AND month=?",
+                                 (key,evidence.month)).fetchone()[0]
+                db.execute("INSERT INTO archive_judgment_steps VALUES (?,?,?,?,?,?,1)",
+                           (key,evidence.month,seq,index,before,after))
+                db.execute("DELETE FROM archive_judgment_steps WHERE draft=? AND month=? AND seq<=?",
+                           (key,evidence.month,seq-40))
+                write_judgment(db,key,index,evidence.month,after)
+                bump(db,key)
         logger.info("Historical judgment saved draft=%s source=%d period=%s action=%s", key,index,evidence.month,edit.action)
+        return get_advice(key)
+
+    @router.post("/{key}/advice/judgment-history")
+    def step_judgment(key: str, edit: JudgmentHistoryEdit) -> AdviceReview:
+        undo = edit.action == "undo"
+        with closing(connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            revision, _ = state(db, key)
+            check_revision(revision, edit.revision)
+            evidence, basis = judgment_evidence(db,key)
+            step = step_for(db,key,evidence.month,undo) if evidence else None
+            row = db.execute("SELECT record FROM review_advice WHERE draft=? AND source=?", (key, edit.source)).fetchone()
+            records = {edit.source: json.loads(row["record"])} if row else {}
+            if not step or judgment_step_source(step,basis,records) != edit.source:
+                raise HTTPException(409, "没有可回放的同一版判断；旧证据不会作为本期决定恢复")
+            now = db.execute("SELECT record FROM archive_judgments WHERE draft=? AND source=? AND month=?",
+                             (key,edit.source,evidence.month)).fetchone()
+            if (now["record"] if now else None) != step["after" if undo else "before"]:
+                raise HTTPException(409, "判断已被其他操作修改，请重开后查看")
+            write_judgment(db,key,edit.source,evidence.month,step["before" if undo else "after"])
+            db.execute("UPDATE archive_judgment_steps SET applied=? WHERE draft=? AND month=? AND seq=?",
+                       (int(not undo),key,evidence.month,step["seq"]))
+            bump(db,key)
+        logger.info("Historical judgment history draft=%s source=%d period=%s action=%s", key,edit.source,evidence.month,edit.action)
         return get_advice(key)
 
     @router.put("/{key}/advice/{index}")

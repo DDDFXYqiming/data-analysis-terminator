@@ -62,8 +62,36 @@ def test_handoff_only_offers_current_judgments_with_confirmed_original(tmp_path)
     change = c.put(uri + "/decisions/1", json={"status":"confirmed","revision":rr.json()["revision"]})
     assert change.is_success
     assert c.get(uri + "/handoff").json()["judgment_count"] == 1
+    edit = {"action":"revise","candidate":"投诉率 3.15%，需复查。","note":"录入复查备注",
+            "revision":change.json()["revision"]}
+    assert c.put(uri + "/advice/1/judgment", json=edit).status_code == 422
+    report = c.put(uri + "/advice/1/judgment", json={**edit,"acknowledge_rate_conflict":True}).json()
+    assert report["judgments"]["1"]["rate_conflict"] and report["undo_source"] == 1
+    assert report["judgments"]["1"]["current_rate"] == "100.00"
+    assert c.put(uri + "/advice/1/judgment", json=edit).status_code == 409
+    def replay(direction, before, expected):
+        after = c.post(uri + "/advice/judgment-history",
+                       json={"action":direction,"source":1,"revision":before["revision"]})
+        assert after.is_success, after.text
+        assert after.json()["judgments"]["1"]["action"] == expected
+        return after.json()
+
+    undo = replay("undo", report, "retain")
+    assert not undo["judgments"]["1"]["rate_conflict"]
+    assert undo["redo_source"] == 1
+    redo = replay("redo", undo, "revise")
+    assert redo["judgments"]["1"]["rate_conflict"] and redo["judgments"]["1"]["candidate"] == edit["candidate"]
+    undo = replay("undo", redo, "retain")
+    rr = c.put(uri + "/advice/1/judgment",
+               json={**edit,"action":"adopt","candidate":"先看原始记录再作判断。","revision":undo["revision"]})
+    assert rr.is_success and rr.json()["redo_source"] is None
     assert c.delete(uri + "/materials/" + material["evidence"][0]["id"]).is_success
     next_version = doc("否")
     trial(next_version["revision"])
     assert c.get(uri + "/handoff").json()["ready"]
     assert c.get(uri + "/handoff").json()["judgment_count"] == 0
+
+    invalid = c.get(uri + "/advice").json()
+    assert invalid["judgments"]["1"]["stale"] and invalid["undo_source"] is None
+    assert c.post(uri + "/advice/judgment-history",
+                  json={"action":"undo","source":1,"revision":invalid["revision"]}).status_code == 409
