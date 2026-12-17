@@ -102,6 +102,7 @@ export function fetchPreview(
   structure = false,
   mock = false,
   reuse = false,
+  previewKey?: string,
 ): Promise<ReportPreview> {
   const query = new URLSearchParams({ profile });
   if (refresh) query.set("refresh", "true");
@@ -110,10 +111,19 @@ export function fetchPreview(
   if (reuse && structure && !mock) query.set("reuse", "true");
   return jsonFetch(
     `/api/reports/preview?${query}`,
-    refresh || structure || mock ? { cache: "no-store" } : undefined,
+    previewKey ? { cache: "no-store", headers: { "X-DAT-Preview-Key": previewKey } }
+      : refresh || structure || mock ? { cache: "no-store" } : undefined,
   );
 }
 
+
+export type PreviewProgress = Schemas["PreviewProgressResponse"];
+
+export function fetchPreviewProgress(profile: string, previewKey: string, signal: AbortSignal) {
+  return jsonFetch<PreviewProgress | null>(`/api/reports/preview-progress?${new URLSearchParams({ profile })}`, {
+    headers: { "X-DAT-Preview-Key": previewKey }, cache: "no-store", signal,
+  });
+}
 
 const openingPreviews = new Map<string, Promise<ReportPreview>>();
 export function fetchOpeningPreview(profile: string, mock: boolean): Promise<ReportPreview> {

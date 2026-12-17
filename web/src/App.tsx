@@ -661,7 +661,7 @@ function App() {
 
   const hasSamples = catalogSections.some(sec => sec.blocks.some(b => b.sample === true));
   const { dataLabel, dataAction, dataNote, successLabel, samplePage, mixed } = previewStatus({
-    previewMode, previewError, previewStale, lastRealSuccessAt, refreshing, refreshFeedback, hasSamples,
+    previewMode, previewError, previewStale, lastRealSuccessAt, refreshing, progress: source.previewProgress, refreshFeedback, hasSamples,
   });
   const dataTitle = [dataNote, previewError, `最近成功：${successLabel}`].filter(Boolean).join(" · ");
   const needBlockRefs = layout.right === "chat" || chatBusy;

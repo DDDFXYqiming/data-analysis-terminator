@@ -1,6 +1,6 @@
 import { useEffect, useReducer, useRef, useState, type SetStateAction } from "react";
 import { message } from "antd";
-import { ApiError, fetchEditorContext, fetchOpeningPreview, fetchPreview, fetchProfiles, humanError, isBackendStartupError, readWhenBackendReady, type ProfileDetail } from "./api";
+import { ApiError, fetchEditorContext, fetchOpeningPreview, fetchPreview, fetchPreviewProgress, fetchProfiles, humanError, isBackendStartupError, readWhenBackendReady, type PreviewProgress, type ProfileDetail } from "./api";
 import type { ProfileMeta, ReportPreview } from "./types";
 import type { FieldDef } from "./components/FieldsTab";
 import { keepBlockIds } from "./selection";
@@ -144,6 +144,9 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [previewStale, setPreviewStale] = useState(false);
   const [lastRealSuccessAt, setLastRealSuccessAt] = useState<string | null>(null);
+  const [previewProgress, setPreviewProgress] = useState<PreviewProgress | null>(null);
+  const activePreviewPoll = useRef<AbortController | null>(null);
+  useEffect(() => () => activePreviewPoll.current?.abort(), [profile]);
   const [refreshFeedback, setRefreshFeedback] = useState<"idle" | "updated" | "busy">("idle");
   useEffect(() => {
     if (refreshFeedback === "idle") return;
@@ -208,13 +211,30 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
   const refreshRealPreview = async (force = true): Promise<PreviewRefreshResult> => {
     if (!profile) return { ok: false, kind: "error", error: "尚未选择方案" };
     const requestId = ++previewRequest.current;
+    const poll = new AbortController();
+    activePreviewPoll.current?.abort();
+    activePreviewPoll.current = poll;
+    const previewKey = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, "0")).join("");
+    const isCurrent = () => !poll.signal.aborted && profile === currentProfile.current && requestId === previewRequest.current;
+    setPreviewProgress(null);
+    let progressTimer = window.setTimeout(tick, 500);
+    async function tick() {
+      if (!isCurrent()) return;
+      try {
+        const next = await fetchPreviewProgress(profile, previewKey, poll.signal);
+        if (isCurrent()) setPreviewProgress(next);
+      } catch {
+        // Status is optional; the preview request itself is authoritative.
+      }
+      if (isCurrent()) progressTimer = window.setTimeout(tick, 2000);
+    }
     setRefreshFeedback("idle");
     setPreviewError(null);
     try {
       // A retry after a competing request may use the result just completed by that request.
       const fresh = await (sharedPreviewRetry.current === profile
-        ? fetchPreview(profile, false, false, false)
-        : fetchPreview(profile, force, false, false));
+        ? fetchPreview(profile, false, false, false, false, previewKey)
+        : fetchPreview(profile, force, false, false, false, previewKey));
       if (profile !== currentProfile.current || requestId !== previewRequest.current) {
         return { ok: false, kind: "error", error: "预览请求已过期" };
       }
@@ -278,6 +298,12 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
         }
       }
       return { ok: false, kind: "error", error };
+    } finally {
+      const keep = isCurrent();
+      poll.abort();
+      window.clearTimeout(progressTimer);
+      if (activePreviewPoll.current === poll) activePreviewPoll.current = null;
+      if (keep) setPreviewProgress(null);
     }
   };
 
@@ -324,7 +350,7 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
   return {
     ...state, profiles, setProfiles, currentProfile,
     listStatus, retryList: () => setListAttempt(n => n + 1),
-    mockPreview, setMockPreview, previewMode, previewError, previewStale, lastRealSuccessAt, refreshFeedback,
+    mockPreview, setMockPreview, previewMode, previewError, previewStale, lastRealSuccessAt, refreshFeedback, previewProgress,
     refreshRealPreview, refreshSavedStructure, invalidateRealPreview,
     retryContext: () => { dispatch({ type: "fieldsLoading" }); setContextAttempt(n => n + 1); },
     retryLoad: () => { dispatch({ type: "loading" }); setReloadTick(tick => tick + 1); },
