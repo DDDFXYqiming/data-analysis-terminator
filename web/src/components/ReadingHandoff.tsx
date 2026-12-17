@@ -30,7 +30,9 @@ export default function ReadingHandoff({draft,close,open}:{draft:Draft;close:()=
       if(!r.ok)throw new Error(await r.text());
       const next:Review=await r.json();
       setReview(next);setConflict(false);setBindings({});setStores(false);setTrend(false);setJudgments(false);
-      setMonth(next.periods[0]||"");setDate(next.date_fields.length===1?next.date_fields[0]:"");
+      const first=next.periods[0]||"";
+      const dates=next.date_fields_by_period?.[first] ?? [];
+      setMonth(first);setDate(dates.length===1?dates[0]:"");
     }catch(e){setError(humanError(e));}finally{setBusy(false);}
   }
   useEffect(()=>{void refresh();},[endpoint]);
@@ -48,6 +50,9 @@ export default function ReadingHandoff({draft,close,open}:{draft:Draft;close:()=
   }
   const mapped=new Set((review?.fragments||[]).filter(f=>!!bindings[f.id]).map(f=>draft.blocks[f.block].position));
   const remaining=review?.static_positions.filter(position=>!mapped.has(position)).length||0;
+  const dates=review?.date_fields_by_period?.[month] ?? [];
+  const mappedFields=review?.fields_by_period?.[month];
+  const storeReady=review?.stores_ready && review.stores_month===month;
   return <section className="reading-fragments" aria-label="交接到常规方案">
     <Space wrap>
       <Button disabled={busy} onClick={close}>返回原文核对</Button>
@@ -67,14 +72,24 @@ export default function ReadingHandoff({draft,close,open}:{draft:Draft;close:()=
         <div className="store-settings">
           <label>独立方案标题 <Input aria-label="独立方案标题" value={title} maxLength={120} onChange={e=>setTitle(e.target.value)}/></label>
           <label>首次真实数据期间 <Select aria-label="首次真实数据期间" style={{minWidth:160}} value={month||undefined}
-            onChange={setMonth} options={review.periods.map(m=>({value:m,label:m}))}/></label>
+            onChange={m=>{setMonth(m);setStores(false);const selected=review.date_fields_by_period?.[m] ?? [];
+              setDate(selected.length===1?selected[0]:"");}} options={review.periods.map(m=>({value:m,label:m}))}/></label>
           <label>订单日期列 <Select aria-label="订单日期列" style={{minWidth:145}} value={date||undefined}
-            onChange={setDate} options={review.date_fields.map(c=>({value:c,label:c}))}/></label>
+            onChange={setDate} options={dates.map(c=>({value:c,label:c}))}/></label>
         </div>
+        <section className="reading-advice-list" aria-label="正式取数依赖和字段">
+          <h4>正式取数依赖和字段</h4>
+          {mappedFields ? <p>{month} 已确认：订单号取“{mappedFields.order}”，状态取“{mappedFields.status}”，投诉标记取“{mappedFields.complaint}”。</p>
+            : <p>尚未确认要接入此方案的本期字段映射。</p>}
+          {month && !dates.length && <Alert type="warning" showIcon title="所选期间没有贯穿所有非空明细表的订单日期列"/>}
+          <ol>{review.module_steps?.map(step=><li key={step.id}>{step.label}（{step.module}）
+            {step.depends_on.length ? " · 使用前一步结果" : ""}</li>)}</ol>
+          <p>只把所选期间的已确认字段用于正式方案。历史材料不成为下期数据，下期文件须符合这个方案的字段映射。</p>
+        </section>
         <div className="reading-advice-list">
           <h4>可选的正式门店表与趋势</h4>
-          <Checkbox checked={stores} disabled={!review.stores_ready} onChange={e=>setStores(e.target.checked)}>让门店排行按本期明细重排</Checkbox>
-          {!review.stores_ready&&<p>先确认未过期的门店重排，且订单号、状态和取消值须与投诉率试算一致。</p>}
+          <Checkbox checked={stores} disabled={!storeReady} onChange={e=>setStores(e.target.checked)}>让门店排行按本期明细重排</Checkbox>
+          {!storeReady&&<p>先确认未过期的门店重排，且订单号、状态和取消值须与投诉率试算一致。</p>}
           <Checkbox checked={trend} disabled={!review.trend_ready} onChange={e=>setTrend(e.target.checked)}>让月度投诉率趋势随本期明细更新</Checkbox>
           {!review.trend_ready&&<p>先在历史趋势里确认由同口径试算构建的序列。只读截图或原表不冒充本期图。</p>}
         </div>

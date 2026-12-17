@@ -30,6 +30,7 @@ from terminator.report_profile_handoff import (
     date_columns,
     eligible_fragments,
     handoff_schema,
+    handoff_modules,
     profile_plan,
     seed_rows,
     static_heading_markers,
@@ -42,8 +43,10 @@ from terminator.report_reconciliation import (
     TrialReview,
     comparisons,
     compute,
+    field_candidates,
     source_rate,
     suggest,
+    trial_fields_for,
 )
 from terminator.report_store_review import (
     FILE_ALIASES,
@@ -687,6 +690,10 @@ def review_router(
             return evidence, ""
         evidence.status = "ready"
         tied = [current, [inputs[m] for m in (previous,current)], saved["fields"], latest, past]
+        overrides = {m: saved.get("period_columns", {})[m] for m in (previous, current)
+                     if m in saved.get("period_columns", {})}
+        if overrides:
+            tied.append(overrides)
         return evidence, hashlib.sha256(json.dumps(tied, sort_keys=True).encode()).hexdigest()
 
     def judgment_basis(basis, advice):
@@ -866,6 +873,14 @@ def review_router(
         logger.info("Historical advice review saved draft=%s block=%d action=%s", key, index, edit.action)
         return get_advice(key)
 
+    def period_table_columns(db, key):
+        tables = {}
+        for material in db.execute("SELECT month,tables FROM period_materials WHERE draft=?", (key,)):
+            for table in json.loads(material["tables"]):
+                if table["rows"]:
+                    tables.setdefault(material["month"], []).append(set(table["columns"]))
+        return tables
+
     def trial_context(db, key):
         if not db.execute("SELECT 1 FROM reviews WHERE id=?", (key,)).fetchone():
             raise HTTPException(404, "核对草稿不存在")
@@ -897,14 +912,16 @@ def review_router(
                 revision=revision,
                 columns=columns,
                 suggested=suggest(columns),
+                period_candidates={m: field_candidates(set().union(*sets))
+                                   for m, sets in period_table_columns(db,key).items()},
                 stale=bool(row and json.loads(row["inputs"]) != inputs),
                 **saved,
             )
 
     @router.post("/{key}/trial")
     def run_trial(key: str, req: TrialInput) -> TrialReview:
-        if len({req.order, req.status, req.complaint}) != 3:
-            raise HTTPException(422, "请选择三列不同的订单号、状态和投诉标记")
+        if any(len({m.order,m.status,m.complaint}) != 3 for m in [req,*req.period_columns.values()]):
+            raise HTTPException(422, "每期请选择三列不同的订单号、状态和投诉标记")
         if not req.cancelled.strip() or not req.flagged.strip():
             raise HTTPException(422, "请填写取消和投诉对应的实际值")
         with closing(connect()) as db:
@@ -914,6 +931,10 @@ def review_router(
             fields = TrialFields.model_validate(req.model_dump())
             if not inputs or len(inputs) > 12:
                 raise HTTPException(422, "请先配对材料，一次最多试算 12 期")
+            if not req.period_columns.keys() <= period_table_columns(db,key).keys():
+                raise HTTPException(422, "逐期映射必须对应本草稿有明细的期间")
+            overrides = {m:v.model_dump() for m,v in req.period_columns.items()
+                         if any(getattr(fields,k) != value for k,value in v.model_dump().items())}
             results = []
             archive = archived_basis(db, key)
             for month in inputs:
@@ -934,7 +955,7 @@ def review_router(
                         original["name"] if original else "",
                         source_rate(json.loads(original["blocks"])) if original else "",
                         ((row["name"], row["original"]) for row in data),
-                        fields,
+                        TrialFields.model_validate({**fields.model_dump(), **overrides.get(month,{})}),
                         require_source=not archive or month != archive["next_month"],
                     )
                 )
@@ -944,6 +965,8 @@ def review_router(
             "periods": [r.model_dump() for r in results],
             "decision": "pending",
         }
+        if overrides:
+            payload["period_columns"] = overrides
         with closing(connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             actual, _, actual_inputs = trial_context(db, key)
@@ -1194,7 +1217,7 @@ def review_router(
         rev, cols, inputs = trial_context(db, key)
         row = db.execute("SELECT payload,inputs FROM review_trials WHERE draft=?", (key,)).fetchone()
         raw = json.loads(row["payload"]) if row and inputs == json.loads(row["inputs"]) else {}
-        fields = raw.get("fields") if raw.get("decision") == "orders" else None
+        confirmed_orders = raw.get("decision") == "orders" and bool(raw.get("fields"))
         archive = archived_basis(db, key)
         future_month = archive["next_month"] if archive else None
         matches = [
@@ -1208,6 +1231,9 @@ def review_router(
                 ).fetchone()
             )
         ]
+        fields = {m:trial_fields_for(raw,m) for m in matches} if confirmed_orders else {}
+        table_cols = period_table_columns(db,key)
+        date_by_period = {m:date_columns(set.intersection(*table_cols[m])) for m in matches if m in table_cols}
         report = db.execute("SELECT original,blocks,confirmed FROM reviews WHERE id=?", (key,)).fetchone()
         blocks = json.loads(report["blocks"])
         _, changes = state(db, key)
@@ -1222,14 +1248,16 @@ def review_router(
             content = json.loads(store["payload"])
             cfg = content.get("config") or {}
             mapping = cfg.get("mapping") or {}
+            m = cfg.get("month")
+            scoped = fields.get(m)
             if (
-                content.get("adopted") == "computed"
-                and inputs.get(cfg.get("month"), "") == store["basis"]
-                and mapping.get("order") == fields["order"]
-                and mapping.get("status") == fields["status"]
-                and mapping.get("cancelled", "").strip() == fields["cancelled"].strip()
+                scoped and content.get("adopted") == "computed"
+                and inputs.get(m, "") == store["basis"]
+                and mapping.get("order") == scoped["order"]
+                and mapping.get("status") == scoped["status"]
+                and mapping.get("cancelled", "").strip() == scoped["cancelled"].strip()
             ):
-                chosen_stores = {**mapping, "sort": cfg.get("sort", "orders")}
+                chosen_stores = {**mapping, "month":m, "sort": cfg.get("sort", "orders")}
         trend = db.execute("SELECT payload,basis FROM review_trends WHERE draft=?", (key,)).fetchone()
         trend_ready = False
         if fields and trend:
@@ -1247,10 +1275,14 @@ def review_router(
             ready=bool(fields and matches),
             fragments=eligible_fragments(blocks, confirmed, fragment_decisions),
             stores_ready=bool(chosen_stores),
+            stores_month=chosen_stores["month"] if chosen_stores else "",
             trend_ready=trend_ready,
             judgment_count=len(judgments),
             periods=matches,
             date_fields=date_columns(cols),
+            date_fields_by_period=date_by_period,
+            fields_by_period=fields,
+            module_steps=handoff_modules(),
             static_positions=[
                 b["position"] for i, b in enumerate(blocks) if i in confirmed and not b["level"]
             ],
@@ -1291,11 +1323,12 @@ def review_router(
                     raise HTTPException(409, "该目录已不是从这份草稿创建的方案")
                 return HandoffCreated(profile=existing["profile"], seed_rows=existing["rows"], reused=True)
             check_revision(view.revision, req.revision)
-            if not (
-                view.ready and req.month in view.periods and req.date_field in view.date_fields and fields
-            ):
+            fields = fields.get(req.month)
+            if not view.ready or not fields:
                 raise HTTPException(422, "请先配对原报告与同期明细，并确认按订单号去重的投诉率口径")
-            if req.include_stores and not chosen_stores:
+            if req.date_field not in view.date_fields_by_period.get(req.month, []):
+                raise HTTPException(422, "订单日期列须在所选期间的每张有效明细表中都存在")
+            if req.include_stores and (not chosen_stores or chosen_stores["month"] != req.month):
                 raise HTTPException(422, "先确认未过期的门店重排；订单号、状态、取消值须与投诉试算相同")
             if req.include_trend and not view.trend_ready:
                 raise HTTPException(422, "先确认未过期、来自同口径试算的趋势")

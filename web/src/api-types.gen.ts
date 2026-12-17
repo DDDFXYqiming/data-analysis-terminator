@@ -1682,6 +1682,27 @@ export interface components {
             periods: string[];
             /** Date Fields */
             date_fields: string[];
+            /**
+             * Date Fields By Period
+             * @default {}
+             */
+            date_fields_by_period: {
+                [key: string]: string[];
+            };
+            /**
+             * Fields By Period
+             * @default {}
+             */
+            fields_by_period: {
+                [key: string]: {
+                    [key: string]: string;
+                };
+            };
+            /**
+             * Module Steps
+             * @default []
+             */
+            module_steps: components["schemas"]["HandoffModuleStep"][];
             /** Static Positions */
             static_positions: string[];
             /** Pending */
@@ -1691,6 +1712,11 @@ export interface components {
              * @default false
              */
             stores_ready: boolean;
+            /**
+             * Stores Month
+             * @default
+             */
+            stores_month: string;
             /**
              * Trend Ready
              * @default false
@@ -1711,6 +1737,19 @@ export interface components {
              * @default
              */
             profile: string;
+        };
+        HandoffModuleStep: {
+            /** Id */
+            id: string;
+            /** Module */
+            module: string;
+            /** Label */
+            label: string;
+            /**
+             * Depends On
+             * @default []
+             */
+            depends_on: string[];
         };
         /** HandoffRequest */
         HandoffRequest: {
@@ -2010,6 +2049,22 @@ export interface components {
                 [key: string]: string;
             };
             /**
+             * Period Candidates
+             * @default {}
+             */
+            period_candidates: {
+                [key: string]: {
+                    [key: string]: string[];
+                };
+            };
+            /**
+             * Period Columns
+             * @default {}
+             */
+            period_columns: {
+                [key: string]: components["schemas"]["TrialColumns"];
+            };
+            /**
              * Periods
              * @default []
              */
@@ -2103,6 +2158,18 @@ export interface components {
             flagged: string;
             /** Revision */
             revision: number;
+            /** Period Columns */
+            period_columns?: {
+                [key: string]: components["schemas"]["TrialColumns"];
+            };
+        };
+        TrialColumns: {
+            /** Order */
+            order: string;
+            /** Status */
+            status: string;
+            /** Complaint */
+            complaint: string;
         };
         /** TrialFields */
         TrialFields: {

@@ -6745,6 +6745,37 @@
         ],
         "title": "HandoffCreated"
       },
+      "HandoffModuleStep": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "module": {
+            "type": "string",
+            "title": "Module"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "depends_on": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Depends On",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "module",
+          "label"
+        ],
+        "title": "HandoffModuleStep"
+      },
       "HandoffRequest": {
         "properties": {
           "revision": {
@@ -6836,6 +6867,36 @@
             "type": "array",
             "title": "Date Fields"
           },
+          "date_fields_by_period": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Date Fields By Period",
+            "default": {}
+          },
+          "fields_by_period": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "type": "object",
+            "title": "Fields By Period",
+            "default": {}
+          },
+          "module_steps": {
+            "items": {
+              "$ref": "#/components/schemas/HandoffModuleStep"
+            },
+            "type": "array",
+            "title": "Module Steps",
+            "default": []
+          },
           "static_positions": {
             "items": {
               "type": "string"
@@ -6851,6 +6912,11 @@
             "type": "boolean",
             "title": "Stores Ready",
             "default": false
+          },
+          "stores_month": {
+            "type": "string",
+            "title": "Stores Month",
+            "default": ""
           },
           "trend_ready": {
             "type": "boolean",
@@ -11241,6 +11307,35 @@
         ],
         "title": "TrendSource"
       },
+      "TrialColumns": {
+        "properties": {
+          "order": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Order"
+          },
+          "status": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Status"
+          },
+          "complaint": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Complaint"
+          }
+        },
+        "type": "object",
+        "required": [
+          "order",
+          "status",
+          "complaint"
+        ],
+        "title": "TrialColumns"
+      },
       "TrialDecision": {
         "properties": {
           "revision": {
@@ -11345,6 +11440,14 @@
             "type": "integer",
             "minimum": 0.0,
             "title": "Revision"
+          },
+          "period_columns": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/TrialColumns"
+            },
+            "type": "object",
+            "maxProperties": 12,
+            "title": "Period Columns"
           }
         },
         "type": "object",
@@ -11505,6 +11608,28 @@
             },
             "type": "object",
             "title": "Suggested"
+          },
+          "period_candidates": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "type": "object"
+            },
+            "type": "object",
+            "title": "Period Candidates",
+            "default": {}
+          },
+          "period_columns": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/TrialColumns"
+            },
+            "type": "object",
+            "title": "Period Columns",
+            "default": {}
           },
           "periods": {
             "items": {
