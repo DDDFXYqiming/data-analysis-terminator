@@ -22,6 +22,9 @@
 .reading-side button:not(.ant-btn) { width: 100%; padding: 10px 12px; border-bottom: 1px solid var(--hairline-soft); }
 .reading-side button span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .reading-side button.reading-current:not(.ant-btn) { background: var(--selection); }
+.reading-filter { padding: 8px 12px; border-bottom: 1px solid var(--hairline); }
+.reading-filter .ant-select { width: 100%; }
+.reading-filter-empty { padding: 0 12px; }
 .reading-side aside { padding: 12px; border-top: 1px solid var(--hairline); }
 .reading-side strong { display: block; margin: 4px 0 8px; }
 .reading-counts { color: var(--primary-deep); }

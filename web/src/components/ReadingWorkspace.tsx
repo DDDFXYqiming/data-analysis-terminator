@@ -1,9 +1,10 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button, Checkbox, Input, Select, Space } from "antd";
 import type { components } from "../api-types.gen";
-import { readingChecklist } from "../readingChecklist";
+import { inReadingFilter, readingChecklist, readingTrialSummary, type ReadingFilter } from "../readingChecklist";
 
 type Draft = components["schemas"]["ReportReview"];
+type Trial = components["schemas"]["TrialReview"];
 type Decision = components["schemas"]["DecisionEdit"];
 type Pane = "source" | "result" | "checklist";
 const names = {source:"历史原文",result:"识别内容",checklist:"核对清单"} as const;
@@ -27,11 +28,34 @@ export default function ReadingWorkspace({draft, preview, busy, toggle, notes, u
   const [pane,setPane] = useState<Pane>("source");
   const [details,setDetails] = useState(false);
   const [month,setMonth] = useState("");
+  const [filter,setFilter] = useState<ReadingFilter>("all");
+  const [focusSource,setFocusSource] = useState(false);
+  const [checkedTrial,setCheckedTrial] = useState<{key:string; value:Trial|null}>();
+  const trialKey = draft.id + "/" + draft.revision;
 
   const root = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const summary = useMemo(() => readingChecklist(draft.blocks,draft.confirmed,draft.decisions),[draft]);
-  const selected = summary.items[current];
+  const filtered = summary.items.filter(item => inReadingFilter(item.state, filter));
+  const selected = filtered.find(item => item.index === current);
+  const trialText = !draft.evidence.length ? "缺少已配对的期间明细，未核数" :
+    checkedTrial?.key !== trialKey ? "正在读取试算状态" :
+    checkedTrial.value ? readingTrialSummary(checkedTrial.value) : "暂时无法读取试算状态";
+
+  useEffect(() => {
+    if (!draft.evidence.length) return;
+    const controller = new AbortController();
+    fetch(`/api/report-reviews/${encodeURIComponent(draft.id)}/trial`, {signal:controller.signal})
+      .then(async response => {
+        if (!response.ok) throw new Error();
+        const value: Trial = await response.json();
+        if (!controller.signal.aborted) setCheckedTrial({key:trialKey, value});
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setCheckedTrial({key:trialKey, value:null});
+      });
+    return () => controller.abort();
+  },[draft.id,draft.evidence.length,trialKey]);
 
 
   useLayoutEffect(() => {
@@ -39,7 +63,7 @@ export default function ReadingWorkspace({draft, preview, busy, toggle, notes, u
     const lists = root.current?.querySelectorAll<HTMLElement>("[data-list]");
     if (!lists) return;
     const follow = () => lists.forEach(list => {
-      const row = list.children[current] as HTMLElement | undefined;
+      const row = list.querySelector<HTMLElement>(`[data-reading-index="${current}"]`);
       if (!list.clientHeight || !row) return;
       const offset = row.getBoundingClientRect().top - list.getBoundingClientRect().top;
       if (offset < 0 || offset + row.offsetHeight > list.clientHeight) list.scrollTop += offset - 8;
@@ -48,7 +72,20 @@ export default function ReadingWorkspace({draft, preview, busy, toggle, notes, u
     const observer = new ResizeObserver(follow);
     lists.forEach(list => observer.observe(list));
     return () => observer.disconnect();
-  },[current,pane,preview]);
+  },[current,filter,pane,preview]);
+
+  useLayoutEffect(() => {
+    if (!focusSource || preview) return;
+    root.current?.querySelector<HTMLElement>(`[data-list="source"] [data-reading-index="${current}"] button`)
+      ?.focus({preventScroll:true});
+    setFocusSource(false);
+  },[current,focusSource,preview]);
+
+  function locateSource(index:number) {
+    setCurrent(index);
+    setPane("source");
+    setFocusSource(true);
+  }
 
   function leaveDetails() {
     setDetails(false);
@@ -60,13 +97,14 @@ export default function ReadingWorkspace({draft, preview, busy, toggle, notes, u
       note:notes[current] ?? draft.decisions[current]?.note ?? ""});
     leaveDetails();
     if (advance) {
-      const next = summary.items.find(i=>i.index>current && i.state==="待确认");
+      const next = filtered.find(i=>i.index>current && i.state==="待确认");
       if (next) setCurrent(next.index);
     }
   }
 
   function marker(i:number) {
     return {
+      "data-reading-index": i,
       className: current === i ? "reading-current" : "",
       "aria-current": current === i ? true : undefined,
       onClick: () => setCurrent(i),
@@ -75,7 +113,12 @@ export default function ReadingWorkspace({draft, preview, busy, toggle, notes, u
 
   return <>
     {!preview && <div className="reading-counts">
-      章节确认 {summary.agreed}/{summary.headings} · 表格 {summary.tables} · 图片 {summary.pictures} · {draft.materials.length ? "附加材料待核实" : "缺少明细"}
+      <div>识别结构：章节 {summary.headings} · 表格 {summary.tables} · 可读图片 {summary.pictures}
+        {summary.unreadPictures > 0 && " · 未读取图片 " + summary.unreadPictures}</div>
+      <div>人工核对：章节 {summary.agreed}/{summary.headings} 已确认 · {summary.count("issues")} 项需处理或复核</div>
+      <div>明细：{draft.evidence.length ? `${draft.evidence.length} 份已配对期间明细` : "无已配对期间明细"}
+        {draft.materials.length > 0 && ` · 补充原图 ${draft.materials.length} 份（不是统计明细）`}</div>
+      <div role="status">数据核对：{trialText}</div>
     </div>}
     {!preview && <div className="reading-panes">{(Object.keys(names) as Pane[]).map(key =>
       <Button key={key} type={pane===key ? "primary" : "default"} onClick={() => setPane(key)}>{names[key]}</Button>
@@ -95,33 +138,49 @@ export default function ReadingWorkspace({draft, preview, busy, toggle, notes, u
             <Space wrap>
               <Checkbox disabled={!!b.note || busy} checked={draft.confirmed.includes(i)}
                 onChange={() => toggle(i)}>确认{b.kind}</Checkbox>
-              <Button size="small" type="link" onClick={() => setPane("source")}>{b.position}</Button>
+              <Button size="small" type="link" onClick={() => locateSource(i)}>{b.position}</Button>
             </Space>
             <Content block={b}/>
           </article>)}</div>
       </section>
       <section><h4>核对清单</h4>
         <div className="reading-side">
-          <div data-list="checklist">{summary.items.map(item =>
+          <div className="reading-filter">
+            <Select aria-label="筛选核对清单" value={filter}
+              onChange={value => {
+                setFilter(value);
+                setDetails(false);
+                const entries = summary.items.filter(item => inReadingFilter(item.state,value));
+                if (!entries.some(item => item.index === current) && entries.length) setCurrent(entries[0].index);
+              }}
+              options={([
+                ["all","全部"],["issues","需处理或复核"],["pending","待确认或已跳过"],["confirmed","已确认"],
+              ] as const).map(([value,label]) => ({value,label:`${label}（${summary.count(value)}）`}))}/>
+          </div>
+          <div data-list="checklist">{!filtered.length && <p className="reading-filter-empty">没有符合筛选条件的条目</p>}
+            {filtered.map(item =>
             <button type="button" key={item.index} {...marker(item.index)}>
               <small>{draft.blocks[item.index].position} · {item.state}</small>
               <span>{item.label}</span>
             </button>)}</div>
-          <aside>
+          {selected && <aside>
             <small>{draft.blocks[current].position}</small>
             <strong>{selected.question}</strong>
-            <Button size="small" onClick={e => {
-              opener.current=e.currentTarget;
-              setMonth(draft.decisions[current]?.month || "");
-              setDetails(true);
-            }}>
-              查看详情{notes[current] ? " · 有草稿" : ""}
-            </Button>
-          </aside>
+            <Space wrap>
+              <Button size="small" onClick={() => locateSource(current)}>查看对应原文</Button>
+              <Button size="small" onClick={e => {
+                opener.current=e.currentTarget;
+                setMonth(draft.decisions[current]?.month || "");
+                setDetails(true);
+              }}>
+                查看详情{notes[current] ? " · 有草稿" : ""}
+              </Button>
+            </Space>
+          </aside>}
         </div>
       </section>
     </div>
-    {details && !preview && <div className="reading-detail">
+    {details && selected && !preview && <div className="reading-detail">
       <p>{selected.context} · {draft.blocks[current].position}</p>
       <label htmlFor="reading-answer">{selected.question}</label>
       <Input.TextArea id="reading-answer" autoFocus rows={3} maxLength={2000} value={notes[current] ?? draft.decisions[current]?.note ?? ""}
