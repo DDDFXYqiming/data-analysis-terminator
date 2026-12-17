@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Button, Input, InputNumber, Modal, Select, Switch, Tooltip, message } from "antd";
-import { ApiError, createMetric, fetchLinkedSources, humanError, previewMetric, type LinkedSources } from "../api";
+import { ApiError, createMetric, fetchLinkedSources, humanError, previewMetric, type LinkedSources, type MetricRevisionReceipt } from "../api";
 import { classifyRunError } from "../runError";
 import { matchesFieldType } from "../fieldTypes";
 import type { PoolField } from "../useProfile";
@@ -215,7 +215,7 @@ export default function MetricCreator({
   initialModule: string;
   profileLabel: string;
   onClose: () => void;
-  onCreated: (id: string) => void | Promise<void>;
+  onCreated: (id: string, revision: MetricRevisionReceipt | null) => void | Promise<void>;
 }) {
   const usable = useMemo(() => modules.filter(m => usableModule(m) && !sourceRestriction(m, local)).map(formModule), [modules, local]);
   if (!initialModule && local) initialModule = "aggregate";
@@ -316,7 +316,7 @@ export default function MetricCreator({
       const res = await createMetric(profile, id, moduleName, params, inputs, editingSnapshot);
       setReserved((ids) => [...ids, res.id]);
       message.success(editId ? "清洗规则已保存，请刷新真实取数。" : `已新增指标 ${res.id}`);
-      await onCreated(res.id);
+      await onCreated(res.id, res.revision);
     } catch (e) {
       if (e instanceof ApiError && e.status === 409 && humanError(e).includes("指标 id 已存在")) {
         setReserved((ids) => [...ids, id]);

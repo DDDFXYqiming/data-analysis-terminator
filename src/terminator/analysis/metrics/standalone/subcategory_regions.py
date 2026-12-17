@@ -8,6 +8,20 @@ from terminator.config.schema import MetricDefinition
 class Module:
     module = "subcategory_regions"
     PARAM_KEYS = ("field", "parent_field", "province_field", "province_size", "size", "top_n", "base_filter")
+    PARAM_SCHEMA = {
+        "field": {"type": "string", "required": True, "fieldType": "not_datetime", "desc": "分类字段"},
+        "parent_field": {"type": "string", "fieldType": "not_datetime",
+                         "desc": "上级分类字段（重名子分类须区分时选择）"},
+        "province_field": {"type": "string", "required": True, "fieldType": "not_datetime", "desc": "省份或地区字段"},
+        "province_size": {"type": "integer", "default": 10, "desc": "每类保留的地区候选数（不是表格显示条数）"},
+        "size": {"type": "integer", "default": 50, "desc": "保留的分类组数（须覆盖报告中的分类）"},
+        "top_n": {"type": "integer", "default": 3, "desc": "指标直接返回的主要地区数"},
+        "base_filter": {
+            "type": "object", "desc": "额外 Elasticsearch 过滤",
+            "formOmitChangesShape": True,
+            "formOmit": "表单新建沿用方案统计范围，不支持带行级限制的方案；如需额外过滤，请在配置中指定。",
+        },
+    }
 
     def build_query(self, definition: MetricDefinition, context: dict[str, Any]) -> dict[str, Any]:
         field = definition.text_param("field", default="subcategory")

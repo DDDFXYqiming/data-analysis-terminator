@@ -414,7 +414,7 @@ class MetricCreateRequest(BaseModel):
     expected_cleaning: str | None = Field(None, max_length=48_000)
 
 
-def _append_metric(target: Path, req: MetricCreateRequest) -> list[str]:
+def _append_metric(target: Path, req: MetricCreateRequest) -> tuple[list[str], tuple[str, int, int, str]]:
     if modules.module_schema(req.module) is None:
         raise ValueError(f"未知模块：{req.module}")
     allowed = set(getattr(metric_module(req.module), "PARAM_KEYS", ())) | set(UNIVERSAL_PARAMS)
@@ -443,6 +443,14 @@ def _append_metric(target: Path, req: MetricCreateRequest) -> list[str]:
                     raise ValueError(f"配置文件不是普通文件：{part}")
                 shutil.copy2(path, original / path.name)
         cfg = read_profile(str(original))
+        if req.module == "subcategory_regions":
+            if cfg["data"].get("row_filters"):
+                raise ValueError("当前方案含行级限制，二级分类的地区分布暂不支持；未保存指标")
+            if not isinstance(req.params.get("province_field"), str) or not req.params["province_field"].strip():
+                raise ValueError("请选择省份或地区字段")
+            for key in ("size", "province_size", "top_n"):
+                if key in req.params and (type(req.params[key]) is not int or req.params[key] < 1):
+                    raise ValueError(f"{key} 必须是正整数")
         metrics = cfg["metrics"]["metrics"]
         existing = next((m for m in metrics if m.get("id")==req.id),None)
         if req.expected_cleaning is not None and req.module!="source_cleaning":
@@ -505,6 +513,8 @@ def _append_metric(target: Path, req: MetricCreateRequest) -> list[str]:
         written = profiles_io.write_profile(stage, {"metrics": cfg["metrics"]})
         staged = stage / source.name
         updated = staged.read_bytes()
+        stat = staged.stat()
+        metric_stamp = (source.name, stat.st_mtime_ns, len(updated), hashlib.sha256(updated).hexdigest())
 
         def check_parts(committed: bool) -> None:
             for part in parts:
@@ -528,7 +538,7 @@ def _append_metric(target: Path, req: MetricCreateRequest) -> list[str]:
             source.replace(target / source.name)
             clear_profile_caches()
             raise
-        return written
+        return written, metric_stamp
 
 
 class GroupFieldRequest(BaseModel):
@@ -1264,7 +1274,7 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
-        expose_headers=["X-Request-ID", "X-DAT-Turn-ID"],
+        expose_headers=["X-Request-ID", "X-DAT-Turn-ID", "X-DAT-Revision-Before", "X-DAT-Revision-After"],
     )
 
     receipts = operations.Operations(REPO_ROOT / "data" / "operation-receipts.sqlite3")
@@ -2040,7 +2050,7 @@ def create_app() -> FastAPI:
         return payload
 
     @app.post("/api/profiles/{name}/metrics", response_model=responses.MetricCreated, status_code=201)
-    def create_metric(name: str, req: MetricCreateRequest) -> dict[str, Any]:
+    def create_metric(name: str, req: MetricCreateRequest, response: Response) -> dict[str, Any]:
         root = PROFILES_DIR.resolve()
         target = root / name
         if target.parent != root or target.resolve() != target or not target.is_dir():
@@ -2048,10 +2058,28 @@ def create_app() -> FastAPI:
         with _jobs_lock:
             if any(job["profile"] == name and job["status"] in ("queued", "running") for job in _jobs.values()):
                 raise HTTPException(409, "报告正在运行，暂不能新增指标")
+            def profile_state():
+                return _profile_config_snapshot(str(target)), runtime_settings.get_settings().model_dump(mode="json")
+
             try:
-                written = _append_metric(target, req)
+                before = profile_state()
+            except (OSError, ProfileError, ValueError):
+                before = None
+            try:
+                written, metric_stamp = _append_metric(target, req)
             except (ProfileError, ValueError) as exc:
                 raise HTTPException(400, str(exc)) from exc
+            # This receipt advances a clean editor only for this write, not for a concurrent change.
+            if before is not None:
+                snapshot, settings = before
+                expected = {**snapshot, "metrics": metric_stamp}
+                try:
+                    unchanged = profile_state() == (expected, settings)
+                except (OSError, ProfileError, ValueError):
+                    unchanged = False
+                if unchanged:
+                    response.headers["X-DAT-Revision-Before"] = operations.digest([name, snapshot, settings])
+                    response.headers["X-DAT-Revision-After"] = operations.digest([name, expected, settings])
         return {"ok": True, "id": req.id, "written": written}
 
     @app.get("/api/profiles/{name}/field-impact", response_model=responses.FieldImpact)
