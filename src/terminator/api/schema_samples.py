@@ -495,6 +495,13 @@ def _build_cached(key):
     if extension:
         for body in cached_bodies.values():
             query_hints(body, full_schema, hints)
+    # An exact keyword subfield is another view of the same source value.
+    # Seed its declared filters on the source field before copying the value.
+    for alias, original in keyword_aliases.items():
+        choices = hints[original]
+        for value in hints[alias]:
+            if value not in choices and len(choices) < 4:
+                choices.append(value)
     facts = [{k:v(k,kind,i) for k,kind in full_schema.items()} for i in range(_ROWS)]
     for row in facts:
         for k, (day, labels) in weekday.items():
