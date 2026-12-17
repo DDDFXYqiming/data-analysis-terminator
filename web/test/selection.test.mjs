@@ -4,13 +4,13 @@ import { blockId, patchBlock, reduceSelection } from "../src/selection.ts";
 import { paneLayout } from "../src/paneLayout.ts";
 
 const table = () => ({ type: "table", metric: "count", config: { title: "同名" }, data: null });
-const initial = { section: "a", selections: new Map(), panel: "inspector-empty" };
+const initial = { section: "a", selections: new Map(), panel: "inspector-empty", floatingChatOpen: false };
 const select = (state, id, index) => reduceSelection(state, { type: "select", id, index, inspect: true });
 
 test("选中过块或没有选中时，关闭添加、属性和对话面板一次即收起", () => {
   for (const state of [initial, select(initial, "a", 1)]) {
     for (const panel of ["picker", "inspector", "chat"]) {
-      const opened = reduceSelection(state, { type: "panel", panel });
+      const opened = reduceSelection(state, panel === "chat" ? { type: "chat", placement: "docked" } : { type: "panel", panel });
       const closed = reduceSelection(opened, { type: "closePanel" });
       assert.equal(closed.panel, "inspector-empty");
       assert.equal(paneLayout({ view: "editor", editorTab: "body", rightPane: closed.panel, manual: true, hasSection: true }).expanded, false);
@@ -51,4 +51,25 @@ test("撤销新增小节时移除它的选区，保留其他小节与当前对�
   assert.deepEqual([...next.selections], [["a", 0]]);
   assert.equal(next.section, "a");
   assert.equal(next.panel, "chat");
+});
+
+test("浮动、属性切换和关闭彼此独立，收回恢复停靠标签的互斥", () => {
+  const chat = (state, placement) => reduceSelection(state, { type: "chat", placement });
+  const docked = chat(initial, "docked");
+  assert.equal(select(docked, "a", 3).panel, "chat");
+  const floating = chat(docked, "floating");
+  assert.equal(floating.panel, "inspector-empty");
+  const inspecting = select(floating, "a", 3);
+  const another = select(inspecting, "b", 1);
+  assert.equal(another.panel, "inspector");
+  assert.equal(another.floatingChatOpen, true);
+  const closedRight = reduceSelection(another, { type: "closePanel" });
+  assert.equal(closedRight.floatingChatOpen, true);
+  assert.equal(closedRight.panel, "inspector-empty");
+  assert.equal(chat(another, "closed").panel, "inspector");
+  assert.equal(chat(another, "closed").floatingChatOpen, false);
+  const redocked = chat(another, "docked");
+  assert.equal(redocked.panel, "chat");
+  assert.equal(redocked.floatingChatOpen, false);
+  assert.deepEqual(redocked.selections, another.selections);
 });

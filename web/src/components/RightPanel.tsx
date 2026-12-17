@@ -15,6 +15,7 @@ export interface RightPanelProps {
   onClose: () => void;
   actions?: React.ReactNode;
   floating?: boolean;
+  overlay?: boolean;
   clear?: { scope: string; disabled: boolean; run: () => void };
   tabs?: RightPanelTab[];
   activeTab?: string;
@@ -38,7 +39,7 @@ export function RightPanelEmpty({ onClick }: { onClick: () => void }) {
 export function RightPanel({
   onClose,
   actions,
-  floating, clear,
+  floating, overlay, clear,
   tabs,
   activeTab,
   mutedActive,
@@ -55,6 +56,7 @@ export function RightPanel({
   const label = panel.full ? "还原浮窗" : "最大化浮窗";
   return (
     <aside ref={panel.ref} aria-label={activeTab === "chat" ? "AI 对话" : undefined}
+      data-chat-overlay={overlay ? "" : undefined}
       data-free={panel.active ? "" : undefined} data-dragging={panel.dragging ? "" : undefined}
       data-aligned={panel.aligned ? "" : undefined} style={panel.style}
       className="pane-inspector right-panel" onKeyDown={e => {

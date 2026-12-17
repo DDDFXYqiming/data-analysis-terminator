@@ -116,7 +116,7 @@ const tabNames = { body: "正文", ledgers: "台账", fields: "数据结构" };
 function App() {
   const [manual, setManual] = useState(false);
   const selection = useEditorSelection(manual);
-  const { activeSection, selected, rightPane, dispatch, selectBlock, closePanel, onRightTabChange } = selection;
+  const { activeSection, selected, rightPane, floatingChatOpen, dispatch, selectBlock, closePanel, onRightTabChange } = selection;
   const source = useProfile(dispatch);
   const { profiles, setProfiles, profile, preview, setPreview, loading, profileMetrics,
     metricDefs, groupFields, poolFields, fields, applyProfileMetrics, applyProfileFields, switchProfile,
@@ -124,12 +124,12 @@ function App() {
     invalidateRealPreview } = source;
   const shelf = useRef({ search: "", scroll: 0 });
   const [immersive, setImmersive] = useState(false);
-  const [floatingChat, setFloatingChat] = useState(() => {
+  const [preferFloatingChat, setPreferFloatingChat] = useState(() => {
     try { return localStorage.getItem("terminator.chat-floating") === "true"; } catch { return false; }
   });
   useEffect(() => {
-    try { localStorage.setItem("terminator.chat-floating", String(floatingChat)); } catch {}
-  }, [floatingChat]);
+    try { localStorage.setItem("terminator.chat-floating", String(preferFloatingChat)); } catch {}
+  }, [preferFloatingChat]);
   const designFromHome = useRef(false);
   const [home, setHome] = useState(!profile);
   const [guide, setGuide] = useState("");
@@ -159,7 +159,7 @@ function App() {
   const dataButton = useRef<HTMLButtonElement | HTMLAnchorElement>(null);
   const chatButton = useRef<HTMLButtonElement | HTMLAnchorElement>(null);
   const closeChat = () => {
-    hidePane();
+    switchPane(!floatingChatOpen && paneWidth.canSideBySide, () => dispatch({ type: "chat", placement: "closed" }));
     chatButton.current?.focus({ preventScroll: true });
   };
   const run = useReportRun(profile);
@@ -236,7 +236,7 @@ function App() {
     scrollRef.current?.scrollTo({top:0});
     showPane("inspector");
   };
-  const layout = paneLayout({ view, editorTab, rightPane, manual, hasSection: Boolean(activeSec) });
+  const layout = paneLayout({ view, editorTab, rightPane, floatingChatOpen, manual, hasSection: Boolean(activeSec) });
   const { bodyView } = layout;
   useWorkspaceMotion(scrollRef, home, profile, view === "catalog" ? view : editorTab, activeSection, loading);
   const [saveReceipt, setSaveReceipt] = useState(false);
@@ -254,7 +254,7 @@ function App() {
   const [batchProfile,setBatchProfile]=useState("");
   const [cleaningMetric, setCleaningMetric] = useState<string | null>(null);
   const { modules, status: moduleStatus, retry: retryModules } = useModuleCatalog(
-    !home && (view === "catalog" || layout.right === "picker" || layout.right === "chat" ||
+    !home && (view === "catalog" || layout.right === "picker" || layout.chatOpen ||
       Boolean(planReview?.open) || metricModule !== null),
   );
   const contextIssue = source.fieldsStatus === "error"
@@ -274,7 +274,7 @@ function App() {
   useEffect(() => { if (!confirmOpen) setUseSaved(false); }, [confirmOpen]);
   const [ledgerProfile, setLedgerProfile] = useState("");
   const needsLedger = Boolean(profile && !home &&
-    (editorTab === "ledgers" || (layout.right === "chat" && !designing) || ledgerProposal));
+    (editorTab === "ledgers" || (layout.chatOpen && !designing) || ledgerProposal));
   useEffect(() => { if (needsLedger) setLedgerProfile(profile); }, [needsLedger, profile]);
   const mountLedger = Boolean(profile && (needsLedger || ledgerProfile === profile));
   const showPlan = () => setPlanReview(cur => cur && { ...cur, open: true, restored: false });
@@ -537,6 +537,7 @@ function App() {
     setEditorTab("body");
     setOutputSettingsSignal(0);
     closePanel();
+    dispatch({ type: "chat", placement: "closed" });
     setIntent(null);
     setImportOpen(false);
     resetRunState();
@@ -587,21 +588,33 @@ function App() {
   const [renameTitle, setRenameTitle] = useState<string>();
 
   const focusMode = immersive && bodyView && !manual && !home;
-  const floating = layout.right === "chat" && (floatingChat || focusMode);
   const paneWidth = usePaneWidth(layout.expanded);
+  const detachedChat = layout.chatOpen && floatingChatOpen;
+  // A compact viewport still uses the existing right-aligned overlay when dragging is unavailable.
+  const freeChat = detachedChat && paneWidth.canSideBySide && !focusMode;
+  const dockedChatOverlay = layout.right === "chat" && (paneWidth.overlay || focusMode);
   useEffect(() => {
     if (!focusMode) return;
     const escape = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented && !layout.expanded &&
+      if (e.key === "Escape" && !e.defaultPrevented && !layout.expanded && !layout.chatOpen &&
         !document.querySelector(".ant-modal-wrap:not([style*='display: none']), .ant-dropdown:not(.ant-dropdown-hidden)")) {
         setImmersive(false);
       }
     };
     window.addEventListener("keydown", escape);
     return () => window.removeEventListener("keydown", escape);
-  }, [focusMode, layout.expanded]);
+  }, [focusMode, layout.expanded, layout.chatOpen]);
   const showPane = (name: string) => {
-    if (layout.right !== name) switchPane(paneWidth.canSideBySide, () => onRightTabChange(name));
+    if (name === "chat") {
+      if (!layout.chatOpen) {
+        switchPane(paneWidth.canSideBySide && !preferFloatingChat, () =>
+          dispatch({ type: "chat", placement: preferFloatingChat ? "floating" : "docked" }));
+      } else if (detachedChat) {
+        document.querySelector<HTMLTextAreaElement>("[data-chat-overlay] .chat-input")?.focus({ preventScroll: true });
+      }
+    } else if (layout.right !== name) {
+      switchPane(paneWidth.canSideBySide, () => onRightTabChange(name));
+    }
   };
   const hidePane = () => switchPane(paneWidth.canSideBySide, closePanel);
 
@@ -621,8 +634,10 @@ function App() {
     [manual]
   );
 
-  const rightActiveTab =
-    layout.right === "chat" ? "chat" : layout.right === "inspector" ? "inspector" : undefined;
+  const toggleChatDock = () => switchPane(paneWidth.canSideBySide, () => {
+    setPreferFloatingChat(!floatingChatOpen);
+    dispatch({ type: "chat", placement: floatingChatOpen ? "docked" : "floating" });
+  });
 
   const openCreator = (name = "") => {setCleaningMetric(null);setMetricModule(name)};
   const refreshCreatedMetric = async (_id: string, revision: MetricRevisionReceipt | null) => {
@@ -658,7 +673,7 @@ function App() {
     previewMode, previewError, previewStale, lastRealSuccessAt, refreshing, progress: source.previewProgress, refreshFeedback, hasSamples,
   });
   const dataTitle = [dataNote, previewError, `最近载入：${successLabel}`].filter(Boolean).join(" · ");
-  const needBlockRefs = layout.right === "chat" || chatBusy;
+  const needBlockRefs = layout.chatOpen || chatBusy;
   const describeBlock = (sec: NonNullable<typeof activeSec>, block: Block, idx: number) => ({
     value: blockId(block), sec, block, idx,
     title: String(block.config?.title || "").trim(),
@@ -670,7 +685,7 @@ function App() {
   const autoBlock = selected && currentBlock && activeSec?.section.id === selected.sectionId
     ? describeBlock(activeSec, currentBlock, selected.idx) : undefined;
   const scopeItems = useMemo<ScopeItem[]>(() => {
-    if (layout.right !== "chat") return [];
+    if (!layout.chatOpen) return [];
     const uses = new Map<string, (typeof blockRefs)[number]>();
     for (const item of blockRefs) {
       const id = item.block.metric;
@@ -701,7 +716,7 @@ function App() {
         return { kind: "module" as const, value: "module:" + id, name, detail: id, label: `模块 · ${name} · ${id}` };
       }),
     ];
-  }, [layout.right, flatSections, activeSec, blockRefs, profileMetrics, metricDefs, modules]);
+  }, [layout.chatOpen, flatSections, activeSec, blockRefs, profileMetrics, metricDefs, modules]);
   const refOptions = [
     { value: "auto", label: autoBlock ? `聚焦选中块 · ${autoBlock.label}`
       : activeSec ? `当前小节 · ${activeSec.section.title || "未命名小节"}` : "当前报告结构" },
@@ -732,7 +747,7 @@ function App() {
     setReference(value);
     setView("editor");
     setEditorTab("body");
-    onRightTabChange("chat");
+    showPane("chat");
   };
 
   const continuePlan = () => {
@@ -753,7 +768,7 @@ function App() {
     if (designChat.busy) return;
     setReference(previousReference.current);
     if (!profile || designFromHome.current) {
-      if (!profile) closePanel();
+      if (!profile) closeChat();
       designFromHome.current = false;
       setHome(true);
       route("");
@@ -1061,7 +1076,7 @@ function App() {
           '.right-panel:has(.inspector-body[role="region"]) .right-panel-tab[aria-selected="true"]',
         )?.focus({ preventScroll: true });
       });
-    } else if (next && layout.expanded && rightPane !== "chat") onRightTabChange("chat");
+    } else if (next && layout.expanded && !layout.chatOpen) showPane("chat");
     else if (!layout.expanded && rightPane !== "inspector-empty") closePanel();
     setImmersive(false);
     setManual(next);
@@ -1078,6 +1093,7 @@ function App() {
     setEditorTab("body");
     setManual(false);
     closePanel();
+    dispatch({ type: "chat", placement: "closed" });
     hideDraft(false);
   };
   const keepDraft = () => {
@@ -1353,10 +1369,10 @@ function App() {
                 aria-pressed={manual} disabled={editingBusy || loading || (lockedDraft && !parked)} onClick={toggleTemplate}>
                 {manual ? "完成编辑" : "编辑模板"}
               </Button>
-              <Button ref={chatButton} className={`toolbar-btn chat-switch${layout.right === "chat" ? " is-active" : ""}`} size="small"
-                aria-expanded={layout.right === "chat"} icon={<MessageOutlined />}
-                onKeyDown={e => { if (e.key === "Escape" && layout.right === "chat") closeChat(); }}
-                onClick={() => layout.right === "chat" ? closeChat() : showPane("chat")}>
+              <Button ref={chatButton} className={`toolbar-btn chat-switch${layout.chatOpen ? " is-active" : ""}`} size="small"
+                aria-expanded={layout.chatOpen} icon={<MessageOutlined />}
+                onKeyDown={e => { if (e.key === "Escape" && layout.chatOpen) closeChat(); }}
+                onClick={() => layout.chatOpen ? closeChat() : showPane("chat")}>
                 AI 对话{chatBusy && <span className="chat-busy-dot" aria-hidden="true" />}
               </Button>
             </>}
@@ -1434,12 +1450,13 @@ function App() {
       <div
         className="app-body"
         inert={loading || editingBusy}
-        data-pane-overlay={paneWidth.overlay || floating ? "" : undefined}
+        data-pane-overlay={paneWidth.overlay || dockedChatOverlay ? "" : undefined}
         data-focus-mode={focusMode ? "" : undefined}
         data-sample-page={samplePage ? "" : undefined}
         data-read-edge={!manual && layout.right === "inspector-empty" ? "" : undefined}
         style={{
           "--right-pane-w": `${paneWidth.width}px`,
+          "--chat-overlay-w": `${paneWidth.openWidth}px`,
           "--outline-width": `${paneWidth.outlineWidth}px`,
         } as React.CSSProperties}
       >
@@ -1509,7 +1526,7 @@ function App() {
         />
 
         <div className="pane-center" ref={scrollRef} role="region" tabIndex={0} aria-label="报告工作区">
-          {layout.right !== "chat" && !chatBusy && chat.messages[chat.messages.length - 1]?.status === "stopped" && (
+          {!layout.chatOpen && !chatBusy && chat.messages[chat.messages.length - 1]?.status === "stopped" && (
             <div className="plan-banner" role="status">
               <b>有未完成的对话任务</b>
               <Button size="small" onClick={() => showPane("chat")}>查看并继续</Button>
@@ -1823,7 +1840,7 @@ function App() {
           </div>
         )}
 
-        {layout.expanded && !floating && paneWidth.canSideBySide && (
+        {layout.expanded && !dockedChatOverlay && paneWidth.canSideBySide && (
           <PaneSplitter
             width={paneWidth.width}
             minWidth={paneWidth.minWidth}
@@ -1847,7 +1864,7 @@ function App() {
               scrollRef.current?.querySelector<HTMLButtonElement>(".add-btn")?.focus({ preventScroll: true });
             }} />
         )}
-        {layout.right === "chat" && (
+        {layout.chatOpen && (
           <ErrorBoundary level="block" label="对话面板">
             <ChatPanel
               queue={chat.queue} delivered={chat.delivered} settled={chat.settled} notices={chat.notices} enqueue={chat.enqueue}
@@ -1868,8 +1885,10 @@ function App() {
               messages={chat.messages}
               key={chat.conversation}
               savedDraft={chat.draft}
-              pinned={paneWidth.canSideBySide && !focusMode ? !floatingChat : undefined}
-              onPin={() => switchPane(paneWidth.canSideBySide, () => setFloatingChat(v => !v))}
+              pinned={paneWidth.canSideBySide && !focusMode ? !floatingChatOpen : undefined}
+              floating={freeChat}
+              overlay={detachedChat}
+              onPin={toggleChatDock}
               onModelSettings={() => { setModelSettings(true); setSettingsOpen(true); }}
               onLocate={reference.startsWith("module:") ? () => {
                 setCatalogTarget(reference.slice(7)); setView("catalog");
@@ -1877,13 +1896,13 @@ function App() {
                 setEditorTab("body");
                 dispatch({type:"section",id:reference.slice(8)});
                 scrollRef.current?.scrollTo({top:0});
-                if (floating || paneWidth.overlay) closeChat();
+                if (dockedChatOverlay || (detachedChat && !freeChat)) closeChat();
               } : reference === "auto" && autoBlock || blockRefs.some(b => b.value === reference || "metric:"+b.block.metric === reference) ? () => {
                 const item = reference === "auto" ? autoBlock : blockRefs.find(b => b.value === reference || "metric:"+b.block.metric === reference);
                 if (!item) return;
                 setEditorTab("body");
                 selectBlock(item.sec.section.id, item.idx);
-                if (floating || paneWidth.overlay) closeChat();
+                if (dockedChatOverlay || (detachedChat && !freeChat)) closeChat();
                 requestAnimationFrame(() => {
                   const node = scrollRef.current?.querySelector<HTMLElement>(`[data-sort-id="${item.value}"]`);
                   node?.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "instant" : "smooth" });
@@ -1929,8 +1948,7 @@ function App() {
                 : !profile ? "还未选择报告" : reference === "auto" && autoBlock?.title ? autoBlock.title
                 : resolveReference(reference)?.label ?? "请重新选择关注内容"}
               onClose={closeChat}
-              rightTabs={rightTabs}
-              rightActiveTab={rightActiveTab}
+              rightTabs={detachedChat ? undefined : rightTabs}
               onRightTabChange={showPane}
             />
           </ErrorBoundary>
@@ -1986,7 +2004,7 @@ function App() {
                   disabled={groupDisabled} onSave={async field => { await handleGroupSave(field); await recovery.refreshBase().catch(() => {}); }} />
               ) : null}
               rightTabs={rightTabs}
-              rightActiveTab={rightActiveTab}
+              rightActiveTab="inspector"
               onRightTabChange={showPane}
             />}
           </ErrorBoundary>

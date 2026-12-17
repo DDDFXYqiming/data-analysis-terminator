@@ -12,11 +12,12 @@ export function paneGeometry(viewportWidth: number, preference: number, expanded
   const maxWidth = Math.min(byPercent, byReserve);
   const canSideBySide = maxWidth >= MIN_WIDTH;
   const overlayMax = Math.max(MIN_WIDTH, Math.round(viewportWidth - outlineWidth - 24));
-  const overlayWidth = expanded ? Math.min(Math.max(preference, MIN_WIDTH), overlayMax) : COLLAPSED_WIDTH;
-  const width = canSideBySide && expanded ? Math.min(overlayWidth, maxWidth) : overlayWidth;
+  const overlayWidth = Math.min(Math.max(preference, MIN_WIDTH), overlayMax);
+  const openWidth = canSideBySide ? Math.min(overlayWidth, maxWidth) : overlayWidth;
+  const width = expanded ? openWidth : COLLAPSED_WIDTH;
   return {
-    outlineWidth, width, maxWidth, canSideBySide, overlay: !canSideBySide && expanded,
-    dockFits: viewportWidth - outlineWidth - overlayWidth - 32 >= 160,
+    outlineWidth, width, openWidth, maxWidth, canSideBySide, overlay: !canSideBySide && expanded,
+    dockFits: viewportWidth - outlineWidth - (expanded ? overlayWidth : COLLAPSED_WIDTH) - 32 >= 160,
   };
 }
 
@@ -32,15 +33,20 @@ type PaneContext = {
   view: "editor" | "catalog";
   editorTab: "body" | "ledgers" | "fields";
   rightPane: Panel;
+  floatingChatOpen: boolean;
   manual: boolean;
   hasSection: boolean;
 };
 
-export function paneLayout({ view, editorTab, rightPane, manual, hasSection }: PaneContext) {
+export function paneLayout({ view, editorTab, rightPane, floatingChatOpen, manual, hasSection }: PaneContext) {
   const bodyView = view === "editor" && editorTab === "body";
   const right = view !== "editor" ? "hidden"
     : !manual && rightPane !== "chat" ? "inspector-empty"
     : rightPane === "picker" && (!hasSection || !bodyView) ? "inspector-empty"
     : rightPane;
-  return { bodyView, right, expanded: right !== "hidden" && right !== "inspector-empty" };
+  return {
+    bodyView, right,
+    expanded: right !== "hidden" && right !== "inspector-empty",
+    chatOpen: right === "chat" || (view === "editor" && floatingChatOpen),
+  };
 }

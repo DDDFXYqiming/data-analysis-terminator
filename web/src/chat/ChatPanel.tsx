@@ -62,10 +62,11 @@ interface Props {
   onLocate?: () => void;
   onModelSettings: () => void;
   pinned?: boolean;
+  floating: boolean;
+  overlay: boolean;
   onPin: () => void;
   onClose: () => void;
   rightTabs?: import("../components/RightPanel").RightPanelTab[];
-  rightActiveTab?: string;
   onRightTabChange?: (key: string) => void;
 }
 
@@ -124,9 +125,8 @@ export function ChatPanel({
   busy = false,
   steps = [], receipts, pending, undoableIds, trial,
   onAccept, onReject, onUndo, focusLabel, onSeedUsed, pinned, onPin, onLocate, onModelSettings,
-  onClose,
+  onClose, floating, overlay,
   rightTabs,
-  rightActiveTab,
   onRightTabChange,
 }: Props) {
   const [draft, setDraft] = useState(() => savedDraft.current.text);
@@ -337,9 +337,10 @@ export function ChatPanel({
     <RightPanel
       onClose={onClose}
       tabs={rightTabs}
-      activeTab={rightActiveTab}
+      activeTab="chat"
       onTabChange={onRightTabChange}
-      floating={pinned === false}
+      floating={floating}
+      overlay={overlay}
       clear={{scope:designing?"本次设计对话":"当前报告对话",disabled:busy || (!messages.length && !draft),run:onReset}}
       actions={<>
         {pinned !== undefined && <Tooltip title={pinned ? "改为临时浮窗" : "固定到右侧"}>
