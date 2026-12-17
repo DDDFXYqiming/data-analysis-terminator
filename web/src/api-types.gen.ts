@@ -22,6 +22,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/report-reviews/{key}/handoff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Inspect Handoff */
+        get: operations["inspect_handoff_api_report_reviews__key__handoff_get"];
+        put?: never;
+        /** Create Handoff */
+        post: operations["create_handoff_api_report_reviews__key__handoff_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/report-reviews/{key}/trend": {
         parameters: {
             query?: never;
@@ -1441,6 +1459,51 @@ export interface components {
             filters?: components["schemas"]["Condition"][];
             /** Identity Fields */
             identity_fields?: string[];
+        };
+        /** HandoffReview */
+        HandoffReview: {
+            /** Revision */
+            revision: number;
+            /** Ready */
+            ready: boolean;
+            /** Periods */
+            periods: string[];
+            /** Date Fields */
+            date_fields: string[];
+            /** Static Positions */
+            static_positions: string[];
+            /** Pending */
+            pending: number;
+            /**
+             * Profile
+             * @default
+             */
+            profile: string;
+        };
+        /** HandoffRequest */
+        HandoffRequest: {
+            /** Revision */
+            revision: number;
+            /** Title */
+            title: string;
+            /** Month */
+            month: string;
+            /** Date Field */
+            date_field: string;
+            /**
+             * Keep Static
+             * @default false
+             */
+            keep_static: boolean;
+        };
+        /** HandoffCreated */
+        HandoffCreated: {
+            /** Profile */
+            profile: string;
+            /** Seed Rows */
+            seed_rows: number;
+            /** Reused */
+            reused: boolean;
         };
         /** TrendSource */
         TrendSource: {
@@ -3905,6 +3968,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReadingSummary"][];
+                };
+            };
+        };
+    };
+    create_handoff_api_report_reviews__key__handoff_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HandoffRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HandoffCreated"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    inspect_handoff_api_report_reviews__key__handoff_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HandoffReview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

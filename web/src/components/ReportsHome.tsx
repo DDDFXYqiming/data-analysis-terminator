@@ -117,7 +117,7 @@ export default function ReportsHome({
 
   return (
     <div className="reports-home" ref={root} onScroll={e => { memory.current.scroll = e.currentTarget.scrollTop; }}>
-      {review && <ReportReviewDialog close={() => setReview(false)} />}
+      {review && <ReportReviewDialog close={() => setReview(false)} openProfile={name => {setReview(false);onRetry();onOpen(name);}} />}
       <header className="app-header">
         <div className="brand">DAT</div>
         <span className="nav-divider" />

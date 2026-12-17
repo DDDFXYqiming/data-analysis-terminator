@@ -359,3 +359,61 @@ def test_trend_table_never_invents_missing_month_or_extrapolates(api):
         api.put(path, json={"revision": result["revision"], "choice": "series"}).json()["decision"]
         == "series"
     )
+
+
+def test_profile_handoff_is_idempotent_and_separates_static_from_live(tmp_path):
+    from terminator.api.app import ProfileCreateRequest, _new_profile_parts
+    from terminator.config.profile import read_profile
+    from terminator.data import dataset
+
+    profile_root = tmp_path / "profiles"
+    app = FastAPI()
+    app.include_router(
+        review_router(
+            tmp_path / "drafts",
+            profile_root,
+            lambda plan, name: _new_profile_parts(ProfileCreateRequest.model_validate(plan), name),
+        )
+    )
+    with TestClient(app) as local_api:
+        path = "/api/report-reviews"
+        raw = "# 2026-06\n\n投诉率 50.00%\n\n保留经营原话".encode()
+        key = local_api.post(path, files={"report": ("June.md", raw)}).json()["id"]
+        base = f"{path}/{key}"
+        assert local_api.put(base + "/periods", json={"month": "2026-06", "key": key}).is_success
+        data = b"order_id,order_date,status,complaint\n1,2026-06-01,ok,yes\n2,2026-06-01,ok,no\n"
+        assert local_api.post(
+            base + "/materials", files={"material": ("x.csv", data)}, data={"month": "2026-06"}
+        ).is_success
+        fields = {
+            "revision": 2,
+            "order": "order_id",
+            "status": "status",
+            "complaint": "complaint",
+            "cancelled": "cancelled",
+            "flagged": "yes",
+        }
+        assert local_api.post(base + "/trial", json=fields).is_success
+        assert local_api.put(base + "/trial", json={"revision": 3, "model": "orders"}).is_success
+        assert local_api.put(base + "/decisions/2", json={"revision": 4, "status": "confirmed"}).is_success
+        args = {
+            "revision": 5,
+            "title": "History",
+            "date_field": "order_date",
+            "month": "2026-06",
+            "keep_static": False,
+        }
+        assert local_api.post(base + "/handoff", json=args).status_code == 422 and not profile_root.exists()
+        result = local_api.post(base + "/handoff", json={**args, "keep_static": True}).json()
+        target = profile_root / result["profile"]
+        profile = read_profile(str(target))
+        assert dataset.versions(target, profile["data"])[0].rows == 2
+        assert profile["metrics"]["metrics"][0]["module"] == "object_conversion"
+        assert profile["report"]["outputs"]["docx"]
+        retry = local_api.post(base + "/handoff", json={**args, "keep_static": True}).json()
+        assert (
+            retry["profile"] == result["profile"]
+            and retry["reused"]
+            and len(list(profile_root.iterdir())) == 1
+        )
+        assert local_api.get(base).json()["blocks"][2]["text"] == "保留经营原话"

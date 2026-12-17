@@ -5,7 +5,9 @@ import hashlib
 import json
 import logging
 import re
+import shutil
 import sqlite3
+from collections.abc import Callable
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
@@ -18,6 +20,15 @@ from pydantic import BaseModel, Field
 
 from terminator.report_fragments import FragmentPlan, FragmentReview, candidates, project
 from terminator.report_materials import EvidenceTable, inspect_material, months
+from terminator.report_profile_handoff import (
+    SCHEMA,
+    HandoffCreated,
+    HandoffRequest,
+    HandoffReview,
+    date_columns,
+    profile_plan,
+    seed_rows,
+)
 from terminator.report_reading import read_report
 from terminator.report_reconciliation import (
     TrialDecision,
@@ -131,7 +142,9 @@ def source_months(name, blocks):
     return months(name + " " + " ".join(b["text"] for b in blocks if b["level"]))
 
 
-def review_router(directory: Path) -> APIRouter:
+def review_router(
+    directory: Path, profile_root: Path | None = None, build_profile: Callable | None = None
+) -> APIRouter:
     router = APIRouter(prefix="/api/report-reviews")
 
     def connect():
@@ -161,6 +174,8 @@ def review_router(directory: Path) -> APIRouter:
             draft TEXT PRIMARY KEY, payload TEXT NOT NULL, basis TEXT NOT NULL)""")
         db.execute("""CREATE TABLE IF NOT EXISTS review_trends (
             draft TEXT PRIMARY KEY, payload TEXT NOT NULL, basis TEXT NOT NULL)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS review_handoffs (
+            draft TEXT PRIMARY KEY, profile TEXT NOT NULL, rows INTEGER NOT NULL)""")
         return db
 
     def state(db, key):
@@ -858,6 +873,132 @@ def review_router(directory: Path) -> APIRouter:
             )
             bump(db, key)
         return get_trend(key)
+
+    def handoff_state(db, key):
+        rev, cols, inputs = trial_context(db, key)
+        row = db.execute("SELECT payload,inputs FROM review_trials WHERE draft=?", (key,)).fetchone()
+        raw = json.loads(row["payload"]) if row and inputs == json.loads(row["inputs"]) else {}
+        fields = raw.get("fields") if raw.get("decision") == "orders" else None
+        matches = [
+            p["month"]
+            for p in raw.get("periods", [])
+            if p["orders"]
+            and p["orders"]["denominator"]
+            and db.execute(
+                "SELECT 1 FROM period_reports WHERE draft=? AND month=? AND report=?", (key, p["month"], key)
+            ).fetchone()
+        ]
+        report = db.execute("SELECT original,blocks,confirmed FROM reviews WHERE id=?", (key,)).fetchone()
+        blocks = json.loads(report["blocks"])
+        _, changes = state(db, key)
+        decisions = effective(db, key, json.loads(report["confirmed"]), changes)
+        confirmed = sorted(i for i, d in decisions.items() if d.status == "confirmed" and not d.stale)
+        existing = db.execute("SELECT profile,rows FROM review_handoffs WHERE draft=?", (key,)).fetchone()
+        view = HandoffReview(
+            revision=rev,
+            ready=bool(fields and matches),
+            periods=matches,
+            date_fields=date_columns(cols),
+            static_positions=[
+                b["position"] for i, b in enumerate(blocks) if i in confirmed and not b["level"]
+            ],
+            pending=sum(i not in confirmed for i, _ in enumerate(blocks)),
+            profile=existing["profile"] if existing else "",
+        )
+        return view, fields, blocks, confirmed, existing
+
+    @router.get("/{key}/handoff")
+    def inspect_handoff(key: str) -> HandoffReview:
+        with closing(connect()) as db:
+            db.execute("BEGIN")
+            return handoff_state(db, key)[0]
+
+    @router.post("/{key}/handoff")
+    def create_handoff(key: str, req: HandoffRequest) -> HandoffCreated:
+        if not profile_root or not build_profile:
+            raise HTTPException(503, "当前无法写入常规方案目录")
+        from terminator.api.profiles_io import write_profile
+        from terminator.config.profile import clear_profile_caches, load_profile, read_profile
+        from terminator.data import dataset
+
+        validate_month(req.month)
+        with closing(connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            view, fields, blocks, confirmed, existing = handoff_state(db, key)
+            if existing:
+                target = profile_root / existing["profile"]
+                if not target.is_dir() or target.is_symlink():
+                    raise HTTPException(409, "上次生成的方案已不在常规方案目录")
+                try:
+                    same_source = read_profile(str(target))["data"].get("history_origin") == key
+                except Exception:
+                    same_source = False
+                if not same_source:
+                    raise HTTPException(409, "该目录已不是从这份草稿创建的方案")
+                return HandoffCreated(profile=existing["profile"], seed_rows=existing["rows"], reused=True)
+            check_revision(view.revision, req.revision)
+            if not (
+                view.ready and req.month in view.periods and req.date_field in view.date_fields and fields
+            ):
+                raise HTTPException(422, "请先配对原报告与同期明细，并确认按订单号去重的投诉率口径")
+            if view.static_positions and not req.keep_static:
+                raise HTTPException(422, "尚未绑定的历史正文只能明确选择静态保留，不能冒充本期值")
+            name = "history_" + hashlib.sha256(key.encode()).hexdigest()[:16]
+            target = profile_root / name
+            if target.is_symlink():
+                raise HTTPException(409, "方案名称已被占用")
+            if target.exists():
+                # Recover a completed disk publish if the response or SQLite receipt was interrupted.
+                try:
+                    stored = read_profile(str(target))["data"]
+                    versions = dataset.versions(target, stored) if stored.get("history_origin") == key else []
+                except Exception:
+                    versions = []
+                if not versions:
+                    raise HTTPException(409, "方案名称已被占用")
+                db.execute("INSERT INTO review_handoffs VALUES(?,?,?)", (key, name, versions[0].rows))
+                return HandoffCreated(profile=name, seed_rows=versions[0].rows, reused=True)
+            raw = db.execute(
+                """SELECT m.name,m.original FROM period_materials p
+                          JOIN materials m ON m.draft=p.draft AND m.digest=p.digest
+                          WHERE p.draft=? AND p.month=? ORDER BY m.name,m.digest""",
+                (key, req.month),
+            )
+            try:
+                rows = seed_rows(((r["name"], r["original"]) for r in raw), fields, req)
+                parts = build_profile(profile_plan(req, fields, blocks, confirmed, name), name)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            parts["report"]["outputs"]["docx"] = [{"key": "word", "filename": f"{name}.docx"}]
+            # Apply the confirmed validity rule to both numerator and denominator.
+            # object_conversion permits a key to match on different rows; cancelled
+            # rows must be outside its entire input, not only outside its base.
+            parts["data"].update(
+                history_origin=key,
+                date_field="order_date",
+                row_filters=[{"field": "order_status", "op": "ne", "value": fields["cancelled"].strip()}],
+            )
+            created = False
+            try:
+                target.mkdir(parents=True, exist_ok=False)
+                created = True
+                write_profile(target, parts)
+                clear_profile_caches()
+                load_profile(str(target))
+                dataset.publish_rows(
+                    target, parts["data"], SCHEMA, lambda: (len(rows), iter(rows)), replace=False, expected=0
+                )
+            except Exception as exc:
+                if created:
+                    shutil.rmtree(dataset.directory(target, parts["data"]), ignore_errors=True)
+                    shutil.rmtree(target, ignore_errors=True)
+                    clear_profile_caches()
+                logger.info("Historical handoff failed draft=%s error=%s", key, type(exc).__name__)
+                raise HTTPException(422, "未能创建常规方案或导入所选期间，草稿已保留") from exc
+            db.execute("INSERT INTO review_handoffs VALUES(?,?,?)", (key, name, len(rows)))
+            bump(db, key)
+        logger.info("Historical handoff created draft=%s profile=%s rows=%d", key, name, len(rows))
+        return HandoffCreated(profile=name, seed_rows=len(rows), reused=False)
 
     @router.put("/{key}/confirmed")
     def confirm(key: str, confirmed: list[int], if_match: str | None = Header(None)) -> ReportReview:
