@@ -1,10 +1,12 @@
-import { Component, createRef, type ReactNode } from "react";
+import { Component, createRef, type MouseEvent, type ReactNode } from "react";
+import { blockId } from "../selection";
 import { animate, reducedMotion } from "../motion";
 import type { Block } from "../types";
 
 type Props = {
   blocks: Block[];
   updated: string | null;
+  onEditBlock?: (index: number) => void;
   children: ReactNode;
 };
 
@@ -80,7 +82,37 @@ export default class ReportSheet extends Component<Props, object, Snapshot> {
     }
   }
 
+  private readPressCard?: string;
+
+  private editableCard(event: MouseEvent<HTMLDivElement>) {
+    const { target, currentTarget: sheet } = event;
+    if (!(target instanceof Element) || !sheet.contains(target) ||
+        target.closest("button, a, input, textarea, select, summary, label, [contenteditable], [role=button], [role=link], [role=checkbox], [role=combobox], [role=menuitem], [role=slider]")) return;
+    const card = target.closest<HTMLElement>(".report-sheet > .block-card[data-sort-id]");
+    if (card?.parentElement === sheet) return card.dataset.sortId;
+  }
+
+  private noteReadPress = (event: MouseEvent<HTMLDivElement>) => {
+    const pressed = this.editableCard(event);
+    if (event.detail === 1) this.readPressCard = pressed;
+    else if (this.readPressCard !== pressed) this.readPressCard = undefined;
+  };
+
+  private editBlock = (event: MouseEvent<HTMLDivElement>) => {
+    const { onEditBlock, blocks } = this.props;
+    // An expanding/collapsing control can retarget dblclick to the surrounding card.
+    const pressed = this.readPressCard;
+    this.readPressCard = undefined;
+    if (!onEditBlock || !pressed || pressed !== this.editableCard(event) || event.defaultPrevented ||
+        event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.currentTarget.ownerDocument.getSelection()?.toString().trim()) return;
+    const index = blocks.findIndex(block => blockId(block) === pressed);
+    if (index >= 0) onEditBlock(index);
+  };
+
   render() {
-    return <div className="report-sheet" ref={this.sheet}>{this.props.children}</div>;
+    return <div className="report-sheet" ref={this.sheet}
+      onMouseDownCapture={this.props.onEditBlock ? this.noteReadPress : undefined}
+      onDoubleClick={this.props.onEditBlock ? this.editBlock : undefined}>{this.props.children}</div>;
   }
 }
