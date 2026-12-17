@@ -719,7 +719,8 @@ class ChatRequest(BaseModel):
     """同一对话复用 conversationId。切换用户或方案时更换标识，按需提供编辑上下文。"""
 
     conversationId: str = Field(..., description="对话 id，同一段对话用同一个")
-    text: str = Field(..., description="用户这一句")
+    text: str = Field(..., description="用户这一句；手动压缩时为空")
+    maintenance: Literal["compact"] | None = None
     profile: str | None = Field(None, description="当前 profile")
     context: dict[str, Any] | None = Field(
         None, description="编辑器上下文（当前小节、选中的块等）"
@@ -738,7 +739,10 @@ def _chat_service_error(resp: httpx.Response) -> str:
 
 
 def _chat_payload(req: ChatRequest) -> tuple[dict[str, Any], model_service.ModelTurn]:
-    if not req.text.strip():
+    compact_only = req.maintenance == "compact"
+    if compact_only and req.text.strip():
+        raise HTTPException(400, "压缩不发送新消息，请清空请求正文")
+    if not req.text.strip() and not compact_only:
         raise HTTPException(400, "text 不能为空")
     if not req.conversationId.strip():
         raise HTTPException(400, "conversationId 必填")
@@ -751,6 +755,16 @@ def _chat_payload(req: ChatRequest) -> tuple[dict[str, Any], model_service.Model
         history = []
     live = runtime_settings.get_settings()
     model_turn = model_service.ModelTurn(live)
+    if compact_only:
+        control_id = (req.context or {}).get("controlId")
+        if not isinstance(control_id, str) or not re.fullmatch(r"[a-f0-9]{32}", control_id):
+            raise HTTPException(400, "缺少本轮压缩操作标识")
+        return {
+            "conversationId": req.conversationId, "text": "", "maintenance": "compact",
+            "history": history, "profile": req.profile, "context": {"controlId": control_id},
+            **model_turn.selection(),
+        }, model_turn
+
     resolved_context, trial_receipt = trial_context.resolve_with_receipt(
         req.profile, req.conversationId, req.context, PROFILES_DIR, live
     )
@@ -1150,6 +1164,7 @@ class SettingsEffectiveModel(BaseModel):
     LLM_AUTH_TYPE: str | None = None
     LLM_REASONING_EFFORT: str | None = None
     LLM_TIMEOUT_SECONDS: float | None = None
+    LLM_CONTEXT_WINDOW: int | None = None
     LLM_API_KEY: str | None = None
     # #65：ES 的实际生效值（地址 / 默认索引 / 是否校验证书）
     ES_URL: str | None = None
@@ -2395,6 +2410,8 @@ def create_app() -> FastAPI:
     @app.post("/api/chat", response_model=responses.ChatResponse)
     def chat_completion(request: Request, req: ChatRequest) -> dict[str, Any]:
         """使用 conversationId 关联会话，返回完整回复、工具列表和模型信息。需要逐步接收提案时使用 /api/chat/stream。"""
+        if req.maintenance is not None:
+            raise HTTPException(400, "手动压缩仅通过流式对话入口执行")
         payload, model_turn = _chat_payload(req)
         trial_receipt = payload.pop("trialReceipt", None)
         trace = _request_trace(request)
@@ -2485,13 +2502,14 @@ def create_app() -> FastAPI:
         upstream = f"{_pi_sidecar_url()}/chat/stream"
         trace_headers = {"X-Request-ID": trace.request_id, "X-DAT-Turn-ID": turn}
         scope = req.profile or ""
-        try:
-            label = (req.context or {}).get("referenceLabel")
-            chat_store.append_user(req.conversationId, req.text, scope=scope, turn=turn,
-                                   referenceLabel=label[:240] if isinstance(label, str) else None,
-                                   sensitive=bool((req.context or {}).get("trialId")))
-        except OSError:
-            logger.warning("chat history unavailable turn=%s", turn)
+        if req.maintenance is None:
+            try:
+                label = (req.context or {}).get("referenceLabel")
+                chat_store.append_user(req.conversationId, req.text, scope=scope, turn=turn,
+                                       referenceLabel=label[:240] if isinstance(label, str) else None,
+                                       sensitive=bool((req.context or {}).get("trialId")))
+            except OSError:
+                logger.warning("chat history unavailable turn=%s", turn)
 
         async def relay():
             with model_turn.authorize(payload):
@@ -2533,7 +2551,8 @@ def create_app() -> FastAPI:
                                     evt = json.loads(line)
                                 except (ValueError, TypeError):
                                     evt = None
-                                if isinstance(evt, dict) and evt.get("error") and model_turn.error:
+                                if (isinstance(evt, dict) and evt.get("error") and model_turn.error
+                                        and evt.get("maintenance") != "compact"):
                                     evt["error"] = model_turn.error
                                     line = json.dumps(evt, ensure_ascii=False)
                                 if isinstance(evt, dict) and evt.get("userStopped") is True:
@@ -2544,12 +2563,13 @@ def create_app() -> FastAPI:
                                     if trial_receipt is not None:
                                         evt["trialReceipt"] = trial_receipt
                                         line = json.dumps(evt, ensure_ascii=False)
-                                    try:
-                                        chat_store.record_reply(
-                                            req.conversationId, evt, scope=scope, turn=turn, trial_receipt=trial_receipt,
-                                        )
-                                    except OSError:
-                                        logger.warning("chat history unavailable turn=%s", turn)
+                                    if req.maintenance is None:
+                                        try:
+                                            chat_store.record_reply(
+                                                req.conversationId, evt, scope=scope, turn=turn, trial_receipt=trial_receipt,
+                                            )
+                                        except OSError:
+                                            logger.warning("chat history unavailable turn=%s", turn)
                                 yield line + "\n"
                         return
                 except asyncio.CancelledError:
@@ -3312,6 +3332,7 @@ def create_app() -> FastAPI:
                 "LLM_AUTH_TYPE": live.llm_auth_type,
                 "LLM_REASONING_EFFORT": live.llm_reasoning_effort or "",
                 "LLM_TIMEOUT_SECONDS": live.llm_timeout_seconds,
+                "LLM_CONTEXT_WINDOW": live.llm_context_window,
                 "LLM_API_KEY": (
                     f"***（{len(live.llm_api_key)} 字符）" if live.llm_api_key else None
                 ),

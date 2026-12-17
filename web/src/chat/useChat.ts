@@ -21,6 +21,8 @@ export function useChat(profile: string, design = false, enabled = true) {
   const [delivered, setDelivered] = useState<string[]>([]);
   const [settled, setSettled] = useState(false);
   const [notices, setNotices] = useState<ChatNotice[]>([]);
+  const [compacting, setCompacting] = useState(false);
+  const [compactFeedback, setCompactFeedback] = useState("");
   const inFlight = useRef<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const stopPending = useRef("");
@@ -37,6 +39,8 @@ export function useChat(profile: string, design = false, enabled = true) {
     setQueue({ steering: [], followUp: [] });
     setDelivered([]);
     setNotices([]);
+    setCompacting(false);
+    setCompactFeedback("");
     dispatch({ type: "reset", conversation: active.current });
   }, [scope]);
 
@@ -246,6 +250,42 @@ export function useChat(profile: string, design = false, enabled = true) {
     }
   };
 
+  const compact = async () => {
+    if (design || state.busy || inFlight.current === conversation || active.current !== conversation) return;
+    const controller = new AbortController();
+    const turn = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, "0")).join("");
+    inFlight.current = conversation;
+    abortRef.current = controller;
+    control.current = turn;
+    setCompacting(true);
+    setSettled(false);
+    setCompactFeedback("");
+    setNotices([]);
+    const show = (text: string) => {
+      if (control.current === turn) setCompactFeedback(text);
+    };
+    try {
+      await chatWithAIStream({conversationId: conversation, profile: profile || undefined, text: "",
+        context: {controlId: turn}, maintenance: "compact"}, {
+        signal: controller.signal,
+        onNotice: notice => { if (control.current === turn) setNotices(v => replaceNotice(v, notice)); },
+        onDone: final => show(final.content),
+        onAborted: () => show(stopUnconfirmed.current === turn ? "已停止本页接收，未确认后台已停止。" : "已停止压缩。"),
+        onError: show,
+      });
+    } finally {
+      if (control.current === turn) {
+        control.current = "";
+        setNotices([]);
+        setCompacting(false);
+      }
+      if (abortRef.current === controller) abortRef.current = null;
+      if (inFlight.current === conversation) inFlight.current = null;
+      if (stopPending.current === turn) stopPending.current = "";
+      if (stopUnconfirmed.current === turn) stopUnconfirmed.current = "";
+    }
+  };
+
   const cancel = () => {
     const turn = control.current;
     const current = abortRef.current;
@@ -262,7 +302,7 @@ export function useChat(profile: string, design = false, enabled = true) {
   };
 
   return {
-    ...state, send, draft, cancel, queue, settled, delivered, notices,
+    ...state, send, draft, cancel, queue, settled, delivered, notices, compact, compacting, compactFeedback,
     enqueue: (action: "steer" | "followUp" | "clear", text: string) => {
       if (!control.current || active.current !== conversation) throw new Error("当前任务已结束");
       return changeQueue(conversation, control.current, action, text);
@@ -271,6 +311,8 @@ export function useChat(profile: string, design = false, enabled = true) {
       draft.current = { text: "", resuming: false };
       abortRef.current?.abort();
       active.current = conversationFor(scope, true);
+      setCompacting(false);
+      setCompactFeedback("");
       dispatch({ type: "reset", conversation: active.current });
     },
   };

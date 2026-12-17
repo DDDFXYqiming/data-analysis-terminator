@@ -2481,9 +2481,11 @@ export interface components {
             conversationId: string;
             /**
              * Text
-             * @description 用户这一句
+             * @description 用户这一句；手动压缩时为空
              */
             text: string;
+            /** Maintenance */
+            maintenance?: "compact" | null;
             /**
              * Profile
              * @description 当前 profile
@@ -3808,6 +3810,8 @@ export interface components {
             LLM_REASONING_EFFORT?: string | null;
             /** Llm Timeout Seconds */
             LLM_TIMEOUT_SECONDS?: number | null;
+            /** Llm Context Window */
+            LLM_CONTEXT_WINDOW?: number | null;
             /** Llm Api Key */
             LLM_API_KEY?: string | null;
             /** Es Url */

@@ -38,6 +38,12 @@ def candidate(live: Settings, changes: dict[str, str]) -> Settings:
     if url != (live.llm_base_url or "").strip().rstrip("/") and live.llm_api_key:
         if not changes.get("LLM_API_KEY", "").strip():
             raise HTTPException(400, "测试其他模型地址时请填写该地址的密钥")
+    try:
+        context_window = int(changes.get("LLM_CONTEXT_WINDOW", live.llm_context_window))
+        if not 8192 <= context_window <= 2_000_000:
+            raise ValueError
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(400, "对话上下文上限须为 8192–2000000 的整数") from exc
     return live.model_copy(update={
         "llm_base_url": url,
         "llm_model": changes.get("LLM_MODEL", live.llm_model).strip(),
@@ -46,6 +52,7 @@ def candidate(live: Settings, changes: dict[str, str]) -> Settings:
         "llm_auth_type": changes.get("LLM_AUTH_TYPE", live.llm_auth_type),
         "llm_reasoning_effort": changes.get("LLM_REASONING_EFFORT", live.llm_reasoning_effort),
         "llm_timeout_seconds": min(live.llm_timeout_seconds or 15, 15),
+        "llm_context_window": context_window,
     })
 
 
@@ -78,6 +85,7 @@ class ModelTurn:
         self.client = configured(settings)
         self.effort = (settings.llm_reasoning_effort or "").strip().lower()
         self.timeout = settings.llm_timeout_seconds or 120
+        self.context_window = settings.llm_context_window
         self.expires = 0.0
         self.error = ""
 
@@ -87,6 +95,7 @@ class ModelTurn:
             "protocol": self.client.protocol,
             "thinkingLevel": self.effort or None,
             "timeoutSeconds": float(self.timeout),
+            "contextWindow": self.context_window,
         }
 
     @contextmanager

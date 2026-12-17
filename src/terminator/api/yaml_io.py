@@ -181,6 +181,7 @@ ENV_GROUPS: list[dict[str, Any]] = [
             "LLM_API_KEY",
             "LLM_AUTH_TYPE",
             "LLM_TIMEOUT_SECONDS",
+            "LLM_CONTEXT_WINDOW",
             "LLM_REASONING_EFFORT",
         ],
     },

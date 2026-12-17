@@ -76,6 +76,10 @@ export function replyWarnings(message: ChatMessage) {
     const reason = message.requestedModel ? `（请求的 ${message.requestedModel} 不可用）` : "";
     warnings.push(`实际用 ${message.model || "其他模型"}${reason}`);
   }
-  if (message.restarted) warnings.push("会话已过期，模型不记得之前的对话");
+  if (message.restoredTurns) {
+    warnings.push(`已接上最近 ${message.restoredTurns} 轮普通对话；临时试跑及待审操作不自动恢复`);
+  } else if (message.restarted) {
+    warnings.push("旧会话已回收，没有可恢复的已完成对话");
+  }
   return warnings;
 }

@@ -45,6 +45,9 @@ interface Props {
   /** 清空对话 */
   onReset: () => void;
   onStop?: () => void;
+  onCompact: () => void;
+  compacting: boolean;
+  compactFeedback: string;
   /** 请求中：禁用输入和发送 */
   busy?: boolean;
   steps?: ChatStep[];
@@ -124,7 +127,7 @@ export function ChatPanel({
   onSend, reference, options, onReference, invalidReference, onReturn, hasProfile,
   onRetryTrial,
   onReset,
-  onStop,
+  onStop, onCompact, compacting, compactFeedback,
   busy = false,
   steps = [], receipts, pending, undoableIds, trial,
   onAccept, onReject, onUndo, focusLabel, onSeedUsed, pinned, onPin, onLocate, onModelSettings,
@@ -423,6 +426,8 @@ export function ChatPanel({
           </Tooltip>}
           <Dropdown trigger={["click"]} placement="topLeft" menu={{items:[
             {key:"model",label:"模型与思考档位",onClick:onModelSettings},
+            ...(!designing ? [{key:"compact",label:"压缩较早的对话",
+              disabled:busy || !messages.some(m => m.role === "assistant" && m.status === "ok"),onClick:onCompact}] : []),
             ...(!designing && reference !== "none" ? [{key:"stop",label:"取消引用并停止跟随",disabled:busy,
               onClick:()=>{onReference("none");focusInput()}}] : []),
             ...(!designing && reference !== "auto" ? [{key:"auto",label:"跟随当前选区",disabled:busy,
@@ -434,8 +439,10 @@ export function ChatPanel({
           <span className="chat-input-space"/>
           {busy && onStop ? (
             <>
-              <Button size="small" disabled={!draft.trim() || queueBusy || settled} onClick={() => void queueMessage("steer")}>中途补充</Button>
-              <Button size="small" disabled={!draft.trim() || queueBusy || settled} onClick={() => void queueMessage("followUp")}>排队追问</Button>
+              {!compacting && <>
+                <Button size="small" disabled={!draft.trim() || queueBusy || settled} onClick={() => void queueMessage("steer")}>中途补充</Button>
+                <Button size="small" disabled={!draft.trim() || queueBusy || settled} onClick={() => void queueMessage("followUp")}>排队追问</Button>
+              </>}
               <Button size="small" danger icon={<StopOutlined />} disabled={settled} onClick={onStop}>停止</Button>
             </>
           ) : (
@@ -563,6 +570,7 @@ export function ChatPanel({
             </div>
           ))
         )}
+        {!!compactFeedback && <p className="chat-notice" role="status">{compactFeedback}</p>}
         {(steps.length > 0 || busy) && (
           <div className="chat-msg chat-msg-assistant">
             <div className="chat-bubble chat-typing">
@@ -577,7 +585,7 @@ export function ChatPanel({
                 </ul>
               ) : (
                 <>
-                  <LoadingOutlined /> 正在想…
+                  <LoadingOutlined /> {compacting ? "压缩较早的对话…" : "正在想…"}
                 </>
               )}
             </div>
