@@ -11,7 +11,7 @@
 `analyze()` / `generate_report()` 的时候。
 """
 
-__version__ = "1.6.216"
+__version__ = "1.6.217"
 
 _LAZY = {
     "TerminatorSDKError",
