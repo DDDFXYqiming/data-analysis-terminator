@@ -5,14 +5,12 @@ import csv
 import hashlib
 import io
 import re
-from contextlib import closing
 from decimal import Decimal, localcontext
 from pathlib import Path
 
-from terminator.analysis.portable import AnalysisSpec, Measure
 from terminator.analysis.portable.definition import NUMERIC, TEXT
-from terminator.analysis.portable.duckdb import scoped_filters
-from terminator.analysis.portable.query import bind
+from terminator.analysis.portable.duckdb import projected_batches
+from terminator.analysis.portable.query import primary_query as primary_query
 from terminator.data import dataset
 from terminator.data.source import local
 
@@ -150,29 +148,13 @@ def key_label(k):
 
 def snapshot_rows(snap, cols, query=None):
     check_columns(snap, cols)
-    names={k:f"c{i}" for i,k in enumerate(snap.schema)}
-    conditions=[]
-    params=[]
-    if query:
-        for k in set(query.fields) | set(cols):
-            if k not in names or query.types[k]!=snap.schema[k]:
-                raise ValueError(f"字段「{k}」不符合当前固定的数据版本")
-        conditions,params=scoped_filters(query,names)
-    selection=", ".join([*(names[k] for k in cols),"rowid"])
-    where=" WHERE "+" AND ".join(conditions) if conditions else ""
-    with closing(dataset.connect(snap.path)) as conn:
-        cursor=conn.execute(f"SELECT {selection} FROM records{where} ORDER BY rowid LIMIT {MAX_ROWS+1}",params)
-        read=0
-        while batch:=cursor.fetchmany(4096):
-            for *values,pos in batch:
-                read+=1
-                if read>MAX_ROWS:
-                    raise ValueError(f"所选范围超过 {MAX_ROWS:,} 行，请缩小范围，不返还近似对账")
-                yield pos+1,dict(zip(cols,values,strict=True))
-
-
-def primary_query(context):
-    return bind(AnalysisSpec(measures=[Measure(key="records",op="count")]),context)
+    read = 0
+    for batch in projected_batches(snap, cols, query, limit=MAX_ROWS + 1):
+        for *values, pos in batch:
+            read += 1
+            if read > MAX_ROWS:
+                raise ValueError(f"所选范围超过 {MAX_ROWS:,} 行，请缩小范围，不返还近似对账")
+            yield pos + 1, dict(zip(cols, values, strict=True))
 
 
 def key_audit(records, fields, origin, rev=None):

@@ -103,6 +103,27 @@ def versions(profile: Path, data: dict[str, Any], limit: int = 1) -> list[Snapsh
         raise ValueError("本地版本记录暂时不可用，请稍后重试") from exc
 
 
+def append_parent(snapshot: Snapshot) -> Path | None:
+    if snapshot.mode != "append" or snapshot.imported <= 0:
+        return None
+    root = snapshot.path.parent
+    try:
+        with closing(sqlite3.connect((root / "versions.sqlite").as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
+            rows = db.execute(
+                f"SELECT {_COLUMNS} FROM versions WHERE version IN (?, ?) ORDER BY version DESC",
+                (snapshot.version, snapshot.version - 1),
+            ).fetchall()
+        if len(rows) != 2 or _snapshot(root, rows[0]) != snapshot:
+            return None
+        parent = _snapshot(root, rows[1])
+        if (parent.rows + snapshot.imported == snapshot.rows and parent.owner == snapshot.owner
+                and list(parent.schema.items()) == list(snapshot.schema.items())):
+            return parent.path
+    except (OSError, sqlite3.Error, ValueError):
+        return None
+    return None
+
+
 def current(profile: Path, data: dict[str, Any]) -> Snapshot:
     items = versions(profile, data)
     if not items:

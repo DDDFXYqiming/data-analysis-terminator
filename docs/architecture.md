@@ -181,9 +181,14 @@ metrics:
 - 在 [AnalysisSpec](../src/terminator/analysis/portable/definition.py) 定义通用参数，在 [执行器](../src/terminator/analysis/metrics/execution.py) 的既有依赖顺序中执行。新通用模块可参照 [aggregate](../src/terminator/analysis/metrics/standard/aggregate.py) 实现 `build_analysis(definition)`，返回 `AnalysisSpec`，在 `normalize` 处理标准结果。新运算须在两个引擎实现或明确报不支持。不要在渲染器拼查询。
 - 结果的 `items` 可同时绑定表格、图表和台账。`total` 为匹配明细行数，`groups` 为截断前组数，`sampleCounts` 按输出行给出求和、均值的有效样本量。`units/precision` 标明单位与小数位。按原值排序，同值按维度升序、空值最后，再应用 `limit`，最后四舍五入。`complete` 表示是否展示全部组，`approximate` 表示有无近似。截断或近似结果不能充当完整派生输入。
 - 本地每个数据集同一时刻只有一个写入者。通过项目 `data/datasets` 中的版本清单发布已校验的独立 DuckDB 文件。追加保留旧行，替换从空表开始，失败继续使用上次有效版本。同一批规范行重复追加会被拒绝。可选 `identity_fields` 是明细行唯一键，重复即报错，不能把订单号当作多商品明细的行键。读者在一次分析中固定版本。版本文件不放入方案目录，不随方案复制。
-- 本地只运行通用模块及已明确支持的上游派生，ES 专用查询会报错，真实试跑和生成不回退示例。新增 AI 能力时仍需沿用既有试跑授权及提案确认，不把原始行交给模型。
+- 本地可运行通用聚合、重复分组（`duplicate_groups`）、主题事实（`topic_facts`）及明确支持的派生模块，ES 专用查询会报错，真实试跑和生成不回退示例。新增 AI 能力时仍需沿用既有试跑授权及提案确认，不把原始行交给模型。
 
 #### 接入边界
+
+- ZIP 预检按文件名确定基准表和记录顺序。并行解析也要共用整包解压预算、逐表回退并限制排队数量。只在选中全部列且无需额外非空检查时让字段池分批读取预检流。保留字段转换、行标识、替换校验和失败回滚。按标识更新时必须保证后写覆盖前写。
+- 新引擎在 [数据源](../src/terminator/data/source.py) 声明能力，在 [执行入口](../src/terminator/analysis/portable/runtime.py) 绑定数据版本和执行器。接入聚合与明细读取时共用字段类型、可见范围和时间规则。缺少能力时明确拒绝，不让模块、画布或导出自行切换引擎。
+- 明细模块声明需要的字段并逐页消费。只有同一次执行中范围相同、无上游依赖且能独立消费的模块才可合读。按原依赖顺序生成结果，取消或读到不完整分页时不发布预览。结构预览可预热进程，不查明细。
+- 仅在可验证为相邻追加版本、字段与过滤条件相同且保留了完整分组时复用聚合中间值。先合并原始和与有效样本数，再求均值、排序、截断和舍入。跨批去重、分位数、替换、缓存缺失等情况全量计算。新增优化须在同一输入上逐项对照全量结果，并分别记录导入、扫描和整次取数耗时。
 
 - 列定义与字段校验见 [definition.py](../src/terminator/analysis/portable/definition.py)。将模块注册到 [注册表](../src/terminator/analysis/metrics/_registry.py)，声明 `PARAM_SCHEMA`、`PARAM_KEYS` 和输出形状。引擎只接收 [bind](../src/terminator/analysis/portable/query.py) 校验过的定义。接入前检查两端同样本、空集和错误路径。不要将计数、求和、均值或去重当成可任意互换的数字。
 - 统一结果带 `engine`、`dataset`、`version`、`columns`、`labels` 和 `filtered`。本地另含 `datasetId`。ES 的 `version` 为空，执行快照只在本次通用指标运行中有效。数据源与行级约束由方案控制，接口不能用指标参数更改它们。历史 ES 方案仍用原来的 msearch、独立搜索、scroll 和派生顺序。

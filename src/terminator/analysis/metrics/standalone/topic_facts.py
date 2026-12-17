@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from typing import Any
 
-from terminator.analysis.metrics.standalone._record_scan import label_map, label_text, labels, scan_query
+from terminator.analysis.metrics.standalone._record_scan import RecordCollector, label_map, label_text, labels, scan_query
 from terminator.config.schema import MetricDefinition
 
 _FIELDS = {
@@ -44,15 +44,24 @@ class Module:
     PARAM_KEYS = ("unit_text", "region_unit", *_FIELDS, "fallback_labels", "fallback_objects")
 
     def build_query(self, definition: MetricDefinition, context: dict[str, Any]) -> dict[str, Any]:
-        return scan_query(context, list(_fields(definition).values()))
+        return scan_query(context, self.scan_fields(definition))
+
+    def required_scan_field(self, definition: MetricDefinition) -> str:
+        return definition.text_param("theme_field", default=_FIELDS["theme_field"])
+
+    def scan_fields(self, definition: MetricDefinition) -> list[str]:
+        return list(_fields(definition).values())
 
     def normalize(self, definition: MetricDefinition, response: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
-        return self._build(definition, self._collect(definition, [response["hits"]["hits"]], context), context)
+        return self.normalize_pages(definition, [response["hits"]["hits"]], context)
 
     def normalize_pages(self, definition: MetricDefinition, pages, context: dict[str, Any]) -> dict[str, Any]:
-        return self._build(definition, self._collect(definition, pages, context), context)
+        collector = self.record_collector(definition, context)
+        for page in pages:
+            collector.consume(page)
+        return collector.finish()
 
-    def _collect(self, definition: MetricDefinition, pages, context: dict[str, Any]) -> dict[str, Any]:
+    def record_collector(self, definition: MetricDefinition, context: dict[str, Any]) -> RecordCollector:
         fields = _fields(definition)
         theme_field = fields["theme_field"]
         object_field = fields["object_field"]
@@ -76,7 +85,9 @@ class Module:
         province_examples: dict[tuple[str, str], str] = {}
         over24_count = 0
         total = 0
-        for page in pages:
+
+        def consume(page):
+            nonlocal over24_count, total
             for hit in page:
                 row = hit.get("_source") or {}
                 total += 1
@@ -129,17 +140,22 @@ class Module:
                         emerging[key] = [1, content[:160]]
                     else:
                         comp[0] += 1
-        return {
-            "themes": themes,
-            "emerging": emerging,
-            "label_counts": label_counts,
-            "province_totals": province_totals,
-            "province_themes": province_themes,
-            "province_examples": province_examples,
-            "over24_count": over24_count,
-            "total": total,
-            "fallback": fallback,
-        }
+
+        def finish():
+            state = {
+                "themes": themes,
+                "emerging": emerging,
+                "label_counts": label_counts,
+                "province_totals": province_totals,
+                "province_themes": province_themes,
+                "province_examples": province_examples,
+                "over24_count": over24_count,
+                "total": total,
+                "fallback": fallback,
+            }
+            return self._build(definition, state, context)
+
+        return RecordCollector(consume, finish)
 
     def _build(
         self,

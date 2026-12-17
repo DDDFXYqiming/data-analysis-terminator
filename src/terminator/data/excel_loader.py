@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import numbers
 from collections.abc import Callable, Collection, Iterable
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -13,6 +14,11 @@ from terminator.logger import get_logger
 
 logger = get_logger()
 ARCHIVE_PARTS = "part-*.csv"
+
+
+@dataclass(frozen=True)
+class ReviewedParts:
+    total: int
 
 
 def _engine() -> str | None:
@@ -186,6 +192,7 @@ def load_excel_files(
     input_glob: str | None = None,
     field_formats: dict[str, str] | None = None,
     report: ConversionReport | None = None,
+    reviewed_parts: ReviewedParts | None = None,
 ) -> tuple[int, Iterable[dict[str, Any]]]:
     formats = field_formats or {}
     files = _excel_files(path, input_glob)
@@ -203,7 +210,10 @@ def load_excel_files(
         logger.info(f"Loading {path}")
         return read_sheet(path, sheet_name=sheet_name or 0, engine=_engine(), dtype=read_dtype, **options)
 
-    total, frames = counted_frames(files, sheet_name, read)
+    if options and isinstance(reviewed_parts, ReviewedParts):
+        total, frames = reviewed_parts.total, map(read, files)
+    else:
+        total, frames = counted_frames(files, sheet_name, read)
 
     def iter_records() -> Iterable[dict[str, Any]]:
         row_offset = 0
