@@ -835,14 +835,17 @@ def _matrix(data: dict[str, Any], block: dict[str, Any]) -> list[str]:
             matrix.setdefault(key, {})[str(sub.get("key"))] = int(sub.get("count") or 0)
     lines: list[str] = []
     lines.extend(render_block_title(block, data))
-    header = "| %s | %s | %s |" % (outer_label, " | ".join(columns), block.get("total_label", "合计"))
-    lines.append(header)
+    def matrix_row(cells: list[Any]) -> str:
+        return "| " + " | ".join(_escape_table(value) for value in cells) + " |"
+
+    total_label = block.get("total_label", "合计")
+    lines.append(matrix_row([outer_label, *columns, total_label]))
     lines.append("| --- | %s%s |" % ("---: | " * len(columns), "---:"))
     for key in [str(item.get("key")) for item in items]:
-        cells = " | ".join(_format(matrix.get(key, {}).get(name, 0), "int") for name in columns)
-        lines.append("| %s | %s | %s |" % (key, cells, _format(outer_totals.get(key, 0), "int")))
-    column_totals = " | ".join(_format(totals[name], "int") for name in columns)
-    lines.append("| %s | %s | %s |" % (block.get("total_label", "合计"), column_totals, _format(sum(outer_totals.values()), "int")))
+        cells = [_format(matrix.get(key, {}).get(name, 0), "int") for name in columns]
+        lines.append(matrix_row([key, *cells, _format(outer_totals.get(key, 0), "int")]))
+    column_totals = [_format(totals[name], "int") for name in columns]
+    lines.append(matrix_row([total_label, *column_totals, _format(sum(outer_totals.values()), "int")]))
     lines.append("")
     return lines
 
