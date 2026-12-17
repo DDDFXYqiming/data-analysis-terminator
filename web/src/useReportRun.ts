@@ -39,7 +39,8 @@ function readSubmitted(profile: string): string | null {
   }
 }
 
-function clearSubmitted(): void {
+function clearSubmitted(profile: string, jobId: string | null): void {
+  if (!jobId || readSubmitted(profile) !== jobId) return;
   try {
     window.localStorage.removeItem(SUBMIT_KEY);
   } catch {
@@ -107,6 +108,7 @@ export function useReportRun(profile: string) {
         if (!active) {
           const finished = jobs.find((job) => job.status === "done" || job.status === "error");
           if (finished) {
+            clearSubmitted(profile, finished.id);
             dispatch({ type: "recovered", job: finished });
             return;
           }
@@ -121,6 +123,7 @@ export function useReportRun(profile: string) {
           try {
             const job = await readWhenBackendReady(() => fetchJob(active.id), reads.current.signal);
             if (epoch.current !== epochAtStart) return;
+            if (job.status === "done" || job.status === "error") clearSubmitted(profile, job.id);
             dispatch({ type: "job", job });
             if (job.status !== "done" && job.status !== "error") {
               timer.current = window.setTimeout(tick, 1200);
@@ -166,6 +169,7 @@ export function useReportRun(profile: string) {
         try {
           const job = await readWhenBackendReady(() => fetchJob(jobId), reads.current.signal);
           if (current !== epoch.current) return;
+          if (job.status === "done" || job.status === "error") clearSubmitted(profile, job.id);
           dispatch({ type: "job", job });
           if (job.status === "done") {
             submitLock.current = false;
@@ -193,7 +197,7 @@ export function useReportRun(profile: string) {
     recovered: state.recovered,
     dismissRecovered: () => dispatch({ type: "dismissRecovered" }),
     lostJobId: state.lostJobId,
-    ackLost: () => { clearSubmitted(); submitLock.current = false; dispatch({ type: "reset" }); },
+    ackLost: () => { clearSubmitted(profile, state.lostJobId); submitLock.current = false; dispatch({ type: "reset" }); },
     artifactOpen: state.artifact !== null, artifactJobId: state.artifact?.jobId ?? null,
     resetRunState: () => { stop(); submitLock.current = false; dispatch({ type: "reset" }); },
     closeRun: () => dispatch({ type: "close" }),
