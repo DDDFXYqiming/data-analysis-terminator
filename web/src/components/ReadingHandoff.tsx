@@ -93,9 +93,12 @@ export default function ReadingHandoff({draft,close,open}:{draft:Draft;close:()=
               })}/></label>
           </article>)}
         </section>}
-        {!!(remaining||review.judgment_count)&&<Checkbox checked={keep} onChange={e=>setKeep(e.target.checked)}>
-          {remaining ? "明确保留已确认正文为历史静态参考（"+remaining+" 项，带原文位置）" : "允许保留固定历史参考"}
-        </Checkbox>}
+        {!!(remaining||review.judgment_count)&&<>
+          <Checkbox checked={keep} onChange={e=>setKeep(e.target.checked)}>
+            {remaining ? "明确保留已确认正文为历史静态参考（"+remaining+" 项）" : "允许保留固定历史参考"}
+          </Checkbox>
+          {!!remaining&&<p>已确认的标题按原文两级映射为可编辑的章、节；更深的标题保留原等级和位置，以正文块呈现。图题仍标为历史图题，原图留在核对草稿，不复制到成品。</p>}
+        </>}
         {!!review.judgment_count && <div className="reading-advice-list">
           <Checkbox checked={judgments&&keep} disabled={!keep} onChange={e=>setJudgments(e.target.checked)}>
             随成品保留 {review.judgment_count} 条本期人工决定

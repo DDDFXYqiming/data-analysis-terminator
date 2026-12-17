@@ -23,6 +23,7 @@ def handoff_schema(stores):
 Binding = Literal["valid", "complaints", "rate", "period"]
 LIVE = {"valid": "{baseObjects}", "complaints": "{convertedObjects}", "rate": "{rate:pct}"}
 LIVE_METRIC = "history_order_conversion"
+_HISTORICAL_HEADING_PREFIX = "history_chapter_"
 
 
 class HandoffRequest(BaseModel):
@@ -105,6 +106,88 @@ def bound_paragraph(text, selected, all_in_block, known):
         cursor = f.end
     parts.append(literal(text[cursor:]))
     return {"type": "text", "metric": LIVE_METRIC, "text": "".join(parts)}
+
+
+def static_heading_markers(chapters):
+    # A named empty summary requests a heading in full Word/Markdown
+    # exports without inserting any synopsis or changing section prose.
+    return {ch["id"]: [] for ch in chapters if ch["id"].startswith(_HISTORICAL_HEADING_PREFIX)}
+
+
+def _static_handoff(plan, blocks, confirmed, mapped, month):
+    """Restore native chapter/section structure without promoting deeper headings.
+
+    All source headings delimit their own material, including headings the user
+    did not confirm. A confirmed paragraph cannot move under an unrelated heading
+    simply because the heading immediately above it was left unconfirmed.
+    """
+    visible = set(confirmed) - mapped
+    root = min((b["level"] for b in blocks if b["level"]), default=1)
+    chapter = section = None
+    source_chapters = []
+
+    def add_chapter(key, title):
+        item = {"id": key, "number": len(plan["chapters"]) + 1, "title": title, "sections": []}
+        plan["chapters"].append(item)
+        source_chapters.append(item)
+        return item
+
+    def fallback_chapter(i):
+        key = "historical" if not any(c["id"] == "historical" for c in source_chapters) else f"historical_extra_{i}"
+        return add_chapter(key, "历史静态参考")
+
+    def add_section(ch, key, title):
+        item = {"id": key, "title": title, "renderer": "table_section", "metrics": []}
+        ch["sections"].append(item)
+        body = plan["sections"][key] = {"blocks": []}
+        return body["blocks"]
+
+    for i, b in enumerate(blocks):
+        level = b["level"]
+        if level == root:
+            chapter = None
+            if i in visible:
+                title = title_text(b["text"]) or "来源标题"
+                chapter = add_chapter(f"{_HISTORICAL_HEADING_PREFIX}{i}", "历史静态参考｜" + title)
+            section = None
+            continue
+        if level == root + 1:
+            section = None
+            if i in visible:
+                if chapter is None:
+                    chapter = fallback_chapter(i)
+                section = add_section(chapter, f"source_{i}", title_text(b["text"]) or "来源标题")
+            continue
+        if i not in visible:
+            continue
+        if chapter is None:
+            chapter = fallback_chapter(i)
+        if section is None:
+            key = "source_intro" if "source_intro" not in plan["sections"] else f"source_intro_{i}"
+            section = add_section(chapter, key, "已确认原文")
+        prefix = f"历史静态资料 · {month} · {b['position']}（不是本期结果）"
+        if level:
+            value = f"**原 {level} 级标题：** " + literal(b["text"])
+        elif b["rows"]:
+            lines = ["| " + " | ".join(literal(x) for x in row) + " |" for row in b["rows"]]
+            split = "| " + " | ".join("---" for _ in b["rows"][0]) + " |"
+            value = "\n".join([lines[0], split, *lines[1:]])
+        elif b["image"] or b["kind"] == "图片":
+            value = "原图留在历史核对草稿；此方案只记录其来源，不把它当作本期图表。"
+        elif b["kind"] == "图题":
+            value = "**历史图题：** " + literal(b["text"])
+        else:
+            value = literal(b["text"])
+        section.append({"type": "text", "text": literal(prefix) + "\n\n" + value})
+
+    for ch in source_chapters:
+        if not ch["sections"]:
+            add_section(ch, "source_" + ch["id"], "已确认原文")
+        for item in ch["sections"]:
+            body = plan["sections"][item["id"]]["blocks"]
+            if not body:
+                body.append({"type": "text", "text": "此处仅保留已确认的原章节标题；没有已确认的正文。"})
+    return source_chapters
 
 
 def profile_plan(req, fields, blocks, confirmed, name, fragment_decisions=None, stores=None,
@@ -273,53 +356,17 @@ def profile_plan(req, fields, blocks, confirmed, name, fragment_decisions=None, 
             )
             editing.append(mapped_text)
         plan["sections"]["live_stats"]["blocks"].extend(editing)
-    static = []
-    for i in confirmed:
-        b = blocks[i]
-        if i in mapped_positions:
-            continue
-        if b["level"]:
-            item = {
-                "id": f"source_{i}",
-                "title": title_text(b["text"]) or "来源标题",
-                "renderer": "table_section",
-                "metrics": [],
-            }
-            static.append(item)
-            plan["sections"][item["id"]] = {"blocks": []}
-            continue
-        if not static:
-            static.append(
-                {"id": "source_intro", "title": "已确认原文", "renderer": "table_section", "metrics": []}
-            )
-            plan["sections"]["source_intro"] = {"blocks": []}
-        prefix = f"历史静态资料 · {source_month or req.month} · {b['position']}（不是本期结果）"
-        if b["rows"]:
-            lines = ["| " + " | ".join(literal(x) for x in row) + " |" for row in b["rows"]]
-            split = "| " + " | ".join("---" for _ in b["rows"][0]) + " |"
-            value = "\n".join([lines[0], split, *lines[1:]])
-        elif b["image"] or b["kind"] == "图片":
-            value = "原图留在历史核对草稿；此方案只记录其来源，不把它当作本期图表。"
-        else:
-            value = literal(b["text"])
-        plan["sections"][static[-1]["id"]]["blocks"].append(
-            {"type": "text", "text": literal(prefix) + "\n\n" + value}
-        )
-    if static:
-        for section in static:
-            content = plan["sections"][section["id"]]["blocks"]
-            if not content:
-                content.append({"type": "text", "text": "此处仅保留已确认的原章节标题；没有已确认的正文。"})
-        plan["chapters"].append(
-            {"id": "historical", "number": 2, "title": "历史静态参考", "sections": static}
-        )
+    static = _static_handoff(plan, blocks, confirmed, mapped_positions, source_month or req.month)
     if judgments:
         section_id = "judgment_archive"
         section = {"id": section_id, "title": "人工复核留痕", "renderer": "table_section", "metrics": []}
-        if not static:
-            plan["chapters"].append({"id": "historical", "number": 2, "title": "历史静态参考", "sections": [section]})
+        if len(static) == 1 and static[0]["id"] == "historical":
+            static[0]["sections"].append(section)
         else:
-            static.append(section)
+            key = "historical" if not static else "historical_judgments"
+            plan["chapters"].append({
+                "id": key, "number": len(plan["chapters"]) + 1, "title": "历史静态参考", "sections": [section]
+            })
         notes = [{
             "type": "text",
             "text": "以下是交接时保留的历史复核快照；不是本次计算结果、因果证明或以后期间的规则。",
