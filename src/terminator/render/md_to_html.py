@@ -214,6 +214,16 @@ def _md_to_html(md: str, *, in_row: bool = False) -> str:
             out.append(_md_table_to_html(table_lines, styles, in_row=in_row))
             styles = None
             continue
+        if stripped.startswith("!["):
+            from .raster_evidence import parse_image
+
+            image = parse_image(stripped)
+            if image:
+                label, uri, _ = image
+                out.append(f'<figure><img src="{_e(uri)}" alt="{_e(label)}" style="max-width:100%;height:auto">'
+                           f'<figcaption>{_e(label)}</figcaption></figure>')
+                i += 1
+                continue
         if stripped.startswith("## "):
             out.append(f"<h3>{_e(stripped[3:])}</h3>")
         elif stripped.startswith("# "):
@@ -232,6 +242,9 @@ def _md_to_html(md: str, *, in_row: bool = False) -> str:
                 protected[ph] = m.group(0)
                 return ph
 
+            from .raster_evidence import INLINE_MARKER
+
+            stripped = stripped.removesuffix(INLINE_MARKER)
             text = re.sub(r"<small[^>]*>.*?</small>", _protect_small, stripped, flags=re.DOTALL)
             escaped = _e(text)
             for ph, orig in protected.items():

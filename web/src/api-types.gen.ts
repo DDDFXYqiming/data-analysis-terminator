@@ -1703,6 +1703,16 @@ export interface components {
              * @default []
              */
             module_steps: components["schemas"]["HandoffModuleStep"][];
+            /**
+             * Static Sources
+             * @default []
+             */
+            static_sources: components["schemas"]["StaticEvidenceSource"][];
+            /**
+             * Static Attachments
+             * @default []
+             */
+            static_attachments: components["schemas"]["StaticEvidenceAttachment"][];
             /** Static Positions */
             static_positions: string[];
             /** Pending */
@@ -1737,6 +1747,27 @@ export interface components {
              * @default
              */
             profile: string;
+        };
+        StaticEvidenceAttachment: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        StaticEvidenceSource: {
+            /** Index */
+            index: number;
+            /** Position */
+            position: string;
+            /** Kind */
+            kind: string;
+            /** Image */
+            image: boolean;
+            /**
+             * Limitation
+             * @default
+             */
+            limitation: string;
         };
         HandoffModuleStep: {
             /** Id */
@@ -1784,6 +1815,10 @@ export interface components {
             /** Bindings */
             bindings?: {
                 [key: string]: "valid" | "complaints" | "rate" | "period";
+            };
+            /** Static Evidence */
+            static_evidence?: {
+                [key: string]: string;
             };
         };
         /** HandoffCreated */
@@ -3749,6 +3784,11 @@ export interface components {
             level: number;
             /** Note */
             note: string;
+            /**
+             * Emphasis
+             * @default []
+             */
+            emphasis: string[];
         };
         /** ReadingSummary */
         ReadingSummary: {

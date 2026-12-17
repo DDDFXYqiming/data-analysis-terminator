@@ -19,6 +19,7 @@ export default function ReadingHandoff({draft,close,open}:{draft:Draft;close:()=
   const [trend,setTrend]=useState(false);
   const [judgments,setJudgments]=useState(false);
   const [bindings,setBindings]=useState<Bindings>({});
+  const [staticEvidence,setStaticEvidence]=useState<Record<number,string>>({});
   const [busy,setBusy]=useState(true);
   const [error,setError]=useState("");
   const [conflict,setConflict]=useState(false);
@@ -29,7 +30,7 @@ export default function ReadingHandoff({draft,close,open}:{draft:Draft;close:()=
       const r=await fetch(endpoint);
       if(!r.ok)throw new Error(await r.text());
       const next:Review=await r.json();
-      setReview(next);setConflict(false);setBindings({});setStores(false);setTrend(false);setJudgments(false);
+      setReview(next);setConflict(false);setBindings({});setStores(false);setTrend(false);setJudgments(false);setStaticEvidence({});
       const first=next.periods[0]||"";
       const dates=next.date_fields_by_period?.[first] ?? [];
       setMonth(first);setDate(dates.length===1?dates[0]:"");
@@ -41,7 +42,7 @@ export default function ReadingHandoff({draft,close,open}:{draft:Draft;close:()=
     setBusy(true);setError("");
     try{
       const r=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({revision:review.revision,title:title.trim(),month,date_field:date,keep_static:keep,include_stores:stores,include_trend:trend,include_judgments:judgments&&keep,bindings})});
+        body:JSON.stringify({revision:review.revision,title:title.trim(),month,date_field:date,keep_static:keep,include_stores:stores,include_trend:trend,include_judgments:judgments&&keep,bindings,static_evidence:staticEvidence})});
       if(r.status===409)setConflict(true);
       if(!r.ok)throw new Error(await r.text());
       const result:Created=await r.json();
@@ -50,6 +51,9 @@ export default function ReadingHandoff({draft,close,open}:{draft:Draft;close:()=
   }
   const mapped=new Set((review?.fragments||[]).filter(f=>!!bindings[f.id]).map(f=>draft.blocks[f.block].position));
   const remaining=review?.static_positions.filter(position=>!mapped.has(position)).length||0;
+  const retained=Object.keys(staticEvidence).length;
+  const rasterCount=Object.values(staticEvidence).filter(value=>value!=="text").length;
+  const requiresStatic=!!(remaining || retained);
   const dates=review?.date_fields_by_period?.[month] ?? [];
   const mappedFields=review?.fields_by_period?.[month];
   const storeReady=review?.stores_ready && review.stores_month===month;
@@ -57,7 +61,7 @@ export default function ReadingHandoff({draft,close,open}:{draft:Draft;close:()=
     <Space wrap>
       <Button disabled={busy} onClick={close}>返回原文核对</Button>
       {review?.profile ? <Button type="primary" onClick={()=>open(review.profile!)}>打开已创建的方案</Button> :
-        <Button type="primary" loading={busy} disabled={busy||!review?.ready||!month||!date||!title.trim()||conflict||(!!remaining&&!keep)}
+        <Button type="primary" loading={busy} disabled={busy||!review?.ready||!month||!date||!title.trim()||conflict||(requiresStatic&&!keep)||rasterCount>8}
           onClick={create}>创建独立方案并打开</Button>}
       {(conflict||(!review&&error))&&<Button onClick={refresh}>读取最新版本</Button>}
     </Space>
@@ -108,11 +112,32 @@ export default function ReadingHandoff({draft,close,open}:{draft:Draft;close:()=
               })}/></label>
           </article>)}
         </section>}
-        {!!(remaining||review.judgment_count)&&<>
+        {!!review.static_sources?.length && <section className="reading-advice-list" aria-label="保留历史图像和复杂对象">
+          <h4>保留历史图像和复杂对象</h4>
+          <p>仅复制明确选中的有界本地图片或纯文字摘录。外链、脚本、未识别对象不会执行；字体、分页和复杂排版不会复刻。</p>
+          {review.static_sources.map(item=><article key={item.index}>
+            <small>{item.position} · {item.kind}</small>
+            <p>{draft.blocks[item.index].text.slice(0,180)}{item.limitation && " · "+item.limitation}</p>
+            <select aria-label={`历史证据 ${item.position} · ${item.kind}`}
+              value={staticEvidence[item.index] ?? ""} onChange={event=>{
+                const value=event.currentTarget.value;
+                setStaticEvidence(old=>{
+                  const next={...old};if(value)next[item.index]=value;else delete next[item.index];return next;
+                });
+              }}>
+              <option value="">不复制该对象</option>
+              <option value="text">保留纯文字摘录（未核实）</option>
+              {item.image && <option value="image">保留原文内嵌图片</option>}
+              {(review.static_attachments ?? []).map(a=><option key={a.id} value={a.id}>使用本草稿补图：{a.name}</option>)}
+            </select>
+          </article>)}
+          {rasterCount>8 && <Alert type="warning" title="一份正式方案最多保留 8 张历史静态图片"/>}
+        </section>}
+        {!!(requiresStatic||review.judgment_count)&&<>
           <Checkbox checked={keep} onChange={e=>setKeep(e.target.checked)}>
-            {remaining ? "明确保留已确认正文为历史静态参考（"+remaining+" 项）" : "允许保留固定历史参考"}
+            {requiresStatic ? "明确保留已确认正文或所选证据为历史静态参考" : "允许保留固定历史参考"}
           </Checkbox>
-          {!!remaining&&<p>已确认的标题按原文两级映射为可编辑的章、节；更深的标题保留原等级和位置，以正文块呈现。图题仍标为历史图题，原图留在核对草稿，不复制到成品。</p>}
+          {!!remaining&&<p>已确认的标题按原文两级映射为可编辑的章、节；更深的标题保留原等级和位置，以正文块呈现。图题与表注独立标注。只交接上面明确选择的图片；其他原图仍在核对草稿。</p>}
         </>}
         {!!review.judgment_count && <div className="reading-advice-list">
           <Checkbox checked={judgments&&keep} disabled={!keep} onChange={e=>setJudgments(e.target.checked)}>

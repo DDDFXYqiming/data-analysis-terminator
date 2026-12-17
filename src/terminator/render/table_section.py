@@ -944,7 +944,17 @@ def _render_block_lines(
         body_data = _find_metric_result(report_data, str(block.get("metric", "")))
         body = scope_template(block, body_data) if kind == "scope" else str(block.get("text", ""))
         body = _apply_refs(_scope_text(body, report_data, body_data, profile_config), numbering)
+        if kind == "text" and block.get("history_emphasis"):
+            from .raster_evidence import INLINE_MARKER
+
+            body = "\n".join(line + INLINE_MARKER if "**" in line else line for line in body.split("\n"))
         lines.extend([body, ""])
+        if kind == "text" and block.get("history_raster"):
+            from .raster_evidence import image_markdown
+
+            image = image_markdown(block["history_raster"], block.get("history_caption"))
+            if image:
+                lines.extend([image, ""])
         return
     data = _find_metric_result(report_data, str(block.get("metric", "")))
     if block.get("lead") and kind != "enum":

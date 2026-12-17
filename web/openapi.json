@@ -6832,6 +6832,14 @@
             "type": "object",
             "maxProperties": 200,
             "title": "Bindings"
+          },
+          "static_evidence": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "maxProperties": 60,
+            "title": "Static Evidence"
           }
         },
         "type": "object",
@@ -6895,6 +6903,22 @@
             },
             "type": "array",
             "title": "Module Steps",
+            "default": []
+          },
+          "static_sources": {
+            "items": {
+              "$ref": "#/components/schemas/StaticEvidenceSource"
+            },
+            "type": "array",
+            "title": "Static Sources",
+            "default": []
+          },
+          "static_attachments": {
+            "items": {
+              "$ref": "#/components/schemas/StaticEvidenceAttachment"
+            },
+            "type": "array",
+            "title": "Static Attachments",
             "default": []
           },
           "static_positions": {
@@ -9165,6 +9189,14 @@
           "note": {
             "type": "string",
             "title": "Note"
+          },
+          "emphasis": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Emphasis",
+            "default": []
           }
         },
         "type": "object",
@@ -10702,6 +10734,57 @@
           "llmModel"
         ],
         "title": "SourceCheck"
+      },
+      "StaticEvidenceAttachment": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "StaticEvidenceAttachment"
+      },
+      "StaticEvidenceSource": {
+        "properties": {
+          "index": {
+            "type": "integer",
+            "title": "Index"
+          },
+          "position": {
+            "type": "string",
+            "title": "Position"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "image": {
+            "type": "boolean",
+            "title": "Image"
+          },
+          "limitation": {
+            "type": "string",
+            "title": "Limitation",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "index",
+          "position",
+          "kind",
+          "image"
+        ],
+        "title": "StaticEvidenceSource"
       },
       "StoreAdopt": {
         "properties": {

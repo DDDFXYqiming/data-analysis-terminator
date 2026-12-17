@@ -27,6 +27,8 @@ from terminator.report_profile_handoff import (
     HandoffCreated,
     HandoffRequest,
     HandoffReview,
+    StaticEvidenceAttachment,
+    StaticEvidenceSource,
     date_columns,
     eligible_fragments,
     handoff_schema,
@@ -35,7 +37,8 @@ from terminator.report_profile_handoff import (
     seed_rows,
     static_heading_markers,
 )
-from terminator.report_reading import read_report
+from terminator.report_reading import read_report, safe_picture
+from terminator.render.raster_evidence import raster_bytes
 from terminator.report_reconciliation import (
     TrialDecision,
     TrialFields,
@@ -90,6 +93,7 @@ class ReadingBlock(BaseModel):
     image: str
     level: int
     note: str
+    emphasis: list[str] = []
 
 
 class PeriodMaterial(BaseModel):
@@ -515,6 +519,8 @@ def review_router(
         if not data or len(data) > 10_000_000:
             raise HTTPException(422, "材料为空或超过 10 MB")
         tables = []
+        if not month and Path(name).suffix.lower() in (".png",".jpg",".jpeg") and not safe_picture(data):
+            raise HTTPException(422, "原图必须为 2 MB 以内可安全读取的 PNG 或 JPEG，且不超过 800 万像素")
         if month:
             validate_month(month)
             if Path(name).suffix.lower() not in (".csv", ".xlsx", ".zip"):
@@ -1213,6 +1219,42 @@ def review_router(
             bump(db, key)
         return get_trend(key)
 
+    def evidence_metadata(db,key,blocks):
+        sources = [StaticEvidenceSource(index=i,position=b["position"],kind=b["kind"],
+                                        image=bool(b["image"]),limitation=b["note"])
+                   for i,b in enumerate(blocks) if not b["level"] and (b["image"] or b["note"])]
+        attachments = [StaticEvidenceAttachment(id=r["digest"],name=r["name"])
+                       for r in db.execute("SELECT digest,name FROM materials WHERE draft=? ORDER BY name,digest",(key,))
+                       if Path(r["name"]).suffix.lower() in (".png",".jpg",".jpeg")]
+        return sources, attachments
+
+    def retain_evidence(db,key,view,blocks,choices):
+        allowed = {s.index for s in view.static_sources}
+        attachments = {a.id:a.name for a in view.static_attachments}
+        if not choices.keys() <= allowed:
+            raise HTTPException(422, "只可保留此草稿中列出的历史证据")
+        kept = {}
+        images = 0
+        for index,choice in choices.items():
+            if choice == "text":
+                kept[index] = {}
+                continue
+            if choice == "image":
+                raster, label = blocks[index]["image"], "原文内嵌图（静态）"
+            elif choice in attachments:
+                row = db.execute("SELECT original FROM materials WHERE draft=? AND digest=?", (key,choice)).fetchone()
+                raster = safe_picture(row["original"]) if row else ""
+                label = "人工补图："+attachments[choice]
+            else:
+                raise HTTPException(422, "补图须来自此草稿的已上传图片")
+            if raster_bytes(raster) is None:
+                raise HTTPException(422, "该位置没有可安全保留的图片，请补图或保留原文")
+            images += 1
+            if images>8:
+                raise HTTPException(422, "一份正式方案最多交接 8 个有界历史栅格图")
+            kept[index] = {"raster":raster,"label":label}
+        return kept
+
     def handoff_state(db, key):
         rev, cols, inputs = trial_context(db, key)
         row = db.execute("SELECT payload,inputs FROM review_trials WHERE draft=?", (key,)).fetchone()
@@ -1270,6 +1312,7 @@ def review_router(
                 and (cfg.get("config") or {}).get("mode") == "trial"
             )
         judgments = eligible_judgments(db, key, confirmed, archive["month"]) if archive else {}
+        static_sources, static_attachments = evidence_metadata(db,key,blocks)
         view = HandoffReview(
             revision=rev,
             ready=bool(fields and matches),
@@ -1283,6 +1326,8 @@ def review_router(
             date_fields_by_period=date_by_period,
             fields_by_period=fields,
             module_steps=handoff_modules(),
+            static_sources=static_sources,
+            static_attachments=static_attachments,
             static_positions=[
                 b["position"] for i, b in enumerate(blocks) if i in confirmed and not b["level"]
             ],
@@ -1337,9 +1382,12 @@ def review_router(
                 raise HTTPException(422, "只可静态保留本期仍有效、原话已确认的人工决定")
             stores = chosen_stores if req.include_stores else None
             bound = {f.block for f in view.fragments if f.id in req.bindings}
-            has_static = any(not blocks[i]["level"] and i not in bound for i in confirmed)
+            has_static = bool(req.static_evidence) or any(not blocks[i]["level"] and i not in bound for i in confirmed)
             if has_static and not req.keep_static:
                 raise HTTPException(422, "尚未绑定的历史正文只能明确选择静态保留，不能冒充本期值")
+            if bound.intersection(req.static_evidence):
+                raise HTTPException(422, "同一处不能同时保留为历史静态证据并绑定本期值")
+            retained = retain_evidence(db,key,view,blocks,req.static_evidence)
             name = "history_" + hashlib.sha256(key.encode()).hexdigest()[:16]
             target = profile_root / name
             if target.is_symlink():
@@ -1364,7 +1412,8 @@ def review_router(
                 rows = seed_rows(((r["name"], r["original"]) for r in raw), fields, req, stores)
                 plan = profile_plan(req, fields, blocks, confirmed, name, fragment_decisions, stores,
                                     source_month=archive["month"] if archive else None,
-                                    judgments=judgments if req.include_judgments else None)
+                                    judgments=judgments if req.include_judgments else None,
+                                    static_evidence=retained)
                 parts = build_profile(plan, name)
                 heading_markers = static_heading_markers(plan["chapters"])
                 if heading_markers:

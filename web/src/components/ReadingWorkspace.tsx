@@ -9,12 +9,26 @@ type Decision = components["schemas"]["DecisionEdit"];
 type Pane = "source" | "result" | "checklist";
 const names = {source:"历史原文",result:"识别内容",checklist:"核对清单"} as const;
 
+function styledText(text:string, emphasis:string[] = []) {
+  const terms=emphasis.filter(t=>t && text.indexOf(t)>=0 && text.indexOf(t)===text.lastIndexOf(t))
+    .map(t=>({value:t,start:text.indexOf(t)})).sort((a,b)=>a.start-b.start);
+  let cursor=0;
+  const out=[];
+  for(const {value,start} of terms) {
+    if(start<cursor)continue;
+    out.push(text.slice(cursor,start),<strong key={start}>{value}</strong>);
+    cursor=start+value.length;
+  }
+  out.push(text.slice(cursor));
+  return out;
+}
+
 function Content({block:b}: {block:Draft["blocks"][number]}) {
   return <>
     {b.image && <img src={b.image} alt={b.text} loading="lazy"/>}
     {b.rows.length ? <div className="reading-table"><table><tbody>{b.rows.map((row,j) =>
       <tr key={j}>{row.map((v,k) => <td key={k}>{v}</td>)}</tr>)}</tbody></table></div>
-      : b.level ? <strong style={{fontSize: Math.max(15,21-b.level*2)}}>{b.text}</strong> : <div>{b.text}</div>}
+      : b.level ? <strong style={{fontSize: Math.max(15,21-b.level*2)}}>{b.text}</strong> : <div>{styledText(b.text,b.emphasis)}</div>}
     {b.note && <div className="reading-note">{b.note}</div>}
   </>;
 }
@@ -129,7 +143,7 @@ export default function ReadingWorkspace({draft, preview, busy, toggle, notes, u
           <article key={i} {...marker(i)}>
             <button type="button" className="reading-locate">{b.position}</button>
             {b.image && <img src={b.image} alt={b.original} loading="lazy"/>}
-            {b.original}
+            {styledText(b.original,b.emphasis)}
           </article>)}</div>
       </section>
       <section><h4>识别内容</h4>

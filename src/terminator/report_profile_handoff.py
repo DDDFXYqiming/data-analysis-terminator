@@ -39,6 +39,7 @@ class HandoffRequest(BaseModel):
     include_trend: bool = False
     include_judgments: bool = False
     bindings: dict[str, Binding] = Field(default_factory=dict, max_length=200)
+    static_evidence: dict[int, str] = Field(default_factory=dict, max_length=60)
 
 
 class HandoffModuleStep(BaseModel):
@@ -56,6 +57,19 @@ def handoff_modules() -> list[HandoffModuleStep]:
     ]
 
 
+class StaticEvidenceSource(BaseModel):
+    index: int
+    position: str
+    kind: str
+    image: bool
+    limitation: str = ""
+
+
+class StaticEvidenceAttachment(BaseModel):
+    id: str
+    name: str
+
+
 class HandoffReview(BaseModel):
     revision: int
     ready: bool
@@ -64,6 +78,8 @@ class HandoffReview(BaseModel):
     date_fields_by_period: dict[str, list[str]] = {}
     fields_by_period: dict[str, dict[str, str]] = {}
     module_steps: list[HandoffModuleStep] = []
+    static_sources: list[StaticEvidenceSource] = []
+    static_attachments: list[StaticEvidenceAttachment] = []
     static_positions: list[str]
     pending: int
     stores_ready: bool = False
@@ -136,14 +152,33 @@ def static_heading_markers(chapters):
     return {ch["id"]: [] for ch in chapters if ch["id"].startswith(_HISTORICAL_HEADING_PREFIX)}
 
 
-def _static_handoff(plan, blocks, confirmed, mapped, month):
+def styled_source_literal(block):
+    text = block["text"]
+    emphasized = block.get("emphasis", [])
+    if not emphasized:
+        return literal(text)
+    ranges = []
+    for term in emphasized:
+        if term and text.count(term) == 1:
+            start = text.index(term)
+            ranges.append((start, start+len(term)))
+    parts, cursor = [], 0
+    for start,end in sorted(ranges):
+        if start < cursor:
+            continue
+        parts.extend((literal(text[cursor:start]), "**"+literal(text[start:end])+"**"))
+        cursor = end
+    return "".join(parts)+literal(text[cursor:])
+
+
+def _static_handoff(plan, blocks, confirmed, mapped, month, evidence):
     """Restore native chapter/section structure without promoting deeper headings.
 
     All source headings delimit their own material, including headings the user
     did not confirm. A confirmed paragraph cannot move under an unrelated heading
     simply because the heading immediately above it was left unconfirmed.
     """
-    visible = set(confirmed) - mapped
+    visible = (set(confirmed) | set(evidence)) - mapped
     root = min((b["level"] for b in blocks if b["level"]), default=1)
     chapter = section = None
     source_chapters = []
@@ -188,7 +223,18 @@ def _static_handoff(plan, blocks, confirmed, mapped, month):
             key = "source_intro" if "source_intro" not in plan["sections"] else f"source_intro_{i}"
             section = add_section(chapter, key, "已确认原文")
         prefix = f"历史静态资料 · {month} · {b['position']}（不是本期结果）"
-        if level:
+        retained = evidence.get(i)
+        if retained is not None:
+            if retained.get("raster"):
+                section.append({
+                    "type": "text",
+                    "text": literal(prefix + " · " + retained["label"]),
+                    "history_raster": retained["raster"],
+                    "history_caption": f"{month} · {b['position']} · {retained['label']}",
+                })
+                continue
+            value = "**历史原文摘录（未核实）**\n\n" + literal(b["original"][:8000])
+        elif level:
             value = f"**原 {level} 级标题：** " + literal(b["text"])
         elif b["rows"]:
             lines = ["| " + " | ".join(literal(x) for x in row) + " |" for row in b["rows"]]
@@ -196,11 +242,14 @@ def _static_handoff(plan, blocks, confirmed, mapped, month):
             value = "\n".join([lines[0], split, *lines[1:]])
         elif b["image"] or b["kind"] == "图片":
             value = "原图留在历史核对草稿；此方案只记录其来源，不把它当作本期图表。"
-        elif b["kind"] == "图题":
-            value = "**历史图题：** " + literal(b["text"])
+        elif b["kind"] in ("图题","表注"):
+            value = f"**历史{b['kind']}：** " + literal(b["text"])
         else:
-            value = literal(b["text"])
-        section.append({"type": "text", "text": literal(prefix) + "\n\n" + value})
+            value = styled_source_literal(b)
+        item = {"type": "text", "text": literal(prefix) + "\n\n" + value}
+        if retained is None and b.get("emphasis") and not level and not b["rows"]:
+            item["history_emphasis"] = True
+        section.append(item)
 
     for ch in source_chapters:
         if not ch["sections"]:
@@ -213,7 +262,7 @@ def _static_handoff(plan, blocks, confirmed, mapped, month):
 
 
 def profile_plan(req, fields, blocks, confirmed, name, fragment_decisions=None, stores=None,
-                 *, source_month=None, judgments=None):
+                 *, source_month=None, judgments=None, static_evidence=None):
     aliases = [fields["order"], fields["status"], fields["complaint"], req.date_field]
     if stores:
         aliases.extend((stores["store"], stores["days"]))
@@ -378,7 +427,7 @@ def profile_plan(req, fields, blocks, confirmed, name, fragment_decisions=None, 
             )
             editing.append(mapped_text)
         plan["sections"]["live_stats"]["blocks"].extend(editing)
-    static = _static_handoff(plan, blocks, confirmed, mapped_positions, source_month or req.month)
+    static = _static_handoff(plan, blocks, confirmed, mapped_positions, source_month or req.month, static_evidence or {})
     if judgments:
         section_id = "judgment_archive"
         section = {"id": section_id, "title": "人工复核留痕", "renderer": "table_section", "metrics": []}

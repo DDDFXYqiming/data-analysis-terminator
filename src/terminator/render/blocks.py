@@ -29,6 +29,7 @@ class Paragraph(Block):
     lead: str = ""
     size: float | None = None
     align: str = ALIGN_LEFT
+    inline_emphasis: bool = False
 
 
 @dataclass(frozen=True)
@@ -56,6 +57,7 @@ class Figure(Block):
     image_path: str
     caption: str = ""
     width_cm: float = 15.5
+    image_bytes: bytes | None = None
 
 
 @dataclass(frozen=True)
@@ -226,6 +228,16 @@ def markdown_to_blocks(text: str) -> list[Block]:
             i += 1
             continue
 
+        if stripped.startswith("!["):
+            from .raster_evidence import parse_image
+
+            image = parse_image(stripped)
+            if image:
+                caption, uri, data = image
+                blocks.append(Figure(image_path=uri, caption=caption, image_bytes=data))
+                i += 1
+                continue
+
         if stripped.startswith("[图表]") or stripped.startswith("[卡片]"):
             blocks.append(ChartPlaceholder(text=stripped))
             i += 1
@@ -301,8 +313,11 @@ def markdown_to_blocks(text: str) -> list[Block]:
             blocks.append(Callout(text=" ".join(body)))
             continue
 
-        lead, body = _split_lead(stripped)
-        blocks.append(Paragraph(text=_strip_tags(_unitalic(body)), lead=_strip_tags(lead)))
+        from .raster_evidence import INLINE_MARKER
+
+        emphasis = stripped.endswith(INLINE_MARKER)
+        lead, body = _split_lead(stripped.removesuffix(INLINE_MARKER))
+        blocks.append(Paragraph(text=_strip_tags(_unitalic(body)), lead=_strip_tags(lead), inline_emphasis=emphasis))
         i += 1
     return _group_row_markers(blocks)
 
