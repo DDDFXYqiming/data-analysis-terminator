@@ -84,6 +84,7 @@ import {
   type ProfileDetail,
   type SourceCheck,
   type MetricCheck,
+  type MetricRevisionReceipt,
   artifactKind,
   artifactUrl,
   humanError,
@@ -659,14 +660,21 @@ function App() {
     layout.right === "chat" ? "chat" : layout.right === "inspector" ? "inspector" : undefined;
 
   const openCreator = (name = "") => {setCleaningMetric(null);setMetricModule(name)};
-  const refreshCreatedMetric = async () => {
-    setMetricModule(null);
-    setCleaningMetric(null);
+  const refreshCreatedMetric = async (_id: string, revision: MetricRevisionReceipt | null) => {
     try {
       const full = await fetchProfile(profile);
-      if (source.currentProfile.current === profile) applyProfileMetrics(full);
+      if (source.currentProfile.current !== profile) return;
+      applyProfileMetrics(full);
+      if (!revision || !recovery.advanceMetricRevision(revision, full.revision)) {
+        message.warning("指标已保存，但画布版本未同步。请重新打开方案并核对草稿后再编辑。");
+      }
     } catch {
       if (source.currentProfile.current === profile) message.warning("指标已保存，列表刷新失败，请重新打开方案。");
+    } finally {
+      if (source.currentProfile.current === profile) {
+        setMetricModule(null);
+        setCleaningMetric(null);
+      }
     }
   };
   const catalogSections = useMemo(() => flatSections.map(({ section }) => ({
