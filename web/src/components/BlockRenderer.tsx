@@ -14,6 +14,7 @@ import { longSeries } from "../longSeries";
 import { chartCell, chartNumber, chartRowOptions, chartRows, chartRowsKey } from "../chartData";
 import { reducedMotion, panelTime } from "../motion";
 import { DetailPanel, detailSource } from "./TableDetails";
+import { PROVINCE_COLUMN, provinceCells } from "../tableProvinces";
 import { TableHeaders } from "./TableHeaders";
 import { tableView } from "../tableViews";
 import { tableData } from "../tableData";
@@ -345,7 +346,7 @@ function TableBlock({ block, columnNotes, editing }: { editing?: boolean; block:
   } catch (error) {
     return <div role="alert">{String(error instanceof Error ? error.message : error)}</div>;
   }
-  const columns: typeof table.columns = presentation?.columns ?? (block.data?.pivotSeries ? table.columns : table.columns.filter(c => !c.header_hidden));
+  let columns: typeof table.columns = presentation?.columns ?? (block.data?.pivotSeries ? table.columns : table.columns.filter(c => !c.header_hidden));
   if (table.invalidFilter) return <div role="alert">表格筛选条件无效，请检查 row_filter 的列名、运算符和取值。</div>;
   const pivot = block.data?.pivotSeries;
   const sourceRows = presentation ? table.filteredRows : pivot ? table.rows.filter(row => row.pivot_kind !== "汇总") : table.rows;
@@ -354,9 +355,11 @@ function TableBlock({ block, columnNotes, editing }: { editing?: boolean; block:
     ? [...sourceRows.slice(0, limit), ...table.rows.filter(row => row.pivot_kind === "汇总")]
     : sourceRows.slice(0, limit);
   const omitted = cfg.table_view?.mode === "groups" ? 0 : Math.max(0, sourceRows.length - limit);
+  if (cfg.province_column && !presentation && !pivot) columns = [...columns, {key: PROVINCE_COLUMN, label:"主要省份"}];
   const notes = tableNotes(block, columns, columnNotes);
+  const provinceValues = cfg.province_column ? provinceCells(block, rows) : undefined;
   const cellValue = (row: typeof rows[number], key: string) =>
-    chartCell(row, key) ?? (key.startsWith("by_value_") ? pickPair(row, key) : undefined);
+    key === PROVINCE_COLUMN ? provinceValues?.get(row) : chartCell(row, key) ?? (key.startsWith("by_value_") ? pickPair(row, key) : undefined);
   const ranges = columns.map(c => c.threshold == null && c.data_bar
     ? barRange(c.data_bar, rows.map(row => cellValue(row, c.key))) : null);
   const autoBars = columns.some((c, i) => ranges[i] && (c.data_bar as { mode: string }).mode === "auto");

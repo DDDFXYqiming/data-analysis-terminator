@@ -459,7 +459,7 @@ export default function Inspector({
             </Field>
           </>}
           {table && tableOutput && !cfg.nested && <TableOutputEditor context={tableOutput}
-            block={block} columns={table.columns} update={onUpdate}/>}
+            block={block} columns={table.columns} provinceMetrics={metrics.filter(m=>m.module === "subcategory_regions")} update={onUpdate}/>}
           {isTable && !cfg.nested && !block.data?.pivotSeries && <TableViewEditor value={cfg.table_view}
             fields={fields} update={table_view=>onUpdate({table_view})}/>}
           {isTable && !cfg.nested && !block.data?.pivotSeries && !cfg.table_view?.mode && columns.length > 0 &&

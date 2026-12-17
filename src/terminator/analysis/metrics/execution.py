@@ -244,6 +244,11 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
                 check_search_result(response)
             metric_context = {**req.context, "metric_inputs": inputs}
             results[mid] = req.module.normalize(req.definition, response, metric_context)
+            # Only direct ES results with known grouping fields can supply this exact-scope proof.
+            if req.body is not None and req.definition.module in {"terms_distribution", "subcategory_regions", "trend_stats"}:
+                from terminator.render.table_provinces import scope_proof
+
+                results[mid]["_province_scope"] = scope_proof(req.definition, req.body, req.context, index)
         except Exception as exc:
             raise RuntimeError(f"Metric {mid} failed: {exc}") from exc
         finally:
