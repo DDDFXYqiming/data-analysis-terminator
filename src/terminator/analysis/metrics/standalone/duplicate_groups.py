@@ -18,6 +18,50 @@ def _clean(text: str) -> str:
     return " ".join(_UUID.sub("", str(text or "")).split())
 
 
+def _cluster_candidates(items, threshold: float):
+    """Keep the original greedy first-match order and exact SequenceMatcher decisions."""
+    from difflib import SequenceMatcher
+
+    # Cache at most 64 cluster heads per candidate bucket; drop all caches before the next bucket.
+    groups = []
+    for item in items:
+        text = item[0]
+        length = len(text)
+        counts = None
+        placed = False
+        for index, group in enumerate(groups):
+            members, head_counts, matcher = group
+            head = members[0][0]
+            if text == head:
+                # Exact text already has its own evidence; retain the old duplicate branch.
+                break
+            total = length + len(head)
+            if 2.0 * min(length, len(head)) / total < threshold:
+                continue
+            if counts is None:
+                counts = Counter(text)
+            if head_counts is None:
+                head_counts = Counter(head)
+                if index < 64:
+                    group[1] = head_counts
+            small, large = (counts, head_counts) if len(counts) <= len(head_counts) else (head_counts, counts)
+            shared = sum(min(n, large.get(ch, 0)) for ch, n in small.items())
+            if 2.0 * shared / total < threshold:
+                continue
+            if matcher is None:
+                matcher = SequenceMatcher(None, "", head)
+                if index < 64:
+                    group[2] = matcher
+            matcher.set_seq1(text)
+            if matcher.ratio() >= threshold:
+                members.append(item)
+                placed = True
+                break
+        if not placed:
+            groups.append([[item], counts if len(groups) < 64 else None, None])
+    return [group[0] for group in groups]
+
+
 logger = get_logger()
 
 
@@ -492,21 +536,7 @@ class Module:
         for (grid, theme), items in theme_buckets.items():
             if len(items) < 2:
                 continue
-            clusters: list[list[list[Any]]] = []
-            for item in items:
-                placed = False
-                for cluster in clusters:
-                    if item[0] == cluster[0][0]:
-                        break
-                    matcher = SequenceMatcher(None, item[0], cluster[0][0])
-                    if matcher.quick_ratio() < threshold:
-                        continue
-                    if matcher.ratio() >= threshold:
-                        cluster.append(item)
-                        placed = True
-                        break
-                if not placed:
-                    clusters.append([item])
+            clusters = _cluster_candidates(items, threshold)
             for cluster in clusters:
                 if len(cluster) < 2:
                     continue
