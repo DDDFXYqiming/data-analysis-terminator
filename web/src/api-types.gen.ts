@@ -1492,6 +1492,16 @@ export interface components {
             /** Pending */
             pending: number;
             /**
+             * Stores Ready
+             * @default false
+             */
+            stores_ready: boolean;
+            /**
+             * Trend Ready
+             * @default false
+             */
+            trend_ready: boolean;
+            /**
              * Fragments
              * @default []
              */
@@ -1517,6 +1527,16 @@ export interface components {
              * @default false
              */
             keep_static: boolean;
+            /**
+             * Include Stores
+             * @default false
+             */
+            include_stores: boolean;
+            /**
+             * Include Trend
+             * @default false
+             */
+            include_trend: boolean;
             /** Bindings */
             bindings?: {
                 [key: string]: "valid" | "complaints" | "rate" | "period";

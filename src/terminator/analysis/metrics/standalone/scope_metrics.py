@@ -1,9 +1,9 @@
 """Explicit denominators and exact object-set conversion on portable data."""
 from __future__ import annotations
 
+import json
 from collections import defaultdict
 from decimal import Decimal, localcontext
-import json
 
 from terminator.analysis.metrics.standalone.contributions import decimal, docs, numeric, ratio
 from terminator.analysis.portable import AnalysisSpec, Condition, Dimension, Measure
@@ -189,6 +189,7 @@ class ObjectConversion:
     PARAM_SCHEMA={
         "conversion_object_field":docs("string","用来找同一对象的稳定键",True,fieldType="not_datetime"),
         "conversion_group_field":docs("string","可选分组，各组分别求交，再按对象重算全体",fieldType="not_datetime"),
+        "conversion_month_field":docs("string","可选业务日期，按月分别重算；不能与普通分组同时选择",fieldType="datetime"),
         **condition_schema("base","基数"),
         **condition_schema("conversion","转化"),
     }
@@ -199,12 +200,15 @@ class ObjectConversion:
             raise ValueError("对象转化需要原始记录，不能使用已聚合的人数交集")
         p=definition.params
         key,group=term(p,"conversion_object_field"),term(p,"conversion_group_field")
-        if not key or key==group:
+        month=term(p,"conversion_month_field")
+        if group and month:
+            raise ValueError("普通分组与月份分组只能选择一个")
+        if not key or key in (group,month):
             raise ValueError("对象键必须非空、与分组字段不同")
         types=(context or {}).get("data_profile",{}).get("field_types",{})
         d=[Dimension(key="object_key",field=key)]
-        if group:
-            d.append(Dimension(key="group",field=group))
+        if group or month:
+            d.append(Dimension(key="group",field=group or month,grain="month" if month else None))
         return AnalysisSpec(dimensions=d,measures=[
             Measure(key="records",op="count"),
             Measure(key="base_hits",op="count",where=[criterion(p,"base",types)]),
@@ -215,14 +219,16 @@ class ObjectConversion:
         return None
 
     def normalize(self,definition,response,context):
-        return object_conversion(response,bool(definition.params.get("conversion_group_field")))
+        params=definition.params
+        monthly=bool(params.get("conversion_month_field"))
+        return object_conversion(response,bool(params.get("conversion_group_field")) or monthly,monthly=monthly)
 
 
-def object_conversion(data,grouped):
+def object_conversion(data,grouped,*,monthly=False):
     base=dict(scopeSeries=True,labels=CONVERSION_LABELS,
               scope="同一个对象可在不同记录命中两条件，不要求先后。分组内分别求交，全体跨组重新去重求交。")
     if not complete(data):
-        return dict(base,rows=[],status="incomplete",reason="来源不完整，不计算对象交集")
+        return dict(base,rows=[],groupRows=[],status="incomplete",reason="来源不完整，不计算对象交集")
     global_set=(set(),set())
     groups={}
     missing=defaultdict(int)
@@ -248,5 +254,23 @@ def object_conversion(data,grouped):
 
     whole=row("全部","全体",*global_set,sum(missing.values()))
     rows=[whole] + [row(name,"组内",left,right,missing[key]) for key,(name,left,right) in sorted(groups.items())] if grouped else [whole]
-    return dict(base,rows=rows,status="ok",baseObjects=whole["base"],convertedObjects=whole["converted"],
+    groups_rows=rows[1:]
+    if monthly:
+        from datetime import date
+        by_month={date.fromisoformat(str(r["group"])[:7]+"-01"):r for r in groups_rows if r["group"]}
+        if by_month:
+            low,high=min(by_month),max(by_month)
+            start,end=low.year*12+low.month-1,high.year*12+high.month-1
+            if end-start>=120:
+                return dict(base,rows=rows,groupRows=[],status="incomplete",reason="跨度超过 120 个月，请缩小区间")
+            groups_rows=[]
+            for idx in range(start,end+1):
+                month=date(idx//12,idx%12+1,1)
+                hit=by_month.get(month)
+                label=month.isoformat()[:7]
+                groups_rows.append({**hit,"group":label} if hit else dict(group=label,scopeType="组内",base=None,
+                                    converted=None,pct=None,only_conversion=None,excluded=None,state="缺少当月记录"))
+        else:
+            groups_rows=[]
+    return dict(base,rows=rows,groupRows=groups_rows,status="ok",baseObjects=whole["base"],convertedObjects=whole["converted"],
                 rate=whole["pct"],onlyConversion=whole["only_conversion"],excluded=whole["excluded"])
