@@ -362,8 +362,10 @@ export function ProfilePlanReview({
           <Alert type="success" showIcon title={`已创建 ${created}`}
             description="当前方案的未保存草稿和待审提案都还在原处。要看新方案请点「打开方案」。" />
         ) : (
-          <Alert type="info" showIcon title="AI 只提方案，不会自己创建"
-            description="手改后可以让 AI 继续补充。新增项需你审阅，原有内容会保留。点「确认创建」才会写入新方案。" />
+          <details className="inline-explanation">
+            <summary>确认创建后才会写入新方案</summary>
+            AI 只提供建议。手动修改后仍可让 AI 补充，新增项需你审阅，原有内容会保留。
+          </details>
         )}
         {eligible && metrics.length > 0 && (
           <div role="status" className="plan-validation">

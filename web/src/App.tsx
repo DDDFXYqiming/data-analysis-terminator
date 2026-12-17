@@ -1077,10 +1077,14 @@ function App() {
     }
   };
 
-  const applyTemplateMode = (next: boolean) => switchTemplateMode(next, () => {
+  const applyTemplateMode = (next: boolean, index?: number) => switchTemplateMode(next, () => {
     setEditing(null);
     setOutputSettingsSignal(0);
-    if (next && layout.expanded && rightPane !== "chat") onRightTabChange("chat");
+    if (next && index !== undefined && activeSec) {
+      setReference("auto");
+      selectBlock(activeSec.section.id, index);
+      onRightTabChange("inspector");
+    } else if (next && layout.expanded && rightPane !== "chat") onRightTabChange("chat");
     else if (!layout.expanded && rightPane !== "inspector-empty") closePanel();
     setImmersive(false);
     setManual(next);
@@ -1695,6 +1699,11 @@ function App() {
                       label={String(block.config?.title || metricDefs[block.metric]?.title || "")}
                       className={"block-card" + (isSel ? " selected" : "")}
                       onClick={() => focusBlock(idx)}
+                      onDoubleClick={manual ? undefined : event => {
+                        if (editingBusy || loading || (designing && designChat.busy)) return;
+                        if (event.target instanceof Element && event.target.closest("button,a,input,select,textarea,summary,[role=button],[contenteditable=true]")) return;
+                        applyTemplateMode(true, idx);
+                      }}
                     >
                       {/* #87：元信息一行灰字（类型 · 来源），标题独占下方 block-subtitle */}
                       {manual && <div className="block-tag">
@@ -2125,7 +2134,7 @@ function App() {
         后端 job 本来就返回 progress / logs，这里把它们显示出来，
         而不是只给用户一个转圈。失败时把 error 和过程日志一起摊开。
       */}
-      <Modal
+      {!artifactOpen && <Modal
         title={
           runError ? "报告任务状态异常" : runJob?.status === "error"
             ? "报告生成失败"
@@ -2254,19 +2263,20 @@ function App() {
             </div>
           </>
         )}
-      </Modal>
+      </Modal>}
 
-      <Modal
+      {artifactOpen && <Modal
         title="产物预览"
-        open={artifactOpen}
+        open
         onCancel={closeArtifact}
         footer={null}
-        width={960}
+        width="100%"
+        className="artifact-screen"
         destroyOnHidden
       >
         <ArtifactPreview key={JSON.stringify([profile, artifactJobId, artifactFile])} profile={profile} jobId={artifactJobId} filename={artifactFile}
           onHistory={() => { closeArtifact(); setHistoryOpen(true); }} />
-      </Modal>
+      </Modal>}
 
       <Modal
         title="历史报告"

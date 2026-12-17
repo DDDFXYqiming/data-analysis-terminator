@@ -357,12 +357,11 @@ function ImportForm({
 
   return (
     <div className="history-import">
-      <Alert
-        type="info"
-        showIcon
-        message="导入的是磁盘上已有的产物目录"
-        description={`从服务端 import/ 里已有的目录中选一个。只复制 markdown、html、docx 和 ledger 子目录，保留原件。${roots.length ? `允许的导入目录：${roots.join("、")}` : ""}`}
-      />
+      <details className="inline-explanation">
+        <summary>可导入哪些目录？</summary>
+        从服务端 import/ 选择已有报告目录。只复制 markdown、html、docx 和 ledger 子目录，保留原件。
+        {!!roots.length && <div>允许的导入目录：{roots.join("、")}</div>}
+      </details>
       {!manual && (
         <label className="history-import-row">
           <span>选择报告目录</span>
