@@ -1,3 +1,4 @@
+import AppearanceSettings from "./AppearanceSettings";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Button, Input, InputNumber, Select, Spin, Switch, message } from "antd";
 import { fetchSettings, humanError, saveSettings, testConnection, type ConnectionTestResult } from "../api";
@@ -208,17 +209,16 @@ export default function SettingsForm({modelOnly = false}: {modelOnly?: boolean})
 
   if (error) {
     return (
-      <Alert
-        type="error"
-        showIcon
-        message="无法读取配置"
-        description={error}
-        action={
-          <Button size="small" onClick={load}>
-            重试
-          </Button>
-        }
-      />
+      <>
+        {!modelOnly && <AppearanceSettings />}
+        <Alert
+          type="error"
+          showIcon
+          message="无法读取配置"
+          description={error}
+          action={<Button size="small" onClick={load}>重试</Button>}
+        />
+      </>
     );
   }
 
@@ -329,7 +329,8 @@ export default function SettingsForm({modelOnly = false}: {modelOnly?: boolean})
 
   return (
     <div className="settings-form">
-      <div className="settings-hint">更改后点击保存。已配置的密钥留空保持不变。</div>
+      {!modelOnly && <AppearanceSettings />}
+      <div className="settings-hint">以下配置需点击保存。已配置的密钥留空保持不变。</div>
       {groups.map((g) => {
         const basic = g.fields.filter((k) => !FIELD_META[k]?.advanced);
         return (

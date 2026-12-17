@@ -1,24 +1,43 @@
 export const palette = {
   canvas: "#ffffff",
-  surface: "#f8fafc",
-  surfaceSunken: "#f3f3f4",
-  mist: "#f1f2f9",
-  ink: "#000000",
-  inkSecondary: "#0d162f",
-  inkTertiary: "#626879",
-  inkMuted: "#555b68",
-  inkDeep: "#1a192b",
-  hairline: "#e6e7ea",
-  hairlineSoft: "#eef0f3",
-  controlEdge: "#7a8192",
-  primary: "#565780",
-  primaryDeep: "#494b71",
-  selection: "#edeef6",
+  surface: "#f4f9fd",
+  surfaceSunken: "#ebf3f9",
+  mist: "#ecf7ff",
+  ink: "#1c3446",
+  inkSecondary: "#294557",
+  inkTertiary: "#506879",
+  inkMuted: "#425f73",
+  inkDeep: "#152f42",
+  hairline: "#dfeaf1",
+  hairlineSoft: "#ebf2f7",
+  controlEdge: "#638196",
+  primary: "#265e82",
+  primaryDeep: "#204f70",
+  selection: "#dceffc",
+  glow: "#b7ddf6",
+  skyLine: "#72afd6",
   teal: "#286858",
   warn: "#815319",
   danger: "#9a4040",
   dangerDeep: "#a03030",
 } as const;
+
+export const skins = {
+  sky: palette,
+  mist: {
+    ...palette, surface: "#f5f8fb", surfaceSunken: "#edf2f6", selection: "#e4eef5",
+    primary: "#355b74", primaryDeep: "#2c4e65", glow: "#c7ddea", skyLine: "#88acc5",
+    hairline: "#e2e9ef", mist: "#eff5f9",
+  },
+  lake: {
+    ...palette, surface: "#f0f8ff", surfaceSunken: "#e4f2fb", selection: "#cee9fb",
+    primary: "#1c577c", primaryDeep: "#174866", glow: "#9dd2f6", skyLine: "#589ece",
+    hairline: "#dceaf4", mist: "#e9f6ff",
+  },
+} as const;
+
+export type Skin = keyof typeof skins;
+export type Palette = (typeof skins)[Skin];
 
 export const reportPalette = {
   primary: "#6056ff",
@@ -43,8 +62,11 @@ export function alpha(hex: string, a: number): string {
   return `rgba(${r}, ${g}, ${b}, ${a})`;
 }
 
-export function cssVars(): Record<string, string> {
+export function cssVars(skin: Skin = "sky"): Record<string, string> {
+  const palette = skins[skin];
   return {
+    "--sky-line": palette.skyLine,
+    "--sky-glow": palette.glow,
     "--canvas": palette.canvas,
     "--surface": palette.surface,
     "--surface-sunken": palette.surfaceSunken,

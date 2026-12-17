@@ -4,7 +4,7 @@
 }
 .app-shell :is(.pane-center,.outline-scroll,.catalog-page,.right-panel-body,.reports-home) {
   scrollbar-width: thin;
-  scrollbar-color: #c9cbd7 transparent;
+  scrollbar-color: color-mix(in srgb, var(--primary) 28%, transparent) transparent;
   scroll-padding-block: 16px 76px;
 }
 .app-shell .app-header {
@@ -27,7 +27,7 @@
   background: color-mix(in srgb, #815319 8%, white);
   color: #815319;
 }
-.app-header .data-source-trigger[data-state="real"] > .anticon:first-child { color: #286858; }
+.app-header .data-source-trigger[data-state="real"] > .anticon:first-child { color: var(--primary); }
 .app-header .toolbar-btn.recent-result { padding-inline: 6px; font-variant-numeric: tabular-nums; }
 .app-body[data-sample-page] .report-sheet .block-sample {
   border-color: transparent;
@@ -129,7 +129,7 @@
 .reply-details { font-size: 12px; line-height: 1.75; overflow-wrap: anywhere; }
 .reply-details[open] span { display: block; }
 .app-shell .reports-home, .app-shell .catalog-page {
-  background: radial-gradient(ellipse 600px 280px at 92% 0%, #f1f2f9, transparent), var(--surface);
+  background: radial-gradient(ellipse 600px 280px at 92% 0%, var(--mist), transparent), var(--surface);
   scrollbar-gutter: stable;
 }
 .app-shell .reports-home .app-header { background-color: var(--canvas); }
@@ -190,15 +190,6 @@
   font: 500 13px var(--font-ui);
 }
 .reading-tools button:is(:hover,:focus-visible) { background: var(--primary-soft); }
-@supports (backdrop-filter: blur(12px)) {
-  @media (update: fast) and (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
-    .app-shell :is(.zoom-dock,.reading-tools) {
-      background: rgb(255 255 255 / 88%);
-      backdrop-filter: blur(12px);
-      border-color: var(--tool-edge);
-    }
-  }
-}
 @media (prefers-reduced-transparency: reduce), (forced-colors: active), (update: slow) {
   .app-shell :is(.zoom-dock,.reading-tools) { background: Canvas; color: CanvasText; opacity: 1; backdrop-filter: none; }
 }
@@ -261,9 +252,9 @@
   border-color: #f2dfbd;
 }
 .app-shell .data-source-trigger[data-state="real"] {
-  color: #286858;
-  background: #eef8f4;
-  border-color: #d9ebe5;
+  color: var(--primary);
+  background: var(--surface);
+  border-color: var(--tool-edge);
 }
 .app-shell .data-source-trigger:is([data-state="mock"],[data-state="loading"]) {
   color: var(--primary-deep);
@@ -384,18 +375,18 @@
 .table-presets select { font:inherit; color:var(--ink); background:var(--surface); border:1px solid var(--hairline); border-radius:6px; padding:5px; }
 .block-table tr.table-summary td { border-top:1px solid var(--tool-edge); background:var(--surface-sunken); font-weight:600; }
 
-.header-editor { margin: 10px 0; padding: 10px; border-radius: 8px; background: #f7f8fb; font-size: 12px; }
+.header-editor { margin: 10px 0; padding: 10px; border-radius: 8px; background: var(--surface); font-size: 12px; }
 .header-editor summary { cursor: pointer; font-weight: 500; }
 .header-editor > div, .header-editor > label { display: flex; gap: 4px; align-items: center; margin-top: 7px; }
 .header-editor > div > span:first-child { width: 24%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .header-editor input { flex: 1; min-width: 0; }
 .header-editor strong { flex: 1; overflow-wrap: anywhere; }
-.header-editor select { margin-left: auto; padding: 3px; border: 1px solid #dfe2ec; border-radius: 5px; }
-.block-table th[scope=colgroup] { text-align: center; border-bottom: 1px solid #dce0ef; }
+.header-editor select { margin-left: auto; padding: 3px; border: 1px solid var(--hairline); border-radius: 5px; }
+.block-table th[scope=colgroup] { text-align: center; border-bottom: 1px solid var(--hairline); }
 
-.detail-link { background: none; color: #5146ce; border: 0; cursor: pointer; padding: 3px 6px; }
+.detail-link { background: none; color: var(--primary); border: 0; cursor: pointer; padding: 3px 6px; }
 .detail-link:hover { text-decoration: underline; }
-.table-detail { background: #f7f8fc; padding: 12px 16px; text-align: left; border-left: 2px solid #a39bef; }
+.table-detail { background: var(--surface); padding: 12px 16px; text-align: left; border-left: 2px solid var(--sky-line); }
 .table-detail > div { display: flex; justify-content: space-between; align-items: center; }
 .table-detail table { width: 100%; margin: 8px 0; border-collapse: collapse; table-layout: fixed; }
 .table-detail table :is(th,td) { overflow-wrap: anywhere; text-align: left; white-space: normal; }

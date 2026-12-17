@@ -37,7 +37,7 @@ body {
 }
 
 ::selection {
-  background: #d9dcf0;
+  background: var(--selection);
   color: var(--ink-deep);
 }
 
@@ -460,16 +460,6 @@ textarea,
   background: var(--canvas, #ffffff);
   box-shadow: 0 4px 16px rgb(13 22 47 / 8%);
   opacity: 1;
-}
-
-@supports ((backdrop-filter: blur(12px)) or (-webkit-backdrop-filter: blur(12px))) {
-  @media (update: fast) and (prefers-reduced-transparency: no-preference) {
-    .zoom-dock {
-      background: rgb(255 255 255 / 92%);
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
-    }
-  }
 }
 
 @media (forced-colors: active), print {
@@ -988,7 +978,7 @@ textarea,
   padding: 28px 24px;
   border: 1px solid var(--hairline, #e4e7f0);
   border-radius: 12px;
-  background: color-mix(in srgb, var(--surface, #fff) 92%, var(--primary, #635bff) 8%);
+  background: color-mix(in srgb, var(--surface, #fff) 92%, var(--primary, #265e82) 8%);
   text-align: center;
 }
 
@@ -999,7 +989,7 @@ textarea,
 }
 
 .chart-unavailable-reason {
-  color: var(--primary, #635bff);
+  color: var(--primary, #265e82);
   font-size: 13px;
 }
 
@@ -3037,17 +3027,6 @@ textarea,
   font-weight: 500;
   letter-spacing: -0.4px;
   color: var(--ink);
-}
-
-.ant-tooltip-inner {
-  background: var(--ink-deep);
-  border-radius: 4.8px;
-  font-size: 11.5px;
-  padding: 5px 9px;
-}
-
-.ant-tooltip-arrow::before {
-  background: var(--ink-deep);
 }
 
 .ant-switch.ant-switch-checked {
@@ -5136,14 +5115,14 @@ textarea,
   flex-wrap: wrap;
   margin: 0 0 14px;
   padding: 10px 14px;
-  border: 1px solid #c7d2fe;
+  border: 1px solid var(--sky-line);
   border-radius: 6px;
-  background: #eef2ff;
+  background: var(--mist);
 }
 
 .plan-banner b {
   font-size: 13px;
-  color: #312e81;
+  color: var(--primary-deep);
 }
 
 .plan-banner-meta {
@@ -5732,7 +5711,7 @@ textarea,
 }
 .operation-proposal {
   padding: 9px 12px;
-  background: var(--bg-soft, #f2f5fc);
+  background: var(--bg-soft, var(--surface));
   color: var(--ink, #202b44);
   font-size: 13px;
   line-height: 1.6;

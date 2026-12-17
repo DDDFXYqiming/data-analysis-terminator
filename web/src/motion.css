@@ -104,8 +104,7 @@
   }
 
   .zoom-dock {
-    opacity: .82;
-    transition: opacity 250ms var(--ease), border-color 150ms var(--ease);
+    transition: box-shadow 250ms var(--ease), border-color 150ms var(--ease);
   }
 
   .zoom-dock:is(:hover, :focus-within, :active) {

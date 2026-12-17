@@ -1,3 +1,6 @@
+import { floatingTooltip } from "../floatingTooltip";
+import { useAppearance } from "../appearance";
+import { skins } from "../palette";
 import { useEffect,useState } from "react";
 import { Alert,Button,Input,Select,Space,Spin } from "antd";
 import ReactECharts from "echarts-for-react";
@@ -36,12 +39,13 @@ export default function ReadingTrend({draft,close}:{draft:Draft;close:()=>void})
   const points=review?.points||[];
   const table=review?.sources.find(s=>s.kind==="table"&&s.index===plan.table);
   const image=review?.config?.image == null ? undefined : draft.blocks[review.config.image];
+  const { skin } = useAppearance();
   const chartOption={
-    animation:false,tooltip:{trigger:"axis",renderMode:"richText"},grid:{left:65,right:22,top:18,bottom:44},
+    animation:false,tooltip:floatingTooltip({trigger:"axis"}),grid:{left:65,right:22,top:18,bottom:44},
     xAxis:{type:"category",data:points.map(p=>p.month)},
     yAxis:{type:"value",name:review?.config?.unit??"",scale:true},
     series:[{name:review?.config?.title||"可核对数值",type:"line",connectNulls:false,data:points.map(p=>p.value==null?null:Number(p.value)),
-      itemStyle:{color:"#565780"},symbolSize:7}],
+      itemStyle:{color:skins[skin].primary},symbolSize:7}],
   };
   return <section className="reading-fragments" aria-label="历史趋势核对">
     <Space wrap>

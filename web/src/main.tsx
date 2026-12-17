@@ -4,12 +4,14 @@ import { ConfigProvider, type ConfigProviderProps } from "antd";
 import zhCN from "antd/locale/zh_CN";
 import App from "./App";
 import ErrorBoundary from "./components/ErrorBoundary";
-import { palette, cssVars } from "./palette";
+import { skins, cssVars, type Palette } from "./palette";
+import { useAppearance } from "./appearance";
 import { installFocusModality } from "./focusModality";
 import "./index.css";
 import "./canvasMode.css";
 import "./motion.css";
 import "./workspace.css";
+import "./appearance.css";
 
 import "@fontsource/sora/400.css";
 import "@fontsource/sora/500.css";
@@ -17,12 +19,9 @@ import "@fontsource/inter/400.css";
 import "@fontsource/inter/500.css";
 import "@fontsource/inter/600.css";
 
-for (const [name, value] of Object.entries(cssVars())) {
-  document.documentElement.style.setProperty(name, value);
-}
 installFocusModality();
 
-const provider: ConfigProviderProps = {
+const themeFor = (palette: Palette): ConfigProviderProps => ({
   locale: zhCN,
   wave: { disabled: true },
   theme: {
@@ -97,22 +96,34 @@ const provider: ConfigProviderProps = {
         headerBg: palette.surface,
         headerColor: palette.inkSecondary,
         borderColor: palette.hairlineSoft,
-        rowHoverBg: "#FCFCFD",
+        rowHoverBg: palette.surface,
         rowSelectedBg: palette.selection,
         rowSelectedHoverBg: palette.selection,
       },
     },
   },
-};
+});
 
-ConfigProvider.config({ holderRender: children => <ConfigProvider {...provider}>{children}</ConfigProvider> });
+function Workbench({ children }: React.PropsWithChildren) {
+  const { skin, frost } = useAppearance();
+  const provider = React.useMemo(() => themeFor(skins[skin]), [skin]);
+  React.useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.dataset.skin = skin;
+    root.dataset.frost = frost ? "on" : "off";
+    for (const [name, value] of Object.entries(cssVars(skin))) root.style.setProperty(name, value);
+  }, [skin, frost]);
+  return <ConfigProvider {...provider}>{children}</ConfigProvider>;
+}
+
+ConfigProvider.config({ holderRender: children => <Workbench>{children}</Workbench> });
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <ConfigProvider {...provider}>
+    <Workbench>
       <ErrorBoundary level="page">
         <App />
       </ErrorBoundary>
-    </ConfigProvider>
+    </Workbench>
   </React.StrictMode>,
 );
