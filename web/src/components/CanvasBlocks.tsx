@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { memo, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Button, Dropdown } from "antd";
 import { ArrowDownOutlined, ArrowUpOutlined, CopyOutlined, DeleteOutlined, MoreOutlined, ReloadOutlined } from "@ant-design/icons";
 import { blockId } from "../selection";
@@ -34,7 +34,11 @@ export function CanvasBlocks({ blocks, selectedIndex, metricDefs, blockLoading, 
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const events = useRef(actions);
   useLayoutEffect(() => { events.current = actions; });
-  const ids = useMemo(() => blocks.map(blockId), [blocks]);
+  const [ids, setIds] = useState(() => blocks.map(blockId));
+  if (ids.length !== blocks.length || blocks.some((block, i) => blockId(block) !== ids[i])) {
+    setIds(blocks.map(blockId));
+    return null;
+  }
   return (
     <TableEditing.Provider value={display.manual}>
       <SortableList disabled={!display.manual} ids={ids} onMove={actions.moveBlockTo} onArrange={actions.groupBlocks}>
