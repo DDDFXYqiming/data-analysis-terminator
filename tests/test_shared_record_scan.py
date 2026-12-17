@@ -112,7 +112,7 @@ def test_process_reuses_slot_after_cancel_and_reloads_profile(tmp_path):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
 
-    from terminator.analysis.preview_worker import PreviewWorker
+    from terminator.analysis.preview_worker import PreviewWorker, _ready
     from terminator.api.metric_check import check_profile
     from terminator.config.settings import Settings
 
@@ -147,6 +147,7 @@ def test_process_reuses_slot_after_cancel_and_reloads_profile(tmp_path):
         assert worker.prepare({"metrics": config}, ids)
         settings = Settings(_env_file=None)
         process_pool = worker._pool
+        assert process_pool.submit(_ready).result(timeout=45)
         with ThreadPoolExecutor(max_workers=2) as pool:
             first = pool.submit(worker.analyze, str(profile), settings, snapshot, cancel)
             assert first_at_metric.wait(8)
