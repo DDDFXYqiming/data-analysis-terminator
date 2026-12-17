@@ -17,6 +17,8 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from terminator.report_delivery_review import DeliveryCheck, apply_patches, carry_rate_links, measured_subject, review_items, stamp
+from terminator.api.report_evidence_routes import evidence_routes, evidence_input, save_snapshot
+from terminator.report_evidence import add_report_notes, add_ledger_notes, report_notes
 
 log=logging.getLogger(__name__)
 
@@ -60,7 +62,7 @@ def _safe_filenames(parts):
                 raise ValueError('交付文件名含不支持的日期变量')
 
 
-def delivery_router(directory, connect, context):
+def delivery_router(directory, connect, context, evidence_history):
     """Use the archive router's sole database, draft revision and source facts."""
     from terminator.config.profile import read_profile
     from terminator.data import dataset
@@ -204,6 +206,11 @@ def delivery_router(directory, connect, context):
             _safe_filenames(patched)
             subject=measured_subject(parts,snapshot,month,prior,comparable,facts)
             checkpoint()
+            with closing(connect()) as history_db:
+                historical=evidence_history(history_db,key) if subject.comparable else {}
+            order_evidence=evidence_input(initial,historical,subject=subject,checkpoint=checkpoint)
+            lines=report_notes(order_evidence)
+            add_report_notes(patched,lines)
             for unresolved in review_items(patched,subject):
                 if unresolved.kind=='required' and not (unresolved.disclosure and state.decisions.get(unresolved.id)=='disclose'):
                     raise ValueError('修订后仍有必要检查未通过')
@@ -244,6 +251,8 @@ def delivery_router(directory, connect, context):
                 from terminator.render.xlsx_ledger import _section_sheets
                 if (patched['render'].get('ledgers') or _section_sheets(patched['render'])) and not ledger:
                     raise ValueError('用户选定的台账未生成')
+                for workbook in ledger.values():
+                    add_ledger_notes(workbook,lines)
                 groups.append(('xlsx',ledger))
                 if not groups[0][1] or (load_report_spec(temp).docx_outputs and not dict(groups).get('docx')):
                     raise ValueError('选中的交付格式尚未全部生成')
@@ -261,6 +270,7 @@ def delivery_router(directory, connect, context):
                     raise PreviewCancelled('迟到的复查结果已作废')
                 if inputs(db,key)[2]!=basis:
                     raise ValueError('本期来源已变化，请重新检查')
+                save_snapshot(db,key,order_evidence)
                 db.execute("UPDATE archive_delivery_review SET status='checked',files=? WHERE draft=? AND job=?",
                            (json.dumps(files,ensure_ascii=False),key,job))
             log.info('Delivery verified draft=%s job=%s version=%d count=%d',key,job,snapshot.version,len(files))
@@ -327,4 +337,5 @@ def delivery_router(directory, connect, context):
             return FileResponse(path,filename=found['label'],content_disposition_type='inline' if inline and found['kind']=='html' else 'attachment',
                                 headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',
                                          **({'Content-Security-Policy':'sandbox allow-scripts'} if inline else {})})
+    router.include_router(evidence_routes(connect,inputs,evidence_history))
     return router

@@ -1,0 +1,22 @@
+.order-evidence-link {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  padding: 0 1px;
+  border-bottom: 1px dotted currentColor;
+  cursor: pointer;
+}
+.order-evidence-link:hover { color: var(--primary, #303c69); }
+.order-evidence-link:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.reading-evidence-choice { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.reading-evidence-choice .ant-select { min-width: 168px; }
+.reading-evidence-equation { font-size: 24px; font-variant-numeric: tabular-nums; letter-spacing: -.015em; }
+.reading-evidence-detail { display: grid; width: 100%; gap: 12px; justify-items: start; }
+.reading-evidence-detail .ant-table-wrapper { width: 100%; overflow-x: auto; }
+.reading-evidence-detail .ant-table-cell { min-width: 68px; }
+.reading-evidence-drawer :where(.ant-alert,.reading-evidence-equation) { margin: 0 0 12px; }
+
+.order-evidence-months { display: flex; flex-wrap: wrap; gap: 8px 14px; font-size: 12px; }
+
+.reading-evidence-root .ant-drawer-content-wrapper { max-width: 100vw; }

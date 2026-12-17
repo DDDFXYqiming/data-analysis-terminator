@@ -1836,7 +1836,34 @@ def review_router(
         comparable=scopes.get(previous,"")==scopes.get(current,"") and trial_fields_for(trial,previous)==trial_fields_for(trial,current)
         return profile_root/handoff["profile"],current,revision,inputs,prior,comparable,archive_facts(db,key,archive)
 
+    def order_evidence_history(db,key):
+        archive=archived_basis(db,key)
+        if not archive:
+            return {}
+        current=archive["next_month"]
+        record=db.execute("SELECT payload,inputs FROM review_trials WHERE draft=?",(key,)).fetchone()
+        if not record:
+            return {}
+        _,_,inputs=trial_context(db,key)
+        if json.loads(record["inputs"])!=inputs:
+            return {}
+        trial=json.loads(record["payload"])
+        if trial.get("decision")!="orders":
+            return {}
+        confirmed={r["month"]:r["created"]
+                   for r in db.execute("""SELECT p.month,r.created FROM period_reports p
+                                           JOIN reviews r ON p.report=r.id WHERE p.draft=?""",(key,))}
+        scopes={r["month"]:r["scope"].strip() for r in db.execute("SELECT month,scope FROM period_scopes WHERE draft=?",(key,))}
+        scope=scopes.get(current,"")
+        current_rules=trial_fields_for(trial,current)
+        return {
+            p["month"]:{**p,"retained_at":confirmed[p["month"]]}
+            for p in trial.get("periods",[])
+            if p["month"]<current and p["month"] in confirmed and p.get("orders") and not p.get("issues")
+            and scopes.get(p["month"],"")==scope and trial_fields_for(trial,p["month"])==current_rules
+        }
+
     from terminator.api.report_delivery_routes import delivery_router
-    router.include_router(delivery_router(directory,connect,delivery_context))
+    router.include_router(delivery_router(directory,connect,delivery_context,order_evidence_history))
     router.include_router(recognition_router(connect,state,suggestion_context))
     return router

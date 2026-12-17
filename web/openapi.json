@@ -5644,6 +5644,175 @@
           }
         }
       }
+    },
+    "/api/report-reviews/{key}/order-evidence": {
+      "get": {
+        "summary": "Read",
+        "operationId": "read_api_report_reviews__key__order_evidence_get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "basis",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$",
+              "title": "Basis"
+            }
+          },
+          {
+            "name": "month",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:[0-9]{4}-(?:0[1-9]|1[0-2]))?$",
+              "default": "",
+              "title": "Month"
+            }
+          },
+          {
+            "name": "store",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:[0-9a-f]{32})?$",
+              "default": "",
+              "title": "Store"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvidenceView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/report-reviews/{key}/order-evidence/chat-reference": {
+      "post": {
+        "summary": "Chat Reference",
+        "operationId": "chat_reference_api_report_reviews__key__order_evidence_chat_reference_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvidenceChatReference"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvidenceChatToken"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/report-reviews/{key}/order-evidence/details": {
+      "post": {
+        "summary": "Details",
+        "operationId": "details_api_report_reviews__key__order_evidence_details_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DetailInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -13576,6 +13745,379 @@
           "basis"
         ],
         "title": "DeliveryRequest"
+      },
+      "EvidenceChoice": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "store": {
+            "type": "string",
+            "title": "Store"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          }
+        },
+        "type": "object",
+        "required": [
+          "month",
+          "store",
+          "label"
+        ],
+        "title": "EvidenceChoice"
+      },
+      "EvidencePoint": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "store": {
+            "type": "string",
+            "title": "Store",
+            "default": ""
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "current",
+              "archive"
+            ],
+            "title": "Source"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "retained_at": {
+            "type": "string",
+            "title": "Retained At",
+            "default": ""
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          },
+          "cancelled": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled"
+          },
+          "valid": {
+            "type": "integer",
+            "title": "Valid"
+          },
+          "complaints": {
+            "type": "integer",
+            "title": "Complaints"
+          },
+          "duplicate_rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duplicate Rows"
+          },
+          "source_rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Rows"
+          },
+          "excluded_rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excluded Rows"
+          }
+        },
+        "type": "object",
+        "required": [
+          "month",
+          "label",
+          "source",
+          "version",
+          "total",
+          "cancelled",
+          "valid",
+          "complaints"
+        ],
+        "title": "EvidencePoint"
+      },
+      "EvidenceView": {
+        "properties": {
+          "basis": {
+            "type": "string",
+            "title": "Basis"
+          },
+          "profile": {
+            "type": "string",
+            "title": "Profile"
+          },
+          "current_month": {
+            "type": "string",
+            "title": "Current Month"
+          },
+          "dataset_version": {
+            "type": "integer",
+            "title": "Dataset Version"
+          },
+          "choices": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenceChoice"
+            },
+            "type": "array",
+            "title": "Choices"
+          },
+          "point": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvidencePoint"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rate": {
+            "type": "string",
+            "title": "Rate",
+            "default": ""
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "no_valid_orders",
+              "no_retained_evidence"
+            ],
+            "title": "Status"
+          },
+          "details": {
+            "type": "string",
+            "enum": [
+              "available",
+              "not_authorized",
+              "historical_unavailable"
+            ],
+            "title": "Details"
+          }
+        },
+        "type": "object",
+        "required": [
+          "basis",
+          "profile",
+          "current_month",
+          "dataset_version",
+          "choices",
+          "status",
+          "details"
+        ],
+        "title": "EvidenceView"
+      },
+      "DetailInput": {
+        "properties": {
+          "basis": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Basis"
+          },
+          "month": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])$",
+            "title": "Month"
+          },
+          "store": {
+            "type": "string",
+            "pattern": "^(?:[0-9a-f]{32})?$",
+            "title": "Store",
+            "default": ""
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "complaints",
+              "valid",
+              "cancelled",
+              "all"
+            ],
+            "title": "Scope",
+            "default": "complaints"
+          },
+          "page": {
+            "type": "integer",
+            "maximum": 12500.0,
+            "minimum": 1.0,
+            "title": "Page",
+            "default": 1
+          },
+          "search": {
+            "type": "string",
+            "maxLength": 80,
+            "title": "Search",
+            "default": ""
+          },
+          "verify_only": {
+            "type": "boolean",
+            "title": "Verify Only",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "basis",
+          "month"
+        ],
+        "title": "DetailInput"
+      },
+      "DetailRow": {
+        "properties": {
+          "order": {
+            "type": "string",
+            "title": "Order"
+          },
+          "day": {
+            "type": "string",
+            "title": "Day"
+          },
+          "store": {
+            "type": "string",
+            "title": "Store"
+          },
+          "cancelled": {
+            "type": "boolean",
+            "title": "Cancelled"
+          },
+          "complaint": {
+            "type": "boolean",
+            "title": "Complaint"
+          }
+        },
+        "type": "object",
+        "required": [
+          "order",
+          "day",
+          "store",
+          "cancelled",
+          "complaint"
+        ],
+        "title": "DetailRow"
+      },
+      "DetailView": {
+        "properties": {
+          "basis": {
+            "type": "string",
+            "title": "Basis"
+          },
+          "page": {
+            "type": "integer",
+            "title": "Page"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/DetailRow"
+            },
+            "type": "array",
+            "title": "Rows"
+          }
+        },
+        "type": "object",
+        "required": [
+          "basis",
+          "page"
+        ],
+        "title": "DetailView"
+      },
+      "EvidenceChatReference": {
+        "properties": {
+          "basis": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Basis"
+          },
+          "month": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])$",
+            "title": "Month"
+          },
+          "store": {
+            "type": "string",
+            "pattern": "^(?:[0-9a-f]{32})?$",
+            "title": "Store",
+            "default": ""
+          },
+          "conversation": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Conversation"
+          }
+        },
+        "type": "object",
+        "required": [
+          "basis",
+          "month",
+          "conversation"
+        ],
+        "title": "EvidenceChatReference"
+      },
+      "EvidenceChatToken": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "title": "Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "title": "EvidenceChatToken"
       }
     }
   }

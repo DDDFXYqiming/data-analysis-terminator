@@ -1,0 +1,215 @@
+import {createContext, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode} from "react";
+import {Alert, Button, Descriptions, Drawer, Input, Pagination, Select, Space, Spin, Table} from "antd";
+import "./ReadingOrderEvidence.css";
+
+export type OrderAnchor = {
+  label?: string; month?: string; storeLabel?: string; store?: string;
+  expected?: {field: "rate"|"valid"|"complaints"; value: number};
+};
+export type EvidenceFocus = {draft:string; basis:string; month:string; store:string; label:string};
+export type EvidenceSession = {draft:string; profile:string; datasetVersion:number};
+export const OrderEvidence = createContext<((target:OrderAnchor, source:HTMLElement)=>void)|null>(null);
+type Choice={month:string;store:string;label:string};
+type Point=Choice & {source:"current"|"archive";version:string;retained_at:string;total:number|null;cancelled:number|null;
+  valid:number;complaints:number;duplicate_rows:number|null;source_rows:number|null;excluded_rows:number|null};
+type View={basis:string;profile:string;current_month:string;dataset_version:number;choices:Choice[];point:Point|null;rate:string;
+  status:"ready"|"no_valid_orders"|"no_retained_evidence";details:"available"|"not_authorized"|"historical_unavailable"};
+const scopes=[
+  {value:"complaints",label:"投诉订单"}, {value:"valid",label:"有效订单"},
+  {value:"cancelled",label:"取消订单"}, {value:"all",label:"全部订单"},
+];
+type DetailRow={order:string;day:string;store:string;cancelled:boolean;complaint:boolean};
+type DetailView={basis:string;page:number;total:number;rows:DetailRow[]};
+const number=(value:number)=>value.toLocaleString("en-US");
+const endpoint=(draft:string,suffix="")=>"/api/report-reviews/"+encodeURIComponent(draft)+"/order-evidence"+suffix;
+class RequestError extends Error {constructor(public status:number,message:string){super(message);}}
+async function evidenceFetch<T>(url:string, signal:AbortSignal, body?:unknown):Promise<T>{
+  const response=await fetch(url,{
+    signal, cache:"no-store",
+    ...(body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}),
+  });
+  if(!response.ok){
+    const error=await response.json().catch(()=>null);
+    throw new RequestError(response.status, typeof error?.detail==="string"?error.detail:"暂时读取不到依据，请重试");
+  }
+  return await response.json() as T;
+}
+
+export async function orderEvidenceToken(focus:EvidenceFocus,conversation:string,signal:AbortSignal){
+  const {basis,month,store}=focus;
+  const result=await evidenceFetch<{token:string}>(endpoint(focus.draft,"/chat-reference"),signal,
+    {basis,month,store,conversation});
+  return result.token;
+}
+
+export function OrderEvidenceLink({target,children}: {target:OrderAnchor;children:ReactNode}){
+  const open=useContext(OrderEvidence);
+  return open ? <button type="button" className="order-evidence-link" title="核对这个数字"
+    aria-label={[target.label,typeof children==="string"?children:"","查看数字依据"].filter(Boolean).join(" ")}
+    onClick={(e:MouseEvent<HTMLButtonElement>)=>{e.stopPropagation();open(target,e.currentTarget);}}>{children}</button> : <>{children}</>;
+}
+
+function OrderDetails({draft,view,point,back}:{draft:string;view:View;point:Point;back:()=>void}){
+  const [scope,setScope]=useState("complaints");
+  const [filter,setFilter]=useState("");
+  const [search,setSearch]=useState("");
+  const [page,setPage]=useState(1);
+  const [result,setResult]=useState<DetailView>();
+  const [error,setError]=useState("");
+  const [retry,setRetry]=useState(0);
+  const [locked,setLocked]=useState(false);
+  useEffect(()=>{
+    if(locked)return;
+    const controller=new AbortController();
+    let checking=false;
+    const key={basis:view.basis,month:point.month,store:point.store};
+    function fail(value:unknown, duringRecheck=false){
+      if(controller.signal.aborted)return;
+      setResult(undefined);
+      if(duringRecheck || value instanceof RequestError && [403,409,410].includes(value.status)){
+        setLocked(true);
+        controller.abort();
+        setFilter("");setSearch("");setPage(1);
+      }
+      setError(value instanceof Error?value.message:"订单明细暂时无法读取");
+    }
+    setResult(undefined);
+    setError("");
+    function preload(){
+      void evidenceFetch<DetailView>(endpoint(draft,"/details"),controller.signal,{...key,scope,page,search})
+        .then(value=>{if(!controller.signal.aborted && !document.hidden && value.basis===view.basis)setResult(value);})
+        .catch(fail);
+    }
+    preload();
+    const revalidate=()=>{
+      if(document.hidden || checking || controller.signal.aborted)return;
+      checking=true;
+      void evidenceFetch(endpoint(draft,"/details"),controller.signal,{...key,verify_only:true})
+        .catch(value=>fail(value,true)).finally(()=>{checking=false;});
+    };
+    const interval=window.setInterval(revalidate,1500);
+    const visibility=()=>{
+      if(document.hidden){controller.abort();setResult(undefined);return;}
+      setRetry(n=>n+1);
+    };
+    document.addEventListener("visibilitychange",visibility);
+    window.addEventListener("focus",revalidate);
+    return ()=>{controller.abort();window.clearInterval(interval);document.removeEventListener("visibilitychange",visibility);
+      window.removeEventListener("focus",revalidate);};
+  },[draft,view.basis,point.month,point.store,scope,page,search,retry,locked]);
+  const reset=()=>{setFilter("");setSearch("");setPage(1);setResult(undefined);};
+  return <section aria-label="订单明细" className="reading-evidence-detail">
+    <Button onClick={back}>返回数字依据</Button>
+    <h3>{point.month} · {point.label} · 订单明细</h3>
+    {error&&<Alert type="warning" showIcon message={error} action={!locked?<Button onClick={()=>setRetry(n=>n+1)}>重试</Button>:undefined}/>}
+    {!locked&&<>
+      <Space wrap>
+        <Select aria-label="订单范围" value={scope} options={scopes}
+          onChange={next=>{setResult(undefined);setScope(next);setPage(1);}}/>
+        <Input.Search aria-label="搜索订单号或门店" placeholder="订单号或门店" maxLength={80} value={filter}
+          onChange={e=>setFilter(e.target.value)} onSearch={value=>{setResult(undefined);setPage(1);setSearch(value);setRetry(n=>n+1);}}/>
+        {(filter||search)&&<Button onClick={()=>{reset();setRetry(n=>n+1);}}>清除搜索</Button>}
+      </Space>
+      {result ? <>
+        <p role="status">共 {number(result.total)} 笔 · 第 {result.page} 页</p>
+        <Table<DetailRow> rowKey="order" size="small" pagination={false} dataSource={result.rows}
+          locale={{emptyText:search?"找不到匹配的订单":"当前范围无订单"}}
+          columns={[
+            {title:"订单号",dataIndex:"order"},{title:"下单日期",dataIndex:"day"},{title:"门店",dataIndex:"store"},
+            {title:"口径",render:(_,order)=>order.cancelled?"已取消，不计入有效订单":order.complaint?"有效 · 投诉":"有效 · 未投诉"},
+          ]}/>
+        {result.total>20&&<Pagination size="small" current={page} total={result.total} pageSize={20} showSizeChanger={false}
+          onChange={n=>{setResult(undefined);setPage(n);}}/>}
+      </> : !error&&<Spin size="small" aria-label="正在读取订单明细"/>}
+    </>}
+  </section>;
+}
+
+export default function ReadingOrderEvidence({session,target,close,ask}:{
+  session:EvidenceSession;target:OrderAnchor;close:()=>void;ask?:(focus:EvidenceFocus)=>void;
+}){
+  const [view,setView]=useState<View>();
+  const [choice,setChoice]=useState<Choice>();
+  const [navigation,setNavigation]=useState<Pick<View,"current_month"|"choices">>();
+  const [error,setError]=useState("");
+  const [retry,setRetry]=useState(0);
+  const [details,setDetails]=useState(false);
+  const backFromDetail=useRef<HTMLButtonElement|null>(null);
+  const generation=useRef(0);
+  const {draft,profile,datasetVersion}=session;
+  useEffect(()=>{
+    const run=++generation.current;
+    const controller=new AbortController();
+    setView(undefined);setError("");
+    const get=async()=>{
+      const delivery=await evidenceFetch<{basis:string;profile:string}>(
+        "/api/report-reviews/"+encodeURIComponent(draft)+"/delivery-check",controller.signal);
+      if(delivery.profile!==profile)throw new Error("这份依据不属于当前报告");
+      const baseline=endpoint(draft)+"?basis="+encodeURIComponent(delivery.basis);
+      const initial=await evidenceFetch<View>(baseline,controller.signal);
+      if(initial.profile!==profile || initial.dataset_version!==datasetVersion)
+        throw new Error("画布与依据使用的数据版本不同，请重新取数再核对");
+      if(run===generation.current&&!controller.signal.aborted)
+        setNavigation({current_month:initial.current_month,choices:initial.choices});
+      const fromTable=target.storeLabel && initial.choices.find(x=>x.month===initial.current_month&&x.label===target.storeLabel);
+      if(target.storeLabel&&!fromTable&&!choice)throw new Error("没有这家门店的已核依据，不用全区数字代替");
+      const selected=choice || fromTable || {month:target.month || initial.current_month,store:target.store || "",label:target.label || "全区"};
+      const value=selected.month===initial.current_month && !selected.store ? initial
+        : await evidenceFetch<View>(baseline+"&"+new URLSearchParams({month:selected.month,store:selected.store}),controller.signal);
+      if(value.profile!==profile || value.basis!==delivery.basis)throw new Error("报告引用已变，请重新核对");
+      if(!choice&&target.expected&&value.point){
+        const {field,value:shown}=target.expected;
+        const actual=field==="rate"?Number(value.rate):value.point[field];
+        if(!Number.isFinite(shown)||shown!==actual)throw new Error("选中的数字与该范围的真实依据不一致，未自动替换");
+      }
+      if(run===generation.current&&!controller.signal.aborted)setView(value);
+    };
+    void get().catch(value=>{if(run===generation.current&&!controller.signal.aborted) {
+      if(value instanceof RequestError&&[403,409].includes(value.status))setNavigation(undefined);
+      setError(value instanceof Error?value.message:"暂时读取不到数字依据");
+    }});
+    return ()=>controller.abort();
+  },[draft,profile,datasetVersion,target,choice,retry]);
+  const point=view?.point;
+  const select=(value:Choice)=>{
+    ++generation.current;
+    setView(undefined);setError("");setDetails(false);setChoice(value);
+  };
+  return <Drawer open title="数字依据" placement="right" size={476} className="reading-evidence-drawer"
+    rootClassName="reading-evidence-root" keyboard onClose={close}>
+    {error&&<Alert type="warning" showIcon message={error} action={<Button onClick={()=>setRetry(n=>n+1)}>重试</Button>}/>}
+    {!view&&!error&&<Spin size="small" aria-label="正在读取数字依据"/>}
+    {navigation&&!details&&<div className="reading-evidence-choice">
+      <Select aria-label="核对期次与门店" value={choice ? choice.month+"/"+choice.store : point?point.month+"/"+point.store:undefined}
+        options={navigation.choices.map(c=>({value:c.month+"/"+c.store,label:c.month+" · "+c.label}))}
+        onChange={value=>{const next=navigation.choices.find(c=>value===c.month+"/"+c.store);if(next)select(next);}}/>
+      {((choice||point)?.month!==navigation.current_month||(choice||point)?.store)&&<Button
+        onClick={()=>select({month:navigation.current_month,store:"",label:"全区"})}>回到本期全区</Button>}
+    </div>}
+    {view&&point&&details ? <OrderDetails key={point.month+point.store} draft={draft} view={view} point={point} back={()=>{
+      setDetails(false);setRetry(n=>n+1);requestAnimationFrame(()=>backFromDetail.current?.focus());
+    }}/> : view&&<>
+      {!point ? <Alert message="这期未留存可验证的依据，不使用本期数字补齐" type="info" showIcon/> : <>
+        <h3>{point.month} · {point.label}</h3>
+        {point.valid ? <p className="reading-evidence-equation">{number(point.complaints)} ÷ {number(point.valid)} = <strong>{view.rate}%</strong></p>
+          : <p role="status">无有效订单，投诉率不适用</p>}
+        <Descriptions column={1} size="small" items={[
+          {key:"source",label:"来源",children:point.source==="current"?"本期已确认本地台账":"归档时已确认的汇总"},
+          {key:"version",label:"版本",children:point.source==="current"?"第 "+point.version+" 版":"未记录独立数据版本"},
+          ...(point.retained_at?[{key:"saved",label:point.source==="archive"?"原件登记":"数据留存",children:point.retained_at.slice(0,10)}]:[]),
+          ...(point.total===null?[]:[{key:"raw",label:"原始订单",children:number(point.total)+" 笔"}]),
+          ...(point.cancelled===null?[]:[{key:"cancel",label:"排除取消",children:number(point.cancelled)+" 笔"}]),
+          ...(point.source_rows===null?[]:[{key:"rows",label:"归档原始记录",children:number(point.source_rows)+" 行"}]),
+          ...(point.excluded_rows===null?[]:[{key:"excluded",label:"归档排除取消",children:number(point.excluded_rows)+" 行"}]),
+          ...(point.duplicate_rows?[{key:"duplicate",label:"重复记录合并",children:number(point.duplicate_rows)+" 行"}]:[]),
+        ]}/>
+        <p>按订单号去重，重复投诉只计一次；取消订单不进入分子或分母。</p>
+        <Space wrap>
+          {view.details==="available"?<Button ref={backFromDetail} onClick={()=>setDetails(true)}>查看订单明细</Button>
+            : <span role="status">{view.details==="historical_unavailable"?"历史明细不可用；如需查单，请恢复对应版台账":"无权查看订单；可联系数据负责人"}</span>}
+          {ask&&point.valid>0&&<Button onClick={()=>ask({draft,basis:view.basis,month:point.month,store:point.store,label:point.month+" · "+point.label})}>在 AI 对话中追问</Button>}
+        </Space>
+      </>}
+    </>}
+  </Drawer>;
+}

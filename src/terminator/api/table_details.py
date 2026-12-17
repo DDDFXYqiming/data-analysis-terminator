@@ -42,12 +42,22 @@ class Selection:
     expires: float
 
 
+def read_table_policy(path, metric):
+    if path.resolve() != path:
+        return None
+    policy = path.parent.parent / "data" / "table_access.json"
+    try:
+        grant = json.loads(policy.read_text(encoding="utf8"))[path.name][metric]
+        return grant if isinstance(grant, dict) else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def permission(path, cfg, metric):
     try:
-        if path.resolve() != path:
+        grant = read_table_policy(path, metric)
+        if grant is None:
             return None
-        policy = path.parent.parent / "data" / "table_access.json"
-        grant = json.loads(policy.read_text(encoding="utf8"))[path.name][metric]
         source = cfg["data"]
         if grant["dataset"] != source["dataset_id"] or not grant["fields"] or not isinstance(grant["fields"], dict):
             return None
