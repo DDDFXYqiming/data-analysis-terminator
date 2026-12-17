@@ -24,6 +24,7 @@ from terminator.api.report_recognition import recognition_router, recognition_ta
 from terminator.report_fragments import FragmentPlan, FragmentReview, candidates, project
 from terminator.report_history import archive_continuation, archive_month, read_manifest
 from terminator.report_materials import EvidenceTable, inspect_material, months
+from terminator.report_period_facts import PeriodFacts, fact_lines, period_values, read_fact_attachment
 from terminator.report_profile_handoff import (
     HandoffCreated,
     HandoffRequest,
@@ -201,6 +202,7 @@ class ReportReview(ReadingSummary):
     revision: int = 0
     decisions: dict[int, SavedDecision] = {}
     scopes: dict[str, str] = {}
+    period_facts: dict[str, PeriodFacts] = {}
 
 
 def source_months(name, blocks):
@@ -251,6 +253,9 @@ def review_router(
             applied INTEGER NOT NULL, PRIMARY KEY (draft,month,seq))""")
         recognition_table(db)
         trial_run_table(db)
+        db.execute("""CREATE TABLE IF NOT EXISTS review_period_facts (
+            draft TEXT NOT NULL, month TEXT NOT NULL, name TEXT NOT NULL, digest TEXT NOT NULL,
+            facts TEXT NOT NULL, PRIMARY KEY(draft,month))""")
         return db
 
     def archived_basis(db, key):
@@ -268,7 +273,7 @@ def review_router(
             (key,),
         )
 
-    def fingerprint(db, key, month):
+    def fingerprint(db, key, month, *, include_facts=True):
         if not month:
             return ""
         report = db.execute(
@@ -285,7 +290,23 @@ def review_router(
             scope["scope"] if scope else "",
             *[m["digest"] for m in evidence],
         ]
+        if include_facts:
+            additional = db.execute("SELECT digest FROM review_period_facts WHERE draft=? AND month=?",(key,month)).fetchone()
+            if additional:
+                value.append({"period_facts":additional["digest"]})
         return hashlib.sha256(json.dumps(value).encode()).hexdigest()
+
+    def archive_facts(db,key,archive):
+        if not archive:
+            return {}
+        result={}
+        for month in (archive["month"],archive["next_month"]):
+            original=db.execute("""SELECT r.blocks FROM period_reports p JOIN reviews r ON r.id=p.report
+                                   WHERE p.draft=? AND p.month=?""",(key,month)).fetchone()
+            actual=db.execute("SELECT name,facts FROM review_period_facts WHERE draft=? AND month=?",(key,month)).fetchone()
+            attachment={"name":actual["name"],"values":json.loads(actual["facts"])} if actual else None
+            result[month]=period_values(json.loads(original["blocks"]) if original else [],attachment,month)
+        return result
 
     def effective(db, key, original, changes):
         decisions = {i: SavedDecision(status="confirmed") for i in original}
@@ -327,6 +348,7 @@ def review_router(
             return ReportReview(
                 id=key,
                 archive=archive,
+                period_facts=archive_facts(db,key,archive),
                 revision=revision,
                 decisions=decisions,
                 scopes={
@@ -516,6 +538,52 @@ def review_router(
                     (key, req.month, req.scope.strip()),
                 )
             bump(db, key)
+        return review(key)
+
+    def allowed_fact_month(db,key,month):
+        archive=archived_basis(db,key)
+        if not archive or month not in (archive["month"],archive["next_month"]):
+            raise HTTPException(422,"只能补充本续做草稿的归档期或本期口径")
+
+    @router.put("/{key}/period-facts/{month}")
+    def attach_period_facts(key: str, month: str, material: UploadFile, revision: int=Form(...)) -> ReportReview:
+        validate_month(month)
+        name = Path((material.filename or "").replace(chr(92), "/")).name
+        raw = material.file.read(256_001)
+        if not raw or len(raw)>256_000:
+            raise HTTPException(422,"口径表应为单期汇总且小于 256 KB")
+        try:
+            values = read_fact_attachment(name,raw,month)
+        except ValueError as exc:
+            raise HTTPException(422,str(exc)) from exc
+        except Exception as exc:
+            logger.info("Historical period facts could not be read type=%s",type(exc).__name__)
+            raise HTTPException(422,"无法读取口径表，请检查文件") from exc
+        digest=hashlib.sha256(raw).hexdigest()
+        with closing(connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            allowed_fact_month(db,key,month)
+            current,_=state(db,key)
+            check_revision(current,revision)
+            existing=db.execute("SELECT digest FROM review_period_facts WHERE draft=? AND month=?",(key,month)).fetchone()
+            if not existing or existing["digest"]!=digest:
+                db.execute("""INSERT INTO review_period_facts VALUES (?,?,?,?,?) ON CONFLICT(draft,month)
+                              DO UPDATE SET name=excluded.name,digest=excluded.digest,facts=excluded.facts""",
+                           (key,month,name,digest,json.dumps(values,ensure_ascii=False)))
+                bump(db,key)
+        logger.info("Historical period facts recorded draft=%s month=%s facts=%d",key,month,len(values))
+        return review(key)
+
+    @router.delete("/{key}/period-facts/{month}")
+    def detach_period_facts(key: str, month: str, revision: int) -> ReportReview:
+        validate_month(month)
+        with closing(connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            allowed_fact_month(db,key,month)
+            current,_=state(db,key)
+            check_revision(current,revision)
+            if db.execute("DELETE FROM review_period_facts WHERE draft=? AND month=?", (key,month)).rowcount:
+                bump(db,key)
         return review(key)
 
     @router.post("/{key}/materials")
@@ -929,6 +997,7 @@ def review_router(
                 period_candidates={m: field_candidates(set().union(*sets))
                                    for m, sets in period_table_columns(db,key).items()},
                 stale=bool(row and json.loads(row["inputs"]) != inputs),
+                period_facts=archive_facts(db,key,archived_basis(db,key)),
                 **saved,
             )
 
@@ -955,11 +1024,13 @@ def review_router(
             saved = db.execute("SELECT payload,inputs FROM review_trials WHERE draft=?", (key,)).fetchone()
             old = json.loads(saved["payload"]) if saved else {}
             old_inputs = json.loads(saved["inputs"]) if saved else {}
+            order_inputs = {month:fingerprint(db,key,month,include_facts=False) for month in inputs}
+            old_order_inputs = old.get("order_inputs",old_inputs)
             previous = {p["month"]:p for p in old.get("periods", [])} if old.get("reuse_version")==TRIAL_REUSE_VERSION else {}
             frozen = {}
             for month in inputs:
                 effective = {**base, **overrides.get(month,{})}
-                if month in previous and old_inputs.get(month)==inputs[month] and trial_fields_for(old,month)==effective:
+                if month in previous and old_order_inputs.get(month)==order_inputs[month] and trial_fields_for(old,month)==effective:
                     continue
                 original = db.execute(
                     """SELECT r.name,r.blocks FROM period_reports p JOIN reviews r ON r.id=p.report
@@ -1008,7 +1079,7 @@ def review_router(
         comparisons(results)
         payload = {
             "fields": base, "periods": [r.model_dump() for r in results], "decision": "pending",
-            "reuse_version": TRIAL_REUSE_VERSION, "reused_periods": reused,
+            "reuse_version": TRIAL_REUSE_VERSION, "reused_periods": reused, "order_inputs":order_inputs,
         }
         if overrides:
             payload["period_columns"] = overrides
@@ -1517,7 +1588,8 @@ def review_router(
                 plan = profile_plan(req, fields, blocks, confirmed, name, fragment_decisions, stores,
                                     source_month=archive["month"] if archive else None,
                                     judgments=judgments if req.include_judgments else None,
-                                    static_evidence=retained)
+                                    static_evidence=retained,
+                                    period_context=fact_lines(archive_facts(db,key,archive)))
                 parts = build_profile(plan, name)
                 heading_markers = static_heading_markers(plan["chapters"])
                 if heading_markers:

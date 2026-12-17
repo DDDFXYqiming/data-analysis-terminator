@@ -4982,6 +4982,119 @@
           }
         }
       }
+    },
+    "/api/report-reviews/{key}/period-facts/{month}": {
+      "put": {
+        "summary": "Attach Period Facts",
+        "operationId": "attach_period_facts_api_report_reviews__key__period_facts__month__put",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "month",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Month"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_attach_period_facts_api_report_reviews__key__period_facts__month__put"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Detach Period Facts",
+        "operationId": "detach_period_facts_api_report_reviews__key__period_facts__month__delete",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "month",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Month"
+            }
+          },
+          {
+            "name": "revision",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Revision"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -10155,6 +10268,14 @@
             "type": "object",
             "title": "Scopes",
             "default": {}
+          },
+          "period_facts": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PeriodFacts"
+            },
+            "type": "object",
+            "title": "Period Facts",
+            "default": {}
           }
         },
         "type": "object",
@@ -12158,6 +12279,14 @@
             "type": "boolean",
             "title": "Stale",
             "default": false
+          },
+          "period_facts": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PeriodFacts"
+            },
+            "type": "object",
+            "title": "Period Facts",
+            "default": {}
           }
         },
         "type": "object",
@@ -12320,6 +12449,83 @@
         },
         "type": "object",
         "title": "DraftTrialRun"
+      },
+      "Body_attach_period_facts_api_report_reviews__key__period_facts__month__put": {
+        "properties": {
+          "material": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "Material"
+          },
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          }
+        },
+        "type": "object",
+        "required": [
+          "material",
+          "revision"
+        ],
+        "title": "Body_attach_period_facts_api_report_reviews__key__period_facts__month__put"
+      },
+      "PeriodFact": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "recorded",
+              "missing",
+              "conflict"
+            ],
+            "title": "Status",
+            "default": "missing"
+          },
+          "value": {
+            "type": "string",
+            "title": "Value",
+            "default": ""
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "default": ""
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "archive",
+              "attachment",
+              ""
+            ],
+            "title": "Kind",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "PeriodFact"
+      },
+      "PeriodFacts": {
+        "properties": {
+          "response": {
+            "$ref": "#/components/schemas/PeriodFact"
+          },
+          "callback": {
+            "$ref": "#/components/schemas/PeriodFact"
+          },
+          "attachment": {
+            "type": "string",
+            "title": "Attachment",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "response",
+          "callback"
+        ],
+        "title": "PeriodFacts"
       }
     }
   }

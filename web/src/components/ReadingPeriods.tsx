@@ -18,8 +18,10 @@ export default function ReadingPeriods({draft, reports, busy, load}: {
   const [scope,setScope] = useState<Record<string,string>>({});
   const [destination,setDestination] = useState<Record<string,string>>({});
   const file = useRef<HTMLInputElement>(null);
+  const factsFile = useRef<HTMLInputElement>(null);
   const periods = [...new Set([...Object.keys(draft.periods), ...draft.evidence.map(e=>e.month)])].sort().reverse();
   const base = "/" + draft.id;
+  const factsAllowed = month === draft.archive?.month || month === draft.archive?.next_month;
   const reserved = draft.archive && (month === draft.archive.month ? report !== draft.id : report === draft.id);
   function pair() {
     const already = draft.periods[month];
@@ -43,6 +45,25 @@ export default function ReadingPeriods({draft, reports, busy, load}: {
         load(base+"/materials",{method:"POST",body:form});
       }}/>
     </Space>
+    {draft.archive&&<div className="reading-period-item">
+      <strong>另附期间口径</strong>
+      <p>一份表只放所选月份的一行汇总，列为“月份”“首次响应时限（分钟）”“回访满意度（%）”。没有回访材料可留空。此表不计入订单或台账。</p>
+      <Space wrap>
+        <Button disabled={busy||!factsAllowed} onClick={()=>factsFile.current?.click()}>添加或替换期间口径表</Button>
+        <input type="file" hidden ref={factsFile} aria-label="选择期间口径表" accept=".csv,.xlsx" onChange={e=>{
+          const f=e.target.files?.[0];e.target.value="";if(!f||!factsAllowed)return;
+          const form=new FormData();form.append("revision",String(draft.revision??0));form.append("material",f);
+          load(base+"/period-facts/"+month,{method:"PUT",body:form});
+        }}/>
+        {draft.period_facts?.[month]?.attachment&&<>
+          <span>{month} · {draft.period_facts[month].attachment}</span>
+          <Button danger disabled={busy} onClick={()=>{
+            if(window.confirm("移除口径表会让本期确认待复核；订单附件和原件不变。继续？"))
+              load(base+"/period-facts/"+month+"?revision="+(draft.revision??0),{method:"DELETE"});
+          }}>移除期间口径表</Button>
+        </>}
+      </Space>
+    </div>}
     {reserved && <p>归档原件只对应 {draft.archive?.month}，下期材料可直接导入，不必先配一份成稿。</p>}
     {periods.length===0 && <p>还没有期间。可先配对成稿，无需附表。</p>}
     {periods.map(m=>{
