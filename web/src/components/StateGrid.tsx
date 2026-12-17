@@ -19,7 +19,7 @@ export function StateGrid({block}: {block:Block}) {
             const span=model.high-model.low;
             const strength=c.state==="observed"?(span>0?9+24*((c.value!-model.low)/span):c.value===0?9:23):0;
             return <td className={"state-grid-"+c.state} key={i} title={c.title} data-state={c.state} data-date={isCal?c.sub:undefined}>
-              <span className="state-grid-tile" style={strength>0?{backgroundColor:"color-mix(in srgb, var(--brand, #4f46c8) "+strength+"%, transparent)"}:undefined}>
+              <span className="state-grid-tile" style={strength>0?{backgroundColor:"color-mix(in srgb, var(--primary) "+strength+"%, transparent)"}:undefined}>
                 {isCal&&c.sub&&<small>{c.sub}</small>}{c.label&&<strong>{c.label}</strong>}
                 {!isCal&&c.sub&&<small>{c.sub}</small>}
               </span>

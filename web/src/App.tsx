@@ -1924,7 +1924,13 @@ function App() {
             <Tooltip title="缩放到能看全整页（当前 100% 是像素保真）">
               <Button
                 size="small"
-                type={canvasZoom === "fit" ? "primary" : "text"}
+                type="text"
+                className="zoom-fit"
+                aria-pressed={canvasZoom === "fit"}
+                icon={<svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true" fill="none"
+                  stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M3 7V4h5m8 0h5v3m0 10v3h-5m-8 0H3v-3M3 12h18m-3-3 3 3-3 3M6 9l-3 3 3 3" />
+                </svg>}
                 onClick={() => setCanvasZoom("fit")}
               >
                 适宽

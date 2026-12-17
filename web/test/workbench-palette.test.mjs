@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { palette as p, reportPalette, cssVars } from "../src/palette.ts";
+import { skins, reportPalette, cssVars } from "../src/palette.ts";
 
 function linear(hex) {
   return hex.slice(1).match(/../g).map(pair => {
@@ -24,15 +24,15 @@ function chroma(hex) {
     0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s);
 }
 
-test("普通交互与页首底色的彩度和对比度", () => {
+for (const [name, p] of Object.entries(skins)) test(name + " 普通交互与页首底色的彩度和对比度", () => {
   const backgrounds = [p.canvas, p.surface, p.surfaceSunken, p.selection, p.mist];
   for (const bg of backgrounds) {
-    assert.ok(chroma(bg) <= 0.025, bg);
+    assert.ok(chroma(bg) <= (bg === p.selection ? 0.045 : 0.025), bg);
     for (const fg of [p.ink, p.inkSecondary, p.inkTertiary, p.inkMuted, p.primary, p.primaryDeep, p.inkDeep]) {
       assert.ok(chroma(fg) <= 0.10, fg);
       assert.ok(contrast(fg, bg) >= 4.5, fg + " / " + bg);
     }
-    for (const edge of [p.controlEdge, cssVars()["--focus"]]) {
+    for (const edge of [p.controlEdge, cssVars(name)["--focus"]]) {
       assert.ok(contrast(edge, bg) >= 3, edge + " / " + bg);
     }
   }
@@ -43,10 +43,10 @@ test("普通交互与页首底色的彩度和对比度", () => {
 
 test("工作台换色不改变原有报告图表的默认色", () => {
   const vars = cssVars();
-  assert.equal(vars["--primary"], "#565780");
-  assert.equal(vars["--primary-deep"], "#494b71");
-  assert.equal(vars["--selection"], "#edeef6");
-  assert.equal(vars["--mist"], "#f1f2f9");
+  assert.equal(vars["--primary"], "#265e82");
+  assert.equal(vars["--primary-deep"], "#204f70");
+  assert.equal(vars["--selection"], "#dceffc");
+  assert.equal(vars["--mist"], "#ecf7ff");
   assert.equal(vars["--report-primary"], "#6056ff");
   assert.equal(vars["--report-primary-deep"], "#3b32f9");
   assert.equal(reportPalette.inkTertiary, "#868a97");

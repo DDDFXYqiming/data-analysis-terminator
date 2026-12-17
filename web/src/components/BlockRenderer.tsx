@@ -1,3 +1,4 @@
+import { floatingTooltip } from "../floatingTooltip";
 import { aggregateCoverage } from "../aggregateCoverage";
 import { rowChildrenOf, rowRatios } from "../blockRows";
 import { Fragment, memo, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
@@ -36,7 +37,7 @@ function DataChart({ option, block, onClick }: {
   return (
     <ReactEChartsCore
       key={JSON.stringify([block.metric, shape, series, option.yAxis?.length])}
-      echarts={echarts} option={{ ...option, ...motion }} onEvents={onClick ? { click: onClick } : undefined}
+      echarts={echarts} option={{ ...option, ...motion, tooltip: floatingTooltip(option.tooltip) }} onEvents={onClick ? { click: onClick } : undefined}
       style={{ height: "100%", width: "100%" }} opts={{ renderer: "svg" }}
     />
   );
@@ -934,8 +935,6 @@ function ChartBlock({
         tooltip: {
           trigger: "axis",
           textStyle: { fontSize: 12, fontFamily: "Inter" },
-          backgroundColor: palette.inkDeep,
-          borderWidth: 0,
           valueFormatter: formatValue,
         },
         xAxis: {
