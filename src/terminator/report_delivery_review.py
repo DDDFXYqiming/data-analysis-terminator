@@ -286,11 +286,7 @@ def apply_patches(parts, checks, accepted):
     return parts
 
 
-def measured_subject(parts, snap, month, prior, comparable, facts):
-    """A frozen DuckDB snapshot, not preview/cache/examples, supplies current evidence."""
-    from contextlib import closing
-    from terminator.analysis.portable.duckdb import projected_batches
-    from terminator.analysis.portable.query import primary_query
+def order_definition(parts, month):
     from terminator.report_profile_handoff import LIVE_METRIC, RATE_METRIC, ORDER_MODULE, RATE_MODULE
 
     data=parts['data']
@@ -310,6 +306,19 @@ def measured_subject(parts, snap, month, prior, comparable, facts):
     flagged=base.get('conversion_value')
     if not isinstance(rejected,str) or not isinstance(flagged,str) or not rejected or not flagged:
         raise ValueError('正式报告缺少有效订单/投诉标记')
+    return rejected, flagged
+
+
+def measured_subject(parts, snap, month, prior, comparable, facts):
+    """A frozen DuckDB snapshot, not preview/cache/examples, supplies current evidence."""
+    from contextlib import closing
+    from terminator.analysis.portable.duckdb import projected_batches
+    from terminator.analysis.portable.query import primary_query
+    from terminator.report_profile_handoff import LIVE_METRIC, RATE_METRIC
+
+    rejected, flagged = order_definition(parts, month)
+    data = parts['data']
+    base = next(m for m in parts['metrics']['metrics'] if m['id'] == LIVE_METRIC)
     counts=set()
     complaints=set()
     shops={}

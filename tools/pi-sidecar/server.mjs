@@ -8,7 +8,7 @@ import { sealShortEdit } from "./short-edit.mjs";
 import { designPrompt } from "./plan-extension.mjs";
 import { totalText } from "./structure-query.mjs";
 import { API_BASE } from "./dat-api.mjs";
-import { buildContextBlock, localRule, replyGuide } from "./turn-context.mjs";
+import { buildContextBlock, evidenceMessageKey, localRule, replyGuide } from "./turn-context.mjs";
 import { activeSession, discard, getOrCreate, expireSessions, sessionStatus } from "./sessions.mjs";
 
 function endpointUnreachable(message) {
@@ -159,7 +159,8 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (res.destroyed) return;
-    const mode = body.context?.planMode ? "design" : body.profile ? "edit" : "chat";
+    const orderEvidence = Boolean(body.context?.orderEvidence);
+    const mode = orderEvidence ? "order_evidence" : body.context?.planMode ? "design" : body.profile ? "edit" : "chat";
     console.info("[pi-sidecar] turn request=%s turn=%s phase=start mode=%s requested_model=%s thinking=%s",
       requestId, turnId, mode, logToken(body.model, "missing"), logToken(body.thinkingLevel, "default"));
     if (busy.has(conversationId)) {
@@ -175,6 +176,7 @@ const server = http.createServer(async (req, res) => {
     let unsubscribe;
     let completed = false;
     let explicitlyStopped = false;
+    let evidenceStart = null;
     const toolsUsed = [];
     const toolSteps = [];
     const controller = new AbortController();
@@ -212,9 +214,10 @@ const server = http.createServer(async (req, res) => {
         requestId, turnId, logToken(entry.modelKey), logToken(entry.thinkingLevel), entry.restarted ? "true" : "false");
       const policy = turnPolicy(body, stream);
       const { plan, designing } = policy;
-      const tools = compactOnly ? [] : policy.tools;
-      entry.draftRef.permits = compactOnly ? () => false : policy.permits;
-      if (body.context?.trialSummary) entry.draftRef.sensitiveTurnSeen = true;
+      const readOnly = compactOnly || orderEvidence;
+      const tools = readOnly ? [] : policy.tools;
+      entry.draftRef.permits = readOnly ? () => false : policy.permits;
+      if (body.context?.trialSummary || orderEvidence) entry.draftRef.sensitiveTurnSeen = true;
       entry.session.setActiveToolsByName(tools);
       const active = entry.session.getActiveToolNames();
       if (active.length !== tools.length || tools.some(name => !active.includes(name))) {
@@ -405,7 +408,7 @@ const server = http.createServer(async (req, res) => {
           if (signal.aborted) throw error;
           const reason = String(error?.message || "");
           if (reason === "sensitive") {
-            content = "本次会话用过临时试跑数据，为避免将其写进摘要，没有压缩。";
+            content = "本次会话引用过临时试跑数据或数字依据，为避免写进摘要，没有压缩。";
           } else if (/Nothing to compact|Already compacted/i.test(reason)) {
             content = "当前没有可压缩的早期内容，原对话未改动。";
           } else {
@@ -422,6 +425,7 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
+      if (orderEvidence) evidenceStart = entry.session.messages.filter(message=>message.role!=="system").length;
       await Promise.race([entry.session.prompt(text, { expandPromptTemplates: false }), stopped]);
       signal.throwIfAborted();
       if (!writable()) return;
@@ -514,8 +518,15 @@ const server = http.createServer(async (req, res) => {
         entry.draftRef.decisions.clear();
         entry.draftRef.permits = null;
         entry.draftOpRef.emit = null;
-        if (completed) entry.lastUsed = Date.now();
-        else {
+        if (completed) {
+          if (evidenceStart !== null) {
+            const transient = entry.draftRef.evidenceMessages ??= new Set();
+            for (const message of entry.session.messages.filter(m=>m.role!=="system").slice(evidenceStart)) {
+              transient.add(evidenceMessageKey(message));
+            }
+          }
+          entry.lastUsed = Date.now();
+        } else {
           await Promise.race([
             discard(entry, true),
             new Promise((resolve) => setTimeout(resolve, ABORT_SETTLE_MS)),

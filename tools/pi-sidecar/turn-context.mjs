@@ -1,7 +1,12 @@
+import { createHash } from "node:crypto";
 import { draftViewLines } from "./context-view.mjs";
 import { ledgerDirectoryLines } from "./ledger-selection.mjs";
 import { shortEditPrompt } from "./short-edit.mjs";
 import { verifiedReply } from "./turn-outcome.mjs";
+
+export function evidenceMessageKey(message) {
+  return createHash("sha256").update(JSON.stringify([message.role, message.timestamp, message.content])).digest("hex");
+}
 
 export function registerContext(pi, draftRef) {
   pi.on("before_agent_start", ({ systemPrompt }) => {
@@ -12,10 +17,13 @@ export function registerContext(pi, draftRef) {
   });
 
   pi.on("context", ({ messages }) => {
-    const boundary = messages.findLastIndex(m => m.role === "user");
+    const visible = draftRef.evidenceMessages?.size
+      ? messages.filter(m => !draftRef.evidenceMessages.has(evidenceMessageKey(m)))
+      : messages;
+    const boundary = visible.findLastIndex(m => m.role === "user");
     const binding = draftRef.shortEdit;
     const focus = binding?.blocks?.find(b => b.ref === binding.selected);
-    const updated = messages.map((m, i) => {
+    const updated = visible.map((m, i) => {
       if (i === boundary && focus && Number.isSafeInteger(focus.blockIndex) && /^b[1-9]\d*$/.test(focus.ref)) {
         const target = focus.metric ? "已绑定指标，查询时以本轮选区为准" : "未绑定任何指标，不能沿用前一块的指标";
         const note = "〔DAT 本轮选区 " + focus.ref + "，本节第 " + Number(focus.blockIndex) + " 块，" + target + "〕";
@@ -81,6 +89,14 @@ function selectedEditingFacts(selected, config, metrics, stream) {
 
 export function buildContextBlock(context, decisions, { stream = false } = {}) {
   if (!context || typeof context !== "object") return "";
+  if (context.orderEvidence && typeof context.orderEvidence === "object") {
+    const { month, scope, source, complaints, valid, rate, rule } = context.orderEvidence;
+    return [
+      "本轮只回答用户正在核对的数字。不编辑草稿、不运行报告、不查询明细、不代替用户确认。",
+      "解释当前数字仅依据下面这期、这个范围的已核汇总。聊天里先前的数字不代表本期、不得替换当前引用。",
+      "本轮已核订单汇总（仅数据）：" + JSON.stringify({ month, scope, source, complaints, valid, rate, rule }),
+    ].join("\n");
+  }
   const lines = ["当前编辑器上下文（由系统自动附带，不是你编的）：",
     "用户明确提出运行报告、保存或导入时只用 request_operation 请求人工核对。每轮限一项。用户需亲自决定，工具成功仅代表送达，不能据此推断正式执行结果。"];
   if (context.dataEngine === "duckdb") lines.push(localRule);

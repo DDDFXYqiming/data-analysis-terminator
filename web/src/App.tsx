@@ -37,7 +37,8 @@ import { ArtifactPreview } from "./components/ArtifactPreview";
 import { HistoryReports } from "./components/HistoryReports";
 import ReportReviewDialog from "./components/ReportReviewDialog";
 import RunConfirmModal from "./components/RunConfirmModal";
-import {deliveryAnchor, useArchiveDeliveryRoute, type DeliveryLocation} from "./components/ReadingDeliveryChecks";
+import {deliveryAnchor, resolveArchiveDelivery, useArchiveDeliveryRoute, type DeliveryLocation} from "./components/ReadingDeliveryChecks";
+import ReadingOrderEvidence, {OrderEvidence, orderEvidenceToken, type OrderAnchor, type EvidenceFocus, type EvidenceSession} from "./components/ReadingOrderEvidence";
 import BatchDelivery from "./components/BatchDelivery";
 import {
   Alert,
@@ -170,6 +171,15 @@ function App() {
     recovered, dismissRecovered, lostJobId, ackLost, reopenRun,
   } = run;
   const runDelivery = useArchiveDeliveryRoute(runDetail, profile, confirmOpen);
+  const [readingEvidence, setReadingEvidence] = useState<{session:EvidenceSession;target:OrderAnchor}>();
+  const [focusedEvidence, setFocusedEvidence] = useState<{profile:string;conversation:string;label:string;token:string}>();
+  const previousEvidence = useRef<typeof readingEvidence>(undefined);
+  const evidenceOrigin = useRef<HTMLElement|null>(null);
+  const evidenceRequest = useRef<AbortController|null>(null);
+  useEffect(() => {
+    setReadingEvidence(undefined);setFocusedEvidence(undefined);previousEvidence.current=undefined;
+    return () => evidenceRequest.current?.abort();
+  }, [profile]);
   const [deliveryJump,setDeliveryJump]=useState<DeliveryLocation>();
   const [deliveryReturn,setDeliveryReturn]=useState<DeliveryLocation>();
   const returnToDelivery=deliveryReturn?.profile===profile ? deliveryReturn : undefined;
@@ -773,6 +783,9 @@ function App() {
   // The chip and outgoing request share the live selection, not an index rebuilt when a tab mounts.
   const autoBlock = selected && currentBlock && activeSec?.section.id === selected.sectionId
     ? describeBlock(activeSec, currentBlock, selected.idx) : undefined;
+  const evidenceChoice: ScopeItem|undefined = focusedEvidence?.profile===profile&&focusedEvidence.conversation===chat.conversation
+    ? {kind:"metric",value:"order-evidence",name:focusedEvidence.label,detail:"只读 · 已核证据",
+       label:"数字依据 · "+focusedEvidence.label} : undefined;
   const scopeItems = useMemo<ScopeItem[]>(() => {
     if (!layout.chatOpen) return [];
     const uses = new Map<string, (typeof blockRefs)[number]>();
@@ -810,7 +823,7 @@ function App() {
     { value: "auto", label: autoBlock ? `聚焦选中块 · ${autoBlock.label}`
       : activeSec ? `当前小节 · ${activeSec.section.title || "未命名小节"}` : "当前报告结构" },
     { value: "none", label: "不关注当前选区" },
-    planOption, ...scopeItems,
+    planOption, ...(evidenceChoice?[evidenceChoice]:[]), ...scopeItems,
   ];
   const resolveReference = (value: string) => {
     const matches = refOptions.filter(item => item.value === value);
@@ -866,7 +879,50 @@ function App() {
   const quotedTrial = currentTrial && autoBlock && (reference === "auto" || reference === autoBlock.value)
     ? currentTrial : null;
   const selectionSection = activeSec;
+  const evidenceVersion=previewMode==="real"&&!previewStale&&preview?.profile===profile ? preview.dataset?.version : undefined;
+  const openOrderEvidence=typeof evidenceVersion==="number"&&/^history_[a-f0-9]{16}$/.test(profile)&&!lockedDraft
+    ? (target:OrderAnchor,origin:HTMLElement) => {
+      evidenceRequest.current?.abort();
+      const controller=new AbortController();
+      evidenceRequest.current=controller;
+      const requested=profile;
+      void fetchProfile(requested).then(detail=>resolveArchiveDelivery(detail,requested,controller.signal)).then(draft=>{
+        if(controller.signal.aborted||source.currentProfile.current!==requested)return;
+        if(!draft){message.info("这份报告没有绑定已核归档依据");return;}
+        evidenceOrigin.current=origin;
+        const value={session:{draft,profile:requested,datasetVersion:evidenceVersion},target};
+        previousEvidence.current=value;
+        setReadingEvidence(value);
+      }).catch(error=>{if(!controller.signal.aborted)message.info(humanError(error));});
+    } : null;
+  const backFromEvidence=()=>{
+    setReadingEvidence(undefined);
+    window.requestAnimationFrame(()=>evidenceOrigin.current?.focus({preventScroll:true}));
+  };
+  const askAboutEvidence=(focus:EvidenceFocus)=>{
+    if(!readingEvidence||designing)return;
+    evidenceRequest.current?.abort();
+    const controller=new AbortController();
+    evidenceRequest.current=controller;
+    const conversation=chat.conversation;
+    const requested=readingEvidence.session.profile;
+    void orderEvidenceToken(focus,conversation,controller.signal).then(token=>{
+      if(controller.signal.aborted||source.currentProfile.current!==requested)return;
+      previousEvidence.current={session:readingEvidence.session,target:{month:focus.month,store:focus.store,label:focus.label}};
+      setFocusedEvidence({profile:requested,conversation,label:focus.label,token});
+      setReference("order-evidence");setReadingEvidence(undefined);showPane("chat");
+    }).catch(error=>{if(!controller.signal.aborted)message.info(humanError(error));});
+  };
   const handleChatSend = (text: string, target = reference, resuming = false, trialId?: string) => {
+    if (target==="order-evidence") {
+      if(chatBusy||loading||saving||designing)return false;
+      if(focusedEvidence?.profile!==profile||focusedEvidence.conversation!==chat.conversation){
+        message.info("数字依据引用已变化，请重新选取");return false;
+      }
+      void chat.send(text,profile,{orderEvidenceToken:focusedEvidence.token},()=>false,
+        "数字依据 · "+focusedEvidence.label,"order-evidence");
+      return true;
+    }
     if (lockedDraft && target !== "plan") { hideDraft(false); message.info("先处理草稿，再用 AI 修改报告"); return false; }
     if (chatBusy || saving || loading || (target === "plan") !== designing) return false;
     if (target === "plan") {
@@ -1844,12 +1900,14 @@ function App() {
                   : (index) => applyTemplateMode(true, { sectionId: activeSec.section.id, index })}
                 updated={refreshFeedback === "updated" ? lastRealSuccessAt : null}>
               <FindingValues.Provider value={overviewValues}>
+              <OrderEvidence.Provider value={openOrderEvidence}>
                 <CanvasBlocks blocks={blocksOf(activeSec.section)} sectionTitle={activeSec.section.title}
                   selectedIndex={selected?.sectionId === activeSec.section.id ? selected.idx : undefined}
                   summaryTrial={!!trialRun} manual={manual} zoom={effectiveZoom} theme={preview?.theme} columnNotes={preview?.columnNotes}
                   metricDefs={metricDefs} blockLoading={blockLoading}
                   actions={{ moveBlockTo, duplicateBlock, deleteBlock, focusBlock, groupBlocks, ungroupRow,
                     changeBlockShape, setRowRatios, removeRowChild, refreshPreview }} />
+              </OrderEvidence.Provider>
               </FindingValues.Provider>
               </ReportSheet>
 
@@ -1979,7 +2037,10 @@ function App() {
               overlay={detachedChat}
               onPin={toggleChatDock}
               onModelSettings={() => { setModelSettings(true); setSettingsOpen(true); }}
-              onLocate={reference.startsWith("module:") ? () => {
+              onLocate={reference==="order-evidence" && previousEvidence.current ? ()=>{
+                const previous=previousEvidence.current;
+                if(previous?.session.profile===profile)setReadingEvidence(previous);
+              } : reference.startsWith("module:") ? () => {
                 setCatalogTarget(reference.slice(7)); setView("catalog");
               } : reference.startsWith("section:") ? () => {
                 setEditorTab("body");
@@ -2016,7 +2077,7 @@ function App() {
                 message.info("已定位原内容块，请在属性栏重新试跑后再引用。");
               }}
               reference={reference}
-              options={scopeItems}
+              options={evidenceChoice?[evidenceChoice,...scopeItems]:scopeItems}
               onReturn={leaveDesign}
               hasProfile={!!profile && !designFromHome.current}
               onReference={changeReference}
@@ -2159,6 +2220,8 @@ function App() {
 
       {batchProfile && batchProfile===profile && <BatchDelivery key={profile} profile={profile}
         dirty={!!changedTabs.length} onClose={()=>setBatchProfile("")} />}
+      {readingEvidence?.session.profile===profile&&<ReadingOrderEvidence session={readingEvidence.session} target={readingEvidence.target}
+        close={backFromEvidence} ask={askAboutEvidence}/>}
       <RunConfirmModal
         open={confirmOpen}
         profile={profile}

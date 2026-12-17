@@ -1,4 +1,7 @@
 import { createContext, useContext } from "react";
+import { OrderEvidence, OrderEvidenceLink, type OrderAnchor } from "./ReadingOrderEvidence";
+const ORDER_COUNT = "history_order_conversion", ORDER_RATE = "history_complaint_pct";
+const ORDER_STORES = "history_store_complaints", ORDER_TREND = "archive_rollforward_series";
 import { findingItems } from "../findings";
 import { METRIC_OPTIONAL_TYPES } from "./blockChoices";
 import { matrixRows } from "../matrixRows";
@@ -503,7 +506,15 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
                 const label = fmt(raw, typeof c.format === "string" ? c.format : undefined);
                 const mark = tableMark(raw, marks[ci]);
                 const shown = mark?.plus && !label.startsWith("+") ? `+${label}` : label;
-                const content = mark ? <>{shown}<span className={`data-mark is-${mark.tone}`}>{mark.text}</span></> : shown;
+                const field = c.key === "base" ? "valid" : c.key === "converted" ? "complaints" : c.key === "pct" ? "rate" : undefined;
+                const group = chartCell(row,"group");
+                const amount = chartNumber(raw);
+                const basis: OrderAnchor|undefined = !block.sample && !presentation && !pivot && !mergeSpan && field && amount!==null && !mark
+                  && cfg.rows==="groupRows" && typeof group==="string"
+                  ? block.metric===ORDER_STORES ? {label:group,storeLabel:group,expected:{field,value:amount}}
+                    : (block.metric===ORDER_TREND || block.metric===ORDER_COUNT) && /^\d{4}-(?:0[1-9]|1[0-2])$/.test(group)
+                    ? {label:group,month:group,expected:{field,value:amount}} : undefined : undefined;
+                const content = basis ? <OrderEvidenceLink target={basis}>{shown}</OrderEvidenceLink> : mark ? <>{shown}<span className={`data-mark is-${mark.tone}`}>{mark.text}</span></> : shown;
                 const cell = barCell(raw, ranges[ci]);
                 if (!cell) return <td key={ci} rowSpan={mergeSpan}>{content}</td>;
                 return <td key={ci} rowSpan={mergeSpan} className="data-bar-cell">
@@ -807,6 +818,8 @@ function ChartBlock({
   theme?: Theme;
   loading?: boolean;
 }) {
+  const evidence = useContext(OrderEvidence);
+  const chartEvidence = useRef<HTMLDivElement>(null);
   const cfg = block.config as any;
   const data = (block.data ?? {}) as any;
   const currentShape = chartShapeOf(block);
@@ -943,6 +956,12 @@ function ChartBlock({
 
   const isLine = chartType === "line" || chartType === "line_anomaly" || chartType === "area";
   const isPie = chartType === "pie";
+  const canReadTrend = evidence && isLine && !block.sample && (block.metric===ORDER_TREND || block.metric===ORDER_COUNT)
+    && rowsKey==="groupRows" && labelKey==="group" && valueKey==="pct";
+  const orderMonths = canReadTrend ? labels.filter(label=>/^\d{4}-(?:0[1-9]|1[0-2])$/.test(label)) : [];
+  const knowMonth = (month: string, source: HTMLElement) => {
+    if (evidence && orderMonths.includes(month)) evidence({label:month,month},source);
+  };
   const isBarh = chartType === "barh" || chartType === "bar" && ["true", "1", "yes"].includes(String(cfg.chart_options?.vertical ?? "").toLowerCase());
   const pct = valueKey === "share_pct" || Boolean(numerator) || ["1", "true", "yes"].includes(String(cfg.chart_options?.pct).toLowerCase());
   const unit = cfg.chart_options?.unit || cfg.unit || (pct ? "%" : "");
@@ -1115,9 +1134,14 @@ function ChartBlock({
               ))}
             </div>
           )}
-          <div className="chart-frame">
-            <DataChart option={option} block={block} />
+          <div className="chart-frame" ref={chartEvidence} tabIndex={orderMonths.length?-1:undefined}>
+            <DataChart option={option} block={block} onClick={orderMonths.length ? event=>{
+              if(event.componentType==="series" && chartEvidence.current)knowMonth(String(event.name),chartEvidence.current);
+            } : undefined}/>
           </div>
+          {!!orderMonths.length&&<div className="order-evidence-months" aria-label="趋势月份的数字依据">
+            {orderMonths.map(month=><OrderEvidenceLink key={month} target={{month,label:month}}>{month}</OrderEvidenceLink>)}
+          </div>}
           {split && (
             <div className="muted" style={{ fontSize: 12 }}>
               同组重复值求和{seriesValues.some((arr) => arr.includes(null)) ? " · 缺失留空，不计为零" : ""}
@@ -1205,12 +1229,36 @@ function TextBlock({ block }: { block: Block }) {
     const text = data.text || cfg.empty_text || "";
     return <div className="template-text">{text}</div>;
   }
-  let text = String(cfg.text ?? "");
-  text = text.replace(/\{([A-Za-z_][A-Za-z0-9_.]*)\}/g, (_m, key) => {
-    const v = pick(data, key);
-    return v === undefined || v === null || v === "" ? _m : String(v);
-  });
-  return <div className="template-text">{text}</div>;
+  const text = String(cfg.text ?? "");
+  const value = (token:string,key:string) => {
+    const v = pick(data,key);
+    return v === undefined || v === null || v === "" ? token : String(v);
+  };
+  // Older archive handoffs encode a confirmed span as a text block bound
+  // to the canonical order metric, with a dedicated percent placeholder.
+  const legacyBinding=block.type==="text" && block.metric===ORDER_COUNT && text.includes("{rate:pct}");
+  if((block.type!=="template"&&!legacyBinding) || block.sample || ![ORDER_RATE,ORDER_COUNT].includes(block.metric))
+    return <div className="template-text">{text.replace(/\{([A-Za-z_][A-Za-z0-9_.]*)\}/g,value)}</div>;
+  const pattern=/\{([A-Za-z_][A-Za-z0-9_.]*(?::pct)?)\}/g;
+  const content: React.ReactNode[]=[];
+  let pos=0;
+  for(const match of text.matchAll(pattern)){
+    const offset=match.index;
+    const [token,key]=match;
+    content.push(text.slice(pos,offset));
+    const rate = key==="rate:pct" && legacyBinding ? chartNumber(data.rate) : null;
+    const shown=rate===null ? value(token,key) : fmt(rate,"percent");
+    const field=(block.metric===ORDER_RATE&&key==="shown")||rate!==null?"rate"
+      :block.metric===ORDER_COUNT&&key==="baseObjects"?"valid"
+      :block.metric===ORDER_COUNT&&key==="convertedObjects"?"complaints":undefined;
+    const amount=Number(shown.replace(/[,%％]/g,""));
+    const target:OrderAnchor|undefined=field&&shown!==token&&Number.isFinite(amount)
+      ? {label:field==="rate"?"投诉率":field==="valid"?"有效订单":"投诉订单",expected:{field,value:amount}}:undefined;
+    content.push(target?<OrderEvidenceLink key={offset} target={target}>{shown}</OrderEvidenceLink>:shown);
+    pos=offset+token.length;
+  }
+  content.push(text.slice(pos));
+  return <div className="template-text">{content}</div>;
 }
 
 function PairsBlock({ block }: { block: Block }) {

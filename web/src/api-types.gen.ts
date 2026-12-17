@@ -1757,6 +1757,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/report-reviews/{key}/order-evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read */
+        get: operations["read_api_report_reviews__key__order_evidence_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/report-reviews/{key}/order-evidence/chat-reference": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Chat Reference */
+        post: operations["chat_reference_api_report_reviews__key__order_evidence_chat_reference_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/report-reviews/{key}/order-evidence/details": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Details */
+        post: operations["details_api_report_reviews__key__order_evidence_details_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -4982,6 +5033,158 @@ export interface components {
         DeliveryRequest: {
             /** Basis */
             basis: string;
+        };
+        /** EvidenceChoice */
+        EvidenceChoice: {
+            /** Month */
+            month: string;
+            /** Store */
+            store: string;
+            /** Label */
+            label: string;
+        };
+        /** EvidencePoint */
+        EvidencePoint: {
+            /** Month */
+            month: string;
+            /**
+             * Store
+             * @default
+             */
+            store: string;
+            /** Label */
+            label: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "current" | "archive";
+            /** Version */
+            version: string;
+            /**
+             * Retained At
+             * @default
+             */
+            retained_at: string;
+            /** Total */
+            total: number | null;
+            /** Cancelled */
+            cancelled: number | null;
+            /** Valid */
+            valid: number;
+            /** Complaints */
+            complaints: number;
+            /** Duplicate Rows */
+            duplicate_rows?: number | null;
+            /** Source Rows */
+            source_rows?: number | null;
+            /** Excluded Rows */
+            excluded_rows?: number | null;
+        };
+        /** EvidenceView */
+        EvidenceView: {
+            /** Basis */
+            basis: string;
+            /** Profile */
+            profile: string;
+            /** Current Month */
+            current_month: string;
+            /** Dataset Version */
+            dataset_version: number;
+            /** Choices */
+            choices: components["schemas"]["EvidenceChoice"][];
+            point?: components["schemas"]["EvidencePoint"] | null;
+            /**
+             * Rate
+             * @default
+             */
+            rate: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ready" | "no_valid_orders" | "no_retained_evidence";
+            /**
+             * Details
+             * @enum {string}
+             */
+            details: "available" | "not_authorized" | "historical_unavailable";
+        };
+        /** DetailInput */
+        DetailInput: {
+            /** Basis */
+            basis: string;
+            /** Month */
+            month: string;
+            /**
+             * Store
+             * @default
+             */
+            store: string;
+            /**
+             * Scope
+             * @default complaints
+             * @enum {string}
+             */
+            scope: "complaints" | "valid" | "cancelled" | "all";
+            /**
+             * Page
+             * @default 1
+             */
+            page: number;
+            /**
+             * Search
+             * @default
+             */
+            search: string;
+            /**
+             * Verify Only
+             * @default false
+             */
+            verify_only: boolean;
+        };
+        /** DetailRow */
+        DetailRow: {
+            /** Order */
+            order: string;
+            /** Day */
+            day: string;
+            /** Store */
+            store: string;
+            /** Cancelled */
+            cancelled: boolean;
+            /** Complaint */
+            complaint: boolean;
+        };
+        /** DetailView */
+        DetailView: {
+            /** Basis */
+            basis: string;
+            /** Page */
+            page: number;
+            /** Total */
+            total?: number | null;
+            /** Rows */
+            rows?: components["schemas"]["DetailRow"][];
+        };
+        /** EvidenceChatReference */
+        EvidenceChatReference: {
+            /** Basis */
+            basis: string;
+            /** Month */
+            month: string;
+            /**
+             * Store
+             * @default
+             */
+            store: string;
+            /** Conversation */
+            conversation: string;
+        };
+        /** EvidenceChatToken */
+        EvidenceChatToken: {
+            /** Token */
+            token: string;
         };
     };
     responses: never;
@@ -8961,6 +9164,111 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_api_report_reviews__key__order_evidence_get: {
+        parameters: {
+            query: {
+                basis: string;
+                month?: string;
+                store?: string;
+            };
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvidenceView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    chat_reference_api_report_reviews__key__order_evidence_chat_reference_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EvidenceChatReference"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvidenceChatToken"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    details_api_report_reviews__key__order_evidence_details_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DetailInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DetailView"];
+                };
             };
             /** @description Validation Error */
             422: {

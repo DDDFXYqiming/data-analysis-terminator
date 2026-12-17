@@ -1,0 +1,235 @@
+"""Read complaint evidence using the same archive record and version as delivery."""
+from contextlib import closing
+import logging
+from datetime import datetime, timezone
+import re
+from typing import Literal
+
+from fastapi import APIRouter, HTTPException, Query, Response
+from pydantic import BaseModel, Field
+
+from terminator.report_evidence import EvidencePoint, EvidenceSnapshot, current_points, detail_page, retained_points, order_scope
+from terminator.api.table_details import read_table_policy
+from terminator.report_delivery_review import order_definition
+from terminator.api import order_evidence_reference
+
+log = logging.getLogger(__name__)
+
+
+class EvidenceChoice(BaseModel):
+    month: str
+    store: str
+    label: str
+
+
+class EvidenceView(BaseModel):
+    basis: str
+    profile: str
+    current_month: str
+    dataset_version: int
+    choices: list[EvidenceChoice]
+    point: EvidencePoint | None = None
+    rate: str = ''
+    status: Literal['ready','no_valid_orders','no_retained_evidence']
+    details: Literal['available','not_authorized','historical_unavailable']
+
+
+class EvidenceChatReference(BaseModel):
+    basis: str = Field(pattern=r'^[a-f0-9]{64}$')
+    month: str = Field(pattern=r'^[0-9]{4}-(?:0[1-9]|1[0-2])$')
+    store: str = Field(default='',pattern=r'^(?:[0-9a-f]{32})?$')
+    conversation: str = Field(min_length=1,max_length=120)
+
+
+class EvidenceChatToken(BaseModel):
+    token: str
+
+
+class DetailInput(BaseModel):
+    basis: str = Field(pattern=r'^[a-f0-9]{64}$')
+    month: str = Field(pattern=r'^[0-9]{4}-(?:0[1-9]|1[0-2])$')
+    store: str = Field(default='', pattern=r'^(?:[0-9a-f]{32})?$')
+    scope: Literal['complaints','valid','cancelled','all'] = 'complaints'
+    page: int = Field(default=1,ge=1,le=12500,strict=True)
+    search: str = Field(default='',max_length=80)
+    verify_only: bool = False
+
+
+class DetailRow(BaseModel):
+    order: str
+    day: str
+    store: str
+    cancelled: bool
+    complaint: bool
+
+
+class DetailView(BaseModel):
+    basis: str
+    page: int
+    total: int | None = None
+    rows: list[DetailRow] = Field(default_factory=list)
+
+
+def current_grant(initial,month,store):
+    target, actual, _, parts, snap, *_ = initial
+    if month != actual:
+        return None
+    grant=read_table_policy(target,'archive_order_evidence')
+    if not grant or set(grant)!={'dataset','version','month','scope','row_filters','expires_at'}:
+        return None
+    expiry=grant['expires_at']
+    scopes=grant['scope']
+    if (grant['dataset']!=snap.dataset or type(grant['version']) is not int or grant['version']!=snap.version
+            or grant['month']!=month or grant['row_filters']!=parts['data'].get('row_filters',[])
+            or not isinstance(scopes,list) or any(not isinstance(x,str) or not re.fullmatch(r'(?:area|[a-f0-9]{32})',x) for x in scopes)
+            or (store or 'area') not in scopes or not isinstance(expiry,str)):
+        return None
+    try:
+        until=datetime.fromisoformat(expiry)
+        if until.tzinfo is None or until <= datetime.now(timezone.utc):
+            return None
+        order_scope(parts,snap,month)
+    except (ValueError,KeyError,TypeError):
+        return None
+    return grant
+
+
+def evidence_input(initial, history, *, subject=None, checkpoint=None):
+    target, month, basis, parts, snap, _, _, _ = initial
+    cancelled, _ = order_definition(parts,month)
+    same_scope = parts['data'].get('row_filters',[]) == [{'field':'order_status','op':'ne','value':cancelled}]
+    return EvidenceSnapshot(basis=basis, profile=target.name, month=month,
+                            points=[*current_points(parts,snap,month,subject,checkpoint),
+                                    *retained_points(history if same_scope else {})])
+
+
+def _table(db):
+    db.execute('''CREATE TABLE IF NOT EXISTS archive_order_evidence
+                  (draft TEXT NOT NULL, basis TEXT NOT NULL, evidence TEXT NOT NULL,
+                   PRIMARY KEY(draft,basis))''')
+
+
+def save_snapshot(db, key, snapshot):
+    _table(db)
+    db.execute('INSERT OR IGNORE INTO archive_order_evidence VALUES (?,?,?)',
+               (key, snapshot.basis, snapshot.model_dump_json()))
+
+
+def evidence_routes(connect, delivery_inputs, history):
+    router = APIRouter()
+
+    def load(key, basis):
+        with closing(connect()) as db:
+            db.execute('BEGIN')
+            initial = delivery_inputs(db, key)
+            if initial[2] != basis:
+                raise HTTPException(409,'报告引用已过期，请重新打开依据')
+            _table(db)
+            row=db.execute('SELECT evidence FROM archive_order_evidence WHERE draft=? AND basis=?',(key,basis)).fetchone()
+            if row:
+                return EvidenceSnapshot.model_validate_json(row['evidence'])
+            historical = history(db,key)
+        try:
+            snapshot = evidence_input(initial,historical)
+        except (KeyError,ValueError,TypeError,RuntimeError,OSError):
+            raise HTTPException(503,'此版订单依据未能完整读取，请核对来源后重试') from None
+        with closing(connect()) as db,db:
+            db.execute('BEGIN IMMEDIATE')
+            current = delivery_inputs(db,key)
+            if current[2] != basis:
+                raise HTTPException(409,'报告引用已过期，请重新打开依据')
+            save_snapshot(db,key,snapshot)
+        return snapshot
+
+    def ref_check(db,key,basis):
+        initial=delivery_inputs(db,key)
+        if initial[2]!=basis:
+            raise HTTPException(409,'报告引用已过期，请重新打开依据')
+        return initial
+
+    @router.get('/{key}/order-evidence')
+    def read(key: str, response: Response, basis: str = Query(pattern=r'^[a-f0-9]{64}$'),
+                   month: str = Query(default='',pattern=r'^(?:[0-9]{4}-(?:0[1-9]|1[0-2]))?$'),
+                   store: str = Query(default='',pattern=r'^(?:[0-9a-f]{32})?$')) -> EvidenceView:
+        response.headers['Cache-Control']='no-store'
+        snapshot = load(key,basis)
+        select_month = month or snapshot.month
+        point = next((p for p in snapshot.points if (p.month,p.store)==(select_month,store)),None)
+        status = ('ready' if point.valid else 'no_valid_orders') if point else 'no_retained_evidence'
+        log.info('Order evidence read scope=%s year_month=%s result=%s',
+                 'store' if store else 'area',select_month,status)
+        with closing(connect()) as db:
+            initial=ref_check(db,key,basis)
+            allowed=point is not None and current_grant(initial,select_month,store) is not None
+        return EvidenceView(basis=basis,profile=snapshot.profile,current_month=snapshot.month,dataset_version=initial[4].version,status=status,
+                            choices=[EvidenceChoice(month=p.month,store=p.store,label=p.label) for p in snapshot.points],
+                            point=point,rate=point.rate if point else '',
+                            details='historical_unavailable' if select_month!=snapshot.month else
+                            ('available' if allowed else 'not_authorized'))
+
+    @router.post('/{key}/order-evidence/chat-reference')
+    def chat_reference(key: str, request: EvidenceChatReference, response: Response) -> EvidenceChatToken:
+        response.headers['Cache-Control']='no-store'
+        snapshot=load(key,request.basis)
+        profile=snapshot.profile
+
+        def verify():
+            # Only the exact, already persisted summary is read; never scan details
+            # or attach other report scopes, selections, notes or ledger material.
+            with closing(connect()) as db:
+                initial=ref_check(db,key,request.basis)
+                record=db.execute('SELECT evidence FROM archive_order_evidence WHERE draft=? AND basis=?',
+                                  (key,request.basis)).fetchone()
+            if initial[0].name!=profile or not record:
+                raise HTTPException(409,'数字依据已改变')
+            same=EvidenceSnapshot.model_validate_json(record['evidence'])
+            point=next((p for p in same.points if (p.month,p.store)==(request.month,request.store)),None)
+            if point is None:
+                raise HTTPException(404,'没有这期这个范围的已确认依据')
+            log.info('Order evidence referenced scope=%s year_month=%s',
+                     'store' if request.store else 'area',request.month)
+            return {'month':point.month,'scope':point.label,'source':point.source,
+                    'complaints':point.complaints,'valid':point.valid,'rate':point.rate,
+                    'rule':'按订单号去重；重复投诉只计一次，取消订单不进入分子或分母'}
+        verify()
+        return EvidenceChatToken(token=order_evidence_reference.issue(profile,request.conversation,verify))
+
+    @router.post('/{key}/order-evidence/details')
+    def details(key: str, request: DetailInput, response: Response) -> DetailView:
+        response.headers['Cache-Control']='no-store'
+        def authorize(db):
+            initial=ref_check(db,key,request.basis)
+            if initial[1]!=request.month:
+                raise HTTPException(410,'历史明细不可用，请恢复对应版本的台账')
+            grant=current_grant(initial,request.month,request.store)
+            if not grant:
+                raise HTTPException(403,'无权查看订单，请联系数据负责人')
+            if request.store:
+                _table(db)
+                row=db.execute('SELECT evidence FROM archive_order_evidence WHERE draft=? AND basis=?',
+                               (key,request.basis)).fetchone()
+                if not row or not any((p.month,p.store)==(request.month,request.store)
+                                      for p in EvidenceSnapshot.model_validate_json(row['evidence']).points):
+                    raise HTTPException(409,'这家店没有已核实且唯一归属的依据，请重新核对范围')
+            return initial,grant
+
+        with closing(connect()) as db:
+            initial,grant=authorize(db)
+        # No order rows are read unless this exact version and scope is authorized.
+        if request.verify_only:
+            return DetailView(basis=request.basis,page=request.page)
+        try:
+            total, rows=detail_page(initial[3],initial[4],request.month,request.store,
+                                    request.scope,request.page,request.search.strip())
+        except (OSError,ValueError,RuntimeError,TypeError,KeyError):
+            raise HTTPException(503,'订单明细暂时无法完整读取，请重试') from None
+        with closing(connect()) as db:
+            _, latest=authorize(db)
+            if latest!=grant:
+                raise HTTPException(403,'明细授权已变化，请重新打开依据')
+        page=[DetailRow(order=identity,day=day,store=shop,cancelled=cancelled,complaint=complaint)
+              for identity,day,shop,cancelled,complaint in rows]
+        log.info('Order detail read scope=%s kind=%s page=%d row_count=%d', 'store' if request.store else 'area',
+                 request.scope,request.page,len(page))
+        return DetailView(basis=request.basis,page=request.page,total=total,rows=page)
+    return router

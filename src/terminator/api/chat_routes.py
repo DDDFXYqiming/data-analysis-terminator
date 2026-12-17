@@ -13,7 +13,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from terminator import chat_history as chat_store
-from terminator.api import model_service, sidecar, trial_context
+from terminator.api import model_service, order_evidence_reference, sidecar, trial_context
 from terminator.api import response_types as responses
 from terminator.api.request_log import RequestTrace, safe_token
 from terminator.config import settings as runtime_settings
@@ -97,8 +97,20 @@ def _chat_payload(req: ChatRequest, profiles: Path) -> tuple[dict[str, Any], mod
             **model_turn.selection(),
         }, model_turn
 
+    client_context = dict(req.context or {})
+    client_context.pop("orderEvidence",None)
+    reference=client_context.pop("orderEvidenceToken",None)
+    if reference is not None:
+        summary=order_evidence_reference.resolve(reference,req.profile,req.conversationId)
+        control=client_context.get("controlId")
+        return {
+            "conversationId":req.conversationId,"text":req.text,"history":history,"profile":req.profile,
+            "context":{"orderEvidence":summary,**({"controlId":control} if isinstance(control,str)
+                     and re.fullmatch(r"[a-f0-9]{32}",control) else {})},
+            **model_turn.selection(),
+        },model_turn
     resolved_context, trial_receipt = trial_context.resolve_with_receipt(
-        req.profile, req.conversationId, req.context, profiles, live
+        req.profile, req.conversationId, client_context, profiles, live
     )
     resolved_context.pop("dataEngine", None)
     if req.profile:
@@ -137,7 +149,9 @@ def _request_trace(request: Request) -> RequestTrace:
 
 def _chat_trace_metadata(req: ChatRequest, payload: dict[str, Any], trial: dict[str, str] | None) -> dict[str, str]:
     context = payload.get("context") or {}
-    if "planMode" in context:
+    if "orderEvidence" in context:
+        mode = "order_evidence"
+    elif "planMode" in context:
         mode = "design"
     elif req.profile:
         mode = "edit"
@@ -266,7 +280,8 @@ def chat_router(profiles: Path) -> APIRouter:
             out["trialReceipt"] = context.receipt
         try:
             chat_store.append_user(req.conversationId, req.text, scope=req.profile or "", turn=turn,
-                                   sensitive=bool((req.context or {}).get("trialId")))
+                                   sensitive=bool((req.context or {}).get("trialId") or
+                                                  context.payload.get("context", {}).get("orderEvidence")))
             chat_store.record_reply(
                 req.conversationId, data, scope=req.profile or "", turn=turn, trial_receipt=context.receipt,
             )
@@ -291,7 +306,8 @@ def chat_router(profiles: Path) -> APIRouter:
                 label = (req.context or {}).get("referenceLabel")
                 chat_store.append_user(req.conversationId, req.text, scope=scope, turn=turn,
                                        referenceLabel=label[:240] if isinstance(label, str) else None,
-                                       sensitive=bool((req.context or {}).get("trialId")))
+                                       sensitive=bool((req.context or {}).get("trialId") or
+                                                  context.payload.get("context", {}).get("orderEvidence")))
             except OSError:
                 logger.warning("chat history unavailable turn=%s", turn)
 
