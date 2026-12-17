@@ -38,7 +38,8 @@ export function rankingTable(data:Record<string,unknown>|null,config:Record<stri
     (config.rows!==undefined&&config.rows!==""&&config.rows!=="items")||config.nested||
     config.row_filter||config.table_order||config.table_view||config.detail_fields||data?.pivotSeries)return undefined;
   const rank=supplied as Ranking&{review?:string;rule_version:number;period:string;store_key:string;orders_key:string};
-  if(rank.review)return {review:"门店排行规则需要人工核对，未将旧排名显示为已应用"};
+  if(rank.review)return {review:rank.review==="营业字段必须明确核准为天；小时或未声明单位的数字不能使用天数门槛"
+    ? rank.review : "门店排行规则需要人工核对，未将旧排名显示为已应用"};
   if(!Array.isArray(rank.rows))return undefined;
   const keys=Array.isArray(config.columns)?new Set(config.columns.filter(c=>c?.key&&!c.header_hidden).map(c=>c.key)):null;
   if(keys?.size&&(!keys.has(rank.store_key)||!keys.has(rank.orders_key)))return undefined;

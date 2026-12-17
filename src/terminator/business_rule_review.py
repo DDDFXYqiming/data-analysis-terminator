@@ -110,13 +110,13 @@ def ungenerated_terminology_checks(rules,month):
         rule_version=state.version,period=month)[1]]
 
 
-def exception_checks_for_report(parts, snapshot, month: str, rules) -> list[DeliveryCheck]:
+def exception_checks_for_report(parts, snapshot, month: str, rules, *, profile) -> list[DeliveryCheck]:
     from contextlib import closing
     from datetime import date, timedelta
     from terminator.analysis.portable.definition import AnalysisSpec
     from terminator.analysis.portable.duckdb import execute
     from terminator.analysis.portable.query import bind
-    from terminator.business_rules import RuleError, exact_ranking_inputs, scoped_signature
+    from terminator.business_rules import OPERATING_UNIT_REQUIRED, RuleError, exact_ranking_inputs, operating_day_basis, scoped_signature
     from terminator.data import dataset
 
     related=[s for s in rules if s.purpose=="exception"]
@@ -128,6 +128,7 @@ def exception_checks_for_report(parts, snapshot, month: str, rules) -> list[Deli
     last=(first.replace(day=28)+timedelta(days=4)).replace(day=1)-timedelta(days=1)
     metrics={m["id"]:m for m in parts["metrics"]["metrics"]}
     items=[]
+    units=operating_day_basis(profile,parts["data"])
     with closing(dataset.connect(snapshot.path)) as conn:
         for rule in active:
             try:
@@ -136,15 +137,15 @@ def exception_checks_for_report(parts, snapshot, month: str, rules) -> list[Deli
                     raise RuleError("旧的榜单依据不再可用")
                 spec=AnalysisSpec.model_validate({k:v for k,v in raw.items() if k not in {"id","module","title","desc"}})
                 query=bind(spec,{"data_profile":parts["data"],"start_date":first.isoformat(),"end_date":last.isoformat()})
-                if scoped_signature(rule.target,query,"exception")!=rule.contract:
+                if scoped_signature(rule.target,query,"exception",units)!=rule.contract:
                     raise RuleError("当前榜单的字段或口径已经变化")
-                _,grouped,total=exact_ranking_inputs(rule.target,query,lambda q,m:execute(q,m,snapshot,connection=conn))
+                _,grouped,total=exact_ranking_inputs(rule.target,query,lambda q,m:execute(q,m,snapshot,connection=conn),units=units)
                 items.extend(store_exception_checks(
                     ExceptionCriterion(days_below=rule.threshold,orders_above=rule.orders_above),
                     rule.target,grouped,total,rule_version=rule.version,month=month,location="门店排行"))
-            except (RuleError,ValueError):
+            except (RuleError,ValueError) as exc:
                 items.append(DeliveryCheck(id=stamp("business-exception-unavailable",rule.version,month)[:24],
                     kind="suggested",rule="business_exception",title="门店异常条件无法核实",
-                    detail="当前版缺少原先已确认的门店、营业天数或有效订单口径；未自动判定没有异常。",
+                    detail=OPERATING_UNIT_REQUIRED if str(exc)==OPERATING_UNIT_REQUIRED else "当前版缺少原先已确认的门店、营业天数或有效订单口径；未自动判定没有异常。",
                     reference=f"{month} · 确认规则 v{rule.version}",location="门店排行",disclosure=True))
     return items

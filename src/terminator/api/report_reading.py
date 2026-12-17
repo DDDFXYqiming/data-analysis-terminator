@@ -1747,6 +1747,8 @@ def review_router(
                 date_field="order_date",
                 row_filters=[{"field": "order_status", "op": "ne", "value": fields["cancelled"].strip()}],
             )
+            if stores:
+                parts["data"]["business_rule_operating_units"]={"operating_days":"days"}
             if req.include_trend and prior_trend:
                 parts["data"].update(handoff_anchor(parts["data"],plan["metrics"][0],prior_trend))
             created = False

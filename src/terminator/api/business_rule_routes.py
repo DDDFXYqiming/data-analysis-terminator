@@ -13,7 +13,7 @@ from terminator.analysis.portable.definition import AnalysisSpec
 from terminator.analysis.portable.duckdb import execute
 from terminator.analysis.portable.query import bind
 from terminator.api.profile_plan import PROFILE_NAME_RE
-from terminator.business_rules import Contract, Mutation, NarrativeTarget, SampleBlock, SampleTarget, RuleConflict, RuleError, RuleStore, approved_rule_scope, disposition, exact_ranking_inputs, fingerprint, period_of, proposed_state, scoped_signature
+from terminator.business_rules import Contract, Mutation, NarrativeTarget, OPERATING_UNIT_REQUIRED, SampleBlock, SampleTarget, RuleConflict, RuleError, RuleStore, approved_rule_scope, disposition, exact_ranking_inputs, fingerprint, operating_day_basis, period_of, proposed_state, scoped_signature
 from terminator.business_rule_subtable import picked_sample, registered_blocks, sample_signature, stable_shop_fields
 from terminator.business_rule_review import ExceptionCriterion, NarrativeSegment, approved_narrative, store_exception_checks
 from terminator.config.profile import ProfileError, read_profile
@@ -103,11 +103,12 @@ def business_rule_routes(profiles: Path, directory: Path):
             spec=AnalysisSpec.model_validate({k:v for k,v in metric.items() if k not in {"id","module","title","desc"}})
             snapshot=dataset.current(path,data)
             query=bind(spec,{"data_profile":data,"start_date":body.start,"end_date":body.end})
-            stamp=scoped_signature(body.contract,query,body.purpose)
+            units=operating_day_basis(path,data)
+            stamp=scoped_signature(body.contract,query,body.purpose,units)
             period=period_of(data,body.start,body.end)
             basis=fingerprint({"profile":name,"contract":stamp,"data":data,"spec":spec.model_dump(),
                                 "version":snapshot.info(),"start":body.start,"end":body.end})
-            return stamp,period,basis,snapshot,query
+            return stamp,period,basis,snapshot,query,units
         except (ProfileError,ValueError,RuntimeError) as exc:
             raise HTTPException(422,str(exc)) from exc
 
@@ -122,6 +123,7 @@ def business_rule_routes(profiles: Path, directory: Path):
         except (ProfileError,ValueError,RuntimeError):
             return dict(targets=[],reason="请先导入可以核对的本期真实台账",period="")
         available=[]
+        unit_missing=False
         for m in cfg["metrics"]["metrics"]:
             dims=m.get("dimensions") or []
             measures=m.get("measures") or []
@@ -137,8 +139,11 @@ def business_rule_routes(profiles: Path, directory: Path):
             try:
                 contract=Contract(metric=m["id"],shop=dims[0]["key"],orders=order["key"],min_days=low["key"],max_days=high["key"])
                 query=Target(contract=contract)
-                signature,_,_,_,_=load_target(name,query)
-            except (KeyError,ValueError,HTTPException):
+                signature,*_=load_target(name,query)
+            except HTTPException as exc:
+                unit_missing|=exc.detail==OPERATING_UNIT_REQUIRED
+                continue
+            except (KeyError,ValueError):
                 continue
             permitted=[]
             for other in sorted(approved_rule_scope(directory,name)-{name}):
@@ -149,11 +154,11 @@ def business_rule_routes(profiles: Path, directory: Path):
                     continue
             available.append(dict(contract=contract,label=m.get("title") or contract.metric,compatible_profiles=permitted))
         return dict(targets=available,period=period_of(cfg["data"]),
-                    reason=None if available else "没有同时带门店键、去重订单和整数营业天数上下限的榜单")
+                    reason=None if available else OPERATING_UNIT_REQUIRED if unit_missing else "没有同时带门店键、去重订单和整数营业天数上下限的榜单")
 
     @router.post("/{name}/status")
     def status(name: str, req: Target):
-        stamp,period,_,snapshot,_=load_target(name,req)
+        stamp,period,_,snapshot,_,_=load_target(name,req)
         with closing(store.connect()) as db:
             states=store.states(db,stamp,name)
             active=store.active(states,period)
@@ -163,7 +168,7 @@ def business_rule_routes(profiles: Path, directory: Path):
 
     @router.post("/{name}/preview")
     def preview(name: str, req: Preview):
-        stamp,period,basis,snapshot,query=load_target(name,req)
+        stamp,period,basis,snapshot,query,units=load_target(name,req)
         try:
             with closing(store.connect()) as db:
                 db.execute("BEGIN")
@@ -172,17 +177,17 @@ def business_rule_routes(profiles: Path, directory: Path):
                 proposed=proposed_state(name,stamp,req.contract,req.purpose,period,version+1,req.mutation,states)
                 records={}
                 for target in writable_group(name,list(proposed.targets)):
-                    other,other_period,base,snap,q=load_target(target,req)
+                    other,other_period,base,snap,q,other_units=load_target(target,req)
                     if other!=stamp:
                         raise HTTPException(422,"存在缺字段或不符合同一统计口径的获准方案，未创建规则")
                     relevant=store.states(db,stamp,target)
                     before=store.active(relevant,other_period)
                     after=store.active([proposed,*relevant],other_period)
-                    records[target]=(base,snap,q,before,after,other_period)
+                    records[target]=(base,snap,q,before,after,other_period,other_units)
             view={}
-            for target,(base,snap,bound,before,after,current_period) in records.items():
+            for target,(base,snap,bound,before,after,current_period,target_units) in records.items():
                 with closing(dataset.connect(snap.path)) as conn:
-                    _,grouped,total=exact_ranking_inputs(req.contract,bound,lambda q,m:execute(q,m,snap,connection=conn))
+                    _,grouped,total=exact_ranking_inputs(req.contract,bound,lambda q,m:execute(q,m,snap,connection=conn),units=target_units)
                 ranking=req.purpose=="ranking"
                 view[target]={"before":disposition(req.contract,grouped,total,before.threshold if before and ranking else None),
                               "after":disposition(req.contract,grouped,total,after.threshold if after and ranking else None),
@@ -203,9 +208,14 @@ def business_rule_routes(profiles: Path, directory: Path):
     def confirm(name: str, req: Confirmation):
         profile_path(name)
         def committed_basis(mutation,states):
-            stamp,period,_,_,_=load_target(name,req)
-            proposed=proposed_state(name,stamp,req.contract,req.purpose,period,0,mutation,states)
-            return fingerprint({target:load_target(target,req)[2] for target in writable_group(name,list(proposed.targets))})
+            try:
+                stamp,period,*_=load_target(name,req)
+                proposed=proposed_state(name,stamp,req.contract,req.purpose,period,0,mutation,states)
+                return fingerprint({target:load_target(target,req)[2] for target in writable_group(name,list(proposed.targets))})
+            except HTTPException as exc:
+                if exc.status_code==422 and exc.detail==OPERATING_UNIT_REQUIRED:
+                    raise RuleConflict(OPERATING_UNIT_REQUIRED) from exc
+                raise
         try:
             state=store.confirm(name,req.token,committed_basis)
         except RuleConflict as exc:
@@ -288,11 +298,11 @@ def business_rule_routes(profiles: Path, directory: Path):
             or not any(sec==block.section and b["business_sample_id"]==block.block_id and b.get("metric")==block.metric
                        for sec,b,_title in registered_blocks(cfg))):
             raise HTTPException(422,"子表登记、指标或已核门店身份有变化，请保存后重新选择")
-        _ranking,period,basis,snapshot,query=load_target(name,Target(contract=target.ranking))
+        _ranking,period,basis,snapshot,query,units=load_target(name,Target(contract=target.ranking))
         if query.spec.dimensions[0].field!=block.shop_key_field:
             raise HTTPException(422,"指标没有使用这张子表核准的门店键")
-        signature=sample_signature(target,query)
-        return signature,period,fingerprint([basis,signature]),snapshot,query,allowed
+        signature=sample_signature(target,query,units)
+        return signature,period,fingerprint([basis,signature]),snapshot,query,allowed,units
 
     @router.get("/{name}/sample/targets")
     def sample_targets(name:str):
@@ -304,7 +314,8 @@ def business_rule_routes(profiles: Path, directory: Path):
         allowed=stable_shop_fields(directory,name)
         if not allowed:
             return {**response,"reason":"这份方案尚无管理员核准的稳定门店键，不能用显示名称猜测门店身份"}
-        ranked=targets(name)["targets"]
+        availability=targets(name)
+        ranked=availability["targets"]
         metrics={m["id"]:m for m in cfg["metrics"]["metrics"]}
         for section,block,title in choices:
             for option in ranked:
@@ -317,7 +328,7 @@ def business_rule_routes(profiles: Path, directory: Path):
                 target=SampleTarget(block=SampleBlock(section=section,block_id=block["business_sample_id"],
                     metric=c.metric,shop_key_field=field),ranking=c)
                 response["targets"].append(dict(target=target,label=f"{title} · {block.get('title') or block.get('label') or option['label']} · {target.block.block_id[-8:]}"))
-        return {**response,"reason":None if response["targets"] else "尚无同时具备核准门店键与真实营业天数的已登记子表"}
+        return {**response,"reason":None if response["targets"] else (availability["reason"] or "尚无同时具备核准门店键与真实营业天数的已登记子表")}
 
     def sample_status_row(state):
         return None if state is None else {f.name:getattr(state,f.name) for f in fields(state)
@@ -334,7 +345,7 @@ def business_rule_routes(profiles: Path, directory: Path):
     @router.post("/{name}/sample/preview")
     def sample_preview(name:str,req:SamplePreview):
         try:
-            sig,period,basis,snap,query,allowed=sample_context(name,req.target)
+            sig,period,basis,snap,query,allowed,units=sample_context(name,req.target)
             with closing(store.connect()) as db:
                 db.execute("BEGIN")
                 states=store.states(db,sig,name)
@@ -347,8 +358,8 @@ def business_rule_routes(profiles: Path, directory: Path):
                 def numbers(state):
                     if state:
                         return picked_sample(req.target.block,req.target.block,trustworthy_shop_keys=allowed,
-                            contract=req.target.ranking,query=query,execute=run,threshold=state.threshold)
-                    _,_,total=exact_ranking_inputs(req.target.ranking,query,run)
+                            contract=req.target.ranking,query=query,execute=run,threshold=state.threshold,units=units)
+                    _,_,total=exact_ranking_inputs(req.target.ranking,query,run,units=units)
                     return dict(total_orders=total,subtable_orders=total,excluded_shops=0,unverified_shop_keys=[])
                 before,after=map(numbers,(current,visible))
             visible_fields=("total_orders","subtable_orders","excluded_shops")
