@@ -6169,6 +6169,184 @@
           }
         }
       }
+    },
+    "/api/business-rules/{name}/sample/targets": {
+      "get": {
+        "summary": "Sample Targets",
+        "operationId": "sample_targets_api_business_rules__name__sample_targets_get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/business-rules/{name}/sample/status": {
+      "post": {
+        "summary": "Sample Status",
+        "operationId": "sample_status_api_business_rules__name__sample_status_post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SampleSelection"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/business-rules/{name}/sample/preview": {
+      "post": {
+        "summary": "Sample Preview",
+        "operationId": "sample_preview_api_business_rules__name__sample_preview_post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SamplePreview"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/business-rules/{name}/sample/confirm": {
+      "post": {
+        "summary": "Sample Confirm",
+        "operationId": "sample_confirm_api_business_rules__name__sample_confirm_post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SampleConfirmation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -14965,6 +15143,106 @@
           "token"
         ],
         "title": "NarrativeConfirmation"
+      },
+      "SampleSelection": {
+        "properties": {
+          "target": {
+            "$ref": "#/components/schemas/SampleTarget"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "target"
+        ],
+        "title": "SampleSelection"
+      },
+      "SampleTarget": {
+        "properties": {
+          "block": {
+            "$ref": "#/components/schemas/SampleBlock"
+          },
+          "ranking": {
+            "$ref": "#/components/schemas/Contract"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "block",
+          "ranking"
+        ],
+        "title": "SampleTarget"
+      },
+      "SampleBlock": {
+        "properties": {
+          "section": {
+            "type": "string",
+            "pattern": "^[a-zA-Z_][a-zA-Z0-9_.-]{0,95}$",
+            "title": "Section"
+          },
+          "block_id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z_][a-zA-Z0-9_.-]{0,95}$",
+            "title": "Block Id"
+          },
+          "metric": {
+            "type": "string",
+            "pattern": "^[a-zA-Z_][a-zA-Z0-9_.-]{0,95}$",
+            "title": "Metric"
+          },
+          "shop_key_field": {
+            "type": "string",
+            "maxLength": 96,
+            "minLength": 1,
+            "title": "Shop Key Field"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "section",
+          "block_id",
+          "metric",
+          "shop_key_field"
+        ],
+        "title": "SampleBlock"
+      },
+      "SamplePreview": {
+        "properties": {
+          "target": {
+            "$ref": "#/components/schemas/SampleTarget"
+          },
+          "mutation": {
+            "$ref": "#/components/schemas/Mutation"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "target",
+          "mutation"
+        ],
+        "title": "SamplePreview"
+      },
+      "SampleConfirmation": {
+        "properties": {
+          "target": {
+            "$ref": "#/components/schemas/SampleTarget"
+          },
+          "token": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{32}$",
+            "title": "Token"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "target",
+          "token"
+        ],
+        "title": "SampleConfirmation"
       }
     }
   }

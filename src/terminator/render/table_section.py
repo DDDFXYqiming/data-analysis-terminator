@@ -386,7 +386,12 @@ def display_table(data: dict[str, Any], block: dict[str, Any]):
             raise ValueError("表格至少需要一列可见列")
     from terminator.business_rules import ranking_table
 
-    business_rank=ranking_table(data,block) if not view else None
+    from terminator.business_rule_subtable import subtable_display
+
+    sample=subtable_display(data,block) if not view else None
+    if sample and "rows" in sample:
+        rows=sample["rows"]
+    business_rank=ranking_table(data,block) if not view and not (sample and "rows" in sample) else None
     if business_rank and "rows" in business_rank:
         rows=business_rank["rows"]
         columns=[business_rank["column"],*columns]
@@ -417,6 +422,8 @@ def display_table(data: dict[str, Any], block: dict[str, Any]):
         note = f"共 {count} 条，{by}展示前 {shown} 条。"
     if business_rank:
         note=" ".join(filter(None,(business_rank.get("note") or business_rank.get("review"),note)))
+    if sample:
+        note=" ".join(filter(None,(sample.get("note") or sample.get("review"),note)))
     return key, columns, rows, keep_next, note
 
 

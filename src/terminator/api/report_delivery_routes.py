@@ -16,7 +16,7 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from terminator.business_rules import RuleExecutionScope, observed_rules
+from terminator.business_rules import RuleExecutionScope, observed_rules, rule_policy_basis
 from terminator.business_rule_review import exception_checks_for_report, ungenerated_terminology_checks
 from terminator.report_delivery_review import DeliveryCheck, apply_patches, carry_rate_links, measured_subject, review_items, stamp
 from terminator.api.report_evidence_routes import evidence_routes, evidence_input, save_snapshot
@@ -93,9 +93,11 @@ def delivery_router(directory, connect, context, evidence_history):
             snapshot=dataset.current(target,data)
             if snapshot.owner!=target.name:
                 raise ValueError('正式方案改为引用其他数据，不能沿用本期复查')
-            rule_versions=tuple(s.version for s in observed_rules(target))
+            current_rules=observed_rules(target)
+            rule_versions=tuple(s.version for s in current_rules)
+            policy=rule_policy_basis(target,current_rules)
             basis=stamp(key,revision,evidence,parts,snapshot.dataset,snapshot.version,snapshot.path.name,
-                        *((rule_versions,) if rule_versions else ()))
+                        *((rule_versions,) if rule_versions else ()),*((policy,) if policy else ()))
         except (OSError,TypeError,ValueError) as exc:
             raise HTTPException(409,f'未能固定正式报告来源：{exc}') from exc
         return target, month, basis, parts, snapshot, prior, comparable, facts

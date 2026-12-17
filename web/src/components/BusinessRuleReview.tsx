@@ -1,3 +1,4 @@
+import SubtableRuleEditor from "./SubtableRuleEditor";
 import TerminologyRuleEditor from "./TerminologyRuleEditor";
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, InputNumber, Modal, Radio, Select, Space, Table } from "antd";
@@ -9,7 +10,7 @@ const nameOf=(error:unknown)=>error instanceof Error?error.message:"业务规则
 export default function BusinessRuleReview({profile,close,changed,initial}:{profile:string;close:()=>void;changed:()=>void;initial?:Extract<ChatRuleSuggestion,{kind:"ranking"}>}){
   const [available,setAvailable]=useState<Awaited<ReturnType<typeof targetsFor>>>();
   const [metric,setMetric]=useState("");
-  const [purpose,setPurpose]=useState<RulePurpose|"terminology">("ranking");
+  const [purpose,setPurpose]=useState<RulePurpose|"terminology"|"sample">("ranking");
   const [ordersAbove,setOrdersAbove]=useState(2000);
   const [scope,setScope]=useState<RuleScope>(initial?.scope??"profile");
   const [threshold,setThreshold]=useState<number>(initial?.threshold??30);
@@ -32,7 +33,7 @@ export default function BusinessRuleReview({profile,close,changed,initial}:{prof
   },[profile]);
   useEffect(()=>{
     setStatus(undefined);
-    if(!active||purpose==="terminology")return;
+    if(!active||(purpose==="terminology"||purpose==="sample"))return;
     const controller=new AbortController();
     void statusOf(profile,active.contract,{},controller.signal,purpose).then(value=>{
       if(!controller.signal.aborted)setStatus(value);
@@ -48,7 +49,7 @@ export default function BusinessRuleReview({profile,close,changed,initial}:{prof
     return controller;
   };
   const dryRun=(mutation:RuleMutation)=>{
-    if(!active||busy||purpose==="terminology")return;
+    if(!active||busy||(purpose==="terminology"||purpose==="sample"))return;
     const ctl=begin();
     setPreview(undefined);
     void previewRule(profile,active.contract,{},mutation,ctl.signal,purpose).then(value=>{
@@ -57,7 +58,7 @@ export default function BusinessRuleReview({profile,close,changed,initial}:{prof
       .finally(()=>{if(!ctl.signal.aborted)setBusy(false);});
   };
   const commit=()=>{
-    if(!active||!preview||busy||purpose==="terminology")return;
+    if(!active||!preview||busy||(purpose==="terminology"||purpose==="sample"))return;
     const ctl=begin();
     void confirmRule(profile,active.contract,{},preview.token,ctl.signal,purpose).then(value=>{
       if(ctl.signal.aborted)return;
@@ -92,11 +93,12 @@ export default function BusinessRuleReview({profile,close,changed,initial}:{prof
     {reason&&<Alert showIcon type="warning" message={reason}/>}
     {receipt&&<Alert showIcon type="success" message={receipt}/>}
     <p><Radio.Group aria-label="规则用途" value={purpose} disabled={busy} onChange={e=>{
-      setPurpose(e.target.value as RulePurpose|"terminology");setAndClear();
-    }} options={[{value:"ranking",label:"榜单门槛"},{value:"exception",label:"异常人工复核"},{value:"terminology",label:"摘要术语"}]}/></p>
+      setPurpose(e.target.value as RulePurpose|"terminology"|"sample");setAndClear();
+    }} options={[{value:"ranking",label:"榜单门槛"},{value:"exception",label:"异常人工复核"},{value:"terminology",label:"摘要术语"},{value:"sample",label:"子表样本"}]}/></p>
+    {purpose==="sample"&&<SubtableRuleEditor profile={profile} changed={changed}/>}
     {purpose==="terminology"&&<TerminologyRuleEditor profile={profile} changed={changed}/>}
-    {purpose!=="terminology"&&available&&!active&&<Alert type="info" showIcon message={available.reason??"无可核验榜单"}/>}
-    {purpose!=="terminology"&&active&&<>
+    {purpose!=="terminology"&&purpose!=="sample"&&available&&!active&&<Alert type="info" showIcon message={available.reason??"无可核验榜单"}/>}
+    {purpose!=="terminology"&&purpose!=="sample"&&active&&<>
       <Space wrap>
         <Select aria-label="选择榜单" value={metric} options={available?.targets.map(t=>({value:t.contract.metric,label:t.label}))}
           onChange={v=>{setMetric(v);setTargets([]);setAndClear();}} disabled={busy}/>

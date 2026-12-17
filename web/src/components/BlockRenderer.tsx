@@ -1,4 +1,4 @@
-import { rankingTable } from "../businessRules";
+import { rankingTable, sampleTable } from "../businessRules";
 import { createContext, useContext } from "react";
 import { OrderEvidence, OrderEvidenceLink, type OrderAnchor } from "./ReadingOrderEvidence";
 import {
@@ -410,9 +410,10 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
   let columns: typeof table.columns = presentation?.columns ?? (block.data?.pivotSeries ? table.columns : table.columns.filter(c => !c.header_hidden));
   if (table.invalidFilter) return <div role="alert">表格筛选条件无效，请检查 row_filter 的列名、运算符和取值。</div>;
   const pivot = block.data?.pivotSeries;
-  const businessRank=!block.sample&&!presentation ? rankingTable(block.data,cfg) : undefined;
+  const sampleView=!block.sample&&!presentation ? sampleTable(block.data,cfg,block.metric) : undefined;
+  const businessRank=!block.sample&&!presentation&&!sampleView?.rows ? rankingTable(block.data,cfg) : undefined;
   if(businessRank?.column)columns=[businessRank.column,...columns];
-  const sourceRows = businessRank?.rows ?? (presentation ? table.filteredRows : pivot ? table.rows.filter(row => row.pivot_kind !== "汇总") : table.rows);
+  const sourceRows = sampleView?.rows ?? businessRank?.rows ?? (presentation ? table.filteredRows : pivot ? table.rows.filter(row => row.pivot_kind !== "汇总") : table.rows);
   const limit = cfg.limit_unbounded ? sourceRows.length : Number(cfg.limit ?? (pivot ? 2000 : 200));
   const rows: typeof table.rows = presentation ? presentation.rows : !columns.length ? [] : pivot
     ? [...sourceRows.slice(0, limit), ...table.rows.filter(row => row.pivot_kind === "汇总")]
@@ -562,6 +563,7 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
           })}
         </tbody>
       </table>
+      {(sampleView?.note||sampleView?.review)&&<p className="muted" role="status">{sampleView.note||sampleView.review}</p>}
       {businessRank?.note&&<p className="muted" role="status">{businessRank.note}</p>}
       {businessRank?.review&&<p className="muted" role="status">{businessRank.review}</p>}
       </div>
