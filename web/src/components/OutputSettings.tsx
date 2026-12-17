@@ -21,13 +21,17 @@ type Format = keyof typeof formats;
 const kinds = Object.keys(formats) as Format[];
 const extensions = { markdown: "md", html: "html", docx: "docx" };
 type Output = { key?: string; filename: string; chapter?: string | null };
-type Font = { asiatype?: string; latin?: string; size?: number; line_spacing?: number };
+type Font = { asiatype?: string; latin?: string; size?: number; line_spacing?: number; line_spacing_pt?: number; first_line_chars?: number; align?: string; bold?: boolean; space_before_pt?: number; space_after_pt?: number };
 type Docx = {
+  preset?: string;
   page?: { size?: string; margin_cm?: number[] };
-  fonts?: { heading?: Font; body?: Font };
+  fonts?: { heading?: Font; body?: Font; levels?: Font[] };
   table?: {
     style?: string;
     font_size?: number;
+    width?: string;
+    dense_size?: number;
+    line_spacing_pt?: number;
     header_bold?: boolean;
     repeat_header_row?: boolean;
   };
@@ -41,7 +45,7 @@ type Report = {
   chapters?: { id: string; title: string }[];
   outputs?: Partial<Record<Format, Output[]>>;
 };
-type Render = { theme?: { primary_color?: string; font_family?: string }; docx?: Docx };
+type Render = { markdown?: { layout?: string }; theme?: { publication?: string; primary_color?: string; font_family?: string }; docx?: Docx };
 type Draft = { report: Report; render: Render };
 
 function withFormat(draft: Draft, kind: Format): Draft {
@@ -105,6 +109,76 @@ function problem({ report, render }: Draft, original?: Draft): string {
   return "";
 }
 
+const layouts = {
+  html: [
+    ["journal","清朗简报","白底、左侧目录，适合日常阅读"],
+    ["paper","书卷长文","暖白纸色与衬线标题，适合深度阅读"],
+    ["bulletin","统计公报","居中题头、黑白细线，适合正式发布与打印"],
+    ["business","经营汇报","蓝灰章标、重点摘要与数据表，适合管理层"],
+    ["digest","内部简报","紧凑单栏、页首目录，适合高密度通报"],
+  ],
+  docx: [
+    ["formal","正式中文","仿宋 16 磅、固定 28 磅，按参考稿排版"],
+    ["bulletin","统计公报","宋体 14 磅、固定 24 磅，居中题头与三线表"],
+    ["business","经营汇报","雅黑 11 磅、蓝灰标题，细网格与分层表头"],
+    ["digest","内部简报","宋体 11 磅、窄页边距，紧凑三线表"],
+    ["standard","常规办公","宋体 10.5 磅、1.5 倍行距，按内容分配表宽"],
+  ],
+  markdown: [
+    ["report","完整报告","分级标题与文字图表，兼顾预览和原文"],
+    ["brief","要点简报","突出章节导语，图表转为紧凑数据清单"],
+    ["archive","归档文档","章节索引、统计范围与分隔线，便于检索"],
+  ],
+} as const;
+
+function wordPreset(d:Docx,preset:string):Docx {
+  const formal=preset==="formal", bulletin=preset==="bulletin", business=preset==="business";
+  const standard=preset==="standard", compact=preset==="digest";
+  const latin=business?"Arial":"Times New Roman";
+  const faces=formal?["华文中宋","黑体","楷体_GB2312"]:bulletin?["小标宋","黑体","楷体"]:business?["微软雅黑","微软雅黑","微软雅黑"]:["黑体","黑体","黑体"];
+  const sizes=formal?[22,16,16]:bulletin?[22,16,14]:business?[22,16,13]:[17,13,11];
+  const levels=standard?[]:faces.map((asiatype,i)=>({
+    asiatype,latin,size:sizes[i],bold:formal?i===2:business||i!==0,
+    align:i===0&&(formal||bulletin)?"center":"left",
+    space_before_pt:i===0?0:compact?5:i===1?14:7,space_after_pt:i?0:compact?6:14,
+  }));
+  return {...d,preset,
+    page:{...d.page,size:"A4",margin_cm:formal?[2.54,2.54,3.17,3.17]:bulletin?[3,2.8,2.8,2.6]:
+      compact?[1.8,1.8,2,2]:business?[2.2,2.2,2.4,2.4]:[2.5,2.5,2.5,2]},
+    fonts:{...d.fonts,levels,heading:{asiatype:"黑体",latin:"Arial",size:16},
+      body:{asiatype:formal?"仿宋_GB2312":business?"微软雅黑":"宋体",latin,
+        size:formal?16:bulletin?14:standard?10.5:11,first_line_chars:formal||bulletin?2:0,
+        line_spacing:compact?1.2:1.5,line_spacing_pt:formal?28:bulletin?24:0}},
+    table:{...d.table,width:standard?"auto":"full",style:formal||business?"grid":"three_line",
+      font_size:formal||bulletin?10.5:business?10:9,dense_size:standard?0:9,
+      line_spacing_pt:formal||bulletin?16:business?15:0,repeat_header_row:true,header_bold:true},
+  };
+}
+
+function TemplateChoices({draft,update}:{draft:Draft; update:(draft:Draft)=>void}) {
+  const {render}=draft;
+  const chosen={html:render.theme?.publication??"journal",markdown:render.markdown?.layout??"report",docx:render.docx?.preset};
+  return <div className="output-templates">
+    {(["html","docx","markdown"] as const).map(key=>{
+      if(!draft.report.outputs?.[key]?.length) return null;
+      const label={html:"HTML",docx:"Word",markdown:"Markdown"}[key];
+      const options=layouts[key].map(([value,title])=>({value,label:title}));
+      const selected=layouts[key].find(item=>item[0]===chosen[key]);
+      return <div key={key} className="output-template">
+        <strong>{label}</strong>
+        <Select aria-label={label+" 模板"} placeholder="沿用方案排版" value={chosen[key]}
+          options={options} onChange={value=>{
+            const patch=key==="docx"?{docx:wordPreset(render.docx??{},value)}:
+              key==="html"?{theme:{...render.theme,publication:value}}:{markdown:{...render.markdown,layout:value}};
+            update({...draft,render:{...render,...patch}});
+          }}/>
+        <span>{selected?.[2]??"保留已有字体、页边距和表格设置"}</span>
+      </div>;
+    })}
+    <small>当前方案 · 已选格式分别生效。切换 Word 模板会替换排版，可在高级设置微调。</small>
+  </div>;
+}
+
 function WordOptions({ value: d, change }: { value: Docx; change: (patch: Docx) => void }) {
   const margins = d.page?.margin_cm ?? [2.5, 2.5, 2.5, 2];
   const check = (name: string, value: boolean, set: (v: boolean) => void) => (
@@ -163,7 +237,7 @@ function WordOptions({ value: d, change }: { value: Docx; change: (patch: Docx) 
         ))}
       </div>
       <h4>字体与表格</h4>
-      {(["heading", "body"] as const).map((key) => {
+      {(["heading", "body"] as const).filter(k=>k==="body" || !d.fonts?.levels?.length).map((key) => {
         const heading = key === "heading";
         const title = heading ? "标题" : "正文";
         const font = d.fonts?.[key] ?? {};
@@ -198,18 +272,22 @@ function WordOptions({ value: d, change }: { value: Docx; change: (patch: Docx) 
         );
       })}
       <div className="output-grid">
-        <label>
-          正文行距（倍）
-          <InputNumber
-            min={0.5}
-            max={5}
-            step={0.1}
-            value={d.fonts?.body?.line_spacing ?? 1.5}
-            onChange={(v) =>
-              v !== null &&
-              change({ fonts: { ...d.fonts, body: { ...d.fonts?.body, line_spacing: v } } })
-            }
-          />
+        <label>正文行距
+          <Select aria-label="行距类型" value={d.fonts?.body?.line_spacing_pt?"fixed":"multiple"}
+            options={[{value:"fixed",label:"固定磅值"},{value:"multiple",label:"倍数行距"}]}
+            onChange={mode=>change({fonts:{...d.fonts,body:{...d.fonts?.body,line_spacing_pt:mode==="fixed"?28:0}}})}/>
+        </label>
+        {d.fonts?.body?.line_spacing_pt ? <label>固定行距（磅）
+          <InputNumber min={8} max={120} value={d.fonts.body.line_spacing_pt}
+            onChange={v=>v!==null && change({fonts:{...d.fonts,body:{...d.fonts?.body,line_spacing_pt:v}}})}/>
+        </label> : <label>正文行距（倍）
+          <InputNumber min={0.5} max={5} step={0.1} value={d.fonts?.body?.line_spacing??1.5}
+            onChange={v=>v!==null && change({fonts:{...d.fonts,body:{...d.fonts?.body,line_spacing:v}}})}/>
+        </label>}
+        <label>表格宽度
+          <Select aria-label="表格宽度" value={d.table?.width??"auto"}
+            options={[{value:"auto",label:"按内容分配"},{value:"full",label:"统一铺满版心"}]}
+            onChange={width=>change({table:{...d.table,width}})}/>
         </label>
         <label>
           表格样式
@@ -233,6 +311,21 @@ function WordOptions({ value: d, change }: { value: Docx; change: (patch: Docx) 
           />
         </label>
       </div>
+      <details>
+        <summary>分级标题字体与间距</summary>
+        {["报告标题","章标题","小节标题"].map((name,i)=>{
+          const levels=Array.from({length:Math.max(3,d.fonts?.levels?.length??0)},(_,j)=>d.fonts?.levels?.[j]??
+            {...d.fonts?.heading,size:Math.max(9,(d.fonts?.heading?.size??16)-2*j),bold:true});
+          const level=levels[i];
+          const set=(patch:Font)=>change({fonts:{...d.fonts,levels:levels.map((v,j)=>j===i?{...v,...patch}:v)}});
+          return <div className="output-grid" key={name}>
+            <label>{name}<Input value={level.asiatype??d.fonts?.heading?.asiatype??"黑体"} onChange={e=>set({asiatype:e.target.value})}/></label>
+            <label>字号（磅）<InputNumber min={6} max={72} value={level.size} onChange={v=>v!==null&&set({size:v})}/></label>
+            <label>段前（磅）<InputNumber min={0} max={100} value={level.space_before_pt} onChange={v=>v!==null&&set({space_before_pt:v})}/></label>
+            <label>段后（磅）<InputNumber min={0} max={100} value={level.space_after_pt} onChange={v=>v!==null&&set({space_after_pt:v})}/></label>
+          </div>;
+        })}
+      </details>
       <div className="output-flags">
         {check("表头加粗", d.table?.header_bold ?? true, (header_bold) =>
           change({ table: { ...d.table, header_bold } }),
@@ -398,6 +491,7 @@ export default function OutputSettings({
                 })}
               </div>
             )}
+            <TemplateChoices draft={draft} update={setDraft}/>
             <Button size="small" type="link" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>
               {advanced ? "收起高级设置" : "高级设置 · 分章、文件名与样式"}
             </Button>

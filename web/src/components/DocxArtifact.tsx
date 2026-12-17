@@ -97,6 +97,7 @@ export default function DocxArtifact({
   return (
     <div className="artifact-docx">
       <div className="document-controls">
+        <span>近似预览 · 分页以 Word 为准</span>
         <label>缩放 <select aria-label="文档缩放" value={zoom} onChange={e=>setZoom(e.target.value)}>
           <option value="fit">适应宽度</option>
           <option value="0.75">75%</option><option value="1">100%</option>

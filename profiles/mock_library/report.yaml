@@ -1,6 +1,9 @@
 title: 云海市图书馆借阅月报（虚构测试）
 outputs:
   markdown:
+  - chapter: null
+    filename: mock_library.md
+    key: full_md
   - chapter: overview
     filename: mock_library_overview.md
     key: overview_md

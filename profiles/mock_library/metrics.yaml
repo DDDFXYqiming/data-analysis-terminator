@@ -356,7 +356,7 @@ metrics:
 - id: lib_summary
   module: period_summary
   max_total: 400
-  first_paragraph: '本期统计（ES 聚合）覆盖 {active_grids} 家分馆，共 {sample_total} 笔借阅，平均借期为 {avg_hours} 天，平均满意度 {satisf_avg} 分。'
+  first_paragraph: '目标月覆盖 {active_grids} 家分馆，共 {sample_total} 笔借阅，平均借期为 {avg_hours} 天，平均满意度 {satisf_avg} 分。'
   grid_field: branch_code
   solve_field: solve_label
   category_field: book_category
@@ -365,6 +365,6 @@ metrics:
   time_field: loan_date
   hours_field: loan_days
   satisf_field: satisf
-  prompt: '你是测试台的报告撰写助手。请根据给定虚构数据写 200 字以内摘要。借期单位为天。仅按有数据的字段撰写，不推测未采集的指标。
+  prompt: 'active_grids 表示分馆数量，top_provinces 表示区域，avg_hours 的单位为天。只使用本方案领域术语，不重复总量与覆盖数。你是测试台的报告撰写助手。请根据给定虚构数据写 200 字以内摘要。借期单位为天。仅按有数据的字段撰写，不推测未采集的指标。
 
     数据：{payload}'

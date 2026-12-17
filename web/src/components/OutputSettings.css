@@ -241,3 +241,13 @@
 .output-quick .ant-checkbox-wrapper-checked { background: var(--primary-soft); }
 .output-quick strong { color: var(--ink); display: block; margin-bottom: 4px; }
 .output-quick strong + span { font-size: 12px; color: var(--ink-secondary); }
+
+.output-templates {margin:14px 0 6px;padding:12px 14px;background:var(--surface);border:1px solid var(--hairline-soft);border-radius:12px;}
+.output-template {display:grid;grid-template-columns:82px 145px 1fr;gap:12px;align-items:center;padding:6px 0;}
+.output-template strong {font-size:13px;color:var(--ink);font-weight:600;}
+.output-template > span,.output-templates small {font-size:12px;line-height:1.55;color:var(--ink-secondary);}
+.output-templates small {display:block;margin-top:6px;}
+@media(max-width:640px){
+  .output-template {grid-template-columns:82px minmax(0,1fr);gap:4px;}
+  .output-template > span {grid-column:1/-1;}
+}

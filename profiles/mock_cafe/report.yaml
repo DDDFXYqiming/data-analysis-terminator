@@ -1,6 +1,9 @@
 title: 星屿咖啡连锁经营分析（虚构测试）
 outputs:
   markdown:
+  - chapter: null
+    filename: mock_cafe.md
+    key: full_md
   - chapter: overview
     filename: mock_cafe_overview.md
     key: overview_md
@@ -17,6 +20,10 @@ outputs:
   - chapter: null
     filename: mock_cafe.html
     key: index
+  docx:
+  - chapter: null
+    filename: mock_cafe.docx
+    key: cafe_docx
 chapters:
 - id: summary
   number: 0

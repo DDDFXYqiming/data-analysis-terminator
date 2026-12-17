@@ -4,6 +4,28 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { artifactUrl } from "../api";
 
+function Publication({text}:{text:string}) {
+  const [dark,setDark]=useState(false);
+  const headings=Array.from(text.matchAll(/^#{1,3} +(.+)$/gm));
+  return <section className="publication-reader" data-night={dark}>
+    <div className="document-controls">
+      <label>目录 <select aria-label="定位报告章节" value="" onChange={e=>{
+        const box=e.currentTarget.closest(".publication-reader")?.querySelector(".artifact-markdown");
+        const target=box?.querySelectorAll("h1,h2,h3")[Number(e.target.value)];
+        if(box && target) box.scrollTop+=target.getBoundingClientRect().top-box.getBoundingClientRect().top-16;
+      }}><option value="" disabled>跳至章节</option>
+        {headings.map((m,i)=><option key={i} value={i}>{m[1]}</option>)}
+      </select></label>
+      <Button size="small" type="text" aria-pressed={dark} onClick={()=>setDark(!dark)}>{dark?"浅色阅读":"深色阅读"}</Button>
+    </div>
+    <div className="artifact-markdown" tabIndex={0}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={{
+        table:({children})=><div className="md-scroll"><table>{children}</table></div>
+      }}>{text}</ReactMarkdown>
+    </div>
+  </section>;
+}
+
 export default function MarkdownArtifact({
   jobId,
   name,
@@ -47,9 +69,5 @@ export default function MarkdownArtifact({
   if (text === null) return <Spin />;
   if (source) return <pre className="artifact-raw">{text}</pre>;
 
-  return (
-    <div className="artifact-markdown">
-      <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>
-    </div>
-  );
+  return <Publication text={text}/>;
 }

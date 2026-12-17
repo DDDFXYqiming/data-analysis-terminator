@@ -55,6 +55,7 @@ def render_all_docx(
     content_templates["_output_target"] = "docx"
 
     cfg = DocxConfig.from_profile(profile)
+    content_templates["_publication"] = cfg.formal
 
     data_dict = _report_data_to_dict(report_data)
     content_templates["report_title"] = _resolve_filename(
