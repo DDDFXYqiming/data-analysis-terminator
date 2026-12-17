@@ -125,3 +125,21 @@ def test_clear_profile_caches_drops_preview_too(tmp_path):
     preview_cache.put(d, {"stale": 1})
     clear_profile_caches()
     assert preview_cache.get_cached(d)[0] is None
+
+
+def test_real_preview_slot_is_per_profile_and_releases_even_after_failure(tmp_path):
+    first, other = tmp_path / "first", tmp_path / "other"
+    with preview_cache.computation_slot(first) as ready:
+        assert ready
+        with preview_cache.computation_slot(first) as duplicate:
+            assert duplicate is False
+        with preview_cache.computation_slot(other) as independent:
+            assert independent
+        with preview_cache.computation_slot(first) as still_busy:
+            assert still_busy is False
+    with pytest.raises(RuntimeError, match="synthetic analysis failure"):
+        with preview_cache.computation_slot(first) as ready:
+            assert ready
+            raise RuntimeError("synthetic analysis failure")
+    with preview_cache.computation_slot(first) as ready:
+        assert ready

@@ -1,6 +1,6 @@
 import { useEffect, useReducer, useRef, useState, type SetStateAction } from "react";
 import { message } from "antd";
-import { fetchEditorContext, fetchOpeningPreview, fetchPreview, fetchProfiles, humanError, isBackendStartupError, readWhenBackendReady, type ProfileDetail } from "./api";
+import { ApiError, fetchEditorContext, fetchOpeningPreview, fetchPreview, fetchProfiles, humanError, isBackendStartupError, readWhenBackendReady, type ProfileDetail } from "./api";
 import type { ProfileMeta, ReportPreview } from "./types";
 import type { FieldDef } from "./components/FieldsTab";
 import { keepBlockIds } from "./selection";
@@ -20,7 +20,7 @@ type ProfileData = Pick<ProfileDetail, "parts" | "fields" | "groupFields" | "dat
 export type PoolField = { name: string; type: string; alias?: string };
 export type PreviewRefreshResult = {
   ok: boolean;
-  kind: "real" | "fallback" | "error";
+  kind: "real" | "fallback" | "busy" | "error";
   preview?: ReportPreview;
   error?: string;
   lastSuccessAt?: string;
@@ -158,14 +158,17 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
   });
   const [realPreviews] = useState(loadRealPreviews);
   const previewRequest = useRef(0);
+  const sharedPreviewRetry = useRef<string | null>(null);
   const [previewMode, setPreviewMode] = useState<PreviewMode>("structure");
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [previewStale, setPreviewStale] = useState(false);
   const [lastRealSuccessAt, setLastRealSuccessAt] = useState<string | null>(null);
-  const [refreshFeedback, setRefreshFeedback] = useState<"idle" | "updated">("idle");
+  const [refreshFeedback, setRefreshFeedback] = useState<"idle" | "updated" | "busy">("idle");
   useEffect(() => {
-    if (refreshFeedback !== "updated") return;
-    const timer = window.setTimeout(() => setRefreshFeedback("idle"), 2400);
+    if (refreshFeedback === "idle") return;
+    const timer = refreshFeedback === "updated"
+      ? window.setTimeout(() => setRefreshFeedback("idle"), 2400)
+      : window.setTimeout(() => setRefreshFeedback("idle"), 6500);
     return () => window.clearTimeout(timer);
   }, [refreshFeedback]);
   // 手选来源在下方清提示；示例页主动取数成功后自动切回真实，不应立刻吞掉“已更新”。
@@ -228,10 +231,14 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
     setRefreshFeedback("idle");
     setPreviewError(null);
     try {
-      const fresh = await fetchPreview(profile, force, false, false);
+      // A retry after a competing request may use the result just completed by that request.
+      const fresh = await (sharedPreviewRetry.current === profile
+        ? fetchPreview(profile, false, false, false)
+        : fetchPreview(profile, force, false, false));
       if (profile !== currentProfile.current || requestId !== previewRequest.current) {
         return { ok: false, kind: "error", error: "预览请求已过期" };
       }
+      sharedPreviewRetry.current = null;
       if (!fresh.mock) {
         keepBlockIds(state.preview, fresh);
         const lastSuccessAt = new Date().toISOString();
@@ -271,6 +278,12 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
     } catch (e) {
       const error = e instanceof Error ? e.message : String(e);
       if (profile === currentProfile.current && requestId === previewRequest.current) {
+        if (e instanceof ApiError && e.status === 409 && /"code"\s*:\s*"preview_in_progress"/.test(error)) {
+          sharedPreviewRetry.current = profile;
+          setRefreshFeedback("busy");
+          return { ok: false, kind: "busy" };
+        }
+        sharedPreviewRetry.current = null;
         const cached = realPreviews.get(profile);
         setPreviewError(error);
         if (!mockPreview && cached) {
@@ -294,6 +307,7 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
   const refreshSavedStructure = async (): Promise<ReportPreview | null> => {
     if (!profile || profile !== currentProfile.current) return null;
     const requestId = ++previewRequest.current;
+    sharedPreviewRetry.current = null;
     const previous = realPreviews.get(profile);
     if (previous) {
       forgetRealPreview(realPreviews, profile);
@@ -335,6 +349,7 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
     clearMetrics: () => { ++contextVersion.current; dispatch({ type: "metrics", full: null }); },
     applyProfileFields: (next: FieldDef[]) => { ++contextVersion.current; dispatch({ type: "fields", fields: next }); },
     switchProfile: (name: string) => {
+      if (name !== profile) sharedPreviewRetry.current = null;
       select({ type: "profile", first: "" });
       dispatch({ type: "switch", name });
     },
