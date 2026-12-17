@@ -867,7 +867,8 @@ export interface paths {
          * @description 试跑目标指标及其上游依赖。allowLLM 默认为 false。若返回 requiresLLM，请先向用户展示 scope，确认后再提交授权。范围变化时须重新确认。
          */
         post: operations["preview_metric_api_metrics_preview_post"];
-        delete?: never;
+        /** Cancel Metric Preview */
+        delete: operations["cancel_metric_preview_api_metrics_preview_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1037,12 +1038,14 @@ export interface paths {
          *
          *     structure=true 只读配置，不执行指标。可提供版式示意的块带 sample=true，
          *     其余未计算的块 data 为空。mock=true 优先，整份响应使用示例数据。
-         *     默认模式返回指标结果或带 mock 标记的回退数据。
+         *     默认模式返回指标结果或带 mock 标记的回退数据。reuse=true 只允许复用
+         *     验证过且仍匹配分析输入的真实数据，绝不启动计算。
          */
         get: operations["report_preview_api_reports_preview_get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Cancel Report Preview */
+        delete: operations["cancel_report_preview_api_reports_preview_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -6306,7 +6309,9 @@ export interface operations {
     preview_metric_api_metrics_preview_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-dat-preview-key"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -6323,6 +6328,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MetricPreviewResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_metric_preview_api_metrics_preview_delete: {
+        parameters: {
+            query: {
+                profile: string;
+            };
+            header: {
+                "x-dat-preview-key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": boolean;
                 };
             };
             /** @description Validation Error */
@@ -6616,7 +6654,7 @@ export interface operations {
                 mock?: boolean;
                 refresh?: boolean;
                 structure?: boolean;
-                    reuse?: boolean;
+                reuse?: boolean;
             };
             header?: {
                 "x-dat-preview-key"?: string | null;
@@ -6633,6 +6671,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReportPreviewResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_report_preview_api_reports_preview_delete: {
+        parameters: {
+            query: {
+                profile: string;
+            };
+            header: {
+                "x-dat-preview-key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": boolean;
                 };
             };
             /** @description Validation Error */

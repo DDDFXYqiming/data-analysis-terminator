@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 test("真实 Pi 请求按页读取目录，再按精确名称查详情", { timeout: 90000 }, async t => {
   const agentDir = await mkdtemp(join(tmpdir(), "dat-catalog-"));
   const requests = [];
+  let catalogReads = 0;
   let child;
   const metrics = [
     { id: "lib_total", module: "count_total" },
@@ -32,6 +33,7 @@ test("真实 Pi 请求按页读取目录，再按精确名称查详情", { timeo
       return;
     }
     if (req.url === "/api/modules") {
+      catalogReads++;
       res.end(JSON.stringify({ modules }));
       return;
     }
@@ -48,7 +50,7 @@ test("真实 Pi 请求按页读取目录，再按精确名称查详情", { timeo
     else if (index === 1 || index === 2) next = call("list_metrics", { query: "lib_", limit: 2, cursor: cursor(result()) });
     else if (index === 3) next = call("get_metric_definition", { metricId: "lib_month_trend" });
     else if (index === 4) next = call("list_modules", { query: "count", limit: 1 });
-    else if (index === 5) next = call("list_modules", { module: "count_total" });
+    else if (index === 5 || index === 6) next = call("list_modules", { module: "count_total" });
     const event = (part, finish_reason) => "data: " + JSON.stringify({
       id: "chatcmpl-local", model: "local-check", object: "chat.completion.chunk",
       choices: [{ index: 0, delta: part, finish_reason }],
@@ -107,7 +109,9 @@ test("真实 Pi 请求按页读取目录，再按精确名称查详情", { timeo
   assert.equal(res.status, 200);
   assert.ok(events.some(e => e.delta === "目录分页验收完成"));
   assert.ok(events.filter(e => e.stepState === "done").every(e => e.stepSummary !== "查询失败，请检查服务状态"));
-  assert.equal(requests.length, 7);
+  assert.equal(requests.length, 8);
+  assert.equal(catalogReads, 1);
+  assert.equal(events.filter(e => e.stepSummary === "相同条件，已复用本轮目录").length, 1);
   const metricDefinition = requests[0].tools.find(tool => tool.function.name === "list_metrics");
   assert.deepEqual(Object.keys(metricDefinition.function.parameters.properties).toSorted(), ["cursor", "limit", "query"]);
   const moduleDefinition = requests[0].tools.find(tool => tool.function.name === "list_modules");
@@ -119,6 +123,7 @@ test("真实 Pi 请求按页读取目录，再按精确名称查详情", { timeo
   assert.deepEqual(listed, metrics.map(metric => metric.id));
   assert.equal(new Set(listed).size, metrics.length);
   assert.match(toolMessages[3], /"id": "lib_month_trend"[\s\S]*"calendar_interval": "month"|"module": "date_histogram"/);
+  assert.match(toolMessages[6], /本轮已返回相同条件/);
   assert.match(toolMessages[4], /count_total/);
   assert.match(toolMessages[5], /"output_fields": \[\s*"value"\s*\]/);
   assert.match(toolMessages[5], /"output_shape": "scalar"/);

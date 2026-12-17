@@ -295,7 +295,7 @@ export function ChatPanel({
     );
   };
 
-  const renderStep = (step: ChatStep) => {
+  const renderStep = (step: ChatStep, count = 1, repeats = 0) => {
     const receipt = step.operationId ? byId.get(step.operationId) : undefined;
     const label = receipt ? receipt.status : ({
       running: "进行中", stopped: "已停止", done: "已完成", failed: "失败",
@@ -303,8 +303,9 @@ export function ChatPanel({
     return (
       <li key={step.stepId} data-step-id={step.stepId} data-operation-id={step.operationId}
         className={`chat-step is-${step.state}`}>
-        <span className="chat-step-tool">{step.tool === "request_operation" ? "请求人工核对" : step.tool === "extend_profile_plan" ? "校验补充方案"
+        <span className="chat-step-tool">{step.tool === "list_modules" ? "查询模块目录" : step.tool === "request_operation" ? "请求人工核对" : step.tool === "extend_profile_plan" ? "校验补充方案"
           : step.tool === "preview_profile_plan" ? "校验新方案草稿" : step.tool}</span>
+        {count > 1 && <span className="chat-step-note">{count} 次请求{repeats > 0 && ` · ${repeats} 次重复`}</span>}
         <span className="chat-step-note">{label}{step.stage ? ` · ${step.summary || step.stage}` : ""}{step.ms != null && ` · ${step.ms} ms`}</span>
         {(step.target || receipt) && <span className="chat-target">
           {[step.target, receipt?.title, receipt?.targetId].filter(Boolean).join(" · ")}
@@ -313,6 +314,21 @@ export function ChatPanel({
         {step.state === "failed" && <span className="chat-target">{step.error || "工具未正常完成"}</span>}
       </li>
     );
+  };
+
+  const renderSteps = (list: ChatStep[]) => {
+    const groups: {step: ChatStep; count: number; repeats: number}[] = [];
+    for (const step of list) {
+      const last = groups[groups.length - 1];
+      const repeat = step.summary === "相同条件，已复用本轮目录" ? 1 : 0;
+      if (step.tool === "list_modules" && last?.step.tool === step.tool &&
+          !["failed","stopped"].includes(step.state) && !["failed","stopped"].includes(last.step.state)) {
+        last.count++;
+        last.repeats += repeat;
+        if (step.state === "running" || last.step.state !== "running") last.step = step;
+      } else groups.push({step,count:1,repeats:repeat});
+    }
+    return groups.map(group => renderStep(group.step, group.count, group.repeats));
   };
 
   return (
@@ -503,7 +519,7 @@ export function ChatPanel({
                       {m.steps.some((s) => s.state === "failed") ? "（含失败）" : ""}
                     </summary>
                     <ul className="chat-steps">
-                      {m.steps.map(renderStep)}
+                      {renderSteps(m.steps)}
                     </ul>
                   </details>
                 ) : null}
@@ -542,7 +558,7 @@ export function ChatPanel({
               ))}
               {steps.length ? (
                 <ul className="chat-steps">
-                  {steps.map(renderStep)}
+                  {renderSteps(steps)}
                 </ul>
               ) : (
                 <>

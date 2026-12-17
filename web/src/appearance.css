@@ -179,3 +179,82 @@
   .skin-options button[aria-pressed=true], .pane-outline .outline-section.active { outline: 2px solid Highlight; }
   .dat-chart-tip { background: Canvas !important; color: CanvasText !important; }
 }
+
+@property --sheet-edge {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: transparent;
+}
+@property --sheet-depth {
+  syntax: "<percentage>";
+  inherits: true;
+  initial-value: 16%;
+}
+:root {
+  --sheet-edge: color-mix(in srgb, var(--selection) 80%, transparent);
+  --sheet-depth: 16%;
+  --sheet-radius: 10px;
+  --sheet-lift: 0px;
+  --sheet-shadow: none;
+  --sheet-stroke: transparent;
+  --sheet-wash: transparent;
+  --sheet-heading: 600;
+}
+:root[data-skin="mist"] {
+  --sheet-radius: 6px;
+  --sheet-edge: transparent;
+  --sheet-wash: color-mix(in srgb, var(--selection) 55%, transparent);
+  --sheet-stroke: color-mix(in srgb, var(--sky-line) 55%, transparent);
+  --sheet-shadow: 0 0 0 4px color-mix(in srgb, var(--sky-glow) 26%, transparent);
+  --sheet-heading: 500;
+}
+:root[data-skin="lake"] {
+  --sheet-depth: 23%;
+  --sheet-radius: 15px;
+  --sheet-lift: -2px;
+  --sheet-shadow: 0 6px 17px color-mix(in srgb, var(--primary) 13%, transparent);
+  --sheet-heading: 650;
+}
+.app-shell .report-sheet .block-card {
+  background-color: transparent;
+  border-radius: var(--sheet-radius);
+  transition: --sheet-edge .35s ease, --sheet-depth .35s ease, background-color .32s ease, border-color .32s ease, box-shadow .38s ease, translate .36s var(--ease), border-radius .35s ease;
+}
+.app-shell .report-sheet .block-card:not(.selected):hover {
+  background-color: color-mix(in srgb, var(--surface-sunken) 50%, transparent);
+}
+.app-shell .report-sheet .block-card.selected {
+  background-color: var(--sheet-wash);
+  background-image: linear-gradient(90deg, var(--sheet-edge), transparent var(--sheet-depth), transparent calc(100% - var(--sheet-depth)), var(--sheet-edge));
+  border-color: var(--sheet-stroke);
+  box-shadow: var(--sheet-shadow);
+}
+.app-shell .report-sheet .block-card.selected:not(.dragging,[aria-pressed=true]) {
+  translate: 0 var(--sheet-lift);
+}
+.app-shell .report-sheet .block-subtitle {
+  font-weight: var(--sheet-heading);
+}
+.app-shell .pane-outline .outline-selection-surface,
+.app-shell .pane-outline .outline-section,
+.app-shell .right-panel .chat-input-wrap,
+.app-shell .app-header .toolbar-btn.template-switch.ant-btn {
+  border-radius: var(--sheet-radius);
+  transition: border-radius .35s ease, background-color .3s ease, box-shadow .35s ease;
+}
+:root[data-skin="mist"] .app-shell .outline-scroll > .outline-selection-surface {
+  box-shadow: inset 0 0 0 1px var(--sheet-stroke);
+}
+:root[data-skin="lake"] .app-shell .outline-scroll > .outline-selection-surface {
+  box-shadow: var(--sheet-shadow);
+  background: linear-gradient(115deg, var(--selection), var(--surface));
+}
+.trial-status { flex-wrap: wrap; overflow-wrap: anywhere; }
+.trial-summary { color: var(--primary); padding-block: 8px; }
+@media (prefers-reduced-motion: reduce) {
+  .app-shell .report-sheet .block-card.selected:not(.dragging,[aria-pressed=true]) { translate: none; }
+  .app-shell .report-sheet .block-card { transition: none; }
+}
+@media (forced-colors: active) {
+  .app-shell .report-sheet .block-card.selected { outline: 2px solid Highlight; }
+}

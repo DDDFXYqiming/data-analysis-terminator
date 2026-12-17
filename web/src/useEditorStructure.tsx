@@ -8,7 +8,7 @@ import type { ChatTrace } from "./chat/telemetry";
 import { confirmAction } from "./operations";
 import { useDraftOps } from "./useDraftOps";
 import { message, Modal } from "antd";
-import { fetchProfile, humanError, previewMetric, saveGroupField, saveProfile } from "./api";
+import { cancelPreview, fetchProfile, humanError, previewMetric, saveGroupField, saveProfile } from "./api";
 import { chartAvailability, chartShapePatch, chartShapes, chartToTablePatch, tableToChartPatch, type ChartShape } from "./chartCapabilities";
 import type { Block, BlockData, Chapter, MetricPreviewResult, ReportPreview, Section } from "./types";
 import { blockId, patchBlock } from "./selection";
@@ -80,6 +80,8 @@ export function useEditorStructure(
   const { running, resetRunState } = run;
   const [saving, setSaving] = useState(false);
   const [trialBusy, setTrialBusy] = useState(false);
+  const [trialRun, setTrialRun] = useState<{key:string; started:number; model:boolean; metric:string} | null>(null);
+  const cancelTrial = () => cancelTrialRef.current?.();
   const [locateSignal, setLocateSignal] = useState<ReviewSignal | null>(null);
   const [regrouping, setRegrouping] = useState(false);
   const [groupDraft, setGroupDraft] = useState<{ key: string; value: string } | null>(null);
@@ -1514,23 +1516,41 @@ export function useEditorStructure(
       return;
     }
     const draftId = draftIdRef.current;
-    let hide: (() => void) | undefined;
+    const controller = new AbortController();
+    let pending = "";
     let dismiss: (() => void) | undefined;
     const finish = () => {
       if (cancelTrialRef.current !== finish) return;
       cancelTrialRef.current = null;
-      hide?.();
+      window.removeEventListener("pagehide", finish);
+      controller.abort();
+      if (pending) void cancelPreview(profile, pending, "metrics").then(stopped => {
+        message.info(stopped ? "已请求停止后续步骤，已发出的请求可能仍会完成" : "已停止等待，不会应用迟到的结果");
+      }).catch(() => message.warning("已停止等待，未确认后台是否停止"));
       dismiss?.();
+      setTrialRun(null);
       setTrialBusy(false);
+    };
+    const request = async (trial: Record<string, unknown>, model: boolean, revision?: string) => {
+      const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2,"0")).join("");
+      pending = key;
+      setTrialRun({key, started: Date.now(), model, metric: metricName});
+      try {
+        return await previewMetric(profile, trial, model, revision, model ? undefined : conversation,
+          {key, signal:controller.signal});
+      } finally {
+        pending = "";
+        if (!controller.signal.aborted) setTrialRun(null);
+      }
     };
     const isCurrent = () => cancelTrialRef.current === finish
       && profile === currentProfile.current && draftId === draftIdRef.current
       && targetRef.current === trialTarget;
     setTrialRef(null);
     cancelTrialRef.current = finish;
+    window.addEventListener("pagehide", finish);
     setTrialBusy(true);
     try {
-      hide = message.loading("试跑中…", 0);
       const full = await fetchProfile(profile);
       if (!isCurrent()) return;
       const rawMetrics = (full.parts as any)?.metrics?.metrics;
@@ -1543,10 +1563,8 @@ export function useEditorStructure(
       const draftField = groupDraft?.key === groupKey && source.groupFields.includes(groupDraft.value)
         ? groupDraft.value : undefined;
       const trial = def.module === "terms_distribution" && draftField ? { ...def, field: draftField } : def;
-      let res = await previewMetric(profile, trial, false, undefined, conversation);
+      let res = await request(trial, false);
       if (!isCurrent()) return;
-      hide();
-      hide = undefined;
       if (res.requiresLLM) {
         const content = <LLMPreviewScope scope={res.scope} reason={res.reason} />;
         if (res.scope?.complete === false) {
@@ -1571,13 +1589,12 @@ export function useEditorStructure(
         });
         dismiss = undefined;
         if (!isCurrent() || !ok) return;
-        hide = message.loading("调用模型中…", 0);
         const revision = res.scope?.revision;
         if (typeof revision !== "string" || !revision) {
           message.error("缺少试跑范围版本，请确认前后端已同步更新");
           return;
         }
-        res = await previewMetric(profile, trial, true, revision);
+        res = await request(trial, true, revision);
         if (!isCurrent()) return;
         if (res.requiresLLM) {
           message.error(res.reason || "模型试跑未执行，检查模型配置后再试");
@@ -1731,7 +1748,7 @@ export function useEditorStructure(
       kind: "chapterOverview", targetId: id, summary: "编辑章节概要",
     }, prev => ({ ...prev, overviews: { ...prev.overviews, [id]: text } }));
   };
-  return { bodyDraft, recoverBody, chapters, setChapterOverview, flatSections, activeSec, blocksOf, currentBlock, dirty, saving, refreshing, trialBusy,
+  return { trialRun, cancelTrial, bodyDraft, recoverBody, chapters, setChapterOverview, flatSections, activeSec, blocksOf, currentBlock, dirty, saving, refreshing, trialBusy,
     changeCount: draftOps.changeCount,
     regrouping, groupDraft, setGroupDraft, groupMetric, groupKey, groupDisabled, blockLoading, resetEditor,
     addChapter, addSection, addBlock, renameNode, deleteChapter, deleteSection, deleteBlock, duplicateBlock, updateBlock,

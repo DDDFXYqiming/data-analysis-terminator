@@ -66,11 +66,6 @@
 .report-sheet .block-table tbody td[colspan] { text-align: left; color: var(--ink-tertiary); white-space: normal; }
 .report-sheet :is(.block-text,.block-summary,.block-template) { max-width: 68em; line-height: 1.85; }
 .report-sheet .block-tag .metric-name { color: var(--ink-tertiary); }
-.app-shell[data-mode="read"] .block-card:not(.selected):hover {
-  box-shadow: none;
-  background: transparent;
-  border-color: transparent;
-}
 .app-shell .right-panel {
   border-color: var(--hairline-soft);
   box-shadow: -5px 0 18px rgb(13 22 47 / 4%);

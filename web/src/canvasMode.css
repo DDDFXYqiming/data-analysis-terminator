@@ -86,10 +86,6 @@
   background: transparent;
   cursor: auto;
 }
-[data-mode="read"] .report-sheet .block-card.selected {
-  box-shadow: -2px 0 var(--primary);
-  background: linear-gradient(90deg, var(--primary-soft), transparent 16%);
-}
 [data-mode="read"] .block-sample { border-color: transparent; }
 [data-mode="read"] .block-card .block-subtitle { cursor: pointer; }
 [data-mode="read"] .report-sheet .block-card.selected .block-subtitle { color: var(--primary); }

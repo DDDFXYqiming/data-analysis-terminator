@@ -37,6 +37,7 @@ from terminator import __version__
 from terminator import chat_history as chat_store
 from terminator.analysis.metrics._registry import UNIVERSAL_PARAMS, metric_module
 from terminator.api.editor_recovery import recovery_router
+from terminator.progress import PreviewCancelled
 from terminator.api import mock_data, model_service, modules, operations, preview_cache, preview_progress, profiles_io, trial_context, yaml_io
 from terminator.api import response_types as responses
 from terminator.api.request_log import RequestLogMiddleware, RequestTrace, safe_token
@@ -2212,7 +2213,10 @@ def create_app() -> FastAPI:
 
 
     @app.post("/api/metrics/preview", response_model=MetricPreviewResponse, response_model_exclude_none=True)
-    def preview_metric(req: PreviewRequest) -> dict[str, Any]:
+    def preview_metric(
+        req: PreviewRequest, request: Request,
+        x_dat_preview_key: str | None = Header(default=None, pattern=r"^[a-f0-9]{32}$"),
+    ) -> dict[str, Any]:
         """试跑目标指标及其上游依赖。allowLLM 默认为 false。若返回 requiresLLM，请先向用户展示 scope，确认后再提交授权。范围变化时须重新确认。"""
         metric = dict(req.metric or {})
         module_name = str(metric.get("module") or "")
@@ -2236,11 +2240,17 @@ def create_app() -> FastAPI:
                     "scope": scope,
                 }
 
+
         try:
             live = runtime_settings.get_settings()
-            result = modules.run_metric_preview(
-                req.profile, metric, allow_llm=req.allowLLM, plan=plan, settings=live,
-            )
+            with preview_progress.observe(PROFILES_DIR / req.profile, x_dat_preview_key, trial=True, request=request) as progress:
+                result = modules.run_metric_preview(
+                    req.profile, metric, allow_llm=req.allowLLM, plan=plan, settings=live,
+                    **({"on_progress": progress} if progress else {}),
+                )
+        except PreviewCancelled as exc:
+            logger.info("Metric trial stopped at progress checkpoint")
+            raise HTTPException(409, str(exc)) from exc
         except Exception as exc:
             if local(plan.data) or plan.data.get("portable") or plan.data.get("row_filters") or has_analysis(plan.metrics):
                 raise HTTPException(400, f"真实试跑失败：{_describe_failure(exc)}") from exc
@@ -2616,6 +2626,24 @@ def create_app() -> FastAPI:
         response.headers["Cache-Control"] = "no-store"
         return details.fetch(req)
 
+    @app.exception_handler(PreviewCancelled)
+    async def preview_conflict(request: Request, exc: PreviewCancelled):
+        from fastapi.responses import JSONResponse
+
+        return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+    @app.delete("/api/metrics/preview", response_model=bool)
+    async def cancel_metric_preview(
+        profile: str, x_dat_preview_key: str = Header(pattern=r"^[a-f0-9]{32}$"),
+    ) -> bool:
+        return preview_progress.cancel(PROFILES_DIR / profile, x_dat_preview_key, trial=True)
+
+    @app.delete("/api/reports/preview", response_model=bool)
+    async def cancel_report_preview(
+        profile: str, x_dat_preview_key: str = Header(pattern=r"^[a-f0-9]{32}$"),
+    ) -> bool:
+        return preview_progress.cancel(PROFILES_DIR / profile, x_dat_preview_key, trial=False)
+
     @app.get("/api/reports/preview-progress", response_model=PreviewProgressResponse | None)
     async def read_preview_progress(
         profile: str, response: Response, x_dat_preview_key: str = Header(pattern=r"^[a-f0-9]{32}$"),
@@ -2625,6 +2653,7 @@ def create_app() -> FastAPI:
 
     @app.get("/api/reports/preview", response_model=ReportPreviewResponse)
     def report_preview(
+        request: Request,
         profile: str = "mock_library",
         mock: bool = False,
         refresh: bool = False,
@@ -2692,7 +2721,7 @@ def create_app() -> FastAPI:
             else:
                 with (
                     preview_cache.computation_slot(target) as acquired,
-                    preview_progress.observe(target, x_dat_preview_key if acquired else None) as progress,
+                    preview_progress.observe(target, x_dat_preview_key if acquired else None, request=request) as progress,
                 ):
                     if not acquired:
                         # Only say this authorized profile is busy; never expose another request or result.
@@ -2717,7 +2746,12 @@ def create_app() -> FastAPI:
                             if progress is not None:
                                 options["on_progress"] = progress
                             metric_results = modules.analyze_profile(str(target), skip_llm=True, **options)
+                            if progress:
+                                progress("done", 1, 1, "取数完成")
                             is_mock, mock_reason = False, None
+                        except PreviewCancelled as exc:
+                            logger.info("Canvas preview stopped at progress checkpoint")
+                            raise HTTPException(409, str(exc)) from exc
                         except Exception as exc:  # noqa: BLE001
                             if strict:
                                 raise HTTPException(400, f"真实分析失败：{_describe_failure(exc)}") from exc

@@ -1,3 +1,4 @@
+import TrialStatus from "./components/TrialStatus";
 import { useRecovery, type Changes } from "./editorRecovery";
 import { Popover } from "antd";
 import "./recovery.css";
@@ -222,7 +223,7 @@ function App() {
   const liveLedgerProposal = useRef(ledgerProposal);
   liveLedgerProposal.current = ledgerProposal;
   const { scrollRef, canvasZoom, setCanvasZoom, effectiveZoom, stepZoom, ZOOM_MIN, ZOOM_MAX, ZOOM_STEP } = useCanvas(!home && view === "editor");
-  const { chapters, flatSections, activeSec, blocksOf, currentBlock, dirty, saving, refreshing, trialBusy, changeCount,
+  const { chapters, flatSections, activeSec, blocksOf, currentBlock, dirty, saving, refreshing, trialBusy, trialRun, cancelTrial, changeCount,
     regrouping, groupDraft, setGroupDraft, groupMetric, groupKey, groupDisabled, blockLoading, resetEditor,
     addChapter, addSection, addBlock, renameNode, setChapterOverview, deleteChapter, deleteSection, deleteBlock, duplicateBlock, updateBlock,
     changeBlockShape, groupBlocks, setRowRatios, removeRowChild, ungroupRow,
@@ -1466,6 +1467,11 @@ function App() {
           <Button size="small" type="text" onClick={() => setSaveIncomplete(null)}>收起</Button>
         </div>
       )}
+      {refreshing && <div className="report-status trial-status">
+        <span>{source.previewProgress?.message || "正在读取画布数据"}</span>
+        <Button size="small" onClick={source.cancelRefresh}>取消取数</Button>
+      </div>}
+      {trialRun && <TrialStatus key={trialRun.key} profile={profile} trial={trialRun} cancel={cancelTrial} />}
       {(running || runError || recovered || lostJobId) && (
         <div className="report-status" role="status">
           {running ? <>
@@ -1884,7 +1890,9 @@ function App() {
                         level="block"
                         label={`${activeSec.section.title} · 块${idx + 1}`}
                       >
-                        <FindingValues.Provider value={overviewValues}>
+                        {trialRun && isSel && block.type === "summary" ? (
+                          <div role="status" className="trial-summary">正在试跑摘要，结果返回后更新</div>
+                        ) : <FindingValues.Provider value={overviewValues}>
                         <BlockRenderer
                           block={block}
                           theme={preview?.theme}
@@ -1897,7 +1905,7 @@ function App() {
                             <ChildHandle index={i} label={label} items={destinations(i)} /> : undefined}
                           onRemoveChild={manual && block.type === "row" ? (childIndex) => removeRowChild(idx, childIndex) : undefined}
                         />
-                        </FindingValues.Provider>
+                        </FindingValues.Provider>}
                       </ErrorBoundary>
                     </SortableRow>
                 );
