@@ -30,6 +30,7 @@ type Props = {
   onAddChapter: () => void;
   onAddSection: (chapterId: string) => void;
   editing: string | null;
+  onTyping: (key: string, title: string) => void;
   onEdit: (key: string | null) => void;
   outputSettings: ReactNode;
   editorTab: "body" | "ledgers" | "fields";
@@ -118,6 +119,7 @@ const OutlineTree = memo(function OutlineTree({ manual, chapters, activeSection,
     return (
       <input className="outline-rename" aria-label={key.startsWith("ch:") ? "章节名称" : "小节名称"}
         defaultValue={text} autoFocus onFocus={e => e.target.select()}
+        onChange={e => events.current.onTyping(key, e.target.value === text ? "" : e.target.value.trim())}
         onBlur={e => {
           const next = e.target.value.trim();
           if (next && next !== text) events.current.onRenameNode(key, next);
