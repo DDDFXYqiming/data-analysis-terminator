@@ -104,7 +104,7 @@ def format_value(number):
     return f"{number:,.2f}".rstrip("0").rstrip(".")
 
 
-def describe(card):
+def describe(card, *, stacked=False):
     from html import escape
     from terminator.render.table_section import _escape_table
 
@@ -119,10 +119,15 @@ def describe(card):
 
     now = f"本期（{clean(card['current'])}）：**{with_unit(card['now'])}**"
     prior = f"对比（{clean(card['baseline']) or '无基期'}）：{with_unit(card['before'])}"
+    details = [prior]
     if card["delta"] is not None:
         delta = card["delta"]
         move = "上升" if delta > 0 else "下降" if delta < 0 else "持平"
-        prior += f"；{move} {signed(delta, clean(card['unit']))}"
+        details.append(f"{move} {signed(delta, clean(card['unit']))}")
     rate = signed(card["rate"], "%") if card["rate"] is not None else "不可算"
-    prior += f"；变化率 {rate}" + (f"；{card['verdict']}" if card["verdict"] else "")
-    return [now, "", prior, ""]
+    details.append(f"变化率 {rate}")
+    if card["verdict"]:
+        details.append(card["verdict"])
+    if stacked:
+        return [now, "", *[line for part in details for line in (part, "")]]
+    return [now, "", "；".join(details), ""]

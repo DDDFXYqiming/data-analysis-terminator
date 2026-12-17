@@ -17,7 +17,9 @@ from terminator.render.blocks import (
     markdown_to_blocks,
 )
 from terminator.render.chart_docx import chart_for_placeholder
-from terminator.render.docx_style import DocxConfig, build_document, render_blocks
+from terminator.render.share_charts import chart_details
+from terminator.render.docx_style import DocxConfig, build_document, render_blocks, _text_width, _ROW_PADDING_CM
+from terminator.render.export_layout import fitted_rows, ratios_for, paper_minimum
 from terminator.render.markdown import (
     _build_filename_vars,
     _report_data_to_dict,
@@ -56,6 +58,7 @@ def render_all_docx(
 
     cfg = DocxConfig.from_profile(profile)
     content_templates["_publication"] = cfg.formal
+    content_templates["_charts_enabled"] = cfg.charts
 
     data_dict = _report_data_to_dict(report_data)
     content_templates["report_title"] = _resolve_filename(
@@ -88,6 +91,7 @@ def render_all_docx(
             numbering,
             _theme_primary(profile),
             content_templates.get("chart_defaults"),
+            _text_width(cfg, doc),
         )
         blocks = _align_captions(blocks, numbering)
 
@@ -117,18 +121,33 @@ def _blocks_with_charts(
     numbering=None,
     primary_color: str = "",
     chart_defaults: dict | None = None,
+    available: float | None = None,
 ) -> list:
     raw = report_data.get("raw", {}) or {}
     numbered = bool(numbering is not None and getattr(numbering, "enabled", False))
     chapter = 0
     index = 0
 
-    def visit(blocks: list) -> list:
+    def visit(blocks: list, width: float | None = None) -> list:
         nonlocal chapter, index
         out = []
         for block in blocks:
             if isinstance(block, BlockRow):
-                out.append(BlockRow(tuple(tuple(visit(list(column))) for column in block.columns), block.ratios))
+                if available is None:
+                    out.append(BlockRow(tuple(tuple(visit(list(column))) for column in block.columns), block.ratios))
+                    continue
+                cells = [(c, ratio) for c, ratio in zip(block.columns, ratios_for(block.ratios, len(block.columns))) if c]
+                minima = [paper_minimum(c, raw) + 2 * _ROW_PADDING_CM for c, _ in cells]
+                weights = [ratio for _, ratio in cells]
+                for start, widths in fitted_rows(minima, weights, width or available):
+                    if start == 0 and len(widths) < len(cells):
+                        logger.info("Word 并排内容超出版心，按原顺序分行：列数=%d，版心=%.2f cm", len(cells), width or available)
+                    if len(widths) == 1:
+                        out.extend(visit(list(cells[start][0]), width))
+                        continue
+                    columns = tuple(tuple(visit(list(cells[start+i][0]), size - 2 * _ROW_PADDING_CM))
+                                    for i, size in enumerate(widths))
+                    out.append(BlockRow(columns, tuple(weights[start:start+len(widths)]), tuple(widths)))
                 continue
             if isinstance(block, Heading):
                 if re.match(r"^[一二三四五六七八九十]+、", str(getattr(block, "text", ""))):
@@ -143,7 +162,8 @@ def _blocks_with_charts(
             if not charts_enabled:
                 out.append(Callout(text=f"{label}：本报告未启用图表。", kind="info"))
                 continue
-            path, title = chart_for_placeholder(block.text, raw, chart_dir, primary_color, chart_defaults)
+            args = (block.text, raw, chart_dir, primary_color, chart_defaults)
+            path, title = chart_for_placeholder(*args, width) if width else chart_for_placeholder(*args)
             if path:
                 caption = ""
                 if not numbered:
@@ -151,10 +171,12 @@ def _blocks_with_charts(
                     caption = "图%d-%d %s" % (chapter or 1, index, title)
                     if period and period not in caption:
                         caption = "%s（%s）" % (caption, period)
-                out.append(Figure(image_path=path, width_cm=15.5, caption=caption))
+                detail = chr(10).join(chart_details(block.text, raw))
+                out.append(Figure(image_path=path, width_cm=15.5, caption=caption, description=detail))
                 continue
             logger.warning("图表未能生成，已在文档中标注: %s", label)
             out.append(Callout(text=f"{label}：图表生成失败，数据可能缺失。", kind="warning"))
+            out.extend(markdown_to_blocks(chr(10).join(chart_details(block.text, raw))))
         return out
 
 

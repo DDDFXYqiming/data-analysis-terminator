@@ -58,6 +58,7 @@ class Figure(Block):
     caption: str = ""
     width_cm: float = 15.5
     image_bytes: bytes | None = None
+    description: str = ""
 
 
 @dataclass(frozen=True)
@@ -86,6 +87,7 @@ class RawMarkdown(Block):
 class BlockRow(Block):
     columns: tuple[tuple["Block", ...], ...] = ()
     ratios: tuple[float, ...] = ()
+    paper_widths: tuple[float, ...] = ()
 
 
 AnyBlock = Union[

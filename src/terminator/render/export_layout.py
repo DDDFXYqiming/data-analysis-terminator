@@ -105,7 +105,7 @@ def ratios_for(values: Sequence, size: int) -> tuple[float, ...]:
 def fitted_rows(
     minima: Sequence[float], ratios: Sequence[float], available: float,
 ) -> Iterator[tuple[int, list[float]]]:
-    """Pack contiguous cells; divide only the spare room by the user's ratios."""
+    """Fit the requested proportions, clamping only columns below their floor."""
     start = 0
     while start < len(minima):
         end = start + 1
@@ -113,10 +113,72 @@ def fitted_rows(
         while end < len(minima) and used + minima[end] <= available + 1e-6:
             used += minima[end]
             end += 1
+        if end == len(minima) - 1 and end - start >= 3 and minima[end - 1] + minima[end] <= available:
+            end -= 1
         if end == start+1:
             yield start, [available]
         else:
             weights = ratios[start:end]
-            spare = max(0, available - used)
-            yield start, [minima[i] + spare * weights[i-start] / sum(weights) for i in range(start, end)]
+            widths = [0.0] * len(weights)
+            active = set(range(len(weights)))
+            remaining = available
+            while active:
+                step = remaining / sum(weights[i] for i in active)
+                small = {i for i in active if weights[i] * step < minima[start+i]}
+                if not small:
+                    for i in active:
+                        widths[i] = weights[i] * step
+                    break
+                for i in small:
+                    widths[i] = minima[start+i]
+                    remaining -= widths[i]
+                active -= small
+            yield start, widths
         start = end
+
+
+def paper_minimum(column: Sequence[Block], raw: dict | None = None) -> float:
+    width = SMALL_BLOCK_PX / PX_PER_CM
+    for block in column:
+        if isinstance(block, ChartPlaceholder):
+            fields = block.text.split("|")
+            minimum = chart_minimum(fields, raw or {})
+        elif isinstance(block, Paragraph):
+            token = max((len(t) for t in re.findall(r"[0-9,]+(?:\.\d+)?%?", block.text)), default=0)
+            minimum = max(token * .19 + .4, min(4.8, readable_px([block]) / PX_PER_CM))
+        else:
+            minimum = readable_px([block]) / PX_PER_CM
+        width = max(width, minimum)
+    return width
+
+
+def chart_minimum(fields: list[str], raw: dict) -> float:
+    import json
+    from urllib.parse import unquote
+    from terminator.render.renderers_core import _find_metric_data
+
+    if len(fields) < 5:
+        return CHART_PX / PX_PER_CM
+    metric, rows_key, label, value, kind = fields[:5]
+    data = _find_metric_data(raw, metric.removeprefix("[图表]").strip()) or {}
+    if kind == "share_chart":
+        try:
+            cfg = json.loads(unquote(next(v[12:] for v in fields[7:] if v.startswith("share_chart="))))
+        except (ValueError, StopIteration):
+            return 12
+        if not isinstance(cfg, dict) or cfg.get("chart_type") != "donut":
+            return 12
+        rows_key, label = cfg.get("rows", "items"), cfg.get("label", "key")
+    rows = (data.get(rows_key) or []) if isinstance(rows_key, str) and isinstance(data, dict) else []
+    if not isinstance(label, str) or not isinstance(rows, (list, tuple)):
+        return 12
+    if kind not in {"bar", "barh", "area", "line", "share_chart"}:
+        return 12 if kind not in {"kpi_trend", "pie"} else 8.5
+    if len(rows) > 80 or "," in value or any(f.startswith("series_field=") for f in fields):
+        return 12
+    longest = max((_display_len(str(row.get(label, ""))) for row in rows if isinstance(row, dict)), default=0)
+    if kind == "share_chart":
+        return max(5.7 if len(rows) <= 6 else 11, 3.5 + longest * .19)
+    if kind == "barh" or any(f.lower() in ("vertical=1", "vertical=true", "vertical=yes") for f in fields):
+        return max(7.1, 5.4 + longest * .18)
+    return max(7.1, 1.3 + min(len(rows), 12) * min(1.6, .45 + longest * .065), longest * .18)

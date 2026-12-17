@@ -58,27 +58,41 @@ export function packCanvasRow(minima: readonly number[], weights: readonly numbe
     while (end < minima.length && used + ROW_GAP + minima[end] <= available + .1) {
       used += ROW_GAP + minima[end++];
     }
-    const room = Math.max(0, available - used);
-    const total = weights.slice(start, end).reduce((sum, value) => sum + value, 0);
-    for (let index = start; index < end; index++) {
-      widths.push(end === start + 1 ? available : Math.min(available, minima[index] + room * weights[index] / total));
+    if (end === minima.length - 1 && end - start >= 3 && minima[end-1] + minima[end] + ROW_GAP <= available) {
+      end--;
     }
-    if (start === 0 && end === minima.length) spare = room;
+    if (start === 0 && end === minima.length) spare = Math.max(0, available - used);
+    let remaining = Math.max(0, available - ROW_GAP * (end - start - 1));
+    let active = Array.from({length:end-start}, (_, i) => start + i);
+    while (active.length) {
+      const step = remaining / active.reduce((sum, i) => sum + weights[i], 0);
+      const fixed = active.filter(i => weights[i] * step < minima[i]);
+      if (!fixed.length) {
+        for (const i of active) widths[i] = weights[i] * step;
+        break;
+      }
+      for (const i of fixed) {
+        widths[i] = Math.min(available, minima[i]);
+        remaining -= widths[i];
+      }
+      active = active.filter(i => !fixed.includes(i));
+    }
     lines++;
     start = end;
   }
   return { widths, lines, spare };
 }
 
-export function resizeCanvasRow(weights: readonly number[], index: number, visualDelta: number, visibleSpare: number) {
+export function resizeCanvasRow(weights: readonly number[], index: number, delta: number, minima: readonly number[], available: number) {
+  const {widths, spare} = packCanvasRow(minima, weights, available);
   const result = [...weights];
-  if (visibleSpare <= 0 || !Number.isFinite(visualDelta)) return { result, limited: false };
-  const total = weights.reduce((sum, value) => sum + value, 0);
-  const change = visualDelta / visibleSpare * total;
-  const accepted = Math.min(weights[index + 1] - MIN_RATIO, Math.max(MIN_RATIO - weights[index], change));
-  result[index] += accepted;
-  result[index + 1] -= accepted;
-  return { result, limited: Math.abs(change - accepted) > 1e-7 };
+  if (spare <= 0 || !Number.isFinite(delta)) return {result, limited:false};
+  const accepted = Math.min(widths[index+1] - minima[index+1], Math.max(minima[index] - widths[index], delta));
+  if (Math.abs(accepted) < 1e-7) return {result, limited: delta !== 0};
+  widths[index] += accepted;
+  widths[index+1] -= accepted;
+  const scale = Math.max(weights.reduce((a,b) => a+b,0) / widths.reduce((a,b) => a+b,0), MIN_RATIO / Math.min(...widths));
+  return {result: widths.map(w => w * scale), limited: Math.abs(delta - accepted) > 1e-7};
 }
 
 export function rowContentWidth(el: HTMLElement): number {

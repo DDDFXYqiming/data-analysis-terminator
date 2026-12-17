@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import {test} from "node:test";
 import {canPlaceBeside, minimumRowWidth, packCanvasRow, readableCanvasWidth, resizeCanvasRow} from "../src/canvasRowLayout.ts";
 
-test("available width packs contiguous content with gaps and gives only spare room to saved ratios", () => {
+test("available width packs contiguous content with gaps and respects ratios unless a column needs its minimum", () => {
   const minima = [140, 140, 320, 500];
   const ratios = [2, 1, 1, 1];
   const wide = packCanvasRow(minima, ratios, 1200);
   assert.equal(wide.lines, 1);
-  assert.ok(Math.abs((wide.widths[0] - 140) - 2 * (wide.widths[1] - 140)) < 1e-6);
+  assert.deepEqual(wide.widths, [186,140,320,500]);
+  assert.deepEqual(packCanvasRow([320,240], [3,2], 1018).widths, [600,400]);
+  assert.deepEqual(packCanvasRow([140,140,140,140], [1,1,1,1], 510).widths, [246,246,246,246]);
   const narrow = packCanvasRow(minima, ratios, 700);
   assert.equal(narrow.lines, 2);
   assert.equal(narrow.widths[3], 700);
@@ -21,14 +23,14 @@ test("splitter stops at its current readable floor and responds immediately on r
   const widths = [140,320,140];
   const ratios = [1,1,1];
   const available = 900;
-  const free = packCanvasRow(widths,ratios,available).spare;
-  const end = resizeCanvasRow(ratios,0,1000,free);
+  const before = packCanvasRow(widths,ratios,available).widths;
+  const end = resizeCanvasRow(ratios,0,1000,widths,available);
   assert.ok(end.limited);
   const rendered = packCanvasRow(widths,end.result,available);
   assert.ok(rendered.widths[1]>=320);
-  const reverse = resizeCanvasRow(end.result,0,-5,free);
+  const reverse = resizeCanvasRow(end.result,0,-5,widths,available);
   assert.ok(packCanvasRow(widths,reverse.result,available).widths[1]>rendered.widths[1]);
-  assert.equal(reverse.result[2],ratios[2]);
+  assert.ok(Math.abs(packCanvasRow(widths,reverse.result,available).widths[2] - before[2]) < 1e-6);
 });
 
 test("chart and long numeric table have different readable floors and hidden columns do not restrict insertion", () => {

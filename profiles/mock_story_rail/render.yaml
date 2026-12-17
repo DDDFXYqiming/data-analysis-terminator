@@ -31,7 +31,7 @@ content_templates:
       - type: row
         ratios: [1, 1]
         blocks:
-        - {type: chart, chart_type: barh, metric: rail_split, rows: rows, label: group, value: actual, title: 分线路客运量（万人次）}
+        - {type: chart, chart_type: bar, metric: rail_split, rows: rows, label: group, value: actual, title: 分线路客运量（万人次）}
         - {type: chart, chart_type: bar, metric: rail_mix, rows: rows, label: group, value: actual, title: 分时段客运量（万人次）}
       - {type: text, text: 机场线以 126 万人次居首，环城线仅少 8 万。两张图只能分别定位繁忙线路与时段，尚不能推断机场线晚高峰最挤。先看两条线的分站进闸记录。}
     rhythm:

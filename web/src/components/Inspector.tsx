@@ -910,14 +910,14 @@ export default function Inspector({
                   }
                 />
               </Field>
-              <Field label="垂直排列">
+              <Field label="横向条形">
                 <Switch
                   size="small"
-                  aria-label="垂直排列"
-                  checked={Boolean(cfg.chart_options?.vertical)}
+                  aria-label="横向条形"
+                  checked={chartShapeOf(block) === "barh"}
                   onChange={(v) =>
                     onUpdate({
-                      chart_options: { ...(cfg.chart_options ?? {}), vertical: v ? 1 : 0 },
+                      chart_type: "bar", chart_options: { ...(cfg.chart_options ?? {}), vertical: v ? 1 : 0 },
                     })
                   }
                 />

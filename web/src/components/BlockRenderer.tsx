@@ -236,7 +236,7 @@ function BlockRowLayout({
     target.setPointerCapture(pointerId);
     const move = (e: PointerEvent) => {
       if (aborted || e.pointerId !== pointerId || e.clientX === lastX) return;
-      const update = resizeCanvasRow(current, index, e.clientX - lastX, layout.spare * zoom);
+      const update = resizeCanvasRow(current, index, (e.clientX - lastX) / zoom, minima, width);
       current = update.result;
       lastX = e.clientX;
       setLimited(update.limited);
@@ -301,7 +301,7 @@ function BlockRowLayout({
             if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
             e.preventDefault();
             e.stopPropagation();
-            const update = resizeCanvasRow(initial, index, e.key === "ArrowLeft" ? -12 : 12, layout.spare);
+            const update = resizeCanvasRow(initial, index, e.key === "ArrowLeft" ? -12 : 12, minima, width);
             setLimited(update.limited);
             if (Math.abs(update.result[index] - initial[index]) > 1e-7) onRatiosChange?.(update.result);
           }}
@@ -943,7 +943,7 @@ function ChartBlock({
 
   const isLine = chartType === "line" || chartType === "line_anomaly" || chartType === "area";
   const isPie = chartType === "pie";
-  const isBarh = chartType === "bar" && ["true", "1", "yes"].includes(String(cfg.chart_options?.vertical ?? "").toLowerCase());
+  const isBarh = chartType === "barh" || chartType === "bar" && ["true", "1", "yes"].includes(String(cfg.chart_options?.vertical ?? "").toLowerCase());
   const pct = valueKey === "share_pct" || Boolean(numerator) || ["1", "true", "yes"].includes(String(cfg.chart_options?.pct).toLowerCase());
   const unit = cfg.chart_options?.unit || cfg.unit || (pct ? "%" : "");
   const axisLabel = (!isLine && (cfg.chart_options?.xlabel || cfg.xlabel)) || cfg.chart_options?.ylabel || cfg.ylabel || cfg.chart_options?.unit || cfg.unit || (pct ? "占比(%)" : "");
@@ -1060,7 +1060,7 @@ function ChartBlock({
   if (isBarh) {
     const categoryAxis = option.xAxis;
     option.xAxis = option.yAxis;
-    option.yAxis = categoryAxis;
+    option.yAxis = { ...categoryAxis, inverse: true };
   }
   if (chartType === "line_anomaly") {
     const anomalyRows = (data.anomaly_rows ?? data.rows ?? []) as any[];

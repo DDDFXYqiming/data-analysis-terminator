@@ -165,9 +165,13 @@ def line(
     anomaly_points: Sequence[tuple[str, float, str]] = (),
     primary: str = "",
     grouped: bool = False,
+    width_cm: float | None = None,
 ) -> str:
     plt = _pyplot()
-    fig, ax = plt.subplots(figsize=(7.2, 3.4), dpi=300)
+    size = (7.2, 3.4)
+    if width_cm and width_cm < 14:
+        size = (max(2.7, width_cm / 2.54), max(2.3, size[1] * .73))
+    fig, ax = plt.subplots(figsize=size, dpi=300)
     colors = _series_palette(primary, _GROUP_COLORS if grouped else ["#e11d48", "#f59e0b", "#10b981"])
     for idx, (label, values) in enumerate(series.items()):
         ax.plot(list(x), list(values), marker="o", markersize=2.5, linewidth=1.4, label=label, color=colors[idx % len(colors)])
@@ -197,11 +201,12 @@ def line(
             arrowprops={"arrowstyle": "-", "color": "#e11d48", "linewidth": 0.6},
         )
     ax.set_title(title, fontsize=11)
-    ax.set_ylabel(ylabel, fontsize=9)
-    ax.legend(fontsize=8, frameon=False)
+    ax.set_ylabel("" if not title and ylabel == "数量" else ylabel, fontsize=9)
+    if len(series) > 1:
+        ax.legend(fontsize=8, frameon=False)
     _plain_ticks(ax)
     ax.grid(axis="y", linestyle=":", linewidth=0.6, color="#cbd5e1")
-    step = max(1, len(list(x)) // 12)
+    step = max(1, (len(x) + (5 if width_cm else 11)) // (6 if width_cm else 12))
     ax.set_xticks(list(range(0, len(list(x)), step)))
     ax.set_xticklabels(list(x)[::step], rotation=45, ha="right", fontsize=7.5)
     path = _out(out_dir, name)
@@ -596,7 +601,7 @@ def _paired_chart(data, cfg, out_dir, name, primary):
     return str(path)
 
 
-def _share_chart(data, cfg, out_dir, name, primary):
+def _share_chart(data, cfg, out_dir, name, primary, width_cm=None):
     from terminator.render.share_charts import chart_data, donut_shares, stack_shares
     from terminator.render.kpi_card import format_value
 
@@ -635,16 +640,20 @@ def _share_chart(data, cfg, out_dir, name, primary):
         result = donut_shares(data, rows, label, value, limit, shares, opts.get("donut_complete") is True, opts.get("donut_total") or "")
         if result["problem"]:
             return ""
-        fig, ax = plt.subplots(figsize=(6.4, 3.5), dpi=220)
+        compact = width_cm is not None and width_cm < 12
+        size = (max(width_cm/2.54, 2.3), 2.15) if compact else (5.2, 3.6)
+        fig, ax = plt.subplots(figsize=size, dpi=260)
         items, center = result["items"], result["center"]
         wedges, _ = ax.pie([p[2] for p in items], startangle=90, counterclock=False,
             colors=["#868a97" if part[3] else colors[i % len(colors)] for i, part in enumerate(items)],
             wedgeprops={"width": .35, "edgecolor": "white", "linewidth": .5})
         text = "全量未知" if center is None else f"总量\n{format_value(center)}{opts.get('unit') or cfg.get('unit') or ''}"
         ax.text(0, 0, text, va="center", ha="center", fontsize=10)
-        ax.legend(wedges, [f"{k} {format_value(share)}%" for k, _, share, _ in items],
-                  loc="center left", bbox_to_anchor=(1.02, .5), frameon=False, fontsize=8)
-    ax.set_title(str(cfg.get("title") or "构成占比"), fontsize=11)
+        keys = [f"{k} {format_value(n)} · {format_value(share)}%" if not shares else f"{k} {format_value(share)}%"
+                for k, n, share, _ in items]
+        ax.legend(wedges, keys, loc="upper center" if compact else "center left",
+                  bbox_to_anchor=(.5, -.02) if compact else (1.02, .5), frameon=False,
+                  fontsize=8.5 if compact else 10, handlelength=1, borderaxespad=0)
     path = _out(out_dir, name)
     fig.tight_layout()
     fig.savefig(path, bbox_inches="tight")
@@ -667,10 +676,14 @@ def bar(
     pct_digits: int = 1,
     primary: str = "",
     grouped: bool = False,
+    width_cm: float | None = None,
 ) -> str:
     plt = _pyplot()
     count = len(series) or 1
-    fig, ax = plt.subplots(figsize=(7.2, max(3.0, 0.32 * len(labels) + 1.2)), dpi=300)
+    size = (7.2, max(3.0, 0.32 * len(labels) + 1.2))
+    if width_cm and width_cm < 14:
+        size = (max(2.7, width_cm / 2.54), max(2.3, size[1] * .73))
+    fig, ax = plt.subplots(figsize=size, dpi=300)
     colors = _series_palette(primary, _GROUP_COLORS if grouped else ["#94a3b8", "#f59e0b"])
     positions = list(range(len(labels)))
     offsets = [i / count - (count - 1) / (2 * count) for i in range(count)]
@@ -705,15 +718,20 @@ def bar(
             ax.set_xlim(0, max(flat) * 1.18)
         else:
             ax.set_ylim(0, max(flat) * 1.16)
+    from textwrap import fill
+
+    visible = [fill(str(label), width=12 if width_cm else 22) for label in labels]
     if horizontal:
         ax.set_yticks(positions)
-        ax.set_yticklabels(list(labels), fontsize=8)
+        ax.set_yticklabels(visible, fontsize=8)
         ax.invert_yaxis()
-        ax.set_xlabel(xlabel, fontsize=9)
+        ax.set_xlabel("" if not title and xlabel == "数量" else xlabel, fontsize=9)
     else:
         ax.set_xticks(positions)
-        ax.set_xticklabels(list(labels), rotation=30, ha="right", fontsize=8)
-        ax.set_ylabel(xlabel, fontsize=9)
+        rotate = len(labels) > 5 or max(map(lambda label: len(str(label)), labels), default=0) > 4
+        ax.set_xticklabels(visible, rotation=65 if len(labels)>8 else 36 if rotate else 0,
+                           ha="right" if rotate else "center", fontsize=8)
+        ax.set_ylabel("" if not title and xlabel == "数量" else xlabel, fontsize=9)
     ax.set_title(title, fontsize=11)
     if count > 1:
         ax.legend(fontsize=8, frameon=False)
@@ -734,9 +752,13 @@ def area(
     stacked: bool = True,
     ylabel: str = "数量",
     primary: str = "",
+    width_cm: float | None = None,
 ) -> str:
     plt = _pyplot()
-    fig, ax = plt.subplots(figsize=(7.4, 3.6), dpi=300)
+    size = (7.4, 3.6)
+    if width_cm and width_cm < 14:
+        size = (max(2.7, width_cm / 2.54), max(2.3, size[1] * .73))
+    fig, ax = plt.subplots(figsize=size, dpi=300)
     palette = _series_palette(primary, ["#f59e0b", "#10b981", "#ef4444", "#8b5cf6", "#14b8a6", "#94a3b8", "#64748b"])
     positions = list(range(len(labels)))
     keys = list(series.keys())
@@ -754,11 +776,12 @@ def area(
             ax.fill_between(positions, list(series[key]), alpha=0.35, color=palette[idx % len(palette)], label=key)
             ax.plot(positions, list(series[key]), linewidth=1.2, color=palette[idx % len(palette)])
     ax.set_xticks(positions)
-    step = max(1, len(labels) // 12)
+    step = max(1, (len(labels) + (5 if width_cm else 11)) // (6 if width_cm else 12))
     ax.set_xticklabels([labels[i] if i % step == 0 else "" for i in positions], rotation=30, ha="right", fontsize=8)
-    ax.set_ylabel(ylabel, fontsize=9)
+    ax.set_ylabel("" if not title and ylabel == "数量" else ylabel, fontsize=9)
     ax.set_title(title, fontsize=11)
-    ax.legend(fontsize=7, frameon=False, ncol=min(len(keys), 4), loc="upper center", bbox_to_anchor=(0.5, -0.22))
+    if len(keys) > 1:
+        ax.legend(fontsize=8, frameon=False, ncol=min(len(keys), 2), loc="upper center", bbox_to_anchor=(0.5, -0.24))
     _plain_ticks(ax)
     ax.grid(axis="y", linestyle=":", linewidth=0.6, color="#cbd5e1")
     path = _out(out_dir, name)
@@ -788,9 +811,9 @@ def heat(
     ax.set_yticks(list(range(len(rows))))
     ax.set_yticklabels([_short_label(row) for row in rows], fontsize=6.5 if len(rows) > 12 else 7)
     if xlabel:
-        ax.set_xlabel(xlabel, fontsize=9)
+        ax.set_xlabel("" if not title and xlabel == "数量" else xlabel, fontsize=9)
     if ylabel:
-        ax.set_ylabel(ylabel, fontsize=9)
+        ax.set_ylabel("" if not title and ylabel == "数量" else ylabel, fontsize=9)
     ax.set_title(title, fontsize=11)
     peak = max((max(row) for row in data if row), default=0) or 1
     for r, row in enumerate(data):
@@ -890,7 +913,8 @@ def _matrix_from_rows(rows: Sequence[Any], row_key: str, col_key: str, transpose
 
 
 def render_metric_chart(
-    text: str, raw: dict, out_dir: Path, primary_color: str = "", chart_defaults: dict | None = None
+    text: str, raw: dict, out_dir: Path, primary_color: str = "", chart_defaults: dict | None = None,
+    width_cm: float | None = None,
 ) -> tuple[str, str]:
     parts = [part.strip() for part in text.replace("[图表]", "", 1).split("|")]
     if len(parts) < 5:
@@ -923,6 +947,7 @@ def render_metric_chart(
     from terminator.render.table_section import _value
 
     data = _find_metric_data(raw, metric_id)
+    plot_title = "" if _flag("captioned") or width_cm else title
     if chart_type == "bullet_chart":
         import json
         from urllib.parse import unquote
@@ -1018,7 +1043,7 @@ def render_metric_chart(
         if not isinstance(cfg, dict) or cfg.get("chart_type") not in ("stack_pct", "donut"):
             return "", ""
         name = f"share_{len(list(out_dir.glob('*.png')))}"
-        return safe(_share_chart, data, cfg, out_dir, name, primary), title
+        return safe(_share_chart, data, cfg, out_dir, name, primary, width_cm), str(cfg.get("title") or title)
     if chart_type == "kpi_trend":
         import json
         from urllib.parse import unquote
@@ -1074,10 +1099,10 @@ def render_metric_chart(
         unit = options.get("unit", "")
         caption = options.get("ylabel") or unit or value_key
         if chart_type == "line":
-            path = safe(line, labels, series, title, out_dir, name, caption, primary=primary or "#3b32f9", grouped=True)
+            path = safe(line, labels, series, plot_title, out_dir, name, caption, width_cm=width_cm, primary=primary or "#3b32f9", grouped=True)
         else:
-            path = safe(bar, labels, series, title, out_dir, name, _flag("vertical"),
-                        options.get("xlabel") or caption, _flag("values"), unit=unit, primary=primary or "#3b32f9", grouped=True)
+            path = safe(bar, labels, series, plot_title, out_dir, name, _flag("vertical"),
+                        options.get("xlabel") or caption, _flag("values"), width_cm=width_cm, unit=unit, primary=primary or "#3b32f9", grouped=True)
         return path, title
     ordered = order in ("asc", "desc")
     if limit and not ordered:
@@ -1150,7 +1175,7 @@ def render_metric_chart(
     name = "%s_%s" % (metric_id, len(list(out_dir.glob("*.png"))))
     if chart_type == "line":
         line_series = {key: series_values[key] for key in value_keys}
-        path = safe(line, labels, line_series, title, out_dir, name, value_label, primary=primary)
+        path = safe(line, labels, line_series, plot_title, out_dir, name, value_label, primary=primary, width_cm=width_cm)
     elif chart_type == "line_anomaly":
         points = []
         lookup = dict(zip(labels, values))
@@ -1180,7 +1205,7 @@ def render_metric_chart(
         )
     elif chart_type in ("area", "stack"):
         series = _series_from_rows(rows, label_key, value_key, positional[0] if positional else "") if legacy else {value_label: values}
-        path = safe(area, labels, series, title, out_dir, name, chart_type == "stack", value_label, primary=primary)
+        path = safe(area, labels, series, plot_title, out_dir, name, chart_type == "stack", value_label, primary=primary, width_cm=width_cm)
     else:
         bar_series = (
             {key: series_values[key] for key in value_keys}
@@ -1191,10 +1216,10 @@ def render_metric_chart(
             bar,
             labels,
             bar_series,
-            title,
+            plot_title,
             out_dir,
             name,
-            not _flag("vertical"),
+            chart_type == "barh" or _flag("vertical"),
             axis_label,
             show_values,
             _flag("log"),
@@ -1202,16 +1227,18 @@ def render_metric_chart(
             unit,
             2 if share_pct else 1,
             primary=primary,
+            width_cm=width_cm,
         )
     return path or "", title
 
 
 def chart_for_placeholder(
-    text: str, raw: dict, out_dir: Path, primary_color: str = "", chart_defaults: dict | None = None
+    text: str, raw: dict, out_dir: Path, primary_color: str = "", chart_defaults: dict | None = None,
+    width_cm: float | None = None,
 ) -> tuple[str, str]:
     if "|" not in text:
         return "", ""
-    path, title = render_metric_chart(text, raw, out_dir, primary_color, chart_defaults)
+    path, title = render_metric_chart(text, raw, out_dir, primary_color, chart_defaults, width_cm)
     if path or "strict_rows=1" in text.split("|")[7:]:
         return path, title
     return "", ""

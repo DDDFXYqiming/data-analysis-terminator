@@ -138,6 +138,8 @@ def build_document(cfg: DocxConfig, profile_dir: Path | None = None, header_text
 
     section = doc.sections[0]
     width, height = _page_size(cfg.page_size)
+    if section.page_width and section.page_height and section.page_width > section.page_height:
+        width, height = height, width
     section.page_width = width
     section.page_height = height
     top, bottom, left, right = cfg.margin_cm
@@ -349,7 +351,7 @@ def add_toc(doc) -> None:
     settings.append(update)
 
 def render_blocks(doc, blocks: list[Block], cfg: DocxConfig, image_dir: Path | None = None) -> None:
-    for block in blocks:
+    for position, block in enumerate(blocks):
         if isinstance(block, BlockRow):
             _write_block_row(doc, block, cfg, image_dir)
         elif isinstance(block, RawMarkdown):
@@ -359,6 +361,8 @@ def render_blocks(doc, blocks: list[Block], cfg: DocxConfig, image_dir: Path | N
             _write_heading(doc, block, cfg)
         elif isinstance(block, Paragraph):
             _write_paragraph(doc, block, cfg)
+            if position + 1 < len(blocks) and isinstance(blocks[position + 1], Figure):
+                doc.paragraphs[-1].paragraph_format.keep_with_next = True
         elif isinstance(block, BulletList):
             for item in block.items:
                 doc.add_paragraph(_plain(item), style="List Bullet")
@@ -385,6 +389,9 @@ def _write_heading(doc, block: Heading, cfg: DocxConfig) -> None:
 
 
 def _write_block_row(doc, block: BlockRow, cfg: DocxConfig, image_dir: Path | None = None) -> None:
+    if block.paper_widths:
+        _write_row_cells(doc, block.columns, block.paper_widths, cfg, image_dir)
+        return
     ratios = ratios_for(block.ratios, len(block.columns))
     cells = [(column, ratio) for column, ratio in zip(block.columns, ratios) if column]
     if not cells:
@@ -423,9 +430,24 @@ def _write_row_cells(doc, columns, widths, cfg, image_dir) -> None:
     _pr_put(tbl_pr, borders, _TBLPR_ORDER)
     _fixed_layout(table, widths)
     _cell_margins(table, _ROW_PADDING_CM)
+    short = all(all(isinstance(item, (Paragraph, Figure)) for item in column)
+                and sum(len(item.text) for item in column if isinstance(item, Paragraph)) < 260 for column in columns)
+    if short:
+        table.rows[0]._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
     for cell, contents in zip(table.rows[0].cells, columns):
         render_blocks(cell, list(contents), cfg, image_dir)
-        if len(cell.paragraphs) > 1 and not cell.paragraphs[0].text:
+        if short:
+            from docx.shared import Pt
+            kpi = any(isinstance(b, Paragraph) and b.text.startswith("本期（") for b in contents)
+            for para in cell.paragraphs:
+                if not para.text:
+                    continue
+                _zero_indent(para._p.get_or_add_pPr())
+                para.paragraph_format.line_spacing = 1.18
+                para.paragraph_format.space_after = Pt(4)
+                for run in para.runs:
+                    run.font.size = Pt(14 if kpi and run.bold and para.text.startswith("本期") else 10 if run.bold else 9.5)
+        if len(cell.paragraphs) > 1 and not cell.paragraphs[0].text and not cell.paragraphs[0]._p.xpath(".//w:drawing"):
             cell._element.remove(cell.paragraphs[0]._p)
     doc.add_paragraph()
 
@@ -481,7 +503,7 @@ def _write_paragraph(doc, block: Paragraph, cfg: DocxConfig) -> None:
         run = paragraph.add_run(_plain(block.lead))
         run.font.bold = True
         _apply_run_font(run, cfg, block.size)
-    if block.inline_emphasis:
+    if block.inline_emphasis or (block.text.startswith("本期（") and "：**" in block.text):
         for index, text in enumerate(re.split(r"\*\*(.+?)\*\*",block.text)):
             if text:
                 run = paragraph.add_run(_plain(text))
@@ -701,6 +723,12 @@ def _text_width(cfg: DocxConfig, container) -> float:
     width = getattr(container, "width", None)
     if width is not None:
         return max(0.1, width.cm - 2 * _ROW_PADDING_CM)
+    if getattr(container, "sections", None):
+        section = container.sections[-1]
+        if section.page_width and section.left_margin is not None and section.right_margin is not None:
+            actual = (section.page_width - section.left_margin - section.right_margin) / 360000
+            if actual > 0:
+                return actual
     text_width = _page_size(cfg.page_size)[0] / 360000 - cfg.margin_cm[2] - cfg.margin_cm[3]
     return text_width if text_width > 0 else 16.0
 
@@ -850,7 +878,8 @@ def _write_figure(doc, block: Figure, cfg: DocxConfig) -> None:
 
         with Image.open(source) as image:
             pixel_width, pixel_height = image.size
-        page_height = _page_size(cfg.page_size)[1].cm
+        section = doc.sections[-1] if getattr(doc, "sections", None) else None
+        page_height = section.page_height.cm if section is not None and section.page_height else _page_size(cfg.page_size)[1].cm
         max_height = page_height - cfg.margin_cm[0] - cfg.margin_cm[1] - 2.5
         if pixel_width and width * pixel_height / pixel_width > max_height:
             width = max_height * pixel_width / pixel_height
@@ -863,7 +892,9 @@ def _write_figure(doc, block: Figure, cfg: DocxConfig) -> None:
         paragraph.paragraph_format.line_spacing = 1.0
     if block.caption:
         paragraph.paragraph_format.keep_with_next = True
-    run.add_picture(BytesIO(block.image_bytes) if block.image_bytes is not None else source, width=Cm(width))
+    picture = run.add_picture(BytesIO(block.image_bytes) if block.image_bytes is not None else source, width=Cm(width))
+    if block.description:
+        picture._inline.docPr.set("descr", block.description)
     _zero_indent(paragraph._p.get_or_add_pPr())
     if block.caption:
         caption = doc.add_paragraph()
