@@ -676,6 +676,24 @@ def review_router(
         related = [basis, advice.get("author"), advice.get("month"), advice.get("evidence")]
         return hashlib.sha256(json.dumps(related).encode()).hexdigest()
 
+    def eligible_judgments(db, key, confirmed, source_month):
+        evidence, basis = judgment_evidence(db, key)
+        if not evidence or not basis:
+            return {}
+        result = {}
+        for row in db.execute(
+            """SELECT j.source,j.record,a.record AS advice FROM archive_judgments j
+               JOIN review_advice a ON j.draft=a.draft AND j.source=a.source
+               WHERE j.draft=? AND j.month=?""", (key, evidence.month)
+        ):
+            if row["source"] not in confirmed:
+                continue
+            item = JudgmentRecord.model_validate_json(row["record"])
+            advice = json.loads(row["advice"])
+            if advice.get("month") == source_month and item.basis == judgment_basis(basis, advice):
+                result[row["source"]] = (item, advice)
+        return result
+
     @router.get("/{key}/advice")
     def get_advice(key: str) -> AdviceReview:
         with closing(connect()) as db:
@@ -1134,12 +1152,14 @@ def review_router(
                 and cfg.get("decision") == "series"
                 and (cfg.get("config") or {}).get("mode") == "trial"
             )
+        judgments = eligible_judgments(db, key, confirmed, archive["month"]) if archive else {}
         view = HandoffReview(
             revision=rev,
             ready=bool(fields and matches),
             fragments=eligible_fragments(blocks, confirmed, fragment_decisions),
             stores_ready=bool(chosen_stores),
             trend_ready=trend_ready,
+            judgment_count=len(judgments),
             periods=matches,
             date_fields=date_columns(cols),
             static_positions=[
@@ -1148,7 +1168,7 @@ def review_router(
             pending=sum(i not in confirmed for i, _ in enumerate(blocks)),
             profile=existing["profile"] if existing else "",
         )
-        return view, fields, blocks, confirmed, existing, fragment_decisions, chosen_stores
+        return view, fields, blocks, confirmed, existing, fragment_decisions, chosen_stores, archive, judgments
 
     @router.get("/{key}/handoff")
     def inspect_handoff(key: str) -> HandoffReview:
@@ -1167,7 +1187,7 @@ def review_router(
         validate_month(req.month)
         with closing(connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            view, fields, blocks, confirmed, existing, fragment_decisions, chosen_stores = handoff_state(
+            view, fields, blocks, confirmed, existing, fragment_decisions, chosen_stores, archive, judgments = handoff_state(
                 db, key
             )
             if existing:
@@ -1190,6 +1210,9 @@ def review_router(
                 raise HTTPException(422, "先确认未过期的门店重排；订单号、状态、取消值须与投诉试算相同")
             if req.include_trend and not view.trend_ready:
                 raise HTTPException(422, "先确认未过期、来自同口径试算的趋势")
+            if req.include_judgments and (not judgments or not req.keep_static or not archive or
+                                          req.month != archive["next_month"]):
+                raise HTTPException(422, "只可静态保留本期仍有效、原话已确认的人工决定")
             stores = chosen_stores if req.include_stores else None
             bound = {f.block for f in view.fragments if f.id in req.bindings}
             has_static = any(not blocks[i]["level"] and i not in bound for i in confirmed)
@@ -1219,7 +1242,9 @@ def review_router(
             try:
                 rows = seed_rows(((r["name"], r["original"]) for r in raw), fields, req, stores)
                 parts = build_profile(
-                    profile_plan(req, fields, blocks, confirmed, name, fragment_decisions, stores), name
+                    profile_plan(req, fields, blocks, confirmed, name, fragment_decisions, stores,
+                                 source_month=archive["month"] if archive else None,
+                                 judgments=judgments if req.include_judgments else None), name
                 )
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from exc
@@ -1256,7 +1281,8 @@ def review_router(
                 raise HTTPException(422, "未能创建常规方案或导入所选期间，草稿已保留") from exc
             db.execute("INSERT INTO review_handoffs VALUES(?,?,?)", (key, name, len(rows)))
             bump(db, key)
-        logger.info("Historical handoff created draft=%s profile=%s rows=%d", key, name, len(rows))
+        logger.info("Historical handoff created draft=%s profile=%s rows=%d judgments=%d",
+                    key, name, len(rows), len(judgments) if req.include_judgments else 0)
         return HandoffCreated(profile=name, seed_rows=len(rows), reused=False)
 
     @router.put("/{key}/confirmed")
