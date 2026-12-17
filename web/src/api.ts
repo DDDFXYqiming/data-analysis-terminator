@@ -101,11 +101,13 @@ export function fetchPreview(
   refresh = false,
   structure = false,
   mock = false,
+  reuse = false,
 ): Promise<ReportPreview> {
   const query = new URLSearchParams({ profile });
   if (refresh) query.set("refresh", "true");
   if (structure) query.set("structure", "true");
   if (mock) query.set("mock", "true");
+  if (reuse && structure && !mock) query.set("reuse", "true");
   return jsonFetch(
     `/api/reports/preview?${query}`,
     refresh || structure || mock ? { cache: "no-store" } : undefined,

@@ -300,7 +300,7 @@ def load_narrative_spec(profile_path: str | None = None) -> NarrativeSpec:
     )
 
 
-def clear_profile_caches() -> None:
+def clear_profile_caches(*, keep_preview_results: bool = False) -> None:
     for fn in (
         load_profile,
         load_report_spec,
@@ -310,6 +310,8 @@ def clear_profile_caches() -> None:
     ):
         fn.cache_clear()
 
+    if keep_preview_results:
+        return
     try:
         from terminator.api import preview_cache
 

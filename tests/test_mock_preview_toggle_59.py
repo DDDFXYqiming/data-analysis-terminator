@@ -51,8 +51,11 @@ def test_explicit_refresh_is_real() -> None:
     refresh = profile.split("const refreshRealPreview =", 1)[1].split("const refreshSavedStructure =", 1)[0]
     assert "fetchPreview(profile, force, false, false)" in refresh
     structure = profile.split("const refreshSavedStructure =", 1)[1].split("const invalidateRealPreview =", 1)[0]
-    assert "fetchPreview(profile, false, true, mockPreview)" in structure
-    assert "storeRealPreview" not in structure and "forgetRealPreview" in structure
+    assert "fetchPreview(profile, false, true, mockPreview, Boolean(previous && !previous.stale))" in structure
+    assert "forgetRealPreview" in structure
+    verified = structure.split("if (previous && !previous.stale && fresh.previewReused && !mockPreview)", 1)[1]
+    assert "storeRealPreview" in verified
+    assert 'query.set("reuse", "true")' in _read(API).split("if (reuse && structure && !mock)", 1)[1]
 
 
 def test_source_details_remain_available_from_the_same_button() -> None:

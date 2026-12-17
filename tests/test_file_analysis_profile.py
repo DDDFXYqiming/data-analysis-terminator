@@ -83,9 +83,36 @@ def test_local_preview_uses_only_published_rows_and_rejects_source_changes(tmp_p
     first = client.get(endpoint, params=name).json()
     assert not first["mock"]
     assert first["chapters"][0]["sections"][0]["blocks"][0]["data"]["items"][0]["amount"] == 10
+    def first_block(preview):
+        return preview["chapters"][0]["sections"][0]["blocks"][0]
+
+    # The same true result can fill an updated presentation without recalculating.
+    config = client.get(base).json()["parts"]
+    config["report"]["title"] = "只改报表标题"
+    assert client.put(base, json={"parts": {"report": config["report"]}}).is_success
+    plain = client.get(endpoint, params={**name, "structure": True}).json()
+    assert not plain["previewReused"] and first_block(plain)["data"] is None
+    reuse = {**name, "structure": True, "reuse": True}
+    reused = client.get(endpoint, params=reuse).json()
+    assert reused["previewReused"] and not reused["mock"]
+    assert reused["title"] == "只改报表标题" and reused["sourceRevision"] != first["sourceRevision"]
+    assert first_block(reused)["data"]["items"][0]["amount"] == 10
+    sample = client.get(endpoint, params={**reuse, "mock": True}).json()
+    assert sample["mock"] and not sample["previewReused"]
+
+    # A presentation save that changes chapter metrics changes the real analysis requirements.
+    config["report"]["chapters"][0]["sections"][0]["metrics"] = []
+    assert client.put(base, json={"parts": {"report": config["report"]}}).is_success
+    changed = client.get(endpoint, params=reuse).json()
+    assert not changed["previewReused"] and first_block(changed)["data"] is None
+    config["report"]["chapters"][0]["sections"][0]["metrics"] = first["chapters"][0]["sections"][0]["metrics"]
+    assert client.put(base, json={"parts": {"report": config["report"]}}).is_success
+    first = client.get(endpoint, params=name).json()
     assert send("丙,wrong").status_code == 400
     assert client.get(endpoint, params=name).json()["sourceRevision"] == first["sourceRevision"]
     assert send("丙,30").json()["dataset"]["version"] == 2
+    newer = client.get(endpoint, params=reuse).json()
+    assert not newer["previewReused"] and first_block(newer)["data"] is None
     second = client.get(endpoint, params=name).json()
     assert second["sourceRevision"] != first["sourceRevision"]
     assert second["chapters"][0]["sections"][0]["blocks"][0]["data"]["items"][0]["amount"] == 40
@@ -98,3 +125,42 @@ def test_local_preview_uses_only_published_rows_and_rejects_source_changes(tmp_p
     result = client.post(trial, json={**name, "metric": {**stat, **params}, "trialFor": "review"}).json()
     assert not result["mock"] and result["data"]["items"] == [{"n": 3}] and not result.get("trialId")
     assert not forbidden
+
+
+def test_legacy_es_layout_reuse_checks_import_revision(tmp_path, monkeypatch):
+    api = importlib.import_module("terminator.api.app")
+    root = tmp_path / "profiles"
+    root.mkdir()
+    monkeypatch.setattr(api, "PROFILES_DIR", root)
+    monkeypatch.setattr(api, "REPO_ROOT", tmp_path)
+    client = TestClient(api.create_app())
+    name = "legacy_layout"
+    request = {
+        "name": name,
+        "fields": [{"name": "store", "type": "string"}, {"name": "amount", "type": "number"}],
+    }
+    assert client.post("/api/profiles", json=request).is_success
+    target = root / name
+    assert not api.requires_real(api.load_profile(str(target)))
+    computations = []
+
+    def analyze(*args, **kwargs):
+        computations.append(True)
+        return {"result-marker": {"total": 12}}
+
+    monkeypatch.setattr(api.modules, "analyze_profile", analyze)
+    monkeypatch.setattr(api.modules, "es_reachable", lambda cfg: True)
+    endpoint = "/api/reports/preview"
+    lookup = {"profile": name}
+    first = client.get(endpoint, params=lookup).json()
+    assert not first["mock"] and computations == [True]
+    cfg = client.get("/api/profiles/" + name).json()["parts"]
+    cfg["report"]["title"] = "变更展示名"
+    assert client.put("/api/profiles/" + name, json={"parts": {"report": cfg["report"]}}).is_success
+    view = {**lookup, "structure": True, "reuse": True}
+    reused = client.get(endpoint, params=view).json()
+    assert reused["previewReused"] and reused["title"] == "变更展示名"
+    api.preview_cache.mark_es_import(cfg["data"]["es_index"])
+    after_import = client.get(endpoint, params=view).json()
+    assert after_import["sourceRevision"] != reused["sourceRevision"] and not after_import["previewReused"]
+    assert computations == [True]
