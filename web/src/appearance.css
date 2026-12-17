@@ -272,10 +272,10 @@
 }
 .app-shell .app-header .more-menu.ant-btn .anticon { font-size: 19px; }
 @media (hover:hover) and (pointer:fine) and (forced-colors:none) {
-  .outline-chapter-title:not(:hover,:focus-within) .outline-fold[aria-expanded=true] .anticon { opacity:0; }
+  .outline-chapter-title:not(:hover,:focus-within) :is(.outline-fold[aria-expanded=true], .chapter-disclosure[aria-expanded=true] > .outline-fold) .anticon { opacity:0; }
 }
 @media (any-pointer:coarse) {
-  .app-shell .outline-chapter-title:not(:hover,:focus-within) .outline-fold[aria-expanded=true] .anticon { opacity:1; }
+  .app-shell .outline-chapter-title:not(:hover,:focus-within) :is(.outline-fold[aria-expanded=true], .chapter-disclosure[aria-expanded=true] > .outline-fold) .anticon { opacity:1; }
 }
 @media (prefers-reduced-motion:no-preference) {
   .outline-chapter-title .outline-fold .anticon {
@@ -285,3 +285,15 @@
     transition: background-color .22s var(--ease), color .22s var(--ease);
   }
 }
+
+.app-shell .chapter-disclosure {
+  width: 100%;
+  border: none;
+  background: transparent;
+  text-align: left;
+  font-family: inherit;
+}
+.app-shell .chapter-disclosure:hover { background: var(--surface-sunken); }
+.app-shell .chapter-disclosure:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.app-shell .chapter-disclosure .outline-fold { pointer-events: none; }
+.chapter-disclosure[aria-expanded=false] .anticon { transform: rotate(-90deg); }

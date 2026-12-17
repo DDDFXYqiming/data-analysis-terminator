@@ -29,13 +29,26 @@ function Plot({demo, mini=false,caption}:{demo:Example;mini?:boolean;caption?:st
 }
 
 export const MiniExample=memo(function MiniExample({kind}:{kind:ExampleKind}) {
-  const demo=calculate(kind,exampleInput(kind));
-  const words = wordInput(kind);
-  const caption = kind==="latest" ? "登记 → 延期 → 归档" : kind==="terms" ? words[1] :
-    words.length ? words.slice(0,3).join(" · ") : kind==="filter" ? "借期超过 7 天" :
-    kind==="ratio" || kind==="target" ? demo.values.join(" ÷ ") : undefined;
-  return <span className={"lab-mini is-"+demo.plot} aria-hidden="true">
-    <Plot demo={demo} mini caption={caption}/><strong>{demo.result}</strong>
+  const input=exampleInput(kind);
+  const words=wordInput(kind);
+  const demo=calculate(kind,input,0,words);
+  if (demo.rows && demo.plot==="table") {
+    const [headers,...rows]=demo.rows;
+    const columns=headers.map((_,i)=>i).filter(i=>headers[i]!=="合计");
+    return <span className="lab-mini lab-grid" aria-hidden="true" style={{gridTemplateColumns:"auto repeat("+(columns.length-1)+",minmax(0,1fr))"}}>
+      {columns.map(i=><small key={i}>{headers[i]}</small>)}
+      {rows.flatMap((row,r)=>columns.map(i=>
+        <span key={r+"-"+i} data-label={i===0} data-highlight={i>0 && i===columns.length-1 && row[i]!=="普通"}>{row[i]}</span>
+      ))}
+    </span>;
+  }
+  const caption = kind==="latest" ? words.join(" → ") : kind==="terms" ? words[0]+" · 查“"+words[1]+"”" :
+    words.length ? words.map(w=>w ? w.replace(/ /g,"␣") : "空").join(" · ") :
+    kind==="filter" ? input.join(" · ")+" 天" : kind==="burst"?input.join(" · ")+" 分钟" :
+    kind==="ratio" || kind==="target" ? input.join(" ÷ ") :
+    kind==="change"||kind==="summary" ? input.join(" → ") : undefined;
+  return <span className={"lab-mini is-"+(kind==="filter"||kind==="burst"?"text":demo.plot)} aria-hidden="true">
+    <Plot demo={demo} mini caption={caption}/><strong>{kind==="filter"?"超过 7 天 · ":kind==="burst"?"5 分钟内 · ":""}{demo.result}</strong>
   </span>;
 });
 
