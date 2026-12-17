@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Checkbox, Space, Spin } from "antd";
+import ReadingDeliveryChecks from "./ReadingDeliveryChecks";
 import { humanError } from "../api";
 import type { components } from "../api-types.gen";
 
@@ -21,6 +22,7 @@ export default function ReadingArchiveImpact({draft,revision,delivery=false,open
   const [error,setError]=useState("");
   const [refresh,setRefresh]=useState(0);
   const [resolved,setResolved]=useState(false);
+  const [deliveryOpen,setDeliveryOpen]=useState(false);
   const heading=useRef<HTMLHeadingElement>(null);
   useEffect(()=>{
     if(!delivery)heading.current?.focus();
@@ -43,10 +45,12 @@ export default function ReadingArchiveImpact({draft,revision,delivery=false,open
   const unclear=view?.items.filter(item=>item.state==="disclosed").length;
   const reviewed=view?.items.filter(item=>item.state==="handled").length;
   const title=delivery?"交付核对 · 本期变化":"本期变化";
+  if(deliveryOpen)return <ReadingDeliveryChecks draft={draft} close={()=>{setDeliveryOpen(false);window.requestAnimationFrame(()=>heading.current?.focus());}}/>;
   return <section className="reading-advice-list" aria-label={title}>
     <h4 ref={heading} tabIndex={-1}>{title}{view&&<> · {view.from_month} → {view.to_month}</>}</h4>
     <Space wrap>
       {close&&<Button onClick={close}>返回原文核对</Button>}
+      <Button onClick={()=>setDeliveryOpen(true)}>打开正式交付检查</Button>
       <Button onClick={()=>setRefresh(n=>n+1)}>重新读取同一份核对记录</Button>
       <Checkbox checked={resolved} onChange={e=>setResolved(e.target.checked)}>显示已处理</Checkbox>
     </Space>
