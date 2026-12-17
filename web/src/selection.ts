@@ -5,6 +5,7 @@ interface State {
   section: string;
   selections: Map<string, number>;
   panel: Panel;
+  floatingChatOpen: boolean;
 }
 
 type Action =
@@ -12,7 +13,8 @@ type Action =
   | { type: "section"; id: string }
   | { type: "overview"; id: string }
   | { type: "select"; id: string; index: number; inspect: boolean }
-  | { type: "panel"; panel: Panel }
+  | { type: "panel"; panel: Exclude<Panel, "chat"> }
+  | { type: "chat"; placement: "floating" | "docked" | "closed" }
   | { type: "removeBlock"; id: string; index: number }
   | { type: "closePanel" }
   | { type: "restore"; sections: Section[]; before: Record<string, Block[]>; after: Record<string, Block[]> }
@@ -31,8 +33,15 @@ export function reduceSelection(state: State, action: Action): State {
       return { ...state, section: action.id };
     case "panel":
       return { ...state, panel: action.panel };
+    case "chat":
+      return {
+        ...state,
+        floatingChatOpen: action.placement === "floating",
+        panel: action.placement === "docked" ? "chat" : state.panel === "chat" ? "inspector-empty" : state.panel,
+      };
     case "select":
       return {
+        ...state,
         section: action.id,
         selections: new Map(state.selections).set(action.id, action.index),
         panel: action.inspect && state.panel !== "chat" ? "inspector" : state.panel,

@@ -233,6 +233,16 @@
 
 .app-shell .data-source-trigger [aria-live] > span { display: inline-block; }
 .app-shell .app-body[data-pane-overlay] .right-panel { max-width: 100%; }
+
+/* Detached chat overlays the workspace, not the docked property sheet. */
+.app-shell .right-panel[data-chat-overlay] {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 31;
+  width: var(--chat-overlay-w);
+  max-width: 100%;
+  box-shadow: -8px 0 24px rgb(0 0 0 / 12%);
+}
 .app-shell .catalog-page .catalog-active { flex-wrap: wrap; }
 @media (prefers-reduced-motion: reduce) {
   .app-shell :is(.report-card,.reading-tools button,.chat-hint,.catalog-card,.catalog-card-head,.sort-handle,.right-panel-tab) {
@@ -267,7 +277,7 @@
   padding-block: 5px;
   box-shadow:none;
 }
-.app-shell .app-body[data-pane-overlay] .right-panel[data-free] {
+.app-shell .right-panel[data-free] {
   inset: auto;
   border: 1px solid var(--hairline);
   border-radius: 14px;
@@ -275,7 +285,7 @@
   overflow: clip;
   container-type:size;
 }
-.app-shell .app-body[data-pane-overlay] .right-panel[data-free][data-dragging] {
+.app-shell .right-panel[data-free][data-dragging] {
   box-shadow: 0 20px 52px rgb(20 24 65 / 18%), 0 2px 10px rgb(20 24 65 / 8%);
 }
 .app-shell .right-panel[data-free][data-aligned] { outline:1px solid var(--tool-edge); }

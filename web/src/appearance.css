@@ -127,7 +127,7 @@
   .app-shell :is(.zoom-dock, .reading-tools), .dat-chart-tip,
   body .ant-tooltip .ant-tooltip-container,
   body .ant-popover .ant-popover-container,
-  .app-shell .app-body[data-pane-overlay] .right-panel[data-free],
+  .app-shell .right-panel[data-free],
   body :is(.ant-dropdown .ant-dropdown-menu, .ant-select-dropdown,
     .ant-message .ant-message-notice-content) {
     background: var(--float-background);
@@ -136,7 +136,7 @@
     box-shadow: var(--float-shadow);
     border: 1px solid var(--float-border);
   }
-  .app-shell .app-body[data-pane-overlay] .right-panel[data-free],
+  .app-shell .right-panel[data-free],
   body :is(.ant-dropdown .ant-dropdown-menu, .ant-select-dropdown, .ant-popover .ant-popover-container) {
     background: var(--float-heavy);
     border-color: var(--tool-edge, var(--hairline));

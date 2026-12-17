@@ -13,6 +13,7 @@ test("窄屏覆盖，宽屏保留画布，收起后复位为 44", () => {
         ? Math.min(preferred, screen * .45, room)
         : Math.min(preferred, Math.max(300, screen - pane.outlineWidth - 24)));
       assert.equal(paneGeometry(screen, preferred, false).width, 44);
+      assert.equal(paneGeometry(screen, preferred, false).openWidth, pane.width);
     }
   }
 });
@@ -30,10 +31,11 @@ const tabs = ["body", "ledgers", "fields"];
 const panes = ["chat", "inspector", "picker", "inspector-empty"];
 
 function check(context, right, expanded) {
-  assert.deepEqual(paneLayout(context), {
+  assert.deepEqual(paneLayout({ floatingChatOpen: false, ...context }), {
     bodyView: context.view === "editor" && context.editorTab === "body",
     right,
     expanded,
+    chatOpen: right === "chat" || (context.view === "editor" && !!context.floatingChatOpen),
   }, JSON.stringify(context));
 }
 
@@ -71,3 +73,10 @@ for (const editorTab of tabs) {
     check({ ...manual, rightPane: "picker", hasSection: true }, body ? "picker" : "inspector-empty", body);
   });
 }
+
+test("浮动对话不占右栏：可以与编辑属性共存，预览和模块库仍按原布局", () => {
+  const context = { view: "editor", editorTab: "body", rightPane: "inspector", hasSection: true, floatingChatOpen: true };
+  check({ ...context, manual: true }, "inspector", true);
+  check({ ...context, manual: false }, "inspector-empty", false);
+  check({ ...context, manual: true, view: "catalog" }, "hidden", false);
+});
