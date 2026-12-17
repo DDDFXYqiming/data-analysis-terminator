@@ -8,6 +8,7 @@ import {
   fetchHistoryFiles,
   fetchJob,
   fetchLatestReport,
+  fetchProfile,
   fetchReportHistory,
   historyFileUrl,
   humanError,
@@ -15,6 +16,7 @@ import {
 import type { LatestReport, WorkbookFile } from "../api";
 import { archiveKind, latestArchive } from "../artifacts/latestArchive";
 import WorkbookArtifact from "./WorkbookArtifact";
+import ReadingDeliveryChecks, {resolveArchiveDelivery, type DeliveryLocation} from "./ReadingDeliveryChecks";
 
 const MarkdownArtifact = lazy(() => import("./MarkdownArtifact"));
 const DocxArtifact = lazy(() => import("./DocxArtifact"));
@@ -25,6 +27,9 @@ type Props = {
   defaultKind?: string;
   filename?: string;
   onHistory?: () => void;
+  onClose?: () => void;
+  onLocateDelivery?:(value:DeliveryLocation)=>void;
+  hasUnsavedDraft?: boolean;
 };
 
 const KIND_LABEL: Record<string, string> = {
@@ -114,25 +119,41 @@ function describeStale(reason: string | null | undefined): {
   };
 }
 
-export function ArtifactPreview({ profile, jobId, defaultKind, filename, onHistory }: Props) {
+export function ArtifactPreview({ profile, jobId, defaultKind, filename, onHistory, onClose, onLocateDelivery, hasUnsavedDraft }: Props) {
   const [loaded, setLoaded] = useState<PreviewReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [notRun, setNotRun] = useState(false);
   const [gone, setGone] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [delivery, setDelivery] = useState<{profile:string;draft:string}>();
+  const [attempt,setAttempt]=useState(0);
 
   useEffect(() => {
     let alive = true;
+    const controller = new AbortController();
+    setDelivery(undefined);
     setLoaded(null);
     setLoading(true);
     setNotRun(false);
     setGone(false);
     setErr(null);
 
-    const request = jobId ? fetchJob(jobId).then(jobPreview) : latestPreview(profile);
+    const request = jobId ? fetchJob(jobId).then(jobPreview) : (async()=>{
+      // A selected task keeps its historical path; only the current/latest
+      // entry resolves whether this is an archived-period formal report.
+      let draft:string|null;
+      try{draft=await resolveArchiveDelivery(await fetchProfile(profile),profile,controller.signal);}
+      catch(e){throw new Error("未能核对当前方案的归档关系：" + humanError(e));}
+      if(draft){
+        if(alive)setDelivery({profile,draft});
+        return null;
+      }
+      if(!alive)return null;
+      return latestPreview(profile);
+    })();
     request
       .then((job) => {
-        if (!alive) return;
+        if (!alive || !job) return;
         if (job.profile !== profile) {
           setErr(
             "报告与当前配置不匹配，请重新打开预览"
@@ -156,8 +177,9 @@ export function ArtifactPreview({ profile, jobId, defaultKind, filename, onHisto
 
     return () => {
       alive = false;
+      controller.abort();
     };
-  }, [profile, jobId]);
+  }, [profile, jobId, attempt]);
 
   const groups = useMemo(
     () =>
@@ -184,6 +206,12 @@ export function ArtifactPreview({ profile, jobId, defaultKind, filename, onHisto
     setMdSource(false);
   }, [profile, jobId, filename, defaultKind]);
 
+  if (!jobId && delivery?.profile===profile) {
+    if(hasUnsavedDraft)return <Alert type="warning" showIcon title="先保存编辑，再查看本期正式成品"
+      description="未保存改动不会被合入上一版。可单独从历史报告查看原件。" />;
+    return <ReadingDeliveryChecks key={delivery.draft} draft={delivery.draft} expectedProfile={profile}
+      onLocate={onLocateDelivery} close={onClose??onHistory??(()=>{})} closeLabel="返回编辑器" />;
+  }
   if (loading) {
     return (
       <div className="artifact-preview artifact-loading">
@@ -230,6 +258,7 @@ export function ArtifactPreview({ profile, jobId, defaultKind, filename, onHisto
           showIcon
           message="读不到产物信息"
           description={err || "后端没有返回可用的任务"}
+          action={<Button onClick={()=>setAttempt(n=>n+1)}>重新读取</Button>}
         />
       </div>
     );

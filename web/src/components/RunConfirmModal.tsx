@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { Alert, Button, Modal, Tag } from "antd";
 import type { MetricCheck, ProfileDetail, SourceCheck } from "../api";
 import { runScope } from "../runScope";
+import ReadingDeliveryChecks, {type ArchiveDeliveryRoute, type DeliveryLocation} from "./ReadingDeliveryChecks";
 
 export interface RunConfirmProps {
   open: boolean;
@@ -21,6 +22,10 @@ export interface RunConfirmProps {
   onOpenOutputSettings?: () => void;
   onOpenHistory?: () => void;
   onOpenBatch?: () => void;
+  deliveryRoute:ArchiveDeliveryRoute;
+  deliveryItem?:string;
+  deliveryShowResolved?:boolean;
+  onLocateDelivery?:(value:DeliveryLocation)=>void;
 }
 
 function pick(data: Record<string, unknown> | null | undefined, key: string): string {
@@ -54,7 +59,7 @@ function timingLabel(stats: SourceCheck): string {
 
 export default function RunConfirmModal({
   open, profile, detail, source, metrics, changed, useSaved, onUseSaved, blockedReason, submitting, onCancel, onConfirm, checkError, onRetry,
-  onOpenOutputSettings, onOpenBatch, onOpenHistory,
+  onOpenOutputSettings, onOpenBatch, onOpenHistory, deliveryRoute, deliveryItem, deliveryShowResolved, onLocateDelivery,
 }: RunConfirmProps) {
   const data = useMemo(() => {
     const parts = detail?.parts as Record<string, Record<string, unknown> | null> | undefined;
@@ -110,19 +115,30 @@ export default function RunConfirmModal({
     );
   }, [detail, outputs]);
 
-  const blocked = checking || Boolean(issue || blockedReason) || submitting;
+  const originBlocked=deliveryRoute.kind!=="ordinary";
+  const blocked = checking || detail?.name!==profile || originBlocked || Boolean(issue || blockedReason) || submitting;
   const findings = metrics?.findings ?? [];
   const warningCount = findings.filter(f => f.severity !== "info").length;
   const story = profile.startsWith("mock_story_") && source?.reportPeriod?.endsWith("内置虚构数据");
   const stats = source?.profile === profile ? source : null;
   const scope = runScope(targetMonth, stats?.matchedRows, detail?.parts.metrics?.metrics, !!stats?.dataset);
-  const prevent = issue || (!submitting && blockedReason);
+  const prevent = issue || (originBlocked && (deliveryRoute.kind==="error"?deliveryRoute.message:"正在核对归档关系")) || (!submitting && blockedReason);
+  if(open && deliveryRoute.kind==="archive"){
+    return <Modal open title="正式交付检查" onCancel={onCancel} focusTriggerAfterClose={false} footer={null} width={850} destroyOnHidden>
+      {changed.length>0 && <Alert showIcon type="warning" title="尚有未保存的编辑"
+        description="提交正式复查前请先返回编辑器保存。未保存内容不会进入成品。" />}
+      {changed.length===0 && <ReadingDeliveryChecks key={deliveryRoute.draft} draft={deliveryRoute.draft} expectedProfile={profile}
+        initialItem={deliveryItem} initialShowResolved={deliveryShowResolved} onLocate={onLocateDelivery} close={onCancel} closeLabel="返回编辑器" />}
+      {onOpenHistory&&<Button type="link" onClick={onOpenHistory}>查看历史原件</Button>}
+    </Modal>;
+  }
   return (
     <Modal
       open={open}
       title="生成报告"
       onCancel={submitting ? undefined : onCancel}
       closable={!submitting}
+      focusTriggerAfterClose={!deliveryItem}
       mask={{ closable: !submitting }}
       width={540}
       destroyOnHidden
@@ -186,7 +202,9 @@ export default function RunConfirmModal({
             title={f.message} description={[f.where?.join("、"), f.fix].filter(Boolean).join(" · ")} />)}
         </details>
         {findings.some(f => f.severity === "blocking") && <div className="run-confirm-bad">部分指标可能没有结果，请展开检查详情核对。</div>}
-        {prevent && <div role="status" className="run-confirm-bad">{prevent}，暂不能运行。</div>}
+        {prevent && <div role="status" className="run-confirm-bad">{prevent}，暂不能运行。
+          {deliveryRoute.kind==="error" && <Button type="link" onClick={onRetry}>重新核对来源</Button>}
+        </div>}
       </div>
     </Modal>
   );
