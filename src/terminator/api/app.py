@@ -2713,65 +2713,58 @@ def create_app() -> FastAPI:
         templates = render.get("content_templates") or {}
         section_cfg = templates.get("sections") or {}
 
-        # 先查缓存：同一份 YAML 连读 N 次只该跑一次分析。
-        #
-        # 键里带配置指纹（五个 part 文件的 mtime+size），所以改完 YAML
-        # 下一次请求必然 miss —— 不会出现「存完再看还是旧的」那种事。
-        # `?mock=true` 不进缓存，见 preview_cache 里的说明。
-        if refresh and not request_mock_flag and not structure_only:
-            preview_cache.clear(target)
-        cached, cached_is_fallback = (None, False) if refresh or structure_only else preview_cache.get_cached(
-            target, bool(request_mock_flag), fingerprint=fingerprint
-        )
-        is_mock = True
-        force_mock = request_mock_flag
-        mock_reason: str | None = None
+        def cached_result():
+            return preview_cache.get_cached(target, fingerprint=fingerprint)
+
+        def reuse_cached(results: dict[str, Any], fallback: bool):
+            reason = "上次真实分析失败，这份是缓存下来的示例数据（一分钟内有效）" if fallback else None
+            return results, fallback, reason
 
         if structure_only:
-            # Explicit layout-only preview: do not open the data source, even if available.
-            metric_results = {} if strict else mock_data.profile_metrics(cfg,profile_name=profile)
-            is_mock = False
-        elif cached is not None:
-            metric_results = cached
-            is_mock = cached_is_fallback
-            if is_mock:
-                # 命中失败兜底时原因没存进缓存（缓存的是指标结果，不是失败原因），
-                # 这里给一句不撒谎的话：至少能说清「这一屏不是真的」。
-                mock_reason = "上次真实分析失败，这份是缓存下来的示例数据（一分钟内有效）"
+            # Layout and explicit examples never claim the analysis slot.
+            metric_results = {} if strict else mock_data.profile_metrics(cfg, profile_name=profile)
+            is_mock, mock_reason = False, None
+        elif request_mock_flag:
+            metric_results = mock_data.profile_metrics(cfg, profile_name=profile)
+            is_mock, mock_reason = True, "请求显式要求 mock（?mock=true）"
         else:
-            # 探测一次就够，别在同一个请求里握两次手
-            ready = not force_mock and (is_local or modules.es_reachable(cfg))
-            if not ready and strict and not force_mock:
-                raise HTTPException(503, "Elasticsearch 无法连接，未执行真实分析")
-            if ready:
-                try:
-                    # preview 跳过调模型的指标：它们同步等回话，两个就吃掉 50 秒，
-                    # 而用户这一屏只是想看配置对不对。正式报告不传，必须跑全。
-                    metric_results = modules.analyze_profile(str(target), skip_llm=True, **({"snapshot": snap} if snap else {}))
-                    is_mock = False
-                    preview_cache.put(target, metric_results, fingerprint=fingerprint)
-                except Exception as exc:  # noqa: BLE001
-                    if strict:
-                        raise HTTPException(400, f"真实分析失败：{_describe_failure(exc)}") from exc
-                    metric_results = mock_data.profile_metrics(cfg,profile_name=profile)
-                    mock_reason = _describe_failure(exc)
-                    logger.warning(
-                        "reports/preview profile=%s 真实分析失败，已降级为 mock：%s",
-                        profile,
-                        mock_reason,
-                    )
-                    # 失败也缓存，但只活一分钟 —— 一次页面加载会连打四次预览。
-                    preview_cache.put(target, metric_results, fallback=True, fingerprint=fingerprint)
+            cached, fallback = (None, False) if refresh else cached_result()
+            if cached is not None:
+                metric_results, is_mock, mock_reason = reuse_cached(cached, fallback)
             else:
-                metric_results = mock_data.profile_metrics(cfg,profile_name=profile)
-                mock_reason = (
-                    "请求显式要求 mock（?mock=true）"
-                    if force_mock
-                    else "Elasticsearch 连不上，无法取真实数据"
-                )
-                if not force_mock:
-                    # ES 连不上：同样是暂时状态，短缓存避免每个请求都去等握手超时
-                    preview_cache.put(target, metric_results, fallback=True, fingerprint=fingerprint)
+                with preview_cache.computation_slot(target) as acquired:
+                    if not acquired:
+                        # Only say this authorized profile is busy; never expose another request or result.
+                        raise HTTPException(409, {"code": "preview_in_progress", "message": "本方案已有取数请求，请稍后重试"})
+                    if refresh:
+                        preview_cache.clear(target)
+                    else:
+                        # A competing preview may have finished between the first lookup and the claim.
+                        cached, fallback = cached_result()
+                    if cached is not None:
+                        metric_results, is_mock, mock_reason = reuse_cached(cached, fallback)
+                    elif not (is_local or modules.es_reachable(cfg)):
+                        if strict:
+                            raise HTTPException(503, "Elasticsearch 无法连接，未执行真实分析")
+                        metric_results = mock_data.profile_metrics(cfg, profile_name=profile)
+                        is_mock, mock_reason = True, "Elasticsearch 连不上，无法取真实数据"
+                        preview_cache.put(target, metric_results, fallback=True, fingerprint=fingerprint)
+                    else:
+                        try:
+                            # Keep preview distinct from a formal run: no model analysis.
+                            metric_results = modules.analyze_profile(str(target), skip_llm=True, **({"snapshot": snap} if snap else {}))
+                            is_mock, mock_reason = False, None
+                            preview_cache.put(target, metric_results, fingerprint=fingerprint)
+                        except Exception as exc:  # noqa: BLE001
+                            if strict:
+                                raise HTTPException(400, f"真实分析失败：{_describe_failure(exc)}") from exc
+                            metric_results = mock_data.profile_metrics(cfg, profile_name=profile)
+                            is_mock, mock_reason = True, _describe_failure(exc)
+                            logger.warning(
+                                "reports/preview profile=%s 真实分析失败，已降级为 mock：%s",
+                                profile, mock_reason,
+                            )
+                            preview_cache.put(target, metric_results, fallback=True, fingerprint=fingerprint)
 
         def build_block_entry(block: dict[str, Any]) -> dict[str, Any]:
             btype = str(block.get("type", "table"))
