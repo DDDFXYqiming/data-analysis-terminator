@@ -13,7 +13,8 @@ from terminator.analysis.portable.definition import AnalysisSpec
 from terminator.analysis.portable.duckdb import execute
 from terminator.analysis.portable.query import bind
 from terminator.api.profile_plan import PROFILE_NAME_RE
-from terminator.business_rules import Contract, Mutation, NarrativeTarget, RuleConflict, RuleError, RuleStore, approved_rule_scope, disposition, exact_ranking_inputs, fingerprint, period_of, proposed_state, scoped_signature
+from terminator.business_rules import Contract, Mutation, NarrativeTarget, SampleBlock, SampleTarget, RuleConflict, RuleError, RuleStore, approved_rule_scope, disposition, exact_ranking_inputs, fingerprint, period_of, proposed_state, scoped_signature
+from terminator.business_rule_subtable import picked_sample, registered_blocks, sample_signature, stable_shop_fields
 from terminator.business_rule_review import ExceptionCriterion, NarrativeSegment, approved_narrative, store_exception_checks
 from terminator.config.profile import ProfileError, read_profile
 from terminator.data import dataset
@@ -50,6 +51,19 @@ class NarrativePreview(NarrativeSelection):
 
 
 class NarrativeConfirmation(NarrativeSelection):
+    token:str=Field(pattern=r"^[A-Za-z0-9_-]{32}$")
+
+
+class SampleSelection(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True)
+    target:SampleTarget
+
+
+class SamplePreview(SampleSelection):
+    mutation:Mutation
+
+
+class SampleConfirmation(SampleSelection):
     token:str=Field(pattern=r"^[A-Za-z0-9_-]{32}$")
 
 
@@ -265,4 +279,101 @@ def business_rule_routes(profiles: Path, directory: Path):
             raise HTTPException(409,"这不是术语预览的确认回执")
         log.info("business terminology confirmed profile=%s period=%s version=%d scope=%s",name,state.period,state.version,state.scope)
         return dict(version=state.version,enabled=state.enabled,scope=state.scope)
+    def sample_context(name,target,cfg=None):
+        path=profile_path(name)
+        cfg=cfg or read_profile(str(path))
+        block=target.block
+        allowed=stable_shop_fields(directory,name)
+        if (block.shop_key_field not in allowed or block.metric!=target.ranking.metric
+            or not any(sec==block.section and b["business_sample_id"]==block.block_id and b.get("metric")==block.metric
+                       for sec,b,_title in registered_blocks(cfg))):
+            raise HTTPException(422,"子表登记、指标或已核门店身份有变化，请保存后重新选择")
+        _ranking,period,basis,snapshot,query=load_target(name,Target(contract=target.ranking))
+        if query.spec.dimensions[0].field!=block.shop_key_field:
+            raise HTTPException(422,"指标没有使用这张子表核准的门店键")
+        signature=sample_signature(target,query)
+        return signature,period,fingerprint([basis,signature]),snapshot,query,allowed
+
+    @router.get("/{name}/sample/targets")
+    def sample_targets(name:str):
+        cfg=read_profile(str(profile_path(name)))
+        choices=registered_blocks(cfg)
+        response=dict(period=period_of(cfg["data"]),targets=[])
+        if not choices:
+            return {**response,"reason":"先从属性面板登记这张普通表并保存方案；重复登记标识不会生效"}
+        allowed=stable_shop_fields(directory,name)
+        if not allowed:
+            return {**response,"reason":"这份方案尚无管理员核准的稳定门店键，不能用显示名称猜测门店身份"}
+        ranked=targets(name)["targets"]
+        metrics={m["id"]:m for m in cfg["metrics"]["metrics"]}
+        for section,block,title in choices:
+            for option in ranked:
+                c=option["contract"]
+                if c.metric!=block.get("metric"):
+                    continue
+                field=metrics[c.metric]["dimensions"][0]["field"]
+                if field not in allowed:
+                    continue
+                target=SampleTarget(block=SampleBlock(section=section,block_id=block["business_sample_id"],
+                    metric=c.metric,shop_key_field=field),ranking=c)
+                response["targets"].append(dict(target=target,label=f"{title} · {block.get('title') or block.get('label') or option['label']} · {target.block.block_id[-8:]}"))
+        return {**response,"reason":None if response["targets"] else "尚无同时具备核准门店键与真实营业天数的已登记子表"}
+
+    def sample_status_row(state):
+        return None if state is None else {f.name:getattr(state,f.name) for f in fields(state)
+                                            if f.name not in {"profile","targets","contract","target"}}
+
+    @router.post("/{name}/sample/status")
+    def sample_status(name:str,req:SampleSelection):
+        sig,period,*_=sample_context(name,req.target)
+        with closing(store.connect()) as db:
+            states=store.states(db,sig,name)
+        return dict(period=period,active=sample_status_row(store.active(states,period)),
+                    history=[sample_status_row(s) for s in states])
+
+    @router.post("/{name}/sample/preview")
+    def sample_preview(name:str,req:SamplePreview):
+        try:
+            sig,period,basis,snap,query,allowed=sample_context(name,req.target)
+            with closing(store.connect()) as db:
+                db.execute("BEGIN")
+                states=store.states(db,sig,name)
+                version=store.version(db)
+            current=store.active(states,period)
+            next_state=proposed_state(name,sig,req.target,"sample",period,version+1,req.mutation,states)
+            visible=store.active([next_state,*states],period)
+            with closing(dataset.connect(snap.path)) as conn:
+                run=lambda q,m:execute(q,m,snap,connection=conn)
+                def numbers(state):
+                    if state:
+                        return picked_sample(req.target.block,req.target.block,trustworthy_shop_keys=allowed,
+                            contract=req.target.ranking,query=query,execute=run,threshold=state.threshold)
+                    _,_,total=exact_ranking_inputs(req.target.ranking,query,run)
+                    return dict(total_orders=total,subtable_orders=total,excluded_shops=0,unverified_shop_keys=[])
+                before,after=map(numbers,(current,visible))
+            visible_fields=("total_orders","subtable_orders","excluded_shops")
+            def expose(view):
+                return {**{key:view[key] for key in visible_fields},"unverified":len(view["unverified_shop_keys"])}
+            token=store.preview(name,sig,req.target,"sample",period,basis,version,req.mutation)
+            return dict(period=period,token=token,before=expose(before),after=expose(after))
+        except RuleConflict as exc:
+            raise HTTPException(409,str(exc)) from exc
+        except (ProfileError,RuleError) as exc:
+            raise HTTPException(422,str(exc)) from exc
+
+    @router.post("/{name}/sample/confirm")
+    def sample_confirm(name:str,req:SampleConfirmation):
+        def current(_mutation,_states):
+            try:
+                return sample_context(name,req.target)[2]
+            except (HTTPException,ProfileError) as exc:
+                raise RuleConflict("子表登记、授权或数据有变化，请重新预览") from exc
+        try:
+            # Check the current registered scope even for an idempotent replay.
+            current(None,None)
+            state=store.confirm(name,req.token,current,sample=req.target)
+        except RuleConflict as exc:
+            raise HTTPException(409,str(exc)) from exc
+        log.info("business sample rule confirmed profile=%s period=%s version=%d scope=%s",name,state.period,state.version,state.scope)
+        return dict(version=state.version,period=state.period,scope=state.scope,enabled=state.enabled)
     return router

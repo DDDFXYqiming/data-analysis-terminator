@@ -1,3 +1,4 @@
+import { isSampleTable } from "../businessRules";
 import ArchiveOrderBindingEditor, { type OpenBindingEvidence } from "./ArchiveOrderBindingEditor";
 import { findingItems } from "../findings";
 import { METRIC_OPTIONAL_TYPES } from "./blockChoices";
@@ -501,6 +502,15 @@ export default function Inspector({
             fields={fields} update={table_view=>onUpdate({table_view})}/>}
           {isTable && !cfg.nested && !block.data?.pivotSeries && !cfg.table_view?.mode && columns.length > 0 &&
             <HeaderEditor columns={columns} repeat={cfg.repeat_headers} update={onUpdate}/>}
+          {isTable && block.metric && isSampleTable(cfg) && <div className="muted">
+            <Button size="small" onClick={()=>onUpdate({business_sample_id:cfg.business_sample_id
+              ? "" : "sample_"+crypto.randomUUID()})}>
+              {cfg.business_sample_id?"撤回子表范围登记":"登记为独立样本子表"}
+            </Button>
+            <p>{cfg.business_sample_id
+              ?"已登记 "+String(cfg.business_sample_id).slice(-8)+"。保存方案后，在「业务规则 → 子表样本」预览；不会自动改统计。"
+              :"只登记当前这张表，榜单和其他统计不变。"}</p>
+          </div>}
           {isTable && !cfg.nested && !cfg.table_view?.mode && <DetailFields block={block} update={onUpdate}/>}
           {(isChart || isTable) && groupEditor}
           {(isChart || isTable) && (

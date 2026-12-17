@@ -4,6 +4,50 @@
  */
 
 export interface paths {
+    "/api/business-rules/{name}/sample/targets": {
+        parameters: { query?: never; header?: never; path?: never; cookie?: never; };
+        get: operations["sample_targets_api_business_rules__name__sample_targets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/business-rules/{name}/sample/status": {
+        parameters: { query?: never; header?: never; path?: never; cookie?: never; };
+        get?: never;
+        put?: never;
+        post: operations["sample_status_api_business_rules__name__sample_status_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/business-rules/{name}/sample/preview": {
+        parameters: { query?: never; header?: never; path?: never; cookie?: never; };
+        get?: never;
+        put?: never;
+        post: operations["sample_preview_api_business_rules__name__sample_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/business-rules/{name}/sample/confirm": {
+        parameters: { query?: never; header?: never; path?: never; cookie?: never; };
+        get?: never;
+        put?: never;
+        post: operations["sample_confirm_api_business_rules__name__sample_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/business-rules/{name}/targets": {
         parameters: { query?: never; header?: never; path?: never; cookie?: never; };
         get: operations["targets_api_business_rules__name__targets_get"];
@@ -1900,6 +1944,11 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        "SampleSelection": { "target": components["schemas"]["SampleTarget"]; };
+        "SampleTarget": { "block": components["schemas"]["SampleBlock"]; "ranking": components["schemas"]["Contract"]; };
+        "SampleBlock": { "section": string; "block_id": string; "metric": string; "shop_key_field": string; };
+        "SamplePreview": { "target": components["schemas"]["SampleTarget"]; "mutation": components["schemas"]["Mutation"]; };
+        "SampleConfirmation": { "target": components["schemas"]["SampleTarget"]; "token": string; };
         "Target": { "contract": components["schemas"]["Contract"]; "purpose"?: "ranking" | "exception"; "start"?: string | null; "end"?: string | null; };
         "Contract": { "metric": string; "shop": string; "orders": string; "min_days": string; "max_days": string; };
         "Preview": { "contract": components["schemas"]["Contract"]; "purpose"?: "ranking" | "exception"; "start"?: string | null; "end"?: string | null; "mutation": components["schemas"]["Mutation"]; };
@@ -5320,6 +5369,26 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    sample_targets_api_business_rules__name__sample_targets_get: {
+        parameters: { query?: never; header?: never; path: { name: string; }; cookie?: never; };
+        requestBody?: never;
+        responses: { 200: { headers: { [name: string]: unknown }; content: { "application/json": unknown; }; }; 422: { headers: { [name: string]: unknown }; content: { "application/json": components["schemas"]["HTTPValidationError"]; }; }; };
+    };
+    sample_status_api_business_rules__name__sample_status_post: {
+        parameters: { query?: never; header?: never; path: { name: string; }; cookie?: never; };
+        requestBody: { content: { "application/json": components["schemas"]["SampleSelection"]; }; };
+        responses: { 200: { headers: { [name: string]: unknown }; content: { "application/json": unknown; }; }; 422: { headers: { [name: string]: unknown }; content: { "application/json": components["schemas"]["HTTPValidationError"]; }; }; };
+    };
+    sample_preview_api_business_rules__name__sample_preview_post: {
+        parameters: { query?: never; header?: never; path: { name: string; }; cookie?: never; };
+        requestBody: { content: { "application/json": components["schemas"]["SamplePreview"]; }; };
+        responses: { 200: { headers: { [name: string]: unknown }; content: { "application/json": unknown; }; }; 422: { headers: { [name: string]: unknown }; content: { "application/json": components["schemas"]["HTTPValidationError"]; }; }; };
+    };
+    sample_confirm_api_business_rules__name__sample_confirm_post: {
+        parameters: { query?: never; header?: never; path: { name: string; }; cookie?: never; };
+        requestBody: { content: { "application/json": components["schemas"]["SampleConfirmation"]; }; };
+        responses: { 200: { headers: { [name: string]: unknown }; content: { "application/json": unknown; }; }; 422: { headers: { [name: string]: unknown }; content: { "application/json": components["schemas"]["HTTPValidationError"]; }; }; };
+    };
     targets_api_business_rules__name__targets_get: {
         parameters: { query?: never; header?: never; path: { name: string; }; cookie?: never; };
         requestBody?: never;

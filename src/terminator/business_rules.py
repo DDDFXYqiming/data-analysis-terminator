@@ -36,6 +36,20 @@ class Contract(BaseModel):
     max_days: str
 
 
+class SampleBlock(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True,frozen=True)
+    section:str=Field(pattern=r"^[a-zA-Z_][a-zA-Z0-9_.-]{0,95}$")
+    block_id:str=Field(pattern=r"^[a-zA-Z_][a-zA-Z0-9_.-]{0,95}$")
+    metric:str=Field(pattern=r"^[a-zA-Z_][a-zA-Z0-9_.-]{0,95}$")
+    shop_key_field:str=Field(min_length=1,max_length=96)
+
+
+class SampleTarget(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True,frozen=True)
+    block:SampleBlock
+    ranking:Contract
+
+
 class NarrativeTarget(BaseModel):
     model_config=ConfigDict(extra="forbid",strict=True,frozen=True)
     section:str=Field(pattern=r"^[a-zA-Z_][a-zA-Z0-9_.-]{0,95}$")
@@ -55,7 +69,7 @@ class TerminologyCriterion(BaseModel):
         return self
 
 
-_RULE_TARGET=TypeAdapter(Contract|NarrativeTarget)
+_RULE_TARGET=TypeAdapter(Contract|NarrativeTarget|SampleTarget)
 
 class Decision(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
@@ -78,7 +92,7 @@ class RuleState:
     version: int
     profile: str
     contract: str
-    target: Contract | NarrativeTarget
+    target: Contract | NarrativeTarget | SampleTarget
     terminology: TerminologyCriterion | None
     purpose: str
     orders_above: int | None
@@ -204,7 +218,7 @@ def disposition(contract: Contract, grouped: dict, total: int, threshold: int | 
             "new":len(new),"missing":len(missing),"threshold":threshold}
 
 
-def proposed_state(profile: str, contract: str, target: Contract|NarrativeTarget, purpose: str, period: str, version: int,
+def proposed_state(profile: str, contract: str, target: Contract|NarrativeTarget|SampleTarget, purpose: str, period: str, version: int,
                    mutation: Mutation, states: list[RuleState]) -> RuleState:
     previous=next((s for s in states if s.version==mutation.previous),None)
     if mutation.action=="apply" and mutation.decision and mutation.previous is None:
@@ -216,6 +230,10 @@ def proposed_state(profile: str, contract: str, target: Contract|NarrativeTarget
         if purpose=="terminology":
             if not isinstance(target,NarrativeTarget) or not terminology or terminology.section!=target.section or threshold is not None:
                 raise RuleError("必须明确适用的新摘要和用词，不能把术语用于其他原文")
+        elif purpose=="sample":
+            if (not isinstance(target,SampleTarget) or terminology is not None or threshold is None
+                or target.block.metric!=target.ranking.metric or scope=="general" or targets!=(profile,)):
+                raise RuleError("子表规则只能绑定当前方案已登记的真实表格与门槛")
         elif not isinstance(target,Contract) or terminology is not None or threshold is None:
             raise RuleError("门店规则必须绑定真实榜单，并指定营业天数")
         if (purpose=="exception")!=(orders_above is not None):
@@ -289,7 +307,7 @@ class RuleStore:
                     return state
         return None
 
-    def preview(self, profile, contract, target: Contract|NarrativeTarget, purpose, period, basis, expected, mutation: Mutation):
+    def preview(self, profile, contract, target: Contract|NarrativeTarget|SampleTarget, purpose, period, basis, expected, mutation: Mutation):
         token=token_urlsafe(24)
         with closing(self.connect()) as db,db:
             db.execute("BEGIN IMMEDIATE")
@@ -300,12 +318,15 @@ class RuleStore:
                 (token,profile,contract,target.model_dump_json(),purpose,period,basis,expected,mutation.model_dump_json(),int(time.time())+300))
         return token
 
-    def confirm(self, profile, token, basis_now):
+    def confirm(self, profile, token, basis_now, *, sample: SampleTarget | None = None):
         with closing(self.connect()) as db,db:
             db.execute("BEGIN IMMEDIATE")
             row=db.execute("SELECT * FROM rule_preview WHERE profile=? AND token=?",(profile,token)).fetchone()
             if not row:
                 raise RuleConflict("预览已不存在或不属于本方案")
+            if ((row["purpose"]=="sample")!=(sample is not None)
+                or (sample is not None and _RULE_TARGET.validate_json(row["target"])!=sample)):
+                raise RuleConflict("预览不属于这张已登记子表")
             if row["result_version"] is not None:
                 return self.decode(db.execute("SELECT * FROM decisions WHERE version=?",(row["result_version"],)).fetchone())
             if row["expires"]<int(time.time()) or self.version(db)!=row["expected_version"]:
@@ -359,8 +380,22 @@ def observed_rules(profile: Path) -> list[RuleState]:
     return [s for s in states if is_applicable(directory,profile.name,s)]
 
 
+def rule_policy_basis(profile: Path, rules) -> str:
+    if any(s.purpose=="sample" for s in rules):
+        from terminator.business_rule_subtable import stable_shop_fields
+
+        return fingerprint(sorted(stable_shop_fields(rule_directory(profile),profile.name)))
+    return ""
+
+
+def rule_state_revision(profile: Path, rules) -> str:
+    revision=",".join(str(s.version) for s in rules)
+    policy=rule_policy_basis(profile,rules)
+    return revision+":"+policy if policy else revision
+
+
 def rule_revision(profile: Path, purpose: str = "") -> str:
-    return ",".join(str(s.version) for s in observed_rules(profile) if not purpose or s.purpose==purpose)
+    return rule_state_revision(profile,[s for s in observed_rules(profile) if not purpose or s.purpose==purpose])
 
 
 def ranking_overlay(query: Query, metric: str, period: str, rules: list[RuleState], execute) -> dict | None:

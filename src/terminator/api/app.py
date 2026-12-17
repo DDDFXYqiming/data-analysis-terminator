@@ -2480,11 +2480,11 @@ def create_app() -> FastAPI:
         source = read_profile(str(target))["data"]
         if local(source) and not dataset.versions(target, source):
             raise HTTPException(400, "请先导入本地数据，再生成正式报告")
-        from terminator.business_rules import RuleExecutionScope, observed_rules, period_of
+        from terminator.business_rules import RuleExecutionScope, observed_rules, period_of, rule_state_revision
 
         config_stamp=_profile_config_snapshot(str(target))
         rules=tuple(observed_rules(target))
-        rule_stamp=",".join(str(r.version) for r in rules)
+        rule_stamp=rule_state_revision(target,rules)
         if rule_stamp!=(config_stamp.get("business_rules") or ("",0,0,""))[3]:
             raise HTTPException(409,"确认时业务规则变化，请重新核对")
         if expected_revision and expected_revision!=operations.digest([

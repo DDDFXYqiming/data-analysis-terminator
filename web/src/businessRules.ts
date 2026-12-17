@@ -79,3 +79,30 @@ export const termPreview=(profile:string,section:string,mutation:TermMutation,sa
   call<TermPreview>(profile,"terminology/preview",{contract:{section},mutation,sample},signal);
 export const termConfirm=(profile:string,section:string,token:string,signal:AbortSignal)=>
   call<{version:number}>(profile,"terminology/confirm",{contract:{section},token},signal);
+
+export type SampleTarget = {block:{section:string;block_id:string;metric:string;shop_key_field:string};ranking:RankingContract};
+type SampleSummary = {total_orders:number;subtable_orders:number;excluded_shops:number;unverified:number};
+type SamplePreview = {token:string;period:string;before:SampleSummary;after:SampleSummary};
+export const sampleTargets=(profile:string,signal:AbortSignal)=>
+  call<{targets:{target:SampleTarget;label:string}[];period:string;reason?:string}>(profile,"sample/targets",undefined,signal);
+export const sampleStatus=(profile:string,target:SampleTarget,signal:AbortSignal)=>
+  call<Pick<Status,"period"|"active"|"history">>(profile,"sample/status",{target},signal);
+export const samplePreview=(profile:string,target:SampleTarget,mutation:RuleMutation,signal:AbortSignal)=>
+  call<SamplePreview>(profile,"sample/preview",{target,mutation},signal);
+export const sampleConfirm=(profile:string,target:SampleTarget,token:string,signal:AbortSignal)=>
+  call<RuleVersion>(profile,"sample/confirm",{target,token},signal);
+export function isSampleTable(config:Record<string,unknown>){
+  return (config.rows===undefined||config.rows===null||config.rows===""||config.rows==="items")
+    && !["nested","row_filter","table_order","table_view","detail_fields","province_column","ledger_only"].some(k=>
+      Array.isArray(config[k])?(config[k] as unknown[]).length>0 : !!config[k]);
+}
+export function sampleTable(data:Record<string,unknown>|null,config:Record<string,unknown>,metric?:string){
+  const id=config.business_sample_id;
+  if(typeof id!=="string"||!isSampleTable(config)||data?.pivotSeries)return undefined;
+  const values=data?.businessSubtables as Record<string,(SampleSummary&{metric:string;rows?:Record<string,unknown>[];rule_version:number;review?:string})>|undefined;
+  const sample=values&&Object.prototype.hasOwnProperty.call(values,id)?values[id]:undefined;
+  if(!sample||sample.metric!==metric)return undefined;
+  if(sample.review)return {review:sample.review};
+  if(!Array.isArray(sample.rows))return undefined;
+  return {rows:sample.rows,note:`子表规则 v${sample.rule_version} · 本表有效订单 ${sample.subtable_orders.toLocaleString("en-US")} / 全区 ${sample.total_orders.toLocaleString("en-US")} · 排除 ${sample.excluded_shops} 家，${sample.unverified} 家缺营业天数依据，仍保留。`};
+}

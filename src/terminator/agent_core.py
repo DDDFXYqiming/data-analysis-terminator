@@ -7,6 +7,7 @@ from typing import Any
 from terminator.analysis.metrics import param_warnings
 from terminator.analysis.metrics.execution import execute_metrics
 from terminator.analysis.normalize import normalize_aggregations
+from terminator.business_rule_subtable import report_subtables
 from terminator.business_rules import RuleExecutionScope, observed_rules, period_of, report_rankings
 from terminator.config.profile import load_metric_requirements, load_profile, load_report_spec, read_profile
 from terminator.config.schema import ReportData
@@ -113,6 +114,7 @@ class TerminatorAgent:
         )
         results = report_rankings(source, context, metrics_config, results, frozen_rules,
                                   confirmed_month=bound.month if bound else None)
+        results = report_subtables(source, profile, context, metrics_config, results, frozen_rules, self.last_rule_scope.month)
         return normalize_aggregations(results, required.by_chapter)
 
     def generate_report(
