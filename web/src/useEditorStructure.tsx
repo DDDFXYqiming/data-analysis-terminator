@@ -1,3 +1,4 @@
+import { requiredMetrics } from "./findings";
 import { packRow, placeBlock, rowChildrenOf, rowRatios, type Placement } from "./blockRows";
 import { savedBlockShape } from "./blockPersistence";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -1222,8 +1223,8 @@ export function useEditorStructure(
     const sec = flatSections.find((s) => s.section.id === sectionId)?.section;
     if (!sec) return;
     const list = [...blocksOf(sec)];
-    const idx = list.length;
-    list.push(block);
+    const idx = block.type === "findings" ? 0 : list.length;
+    list.splice(idx, 0, block);
     const nextBlocksAdd = { ...snapshotRef.current.blocks, [sectionId]: list };
     draftOps.run(
       {
@@ -1291,7 +1292,10 @@ export function useEditorStructure(
       for (const sid of sectionsToSave) {
         const clean = (submitted.blocks[sid] ?? []).map(savedBlockShape);
         const existing = templateSections[sid] ?? {};
+        const original = flatSections.find(s => s.section.id === sid)?.section.findings;
+        if (existing.findings && !original) throw new Error("小节的核心发现已变化，请重新载入后再编辑");
         templateSections[sid] = { ...existing, blocks: clean };
+        if (original) delete templateSections[sid].findings;
       }
 
       if (sectionsToSave.length) changes.render = render;
@@ -1381,7 +1385,7 @@ export function useEditorStructure(
         if (!section) throw new Error(`小节 ${sid} 已不在报告中，请刷新后重试`);
         const previous = section.metrics ?? [];
         if (!Array.isArray(previous)) throw new Error(`小节 ${sid} 的指标列表格式无效`);
-        const required = (submitted.blocks[sid] ?? []).map((b) => b.metric).filter(Boolean);
+        const required = (submitted.blocks[sid] ?? []).flatMap(requiredMetrics);
         if (required.some((id) => !previous.includes(id))) {
           section.metrics = [...new Set([...previous, ...required])];
           changes.report = parts.report;

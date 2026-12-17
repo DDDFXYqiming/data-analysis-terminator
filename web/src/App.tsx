@@ -100,7 +100,7 @@ import Outline from "./components/Outline";
 import ChapterOverview, { ChapterOverviewHeading } from "./components/ChapterOverview";
 import GroupFieldEditor from "./components/GroupFieldEditor";
 import Inspector from "./components/Inspector";
-import BlockRenderer from "./components/BlockRenderer";
+import BlockRenderer, { FindingValues } from "./components/BlockRenderer";
 import ErrorBoundary from "./components/ErrorBoundary";
 import Ledgers, { type LedgerDraftSnapshot } from "./components/Ledgers";
 import FieldsTab from "./components/FieldsTab";
@@ -119,7 +119,7 @@ const blockNames: Record<string, string> = {
   kpi: "对照指标卡", fields: "字段", table: "表格", chart: "图表", catalog: "目录", ranked: "排名",
   summary: "摘要", template: "模板", text: "文字", pairs: "对照", pairs_long: "对照",
   scope: "口径说明", matrix: "二维表", filters: "筛选统计", count: "计数", enum: "枚举",
-  stats: "统计", findings: "分析发现", row: "并排组",
+  stats: "统计", findings: "核心发现", row: "并排组",
 };
 const cleanDraft = { dirty: false, saving: false };
 const tabNames = { body: "正文", ledgers: "台账", fields: "数据结构" };
@@ -246,7 +246,7 @@ function App() {
     if (!chapter) return;
     setOverviewSelection({profile,id});
     setEditorTab("body");
-    dispatch({type:"section",id:chapter.sections[0]?.id ?? ""});
+    dispatch({type:"overview",id:chapter.sections[0]?.id ?? ""});
     scrollRef.current?.scrollTo({top:0});
     showPane("inspector");
   };
@@ -1506,7 +1506,19 @@ function App() {
         {view === "catalog" && (
           <Catalog initialModule={catalogTarget} local={!!source.dataset} onQuote={quoteCatalog} modules={modules} profile={profile} definitions={metricDefs}
             status={moduleStatus} onRetry={retryModules} fields={fields}
-            title={profileTitle} sections={catalogSections} onCreate={openCreator} />
+            title={profileTitle} sections={catalogSections} onCreate={openCreator}
+            onLocate={(section, index) => {
+              setView("editor");
+              setEditorTab("body");
+              setOverviewSelection(undefined);
+              if (index < 0) dispatch({type:"section", id:section.id});
+              else selectBlock(section.id, index);
+              requestAnimationFrame(() => {
+                if (index < 0) scrollRef.current?.scrollTo({top:0});
+                else scrollRef.current?.querySelector<HTMLElement>(`[data-sort-id="${blockId(section.blocks[index])}"]`)
+                  ?.scrollIntoView({block:"nearest", behavior:reducedMotion() ? "instant" : "smooth"});
+              });
+            }} />
         )}
         <div style={{ display: view === "editor" ? "contents" : "none" }}>
         <Outline key={profile} manual={manual} ledgerPending={!!ledgerProposal}
@@ -1864,6 +1876,7 @@ function App() {
                         level="block"
                         label={`${activeSec.section.title} · 块${idx + 1}`}
                       >
+                        <FindingValues.Provider value={overviewValues}>
                         <BlockRenderer
                           block={block}
                           theme={preview?.theme}
@@ -1876,6 +1889,7 @@ function App() {
                             <ChildHandle index={i} label={label} items={destinations(i)} /> : undefined}
                           onRemoveChild={manual && block.type === "row" ? (childIndex) => removeRowChild(idx, childIndex) : undefined}
                         />
+                        </FindingValues.Provider>
                       </ErrorBoundary>
                     </SortableRow>
                 );
