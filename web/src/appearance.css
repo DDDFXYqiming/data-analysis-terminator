@@ -229,6 +229,12 @@
   border-color: var(--sheet-stroke);
   box-shadow: var(--sheet-shadow);
 }
+/* A selected canvas card owns the highlight; keep the unselected findings
+   treatment and the row/member focus affordances unchanged. */
+.app-shell .report-sheet .block-card.selected :where(.findings-box) {
+  background-color: transparent;
+  border-color: transparent;
+}
 .app-shell .report-sheet .block-card.selected:not(.dragging,[aria-pressed=true]) {
   translate: 0 var(--sheet-lift);
 }
