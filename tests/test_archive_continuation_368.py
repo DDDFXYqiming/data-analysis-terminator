@@ -131,3 +131,35 @@ def test_archive_original_download_is_the_exact_version_and_never_falls_back(tmp
     assert other.is_file()
     assert client.get(endpoint).json() == {"status": "missing"}
     assert client.get(endpoint + "?download=true").status_code == 404
+
+
+def test_human_judgment_records_distinct_actions_and_expires_on_new_evidence(tmp_path):
+    client, outputs = client_for(tmp_path)
+    file = archive(outputs)
+    draft = client.post(route(file)).json()
+    path = "/api/report-reviews/" + draft["id"]
+    advice = client.put(path + "/advice/1", json={"action": "retain", "author": "human", "month": "2026-05", "revision": 0})
+    assert advice.is_success
+    proposal = {"action": "reject", "candidate": "把下降解释为流程改进", "note": "缺少对照"}
+    assert client.put(path + "/advice/1/judgment", json={**proposal, "revision": advice.json()["revision"]}).status_code == 422
+    data = "订单号,取消状态,投诉标记,订单日期\n1,有效,是,2026-06-15\n2,有效,否,2026-06-15"
+    r = client.post(path + "/materials", data={"month": "2026-06"}, files={"material": ("june.csv", data)})
+    fields = {"order": "订单号", "status": "取消状态", "complaint": "投诉标记", "cancelled": "取消", "flagged": "是"}
+    trial = client.post(path + "/trial", json={**fields, "revision": r.json()["revision"]}).json()
+    rev = client.put(path + "/trial", json={"model": "orders", "revision": trial["revision"]}).json()["revision"]
+    assert client.put(path + "/advice/1/judgment", json={**proposal, "revision": rev, "note": "  "}).status_code == 422
+    good = client.put(path + "/advice/1/judgment", json={**proposal, "revision": rev})
+    assert good.is_success, good.text
+    result = good.json()
+    assert result["judgments"]["1"]["action"] == "reject"
+    assert result["judgments"]["1"]["candidate"] == proposal["candidate"]
+    assert not result["judgments"]["1"]["stale"]
+    assert client.put(path + "/advice/1/judgment", json={**proposal, "revision": rev}).status_code == 409
+    done = client.put(path + "/advice/1/judgment", json={"action": "retain", "note": "保留负责人意见",
+                                                      "revision": result["revision"]}).json()
+    assert done["judgments"]["1"]["action"] == "retain" and not done["judgments"]["1"]["candidate"]
+    src = r.json()["evidence"][0]["id"]
+    assert client.delete(path + "/materials/" + src).is_success
+    fresh = client.get(path + "/advice").json()
+    assert fresh["evidence"]["status"] == "changed" and fresh["judgments"]["1"]["stale"]
+    assert fresh["records"]["1"]["author"] == "human" and file.read_text() == SOURCE

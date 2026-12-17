@@ -133,9 +133,35 @@ class AdviceEdit(AdviceRecord):
     revision: int = Field(ge=0)
 
 
+class JudgmentEdit(BaseModel):
+    action: Literal["retain", "reject"]
+    note: str = Field(max_length=800)
+    candidate: str = Field("", max_length=800)
+    revision: int = Field(ge=0)
+
+
+class JudgmentRecord(BaseModel):
+    action: Literal["retain", "reject"]
+    note: str
+    candidate: str
+    month: str
+    basis: str
+    stale: bool = False
+
+
+class JudgmentEvidence(BaseModel):
+    month: str
+    current_rate: str = ""
+    prior_rate: str = ""
+    comparable: bool = False
+    status: Literal["ready", "pending", "changed"]
+
+
 class AdviceReview(BaseModel):
     revision: int
     records: dict[int, AdviceRecord]
+    evidence: JudgmentEvidence | None = None
+    judgments: dict[int, JudgmentRecord] = {}
 
 
 class ReportReview(ReadingSummary):
@@ -191,6 +217,8 @@ def review_router(
             draft TEXT PRIMARY KEY, profile TEXT NOT NULL, rows INTEGER NOT NULL)""")
         db.execute("""CREATE TABLE IF NOT EXISTS archive_reviews (
             name TEXT PRIMARY KEY, draft TEXT NOT NULL UNIQUE, basis TEXT NOT NULL)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS archive_judgments (
+            draft TEXT, source INTEGER, month TEXT, record TEXT, PRIMARY KEY (draft,source,month))""")
         return db
 
     def archived_basis(db, key):
@@ -612,6 +640,42 @@ def review_router(
         logger.info("Historical fragments reconciled draft=%s fragments=%d", key, len(plan.decisions))
         return fragments(key)
 
+    def judgment_evidence(db, key):
+        archive = archived_basis(db, key)
+        if not archive:
+            return None, ""
+        previous, current = archive["month"], archive["next_month"]
+        trial = db.execute("SELECT payload,inputs FROM review_trials WHERE draft=?", (key,)).fetchone()
+        evidence = JudgmentEvidence(month=current, status="pending")
+        if not trial:
+            return evidence, ""
+        saved = json.loads(trial["payload"])
+        inputs = json.loads(trial["inputs"])
+        if any(inputs.get(m) != fingerprint(db, key, m) for m in (previous, current)):
+            evidence.status = "changed"
+            return evidence, ""
+        periods = {p["month"]: p for p in saved.get("periods", [])}
+        past = periods.get(previous, {}).get("orders") or {}
+        latest = periods.get(current, {}).get("orders") or {}
+        evidence.current_rate = latest.get("rate", "")
+        evidence.prior_rate = past.get("rate", "")
+        scopes = {r["month"]: r["scope"].strip() for r in db.execute(
+            "SELECT month,scope FROM period_scopes WHERE draft=?", (key,)
+        )}
+        evidence.comparable = bool(evidence.current_rate and evidence.prior_rate
+                                   and scopes.get(previous,"") == scopes.get(current,""))
+        if not evidence.current_rate or saved.get("decision") != "orders":
+            return evidence, ""
+        evidence.status = "ready"
+        tied = [current, [inputs[m] for m in (previous,current)], saved["fields"], latest, past]
+        return evidence, hashlib.sha256(json.dumps(tied, sort_keys=True).encode()).hexdigest()
+
+    def judgment_basis(basis, advice):
+        if not basis or advice.get("action") != "retain":
+            return ""
+        related = [basis, advice.get("author"), advice.get("month"), advice.get("evidence")]
+        return hashlib.sha256(json.dumps(related).encode()).hexdigest()
+
     @router.get("/{key}/advice")
     def get_advice(key: str) -> AdviceReview:
         with closing(connect()) as db:
@@ -620,9 +684,42 @@ def review_router(
                 raise HTTPException(404, "核对草稿不存在")
             revision, _ = state(db, key)
             items = db.execute("SELECT source,record FROM review_advice WHERE draft=?", (key,))
-            return AdviceReview(
-                revision=revision, records={r["source"]: json.loads(r["record"]) for r in items}
+            records = {r["source"]: json.loads(r["record"]) for r in items}
+            evidence, basis = judgment_evidence(db, key)
+            judgments = {}
+            if evidence:
+                for row in db.execute("SELECT source,record FROM archive_judgments WHERE draft=? AND month=?",
+                                      (key, evidence.month)):
+                    item = JudgmentRecord.model_validate_json(row["record"])
+                    item.stale = item.basis != judgment_basis(basis, records.get(row["source"], {}))
+                    judgments[row["source"]] = item
+            return AdviceReview(revision=revision, records=records, judgments=judgments, evidence=evidence)
+
+    @router.put("/{key}/advice/{index}/judgment")
+    def save_judgment(key: str, index: int, edit: JudgmentEdit) -> AdviceReview:
+        note, candidate = edit.note.strip(), edit.candidate.strip()
+        if not note or (edit.action == "reject" and not candidate):
+            raise HTTPException(422, "请填写本期复核说明；拒绝时还需填写要拒绝的明确建议")
+        with closing(connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            revision, _ = state(db, key)
+            check_revision(revision, edit.revision)
+            row = db.execute("SELECT record FROM review_advice WHERE draft=? AND source=?", (key, index)).fetchone()
+            if not row or json.loads(row["record"]).get("action") != "retain":
+                raise HTTPException(422, "请先登记要保留的历史原话和来源")
+            evidence, basis = judgment_evidence(db, key)
+            if not evidence or not basis:
+                raise HTTPException(422, "请先用本期明细试算并确认按订单号去重")
+            record = JudgmentRecord(action=edit.action, note=note, candidate=candidate if edit.action=="reject" else "",
+                                    month=evidence.month, basis=judgment_basis(basis, json.loads(row["record"])))
+            db.execute(
+                """INSERT INTO archive_judgments VALUES (?,?,?,?) ON CONFLICT(draft,source,month)
+                   DO UPDATE SET record=excluded.record""",
+                (key,index,evidence.month,record.model_dump_json()),
             )
+            bump(db,key)
+        logger.info("Historical judgment saved draft=%s source=%d period=%s action=%s", key,index,evidence.month,edit.action)
+        return get_advice(key)
 
     @router.put("/{key}/advice/{index}")
     def save_advice(key: str, index: int, edit: AdviceEdit) -> AdviceReview:
