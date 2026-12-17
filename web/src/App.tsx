@@ -7,6 +7,7 @@ import { confirmAction, execute, prepare, reject, OperationRecovery, type Approv
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useChat } from "./chat/useChat";
 import type { ChatImageTurn } from "./chat/chatImages";
+import type { DesignAnswer } from "./chat/designCards";
 import { usePlanReview } from "./usePlanReview";
 import { aliasOf } from "./catalogInfo";
 import { blockNames, descriptions } from "./components/blockChoices";
@@ -316,6 +317,8 @@ function App() {
   const livePlan = useRef(planReview);
   livePlan.current = planReview;
   const reviewing = planReview && !planReview.created ? planReview : null;
+  const cardScope = useMemo(() => Array.from(crypto.getRandomValues(new Uint8Array(16)), n=>n.toString(16).padStart(2,"0")).join(""),
+    [profile, chat.conversation, designing, reviewing?.plan, reviewing?.supplement, reviewing?.restored, reviewing?.invalid]);
   const planOption = useMemo(() => ({
     value: "plan",
     label: reviewing ? "继续设计 · " + reviewing.plan.name : "从零设计新报告",
@@ -1017,7 +1020,7 @@ function App() {
       setReference("order-evidence");setReadingEvidence(undefined);showPane("chat");
     }).catch(error=>{if(!controller.signal.aborted)message.info(humanError(error));});
   };
-  const handleChatSend = (text: string, target = reference, resuming = false, trialId?: string, attachment?: ChatImageTurn) => {
+  const handleChatSend = (text: string, target = reference, resuming = false, trialId?: string, attachment?: ChatImageTurn, designAnswer?: DesignAnswer) => {
     if (target==="order-evidence") {
       if (attachment?.images.length) return false;
       if(chatBusy||loading||saving||designing)return false;
@@ -1044,7 +1047,8 @@ function App() {
       const base = reviewing?.plan;
       const requestDraft = draftContext().draftId;
       let delivered = false;
-      const context = base ? { planMode: "extend", profilePlan: base } : { planMode: "new" };
+      const context = { ...(base ? { planMode: "extend", profilePlan: base } : { planMode: "new" }),
+        uiCards: { v: 1, scope: cardScope }, ...(designAnswer ? { designAnswer } : {}) };
       void chat.send(text, "", context, (op, trace) => {
         if (delivered || source.currentProfile.current !== profile || draftContext().draftId !== requestDraft ||
           livePlan.current?.plan !== planReview?.plan || livePlan.current?.created !== planReview?.created ||
@@ -1091,7 +1095,7 @@ function App() {
     const currentBlock = selected?.block;
     const requestDraft = draftContext().draftId;
     const formalRevision = formalScope.current.blocked ? "" : recovery.savedRevision();
-    const context: Record<string, unknown> = { profile };
+    const context: Record<string, unknown> = { profile, uiCards: { v: 1, scope: cardScope } };
     if (ledgerSnapshot.current.profile === profile) {
       context.ledgerSnapshot = { ...ledgerSnapshot.current };
     }
@@ -2141,6 +2145,11 @@ function App() {
           <ErrorBoundary level="block" label="对话面板">
             <ChatPanel
               queue={chat.queue} delivered={chat.delivered} settled={chat.settled} notices={chat.notices} enqueue={chat.enqueue}
+              cardScope={cardScope} onCardModule={name => {
+                if (!resolveReference("module:" + name)) { message.info("该模块已不在当前目录，请重选。"); return false; }
+                if (!designing) setReference("module:" + name);
+                return true;
+              }}
               formalReview={(formalReview?.profile === profile && formalReview.conversation === chat.conversation ||
                 archiveOffer?.selection.profile === profile && archiveOffer.conversation === chat.conversation) && <>
                 {formalReview?.profile === profile && formalReview.conversation === chat.conversation && (

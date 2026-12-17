@@ -1,3 +1,5 @@
+import { cardClient, DESIGN_CARD_TOOLS } from "./design-cards.mjs";
+
 const catalog = ["list_modules", "check_metric_plan"];
 const readProfile = ["list_metrics", "get_metric_definition", "get_report_structure", "list_reports", "list_report_files"];
 const edit = [
@@ -7,7 +9,7 @@ const edit = [
   "add_ledger_sheet", "select_ledger_columns", "propose_ledger", "request_operation", "open_report_artifact",
 ];
 
-export const registeredTools = [...catalog, ...readProfile, ...edit, "preview_profile_plan", "extend_profile_plan"];
+export const registeredTools = [...catalog, ...readProfile, ...edit, "preview_profile_plan", "extend_profile_plan", ...DESIGN_CARD_TOOLS];
 
 export function turnPolicy(body, stream) {
   const ctx = body.context ?? {};
@@ -24,6 +26,7 @@ export function turnPolicy(body, stream) {
   if (!ctx.moduleReference) {
     if (!designing && profile) tools.push(...readProfile);
     if (stream) {
+      if (designing && cardClient(ctx, stream)) tools.push(...DESIGN_CARD_TOOLS);
       tools.push(plan ? "extend_profile_plan" : "preview_profile_plan");
       if (!designing && profile) {
         tools.push(...edit.filter(name => ctx.shortEdit ? name !== "update_block" : !name.endsWith("_short")));

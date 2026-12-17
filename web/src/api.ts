@@ -8,6 +8,7 @@ import type {
 
 import type { components } from "./api-types.gen";
 import type { ChatMessage, ChatQueueAction, ChatQueueState } from "./chat/types";
+import { parseDesignCard, type DesignCard } from "./chat/designCards.ts";
 import { finalNotices, isChatNotice, type ChatNotice } from "./chat/notices.ts";
 import type { ChatTrace } from "./chat/telemetry";
 
@@ -921,6 +922,7 @@ export async function chatWithAIStream(
     onToolStep?: (step: ToolStep) => void;
     onDraftOp?: (op: DraftOp) => void;
     onQueue?: (queue: ChatQueueState) => void;
+    onUiCard?: (card: DesignCard) => void;
     onSupplement?: (text: string) => void;
     onSettled?: () => void;
     onNotice?: (notice: ChatNotice) => void;
@@ -994,7 +996,10 @@ export async function chatWithAIStream(
         if (line) {
           try {
             const obj = JSON.parse(line);
-            if (obj.queue && Array.isArray(obj.queue.steering) && Array.isArray(obj.queue.followUp)) {
+            if (obj.uiCard) {
+              const card = parseDesignCard(obj.uiCard);
+              if (card) handlers.onUiCard?.(card);
+            } else if (obj.queue && Array.isArray(obj.queue.steering) && Array.isArray(obj.queue.followUp)) {
               handlers.onQueue?.(obj.queue);
             } else if (isChatNotice(obj.notice)) {
               handlers.onNotice?.(obj.notice);

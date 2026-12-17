@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildTools } from "../editor-tools.mjs";
+import { registerDesignCardTools } from "../design-cards.mjs";
 import { registeredTools, turnPolicy } from "../turn-policy.mjs";
 import { queryStructure } from "../structure-query.mjs";
 
@@ -10,13 +11,16 @@ function registry() {
   const events = new Map();
   const proposals = [];
   const policy = turnPolicy({ profile: profile.value }, true);
-  buildTools({
+  const pi = {
     on: (name, handler) => events.set(name, handler),
     registerTool(tool) {
       assert.ok(!tools.has(tool.name));
       tools.set(tool.name, tool);
     },
-  }, profile, { emit: op => proposals.push(op) }, { permits: policy.permits });
+  };
+  const draft = { permits: policy.permits };
+  buildTools(pi, profile, { emit: op => proposals.push(op) }, draft);
+  registerDesignCardTools(pi, draft);
   const call = (name, input) => tools.get(name).execute("step", input);
   return { tools, profile, call, events, proposals };
 }

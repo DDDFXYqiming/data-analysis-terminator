@@ -1,0 +1,14 @@
+.design-chat-card {
+  margin-block: .5rem;
+  padding: .7rem;
+  border: 1px solid currentColor;
+  border-radius: .5rem;
+  overflow-wrap: anywhere;
+}
+.design-chat-card p { margin: .35rem 0; }
+.design-chat-card ul { margin-block: .4rem; padding-inline-start: 1.25rem; }
+.design-chat-card input { display: block; width: 100%; margin-block: .3rem; }
+.design-chat-card-options { display: flex; flex-wrap: wrap; gap: .35rem; margin-block: .4rem; }
+.design-chat-card button { white-space: normal; }
+.design-chat-card button:focus-visible, .design-chat-card input:focus-visible { outline: 2px solid currentColor; }
+.design-chat-card-fallback { font-size: .85em; }

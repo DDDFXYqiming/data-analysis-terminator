@@ -1,5 +1,6 @@
 import "./isolation.mjs";
 import { FOLLOW_UP_ID, MAX_PENDING_CHAT_MESSAGES, pendingFollowUps } from "./pending-follow-ups.mjs";
+import { cardBinding, cardClient, DESIGN_CARD_EVENT } from "./design-cards.mjs";
 import http from "node:http";
 import { replyTracker } from "./turn-outcome.mjs";
 import { turnPolicy, stageLabels } from "./turn-policy.mjs";
@@ -207,6 +208,8 @@ const server = http.createServer(async (req, res) => {
 
     let entry;
     let unsubscribe;
+    let unsubscribeCards;
+    let cardTurnId;
     let completed = false;
     let explicitlyStopped = false;
     let evidenceStart = null;
@@ -247,6 +250,24 @@ const server = http.createServer(async (req, res) => {
         requestId, turnId, logToken(entry.modelKey), logToken(entry.thinkingLevel), entry.restarted ? "true" : "false");
       const policy = turnPolicy(body, stream);
       const { plan, designing } = policy;
+      const client = !compactOnly && !orderEvidence ? cardClient(body.context, stream) : null;
+      cardTurnId = client?.turnId;
+      const binding = cardBinding(conversationId, body.profile ?? "", body.context?.planMode ?? null, plan, client);
+      const answer = body.context?.designAnswer;
+      if ((answer != null && (!client || !designing)) || !entry.designCards.consume(answer, text, binding)) {
+        console.info("[pi-sidecar] design_card request=%s turn=%s outcome=stale", requestId, turnId);
+        send(res, 409, { error: "口径卡已过期、已使用或草稿已变化，未确认口径。可重新从卡片选择，或直接用文字说明。" });
+        completed = true;
+        return;
+      }
+      if (answer != null) console.info("[pi-sidecar] design_card request=%s turn=%s outcome=confirmed_text", requestId, turnId);
+      entry.draftRef.cardTurn = client && { enabled: true, questionAsked: false };
+      const present = entry.designCards.begin(client, binding, designing, uiCard => {
+        if (!emit({ uiCard })) return false;
+        console.info("[pi-sidecar] design_card request=%s turn=%s kind=%s outcome=emitted", requestId, turnId, uiCard.kind);
+        return true;
+      });
+      if (present) unsubscribeCards = entry.cardBus.on(DESIGN_CARD_EVENT, event => { event.accepted = present(event); });
       const readOnly = compactOnly || orderEvidence;
       const tools = readOnly ? [] : policy.tools;
       entry.draftRef.permits = readOnly ? () => false : policy.permits;
@@ -297,7 +318,9 @@ const server = http.createServer(async (req, res) => {
         : "非流式只给建议，不能发提案。";
       const prefix = [replyGuide, ctxBlock, instructions].filter(Boolean).join("\n");
       entry.draftRef.catalog = { seen: new Set() };
-      entry.draftRef.turnContext = prefix;
+      entry.draftRef.turnContext = designing && client ? [prefix,
+        "按需调用只读内置建档说明。影响统计口径的歧义先集中追问；若有口径卡工具可以用它，否则用文字。不要把未发送的选择当已确认。",
+      ].join("\n") : prefix;
       entry.draftRef.queuedFollowUp = false;
       if (stream) {
         res.writeHead(200, {
@@ -562,7 +585,10 @@ const server = http.createServer(async (req, res) => {
       } catch {
         completed = false;
       }
+      unsubscribeCards?.();
       if (entry) {
+        if (!completed) entry.designCards.discard(cardTurnId);
+        entry.draftRef.cardTurn = null;
         entry.control?.followUps.clear();
         entry.control = null;
         entry.session.clearQueue();
