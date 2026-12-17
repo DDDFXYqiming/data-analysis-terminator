@@ -312,3 +312,131 @@ def test_portable_and_local_modules_share_one_materialization(monkeypatch):
     for name in set(baseline) - {"distinct", "lookup"}:
         assert only_memory[name] == baseline[name]
     _build_cached.cache_clear()
+
+
+def test_same_key_builds_once_but_other_profile_and_results_are_isolated(monkeypatch):
+    from concurrent.futures import Future, ThreadPoolExecutor
+    from threading import Event
+    import json
+
+    from terminator.api import schema_samples
+
+    entered, follower_waiting, proceed = Event(), Event(), Event()
+    calls = []
+
+    class ObservedFuture(Future):
+        def result(self, timeout=None):
+            follower_waiting.set()
+            return super().result(timeout=timeout)
+
+    def build(key):
+        constructor = json.loads(key)[0]["field_aliases"]
+        name = next(iter(constructor))
+        calls.append(name)
+        if name == "当前方案":
+            entered.set()
+            assert proceed.wait(3)
+        return json.dumps({"orders": {"rows": [{"label": name}]}})
+
+    def cfg(label):
+        return {"data":{"field_types":{"x":"keyword"},"field_aliases":{label:"x"}}}
+
+    definitions = [{"id":"orders","module":"count_total"}]
+    monkeypatch.setattr(schema_samples, "Future", ObservedFuture)
+    monkeypatch.setattr(schema_samples, "_build_cached", build)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        first = pool.submit(schema_samples.from_schema, cfg("当前方案"), definitions)
+        assert entered.wait(2)
+        second = pool.submit(schema_samples.from_schema, cfg("当前方案"), definitions)
+        assert follower_waiting.wait(2)
+        try:
+            assert pool.submit(schema_samples.from_schema, cfg("另一个方案"), definitions).result(1) == {
+                "orders":{"rows":[{"label":"另一个方案"}]}}
+        finally:
+            proceed.set()
+        a, b = first.result(2), second.result(2)
+    assert calls == ["当前方案","另一个方案"]
+    assert a == b == {"orders":{"rows":[{"label":"当前方案"}]}}
+    a["orders"]["rows"][0]["label"] = "仅此请求修改"
+    assert b["orders"]["rows"][0]["label"] == "当前方案"
+    assert not schema_samples._pending
+
+
+@pytest.mark.parametrize("failure", [RuntimeError, KeyboardInterrupt])
+def test_flight_failure_or_cancellation_wakes_followers_and_allows_retry(monkeypatch, failure):
+    from concurrent.futures import Future, ThreadPoolExecutor
+    from threading import Event
+
+    from terminator.api import schema_samples
+
+    entered, follower_waiting, proceed = Event(), Event(), Event()
+    calls = []
+
+    class ObservedFuture(Future):
+        def result(self, timeout=None):
+            follower_waiting.set()
+            return super().result(timeout=timeout)
+
+    def build(key):
+        calls.append(key)
+        if len(calls) == 1:
+            entered.set()
+            assert proceed.wait(2)
+            raise failure()
+        return '{"orders":{"total":3}}'
+
+    cfg = {"data":{"field_types":{"x":"keyword"}}}
+    definitions = [{"id":"orders","module":"count_total"}]
+    monkeypatch.setattr(schema_samples, "Future", ObservedFuture)
+    monkeypatch.setattr(schema_samples, "_build_cached", build)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        leader = pool.submit(schema_samples.from_schema, cfg, definitions)
+        assert entered.wait(2)
+        follower = pool.submit(schema_samples.from_schema, cfg, definitions)
+        try:
+            assert follower_waiting.wait(2)
+        finally:
+            proceed.set()
+        if issubclass(failure, Exception):
+            assert leader.result(2) == {}
+        else:
+            with pytest.raises(failure):
+                leader.result(2)
+        assert follower.result(2) == {}
+    assert len(calls) == 1 and not schema_samples._pending
+    assert schema_samples.from_schema(cfg, definitions) == {"orders":{"total":3}}
+    assert len(calls) == 2
+
+
+def test_duplicate_timeout_and_overload_do_not_restart_or_poison_generation(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from terminator.api import schema_samples
+
+    entered, proceed = Event(), Event()
+    calls = []
+    def build(key):
+        calls.append(key)
+        entered.set()
+        assert proceed.wait(2)
+        return '{"orders":{"total":2}}'
+
+    cfg = {"data":{"field_types":{"x":"keyword"}}}
+    definitions = [{"id":"orders","module":"count_total"}]
+    monkeypatch.setattr(schema_samples, "_build_cached", build)
+    monkeypatch.setattr(schema_samples, "_WAIT_FOR_EXAMPLE_SECONDS", .01)
+    monkeypatch.setattr(schema_samples, "_MAX_GENERATING", 1)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        leader = pool.submit(schema_samples.from_schema, cfg, definitions)
+        assert entered.wait(2)
+        try:
+            assert pool.submit(schema_samples.from_schema, cfg, definitions).result(1) == {}
+            assert schema_samples.from_schema({"data":{"field_types":{"y":"keyword"}}}, definitions) == {}
+            monkeypatch.setattr(schema_samples, "_MAX_WAITERS_PER_KEY", 0)
+            assert schema_samples.from_schema(cfg, definitions) == {}
+            assert len(calls) == 1
+        finally:
+            proceed.set()
+        assert leader.result(2) == {"orders":{"total":2}}
+    assert not schema_samples._pending

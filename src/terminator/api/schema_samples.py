@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from concurrent.futures import Future
 from copy import deepcopy
+from dataclasses import dataclass
 from contextlib import ExitStack, closing
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -10,6 +12,7 @@ from functools import lru_cache
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Lock
 
 from terminator.analysis.metrics._query_plan import build_metric_definitions
 from terminator.analysis.metrics._registry import get_metric_modules
@@ -32,6 +35,61 @@ _BASE = _OLD | {"aggregate", "result_projection", "date_range", "sample_records"
 _SUPPORTED = _BASE | EXTENSIONS
 _SCOPE = ("field_types", "field_aliases", "target_month", "month_field", "date_field", "timezone", "row_filters", "labels", "province_names", "keyword_subfields")
 _ROWS = 24
+_MAX_GENERATING = 24
+_MAX_WAITERS_PER_KEY = 6
+_WAIT_FOR_EXAMPLE_SECONDS = 0.8
+
+
+@dataclass
+class _PendingExample:
+    result: Future[str]
+    waiters: int = 0
+
+
+_pending: dict[str, _PendingExample] = {}
+_pending_lock = Lock()
+
+
+def _reuse_or_generate(key: str) -> str:
+    """Coalesce same-state misses; never build or wait holding the global lock.
+
+    FastAPI runs preview handlers in threads. A duplicate request only waits
+    briefly; under overload return the same safe empty example used on failure.
+    No timeout or overload response is stored in the LRU.
+    """
+    with _pending_lock:
+        pending = _pending.get(key)
+        leader = pending is None
+        if leader:
+            if len(_pending) >= _MAX_GENERATING:
+                return "{}"
+            pending = _PendingExample(Future())
+            _pending[key] = pending
+        else:
+            if pending.waiters >= _MAX_WAITERS_PER_KEY:
+                return "{}"
+            pending.waiters += 1
+
+    if not leader:
+        try:
+            return pending.result.result(timeout=_WAIT_FOR_EXAMPLE_SECONDS)
+        except TimeoutError:
+            return "{}"
+        finally:
+            with _pending_lock:
+                pending.waiters -= 1
+    try:
+        value = _build_cached(key)
+    except BaseException:
+        # Even cancellation must wake followers and must not poison the key.
+        pending.result.set_result("{}")
+        raise
+    else:
+        pending.result.set_result(value)
+        return value
+    finally:
+        with _pending_lock:
+            _pending.pop(key, None)
 
 
 def from_schema(cfg, unknown):
@@ -48,7 +106,8 @@ def from_schema(cfg, unknown):
         key = json.dumps([{k:data[k] for k in _SCOPE if k in data}, items], ensure_ascii=False, sort_keys=True)
         if len(key)>180_000:
             return {}
-        return json.loads(_build_cached(key))
+        # Decode after the shared wait. Each caller owns its result tree.
+        return json.loads(_reuse_or_generate(key))
     except Exception:
         # Example generation must never break a valid canvas response.
         return {}
