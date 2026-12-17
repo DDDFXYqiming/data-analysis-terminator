@@ -1,3 +1,4 @@
+import hashlib
 import io
 import sqlite3
 
@@ -478,3 +479,63 @@ def test_formal_handoff_view_plan_uses_registered_metrics():
     assert blocks[0]["rows"] == "groupRows"
     assert blocks[0]["chart_type"] == "line"
     assert blocks[0]["metric"] == parts["metrics"]["metrics"][0]["id"]
+
+
+def test_historical_handoff_uses_confirmed_columns_and_date_availability_from_selected_month(tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from terminator.api.app import ProfileCreateRequest, _new_profile_parts
+    from terminator.config.profile import read_profile
+
+    profiles = tmp_path / "profiles"
+    app = FastAPI()
+    app.include_router(review_router(
+        tmp_path / "drafts", profiles,
+        lambda plan, name: _new_profile_parts(ProfileCreateRequest.model_validate(plan), name),
+    ))
+    with TestClient(app) as c:
+        root = "/api/report-reviews"
+        may_raw = "# 2026-05\n\n投诉率 50%。".encode()
+        june_raw = "# 2026-06\n\n投诉率 0%。".encode()
+        may = c.post(root, files={"report":("May.md",may_raw)}).json()["id"]
+        june = c.post(root, files={"report":("June.md",june_raw)}).json()["id"]
+        url = root + "/" + june
+        for month,key in (("2026-05",may),("2026-06",june)):
+            assert c.put(url+"/periods",json={"key":key,"month":month}).is_success
+
+        def material(month,name,raw):
+            response=c.post(url+"/materials",data={"month":month},files={"material":(name,raw.encode())})
+            assert response.is_success,response.text
+            return response.json()
+
+        material("2026-05","may.csv","order_no,order_date,status,complaint\n1,2026-05-01,有效,是\n2,2026-05-01,有效,否\n")
+        doc=material("2026-06","june.csv","订单号,订单编号,订单日期,取消状态,投诉标记\nx,1,2026-06-01,有效,否\nx,2,2026-06-01,有效,否\n")
+        specs=c.get(url+"/trial").json()
+        assert specs["period_candidates"]["2026-06"]["order"]==["订单号","订单编号"]
+        assert specs["period_candidates"]["2026-05"]["order"]==["order_no"]
+        current={"order":"订单编号","status":"取消状态","complaint":"投诉标记"}
+        fields={"order":"order_no","status":"status","complaint":"complaint","cancelled":"取消","flagged":"是"}
+        result=c.post(url+"/trial",json={**fields,"revision":doc["revision"],"period_columns":{"2026-06":current}})
+        assert result.is_success,result.text
+        data=result.json()
+        assert data["period_columns"]=={"2026-06":current}
+        assert [(p["month"],p["orders"]["denominator"],p["orders"]["numerator"]) for p in data["periods"]]==[
+            ("2026-05",2,1),("2026-06",2,0),
+        ]
+        confirmed=c.put(url+"/trial",json={"revision":data["revision"],"model":"orders"})
+        assert confirmed.is_success
+        proposal=c.get(url+"/handoff").json()
+        assert proposal["date_fields_by_period"]=={"2026-06":["订单日期"]}
+        assert proposal["fields_by_period"]["2026-06"]["order"]=="订单编号"
+        assert [step["module"] for step in proposal["module_steps"]]==["object_conversion","metric_formula"]
+        args={"revision":proposal["revision"],"title":"字段期间验收","month":"2026-06"}
+        assert c.post(url+"/handoff",json={**args,"date_field":"order_date"}).status_code==422
+        res=c.post(url+"/handoff",json={**args,"date_field":"订单日期"})
+        assert res.is_success,res.text
+        result=read_profile(str(profiles/res.json()["profile"]))
+        assert result["data"]["field_aliases"]["订单编号"]=="order_id"
+        assert [metric["module"] for metric in result["metrics"]["metrics"]]==[
+            item["module"] for item in proposal["module_steps"]
+        ]
+        assert c.get(url).json()["digest"]==hashlib.sha256(june_raw).hexdigest()

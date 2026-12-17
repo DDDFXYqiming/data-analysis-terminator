@@ -20,16 +20,20 @@ ALIASES = {
 }
 
 
-class TrialFields(BaseModel):
+class TrialColumns(BaseModel):
     order: str = Field(min_length=1, max_length=256)
     status: str = Field(min_length=1, max_length=256)
     complaint: str = Field(min_length=1, max_length=256)
+
+
+class TrialFields(TrialColumns):
     cancelled: str = Field(min_length=1, max_length=80)
     flagged: str = Field(min_length=1, max_length=80)
 
 
 class TrialInput(TrialFields):
     revision: int = Field(ge=0)
+    period_columns: dict[str, TrialColumns] = Field(default_factory=dict, max_length=12)
 
 
 class TrialDecision(BaseModel):
@@ -64,6 +68,8 @@ class TrialReview(BaseModel):
     fields: TrialFields | None = None
     columns: list[str]
     suggested: dict[str, str]
+    period_candidates: dict[str, dict[str, list[str]]] = {}
+    period_columns: dict[str, TrialColumns] = {}
     periods: list[TrialPeriod] = []
     decision: Literal["orders", "rows", "skip", "pending"] = "pending"
     stale: bool = False
@@ -79,9 +85,17 @@ class Counts:
     cancelled_ids: set[bytes] = field(default_factory=set)
 
 
+def field_candidates(columns) -> dict[str, list[str]]:
+    exact = sorted(set(columns))
+    return {key: [c for c in exact if c.casefold() in aliases] for key, aliases in ALIASES.items()}
+
+
 def suggest(columns: list[str]) -> dict[str, str]:
-    lowered = {k: [c for c in columns if c.casefold() in aliases] for k, aliases in ALIASES.items()}
-    return {k: v[0] for k, v in lowered.items() if len(v) == 1}
+    return {k: v[0] for k, v in field_candidates(columns).items() if len(v) == 1}
+
+
+def trial_fields_for(saved: dict, month: str) -> dict:
+    return {**(saved.get("fields") or {}), **(saved.get("period_columns", {}).get(month) or {})}
 
 
 def source_rate(blocks: list[dict]) -> str:

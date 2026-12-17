@@ -23,6 +23,9 @@ def handoff_schema(stores):
 Binding = Literal["valid", "complaints", "rate", "period"]
 LIVE = {"valid": "{baseObjects}", "complaints": "{convertedObjects}", "rate": "{rate:pct}"}
 LIVE_METRIC = "history_order_conversion"
+RATE_METRIC = "history_complaint_pct"
+ORDER_MODULE = "object_conversion"
+RATE_MODULE = "metric_formula"
 _HISTORICAL_HEADING_PREFIX = "history_chapter_"
 
 
@@ -38,14 +41,33 @@ class HandoffRequest(BaseModel):
     bindings: dict[str, Binding] = Field(default_factory=dict, max_length=200)
 
 
+class HandoffModuleStep(BaseModel):
+    id: str
+    module: str
+    label: str
+    depends_on: list[str] = []
+
+
+def handoff_modules() -> list[HandoffModuleStep]:
+    return [
+        HandoffModuleStep(id=LIVE_METRIC,module=ORDER_MODULE,label="排除取消，按订单去重并统计分子、分母"),
+        HandoffModuleStep(id=RATE_METRIC,module=RATE_MODULE,label="用投诉订单数除以有效订单数",
+                          depends_on=[LIVE_METRIC]),
+    ]
+
+
 class HandoffReview(BaseModel):
     revision: int
     ready: bool
     periods: list[str]
     date_fields: list[str]
+    date_fields_by_period: dict[str, list[str]] = {}
+    fields_by_period: dict[str, dict[str, str]] = {}
+    module_steps: list[HandoffModuleStep] = []
     static_positions: list[str]
     pending: int
     stores_ready: bool = False
+    stores_month: str = ""
     trend_ready: bool = False
     judgment_count: int = 0
     fragments: list[Fragment] = []
@@ -198,7 +220,7 @@ def profile_plan(req, fields, blocks, confirmed, name, fragment_decisions=None, 
     if len(set(aliases)) != len(aliases):
         raise ValueError("订单号、订单状态、投诉标记、日期必须用不同的列")
     metric = LIVE_METRIC
-    pct = "history_complaint_pct"
+    pct = RATE_METRIC
     plan = {
         "name": name,
         "engine": "duckdb",
@@ -210,7 +232,7 @@ def profile_plan(req, fields, blocks, confirmed, name, fragment_decisions=None, 
         "metrics": [
             {
                 "id": metric,
-                "module": "object_conversion",
+                "module": ORDER_MODULE,
                 "conversion_object_field": "order_id",
                 "base_field": "order_status",
                 "base_op": "ne",
@@ -221,7 +243,7 @@ def profile_plan(req, fields, blocks, confirmed, name, fragment_decisions=None, 
             },
             {
                 "id": pct,
-                "module": "metric_formula",
+                "module": RATE_MODULE,
                 "formula_expression": "complaints / valid",
                 "formula_bindings": ["complaints=convertedObjects", "valid=baseObjects"],
                 "formula_percent": True,
