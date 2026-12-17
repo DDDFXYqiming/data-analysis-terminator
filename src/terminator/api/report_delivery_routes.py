@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import shutil
 from string import Formatter
 from contextlib import closing
@@ -64,7 +65,30 @@ def _safe_filenames(parts):
                 raise ValueError('交付文件名含不支持的日期变量')
 
 
-def delivery_router(directory, connect, context, evidence_history):
+class ArchiveBatchAuthorization:
+    """Connect new scoped batches to the existing real archive review in this app."""
+    def __init__(self):
+        self._resolve=None
+
+    def register(self,resolve):
+        if self._resolve is not None:
+            raise RuntimeError("archive batch authorization registered twice")
+        self._resolve=resolve
+
+    def __call__(self,target,cfg):
+        claim=cfg["data"].get("history_origin")
+        if not re.fullmatch(r"history_[a-f0-9]{16}",target.name):
+            return ""
+        if claim not in (None,"") and (not isinstance(claim,str) or not re.fullmatch(r"[a-f0-9]{32}",claim)):
+            raise HTTPException(409,"无法核对本方案的归档交付依据")
+        if self._resolve is None:
+            if claim:
+                raise HTTPException(409,"无法核对本方案的归档交付依据")
+            return ""
+        return self._resolve(target,claim,cfg)
+
+
+def delivery_router(directory, connect, context, evidence_history, *, batch_gate=None, batch_origin=None):
     """Use the archive router's sole database, draft revision and source facts."""
     from terminator.config.profile import read_profile
     from terminator.data import dataset
@@ -120,6 +144,25 @@ def delivery_router(directory, connect, context, evidence_history):
         return DeliveryState(profile=target.name,month=month,basis=basis,status=row['status'],job=row['job'],
                         items=json.loads(row['items']),decisions=json.loads(row['decisions']),
                         files=json.loads(row['files']) if row['status']=='checked' else [],error=row['error'])
+
+    if batch_gate is not None:
+        def batch_proof(target,claim,cfg):
+            from terminator.business_rules import period_of
+
+            with closing(connect()) as db:
+                db.execute("BEGIN")
+                key=batch_origin(db,claim,target.name)
+                if not key:
+                    return ""  # A real non-archive handoff or an unrelated legacy name.
+                value=inputs(db,key)
+                actual,month,basis,parts,*_=value
+                state=view(value,active(db,key))
+                comparable={k:v for k,v in cfg.items() if k!='_dir'}
+                if (actual.resolve()!=target or parts!=comparable or period_of(parts['data'])!=month
+                    or state.status!='checked' or not state.files or not state.job):
+                    raise HTTPException(409,"先复查当前归档方案及本期数据，再核对批量交付范围")
+                return basis+":"+state.job
+        batch_gate.register(batch_proof)
 
     @router.get('/{key}/delivery-check')
     def read(key:str,response:Response) -> DeliveryState:

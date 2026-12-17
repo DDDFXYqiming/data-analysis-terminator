@@ -87,9 +87,9 @@ export function useArchiveDeliveryRoute(detail:ProfileDetail|null,profile:string
   return resolved?.profile===profile && resolved.detail===detail ? resolved.route : {kind:"pending"};
 }
 
-export default function ReadingDeliveryChecks({draft,close,closeLabel="返回本期变化",expectedProfile,initialItem,initialShowResolved=false,onLocate}:{
+export default function ReadingDeliveryChecks({draft,close,closeLabel="返回本期变化",expectedProfile,initialItem,initialShowResolved=false,onLocate,onOpenCheckedBatch}:{
   draft:string;close:()=>void;closeLabel?:string;expectedProfile?:string;
-  initialItem?:string; initialShowResolved?:boolean; onLocate?:(target:DeliveryLocation)=>void;
+  initialItem?:string; initialShowResolved?:boolean; onLocate?:(target:DeliveryLocation)=>void; onOpenCheckedBatch?:()=>void;
 }) {
   const endpoint="/api/report-reviews/"+encodeURIComponent(draft)+"/delivery-check";
   const [value,setValue]=useState<Delivery>();
@@ -232,7 +232,11 @@ export default function ReadingDeliveryChecks({draft,close,closeLabel="返回本
         {value.status==="checked"&&<section aria-label="预览与导出">
           <h5>预览与导出 · {value.month}</h5>
           <p>此回执只对应当前交付版本。不附原始订单附件。</p>
-          <Button disabled={busy} onClick={()=>void request("/verify","POST")}>文件异常时重新复查</Button>
+          <Space wrap>
+            <Button disabled={busy} onClick={()=>void request("/verify","POST")}>文件异常时重新复查</Button>
+            {onOpenCheckedBatch&&value.files.length>0&&<Button disabled={busy} onClick={onOpenCheckedBatch}>批量报告</Button>}
+          </Space>
+          {onOpenCheckedBatch&&<p>批量报告按本期已复查数据和各接收人的实际授权重新计算，不附此稿原文或附件。</p>}
           <Space wrap>{value.files.map(f=><span key={f.id}>
             {f.kind==="html"&&<Button type="link" onClick={()=>setPreview(f)}>打开成品预览</Button>}
             <a href={download(f)} download={f.label}>下载 {f.kind.toUpperCase()} · {f.label}</a>

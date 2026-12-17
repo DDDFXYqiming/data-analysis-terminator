@@ -90,6 +90,7 @@ class Draft:
     basis: dict
     authorized: dict
     rules: str = ""
+    archive: str = ""
 
 
 def _id(raw):
@@ -597,12 +598,20 @@ class PackageConfirmation(BaseModel):
     organization: str | None = None
 
 
-def batch_router(profiles: Path, output: Path):
+def batch_router(profiles: Path, output: Path, *, archive_check=None):
     router=APIRouter(prefix="/api/batch-reports")
     guard=Lock()
     drafts={}
     runner=Runner()
     renders={"html":_render_html,"docx":_render_docx,"xlsx":_render_xlsx}
+    if archive_check is None:
+        from terminator.api.report_delivery_routes import ArchiveBatchAuthorization
+
+        archive_check=ArchiveBatchAuthorization()
+
+    def check_archive(target,cfg,expected):
+        if archive_check(target,cfg)!=expected:
+            raise HTTPException(409,"本期正式复查依据已变化，请重新核对批量交付")
 
     def load(name):
         try:
@@ -635,12 +644,14 @@ def batch_router(profiles: Path, output: Path):
         if defined is None:
             raise HTTPException(403,"此方案没有批量授权")
         try:
+            publication=archive_check(target,cfg)
             active=dataset.current(target,cfg["data"])
             rules=[s for s in observed_rules(target) if s.purpose=="ranking"]
             rule_stamp=",".join(str(s.version) for s in rules)
             entries=build(cfg,defined,active,picks,rules=rules)
             if rule_revision(target,"ranking")!=rule_stamp:
                 raise HTTPException(409,"核对过程中业务规则已变化，请重新核对")
+            check_archive(target,cfg,publication)
         except (ValueError,RuntimeError) as exc:
             raise HTTPException(400,str(exc)) from exc
         view=_plan_view(entries,set(picks.summary_roles))
@@ -660,7 +671,7 @@ def batch_router(profiles: Path, output: Path):
             authorized={e["id"]:signature(cfg,defined,e,_lineage,_scope) for e in entries}
             if not all(authorized.values()):
                 raise HTTPException(409,"有交付项缺少可确认的范围，请检查配置")
-            drafts[(name,token)]=Draft(active,_stamp(cfg),picks,entries,now+480,_month(cfg),locked_basis,authorized,rule_stamp)
+            drafts[(name,token)]=Draft(active,_stamp(cfg),picks,entries,now+480,_month(cfg),locked_basis,authorized,rule_stamp,publication)
         return dict(view,token=token,version=active.version,period=_month(cfg),basis=locked_basis)
 
     @router.get("/{name}/preview/{token}/{entry_id}/{kind}")
@@ -674,6 +685,7 @@ def batch_router(profiles: Path, output: Path):
             raise HTTPException(409,"清单已经过期或使用，请重新预览")
         if _stamp(cfg)!=draft.config or dataset.current(target,cfg["data"])!=draft.snapshot or rule_revision(target,"ranking")!=draft.rules:
             raise HTTPException(409,"数据或规则已变化，请重新核对后再预览")
+        check_archive(target,cfg,draft.archive)
         proof=next((e for e in draft.plan if e["id"]==entry_id and kind in e["formats"]),None)
         if not proof or signature(cfg,defined,proof,_lineage,_scope)!=draft.authorized[entry_id]:
             raise HTTPException(404,"此版本或格式不在本次授权范围")
@@ -691,6 +703,7 @@ def batch_router(profiles: Path, output: Path):
                 or rule_revision(target,"ranking")!=draft.rules
                 or signature(current,config(current),proof,_lineage,_scope)!=draft.authorized[entry_id]):
                 raise HTTPException(409,"生成预览时数据或权限已变化，请重新核对")
+            check_archive(target,current,draft.archive)
             if kind=="xlsx":
                 return Response(_workbook_html(rendered,"仅预览，未生成正式文件"),media_type=FORMAT["html"],headers=headers)
             return Response(rendered.read_bytes(),media_type=FORMAT[kind],headers=headers)
@@ -821,6 +834,7 @@ def batch_router(profiles: Path, output: Path):
         active=dataset.current(target,cfg["data"])
         if active!=draft.snapshot or _stamp(cfg)!=draft.config or rule_revision(target,"ranking")!=draft.rules:
             raise HTTPException(409,"数据、定义或范围与确认时不同，请重新核对。")
+        check_archive(target,cfg,draft.archive)
         folder=output/name/body.token
         if folder.resolve() != folder.absolute():
             raise HTTPException(409,"输出目录不能使用链接")
