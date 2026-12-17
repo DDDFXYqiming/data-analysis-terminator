@@ -1,3 +1,4 @@
+import { findingItems } from "../findings";
 import { METRIC_OPTIONAL_TYPES } from "./blockChoices";
 import React, { useState } from "react";
 import { RightPanel } from "./RightPanel";
@@ -440,6 +441,28 @@ export default function Inspector({
               <div className="ins-required-hint">还没选指标，这个块现在是空的。</div>
             )}
           </Field>
+          {block.type === "findings" && <>
+            <Field label="合为一段">
+              <Switch aria-label="合为一段" size="small" checked={cfg.paragraph === true} onChange={paragraph => onUpdate({ paragraph })} />
+            </Field>
+            {findingItems(block).map((item, index, items) => {
+              const change = (patch: Record<string, unknown>) => onUpdate({
+                items: items.map((it, i) => i === index ? { ...it, ...patch } : it),
+              });
+              return <Field key={index} label={`发现 ${index + 1}`}>
+                <Select size="small" allowClear showSearch optionFilterProp="search" style={{width:"100%", marginBottom:6}}
+                  aria-label={`发现 ${index + 1} 指标`} placeholder="沿用本块指标"
+                  options={metricOptions(metrics, aliasOfField)} value={item.metric || undefined}
+                  onChange={metric => change({metric})} />
+                <Input.TextArea autoSize={{minRows:2,maxRows:8}} aria-label={`发现 ${index + 1} 内容`}
+                  placeholder="留空引用指标文本，也可写入结论并引用 {total} 等字段"
+                  value={item.text ?? ""} onChange={e => change({text:e.target.value || undefined})} />
+                {items.length > 1 && <Button type="text" size="small"
+                  onClick={() => onUpdate({items:items.filter((_, i) => i !== index)})}>移除此条</Button>}
+              </Field>;
+            })}
+            <Button size="small" onClick={() => onUpdate({items:[...findingItems(block), {}]})}>添加一条发现</Button>
+          </>}
           {block.type === "scope" && <Field label="口径说明">
             <Input.TextArea aria-label="口径说明" value={String(cfg.text ?? "")} autoSize={{ minRows: 3, maxRows: 12 }}
               placeholder="填写说明，可用 {month_count}、{sample_total} 引用结果"

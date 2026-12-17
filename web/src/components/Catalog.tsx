@@ -1,3 +1,4 @@
+import { requiredMetrics } from "../findings";
 import { shareSurface } from "../switchTemplateMode";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Alert, Button, Empty, Input, Radio, Spin, Tooltip, message } from "antd";
@@ -172,6 +173,7 @@ export default function Catalog({
   status,
   onRetry,
   onCreate,
+  onLocate,
   onQuote,
 }: {
   initialModule?: string;
@@ -179,6 +181,7 @@ export default function Catalog({
   status: "ready" | "error" | "loading";
   onRetry: () => void;
   onCreate: (name: string) => void;
+  onLocate: (section: Section, index: number) => void;
   title: string;
   fields: FieldDef[];
   sections: Section[];
@@ -246,6 +249,23 @@ export default function Catalog({
   }, [expanded]);
 
   const infos = useMemo<ModuleInfo[]>(() => modules.map(buildInfo), [modules]);
+  const usages = useMemo(() => {
+    const result = new Map<string, { section: Section; index: number }[]>();
+    for (const section of sections) {
+      const direct = new Set<string>();
+      const add = (id: string, index: number) => {
+        const list = result.get(id) ?? [];
+        list.push({section, index});
+        result.set(id, list);
+        direct.add(id);
+      };
+      section.blocks.forEach((block, index) => {
+        for (const id of new Set(requiredMetrics(block))) add(id, index);
+      });
+      for (const id of section.metrics ?? []) if (!direct.has(id)) add(id, -1);
+    }
+    return result;
+  }, [sections]);
   const refs = useMemo(() => actualInputs(definitions), [definitions]);
 
   const list = useMemo(() => {
@@ -576,6 +596,9 @@ export default function Catalog({
                       </div>
                     )}
 
+                    {!!instances.length && <Button size="small" type="link"
+                      aria-expanded={open} aria-label={`查看 ${m.name} 的方案引用`}
+                      onClick={() => toggle(m.name)}>本方案使用 · {instances.length} 个指标</Button>}
                     <div className="catalog-actions">
                       {usable ? (
                         <>
@@ -682,7 +705,7 @@ export default function Catalog({
                         </details>
 
                         {profile && (instances.length ? (
-                          <details className="catalog-refs" open={instances.length <= 3}>
+                          <details className="catalog-refs" open>
                             <summary>
                               <span>本方案引用</span>
                               <span className="catalog-fold-meta">{instances.length} 个指标</span>
@@ -694,6 +717,14 @@ export default function Catalog({
                                   <code>{id}</code>
                                   <Button type="link" size="small" aria-label={`引用指标 ${id}`}
                                     onClick={() => onQuote("metric:" + id)}>引用到对话</Button>
+                                  <div>
+                                    {(usages.get(id) ?? []).map(({section, index}) =>
+                                      <Button type="link" size="small" key={section.id + ":" + index}
+                                        onClick={() => onLocate(section, index)}>
+                                        {section.title} · {index < 0 ? "小节引用" : `第 ${index+1} 块`}
+                                      </Button>)}
+                                    {!usages.has(id) && <span className="muted">未被正文直接引用</span>}
+                                  </div>
                                   <div>上游　{dependsOn.map(d => d.slot + "=" + d.metric).join("、") || "无"}</div>
                                   <div>下游　{downstream.join("、") || "无"}</div>
                                 </div>

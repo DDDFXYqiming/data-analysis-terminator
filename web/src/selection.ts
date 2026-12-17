@@ -10,6 +10,7 @@ interface State {
 type Action =
   | { type: "profile"; first: string }
   | { type: "section"; id: string }
+  | { type: "overview"; id: string }
   | { type: "select"; id: string; index: number; inspect: boolean }
   | { type: "panel"; panel: Panel }
   | { type: "removeBlock"; id: string; index: number }
@@ -21,6 +22,11 @@ export function reduceSelection(state: State, action: Action): State {
   switch (action.type) {
     case "profile":
       return { ...state, panel: state.panel === "picker" ? "inspector-empty" : state.panel, section: action.first, selections: new Map() };
+    case "overview": {
+      const selections = new Map(state.selections);
+      selections.delete(action.id);
+      return { ...state, section: action.id, selections, panel: "inspector" };
+    }
     case "section":
       return { ...state, section: action.id };
     case "panel":

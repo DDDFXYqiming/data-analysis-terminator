@@ -1,3 +1,4 @@
+import { editableFindings } from "./findings.ts";
 import type {
   MetricPreviewResult,
   ReportPreview,
@@ -109,11 +110,11 @@ export function fetchPreview(
   if (structure) query.set("structure", "true");
   if (mock) query.set("mock", "true");
   if (reuse && structure && !mock) query.set("reuse", "true");
-  return jsonFetch(
+  return jsonFetch<ReportPreview>(
     `/api/reports/preview?${query}`,
     previewKey ? { cache: "no-store", headers: { "X-DAT-Preview-Key": previewKey } }
       : refresh || structure || mock ? { cache: "no-store" } : undefined,
-  );
+  ).then(editableFindings);
 }
 
 

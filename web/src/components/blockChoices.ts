@@ -131,7 +131,7 @@ export function collectSamples(blocks: Block[]) {
 export type Fit = "ok" | "mismatch" | "unknown";
 
 export function fitFor(type: string, data: BlockData | undefined): Fit {
-  if (type === "catalog") return "ok";
+  if (type === "catalog" || type === "findings") return "ok";
   if (!data || data._error) return "unknown";
   const rows = chartRows(data, rowKey(data));
   if (type === "table" || type === "kpi") return rows.length ? "ok" : "mismatch";
@@ -154,10 +154,11 @@ export function recommendType(type: string, data: BlockData | undefined): "table
 }
 
 export const FORMAT_NAMES: Record<string, string> = {
-  kpi: "对照指标卡", table: "表格", chart: "图表", fields: "字段组", ranked: "排行", summary: "摘要", catalog: "清单",
+  findings: "核心发现", kpi: "对照指标卡", table: "表格", chart: "图表", fields: "字段组", ranked: "排行", summary: "摘要", catalog: "清单",
 };
 
 export function displayHint(type: string, data: BlockData | undefined) {
+  if (type === "findings") return "可编辑结论和引用字段";
   if (type === "catalog") return "清单条目需在属性中填写";
   if (!data) return "";
   const rows = chartRows(data, rowKey(data));
@@ -191,6 +192,10 @@ export function aggregateTitle(definition: BlockData | undefined) {
 }
 
 export function initialConfig(type: string, data: BlockData | null, definition?: BlockData): Block["config"] {
+  if (type === "findings") {
+    const item = data && !data.text && typeof data.total === "number" ? { text: "{total}" } : {};
+    return { title: "核心发现", paragraph: true, items: [item] };
+  }
   const fields = aggregateColumns(definition);
   if (fields && (type === "table" || type === "chart")) {
     const { dimensions, measures } = fields;

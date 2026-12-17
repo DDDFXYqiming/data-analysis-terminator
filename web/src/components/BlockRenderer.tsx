@@ -1,3 +1,5 @@
+import { createContext, useContext } from "react";
+import { findingItems } from "../findings";
 import { METRIC_OPTIONAL_TYPES } from "./blockChoices";
 import { matrixRows } from "../matrixRows";
 import { floatingTooltip } from "../floatingTooltip";
@@ -1257,21 +1259,28 @@ function StatsBlock({ block }: { block: Block }) {
   );
 }
 
+export const FindingValues = createContext<Record<string, Record<string, string>>>({});
+
 function FindingsBlock({ block }: { block: Block }) {
-  const cfg = block.config as any;
-  const items: any[] = cfg.items ?? [];
-  return (
-    <div className="findings-box">
-      {cfg.title && (
-        <div style={{ fontWeight: 600, marginBottom: 6 }}>{cfg.title}</div>
-      )}
-      {items.map((it, i) => (
-        <div key={i}>
-          {String(it.text ?? "").replace(/\{([^}]+)\}/g, (_m, k) => `{${k}}`)}
-        </div>
-      ))}
-    </div>
-  );
+  const values = useContext(FindingValues);
+  const texts = findingItems(block).map(item => {
+    const data = item.metric && item.metric !== block.metric ? null : block.data;
+    const template = item.text ?? data?.text ?? data?._finding_notice;
+    if (template == null) return String(data?._error || "待生成指标文本，或在属性中填写结论");
+    return String(template).replace(/\{([\w.]+)(?::(\w+))?\}/g, (token, name: string, kind?: string) => {
+      const value = name.split(".").reduce<unknown>((obj, key) =>
+        obj && typeof obj === "object" && Object.prototype.hasOwnProperty.call(obj, key) ? (obj as Record<string, unknown>)[key] : undefined, data);
+      if (value == null) return values[item.metric || block.metric]?.[name] ?? token;
+      if (typeof value === "object") return token;
+      if (typeof value === "boolean") return value ? "是" : "否";
+      return fmt(value, kind || (Number.isInteger(value) ? "int" : undefined));
+    });
+  }).filter(Boolean);
+  return <div className="findings-box">
+    <strong>{String(block.config.title || "核心发现")}</strong>
+    {block.config.paragraph ? <div>{texts.join(" ")}</div> :
+      <ul style={{margin:"4px 0",paddingInlineStart:20}}>{texts.map((text,i) => <li key={i}>{text}</li>)}</ul>}
+  </div>;
 }
 
 function ScopeBlock({ block }: { block: Block }) {
