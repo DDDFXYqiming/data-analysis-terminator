@@ -38,6 +38,33 @@ export class ApiError extends Error {
   }
 }
 
+/** 只供工作台打开时的只读请求使用；不重试保存、生成或主动取数。 */
+export function isBackendStartupError(error: unknown): boolean {
+  return error instanceof ApiError ? [502, 503, 504].includes(error.status) : error instanceof TypeError;
+}
+
+export async function readWhenBackendReady<T>(
+  read: () => Promise<T>, signal: AbortSignal, waiting?: () => void, delays = [800, 1600, 2500],
+): Promise<T> {
+  for (let i = 0; ; i++) {
+    signal.throwIfAborted();
+    try { return await read(); }
+    catch (error) {
+      if (signal.aborted || !isBackendStartupError(error) || i >= delays.length) throw error;
+      waiting?.();
+      await new Promise<void>(resolve => {
+        const done = () => {
+          clearTimeout(timer);
+          signal.removeEventListener("abort", done);
+          resolve();
+        };
+        const timer = setTimeout(done, delays[i]);
+        signal.addEventListener("abort", done, { once: true });
+      });
+    }
+  }
+}
+
 async function jsonFetch<T>(path: string, init?: RequestInit, onResponse?: (res: Response) => void): Promise<T> {
   const res = await fetch(BASE + path, {
     headers: { "Content-Type": "application/json" },
