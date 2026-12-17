@@ -34,10 +34,95 @@ def chart_points(spec: str, raw: dict) -> list[tuple[str, float]]:
     return list(totals.items())
 
 
+def compact_area(points: list[tuple[str, float]], ceiling: float) -> str:
+    coords, labels = [], []
+    monthly = all(re.fullmatch(r"\d{4}-(?:0[1-9]|1[0-2])", key) for key, _ in points)
+    same_year = monthly and len({key[:4] for key, _ in points}) == 1
+    for i, (key, value) in enumerate(points):
+        x = 100 * i / (len(points) - 1)
+        y = 100 - 100 * value / ceiling
+        coords.append(f"{x:.5f},{y:.5f}")
+        short = f"{int(key[-2:])}月" if same_year else key
+        tip = escape(f"{key} · {value:,}")
+        labels.append(f'<span tabindex="0" style="left:{x:.5f}%;--val:{y:.5f}%" title="{tip}" aria-label="{tip}">'
+                      f'<b>{int(value) if float(value).is_integer() else value:,}</b><small>{escape(short)}</small></span>')
+    path = " ".join(coords)
+    year = f'<small>{points[0][0][:4]} 年</small>' if same_year else ""
+    return (f'<div class="report-area">{year}<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">'
+            f'<polygon points="0,100 {path} 100,100" fill="currentColor" opacity=".14"/>'
+            f'<polyline points="{path}" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke" fill="none"/>'
+            f'</svg>{"".join(labels)}</div>')
+
+
+def compact_bars(points: list[tuple[str, float]], ceiling: float) -> str:
+    bars = []
+    for key, value in points:
+        label = escape(key)
+        number = f"{value:,}" if not float(value).is_integer() else f"{int(value):,}"
+        bars.append(
+            f'<div class="bar-slot" tabindex="0" title="{label} · {number}">'
+            f'<span style="height:{value/ceiling*100:.6f}%"><b>{number}</b></span>'
+            f'<small>{label}</small></div>'
+        )
+    return '<div class="report-bars">' + ''.join(bars) + '</div>'
+
+
+def responsive_ring(spec: str, raw: dict, primary: str) -> str:
+    import json
+    from urllib.parse import unquote
+    from terminator.render.chart_docx import _GROUP_COLORS, _series_palette
+    from terminator.render.kpi_card import format_value
+    from terminator.render.share_charts import chart_data, donut_shares
+
+    fields = spec.split("|")
+    if len(fields) < 8 or fields[4] != "share_chart":
+        return ""
+    try:
+        cfg = json.loads(unquote(next(f[12:] for f in fields[7:] if f.startswith("share_chart="))))
+    except (StopIteration, ValueError):
+        return ""
+    if not isinstance(cfg, dict) or cfg.get("chart_type") != "donut":
+        return ""
+    data = _find_metric_data(raw, fields[0])
+    rows, opts, limit = chart_data(data, cfg)
+    value = cfg.get("value", "count")
+    if isinstance(value, list):
+        if len(value) != 1:
+            return ""
+        value = value[0]
+    shares = value == "share_pct" or opts.get("donut_basis") == "percent"
+    result = donut_shares(data, rows, cfg.get("label", "key"), value, limit, shares,
+                          opts.get("donut_complete") is True, opts.get("donut_total") or "")
+    if result["problem"] or len(result["items"]) > 8:
+        return ""
+    colors = _series_palette(cfg.get("color") or opts.get("color") or primary or "#3b32f9", _GROUP_COLORS)
+    legend, arcs = [], []
+    start = 0.0
+    for i, (key, n, pct, other) in enumerate(result["items"]):
+        color = "#868a97" if other else colors[i % len(colors)]
+        arcs.append(f"{color} {start:.5f}% {start+pct:.5f}%")
+        start += pct
+        label = escape(str(key))
+        legend.append(f'<span style="--key:{color}" title="{label} · {format_value(n)}">{label} {format_value(pct)}%</span>')
+    center = result["center"]
+    unit = escape(str(opts.get("unit") or cfg.get("unit") or ""))
+    caption = "全量未知" if center is None else f"总量<b>{format_value(center)}{unit}</b>"
+    return (f'<div class="report-ring"><div style="background:conic-gradient({",".join(arcs)})">'
+            f'<span>{caption}</span></div><div>{"".join(legend)}</div></div>')
+
+
 def vector_plot(kind: str, points: list[tuple[str, float]]) -> str:
-    if kind not in ("line", "bar") or not 1 < len(points) <= 32 or any(v < 0 for _, v in points):
+    if not 1 < len(points) <= 32 or any(v < 0 for _, v in points):
+        return ""
+    small = len(points) <= 6 and all(len(f"{v:,}".removesuffix(".0")) <= (5 if len(points) <= 4 else 3) for _, v in points)
+    if kind == "area" and small:
+        if all(len(k) <= 3 for k, _ in points) or all(re.fullmatch(r"[0-9]{4}-(?:0[1-9]|1[0-2])", k) and k[:4] == points[0][0][:4] for k, _ in points):
+            return compact_area(points, max(v for _, v in points) or 1)
+    if kind not in ("line", "bar"):
         return ""
     ceiling = max(v for _, v in points) or 1
+    if kind == "bar" and small and all(len(k) <= 6 for k, _ in points):
+        return compact_bars(points, ceiling)
     width = max(690, 86 * len(points))
     step = (width - 82) / len(points)
     ticks, marks, line = [], [], []
