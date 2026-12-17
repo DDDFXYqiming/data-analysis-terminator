@@ -176,9 +176,14 @@ def build_markdown_content(
     profile_config["_numbering"] = numbering
 
     content = ""
+    from terminator.render.chapter_overview import render_chapter_overview
+
     chapter_overviews = (profile_config or {}).get("chapter_overviews", {}) or {}
     if chapter:
         numbering.begin_chapter(_chapter_number(chapter))
+        overview = render_chapter_overview(chapter_overviews.get(chapter.id), data_dict)
+        if overview:
+            content += f"# {chapter.title}\n\n{overview}\n\n"
         content += _render_sections(
             list(chapter.sections), data_dict, narratives, profile_config, numbering
         )
@@ -193,11 +198,12 @@ def build_markdown_content(
             cid = getattr(ch, "id", "")
             nested = False
             chapter_summaries = (profile_config or {}).get("chapter_summaries", {}) or {}
-            if cid and cid not in emitted and (cid in chapter_overviews or cid in chapter_summaries):
+            overview = render_chapter_overview(chapter_overviews.get(cid), data_dict)
+            if cid and cid not in emitted and (overview or cid in chapter_summaries):
                 emitted.add(cid)
                 content += "## %s\n\n" % getattr(ch, "title", "")
-                if chapter_overviews.get(cid):
-                    content += "%s\n\n" % chapter_overviews[cid]
+                if overview:
+                    content += "%s\n\n" % overview
                 from terminator.render.renderers import _get_chapter_summary
 
                 summary = _get_chapter_summary(cid, data_dict, profile_config)

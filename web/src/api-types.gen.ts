@@ -2598,6 +2598,11 @@ export interface components {
              * @default
              */
             guide: string;
+            /**
+             * Overview
+             * @default
+             */
+            overview: string;
             /** Sections */
             sections?: components["schemas"]["SectionModel"][];
         };
@@ -3781,6 +3786,12 @@ export interface components {
             /** Columnnotes */
             columnNotes?: {
                 [key: string]: string;
+            };
+            /** Overviewvalues */
+            overviewValues?: {
+                [key: string]: {
+                    [key: string]: string;
+                };
             };
             /** Chapters */
             chapters?: components["schemas"]["ChapterModel"][];

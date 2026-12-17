@@ -13,6 +13,7 @@ export type DraftOperation = {
     | "moveBlock"
     | "duplicateBlock"
     | "renameNode"
+    | "chapterOverview"
     | "addChapter"
     | "addSection"
     | "deleteChapter"

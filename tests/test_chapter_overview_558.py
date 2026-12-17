@@ -1,0 +1,38 @@
+from pathlib import Path
+from types import SimpleNamespace
+
+from terminator.config.profile import load_metric_requirements
+from terminator.render.chapter_overview import overview_metric_ids, overview_values, render_chapter_overview
+from terminator.render.markdown import build_markdown_content
+
+
+def test_overview_only_resolves_matching_scalar_metric():
+    text = "已对照 {first.count}；不是 {other.count}，{first.zero} 条未验。"
+    data = {"metric_results": {"first": {"count": 10000, "zero": 0}, "other": {"count": []}}}
+    assert overview_metric_ids(text) == ("first", "other")
+    assert render_chapter_overview(text, data) == "已对照 10,000；不是 待核对，0 条未验。"
+    assert render_chapter_overview(" \n ", data) == ""
+    assert overview_values({"m":{"bool":False,"bad":float("nan"),"_trace":1}}) == {"m":{"bool":"否"}}
+
+
+def test_overview_visible_before_first_section_in_full_and_chapter_markdown():
+    chapter = SimpleNamespace(id="ch", title="本章", number=1, sections=[])
+    spec = SimpleNamespace(chapters=[chapter], chapter=lambda _: chapter)
+    for key in (None,"ch"):
+        out = build_markdown_content(spec, SimpleNamespace(chapter_id=key), {"metric_results":{"sales":{"total":7}}}, {},
+                                     {"chapter_overviews":{"ch":"总计 {sales.total}"}})
+        assert "本章" in out and "总计 7" in out
+        empty = build_markdown_content(spec, SimpleNamespace(chapter_id=key), {}, {},
+                                       {"chapter_overviews":{"ch":"    "}})
+        assert "总计" not in empty and "本章" not in empty
+
+
+def test_overview_dependencies_include_defined_metrics_not_unknown_keys(tmp_path):
+    def write(name, value):
+        import json
+        Path(tmp_path, name+".json").write_text(json.dumps(value))
+    write("data", {"adapter":"raw"})
+    write("report", {"chapters":[{"id":"ch","title":"报告 1","sections":[{"id":"s","renderer":"table_section","metrics":[]}]}]})
+    write("render", {"content_templates":{"chapter_overviews":{"ch":"{used.total} {unknown.total}"}}})
+    write("metrics", {"metrics":[{"id":"used","module":"total_count"},{"id":"unused","module":"total_count"}]})
+    assert load_metric_requirements(str(tmp_path)).by_chapter["ch"] == ("used",)

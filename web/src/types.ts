@@ -41,6 +41,7 @@ export interface Chapter {
   title: string;
   summary: unknown;
   guide: string;
+  overview?: string;
   sections: Section[];
 }
 

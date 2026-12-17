@@ -37,6 +37,7 @@ type Props = {
   unsaved: Record<Props["editorTab"], boolean>;
   onOpenSettings: () => void;
   onOpenHistory: () => void;
+  onEditOverview: (chapterId: string) => void;
 };
 
 function move<T>(list: T[], from: number, to: number): T[] {
@@ -154,6 +155,10 @@ const OutlineTree = memo(function OutlineTree({ manual, chapters, activeSection,
     const kind = key.startsWith("ch:") ? "章节" : "小节";
     return (
       <OutlineMenu label={kind + "菜单 · " + text} items={() => [
+        ...(kind === "章节" ? [{
+          key: "overview", label: "编辑概要", icon: <EditOutlined />,
+          onClick: () => { setSelectedChapter(key.slice(3)); events.current.onEditOverview(key.slice(3)); },
+        }] : []),
         { key: "rename", label: "重命名", icon: <EditOutlined />, onClick: () => events.current.onEdit(key) },
         { key: "up", label: "上移", icon: <ArrowUpOutlined />, disabled: index === 0,
           onClick: () => reorder(move(list, index, index - 1).map(row => row.id)) },
@@ -207,7 +212,8 @@ const OutlineTree = memo(function OutlineTree({ manual, chapters, activeSection,
                   {title("ch:" + ch.id, ch.title, () => {
                     setSelectedChapter(ch.id);
                     if (folded) setCollapsed(prev => ({ ...prev, [ch.id]: false }));
-                    if (ch.sections.length) events.current.onSelect(ch.sections[0].id);
+                    if (manual) events.current.onEditOverview(ch.id);
+                    else if (ch.sections.length) events.current.onSelect(ch.sections[0].id);
                   })}
                   {manual && <>
                   <button type="button" className="outline-new" aria-label={"新增小节 · " + ch.title}

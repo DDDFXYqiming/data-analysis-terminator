@@ -89,6 +89,7 @@ export function useEditorStructure(
     chapters?: string[];
     sections?: Record<string, string[]>;
     titles?: Record<string, string>;
+    overviews?: Record<string, string>;
     added?: { chapters: NewChapter[]; sections: Record<string, NewSection[]> };
     removed?: { chapters: string[]; sections: Record<string, string[]> };
   }>({});
@@ -122,6 +123,7 @@ export function useEditorStructure(
       meta: {
         kind:
           | "renameNode"
+          | "chapterOverview"
           | "addChapter"
           | "addSection"
           | "deleteChapter"
@@ -223,6 +225,7 @@ export function useEditorStructure(
       return {
         ...ch,
         title: chTitle ?? ch.title,
+        overview: localStructure.overviews?.[cid] ?? ch.overview,
         sections: secs.map((s) => {
           const t = titles[`sec:${cid}:${String(s.id)}`];
           return t == null ? s : { ...s, title: t };
@@ -1269,8 +1272,8 @@ export function useEditorStructure(
     const sectionsToSave = flatSections
       .map(({ section }) => section.id)
       .filter((id) => Object.prototype.hasOwnProperty.call(submitted.blocks, id));
-    const hasStructure = Object.keys(submittedStructure).length > 0;
-    if (sectionsToSave.length === 0 && !hasStructure) return false;
+    const hasStructure = Object.keys(submittedStructure).some(key => key !== "overviews");
+    if (sectionsToSave.length === 0 && !hasStructure && !submittedStructure.overviews) return false;
     setSaving(true);
     let written = false;
     let savedWith: { operationId?: string; saveRequestId?: string } | undefined;
@@ -1355,6 +1358,21 @@ export function useEditorStructure(
 
         report.chapters = reportChapters;
         changes.report = report;
+      }
+
+      const overviewEdits = submittedStructure.overviews;
+      const removedChapters = submittedStructure.removed?.chapters ?? [];
+      if (overviewEdits || (removedChapters.length && templates.chapter_overviews)) {
+        const known = new Set((parts.report?.chapters ?? []).map((c: Chapter) => String(c.id)));
+        const updated = { ...templates.chapter_overviews };
+        for (const chapterId of removedChapters) delete updated[chapterId];
+        for (const [chapterId, overview] of Object.entries(overviewEdits ?? {})) {
+          if (!known.has(chapterId)) continue;
+          if (overview.trim()) updated[chapterId] = overview.trim();
+          else delete updated[chapterId];
+        }
+        templates.chapter_overviews = updated;
+        changes.render = render;
       }
 
       for (const sid of sectionsToSave) {
@@ -1703,7 +1721,13 @@ export function useEditorStructure(
     restore({ ...value, blocks });
     draftOps.restoreReceipts(value.receipts);
   };
-  return { bodyDraft, recoverBody, chapters, flatSections, activeSec, blocksOf, currentBlock, dirty, saving, refreshing, trialBusy,
+  const setChapterOverview = (id: string, text: string) => {
+    if (!chapters.some(chapter => chapter.id === id)) return;
+    runStructure({
+      kind: "chapterOverview", targetId: id, summary: "编辑章节概要",
+    }, prev => ({ ...prev, overviews: { ...prev.overviews, [id]: text } }));
+  };
+  return { bodyDraft, recoverBody, chapters, setChapterOverview, flatSections, activeSec, blocksOf, currentBlock, dirty, saving, refreshing, trialBusy,
     changeCount: draftOps.changeCount,
     regrouping, groupDraft, setGroupDraft, groupMetric, groupKey, groupDisabled, blockLoading, resetEditor,
     addChapter, addSection, addBlock, renameNode, deleteChapter, deleteSection, deleteBlock, duplicateBlock, updateBlock,

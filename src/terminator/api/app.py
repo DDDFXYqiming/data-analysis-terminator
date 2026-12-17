@@ -902,6 +902,7 @@ class ChapterModel(BaseModel):
     title: str = ""
     summary: Any | None = None
     guide: str = ""
+    overview: str = ""
     sections: list[SectionModel] = Field(default_factory=list)
 
 
@@ -923,6 +924,7 @@ class ReportPreviewResponse(BaseModel):
     outputs: dict[str, Any] = Field(default_factory=dict)
     theme: ThemeSpec | None = None
     columnNotes: dict[str, str] = Field(default_factory=dict)
+    overviewValues: dict[str, dict[str, str]] = Field(default_factory=dict)
     chapters: list[ChapterModel] = Field(default_factory=list)
 
 
@@ -2746,6 +2748,10 @@ def create_app() -> FastAPI:
                 entry["sample"] = True
             return entry
 
+        from terminator.render.chapter_overview import overview_values
+
+        chapter_overviews = templates.get("chapter_overviews") or {}
+        values = overview_values(metric_results) if not is_mock and (not structure_only or preview_reused) else {}
         chapters = []
         for ch in spec.chapters:
             sections = []
@@ -2763,6 +2769,7 @@ def create_app() -> FastAPI:
                         "blocks": blocks,
                     }
                 )
+            overview = chapter_overviews.get(ch.id)
             chapters.append(
                 {
                     "id": ch.id,
@@ -2770,6 +2777,7 @@ def create_app() -> FastAPI:
                     "title": ch.title,
                     "summary": (templates.get("chapter_summaries") or {}).get(ch.id),
                     "guide": (templates.get("chapter_guides") or {}).get(ch.id, ""),
+                    "overview": overview if isinstance(overview, str) else "",
                     "sections": sections,
                 }
             )
@@ -2789,6 +2797,7 @@ def create_app() -> FastAPI:
             "outputs": (cfg.get("report") or {}).get("outputs") or {},
             "theme": render.get("theme") or {},
             "columnNotes": render.get("column_notes") or {},
+            "overviewValues": values,
             "chapters": chapters,
         }
 
