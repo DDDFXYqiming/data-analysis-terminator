@@ -8,11 +8,11 @@ type Source = components["schemas"]["ReportReview"];
 type Fragment = components["schemas"]["Fragment"];
 const kinds = {fixed:"固定文字",period:"报告期间",metric:"结果引用",unknown:"待核实"} as const;
 
-export default function ReadingFragments({draft,close}: {draft:Source;close:()=>void}) {
+export default function ReadingFragments({draft,close,initialFragment}: {draft:Source;close:()=>void;initialFragment?:string}) {
   const endpoint="/api/report-reviews/"+draft.id+"/fragments";
   const [review,setReview]=useState<Review>();
   const [plan,setPlan]=useState<Plan>();
-  const [selected,setSelected]=useState("");
+  const [selected,setSelected]=useState(initialFragment ?? "");
   const [busy,setBusy]=useState(true);
   const [error,setError]=useState("");
   const [dirty,setDirty]=useState(false);

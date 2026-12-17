@@ -11,6 +11,7 @@ import ReadingFragments from "./ReadingFragments";
 import ReadingPeriods from "./ReadingPeriods";
 import ReadingWorkspace from "./ReadingWorkspace";
 import ReadingArchiveOriginal from "./ReadingArchiveOriginal";
+import ReadingArchiveImpact, { type ArchiveImpactItem } from "./ReadingArchiveImpact";
 
 const ReadingTrend = lazy(() => import("./ReadingTrend"));
 
@@ -39,6 +40,10 @@ export default function ReportReviewDialog({close,openProfile,initialDraft}: {cl
   const [fragments,setFragments] = useState(false);
   const [periods,setPeriods] = useState(Boolean(initialDraft?.archive));
   const [preview, setPreview] = useState(false);
+  const [impact,setImpact] = useState(false);
+  const [showChecks,setShowChecks] = useState(false);
+  const [returnTo,setReturnTo] = useState<"impact"|"handoff">();
+  const [impactTarget,setImpactTarget] = useState<ArchiveImpactItem>();
   const [archiveOpen,setArchiveOpen] = useState(false);
   const [notes, setNotes] = useState<Record<number,string>>({});
   const [conflict,setConflict] = useState<{index:number;edit:Decision;stale:boolean}>();
@@ -106,14 +111,29 @@ export default function ReportReviewDialog({close,openProfile,initialDraft}: {cl
     }
   }
 
+  function inspectImpact(item:ArchiveImpactItem, origin:"impact"|"handoff") {
+    setImpact(false);setHandoff(false);setReturnTo(origin);setImpactTarget(item);
+    if(item.target==="advice")setAdvice(true);
+    if(item.target==="fragments")setFragments(true);
+    if(item.target==="trial")setTrial(true);
+    if(item.target==="periods")setPeriods(true);
+  }
+  function finishInspection() {
+    setFragments(false);setAdvice(false);setTrial(false);setPeriods(false);
+    if(returnTo==="impact")setImpact(true);
+    if(returnTo==="handoff"){setShowChecks(true);setHandoff(true);}
+    setReturnTo(undefined);setImpactTarget(undefined);
+    if(draft)void load("/"+draft.id);
+  }
+
   return <Modal open title={draft ? "核对草稿 · " + draft.name : "从已有报告创建"}
-    width={draft ? 1220 : 600} onCancel={() => {if(!fragments && !advice && !trial && !stores && !trend && !handoff) leave(close);}} closable={!busy && !fragments && !advice && !trial && !stores && !trend && !handoff} keyboard={!busy && !fragments && !advice && !trial && !stores && !trend && !handoff}
+    width={draft ? 1220 : 600} onCancel={() => {if(!impact && !fragments && !advice && !trial && !stores && !trend && !handoff) leave(close);}} closable={!busy && !impact && !fragments && !advice && !trial && !stores && !trend && !handoff} keyboard={!busy && !impact && !fragments && !advice && !trial && !stores && !trend && !handoff}
     mask={{closable:false}} footer={<Space wrap>
-      {draft && !fragments && !advice && !trial && !stores && !trend && !handoff && <Button disabled={busy} onClick={() => leave(() => {
+      {draft && !impact && !fragments && !advice && !trial && !stores && !trend && !handoff && <Button disabled={busy} onClick={() => leave(() => {
         setDraft(undefined); setFragments(false); setPeriods(false); setPreview(false); setError("");
       })}>返回材料</Button>}
-      {!fragments && !advice && !trial && !stores && !trend && !handoff && <Button disabled={busy} onClick={() => leave(close)}>{draft ? "关闭" : "取消"}</Button>}
-      {draft && !periods && !fragments && !advice && !trial && !stores && !trend && !handoff ? <Button type="primary" disabled={busy || !draft.confirmed.length}
+      {!impact && !fragments && !advice && !trial && !stores && !trend && !handoff && <Button disabled={busy} onClick={() => leave(close)}>{draft ? "关闭" : "取消"}</Button>}
+      {draft && !impact && !periods && !fragments && !advice && !trial && !stores && !trend && !handoff ? <Button type="primary" disabled={busy || !draft.confirmed.length}
         onClick={() => setPreview(!preview)}>{preview ? "继续核对" : "预览已确认内容"}</Button>
         : !draft && <Button type="primary" loading={busy} disabled={!file} onClick={recognize}>开始识别</Button>}
     </Space>}>
@@ -143,19 +163,23 @@ export default function ReportReviewDialog({close,openProfile,initialDraft}: {cl
           <small>{item.archive ? item.archive.month+" → "+item.archive.next_month+" · "+item.archive.name : new Date(item.created).toLocaleString()} · {item.digest.slice(0,8)}</small>
         </Button>)}
       </div></>}
-    </> : handoff ? <ReadingHandoff key={draft.id} draft={draft} open={openProfile} close={() => {setHandoff(false); void load("/"+draft.id);}}/> : trend ? <Suspense fallback={<Spin/>}><ReadingTrend key={draft.id} draft={draft} close={() => {setTrend(false); void load("/"+draft.id);}}/></Suspense> : stores ? <ReadingStores key={draft.id} draft={draft} close={() => {setStores(false); void load("/"+draft.id);}}/> : trial ? <ReadingTrial key={draft.id} draft={draft} close={() => {setTrial(false); void load("/"+draft.id);}}/> : advice ? <ReadingAdvice key={draft.id} draft={draft} close={() => {setAdvice(false); void load("/"+draft.id);}}/> : fragments ? <ReadingFragments key={draft.id} draft={draft} close={() => {setFragments(false); void load("/"+draft.id);}}/> : <>
+    </> : impact ? <ReadingArchiveImpact draft={draft.id} revision={draft.revision}
+    open={item=>inspectImpact(item,"impact")} close={()=>setImpact(false)}/> :
+    handoff ? <ReadingHandoff key={draft.id} draft={draft} open={openProfile}
+      showChecks={showChecks} inspect={item=>inspectImpact(item,"handoff")} close={() => {setHandoff(false); void load("/"+draft.id);}}/> : trend ? <Suspense fallback={<Spin/>}><ReadingTrend key={draft.id} draft={draft} close={() => {setTrend(false); void load("/"+draft.id);}}/></Suspense> : stores ? <ReadingStores key={draft.id} draft={draft} close={() => {setStores(false); void load("/"+draft.id);}}/> : trial ? <ReadingTrial key={draft.id} draft={draft} close={finishInspection}/> : advice ? <ReadingAdvice key={draft.id} draft={draft} initialSource={impactTarget?.source??undefined} close={finishInspection}/> : fragments ? <ReadingFragments key={draft.id} draft={draft} initialFragment={impactTarget?.fragment} close={finishInspection}/> : <>
       {draft.archive && <p>续做 <strong>{draft.archive.next_month}</strong> · 基于 {draft.archive.profile} 的 {draft.archive.month}
         {" "}归档（{draft.archive.name}，{draft.archive.generated_at.replace("T"," ")} 留存）。旧原件不改写，不自动沿用旧数据。</p>}
       <p>仅核对原文，不代表统计已核实。补充材料仅随草稿保存，不会自动导入或核算。</p>
       <Space wrap>
         {draft.archive && <Button disabled={busy} onClick={() => setArchiveOpen(true)}>回看 {draft.archive.month} 归档原件</Button>}
-        <Button disabled={busy} onClick={() => setPeriods(!periods)}>{periods ? "返回原文核对" : "按期间配对材料"}</Button>
+        <Button disabled={busy} onClick={() => periods&&returnTo ? finishInspection() : setPeriods(!periods)}>{periods ? "返回原文核对" : "按期间配对材料"}</Button>
+        {draft.archive&&!periods&&<Button disabled={busy} onClick={()=>setImpact(true)}>本期变化</Button>}
         {!periods && <Button disabled={busy} onClick={() => setFragments(true)}>核对数字与期间</Button>}
         {!periods && <Button disabled={busy} onClick={() => setAdvice(true)}>复核经营建议</Button>}
         {!periods && <Button disabled={busy} onClick={() => setTrial(true)}>试算投诉率口径</Button>}
         {!periods && <Button disabled={busy} onClick={() => setStores(true)}>核对门店排行</Button>}
         {!periods && <Button disabled={busy} onClick={() => setTrend(true)}>核对月度趋势</Button>}
-        {!periods && <Button disabled={busy} onClick={() => setHandoff(true)}>进入常规编辑器</Button>}
+        {!periods && <Button disabled={busy} onClick={() => {setShowChecks(false);setHandoff(true);}}>进入常规编辑器</Button>}
         {!periods && <Button disabled={busy} onClick={() => material.current?.click()}>补充原图</Button>}
         <input type="file" hidden ref={material} accept=".png,.jpg,.jpeg" onChange={e => {
           const chosen = e.target.files?.[0];

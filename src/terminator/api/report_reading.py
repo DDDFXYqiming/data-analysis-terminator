@@ -21,6 +21,7 @@ from fastapi import APIRouter, BackgroundTasks, Form, Header, HTTPException, Upl
 from pydantic import BaseModel, Field
 
 from terminator.api.report_recognition import recognition_router, recognition_table
+from terminator.analysis.metrics.standalone.archive_rollforward_series import handoff_anchor
 from terminator.report_fragments import FragmentPlan, FragmentReview, candidates, project
 from terminator.report_history import archive_continuation, archive_month, read_manifest
 from terminator.report_materials import EvidenceTable, inspect_material, months
@@ -32,6 +33,7 @@ from terminator.report_profile_handoff import (
     StaticEvidenceAttachment,
     StaticEvidenceSource,
     date_columns,
+    comparable_store_complaints,
     eligible_fragments,
     handoff_schema,
     handoff_modules,
@@ -183,6 +185,24 @@ class JudgmentEvidence(BaseModel):
     prior_rate: str = ""
     comparable: bool = False
     status: Literal["ready", "pending", "changed"]
+
+
+class ArchiveImpactItem(BaseModel):
+    id: str
+    group: Literal["figures","judgments","scope","missing"]
+    title: str
+    detail: str
+    state: Literal["pending","handled","disclosed","context"]
+    target: Literal["fragments","advice","trial","periods"]
+    source: int | None = None
+    fragment: str = ""
+
+
+class ArchiveImpactView(BaseModel):
+    revision: int
+    from_month: str
+    to_month: str
+    items: list[ArchiveImpactItem]
 
 
 class AdviceReview(BaseModel):
@@ -828,28 +848,31 @@ def review_router(
                 return source
         return None
 
+    def read_advice(db,key):
+        if not db.execute("SELECT 1 FROM reviews WHERE id=?", (key,)).fetchone():
+            raise HTTPException(404, "核对草稿不存在")
+        revision, _ = state(db, key)
+        items = db.execute("SELECT source,record FROM review_advice WHERE draft=?", (key,))
+        records = {r["source"]: json.loads(r["record"]) for r in items}
+        evidence, basis = judgment_evidence(db, key)
+        judgments = {}
+        undo = redo = None
+        if evidence:
+            for row in db.execute("SELECT source,record FROM archive_judgments WHERE draft=? AND month=?",
+                                  (key, evidence.month)):
+                item = JudgmentRecord.model_validate_json(row["record"])
+                item.stale = item.basis != judgment_basis(basis, records.get(row["source"], {}))
+                judgments[row["source"]] = item
+            undo = judgment_step_source(step_for(db,key,evidence.month,True),basis,records)
+            redo = judgment_step_source(step_for(db,key,evidence.month,False),basis,records)
+        return AdviceReview(revision=revision, records=records, judgments=judgments, evidence=evidence,
+                            undo_source=undo, redo_source=redo)
+
     @router.get("/{key}/advice")
     def get_advice(key: str) -> AdviceReview:
         with closing(connect()) as db:
             db.execute("BEGIN")
-            if not db.execute("SELECT 1 FROM reviews WHERE id=?", (key,)).fetchone():
-                raise HTTPException(404, "核对草稿不存在")
-            revision, _ = state(db, key)
-            items = db.execute("SELECT source,record FROM review_advice WHERE draft=?", (key,))
-            records = {r["source"]: json.loads(r["record"]) for r in items}
-            evidence, basis = judgment_evidence(db, key)
-            judgments = {}
-            undo = redo = None
-            if evidence:
-                for row in db.execute("SELECT source,record FROM archive_judgments WHERE draft=? AND month=?",
-                                      (key, evidence.month)):
-                    item = JudgmentRecord.model_validate_json(row["record"])
-                    item.stale = item.basis != judgment_basis(basis, records.get(row["source"], {}))
-                    judgments[row["source"]] = item
-                undo = judgment_step_source(step_for(db,key,evidence.month,True),basis,records)
-                redo = judgment_step_source(step_for(db,key,evidence.month,False),basis,records)
-            return AdviceReview(revision=revision, records=records, judgments=judgments, evidence=evidence,
-                                undo_source=undo, redo_source=redo)
+            return read_advice(db,key)
 
     @router.put("/{key}/advice/{index}/judgment")
     def save_judgment(key: str, index: int, edit: JudgmentEdit) -> AdviceReview:
@@ -1439,6 +1462,84 @@ def review_router(
             kept[index] = {"raster":raster,"label":label}
         return kept
 
+    @router.get("/{key}/archive-impact")
+    def archive_impact(key: str) -> ArchiveImpactView:
+        """Two views consume this read-only projection of the same saved evidence and decisions."""
+        with closing(connect()) as db:
+            db.execute("BEGIN")
+            blocks=fragment_blocks(db,key)
+            archive=archived_basis(db,key)
+            if not archive:
+                raise HTTPException(404,"仅归档续做草稿可查看两期变化")
+            revision,_,inputs=trial_context(db,key)
+            from_month,to_month=archive["month"],archive["next_month"]
+            entries=[]
+            def add(id,group,title,detail,state,target,source=None,fragment=""):
+                entries.append(ArchiveImpactItem(id=id,group=group,title=title,detail=detail,
+                                                state=state,target=target,source=source,fragment=fragment))
+            raw_row=db.execute("SELECT payload,inputs FROM review_trials WHERE draft=?",(key,)).fetchone()
+            saved=json.loads(raw_row["payload"]) if raw_row else {}
+            fresh=bool(raw_row and json.loads(raw_row["inputs"])==inputs)
+            periods={p["month"]:p for p in saved.get("periods",[]) if fresh}
+            current=periods.get(to_month,{}).get("orders") or {}
+            old=periods.get(from_month,{}).get("orders") or {}
+            scope={r["month"]:r["scope"].strip() for r in db.execute("SELECT month,scope FROM period_scopes WHERE draft=?",(key,))}
+            comparable=(scope.get(from_month,"")==scope.get(to_month,""))
+            if current.get("denominator") and old.get("denominator") and comparable:
+                diff=current["numerator"]-old["numerator"]
+                add("trial-counts","figures","两期可核实的投诉订单变化",
+                    f'{old["numerator"]:,} / {old["denominator"]:,} → {current["numerator"]:,} / {current["denominator"]:,}，投诉订单变化 {diff:+,} 单',
+                    "context","trial")
+            if not current.get("denominator"):
+                add("order-trial","scope","本期订单证据待确认","请核对范围、实际列和附件，再试算确认；不引用过期数字。","pending","trial")
+            elif saved.get("decision")!="orders":
+                add("order-trial","scope","订单去重口径待确认","可看试算，但尚未确认用于本期正式订单数。","pending","trial")
+            if not comparable:
+                add("order-boundary","scope","两期登记范围不同","保留各期实际结果，不计算不可比较的环比。","disclosed","periods")
+            facts=archive_facts(db,key,archive)
+            before,now=facts.get(from_month),facts.get(to_month)
+            if now:
+                if now.response.status=="recorded" and before and before.response.status=="recorded":
+                    if before.response.value!=now.response.value:
+                        add("response-threshold","scope","首次响应时限变化",
+                            f"{from_month} 原件/期间记录 {before.response.value} 分钟 → {to_month} 期间表 {now.response.value} 分钟；两期分别留存。",
+                            "context","periods")
+                elif now.response.status!="recorded":
+                    add("response-threshold","scope","本期首次响应时限待核对",
+                        "来源缺失或冲突。保留需核对状态，不用上期时限替代。","pending","periods")
+                if now.callback.status!="recorded":
+                    add("callback","missing","本期回访满意度缺少可核实依据",
+                        "不填 0、不沿用上期；需要补对应期间回访依据，成品要如实披露。","disclosed","periods")
+            plan_row=db.execute("SELECT plan FROM review_fragments WHERE draft=?",(key,)).fetchone()
+            plan=json.loads(plan_row["plan"]) if plan_row else {}
+            for f in candidates(blocks):
+                d=plan.get("decisions",{}).get(f.id,{})
+                # Only typed references/period tokens, not IDs, unclassified text, or every number.
+                if f.kind not in {"period","metric"} and not d.get("confirmed"):
+                    continue
+                kind=d.get("kind",f.kind)
+                if kind not in {"period","metric","fixed"}:
+                    continue
+                confirmed=bool(d.get("confirmed"))
+                checked=confirmed and (kind=="fixed" or (plan.get("next_month")==to_month and fresh))
+                detail=("已确认片段的核对口径，只有正式选中的绑定才更新本期" if checked and kind!="fixed"
+                        else "已明确按原话保留，不自动替换"
+                        if checked else "以原文位置核对是本期引用还是保留的历史或人工文字，不能按相同数字全文替换")
+                add("fragment:"+f.id,"figures",f"{blocks[f.block]['position']} · {f.original}",detail,
+                    "handled" if checked else "pending","fragments",f.block,f.id)
+            advice=read_advice(db,key)
+            for index,record in advice.records.items():
+                if record.action!="retain" or record.month!=from_month:
+                    continue
+                judgment=advice.judgments.get(index)
+                checked=bool(judgment and not judgment.stale)
+                detail= (f"本期人工决定：{judgment.note}" if checked
+                          else "依据已变化，重核原话与本期事实；旧人工正文不被改写。"
+                          if judgment else "对照原话和本期证据，确认是否保留、修改或采纳建议。")
+                add(f"judgment:{index}","judgments",blocks[index]["position"]+" · 本期经营判断",
+                    detail,"handled" if checked else "pending","advice",index)
+            return ArchiveImpactView(revision=revision,from_month=from_month,to_month=to_month,items=entries)
+
     def handoff_state(db, key):
         rev, cols, inputs = trial_context(db, key)
         row = db.execute("SELECT payload,inputs FROM review_trials WHERE draft=?", (key,)).fetchone()
@@ -1526,6 +1627,38 @@ def review_router(
             db.execute("BEGIN")
             return handoff_state(db, key)[0]
 
+    def archive_handoff_comparison(db,key,archive,req,stores,rows,fields):
+        if not archive or req.month!=archive["next_month"] or not (req.include_trend or stores):
+            return None,[]
+        previous=archive["month"]
+        scopes={r["month"]:r["scope"].strip() for r in db.execute("SELECT month,scope FROM period_scopes WHERE draft=?",(key,))}
+        if scopes.get(previous,"")!=scopes.get(req.month,""):
+            return None,[]
+        _,_,inputs=trial_context(db,key)
+        saved=db.execute("SELECT payload,inputs FROM review_trials WHERE draft=?",(key,)).fetchone()
+        if not saved or json.loads(saved["inputs"])!=inputs:
+            return None,[]
+        trial=json.loads(saved["payload"])
+        if trial["decision"]!="orders":
+            return None,[]
+        recovered={p["month"]:p["orders"] for p in trial["periods"] if p.get("orders") and p["orders"]["denominator"]}
+        prior=recovered.get(previous)
+        current=recovered.get(req.month)
+        if not prior or not current:
+            return None,[]
+        comparison={"prior_month":previous,"current_month":req.month,"base":prior["denominator"],"converted":prior["numerator"]}
+        if not stores:
+            return comparison,[]
+        prior_input=trial_fields_for(trial,previous)
+        old=db.execute("""SELECT m.name,m.original FROM period_materials p
+                         JOIN materials m ON m.draft=p.draft AND m.digest=p.digest
+                         WHERE p.draft=? AND p.month=? ORDER BY m.name,m.digest""",(key,previous))
+        try:
+            old_rows=seed_rows(((r["name"],r["original"]) for r in old),prior_input,req.model_copy(update={"month":previous}),stores)
+        except ValueError:
+            return comparison,[]
+        return comparison,comparable_store_complaints(old_rows,rows,prior_input,fields,prior,current)
+
     @router.post("/{key}/handoff")
     def create_handoff(key: str, req: HandoffRequest) -> HandoffCreated:
         if not profile_root or not build_profile:
@@ -1594,11 +1727,13 @@ def review_router(
             )
             try:
                 rows = seed_rows(((r["name"], r["original"]) for r in raw), fields, req, stores)
+                prior_trend,store_comparison=archive_handoff_comparison(db,key,archive,req,stores,rows,fields)
                 plan = profile_plan(req, fields, blocks, confirmed, name, fragment_decisions, stores,
                                     source_month=archive["month"] if archive else None,
                                     judgments=judgments if req.include_judgments else None,
                                     static_evidence=retained,
-                                    period_context=fact_lines(archive_facts(db,key,archive)))
+                                    period_context=fact_lines(archive_facts(db,key,archive)),prior_trend=prior_trend,
+                                    store_comparison=store_comparison)
                 parts = build_profile(plan, name)
                 heading_markers = static_heading_markers(plan["chapters"])
                 if heading_markers:
@@ -1612,6 +1747,8 @@ def review_router(
                 date_field="order_date",
                 row_filters=[{"field": "order_status", "op": "ne", "value": fields["cancelled"].strip()}],
             )
+            if req.include_trend and prior_trend:
+                parts["data"].update(handoff_anchor(parts["data"],plan["metrics"][0],prior_trend))
             created = False
             try:
                 target.mkdir(parents=True, exist_ok=False)

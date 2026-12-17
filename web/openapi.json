@@ -5293,6 +5293,46 @@
           }
         }
       }
+    },
+    "/api/report-reviews/{key}/archive-impact": {
+      "get": {
+        "summary": "Archive Impact",
+        "description": "Two views consume this read-only projection of the same saved evidence and decisions.",
+        "operationId": "archive_impact_api_report_reviews__key__archive_impact_get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArchiveImpactView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -12807,6 +12847,109 @@
           "revision"
         ],
         "title": "JudgmentSuggestionView"
+      },
+      "ArchiveImpactItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "group": {
+            "type": "string",
+            "enum": [
+              "figures",
+              "judgments",
+              "scope",
+              "missing"
+            ],
+            "title": "Group"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "handled",
+              "disclosed",
+              "context"
+            ],
+            "title": "State"
+          },
+          "target": {
+            "type": "string",
+            "enum": [
+              "fragments",
+              "advice",
+              "trial",
+              "periods"
+            ],
+            "title": "Target"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "fragment": {
+            "type": "string",
+            "title": "Fragment",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "group",
+          "title",
+          "detail",
+          "state",
+          "target"
+        ],
+        "title": "ArchiveImpactItem"
+      },
+      "ArchiveImpactView": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "from_month": {
+            "type": "string",
+            "title": "From Month"
+          },
+          "to_month": {
+            "type": "string",
+            "title": "To Month"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ArchiveImpactItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision",
+          "from_month",
+          "to_month",
+          "items"
+        ],
+        "title": "ArchiveImpactView"
       }
     }
   }

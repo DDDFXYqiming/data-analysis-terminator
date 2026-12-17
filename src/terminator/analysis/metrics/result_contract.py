@@ -61,6 +61,11 @@ def describe(module, params=None, result=None):
         rowsets["rows"] = {"parent": column("scalar",nullable=True,group=True),"key": column("scalar",nullable=True,group=True),
                           "numerator":number,"denominator":number,"pct":share,"basis":column("string"),"state":column("string")}
         scalars = {"allTotal":number,"selectedTotal":number,"groups":count,"listed":count}
+    elif module == "archive_rollforward_series":
+        rowsets["groupRows"] = {"group":column("string",group=True),"scopeType":column("string"),
+                              "base":column("integer",nullable=True),"converted":column("integer",nullable=True),
+                              "pct":share,"state":column("string")}
+        scalars["history_note"] = column("string")
     elif module == "object_conversion":
         rowsets["rows"] = {"group":column("scalar",nullable=True,group=True),"scopeType":column("string"),
                           "base":count,"converted":count,"only_conversion":count,"excluded":count,"pct":share,"state":column("string")}

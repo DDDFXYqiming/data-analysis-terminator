@@ -2,6 +2,7 @@ import { useEffect,useState } from "react";
 import { Alert,Button,Checkbox,Input,Select,Space,Spin } from "antd";
 import { humanError } from "../api";
 import type { components } from "../api-types.gen";
+import ReadingArchiveImpact, { type ArchiveImpactItem } from "./ReadingArchiveImpact";
 
 type Draft=components["schemas"]["ReportReview"];
 type Review=components["schemas"]["HandoffReview"];
@@ -9,7 +10,7 @@ type Created=components["schemas"]["HandoffCreated"];
 type Bindings=NonNullable<components["schemas"]["HandoffRequest"]["bindings"]>;
 const numeric=[{value:"valid",label:"本期有效订单数"},{value:"complaints",label:"本期投诉单数"},{value:"rate",label:"本期投诉率"}] as const;
 
-export default function ReadingHandoff({draft,close,open}:{draft:Draft;close:()=>void;open:(profile:string)=>void}) {
+export default function ReadingHandoff({draft,close,open,inspect,showChecks=false}:{draft:Draft;close:()=>void;open:(profile:string)=>void;inspect:(item:ArchiveImpactItem)=>void;showChecks?:boolean}) {
   const [review,setReview]=useState<Review>();
   const [title,setTitle]=useState(draft.name.replace(/\.[^.]+$/,""));
   const [month,setMonth]=useState("");
@@ -23,6 +24,7 @@ export default function ReadingHandoff({draft,close,open}:{draft:Draft;close:()=
   const [busy,setBusy]=useState(true);
   const [error,setError]=useState("");
   const [conflict,setConflict]=useState(false);
+  const [checking,setChecking]=useState(showChecks);
   const endpoint="/api/report-reviews/"+draft.id+"/handoff";
   async function refresh() {
     setBusy(true);setError("");
@@ -65,6 +67,16 @@ export default function ReadingHandoff({draft,close,open}:{draft:Draft;close:()=
           onClick={create}>创建独立方案并打开</Button>}
       {(conflict||(!review&&error))&&<Button onClick={refresh}>读取最新版本</Button>}
     </Space>
+    {draft.archive&&<div>
+      <Button onClick={()=>setChecking(value=>!value)}>{checking?"收起交付核对":"查看交付核对"}</Button>
+      {checking&&<ReadingArchiveImpact draft={draft.id} revision={review?.revision??draft.revision} delivery
+        open={item=>{
+          if(requiresStatic||stores||trend||judgments||Object.keys(bindings).length||title!==draft.name.replace(/\.[^.]+$/,"")){
+            if(!window.confirm("当前交接选择尚未提交，去核对后需要重新选择。继续？"))return;
+          }
+          inspect(item);
+        }}/>}
+    </div>}
     <p>创建独立的本地方案，不会改写原报告或其他方案。正式指标来自确认过的本地明细和统计口径。</p>
     {error&&<Alert showIcon type="error" title={error}/>}
     <Spin spinning={busy}>
