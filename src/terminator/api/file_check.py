@@ -89,7 +89,7 @@ def diagnose(
                 "kind": "header_only",
                 "severity": "blocking",
                 "message": "文件只有表头，没有数据行",
-                "fix": "补上数据行再导入；如果要先建档案，可以只选字段、稍后再导入",
+                "fix": "补上数据行再导入；如果要先建方案，可以只选字段、稍后再导入",
             }
         )
 

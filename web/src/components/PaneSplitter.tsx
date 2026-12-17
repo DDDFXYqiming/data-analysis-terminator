@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { COLLAPSED_WIDTH, maxWidthFor } from "../usePaneWidth";
-
 type Props = {
   /** 当前实际宽度。 */
   width: number;
@@ -14,6 +12,8 @@ type Props = {
   /** 取消时回到这个宽度。 */
   onCancel: () => void;
   minWidth: number;
+  maxWidth: number;
+  defaultWidth: number;
 };
 
 export default function PaneSplitter({
@@ -23,9 +23,11 @@ export default function PaneSplitter({
   onPreview,
   onCancel,
   minWidth,
+  maxWidth,
+  defaultWidth,
 }: Props) {
   /** 拖动状态。用 ref 而不是 state —— move 每帧都触发，state 会重渲染整棵树。 */
-  const drag = useRef<{ startX: number; startW: number; last: number; collapsing: boolean } | null>(
+  const drag = useRef<{ pointerId: number; startX: number; startW: number; last: number; collapsing: boolean } | null>(
     null,
   );
   /** 仅用于「收起提示」的视觉反馈，低频，用 state 没关系。 */
@@ -87,7 +89,7 @@ export default function PaneSplitter({
   );
 
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || drag.current) return;
     event.preventDefault();
 
     try {
@@ -95,7 +97,7 @@ export default function PaneSplitter({
     } catch {
       /* 拿不到捕获就靠冒泡到 window 的 pointermove 兜底（见下面的 useEffect） */
     }
-    drag.current = { startX: event.clientX, startW: width, last: width, collapsing: false };
+    drag.current = { pointerId: event.pointerId, startX: event.clientX, startW: width, last: width, collapsing: false };
     setDragging(true);
   };
 
@@ -134,8 +136,9 @@ export default function PaneSplitter({
   }, []);
 
   const scheduleMove = useCallback(
-    (clientX: number) => {
-      pendingX.current = clientX;
+    (event: Pick<PointerEvent, "clientX" | "pointerId">) => {
+      if (drag.current?.pointerId !== event.pointerId) return;
+      pendingX.current = event.clientX;
       // 这一帧已经排过了：只更新坐标，不排第二个回调
       if (rafId.current !== null) return;
       rafId.current = window.requestAnimationFrame(flushPending);
@@ -153,9 +156,12 @@ export default function PaneSplitter({
     [],
   );
 
-  const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => scheduleMove(event.clientX);
-  const onPointerUp = () => finish(false);
-  const onPointerCancel = () => finish(true);
+  const onPointerUp = useCallback((event: Pick<PointerEvent, "pointerId">) => {
+    if (drag.current?.pointerId === event.pointerId) finish(false);
+  }, [finish]);
+  const onPointerCancel = useCallback((event: Pick<PointerEvent, "pointerId">) => {
+    if (drag.current?.pointerId === event.pointerId) finish(true);
+  }, [finish]);
 
   /**
    * 拖动期间把 move/up 挂到 window 上。
@@ -167,18 +173,16 @@ export default function PaneSplitter({
   useEffect(() => {
     // 和元素上的 `onPointerMove` 走同一个 `scheduleMove` —— 一条路径按帧合并，
     // 另一条直接改，两条路径就会时不时跳过合并。
-    const onMove = (e: PointerEvent) => scheduleMove(e.clientX);
-    const onUp = () => finish(false);
-    const onCancel = () => finish(true);
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onCancel);
+    if (!dragging) return;
+    window.addEventListener("pointermove", scheduleMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerCancel);
     return () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onCancel);
+      window.removeEventListener("pointermove", scheduleMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerCancel);
     };
-  }, [scheduleMove, finish]);
+  }, [dragging, scheduleMove, onPointerUp, onPointerCancel]);
 
   /*
    * 键盘可达。`role="separator"` + `aria-valuenow` 让读屏能报出当前宽度；
@@ -200,7 +204,7 @@ export default function PaneSplitter({
       onCommit(minWidth);
     } else if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
-      onCommit(maxWidthFor(window.innerWidth)); // 双击语义：放到最大
+      onCommit(maxWidth);
     }
   };
 
@@ -232,24 +236,19 @@ export default function PaneSplitter({
       className={`pane-splitter${collapsing ? " will-collapse" : ""}${dragging ? " is-dragging" : ""}`}
       role="separator"
       aria-orientation="vertical"
-      aria-label="调整右栏宽度（双击放到最大）"
+      aria-label="调整右栏宽度（双击复位）"
       aria-valuenow={Math.round(width)}
       aria-valuemin={minWidth}
-      aria-valuemax={Math.round(maxWidthFor(typeof window === "undefined" ? 1182 : window.innerWidth))}
+      aria-valuemax={Math.round(maxWidth)}
       tabIndex={0}
       onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
+      onPointerMove={scheduleMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerCancel}
       onKeyDown={onKeyDown}
-      onDoubleClick={() => onCommit(360)}
+      onDoubleClick={() => onCommit(defaultWidth)}
       title={collapsing ? "松手收起右栏" : "拖动调整宽度，双击复位"}
     >
     </div>
   );
-}
-
-/** 收起态的窄条 —— 拖动它不该触发任何东西，只是占位。 */
-export function CollapsedRailSpacer() {
-  return <div className="pane-splitter-spacer" style={{ width: COLLAPSED_WIDTH }} aria-hidden="true" />;
 }

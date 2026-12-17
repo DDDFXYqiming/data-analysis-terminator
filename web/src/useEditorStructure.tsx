@@ -7,7 +7,7 @@ import type { ChatTrace } from "./chat/telemetry";
 import { confirmAction } from "./operations";
 import { useDraftOps } from "./useDraftOps";
 import { message, Modal } from "antd";
-import { fetchPreview, fetchProfile, humanError, previewMetric, saveGroupField, saveProfile } from "./api";
+import { fetchProfile, humanError, previewMetric, saveGroupField, saveProfile } from "./api";
 import { chartAvailability, chartShapePatch, chartShapes, chartToTablePatch, tableToChartPatch, type ChartShape } from "./chartCapabilities";
 import type { Block, BlockData, Chapter, MetricPreviewResult, ReportPreview, Section } from "./types";
 import { blockId, patchBlock } from "./selection";
@@ -33,7 +33,7 @@ function fillBlock(block: Block, data: BlockData): Block {
 
 /** 草稿相等判断。都是 JSON 可序列化的普通对象，深比一份就够。 */
 function sameDraft(a: unknown, b: unknown): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+  return a === b || JSON.stringify(a) === JSON.stringify(b);
 }
 
 export function locateOf(
@@ -74,8 +74,8 @@ export function useEditorStructure(
   chatBusy: boolean,
   conversation: string,
 ) {
-  const { profile, currentProfile, preview, setPreview, loading, metricDefs, applyProfileMetrics, clearMetrics, mockPreview,
-    refreshRealPreview, rememberRealPreview, invalidateRealPreview } = source;
+  const { profile, currentProfile, preview, setPreview, loading, metricDefs, applyProfileMetrics, clearMetrics,
+    refreshRealPreview, refreshSavedStructure } = source;
   const { activeSection, selected, dispatch, selectBlock } = selection;
   const { running, resetRunState } = run;
   const [saving, setSaving] = useState(false);
@@ -100,15 +100,7 @@ export function useEditorStructure(
 
   const snapshotRef = useRef<DraftSnapshot>({ blocks: {}, structure: {} });
   snapshotRef.current = { blocks: localBlocks, structure: localStructure };
-  const snapshot = useCallback((): DraftSnapshot => {
-    // 深拷一份，否则栈里存的会是同一个对象引用，撤销时「改回旧值」等于没改
-    const original = snapshotRef.current;
-    const copy = JSON.parse(JSON.stringify(original)) as DraftSnapshot;
-    for (const [id, blocks] of Object.entries(copy.blocks)) {
-      copy.blocks[id] = blocks.map((block, i) => patchBlock(original.blocks[id][i], block));
-    }
-    return copy;
-  }, []);
+  const snapshot = useCallback(() => snapshotRef.current, []);
 
   const draftIdRef = useRef<string>(`draft-${Date.now().toString(36)}`);
   const baseRevisionRef = useRef<string>("");
@@ -175,13 +167,15 @@ export function useEditorStructure(
   };
 
   const cancelTrialRef = useRef<(() => void) | null>(null);
-  const resetEditor = () => {
+  const resetEditor = (abandon = false) => {
     cancelTrialRef.current?.();
     setLocalStructure({});
     setLocalBlocks({});
     setBlockLoading({});
     setGroupDraft(null);
     draftOps.reset();
+    if (abandon) draftOps.restoreReceipts(draftOps.receipts.map(r =>
+      r.status === "已应用" ? { ...r, status: "已撤销" } : r));
   };
 
   /**
@@ -1299,7 +1293,7 @@ export function useEditorStructure(
     setLocalBlocks((prev) => {
       const next = { ...prev };
       for (const [sid, blocks] of Object.entries(submitted.blocks)) {
-        if (next[sid] && sameDraft(shape(next[sid]), shape(blocks))) delete next[sid];
+        if (next[sid] === blocks || (next[sid] && sameDraft(shape(next[sid]), shape(blocks)))) delete next[sid];
       }
       return Object.keys(next).length === Object.keys(prev).length ? prev : next;
     });
@@ -1309,7 +1303,7 @@ export function useEditorStructure(
   };
 
   // 原始配置保留扩展字段。只提交实际编辑过的配置分段。
-  const handleSave = async (review = false): Promise<boolean> => {
+  const handleSave = async (review = false, expectedRevision?: string): Promise<boolean> => {
     if (!profile || !dirty || loading || refreshing || saving || chatBusy || draftOps.getPending().length) return false;
     const draftId = draftIdRef.current;
     const isCurrent = () => draftIdRef.current === draftId && profile === currentProfile.current;
@@ -1326,6 +1320,7 @@ export function useEditorStructure(
     let savedWith: { operationId?: string; saveRequestId?: string } | undefined;
     try {
       const full = await fetchProfile(profile);
+      if (expectedRevision && expectedRevision !== full.revision) throw new Error("正式版本已变化，重新打开核对");
       if (!isCurrent()) return false;
       const parts = full.parts as Record<string, any>;
       const changes: Record<string, unknown> = {};
@@ -1446,17 +1441,15 @@ export function useEditorStructure(
         savedWith = { operationId };
       } else {
         let saveRequestId = "";
-        await saveProfile(profile, changes, id => { saveRequestId = id || ""; });
+        await saveProfile(profile, changes, id => { saveRequestId = id || ""; }, expectedRevision);
         savedWith = { saveRequestId };
       }
       written = true;
       if (!isCurrent()) return false;
-      invalidateRealPreview();
-      const fresh = await fetchPreview(profile, false, false, mockPreview);
+      const fresh = await refreshSavedStructure();
       if (!isCurrent()) return false;
-      setPreview(fresh);
-      rememberRealPreview(fresh);
       commitWritten(submitted, savedWith);
+      if (!fresh) return true;
       message.success(`已保存「${fresh.title || profile}」的正文`);
       const sections = fresh.chapters.flatMap((c) => c.sections);
       if (!sections.some((s) => s.id === activeSection)) {
@@ -1519,12 +1512,10 @@ export function useEditorStructure(
       setLocalBlocks({});
       clearMetrics();
       message.success("共享指标分组已保存");
-      invalidateRealPreview();
-      const [full, fresh] = await Promise.all([fetchProfile(profile), fetchPreview(profile, false, false, mockPreview)]);
+      const [full, fresh] = await Promise.all([fetchProfile(profile), refreshSavedStructure()]);
       if (profile !== currentProfile.current) return;
       applyProfileMetrics(full);
-      setPreview(fresh);
-      rememberRealPreview(fresh);
+      if (!fresh) return;
       if (!fresh.chapters.some((chapter) => chapter.sections.some((section) => section.id === activeSection))) {
         dispatch({ type: "profile", first: fresh.chapters.flatMap((c) => c.sections)[0]?.id ?? "" });
       }
@@ -1581,7 +1572,7 @@ export function useEditorStructure(
       const list: any[] = Array.isArray(rawMetrics) ? rawMetrics : [];
       const def = list.find((m) => String(m.id) === metricName);
       if (!def || !def.module) {
-        message.warning(!def ? `档案里找不到指标 ${metricName}` : `指标 ${metricName} 未配置模块`);
+        message.warning(!def ? `方案里找不到指标 ${metricName}` : `指标 ${metricName} 未配置模块`);
         return;
       }
       const draftField = groupDraft?.key === groupKey && source.groupFields.includes(groupDraft.value)
@@ -1668,7 +1659,7 @@ export function useEditorStructure(
   const handleRefreshPreview = async (force = false): Promise<boolean> => {
     if (!profile || profile !== currentProfile.current || loading || saving || refreshing || regrouping || trialBusy) return false;
     setTrialRef(null);
-    setRefreshing(true);
+    if (force) setRefreshing(true);
     try {
       let fresh: ReportPreview;
       if (force) {
@@ -1676,10 +1667,9 @@ export function useEditorStructure(
         if (!result.ok || !result.preview) return false;
         fresh = result.preview;
       } else {
-        invalidateRealPreview();
-        fresh = await fetchPreview(profile, false, false, mockPreview);
-        setPreview(fresh);
-        rememberRealPreview(fresh);
+        const layout = await refreshSavedStructure();
+        if (!layout) return false;
+        fresh = layout;
       }
       if (profile !== currentProfile.current) return false;
       if (force && fresh.mock === false) {
@@ -1708,7 +1698,7 @@ export function useEditorStructure(
       message.error(`报告配置读取失败：${e.message}`);
       return false;
     } finally {
-      setRefreshing(false);
+      if (force) setRefreshing(false);
     }
   };
 
@@ -1757,7 +1747,20 @@ export function useEditorStructure(
     })),
   );
 
-  return { chapters, flatSections, activeSec, blocksOf, currentBlock, dirty, saving, refreshing, trialBusy,
+  const bodyDraft = useMemo(() => dirty ? {
+    blocks: localBlocks, structure: localStructure,
+    receipts: draftOps.receipts.filter(r => r.source === "ai" && r.status === "已应用"),
+  } : undefined, [dirty, localBlocks, localStructure, draftOps.receipts]);
+  const recoverBody = (value: NonNullable<typeof bodyDraft>) => {
+    const originals = previewRef.current?.chapters.flatMap(ch => ch.sections).flatMap(section => section.blocks) ?? [];
+    const blocks = Object.fromEntries(Object.entries(value.blocks).map(([id, items]) => [id, items.map(item => {
+      const source = originals.find(b => b.metric && b.metric === item.metric);
+      return source ? { ...item, data: source.data, sample: source.sample } : item;
+    })]));
+    restore({ ...value, blocks });
+    draftOps.restoreReceipts(value.receipts);
+  };
+  return { bodyDraft, recoverBody, chapters, flatSections, activeSec, blocksOf, currentBlock, dirty, saving, refreshing, trialBusy,
     changeCount: draftOps.changeCount,
     regrouping, groupDraft, setGroupDraft, groupMetric, groupKey, groupDisabled, blockLoading, resetEditor,
     addChapter, addSection, addBlock, renameNode, deleteChapter, deleteSection, deleteBlock, duplicateBlock, updateBlock,

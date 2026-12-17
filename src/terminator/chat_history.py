@@ -56,7 +56,7 @@ def append_user(conversation_id: str, text: str, **meta) -> None:
 
 def append_assistant(conversation_id: str, content: str, **meta) -> None:
     row = {"role": "assistant", "content": content}
-    for key in ("model", "modelFallback", "requestedModel", "restarted", "trialReceipt", "scope", "turn", "thinkingLevel", "supplements", "steps", "notices"):
+    for key in ("model", "modelFallback", "requestedModel", "restarted", "trialReceipt", "scope", "turn", "thinkingLevel", "supplements", "steps", "notices", "restoredTurns"):
         if meta.get(key) is not None:
             row[key] = meta[key]
     append_row(conversation_id, row)
@@ -84,6 +84,10 @@ def _final_notices(value: object) -> list[dict]:
     return result
 
 
+def _restored_count(value: object) -> int | None:
+    return value if type(value) is int and 1 <= value <= 32 else None
+
+
 def record_reply(conversation_id: str, response: dict, *, scope: str, turn: str, trial_receipt: dict | None) -> None:
     append_assistant(
         conversation_id, str(response.get("content") or ""),
@@ -91,6 +95,7 @@ def record_reply(conversation_id: str, response: dict, *, scope: str, turn: str,
         model=response.get("model"), thinkingLevel=response.get("thinking_level"),
         modelFallback=response.get("model_fallback"), requestedModel=response.get("requested_model"),
         restarted=response.get("restarted"), notices=_final_notices(response.get("notices")),
+        restoredTurns=_restored_count(response.get("restoredTurns")),
         supplements=response.get("supplements"), steps=response.get("toolSteps"),
     )
 
@@ -114,6 +119,14 @@ def read_history(conversation_id: str) -> list[dict]:
                 rows.append(row)
     return rows
 
+def _bounded_message(text: str, limit: int = 12_000) -> str:
+    if len(text) <= limit:
+        return text
+    cut = "\n［这条较长，冷恢复省略了中间内容］\n"
+    half = (limit - len(cut)) // 2
+    return text[:half] + cut + text[-(limit - len(cut) - half):]
+
+
 def completed_turns(conversation_id: str, scope: str) -> list[dict]:
     rows = read_history(conversation_id)
     users = {row["turn"]: row for row in rows if row.get("role") == "user"
@@ -123,15 +136,25 @@ def completed_turns(conversation_id: str, scope: str) -> list[dict]:
     for row in reversed(rows):
         if row.get("role") != "assistant" or row.get("scope") != scope:
             continue
+        receipt = row.get("trialReceipt")
+        if isinstance(receipt, dict) and receipt.get("status") == "attached":
+            # Older rows may have saved the receipt but not the user-side sensitive flag.
+            continue
         user = users.get(row.get("turn"))
         if not user or not user.get("text") or not row.get("content"):
             continue
         text = user["text"]
-        follow = [item for item in row.get("supplements", []) if isinstance(item, str)]
+        if not isinstance(text, str) or not isinstance(row["content"], str):
+            continue
+        raw_follow = row.get("supplements")
+        follow = [item for item in raw_follow if isinstance(item, str)] if isinstance(raw_follow, list) else []
         if follow:
             text = "\n".join([text, *follow])
-        remaining -= len(text) + len(row["content"])
+        # One huge paste or answer must not wipe every earlier completed turn.
+        text = _bounded_message(text)
+        answer = _bounded_message(row["content"])
+        remaining -= len(text) + len(answer)
         if remaining < 0 or len(result) >= 32:
             break
-        result.append({"user": text, "assistant": row["content"]})
+        result.append({"user": text, "assistant": answer})
     return result[::-1]

@@ -1,7 +1,7 @@
 import { chartFields, chartRows, chartRowsKey, isRow, type Row } from "./chartData.ts";
 import type { Block } from "./types";
 
-export type ChartShape = "line" | "bar" | "barh" | "pie" | "donut" | "area" | "stack" | "stack_pct" | "scatter" | "funnel" | "waterfall" | "heat" | "line_anomaly";
+export type ChartShape = "line" | "bar" | "barh" | "pie" | "donut" | "area" | "stack" | "stack_pct" | "scatter" | "funnel" | "waterfall" | "treemap" | "sunburst" | "combo" | "pareto" | "histogram" | "boxplot" | "calendar" | "cohort" | "bullet" | "heat" | "line_anomaly";
 
 export const chartShapes: { value: ChartShape; label: string }[] = [
   { value: "bar", label: "柱状" },
@@ -15,6 +15,15 @@ export const chartShapes: { value: ChartShape; label: string }[] = [
   { value: "scatter", label: "散点图" },
   { value: "funnel", label: "步骤漏斗" },
   { value: "waterfall", label: "瀑布图" },
+  { value: "treemap", label: "矩形树图" },
+  { value: "sunburst", label: "旭日图" },
+  { value: "combo", label: "柱线组合" },
+  { value: "pareto", label: "累计贡献图" },
+  { value: "histogram", label: "直方图" },
+  { value: "boxplot", label: "箱线图" },
+  { value: "calendar", label: "日历热力图" },
+  { value: "cohort", label: "留存矩阵" },
+  { value: "bullet", label: "实绩目标子弹图" },
   { value: "heat", label: "热力" },
   { value: "line_anomaly", label: "异常折线" },
 ];
@@ -54,6 +63,7 @@ export function chartAvailability(block: Block): ShapeAvailability {
   const fields = chartFields(rows, [String(cfg.label ?? ""), ...[].concat(cfg.value ?? []).map(String)]);
   const label = String(cfg.label ?? "").trim();
   const values = [].concat(cfg.value ?? []).map((value: unknown) => String(value ?? "").trim()).filter(Boolean);
+  const calendar = rows.length > 0 || Boolean(cfg.cal_from && cfg.cal_to);
   const hasLabel = rows.length > 0 && (label ? fields.some((field) => field.key === label && !field.numeric) : fields.some((field) => !field.numeric));
   const hasValue = rows.length > 0 && (values.length
     ? values.some((value) => fields.some((field) => field.key === value && field.numeric))
@@ -81,6 +91,15 @@ export function chartAvailability(block: Block): ShapeAvailability {
       reason: fields.filter(f => f.numeric).length >= 2 ? "" : "需要两列同一行的数值" },
     funnel: { enabled: rows.length > 0, reason: rows.length ? "" : "需要已排序的步骤行" },
     waterfall: { enabled: rows.length > 0, reason: rows.length ? "" : "需要变化明细行" },
+    treemap: { enabled: rows.length > 0, reason: rows.length ? "" : "需要层级行" },
+    sunburst: { enabled: rows.length > 0, reason: rows.length ? "" : "需要层级行" },
+    combo: { enabled: rows.length > 0, reason: rows.length ? "" : "需要可绑定的数据行" },
+    pareto: { enabled: basic, reason: basic ? "" : basicReason },
+    histogram: { enabled: rows.length > 0, reason: rows.length ? "" : "需要原始数值或区间桶" },
+    boxplot: { enabled: rows.length > 0, reason: rows.length ? "" : "需要按组返回五数" },
+    calendar: { enabled: calendar, reason: calendar ? "" : "需要来源日期或明确的日历范围" },
+    cohort: { enabled: rows.length > 0, reason: rows.length ? "" : "需要入组月份与月龄数据" },
+    bullet: { enabled: rows.length > 0, reason: rows.length ? "" : "需要实绩和目标数据" },
     heat: { enabled: heat, reason: heat ? "" : "需要两个维度和一个数值字段" },
     line_anomaly: { enabled: anomaly, reason: anomaly ? "" : "需要分类、数值和异常标记数据" },
   };

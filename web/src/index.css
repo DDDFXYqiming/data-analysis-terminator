@@ -134,13 +134,15 @@ textarea,
   z-index: 20;
 }
 
-.report-status {
+.report-status, .operation-recovery {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
   padding: 4px 20px;
+  text-align: right;
+  overflow-wrap: anywhere;
   color: var(--ink-secondary);
   background: var(--surface-sunken);
   font-size: 13px;
@@ -929,8 +931,39 @@ textarea,
   font-weight: 400;
 }
 
+.block-tag .type-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .block-tools {
+  display: inline-flex;
+  gap: 1px;
+  flex-shrink: 0;
   margin-left: auto;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s var(--ease);
+}
+
+.block-card:is(:hover, .selected, :focus-within) > .block-tag > .block-tools {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.block-tools .ant-btn {
+  width: 24px;
+  min-width: 24px;
+  padding-inline: 0;
+}
+
+@media (hover: none) {
+  .block-tools { opacity: 1; pointer-events: auto; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .block-tools { transition: none; }
 }
 
 .block-sample {
@@ -4135,24 +4168,6 @@ textarea,
   justify-content: center;
 }
 
-.empty-rail-help {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  padding: 4px 0 2px;
-}
-
-.empty-rail-help .hint-icon {
-  margin-left: 0;
-  font-size: 11px;
-  opacity: 0.45;
-}
-
-.empty-rail-help .hint-icon:hover,
-.empty-rail-help .hint-icon:focus {
-  opacity: 1;
-}
-
 /*
  * 弹窗 960px：HTML 产物是按 A4 宽度排版的，窄了会一直横向滚动，
  * 看到的效果和真实报告差太远 —— 那这个预览就失去意义了。
@@ -5979,25 +5994,17 @@ textarea,
 .operation-impact small {
   color: var(--ink-muted, #667085);
 }
-.operation-recovery, .operation-proposal {
+.operation-proposal {
   padding: 9px 12px;
   background: var(--bg-soft, #f2f5fc);
   color: var(--ink, #202b44);
   font-size: 13px;
   line-height: 1.6;
-}
-.operation-proposal {
   border-radius: 9px;
   margin-bottom: 8px;
 }
 .operation-proposal button {
   margin: 6px 7px 0 0;
-}
-.operation-recovery {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
 }
 
 .chat-queue {

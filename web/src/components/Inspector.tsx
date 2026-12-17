@@ -1,5 +1,8 @@
 import React, { useState } from "react";
 import { RightPanel } from "./RightPanel";
+import { DistributionConfig } from "./DistributionConfig";
+import { StateGridConfig } from "./StateGridConfig";
+import { BulletConfig } from "./BulletConfig";
 import {
   DeleteOutlined,
   DownOutlined,
@@ -17,6 +20,9 @@ import { chartCell, chartFields, chartRowOptions, chartRows, chartRowsKey } from
 import { metricOptions, fieldAliasMap, type MetricLike } from "../metricLabels";
 import { tableData } from "../tableData";
 import { fixedBarRange } from "../tableDataBars";
+import { DetailFields } from "./TableDetails";
+import { HeaderEditor } from "./TableHeaders";
+import { TableViewEditor } from "./TableViewEditor";
 import { TableCellMarkEditor } from "./TableCellMarkEditor";
 import { TableSparkEditor } from "./TableSparkEditor";
 import { sparkColumn, type Sparkline } from "../tableSparklines";
@@ -137,7 +143,7 @@ export default function Inspector({
   block,
   metrics,
   fieldDefs,
-  onUpdate,
+  onUpdate: patchBlock,
   onDelete,
   onClose,
   onPreviewMetric,
@@ -206,6 +212,15 @@ export default function Inspector({
   const table = isTable ? tableData(block) : null;
   const rowsKey = isKpi ? kpiRowsKey(block.data, cfg.rows) : table?.rowsKey ?? chartRowsKey(block.data, cfg.rows);
   const rowOptions = table?.rowOptions ?? (isChart || isKpi ? chartRowOptions(block.data) : []);
+  const onUpdate = (patch: Record<string, unknown>) => {
+    if (isTable && block.data?.pivotSeries && Array.isArray(patch.columns) && !("rows" in patch)) {
+      const originals = cfg.pivot_known_columns && typeof cfg.pivot_known_columns === "object"
+        ? cfg.pivot_known_columns as Record<string, unknown> : {};
+      const previous = originals[rowsKey];
+      const keys = new Set([...(Array.isArray(previous) ? previous : []), ...(table?.fields ?? [])]);
+      patchBlock({...patch, pivot_known_columns: {...originals, [rowsKey]:patch.columns.length ? [...keys] : []} });
+    } else patchBlock(patch);
+  };
   const rows = isChart || isKpi ? chartRows(block.data, rowsKey) : [];
   const kpiFields = chartFields(rows, [cfg.period, cfg.value, cfg.group_field].filter(Boolean));
   const kpiScope = (row: typeof rows[number]) => !cfg.group_field ||
@@ -230,6 +245,12 @@ export default function Inspector({
   const paired = shareShape === "scatter";
   const isFunnel = shareShape === "funnel";
   const isWaterfall = shareShape === "waterfall";
+  const hierarchical = shareShape === "treemap" || shareShape === "sunburst";
+  const cumulative = shareShape === "pareto";
+  const mixed = shareShape === "combo" || cumulative;
+  const distribution = shareShape === "histogram" || shareShape === "boxplot";
+  const grid = shareShape === "calendar" || shareShape === "cohort";
+  const bullet = shareShape === "bullet";
   const seqDefaults = isFunnel ? ["step","count","step_index"] : ["group","delta",""];
   const seqTotals = isWaterfall && isRow(block.data) ? Object.entries(block.data)
     .filter(([k,v]) => !k.startsWith("_") && chartNumber(v) !== null).map(([value]) => ({ value, label: value })) : [];
@@ -292,6 +313,13 @@ export default function Inspector({
   const options = (keys: string[]) => keys.map((value) => ({ value, label: value }));
   const changeTableRows = (key: string) => {
     if (!table || !key.trim() || key === rowsKey) return;
+    if (block.data?.pivotSeries) {
+      const stored = cfg.pivot_view_columns && typeof cfg.pivot_view_columns === "object"
+        ? cfg.pivot_view_columns as Record<string, unknown> : {};
+      onUpdate({ rows: key, columns: Array.isArray(stored[key]) ? stored[key] : [],
+        pivot_view_columns: {...stored, [rowsKey]: Array.isArray(cfg.columns) ? cfg.columns : []} });
+      return;
+    }
     if (table.auto) {
       onUpdate({ rows: key });
       return;
@@ -436,6 +464,11 @@ export default function Inspector({
               <div className="ins-required-hint">还没选指标，这个块现在是空的。</div>
             )}
           </Field>
+          {isTable && !cfg.nested && !block.data?.pivotSeries && <TableViewEditor value={cfg.table_view}
+            fields={fields} update={table_view=>onUpdate({table_view})}/>}
+          {isTable && !cfg.nested && !block.data?.pivotSeries && !cfg.table_view?.mode && columns.length > 0 &&
+            <HeaderEditor columns={columns} repeat={cfg.repeat_headers} update={onUpdate}/>}
+          {isTable && !cfg.nested && !cfg.table_view?.mode && <DetailFields block={block} update={onUpdate}/>}
           {(isChart || isTable) && groupEditor}
           {(isChart || isTable) && (
             <Field label="数据行">
@@ -447,7 +480,8 @@ export default function Inspector({
                   /* #23：原占位符「找不到 xxx，请选择数据行」读起来像报错，用户以为自己弄坏了 */
                   placeholder={`当前数据里没有 ${rowsKey}，换一组`}
                   options={rowOptions.map((value) => ({
-                    value, label: isChart ? rowLabelFor(value) : value, title: value,
+                    value, label: isChart ? rowLabelFor(value) : block.data?.pivotSeries
+                      ? (value === "transposed" ? "行列互换" : "原始行列") : value, title: value,
                   }))}
                   onChange={isTable ? changeTableRows : changeRows}
                   style={{ width: "100%" }}
@@ -554,6 +588,86 @@ export default function Inspector({
                       onChange={v => onUpdate({ scatter_size_cap: v })} />
                   </Field>
                 </>}
+              </> : bullet ? <BulletConfig cfg={cfg} onChange={onUpdate} Field={Field}
+                labels={fieldOptions.map(f=>({value:f.key,label:fieldNames.get(f.key)||f.key,title:f.key}))}
+                numbers={numericOptions.map(f=>({value:f.key,label:fieldNames.get(f.key)||f.key,title:f.key}))} />
+              : grid ? <StateGridConfig cfg={cfg} onChange={onUpdate} Field={Field}
+                labels={fieldOptions.map(f=>({value:f.key,label:fieldNames.get(f.key)||f.key,title:f.key}))}
+                numbers={numericOptions.map(f=>({value:f.key,label:fieldNames.get(f.key)||f.key,title:f.key}))} />
+              : distribution ? <DistributionConfig cfg={cfg} rows={rows} onChange={onUpdate} Field={Field}
+                labels={fieldOptions.map(f=>({value:f.key,label:fieldNames.get(f.key)||f.key,title:f.key}))}
+                numbers={numericOptions.map(f=>({value:f.key,label:fieldNames.get(f.key)||f.key,title:f.key}))} />
+              : mixed ? <>
+                <Field label="共同标签字段">
+                  <Select size="small" showSearch aria-label="共同标签字段" value={cfg.mixed_label || "key"}
+                    options={fieldOptions.map(f=>({value:f.key,label:fieldNames.get(f.key),title:f.key}))}
+                    onChange={mixed_label=>onUpdate({mixed_label})} style={{width:"100%"}} />
+                </Field>
+                {(cumulative?["a"]:["a","b"]).map((k,i)=><div className="ins-row ins-row-stack" key={k}>
+                  <Field label={cumulative ? "贡献原值字段" : ("序列 "+(i+1)+" 字段")}>
+                    <Select size="small" showSearch aria-label={cumulative ? "贡献原值字段" : ("序列 "+(i+1)+" 字段")}
+                      value={cfg["mixed_"+k] || (cumulative?"count":undefined)}
+                      options={numericOptions.map(f=>({value:f.key,label:fieldNames.get(f.key),title:f.key}))}
+                      onChange={v=>onUpdate({["mixed_"+k]:v})} style={{width:"100%"}} />
+                  </Field>
+                  {!cumulative && <div className="ins-row-line">
+                    <Select size="small" aria-label={"序列 "+(i+1)+" 图形"} value={cfg["mixed_"+k+"_kind"] || (i?"line":"bar")}
+                      options={[{value:"bar",label:"柱"},{value:"line",label:"线"}]}
+                      onChange={v=>onUpdate({["mixed_"+k+"_kind"]:v})} />
+                    <Select size="small" aria-label={"序列 "+(i+1)+" 坐标轴"} value={cfg["mixed_"+k+"_axis"] || (i?"right":"left")}
+                      options={[{value:"left",label:"左轴"},{value:"right",label:"右轴"}]}
+                      onChange={v=>onUpdate({["mixed_"+k+"_axis"]:v})} />
+                    <Select size="small" aria-label={"序列 "+(i+1)+" 数值尺度"} value={cfg["mixed_"+k+"_scale"] || "raw"}
+                      options={[{value:"raw",label:"原值"},{value:"ratio",label:"比例 0.2 → 20%"},{value:"percent",label:"百分数 20 → 20%"}]}
+                      onChange={v=>onUpdate({["mixed_"+k+"_scale"]:v})} />
+                  </div>}
+                  {(cumulative||!cfg["mixed_"+k+"_scale"]||cfg["mixed_"+k+"_scale"]==="raw")&&
+                    <Field label="数值单位"><Input size="small" aria-label={"序列 "+(i+1)+" 单位"} value={cfg["mixed_"+k+"_unit"]||""}
+                      onChange={e=>onUpdate({["mixed_"+k+"_unit"]:e.target.value})} /></Field>}
+                </div>)}
+                {cumulative ? <>
+                  <Field label="已有累计字段" hint="直接采用来源累计值，不用可见行复算。">
+                    <Select size="small" showSearch allowClear aria-label="已有累计字段" value={cfg.pareto_rate || undefined}
+                      options={numericOptions.map(f=>({value:f.key,label:fieldNames.get(f.key),title:f.key}))}
+                      onChange={v=>onUpdate({pareto_rate:v||""})} style={{width:"100%"}} />
+                  </Field>
+                  {cfg.pareto_rate ? <Field label="累计字段尺度">
+                    <Select size="small" aria-label="累计字段尺度" value={cfg.pareto_rate_scale || "percent"}
+                      options={[{value:"percent",label:"百分数 80 → 80%"},{value:"ratio",label:"比例 0.8 → 80%"}]}
+                      onChange={pareto_rate_scale=>onUpdate({pareto_rate_scale})} style={{width:"100%"}} />
+                  </Field> : <>
+                    <Field label="已知全量字段">
+                      <Select size="small" showSearch allowClear aria-label="已知全量字段" value={cfg.pareto_total || undefined}
+                        options={Object.entries(block.data||{}).filter(([k,v])=>!k.startsWith("_")&&chartNumber(v)!==null)
+                          .map(([v])=>({value:v,label:v}))} onChange={v=>onUpdate({pareto_total:v||""})} style={{width:"100%"}} />
+                    </Field>
+                    {!cfg.pareto_total && <Field label="确认包含全量分类" hint="有截断标记时不使用分项和冒充全量。">
+                      <Switch size="small" aria-label="确认包含全量分类" checked={cfg.pareto_complete===true}
+                        onChange={pareto_complete=>onUpdate({pareto_complete})} />
+                    </Field>}
+                  </>}
+                  <Field label="覆盖目标 (%)">
+                    <InputNumber size="small" aria-label="覆盖目标" min={1} max={100}
+                      value={cfg.pareto_threshold ?? 80} onChange={v=>onUpdate({pareto_threshold:v})} />
+                  </Field>
+                </> : <Field label="百分比轴固定 0–100%">
+                  <Switch size="small" aria-label="百分比轴固定 0–100%" checked={cfg.mixed_fixed_percent===true}
+                    onChange={mixed_fixed_percent=>onUpdate({mixed_fixed_percent})} />
+                </Field>}
+              </> : hierarchical ? <>
+                {([["hier_parent","父级字段"],["hier_child","子级字段"],["hier_leaf","第三级字段"],
+                   ["hier_value","叶子数值字段"],["hier_mark_field","小计标记字段"]] as const)
+                  .filter(([key]) => key !== "hier_leaf" || shareShape === "sunburst")
+                  .map(([key,label]) => <Field key={key} label={label} required={key !== "hier_mark_field"}>
+                    <Select size="small" showSearch allowClear aria-label={label} value={cfg[key] || undefined}
+                      options={(key === "hier_value" ? numericOptions : fieldOptions)
+                        .map(f => ({value:f.key,label:fieldNames.get(f.key),title:f.key}))}
+                      onChange={v => onUpdate({[key]:v || ""})} style={{width:"100%"}} />
+                  </Field>)}
+                {cfg.hier_mark_field && <Field label="小计标记值" hint="只排除与此值完全相等的行，不靠名称猜。">
+                  <Input size="small" aria-label="小计标记值" value={cfg.hier_mark_value ?? "subtotal"}
+                    onChange={e => onUpdate({hier_mark_value:e.target.value})} />
+                </Field>}
               </> : (isFunnel || isWaterfall) ? <>
                 {([["sequence_label", isFunnel ? "步骤名称" : "变化名称"], ["sequence_value", isFunnel ? "剩余人数字段" : "增减字段"],
                   ["sequence_order", "顺序字段"]] as const).map(([key, label], i) => (
@@ -725,7 +839,7 @@ export default function Inspector({
                 <div>标签字段：<code>{labelKey || "未选择"}</code></div>
                 <div>数值字段：<code>{valueKeys.join("、") || "未选择"}</code></div>
               </details>
-              {!byPeriod && !sharesByGroup && !isDonut && !paired && !isFunnel && !isWaterfall && chartShapes.some(({ value }) => value === chartShapeOf(block)) &&
+              {!byPeriod && !sharesByGroup && !isDonut && !paired && !isFunnel && !isWaterfall && !hierarchical && !mixed && !distribution && !grid && !bullet && chartShapes.some(({ value }) => value === chartShapeOf(block)) &&
                 !(cfg.chart_type === "area" && cfg.group) && (
                 <>
                   <Field
@@ -753,7 +867,7 @@ export default function Inspector({
                   </Field>
                 </>
               )}
-              {!isFunnel && <Field label={byPeriod ? "最近几期" : splitField ? "类别上限" : "条数上限"}>
+              {!isFunnel && !hierarchical && !distribution && !grid && <Field label={byPeriod ? "最近几期" : splitField ? "类别上限" : "条数上限"}>
                 <InputNumber
                   aria-label="图表条数上限"
                   size="small"
@@ -879,7 +993,7 @@ export default function Inspector({
           </Group>
         )}
 
-        {isTable && (
+        {isTable && !cfg.table_view?.mode && (
           <Group
             title="列定义"
             collapsible

@@ -41,7 +41,7 @@ class MailConfig(BaseModel):
             raise ValueError("需要邮件服务器和允许的订阅范围")
         for profile, addresses in self.recipients.items():
             if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*", profile) or not addresses:
-                raise ValueError("请检查档案目录名和收件人列表")
+                raise ValueError("请检查方案目录名和收件人列表")
             for address in [self.sender, *addresses]:
                 if not re.fullmatch(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", address):
                     raise ValueError("仅接受单个邮箱地址")
@@ -56,14 +56,14 @@ def deliver(config: MailConfig, profile: str, recipient: str, root: Path) -> str
         directory = (root / uuid.uuid4().hex).resolve()
         with open_profile(profile) as report:
             if report.path.resolve() != report.path or report.path.is_symlink():
-                return "生成失败，档案目录不能是链接"
+                return "生成失败，方案目录不能是链接"
             files = report.generate_report(directory)
         if not files:
             return "生成失败，没有可用产物"
         mail = EmailMessage()
         mail["Subject"] = f"报告订阅 · {profile}"
         mail["From"], mail["To"] = config.sender, recipient
-        mail.set_content(f"档案 {profile}\n生成时间 {datetime.now().astimezone():%Y-%m-%d %H:%M %z}\n"
+        mail.set_content(f"方案 {profile}\n生成时间 {datetime.now().astimezone():%Y-%m-%d %H:%M %z}\n"
                          "如需退订，请联系报告管理员在本机订阅页移除对应邮箱。")
         for file in files.values():
             path = Path(file).resolve(strict=True)
@@ -73,7 +73,7 @@ def deliver(config: MailConfig, profile: str, recipient: str, root: Path) -> str
             major, minor = mime.split("/", 1)
             mail.add_attachment(path.read_bytes(), maintype=major, subtype=minor, filename=path.name)
     except Exception as exc:
-        return f"生成失败（{type(exc).__name__}），请检查档案、数据源和生成日志"
+        return f"生成失败（{type(exc).__name__}），请检查方案、数据源和生成日志"
     try:
         with smtplib.SMTP(config.host, config.port, timeout=30) as smtp:
             if config.host != "127.0.0.1":
@@ -151,7 +151,7 @@ class Subscriptions:
             at, period = fields.get("at", ""), fields.get("period", "")
             if (len(pair) != 2 or pair[1] not in self.config.recipients.get(pair[0], ())
                     or period not in PERIODS or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", at)):
-                return "请选择已允许的档案、邮箱、周期和时间"
+                return "请选择已允许的方案、邮箱、周期和时间"
             with self.db:
                 cur = self.db.execute("INSERT OR IGNORE INTO subscriptions(profile,email,period,at) VALUES(?,?,?,?)",
                                       (*pair, period, at))
@@ -164,7 +164,7 @@ class Subscriptions:
         if action == "send":
             return "已提交" if self.start(row, datetime.now().astimezone()) else "该订阅已不在允许范围内"
         if action == "resume" and not self.allowed(row):
-            return "收件人或档案已停用"
+            return "收件人或方案已停用"
         with self.db:
             if action == "delete":
                 self.db.execute("DELETE FROM subscriptions WHERE id=?", (row["id"],))

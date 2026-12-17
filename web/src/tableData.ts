@@ -60,7 +60,9 @@ function rowFilter(rule: unknown): ((row: Record<string, unknown>) => boolean) |
 }
 
 export function tableData({ data, config }: Block) {
-  const rowOptions = chartRowOptions(data, true);
+  const rowOptions = data?.pivotSeries
+    ? ["rows", "transposed"].filter(key => Array.isArray(data[key]) && (data[key] as unknown[]).length > 0)
+    : chartRowOptions(data, true);
   const legacyRows = ["items", "rows", String(config.rows ?? "items").trim()];
   for (const key of legacyRows) {
     if (isRow(data?.[key]) && !rowOptions.includes(key)) rowOptions.push(key);
@@ -76,12 +78,17 @@ export function tableData({ data, config }: Block) {
   const source = filtered && data && rowsKey.includes(".")
     ? { [rowsKey]: chartCell(data, rowsKey) } : data;
   const rows = chartRows(source, rowsKey);
-  const effective = filtered ? (matches ? rows.filter(matches) : []) : rows.length ? rows : singleRow(data);
+  const effective = filtered ? (matches ? rows.filter(matches) : []) : rows.length || data?.pivotSeries ? rows : singleRow(data);
   const fields = fieldKeys(filtered ? rows : effective);
   const raw = config.columns;
   const auto = raw === undefined || (Array.isArray(raw) && !raw.length);
-  const columns: Column[] = auto ? fields.map((key) => ({ key, label: key }))
-    : Array.isArray(raw) ? raw.filter(isColumn) : [];
+  const calendarLabels = (data?.calendarSeries || data?.rankSeries || data?.scopeSeries) && isRow(data.labels) ? data.labels : {};
+  const pivotLabels = data?.pivotSeries && isRow(data.pivotLabels) && isRow(data.pivotLabels[rowsKey]) ? data.pivotLabels[rowsKey] : {};
+  const original: Column[] = Array.isArray(raw) ? raw.filter(isColumn) : [];
+  const inferred: Column[] = fields.map((key) => ({key, label:String(pivotLabels[key] ?? calendarLabels[key] ?? key)}));
+  const known = data?.pivotSeries && isRow(config.pivot_known_columns) ? config.pivot_known_columns[rowsKey] : undefined;
+  const pinned = new Set([...original.map(column => column.key), ...(Array.isArray(known) ? known : [])]);
+  const columns = auto ? inferred : data?.pivotSeries ? [...original, ...inferred.filter(column => !pinned.has(column.key))] : original;
   const ranking = columns.map(sparkColumn).find(rule => rule?.order === "latest_desc") ?? undefined;
-  return { rowOptions, rowsKey, rows: sortSparks(effective, ranking), columns, fields, auto, invalidFilter: filtered && !matches };
+  return { rowOptions, rowsKey, originalRows: rows, filteredRows: filtered ? effective : rows, rows: sortSparks(effective, ranking), columns, fields, auto, invalidFilter: filtered && !matches };
 }

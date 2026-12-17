@@ -46,12 +46,12 @@ def test_helper_says_user_must_submit():
     src = _source()
     start = src.index("function needProfile(doing)")
     chunk = src[start: start + 1600]
-    assert "新建档案" in chunk
+    assert "新建方案" in chunk
     assert "用户" in chunk
 
 
 def test_helper_marks_details():
-    """`details.needsProfile` 让调用方能分辨「没档案」和「别的原因失败」。"""
+    """`details.needsProfile` 让调用方能分辨「没方案」和「别的原因失败」。"""
     src = _source()
     start = src.index("function needProfile(doing)")
     chunk = src[start: start + 1600]
@@ -69,7 +69,7 @@ def test_no_tool_still_says_bare_no_profile():
 
 
 def test_every_profile_guard_uses_the_helper():
-    """所有「没档案」分支都应走 `needProfile(...)`。"""
+    """所有「没方案」分支都应走 `needProfile(...)`。"""
     src = _source()
     uses = len(re.findall(r"return needProfile\(", src))
     assert uses >= 14, f"只有 {uses} 处用了 needProfile，应该覆盖全部 14 个工具"
@@ -87,7 +87,7 @@ def test_helper_receives_a_specific_action():
 
 
 def test_helper_is_not_used_for_other_failures():
-    """别把「没档案」和其它失败混用 —— 用户看到的下一步不一样。"""
+    """别把「没方案」和其它失败混用 —— 用户看到的下一步不一样。"""
     src = _source()
     assert "unsentOp" in src
     assert "needProfile" in src
@@ -101,7 +101,7 @@ def test_helper_is_not_used_for_other_failures():
 
 
 def test_design_tools_do_not_require_profile():
-    """三条设计工具必须能在无档案时工作 —— 否则「空白入口」是空的。"""
+    """三条设计工具必须能在无方案时工作 —— 否则「空白入口」是空的。"""
     src = _source()
     for name in ("check_metric_plan", "preview_profile_plan"):
         marker = f'name: "{name}"'
@@ -110,5 +110,5 @@ def test_design_tools_do_not_require_profile():
         nxt = src.find("pi.registerTool({", start + len(marker))
         chunk = src[start: nxt if nxt > 0 else len(src)]
         assert "needProfile(" not in chunk, (
-            f"{name} 在无档案时会拒绝，但它是设计阶段的关键工具"
+            f"{name} 在无方案时会拒绝，但它是设计阶段的关键工具"
         )

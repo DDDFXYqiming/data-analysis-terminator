@@ -171,27 +171,32 @@ def _cafe_trends() -> None:
 _cafe_trends()
 
 
-def profile_metrics(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
+_BUILTIN_PREFIX={"mock_library":"lib_","mock_cafe":"cafe_","mock_gameops":"game_"}
+
+
+def _builtin(metric_id: str, profile_name: str | None):
+    prefix=_BUILTIN_PREFIX.get(profile_name)
+    return _PROFILE_METRICS.get(metric_id) if prefix and metric_id.startswith(prefix) else None
+
+
+def profile_metrics(cfg: dict[str, Any] | None = None, *, profile_name: str | None = None) -> dict[str, Any]:
     """按 profile 里声明的指标 id 生成 mock。
 
-    手写数据（_PROFILE_METRICS）优先；没覆盖到的指标按 module 类型给形状安全的空壳，
-    保证前端不会因为 undefined 崩掉。
+    保留已有演示数据；对于新增档案用声明的字段生成一份小的同源示例。
+    不执行未支持的模块，继续提供形状安全的降级。
     """
-    result: dict[str, Any] = {}
+    from terminator.api.schema_samples import from_schema
+
     metrics_cfg = ((cfg or {}).get("metrics") or {}).get("metrics") or []
-    for item in metrics_cfg:
-        mid = str(item.get("id") or "")
-        if not mid:
-            continue
-        hand = _PROFILE_METRICS.get(mid)
-        result[mid] = (
-            hand if hand is not None else _generic_metric(mid, str(item.get("module") or ""))
-        )
-    return result
+    items=[item for item in metrics_cfg if isinstance(item,dict) and isinstance(item.get("id"),str) and item["id"]]
+    synthetic=from_schema(cfg or {},[item for item in items if _builtin(item["id"],profile_name) is None])
+    return {item["id"]: _builtin(item["id"],profile_name) or synthetic.get(item["id"])
+            or _generic_metric(item["id"],str(item.get("module") or "")) for item in items}
 
 
-def metric_by_id(metric_id: str) -> Any:
-    return _PROFILE_METRICS.get(metric_id) or _generic_metric(metric_id, "")
+
+def metric_by_id(metric_id: str, *, profile_name: str | None = None) -> Any:
+    return _builtin(metric_id,profile_name) or _generic_metric(metric_id, "")
 
 
 def metric_preview(module: str, metric: dict[str, Any]) -> dict[str, Any]:

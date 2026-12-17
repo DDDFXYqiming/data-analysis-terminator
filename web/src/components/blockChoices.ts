@@ -13,6 +13,29 @@ export const descriptions: Record<string, string> = {
   action_plan: "按配置把上游结果拼成计划表",
   category_anomaly_series: "按分类列出异常变化趋势",
   category_concentration: "计算各类在各地区的集中度",
+  directional_contribution: "按两期分组汇总，区分正增、降幅与其余组",
+  cumulative_contribution: "按完整非负贡献降序累计，查找首次覆盖目标的类别",
+  rank_correlation: "同一行配对，使用平均秩衡量单调关系",
+  within_group_rank: "按组对比完整榜单，前 N 可含并列或严格限行",
+  pivot_matrix: "互换行列，展示多个度量，用原始粒度重算小计与总计",
+  source_cleaning: "保留原列，按顺序去空白、映射别名、替代缺失并核对变化",
+  explicit_distinct: "显式选择单字段精确去重或有样本预算的估算",
+  latest_key_rows: "按业务键、时间与第二排序值保留记录，核对剔除前后的行数和金额",
+  column_quality: "逐列区分未填、格式错误、业务越界及证据不足，汇总去重问题行",
+  source_key_audit: "核对当前主表或辅助字典的候选单键、联合键和受影响行数",
+  lookup_reconcile: "以版本固定的辅助字典补齐主表字段，核对未匹配和空键",
+  scope_share: "区分方案全体、父组、业务筛选范围，前 N 不改变分母",
+  metric_formula: "绑定已保存的数值指标，支持括号与四则计算",
+  row_formula: "先在原记录上算出新列，再分组求和；空值保留",
+  case_calculation: "按用户指定的先后顺序生成分类或数值，预览命中数",
+  object_conversion: "查同一个对象是否命中两种条件，用对象并集和交集重算全体",
+  rank_movement: "按稳定对象键对照两期，标出升降、入榜和离榜",
+  calendar_series: "按业务时区补齐空期，分清无记录和未完结",
+  calendar_comparison: "同组对齐环比同比，单独标出缺基期与零基数",
+  calendar_accumulation: "连续或跨年重置，切换展示不改累计值",
+  calendar_rolling: "用历史周期滚动计算窗口合计和均值",
+  result_projection: "从已保存的指标结果映射标签和数值两列",
+  monthly_target_comparison: "匹配门店与月份目标，保留缺目标和重复目标",
   chapter_summary: "把一章的分析结果写成摘要",
   cohort_retention: "按首次出现期看后续各期的留存",
   direct_standardization: "按统一权重比较各组的比率",
@@ -29,13 +52,15 @@ export const descriptions: Record<string, string> = {
   subcategory_series: "看各二级分类的月度环比变化",
   subcategory_topics: "统计各二级分类的主要主题",
   target_attainment: "按组对比目标与实绩，算达成缺口",
+  entry_channel_funnel: "保留完整事件序列，按首次合格入口划分渠道",
+  event_retention: "用不同注册和回访事件计算日/周留存，标出待观察",
   terminology_check: "检查文本用词是否都在已知词表内",
   topic_hotspots: "汇总全国及各地区的热点主题",
   checklist: "根据分析结果生成核查清单",
   classified_distribution: "按分类规则统计分布",
   configurable_daily_overall: "按配置汇总每日概况",
   configurable_ranked_group: "按指定分组生成排名",
-  aggregate: "按字段或时间分组，统计记录数、求和、均值与精确去重数",
+  aggregate: "按字段或时间分组，计算有效率、条件统计、重复率、分位数、离散程度和加权均值",
   count_total: "统计记录总数",
   daily_anomaly_warning: "检查每日异常并生成预警",
   daily_top_problems: "列出当日高频问题",
@@ -162,7 +187,10 @@ function aggregateColumns(definition: BlockData | undefined) {
 
 export function aggregateTitle(definition: BlockData | undefined) {
   const fields = aggregateColumns(definition);
-  return fields && fields.measures.length === 1 ? fields.measures[0].label : undefined;
+  if (!fields) return;
+  if (fields.measures.length === 1) return fields.measures[0].label;
+  const names = fields.measures.map(m => m.label || m.key);
+  return names.slice(0, 2).join("、") + (names.length > 2 ? `等 ${names.length} 项` : "");
 }
 
 export function initialConfig(type: string, data: BlockData | null, definition?: BlockData): Block["config"] {
@@ -174,7 +202,9 @@ export function initialConfig(type: string, data: BlockData | null, definition?:
       const columns = [...dimensions, ...measures].map(field => ({
         key: field.key,
         label: (field.label || field.key) + (field.unit ? `（${field.unit}）` : ""),
-        ...(field.op === "count" || field.op === "distinct" ? { format: "int" } : {}),
+        ...(field.op?.endsWith("_pct") ? { format: "percent" } :
+          field.op && ["count", "distinct", "present", "missing", "key_count", "key_missing", "key_distinct",
+            "duplicate_groups", "duplicate_rows", "extra_rows", "pair_missing"].includes(field.op) ? { format: "int" } : {}),
       }));
       return { title, rows: "items", columns };
     }

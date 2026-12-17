@@ -83,10 +83,11 @@ def _discover_modules() -> dict[str, Any]:
     from terminator.analysis.metrics.standalone import region_flags
     from terminator.analysis.metrics.standalone import period_decomposition
     from terminator.analysis.metrics.standalone import pairwise_correlation
-    from terminator.analysis.metrics.standalone import ordered_funnel
+    from terminator.analysis.metrics.standalone import ordered_funnel, entry_channel_funnel, event_retention
     from terminator.analysis.metrics.standalone import cohort_retention
     from terminator.analysis.metrics.standalone import target_attainment
-    from terminator.analysis.metrics.standalone import direct_standardization
+    from terminator.analysis.metrics.standalone import direct_standardization, directional_contribution, cumulative_contribution
+    from terminator.analysis.metrics.standalone import monthly_target_comparison, rank_correlation, result_projection
 
     for mod in [
         emotion_dist,
@@ -138,11 +139,52 @@ def _discover_modules() -> dict[str, Any]:
         pairwise_correlation,
         target_attainment,
         direct_standardization,
+        directional_contribution,
+        cumulative_contribution,
+        monthly_target_comparison,
+        rank_correlation,
+        result_projection,
         ordered_funnel,
+        entry_channel_funnel,
+        event_retention,
         cohort_retention,
     ]:
         instance = mod.Module()
         modules[instance.module] = instance
+
+    from terminator.analysis.metrics.standalone.calendar_series import CalendarSeries, MODES
+
+    for mode in MODES:
+        modules[mode] = CalendarSeries(mode)
+
+    from terminator.analysis.metrics.standalone.group_ranking import WithinGroupRank, RankMovement
+
+    for rank_module in (WithinGroupRank(), RankMovement()):
+        modules[rank_module.module] = rank_module
+
+    from terminator.analysis.metrics.standalone import pivot_matrix
+
+    modules["pivot_matrix"] = pivot_matrix.Module()
+    from terminator.analysis.metrics.standalone.scope_metrics import ScopeShare, ObjectConversion
+
+    for scoped in (ScopeShare(), ObjectConversion()):
+        modules[scoped.module] = scoped
+    from terminator.analysis.metrics.standalone.formulas import MetricFormula, RowCalculation
+
+    for f in (MetricFormula(), RowCalculation("row_formula"), RowCalculation("case_calculation")):
+        modules[f.module] = f
+
+    from terminator.analysis.metrics.standalone.link_metrics import SourceKeyAudit, LookupReconcile
+
+    from terminator.analysis.metrics.standalone.latest_key_rows import LatestKeyRows
+    from terminator.analysis.metrics.standalone.quality_columns import ColumnQuality
+
+    from terminator.analysis.metrics.standalone.explicit_distinct import ExplicitDistinct
+
+    from terminator.analysis.metrics.standalone.source_cleaning import SourceCleaning
+
+    for link in (SourceKeyAudit(), LookupReconcile(), LatestKeyRows(), ColumnQuality(), ExplicitDistinct(), SourceCleaning()):
+        modules[link.module] = link
 
     return modules
 

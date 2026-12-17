@@ -1,5 +1,5 @@
 
-import { useEffect, useImperativeHandle, useState } from "react";
+import { useLayoutEffect, useImperativeHandle, useState } from "react";
 import { Alert, Button, Empty, Input, Modal, Select, message } from "antd";
 import { ArrowDownOutlined, ArrowUpOutlined, DeleteOutlined, DownloadOutlined, PlusOutlined, ReloadOutlined } from "@ant-design/icons";
 import { fetchFieldImpact, humanError, saveProfileFields } from "../api";
@@ -58,6 +58,7 @@ function losingByTypeChange(row: Draft, nextType: string): string | null {
   return `改成「${TYPES.find((t) => t.value === nextType)?.label ?? nextType}」会清掉${lost.join("、")}。继续吗？`;
 }
 
+export type FieldDraft = Draft;
 type Draft = FieldDef & { key: string };
 
 function ruleSummary(row: Draft): string {
@@ -96,6 +97,7 @@ function stableKey(field: FieldDef & { key?: string }): string {
 
 export default function FieldsTab({
   manual,
+  initialDraft,
   onDraftState,
   saveRef,
   profile,
@@ -105,8 +107,9 @@ export default function FieldsTab({
   disabled,
 }: {
   manual: boolean;
-  onDraftState: (state: { dirty: boolean; saving: boolean }) => void;
-  saveRef: React.Ref<() => Promise<boolean>>;
+  initialDraft?: Draft[];
+  onDraftState: (state: { dirty: boolean; saving: boolean; value?: Draft[] }) => void;
+  saveRef: React.Ref<(revision?: string) => Promise<boolean>>;
   profile: string;
   /** 从 `GET /api/profiles/{name}` 读到的当前字段定义 */
   fields: FieldDef[];
@@ -115,7 +118,7 @@ export default function FieldsTab({
   onImport: () => void;
   disabled?: boolean;
 }) {
-  const [draft, setDraft] = useState<Draft[]>(() => toDraft(fields));
+  const [draft, setDraft] = useState<Draft[]>(() => initialDraft ? initialDraft.map(row => ({ ...row, key: nextKey() })) : toDraft(fields));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [advanced, setAdvanced] = useState(false);
@@ -201,9 +204,9 @@ export default function FieldsTab({
     setDraft((rows) => rows.filter((r) => r.key !== key));
   };
 
-  useEffect(() => {
-    onDraftState({ dirty, saving });
-  }, [dirty, saving, onDraftState]);
+  useLayoutEffect(() => {
+    onDraftState({ dirty, saving, value: dirty ? draft : undefined });
+  }, [dirty, saving, onDraftState, draft]);
 
   const confirmReset = () => Modal.confirm({
     title: "放弃数据结构的全部未保存改动？",
@@ -219,7 +222,7 @@ export default function FieldsTab({
     setError("");
   };
 
-  const save = async () => {
+  const save = async (revision?: string) => {
     if (saving || disabled) return false;
     setSaving(true);
     setError("");
@@ -229,6 +232,7 @@ export default function FieldsTab({
       const saved = await saveProfileFields(
         profile,
         draft.map(({ key: _key, stable, ...rest }) => ({ ...rest, key: stable ?? "" })),
+        revision,
       );
       // 用后端回传的字段重建草稿：那是落盘后重新读出来的样子，
       // 与「下次打开这一屏会看到什么」一致。
@@ -293,7 +297,7 @@ export default function FieldsTab({
           image={Empty.PRESENTED_IMAGE_SIMPLE}
           description={
             <div className="fields-empty">
-              <div>这份档案还没有字段定义。</div>
+              <div>这份方案还没有字段定义。</div>
               <div className="fields-empty-hint">
                 可以手动加第一个字段，或在新建时从 Excel / CSV 读表提取。
               </div>

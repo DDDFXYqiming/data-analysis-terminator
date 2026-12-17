@@ -16,6 +16,7 @@ from terminator.analysis.metrics._query_plan import (
 from terminator.analysis.metrics._registry import metric_module
 from terminator.analysis.portable import runtime
 from terminator.analysis.portable.derived import check_inputs
+from terminator.analysis.metrics.result_contract import validate_links
 from terminator.analysis.portable.query import Query, bind
 from terminator.config.schema import MetricDefinition
 from terminator.data.source import local
@@ -46,8 +47,10 @@ def _request(definition: MetricDefinition, context: dict[str, Any]) -> _Request:
     if is_local:
         runtime.local_support(definition.module, definition.inputs, module)
     if hasattr(module, "build_analysis"):
-        spec = module.build_analysis(definition)
-        return _Request(definition, module, metric_context, None, False, False, bind(spec, context))
+        spec = runtime.build_analysis(module, definition, metric_context)
+        if spec is not None:
+            query = bind(spec, context, preserve_measure_values=getattr(module, "EXACT_RESULT_VALUES", False))
+            return _Request(definition, module, metric_context, None, False, False, query)
     query = module.build_query(definition, metric_context)
     if query is not None and (context.get("data_profile") or {}).get("row_filters"):
         raise ValueError("此方案含行级限制，旧版查询不能绕过限制，请使用通用聚合")
@@ -90,6 +93,8 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
     if len(definitions) != len(metrics_config):
         raise ValueError("Duplicate metric IDs in metrics profile")
     order = order_metric_dependencies(metric_ids, definitions)
+    by_id = {m["id"]: m for m in metrics_config}
+    validate_links((by_id[mid] for mid in order), by_id)
     # 可选模型增强（重复主题释义等）在预览中只算统计值，保留下游可用的数值。
     metric_context = runtime.pin({**context, "es": es, "skip_llm": skip_llm})
     requests = [_request(definitions[mid], metric_context) for mid in order]

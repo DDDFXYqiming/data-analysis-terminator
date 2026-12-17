@@ -12,11 +12,19 @@ from pathlib import Path
 from typing import Any
 
 from terminator.analysis.metrics._registry import get_metric_modules, metric_module
+from terminator.analysis.metrics.result_contract import describe, validate_links
 from terminator.config.settings import Settings
 from terminator.analysis.portable.runtime import execution_kind, local_support
 from terminator.data.source import local
 
 _FIELD_TYPE_RULES: dict[tuple[str, str], str] = {
+    ("entry_channel_funnel", "event_time_field"): "datetime",
+    ("entry_channel_funnel", "event_entity_field"): "not_datetime",
+    ("entry_channel_funnel", "event_action_field"): "not_datetime",
+    ("entry_channel_funnel", "entry_channel_field"): "not_datetime",
+    ("event_retention", "event_time_field"): "datetime",
+    ("event_retention", "event_entity_field"): "not_datetime",
+    ("event_retention", "event_action_field"): "not_datetime",
     ("date_histogram", "field"): "datetime",
     ("date_histogram_nested", "field"): "datetime",
     ("date_range", "field"): "datetime",
@@ -24,6 +32,18 @@ _FIELD_TYPE_RULES: dict[tuple[str, str], str] = {
     ("duration_percentiles", "field"): "numeric",
     ("trend_stats", "field"): "datetime",
     ("period_decomposition", "time_field"): "datetime",
+    ("directional_contribution", "group_field"): "not_datetime",
+    ("directional_contribution", "before_field"): "numeric",
+    ("directional_contribution", "after_field"): "numeric",
+    ("cumulative_contribution", "category_field"): "not_datetime",
+    ("cumulative_contribution", "weight_field"): "numeric",
+    ("rank_correlation", "x_field"): "numeric",
+    ("rank_correlation", "y_field"): "numeric",
+    ("rank_correlation", "group_field"): "not_datetime",
+    ("monthly_target_comparison", "group_field"): "not_datetime",
+    ("monthly_target_comparison", "month_date_field"): "datetime",
+    ("monthly_target_comparison", "actual_field"): "numeric",
+    ("monthly_target_comparison", "target_field"): "numeric",
     ("terms_distribution", "field"): "not_datetime",
     ("classified_distribution", "field"): "not_datetime",
 }
@@ -103,6 +123,20 @@ _OUTPUT_FIELDS: dict[str, list[str]] = {
     "date_histogram_nested": ["items", "buckets"],
     "date_range": ["period_min", "period_max"],
     "monthly_comparison": ["buckets"],
+    "result_projection": ["rows", "columns", "status", "reason", "complete", "source_row_set", "source_label", "source_measure",
+                          "blank_labels", "blank_values"],
+    "rank_correlation": [
+        "rows", "method", "status", "reason", "valid", "excluded", "total", "r", "tied_x", "tied_y", "grouped",
+    ],
+    "monthly_target_comparison": ["rows", "status", "reason", "scope", "excluded_key_rows"],
+    "directional_contribution": [
+        "rows", "status", "reason", "complete", "before_total", "after_total", "delta_total",
+        "increase", "decrease", "group_count", "rows_omitted", "remainder_increase", "remainder_decrease", "remainder_net",
+    ],
+    "cumulative_contribution": [
+        "rows", "status", "reason", "complete", "total_weight", "covered_weight", "covered_pct", "first_at",
+        "target_pct", "target_group_count", "target_in_visible", "rows_omitted", "negative_count", "missing_count",
+    ],
     "period_decomposition": [
         "rows",
         "before_total",
@@ -115,6 +149,33 @@ _OUTPUT_FIELDS: dict[str, list[str]] = {
         "truncated",
         "missing_group_rows",
     ],
+    "calendar_series": ["rows", "calendarSeries", "labels", "status", "scope", "total", "observations", "excluded_missing_time", "timezone", "reason"],
+    "calendar_comparison": ["rows", "calendarSeries", "labels", "status", "scope", "total", "observations", "excluded_missing_time", "timezone", "reason"],
+    "calendar_accumulation": ["rows", "calendarSeries", "labels", "status", "scope", "total", "observations", "excluded_missing_time", "timezone", "reason"],
+    "calendar_rolling": ["rows", "calendarSeries", "labels", "status", "scope", "total", "observations", "excluded_missing_time", "timezone", "reason"],
+    "source_key_audit": ["rows", "auditRows", "scopeSeries", "linkSeries", "labels", "status", "scope", "completeRows", "missingRows",
+                         "duplicateGroups", "duplicateRows", "uniqueKeys"],
+    "source_cleaning": ["rows", "groupRows", "auditRows", "scope", "cleanColumn", "totalRows", "changedRows", "trimHits", "aliasHits", "fillHits"],
+    "explicit_distinct": ["rows", "approximate", "distinct", "capacity", "validRows", "skippedRows", "mode", "scope"],
+    "latest_key_rows": ["rows", "summaryRows", "auditRows", "scope", "beforeRows", "keptRows", "excludedRows",
+                        "beforeAmount", "keptAmount", "excludedAmount", "emptyKeyRows", "ambiguousGroups"],
+    "column_quality": ["rows", "auditRows", "total", "affectedRows", "uncertainRows", "missingColumns", "scope"],
+    "lookup_reconcile": ["rows", "groupRows", "auditRows", "scopeSeries", "linkSeries", "labels", "status", "scope",
+                         "mainVersion", "auxiliaryVersion", "mainRows", "matchingRows", "emptyKeys", "orphanRows",
+                         "unusedDictionaryKeys", "resultRows", "resultAmount"],
+    "metric_formula": ["scopeSeries", "labels", "scope", "value", "shown", "reason", "status", "rows", "referenced"],
+    "row_formula": ["scopeSeries", "labels", "scope", "rows", "groupRows", "branchRows", "status", "total", "valid", "excluded"],
+    "case_calculation": ["scopeSeries", "labels", "scope", "rows", "groupRows", "branchRows", "status", "total", "valid", "excluded"],
+    "scope_share": ["scopeSeries", "labels", "scope", "rows", "status", "reason", "allTotal", "selectedTotal", "groups", "listed"],
+    "object_conversion": ["scopeSeries", "labels", "scope", "rows", "status", "reason", "baseObjects", "convertedObjects", "rate", "onlyConversion", "excluded"],
+    "pivot_matrix": ["rows", "transposed", "pivotSeries", "pivotAxes", "pivotLabels", "pivotLimits", "status", "scope",
+                     "totalRecords", "totalAmount", "totalDistinct", "conversionEvidence"],
+    "within_group_rank": ["rows", "ranking", "rankSeries", "labels", "status", "scope", "rankSpec", "ranked", "listed", "rankDates"],
+    "rank_movement": ["rows", "rankSeries", "labels", "status", "scope", "total"],
+    "entry_channel_funnel": ["rows", "status", "reason", "entity_count", "pending", "final_count", "final_pct",
+                             "observation_end", "scope", "timezone"],
+    "event_retention": ["rows", "status", "reason", "cohort_count", "entity_count", "observation_end", "scope",
+                        "grain", "week_start", "timezone"],
     "ordered_funnel": [
         "rows",
         "step_count",
@@ -257,6 +318,9 @@ _OUTPUT_FIELDS: dict[str, list[str]] = {
 _DYNAMIC_OUTPUT_MODULES = frozenset({
     "configurable_daily_overall",
     "configurable_ranked_group",
+    "source_cleaning",  # The user names the derived output column.
+    "latest_key_rows",  # Retained row fields depend on the source.
+    "lookup_reconcile",  # Detail columns come from the selected sources and output prefix.
     "filters",  # 键名来自 params.filters[].name
     # 每个 check 都会额外摊平一组 `<check>_names` / `<check>_count` / `<check>_all`
     # / `<check>_max_key` … —— 键名由 params.checks[].name 决定，声明不出唯一形状。
@@ -267,8 +331,9 @@ _DYNAMIC_OUTPUT_MODULES = frozenset({
 
 def get_output_fields(name: str) -> list[str] | None:
     if name == "aggregate":
-        return ["id", "items", "total", "groups", "columns", "complete", "approximate", "sampleCounts",
-                "dimensions", "measures", "units", "precision", "labels", "engine", "version", "timezone", "filtered"]
+        return ["id", "items", "values", "total", "groups", "columns", "complete", "approximate", "sampleCounts",
+                "dimensions", "measures", "units", "precision", "labels", "engine", "version", "timezone", "filtered",
+                "groupCoverage", "fullMeasureTotals"]
     fields = _OUTPUT_FIELDS.get(name)
     if fields is None:
         return None
@@ -285,6 +350,8 @@ def output_shape(name: str) -> str:
 
 
 _UPSTREAM_INPUTS: dict[str, list[str]] = {
+    "result_projection": ["source"],
+    "rank_movement": ["current", "previous"],
     "topic_assessment": ["facts"],
     "topic_coverage": ["facts"],
     "top_topics": ["facts", "assessment"],
@@ -342,6 +409,7 @@ def module_schema(name: str) -> dict[str, Any] | None:
         "execution": execution_kind(name, inst),
         "output_fields": get_output_fields(name) or [],
         "output_shape": output_shape(name),
+        "result_schema": describe(name),
         "requires_llm": metric_uses_llm({"module": name}),
         "upstream_inputs": get_upstream_inputs(name),
     }
@@ -387,15 +455,15 @@ def preview_plan(
 
     root = (profiles_dir or _repo_root() / "profiles").resolve()
     if not profile or profile in (".", "..") or any(c in profile for c in "/\\:"):
-        raise ValueError("非法档案名")
+        raise ValueError("非法方案名")
     path = (root / profile).resolve()
     if path.parent != root:
-        raise ValueError("档案路径越界")
+        raise ValueError("方案路径越界")
     if profile_config is None:
         for part in ("data", "metrics", "report", "render", "narrative"):
             source = _find_config_file(path, part)
             if source and not source.resolve().is_relative_to(path):
-                raise ValueError("档案配置文件路径越界")
+                raise ValueError("方案配置文件路径越界")
         profile_config = read_profile(str(path))
 
     target = str(metric.get("id") or "preview")
@@ -438,6 +506,19 @@ def preview_plan(
         graph.prepare()
     except CycleError as exc:
         raise ValueError("指标存在循环依赖：" + " → ".join(exc.args[1])) from exc
+    if not plan.missing:
+        validate_links(plan.metrics, saved)
+        for item in plan.metrics:
+            if item["module"] == "aggregate":
+                from terminator.analysis.portable import AnalysisSpec
+                from terminator.analysis.portable.query import bind
+
+                try:
+                    spec = AnalysisSpec.model_validate({k: v for k, v in item.items()
+                                                       if k not in {"module", "id", "title", "desc", "inputs"}})
+                    bind(spec, {"data_profile": plan.data})
+                except ValueError as exc:
+                    raise ValueError(f"指标 {item['id']}：{exc}") from exc
     return plan
 
 
@@ -470,7 +551,9 @@ def run_metric_preview(
     target = plan.metrics[0]
     mid = target["id"]
     ctx["preview_metric_id"] = mid
-    if not local(plan.data) and not target.get("inputs") and not hasattr(metric_module(target["module"]), "build_analysis"):
+    module = metric_module(target["module"])
+    if (not local(plan.data) and not target.get("inputs") and not hasattr(module, "build_analysis")
+            and not getattr(module, "CONSTANT_EXPRESSION", False)):
         definition = MetricDefinition(
             id=mid, module=target["module"], inputs={},
             params={k: v for k, v in target.items() if k not in ("id", "module", "inputs")},

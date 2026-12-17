@@ -176,7 +176,7 @@ def check_profile(profile_path: str | None = None) -> dict[str, Any]:
         from terminator.analysis.metrics._registry import metric_module
         from terminator.analysis.metrics._query_plan import build_metric_definitions
         from terminator.analysis.portable.query import bind
-        from terminator.analysis.portable.runtime import local_support
+        from terminator.analysis.portable.runtime import build_analysis, local_support
         from terminator.data import dataset
 
         active = dataset.versions(cfg["_dir"], data_cfg) if is_local else []
@@ -188,7 +188,11 @@ def check_profile(profile_path: str | None = None) -> dict[str, Any]:
                 module = metric_module(name)
                 if callable(getattr(module, "build_analysis", None)):
                     definition = build_metric_definitions([metric])[mid]
-                    bound = bind(module.build_analysis(definition), {"data_profile": data_cfg})
+                    analysis_context = {"data_profile": data_cfg}
+                    spec = build_analysis(module, definition, analysis_context)
+                    if spec is None:
+                        continue
+                    bound = bind(spec, analysis_context)
                     if active and any(active[0].schema.get(k) != declared.get(k) for k in bound.fields):
                         raise ValueError("本地数据版本的列结构有变化，请重新导入匹配的文件")
             except (KeyError, ValueError, TypeError) as exc:
@@ -211,7 +215,7 @@ def check_profile(profile_path: str | None = None) -> dict[str, Any]:
                 "message": (
                     f"查不到索引「{index}」的字段表，字段引用这次没检查"
                     if index
-                    else "档案没有配 es_index，字段引用这次没检查"
+                    else "方案没有配 es_index，字段引用这次没检查"
                 ),
                 "fix": "确认 ES 在跑、索引已建好，再回来看这一项",
             }

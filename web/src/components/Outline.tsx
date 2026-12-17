@@ -1,8 +1,8 @@
 import { ScrollCue } from "./ScrollCue";
-import { memo, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { memo, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useMovingSelection, useSlidingSelection } from "../motion";
 import { StructureLegend } from "./StructureLegend";
-import { Dropdown } from "antd";
+import { Dropdown, type MenuProps } from "antd";
 import {
   ArrowDownOutlined,
   ArrowUpOutlined,
@@ -30,6 +30,7 @@ type Props = {
   onAddChapter: () => void;
   onAddSection: (chapterId: string) => void;
   editing: string | null;
+  onTyping: (key: string, title: string) => void;
   onEdit: (key: string | null) => void;
   outputSettings: ReactNode;
   editorTab: "body" | "ledgers" | "fields";
@@ -37,6 +38,7 @@ type Props = {
   unsaved: Record<Props["editorTab"], boolean>;
   /** 打开系统配置（#67：入口固定在左侧栏底部，不再藏在档案下拉里） */
   onOpenSettings: () => void;
+  onOpenHistory: () => void;
 };
 
 /** 把 from 项挪到 to 位置，返回新数组（不改原数组） */
@@ -47,9 +49,27 @@ function move<T>(list: T[], from: number, to: number): T[] {
   return next;
 }
 
+function OutlineMenu({ label, items }: { label: string; items: () => MenuProps["items"] }) {
+  const [open, setOpen] = useState<boolean>();
+  const trigger = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (open) trigger.current?.focus({ preventScroll: true });
+  }, [open]);
+  const button = (
+    <button ref={trigger} type="button" className="outline-more" aria-label={label} title="重命名、排序或删除"
+      aria-haspopup="menu" aria-expanded={!!open} onClick={open === undefined ? () => setOpen(true) : undefined}>
+      <MoreOutlined />
+    </button>
+  );
+  if (open === undefined) return button;
+  return <Dropdown trigger={["click"]} open={open} onOpenChange={setOpen} menu={{ items: items() }}>
+    {button}
+  </Dropdown>;
+}
+
 export default function Outline(props: Props) {
   const { manual, ledgerPending, chapters, activeSection, countBlocks, onAddChapter,
-    editing, outputSettings, editorTab, onEditorTab, unsaved, onOpenSettings } = props;
+    editing, outputSettings, editorTab, onEditorTab, unsaved, onOpenSettings, onOpenHistory } = props;
   const events = useRef(props);
   useLayoutEffect(() => { events.current = props; });
   const counts = manual ? chapters.map(ch => ch.sections.map(countBlocks)) : [];
@@ -57,20 +77,18 @@ export default function Outline(props: Props) {
   useMovingSelection(panel, ".editor-tab.active", editorTab);
 
   return (
-    <div className="pane-outline" ref={panel}>
-      <div className="outline-head">
-        <span>{manual ? "报告结构" : "报告目录"}</span>
-        {manual && <>
+    <div className="pane-outline" role="navigation" aria-label="报告目录" ref={panel}>
+      <div className="outline-tools" aria-hidden={!manual} inert={!manual}><div className="outline-head">
+        <span>报告结构</span>
         <StructureLegend />
         <span className="outline-count">{chapters.reduce((n, c) => n + c.sections.length, 0)} 个小节</span>
         <button className="outline-new" onClick={onAddChapter}>＋ 新增章节</button>
-        </>}
-      </div>
+      </div></div>
       <div className="editor-tabs">
         {([["body","正文"], ["ledgers","台账"], ["fields","数据结构"]] as const).map(([tab,label]) => (
           <button key={tab} className={"editor-tab" + (editorTab === tab ? " active" : "")}
             aria-pressed={editorTab === tab} onClick={() => onEditorTab(tab)}>
-            {tab === editorTab && <span className="selection-surface" aria-hidden="true" />}
+            <span className="selection-surface" aria-hidden="true" />
             {label}{tab === "ledgers" && ledgerPending && <span className="draft-dot"> 待审</span>}{unsaved[tab] && <span aria-label="未保存" className="draft-dot"> •</span>}
           </button>
         ))}
@@ -78,6 +96,7 @@ export default function Outline(props: Props) {
       <OutlineTree manual={manual} chapters={chapters} activeSection={activeSection}
         editing={editing} counts={counts} events={events} />
       <div className="outline-footer">
+        <button type="button" className="outline-settings" onClick={onOpenHistory}>报告档案</button>
         <button type="button" className="outline-settings" onClick={onOpenSettings} aria-label="系统配置">
           <SettingOutlined />
           <span>系统配置</span>
@@ -118,6 +137,7 @@ const OutlineTree = memo(function OutlineTree({ manual, chapters, activeSection,
     return (
       <input className="outline-rename" aria-label={key.startsWith("ch:") ? "章节名称" : "小节名称"}
         defaultValue={text} autoFocus onFocus={e => e.target.select()}
+        onChange={e => events.current.onTyping(key, e.target.value === text ? "" : e.target.value.trim())}
         onBlur={e => {
           const next = e.target.value.trim();
           if (next && next !== text) events.current.onRenameNode(key, next);
@@ -139,7 +159,7 @@ const OutlineTree = memo(function OutlineTree({ manual, chapters, activeSection,
     reorder: (ids: string[]) => void, remove: () => void) {
     const kind = key.startsWith("ch:") ? "章节" : "小节";
     return (
-      <Dropdown trigger={["click"]} menu={{ items: [
+      <OutlineMenu label={kind + "菜单 · " + text} items={() => [
         { key: "rename", label: "重命名", icon: <EditOutlined />, onClick: () => events.current.onEdit(key) },
         { key: "up", label: "上移", icon: <ArrowUpOutlined />, disabled: index === 0,
           onClick: () => reorder(move(list, index, index - 1).map(row => row.id)) },
@@ -147,11 +167,33 @@ const OutlineTree = memo(function OutlineTree({ manual, chapters, activeSection,
           onClick: () => reorder(move(list, index, index + 1).map(row => row.id)) },
         { type: "divider" },
         { key: "delete", label: "删除" + kind, icon: <DeleteOutlined />, danger: true, onClick: remove },
-      ] }}>
-        <button type="button" className="outline-more" aria-label={kind + "菜单 · " + text} title="重命名、排序或删除"><MoreOutlined /></button>
-      </Dropdown>
+      ]} />
     );
   }
+
+  const sections = useMemo(() => chapters.map((chapter, chapterIndex) => {
+    const reorder = (ids: string[]) => events.current.onReorderSections(chapter.id, ids);
+    return (
+      <SortableList key={chapter.id} disabled={!manual} ids={chapter.sections.map(section => section.id)}
+        onMove={(from, to) => reorder(move(chapter.sections, from, to).map(section => section.id))}>
+        {chapter.sections.map((section, index) => {
+          const key = `sec:${chapter.id}:${section.id}`;
+          return (
+            <SortableRow key={section.id} id={section.id}
+              className={"outline-section" + (section.id === activeSection ? " active" : "")}>
+              {manual && <SortHandle label={`小节：${section.title}`} />}
+              {title(key, section.title, () => { setSelectedChapter(""); events.current.onSelect(section.id); })}
+              {manual && <>
+                <span className="outline-blocks">{counts[chapterIndex][index]} 块</span>
+                {actions(key, section.title, index, chapter.sections, reorder,
+                  () => events.current.onDeleteSection(chapter.id, section.id))}
+              </>}
+            </SortableRow>
+          );
+        })}
+      </SortableList>
+    );
+  }), [chapters, manual, editing, activeSection, counts, events]);
 
   return (
       <>
@@ -160,7 +202,6 @@ const OutlineTree = memo(function OutlineTree({ manual, chapters, activeSection,
         <SortableList disabled={!manual} ids={chapters.map(c => c.id)} onMove={(a,b) => events.current.onReorderChapters(move(chapters,a,b).map(c => c.id))}>
           {chapters.map((ch,i) => {
             const folded = collapsed[ch.id] && !editing?.startsWith("sec:" + ch.id + ":");
-            const reorder = (ids: string[]) => events.current.onReorderSections(ch.id, ids);
             return (
               <SortableRow className="outline-chapter" key={ch.id} id={ch.id}>
                 <div data-chapter={ch.id} className={"outline-chapter-title" + (manual && selectedChapter === ch.id ? " active" : "")}>
@@ -185,25 +226,7 @@ const OutlineTree = memo(function OutlineTree({ manual, chapters, activeSection,
                   </>}
                 </div>
                 <div className="outline-branch" inert={!!folded} aria-hidden={!!folded}>
-                  <div>
-                  <SortableList disabled={!manual} ids={ch.sections.map(sec => sec.id)}
-                  onMove={(a,b) => reorder(move(ch.sections,a,b).map(sec => sec.id))}>
-                  {ch.sections.map((sec,j) => {
-                    const key = `sec:${ch.id}:${sec.id}`;
-                    return (
-                      <SortableRow key={sec.id} id={sec.id}
-                        className={"outline-section" + (sec.id === activeSection ? " active" : "")}>
-                        {manual && <SortHandle label={`小节：${sec.title}`} />}
-                        {title(key, sec.title, () => { setSelectedChapter(""); events.current.onSelect(sec.id); })}
-                        {manual && <>
-                        <span className="outline-blocks">{counts[i][j]} 块</span>
-                        {actions(key, sec.title, j, ch.sections, reorder, () => events.current.onDeleteSection(ch.id, sec.id))}
-                        </>}
-                      </SortableRow>
-                    );
-                  })}
-                  </SortableList>
-                  </div>
+                  <div>{sections[i]}</div>
                 </div>
               </SortableRow>
             );

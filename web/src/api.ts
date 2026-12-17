@@ -38,6 +38,33 @@ export class ApiError extends Error {
   }
 }
 
+/** 只供工作台打开时的只读请求使用；不重试保存、生成或主动取数。 */
+export function isBackendStartupError(error: unknown): boolean {
+  return error instanceof ApiError ? [502, 503, 504].includes(error.status) : error instanceof TypeError;
+}
+
+export async function readWhenBackendReady<T>(
+  read: () => Promise<T>, signal: AbortSignal, waiting?: () => void, delays = [800, 1600, 2500],
+): Promise<T> {
+  for (let i = 0; ; i++) {
+    signal.throwIfAborted();
+    try { return await read(); }
+    catch (error) {
+      if (signal.aborted || !isBackendStartupError(error) || i >= delays.length) throw error;
+      waiting?.();
+      await new Promise<void>(resolve => {
+        const done = () => {
+          clearTimeout(timer);
+          signal.removeEventListener("abort", done);
+          resolve();
+        };
+        const timer = setTimeout(done, delays[i]);
+        signal.addEventListener("abort", done, { once: true });
+      });
+    }
+  }
+}
+
 async function jsonFetch<T>(path: string, init?: RequestInit, onResponse?: (res: Response) => void): Promise<T> {
   const res = await fetch(BASE + path, {
     headers: { "Content-Type": "application/json" },
@@ -74,11 +101,13 @@ export function fetchPreview(
   refresh = false,
   structure = false,
   mock = false,
+  reuse = false,
 ): Promise<ReportPreview> {
   const query = new URLSearchParams({ profile });
   if (refresh) query.set("refresh", "true");
   if (structure) query.set("structure", "true");
   if (mock) query.set("mock", "true");
+  if (reuse && structure && !mock) query.set("reuse", "true");
   return jsonFetch(
     `/api/reports/preview?${query}`,
     refresh || structure || mock ? { cache: "no-store" } : undefined,
@@ -125,10 +154,11 @@ export function fetchProfile(profile: string): Promise<Schemas["ProfileDetail"]>
 export function saveProfileFields(
   profile: string,
   fields: Array<{ name: string; type: string; role: string; required: boolean; alias?: string; format?: string }>,
+  expectedRevision?: string,
 ): Promise<Schemas["FieldsSaved"]> {
   return jsonFetch(`/api/profiles/${encodeURIComponent(profile)}/fields`, {
     method: "PUT",
-    body: JSON.stringify({ fields }),
+    body: JSON.stringify({ fields, expectedRevision }),
   });
 }
 
@@ -156,10 +186,11 @@ export function saveProfile(
   profile: string,
   parts: Record<string, unknown>,
   onRequestId?: (requestId: string | null) => void,
+  expectedRevision?: string,
 ): Promise<Schemas["ProfileSaved"]> {
   return jsonFetch(`/api/profiles/${encodeURIComponent(profile)}`, {
     method: "PUT",
-    body: JSON.stringify({ parts }),
+    body: JSON.stringify({ parts, expectedRevision }),
   }, res => onRequestId?.(res.headers.get("X-Request-ID")));
 }
 
@@ -539,11 +570,13 @@ export function createMetric(
   profile: string,
   id: string,
   module: string,
-  params: Record<string, unknown>
+  params: Record<string, unknown>,
+  inputs?: Record<string, string>,
+  expectedCleaning?: string
 ): Promise<Schemas["MetricCreated"]> {
   return jsonFetch(`/api/profiles/${encodeURIComponent(profile)}/metrics`, {
     method: "POST",
-    body: JSON.stringify(module === "aggregate" ? { id, module, analysis: params } : { id, module, params }),
+    body: JSON.stringify(module === "aggregate" ? { id, module, analysis: params } : { id, module, params, ...(inputs ? { inputs } : {}), ...(expectedCleaning ? {expected_cleaning:expectedCleaning} : {}) }),
   });
 }
 
@@ -736,6 +769,7 @@ export type ChatHistoryRow = {
   modelFallback?: boolean;
   requestedModel?: string | null;
   restarted?: boolean;
+  restoredTurns?: number;
   notices?: ChatNotice[];
 };
 
@@ -883,9 +917,9 @@ export type DraftOp = { stepId?: string } & (
     }
 );
 
-export function changeQueue(conversationId: string, controlId: string, action: "steer" | "followUp" | "clear", text: string) {
+export function changeQueue(conversationId: string, controlId: string, action: "steer" | "followUp" | "clear" | "stop", text: string, signal?: AbortSignal) {
   return jsonFetch<{ok: boolean}>("/api/chat/queue", {
-    method: "POST", body: JSON.stringify({ conversationId, controlId, action, text }),
+    method: "POST", body: JSON.stringify({ conversationId, controlId, action, text }), signal,
   });
 }
 
@@ -910,6 +944,7 @@ export async function chatWithAIStream(
     text: string;
     profile?: string;
     context?: Record<string, unknown>;
+    maintenance?: "compact";
   },
   handlers: {
     onDelta?: (delta: string) => void;
@@ -933,6 +968,7 @@ export async function chatWithAIStream(
       requestedModel?: string | null;
       /** sidecar 这一轮新建了会话（旧会话已被回收）—— issue #537。 */
       restarted?: boolean;
+      restoredTurns?: number;
       notices?: ChatNotice[];
       trialReceipt?: ChatMessage["trialReceipt"];
     }) => void;
@@ -1001,6 +1037,9 @@ export async function chatWithAIStream(
               handlers.onQueue?.(obj.queue);
             } else if (isChatNotice(obj.notice)) {
               handlers.onNotice?.(obj.notice);
+            } else if (obj.userStopped === true && obj.aborted === true) {
+              handlers.onAborted?.();
+              return;
             } else if (obj.settled && !obj.done) handlers.onSettled?.();
             else if (typeof obj.supplement === "string") handlers.onSupplement?.(obj.supplement);
             else if (typeof obj.delta === "string") handlers.onDelta?.(obj.delta);
@@ -1038,6 +1077,7 @@ export async function chatWithAIStream(
                 modelFallback: Boolean(obj.model_fallback),
                 requestedModel: obj.requested_model ?? null,
                 restarted: Boolean(obj.restarted),
+                restoredTurns: Number.isInteger(obj.restoredTurns) && obj.restoredTurns >= 1 && obj.restoredTurns <= 32 ? obj.restoredTurns : undefined,
                 notices: finalNotices(obj.notices),
                 trialReceipt: obj.trialReceipt && (obj.trialReceipt.status === "attached" || obj.trialReceipt.status === "not_attached")
                   ? { status: obj.trialReceipt.status, reason: typeof obj.trialReceipt.reason === "string" ? obj.trialReceipt.reason : undefined }
@@ -1062,4 +1102,19 @@ export async function chatWithAIStream(
     }
     handlers.onError?.(`读取回复失败：${String((e as Error).message || e)}`);
   }
+}
+
+type LinkedDataset = {label:string;datasetId:string;fields:Record<string,string>;rowCount:number;version:number;createdAt:string|null};
+export type LinkedSources={primary:LinkedDataset;auxiliary:LinkedDataset};
+export type LinkFileAudit={summary:Record<string,unknown>;samples:Record<string,unknown>[];note:string};
+export const fetchLinkedSources=(name:string)=>jsonFetch<LinkedSources>("/api/profiles/"+encodeURIComponent(name)+"/linked-sources");
+export function auditLinkedFile(name:string,file:File,candidate:string) {
+  const form=new FormData();form.set("file",file);form.set("candidate",candidate);
+  return jsonFetch<LinkFileAudit>("/api/profiles/"+encodeURIComponent(name)+"/linked-sources/audit-file",
+    {method:"POST",headers:{},body:form});
+}
+export function saveLinkedDictionary(name:string,file:File,version:number) {
+  const form=new FormData();form.set("file",file);form.set("expected_version",String(version));
+  return jsonFetch<LinkedSources>("/api/profiles/"+encodeURIComponent(name)+"/linked-sources/auxiliary",
+    {method:"POST",headers:{},body:form});
 }

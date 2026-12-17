@@ -10,6 +10,7 @@ from terminator.render.renderers_core import _escape_table, _find_metric_result
 from terminator.render.table_cell_marks import cell_mark, mark_legend, mark_rule
 from terminator.render.table_data_bars import bar_cell, bar_range
 from terminator.render.table_merge import merge_spans
+from terminator.render.table_views import present
 from terminator.render.table_rows import filter_rows, table_cell
 from terminator.render.table_rows import path_value as _value
 from terminator.render.table_sparklines import (
@@ -380,17 +381,43 @@ def _table(data: dict[str, Any], block: dict[str, Any], *, target: str = "markdo
         rows = [{"key": k, "count": v} for k, v in source.items()]
     else:
         rows = [r for r in source if isinstance(r, dict)] if isinstance(source, list) else []
+    original = rows
     if "row_filter" in block:
         rows = filter_rows(rows, block["row_filter"])
+    keep_next = []
+    view = present(data, block, original, rows, keep_next)
     raw = block.get("columns", [])
-    if isinstance(raw, list) and not raw:
-        columns = [{"key": k} for k in _table_fields(rows)]
+    if view is not None:
+        columns, rows = view
+    elif data.get("pivotSeries"):
+        labels = (data.get("pivotLabels") or {}).get(key, {})
+        columns = [c for c in raw if isinstance(c, dict) and isinstance(c.get("key"), str) and c["key"].strip()] if isinstance(raw, list) else []
+        used_keys = {c["key"] for c in columns}
+        known = (block.get("pivot_known_columns") or {}).get(key, [])
+        if columns and isinstance(known, list):
+            used_keys.update(k for k in known if isinstance(k, str))
+        columns.extend({"key": k, "label": labels.get(k, k)} for k in _table_fields(rows) if k not in used_keys)
+    elif isinstance(raw, list) and not raw:
+        labels = data.get("labels", {}) if data.get("calendarSeries") or data.get("rankSeries") or data.get("scopeSeries") else {}
+        columns = [{"key": k, "label": labels.get(k, k)} for k in _table_fields(rows)]
     else:
         columns = [c for c in raw if isinstance(c, dict) and isinstance(c.get("key"), str)
                    and c["key"].strip()] if isinstance(raw, list) else []
+    if not view and not data.get("pivotSeries") and any(c.get("header_hidden") for c in columns):
+        columns = [c for c in columns if not c.get("header_hidden")]
+        if not columns:
+            raise ValueError("表格至少需要一列可见列")
+    groups = [str(c.get("header_group") or "").strip() for c in columns]
     trends = [spark_rule(column) for column in columns]
     ranking = next((rule for rule in trends if rule and rule.get("order") == "latest_desc"), None)
-    rows = sort_sparks(rows, ranking)[: int(block.get("limit", 200))]
+    ordered = sort_sparks(rows, ranking)
+    if view is not None:
+        rows = ordered
+    elif data.get("pivotSeries"):
+        limit = int(block.get("limit", 2000))
+        rows = [r for r in ordered if r.get("pivot_kind") != "汇总"][:limit] + [r for r in ordered if r.get("pivot_kind") == "汇总"]
+    else:
+        rows = ordered[: int(block.get("limit", 200))]
     has_trends = any(trends)
     sequences = [[spark_values(row, rule) for row in rows] if rule else [] for rule in trends]
     scales = [spark_extent(series) if rule and rule["scale"] == "column" else None
@@ -443,8 +470,8 @@ def _table(data: dict[str, Any], block: dict[str, Any], *, target: str = "markdo
     # #324：合并区段与列宽锁定随「表格展示」指令下发给 HTML 与 Word；
     # 纯文本（markdown）目标不下发，重复显示原值，导出仍是原有明细行数。
     show_visual = html_bars and (has_bars or has_marks or has_trends)
-    emit_styles = show_visual or (target in ("html", "docx") and (has_merges or has_locks))
-    if emit_styles:
+    emit_styles = show_visual or (target in ("html", "docx") and (has_merges or has_locks or any(groups)))
+    if emit_styles or (target == "docx" and keep_next):
         styles: dict[str, Any] = {}
         if show_visual:
             if has_bars:
@@ -459,12 +486,21 @@ def _table(data: dict[str, Any], block: dict[str, Any], *, target: str = "markdo
                     ]
                     for r in range(len(rows))
                 ]
+        if keep_next:
+            styles["keep_next"] = keep_next
+        if any(groups):
+            styles["groups"] = groups
+            if isinstance(block.get("repeat_headers"), bool):
+                styles["repeat_headers"] = block["repeat_headers"]
         if has_merges:
             styles["merges"] = merges_payload
         if has_locks:
             styles["widths"] = lock_widths
         lines.append("[表格展示] " + json.dumps(styles, separators=(",", ":")))
-    lines.append("| " + " | ".join(_escape_table(column["key"] if column.get("label") is None else column["label"]) for column in columns) + " |")
+    titles = [c["key"] if c.get("label") is None else c["label"] for c in columns]
+    if target == "markdown":
+        titles = [f"{g} / {t}" if g else t for g, t in zip(groups, titles)]
+    lines.append("| " + " | ".join(_escape_table(t) for t in titles) + " |")
     lines.append("| " + " | ".join("---:" if column.get("format") not in (None, "text") else "---" for column in columns) + " |")
     for row_index, row in enumerate(rows):
         cells = []
@@ -921,6 +957,14 @@ def _render_block_lines(
         lines.extend([text.strip(), ""])
         return
     if kind == "table":
+        if (data.get("calendarSeries") or data.get("rankSeries") or data.get("pivotSeries") or data.get("scopeSeries")) and data.get("scope"):
+            lines.extend([_plain_mark(str(data["scope"]), markdown=True), ""])
+        if data.get("groupCoverage"):
+            from terminator.render.aggregate_coverage import aggregate_coverage
+
+            coverage = aggregate_coverage(data)
+            if coverage:
+                lines.extend([coverage, ""])
         lines.extend(_table(data, block, target=(profile_config or {}).get("_output_target", "markdown")))
     elif kind in _DATA_BLOCKS:
         lines.extend(_DATA_BLOCKS[kind](data, block))
@@ -956,6 +1000,70 @@ def _render_block_lines(
                     spec = quote(json.dumps({"rows": rows_key, "card": cfg}, ensure_ascii=False), safe="")
                     # The standard chart path puts the same image in HTML and Word.
                     lines.extend([f"[图表] {block.get('metric', '')}|items|key|count|kpi_trend|最近趋势||kpi={spec}", ""])
+    elif kind == "chart" and block.get("chart_type") == "bullet":
+        from urllib.parse import quote
+        from terminator.render.bullet_charts import describe
+
+        display, drawable = describe(data, block)
+        if isinstance(numbering, TableNumbering) and numbering.enabled and block.get("title"):
+            lines.extend(render_block_title({**block, "kind": "figure"}, data))
+        lines.extend(display)
+        if drawable and (profile_config or {}).get("_output_target", "markdown") != "markdown":
+            cfg = {k: v for k, v in block.items() if k.startswith("bullet_") or k in ("title", "rows", "chart_type", "color", "limit")}
+            encoded = quote(json.dumps(cfg, ensure_ascii=False), safe="")
+            lines.extend([f"[图表] {block.get('metric', '')}|items|key|count|bullet_chart|实绩与目标||bullet_chart={encoded}", ""])
+    elif kind == "chart" and block.get("chart_type") in ("calendar", "cohort"):
+        from urllib.parse import quote
+        from terminator.render.state_grids import describe
+
+        display, drawable = describe(data, block)
+        if isinstance(numbering, TableNumbering) and numbering.enabled and block.get("title"):
+            lines.extend(render_block_title({**block, "kind": "figure"}, data))
+        lines.extend(display)
+        if drawable and (profile_config or {}).get("_output_target", "markdown") != "markdown":
+            cfg = {k: v for k, v in block.items() if k.startswith(("cal_", "cohort_")) or k in ("title", "rows", "chart_type", "color")}
+            encoded = quote(json.dumps(cfg, ensure_ascii=False), safe="")
+            title = "日历热力图" if block["chart_type"] == "calendar" else "留存矩阵"
+            lines.extend([f"[图表] {block.get('metric', '')}|items|key|count|state_grid|{title}||state_grid={encoded}", ""])
+    elif kind == "chart" and block.get("chart_type") in ("histogram", "boxplot"):
+        from urllib.parse import quote
+        from terminator.render.distribution_charts import describe
+
+        display, drawable = describe(data, block)
+        if isinstance(numbering, TableNumbering) and numbering.enabled and block.get("title"):
+            lines.extend(render_block_title({**block, "kind": "figure"}, data))
+        lines.extend(display)
+        if drawable and (profile_config or {}).get("_output_target", "markdown") != "markdown":
+            cfg = {k: v for k, v in block.items() if k.startswith(("hist_", "box_", "dist_")) or k in ("title", "rows", "chart_type", "color")}
+            encoded = quote(json.dumps(cfg, ensure_ascii=False), safe="")
+            title = "直方图" if block["chart_type"] == "histogram" else "箱线图"
+            lines.extend([f"[图表] {block.get('metric', '')}|items|key|count|distribution_chart|{title}||distribution_chart={encoded}", ""])
+    elif kind == "chart" and block.get("chart_type") in ("combo", "pareto"):
+        from urllib.parse import quote
+        from terminator.render.mixed_charts import describe
+
+        display, drawable = describe(data, block)
+        if isinstance(numbering, TableNumbering) and numbering.enabled and block.get("title"):
+            lines.extend(render_block_title({**block, "kind": "figure"}, data))
+        lines.extend(display)
+        if drawable and (profile_config or {}).get("_output_target", "markdown") != "markdown":
+            cfg = {k: v for k, v in block.items() if k.startswith(("mixed_", "pareto_")) or k in ("title", "rows", "chart_type", "color", "limit")}
+            encoded = quote(json.dumps(cfg, ensure_ascii=False), safe="")
+            title = "帕累托图" if block["chart_type"] == "pareto" else "双轴组合图"
+            lines.extend([f"[图表] {block.get('metric', '')}|items|key|count|mixed_chart|{title}||mixed_chart={encoded}", ""])
+    elif kind == "chart" and block.get("chart_type") in ("treemap", "sunburst"):
+        from urllib.parse import quote
+        from terminator.render.hierarchy_charts import describe
+
+        display, drawable = describe(data, block)
+        if isinstance(numbering, TableNumbering) and numbering.enabled and block.get("title"):
+            lines.extend(render_block_title({**block, "kind": "figure"}, data))
+        lines.extend(display)
+        if drawable and (profile_config or {}).get("_output_target", "markdown") != "markdown":
+            cfg = {k: v for k, v in block.items() if k.startswith("hier_") or k in ("title", "rows", "chart_type", "color")}
+            encoded = quote(json.dumps(cfg, ensure_ascii=False), safe="")
+            title = "旭日图" if block["chart_type"] == "sunburst" else "矩形树图"
+            lines.extend([f"[图表] {block.get('metric', '')}|items|key|count|hierarchy_chart|{title}||hierarchy_chart={encoded}", ""])
     elif kind == "chart" and block.get("chart_type") in ("funnel", "waterfall"):
         from urllib.parse import quote
         from terminator.render.sequence_charts import describe

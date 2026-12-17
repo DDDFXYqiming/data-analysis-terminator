@@ -47,17 +47,16 @@ def _find_config_file(profile_dir: Path, part_name: str) -> Path | None:
     return None
 
 
-_LISTING_LOADER = getattr(yaml, "CSafeLoader", None)
+_SAFE_LOADER = getattr(yaml, "CSafeLoader", None)
 
 
-def _load_config_file(path: Path, *, listing: bool = False) -> dict[str, Any]:
+def _load_config_file(path: Path) -> dict[str, Any]:
     text = path.read_text(encoding="utf-8")
     if path.suffix not in (".yaml", ".yml"):
         return json.loads(text)
-    # 列表仍校验整个文件，但不必逐字用 Python 扫描大型章节。实际运行照旧。
-    if listing and _LISTING_LOADER is not None:
+    if _SAFE_LOADER is not None:
         try:
-            return yaml.load(text, Loader=_LISTING_LOADER) or {}
+            return yaml.load(text, Loader=_SAFE_LOADER) or {}
         except yaml.YAMLError:
             # 保留旧解析器对 libyaml 无法接受的配置的兼容性。
             pass
@@ -78,13 +77,13 @@ def read_profile_listing(profile_path: str) -> dict[str, Any]:
         if config_file is None:
             raise ProfileError(f"Missing required profile part: {part_name}.json")
         required[part_name] = config_file
-    report = _load_config_file(required["report"], listing=True)
+    report = _load_config_file(required["report"])
     if not isinstance(report, dict):
         raise ProfileError("report 配置必须是对象")
     title = str(report.get("title") or "").replace("{report_period}", "").strip()
     if title:
         return {"report": {"title": title}}
-    data = _load_config_file(required["data"], listing=True)
+    data = _load_config_file(required["data"])
     if not isinstance(data, dict):
         raise ProfileError("data 配置必须是对象")
     return {"report": {"title": ""}, "data": {"es_index": data.get("es_index") or ""}}
@@ -300,7 +299,7 @@ def load_narrative_spec(profile_path: str | None = None) -> NarrativeSpec:
     )
 
 
-def clear_profile_caches() -> None:
+def clear_profile_caches(*, keep_preview_results: bool = False) -> None:
     for fn in (
         load_profile,
         load_report_spec,
@@ -310,6 +309,8 @@ def clear_profile_caches() -> None:
     ):
         fn.cache_clear()
 
+    if keep_preview_results:
+        return
     try:
         from terminator.api import preview_cache
 

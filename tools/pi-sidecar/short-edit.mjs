@@ -36,7 +36,7 @@ export function bindShortEdit(raw, { profile, conversationId, turnId, draft }) {
   }
   if (raw.profile !== profile || raw.conversationId !== conversationId || raw.turnId !== turnId ||
       raw.boundDraftFingerprint !== fingerprint(draft)) {
-    throw new Error("短参数已过期，目标档案或草稿已变化。");
+    throw new Error("短参数已过期，目标方案或草稿已变化。");
   }
   for (const row of raw.blocks) {
     if (!row.ref || !row.sectionId || !Number.isInteger(row.blockIndex) || !row.fieldFingerprint) {

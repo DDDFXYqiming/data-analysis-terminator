@@ -38,6 +38,7 @@ class SourceCheck(TypedDict):
     reportPeriod: str
     matchedRows: NotRequired[int | None]
     estimatedSeconds: NotRequired[int | None]
+    timingRangeSeconds: NotRequired[tuple[int, int] | None]
     timingSamples: NotRequired[int]
     requiredFields: list[str]
     missingFields: list[str]
@@ -77,7 +78,7 @@ class ProfilePlanCheck(TypedDict):
 
 
 class SemanticField(TypedDict):
-    """档案字段的类型、用途、来源表头和校验规则。dimension 表示维度，measure 表示度量。"""
+    """方案字段的类型、用途、来源表头和校验规则。dimension 表示维度，measure 表示度量。"""
 
     name: str
     type: str

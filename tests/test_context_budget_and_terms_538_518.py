@@ -83,4 +83,4 @@ def test_the_two_known_offenders_are_fixed():
     assert "按当前 Profile 重新取数" not in src
     assert "切换 Profile？" not in src
     assert "重新取数，保留未保存的编辑，不生成报告文件" in src
-    assert "切换档案？" in src
+    assert "切换方案？" in src

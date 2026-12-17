@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { Segmented, Table } from "antd";
+import { aggregateCoverage } from "../aggregateCoverage";
 
 type Row = Record<string, unknown>;
 
@@ -28,6 +29,10 @@ function detectTable(data: unknown): {
     return null;
   }
 
+  if (data.status === "empty" && Array.isArray(data.rows) && !data.rows.length &&
+      Array.isArray(data.columns) && data.columns.every(c => typeof c === "string")) {
+    return { rows: [], columns: data.columns, other: [] };
+  }
   if (Array.isArray(data.items) && Array.isArray(data.measures) && data.engine) {
     const fields = [...(Array.isArray(data.dimensions) ? data.dimensions : []), ...data.measures];
     const columns = fields.filter(isPlainObject).map(f => String(f.key));
@@ -88,6 +93,11 @@ function renderValue(v: unknown): React.ReactNode {
   }
   if (typeof v === "boolean") return v ? "是" : "否";
   if (typeof v === "string") return v;
+  if (Array.isArray(v) && v.length && v.every(item => isPlainObject(item) &&
+      typeof item.doc_count === "number" && ["string", "number"].includes(typeof item.key) &&
+      Object.keys(item).length === 2)) {
+    return v.map(item => `${item.key}（${item.doc_count}）`).join("、");
+  }
   return JSON.stringify(v);
 }
 
@@ -164,14 +174,28 @@ export function TrialResultView({ data }: { data: unknown }) {
   }
 
   const analysis = isPlainObject(data) && Array.isArray(data.measures) && data.engine ? data : null;
-  const labels = isPlainObject(analysis?.labels) ? analysis.labels : {};
+  const coverage = aggregateCoverage(analysis);
+  const pivotLabels = isPlainObject(data) && data.pivotSeries && isPlainObject(data.pivotLabels)
+    ? data.pivotLabels[Array.isArray(data.rows) && data.rows.length ? "rows" : "transposed"] : null;
+  const labelSource = analysis?.labels ?? pivotLabels ?? (isPlainObject(data) && (data.calendarSeries || data.rankSeries || data.scopeSeries) ? data.labels : null);
+  const labels = isPlainObject(labelSource) ? labelSource : {};
   const units = isPlainObject(analysis?.units) ? analysis.units : {};
+  const methods = new Map((Array.isArray(analysis?.measures) ? analysis.measures : []).map(m => [m.key, String(m.op)] as const));
   const columns = detected.columns.map((c) => ({
     title: String(labels[c] || c) + (units[c] ? `（${units[c]}）` : ""),
     dataIndex: c,
     key: c,
     ellipsis: true,
-    render: (_: unknown, row: Row) => analysis && row[c] === null ? "—" : renderValue(cellValue(row, c)),
+    render: (_: unknown, row: Row) => {
+      const op = methods.get(c) || "";
+      if (analysis && row[c] === null) {
+        if (op.endsWith("_pct")) return "无基数";
+        if (op.endsWith("_samp")) return "有效数不足 2";
+        if (op === "weighted_avg") return "有效权重和为零";
+        if (op) return "无有效值";
+      }
+      return renderValue(cellValue(row, c));
+    },
   }));
 
   return (
@@ -194,6 +218,12 @@ export function TrialResultView({ data }: { data: unknown }) {
         />
       </div>
 
+      {coverage&&<p className="trial-result-note" role="status">{coverage}</p>}
+      {isPlainObject(data) && Array.isArray(data.branchRows) && data.branchRows.length>0 &&
+        <details open><summary>规则命中数</summary><ul>
+          {data.branchRows.filter(isPlainObject).map((row,i)=>
+            <li key={i}>{String(row.branch)}（{String(row.expression)}）：{String(row.records)} 行</li>)}
+        </ul></details>}
       {!analysis && extras.length > 0 && (
         <div className="trial-result-extras">
           {extras.map(([k, v]) => (

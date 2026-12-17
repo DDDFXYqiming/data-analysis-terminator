@@ -106,3 +106,17 @@ def test_cancelled_stream_is_not_logged_as_success(caplog):
     assert "business=cancelled" in summary
     assert "error_stage=stream error_code=client_disconnect" in summary
     assert "business=success" not in summary
+
+
+def test_acknowledged_user_stop_is_not_a_transport_error(caplog):
+    caplog.set_level(logging.INFO, logger="terminator.api")
+    trace = RequestTrace({"type": "http", "method": "POST", "path": "/api/chat/stream"})
+    trace.begin_chat(mode="edit", selection="block", trial="none",
+                     requested_model="fixture/not-a-real-model", thinking="default", streaming=True)
+    trace.mark_cancelled("user_stop")
+    # If the browser also closes its socket before the terminal frame, retain the cause.
+    trace.mark_cancelled()
+    trace.finish()
+    summary = next(line for line in caplog.messages if "request id=" in line)
+    assert "business=cancelled" in summary
+    assert "error_stage=stream error_code=user_stop" in summary

@@ -104,10 +104,10 @@ def file_digest(upload: UploadFile) -> str:
 
 def target_for(root: Path, name: str) -> Path:
     if name in {".", ".."} or re.search(r'[/\:\x00-\x1f]', name) or name.strip() != name:
-        raise HTTPException(400, "档案标识无效")
+        raise HTTPException(400, "方案标识无效")
     target = root / name
     if not target.is_dir() or target.resolve() != root.resolve() / name:
-        raise HTTPException(404, "未找到可用档案")
+        raise HTTPException(404, "未找到可用方案")
     return target
 
 
@@ -116,7 +116,7 @@ def impact_of(spec: Spec, target: Path) -> list[str]:
     data = cfg.get("data") or {}
     report = cfg.get("report") or {}
     render = cfg.get("render") or {}
-    lines = [f"档案　{report.get('title') or spec.profile}（{spec.profile}）"]
+    lines = [f"方案　{report.get('title') or spec.profile}（{spec.profile}）"]
     if isinstance(spec, (Generate, ImportRows)):
         if local(data):
             active = dataset.versions(target, data)
@@ -130,7 +130,7 @@ def impact_of(spec: Spec, target: Path) -> list[str]:
     if isinstance(spec, ImportRows):
         lines += [f"文件　{spec.filename}", f"文件摘要　{spec.sha256[:12]}",
                   f"列映射　采用 {sum(bool(v) for v in spec.mapping.values())} 列，忽略 {sum(not v for v in spec.mapping.values())} 列",
-                  "将重建索引并替换原有记录，请先确认已有备份。" if spec.recreate else "保留其他记录，按当前档案的记录标识写入或更新。"]
+                  "将重建索引并替换原有记录，请先确认已有备份。" if spec.recreate else "保留其他记录，按当前方案的记录标识写入或更新。"]
         if local(data):
             lines[-1] = ("替换全部明细，原版本保留。" if spec.recreate
                          else "按明细行追加，保留原版本。重复批次或重复行标识会被拒绝。")
@@ -196,7 +196,7 @@ class Operations:
         with closing(self.connect()) as db, db:
             record = db.execute("SELECT * FROM actions WHERE id=?", (op,)).fetchone()
         if record is None:
-            raise HTTPException(404, "未找到操作记录，请核对档案与历史记录，切勿重复提交")
+            raise HTTPException(404, "未找到操作记录，请核对方案与历史记录，切勿重复提交")
         return record
 
     def read(self, op: str) -> dict:

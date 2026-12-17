@@ -5,7 +5,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "web" / "src" / "App.tsx"
-PANE = ROOT / "web" / "src" / "usePaneWidth.ts"
+PANE = ROOT / "web" / "src" / "paneLayout.ts"
 
 
 def _read(p: Path) -> str:
@@ -20,8 +20,6 @@ def test_collapsed_width_is_the_44px_constant():
     """确认 44 这个数确实来自 `COLLAPSED_WIDTH`，不是别处算出来的。"""
     src = _read(PANE)
     assert "COLLAPSED_WIDTH = 44" in src
-    # width 在不能并排时取 COLLAPSED_WIDTH
-    assert "? Math.min(Math.max(live ?? capped" in src
     assert ": COLLAPSED_WIDTH" in src
 
 

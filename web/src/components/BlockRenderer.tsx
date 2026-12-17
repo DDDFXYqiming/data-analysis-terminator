@@ -1,14 +1,18 @@
+import { aggregateCoverage } from "../aggregateCoverage";
 import { rowChildrenOf, rowRatios } from "../blockRows";
-import { memo, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { Fragment, memo, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import ReactEChartsCore from "echarts-for-react/lib/core";
 import * as echarts from "echarts/core";
-import { BarChart, HeatmapChart, LineChart, PieChart, ScatterChart } from "echarts/charts";
-import { GridComponent, TooltipComponent, VisualMapComponent } from "echarts/components";
+import { BarChart, BoxplotChart, CustomChart, HeatmapChart, LineChart, PieChart, ScatterChart, SunburstChart, TreemapChart } from "echarts/charts";
+import { GridComponent, TooltipComponent, VisualMapComponent, MarkLineComponent, MarkPointComponent } from "echarts/components";
 import { SVGRenderer } from "echarts/renderers";
 import { chartAvailability, chartShapeOf } from "../chartCapabilities";
 import { longSeries } from "../longSeries";
 import { chartCell, chartNumber, chartRowOptions, chartRows, chartRowsKey } from "../chartData";
 import { reducedMotion, panelTime } from "../motion";
+import { DetailPanel, detailSource } from "./TableDetails";
+import { TableHeaders } from "./TableHeaders";
+import { tableView } from "../tableViews";
 import { tableData } from "../tableData";
 import { mergeSpans } from "../tableMerge";
 import { tableNotes } from "../tableNotes";
@@ -17,7 +21,9 @@ import { directionLegend, directionRule, matchRange, rangeLegend, rangeRule, tab
 import type { Block } from "../types";
 import { sparkColumn, sparkEnds, sparkExtent, sparkPoints, sparkSegments, sparkValues, type SparkPoint } from "../tableSparklines";
 
-function DataChart({ option, block }: { option: Record<string, any>; block: Block }) {
+function DataChart({ option, block, onClick }: {
+  option: Record<string, any>; block: Block; onClick?: (event: any) => void;
+}) {
   const { title: _title, ...shape } = block.config;
   const series = option.series.map((s: { type: string; name?: string }) => [s.type, s.name]);
   const motion = {
@@ -30,27 +36,37 @@ function DataChart({ option, block }: { option: Record<string, any>; block: Bloc
   return (
     <ReactEChartsCore
       key={JSON.stringify([block.metric, shape, series, option.yAxis?.length])}
-      echarts={echarts} option={{ ...option, ...motion }}
+      echarts={echarts} option={{ ...option, ...motion }} onEvents={onClick ? { click: onClick } : undefined}
       style={{ height: "100%", width: "100%" }} opts={{ renderer: "svg" }}
     />
   );
 }
 
 echarts.use([
+  BoxplotChart, CustomChart,
   BarChart,
   HeatmapChart,
   LineChart,
   PieChart,
   ScatterChart,
+  SunburstChart,
+  TreemapChart,
   GridComponent,
   TooltipComponent,
   VisualMapComponent,
+  MarkLineComponent,
+  MarkPointComponent,
   SVGRenderer,
 ]);
 import { palette, reportPalette, groupColors, alpha } from "../palette";
 import { HintIcon } from "./HintIcon";
 import { KpiCard } from "./KpiCard";
 import { SequenceChart } from "./SequenceChart";
+import { HierarchyChart } from "./HierarchyChart";
+import { MixedChart } from "./MixedChart";
+import { DistributionChart } from "./DistributionChart";
+import { StateGrid } from "./StateGrid";
+import { BulletChart } from "./BulletChart";
 import { donutShares, shareNum, stackShares } from "../shareCharts";
 import { bubbleDiameter, pairedPoints, type Point } from "../pairedPoints";
 import "./ShareChart.css";
@@ -330,9 +346,23 @@ function TableSpark({ points, latest, title }: { points: SparkPoint[]; latest: s
 function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record<string, string> }) {
   const cfg = block.config as any;
   const table = tableData(block);
-  const { columns } = table;
+  const [expanded, setExpanded] = useState<{ticket:string; index:number}>();
+  const source = detailSource(block);
+  const requested = Array.isArray(cfg.detail_fields) && cfg.detail_fields.length > 0 && !cfg.table_view?.mode;
+  const ticket = requested && JSON.stringify(cfg.detail_fields)===JSON.stringify(source?.selected) ? source?.ticket : undefined;
+  const indexes = new Map(ticket ? table.originalRows.map((row,i)=>[row,i] as const) : []);
+  let presentation;
+  try {
+    presentation = tableView(block.data, cfg, table.originalRows, table.filteredRows);
+  } catch (error) {
+    return <div role="alert">{String(error instanceof Error ? error.message : error)}</div>;
+  }
+  const columns: typeof table.columns = presentation?.columns ?? (block.data?.pivotSeries ? table.columns : table.columns.filter(c => !c.header_hidden));
   if (table.invalidFilter) return <div role="alert">表格筛选条件无效，请检查 row_filter 的列名、运算符和取值。</div>;
-  const rows = columns.length ? table.rows.slice(0, Number(cfg.limit ?? 200)) : [];
+  const rows: typeof table.rows = presentation ? presentation.rows : !columns.length ? [] : block.data?.pivotSeries
+    ? [...table.rows.filter(row => row.pivot_kind !== "汇总").slice(0, Number(cfg.limit ?? 2000)),
+       ...table.rows.filter(row => row.pivot_kind === "汇总")]
+    : table.rows.slice(0, Number(cfg.limit ?? 200));
   const notes = tableNotes(block, columns, columnNotes);
   const cellValue = (row: typeof rows[number], key: string) =>
     chartCell(row, key) ?? (key.startsWith("by_value_") ? pickPair(row, key) : undefined);
@@ -391,13 +421,7 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
       )}
       <div className="block-scroll">
       <table className="block-table" data-width={columns.length >= 6 ? "wide" : "compact"}>
-        <thead>
-          <tr>
-            {columns.map((c, i) => (
-              <th key={i}>{String(c.label ?? c.key)}</th>
-            ))}
-          </tr>
-        </thead>
+        <TableHeaders columns={ticket ? [...columns,{key:"",label:"核对"}] : columns}/>
         <tbody>
           {!rows.length && (
             <tr><td colSpan={columns.length || 1}>{block.metric && block.data == null ? "尚未取数" :
@@ -405,8 +429,11 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
               cfg.empty_text ?? (cfg.rows && block.data && !(cfg.rows in block.data) ?
                 `未返回「${cfg.rows}」数据，请核对数据行映射。` : "当前范围没有符合条件的记录。")}</td></tr>
           )}
-          {rows.map((row, ri) => (
-            <tr key={ri}>
+          {rows.map((row, ri) => {
+            const index = indexes.get(row);
+            const open = ticket && index !== undefined && expanded?.ticket === ticket && expanded.index === index;
+            return <Fragment key={ri}>
+            <tr className={presentation?.summary?.has(ri) ? "table-summary" : undefined}>
               {columns.map((c, ci) => {
                 if (coveredRows[ci]?.has(ri)) return null;
                 const mergeSpan = spanOf(ci, ri);
@@ -449,11 +476,21 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
                   </div>
                 </td>;
               })}
+              {ticket && <td><button className="detail-link" disabled={index===undefined} aria-expanded={!!open}
+                aria-label={`${open?"收起":"查看"}第${ri+1}行明细`}
+                onClick={e=>{e.stopPropagation();setExpanded(open || index===undefined ? undefined : {ticket,index});}}>
+                {open?"收起":"明细"}</button></td>}
             </tr>
-          ))}
+            {open && <tr><td colSpan={columns.length+1}>
+              <DetailPanel key={ticket+index} ticket={ticket} index={index} close={()=>setExpanded(undefined)}/>
+            </td></tr>}
+            </Fragment>;
+          })}
         </tbody>
       </table>
       </div>
+      {requested && !ticket && <p className="table-notes">{!source && block.data?.engine==="duckdb"
+        ? "未获明细权限或当前来源不支持下钻。" : "未加载明细。请保存配置后重新取数。"}</p>}
       {autoBars && <p className="table-notes">数据条自动范围按本表当前显示的数值行计算（含显示的小计）。</p>}
       {legends.length > 0 && <div className="table-notes" role="note">{legends}</div>}
       {trendLegend.length > 0 && <div className="table-notes" role="note">{trendLegend}</div>}
@@ -742,6 +779,14 @@ function ChartBlock({
       </div>
     );
   }
+  if (cfg.chart_type === "bullet") return <BulletChart block={block} primary={theme?.primary_color} />;
+  if (["calendar", "cohort"].includes(String(cfg.chart_type))) return <StateGrid block={block} />;
+  if (["histogram", "boxplot"].includes(String(cfg.chart_type))) return <DistributionChart block={block}
+    primary={theme?.primary_color} chart={option => <DataChart option={option} block={block} />} />;
+  if (["combo", "pareto"].includes(String(cfg.chart_type))) return <MixedChart block={block}
+    primary={theme?.primary_color} chart={(option)=><DataChart option={option} block={block} />} />;
+  if (["treemap", "sunburst"].includes(String(cfg.chart_type))) return <HierarchyChart block={block}
+    primary={theme?.primary_color} chart={(option,onClick)=><DataChart option={option} block={block} onClick={onClick} />} />;
   if (cfg.chart_type === "scatter") return <PairedChart block={block} theme={theme} />;
   if (["funnel", "waterfall"].includes(String(cfg.chart_type))) return <SequenceChart block={block} />;
   if (["stack_pct", "donut"].includes(String(cfg.chart_type))) return <ShareChart block={block} theme={theme} />;
@@ -1297,8 +1342,10 @@ function renderBlock(block: Block, theme?: Theme, loading?: boolean, columnNotes
       return <FieldsBlock block={block} />;
     case "kpi":
       return <KpiCard block={block} />;
-    case "table":
-      return <TableBlock block={block} columnNotes={columnNotes} />;
+    case "table": {
+      const coverage = aggregateCoverage(block.data) || ((block.data?.calendarSeries || block.data?.rankSeries || block.data?.pivotSeries || block.data?.scopeSeries) ? String(block.data.scope || "") : "");
+      return coverage ? <><p className="trial-result-note">{coverage}</p><TableBlock block={block} columnNotes={columnNotes} /></> : <TableBlock block={block} columnNotes={columnNotes} />;
+    }
     case "chart":
       return <ChartBlock block={block} theme={theme} loading={loading} />;
     case "catalog":
