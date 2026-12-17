@@ -13,6 +13,7 @@ import {
 } from "@ant-design/icons";
 import { SortHandle, SortableList, SortableRow } from "./SortableList";
 import type { Chapter, Section } from "../types";
+import { chapterPrefix, sectionPrefix } from "../headingNumbering";
 
 type Props = {
   manual: boolean;
@@ -116,7 +117,7 @@ const OutlineTree = memo(function OutlineTree({ manual, chapters, activeSection,
     `${ch.id}:${ch.sections.map(sec => sec.id).join(",")}`).join("|")}`;
   useSlidingSelection(tree, ".outline-section.active", activeSection, selection, layoutKey);
 
-  function title(key: string, text: string, select: () => void) {
+  function title(key: string, text: string, headingTitle: string, prefix: string, select: () => void) {
     if (!manual) return (
       <button type="button" className="outline-title-text" title={text} onClick={select}
         aria-current={key.endsWith(":" + activeSection) && key.startsWith("sec:") ? "location" : undefined}>
@@ -130,23 +131,26 @@ const OutlineTree = memo(function OutlineTree({ manual, chapters, activeSection,
         }}>{text}</button>
     );
     return (
+      <>
+      {prefix && <span className="outline-number" aria-hidden="true">{prefix.trimEnd()}</span>}
       <input className="outline-rename" aria-label={key.startsWith("ch:") ? "章节名称" : "小节名称"}
-        defaultValue={text} autoFocus onFocus={e => e.target.select()}
-        onChange={e => events.current.onTyping(key, e.target.value === text ? "" : e.target.value.trim())}
+        defaultValue={headingTitle} autoFocus onFocus={e => e.target.select()}
+        onChange={e => events.current.onTyping(key, e.target.value === headingTitle ? "" : e.target.value.trim())}
         onBlur={e => {
           const next = e.target.value.trim();
-          if (next && next !== text) events.current.onRenameNode(key, next);
+          if (next && next !== headingTitle) events.current.onRenameNode(key, next);
           events.current.onEdit(null);
         }}
         onKeyDown={e => {
           if (e.nativeEvent.isComposing) return;
-          if (e.key === "Escape") e.currentTarget.value = text;
+          if (e.key === "Escape") e.currentTarget.value = headingTitle;
           if (e.key === "Enter" || e.key === "Escape") {
             e.preventDefault();
             e.stopPropagation();
             e.currentTarget.blur();
           }
         }} />
+      </>
     );
   }
 
@@ -181,7 +185,8 @@ const OutlineTree = memo(function OutlineTree({ manual, chapters, activeSection,
             <SortableRow key={section.id} id={section.id}
               className={"outline-section" + (section.id === activeSection ? " active" : "")}>
               {manual && <SortHandle label={`小节：${section.title}`} />}
-              {title(key, section.title, () => { setSelectedChapter(""); events.current.onSelect(section.id); })}
+              {title(key, section.title, section.headingTitle ?? section.title, sectionPrefix(chapter.number, index + 1),
+                () => { setSelectedChapter(""); events.current.onSelect(section.id); })}
               {manual && <>
                 <span className="outline-blocks">{counts[chapterIndex][index]} 块</span>
                 {actions(key, section.title, index, chapter.sections, reorder,
@@ -217,7 +222,7 @@ const OutlineTree = memo(function OutlineTree({ manual, chapters, activeSection,
                     aria-expanded={!folded} onClick={toggle}>
                     <DownOutlined />
                   </button>
-                  {title("ch:" + ch.id, ch.title, () => {
+                  {title("ch:" + ch.id, ch.title, ch.headingTitle ?? ch.title, chapterPrefix(ch.number), () => {
                     setSelectedChapter(ch.id);
                     if (folded) setCollapsed(prev => ({ ...prev, [ch.id]: false }));
                     events.current.onEditOverview(ch.id);

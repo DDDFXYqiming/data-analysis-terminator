@@ -28,6 +28,8 @@ export interface Findings {
 export interface Section {
   id: string;
   title: string;
+  headingTitle?: string | null;
+  legacyTitle?: string | null;
   renderer: string;
   metrics: string[];
   intro: string;
@@ -39,6 +41,8 @@ export interface Chapter {
   id: string;
   number: number;
   title: string;
+  headingTitle?: string | null;
+  legacyTitle?: string | null;
   summary: unknown;
   guide: string;
   overview?: string;

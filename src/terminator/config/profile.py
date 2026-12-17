@@ -8,6 +8,9 @@ from typing import Any
 
 import yaml
 
+from terminator.config.heading_numbering import (
+    chapter_prefix, chapter_title, heading_text, section_prefix, section_title,
+)
 from terminator.config.schema import (
     ChapterSpec,
     MetricRequirements,
@@ -144,23 +147,36 @@ def load_report_spec(profile_path: str | None = None) -> ReportSpec:
     bodies = templates.get("sections") or {}
 
     chapters = []
+    position = 0
     for ch in report_config.get("chapters", []):
+        # Zero or an omitted number keeps this chapter unnumbered (e.g. 摘要).
+        numbered = ch.get("number", 0) > 0
+        if numbered:
+            position += 1
+        number = position if numbered else 0
+        legacy = numbered and report_config.get("heading_titles") != "plain-v1"
+        chapter_heading, chapter_legacy = chapter_title(ch["id"], ch.get("title", ""), legacy)
         sections = []
-        for sec in ch.get("sections", []):
+        for index, sec in enumerate(ch.get("sections", []), 1):
+            section_heading, section_legacy = section_title(ch["id"], sec["id"], sec.get("title", ""), legacy)
             sections.append(
                 SectionSpec(
                     id=sec["id"],
-                    title=sec.get("title", ""),
+                    title=heading_text(section_prefix(number, index), section_heading),
                     renderer=section_renderer(sec, bodies.get(sec["id"])),
                     metrics=tuple(sec.get("metrics", [])),
+                    heading_title=section_heading,
+                    legacy_title=section_legacy,
                 )
             )
         chapters.append(
             ChapterSpec(
                 id=ch["id"],
-                number=ch.get("number", 0),
-                title=ch.get("title", ""),
+                number=number,
+                title=heading_text(chapter_prefix(number), chapter_heading),
                 sections=tuple(sections),
+                heading_title=chapter_heading,
+                legacy_title=chapter_legacy,
             )
         )
 

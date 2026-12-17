@@ -69,6 +69,8 @@ class SectionSpec:
     title: str
     renderer: str
     metrics: tuple[str, ...] = ()
+    heading_title: str | None = None
+    legacy_title: str | None = None
 
 
 @dataclass(frozen=True)
@@ -78,6 +80,8 @@ class ChapterSpec:
     number: int
     title: str
     sections: tuple[SectionSpec, ...] = ()
+    heading_title: str | None = None
+    legacy_title: str | None = None
 
     def section(self, section_id: str) -> SectionSpec | None:
         for s in self.sections:
