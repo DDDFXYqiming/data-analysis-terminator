@@ -417,3 +417,29 @@ def test_profile_handoff_is_idempotent_and_separates_static_from_live(tmp_path):
             and len(list(profile_root.iterdir())) == 1
         )
         assert local_api.get(base).json()["blocks"][2]["text"] == "保留经营原话"
+
+
+def test_bound_sentence_uses_exact_fragments_and_keeps_other_values_static():
+    from terminator.report_fragments import candidates
+    from terminator.report_profile_handoff import HandoffRequest, profile_plan
+
+    report = "6 月有效订单共 10,000 单，涉及投诉 231 单，投诉率 2.31%；门店 001、试行 30 天，另记 231。"
+    blocks = read_report("june.md", report.encode())
+    fs = candidates(blocks)
+    decision = {f.id: {"confirmed": True, "kind": f.kind} for f in fs}
+    config = dict(revision=0, title="Bound", month="2026-06", date_field="日期")
+    mapping = {f.id: k for f, k in zip(fs[:4], ("period", "valid", "complaints", "rate"), strict=True)}
+    fields = {"order": "订单号", "status": "状态", "complaint": "投诉", "cancelled": "取消", "flagged": "是"}
+    args = HandoffRequest(**config, bindings=mapping)
+    plan = profile_plan(args, fields, blocks, [0], "history_case", decision)
+    last = plan["sections"]["live_stats"]["blocks"][-1]
+    assert last["metric"] == "history_order_conversion"
+    assert (
+        last["text"]
+        == "本期有效订单共 {baseObjects} 单，涉及投诉 {convertedObjects} 单，投诉率 {rate:pct}；门店 001、试行 30 天，另记 231〔历史值，未绑定〕。"
+    )
+    fixed = HandoffRequest(**config, bindings={fs[4].id: "valid"})
+    with pytest.raises(ValueError, match="片段未确认"):
+        profile_plan(fixed, fields, blocks, [0], "history_case", decision)
+    with pytest.raises(ValueError, match="片段未确认"):
+        profile_plan(args, fields, blocks, [], "history_case", decision)

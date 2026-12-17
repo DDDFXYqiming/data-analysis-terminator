@@ -6216,6 +6216,20 @@
             "type": "boolean",
             "title": "Keep Static",
             "default": false
+          },
+          "bindings": {
+            "additionalProperties": {
+              "type": "string",
+              "enum": [
+                "valid",
+                "complaints",
+                "rate",
+                "period"
+              ]
+            },
+            "type": "object",
+            "maxProperties": 200,
+            "title": "Bindings"
           }
         },
         "type": "object",
@@ -6261,6 +6275,14 @@
           "pending": {
             "type": "integer",
             "title": "Pending"
+          },
+          "fragments": {
+            "items": {
+              "$ref": "#/components/schemas/Fragment"
+            },
+            "type": "array",
+            "title": "Fragments",
+            "default": []
           },
           "profile": {
             "type": "string",

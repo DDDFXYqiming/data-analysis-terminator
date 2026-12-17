@@ -26,6 +26,7 @@ from terminator.report_profile_handoff import (
     HandoffRequest,
     HandoffReview,
     date_columns,
+    eligible_fragments,
     profile_plan,
     seed_rows,
 )
@@ -894,9 +895,12 @@ def review_router(
         decisions = effective(db, key, json.loads(report["confirmed"]), changes)
         confirmed = sorted(i for i, d in decisions.items() if d.status == "confirmed" and not d.stale)
         existing = db.execute("SELECT profile,rows FROM review_handoffs WHERE draft=?", (key,)).fetchone()
+        plan_row = db.execute("SELECT plan FROM review_fragments WHERE draft=?", (key,)).fetchone()
+        fragment_decisions = json.loads(plan_row["plan"]).get("decisions", {}) if plan_row else {}
         view = HandoffReview(
             revision=rev,
             ready=bool(fields and matches),
+            fragments=eligible_fragments(blocks, confirmed, fragment_decisions),
             periods=matches,
             date_fields=date_columns(cols),
             static_positions=[
@@ -905,7 +909,7 @@ def review_router(
             pending=sum(i not in confirmed for i, _ in enumerate(blocks)),
             profile=existing["profile"] if existing else "",
         )
-        return view, fields, blocks, confirmed, existing
+        return view, fields, blocks, confirmed, existing, fragment_decisions
 
     @router.get("/{key}/handoff")
     def inspect_handoff(key: str) -> HandoffReview:
@@ -924,7 +928,7 @@ def review_router(
         validate_month(req.month)
         with closing(connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            view, fields, blocks, confirmed, existing = handoff_state(db, key)
+            view, fields, blocks, confirmed, existing, fragment_decisions = handoff_state(db, key)
             if existing:
                 target = profile_root / existing["profile"]
                 if not target.is_dir() or target.is_symlink():
@@ -941,7 +945,9 @@ def review_router(
                 view.ready and req.month in view.periods and req.date_field in view.date_fields and fields
             ):
                 raise HTTPException(422, "请先配对原报告与同期明细，并确认按订单号去重的投诉率口径")
-            if view.static_positions and not req.keep_static:
+            bound = {f.block for f in view.fragments if f.id in req.bindings}
+            has_static = any(not blocks[i]["level"] and i not in bound for i in confirmed)
+            if has_static and not req.keep_static:
                 raise HTTPException(422, "尚未绑定的历史正文只能明确选择静态保留，不能冒充本期值")
             name = "history_" + hashlib.sha256(key.encode()).hexdigest()[:16]
             target = profile_root / name
@@ -966,7 +972,9 @@ def review_router(
             )
             try:
                 rows = seed_rows(((r["name"], r["original"]) for r in raw), fields, req)
-                parts = build_profile(profile_plan(req, fields, blocks, confirmed, name), name)
+                parts = build_profile(
+                    profile_plan(req, fields, blocks, confirmed, name, fragment_decisions), name
+                )
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from exc
             parts["report"]["outputs"]["docx"] = [{"key": "word", "filename": f"{name}.docx"}]
