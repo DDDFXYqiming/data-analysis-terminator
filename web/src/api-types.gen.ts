@@ -22,6 +22,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/report-reviews/{key}/advice/{index}/judgment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Save Judgment */
+        put: operations["save_judgment_api_report_reviews__key__advice__index__judgment_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/report-reviews/{key}/archive-original": {
         parameters: {
             query?: never;
@@ -1511,6 +1528,69 @@ export interface components {
             /** Identity Fields */
             identity_fields?: string[];
         };
+        /** JudgmentRecord */
+        JudgmentRecord: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "retain" | "reject";
+            /** Note */
+            note: string;
+            /** Candidate */
+            candidate: string;
+            /** Month */
+            month: string;
+            /** Basis */
+            basis: string;
+            /**
+             * Stale
+             * @default false
+             */
+            stale: boolean;
+        };
+        /** JudgmentEvidence */
+        JudgmentEvidence: {
+            /** Month */
+            month: string;
+            /**
+             * Current Rate
+             * @default
+             */
+            current_rate: string;
+            /**
+             * Prior Rate
+             * @default
+             */
+            prior_rate: string;
+            /**
+             * Comparable
+             * @default false
+             */
+            comparable: boolean;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ready" | "pending" | "changed";
+        };
+        /** JudgmentEdit */
+        JudgmentEdit: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "retain" | "reject";
+            /** Note */
+            note: string;
+            /**
+             * Candidate
+             * @default
+             */
+            candidate: string;
+            /** Revision */
+            revision: number;
+        };
         /** ArchiveBasis */
         ArchiveBasis: {
             /** Name */
@@ -1976,6 +2056,14 @@ export interface components {
             /** Records */
             records: {
                 [key: string]: components["schemas"]["AdviceRecord"];
+            };
+            evidence?: components["schemas"]["JudgmentEvidence"] | null;
+            /**
+             * Judgments
+             * @default {}
+             */
+            judgments: {
+                [key: string]: components["schemas"]["JudgmentRecord"];
             };
         };
         /** AdviceRecord */
@@ -4096,6 +4184,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReadingSummary"][];
+                };
+            };
+        };
+    };
+    save_judgment_api_report_reviews__key__advice__index__judgment_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+                index: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JudgmentEdit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdviceReview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

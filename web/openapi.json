@@ -1222,6 +1222,64 @@
         }
       }
     },
+    "/api/report-reviews/{key}/advice/{index}/judgment": {
+      "put": {
+        "summary": "Save Judgment",
+        "operationId": "save_judgment_api_report_reviews__key__advice__index__judgment_put",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "index",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Index"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JudgmentEdit"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdviceReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/report-reviews/{key}/advice/{index}": {
       "put": {
         "summary": "Save Advice",
@@ -4526,6 +4584,24 @@
             },
             "type": "object",
             "title": "Records"
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JudgmentEvidence"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "judgments": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JudgmentRecord"
+            },
+            "type": "object",
+            "title": "Judgments",
+            "default": {}
           }
         },
         "type": "object",
@@ -7009,6 +7085,121 @@
           "rel"
         ],
         "title": "JobArtifact"
+      },
+      "JudgmentEdit": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "retain",
+              "reject"
+            ],
+            "title": "Action"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 800,
+            "title": "Note"
+          },
+          "candidate": {
+            "type": "string",
+            "maxLength": 800,
+            "title": "Candidate",
+            "default": ""
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Revision"
+          }
+        },
+        "type": "object",
+        "required": [
+          "action",
+          "note",
+          "revision"
+        ],
+        "title": "JudgmentEdit"
+      },
+      "JudgmentEvidence": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "current_rate": {
+            "type": "string",
+            "title": "Current Rate",
+            "default": ""
+          },
+          "prior_rate": {
+            "type": "string",
+            "title": "Prior Rate",
+            "default": ""
+          },
+          "comparable": {
+            "type": "boolean",
+            "title": "Comparable",
+            "default": false
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "pending",
+              "changed"
+            ],
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "month",
+          "status"
+        ],
+        "title": "JudgmentEvidence"
+      },
+      "JudgmentRecord": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "retain",
+              "reject"
+            ],
+            "title": "Action"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          },
+          "candidate": {
+            "type": "string",
+            "title": "Candidate"
+          },
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "basis": {
+            "type": "string",
+            "title": "Basis"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "action",
+          "note",
+          "candidate",
+          "month",
+          "basis"
+        ],
+        "title": "JudgmentRecord"
       },
       "Ledger": {
         "properties": {

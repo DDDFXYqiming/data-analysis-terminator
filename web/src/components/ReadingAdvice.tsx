@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Alert, Button, Input, Select, Space, Spin } from "antd";
 import type { components } from "../api-types.gen";
 import { humanError } from "../api";
+import ReadingJudgment from "./ReadingJudgment";
 
 type Draft = components["schemas"]["ReportReview"];
 type Review = components["schemas"]["AdviceReview"];
@@ -77,7 +78,7 @@ export default function ReadingAdvice({draft,close}: {draft:Draft;close:()=>void
           {Object.entries(review.records).filter(([,r])=>r.action==="requirement").map(([id,r])=>
             <article key={id}><p>{r.requirement}</p><Button type="link" onClick={()=>setSource(+id)}>查看来源</Button></article>)}
         </section>}
-        <Select aria-label="选择原话" value={source} options={choices} onChange={setSource}/>
+        <Select aria-label="选择原话" showSearch optionFilterProp="label" value={source} options={choices} onChange={setSource}/>
         {source!==undefined && current && <div className="reading-advice-form">
           <h4>{draft.blocks[source].position} · 历史原话</h4>
           <p>{draft.blocks[source].text}</p>
@@ -104,6 +105,10 @@ export default function ReadingAdvice({draft,close}: {draft:Draft;close:()=>void
           </>}
           <p>状态：{review.records[source] ? actions[review.records[source].action] : "未登记"}</p>
           <Button loading={busy} type="primary" disabled={conflict || !current.month} onClick={save}>保存经营建议核对</Button>
+          {draft.archive && review.records[source]?.action==="retain" &&
+            <ReadingJudgment key={source} endpoint={endpoint+"/"+source+"/judgment"} review={review} source={source}
+              original={draft.blocks[source].text} author={labels[review.records[source].author||"unknown"]}
+              refresh={setReview} disabled={!!edits[source]||busy}/>}
         </div>}
       </Space>}
     </Spin>
