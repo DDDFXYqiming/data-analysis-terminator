@@ -2677,7 +2677,8 @@ def create_app() -> FastAPI:
         mock_reason: str | None = None
 
         if structure_only:
-            metric_results = {}
+            # Explicit layout-only preview: do not open the data source, even if available.
+            metric_results = {} if strict else mock_data.profile_metrics(cfg,profile_name=profile)
             is_mock = False
         elif cached is not None:
             metric_results = cached
@@ -2701,7 +2702,7 @@ def create_app() -> FastAPI:
                 except Exception as exc:  # noqa: BLE001
                     if strict:
                         raise HTTPException(400, f"真实分析失败：{_describe_failure(exc)}") from exc
-                    metric_results = mock_data.profile_metrics(cfg)
+                    metric_results = mock_data.profile_metrics(cfg,profile_name=profile)
                     mock_reason = _describe_failure(exc)
                     logger.warning(
                         "reports/preview profile=%s 真实分析失败，已降级为 mock：%s",
@@ -2711,7 +2712,7 @@ def create_app() -> FastAPI:
                     # 失败也缓存，但只活一分钟 —— 一次页面加载会连打四次预览。
                     preview_cache.put(target, metric_results, fallback=True, fingerprint=fingerprint)
             else:
-                metric_results = mock_data.profile_metrics(cfg)
+                metric_results = mock_data.profile_metrics(cfg,profile_name=profile)
                 mock_reason = (
                     "请求显式要求 mock（?mock=true）"
                     if force_mock
@@ -2740,11 +2741,10 @@ def create_app() -> FastAPI:
                 return entry
             data = metric_results.get(metric_id) if metric_id else None
             if is_mock and data is None and metric_id:
-                data = mock_data.metric_by_id(metric_id)
-            is_sample = False
+                data = mock_data.metric_by_id(metric_id,profile_name=profile)
             if structure_only and data is None and metric_id and not strict:
-                data = mock_data.metric_by_id(metric_id)
-                is_sample = data is not None
+                data = mock_data.metric_by_id(metric_id,profile_name=profile)
+            is_sample = structure_only and data is not None
             entry = {
                 "type": btype,
                 "metric": metric_id,
@@ -3497,7 +3497,7 @@ def _build_mock_report_data(profile_path: str):
     from terminator.analysis.normalize import normalize_aggregations
 
     cfg = load_profile(profile_path)
-    metric_results = mock_data.profile_metrics(cfg)
+    metric_results = mock_data.profile_metrics(cfg,profile_name=Path(profile_path).name)
     by_chapter = load_metric_requirements(profile_path).by_chapter
     return normalize_aggregations(metric_results, by_chapter)
 

@@ -28,11 +28,11 @@ def scoped_filters(query: Query, names: dict[str, str]) -> tuple[list[str], list
     return filters, params
 
 
-def _statement(query: Query, snap: Snapshot) -> tuple[str, list]:
-    names = {name: f"c{idx}" for idx, name in enumerate(snap.schema)}
+def _statement(query: Query, schema: dict[str, str], source_name: str) -> tuple[str, list]:
+    names = {name: f"c{idx}" for idx, name in enumerate(schema)}
     for field in query.fields:
-        if snap.schema.get(field) != query.types[field]:
-            raise ValueError(f"字段「{field}」与本地数据 v{snap.version} 不符，请核对字段或重新导入")
+        if schema.get(field) != query.types[field]:
+            raise ValueError(f"字段「{field}」与{source_name}不符，请核对字段或重新导入")
     select = []
     params = []
     for dimension in query.spec.dimensions:
@@ -67,22 +67,29 @@ def _statement(query: Query, snap: Snapshot) -> tuple[str, list]:
 
 
 def execute(query: Query, metric_id: str, snap: Snapshot) -> dict[str, Any]:
-    sql, params = _statement(query, snap)
     with closing(connect(snap.path)) as conn:
-        cursor = conn.execute(sql, params)
-        if extended(query):
-            def source():
-                dimensions = query.spec.dimensions
-                while batch := cursor.fetchmany(4096):
-                    for parts in batch:
-                        group = tuple(bucket_name(v, d.grain) if d.grain and v is not None else v
-                                      for d, v in zip(dimensions, parts))
-                        yield group, parts[len(dimensions):-1], parts[-1]
+        result = execute_records(query, metric_id, snap.schema, conn, engine="duckdb", version=snap.version,
+                                 source_name=f"本地数据 v{snap.version} ")
+    result["datasetId"] = snap.dataset
+    return result
 
-            result = compute(query, metric_id, source(), "duckdb", snap.version)
-            result["datasetId"] = snap.dataset
-            return result
-        values = cursor.fetchall()
+
+def execute_records(query: Query, metric_id: str, schema: dict[str, str], conn, *, engine: str, version: int | None,
+                    source_name: str = "示例数据") -> dict[str, Any]:
+    """Execute the same bound query on a caller-owned database containing canonical c0…cN columns."""
+    sql, params = _statement(query, schema,source_name)
+    cursor = conn.execute(sql, params)
+    if extended(query):
+        def source():
+            dimensions = query.spec.dimensions
+            while batch := cursor.fetchmany(4096):
+                for parts in batch:
+                    group = tuple(bucket_name(v, d.grain) if d.grain and v is not None else v
+                                  for v, d in zip(parts, dimensions))
+                    yield group, parts[len(dimensions):-1], parts[-1]
+
+        return compute(query, metric_id, source(), engine, version)
+    values = cursor.fetchall()
     rows = []
     total = 0
     with localcontext() as ctx:
@@ -105,6 +112,4 @@ def execute(query: Query, metric_id: str, snap: Snapshot) -> dict[str, Any]:
                         value = Decimal(value) / count
                 row[m.key] = value
             rows.append(row)
-    result = finish(query, metric_id, rows, total, "duckdb", snap.version)
-    result["datasetId"] = snap.dataset
-    return result
+    return finish(query, metric_id, rows, total, engine, version)
