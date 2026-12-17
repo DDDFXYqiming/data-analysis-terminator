@@ -4135,28 +4135,6 @@ textarea,
   justify-content: center;
 }
 
-.empty-rail-help {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  padding: 4px 0 2px;
-}
-
-.empty-rail-help .hint-icon {
-  margin-left: 0;
-  font-size: 11px;
-  opacity: 0.45;
-}
-
-.empty-rail-help .hint-icon:hover,
-.empty-rail-help .hint-icon:focus {
-  opacity: 1;
-}
-
-/*
- * 弹窗 960px：HTML 产物是按 A4 宽度排版的，窄了会一直横向滚动，
- * 看到的效果和真实报告差太远 —— 那这个预览就失去意义了。
- */
 .artifact-preview {
   display: flex;
   flex-direction: column;
