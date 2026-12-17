@@ -15,6 +15,12 @@ def _read(p: Path) -> str:
     return p.read_text(encoding="utf-8")
 
 
+def _data_menu() -> tuple[str, str]:
+    app = _read(APP)
+    dropdown, menu = app.split('classNames={{ root: "data-source-menu" }}', 1)
+    return dropdown.rsplit("<Dropdown", 1)[1], menu.split("</Dropdown>", 1)[0]
+
+
 def test_fetch_preview_accepts_mock_flag() -> None:
     api = _read(API)
     assert "  mock = false," in api
@@ -31,19 +37,22 @@ def test_toggle_state_persists_in_localstorage() -> None:
 
 
 def test_data_menu_has_one_selection_and_two_explicit_choices() -> None:
-    app = _read(APP)
-    menu = app.split('classNames={{ root: "data-source-menu" }}', 1)[1].split("</Dropdown>", 1)[0]
+    dropdown, menu = _data_menu()
     assert 'selectedKeys: [mockPreview ? "sample" : "real"]' in menu
     assert "onClick: () => setMockPreview(false)" in menu
     assert "onClick: () => setMockPreview(true)" in menu
-    assert "autoFocus" in app.split('classNames={{ root: "data-source-menu" }}', 1)[0].rsplit("<Dropdown", 1)[1]
-    assert "最近成功 · {successLabel}" in menu and "{dataLabel}" in menu
+    assert "autoFocus" in dropdown
+    assert 'aria-label={`数据来源 · ${dataLabel}`}' in menu
 
 
 def test_explicit_refresh_is_real() -> None:
     editor = _read(EDITOR)
-    assert "refreshRealPreview(true)" in editor
-    assert "fetchPreview(profile, false, false" not in editor
+    handler = editor.split("const handleRefreshPreview =", 1)[1].split("const reorderChapters =", 1)[0]
+    assert "force = false, reuseOnly = false" in handler
+    assert "refreshRealPreview(true, reuseOnly)" in handler
+    assert "refreshSavedStructure()" in handler
+    assert "fetchPreview(" not in handler
+    assert "() => handleRefreshPreview(true)" in _read(APP)
     profile = _read(PROFILE)
     refresh = profile.split("const refreshRealPreview =", 1)[1].split("const refreshSavedStructure =", 1)[0]
     assert "fetchPreview(profile, force, false, false, false, previewKey)" in refresh
@@ -55,12 +64,25 @@ def test_explicit_refresh_is_real() -> None:
     assert 'query.set("reuse", "true")' in _read(API).split("if (reuse && structure && !mock)", 1)[1]
 
 
+def test_load_previous_preview_uses_only_compatible_cache() -> None:
+    _, menu = _data_menu()
+    reuse = menu.split('{ key: "reuse"', 1)[1].split('{ type: "divider"', 1)[0]
+    assert "载入上次取数结果" in reuse
+    assert "handleRefreshPreview(true, true)" in reuse
+    profile = _read(PROFILE)
+    refresh = profile.split("const refreshRealPreview =", 1)[1].split("const refreshSavedStructure =", 1)[0]
+    assert "reuseOnly ? fetchPreview(profile, false, true, false, true)" in refresh
+    missing_cache = refresh.split("if (reuseOnly && !fresh.previewReused)", 1)[1].split("sharedPreviewRetry.current = null", 1)[0]
+    assert "return { ok: false" in missing_cache and "dispatch(" not in missing_cache
+
+
 def test_source_details_remain_available_from_the_same_button() -> None:
-    app = _read(APP)
-    assert "最近成功 · {successLabel}" in app
-    assert "{previewError}" in app and "{dataNote}" in app
-    assert "onClick: () => refreshPreview?.()" in app
-    assert 'data-sample-page={samplePage ? "" : undefined}' in app
+    _, menu = _data_menu()
+    note = menu.split('{ key: "note"', 1)[1].split("</Dropdown>", 1)[0]
+    assert "最近载入 · {successLabel}" in note
+    assert "{previewError}" in note and "{dataNote}" in note
+    assert "onClick: () => refreshPreview?.()" in menu
+    assert 'data-sample-page={samplePage ? "" : undefined}' in _read(APP)
 
 
 def test_source_trigger_does_not_shift_toolbar_when_status_changes() -> None:
