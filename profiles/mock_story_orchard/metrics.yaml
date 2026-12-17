@@ -1,0 +1,139 @@
+metrics:
+- id: orchard_volume
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 2026-01
+    actual: 62
+    target: null
+  - group: 2026-02
+    actual: 76
+    target: null
+  - group: 2026-03
+    actual: 113
+    target: null
+  - group: 2026-04
+    actual: 158
+    target: null
+  - group: 2026-05
+    actual: 205
+    target: null
+  - group: 2026-06
+    actual: 214
+    target: null
+- id: orchard_quality
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 2026-01
+    actual: 74
+    target: null
+  - group: 2026-02
+    actual: 77
+    target: null
+  - group: 2026-03
+    actual: 81
+    target: null
+  - group: 2026-04
+    actual: 83
+    target: null
+  - group: 2026-05
+    actual: 78
+    target: null
+  - group: 2026-06
+    actual: 86
+    target: null
+- id: orchard_cost
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 2026-01
+    actual: 6.8
+    target: null
+  - group: 2026-02
+    actual: 6.1
+    target: null
+  - group: 2026-03
+    actual: 5.3
+    target: null
+  - group: 2026-04
+    actual: 4.7
+    target: null
+  - group: 2026-05
+    actual: 6.2
+    target: null
+  - group: 2026-06
+    actual: 3.9
+    target: null
+- id: orchard_split
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 北坡
+    actual: 86
+    target: 79
+  - group: 河谷
+    actual: 51
+    target: 56
+  - group: 东岭
+    actual: 45
+    target: 44
+  - group: 南麓
+    actual: 32
+    target: 38
+- id: orchard_mix
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 青梨
+    actual: 113
+    target: null
+  - group: 黄桃
+    actual: 58
+    target: null
+  - group: 早熟苹果
+    actual: 43
+    target: null
+- id: orchard_weeks
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 1–7 日
+    actual: 43
+    target: null
+  - group: 8–14 日
+    actual: 54
+    target: null
+  - group: 15–21 日
+    actual: 51
+    target: null
+  - group: 22–28 日
+    actual: 51
+    target: null
+  - group: 29–30 日
+    actual: 15
+    target: null

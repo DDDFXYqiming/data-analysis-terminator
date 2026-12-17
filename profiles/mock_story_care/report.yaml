@@ -1,0 +1,53 @@
+title: 青禾社区助餐服务评估（虚构）
+outputs:
+  markdown:
+  - key: markdown
+    filename: mock_story_care.md
+  html:
+  - key: html
+    filename: mock_story_care.html
+  docx:
+  - key: docx
+    filename: mock_story_care.docx
+chapters:
+- id: opening
+  title: 一、本期观察
+  number: 1
+  sections:
+  - id: summary
+    title: 供餐突破一万份，剩余率首次低于 5%
+    renderer: table_section
+    metrics:
+    - care_volume
+    - care_quality
+    - care_cost
+  - id: balance
+    title: 量的变化与服务表现
+    renderer: table_section
+    metrics:
+    - care_quality
+    - care_cost
+- id: structure
+  title: 二、结构与节奏
+  number: 2
+  sections:
+  - id: mix
+    title: 梧桐里与青石巷贡献了多少
+    renderer: table_section
+    metrics:
+    - care_split
+    - care_mix
+  - id: rhythm
+    title: 六月哪一段最忙
+    renderer: table_section
+    metrics:
+    - care_weeks
+- id: actions
+  title: 三、计划与行动
+  number: 3
+  sections:
+  - id: targets
+    title: 整体进度与供餐站缺口
+    renderer: table_section
+    metrics:
+    - care_split

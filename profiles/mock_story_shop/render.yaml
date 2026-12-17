@@ -1,0 +1,180 @@
+theme:
+  name: mock_story_shop
+  primary_color: '#317661'
+  publication: business
+docx:
+  numbering:
+    enabled: true
+    by_chapter: true
+  table:
+    width: full
+content_templates:
+  report_title: 松野户外零售经营月报（虚构）
+  sections:
+    summary:
+      blocks:
+      - type: text
+        text: 2026 年 6 月，净销售额为 193 万元，较五月下降 11.5%。六月销售额和客单价都从五月回落，复购率却升到半年最高。降价是否必要，要看老客买了什么。
+      - type: row
+        ratios:
+        - 1
+        - 1
+        - 1
+        blocks:
+        - type: kpi
+          title: 净销售额
+          metric: shop_volume
+          rows: rows
+          period: group
+          value: actual
+          unit: 万元
+          current: 2026-06
+          baseline: 2026-05
+          trend: false
+          direction: higher
+        - type: kpi
+          title: 复购率
+          metric: shop_quality
+          rows: rows
+          period: group
+          value: actual
+          unit: '%'
+          current: 2026-06
+          baseline: 2026-05
+          trend: false
+          direction: higher
+        - type: kpi
+          title: 客单价
+          metric: shop_cost
+          rows: rows
+          period: group
+          value: actual
+          unit: 元
+          current: 2026-06
+          baseline: 2026-05
+          trend: false
+          direction: higher
+      - type: chart
+        metric: shop_volume
+        rows: rows
+        label: group
+        value: actual
+        chart_type: line
+        title: 上半年净销售额（万元）
+      - type: text
+        text: 前六个月合计 951 万元。5 月达到 218 万元，六月占半年总量的 20.3%。
+      - type: text
+        text: 阅读说明：本报告使用脚本生成的虚构数据。月度序列覆盖一至六月，分类图与计划对照只统计六月。
+    balance:
+      blocks:
+      - type: text
+        text: 与五月相比，复购率增加 5 个百分点，客单价减少 26 元。复购率在 6 月最高，达到 29%。
+      - type: row
+        ratios:
+        - 1
+        - 1
+        blocks:
+        - type: chart
+          metric: shop_quality
+          rows: rows
+          label: group
+          value: actual
+          chart_type: line
+          title: 复购率（%）
+        - type: chart
+          metric: shop_cost
+          rows: rows
+          label: group
+          value: actual
+          chart_type: bar
+          title: 客单价（元）
+      - type: text
+        text: 销售额并不等于毛利。徒步装备贡献最多，但折扣和退货都会影响利润。复购率按当月购买者去重，无法直接与订单金额相乘估算老客销售额。
+    mix:
+      blocks:
+      - type: text
+        text: 六月，徒步装备和露营家具合计 123 万元，占总量的 63.7%。其中，徒步装备比露营家具多 19 万元。
+      - type: row
+        ratios:
+        - 1
+        - 1
+        blocks:
+        - type: chart
+          metric: shop_split
+          rows: rows
+          label: group
+          value: actual
+          chart_type: bar
+          title: 按商品系列比较（万元）
+        - type: chart
+          metric: shop_mix
+          rows: rows
+          label: group
+          value: actual
+          chart_type: pie
+          title: 按成交渠道看构成
+      - type: text
+        text: 换一个角度看，直营门店占 49.7%，对应 96 万元。左右两幅图都完整覆盖六月，合计应分别等于 193 万元。
+    rhythm:
+      blocks:
+      - type: text
+        text: 将六月按七天一段拆开，前四段可以直接比较总量。最后一段只有两天，柱子较短并不意味着需求突然下降。
+      - type: row
+        ratios:
+        - 3
+        - 2
+        blocks:
+        - type: chart
+          metric: shop_weeks
+          rows: rows
+          label: group
+          value: actual
+          chart_type: bar
+          title: 六月分段净销售额（万元）
+        - type: text
+          text: 15 至 21 日共 52 万元。月末两天日均 7.0 万元，全月日均 6.4 万元。按全月日均折算，两天的参考量为 12.9 万元。
+      - type: text
+        text: 复核时还要留意周末、假期和集中活动。按自然日平均只能消除天数差异，不能排除这些因素。
+    targets:
+      blocks:
+      - type: text
+        text: 六月净销售额计划为 196 万元，实际完成 98.5%。逐项核对时，超额部分不能自动抵消其他商品系列的缺口。
+      - type: row
+        ratios:
+        - 1
+        - 1
+        blocks:
+        - type: chart
+          metric: shop_split
+          rows: rows
+          label: group
+          value: actual
+          chart_type: bar
+          title: 六月实绩（万元）
+        - type: chart
+          metric: shop_split
+          rows: rows
+          label: group
+          value: target
+          chart_type: bar
+          title: 六月计划（万元）
+      - type: text
+        text: 露营家具和防晒配件尚未达到计划，两项合计还差 10 万元。下表的待补按每项单独计算，达到计划即记为零。
+      - type: table
+        metric: shop_split
+        rows: rows
+        title: 六月商品系列核对表（万元）
+        columns:
+        - key: group
+          label: 商品系列
+        - key: actual
+          label: 实际
+          format: float
+        - key: target
+          label: 计划
+          format: float
+        - key: gap
+          label: 待补
+          format: float
+      - type: text
+        text: 下期安排。先向五月购入徒步装备的老客试推配件组合，保留一组不触达的顾客作对照。结算时同时核对新增毛利和退货率。

@@ -1,0 +1,139 @@
+metrics:
+- id: stage_volume
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 2026-01
+    actual: 3120
+    target: null
+  - group: 2026-02
+    actual: 4250
+    target: null
+  - group: 2026-03
+    actual: 3610
+    target: null
+  - group: 2026-04
+    actual: 5290
+    target: null
+  - group: 2026-05
+    actual: 5680
+    target: null
+  - group: 2026-06
+    actual: 4820
+    target: null
+- id: stage_quality
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 2026-01
+    actual: 68
+    target: null
+  - group: 2026-02
+    actual: 82
+    target: null
+  - group: 2026-03
+    actual: 73
+    target: null
+  - group: 2026-04
+    actual: 85
+    target: null
+  - group: 2026-05
+    actual: 79
+    target: null
+  - group: 2026-06
+    actual: 88
+    target: null
+- id: stage_cost
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 2026-01
+    actual: 158
+    target: null
+  - group: 2026-02
+    actual: 186
+    target: null
+  - group: 2026-03
+    actual: 167
+    target: null
+  - group: 2026-04
+    actual: 193
+    target: null
+  - group: 2026-05
+    actual: 172
+    target: null
+  - group: 2026-06
+    actual: 205
+    target: null
+- id: stage_split
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 话剧
+    actual: 1976
+    target: 1818
+  - group: 音乐会
+    actual: 1109
+    target: 1209
+  - group: 舞剧
+    actual: 1012
+    target: 982
+  - group: 儿童剧
+    actual: 723
+    target: 853
+- id: stage_mix
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 剧院直售
+    actual: 2603
+    target: null
+  - group: 票务平台
+    actual: 1253
+    target: null
+  - group: 团体购票
+    actual: 964
+    target: null
+- id: stage_weeks
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 1–7 日
+    actual: 916
+    target: null
+  - group: 8–14 日
+    actual: 1060
+    target: null
+  - group: 15–21 日
+    actual: 1301
+    target: null
+  - group: 22–28 日
+    actual: 1205
+    target: null
+  - group: 29–30 日
+    actual: 338
+    target: null

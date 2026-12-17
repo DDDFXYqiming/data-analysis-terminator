@@ -1,0 +1,142 @@
+metrics:
+- id: rail_volume
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 2026-01
+    actual: 282
+    target: null
+  - group: 2026-02
+    actual: 241
+    target: null
+  - group: 2026-03
+    actual: 308
+    target: null
+  - group: 2026-04
+    actual: 324
+    target: null
+  - group: 2026-05
+    actual: 356
+    target: null
+  - group: 2026-06
+    actual: 382
+    target: null
+- id: rail_quality
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 2026-01
+    actual: 97.8
+    target: null
+  - group: 2026-02
+    actual: 98.6
+    target: null
+  - group: 2026-03
+    actual: 98.2
+    target: null
+  - group: 2026-04
+    actual: 97.7
+    target: null
+  - group: 2026-05
+    actual: 96.8
+    target: null
+  - group: 2026-06
+    actual: 96.1
+    target: null
+- id: rail_cost
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 2026-01
+    actual: 4.1
+    target: null
+  - group: 2026-02
+    actual: 3.5
+    target: null
+  - group: 2026-03
+    actual: 4.4
+    target: null
+  - group: 2026-04
+    actual: 4.6
+    target: null
+  - group: 2026-05
+    actual: 5.2
+    target: null
+  - group: 2026-06
+    actual: 5.8
+    target: null
+- id: rail_split
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 机场线
+    actual: 126
+    target: 116
+  - group: 环城线
+    actual: 118
+    target: 129
+  - group: 滨江线
+    actual: 80
+    target: 78
+  - group: 科创线
+    actual: 58
+    target: 68
+- id: rail_mix
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 早高峰
+    actual: 122
+    target: null
+  - group: 午间
+    actual: 73
+    target: null
+  - group: 晚高峰
+    actual: 134
+    target: null
+  - group: 其他
+    actual: 53
+    target: null
+- id: rail_weeks
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 1–7 日
+    actual: 80
+    target: null
+  - group: 8–14 日
+    actual: 84
+    target: null
+  - group: 15–21 日
+    actual: 103
+    target: null
+  - group: 22–28 日
+    actual: 88
+    target: null
+  - group: 29–30 日
+    actual: 27
+    target: null

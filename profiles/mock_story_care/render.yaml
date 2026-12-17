@@ -1,0 +1,180 @@
+theme:
+  name: mock_story_care
+  primary_color: '#a35943'
+  publication: paper
+docx:
+  numbering:
+    enabled: true
+    by_chapter: true
+  table:
+    width: full
+content_templates:
+  report_title: 青禾社区助餐服务评估（虚构）
+  sections:
+    summary:
+      blocks:
+      - type: text
+        text: 2026 年 6 月，供餐量为 10,800 份，较五月增长 10.0%。六月供餐继续增长，剩余率降至 4.8%。配送准时率较五月小幅回落，扩大量的同时要把送餐稳定性单独跟踪。
+      - type: row
+        ratios:
+        - 1
+        - 1
+        - 1
+        blocks:
+        - type: kpi
+          title: 供餐量
+          metric: care_volume
+          rows: rows
+          period: group
+          value: actual
+          unit: 份
+          current: 2026-06
+          baseline: 2026-05
+          trend: false
+          direction: higher
+        - type: kpi
+          title: 按时送达率
+          metric: care_quality
+          rows: rows
+          period: group
+          value: actual
+          unit: '%'
+          current: 2026-06
+          baseline: 2026-05
+          trend: false
+          direction: higher
+        - type: kpi
+          title: 餐食剩余率
+          metric: care_cost
+          rows: rows
+          period: group
+          value: actual
+          unit: '%'
+          current: 2026-06
+          baseline: 2026-05
+          trend: false
+          direction: lower
+      - type: chart
+        metric: care_volume
+        rows: rows
+        label: group
+        value: actual
+        chart_type: bar
+        title: 上半年供餐量（份）
+      - type: text
+        text: 前六个月合计 53,660 份。6 月达到 10,800 份，六月占半年总量的 20.1%。
+      - type: text
+        text: 阅读说明：本报告使用脚本生成的虚构数据。月度序列覆盖一至六月，分类图与计划对照只统计六月。
+    balance:
+      blocks:
+      - type: text
+        text: 与五月相比，按时送达率减少 1 个百分点，餐食剩余率减少 0.3 个百分点。按时送达率在 5 月最高，达到 97%。
+      - type: row
+        ratios:
+        - 1
+        - 1
+        blocks:
+        - type: chart
+          metric: care_quality
+          rows: rows
+          label: group
+          value: actual
+          chart_type: line
+          title: 按时送达率（%）
+        - type: chart
+          metric: care_cost
+          rows: rows
+          label: group
+          value: actual
+          chart_type: bar
+          title: 餐食剩余率（%）
+      - type: text
+        text: 不能从份数推断服务人数。一位居民可能连续多日用餐。供餐站和服务方式记录的是份数，送达率只衡量送餐上门的订单，不能把堂食纳入其分母。
+    mix:
+      blocks:
+      - type: text
+        text: 六月，梧桐里和青石巷合计 6,912 份，占总量的 64.0%。其中，梧桐里比青石巷多 1,296 份。
+      - type: row
+        ratios:
+        - 1
+        - 1
+        blocks:
+        - type: chart
+          metric: care_split
+          rows: rows
+          label: group
+          value: actual
+          chart_type: bar
+          title: 按供餐站比较（份）
+        - type: chart
+          metric: care_mix
+          rows: rows
+          label: group
+          value: actual
+          chart_type: pie
+          title: 按服务方式看构成
+      - type: text
+        text: 换一个角度看，堂食占 51.0%，对应 5,508 份。左右两幅图都完整覆盖六月，合计应分别等于 10,800 份。
+    rhythm:
+      blocks:
+      - type: text
+        text: 将六月按七天一段拆开，前四段可以直接比较总量。最后一段只有两天，柱子较短并不意味着需求突然下降。
+      - type: row
+        ratios:
+        - 3
+        - 2
+        blocks:
+        - type: chart
+          metric: care_weeks
+          rows: rows
+          label: group
+          value: actual
+          chart_type: bar
+          title: 六月分段供餐量（份）
+        - type: text
+          text: 15 至 21 日共 2,808 份。月末两天日均 378.0 份，全月日均 360.0 份。按全月日均折算，两天的参考量为 720.0 份。
+      - type: text
+        text: 复核时还要留意周末、假期和集中活动。按自然日平均只能消除天数差异，不能排除这些因素。
+    targets:
+      blocks:
+      - type: text
+        text: 六月供餐量计划为 10,949 份，实际完成 98.6%。逐项核对时，超额部分不能自动抵消其他供餐站的缺口。
+      - type: row
+        ratios:
+        - 1
+        - 1
+        blocks:
+        - type: chart
+          metric: care_split
+          rows: rows
+          label: group
+          value: actual
+          chart_type: bar
+          title: 六月实绩（份）
+        - type: chart
+          metric: care_split
+          rows: rows
+          label: group
+          value: target
+          chart_type: bar
+          title: 六月计划（份）
+      - type: text
+        text: 青石巷和松涛路尚未达到计划，两项合计还差 545 份。下表的待补按每项单独计算，达到计划即记为零。
+      - type: table
+        metric: care_split
+        rows: rows
+        title: 六月供餐站核对表（份）
+        columns:
+        - key: group
+          label: 供餐站
+        - key: actual
+          label: 实际
+          format: float
+        - key: target
+          label: 计划
+          format: float
+        - key: gap
+          label: 待补
+          format: float
+      - type: text
+        text: 下期安排。午餐高峰优先安排行动不便居民的配送，晚餐按前一日预订量分批备餐。每周复盘迟到路线和剩余菜品，避免简单缩减所有站点的备餐。

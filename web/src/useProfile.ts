@@ -203,8 +203,9 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
       setLastRealSuccessAt(compatible ? cached.lastSuccessAt : null);
       dispatch({ type: "loadError", message: null });
       dispatch({ type: "preview", value: preview });
-      setPreviewMode(mockPreview ? "mock" : restore ? "real" : data.mock ? "fallback" : "structure");
-      setPreviewError(!mockPreview && data.mock ? data.mock_reason || "真实取数未成功，当前显示示例" : null);
+      const builtIn = data.mock && data.mock_reason === "方案自带的虚构数据，不读取外部数据源";
+      setPreviewMode(mockPreview || builtIn ? "mock" : restore ? "real" : data.mock ? "fallback" : "structure");
+      setPreviewError(!mockPreview && !builtIn && data.mock ? data.mock_reason || "真实取数未成功，当前显示示例" : null);
       openFirstSection(preview);
     };
     void load().catch(e => {

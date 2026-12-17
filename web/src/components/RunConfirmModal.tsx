@@ -105,6 +105,7 @@ export default function RunConfirmModal({
   const blocked = checking || Boolean(issue || blockedReason) || submitting;
   const findings = metrics?.findings ?? [];
   const warningCount = findings.filter(f => f.severity !== "info").length;
+  const story = profile.startsWith("mock_story_") && source?.reportPeriod?.endsWith("内置虚构数据");
   const stats = source?.profile === profile ? source : null;
   const scope = runScope(targetMonth, stats?.matchedRows, detail?.parts.metrics?.metrics, !!stats?.dataset);
   const prevent = issue || (!submitting && blockedReason);
@@ -134,13 +135,13 @@ export default function RunConfirmModal({
           <dd>
             {issue ? <span className="run-confirm-bad">{issue}</span> : checking
               ? "正在核对方案和数据源…"
-              : <span className="run-confirm-ok">{source?.dataset ? `本地数据 v${source.dataset.version} · 已就绪` : "已就绪"}</span>}
+              : <span className="run-confirm-ok">{story ? "方案内置虚构数据" : source?.dataset ? `本地数据 v${source.dataset.version} · 已就绪` : "已就绪"}</span>}
             {issue && <Button type="link" size="small" disabled={submitting} onClick={onRetry}>重新检查</Button>}
           </dd>
           {stats && !issue && <>
             <dt>默认范围</dt>
             <dd>
-              {scope.range} · <strong>{scope.count}</strong>
+              {story ? "按示例中标注的统计期间生成" : <>{scope.range} · <strong>{scope.count}</strong></>}
               {scope.note && <div>{scope.note}</div>}
             </dd>
             <dt>预估耗时</dt>
@@ -162,7 +163,7 @@ export default function RunConfirmModal({
           <summary>查看运行范围和检查详情{warningCount ? ` · ${warningCount} 项需注意` : ""}</summary>
           <dl className="run-confirm-list">
             <dt>方案标识</dt><dd>{profile}</dd>
-            <dt>数据位置</dt><dd>{source?.dataset
+            <dt>数据位置</dt><dd>{story ? "内置示例" : source?.dataset
               ? `本机 · ${source.dataset.datasetId}`
               : <> {indexPath || "默认索引"}{adapter && ` · ${adapter}`}</>}</dd>
             <dt>默认筛选</dt><dd>{targetMonth ? `${monthField} = ${targetMonth}` : "全部月份"}，单独设置范围的指标除外</dd>
@@ -171,7 +172,7 @@ export default function RunConfirmModal({
           </dl>
           {stats && !!stats.missingFields.length && <p>缺少字段类型声明：{stats.missingFields.join("、")}</p>}
           {stats && !stats.typesDeclared && <p>方案尚未声明字段类型。</p>}
-          {!source?.dataset && metrics?.checked.fields?.esMappingAvailable === false && <p>无法读取索引字段表，未核对字段引用。</p>}
+          {!story && !source?.dataset && metrics?.checked.fields?.esMappingAvailable === false && <p>无法读取索引字段表，未核对字段引用。</p>}
           {findings.map((f, i) => <Alert key={i} type={f.severity === "blocking" ? "error" : f.severity === "warning" ? "warning" : "info"}
             title={f.message} description={[f.where?.join("、"), f.fix].filter(Boolean).join(" · ")} />)}
         </details>

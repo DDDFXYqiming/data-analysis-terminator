@@ -144,7 +144,11 @@ def check_profile(profile_path: str | None = None) -> dict[str, Any]:
 
     index = str(data_cfg.get("es_index") or "")
     is_local = local(data_cfg)
-    es_fields = None if is_local else _es_mapping_fields(data_cfg, index)
+    from pathlib import Path
+    from terminator.api.mock_data import story_matches
+
+    embedded = story_matches(cfg, Path(cfg.get("_dir") or ".").name)
+    es_fields = None if is_local or embedded else _es_mapping_fields(data_cfg, index)
     declared = data_cfg.get("field_types") or {}
     if is_local or has_analysis(list(by_id.values())):
         from terminator.analysis.metrics._registry import metric_module
@@ -179,7 +183,7 @@ def check_profile(profile_path: str | None = None) -> dict[str, Any]:
         "declaredCount": len(declared),
     }
 
-    if es_fields is None and not is_local:
+    if es_fields is None and not is_local and not embedded:
         findings.append(
             {
                 "kind": "mapping_unavailable",

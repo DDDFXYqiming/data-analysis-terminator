@@ -1,0 +1,139 @@
+metrics:
+- id: museum_volume
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 2026-01
+    actual: 18300
+    target: null
+  - group: 2026-02
+    actual: 26500
+    target: null
+  - group: 2026-03
+    actual: 21300
+    target: null
+  - group: 2026-04
+    actual: 28400
+    target: null
+  - group: 2026-05
+    actual: 35200
+    target: null
+  - group: 2026-06
+    actual: 31600
+    target: null
+- id: museum_quality
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 2026-01
+    actual: 83
+    target: null
+  - group: 2026-02
+    actual: 81
+    target: null
+  - group: 2026-03
+    actual: 86
+    target: null
+  - group: 2026-04
+    actual: 88
+    target: null
+  - group: 2026-05
+    actual: 84
+    target: null
+  - group: 2026-06
+    actual: 91
+    target: null
+- id: museum_cost
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 2026-01
+    actual: 61
+    target: null
+  - group: 2026-02
+    actual: 57
+    target: null
+  - group: 2026-03
+    actual: 65
+    target: null
+  - group: 2026-04
+    actual: 69
+    target: null
+  - group: 2026-05
+    actual: 63
+    target: null
+  - group: 2026-06
+    actual: 78
+    target: null
+- id: museum_split
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 运河记忆
+    actual: 11060
+    target: 10175
+  - group: 城市考古
+    actual: 9164
+    target: 9989
+  - group: 山水长卷
+    actual: 6636
+    target: 6437
+  - group: 手作工坊
+    actual: 4740
+    target: 5593
+- id: museum_mix
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 个人预约
+    actual: 15168
+    target: null
+  - group: 团队预约
+    actual: 10112
+    target: null
+  - group: 现场登记
+    actual: 6320
+    target: null
+- id: museum_weeks
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 1–7 日
+    actual: 6004
+    target: null
+  - group: 8–14 日
+    actual: 7584
+    target: null
+  - group: 15–21 日
+    actual: 7900
+    target: null
+  - group: 22–28 日
+    actual: 7900
+    target: null
+  - group: 29–30 日
+    actual: 2212
+    target: null

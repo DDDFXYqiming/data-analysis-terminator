@@ -1,0 +1,139 @@
+metrics:
+- id: harbor_volume
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 2026-01
+    actual: 42000
+    target: null
+  - group: 2026-02
+    actual: 39000
+    target: null
+  - group: 2026-03
+    actual: 45500
+    target: null
+  - group: 2026-04
+    actual: 47000
+    target: null
+  - group: 2026-05
+    actual: 48100
+    target: null
+  - group: 2026-06
+    actual: 51200
+    target: null
+- id: harbor_quality
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 2026-01
+    actual: 89
+    target: null
+  - group: 2026-02
+    actual: 87
+    target: null
+  - group: 2026-03
+    actual: 91
+    target: null
+  - group: 2026-04
+    actual: 90
+    target: null
+  - group: 2026-05
+    actual: 93
+    target: null
+  - group: 2026-06
+    actual: 95
+    target: null
+- id: harbor_cost
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 2026-01
+    actual: 5.4
+    target: null
+  - group: 2026-02
+    actual: 6.1
+    target: null
+  - group: 2026-03
+    actual: 5.2
+    target: null
+  - group: 2026-04
+    actual: 4.9
+    target: null
+  - group: 2026-05
+    actual: 4.6
+    target: null
+  - group: 2026-06
+    actual: 4.2
+    target: null
+- id: harbor_split
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 北港
+    actual: 18432
+    target: 16957
+  - group: 东堤
+    actual: 14336
+    target: 15626
+  - group: 南湾
+    actual: 10752
+    target: 10429
+  - group: 内河港
+    actual: 7680
+    target: 9062
+- id: harbor_mix
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 公路
+    actual: 25088
+    target: null
+  - group: 铁路
+    actual: 15872
+    target: null
+  - group: 水水中转
+    actual: 10240
+    target: null
+- id: harbor_weeks
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 1–7 日
+    actual: 10752
+    target: null
+  - group: 8–14 日
+    actual: 12800
+    target: null
+  - group: 15–21 日
+    actual: 12288
+    target: null
+  - group: 22–28 日
+    actual: 11776
+    target: null
+  - group: 29–30 日
+    actual: 3584
+    target: null

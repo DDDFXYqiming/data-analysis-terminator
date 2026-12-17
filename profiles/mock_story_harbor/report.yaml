@@ -1,0 +1,53 @@
+title: 远浦港集装箱周转分析（虚构）
+outputs:
+  markdown:
+  - key: markdown
+    filename: mock_story_harbor.md
+  html:
+  - key: html
+    filename: mock_story_harbor.html
+  docx:
+  - key: docx
+    filename: mock_story_harbor.docx
+chapters:
+- id: opening
+  title: 一、经营要点
+  number: 1
+  sections:
+  - id: summary
+    title: 吞吐量突破五万标箱，堆存时间继续缩短
+    renderer: table_section
+    metrics:
+    - harbor_volume
+    - harbor_quality
+    - harbor_cost
+  - id: balance
+    title: 量的变化与服务表现
+    renderer: table_section
+    metrics:
+    - harbor_quality
+    - harbor_cost
+- id: structure
+  title: 二、结构与节奏
+  number: 2
+  sections:
+  - id: mix
+    title: 北港与东堤贡献了多少
+    renderer: table_section
+    metrics:
+    - harbor_split
+    - harbor_mix
+  - id: rhythm
+    title: 六月哪一段最忙
+    renderer: table_section
+    metrics:
+    - harbor_weeks
+- id: actions
+  title: 三、计划与行动
+  number: 3
+  sections:
+  - id: targets
+    title: 整体进度与作业区缺口
+    renderer: table_section
+    metrics:
+    - harbor_split

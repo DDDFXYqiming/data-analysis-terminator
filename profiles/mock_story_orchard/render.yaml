@@ -1,0 +1,180 @@
+theme:
+  name: mock_story_orchard
+  primary_color: '#80733e'
+  publication: business
+docx:
+  numbering:
+    enabled: true
+    by_chapter: true
+  table:
+    width: full
+content_templates:
+  report_title: 澄江果园采后损耗复盘（虚构）
+  sections:
+    summary:
+      blocks:
+      - type: text
+        text: 2026 年 6 月，入库量为 214 吨，较五月增长 4.4%。五月运输损耗反弹，六月则回落到 4% 以内。一级果率也有所改善，下一步应对照果品成熟度和冷链记录。
+      - type: row
+        ratios:
+        - 1
+        - 1
+        - 1
+        blocks:
+        - type: kpi
+          title: 入库量
+          metric: orchard_volume
+          rows: rows
+          period: group
+          value: actual
+          unit: 吨
+          current: 2026-06
+          baseline: 2026-05
+          trend: false
+          direction: higher
+        - type: kpi
+          title: 一级果率
+          metric: orchard_quality
+          rows: rows
+          period: group
+          value: actual
+          unit: '%'
+          current: 2026-06
+          baseline: 2026-05
+          trend: false
+          direction: higher
+        - type: kpi
+          title: 运输损耗率
+          metric: orchard_cost
+          rows: rows
+          period: group
+          value: actual
+          unit: '%'
+          current: 2026-06
+          baseline: 2026-05
+          trend: false
+          direction: lower
+      - type: chart
+        metric: orchard_volume
+        rows: rows
+        label: group
+        value: actual
+        chart_type: line
+        title: 上半年入库量（吨）
+      - type: text
+        text: 前六个月合计 828 吨。6 月达到 214 吨，六月占半年总量的 25.8%。
+      - type: text
+        text: 阅读说明：本报告使用脚本生成的虚构数据。月度序列覆盖一至六月，分类图与计划对照只统计六月。
+    balance:
+      blocks:
+      - type: text
+        text: 与五月相比，一级果率增加 8 个百分点，运输损耗率减少 2.3 个百分点。一级果率在 6 月最高，达到 86%。
+      - type: row
+        ratios:
+        - 1
+        - 1
+        blocks:
+        - type: chart
+          metric: orchard_quality
+          rows: rows
+          label: group
+          value: actual
+          chart_type: line
+          title: 一级果率（%）
+        - type: chart
+          metric: orchard_cost
+          rows: rows
+          label: group
+          value: actual
+          chart_type: bar
+          title: 运输损耗率（%）
+      - type: text
+        text: 同一吨果品有两种归属。产区和品种都按入库净重统计。一级果率按分选后的合格重量核算，运输损耗率以发车重量为分母，两个比率不能直接相减。
+    mix:
+      blocks:
+      - type: text
+        text: 六月，北坡和河谷合计 137 吨，占总量的 64.0%。其中，北坡比河谷多 35 吨。
+      - type: row
+        ratios:
+        - 1
+        - 1
+        blocks:
+        - type: chart
+          metric: orchard_split
+          rows: rows
+          label: group
+          value: actual
+          chart_type: bar
+          title: 按产区比较（吨）
+        - type: chart
+          metric: orchard_mix
+          rows: rows
+          label: group
+          value: actual
+          chart_type: pie
+          title: 按品种看构成
+      - type: text
+        text: 换一个角度看，青梨占 52.8%，对应 113 吨。左右两幅图都完整覆盖六月，合计应分别等于 214 吨。
+    rhythm:
+      blocks:
+      - type: text
+        text: 将六月按七天一段拆开，前四段可以直接比较总量。最后一段只有两天，柱子较短并不意味着需求突然下降。
+      - type: row
+        ratios:
+        - 3
+        - 2
+        blocks:
+        - type: chart
+          metric: orchard_weeks
+          rows: rows
+          label: group
+          value: actual
+          chart_type: bar
+          title: 六月分段入库量（吨）
+        - type: text
+          text: 15 至 21 日共 51 吨。月末两天日均 7.5 吨，全月日均 7.1 吨。按全月日均折算，两天的参考量为 14.3 吨。
+      - type: text
+        text: 复核时还要留意周末、假期和集中活动。按自然日平均只能消除天数差异，不能排除这些因素。
+    targets:
+      blocks:
+      - type: text
+        text: 六月入库量计划为 217 吨，实际完成 98.6%。逐项核对时，超额部分不能自动抵消其他产区的缺口。
+      - type: row
+        ratios:
+        - 1
+        - 1
+        blocks:
+        - type: chart
+          metric: orchard_split
+          rows: rows
+          label: group
+          value: actual
+          chart_type: bar
+          title: 六月实绩（吨）
+        - type: chart
+          metric: orchard_split
+          rows: rows
+          label: group
+          value: target
+          chart_type: bar
+          title: 六月计划（吨）
+      - type: text
+        text: 河谷和南麓尚未达到计划，两项合计还差 11 吨。下表的待补按每项单独计算，达到计划即记为零。
+      - type: table
+        metric: orchard_split
+        rows: rows
+        title: 六月产区核对表（吨）
+        columns:
+        - key: group
+          label: 产区
+        - key: actual
+          label: 实际
+          format: float
+        - key: target
+          label: 计划
+          format: float
+        - key: gap
+          label: 待补
+          format: float
+      - type: text
+        text: 下期安排。从北坡和河谷各抽取同品种、同成熟度的批次，成对比较预冷时间和运输温度。先明确损耗发生在哪一段，再决定是否增加冷藏车。

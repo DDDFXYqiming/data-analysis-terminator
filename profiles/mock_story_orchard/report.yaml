@@ -1,0 +1,53 @@
+title: 澄江果园采后损耗复盘（虚构）
+outputs:
+  markdown:
+  - key: markdown
+    filename: mock_story_orchard.md
+  html:
+  - key: html
+    filename: mock_story_orchard.html
+  docx:
+  - key: docx
+    filename: mock_story_orchard.docx
+chapters:
+- id: opening
+  title: 一、本期观察
+  number: 1
+  sections:
+  - id: summary
+    title: 入库增速放缓，一级果率回升
+    renderer: table_section
+    metrics:
+    - orchard_volume
+    - orchard_quality
+    - orchard_cost
+  - id: balance
+    title: 规模之外的两条曲线
+    renderer: table_section
+    metrics:
+    - orchard_quality
+    - orchard_cost
+- id: structure
+  title: 二、结构与节奏
+  number: 2
+  sections:
+  - id: mix
+    title: 北坡与河谷贡献了多少
+    renderer: table_section
+    metrics:
+    - orchard_split
+    - orchard_mix
+  - id: rhythm
+    title: 六月哪一段最忙
+    renderer: table_section
+    metrics:
+    - orchard_weeks
+- id: actions
+  title: 三、计划与行动
+  number: 3
+  sections:
+  - id: targets
+    title: 整体进度与产区缺口
+    renderer: table_section
+    metrics:
+    - orchard_split

@@ -1,0 +1,53 @@
+title: 松野户外零售经营月报（虚构）
+outputs:
+  markdown:
+  - key: markdown
+    filename: mock_story_shop.md
+  html:
+  - key: html
+    filename: mock_story_shop.html
+  docx:
+  - key: docx
+    filename: mock_story_shop.docx
+chapters:
+- id: opening
+  title: 一、经营要点
+  number: 1
+  sections:
+  - id: summary
+    title: 大促退潮后，老客贡献值得细看
+    renderer: table_section
+    metrics:
+    - shop_volume
+    - shop_quality
+    - shop_cost
+  - id: balance
+    title: 规模之外的两条曲线
+    renderer: table_section
+    metrics:
+    - shop_quality
+    - shop_cost
+- id: structure
+  title: 二、结构与节奏
+  number: 2
+  sections:
+  - id: mix
+    title: 徒步装备与露营家具贡献了多少
+    renderer: table_section
+    metrics:
+    - shop_split
+    - shop_mix
+  - id: rhythm
+    title: 六月哪一段最忙
+    renderer: table_section
+    metrics:
+    - shop_weeks
+- id: actions
+  title: 三、计划与行动
+  number: 3
+  sections:
+  - id: targets
+    title: 整体进度与商品系列缺口
+    renderer: table_section
+    metrics:
+    - shop_split
