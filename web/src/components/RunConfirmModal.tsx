@@ -30,6 +30,28 @@ function pick(data: Record<string, unknown> | null | undefined, key: string): st
   return String(value);
 }
 
+function duration(seconds: number): string {
+  if (seconds < 60) return `${seconds} 秒`;
+  const minutes = Math.floor(seconds / 60);
+  const remainder = seconds % 60;
+  return remainder ? `${minutes} 分 ${remainder} 秒` : `${minutes} 分钟`;
+}
+
+function timingLabel(stats: SourceCheck): string {
+  if (stats.estimatedSeconds == null) return "暂无同方案的成功记录";
+  const samples = stats.timingSamples ?? 0;
+  const bounds = stats.timingRangeSeconds;
+  if (samples > 1 && bounds && bounds[0] < bounds[1]) {
+    const [lo, hi] = bounds;
+    const span = hi < 60 ? `${lo}–${hi} 秒`
+      : lo >= 60 && lo % 60 === 0 && hi % 60 === 0 ? `${lo / 60}–${hi / 60} 分钟`
+      : `${duration(lo)}–${duration(hi)}`;
+    return `约 ${span}（最近 ${samples} 次实测范围）`;
+  }
+  return `约 ${duration(stats.estimatedSeconds)}${samples === 1 ? "（参考最近 1 次成功运行）"
+    : samples ? `（最近 ${samples} 次的中位数）` : ""}`;
+}
+
 export default function RunConfirmModal({
   open, profile, detail, source, metrics, changed, blockedReason, submitting, onCancel, onConfirm, checkError, onRetry,
   onOpenOutputSettings, onOpenBatch,
@@ -124,8 +146,7 @@ export default function RunConfirmModal({
               {source?.dataset && " · 各指标再按筛选条件计算"}
             </dd>
             <dt>预估耗时</dt>
-            <dd>{stats.estimatedSeconds == null ? "暂无同方案的成功记录" :
-              `约 ${stats.estimatedSeconds} 秒（参考最近 ${stats.timingSamples} 次成功运行的中位数）`}</dd>
+            <dd>{timingLabel(stats)}</dd>
           </>}
           {stats && !!stats.llmMetrics.length && <><dt>模型调用</dt>
             <dd>涉及 {stats.llmMetrics.length} 个指标{stats.llmModel ? ` · ${stats.llmModel}` : ""}</dd></>}

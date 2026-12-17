@@ -3042,7 +3042,7 @@ def create_app() -> FastAPI:
         stats = {}
         if includeStats:
             from statistics import median
-            from terminator.report_timing import measured_durations
+            from terminator.report_timing import measured_durations, useful_timing_range
 
             with _jobs_lock:
                 live_jobs = [dict(j) for j in _jobs.values() if j.get("profile") == name and j.get("status") == "done"]
@@ -3054,6 +3054,7 @@ def create_app() -> FastAPI:
                 "matchedRows": matched,
                 "estimatedSeconds": max(1, round(median(completed))) if completed else None,
                 "timingSamples": len(completed),
+                "timingRangeSeconds": useful_timing_range(completed),
             }
 
         return {

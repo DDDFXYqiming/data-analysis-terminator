@@ -9927,6 +9927,27 @@
             ],
             "title": "Estimatedseconds"
           },
+          "timingRangeSeconds": {
+            "anyOf": [
+              {
+                "prefixItems": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ],
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timingrangeseconds"
+          },
           "timingSamples": {
             "type": "integer",
             "title": "Timingsamples"

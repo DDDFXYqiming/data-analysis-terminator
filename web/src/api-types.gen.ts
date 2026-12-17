@@ -3976,6 +3976,11 @@ export interface components {
             matchedRows?: number | null;
             /** Estimatedseconds */
             estimatedSeconds?: number | null;
+            /** Timingrangeseconds */
+            timingRangeSeconds?: [
+                number,
+                number
+            ] | null;
             /** Timingsamples */
             timingSamples?: number;
             /** Requiredfields */
