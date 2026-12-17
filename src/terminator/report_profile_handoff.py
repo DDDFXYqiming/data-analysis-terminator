@@ -461,7 +461,8 @@ def profile_plan(req, fields, blocks, confirmed, name, fragment_decisions=None, 
                 f"复核说明：{judgment.note}",
             ]
             if judgment.action in ("adopt", "revise"):
-                terms.append(f"{judgment.month} 审阅正文：{judgment.candidate}")
+                author_note = "（AI 辅助拟稿，经人工审阅）" if getattr(judgment,"ai_assisted",False) else ""
+                terms.append(f"{judgment.month} 审阅正文{author_note}：{judgment.candidate}")
             current_rate = getattr(judgment, "current_rate", "")
             if current_rate:
                 terms.append(f"留存证据：{judgment.month} 订单投诉率 {current_rate}%"

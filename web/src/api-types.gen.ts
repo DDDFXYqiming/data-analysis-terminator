@@ -1615,6 +1615,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/report-reviews/{key}/advice/{index}/suggestion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Suggest View */
+        get: operations["suggest_view_api_report_reviews__key__advice__index__suggestion_get"];
+        put?: never;
+        /** Suggest Start */
+        post: operations["suggest_start_api_report_reviews__key__advice__index__suggestion_post"];
+        /** Suggest Revoke */
+        delete: operations["suggest_revoke_api_report_reviews__key__advice__index__suggestion_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/report-reviews/{key}/advice/{index}/suggestion/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Suggest Cancel */
+        post: operations["suggest_cancel_api_report_reviews__key__advice__index__suggestion_cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1689,6 +1725,11 @@ export interface components {
              * @default false
              */
             stale: boolean;
+            /**
+             * Ai Assisted
+             * @default false
+             */
+            ai_assisted: boolean;
         };
         /** JudgmentEvidence */
         JudgmentEvidence: {
@@ -1734,6 +1775,11 @@ export interface components {
              * @default false
              */
             acknowledge_rate_conflict: boolean;
+            /**
+             * Suggestion Id
+             * @default
+             */
+            suggestion_id: string;
             /** Revision */
             revision: number;
         };
@@ -4618,6 +4664,46 @@ export interface components {
              * @default
              */
             attachment: string;
+        };
+        /** JudgmentSuggestionStart */
+        JudgmentSuggestionStart: {
+            /** Revision */
+            revision: number;
+            /** Excerpt */
+            excerpt: string;
+            /**
+             * Consent
+             * @constant
+             */
+            consent: true;
+        };
+        /** JudgmentSuggestionView */
+        JudgmentSuggestionView: {
+            /**
+             * Status
+             * @default local
+             * @enum {string}
+             */
+            status: "local" | "running" | "available" | "unavailable" | "cancelled" | "revoked" | "changed";
+            /** Revision */
+            revision: number;
+            /**
+             * Facts
+             * @default {}
+             */
+            facts: {
+                [key: string]: string;
+            };
+            /**
+             * Candidate
+             * @default
+             */
+            candidate: string;
+            /**
+             * Suggestion Id
+             * @default
+             */
+            suggestion_id: string;
         };
     };
     responses: never;
@@ -8227,6 +8313,138 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReportReview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    suggest_view_api_report_reviews__key__advice__index__suggestion_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+                index: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JudgmentSuggestionView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    suggest_start_api_report_reviews__key__advice__index__suggestion_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+                index: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JudgmentSuggestionStart"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JudgmentSuggestionView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    suggest_revoke_api_report_reviews__key__advice__index__suggestion_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+                index: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JudgmentSuggestionView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    suggest_cancel_api_report_reviews__key__advice__index__suggestion_cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+                index: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JudgmentSuggestionView"];
                 };
             };
             /** @description Validation Error */
