@@ -1,4 +1,4 @@
-import { addLedgerSheet, selectLedgerColumns } from "./ledger-selection.mjs";
+import { addLedgerSheet, newLedgerBase, selectLedgerColumns } from "./ledger-selection.mjs";
 import { needProfile, rejected, unsentOp } from "./tool-results.mjs";
 
 const schema = {
@@ -7,7 +7,7 @@ const schema = {
     properties: {
       ledgerKey: {
         type: "string",
-        description: "台账键名（如 branch_monthly）。已存在就是修改，不存在就是新增。",
+        description: "未被当前草稿或已保存方案占用的新台账键（如 branch_monthly）。",
       },
       metric: { type: "string", description: "这个台账取哪个指标的数" },
       sheets: {
@@ -139,11 +139,11 @@ export function registerLedgerTools(pi, { profileRef, draftRef, get, emitOp }) {
 
   pi.registerTool({
     name: "propose_ledger",
-    label: "提议台账工作表",
+    label: "提议新建台账",
     description:
-      "配一个台账（导出 xlsx 的一套表）：用哪个指标、每张工作表取哪段行数据、输出哪些列。" +
-      "用户说「加一张按分馆的明细表」「这个台账只要月份和借阅量两列」时用。" +
-      "只发建议，用户在台账面板点「应用到草稿」再点保存才写盘。",
+      "新建一本台账（导出 xlsx 中的一套工作表）：用哪个指标、每张表的行来源和列。" +
+      "不能覆盖已有台账。仅改已有表的列用 select_ledger_columns，复制追加用 add_ledger_sheet。" +
+      "只发建议，需用户应用后另行确认保存。",
     parameters: schema.proposeLedger,
     executionMode: "sequential",
     execute: async (_id, params, signal, update) => {
@@ -164,6 +164,16 @@ export function registerLedgerTools(pi, { profileRef, draftRef, get, emitOp }) {
       if (!metric) {
         return { content: [{ type: "text", text: "得说清这个台账取哪个指标的数。" }], details: {} };
       }
+
+      stage("existing");
+      let saved;
+      try {
+        saved = await get(`/api/profiles/${encodeURIComponent(profile)}/ledgers`);
+      } catch {
+        return rejected("现有台账无法核对，未提交新建建议。");
+      }
+      const base = newLedgerBase(draftRef.ledger, ledgerKey, saved);
+      if (base.error) return rejected(base.error);
 
       stage("metric");
       let known = new Set();
@@ -226,16 +236,6 @@ export function registerLedgerTools(pi, { profileRef, draftRef, get, emitOp }) {
         };
       }
 
-      stage("existing");
-      let isNew = true;
-      try {
-        const existing = await get(`/api/profiles/${encodeURIComponent(profile)}/ledgers`);
-        const keys = (existing?.ledgers ?? []).map((l) => String(l?.key ?? "").trim());
-        isNew = !keys.includes(ledgerKey);
-      } catch {
-        return rejected("现有台账无法核对，未提交建议。");
-      }
-
       stage("review");
       const config = { metric, sheets };
       const sent = emitOp({
@@ -243,8 +243,10 @@ export function registerLedgerTools(pi, { profileRef, draftRef, get, emitOp }) {
         kind: "ledgerProposal",
         ledgerKey,
         config,
-        isNew,
-        summary: `${isNew ? "新增" : "修改"}台账「${ledgerKey}」：${sheets.length} 张工作表，指标 ${metric}`,
+        isNew: true,
+        baseText: base.baseText,
+        baseRevision: base.baseRevision,
+        summary: `新增台账「${ledgerKey}」：${sheets.length} 张工作表，指标 ${metric}`,
       });
       if (!sent) return unsentOp();
       return {
@@ -252,12 +254,12 @@ export function registerLedgerTools(pi, { profileRef, draftRef, get, emitOp }) {
           {
             type: "text",
             text:
-              `已提交建议：${isNew ? "新增" : "修改"}台账「${ledgerKey}」，` +
+              `已提交建议：新增台账「${ledgerKey}」，` +
               `${sheets.length} 张工作表（${sheets.map((s) => s.sheet_name).join("、")}），指标 ${metric}。` +
               `用户需要在台账面板点「应用到草稿」，再点保存才写进磁盘。`,
           },
         ],
-        details: { ledgerKey, isNew, sheetCount: sheets.length, applied: false },
+        details: { ledgerKey, isNew: true, sheetCount: sheets.length, applied: false },
       };
     },
   });
