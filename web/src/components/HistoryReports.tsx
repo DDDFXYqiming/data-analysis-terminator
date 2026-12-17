@@ -1,12 +1,13 @@
 import "./HistoryReports.css";
 import WorkbookArtifact from "./WorkbookArtifact";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { Alert, Button, Empty, Select, Spin, Tag, message } from "antd";
 import {
   FileExcelOutlined,
   FileMarkdownOutlined,
   FileOutlined,
   FileTextOutlined,
+  RightOutlined,
 } from "@ant-design/icons";
 import { HintIcon } from "./HintIcon";
 import {
@@ -67,6 +68,7 @@ export function HistoryReports({ profile, onContinue }: { profile?: string; onCo
   const [continuing, setContinuing] = useState("");
   const [continuationError, setContinuationError] = useState<{name: string; message: string}>();
   const [openName, setOpenName] = useState<string | null>(null);
+  const filesRegion = useId();
   const [onlyMine, setOnlyMine] = useState(false);
   const [adopting, setAdopting] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
@@ -251,15 +253,16 @@ export function HistoryReports({ profile, onContinue }: { profile?: string; onCo
                   {entry.generated_at_source === "mtime" ? "生成时间未知 · 目录修改于 " : "报告生成于 "}
                   {String(entry.generated_at).replace("T", " ")}
                 </span>
-                <Button
-                  size="small"
-                  type="link"
-                  onClick={() =>
-                    setOpenName(openName === entry.name ? null : entry.name)
-                  }
+                <button
+                  type="button"
+                  className="history-files-toggle"
+                  aria-expanded={openName === entry.name}
+                  aria-controls={filesRegion + encodeURIComponent(entry.name)}
+                  onClick={() => setOpenName(openName === entry.name ? null : entry.name)}
                 >
-                  {openName === entry.name ? "收起" : "查看文件"}
-                </Button>
+                  <RightOutlined aria-hidden="true" />
+                  {openName === entry.name ? "收起文件" : "查看文件"}
+                </button>
               </div>
               <div className="history-meta">
                 <span>{entry.report_month ? "归档统计月 " + entry.report_month : "未记录正式统计月"}</span>
@@ -274,7 +277,9 @@ export function HistoryReports({ profile, onContinue }: { profile?: string; onCo
                   : <span>{entry.next_month ? "缺少唯一可核对原件，只能查看文件" : "仅供查看，不猜测报告期"}</span>}
               </div>
               {continuationError?.name === entry.name && <Alert type="warning" showIcon title={continuationError.message} />}
-              {openName === entry.name && <HistoryFileList name={entry.name} />}
+              <div id={filesRegion + encodeURIComponent(entry.name)} hidden={openName !== entry.name}>
+                {openName === entry.name && <HistoryFileList name={entry.name} />}
+              </div>
             </li>
           ))}
         </ul>

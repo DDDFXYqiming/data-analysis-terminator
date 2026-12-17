@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { Alert, Button, Spin } from "antd";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { artifactUrl } from "../api";
 
 function Publication({text}:{text:string}) {
   const [dark,setDark]=useState(false);
@@ -27,12 +26,10 @@ function Publication({text}:{text:string}) {
 }
 
 export default function MarkdownArtifact({
-  jobId,
-  name,
+  sourceUrl,
   source,
 }: {
-  jobId: string;
-  name: string;
+  sourceUrl: string;
   source: boolean;
 }) {
   const [text, setText] = useState<string | null>(null);
@@ -43,14 +40,14 @@ export default function MarkdownArtifact({
     let alive = true;
     setText(null);
     setErr(null);
-    fetch(artifactUrl(jobId, name))
+    fetch(sourceUrl)
       .then((r) => (r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((t) => alive && setText(t))
       .catch((e: any) => alive && setErr(String(e?.message || e)));
     return () => {
       alive = false;
     };
-  }, [jobId, name, attempt]);
+  }, [sourceUrl, attempt]);
 
   if (err) {
     return (

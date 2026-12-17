@@ -250,3 +250,21 @@
   cursor: pointer;
   text-decoration: underline;
 }
+
+.history-files-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--primary-deep);
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+.history-files-toggle > .anticon { font-size: 10px; }
+.history-files-toggle[aria-expanded="true"] > .anticon { transform: rotate(90deg); }
+.history-files-toggle:hover, .history-files-toggle:focus-visible { background: var(--primary-soft); }
+.history-files-toggle:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
