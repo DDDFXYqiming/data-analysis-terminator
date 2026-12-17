@@ -462,8 +462,16 @@ def _write_paragraph(doc, block: Paragraph, cfg: DocxConfig) -> None:
         run = paragraph.add_run(_plain(block.lead))
         run.font.bold = True
         _apply_run_font(run, cfg, block.size)
-    run = paragraph.add_run(_plain(block.text))
-    _apply_run_font(run, cfg, block.size)
+    if block.inline_emphasis:
+        for index, text in enumerate(re.split(r"\*\*(.+?)\*\*",block.text)):
+            if text:
+                run = paragraph.add_run(_plain(text))
+                if index % 2:
+                    run.font.bold = True
+                _apply_run_font(run, cfg, block.size)
+    else:
+        run = paragraph.add_run(_plain(block.text))
+        _apply_run_font(run, cfg, block.size)
 
 def _apply_run_font(run, cfg: DocxConfig, size: float | None = None) -> None:
     from docx.oxml import OxmlElement
@@ -764,18 +772,21 @@ def _three_line_borders(table, has_header: bool = True) -> None:
             _pr_put(tc_pr, tc_borders, _TCPR_ORDER)
 
 def _write_figure(doc, block: Figure, cfg: DocxConfig) -> None:
+    from io import BytesIO
+
     from docx.enum.text import WD_ALIGN_PARAGRAPH
     from docx.shared import Cm
 
-    path = Path(block.image_path)
-    if not path.exists():
+    path = Path(block.image_path) if block.image_bytes is None else None
+    source = BytesIO(block.image_bytes) if block.image_bytes is not None else str(path)
+    if path is not None and not path.exists():
         logger.warning("docx 图表文件不存在，跳过: %s" % path)
         return
     width = min(block.width_cm, _text_width(cfg, doc))
     try:
         from PIL import Image
 
-        with Image.open(path) as image:
+        with Image.open(source) as image:
             pixel_width, pixel_height = image.size
         page_height = _page_size(cfg.page_size)[1].cm
         max_height = page_height - cfg.margin_cm[0] - cfg.margin_cm[1] - 2.5
@@ -786,7 +797,7 @@ def _write_figure(doc, block: Figure, cfg: DocxConfig) -> None:
     paragraph = doc.add_paragraph()
     paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
     run = paragraph.add_run()
-    run.add_picture(str(path), width=Cm(width))
+    run.add_picture(BytesIO(block.image_bytes) if block.image_bytes is not None else source, width=Cm(width))
     _zero_indent(paragraph._p.get_or_add_pPr())
     if block.caption:
         caption = doc.add_paragraph()

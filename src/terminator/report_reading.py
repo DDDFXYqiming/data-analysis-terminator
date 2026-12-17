@@ -13,18 +13,25 @@ from lxml import etree, html
 from markdown_it import MarkdownIt
 from PIL import Image
 
+from terminator.render.raster_evidence import MAX_HEIGHT, MAX_RASTER, MAX_WIDTH, URI
 
-def _picture(data: bytes) -> str:
+
+def safe_picture(data: bytes) -> str:
     if len(data) > 2_000_000:
         return ""
     try:
         with Image.open(io.BytesIO(data), formats=["PNG", "JPEG"]) as image:
             if image.width * image.height > 8_000_000:
                 return ""
-            image.thumbnail((800, 480))
-            buf = io.BytesIO()
-            image.convert("RGB").save(buf, format="JPEG")
-            return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+            image.thumbnail((MAX_WIDTH, MAX_HEIGHT))
+            rgb = image.convert("RGB")
+            for quality in (85,65,45):
+                buf = io.BytesIO()
+                rgb.save(buf, format="JPEG", quality=quality)
+                data = buf.getvalue()
+                if len(data) <= MAX_RASTER:
+                    return URI + base64.b64encode(data).decode()
+            return ""
     except Exception:
         return ""
 
@@ -69,7 +76,23 @@ def _markdown(source, add):
                 note = "图片未读取，请补充原图或静态稿"
             elif re.search(r"(?m)^\s*\||\|\s*:?-{2}", original):
                 note = "疑似不完整表格，按原文保留"
-            add(pos, kind, original, level=level, note=note, text=token.content)
+            inline = token.children or []
+            plain = not note and all(t.type in ("text","strong_open","strong_close","softbreak") for t in inline)
+            emphasis, bold = [], False
+            text = token.content
+            if plain:
+                spans = []
+                for t in inline:
+                    if t.type in ("strong_open","strong_close"):
+                        bold = t.type == "strong_open"
+                    elif t.type == "text":
+                        spans.append(t.content)
+                        if bold and t.content.strip():
+                            emphasis.append(t.content.strip())
+                    else:
+                        spans.append("\n")
+                text = "".join(spans)
+            add(pos, kind, original, level=level, note=note, text=text, emphasis=emphasis)
 
 
 def _html(source, add):
@@ -94,7 +117,7 @@ def _html(source, add):
             pic = ""
             if re.match(r"data:image/(png|jpeg);base64,", url):
                 try:
-                    pic = _picture(base64.b64decode(url.split(",", 1)[1], validate=True))
+                    pic = safe_picture(base64.b64decode(url.split(",", 1)[1], validate=True))
                 except ValueError:
                     pass
             add(
@@ -132,6 +155,7 @@ def _html(source, add):
                     text,
                     rows=rows,
                     level=int(tag[1]) if tag.startswith("h") else 0,
+                    emphasis=[e.text_content().strip() for e in clone.xpath(".//strong|.//b")],
                 )
             return
         if (node.text or "").strip():
@@ -186,16 +210,16 @@ def _word(data, add):
                 style = next(iter(query(node, "./w:pPr/w:pStyle/@w:val")), "")
                 title = re.fullmatch(r"(?:Heading|标题)\s*([1-9])", style, re.I)
                 if text:
-                    add(
-                        pos,
-                        "图题" if style in ("Caption", "题注") else "正文",
-                        text,
-                        level=int(title[1]) if title else 0,
-                    )
+                    caption = style in ("Caption", "题注", "TableNote")
+                    label = "表注" if caption and (style == "TableNote" or text.startswith("表注")) else "图题" if caption else "正文"
+                    bold = [
+                        content(run) for run in query(node,".//w:r[w:rPr/w:b[not(@w:val='0' or @w:val='false' or @w:val='off')]]")
+                    ]
+                    add(pos, label, text, level=int(title[1]) if title else 0, emphasis=bold)
                 for drawing in query(node, ".//w:drawing"):
                     link = next(iter(query(drawing, ".//a:blip/@r:embed")), None)
                     part = links.get(link)
-                    pic = _picture(archive.read(part)) if part and part in parts else ""
+                    pic = safe_picture(archive.read(part)) if part and part in parts else ""
                     add(
                         pos,
                         "图片",
@@ -221,9 +245,10 @@ def read_report(name: str, data: bytes) -> list[dict]:
     blocks = []
     size = 0
 
-    def add(position, kind, original, *, text=None, rows=None, image="", level=0, note=""):
+    def add(position, kind, original, *, text=None, rows=None, image="", level=0, note="", emphasis=None):
         nonlocal size
-        size += len(original) + len(image) + sum(len(cell) + 5 for row in rows or [] for cell in row)
+        emphasis = [t for t in (emphasis or [])[:30] if 0 < len(t) <= 240]
+        size += len(original) + len(image) + sum(len(cell) + 5 for row in rows or [] for cell in row) + sum(map(len,emphasis))
         if len(blocks) >= 1500 or size > 4_000_000:
             raise ValueError
         blocks.append(
@@ -236,6 +261,7 @@ def read_report(name: str, data: bytes) -> list[dict]:
                 image=image,
                 level=level,
                 note=note,
+                emphasis=emphasis,
             )
         )
 
