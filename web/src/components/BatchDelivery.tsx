@@ -5,19 +5,20 @@ import BatchProgress from "./BatchProgress";
 
 const DocxArtifact=lazy(()=>import("./DocxArtifact"));
 
-type Role = { id: string; label: string; kind: string; formats: string[]; references?:{id:string;label:string}[];
+type Role = { id: string; label: string; kind: string; formats: string[]; summaryEnabled?:boolean; references?:{id:string;label:string}[];
   blocks: {id:string; label:string; kind:string}[] };
 type Recipient = { id:string; label:string; kind:string; parent?:string };
 type Options = { title:string; period:string; ready:boolean; version?:number; reason?:string; roles:Role[]; recipients:Recipient[] };
 type Item = { id:string; role:string; recipient:string; recipientPath:string[]; formats:string[]; coverage:number; rows:number;
-  problems:string[]; comparison?:{company:string;local:string;period:string}; comparisonNote?:string; fileNames?:{name:string;format:string}[]; blocks:{ id:string; label:string; kind:string; headers:string[]; rows:string[][]; rowCount?:number; values:number[] }[] };
+  problems:string[]; summaryPreview?:{labels:string[];ready:boolean;note?:string}; comparison?:{company:string;local:string;period:string}; comparisonNote?:string; fileNames?:{name:string;format:string}[]; blocks:{ id:string; label:string; kind:string; headers:string[]; rows:string[][]; rowCount?:number; values:number[] }[] };
 type Review = { entries: Item[]; count:number; recipientCount:number; fileCount:number; blockers:number; message?:string; token?:string; version?:number; period?:string;
+  summary?:{requested:number;planned:number;limit:number;overLimit:boolean};
   basis?:Record<string,{field:string;op:string;value?:unknown}[]> };
 type Filed = {name:string;format:string;recipient:string;role:string;available?:boolean};
 type Result = { batch:string; version:number; period:string; phase?:"running"|"settled"; createdAt?:string; limited?:boolean; selection?:Picks; basis?:Review["basis"]; entries:{id:string;status:string;recipient?:string;role?:string;reason?:string}[]; files:Filed[] };
 type HistoryRow = {batch:string;period:string;phase?:string;version:number;createdAt:string;count:number;files:number;limited:boolean};
 type PackagePlan = { token:string; label:string; count:number; files:string[]; excluded:{id:string;label:string;format?:string;reason:string}[]; tooLarge:boolean };
-type Picks = { roles:string[]; scope:string[]; blocks:Record<string,string[]>; tone:Record<string,string>; formats:Record<string,string[]>; names:Record<string,string>; display:Record<string,string>; references?:Record<string,string> };
+type Picks = { roles:string[]; scope:string[]; blocks:Record<string,string[]>; tone:Record<string,string>; formats:Record<string,string[]>; names:Record<string,string>; display:Record<string,string>; references?:Record<string,string>; summary_roles?:string[] };
 
 async function query<T>(url: string, method = "GET", body?: unknown): Promise<T> {
   const r=await fetch(url,{method,headers:{"Content-Type":"application/json"},...(body ? {body:JSON.stringify(body)} : {})});
@@ -33,13 +34,13 @@ async function saveFile(url:string,name:string,body?:unknown){
   a.href=href;a.download=name;a.click();
   setTimeout(()=>URL.revokeObjectURL(href),1000);
 }
-const formats: Record<string,string> = {html:"HTML",docx:"Word",xlsx:"Excel"};
+const formats: Record<string,string> = {html:"HTML",docx:"Word",xlsx:"Excel",summary:"AI 摘要"};
 const kinds: Record<string,string> = {headquarters:"总部",region:"区域",store:"门店"};
 export default function BatchDelivery({profile,dirty,onClose}: {profile:string;dirty:boolean;onClose:()=>void}) {
   const path="/api/batch-reports/"+encodeURIComponent(profile);
   const [options,setOptions]=useState<Options>();
   const [error,setError]=useState("");
-  const [choices,setChoices]=useState<Picks>({roles:[],scope:[],blocks:{},tone:{},formats:{},names:{},display:{},references:{}});
+  const [choices,setChoices]=useState<Picks>({roles:[],scope:[],blocks:{},tone:{},formats:{},names:{},display:{},references:{},summary_roles:[]});
   const [review,setReview]=useState<{key:string;data:Review}>();
   const [result,setResult]=useState<Result>();
   const [at,setAt]=useState("");
@@ -110,8 +111,8 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
   const newBatch=(from?:Picks)=>{
     if(from&&options){
       const allowed=new Set(options.recipients.map(r=>r.id)),roles=new Set(options.roles.map(r=>r.id));
-      setChoices({...from,scope:from.scope.filter(x=>allowed.has(x)),roles:from.roles.filter(x=>roles.has(x))});
-    }
+      setChoices({...from,scope:from.scope.filter(x=>allowed.has(x)),roles:from.roles.filter(x=>roles.has(x)),summary_roles:[]});
+    }else setChoices(v=>({...v,summary_roles:[]}));
     setPast(undefined);setResult(undefined);setReview(undefined);setError("");setAttempt(x=>x+1);
   };
   const actualUrl=batchPath&&file?batchPath+"/files/"+encodeURIComponent(file.name):"";
@@ -147,7 +148,7 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
     query<Options>(path).then(value=>{if(!live)return;
       setOptions(value);
       const roots=value.recipients.filter(r=>r.kind==="headquarters");
-      setChoices({roles:value.roles.map(r=>r.id),scope:(roots.length?roots:value.recipients).map(r=>r.id),blocks:{},tone:{},formats:{},names:{},display:{},references:{}});
+      setChoices({roles:value.roles.map(r=>r.id),scope:(roots.length?roots:value.recipients).map(r=>r.id),blocks:{},tone:{},formats:{},names:{},display:{},references:{},summary_roles:[]});
     }).catch(e=>live&&setError(humanError(e)));
     return ()=>{live=false};
   },[path,metadataAttempt]);
@@ -229,8 +230,12 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
       <section aria-label="生成清单">
         <h4>生成清单</h4>
         <p role="status">{working?"核对范围和真实数据…":current ?
-          `${current.count} 份 · ${current.recipientCount} 个接收对象 · ${current.fileCount} 个文件` : "请核对组织和版本"}</p>
+          `${current.count} 份 · ${current.recipientCount} 个接收对象 · ${current.fileCount} 个文件${current.summary?.requested ? "（普通） · "+current.summary.planned+" 份可选 AI 摘要" : ""}` : "请核对组织和版本"}</p>
         {current?.message&&<Alert type="info" title={current.message}/>}
+        {current?.summary?.overLimit&&<Alert type="warning" showIcon
+          title={`已选 ${current.summary.requested} 份 AI 摘要，每批最多 ${current.summary.limit} 份`}
+          description="没有自动删减任何接收对象或摘要。可取消部分角色的摘要，或关闭本批摘要后继续，普通文件范围不变。"
+          action={<Button onClick={()=>setChoices(v=>({...v,summary_roles:[]}))}>仅生成普通文件</Button>}/>}
         <ul style={{maxHeight:240,overflow:"auto",paddingInlineStart:16}}>
           {current?.entries.map(e=><li key={e.id}>
             <Button type="link" onClick={()=>setAt(e.id)}>{e.role} · {e.recipient}</Button>
@@ -245,6 +250,9 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
           <h4>{item.role} · {item.recipient}</h4>
           <p>{item.recipientPath.join(" / ")} · {item.rows} 条获准记录</p>
           <Button size="small" disabled={!current?.token} onClick={()=>setPreviewFormat(item.formats[0]??"")}>查看版式预览</Button>
+          {item.summaryPreview&&<Alert title="已选择隔离摘要" type="info" showIcon
+            description={item.summaryPreview.ready?("确认后只发送本对象获准汇总："+item.summaryPreview.labels.join("、"))
+              :(item.summaryPreview.note??"模型服务不可用")+"；正文仍能生成，摘要状态单独显示。"}/>}
           {item.comparison&&<p className="inline-explanation">
             授权对标 · 本区 {item.comparison.local} · 总部参考值 {item.comparison.company} · {item.comparison.period} · 同期同口径百分比均值，仅发布汇总
           </p>}
@@ -276,6 +284,7 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
               names:Object.fromEntries(Object.entries(v.names).filter(([k])=>k!==r.id)),
               display:Object.fromEntries(Object.entries(v.display).filter(([k])=>k!==r.id)),
               references:Object.fromEntries(Object.entries(v.references??{}).filter(([k])=>k!==r.id)),
+              summary_roles:v.summary_roles?.filter(x=>x!==r.id)??[],
             }))}>{r.label}</Checkbox><Tag>{r.formats.map(f=>formats[f]).join(" / ")}</Tag>
             {enabled&&<details><summary>内容与文风</summary>
               <Checkbox.Group disabled={dirty||submitting} options={r.blocks.map(b=>({value:b.id,label:b.label}))}
@@ -285,6 +294,13 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
                 size="small" disabled={dirty||submitting} options={[{value:"brief",label:"简报"},{value:"explain",label:"带说明"}]}
                 onChange={value=>setChoices(v=>({...v,tone:{...v.tone,[r.id]:value}}))}/>
             </details>}
+            {enabled&&r.summaryEnabled&&<div style={{marginBlock:8}}>
+              <Checkbox aria-label={r.label+"隔离摘要"} disabled={dirty||submitting}
+                checked={choices.summary_roles?.includes(r.id)??false}
+                onChange={e=>{const checked=e.target.checked;setChoices(v=>({...v,
+                  summary_roles:checked?[...(v.summary_roles??[]),r.id]:v.summary_roles?.filter(x=>x!==r.id)??[],
+                }))}}>另生成一份 AI 摘要</Checkbox>
+            </div>}
             {enabled&&r.kind==="region"&&!!r.references?.length&&<div style={{marginBlock:8}}>
               <span>总部对标：</span>
               <Select aria-label={r.label+"授权对标"} style={{minWidth:210}} disabled={dirty||submitting}
@@ -327,8 +343,10 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
       okText="锁定范围并生成" cancelText="返回清单" destroyOnHidden
       onOk={()=>void confirm()} okButtonProps={{disabled:!current?.token || !!current?.blockers || working}}>
       <p>{current?.period} · 数据版本 v{current?.version}</p>
-      <p>{current?.count} 份报告 · {current?.recipientCount} 个接收对象 · {current?.fileCount} 个文件</p>
-      <p>只生成文件，不会发送。数据、定义或权限变化时必须重新核对。</p>
+      <p>{current?.count} 份报告 · {current?.recipientCount} 个接收对象 · {current?.fileCount} 个普通文件 · {current?.summary?.planned??0} 份可选 AI 摘要</p>
+      {!!current?.summary?.planned&&<Alert type="warning" showIcon title="隔离摘要会调用设置中的模型服务"
+        description="模型只收到各对象获准的标量依据，不接收明细、附件或其他对象内容。摘要作为独立附件生成；失败不影响正文。"/>}
+      <p>不会发送文件给接收人。数据、定义或权限变化时必须重新核对。</p>
       <details><summary>核对每份范围与规则</summary>
         <ul>{current?.entries.map(e=><li key={e.id}>{e.role} · {e.recipientPath.join(" / ")} · {e.coverage} 家门店</li>)}</ul>
         {Object.entries(current?.basis??{}).map(([mid,terms])=><p key={mid}>{mid}：{terms.map(t=>

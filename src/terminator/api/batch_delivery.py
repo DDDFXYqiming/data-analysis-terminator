@@ -32,6 +32,8 @@ from terminator.api.batch_jobs import Busy, Runner, dump, lease, read_batch, rec
 from terminator.api.batch_receipt import signature, basis
 from terminator.api.batch_reference import (MIN_ROWS, approved_options, compare_policy, publication_stamp,
                                             reference_catalog, safe_rows)
+from terminator.api.batch_summary import (MAX_FACTS, MAX_SUMMARIES, SUMMARY_KIND, SummaryBlocked,
+                                          render_summary, selected_facts, service, summary_allowed)
 from terminator.config.profile import read_profile
 from terminator.data import dataset
 from terminator.data.source import local
@@ -44,6 +46,7 @@ MAX_ORGANIZATIONS = 384
 MAX_OUTPUTS = 384
 MAX_DETAIL_GROUPS = 10_000
 MAX_BATCH_ROWS = 50_000
+SUMMARY_FORMAT = "text/html; charset=utf-8"
 PREVIEW_ROWS = 16
 FORMAT = {"html":"text/html; charset=utf-8",
           "docx":"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -60,6 +63,7 @@ class Selection(BaseModel):
     names: dict[str,str] = Field(default_factory=dict,max_length=16)
     display: dict[str,str] = Field(default_factory=dict,max_length=16)
     references: dict[str,str] = Field(default_factory=dict,max_length=16)
+    summary_roles: list[str] = Field(default_factory=list,max_length=16)
 
 
 class Confirmation(BaseModel):
@@ -71,7 +75,7 @@ class Confirmation(BaseModel):
 class RetryFormats(BaseModel):
     model_config=ConfigDict(extra="forbid",strict=True)
     entry: str | None=Field(None,max_length=98)
-    format: str | None=Field(None,max_length=4)
+    format: str | None=Field(None,max_length=7)
 
 
 @dataclass
@@ -191,6 +195,12 @@ def config(cfg):
         r["formats"]=list(dict.fromkeys(fmts))
         raw_blocks=_records(r.get("blocks"),16,f"{rid} 需配置至少一个可交付的数据块")
         r["blocks"]=raw_blocks
+        evidence=r.get("summary_evidence",[])
+        if not isinstance(evidence,list) or len(evidence)>MAX_FACTS or any(
+            not isinstance(k,str) or k not in raw_blocks or raw_blocks[k].get("type")!="summary" for k in evidence
+        ):
+            evidence=[]
+        r["summary_evidence"]=list(dict.fromkeys(evidence))
         permitted=set(r.get("recipients", authorized))
         if not permitted <= org.keys():
             raise ValueError(f"{rid} 有未知接收对象")
@@ -267,6 +277,9 @@ def _coverage(snapshot,ctx,plan):
 
 def build(cfg, plan, snapshot, picks, start=None,end=None):
     role_ids=list(dict.fromkeys(picks.roles)); scope=set(picks.scope)
+    opts=set(picks.summary_roles)
+    if not opts<=set(role_ids):
+        raise ValueError("只能为已选角色开启 AI 摘要")
     if any(r not in plan["roles"] for r in role_ids) or not scope <= plan["allowed"]:
         raise ValueError("接收对象或角色已失效或无权生成，请重新选择")
     if any(set(p)-set(role_ids) for p in (picks.blocks,picks.tone,picks.formats,picks.names,picks.display,picks.references)):
@@ -354,6 +367,19 @@ def build(cfg, plan, snapshot, picks, start=None,end=None):
         receipts.extend(entry for entry,_,_ in versions)
     receipts.sort(key=lambda entry:ranked[entry["id"]])
     names(receipts,_month(cfg),picks.names)
+    recipients=[e for e in receipts if e["roleId"] in opts]
+    if 0<len(recipients)<=MAX_SUMMARIES:
+        client,provider=service()
+        for entry in recipients:
+            role=plan["roles"][entry["roleId"]]
+            approved=role["summary_evidence"]
+            facts=selected_facts(entry,approved)
+            empty_reason=("该角色未获准调用模型生成摘要" if not approved else
+                          "本对象没有足够的获准标量依据" if not facts else None)
+            entry["summaryPlan"]={"facts":facts,"audience":role["kind"],"provider":provider,
+                                  "fileName":"ai-summary-"+uuid4().hex+".html","emptyReason":empty_reason}
+            entry["summaryPreview"]={"labels":[f["label"] for f in facts],"ready":bool(facts and client.is_available),
+                                     "note":empty_reason}
     return receipts
 
 
@@ -390,6 +416,8 @@ def access_proof(e):
     proof["blocks"]=[{"id":b["id"]} for b in e["blocks"]]
     if e.get("referenceGrant"):
         proof["referenceGrant"]=e["referenceGrant"]
+    if e.get("summaryPlan"):
+        proof["summaryGrant"]={"blocks":[f["block"] for f in e["summaryPlan"]["facts"]]}
     return proof
 
 
@@ -498,19 +526,24 @@ def _render_xlsx(entry,period,version,path):
     workbook.save(path)
 
 
-def _plan_view(entries):
+def _plan_view(entries, summary_roles):
+    requested=sum(e["roleId"] in summary_roles for e in entries)
+    over_limit=requested>MAX_SUMMARIES
     problems=sum(len(x["problems"]) for x in entries)
     public=[dict(e,blocks=[dict(b,rows=b["rows"][:PREVIEW_ROWS],values=b["values"][:PREVIEW_ROWS],rowCount=len(b["rows"]))
                            for b in e["blocks"]]) for e in entries]
     for entry in public:
         entry.pop("referenceGrant",None)
+        entry.pop("summaryPlan",None)
         if comparison:=entry.get("comparison"):
             entry["comparison"]={k:comparison[k] for k in ("company","local","period")}
         for block in entry["blocks"]:
             block.pop("rawRows",None)
             block.pop("numberFormats",None)
     return dict(entries=public,count=len(entries),recipientCount=len({x["objectId"] for x in entries}),
-                fileCount=sum(len(x["formats"]) for x in entries), blockers=problems+int(not entries),
+                fileCount=sum(len(x["formats"]) for x in entries), blockers=problems+int(not entries)+int(over_limit),
+                summary=dict(requested=requested, planned=sum("summaryPlan" in e for e in entries),
+                             limit=MAX_SUMMARIES, overLimit=over_limit),
                 message="当前范围没有所选版本。请选择对应组织版本或扩大范围。" if not entries else None)
 
 
@@ -574,7 +607,7 @@ def batch_router(profiles: Path, output: Path):
                     recipients=[dict(id=oid,label=r["label"],kind=r["kind"],parent=defined["org"].get(r.get("parent"),{}).get("label"))
                                 for oid,r in defined["org"].items() if oid in defined["allowed"]],
                     roles=[dict(id=rid,label=r["label"],formats=r["formats"],kind=r["kind"],
-                                references=approved_options(defined,rid),blocks=[dict(id=bid,label=b["label"],kind=b.get("type","table")) for bid,b in r["blocks"].items()])
+                                references=approved_options(defined,rid),summaryEnabled=bool(r["summary_evidence"]),blocks=[dict(id=bid,label=b["label"],kind=b.get("type","table")) for bid,b in r["blocks"].items()])
                            for rid,r in defined["roles"].items() if r["permitted"]])
 
     @router.post("/{name}/review")
@@ -587,7 +620,7 @@ def batch_router(profiles: Path, output: Path):
             entries=build(cfg,defined,active,picks)
         except (ValueError,RuntimeError) as exc:
             raise HTTPException(400,str(exc)) from exc
-        view=_plan_view(entries)
+        view=_plan_view(entries,set(picks.summary_roles))
         if view["blockers"]:
             return view
         token=uuid4().hex
@@ -639,7 +672,8 @@ def batch_router(profiles: Path, output: Path):
     def async_manifest(batch,draft):
         access={e["id"]:access_proof(e) for e in draft.plan}
         entries=[{k:e[k] for k in ("id","role","recipient","objectId","rows","coverage")} |
-                  {"formats":[{"format":fmt["format"],"status":"queued","attempts":0} for fmt in e["fileNames"]]}
+                  {"formats":[{"format":fmt["format"],"status":"queued","attempts":0} for fmt in e["fileNames"]]
+                             +([{"format":SUMMARY_KIND,"status":"queued","attempts":0}] if e.get("summaryPlan") else [])}
                   for e in draft.plan]
         return reconcile(dict(batch=batch,version=draft.snapshot.version,period=draft.period,basis=draft.basis,
                               createdAt=datetime.now(timezone.utc).isoformat(),selection=draft.selection.model_dump(),
@@ -659,7 +693,7 @@ def batch_router(profiles: Path, output: Path):
             parts.append((selected.name,hashlib.sha256(selected.read_bytes()).hexdigest()))
         return tuple(parts)
 
-    def authorized_now(name,raw,row,policy=None):
+    def authorized_now(name,raw,row,policy=None,kind=None):
         try:
             key=access_stamp(name) if policy is not None else None
             if key is not None and policy.get("key")==key:
@@ -674,7 +708,10 @@ def batch_router(profiles: Path, output: Path):
             return False
         identity=row["id"]
         approved=raw["authorized"].get(identity)
-        return bool(approved and signature(cfg,plan,raw["access"][identity],_lineage,_scope)==approved)
+        access=raw["access"][identity]
+        if kind==SUMMARY_KIND and not (plan and summary_allowed(plan["roles"].get(access["roleId"]),access.get("summaryGrant"))):
+            return False
+        return bool(approved and signature(cfg,plan,access,_lineage,_scope)==approved)
 
     def work(name,folder,raw,recipe):
         meta=folder/"manifest.json"
@@ -683,6 +720,8 @@ def batch_router(profiles: Path, output: Path):
         for row in raw["entries"]:
             entry=recipe[row["id"]]
             names={f["format"]:f["name"] for f in entry["fileNames"]}
+            if entry.get("summaryPlan"):
+                names[SUMMARY_KIND]=entry["summaryPlan"]["fileName"]
             for slot in row["formats"]:
                 if slot["status"]!="queued":
                     continue
@@ -694,20 +733,29 @@ def batch_router(profiles: Path, output: Path):
                 dump(meta,reconcile(raw))
                 logger.info("batch job batch=%s item=%s format=%s attempt=%d",batch,row["id"],kind,slot["attempts"])
                 destination=folder/names[kind]
-                if not authorized_now(name,raw,row,policy):
+                if kind==SUMMARY_KIND and not entry["summaryPlan"]["facts"]:
+                    slot.update(status="failed",reason=entry["summaryPlan"]["emptyReason"] or "缺少获准依据")
+                elif not authorized_now(name,raw,row,policy,kind):
                     slot.update(status="revoked",reason="当前授权已撤回，未生成该格式")
                 else:
                     try:
                         with TemporaryDirectory(prefix=".render-",dir=folder) as temp:
                             temp_file=Path(temp)/destination.name
-                            renders[kind](entry,raw["period"],raw["version"],temp_file)
-                            if authorized_now(name,raw,row,policy):
+                            if kind==SUMMARY_KIND:
+                                render_summary(entry,raw["period"],raw["version"],temp_file)
+                            else:
+                                renders[kind](entry,raw["period"],raw["version"],temp_file)
+                            if authorized_now(name,raw,row,policy,kind):
+                                # Only formats without a successful manifest entry are rendered.
                                 temp_file.replace(destination)
                                 raw["files"].append(dict(name=destination.name,format=kind,recipient=row["recipient"],
                                                           role=row["role"],objectId=row["objectId"],entryId=row["id"]))
                                 slot.update(status="done")
                             else:
                                 slot.update(status="revoked",reason="生成时授权已撤回，未提供文件")
+                    except SummaryBlocked as exc:
+                        slot.update(status="failed",reason=str(exc))
+                        logger.warning("batch summary unavailable batch=%s item=%s attempt=%d",batch,row["id"],slot["attempts"])
                     except (OSError,RuntimeError,ValueError):
                         slot.update(status="failed",reason="该格式生成失败；可按原批规则重试")
                         logger.warning("batch job failed batch=%s item=%s format=%s",batch,row["id"],kind,exc_info=True)
@@ -750,6 +798,8 @@ def batch_router(profiles: Path, output: Path):
         folder=output/name/body.token
         if folder.resolve() != folder.absolute():
             raise HTTPException(409,"输出目录不能使用链接")
+        if not body.background and any(e.get("summaryPlan") for e in draft.plan):
+            raise HTTPException(409,"隔离摘要须从可独立重试的后台批次启动")
         if body.background:
             try:
                 return submit_first(name,folder,body.token,draft)
@@ -896,7 +946,7 @@ def batch_router(profiles: Path, output: Path):
                 for slot in row["formats"]:
                     if slot["status"]!="failed" or body.format and slot["format"]!=body.format:
                         continue
-                    if slot["attempts"]>=20:
+                    if slot["attempts"]>=20 or not authorized_now(name,raw,row,kind=slot["format"]):
                         continue
                     slot.update(status="queued")
                     slot.pop("reason",None)
@@ -923,6 +973,8 @@ def batch_router(profiles: Path, output: Path):
         identity=item["entryId"]
         expected=raw["authorized"].get(identity)
         proof=raw["access"].get(identity)
+        if item["format"]==SUMMARY_KIND and not (proof and summary_allowed(defined["roles"].get(proof["roleId"]),proof.get("summaryGrant"))):
+            return False
         return bool(proof and expected and signature(cfg,defined,proof,_lineage,_scope)==expected)
 
     def stored_path(folder,item):
@@ -961,7 +1013,7 @@ def batch_router(profiles: Path, output: Path):
             complete=(len(raw["entries"])==len(permitted_ids))
         files=[]
         for f in raw["files"]:
-            if (f["entryId"] in permitted_ids if proof else permitted(cfg,defined,raw,f)):
+            if (f["entryId"] in permitted_ids if proof and f["format"]!=SUMMARY_KIND else permitted(cfg,defined,raw,f)):
                 visible_ids.add(f["entryId"])
                 f={**f,"available":stored_path(folder,f) is not None}
                 files.append(f)
@@ -1027,7 +1079,7 @@ def batch_router(profiles: Path, output: Path):
     def download(name: str,batch: str,file: str,view: bool=False):
         target,raw,item,path=exact_item(name,batch,file)
         if not view:
-            return FileResponse(path,filename=item["name"],media_type=FORMAT[item["format"]],headers=no_store)
+            return FileResponse(path,filename=item["name"],media_type=FORMAT.get(item["format"],SUMMARY_FORMAT),headers=no_store)
         kind=item["format"]
         try:
             payload=(_workbook_html(path,"正式成品，预览前 40 行；下载可查看完整文件")
@@ -1039,7 +1091,7 @@ def batch_router(profiles: Path, output: Path):
         if not permitted(latest,config(latest),raw,item):
             raise HTTPException(409,"此文件当前授权已变更，不能从旧批次重新取出")
         logger.info("batch file preview batch=%s item=%s format=%s",batch,item["entryId"],kind)
-        return Response(payload,media_type=FORMAT["html" if kind=="xlsx" else kind],headers=no_store)
+        return Response(payload,media_type=FORMAT.get("html" if kind=="xlsx" else kind,SUMMARY_FORMAT),headers=no_store)
 
     def pack_plan(name,batch,organization):
         target,cfg,defined,folder,raw=read_manifest(name,batch)

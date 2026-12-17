@@ -9362,7 +9362,7 @@
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 4
+                "maxLength": 7
               },
               {
                 "type": "null"
@@ -9715,6 +9715,14 @@
             "type": "object",
             "maxProperties": 16,
             "title": "References"
+          },
+          "summary_roles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 16,
+            "title": "Summary Roles"
           }
         },
         "additionalProperties": false,
