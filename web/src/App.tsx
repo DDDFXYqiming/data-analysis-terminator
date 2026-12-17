@@ -1077,13 +1077,18 @@ function App() {
     }
   };
 
-  const applyTemplateMode = (next: boolean, index?: number) => switchTemplateMode(next, () => {
+  const applyTemplateMode = (next: boolean, inspect?: { sectionId: string; index: number }) => switchTemplateMode(next, () => {
     setEditing(null);
     setOutputSettingsSignal(0);
-    if (next && index !== undefined && activeSec) {
+    if (next && inspect) {
       setReference("auto");
-      selectBlock(activeSec.section.id, index);
+      selectBlock(inspect.sectionId, inspect.index);
       onRightTabChange("inspector");
+      requestAnimationFrame(() => {
+        document.querySelector<HTMLElement>(
+          '.right-panel:has(.inspector-body[role="region"]) .right-panel-tab[aria-selected="true"]',
+        )?.focus({ preventScroll: true });
+      });
     } else if (next && layout.expanded && rightPane !== "chat") onRightTabChange("chat");
     else if (!layout.expanded && rightPane !== "inspector-empty") closePanel();
     setImmersive(false);
@@ -1644,6 +1649,8 @@ function App() {
 
               {/* 报告纸：块之间用发丝线连成一页纸，不是各自浮起来的卡 */}
               <ReportSheet key={activeSec.section.id} blocks={blocksOf(activeSec.section)}
+                onEditBlock={manual || editingBusy || loading || (designing && designChat.busy) ? undefined
+                  : (index) => applyTemplateMode(true, { sectionId: activeSec.section.id, index })}
                 updated={refreshFeedback === "updated" ? lastRealSuccessAt : null}>
               <SortableList disabled={!manual} key={activeSec.section.id} ids={blocksOf(activeSec.section).map(blockId)}
                 onMove={moveBlockTo} onArrange={groupBlocks}>
@@ -1699,11 +1706,6 @@ function App() {
                       label={String(block.config?.title || metricDefs[block.metric]?.title || "")}
                       className={"block-card" + (isSel ? " selected" : "")}
                       onClick={() => focusBlock(idx)}
-                      onDoubleClick={manual ? undefined : event => {
-                        if (editingBusy || loading || (designing && designChat.busy)) return;
-                        if (event.target instanceof Element && event.target.closest("button,a,input,select,textarea,summary,[role=button],[contenteditable=true]")) return;
-                        applyTemplateMode(true, idx);
-                      }}
                     >
                       {/* #87：元信息一行灰字（类型 · 来源），标题独占下方 block-subtitle */}
                       {manual && <div className="block-tag">

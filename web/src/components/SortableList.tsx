@@ -89,14 +89,13 @@ interface RowProps {
   id: string;
   className: string;
   onClick?: () => void;
-  onDoubleClick?: React.MouseEventHandler<HTMLDivElement>;
   zoom?: number;
   kind?: string;
   label?: string;
   children: ReactNode;
 }
 
-export function SortableRow({ id, className, onClick, onDoubleClick, zoom = 1, kind, label, children }: RowProps) {
+export function SortableRow({ id, className, onClick, zoom = 1, kind, label, children }: RowProps) {
   const row = useSortable({ id });
   const { transform, transition, isDragging, isOver } = row;
   // dnd-kit 测量的是视口像素。画布使用 CSS zoom，位移换回纸面坐标。
@@ -113,7 +112,6 @@ export function SortableRow({ id, className, onClick, onDoubleClick, zoom = 1, k
         className={className + (isDragging ? " dragging" : isOver && !preview ? " drop-target" : "")}
         style={{ transform: CSS.Translate.toString(translation), transition: preview ? undefined : transition }}
         onClick={onClick}
-        onDoubleClick={onDoubleClick}
       >
         {children}
       </div>

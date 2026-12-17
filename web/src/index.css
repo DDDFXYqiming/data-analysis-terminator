@@ -4135,6 +4135,10 @@ textarea,
   justify-content: center;
 }
 
+/*
+ * 弹窗 960px：HTML 产物是按 A4 宽度排版的，窄了会一直横向滚动，
+ * 看到的效果和真实报告差太远 —— 那这个预览就失去意义了。
+ */
 .artifact-preview {
   display: flex;
   flex-direction: column;
