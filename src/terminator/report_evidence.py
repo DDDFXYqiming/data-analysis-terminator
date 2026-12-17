@@ -98,13 +98,25 @@ def _complete(invalid,mixed):
         raise ValueError('同一订单同时被标为取消和有效，不能核实分母')
 
 
+def _snapshot_query(snap, statement, params):
+    from terminator.data.dataset import connect
+    try:
+        import duckdb
+    except ImportError:
+        raise ValueError('当前环境无法读取本地订单快照') from None
+    try:
+        with closing(connect(snap.path)) as conn:
+            return conn.execute(statement,params).fetchall()
+    except duckdb.IOException:
+        # Keep raw engine errors, file paths and query text out of the response/logs.
+        raise ValueError('此版订单快照暂时无法读取') from None
+
+
 def current_points(parts,snap,month,subject,checkpoint=None):
     """DuckDB performs de-duplication; the summary endpoint never reads order identifiers."""
-    from terminator.data.dataset import connect
     query,params=_order_query(parts,snap,month)
     counts = "count(*) AS total,count(*) FILTER (WHERE cancelled),count(*) FILTER (WHERE NOT cancelled),count(*) FILTER (WHERE complaint),coalesce(sum(raw_rows-1),0)"
-    with closing(connect(snap.path)) as conn:
-        rows=conn.execute(query+f"""
+    rows=_snapshot_query(snap,query+f"""
             , scopes AS (
                 SELECT '' AS shop,{counts} FROM orders
                 UNION ALL
@@ -112,7 +124,7 @@ def current_points(parts,snap,month,subject,checkpoint=None):
                     WHERE shop<>'' AND shops=1 AND shop NOT IN (SELECT shop FROM ambiguous)
                     GROUP BY shop
             ) SELECT scopes.*,checks.* FROM scopes CROSS JOIN checks ORDER BY shop LIMIT 4097
-        """,params).fetchall()
+        """,params)
     if checkpoint:
         checkpoint()
     if len(rows)>4096:
@@ -131,7 +143,6 @@ def current_points(parts,snap,month,subject,checkpoint=None):
 
 def detail_page(parts,snap,month,store,scope,page,search):
     """Fetch only the current authorized page from the immutable orders."""
-    from terminator.data.dataset import connect
     query, params=_order_query(parts,snap,month)
     clauses=[]
     if store:
@@ -144,8 +155,7 @@ def detail_page(parts,snap,month,store,scope,page,search):
         params.extend([search.lower(),search.lower()])
     filters=' AND '.join(f'({clause})' for clause in clauses)
     params.append((page-1)*20)
-    with closing(connect(snap.path)) as conn:
-        result=conn.execute(query+f"""
+    result=_snapshot_query(snap,query+f"""
             , matching AS MATERIALIZED (
                 SELECT identity,day,CASE WHEN shops=1 THEN shop ELSE '' END AS visible_shop,cancelled,complaint
                 FROM orders WHERE {filters}
@@ -153,7 +163,7 @@ def detail_page(parts,snap,month,store,scope,page,search):
             SELECT counts.total,checks.invalid,checks.mixed,shown.* FROM counts CROSS JOIN checks LEFT JOIN (
                 SELECT * FROM matching ORDER BY day,identity LIMIT 20 OFFSET ?
             ) shown ON true ORDER BY shown.day,shown.identity
-        """,params).fetchall()
+        """,params)
     total,invalid,mixed,*_=result[0]
     _complete(invalid,mixed)
     return total,[(identity,day.isoformat()[:10],shop,cancelled,complaint)

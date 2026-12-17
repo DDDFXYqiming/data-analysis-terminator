@@ -98,6 +98,17 @@ def test_scoped_permission_and_conversation_reference(tmp_path,caplog):
     assert exact['scope']=='two' and exact['valid']==1 and 'private-code' not in str(exact)
     with pytest.raises(Exception,match='未发送'):
         order_evidence_reference.resolve(token,profile.name,'OTHER')
+    raw_snapshot=snap.path.read_bytes()
+    snap.path.write_bytes(b'synthetic incomplete DuckDB snapshot')
+    try:
+        failed=c.post(path+'/details',json={**params,'scope':'all'})
+        assert failed.status_code==503 and 'private-code' not in failed.text and str(snap.path) not in failed.text
+        basis[0]='f'*64
+        failed=c.get(path,params={**params,'basis':basis[0]})
+        assert failed.status_code==503 and str(snap.path) not in failed.text
+        basis[0]='a'*64
+    finally:
+        snap.path.write_bytes(raw_snapshot)
     access.unlink()
     assert c.post(path+'/details',json={**params,'verify_only':True}).status_code==403
     assert c.get(path,params=params).json()['point']['valid']==1
