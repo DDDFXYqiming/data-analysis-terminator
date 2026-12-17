@@ -3284,6 +3284,63 @@
         }
       }
     },
+    "/api/reports/preview-progress": {
+      "get": {
+        "summary": "Read Preview Progress",
+        "operationId": "read_preview_progress_api_reports_preview_progress_get",
+        "parameters": [
+          {
+            "name": "profile",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Profile"
+            }
+          },
+          {
+            "name": "x-dat-preview-key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$",
+              "title": "X-Dat-Preview-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/PreviewProgressResponse"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Read Preview Progress Api Reports Preview Progress Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/reports/preview": {
       "get": {
         "summary": "Report Preview",
@@ -3338,6 +3395,23 @@
               "type": "boolean",
               "default": false,
               "title": "Reuse"
+            }
+          },
+          {
+            "name": "x-dat-preview-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{32}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dat-Preview-Key"
             }
           }
         ],
@@ -8204,6 +8278,39 @@
           "type"
         ],
         "title": "PoolField"
+      },
+      "PreviewProgressResponse": {
+        "properties": {
+          "stage": {
+            "type": "string",
+            "title": "Stage"
+          },
+          "done": {
+            "type": "integer",
+            "title": "Done"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "elapsedSeconds": {
+            "type": "integer",
+            "title": "Elapsedseconds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "stage",
+          "done",
+          "total",
+          "message",
+          "elapsedSeconds"
+        ],
+        "title": "PreviewProgressResponse"
       },
       "PreviewRequest": {
         "properties": {

@@ -16,6 +16,7 @@ from terminator.analysis.metrics.result_contract import describe, validate_links
 from terminator.config.settings import Settings
 from terminator.analysis.portable.runtime import execution_kind, local_support
 from terminator.data.source import local
+from terminator.progress import ProgressCallback
 
 _FIELD_TYPE_RULES: dict[tuple[str, str], str] = {
     ("entry_channel_funnel", "event_time_field"): "datetime",
@@ -575,7 +576,9 @@ def es_reachable(cfg: dict[str, Any], timeout: float = 0.6) -> bool:
         return False
 
 
-def analyze_profile(profile_path: str, *, skip_llm: bool = False, snapshot=None) -> dict[str, Any]:
+def analyze_profile(
+    profile_path: str, *, skip_llm: bool = False, snapshot=None, on_progress: ProgressCallback | None = None,
+) -> dict[str, Any]:
     """跑完整指标分析，返回 metric_id -> 归一化结果。ES 不通会抛异常。
 
     `skip_llm=True` 给 `/api/reports/preview` 用：调模型的指标同步等回话，
@@ -586,5 +589,5 @@ def analyze_profile(profile_path: str, *, skip_llm: bool = False, snapshot=None)
 
     agent = TerminatorAgent()
     agent.snapshot = snapshot
-    report_data = agent.analyze(profile_path=profile_path, skip_llm=skip_llm)
+    report_data = agent.analyze(profile_path=profile_path, skip_llm=skip_llm, on_progress=on_progress)
     return dict(getattr(report_data, "metric_results", {}) or {})

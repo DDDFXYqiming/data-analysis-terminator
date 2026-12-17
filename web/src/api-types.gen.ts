@@ -1007,6 +1007,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/reports/preview-progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Preview Progress */
+        get: operations["read_preview_progress_api_reports_preview_progress_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/reports/preview": {
         parameters: {
             query?: never;
@@ -3376,6 +3393,19 @@ export interface components {
             role: "display" | "calculate";
             /** Alias */
             alias?: string | null;
+        };
+        /** PreviewProgressResponse */
+        PreviewProgressResponse: {
+            /** Stage */
+            stage: string;
+            /** Done */
+            done: number;
+            /** Total */
+            total: number;
+            /** Message */
+            message: string;
+            /** Elapsedseconds */
+            elapsedSeconds: number;
         };
         /** PreviewRequest */
         PreviewRequest: {
@@ -6535,6 +6565,39 @@ export interface operations {
             };
         };
     };
+    read_preview_progress_api_reports_preview_progress_get: {
+        parameters: {
+            query: {
+                profile: string;
+            };
+            header: {
+                "x-dat-preview-key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewProgressResponse"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     report_preview_api_reports_preview_get: {
         parameters: {
             query?: {
@@ -6544,7 +6607,9 @@ export interface operations {
                 structure?: boolean;
                     reuse?: boolean;
             };
-            header?: never;
+            header?: {
+                "x-dat-preview-key"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };

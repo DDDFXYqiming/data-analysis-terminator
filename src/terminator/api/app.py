@@ -27,7 +27,7 @@ from tempfile import TemporaryDirectory
 from typing import Any, BinaryIO, Literal
 
 import httpx
-from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile
 from terminator.api.table_details import DetailRequest, TableDetails
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
@@ -37,7 +37,7 @@ from terminator import __version__
 from terminator import chat_history as chat_store
 from terminator.analysis.metrics._registry import UNIVERSAL_PARAMS, metric_module
 from terminator.api.editor_recovery import recovery_router
-from terminator.api import mock_data, model_service, modules, operations, preview_cache, profiles_io, trial_context, yaml_io
+from terminator.api import mock_data, model_service, modules, operations, preview_cache, preview_progress, profiles_io, trial_context, yaml_io
 from terminator.api import response_types as responses
 from terminator.api.request_log import RequestLogMiddleware, RequestTrace, safe_token
 from terminator.analysis.portable import AnalysisSpec, Measure
@@ -924,6 +924,14 @@ class ReportPreviewResponse(BaseModel):
     theme: ThemeSpec | None = None
     columnNotes: dict[str, str] = Field(default_factory=dict)
     chapters: list[ChapterModel] = Field(default_factory=list)
+
+
+class PreviewProgressResponse(BaseModel):
+    stage: str
+    done: int
+    total: int
+    message: str
+    elapsedSeconds: int
 
 
 class ModuleParam(BaseModel):
@@ -2573,6 +2581,13 @@ def create_app() -> FastAPI:
         response.headers["Cache-Control"] = "no-store"
         return details.fetch(req)
 
+    @app.get("/api/reports/preview-progress", response_model=PreviewProgressResponse | None)
+    async def read_preview_progress(
+        profile: str, response: Response, x_dat_preview_key: str = Header(pattern=r"^[a-f0-9]{32}$"),
+    ) -> dict[str, str | int] | None:
+        response.headers["Cache-Control"] = "no-store"
+        return preview_progress.read(PROFILES_DIR / profile, x_dat_preview_key)
+
     @app.get("/api/reports/preview", response_model=ReportPreviewResponse)
     def report_preview(
         profile: str = "mock_library",
@@ -2580,6 +2595,7 @@ def create_app() -> FastAPI:
         refresh: bool = False,
         structure: bool = False,
         reuse: bool = False,
+        x_dat_preview_key: str | None = Header(default=None, pattern=r"^[a-f0-9]{32}$"),
     ) -> dict[str, Any]:
         """返回报告结构和预览块。
 
@@ -2639,7 +2655,10 @@ def create_app() -> FastAPI:
             if cached is not None:
                 metric_results, is_mock, mock_reason = reuse_cached(cached, fallback)
             else:
-                with preview_cache.computation_slot(target) as acquired:
+                with (
+                    preview_cache.computation_slot(target) as acquired,
+                    preview_progress.observe(target, x_dat_preview_key if acquired else None) as progress,
+                ):
                     if not acquired:
                         # Only say this authorized profile is busy; never expose another request or result.
                         raise HTTPException(409, {"code": "preview_in_progress", "message": "本方案已有取数请求，请稍后重试"})
@@ -2659,7 +2678,10 @@ def create_app() -> FastAPI:
                     else:
                         try:
                             # Keep preview distinct from a formal run: no model analysis.
-                            metric_results = modules.analyze_profile(str(target), skip_llm=True, **({"snapshot": snap} if snap else {}))
+                            options: dict[str, Any] = {"snapshot": snap} if snap else {}
+                            if progress is not None:
+                                options["on_progress"] = progress
+                            metric_results = modules.analyze_profile(str(target), skip_llm=True, **options)
                             is_mock, mock_reason = False, None
                         except Exception as exc:  # noqa: BLE001
                             if strict:

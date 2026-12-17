@@ -1,3 +1,5 @@
+import type { PreviewProgress } from "./api";
+
 export type PreviewMode = "structure" | "real" | "mock" | "fallback";
 
 interface PreviewStatus {
@@ -7,15 +9,18 @@ interface PreviewStatus {
   previewStale: boolean;
   lastRealSuccessAt: string | null;
   refreshing: boolean;
+  progress?: PreviewProgress | null;
   refreshFeedback: "idle" | "updated" | "busy";
 }
 
 export function previewStatus({
-  previewMode, previewError, previewStale, lastRealSuccessAt, refreshing, refreshFeedback, hasSamples = false,
+  previewMode, previewError, previewStale, lastRealSuccessAt, refreshing, progress, refreshFeedback, hasSamples = false,
 }: PreviewStatus) {
   const busy = refreshFeedback === "busy";
   const failed = Boolean(previewError || previewMode === "fallback");
-  const status = refreshing ? "取数中…"
+  const completed = progress?.stage === "metrics" && progress.total > 0 ? `${progress.done}/${progress.total}` : "";
+  const activeLabel = completed ? `取数 · ${completed}` : progress?.stage === "query" ? "批量查询中" : "取数中…";
+  const status = refreshing ? activeLabel
     : busy ? "已有取数 · 可重试"
     : failed ? "更新失败"
     : previewMode === "mock" ? "示例数据"
@@ -43,6 +48,11 @@ export function previewStatus({
   if (!failed && !previewStale && previewMode === "structure" && hasSamples) dataNote = "示例仅供排版，取数后查看实际结果";
   if (mixed) dataNote += " · 标记为示例的块未使用真实结果";
   const time = lastRealSuccessAt && successLabel !== "暂无" ? successLabel.slice(-8, -3) : "";
+  if (refreshing && progress) {
+    const elapsed = progress.elapsedSeconds;
+    const time = elapsed >= 60 ? `${Math.floor(elapsed / 60)} 分 ${elapsed % 60} 秒` : `${elapsed} 秒`;
+    dataNote = [progress.message, completed && `已处理 ${completed} 个指标（含跳过项）`, `已用 ${time}`].filter(Boolean).join(" · ");
+  }
   if (busy) dataNote = "刚才已有取数请求，本次未重复计算。稍后重试会优先复用同条件的结果。";
   const dataLabel = refreshing || busy ? status
     : failed && samplePage ? "取数失败 · 示例"
