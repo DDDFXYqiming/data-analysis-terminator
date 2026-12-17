@@ -1,5 +1,6 @@
 import { floatingTooltip } from "../floatingTooltip";
 import { aggregateCoverage } from "../aggregateCoverage";
+import { matrixRows, scopeText } from "../structuredBlocks";
 import { rowChildrenOf, rowRatios } from "../blockRows";
 import { Fragment, memo, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import ReactEChartsCore from "echarts-for-react/lib/core";
@@ -71,6 +72,7 @@ import { BulletChart } from "./BulletChart";
 import { donutShares, shareNum, stackShares } from "../shareCharts";
 import { bubbleDiameter, pairedPoints, type Point } from "../pairedPoints";
 import "./ShareChart.css";
+import "./StructuredBlocks.css";
 
 const SERIES = [
   reportPalette.primaryDeep,
@@ -1261,11 +1263,101 @@ function FindingsBlock({ block }: { block: Block }) {
   );
 }
 
-const METRIC_OPTIONAL_TYPES = new Set(["text", "catalog", "row"]);
+function FilterRowsBlock({ block }: { block: Block }) {
+  const { config: cfg, data } = block;
+  const records = Array.isArray(cfg.rows_map) ? cfg.rows_map.filter(record) : [];
+  const columns = Array.isArray(cfg.columns) ? cfg.columns.filter(record) : [];
+  return <>
+    {Boolean(cfg.title) && <div className="block-subtitle">{String(cfg.title)}</div>}
+    {!columns.length || !records.length ? <div className="template-text">{String(cfg.empty_text ?? "暂无配置的筛选分组。")}</div>
+      : <div className="block-scroll"><table className="block-table" aria-label={String(cfg.title || "筛选汇总")}>
+          <thead><tr>{columns.map((c, i) => <th key={i} scope="col">{String(c.label ?? c.key ?? "")}</th>)}</tr></thead>
+          <tbody>{records.map((r, i) => {
+            const result = data?.[String(r.name ?? "")];
+            return <tr key={i}>{columns.map((c, j) => <td key={j}>{fmt(
+              c.key === "count" ? !data ? null : record(result) ? result.doc_count ?? 0 : 0 : r[String(c.key ?? "")] ?? "",
+              typeof c.format === "string" ? c.format : "text",
+            )}</td>)}</tr>;
+          })}</tbody>
+        </table></div>}
+  </>;
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function CountBlock({ block: { config: cfg, data } }: { block: Block }) {
+  const total = data?.doc_count ?? data?.total ?? data?.value;
+  return <table className="block-table" aria-label={String(cfg.title || cfg.label || "计数")}>
+    <thead><tr><th scope="col">指标</th><th scope="col">数量</th></tr></thead>
+    <tbody><tr><td>{String(cfg.label ?? "计数")}</td><td>{fmt(total, "int")}</td></tr></tbody>
+  </table>;
+}
+
+function EnumBlock({ block: { config: cfg, data } }: { block: Block }) {
+  const rows = pick(data, String(cfg.rows || "items"));
+  const template = String(cfg.template || "{key}");
+  const prefixes = Array.isArray(cfg.prefixes) ? cfg.prefixes : [];
+  const limit = Math.max(0, Number(cfg.limit) || 0);
+  const values = Array.isArray(rows) ? (limit ? rows.slice(0, limit) : rows).flatMap((row, i) => {
+    if (!record(row)) return [];
+    const detail = template.replace(/\{([a-zA-Z_][a-zA-Z0-9_.]*)(?::([a-z][a-z0-9_]*))?\}/g, (_token, key, format) => {
+      const item = pick(row, key);
+      if (item == null) return "—";
+      if (typeof item === "boolean") return item ? "是" : "否";
+      if (typeof item === "number") {
+        if (["percent", "percent2", "pct", "pct2"].includes(format)) return fmt(item, "percent");
+        if (["pct1", "percent1"].includes(format)) return fmt(item, "percent1");
+        if (["int", "float", "hours"].includes(format)) return fmt(item, format);
+        return item.toLocaleString("en-US", { maximumFractionDigits: 2 });
+      }
+      if (Array.isArray(item)) return item.map(String).join("、") || "—";
+      if (record(item)) return Object.entries(item).map(([name, value]) => name + " " + value).join("、") || "—";
+      const text = String(item);
+      return /^\d{4}-\d{2}$/.test(text) ? text.slice(0, 4) + "年" + Number(text.slice(5)) + "月" : text;
+    }).trim();
+    return detail && detail !== "—" ? [String(prefixes[i] ?? "") + detail] : [];
+  }) : [];
+  return <>
+    {Boolean(cfg.title) && <div className="block-subtitle">{String(cfg.title)}</div>}
+    <div className="template-text">{values.length
+      ? String(cfg.lead || "") + values.join(String(cfg.separator || "；")) + String(cfg.tail || "")
+      : !data ? "尚未取数" : String(cfg.empty_text ?? "暂无数据。")}</div>
+  </>;
+}
+
+function MatrixBlock({ block }: { block: Block }) {
+  const { config: cfg, data } = block;
+  const values = matrixRows(block);
+  const total = String(cfg.total_label ?? "合计");
+  const label = String(cfg.outer_label ?? "月份");
+  return <>
+    {Boolean(cfg.title) && <div className="block-subtitle">{String(cfg.title)}</div>}
+    {!values.rows.length ? <div className="template-text">{!data ? "尚未取数"
+      : typeof data._error === "string" ? data._error : String(cfg.empty_text ?? "暂无数据。")}</div>
+      : <div className="block-scroll">
+        <table className="block-table block-matrix" data-width={values.columns.length >= 4 ? "wide" : "compact"} aria-label={String(cfg.title || "二维表")}>
+          <thead><tr><th scope="col">{label}</th>{values.columns.map(c => <th key={c.key} scope="col">{c.key}</th>)}<th scope="col">{total}</th></tr></thead>
+          <tbody>
+            {values.rows.map((row, i) => <tr key={i}><th scope="row">{row.key}</th>{row.cells.map((count, j) =>
+              <td key={j}>{fmt(count, "int")}</td>)}<td>{fmt(row.total, "int")}</td></tr>)}
+            <tr className="table-summary"><th scope="row">{total}</th>{values.columns.map(c =>
+              <td key={c.key}>{fmt(c.total, "int")}</td>)}<td>{fmt(values.total, "int")}</td></tr>
+          </tbody>
+        </table>
+      </div>}
+  </>;
+}
+
+const METRIC_REQUIRED_TYPES = new Set([
+  "fields", "kpi", "table", "chart", "ranked", "summary", "template", "pairs", "pairs_long",
+  "stats", "findings", "matrix", "filters", "count", "enum",
+]);
 
 export default memo(function BlockRenderer(props: BlockRendererProps) {
   const { block, theme, loading, columnNotes } = props;
-  if (!METRIC_OPTIONAL_TYPES.has(block.type) && !String(block.metric ?? "").trim()) {
+  if (METRIC_REQUIRED_TYPES.has(block.type) && !String(block.metric ?? "").trim()) {
     return (
       <div className="block-empty-metric">
         <span>这个块还没有绑定指标。</span>
@@ -1305,6 +1397,17 @@ function renderBlock(block: Block, theme?: Theme, loading?: boolean, columnNotes
     case "template":
     case "text":
       return <TextBlock block={block} />;
+    case "scope":
+      return <>{Boolean(block.config.title) && <div className="block-subtitle">{String(block.config.title)}</div>}
+        <p className="template-text block-scope">{scopeText(block) || "尚未填写数据口径。"}</p></>;
+    case "matrix":
+      return <MatrixBlock block={block} />;
+    case "count":
+      return <CountBlock block={block} />;
+    case "enum":
+      return <EnumBlock block={block} />;
+    case "filters":
+      return <FilterRowsBlock block={block} />;
     case "pairs":
     case "pairs_long":
       return <PairsBlock block={block} />;
@@ -1315,7 +1418,7 @@ function renderBlock(block: Block, theme?: Theme, loading?: boolean, columnNotes
     default:
       return (
         <div className="muted" style={{ fontSize: 12 }}>
-          [{block.type}] 暂未实现的可视化
+          当前画布暂不支持预览这类内容。
         </div>
       );
   }

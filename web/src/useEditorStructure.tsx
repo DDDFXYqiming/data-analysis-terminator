@@ -15,6 +15,7 @@ import type { useEditorSelection } from "./useEditorSelection";
 import type { useProfile } from "./useProfile";
 import { TrialResultView } from "./components/TrialResultView";
 import { LLMPreviewScope } from "./components/LLMPreviewScope";
+import { scopePreviewFor } from "./structuredBlocks";
 
 function realData(value: unknown): value is BlockData {
   return !!value && typeof value === "object" && !Array.isArray(value)
@@ -1616,20 +1617,36 @@ export function useEditorStructure(
       if (profile !== currentProfile.current) return false;
       if (force && fresh.mock === false) {
         const results = new Map<string, BlockData>();
-        for (const chapter of fresh.chapters) {
-          for (const section of chapter.sections) {
-            for (const block of section.blocks) {
-              if (block.metric && block.sample !== true && realData(block.data)) {
-                results.set(block.metric, block.data);
-              }
+        const scopes = new Map<string, Record<string, unknown>>();
+        const capture = (block: Block) => {
+          if (block.type === "row") {
+            rowChildrenOf(block).forEach(capture);
+          } else if (block.type === "scope") {
+            const values = block.data?.scopeValues;
+            if (block.sample !== true && values && typeof values === "object" && !Array.isArray(values)) {
+              scopes.set(block.metric, { ...scopes.get(block.metric), ...values });
             }
+          } else if (block.metric && block.sample !== true && realData(block.data)) {
+            results.set(block.metric, block.data);
           }
-        }
-        setLocalBlocks((drafts) => Object.fromEntries(Object.entries(drafts).map(([id, blocks]) =>
-          [id, blocks.map((block) => {
-            const data = results.get(block.metric);
-            return data ? fillBlock(block, data) : block;
-          })])));
+        };
+        fresh.chapters.forEach(chapter => chapter.sections.forEach(section => section.blocks.forEach(capture)));
+        const update = (block: Block): Block => {
+          if (block.type === "row") {
+            const children = rowChildrenOf(block);
+            const next = children.map(update);
+            return next.some((item, index) => item !== children[index])
+              ? packRow(block, next, rowRatios(block, next.length))
+              : block;
+          }
+          if (block.type === "scope") {
+            const values = scopes.get(block.metric);
+            return values ? fillBlock(block, scopePreviewFor(block, values)) : block;
+          }
+          const data = results.get(block.metric);
+          return data ? fillBlock(block, data) : block;
+        };
+        setLocalBlocks(drafts => Object.fromEntries(Object.entries(drafts).map(([id, blocks]) => [id, blocks.map(update)])));
       }
       if (!dirty && !fresh.chapters.some((c) => c.sections.some((s) => s.id === activeSection))) {
         dispatch({ type: "profile", first: fresh.chapters.flatMap((c) => c.sections)[0]?.id ?? "" });

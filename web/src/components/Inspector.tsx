@@ -19,6 +19,7 @@ import { isRow, chartNumber } from "../chartData";
 import { chartCell, chartFields, chartRowOptions, chartRows, chartRowsKey } from "../chartData";
 import { metricOptions, fieldAliasMap, type MetricLike } from "../metricLabels";
 import { tableData } from "../tableData";
+import { scopeTemplate } from "../structuredBlocks";
 import { fixedBarRange } from "../tableDataBars";
 import { DetailFields } from "./TableDetails";
 import { HeaderEditor } from "./TableHeaders";
@@ -188,6 +189,9 @@ export default function Inspector({
   const cfg = block.config as any;
   const isChart = block.type === "chart";
   const isTable = block.type === "table";
+  const isScope = block.type === "scope";
+  const isMatrix = block.type === "matrix";
+  const needsMetric = !["text", "scope", "catalog"].includes(block.type);
   const isKpi = block.type === "kpi";
   const isCatalog = block.type === "catalog";
   const shapeAvailability = isChart ? chartAvailability(block) : null;
@@ -374,6 +378,7 @@ export default function Inspector({
             size="small"
             icon={<PlayCircleOutlined />}
             onClick={onPreviewMetric}
+            disabled={isScope}
             loading={trialBusy}
             block
           >
@@ -408,7 +413,7 @@ export default function Inspector({
           )}
         </div>
         <Group title="数据源">
-          <Field label="指标" required={block.type !== "text" && block.type !== "catalog"}>
+          <Field label="指标" required={needsMetric}>
             {metrics.length > 0 ? (
               <Select
                 size="small"
@@ -431,7 +436,7 @@ export default function Inspector({
                 onChange={(e) => onUpdate({ metric: e.target.value })}
               />
             )}
-            {block.type !== "text" && block.type !== "catalog" && !String(block.metric ?? "").trim() && (
+            {needsMetric && !String(block.metric ?? "").trim() && (
               <div className="ins-required-hint">还没选指标，这个块现在是空的。</div>
             )}
           </Field>
@@ -500,6 +505,24 @@ export default function Inspector({
               onChange={(e) => onUpdate({ title: e.target.value })}
             />
           </Field>
+          {isScope && <Field label="数据口径" hint="保留花括号中的变量，已核实的实际数值会自动填上。">
+            <Input.TextArea aria-label="数据口径" autoSize={{ minRows: 2, maxRows: 6 }}
+              value={scopeTemplate(cfg)} onChange={e => onUpdate({ text: e.target.value })} />
+          </Field>}
+          {isMatrix && <>
+            <Field label="矩阵数据行"><Input size="small" aria-label="矩阵数据行" value={String(cfg.rows ?? "items")}
+              onChange={e => onUpdate({ rows: e.target.value || "items" })} /></Field>
+            <Field label="内层分组字段"><Input size="small" aria-label="内层分组字段" value={String(cfg.sub_name ?? "by_category")}
+              onChange={e => onUpdate({ sub_name: e.target.value || "by_category" })} /></Field>
+            <Field label="外层表头"><Input size="small" aria-label="外层表头" value={String(cfg.outer_label ?? "月份")}
+              onChange={e => onUpdate({ outer_label: e.target.value })} /></Field>
+            <Field label="合计表头"><Input size="small" aria-label="合计表头" value={String(cfg.total_label ?? "合计")}
+              onChange={e => onUpdate({ total_label: e.target.value })} /></Field>
+            <Field label="最多显示分组列" hint="0 表示全部。合计仍按完整外层数据计算。">
+              <InputNumber size="small" min={0} precision={0} aria-label="最多显示分组列"
+                value={Number(cfg.column_limit ?? 0)} onChange={value => onUpdate({ column_limit: value ?? 0 })} />
+            </Field>
+          </>}
           <details className="ins-tech">
             <summary>配置标识</summary>
             类型 <code>{block.type}</code> {block.metric && <>指标 <code>{block.metric}</code></>}

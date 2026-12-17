@@ -1,0 +1,18 @@
+.template-text.block-scope {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+
+.block-matrix tbody th {
+  padding: 8px 12px;
+  font: inherit;
+  font-weight: 500;
+  text-align: left;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.block-matrix tbody tr.table-summary th {
+  background: var(--surface-sunken);
+  font-weight: 600;
+}

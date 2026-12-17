@@ -117,7 +117,7 @@ const RECEIPT_CONTEXT_MAX = 30;
 const blockNames: Record<string, string> = {
   kpi: "对照指标卡", fields: "字段", table: "表格", chart: "图表", catalog: "目录", ranked: "排名",
   summary: "摘要", template: "模板", text: "文字", pairs: "对照", pairs_long: "对照",
-  stats: "统计", findings: "分析发现", row: "并排组",
+  stats: "统计", findings: "分析发现", row: "并排组", scope: "数据口径", matrix: "二维表", filters: "筛选汇总", count: "计数", enum: "条目叙述",
 };
 const cleanDraft = { dirty: false, saving: false };
 const tabNames = { body: "正文", ledgers: "台账", fields: "数据结构" };

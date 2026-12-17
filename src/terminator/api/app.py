@@ -2698,6 +2698,8 @@ def create_app() -> FastAPI:
                                 raise HTTPException(409, "数据或配置已更新，请重新取数")
                             preview_cache.put(target, metric_results, fingerprint=analysis_revision)
 
+        from terminator.render.table_section import scope_preview_values
+
         def build_block_entry(block: dict[str, Any]) -> dict[str, Any]:
             btype = str(block.get("type", "table"))
             metric_id = str(block.get("metric") or "")
@@ -2715,6 +2717,15 @@ def create_app() -> FastAPI:
                 if any(child.get("sample") for child in children):
                     entry["sample"] = True
                 return entry
+            if btype == "scope":
+                values = scope_preview_values(block, {"metric_results": metric_results}, templates)
+                return {
+                    "type": btype, "metric": metric_id,
+                    "config": {k: v for k, v in block.items() if k != "metric"},
+                    "data": {"scopeValues": values},
+                    "sample": (is_mock or (structure_only and not preview_reused))
+                              and any(value != "—" for value in values.values()),
+                }
             data = metric_results.get(metric_id) if metric_id else None
             if is_mock and data is None and metric_id:
                 data = mock_data.metric_by_id(metric_id,profile_name=profile)

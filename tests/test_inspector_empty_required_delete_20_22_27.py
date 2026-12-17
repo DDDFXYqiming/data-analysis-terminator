@@ -42,7 +42,8 @@ def test_list_item_labels_are_human_readable() -> None:
 
 def test_metric_field_has_required_marker() -> None:
     src = _read(INSPECTOR)
-    assert 'required={block.type !== "text" && block.type !== "catalog"}' in src
+    assert 'required={needsMetric}' in src
+    assert 'const needsMetric = !["text", "scope", "catalog"].includes(block.type)' in src
     assert 'className="ins-required"' in src
     assert 'title="必填"' in src
 
@@ -55,10 +56,12 @@ def test_empty_metric_warns_end_user_in_inspector() -> None:
 
 def test_empty_metric_block_shows_message_on_canvas() -> None:
     src = _read(RENDERER)
-    assert "METRIC_OPTIONAL_TYPES" in src
+    assert "METRIC_REQUIRED_TYPES.has(block.type)" in src
     assert "这个块还没有绑定指标。" in src
     assert "block-empty-metric" in src
-    assert '"text", "catalog"' in src
+    required = src.split("const METRIC_REQUIRED_TYPES", 1)[1].split("]);", 1)[0]
+    assert all(kind not in required for kind in ('"text"', '"scope"', '"catalog"'))
+    assert '"table"' in required and '"matrix"' in required
 
 
 def test_delete_button_is_no_longer_in_the_header() -> None:

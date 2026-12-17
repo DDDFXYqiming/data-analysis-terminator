@@ -835,14 +835,17 @@ def _matrix(data: dict[str, Any], block: dict[str, Any]) -> list[str]:
             matrix.setdefault(key, {})[str(sub.get("key"))] = int(sub.get("count") or 0)
     lines: list[str] = []
     lines.extend(render_block_title(block, data))
-    header = "| %s | %s | %s |" % (outer_label, " | ".join(columns), block.get("total_label", "合计"))
-    lines.append(header)
+    def matrix_row(cells: list[Any]) -> str:
+        return "| " + " | ".join(_escape_table(value) for value in cells) + " |"
+
+    total_label = block.get("total_label", "合计")
+    lines.append(matrix_row([outer_label, *columns, total_label]))
     lines.append("| --- | %s%s |" % ("---: | " * len(columns), "---:"))
     for key in [str(item.get("key")) for item in items]:
-        cells = " | ".join(_format(matrix.get(key, {}).get(name, 0), "int") for name in columns)
-        lines.append("| %s | %s | %s |" % (key, cells, _format(outer_totals.get(key, 0), "int")))
-    column_totals = " | ".join(_format(totals[name], "int") for name in columns)
-    lines.append("| %s | %s | %s |" % (block.get("total_label", "合计"), column_totals, _format(sum(outer_totals.values()), "int")))
+        cells = [_format(matrix.get(key, {}).get(name, 0), "int") for name in columns]
+        lines.append(matrix_row([key, *cells, _format(outer_totals.get(key, 0), "int")]))
+    column_totals = [_format(totals[name], "int") for name in columns]
+    lines.append(matrix_row([total_label, *column_totals, _format(sum(outer_totals.values()), "int")]))
     lines.append("")
     return lines
 
@@ -870,7 +873,7 @@ _DATA_BLOCKS = {
     "filters": _filters,
     "fields": _fields,
 }
-TABLE_BLOCK_TYPES = frozenset(_DATA_BLOCKS) | {"text", "summary", "template", "catalog", "findings", "chart", "row", "kpi"}
+TABLE_BLOCK_TYPES = frozenset(_DATA_BLOCKS) | {"text", "scope", "summary", "template", "catalog", "findings", "chart", "row", "kpi"}
 
 
 def _render_block_lines(
@@ -895,6 +898,15 @@ def _render_block_lines(
         body_data = _find_metric_result(report_data, str(block.get("metric", "")))
         body = _apply_refs(_scope_text(body, report_data, body_data, profile_config), numbering)
         lines.extend([body, ""])
+        return
+    if kind == "scope":
+        if block.get("title"):
+            label = _plain_mark(str(block["title"]), markdown=True)
+            lines.extend([label, ""])
+        values = scope_preview_values(block, report_data, profile_config)
+        text = _TEMPLATE_RE.sub(lambda match: values[match.group(0)], scope_template(block))
+        if text:
+            lines.extend([text, ""])
         return
     data = _find_metric_result(report_data, str(block.get("metric", "")))
     if block.get("lead") and kind != "enum":
@@ -1177,7 +1189,26 @@ def render_table_section(report_data: dict, narratives: dict, section: Any, prof
         lines.extend(['<small style="color:#888;font-size:0.85em;">数据范围：%s</small>' % _scope_text(str(config["scope"]), report_data, config=profile_config), ""])
     return "\n".join(lines).rstrip() + "\n"
 
+def scope_template(block: dict[str, Any]) -> str:
+    for key in ("text", "scope", "lead"):
+        if block.get(key) is not None:
+            return str(block[key])
+    return ""
+
+
+def scope_preview_values(block: dict, report_data: dict, config: dict | None = None) -> dict[str, str]:
+    standard = "{sample_total} {sample_total_all} {month_count} {province_scope}"
+    text = scope_template(block) + " " + standard
+    data = _find_metric_result(report_data, str(block.get("metric", "")))
+    resolve = _scope_resolver(text, report_data, data, config)
+    return {match.group(0): resolve(match) or "—" for match in _TEMPLATE_RE.finditer(text)}
+
+
 def _scope_text(text: str, report_data: dict, data: dict | None = None, config: dict | None = None) -> str:
+    return _TEMPLATE_RE.sub(_scope_resolver(text, report_data, data, config), text)
+
+
+def _scope_resolver(text: str, report_data: dict, data: dict | None, config: dict | None):
     config = config or {}
     metrics = config.get("scope_metrics") or {}
     total_data = _find_metric_result(report_data, metrics.get("total", "sample_total"))
@@ -1236,7 +1267,7 @@ def _scope_text(text: str, report_data: dict, data: dict | None = None, config: 
             return "、".join("%s %s" % (k, v) for k, v in value.items()) if value else "—"
         return str(value)
 
-    return _TEMPLATE_RE.sub(repl, text)
+    return repl
 
 
 def _field_anywhere(report_data: dict, key: str) -> Any:
