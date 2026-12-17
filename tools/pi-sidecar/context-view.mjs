@@ -1,26 +1,12 @@
+import { structureTotals } from "./structure-query.mjs";
+
 export const CHAPTER_LIMIT = 24;
 export const LOCAL_BLOCK_LIMIT = 18;
-
-function counts(chapters) {
-  let sections = 0;
-  let blocks = 0;
-  let complete = true;
-  for (const chapter of chapters) {
-    const list = chapter?.sections ?? [];
-    sections += list.length;
-    for (const section of list) {
-      if (Array.isArray(section?.blocks)) blocks += section.blocks.length;
-      else if (Number.isSafeInteger(section?.blocks) && section.blocks >= 0) blocks += section.blocks;
-      else complete = false;
-    }
-  }
-  return { chapters: chapters.length, sections, ...(complete ? { blocks } : {}) };
-}
 
 export function draftViewLines(context) {
   const chapters = context?.draftChapters;
   if (!Array.isArray(chapters)) return [];
-  const total = counts(chapters);
+  const total = structureTotals(chapters);
   const lines = [
     `- 草稿结构（当前屏幕快照，${context.draftDirty ? "有未保存修改" : "与磁盘一致"}）：` +
       `合计 ${total.chapters} 章、${total.sections} 节、${total.blocks == null ? "块数未知" : `${total.blocks} 块`}（程序统计）。`,

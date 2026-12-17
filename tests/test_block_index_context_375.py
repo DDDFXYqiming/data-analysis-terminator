@@ -6,7 +6,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "web" / "src" / "App.tsx"
-SERVER = ROOT / "tools" / "pi-sidecar" / "server.mjs"
+SERVER = ROOT / "tools" / "pi-sidecar" / "turn-context.mjs"
 SELECTION = ROOT / "web" / "src" / "useEditorSelection.ts"
 
 

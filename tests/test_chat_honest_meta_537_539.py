@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SIDECAR = ROOT / "tools" / "pi-sidecar" / "server.mjs"
+SIDECAR = ROOT / "tools" / "pi-sidecar" / "sessions.mjs"
 CSS = ROOT / "web" / "src" / "index.css"
 
 
@@ -46,7 +46,7 @@ def test_get_or_create_still_returns_the_entry():
 
 
 def test_flag_is_emitted_in_done():
-    src = _read(SIDECAR)
+    src = _read(SIDECAR.with_name("server.mjs"))
     assert "...(entry.restarted ? { restarted: true } : {})" in src
 
 

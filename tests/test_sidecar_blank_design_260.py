@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.sidecar_policy import tool_sources
+
 ROOT = Path(__file__).resolve().parents[1]
 SERVER = ROOT / "tools" / "pi-sidecar" / "server.mjs"
 
@@ -12,7 +14,7 @@ SERVER = ROOT / "tools" / "pi-sidecar" / "server.mjs"
 def _source() -> str:
     if not SERVER.exists():
         pytest.skip("sidecar 不在这个检出里")
-    return SERVER.read_text(encoding="utf-8")
+    return tool_sources()
 
 
 def test_need_profile_helper_exists():
@@ -82,7 +84,7 @@ def test_helper_is_not_used_for_other_failures():
 
 
 def test_design_tools_do_not_require_profile():
-    src = _source()
+    src = SERVER.with_name("plan-tools.mjs").read_text(encoding="utf-8")
     for name in ("check_metric_plan", "preview_profile_plan"):
         marker = f'name: "{name}"'
         assert marker in src

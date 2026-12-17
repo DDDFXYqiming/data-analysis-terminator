@@ -3,14 +3,14 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from tests.sidecar_policy import active_tools
+from tests.sidecar_policy import active_tools, tool_sources
 
 ROOT = Path(__file__).resolve().parents[1]
 SIDECAR = ROOT / "tools" / "pi-sidecar" / "server.mjs"
 
 
 def _src() -> str:
-    return SIDECAR.read_text(encoding="utf-8")
+    return tool_sources()
 
 
 def _tool_block(name: str) -> str:
@@ -48,7 +48,7 @@ def test_tools_only_use_get():
     for name in ("list_reports", "list_report_files"):
         block = _tool_block(name)
         assert "apiPost" not in block, f"{name} 不该有写操作"
-        assert "apiGet" in block
+        assert "await get(" in block
 
 
 def test_tools_never_touch_the_filesystem():
