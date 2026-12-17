@@ -1,6 +1,6 @@
 # DAT 报告服务接入规范
 
-**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.35　｜　适用版本 v1.6.196　｜　2026-12-17　｜　[下载 Word 版](integration.docx)
+**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.36　｜　适用版本 v1.6.199　｜　2026-12-17　｜　[下载 Word 版](integration.docx)
 
 ## 文档变更记录
 
@@ -42,6 +42,7 @@
 | 34 | 度量参数规则、结果列定义、依赖校验和投影改名 | V1.33 | 2026-12-17 | DAT 项目组 |
 | 35 | 本地汇总表按授权查看明细与版本复核 | V1.34 | 2026-12-17 | DAT 项目组 |
 | 36 | 编辑器草稿按浏览器隔离，恢复与正式保存分开 | V1.35 | 2026-12-17 | DAT 项目组 |
+| 37 | 预览返回口径引用值、枚举文字和二维表原始行 | V1.36 | 2026-12-17 | DAT 项目组 |
 
 **目录**　[1 概述](#1-概述) · [2 接入流程](#2-接入流程) · [3 报告交付](#3-报告交付) · [4 数据和方案](#4-数据和方案) · [5 指标和台账](#5-指标和台账) · [6 对话](#6-对话) · [7 运维接口](#7-运维接口) · [8 异常处理与验收](#8-异常处理与验收)
 
@@ -236,6 +237,8 @@ curl -fS "$BASE/api/reports/jobs/$JOB/files/index.html" -o report.html
 响应含可见表名 `sheets`、当前序号 `sheet` 和字符串二维数组 `rows`。最多返回前 20 行、40 列，每格超过 500 字符时截短并加省略号。`moreRows`、`moreColumns` 分别提示还有行或列。非 XLSX 或负序号返回 400，文件或表不存在返回 404，解压后超过 128 MiB 返回 413，无法读取工作簿返回 422。
 
 ### 3.5 结构预览
+
+内容块　scope 的 config.text 保留原模板，data._scopePreview 提供 text 与 values（完整占位符到显示值的映射）。enum 使用 data._enumText。matrix 按 rows 与 sub_name 读取原始分组，column_limit 只限制展示列。示例标记仍按 mock 和 sample 判断。
 
 **请求信息**　`GET /api/reports/preview?profile=demo_sales_01&structure=true`。打开方案和保存后重读用结构模式。查看实际成品请用 3.3 和 3.4。
 

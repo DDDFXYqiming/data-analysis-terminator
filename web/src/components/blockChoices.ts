@@ -224,3 +224,5 @@ export function initialConfig(type: string, data: BlockData | null, definition?:
   }
   return config;
 }
+
+export const METRIC_OPTIONAL_TYPES = new Set(["text", "catalog", "scope", "row", "findings"]);

@@ -1,3 +1,5 @@
+import { METRIC_OPTIONAL_TYPES } from "./blockChoices";
+import { matrixRows } from "../matrixRows";
 import { floatingTooltip } from "../floatingTooltip";
 import { aggregateCoverage } from "../aggregateCoverage";
 import { rowChildrenOf, rowRatios } from "../blockRows";
@@ -1261,7 +1263,56 @@ function FindingsBlock({ block }: { block: Block }) {
   );
 }
 
-const METRIC_OPTIONAL_TYPES = new Set(["text", "catalog", "row"]);
+function ScopeBlock({ block }: { block: Block }) {
+  const preview = block.data?._scopePreview as {text: string; values: Record<string, string>} | undefined;
+  const template = String(block.config.text ?? preview?.text ?? block.data?.scope ?? block.data?.text ?? block.config.empty_text ?? "");
+  const values = preview?.values;
+  let unresolved = false;
+  const text = template.replace(/\{[a-zA-Z_][a-zA-Z0-9_.]*(?::[a-z][a-z0-9_]*)?\}/g, token => {
+    const value = values?.[token];
+    if (value) return value;
+    unresolved = true;
+    return "—";
+  });
+  return <div className="scope-copy">
+    <span>数据范围与口径</span>
+    <p>{text || "本节暂无口径说明。"}</p>
+    {unresolved && <small>部分引用暂无结果，修改引用后保存并重新取数。</small>}
+  </div>;
+}
+
+function SupplementalTable({ block }: { block: Block }) {
+  const cfg = block.config as Record<string, any>;
+  const data = block.data ?? {};
+  let headers: string[], rows: (string | number)[][], footer: (string | number)[] | undefined;
+  if (block.type === "matrix") {
+    ({ headers, rows, footer } = matrixRows(data, cfg));
+  } else if (block.type === "count") {
+    headers = ["指标", "数量"];
+    const count = data.doc_count ?? data.total ?? data.value;
+    rows = count == null ? [] : [[String(cfg.label ?? "计数"), Number(count)]];
+  } else {
+    const cols: Record<string, string>[] = Array.isArray(cfg.columns) ? cfg.columns : [];
+    headers = cols.map(col => col.label ?? "");
+    const specs: Record<string, string>[] = Array.isArray(cfg.rows_map) ? cfg.rows_map : [];
+    rows = block.data && cols.length ? specs.map(spec => cols.map(col => {
+      const bucket = data[spec.name] as { doc_count?: number } | undefined;
+      return fmt(col.key === "count" ? bucket?.doc_count ?? 0 : spec[col.key], col.format);
+    })) : [];
+  }
+  const cells = (row: (string | number)[]) => row.map((cell, i) =>
+    <td key={i}>{typeof cell === "number" ? fmt(cell, "int") : cell}</td>);
+  return <>
+    {cfg.title && <div className="block-subtitle">{String(cfg.title)}</div>}
+    {rows.length ? <div className="block-scroll"><table className="block-table supplemental">
+      <thead><tr>{headers.map((h,i) => <th key={i}>{h}</th>)}</tr></thead>
+      <tbody>{rows.map((row, i) => <tr key={i}>{cells(row)}</tr>)}
+        {footer && <tr className="table-summary">{cells(footer)}</tr>}
+      </tbody>
+    </table></div> : <p className="muted">{String(cfg.empty_text || "暂无数据，核对指标与取数范围。")}</p>}
+    {cfg.note && <small>{String(cfg.note)}</small>}
+  </>;
+}
 
 export default memo(function BlockRenderer(props: BlockRendererProps) {
   const { block, theme, loading, columnNotes } = props;
@@ -1287,6 +1338,14 @@ export default memo(function BlockRenderer(props: BlockRendererProps) {
 
 function renderBlock(block: Block, theme?: Theme, loading?: boolean, columnNotes?: Record<string, string>) {
   switch (block.type) {
+    case "scope":
+      return <ScopeBlock block={block} />;
+    case "matrix":
+    case "filters":
+    case "count":
+      return <SupplementalTable block={block} />;
+    case "enum":
+      return <div className="template-text">{String(block.data?._enumText || block.config.empty_text || "暂无数据。")}</div>;
     case "fields":
       return <FieldsBlock block={block} />;
     case "kpi":
@@ -1315,7 +1374,7 @@ function renderBlock(block: Block, theme?: Theme, loading?: boolean, columnNotes
     default:
       return (
         <div className="muted" style={{ fontSize: 12 }}>
-          [{block.type}] 暂未实现的可视化
+          此内容暂不支持画布预览，原配置已保留。
         </div>
       );
   }

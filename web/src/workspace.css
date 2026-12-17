@@ -496,3 +496,15 @@
   .artifact-screen .ant-modal-body { overflow: auto; }
   .artifact-screen .artifact-preview { min-height: 360px; }
 }
+
+.scope-copy {
+  color: var(--ink-muted);
+  font-size: 13px;
+  line-height: 1.85;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.scope-copy > span { color: var(--primary); font-size: 12px; font-weight: 600; }
+.scope-copy p { margin: 4px 0; }
+.scope-copy small { color: var(--ink-tertiary); }
+.block-table.supplemental :is(th,td):not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }

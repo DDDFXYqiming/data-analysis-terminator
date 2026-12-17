@@ -1,3 +1,4 @@
+import { METRIC_OPTIONAL_TYPES } from "./blockChoices";
 import React, { useState } from "react";
 import { RightPanel } from "./RightPanel";
 import { DistributionConfig } from "./DistributionConfig";
@@ -190,6 +191,7 @@ export default function Inspector({
   const isTable = block.type === "table";
   const isKpi = block.type === "kpi";
   const isCatalog = block.type === "catalog";
+  const optionalMetric = METRIC_OPTIONAL_TYPES.has(block.type);
   const shapeAvailability = isChart ? chartAvailability(block) : null;
   const aliasOfField = fieldAliasMap(fieldDefs);
 
@@ -408,7 +410,7 @@ export default function Inspector({
           )}
         </div>
         <Group title="数据源">
-          <Field label="指标" required={block.type !== "text" && block.type !== "catalog"}>
+          <Field label="指标" required={!optionalMetric}>
             {metrics.length > 0 ? (
               <Select
                 size="small"
@@ -431,10 +433,28 @@ export default function Inspector({
                 onChange={(e) => onUpdate({ metric: e.target.value })}
               />
             )}
-            {block.type !== "text" && block.type !== "catalog" && !String(block.metric ?? "").trim() && (
+            {!optionalMetric && !String(block.metric ?? "").trim() && (
               <div className="ins-required-hint">还没选指标，这个块现在是空的。</div>
             )}
           </Field>
+          {block.type === "scope" && <Field label="口径说明">
+            <Input.TextArea aria-label="口径说明" value={String(cfg.text ?? "")} autoSize={{ minRows: 3, maxRows: 12 }}
+              placeholder="填写说明，可用 {month_count}、{sample_total} 引用结果"
+              onChange={e => onUpdate({ text: e.target.value })} />
+          </Field>}
+          {block.type === "matrix" && <>
+            {([["rows","数据行","items"], ["sub_name","分组字段","by_category"],
+              ["outer_label","首列名称","月份"], ["total_label","合计名称","合计"]] as const).map(([key,label,fallback]) =>
+              <Field key={key} label={label}>
+                <Input size="small" aria-label={label} value={String(cfg[key] ?? fallback)}
+                  onChange={e => onUpdate({ [key]: e.target.value })} />
+              </Field>)}
+            <Field label="最多显示列数">
+              <InputNumber size="small" aria-label="最多显示列数" min={0} precision={0}
+                value={Number(cfg.column_limit ?? 0)} onChange={v => onUpdate({column_limit: v ?? 0})} />
+              <div className="muted">0 显示全部，合计保留完整范围。</div>
+            </Field>
+          </>}
           {isTable && !cfg.nested && !block.data?.pivotSeries && <TableViewEditor value={cfg.table_view}
             fields={fields} update={table_view=>onUpdate({table_view})}/>}
           {isTable && !cfg.nested && !block.data?.pivotSeries && !cfg.table_view?.mode && columns.length > 0 &&
