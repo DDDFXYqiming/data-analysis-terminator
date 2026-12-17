@@ -212,12 +212,17 @@ def load_metric_requirements(profile_path: str | None = None) -> MetricRequireme
     profile = load_profile(profile_path)
     render = profile.get("render") or {}
     templates = render.get("content_templates") or {}
+    from terminator.render.chapter_overview import overview_metric_ids
+
     chapter_summaries = templates.get("chapter_summaries") or {}
+    overviews = templates.get("chapter_overviews") or {}
+    known = {metric["id"] for metric in (profile.get("metrics") or {}).get("metrics", ()) if metric.get("id")}
     by_chapter = {}
     for chapter in load_report_spec(profile_path).chapters:
         by_chapter[chapter.id] = tuple(dict.fromkeys(
             [mid for section in chapter.sections for mid in section.metrics]
             + [item["metric"] for item in chapter_summaries.get(chapter.id, ()) if item.get("metric")]
+            + [mid for mid in overview_metric_ids(overviews.get(chapter.id)) if mid in known]
         ))
     return MetricRequirements(
         by_chapter=by_chapter,

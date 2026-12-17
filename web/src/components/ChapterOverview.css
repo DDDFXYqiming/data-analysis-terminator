@@ -1,0 +1,13 @@
+.chapter-overview-editor { display: grid; gap: 10px; }
+.chapter-overview-editor :is(h3,p) { margin: 0; }
+.chapter-overview-editor label { display: grid; gap: 6px; }
+.chapter-overview-editor label + .ant-space { margin-top: 15px; }
+.canvas-chapter-overview {
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  border-inline-start: 3px solid var(--primary);
+  background: var(--surface-sunken);
+  border-radius: var(--radius-sm);
+}
+.canvas-chapter-overview h2 { margin: 0 0 6px; font-size: 15px; }
+.canvas-chapter-overview div { white-space: pre-wrap; overflow-wrap: anywhere; }

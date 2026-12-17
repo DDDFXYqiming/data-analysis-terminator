@@ -97,6 +97,7 @@ import { LinkedSourcesModal } from "./components/LinkedSourcesModal";
 import BlockPicker from "./components/BlockPicker";
 import MetricCreator from "./components/MetricCreator";
 import Outline from "./components/Outline";
+import ChapterOverview, { ChapterOverviewHeading } from "./components/ChapterOverview";
 import GroupFieldEditor from "./components/GroupFieldEditor";
 import Inspector from "./components/Inspector";
 import BlockRenderer from "./components/BlockRenderer";
@@ -222,7 +223,7 @@ function App() {
   const { scrollRef, canvasZoom, setCanvasZoom, effectiveZoom, stepZoom, ZOOM_MIN, ZOOM_MAX, ZOOM_STEP } = useCanvas(!home && view === "editor");
   const { chapters, flatSections, activeSec, blocksOf, currentBlock, dirty, saving, refreshing, trialBusy, changeCount,
     regrouping, groupDraft, setGroupDraft, groupMetric, groupKey, groupDisabled, blockLoading, resetEditor,
-    addChapter, addSection, addBlock, renameNode, deleteChapter, deleteSection, deleteBlock, duplicateBlock, updateBlock,
+    addChapter, addSection, addBlock, renameNode, setChapterOverview, deleteChapter, deleteSection, deleteBlock, duplicateBlock, updateBlock,
     changeBlockShape, groupBlocks, setRowRatios, removeRowChild, ungroupRow,
     reorderChapters, reorderSections, moveBlockTo, handleSave, handleRefreshPreview, handleGroupSave, handlePreviewMetric,
     undo, redo, canUndo, canRedo, nextUndo, nextRedo,
@@ -234,6 +235,21 @@ function App() {
     bodyDraft, recoverBody, nextTurn, draftContext, receipts: structureReceipts, getPending, setProposalTrace,
   } = useEditorStructure(source, selection, run, chatBusy, reportChat.conversation);
 
+  const [overviewSelection,setOverviewSelection] = useState<{ profile:string; id:string }>();
+  const overviewChapter = manual && !selected && overviewSelection?.profile === profile
+    ? chapters.find(chapter => chapter.id === overviewSelection.id) : undefined;
+  const canvasChapter = chapters.find(chapter => chapter.sections[0]?.id === activeSection);
+  const overviewValues = previewMode === "real" && !previewStale ? preview?.overviewValues ?? {} : {};
+  const openChapterOverview = (id: string) => {
+    if (!manual || lockedDraft) return;
+    const chapter = chapters.find(ch => ch.id === id);
+    if (!chapter) return;
+    setOverviewSelection({profile,id});
+    setEditorTab("body");
+    dispatch({type:"section",id:chapter.sections[0]?.id ?? ""});
+    scrollRef.current?.scrollTo({top:0});
+    showPane("inspector");
+  };
   const layout = paneLayout({ view, editorTab, rightPane, manual, hasSection: Boolean(activeSec) });
   const { bodyView } = layout;
   useWorkspaceMotion(scrollRef, home, profile, view === "catalog" ? view : editorTab, activeSection, loading);
@@ -1498,10 +1514,12 @@ function App() {
           chapters={chapters}
           activeSection={activeSection}
           onSelect={(id) => {
+            setOverviewSelection(undefined);
             setEditorTab("body");
             dispatch({ type: "section", id });
             scrollRef.current?.scrollTo({ top: 0, behavior: id === activeSection && !reducedMotion() ? "smooth" : "instant" });
           }}
+          onEditOverview={openChapterOverview}
           countBlocks={sec => blocksOf(sec).length}
           editing={editing}
           onTyping={(key, title) => setTyping({ key, title })}
@@ -1718,6 +1736,8 @@ function App() {
                 } as React.CSSProperties
               }
             >
+              {canvasChapter && <ChapterOverviewHeading chapter={canvasChapter} values={overviewValues}
+                onEdit={manual && !lockedDraft ? () => openChapterOverview(canvasChapter.id) : undefined}/>}
               <header className="canvas-head">
                 <div className="canvas-eyebrow">
                   {preview?.title && <span>{preview.title}</span>}
@@ -2053,7 +2073,11 @@ function App() {
         )}
         {layout.right === "inspector" && (
           <ErrorBoundary level="block" label="属性面板">
-            <Inspector
+            {overviewChapter ? <ChapterOverview key={overviewChapter.id} chapter={overviewChapter} values={overviewValues}
+              labels={Object.fromEntries(profileMetrics.map(m => [m.id, m.title || m.id]))}
+              disabled={editingBusy || lockedDraft || running} onChange={text=>setChapterOverview(overviewChapter.id,text)}
+              onClose={()=>{setOverviewSelection(undefined);hidePane();}}
+              tabs={rightTabs} onTabChange={showPane}/> : <Inspector
               key={currentBlock ? blockId(currentBlock) : "empty"}
               block={currentBlock}
               tableOutput={currentBlock?.type === "table" ? {
@@ -2089,7 +2113,7 @@ function App() {
               rightTabs={rightTabs}
               rightActiveTab={rightActiveTab}
               onRightTabChange={showPane}
-            />
+            />}
           </ErrorBoundary>
         )}
         {manual && layout.right === "inspector-empty" && (

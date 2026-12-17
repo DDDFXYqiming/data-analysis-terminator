@@ -9,6 +9,7 @@ from typing import Any
 
 from terminator.config.profile import load_profile, load_render_runtime, load_report_spec
 from terminator.logger import get_logger
+from terminator.render.chapter_overview import render_chapter_overview
 from terminator.render.md_to_html import _e, _md_to_html
 from terminator.render.renderers_core import report_period_label
 from terminator.render.sanitize import (
@@ -192,15 +193,18 @@ def _render_page(
             cid = getattr(chapter, "id", "")
             if cid and cid not in emitted:
                 emitted.add(cid)
-                overview_text = chapter_overviews.get(cid, "")
+                overview_text = render_chapter_overview(chapter_overviews.get(cid), report_data)
                 if not overview_text:
                     from terminator.render.table_section import chapter_summary_items
 
                     overview_text = chapter_summary_items(cid, report_data, pc)
                 if overview_text:
                     body_sections.append(
-                        '<section class="chapter-overview"><h1>%s</h1><p class="overview">%s</p></section>'
-                        % (_e(getattr(chapter, "title", "")), _e(overview_text))
+                        '<section class="chapter-overview"><h1>%s</h1>%s</section>'
+                        % (_e(getattr(chapter, "title", "")), "".join(
+                            '<p class="overview">%s</p>' % _e(para).replace("\n", "<br>")
+                            for para in re.split(r"\n[ \t]*\n", overview_text) if para.strip()
+                        ))
                     )
                 else:
                     body_sections.append(

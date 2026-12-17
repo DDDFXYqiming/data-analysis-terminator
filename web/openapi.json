@@ -5308,6 +5308,11 @@
             "title": "Guide",
             "default": ""
           },
+          "overview": {
+            "type": "string",
+            "title": "Overview",
+            "default": ""
+          },
           "sections": {
             "items": {
               "$ref": "#/components/schemas/SectionModel"
@@ -9280,6 +9285,16 @@
             },
             "type": "object",
             "title": "Columnnotes"
+          },
+          "overviewValues": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "type": "object",
+            "title": "Overviewvalues"
           },
           "chapters": {
             "items": {
