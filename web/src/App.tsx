@@ -1412,7 +1412,7 @@ function App() {
           onOpenSettings={() => setSettingsOpen(true)}
         />
 
-        <div className="pane-center" ref={scrollRef} role="region" aria-label="报告工作区">
+        <div className="pane-center" ref={scrollRef} role="region" tabIndex={0} aria-label="报告工作区">
           {layout.right !== "chat" && !chatBusy && chat.messages[chat.messages.length - 1]?.status === "stopped" && (
             <div className="plan-banner" role="status">
               <b>有未完成的对话任务</b>

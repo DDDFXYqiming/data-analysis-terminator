@@ -399,3 +399,38 @@
 .table-detail > div { display: flex; justify-content: space-between; align-items: center; }
 .table-detail table { width: 100%; margin: 8px 0; border-collapse: collapse; table-layout: fixed; }
 .table-detail table :is(th,td) { overflow-wrap: anywhere; text-align: left; white-space: normal; }
+
+.pane-outline .outline-chapter-title {
+  position: relative;
+  isolation: isolate;
+}
+
+.outline-title-text::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 3px;
+}
+
+.outline-section > .outline-title-text::after {
+  left: -2px;
+}
+
+:is(.outline-chapter-title, .outline-section) > :is(.sort-handle, .outline-fold, .outline-more, .outline-new) {
+  position: relative;
+  z-index: 1;
+}
+
+:where(.app-shell, .ant-modal, .ant-drawer) :where(div, section, aside, main, nav, article, pre, ul, ol, figure, table, [tabindex]):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+:root[data-focus-modality="keyboard"] .pane-outline button.outline-title-text:focus-visible {
+  outline: none;
+}
+
+:root[data-focus-modality="keyboard"] .outline-title-text:focus-visible::after {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
