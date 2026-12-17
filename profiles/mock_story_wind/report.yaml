@@ -12,43 +12,18 @@ outputs:
     filename: mock_story_wind.docx
 chapters:
 - id: opening
-  title: 本期观察
   number: 1
+  title: 恢复情况
   sections:
-  - id: summary
-    title: 检修后设备恢复，电量仍低于三月
-    renderer: table_section
-    metrics:
-    - wind_volume
-    - wind_quality
-    - wind_cost
-  - id: balance
-    title: 规模之外的两条曲线
-    renderer: table_section
-    metrics:
-    - wind_quality
-    - wind_cost
+  - {id: summary, title: 设备恢复了，发电量为什么没回到三月, renderer: table_section, metrics: [wind_cost, wind_quality, wind_volume]}
 - id: structure
-  title: 结构与节奏
   number: 2
+  title: 风况复核
   sections:
-  - id: mix
-    title: 北岬与西岭贡献了多少
-    renderer: table_section
-    metrics:
-    - wind_split
-    - wind_mix
-  - id: rhythm
-    title: 六月哪一段最忙
-    renderer: table_section
-    metrics:
-    - wind_weeks
+  - {id: pairs, title: 六个月的停机与电量是否同步变化, renderer: table_section, metrics: [wind_pairs]}
+  - {id: dispatch, title: 电从哪条线送出, renderer: table_section, metrics: [wind_mix, wind_split]}
 - id: actions
-  title: 计划与行动
   number: 3
+  title: 检修顺序
   sections:
-  - id: targets
-    title: 整体进度与场区缺口
-    renderer: table_section
-    metrics:
-    - wind_split
+  - {id: repair, title: 先看西岭和东港, renderer: table_section, metrics: [wind_split]}

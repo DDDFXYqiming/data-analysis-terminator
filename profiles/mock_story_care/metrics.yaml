@@ -137,3 +137,15 @@ metrics:
   - group: 29–30 日
     actual: 756
     target: null
+- id: care_routes
+  module: direct_standardization
+  group_field: route
+  stratum_field: distance
+  success_field: timely
+  denominator_field: orders
+  weights: {近单: 0.5, 远单: 0.5}
+  rows:
+  - {route: 东线, distance: 近单, timely: 78, orders: 80}
+  - {route: 东线, distance: 远单, timely: 16, orders: 20}
+  - {route: 西线, distance: 近单, timely: 19, orders: 20}
+  - {route: 西线, distance: 远单, timely: 72, orders: 80}

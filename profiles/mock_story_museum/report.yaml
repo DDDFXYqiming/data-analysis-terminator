@@ -12,43 +12,18 @@ outputs:
     filename: mock_story_museum.docx
 chapters:
 - id: opening
-  title: 本期观察
   number: 1
+  title: 看展的一小时
   sections:
-  - id: summary
-    title: 参观人数回落，观众却停留得更久
-    renderer: table_section
-    metrics:
-    - museum_volume
-    - museum_quality
-    - museum_cost
-  - id: balance
-    title: 量的变化与服务表现
-    renderer: table_section
-    metrics:
-    - museum_quality
-    - museum_cost
+  - {id: summary, title: 人少了，展厅里的观众反而更多了吗, renderer: table_section, metrics: [museum_volume, museum_cost]}
 - id: structure
-  title: 结构与节奏
   number: 2
+  title: 从哪扇门进来
   sections:
-  - id: mix
-    title: 运河记忆与城市考古贡献了多少
-    renderer: table_section
-    metrics:
-    - museum_split
-    - museum_mix
-  - id: rhythm
-    title: 六月哪一段最忙
-    renderer: table_section
-    metrics:
-    - museum_weeks
+  - {id: entry, title: 团队预约减少了多少, renderer: table_section, metrics: [museum_bridge]}
+  - {id: booking, title: 预约兑现与现场接待, renderer: table_section, metrics: [museum_quality, museum_mix]}
 - id: actions
-  title: 计划与行动
   number: 3
+  title: 导览路线
   sections:
-  - id: targets
-    title: 整体进度与首访展厅缺口
-    renderer: table_section
-    metrics:
-    - museum_split
+  - {id: gallery, title: 三分之一的观众从运河展厅开始, renderer: table_section, metrics: [museum_split]}

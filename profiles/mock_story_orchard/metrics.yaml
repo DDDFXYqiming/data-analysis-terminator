@@ -137,3 +137,19 @@ metrics:
   - group: 29–30 日
     actual: 15
     target: null
+- id: orchard_sample
+  module: direct_standardization
+  group_field: zone
+  stratum_field: truck
+  success_field: intact
+  denominator_field: boxes
+  weights: {常温: 0.5, 预冷: 0.5}
+  rows:
+  - {zone: 北坡, truck: 常温, intact: 91, boxes: 100}
+  - {zone: 北坡, truck: 预冷, intact: 95, boxes: 100}
+  - {zone: 河谷, truck: 常温, intact: 82, boxes: 100}
+  - {zone: 河谷, truck: 预冷, intact: 94, boxes: 100}
+  - {zone: 东岭, truck: 常温, intact: 89, boxes: 100}
+  - {zone: 东岭, truck: 预冷, intact: 96, boxes: 100}
+  - {zone: 南麓, truck: 常温, intact: 90, boxes: 100}
+  - {zone: 南麓, truck: 预冷, intact: 93, boxes: 100}

@@ -137,3 +137,29 @@ metrics:
   - group: 29–30 日
     actual: 14
     target: null
+- id: shop_path
+  module: ordered_funnel
+  entity_key: visitor
+  time_key: second
+  window_seconds: 3600
+  steps:
+  - {name: 浏览商品, match: {event: view}}
+  - {name: 加入购物车, match: {event: cart}}
+  - {name: 完成支付, match: {event: pay}}
+  rows:
+  - {visitor: A, second: 1, event: view}
+  - {visitor: A, second: 15, event: cart}
+  - {visitor: A, second: 75, event: pay}
+  - {visitor: B, second: 1, event: view}
+  - {visitor: B, second: 24, event: cart}
+  - {visitor: B, second: 99, event: pay}
+  - {visitor: C, second: 1, event: view}
+  - {visitor: C, second: 10, event: cart}
+  - {visitor: C, second: 98, event: pay}
+  - {visitor: D, second: 1, event: view}
+  - {visitor: D, second: 20, event: cart}
+  - {visitor: E, second: 1, event: view}
+  - {visitor: E, second: 52, event: cart}
+  - {visitor: F, second: 1, event: view}
+  - {visitor: G, second: 1, event: view}
+  - {visitor: H, second: 1, event: view}

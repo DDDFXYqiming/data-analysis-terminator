@@ -13,168 +13,35 @@ content_templates:
   sections:
     summary:
       blocks:
-      - type: text
-        text: 2026 年 6 月，客运量为 382 万人次，较五月增长 7.3%。二月以后，客流逐月增加。五月和六月候车时间都超过五分钟，新增运力应该先投向哪些时段？
+      - {type: text, text: 六月乘客多了 26 万人次。对通勤者来说，变化更直观：高峰候车从 5.2 分钟延长到 5.8 分钟，平均多等 36 秒。}
       - type: row
-        ratios:
-        - 1
-        - 1
-        - 1
+        ratios: [1, 1, 1]
         blocks:
-        - type: kpi
-          title: 客运量
-          metric: rail_volume
-          rows: rows
-          period: group
-          value: actual
-          unit: 万人次
-          current: 2026-06
-          baseline: 2026-05
-          trend: false
-          direction: higher
-        - type: kpi
-          title: 准点率
-          metric: rail_quality
-          rows: rows
-          period: group
-          value: actual
-          unit: '%'
-          current: 2026-06
-          baseline: 2026-05
-          trend: false
-          direction: higher
-        - type: kpi
-          title: 高峰候车
-          metric: rail_cost
-          rows: rows
-          period: group
-          value: actual
-          unit: 分钟
-          current: 2026-06
-          baseline: 2026-05
-          trend: false
-          direction: lower
-      - type: chart
-        metric: rail_volume
-        rows: rows
-        label: group
-        value: actual
-        chart_type: area
-        title: 上半年客运量（万人次）
-      - type: text
-        text: 前六个月合计 1,893 万人次。6 月达到 382 万人次，六月占半年总量的 20.2%。
-      - type: text
-        text: 阅读说明：本报告使用脚本生成的虚构数据。月度序列覆盖一至六月，分类图与计划对照只统计六月。
+        - {type: kpi, title: 客运量, metric: rail_volume, rows: rows, period: group, value: actual, unit: 万人次, current: 2026-06, baseline: 2026-05, trend: false, direction: higher}
+        - {type: kpi, title: 准点率, metric: rail_quality, rows: rows, period: group, value: actual, unit: '%', current: 2026-06, baseline: 2026-05, trend: false, direction: higher}
+        - {type: kpi, title: 高峰候车, metric: rail_cost, rows: rows, period: group, value: actual, unit: 分钟, current: 2026-06, baseline: 2026-05, trend: false, direction: lower}
+      - type: row
+        ratios: [3, 2]
+        blocks:
+        - {type: chart, chart_type: area, metric: rail_volume, rows: rows, label: group, value: actual, title: 上半年客流（万人次）}
+        - {type: chart, chart_type: donut, chart_options: {donut_complete: true}, metric: rail_mix, rows: rows, label: group, value: actual, title: 六月乘车时段}
+      - {type: text, text: 早晚高峰共 256 万人次，占全日的 67%。午间的运力即使还有余量，也未必能缓解傍晚的排队。}
     balance:
       blocks:
-      - type: text
-        text: 与五月相比，准点率减少 0.7 个百分点，高峰候车增加 0.6 分钟。准点率在 2 月最高，达到 98.6%。
       - type: row
-        ratios:
-        - 1
-        - 1
+        ratios: [1, 1]
         blocks:
-        - type: chart
-          metric: rail_quality
-          rows: rows
-          label: group
-          value: actual
-          chart_type: line
-          title: 准点率（%）
-        - type: chart
-          metric: rail_cost
-          rows: rows
-          label: group
-          value: actual
-          chart_type: bar
-          title: 高峰候车（分钟）
-      - type: text
-        text: 站台之外还有一段路。客运量按乘车人次记录，同一位乘客往返会计算两次。早晚高峰合计比单条线路的排名更能提示排班压力，但不能据此判断换乘站已经饱和。
-    mix:
-      blocks:
-      - type: text
-        text: 六月，机场线和环城线合计 244 万人次，占总量的 63.9%。其中，机场线比环城线多 8 万人次。
-      - type: row
-        ratios:
-        - 1
-        - 1
-        blocks:
-        - type: chart
-          metric: rail_split
-          rows: rows
-          label: group
-          value: actual
-          chart_type: bar
-          title: 按线路比较（万人次）
-        - type: chart
-          metric: rail_mix
-          rows: rows
-          label: group
-          value: actual
-          chart_type: pie
-          title: 按出行时段看构成
-      - type: text
-        text: 换一个角度看，晚高峰占 35.1%，对应 134 万人次。左右两幅图都完整覆盖六月，合计应分别等于 382 万人次。
+        - {type: chart, chart_type: barh, metric: rail_split, rows: rows, label: group, value: actual, title: 分线路客运量（万人次）}
+        - {type: chart, chart_type: bar, metric: rail_mix, rows: rows, label: group, value: actual, title: 分时段客运量（万人次）}
+      - {type: text, text: 机场线以 126 万人次居首，环城线仅少 8 万。两张图只能分别定位繁忙线路与时段，尚不能推断机场线晚高峰最挤。先看两条线的分站进闸记录。}
     rhythm:
       blocks:
-      - type: text
-        text: 将六月按七天一段拆开，前四段可以直接比较总量。最后一段只有两天，柱子较短并不意味着需求突然下降。
-      - type: row
-        ratios:
-        - 3
-        - 2
-        blocks:
-        - type: chart
-          metric: rail_weeks
-          rows: rows
-          label: group
-          value: actual
-          chart_type: bar
-          title: 六月分段客运量（万人次）
-        - type: text
-          text: 15 至 21 日共 103 万人次。月末两天日均 13.5 万人次，全月日均 12.7 万人次。按全月日均折算，两天的参考量为 25.5 万人次。
-      - type: text
-        text: 复核时还要留意周末、假期和集中活动。按自然日平均只能消除天数差异，不能排除这些因素。
+      - {type: chart, chart_type: bar, metric: rail_weeks, rows: rows, label: group, value: actual, title: 六月进站节奏（万人次）}
+      - {type: text, text: 15 至 21 日共 103 万人次，日均约 14.7 万。月末两天合计虽只有 27 万，日均仍达 13.5 万，不能按柱高直接削减末班车。}
+      - {type: chart, chart_type: line, metric: rail_cost, rows: rows, label: group, value: actual, title: 高峰候车时间（分钟）}
     targets:
       blocks:
-      - type: text
-        text: 六月客运量计划为 391 万人次，实际完成 97.7%。逐项核对时，超额部分不能自动抵消其他线路的缺口。
-      - type: row
-        ratios:
-        - 1
-        - 1
-        blocks:
-        - type: chart
-          metric: rail_split
-          rows: rows
-          label: group
-          value: actual
-          chart_type: bar
-          title: 六月实绩（万人次）
-        - type: chart
-          metric: rail_split
-          rows: rows
-          label: group
-          value: target
-          chart_type: bar
-          title: 六月计划（万人次）
-      - type: text
-        text: 环城线和科创线尚未达到计划，两项合计还差 21 万人次。下表的待补按每项单独计算，达到计划即记为零。
-      - type: table
-        metric: rail_split
-        rows: rows
-        title: 六月线路核对表（万人次）
-        columns:
-        - key: group
-          label: 线路
-        - key: actual
-          label: 实际
-          format: float
-        - key: target
-          label: 计划
-          format: float
-        - key: gap
-          label: 待补
-          format: float
-      - type: text
-        text: 下期安排。先在机场线试行两周高峰加班车，站务组按十五分钟记录滞留人数。若站台排队缩短但换乘通道仍拥堵，下一步调整接驳班次。
+      - {type: chart, chart_type: bullet, metric: rail_split, rows: rows, bullet_label: group, bullet_actual: actual, bullet_target: target, bullet_unit: 万人次, title: 运量与计划}
+      - {type: text, text: 机场线超过计划 10 万人次。试行两周晚高峰加班车，保留环城线原时刻作参照，每十五分钟记录一次候车人数。}
+      - {type: chart, chart_type: line, metric: rail_quality, rows: rows, label: group, value: actual, title: 正点到达的列车比例（%）}
+      - {type: text, text: 若排队缩短、准点率继续下滑，先核对折返间隔，再决定是否保留加班车。}

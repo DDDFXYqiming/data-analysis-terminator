@@ -68,10 +68,8 @@ export default function ReportsHome({
     <Button type="primary" aria-haspopup="menu" icon={<PlusOutlined />}>新建报告</Button>
   </Dropdown>;
 
-  const hasStories = profiles.some(p => p.name.startsWith("mock_story_"));
-  const previous = (p: ProfileMeta) => hasStories && /^mock_(?:e2e_|compat193$|library$|gameops$|cafe$)/.test(p.name);
   const group = (samples: boolean) => {
-    const rows = matches.filter(p => example(p) === samples && (term || !previous(p)))
+    const rows = matches.filter(p => example(p) === samples)
       .sort((a, b) => Number(b.name === current) - Number(a.name === current) ||
         recent(b.name, "open") - recent(a.name, "open"));
     if (!rows.length) return null;
@@ -164,13 +162,6 @@ export default function ReportsHome({
           {!matches.length && <Empty description="没有匹配的报告"><Button onClick={() => updateSearch("")}>显示全部</Button></Empty>}
           {group(false)}
           {group(true)}
-          {!term && matches.some(previous) && (
-            <details className="report-archive">
-              <summary>原版示例与模块验收</summary>
-              {matches.filter(previous).map(p=><Button type="text" key={p.name}
-                onClick={()=>onOpen(p.name)}>{p.description || p.name}{hasRecovery(p.name)?" · 有草稿":""}</Button>)}
-            </details>
-          )}
         </>}
       </main>
     </div>

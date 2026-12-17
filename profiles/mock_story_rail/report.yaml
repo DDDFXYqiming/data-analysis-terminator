@@ -12,43 +12,14 @@ outputs:
     filename: mock_story_rail.docx
 chapters:
 - id: opening
-  title: 本期观察
   number: 1
+  title: 潮汐客流
   sections:
-  - id: summary
-    title: 六月客流创新高，准点率却在回落
-    renderer: table_section
-    metrics:
-    - rail_volume
-    - rail_quality
-    - rail_cost
-  - id: balance
-    title: 量的变化与服务表现
-    renderer: table_section
-    metrics:
-    - rail_quality
-    - rail_cost
+  - {id: summary, title: 六月客流创新高，准点率却在回落, renderer: table_section, metrics: [rail_volume, rail_quality, rail_cost, rail_mix]}
+  - {id: balance, title: 晚高峰该把车加在哪里, renderer: table_section, metrics: [rail_split, rail_mix]}
 - id: structure
-  title: 结构与节奏
   number: 2
+  title: 站台体验
   sections:
-  - id: mix
-    title: 机场线与环城线贡献了多少
-    renderer: table_section
-    metrics:
-    - rail_split
-    - rail_mix
-  - id: rhythm
-    title: 六月哪一段最忙
-    renderer: table_section
-    metrics:
-    - rail_weeks
-- id: actions
-  title: 计划与行动
-  number: 3
-  sections:
-  - id: targets
-    title: 整体进度与线路缺口
-    renderer: table_section
-    metrics:
-    - rail_split
+  - {id: rhythm, title: 客流抬升后，哪一周最紧张, renderer: table_section, metrics: [rail_weeks, rail_cost]}
+  - {id: targets, title: 加班车的两周试验, renderer: table_section, metrics: [rail_split, rail_quality]}
