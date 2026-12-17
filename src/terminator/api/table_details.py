@@ -34,6 +34,7 @@ class DetailRequest(BaseModel):
 class Selection:
     path: Path
     revision: str
+    version: int
     metric: str
     grant: dict
     fields: tuple
@@ -107,7 +108,8 @@ class TableDetails:
         groups = {i:tuple(row[d.key] for d in query.spec.dimensions)
                   for i,row in enumerate(items) if id(row) in allowed}
         ticket = secrets.token_urlsafe(24)
-        entry = Selection(path, revision, metric, grant, tuple(dict.fromkeys(selected)), groups, time.monotonic()+900)
+        entry = Selection(path, revision, result["version"], metric, grant,
+                          tuple(dict.fromkeys(selected)), groups, time.monotonic()+900)
         with self.lock:
             while self.entries and next(iter(self.entries.values())).expires < time.monotonic():
                 self.entries.popitem(last=False)
@@ -120,21 +122,30 @@ class TableDetails:
         with self.lock:
             entry = self.entries.get(req.ticket)
         if not entry or entry.expires < time.monotonic():
-            raise HTTPException(409, "明细入口已过期，请重新取数")
-        if req.index not in entry.keys:
-            raise HTTPException(403, "当前行不在获准的展示范围内")
-        try:
-            cfg = read_profile(str(entry.path))
+            raise detail_problem(409, "selection_expired", "明细入口已过期，请重新取数")
 
-            def check():
-                access = permission(entry.path, cfg, entry.metric)
-                if not access or access[0] != entry.grant:
-                    raise HTTPException(403, "明细权限已变更，请联系方案管理员")
-                if self.revision(entry.path) != entry.revision:
-                    raise HTTPException(409, "方案或数据版本已变化，请重新取数")
-                return access[1]
-            query = check()
-            snap = dataset.current(entry.path, cfg["data"])
+        def check():
+            cfg = read_profile(str(entry.path))
+            access = permission(entry.path, cfg, entry.metric)
+            if not access or access[0] != entry.grant:
+                raise detail_problem(403, "detail_not_allowed", "无权查看明细，请联系方案管理员")
+            if req.index not in entry.keys:
+                raise detail_problem(403, "row_not_allowed", "当前行不在获准的展示范围内")
+            try:
+                snap = dataset.current(entry.path, cfg["data"])
+            except dataset.DatasetVersionUnavailable:
+                raise detail_problem(410, "detail_version_unavailable", "此版明细不可用，请恢复对应的本地数据版本") from None
+            try:
+                changed = snap.version != entry.version or self.revision(entry.path) != entry.revision
+            except dataset.DatasetVersionUnavailable:
+                # A linked source can disappear while this row's own snapshot still exists.
+                changed = True
+            if changed:
+                raise detail_problem(409, "detail_version_changed", "方案或数据版本已变化，请重新取数")
+            return snap, access[1]
+
+        try:
+            snap, query = check()
             if req.verifyOnly:
                 return {"version": snap.version}
             result = page_of(snap, query, entry, req)
@@ -143,7 +154,11 @@ class TableDetails:
         except HTTPException:
             raise
         except Exception:
-            raise HTTPException(503, "明细查询失败，请检查本地数据后重试") from None
+            raise detail_problem(503, "temporary_detail_error", "暂时不能读取明细，请稍后重试") from None
+
+
+def detail_problem(status, code, message):
+    return HTTPException(status, {"code": code, "message": message}, headers={"Cache-Control": "no-store"})
 
 
 def page_of(snap, query, entry, req):
