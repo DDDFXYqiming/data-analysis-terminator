@@ -1,0 +1,180 @@
+theme:
+  name: mock_story_stage
+  primary_color: '#9c5361'
+  publication: paper
+docx:
+  numbering:
+    enabled: true
+    by_chapter: true
+  table:
+    width: full
+content_templates:
+  report_title: 白鹭剧院演出季票务观察（虚构）
+  sections:
+    summary:
+      blocks:
+      - type: text
+        text: 2026 年 6 月，售票量为 4,820 张，较五月下降 15.1%。五月售出票数最多，六月平均票价和上座率同时走高。场次数、可售座席和票档结构都可能改变这一关系。
+      - type: row
+        ratios:
+        - 1
+        - 1
+        - 1
+        blocks:
+        - type: kpi
+          title: 售票量
+          metric: stage_volume
+          rows: rows
+          period: group
+          value: actual
+          unit: 张
+          current: 2026-06
+          baseline: 2026-05
+          trend: false
+          direction: higher
+        - type: kpi
+          title: 上座率
+          metric: stage_quality
+          rows: rows
+          period: group
+          value: actual
+          unit: '%'
+          current: 2026-06
+          baseline: 2026-05
+          trend: false
+          direction: higher
+        - type: kpi
+          title: 平均票价
+          metric: stage_cost
+          rows: rows
+          period: group
+          value: actual
+          unit: 元
+          current: 2026-06
+          baseline: 2026-05
+          trend: false
+          direction: higher
+      - type: chart
+        metric: stage_volume
+        rows: rows
+        label: group
+        value: actual
+        chart_type: bar
+        title: 上半年售票量（张）
+      - type: text
+        text: 前六个月合计 26,770 张。5 月达到 5,680 张，六月占半年总量的 18.0%。
+      - type: text
+        text: 阅读说明：本报告使用脚本生成的虚构数据。月度序列覆盖一至六月，分类图与计划对照只统计六月。
+    balance:
+      blocks:
+      - type: text
+        text: 与五月相比，上座率增加 9 个百分点，平均票价增加 33 元。上座率在 6 月最高，达到 88%。
+      - type: row
+        ratios:
+        - 1
+        - 1
+        blocks:
+        - type: chart
+          metric: stage_quality
+          rows: rows
+          label: group
+          value: actual
+          chart_type: line
+          title: 上座率（%）
+        - type: chart
+          metric: stage_cost
+          rows: rows
+          label: group
+          value: actual
+          chart_type: bar
+          title: 平均票价（元）
+      - type: text
+        text: 满座与票房是两件事。上座率按可售座席加权计算。剧种按主节目归类，联票按实际座席拆分。不能因为某类演出售票少，就认定观众不感兴趣。
+    mix:
+      blocks:
+      - type: text
+        text: 六月，话剧和音乐会合计 3,085 张，占总量的 64.0%。其中，话剧比音乐会多 867 张。
+      - type: row
+        ratios:
+        - 1
+        - 1
+        blocks:
+        - type: chart
+          metric: stage_split
+          rows: rows
+          label: group
+          value: actual
+          chart_type: bar
+          title: 按演出类型比较（张）
+        - type: chart
+          metric: stage_mix
+          rows: rows
+          label: group
+          value: actual
+          chart_type: pie
+          title: 按售票渠道看构成
+      - type: text
+        text: 换一个角度看，剧院直售占 54.0%，对应 2,603 张。左右两幅图都完整覆盖六月，合计应分别等于 4,820 张。
+    rhythm:
+      blocks:
+      - type: text
+        text: 将六月按七天一段拆开，前四段可以直接比较总量。最后一段只有两天，柱子较短并不意味着需求突然下降。
+      - type: row
+        ratios:
+        - 3
+        - 2
+        blocks:
+        - type: chart
+          metric: stage_weeks
+          rows: rows
+          label: group
+          value: actual
+          chart_type: bar
+          title: 六月分段售票量（张）
+        - type: text
+          text: 15 至 21 日共 1,301 张。月末两天日均 169.0 张，全月日均 160.7 张。按全月日均折算，两天的参考量为 321.3 张。
+      - type: text
+        text: 复核时还要留意周末、假期和集中活动。按自然日平均只能消除天数差异，不能排除这些因素。
+    targets:
+      blocks:
+      - type: text
+        text: 六月售票量计划为 4,862 张，实际完成 99.1%。逐项核对时，超额部分不能自动抵消其他演出类型的缺口。
+      - type: row
+        ratios:
+        - 1
+        - 1
+        blocks:
+        - type: chart
+          metric: stage_split
+          rows: rows
+          label: group
+          value: actual
+          chart_type: bar
+          title: 六月实绩（张）
+        - type: chart
+          metric: stage_split
+          rows: rows
+          label: group
+          value: target
+          chart_type: bar
+          title: 六月计划（张）
+      - type: text
+        text: 音乐会和儿童剧尚未达到计划，两项合计还差 230 张。下表的待补按每项单独计算，达到计划即记为零。
+      - type: table
+        metric: stage_split
+        rows: rows
+        title: 六月演出类型核对表（张）
+        columns:
+        - key: group
+          label: 演出类型
+        - key: actual
+          label: 实际
+          format: float
+        - key: target
+          label: 计划
+          format: float
+        - key: gap
+          label: 待补
+          format: float
+      - type: text
+        text: 下期安排。下季选两场规模接近的话剧，分别测试早鸟票和会员预售。开演前七天比较售出进度，演出后再看实际到场与净票房。

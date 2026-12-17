@@ -1,3 +1,4 @@
+import { covers } from "../storyCatalog";
 import { hasRecovery } from "../editorRecovery";
 import ReportReviewDialog from "./ReportReviewDialog";
 import { useLayoutEffect, useRef, useState } from "react";
@@ -67,8 +68,10 @@ export default function ReportsHome({
     <Button type="primary" aria-haspopup="menu" icon={<PlusOutlined />}>新建报告</Button>
   </Dropdown>;
 
+  const hasStories = profiles.some(p => p.name.startsWith("mock_story_"));
+  const previous = (p: ProfileMeta) => hasStories && /^mock_(?:e2e_|compat193$|library$|gameops$|cafe$)/.test(p.name);
   const group = (samples: boolean) => {
-    const rows = matches.filter(p => example(p) === samples)
+    const rows = matches.filter(p => example(p) === samples && (term || !previous(p)))
       .sort((a, b) => Number(b.name === current) - Number(a.name === current) ||
         recent(b.name, "open") - recent(a.name, "open"));
     if (!rows.length) return null;
@@ -80,6 +83,7 @@ export default function ReportsHome({
           {rows.map(p => {
             const active = current === p.name;
             const title = p.description || p.name;
+            const cover = covers[p.name]?.title === title ? covers[p.name] : undefined;
             const touched = recent(p.name, "save");
             const opened = recent(p.name, "open");
             const stamp = touched || opened;
@@ -92,12 +96,15 @@ export default function ReportsHome({
                   if (unsaved && !active) onOpen(p.name);
                   else shareSurface("report", event.currentTarget, () => onOpen(p.name));
                 }} aria-label={`${active ? "继续" : "打开"}${title}（${p.name}）`}>
-                <span className="report-mark"><FileTextOutlined /></span>
+                {cover ? <svg aria-hidden="true" width="98" height="36" viewBox="0 0 98 36" style={{ color: cover.color }}>
+                  <polygon points={`4,34 ${cover.line} 94,34`} fill="currentColor" opacity=".09" />
+                  <polyline points={cover.line} fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+                </svg> : <span className="report-mark"><FileTextOutlined /></span>}
                 {active && <span className="report-sample">当前报告</span>}
                 <strong>{title}</strong>
                 <span className="report-id">{stamp ? <time dateTime={new Date(stamp).toISOString()}>
                   {touched ? "本机保存" : "最近打开"} · {new Date(stamp).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}
-                </time> : p.name}</span>
+                </time> : cover?.headline ?? p.name}</span>
                 <span className="report-link">
                   {active ? "继续编辑" : "打开报告"} <ArrowRightOutlined />
                   {hasRecovery(p.name) ? <em>有草稿</em> : active && unsaved && <em>待处理</em>}
@@ -157,6 +164,13 @@ export default function ReportsHome({
           {!matches.length && <Empty description="没有匹配的报告"><Button onClick={() => updateSearch("")}>显示全部</Button></Empty>}
           {group(false)}
           {group(true)}
+          {!term && matches.some(previous) && (
+            <details className="report-archive">
+              <summary>原版示例与模块验收</summary>
+              {matches.filter(previous).map(p=><Button type="text" key={p.name}
+                onClick={()=>onOpen(p.name)}>{p.description || p.name}{hasRecovery(p.name)?" · 有草稿":""}</Button>)}
+            </details>
+          )}
         </>}
       </main>
     </div>

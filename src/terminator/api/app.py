@@ -2708,7 +2708,10 @@ def create_app() -> FastAPI:
             return results, fallback, reason
 
         preview_reused = False
-        if structure_only:
+        if mock_data.story_matches(cfg, profile):
+            metric_results = mock_data.profile_metrics(cfg, profile_name=profile)
+            is_mock, mock_reason = True, "方案自带的虚构数据，不读取外部数据源"
+        elif structure_only:
             # A saved layout may reuse a matching successful result, but cannot start a query.
             cached, fallback = cached_result() if reuse else (None, False)
             preview_reused = cached is not None and not fallback
@@ -2991,9 +2994,10 @@ def create_app() -> FastAPI:
 
         is_local = local(data_cfg)
         info = source_info(target, data_cfg) if is_local else None
-        reachable = is_local or es_reachable(cfg)
+        story = mock_data.story_matches(cfg, name)
+        reachable = story or is_local or es_reachable(cfg)
         index_exists: bool | None = None
-        period = ""
+        period = "2026 年 1–6 月 · 内置虚构数据" if story else ""
         matched = None
         if is_local:
             index_exists = bool(info["version"])
@@ -3008,7 +3012,7 @@ def create_app() -> FastAPI:
                     matched = execute(bind(spec, {"data_profile": data_cfg}), "source_check", snap)["total"]
                 except ValueError as exc:
                     raise HTTPException(400, f"本地数据范围无法核对：{exc}") from exc
-        elif reachable and index_name:
+        elif not story and reachable and index_name:
             from terminator.data.es_client import create_es_client
 
             try:
@@ -3657,7 +3661,8 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
         except Exception:
             pass
 
-        use_mock = bool(cfg and not requires_real(cfg) and not modules.es_reachable(cfg))
+        story = bool(cfg and mock_data.story_matches(cfg, Path(profile_path).name))
+        use_mock = story or bool(cfg and not requires_real(cfg) and not modules.es_reachable(cfg))
         pinned = None
         pinned_aux = None
         if cfg and local(cfg["data"]):
@@ -3675,7 +3680,7 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
                 raise ValueError("本地数据版本与确认时不一致，请重新生成")
             log(f"本地 DuckDB · {pinned.dataset} · v{pinned.version} · {pinned.rows} 行")
         if use_mock:
-            log("ES 不可达 → 走 mock 数据（产物结构与真实跑一致，内容为虚构）")
+            log("使用方案内置的虚构示例数据" if story else "ES 不可达 → 走 mock 数据（产物结构与真实跑一致，内容为虚构）")
             progress("metrics", message="加载示例数据")
             report_data = _build_mock_report_data(profile_path)
             log(f"渲染 → 输出目录 {out.name}")

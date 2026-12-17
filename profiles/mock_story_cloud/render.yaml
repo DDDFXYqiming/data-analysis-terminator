@@ -1,0 +1,180 @@
+theme:
+  name: mock_story_cloud
+  primary_color: '#34688e'
+  publication: journal
+docx:
+  numbering:
+    enabled: true
+    by_chapter: true
+  table:
+    width: full
+content_templates:
+  report_title: 云帆开发者平台用量报告（虚构）
+  sections:
+    summary:
+      blocks:
+      - type: text
+        text: 2026 年 6 月，接口调用为 1,160 万次，较五月增长 25.4%。四月延迟曾回落至半年最低，六月则伴随请求量抬升而反弹。成功率同步走低，值得先检查重试流量。
+      - type: row
+        ratios:
+        - 1
+        - 1
+        - 1
+        blocks:
+        - type: kpi
+          title: 接口调用
+          metric: cloud_volume
+          rows: rows
+          period: group
+          value: actual
+          unit: 万次
+          current: 2026-06
+          baseline: 2026-05
+          trend: false
+          direction: higher
+        - type: kpi
+          title: 请求成功率
+          metric: cloud_quality
+          rows: rows
+          period: group
+          value: actual
+          unit: '%'
+          current: 2026-06
+          baseline: 2026-05
+          trend: false
+          direction: higher
+        - type: kpi
+          title: P95 延迟
+          metric: cloud_cost
+          rows: rows
+          period: group
+          value: actual
+          unit: 毫秒
+          current: 2026-06
+          baseline: 2026-05
+          trend: false
+          direction: lower
+      - type: chart
+        metric: cloud_volume
+        rows: rows
+        label: group
+        value: actual
+        chart_type: area
+        title: 上半年接口调用（万次）
+      - type: text
+        text: 前六个月合计 5,035 万次。6 月达到 1,160 万次，六月占半年总量的 23.0%。
+      - type: text
+        text: 阅读说明：本报告使用脚本生成的虚构数据。月度序列覆盖一至六月，分类图与计划对照只统计六月。
+    balance:
+      blocks:
+      - type: text
+        text: 与五月相比，请求成功率减少 0.6 个百分点，P95 延迟增加 92 毫秒。请求成功率在 4 月最高，达到 99.6%。
+      - type: row
+        ratios:
+        - 1
+        - 1
+        blocks:
+        - type: chart
+          metric: cloud_quality
+          rows: rows
+          label: group
+          value: actual
+          chart_type: line
+          title: 请求成功率（%）
+        - type: chart
+          metric: cloud_cost
+          rows: rows
+          label: group
+          value: actual
+          chart_type: bar
+          title: P95 延迟（毫秒）
+      - type: text
+        text: 平均值会掩盖长尾。P95 表示约九成五的请求在该时长内完成。各接口的 P95 不能直接相加，调用量较大的接口也未必是最慢的接口。
+    mix:
+      blocks:
+      - type: text
+        text: 六月，文档检索和数据同步合计 742 万次，占总量的 64.0%。其中，文档检索比数据同步多 162 万次。
+      - type: row
+        ratios:
+        - 1
+        - 1
+        blocks:
+        - type: chart
+          metric: cloud_split
+          rows: rows
+          label: group
+          value: actual
+          chart_type: bar
+          title: 按接口族比较（万次）
+        - type: chart
+          metric: cloud_mix
+          rows: rows
+          label: group
+          value: actual
+          chart_type: pie
+          title: 按调用入口看构成
+      - type: text
+        text: 换一个角度看，网页端占 35.0%，对应 406 万次。左右两幅图都完整覆盖六月，合计应分别等于 1,160 万次。
+    rhythm:
+      blocks:
+      - type: text
+        text: 将六月按七天一段拆开，前四段可以直接比较总量。最后一段只有两天，柱子较短并不意味着需求突然下降。
+      - type: row
+        ratios:
+        - 3
+        - 2
+        blocks:
+        - type: chart
+          metric: cloud_weeks
+          rows: rows
+          label: group
+          value: actual
+          chart_type: bar
+          title: 六月分段接口调用（万次）
+        - type: text
+          text: 15 至 21 日共 290 万次。月末两天日均 40.5 万次，全月日均 38.7 万次。按全月日均折算，两天的参考量为 77.3 万次。
+      - type: text
+        text: 复核时还要留意周末、假期和集中活动。按自然日平均只能消除天数差异，不能排除这些因素。
+    targets:
+      blocks:
+      - type: text
+        text: 六月接口调用计划为 1,174 万次，实际完成 98.8%。逐项核对时，超额部分不能自动抵消其他接口族的缺口。
+      - type: row
+        ratios:
+        - 1
+        - 1
+        blocks:
+        - type: chart
+          metric: cloud_split
+          rows: rows
+          label: group
+          value: actual
+          chart_type: bar
+          title: 六月实绩（万次）
+        - type: chart
+          metric: cloud_split
+          rows: rows
+          label: group
+          value: target
+          chart_type: bar
+          title: 六月计划（万次）
+      - type: text
+        text: 数据同步和消息推送尚未达到计划，两项合计还差 57 万次。下表的待补按每项单独计算，达到计划即记为零。
+      - type: table
+        metric: cloud_split
+        rows: rows
+        title: 六月接口族核对表（万次）
+        columns:
+        - key: group
+          label: 接口族
+        - key: actual
+          label: 实际
+          format: float
+        - key: target
+          label: 计划
+          format: float
+        - key: gap
+          label: 待补
+          format: float
+      - type: text
+        text: 下期安排。先对文档检索按缓存命中与否拆分耗时，再把首次请求和重试分开。选择一个非高峰时段做小流量验证，以成功率和 P95 同时恢复作为放量条件。

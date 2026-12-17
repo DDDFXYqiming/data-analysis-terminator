@@ -1,0 +1,5 @@
+adapter: excel
+target_month: 2026-06
+date_field: date
+month_field: month
+required_fields: []

@@ -1,0 +1,54 @@
+title: 长汀博物馆观众研究（虚构）
+heading_titles: plain-v1
+outputs:
+  markdown:
+  - key: markdown
+    filename: mock_story_museum.md
+  html:
+  - key: html
+    filename: mock_story_museum.html
+  docx:
+  - key: docx
+    filename: mock_story_museum.docx
+chapters:
+- id: opening
+  title: 本期观察
+  number: 1
+  sections:
+  - id: summary
+    title: 参观人数回落，观众却停留得更久
+    renderer: table_section
+    metrics:
+    - museum_volume
+    - museum_quality
+    - museum_cost
+  - id: balance
+    title: 量的变化与服务表现
+    renderer: table_section
+    metrics:
+    - museum_quality
+    - museum_cost
+- id: structure
+  title: 结构与节奏
+  number: 2
+  sections:
+  - id: mix
+    title: 运河记忆与城市考古贡献了多少
+    renderer: table_section
+    metrics:
+    - museum_split
+    - museum_mix
+  - id: rhythm
+    title: 六月哪一段最忙
+    renderer: table_section
+    metrics:
+    - museum_weeks
+- id: actions
+  title: 计划与行动
+  number: 3
+  sections:
+  - id: targets
+    title: 整体进度与首访展厅缺口
+    renderer: table_section
+    metrics:
+    - museum_split

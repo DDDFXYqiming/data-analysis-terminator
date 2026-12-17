@@ -1,0 +1,180 @@
+theme:
+  name: mock_story_harbor
+  primary_color: '#375e83'
+  publication: journal
+docx:
+  numbering:
+    enabled: true
+    by_chapter: true
+  table:
+    width: full
+content_templates:
+  report_title: 远浦港集装箱周转分析（虚构）
+  sections:
+    summary:
+      blocks:
+      - type: text
+        text: 2026 年 6 月，吞吐量为 51,200 标箱，较五月增长 6.4%。二月是周转最慢的月份。此后四个月吞吐量连续上行，平均堆存天数逐月下降。
+      - type: row
+        ratios:
+        - 1
+        - 1
+        - 1
+        blocks:
+        - type: kpi
+          title: 吞吐量
+          metric: harbor_volume
+          rows: rows
+          period: group
+          value: actual
+          unit: 标箱
+          current: 2026-06
+          baseline: 2026-05
+          trend: false
+          direction: higher
+        - type: kpi
+          title: 按期放行率
+          metric: harbor_quality
+          rows: rows
+          period: group
+          value: actual
+          unit: '%'
+          current: 2026-06
+          baseline: 2026-05
+          trend: false
+          direction: higher
+        - type: kpi
+          title: 平均堆存
+          metric: harbor_cost
+          rows: rows
+          period: group
+          value: actual
+          unit: 天
+          current: 2026-06
+          baseline: 2026-05
+          trend: false
+          direction: lower
+      - type: chart
+        metric: harbor_volume
+        rows: rows
+        label: group
+        value: actual
+        chart_type: area
+        title: 上半年吞吐量（标箱）
+      - type: text
+        text: 前六个月合计 272,800 标箱。6 月达到 51,200 标箱，六月占半年总量的 18.8%。
+      - type: text
+        text: 阅读说明：本报告使用脚本生成的虚构数据。月度序列覆盖一至六月，分类图与计划对照只统计六月。
+    balance:
+      blocks:
+      - type: text
+        text: 与五月相比，按期放行率增加 2 个百分点，平均堆存减少 0.4 天。按期放行率在 6 月最高，达到 95%。
+      - type: row
+        ratios:
+        - 1
+        - 1
+        blocks:
+        - type: chart
+          metric: harbor_quality
+          rows: rows
+          label: group
+          value: actual
+          chart_type: line
+          title: 按期放行率（%）
+        - type: chart
+          metric: harbor_cost
+          rows: rows
+          label: group
+          value: actual
+          chart_type: bar
+          title: 平均堆存（天）
+      - type: text
+        text: 箱量与泊位效率的区别。作业区按装卸作业归属，集疏运方式按离港环节归类。两个维度描述同一批箱量，不能相加。吞吐量也不能代替单位泊位作业效率。
+    mix:
+      blocks:
+      - type: text
+        text: 六月，北港和东堤合计 32,768 标箱，占总量的 64.0%。其中，北港比东堤多 4,096 标箱。
+      - type: row
+        ratios:
+        - 1
+        - 1
+        blocks:
+        - type: chart
+          metric: harbor_split
+          rows: rows
+          label: group
+          value: actual
+          chart_type: bar
+          title: 按作业区比较（标箱）
+        - type: chart
+          metric: harbor_mix
+          rows: rows
+          label: group
+          value: actual
+          chart_type: pie
+          title: 按集疏运方式看构成
+      - type: text
+        text: 换一个角度看，公路占 49.0%，对应 25,088 标箱。左右两幅图都完整覆盖六月，合计应分别等于 51,200 标箱。
+    rhythm:
+      blocks:
+      - type: text
+        text: 将六月按七天一段拆开，前四段可以直接比较总量。最后一段只有两天，柱子较短并不意味着需求突然下降。
+      - type: row
+        ratios:
+        - 3
+        - 2
+        blocks:
+        - type: chart
+          metric: harbor_weeks
+          rows: rows
+          label: group
+          value: actual
+          chart_type: bar
+          title: 六月分段吞吐量（标箱）
+        - type: text
+          text: 15 至 21 日共 12,288 标箱。月末两天日均 1,792.0 标箱，全月日均 1,706.7 标箱。按全月日均折算，两天的参考量为 3,413.3 标箱。
+      - type: text
+        text: 复核时还要留意周末、假期和集中活动。按自然日平均只能消除天数差异，不能排除这些因素。
+    targets:
+      blocks:
+      - type: text
+        text: 六月吞吐量计划为 52,074 标箱，实际完成 98.3%。逐项核对时，超额部分不能自动抵消其他作业区的缺口。
+      - type: row
+        ratios:
+        - 1
+        - 1
+        blocks:
+        - type: chart
+          metric: harbor_split
+          rows: rows
+          label: group
+          value: actual
+          chart_type: bar
+          title: 六月实绩（标箱）
+        - type: chart
+          metric: harbor_split
+          rows: rows
+          label: group
+          value: target
+          chart_type: bar
+          title: 六月计划（标箱）
+      - type: text
+        text: 东堤和内河港尚未达到计划，两项合计还差 2,672 标箱。下表的待补按每项单独计算，达到计划即记为零。
+      - type: table
+        metric: harbor_split
+        rows: rows
+        title: 六月作业区核对表（标箱）
+        columns:
+        - key: group
+          label: 作业区
+        - key: actual
+          label: 实际
+          format: float
+        - key: target
+          label: 计划
+          format: float
+        - key: gap
+          label: 待补
+          format: float
+      - type: text
+        text: 下期安排。对北港试行错峰提箱，单列冷藏箱和普通箱的出场等待。若公路出口的夜间空闲仍高，再小范围增加预约名额。

@@ -176,6 +176,35 @@ def _builtin(metric_id: str, profile_name: str | None):
     return _PROFILE_METRICS.get(metric_id) if prefix and metric_id.startswith(prefix) else None
 
 
+def story_matches(cfg: dict, name: str | None) -> bool:
+    if not name or not name.startswith("mock_story_"):
+        return False
+    import json
+    from hashlib import sha256
+    from .story_signatures import SIGNATURES
+
+    data = cfg.get("data") or {}
+    if data.get("es_index") or data.get("dataset_id") or data.get("row_filters") or data.get("engine"):
+        return False
+    items = (cfg.get("metrics") or {}).get("metrics") or []
+    try:
+        payload = json.dumps(items, sort_keys=True)
+    except (TypeError, ValueError):
+        return False
+    return sha256(payload.encode()).hexdigest() == SIGNATURES.get(name)
+
+
+def _story_values(metrics: list[dict]) -> dict:
+    from terminator.analysis.metrics.standalone.target_attainment import Module
+    from terminator.config.schema import MetricDefinition
+
+    result = {}
+    for item in metrics:
+        definition = MetricDefinition(id=item["id"], module=item["module"], params=item)
+        result[definition.id] = {"id": definition.id, **Module().normalize(definition, {}, {})}
+    return result
+
+
 def profile_metrics(cfg: dict[str, Any] | None = None, *, profile_name: str | None = None) -> dict[str, Any]:
     """按 profile 里声明的指标 id 生成 mock。
 
@@ -186,6 +215,8 @@ def profile_metrics(cfg: dict[str, Any] | None = None, *, profile_name: str | No
 
     metrics_cfg = ((cfg or {}).get("metrics") or {}).get("metrics") or []
     items=[item for item in metrics_cfg if isinstance(item,dict) and isinstance(item.get("id"),str) and item["id"]]
+    if story_matches(cfg or {}, profile_name):
+        return _story_values(items)
     synthetic=from_schema(cfg or {},[item for item in items if _builtin(item["id"],profile_name) is None])
     return {item["id"]: _builtin(item["id"],profile_name) or synthetic.get(item["id"])
             or _generic_metric(item["id"],str(item.get("module") or "")) for item in items}

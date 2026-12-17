@@ -1,0 +1,139 @@
+metrics:
+- id: wind_volume
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 2026-01
+    actual: 890
+    target: null
+  - group: 2026-02
+    actual: 940
+    target: null
+  - group: 2026-03
+    actual: 1130
+    target: null
+  - group: 2026-04
+    actual: 1040
+    target: null
+  - group: 2026-05
+    actual: 832
+    target: null
+  - group: 2026-06
+    actual: 905
+    target: null
+- id: wind_quality
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 2026-01
+    actual: 96.1
+    target: null
+  - group: 2026-02
+    actual: 96.8
+    target: null
+  - group: 2026-03
+    actual: 97.5
+    target: null
+  - group: 2026-04
+    actual: 96.0
+    target: null
+  - group: 2026-05
+    actual: 93.8
+    target: null
+  - group: 2026-06
+    actual: 97.2
+    target: null
+- id: wind_cost
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 2026-01
+    actual: 28
+    target: null
+  - group: 2026-02
+    actual: 22
+    target: null
+  - group: 2026-03
+    actual: 17
+    target: null
+  - group: 2026-04
+    actual: 25
+    target: null
+  - group: 2026-05
+    actual: 46
+    target: null
+  - group: 2026-06
+    actual: 19
+    target: null
+- id: wind_split
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 北岬
+    actual: 308
+    target: 283
+  - group: 西岭
+    actual: 272
+    target: 296
+  - group: 潮湾
+    actual: 190
+    target: 184
+  - group: 东港
+    actual: 135
+    target: 159
+- id: wind_mix
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 一号线
+    actual: 425
+    target: null
+  - group: 二号线
+    actual: 299
+    target: null
+  - group: 三号线
+    actual: 181
+    target: null
+- id: wind_weeks
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 1–7 日
+    actual: 181
+    target: null
+  - group: 8–14 日
+    actual: 208
+    target: null
+  - group: 15–21 日
+    actual: 235
+    target: null
+  - group: 22–28 日
+    actual: 217
+    target: null
+  - group: 29–30 日
+    actual: 64
+    target: null

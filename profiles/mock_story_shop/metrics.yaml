@@ -1,0 +1,139 @@
+metrics:
+- id: shop_volume
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 2026-01
+    actual: 128
+    target: null
+  - group: 2026-02
+    actual: 96
+    target: null
+  - group: 2026-03
+    actual: 145
+    target: null
+  - group: 2026-04
+    actual: 171
+    target: null
+  - group: 2026-05
+    actual: 218
+    target: null
+  - group: 2026-06
+    actual: 193
+    target: null
+- id: shop_quality
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 2026-01
+    actual: 21
+    target: null
+  - group: 2026-02
+    actual: 18
+    target: null
+  - group: 2026-03
+    actual: 23
+    target: null
+  - group: 2026-04
+    actual: 26
+    target: null
+  - group: 2026-05
+    actual: 24
+    target: null
+  - group: 2026-06
+    actual: 29
+    target: null
+- id: shop_cost
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 2026-01
+    actual: 342
+    target: null
+  - group: 2026-02
+    actual: 318
+    target: null
+  - group: 2026-03
+    actual: 369
+    target: null
+  - group: 2026-04
+    actual: 388
+    target: null
+  - group: 2026-05
+    actual: 421
+    target: null
+  - group: 2026-06
+    actual: 395
+    target: null
+- id: shop_split
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 徒步装备
+    actual: 71
+    target: 65
+  - group: 露营家具
+    actual: 52
+    target: 57
+  - group: 越野跑鞋
+    actual: 41
+    target: 40
+  - group: 防晒配件
+    actual: 29
+    target: 34
+- id: shop_mix
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 直营门店
+    actual: 96
+    target: null
+  - group: 自营商城
+    actual: 58
+    target: null
+  - group: 经销商
+    actual: 39
+    target: null
+- id: shop_weeks
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 1–7 日
+    actual: 39
+    target: null
+  - group: 8–14 日
+    actual: 42
+    target: null
+  - group: 15–21 日
+    actual: 52
+    target: null
+  - group: 22–28 日
+    actual: 46
+    target: null
+  - group: 29–30 日
+    actual: 14
+    target: null

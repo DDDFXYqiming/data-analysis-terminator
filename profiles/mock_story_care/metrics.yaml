@@ -1,0 +1,139 @@
+metrics:
+- id: care_volume
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 2026-01
+    actual: 8020
+    target: null
+  - group: 2026-02
+    actual: 7340
+    target: null
+  - group: 2026-03
+    actual: 8520
+    target: null
+  - group: 2026-04
+    actual: 9160
+    target: null
+  - group: 2026-05
+    actual: 9820
+    target: null
+  - group: 2026-06
+    actual: 10800
+    target: null
+- id: care_quality
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 2026-01
+    actual: 93
+    target: null
+  - group: 2026-02
+    actual: 92
+    target: null
+  - group: 2026-03
+    actual: 94
+    target: null
+  - group: 2026-04
+    actual: 95
+    target: null
+  - group: 2026-05
+    actual: 97
+    target: null
+  - group: 2026-06
+    actual: 96
+    target: null
+- id: care_cost
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 2026-01
+    actual: 8.1
+    target: null
+  - group: 2026-02
+    actual: 9.2
+    target: null
+  - group: 2026-03
+    actual: 7.4
+    target: null
+  - group: 2026-04
+    actual: 6.5
+    target: null
+  - group: 2026-05
+    actual: 5.1
+    target: null
+  - group: 2026-06
+    actual: 4.8
+    target: null
+- id: care_split
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 梧桐里
+    actual: 4104
+    target: 3776
+  - group: 青石巷
+    actual: 2808
+    target: 3061
+  - group: 河畔苑
+    actual: 2268
+    target: 2200
+  - group: 松涛路
+    actual: 1620
+    target: 1912
+- id: care_mix
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 堂食
+    actual: 5508
+    target: null
+  - group: 送餐上门
+    actual: 3132
+    target: null
+  - group: 自提
+    actual: 2160
+    target: null
+- id: care_weeks
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 1–7 日
+    actual: 2052
+    target: null
+  - group: 8–14 日
+    actual: 2484
+    target: null
+  - group: 15–21 日
+    actual: 2808
+    target: null
+  - group: 22–28 日
+    actual: 2700
+    target: null
+  - group: 29–30 日
+    actual: 756
+    target: null

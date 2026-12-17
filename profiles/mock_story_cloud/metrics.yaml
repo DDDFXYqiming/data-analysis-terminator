@@ -1,0 +1,142 @@
+metrics:
+- id: cloud_volume
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 2026-01
+    actual: 640
+    target: null
+  - group: 2026-02
+    actual: 720
+    target: null
+  - group: 2026-03
+    actual: 810
+    target: null
+  - group: 2026-04
+    actual: 780
+    target: null
+  - group: 2026-05
+    actual: 925
+    target: null
+  - group: 2026-06
+    actual: 1160
+    target: null
+- id: cloud_quality
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 2026-01
+    actual: 99.5
+    target: null
+  - group: 2026-02
+    actual: 99.4
+    target: null
+  - group: 2026-03
+    actual: 99.2
+    target: null
+  - group: 2026-04
+    actual: 99.6
+    target: null
+  - group: 2026-05
+    actual: 99.3
+    target: null
+  - group: 2026-06
+    actual: 98.7
+    target: null
+- id: cloud_cost
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 2026-01
+    actual: 182
+    target: null
+  - group: 2026-02
+    actual: 198
+    target: null
+  - group: 2026-03
+    actual: 226
+    target: null
+  - group: 2026-04
+    actual: 178
+    target: null
+  - group: 2026-05
+    actual: 215
+    target: null
+  - group: 2026-06
+    actual: 307
+    target: null
+- id: cloud_split
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 文档检索
+    actual: 452
+    target: 416
+  - group: 数据同步
+    actual: 290
+    target: 316
+  - group: 图片处理
+    actual: 244
+    target: 237
+  - group: 消息推送
+    actual: 174
+    target: 205
+- id: cloud_mix
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 服务端
+    actual: 371
+    target: null
+  - group: SDK
+    actual: 220
+    target: null
+  - group: 网页端
+    actual: 406
+    target: null
+  - group: 移动端
+    actual: 163
+    target: null
+- id: cloud_weeks
+  module: target_attainment
+  group_field: group
+  actual_field: actual
+  target_field: target
+  direction: lower
+  agg: sum
+  rows:
+  - group: 1–7 日
+    actual: 244
+    target: null
+  - group: 8–14 日
+    actual: 278
+    target: null
+  - group: 15–21 日
+    actual: 290
+    target: null
+  - group: 22–28 日
+    actual: 267
+    target: null
+  - group: 29–30 日
+    actual: 81
+    target: null
