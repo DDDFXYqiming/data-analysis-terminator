@@ -175,13 +175,15 @@ export function useEditorStructure(
   };
 
   const cancelTrialRef = useRef<(() => void) | null>(null);
-  const resetEditor = () => {
+  const resetEditor = (abandon = false) => {
     cancelTrialRef.current?.();
     setLocalStructure({});
     setLocalBlocks({});
     setBlockLoading({});
     setGroupDraft(null);
     draftOps.reset();
+    if (abandon) draftOps.restoreReceipts(draftOps.receipts.map(r =>
+      r.status === "已应用" ? { ...r, status: "已撤销" } : r));
   };
 
   /**
@@ -1309,7 +1311,7 @@ export function useEditorStructure(
   };
 
   // 原始配置保留扩展字段。只提交实际编辑过的配置分段。
-  const handleSave = async (review = false): Promise<boolean> => {
+  const handleSave = async (review = false, expectedRevision?: string): Promise<boolean> => {
     if (!profile || !dirty || loading || refreshing || saving || chatBusy || draftOps.getPending().length) return false;
     const draftId = draftIdRef.current;
     const isCurrent = () => draftIdRef.current === draftId && profile === currentProfile.current;
@@ -1326,6 +1328,7 @@ export function useEditorStructure(
     let savedWith: { operationId?: string; saveRequestId?: string } | undefined;
     try {
       const full = await fetchProfile(profile);
+      if (expectedRevision && expectedRevision !== full.revision) throw new Error("正式版本已变化，重新打开核对");
       if (!isCurrent()) return false;
       const parts = full.parts as Record<string, any>;
       const changes: Record<string, unknown> = {};
@@ -1446,7 +1449,7 @@ export function useEditorStructure(
         savedWith = { operationId };
       } else {
         let saveRequestId = "";
-        await saveProfile(profile, changes, id => { saveRequestId = id || ""; });
+        await saveProfile(profile, changes, id => { saveRequestId = id || ""; }, expectedRevision);
         savedWith = { saveRequestId };
       }
       written = true;
@@ -1752,7 +1755,20 @@ export function useEditorStructure(
     })),
   );
 
-  return { chapters, flatSections, activeSec, blocksOf, currentBlock, dirty, saving, refreshing, trialBusy,
+  const bodyDraft = useMemo(() => dirty ? {
+    blocks: localBlocks, structure: localStructure,
+    receipts: draftOps.receipts.filter(r => r.source === "ai" && r.status === "已应用"),
+  } : undefined, [dirty, localBlocks, localStructure, draftOps.receipts]);
+  const recoverBody = (value: NonNullable<typeof bodyDraft>) => {
+    const originals = previewRef.current?.chapters.flatMap(ch => ch.sections).flatMap(section => section.blocks) ?? [];
+    const blocks = Object.fromEntries(Object.entries(value.blocks).map(([id, items]) => [id, items.map(item => {
+      const source = originals.find(b => b.metric && b.metric === item.metric);
+      return source ? { ...item, data: source.data, sample: source.sample } : item;
+    })]));
+    restore({ ...value, blocks });
+    draftOps.restoreReceipts(value.receipts);
+  };
+  return { bodyDraft, recoverBody, chapters, flatSections, activeSec, blocksOf, currentBlock, dirty, saving, refreshing, trialBusy,
     changeCount: draftOps.changeCount,
     regrouping, groupDraft, setGroupDraft, groupMetric, groupKey, groupDisabled, blockLoading, resetEditor,
     addChapter, addSection, addBlock, renameNode, deleteChapter, deleteSection, deleteBlock, duplicateBlock, updateBlock,

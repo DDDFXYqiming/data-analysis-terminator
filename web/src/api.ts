@@ -152,10 +152,11 @@ export function fetchProfile(profile: string): Promise<Schemas["ProfileDetail"]>
 export function saveProfileFields(
   profile: string,
   fields: Array<{ name: string; type: string; role: string; required: boolean; alias?: string; format?: string }>,
+  expectedRevision?: string,
 ): Promise<Schemas["FieldsSaved"]> {
   return jsonFetch(`/api/profiles/${encodeURIComponent(profile)}/fields`, {
     method: "PUT",
-    body: JSON.stringify({ fields }),
+    body: JSON.stringify({ fields, expectedRevision }),
   });
 }
 
@@ -183,10 +184,11 @@ export function saveProfile(
   profile: string,
   parts: Record<string, unknown>,
   onRequestId?: (requestId: string | null) => void,
+  expectedRevision?: string,
 ): Promise<Schemas["ProfileSaved"]> {
   return jsonFetch(`/api/profiles/${encodeURIComponent(profile)}`, {
     method: "PUT",
-    body: JSON.stringify({ parts }),
+    body: JSON.stringify({ parts, expectedRevision }),
   }, res => onRequestId?.(res.headers.get("X-Request-ID")));
 }
 

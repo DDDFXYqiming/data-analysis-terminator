@@ -36,6 +36,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from terminator import __version__
 from terminator import chat_history as chat_store
 from terminator.analysis.metrics._registry import UNIVERSAL_PARAMS, metric_module
+from terminator.api.editor_recovery import recovery_router
 from terminator.api import mock_data, model_service, modules, operations, preview_cache, profiles_io, trial_context, yaml_io
 from terminator.api import response_types as responses
 from terminator.api.request_log import RequestLogMiddleware, RequestTrace, safe_token
@@ -1300,6 +1301,7 @@ def create_app() -> FastAPI:
     from terminator.api.report_reading import review_router
 
     app.include_router(model_service.router)
+    app.include_router(recovery_router(PROFILES_DIR, REPO_ROOT / "data" / "editor-recovery.sqlite3", _operation_version))
     from terminator.api.batch_delivery import batch_router
     app.include_router(batch_router(PROFILES_DIR, REPO_ROOT / "batch-delivery"))
     app.include_router(review_router(
@@ -2146,6 +2148,8 @@ def create_app() -> FastAPI:
         target = PROFILES_DIR / name
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {name}")
+        if body.get("expectedRevision") is not None and body["expectedRevision"] != _operation_version(target):
+            raise HTTPException(409, "正式版本已变化，重新打开报告核对草稿")
         with _jobs_lock:
             if any(job["profile"] == name and job["status"] in ("queued", "running") for job in _jobs.values()):
                 raise HTTPException(409, "报告正在运行，暂不能更改字段定义")
@@ -2230,6 +2234,8 @@ def create_app() -> FastAPI:
         target = PROFILES_DIR / name
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {name}")
+        if body.get("expectedRevision") is not None and body["expectedRevision"] != _operation_version(target):
+            raise HTTPException(409, "正式版本已变化，重新打开报告核对草稿")
         try:
             validate_binding(body, read_profile(str(target))["data"])
             written = profiles_io.write_profile(target, body)

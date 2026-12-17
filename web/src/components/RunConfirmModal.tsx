@@ -11,6 +11,8 @@ export interface RunConfirmProps {
   checkError: string;
   onRetry: () => void;
   metrics: MetricCheck | null;
+  useSaved: boolean;
+  onUseSaved: (use: boolean) => void;
   changed: string[];
   blockedReason: string;
   /** 正在提交（防重复点击） */
@@ -53,7 +55,7 @@ function timingLabel(stats: SourceCheck): string {
 }
 
 export default function RunConfirmModal({
-  open, profile, detail, source, metrics, changed, blockedReason, submitting, onCancel, onConfirm, checkError, onRetry,
+  open, profile, detail, source, metrics, changed, useSaved, onUseSaved, blockedReason, submitting, onCancel, onConfirm, checkError, onRetry,
   onOpenOutputSettings, onOpenBatch,
 }: RunConfirmProps) {
   const data = useMemo(() => {
@@ -124,7 +126,7 @@ export default function RunConfirmModal({
         <Button key="cancel" onClick={onCancel} disabled={submitting}>取消</Button>,
         <Button key="run" type="primary" loading={submitting} disabled={blocked}
           onClick={() => { if (!blocked) onConfirm(); }}>
-          {changed.length ? "先保存并重新核对" : "确认运行"}
+          {useSaved ? "使用已保存版本生成" : changed.length ? "先保存并重新核对" : "确认运行"}
         </Button>,
       ]}
     >
@@ -151,7 +153,9 @@ export default function RunConfirmModal({
           {stats && !!stats.llmMetrics.length && <><dt>模型调用</dt>
             <dd>涉及 {stats.llmMetrics.length} 个指标{stats.llmModel ? ` · ${stats.llmModel}` : ""}</dd></>}
         </dl>
-        {!!changed.length && <Alert type="warning" showIcon
+        {!!changed.length && <label className="draft-run"><input type="checkbox" checked={useSaved}
+          onChange={event => onUseSaved(event.target.checked)} /> 使用已保存版本生成，保留当前草稿</label>}
+        {!!changed.length && !useSaved && <Alert type="warning" showIcon
           title={`将先保存${changed.join("、")}`}
           description="全部保存成功后再核对实际配置，确认后才生成报告。中途失败时保留已保存的部分，其他改动可继续编辑。" />}
         {loaded && !outputs.length && <div className="run-confirm-unknown">
