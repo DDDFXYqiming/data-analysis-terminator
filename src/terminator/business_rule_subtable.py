@@ -11,8 +11,8 @@ from typing import Callable
 from terminator.analysis.portable.definition import TEXT
 from terminator.analysis.portable.query import Predicate, Query
 from terminator.business_rules import (
-    Contract, RuleError, RuleStore, SampleBlock, SampleTarget, disposition, exact_ranking_inputs,
-    fingerprint, ranking_contract, rule_directory,
+    Contract, OPERATING_UNIT_REQUIRED, OperatingDayBasis, RuleError, RuleStore, SampleBlock, SampleTarget, disposition, exact_ranking_inputs,
+    fingerprint, live_operating_day_basis, ranking_contract, rule_directory,
 )
 
 
@@ -51,13 +51,13 @@ def stable_shop_fields(directory: Path, profile: str) -> set[str]:
         return set()
 
 
-def sample_signature(target,query):
-    return fingerprint({"purpose":"sample","target":target.model_dump(),"ranking":ranking_contract(target.ranking,query)})
+def sample_signature(target,query,units):
+    return fingerprint({"purpose":"sample","target":target.model_dump(),"ranking":ranking_contract(target.ranking,query,units)})
 
 
 def picked_sample(
     target: SampleBlock, actual: SampleBlock, *, trustworthy_shop_keys: set[str],
-    contract: Contract, query: Query, execute: Callable[[Query,str],dict], threshold: int,
+    contract: Contract, query: Query, execute: Callable[[Query,str],dict], threshold: int, units: OperatingDayBasis,
 ) -> dict | None:
     """Both queries start from the already authorized report scope.
 
@@ -73,7 +73,7 @@ def picked_sample(
     if (dimension is None or dimension.field!=actual.shop_key_field or dimension.field not in trustworthy_shop_keys
         or query.types.get(dimension.field) not in TEXT or dimension.grain):
         raise RuleError("缺已登记的稳定门店键，不能按店名推断要排除的订单")
-    scope,grouped,total=exact_ranking_inputs(contract,query,execute)
+    scope,grouped,total=exact_ranking_inputs(contract,query,execute,units=units)
     observed=disposition(contract,grouped,total,threshold)
     keep=tuple(entry["row"][contract.shop] for entry in observed["rows"] if entry["status"]!="new")
     unverified=tuple(entry["row"][contract.shop] for entry in observed["rows"] if entry["status"]=="missing")
@@ -87,7 +87,7 @@ def picked_sample(
         subset,actual_total=grouped,total
     else:
         narrowed=replace(query,where=(*query.where,Predicate(dimension.field,"in",keep)))
-        _,subset,actual_total=exact_ranking_inputs(contract,narrowed,execute)
+        _,subset,actual_total=exact_ranking_inputs(contract,narrowed,execute,units=units)
         if actual_total>total:
             raise RuleError("子表的实际有效订单大于原授权范围，未使用该规则")
     # The renderer receives a single explicit block override; this value does
@@ -111,6 +111,7 @@ def report_subtables(source, profile, context, metrics, result, rules, month):
     if not sample_rules or not local(context["data_profile"]):
         return result
     allowed=stable_shop_fields(rule_directory(source),source.name)
+    units=live_operating_day_basis(source)
     bindings=registered_blocks(profile)
     output=dict(result)
     log=get_logger(__name__)
@@ -132,7 +133,7 @@ def report_subtables(source, profile, context, metrics, result, rules, month):
             if not active:
                 continue
             try:
-                compatible=[s for s in active if s.contract==sample_signature(s.target,query)
+                compatible=[s for s in active if s.contract==sample_signature(s.target,query,units)
                             and s.target.block.shop_key_field in allowed]
                 if len(compatible)!=1:
                     raise RuleError("子表原口径或已核门店身份变化")
@@ -143,13 +144,13 @@ def report_subtables(source, profile, context, metrics, result, rules, month):
                 with closing(dataset.connect(snapshot.path)) as conn:
                     row=picked_sample(state.target.block,state.target.block,trustworthy_shop_keys=allowed,
                                       contract=state.target.ranking,query=query,
-                                      execute=lambda q,m:execute(q,m,snapshot,connection=conn),threshold=state.threshold)
+                                      execute=lambda q,m:execute(q,m,snapshot,connection=conn),threshold=state.threshold,units=units)
                 view[block_id]={k:v for k,v in row.items() if k!="unverified_shop_keys"}
                 view[block_id].update(unverified=len(row["unverified_shop_keys"]),rule_version=state.version,period=month)
                 log.info("business subtable profile=%s metric=%s version=%d dataset=%s period=%s orders=%d whole=%d",
                          source.name,mid,state.version,snapshot.version,month,row["subtable_orders"],row["total_orders"])
-            except (ValueError,RuntimeError):
-                view[block_id]={"metric":mid,"review":"子表范围或门店依据已变化，未排除任何订单"}
+            except (ValueError,RuntimeError) as exc:
+                view[block_id]={"metric":mid,"review":OPERATING_UNIT_REQUIRED if str(exc)==OPERATING_UNIT_REQUIRED else "子表范围或门店依据已变化，未排除任何订单"}
         if view:
             output[mid]={**data,"businessSubtables":view}
     return output

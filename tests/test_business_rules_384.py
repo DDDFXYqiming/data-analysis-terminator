@@ -24,7 +24,7 @@ def profile(root,name,month="202606",missing=False,declare=False,batch=False):
     fields={**SCHEMA,**({"month":"integer"} if declare else {}),**({"region":"keyword"} if batch else {})}
     d=dict(engine="duckdb",adapter="field_pool",field_types=fields,dataset_id=dataset.new_id(),
            required_fields=["store","order","days","day","status"], date_field="day",
-           timezone="UTC",row_filters=[dict(field="status",op="ne",value="取消")])
+           timezone="UTC",business_rule_operating_units={"days":"days"},row_filters=[dict(field="status",op="ne",value="取消")])
     if declare:
         d.update(target_month=int(month),month_field="month")
     if batch:
@@ -266,7 +266,7 @@ def test_exception_uses_real_same_order_scope_and_never_marks_done(tmp_path):
     from terminator.analysis.portable.definition import AnalysisSpec
     from terminator.analysis.portable.duckdb import execute
     from terminator.analysis.portable.query import bind
-    from terminator.business_rules import Contract, exact_ranking_inputs
+    from terminator.business_rules import Contract, exact_ranking_inputs, operating_day_basis
     from terminator.business_rule_review import ExceptionCriterion, store_exception_checks
     def check(name,missing):
         p,data,_=profile(tmp_path,name,missing=missing)
@@ -274,7 +274,7 @@ def test_exception_uses_real_same_order_scope_and_never_marks_done(tmp_path):
         contract=Contract(**CONTRACT)
         query=bind(AnalysisSpec.model_validate({k:v for k,v in METRIC.items() if k not in {"id","module"}}),{"data_profile":data})
         with closing(dataset.connect(snap.path)) as conn:
-            _,grouped,total=exact_ranking_inputs(contract,query,lambda q,m:execute(q,m,snap,connection=conn))
+            _,grouped,total=exact_ranking_inputs(contract,query,lambda q,m:execute(q,m,snap,connection=conn),units=operating_day_basis(p,data))
         opts=dict(rule_version=3,month="2026-06",location="门店正式榜单")
         spec=ExceptionCriterion(days_below=30,orders_above=2000)
         result=store_exception_checks(spec,contract,grouped,total,**opts)
@@ -323,9 +323,9 @@ def test_confirmed_exception_adds_one_unresolved_delivery_item_without_changing_
     assert confirm.is_success,confirm.text
     snapshot=dataset.current(path,data)
     parts=read_profile(str(path))
-    items=exception_checks_for_report(parts,snapshot,"2026-06",observed_rules(path))
+    items=exception_checks_for_report(parts,snapshot,"2026-06",observed_rules(path),profile=path)
     assert len(items)==1 and items[0].id==view["alerts"][0]["id"] and items[0].kind=="suggested"
-    assert items==exception_checks_for_report(parts,snapshot,"2026-06",observed_rules(path))
+    assert items==exception_checks_for_report(parts,snapshot,"2026-06",observed_rules(path),profile=path)
 
 
 def test_terminology_confirmed_versions_only_apply_to_fresh_validation(tmp_path):
@@ -365,3 +365,102 @@ def test_terminology_confirmed_versions_only_apply_to_fresh_validation(tmp_path)
     assert http.post(url+"/confirm",json={**target,"token":paused.json()["token"]}).is_success
     disabled=RuleExecutionScope(p,"2026-06",tuple(observed_rules(p)))
     assert generate_narratives(ReportData(),str(p),SimulatedModel(),business_scope=disabled)["monthly"].startswith("本期客诉率 2.31%")
+
+
+def test_hours_and_undeclared_units_cannot_act_and_revocation_covers_deliveries(tmp_path):
+    from terminator.agent_core import TerminatorAgent
+    from terminator.api.batch_delivery import batch_router
+    from terminator.business_rule_review import exception_checks_for_report
+    from terminator.business_rules import OPERATING_UNIT_REQUIRED, observed_rules, rule_revision
+    from terminator.config.profile import read_profile
+
+    target,settings,load=profile(tmp_path,"unit_case",declare=True,batch=True)
+    source=target/"data.json"
+    cfg=target/"metrics.json"
+    svc=FastAPI()
+    svc.include_router(business_rule_routes(tmp_path/"profiles",tmp_path/"data"))
+    svc.include_router(batch_router(tmp_path/"profiles",tmp_path/"file-output"))
+    http=TestClient(svc)
+    route="/api/business-rules/unit_case"
+    batch="/api/batch-reports/unit_case"
+    picks={"roles":["regional"],"scope":["west"]}
+    def issue(purpose="ranking"):
+        decision={"scope":"profile","threshold":30,"targets":["unit_case"]}
+        if purpose=="exception":
+            decision["orders_above"]=2000
+        return http.post(route+"/preview",json={"contract":CONTRACT,"purpose":purpose,
+                    "mutation":{"action":"apply","decision":decision}})
+    def confirm(receipt,purpose="ranking"):
+        assert receipt.is_success,receipt.text
+        return http.post(route+"/confirm",json={"contract":CONTRACT,"purpose":purpose,"token":receipt.json()["token"]})
+    assert confirm(issue()).is_success
+    assert confirm(issue("exception"),"exception").is_success
+    before=http.post(batch+"/review",json=picks)
+    assert before.is_success and before.json()["token"],before.text
+    exact_before=rule_revision(target)
+    pending=issue()
+    assert pending.is_success
+    # Prime the actual agent profile cache; direct policy changes still take effect.
+    assert TerminatorAgent().analyze(profile_path=str(target),skip_llm=True).metric_results["shops"]["businessRanking"]["threshold"]==30
+    # Explicit retraction invalidates old rendered decisions and all held previews.
+    source.write_text(json.dumps({**settings,"business_rule_operating_units":{}}))
+    assert rule_revision(target)!=exact_before
+    assert confirm(pending).status_code==409
+    assert http.post(batch+"/confirm",json={"token":before.json()["token"]}).status_code==409
+    result=TerminatorAgent().analyze(profile_path=str(target),skip_llm=True).metric_results["shops"]
+    assert result["businessRanking"]=={"review":OPERATING_UNIT_REQUIRED}
+    assert next(x["orders"] for x in result["items"] if x["store"]=="海岸")==2260
+    actual=exception_checks_for_report(read_profile(str(target)),dataset.current(target,settings),"2026-06",observed_rules(target),profile=target)
+    assert len(actual)==1 and actual[0].detail==OPERATING_UNIT_REQUIRED
+    blocked=http.post(batch+"/review",json=picks).json()
+    assert not blocked.get("token") and OPERATING_UNIT_REQUIRED in json.dumps(blocked,ensure_ascii=False)
+
+    # Distinct, plausibly sized real integers explicitly recorded as hours do not become days.
+    fields={k:v for k,v in settings["field_types"].items() if k!="days"}
+    fields["operating_hours"]="integer"
+    settings.update(field_types=fields,required_fields=["operating_hours" if x=="days" else x for x in settings["required_fields"]])
+    metrics=json.loads(cfg.read_text())
+    for item in metrics["metrics"][0]["measures"]:
+        if item["field"]=="days":
+            item["field"]="operating_hours"
+    cfg.write_text(json.dumps(metrics))
+    size,original=load()
+    rows=[{**{k:v for k,v in row.items() if k!="days"},"operating_hours":row["days"]} for row in original]
+    dataset.publish_rows(target,settings,fields,lambda:(size,iter(rows)),replace=True,expected=1)
+    for declared in (None,{"operating_hours":"hours"}):
+        config={**settings,"business_rule_operating_units":declared}
+        if declared is None:
+            del config["business_rule_operating_units"]
+        source.write_text(json.dumps(config))
+        result=http.get(route+"/targets").json()
+        assert not result["targets"] and result["reason"]==OPERATING_UNIT_REQUIRED
+        assert issue().status_code==422
+        assert issue("exception").status_code==422
+
+
+def test_only_an_audited_legacy_archive_can_supply_implicit_day_semantics(tmp_path):
+    from hashlib import sha256
+    from sqlite3 import connect
+    from terminator.business_rules import operating_day_basis
+
+    draft="b"*32
+    name="history_"+sha256(draft.encode()).hexdigest()[:16]
+    target=tmp_path/"profiles"/name
+    target.mkdir(parents=True)
+    home=tmp_path/"data"/"report_reviews"
+    home.mkdir(parents=True)
+    data={"history_origin":draft,"field_aliases":{"原表天数":"operating_days"}}
+    assert not operating_day_basis(target,data).accepts("history_store_ranking","operating_days")
+    with connect(home/"reviews.sqlite3") as db:
+        db.execute("CREATE TABLE review_handoffs (draft,profile)")
+        db.execute("CREATE TABLE archive_reviews (draft)")
+        db.execute("CREATE TABLE review_store_trials (draft,payload)")
+        db.execute("INSERT INTO review_handoffs VALUES (?,?)",(draft,name))
+        db.execute("INSERT INTO archive_reviews VALUES (?)",(draft,))
+        review={"config":{"mapping":{"days":"原表天数"}},"adopted":"computed"}
+        db.execute("INSERT INTO review_store_trials VALUES (?,?)",(draft,json.dumps(review)))
+    days=operating_day_basis(target,data)
+    assert days.accepts("history_store_ranking","operating_days")
+    assert not days.accepts("different_metric","operating_days")
+    assert not operating_day_basis(target,{**data,"field_aliases":{"原表天数":"hours"}}).accepts("history_store_ranking","operating_days")
+    assert not operating_day_basis(target,{**data,"business_rule_operating_units":{}}).accepts("history_store_ranking","operating_days")

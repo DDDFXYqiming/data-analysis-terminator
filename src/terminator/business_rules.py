@@ -142,7 +142,59 @@ def period_of(data, start=None, end=None) -> str:
     return month if not declared or month == declared else ""
 
 
-def ranking_contract(contract: Contract, query: Query) -> str:
+@dataclass(frozen=True)
+class OperatingDayBasis:
+    declared: frozenset[str] | None
+    reviewed_archive: bool=False
+
+    def accepts(self,metric,field):
+        if self.declared is not None:
+            return field in self.declared
+        return self.reviewed_archive and metric=="history_store_ranking" and field=="operating_days"
+
+
+def operating_day_basis(profile: Path, data: dict) -> OperatingDayBasis:
+    """Explicit unit declaration, or the audited legacy handoff's confirmed mapping."""
+    key="business_rule_operating_units"
+    if key in data:
+        units=data[key]
+        return OperatingDayBasis(frozenset(k for k,v in units.items() if v=="days") if isinstance(units,dict) else frozenset())
+    origin=data.get("history_origin")
+    if (not isinstance(origin,str) or not re.fullmatch(r"[a-f0-9]{32}",origin)
+        or profile.name!="history_"+hashlib.sha256(origin.encode()).hexdigest()[:16]):
+        return OperatingDayBasis(None)
+    ledger=rule_directory(profile)/"report_reviews"/"reviews.sqlite3"
+    if not ledger.is_file() or ledger.is_symlink():
+        return OperatingDayBasis(None)
+    try:
+        with closing(sqlite3.connect(ledger.absolute().as_uri()+"?mode=ro",uri=True,timeout=0.6)) as db:
+            row=db.execute("""SELECT s.payload FROM review_handoffs h
+              JOIN archive_reviews a ON a.draft=h.draft JOIN review_store_trials s ON s.draft=h.draft
+              WHERE h.profile=? AND h.draft=?""",(profile.name,origin)).fetchone()
+        recorded=json.loads(row[0]) if row else {}
+        mapped=(((recorded.get("config") or {}).get("mapping") or {}).get("days"))
+        verified=(recorded.get("adopted")=="computed" and isinstance(mapped,str) and bool(mapped)
+                  and (data.get("field_aliases") or {}).get(mapped)=="operating_days")
+    except (OSError,ValueError,TypeError,AttributeError,sqlite3.Error):
+        verified=False
+    return OperatingDayBasis(None,verified)
+
+
+def live_operating_day_basis(profile: Path) -> OperatingDayBasis:
+    from terminator.config.profile import ProfileError, read_profile
+
+    # Units are an explicit assertion by the source plan/operator. Don't keep a
+    # revoked declaration alive in the renderer's frozen/cached plan config.
+    try:
+        return operating_day_basis(profile,read_profile(str(profile))["data"])
+    except (ProfileError,OSError,ValueError,KeyError,TypeError):
+        return OperatingDayBasis(frozenset())
+
+
+OPERATING_UNIT_REQUIRED="营业字段必须明确核准为天；小时或未声明单位的数字不能使用天数门槛"
+
+
+def ranking_contract(contract: Contract, query: Query, units: OperatingDayBasis) -> str:
     spec = query.spec
     d = next((d for d in spec.dimensions if d.key == contract.shop), None)
     by_key = {m.key: m for m in spec.measures}
@@ -154,6 +206,8 @@ def ranking_contract(contract: Contract, query: Query) -> str:
     if (not low or not high or low.op != "min" or high.op != "max" or low.field != high.field
             or low.where or high.where or query.types.get(low.field) != "integer"):
         raise RuleError("缺少同一整数营业天数字段的真实上下限；不能拿小时或展示值代替")
+    if not units.accepts(contract.metric,low.field):
+        raise RuleError(OPERATING_UNIT_REQUIRED)
     if spec.sort and (spec.sort[0].key, spec.sort[0].order) != (orders.key, "desc"):
         raise RuleError("仅可给按有效订单降序的正式榜单使用")
     return fingerprint({"target":contract.model_dump(),"store":d.field,"days":low.field,
@@ -161,14 +215,14 @@ def ranking_contract(contract: Contract, query: Query) -> str:
                         "filters":[x.model_dump() for x in spec.filters],"time_field":spec.period.field if spec.period else None})
 
 
-def scoped_signature(contract: Contract, query: Query, purpose: str) -> str:
-    ranking=ranking_contract(contract,query)
+def scoped_signature(contract: Contract, query: Query, purpose: str, units: OperatingDayBasis) -> str:
+    ranking=ranking_contract(contract,query,units)
     return ranking if purpose=="ranking" else fingerprint({"metric_contract":ranking,"purpose":purpose})
 
 
-def exact_ranking_inputs(contract: Contract, query: Query, execute) -> tuple[str, dict, int]:
+def exact_ranking_inputs(contract: Contract, query: Query, execute, *, units: OperatingDayBasis) -> tuple[str, dict, int]:
     """Use the same scoped distinct order calculation, not the sum of store subtotals."""
-    stamp = ranking_contract(contract, query)
+    stamp = ranking_contract(contract, query, units)
     days = next(m.field for m in query.spec.measures if m.key == contract.min_days)
     extra = [Measure(key="rule_present_days",op="present",field=days),Measure(key="rule_all_rows",op="count")]
     if {m.key for m in extra}.intersection(m.key for m in query.spec.measures) or len(query.spec.measures) > 22:
@@ -381,11 +435,29 @@ def observed_rules(profile: Path) -> list[RuleState]:
 
 
 def rule_policy_basis(profile: Path, rules) -> str:
+    pieces=[]
     if any(s.purpose=="sample" for s in rules):
         from terminator.business_rule_subtable import stable_shop_fields
 
-        return fingerprint(sorted(stable_shop_fields(rule_directory(profile),profile.name)))
-    return ""
+        pieces.append(fingerprint(sorted(stable_shop_fields(rule_directory(profile),profile.name))))
+    numeric=[s.target.ranking if isinstance(s.target,SampleTarget) else s.target
+             for s in rules if s.purpose in {"ranking","exception","sample"}]
+    if numeric:
+        from terminator.config.profile import ProfileError, read_profile
+
+        try:
+            cfg=read_profile(str(profile))
+            units=operating_day_basis(profile,cfg["data"])
+            metrics={m.get("id"):{x.get("key"):x.get("field") for x in m.get("measures",[])}
+                     for m in cfg["metrics"]["metrics"]}
+            unchecked={c.metric for c in numeric if not units.accepts(c.metric,metrics.get(c.metric,{}).get(c.min_days))}
+        except (ProfileError,OSError,ValueError,KeyError,TypeError):
+            unchecked={c.metric for c in numeric}
+        if unchecked:
+            # Invalidate only old results that may have used unproven units.
+            # Existing checked archives for still-attested fields keep their exact basis.
+            pieces.append("unit-not-attested-v1:"+fingerprint(sorted(unchecked)))
+    return ":".join(pieces)
 
 
 def rule_state_revision(profile: Path, rules) -> str:
@@ -398,15 +470,17 @@ def rule_revision(profile: Path, purpose: str = "") -> str:
     return rule_state_revision(profile,[s for s in observed_rules(profile) if not purpose or s.purpose==purpose])
 
 
-def ranking_overlay(query: Query, metric: str, period: str, rules: list[RuleState], execute) -> dict | None:
+def ranking_overlay(query: Query, metric: str, period: str, rules: list[RuleState], execute, *, units: OperatingDayBasis) -> dict | None:
     related=[s for s in rules if s.purpose=="ranking" and s.target.metric==metric]
     if not related:
         return None
     matching=[]
+    invalid_unit=False
     for contract in {s.target for s in related}:
         try:
-            signature=ranking_contract(contract,query)
-        except RuleError:
+            signature=ranking_contract(contract,query,units)
+        except RuleError as exc:
+            invalid_unit|=str(exc)==OPERATING_UNIT_REQUIRED
             continue
         active=RuleStore.active([s for s in related if s.contract==signature],period)
         if active:
@@ -414,12 +488,12 @@ def ranking_overlay(query: Query, metric: str, period: str, rules: list[RuleStat
     if not matching:
         if any(RuleStore.active([s for s in related if s.contract==sig],period)
                for sig in {s.contract for s in related}):
-            raise RuleError("已确认规则所需的字段或口径发生变化")
+            raise RuleError(OPERATING_UNIT_REQUIRED if invalid_unit else "已确认规则所需的字段或口径发生变化")
         return None
     if len(matching)!=1:
         raise RuleError("当前榜单的业务规则相互冲突，请先人工核对")
     state=matching[0]
-    _,grouped,total=exact_ranking_inputs(state.target,query,execute)
+    _,grouped,total=exact_ranking_inputs(state.target,query,execute,units=units)
     return {**disposition(state.target,grouped,total,state.threshold),"rule_version":state.version,"period":period}
 
 
@@ -436,6 +510,7 @@ def report_rankings(profile: Path, context: dict, metrics: list[dict], result: d
         return result
     if not rules:
         return result
+    units=live_operating_day_basis(profile)
     month=confirmed_month if confirmed_month is not None else period_of(context["data_profile"],context.get("start_date"),context.get("end_date"))
     log=get_logger(__name__)
     output=dict(result)
@@ -453,7 +528,7 @@ def report_rankings(profile: Path, context: dict, metrics: list[dict], result: d
             if output[mid].get("version")!=snapshot.version or output[mid].get("datasetId")!=snapshot.dataset:
                 raise RuleConflict("真实结果的数据版已变化，请重新运行")
             with closing(dataset.connect(snapshot.path)) as conn:
-                result_view=ranking_overlay(query,mid,month,related,lambda q,m:execute(q,m,snapshot,connection=conn))
+                result_view=ranking_overlay(query,mid,month,related,lambda q,m:execute(q,m,snapshot,connection=conn),units=units)
             if result_view:
                 output[mid]={**output[mid],"businessRanking":result_view}
                 log.info("business ranking profile=%s metric=%s version=%d dataset=%s period=%s orders=%d",
@@ -471,7 +546,7 @@ def ranking_table(result: dict, block: dict):
         or block.get("detail_fields") or result.get("pivotSeries")):
         return None
     if "review" in rank:
-        return {"review":"门店排行规则需要人工核对，未将旧排名显示为已应用"}
+        return {"review":OPERATING_UNIT_REQUIRED if rank["review"]==OPERATING_UNIT_REQUIRED else "门店排行规则需要人工核对，未将旧排名显示为已应用"}
     columns=block.get("columns") or []
     keys={c["key"] for c in columns if isinstance(c,dict) and c.get("key") and not c.get("header_hidden")}
     if keys and not {rank["store_key"],rank["orders_key"]}<=keys:

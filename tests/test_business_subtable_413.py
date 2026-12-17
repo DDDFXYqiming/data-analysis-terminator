@@ -7,7 +7,7 @@ from terminator.analysis.portable.definition import AnalysisSpec
 from terminator.analysis.portable.duckdb import execute
 from terminator.analysis.portable.query import bind
 from terminator.business_rule_subtable import SampleBlock, picked_sample
-from terminator.business_rules import Contract, RuleError
+from terminator.business_rules import Contract, RuleError, operating_day_basis
 from terminator.data import dataset
 
 pytest.importorskip("duckdb")
@@ -26,7 +26,7 @@ def evaluate(tmp_path,missing=False):
                 calls.append(q.where)
                 return execute(q,m,snap,connection=conn)
             return picked_sample(target,other or target,trustworthy_shop_keys={"store"} if trust is None else trust,
-                                 contract=contract,query=query,execute=scoped,threshold=days)
+                                 contract=contract,query=query,execute=scoped,threshold=days,units=operating_day_basis(p,data))
     return target,query,calls,for_table
 
 

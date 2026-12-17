@@ -34,7 +34,7 @@ from terminator.api.batch_reference import (MIN_ROWS, approved_options, compare_
                                             reference_catalog, safe_rows)
 from terminator.api.batch_summary import (MAX_FACTS, MAX_SUMMARIES, SUMMARY_KIND, SummaryBlocked,
                                           render_summary, selected_facts, service, summary_allowed)
-from terminator.business_rules import observed_rules, period_of, ranking_overlay, ranking_table, rule_revision
+from terminator.business_rules import observed_rules, operating_day_basis, period_of, ranking_overlay, ranking_table, rule_revision, rule_state_revision
 from terminator.config.profile import read_profile
 from terminator.data import dataset
 from terminator.data.source import local
@@ -279,6 +279,7 @@ def _coverage(snapshot,ctx,plan):
 
 
 def build(cfg, plan, snapshot, picks, start=None,end=None,*,rules=()):
+    units=operating_day_basis(cfg["_dir"],cfg["data"]) if rules else None
     role_ids=list(dict.fromkeys(picks.roles)); scope=set(picks.scope)
     opts=set(picks.summary_roles)
     if not opts<=set(role_ids):
@@ -352,7 +353,7 @@ def build(cfg, plan, snapshot, picks, start=None,end=None,*,rules=()):
                             if rules and b.get("type","table")=="table" and not b.get("detail",False):
                                 if b["metric"] not in rule_views:
                                     rule_views[b["metric"]]=ranking_overlay(bound,b["metric"],confirmed_period,rules,
-                                                                             lambda q,m:execute(q,m,locked))
+                                                                             lambda q,m:execute(q,m,locked),units=units)
                                 if overlay:=rule_views[b["metric"]]:
                                     presentation=ranking_table({**value,"businessRanking":overlay},{"rows":"items"})
                             if not value["complete"]:
@@ -647,7 +648,7 @@ def batch_router(profiles: Path, output: Path, *, archive_check=None):
             publication=archive_check(target,cfg)
             active=dataset.current(target,cfg["data"])
             rules=[s for s in observed_rules(target) if s.purpose=="ranking"]
-            rule_stamp=",".join(str(s.version) for s in rules)
+            rule_stamp=rule_state_revision(target,rules)
             entries=build(cfg,defined,active,picks,rules=rules)
             if rule_revision(target,"ranking")!=rule_stamp:
                 raise HTTPException(409,"核对过程中业务规则已变化，请重新核对")

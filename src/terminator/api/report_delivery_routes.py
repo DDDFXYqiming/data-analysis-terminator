@@ -182,7 +182,7 @@ def delivery_router(directory, connect, context, evidence_history, *, batch_gate
             subject=measured_subject(parts,snapshot,month,prior,comparable,facts)
             checks=review_items(parts,subject)
             business_rules=observed_rules(target)
-            checks.extend(exception_checks_for_report(parts,snapshot,month,business_rules))
+            checks.extend(exception_checks_for_report(parts,snapshot,month,business_rules,profile=target))
             checks.extend(ungenerated_terminology_checks(business_rules,month))
         except (OSError,TypeError,ValueError,RuntimeError) as exc:
             raise HTTPException(422,f'真实来源未完成检查：{exc}') from exc
