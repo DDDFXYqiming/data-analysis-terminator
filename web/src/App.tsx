@@ -111,6 +111,11 @@ import { previewStatus } from "./previewStatus";
 import { ReadingTools } from "./components/ReadingTools";
 import { FullscreenExitOutlined, FullscreenOutlined, LoadingOutlined } from "@ant-design/icons";
 
+import { NumberDisplayContext } from "./numberDisplayContext";
+import type { DisplayPolicy } from "./numberDisplay";
+import { collectMetricUses } from "./metricEdit";
+import type { Section } from "./types";
+
 const RECEIPT_CONTEXT_MAX = 30;
 const cleanDraft = { dirty: false, saving: false };
 const tabNames = { body: "正文", ledgers: "台账", fields: "数据结构" };
@@ -269,7 +274,7 @@ function App() {
   const { planReview, setPlanReview, unavailable } = usePlanReview(profile);
   const [metricModule, setMetricModule] = useState<string | null>(null);
   const [batchProfile,setBatchProfile]=useState("");
-  const [cleaningMetric, setCleaningMetric] = useState<string | null>(null);
+  const [editingMetric, setEditingMetric] = useState<string | null>(null);
   const { modules, status: moduleStatus, retry: retryModules } = useModuleCatalog(
     !home && (view === "catalog" || layout.right === "picker" || layout.chatOpen ||
       Boolean(planReview?.open) || metricModule !== null),
@@ -739,7 +744,18 @@ function App() {
     dispatch({ type: "chat", placement: floatingChatOpen ? "docked" : "floating" });
   });
 
-  const openCreator = (name = "") => {setCleaningMetric(null);setMetricModule(name)};
+  const openCreator = (name = "") => {setEditingMetric(null);setMetricModule(name)};
+  const canEditMetric = (id: string) => typeof metricDefs[id]?.module === "string" &&
+    !editingBusy && !running && !refreshing && !trialBusy && !lockedDraft && !chatBusy;
+  const openMetricEditor = (id: string) => {
+    if (!canEditMetric(id)) return;
+    setEditingMetric(id);
+    setMetricModule(String(metricDefs[id].module));
+  };
+  const applyDisplayPolicy = (policy?: DisplayPolicy) => {
+    setPreview(current => current?.profile === profile ? {...current,numberDisplay:policy} : current);
+    void recovery.refreshBase().catch(() => {});
+  };
   const refreshCreatedMetric = async (_id: string, revision: MetricRevisionReceipt | null) => {
     try {
       const full = await fetchProfile(profile);
@@ -747,19 +763,37 @@ function App() {
       applyProfileMetrics(full);
       if (!revision || !recovery.advanceMetricRevision(revision, full.revision)) {
         message.warning("指标已保存，但画布版本未同步。请重新打开方案并核对草稿后再编辑。");
+      } else if (editingMetric && metricModule !== "source_cleaning") {
+        const real = previewMode === "real";
+        invalidateRealPreview();
+        if (!(await handleRefreshPreview(real))) message.info("参数已保存，刷新真实数据后可核对所有引用");
       }
     } catch {
       if (source.currentProfile.current === profile) message.warning("指标已保存，列表刷新失败，请重新打开方案。");
     } finally {
       if (source.currentProfile.current === profile) {
         setMetricModule(null);
-        setCleaningMetric(null);
+        setEditingMetric(null);
       }
     }
   };
   const catalogSections = useMemo(() => flatSections.map(({ section }) => ({
     ...section, blocks: blocksOf(section),
   })), [flatSections, blocksOf]);
+
+  const locateMetricUse = (section: Section, index: number) => {
+    setView("editor");
+    setEditorTab("body");
+    setOverviewSelection(undefined);
+    if (index < 0) dispatch({type:"section", id:section.id});
+    else selectBlock(section.id, index);
+    requestAnimationFrame(() => {
+      if (index < 0) scrollRef.current?.scrollTo({top:0});
+      else if (section.blocks[index]) scrollRef.current?.querySelector<HTMLElement>(`[data-sort-id="${blockId(section.blocks[index])}"]`)
+        ?.scrollIntoView({block:"nearest", behavior:reducedMotion() ? "instant" : "smooth"});
+    });
+  };
+  const metricImpact = editingMetric ? collectMetricUses(editingMetric,metricDefs,catalogSections) : undefined;
 
   const hasContent = catalogSections.some(sec => sec.blocks.length > 0);
   useEffect(() => {
@@ -1339,6 +1373,7 @@ function App() {
   };
 
   return (
+    <NumberDisplayContext.Provider value={preview?.numberDisplay ?? undefined}>
     <div className="app-shell" data-mode={manual ? "edit" : "read"} inert={regrouping}>
       {home && (
         <ReportsHome memory={shelf} profiles={profiles} current={profile} status={source.listStatus}
@@ -1621,18 +1656,7 @@ function App() {
           <Catalog initialModule={catalogTarget} local={!!source.dataset} onQuote={quoteCatalog} modules={modules} profile={profile} definitions={metricDefs}
             status={moduleStatus} onRetry={retryModules} fields={fields}
             title={profileTitle} sections={catalogSections} onCreate={openCreator}
-            onLocate={(section, index) => {
-              setView("editor");
-              setEditorTab("body");
-              setOverviewSelection(undefined);
-              if (index < 0) dispatch({type:"section", id:section.id});
-              else selectBlock(section.id, index);
-              requestAnimationFrame(() => {
-                if (index < 0) scrollRef.current?.scrollTo({top:0});
-                else scrollRef.current?.querySelector<HTMLElement>(`[data-sort-id="${blockId(section.blocks[index])}"]`)
-                  ?.scrollIntoView({block:"nearest", behavior:reducedMotion() ? "instant" : "smooth"});
-              });
-            }} />
+            onEditMetric={openMetricEditor} onLocate={locateMetricUse} />
         )}
         <div style={{ display: view === "editor" ? "contents" : "none" }}>
         <Outline key={profile} manual={manual} ledgerPending={!!ledgerProposal}
@@ -1666,7 +1690,10 @@ function App() {
             setEditorTab(next);
           }}
           outputSettings={<>
-            <OutputSettings key={profile} profile={profile} disabled={lockedDraft || loading || refreshing || saving || running || !!changedTabs.length} onSaved={() => { void recovery.refreshBase().catch(() => {}); return handleRefreshPreview(); }} openSignal={outputSettingsSignal} />
+            <OutputSettings key={profile} profile={profile} disabled={lockedDraft || loading || refreshing || saving || running || !!changedTabs.length} onSaved={display => {
+              if (display) applyDisplayPolicy(display.policy);
+              else { void recovery.refreshBase().catch(() => {}); void handleRefreshPreview(); }
+            }} openSignal={outputSettingsSignal} />
             {dirty && <div className="output-lock">请先保存，再修改正文输出设置。</div>}
           </>}
           onOpenSettings={() => setSettingsOpen(true)}
@@ -2114,6 +2141,9 @@ function App() {
               tabs={rightTabs} onTabChange={showPane}/> : <Inspector
               key={currentBlock ? blockId(currentBlock) : "empty"}
               block={currentBlock}
+              numberDisplay={preview?.numberDisplay ?? undefined}
+              onEditMetric={currentBlock?.metric && canEditMetric(currentBlock.metric) && metricDefs[currentBlock.metric]?.module !== "source_cleaning"
+                ? () => openMetricEditor(currentBlock.metric) : undefined}
               tableOutput={currentBlock?.type === "table" ? {
                 profile, ledgers: ledgerDraft.value, blocks: flatSections.flatMap(({ section }) => blocksOf(section)),
               } : undefined}
@@ -2147,7 +2177,7 @@ function App() {
               unsavedCount={changeCount}
               groupEditor={currentBlock?.metric && metricDefs[currentBlock.metric]?.module==="source_cleaning" ? (
                 <Button size="small" disabled={editingBusy || refreshing || running} onClick={()=>{
-                  setCleaningMetric(currentBlock.metric);setMetricModule("source_cleaning");
+                  setEditingMetric(currentBlock.metric);setMetricModule("source_cleaning");
                 }}>编辑清洗规则</Button>
               ) : currentBlock && groupFields.length > 0 && groupMetric?.module === "terms_distribution" && typeof groupMetric.field === "string" ? (
                 <GroupFieldEditor key={groupKey}
@@ -2170,14 +2200,22 @@ function App() {
 
       </div>
       {metricModule !== null && (candidateIssue ? (
-        <Modal title="新建指标" open footer={null} onCancel={() => setMetricModule(null)}>
+        <Modal title={editingMetric ? "编辑已有指标" : "新建指标"} open footer={null} onCancel={() => setMetricModule(null)}>
           <p role="status">{candidateIssue.label}</p>
           {candidateIssue.retry && <Button onClick={candidateIssue.retry}>重试</Button>}
         </Modal>
       ) : (
-        <MetricCreator local={!!source.dataset} key={profile+":"+(cleaningMetric??"new")} profile={profile} profileLabel={profileTitle}
-          editId={cleaningMetric??undefined} initialModule={metricModule} modules={modules} poolFields={poolFields} metrics={profileMetrics} definitions={metricDefs}
-          onClose={() => setMetricModule(null)} onCreated={refreshCreatedMetric} />
+        <MetricCreator local={!!source.dataset} key={profile+":"+(editingMetric??"new")} profile={profile} profileLabel={profileTitle}
+          editId={editingMetric??undefined} initialModule={metricModule} modules={modules} poolFields={poolFields} metrics={profileMetrics} definitions={metricDefs}
+          numberDisplay={preview?.numberDisplay ?? undefined} onDisplaySaved={applyDisplayPolicy}
+          displayDisabled={!!changedTabs.length} impact={metricImpact}
+          onLocate={use => {
+            const section = catalogSections.find(s => s.id === use.sectionId);
+            if (!section) return;
+            setMetricModule(null);setEditingMetric(null);
+            locateMetricUse(section,use.index);
+          }}
+          onClose={() => {setMetricModule(null);setEditingMetric(null)}} onCreated={refreshCreatedMetric} />
       ))}
       {newProfileOpen && (
         <NewProfileModal
@@ -2416,6 +2454,7 @@ function App() {
         {settingsOpen && <SettingsForm modelOnly={modelSettings} />}
       </Modal>
     </div>
+    </NumberDisplayContext.Provider>
   );
 }
 

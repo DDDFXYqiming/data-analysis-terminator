@@ -50,6 +50,8 @@ class Table(Block):
     groups: tuple[str, ...] = ()
     repeat_headers: bool | None = None
     keep_next: tuple[int, ...] = ()
+    display_links: tuple[tuple[Any, ...], ...] = ()
+    display_alerts: tuple[tuple[Any, ...], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -212,6 +214,13 @@ def _table_html(block: Table, _html: Any) -> str:
             if block.note else "")
     return "<table><thead><tr>%s</tr></thead><tbody>%s</tbody></table>%s" % (head, "".join(body), note)
 
+def table_styles(styles: dict, field: str, rows: int, columns: int) -> tuple[tuple[Any, ...], ...]:
+    items = styles.get(field)
+    if not isinstance(items, list):
+        return ()
+    return tuple(tuple(x[:columns]) if isinstance(x, list) else () for x in items[:rows])
+
+
 def markdown_to_blocks(text: str) -> list[Block]:
     blocks: list[Block] = []
     pending_styles: dict[str, Any] = {}
@@ -290,6 +299,8 @@ def markdown_to_blocks(text: str) -> list[Block]:
                         if isinstance(keep, list) else (),
                         groups=header_groups(pending_styles, len(table.headers)),
                         repeat_headers=pending_styles.get("repeat_headers"),
+                        display_links=table_styles(pending_styles, "display_links", len(table.rows), len(table.headers)),
+                        display_alerts=table_styles(pending_styles, "display_alerts", len(table.rows), len(table.headers)),
                         lock_widths=tuple(
                             float(w) if isinstance(w, (int, float)) and not isinstance(w, bool) and w > 0 else None
                             for w in (widths if isinstance(widths, list) else [])

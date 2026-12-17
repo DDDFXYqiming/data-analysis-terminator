@@ -1,0 +1,15 @@
+[
+  {"value":1234.5678,"rule":{"digits":3,"group":false,"suffix":"小时"},"text":"1234.568小时","excel":"0.000\"小时\";-0.000\"小时\""},
+  {"value":0,"legacy":"percent","rule":{"digits":3},"text":"0.000%","excel":"0.000\"%\";-0.000\"%\""},
+  {"value":null,"legacy":"percent","rule":{"missing":"未到数"},"text":"未到数","excel":null},
+  {"value":0.07263,"rule":{"kind":"ratio","digits":2},"text":"7.26%","excel":"0.00%;-0.00%"},
+  {"value":7.263,"rule":{"kind":"percent","digits":2},"text":"7.26%","excel":"0.00\"%\";-0.00\"%\""},
+  {"value":7.263,"legacy":"percent","rule":{"pattern":"0.0%"},"text":"7.3%","excel":"0.0\"%\";-0.0\"%\""},
+  {"value":-7.265,"rule":{"kind":"pp","digits":2,"negative":"parentheses"},"text":"(7.27PP)","excel":"0.00\"PP\";(0.00\"PP\")"},
+  {"value":1234.565,"rule":{"pattern":"+#,##0.00;-#,##0.00"},"text":"+1,234.57","excel":"+#,##0.00;-#,##0.00"},
+  {"value":18.675,"rule":{"pattern":"0.00\"小时\""},"text":"18.68小时","excel":"0.00\"小时\";-0.00\"小时\""},
+  {"value":123456,"rule":{"kind":"number","digits":1,"compact":true},"text":"12.3万","excel":"#,##0.0;-#,##0.0"},
+  {"value":"2026-09","rule":{"kind":"date","date_style":"month_cn"},"text":"2026年9月","excel":null},
+  {"value":"2025-02-29","rule":{"kind":"date","date_style":"month_cn"},"text":"2025-02-29","excel":null},
+  {"value":"甲😀乙丙","rule":{"kind":"text","max_chars":2},"text":"甲😀…","excel":null}
+]

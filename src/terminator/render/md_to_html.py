@@ -44,8 +44,15 @@ def _spark_svg(raw: Any) -> str:
     return '<svg viewBox="0 0 100 24" aria-hidden="true">' + "".join(parts) + "</svg>"
 
 
-def _styled_td(text: str, bar: Any, mark: Any, spark: Any) -> str:
+def _styled_td(text: str, bar: Any, mark: Any, spark: Any, href: Any = None, alert: Any = None) -> str:
+    from .number_display import display_link
+
     content = _e(text)
+    link = display_link(href, {"kind": "link"})
+    if link:
+        content = f'<a href="{_e(link)}" rel="noreferrer">{content}</a>'
+    if alert is True:
+        content = f'<span style="color:#a61d24" title="超出显示阈值">{content}</span>'
     trend = _spark_svg(spark)
     if trend:
         return f'<td><span class="table-spark">{trend}<span>{content}</span></span></td>'
@@ -131,7 +138,9 @@ def _md_table_to_html(lines: list[str], styles: dict | None = None, *, in_row: b
         for i, c in enumerate(row):
             if (row_index, i) in covered:
                 continue
-            cell_html = _styled_td(c, style_at("bars", row_index, i), style_at("marks", row_index, i), style_at("sparks", row_index, i))
+            cell_html = _styled_td(c, style_at("bars", row_index, i), style_at("marks", row_index, i),
+                                   style_at("sparks", row_index, i), style_at("display_links", row_index, i),
+                                   style_at("display_alerts", row_index, i))
             span = starts.get((row_index, i))
             if span:
                 cell_html = cell_html.replace("<td", f'<td rowspan="{span}"', 1)

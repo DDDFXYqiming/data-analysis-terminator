@@ -1,5 +1,5 @@
 import "./Ledgers.css";
-import { useEffect, useLayoutEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { Button, Empty, Input, Modal, Select, Spin, Tag, message } from "antd";
 import {
   DeleteOutlined,
@@ -12,6 +12,9 @@ import { traceEvent, type ChatTrace } from "../chat/telemetry";
 import { fetchLedgers, fetchOpeningLedgers, dryRunLedgers } from "../api";
 import type { LedgersResult, Ledger, LedgerSheet, LedgerColumn } from "../api";
 import { HintIcon } from "./HintIcon";
+import { ColumnNumberDisplay } from "./NumberDisplayFields";
+import { NumberDisplayContext } from "../numberDisplayContext";
+import type { ColumnDisplay } from "../numberDisplay";
 import { metricOptions as metricSelectOptions } from "../metricLabels";
 import { COLUMN_KEY_LABELS, columnLabelFor } from "../ledgerLabels";
 
@@ -84,10 +87,10 @@ function ledgerFromConfig(key: string, config: Record<string, unknown>): Ledger 
       const rawCols = Array.isArray(s.columns) ? s.columns : [];
       const columns: LedgerColumn[] = rawCols
         .filter((c): c is Record<string, unknown> => !!c && typeof c === "object")
-        .map((c) => ({
-          key: String(c.key ?? ""),
-          label: String(c.label ?? ""),
-          options: (c.options as Record<string, unknown>) ?? {},
+        .map(({ key, label, options, ...rest }) => ({
+          key: String(key ?? ""),
+          label: String(label ?? ""),
+          options: { ...rest, ...(options as Record<string, unknown> | undefined) },
         }));
       return {
         sheetName: String(s.sheet_name ?? s.sheetName ?? `Sheet${i + 1}`),
@@ -224,6 +227,7 @@ export default function Ledgers({
   onProposalDone?: () => void;
   snapshotRef: React.MutableRefObject<LedgerDraftSnapshot>;
 }) {
+  const display = useContext(NumberDisplayContext);
   const activeProfile = useRef(profile);
   activeProfile.current = profile;
   const appliedProposal = useRef<{ proposalId: string; stepId?: string; trace?: ChatTrace; draftId: string } | undefined>(undefined);
@@ -867,6 +871,7 @@ export default function Ledgers({
                       <tr>
                         <th>对应字段</th>
                         <th>显示名称</th>
+                        <th>显示格式</th>
                         <th className="ledger-move">
                           <span className="sr-only">调整顺序</span>
                         </th>
@@ -891,6 +896,17 @@ export default function Ledgers({
                               onChange={(e) => patchColumn(li, si, ci, { label: e.target.value })}
                               placeholder={COLUMN_KEY_LABELS[c.key.trim()] ? `默认 ${COLUMN_KEY_LABELS[c.key.trim()]}` : "如 借阅量"}
                             />
+                          </td>
+                          <td>
+                            <ColumnNumberDisplay title={`台账列格式 · ${s.sheetName} · ${c.label || c.key || ci+1}`}
+                              value={c.options.number_display as ColumnDisplay | undefined} policy={display}
+                              metric={l.metric} legacy={typeof c.options.format === "string" ? c.options.format : undefined}
+                              onChange={number_display => {
+                                const options = {...c.options};
+                                if (number_display) options.number_display = number_display;
+                                else delete options.number_display;
+                                patchColumn(li, si, ci, {options});
+                              }} />
                           </td>
                           <td className="ledger-move">
                             {([-1, 1] as const).map(step => (

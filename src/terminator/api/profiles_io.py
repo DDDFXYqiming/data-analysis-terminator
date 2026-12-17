@@ -62,6 +62,10 @@ def write_profile(profile_dir: Path, body: dict[str, Any]) -> list[str]:
     if not isinstance(parts, dict):
         raise ValueError("缺少 parts")
 
+    if isinstance(parts.get("render"), dict):
+        from terminator.render.number_display import validate_display_config
+
+        validate_display_config(parts["render"])
     written: list[str] = []
     for part in PARTS:
         if part not in parts:

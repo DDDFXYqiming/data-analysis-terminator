@@ -1,11 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 import { Button, Input, InputNumber, Modal, Select, Switch, Tooltip, message } from "antd";
-import { ApiError, createMetric, fetchLinkedSources, humanError, previewMetric, type LinkedSources, type MetricRevisionReceipt } from "../api";
+import { ApiError, createMetric, fetchLinkedSources, fetchLedgers, fetchProfile, humanError, previewMetric, saveProfile, type LinkedSources, type MetricRevisionReceipt } from "../api";
 import { classifyRunError } from "../runError";
 import { matchesFieldType } from "../fieldTypes";
 import type { PoolField } from "../useProfile";
 import type { MetricPreviewResult, ModuleSchema } from "../types";
 
+import { NumberDisplayFields } from "./NumberDisplayFields";
+import { SavedAggregateFields } from "./SavedAggregateFields";
+import { displayRuleProblem, type DisplayPolicy, type NumberDisplay } from "../numberDisplay";
+import { metricDelta, savedAggregate, seedMetric, type MetricUse } from "../metricEdit";
 import { AggregateFields, aggregateParams } from "./AggregateFields";
 import { aliasOf, formModule, moduleRestriction, omittedFormParams, sourceRestriction, requiredParam, usableModule } from "../catalogInfo";
 
@@ -203,10 +207,15 @@ export default function MetricCreator({
   initialModule,
   profileLabel,
   local = false,
-  editId,
+  editId, impact, onLocate, numberDisplay, onDisplaySaved, displayDisabled,
 }: {
   local?: boolean;
   editId?: string;
+  impact?: { uses: MetricUse[]; downstream: string[] };
+  onLocate?: (use: MetricUse) => void;
+  numberDisplay?: DisplayPolicy;
+  onDisplaySaved?: (policy?: DisplayPolicy) => void;
+  displayDisabled?: boolean;
   profile: string;
   modules: ModuleSchema[];
   poolFields: PoolField[];
@@ -225,7 +234,29 @@ export default function MetricCreator({
   const [id, setId] = useState(editId ?? "");
   const [moduleName, setModuleName] = useState(initialModule);
   const [editingSnapshot] = useState(() => editId ? JSON.stringify(definitions[editId]) : undefined);
-  const [draft, setDraft] = useState<Draft>(() => ({...(initial ? buildDraft(initial) : {}),...(editId ? definitions[editId] : {})}));
+  const existing = editId ? definitions[editId] : undefined;
+  const cleaning = editId && initialModule === "source_cleaning";
+  const genericEdit = !!editId && !cleaning;
+  const [seed] = useState<Draft>(() => ({...(initial ? buildDraft(initial) : {}),...(existing ? seedMetric(existing) : {})}));
+  const [draft, setDraft] = useState<Draft>(seed);
+  const [baseFormat,setBaseFormat] = useState(() => editId ? numberDisplay?.metrics?.[editId] : undefined);
+  const [format,setFormat] = useState<NumberDisplay | undefined>(baseFormat);
+  const [styleBusy,setStyleBusy] = useState(false);
+  const [ledgerRefs,setLedgerRefs] = useState<string[] | null>(null);
+  const affected = JSON.stringify(editId ? [editId,...(impact?.downstream ?? [])] : []);
+  useEffect(() => {
+    const ids = new Set<string>(JSON.parse(affected));
+    if (!ids.size) return;
+    let live = true;
+    setLedgerRefs(null);
+    fetchLedgers(profile).then(result => {
+      if (live) setLedgerRefs(result.ledgers.filter(ledger=>ids.has(ledger.metric))
+        .flatMap(ledger=>ledger.sheets.map(sheet=>sheet.sheetName)));
+    }).catch(()=>{if(live)setLedgerRefs([])});
+    return ()=>{live=false};
+  },[profile,affected]);
+  const formatProblem = format && displayRuleProblem(format);
+  const formatDirty = JSON.stringify(format) !== JSON.stringify(baseFormat);
   const [linkedSources,setLinkedSources]=useState<LinkedSources>();
   const [linkedError,setLinkedError]=useState("");
   useEffect(()=>{
@@ -260,7 +291,13 @@ export default function MetricCreator({
     : movement && typeof draft.current_id === "string" && typeof draft.previous_id === "string" && draft.current_id !== draft.previous_id
       && chosenRanks.includes(draft.current_id) && chosenRanks.includes(draft.previous_id)
       ? {current:draft.current_id,previous:draft.previous_id} : undefined;
-  const params = calc ? calc.params : portable ? aggregateParams(poolFields, draft) : schema ? cleanParams(schema, draft) : {};
+  const paramsFor = (data: Draft) => calc ? calculationDefinition(moduleName,data).params
+    : portable ? genericEdit ? savedAggregate(data) : aggregateParams(poolFields, data) : schema ? cleanParams(schema, data) : {};
+  const params = paramsFor(draft);
+  const delta = genericEdit && !portable ? metricDelta(paramsFor(seed),params) : undefined;
+  const calculationChanged = !genericEdit || (portable ? JSON.stringify(savedAggregate(seed)) !== JSON.stringify(params)
+    : !!delta && (Object.keys(delta.params).length > 0 || delta.removed.length > 0 ||
+      JSON.stringify(inputs ?? existing?.inputs) !== JSON.stringify(existing?.inputs)));
   const missing = schema?.params.filter((param) => requiredParam(param) && !(param.key in params)) ?? [];
   const paramErrors = schema?.params.filter((param) => paramProblem(param, draft[param.key])) ?? [];
   const advancedError = paramErrors.find(param => fieldGroup(param) === "advanced")?.key;
@@ -274,8 +311,8 @@ export default function MetricCreator({
   }, [advancedError, advancedOpen]);
   const revisionReady = moduleName !== "latest_key_rows" || draft.revision_mode === "keep_all" ||
     (Array.isArray(draft.revision_keys) && draft.revision_keys.length > 0 && typeof draft.revision_time === "string");
-  const canTrial = !!schema && revisionReady && !busy && !missing.length && !paramErrors.length && (!(projection || movement) || !!inputs) && (!calc || !!calc.ok);
-  const canSave = canTrial && !!id && !idError && (!editId || !!editingSnapshot);
+  const canTrial = !!schema && revisionReady && !busy && !styleBusy && !missing.length && !paramErrors.length && (!(projection || movement) || !!inputs) && (!calc || !!calc.ok);
+  const canSave = canTrial && !!id && (genericEdit || !idError) && (!editId || !!editingSnapshot) && calculationChanged;
 
   const changeParams = (next: Draft) => {
     setDraft(next);
@@ -300,7 +337,12 @@ export default function MetricCreator({
     setError("");
     setTrial(null);
     try {
-      setTrial(await previewMetric(profile, { ...params, id: availableId("_trial", used), module: moduleName, ...(inputs ? {inputs} : {}) }));
+      const input = editId && existing ? { ...existing, ...(delta?.params ?? params) } : { ...params };
+      if (delta) for (const key of delta.removed) delete input[key];
+      if (portable && existing) {
+        for (const key of Object.keys(savedAggregate(existing))) if (!(key in params)) delete input[key];
+      }
+      setTrial(await previewMetric(profile, { ...input, id: editId || availableId("_trial", used), module: moduleName, ...(inputs ? {inputs} : {}) }));
     } catch (e) {
       setError(`试跑失败。${failureHint(e)}`);
     } finally {
@@ -313,9 +355,10 @@ export default function MetricCreator({
     setBusy("save");
     setError("");
     try {
-      const res = await createMetric(profile, id, moduleName, params, inputs, editingSnapshot);
-      setReserved((ids) => [...ids, res.id]);
-      message.success(editId ? "清洗规则已保存，请刷新真实取数。" : `已新增指标 ${res.id}`);
+      const res = await createMetric(profile, id, moduleName, delta?.params ?? params, inputs,
+        cleaning ? editingSnapshot : undefined, genericEdit && editingSnapshot ? {expected:editingSnapshot,removed:delta?.removed} : undefined);
+      if (!editId) setReserved((ids) => [...ids, res.id]);
+      message.success(cleaning ? "清洗规则已保存，请刷新真实取数。" : genericEdit ? "已有指标参数已保存" : `已新增指标 ${res.id}`);
       await onCreated(res.id, res.revision);
     } catch (e) {
       if (e instanceof ApiError && e.status === 409 && humanError(e).includes("指标 id 已存在")) {
@@ -328,6 +371,32 @@ export default function MetricCreator({
     }
   };
 
+  const saveDisplay = async () => {
+    if (!editId || displayDisabled || styleBusy || busy || !formatDirty || formatProblem) return;
+    setError("");
+    setStyleBusy(true);
+    try {
+      const current = await fetchProfile(profile);
+      const render = {...(current.parts.render ?? {}) as Record<string,unknown>};
+      const policy = render.number_display as DisplayPolicy | undefined;
+      const metrics = {...policy?.metrics};
+      if (JSON.stringify(metrics[editId]) !== JSON.stringify(baseFormat))
+        throw Error("此指标的格式被其他页面修改，请关闭再打开核对");
+      if (format) metrics[editId] = format;
+      else delete metrics[editId];
+      const next = {...policy};
+      if (Object.keys(metrics).length) next.metrics = metrics;
+      else delete next.metrics;
+      if (Object.keys(next).length) render.number_display = next;
+      else delete render.number_display;
+      await saveProfile(profile, {render}, undefined, current.revision);
+      setBaseFormat(format);
+      onDisplaySaved?.(Object.keys(next).length ? next : undefined);
+      message.success("指标显示格式已应用，未重新取数");
+    } catch (e) {
+      setError(humanError(e));
+    } finally { setStyleBusy(false); }
+  };
   const control = (param: Param) => {
     const value = draft[param.key];
     if (param.key==="clean_input") {
@@ -493,14 +562,30 @@ export default function MetricCreator({
   };
 
   return (
-    <Modal open title={editId?"编辑清洗规则":"新建指标"} width={680} footer={null} onCancel={onClose}
-      closable={!busy} keyboard={!busy} mask={{ closable: false }}
+    <Modal open title={cleaning?"编辑清洗规则":editId?"编辑已有指标":"新建指标"} width={680} footer={null} onCancel={onClose}
+      closable={!busy && !styleBusy} keyboard={!busy && !styleBusy} mask={{ closable: false }}
       styles={{ body: { maxHeight: "72dvh", overflowY: "auto" } }}>
       <div className="metric-form">
           <div>保存到 · {profileLabel}</div>
           <p className="metric-intro">
             指标就是一个分析问题的答案。选一种计算方式（模块），配置好要看的数据字段，系统就能算出结果放到报告里。
           </p>
+          {editId && impact && <details open>
+            <summary>影响范围：{impact.uses.length} 处正文引用，{impact.downstream.length} 个下游指标</summary>
+            {impact.uses.map(use=><Button type="link" size="small" key={use.sectionId+":"+use.index}
+              disabled={!!busy || styleBusy || calculationChanged || formatDirty}
+              onClick={()=>onLocate?.(use)}>{use.label}</Button>)}
+            {impact.downstream.length > 0 && <p>下游指标：{impact.downstream.join("、")}</p>}
+            {ledgerRefs?.length ? <p>台账工作表：{ledgerRefs.join("、")}</p> : null}
+            <p>复用同一指标的正文与台账会使用新参数，已有归档不变。改了参数后请先保存，再定位引用。</p>
+          </details>}
+          {editId && onDisplaySaved && <details>
+            <summary>指标默认数字格式</summary>
+            <NumberDisplayFields title="指标默认" value={format} onChange={setFormat} disabled={!!busy || styleBusy || displayDisabled}/>
+            <Button size="small" loading={styleBusy} disabled={!formatDirty || !!formatProblem || !!busy || displayDisabled}
+              onClick={() => void saveDisplay()}>保存指标显示格式</Button>
+            {displayDisabled && <p>先保存正文草稿，避免覆盖其他设置。</p>}
+          </details>}
           <label htmlFor="metric-module">
             模块
             <HintIcon
@@ -509,7 +594,7 @@ export default function MetricCreator({
           </label>
           <Select
             id="metric-module" aria-readonly={!!editId}
-            disabled={!!busy}
+            disabled={!!busy || !!editId}
             size="small"
             style={{ width: "100%" }}
             showSearch={{ optionFilterProp: "label" }}
@@ -531,7 +616,7 @@ export default function MetricCreator({
               />
             )}
           </p>
-          {!advancedOpen && omittedParams.filter(p => p.formOmitChangesShape === true).map(p => (
+          {!advancedOpen && !genericEdit && omittedParams.filter(p => p.formOmitChangesShape === true).map(p => (
             <p className="metric-note" key={p.key}>{String(p.formOmit)}</p>
           ))}
           {movement && <fieldset className="measure-options">
@@ -550,7 +635,8 @@ export default function MetricCreator({
           {calc ? <CalculationFields mode={moduleName} draft={draft} change={changeParams} defs={definitions}
             modules={modules} fields={poolFields} owner={id} busy={!!busy} local={local} /> : projection ? <ProjectionFields profile={profile} local={local} defs={definitions} modules={modules}
             ownerId={id} saved={draft} busy={!!busy} onChange={next=>changeParams(next)} /> : portable ? (
-            <AggregateFields fields={poolFields} draft={draft} change={changeParams} disabled={!!busy} />
+            genericEdit ? <SavedAggregateFields fields={poolFields} value={draft} onChange={changeParams} disabled={!!busy || styleBusy}/>
+                : <AggregateFields fields={poolFields} draft={draft} change={changeParams} disabled={!!busy} />
           ) : schema?.params.length ? (() => {
             const renderOne = (param: Param) => {
               const problem = paramProblem(param, draft[param.key]);
@@ -630,7 +716,7 @@ export default function MetricCreator({
             </Button>
           </div>
           <p id="metric-id-hint" className={idError ? "metric-error" : "metric-note"} aria-live="polite">
-            {idError || (id ? "仅在保存时写入当前方案。" : "试跑可留空，保存前请填写或自动生成。")}
+            {(genericEdit ? "" : idError) || (id ? "仅在保存时写入当前方案。" : "试跑可留空，保存前请填写或自动生成。")}
           </p>
           {trial && <ResultView result={trial} />}
           {error && <p role="alert" className="metric-error">{error}</p>}
@@ -645,7 +731,7 @@ export default function MetricCreator({
             <Tooltip title={!id || idError ? "保存前请先填写指标 ID，或点上面的「自动生成」。" : "保存后可以放到报告的图表或表格里。"}>
               <span>
                 <Button size="small" block type="primary" loading={busy === "save"} disabled={!canSave} onClick={save}>
-                  {editId?"保存清洗规则":"保存指标"}
+                  {cleaning?"保存清洗规则":"保存指标"}
                 </Button>
               </span>
             </Tooltip>

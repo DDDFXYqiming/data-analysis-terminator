@@ -411,6 +411,8 @@ class MetricCreateRequest(BaseModel):
     analysis: AnalysisSpec | None = None
     inputs: dict[str, str] = Field(default_factory=dict)
     expected_cleaning: str | None = Field(None, max_length=48_000)
+    expected_metric: str | None = Field(None, max_length=240_000)
+    remove_params: list[str] = Field(default_factory=list, max_length=100)
 
 
 def _append_metric(
@@ -429,8 +431,10 @@ def _append_metric(
     unknown = req.params.keys() - allowed
     if unknown:
         raise ValueError(f"含未声明参数：{', '.join(sorted(unknown))}")
-    if "field" in allowed and not str(req.params.get("field") or "").strip():
-        raise ValueError("field 必填：请从字段池选择聚合字段")
+    if req.remove_params and req.expected_metric is None:
+        raise ValueError("只有编辑已有指标可以清除参数")
+    if req.expected_metric is not None and (req.expected_cleaning is not None or req.module == "source_cleaning"):
+        raise ValueError("本地清洗规则请使用原有编辑入口")
 
     with TemporaryDirectory(dir=target) as temp:
         stage = Path(temp)
@@ -456,8 +460,18 @@ def _append_metric(
         existing = next((m for m in metrics if m.get("id")==req.id),None)
         if req.expected_cleaning is not None and req.module!="source_cleaning":
             raise ValueError("这个入口只支持编辑本地清洗规则")
-        if existing is not None and req.expected_cleaning is None:
+        if existing is not None and req.expected_cleaning is None and req.expected_metric is None:
             raise HTTPException(409, f"指标 id 已存在：{req.id}")
+        if req.expected_metric is not None:
+            from terminator.api.metric_edit import MetricEditConflict, verify_expected_metric
+
+            try:
+                verify_expected_metric(req.expected_metric, existing, req.id, req.module)
+            except MetricEditConflict as exc:
+                raise HTTPException(409, str(exc)) from exc
+        inputs = req.inputs if "inputs" in req.model_fields_set else (existing or {}).get("inputs") or {}
+        if "field" in allowed and not str(req.params.get("field", (existing or {}).get("field")) or "").strip():
+            raise ValueError("field 必填：请从字段池选择聚合字段")
         try:
             pool = selected_fields(cfg["data"])
         except ValueError:
@@ -477,27 +491,45 @@ def _append_metric(
                 if any(v not in pool for v in (value if isinstance(value, list) else [value])):
                     raise ValueError(f"{key} 必须来自当前字段池")
         if local(cfg["data"]):
-            local_support(req.module, req.inputs, metric_module(req.module))
+            local_support(req.module, inputs, metric_module(req.module))
         if req.analysis is not None:
             try:
                 bind(req.analysis, {"data_profile": cfg["data"]})
             except ValueError as exc:
                 raise ValueError(f"指标 {req.id}：{exc}") from exc
             params = req.analysis.model_dump(exclude_none=True)
-        definition = {"id": req.id, "module": req.module, **params}
+        if req.expected_metric is not None:
+            from terminator.api.metric_edit import merge_metric_params
+
+            if req.analysis is not None:
+                base = {key: value for key, value in existing.items() if key not in AnalysisSpec.model_fields}
+                definition = {**base, **params}
+            else:
+                definition = merge_metric_params(existing, params, req.remove_params, allowed)
+            if "inputs" in req.model_fields_set:
+                definition["inputs"] = inputs
+        else:
+            definition = {"id": req.id, "module": req.module, **params}
+        if "field" in allowed and not str(definition.get("field") or "").strip():
+            raise ValueError("field 必填：请从字段池选择聚合字段")
         if req.module in {"result_projection", "rank_movement", "metric_formula"}:
             from terminator.analysis.metrics.result_contract import validate_links
 
-            definition["inputs"] = req.inputs
+            definition["inputs"] = inputs
             validate_links([definition], {m["id"]: m for m in metrics})
             plan = modules.preview_plan(target.name, definition, profiles_dir=target.parent, profile_config=cfg)
             plan.require_complete()
             if plan.llm_ids:
                 raise ValueError("此组合入口仅支持可直接核对的非模型结果")
+        if req.expected_metric is not None:
+            from terminator.api.metric_edit import validate_metric_edit
+
+            validate_metric_edit(metrics, definition)
+            modules.preview_plan(target.name, definition, profiles_dir=target.parent, profile_config=cfg).require_complete()
         if req.module in {"row_formula", "case_calculation"}:
             from terminator.analysis.metrics.standalone.formulas import prepare
 
-            prepare(req.module,params,{"data_profile":cfg["data"]})
+            prepare(req.module,definition,{"data_profile":cfg["data"]})
         if req.module=="source_cleaning":
             from terminator.api.cleaning_edit import prepare_cleaning_change
             if not local(cfg["data"]):
@@ -741,6 +773,7 @@ class ReportPreviewResponse(BaseModel):
     title: str = ""
     outputs: dict[str, Any] = Field(default_factory=dict)
     theme: ThemeSpec | None = None
+    numberDisplay: dict[str, Any] | None = None
     columnNotes: dict[str, str] = Field(default_factory=dict)
     overviewValues: dict[str, dict[str, str]] = Field(default_factory=dict)
     chapters: list[ChapterModel] = Field(default_factory=list)
@@ -1744,13 +1777,15 @@ def create_app() -> FastAPI:
                 if not isinstance(cols, list) or not cols:
                     raise HTTPException(400, f"台账 {key} 的工作表 {i} 至少要有一列")
 
-        clear_profile_caches()
         try:
-            cfg = load_profile(str(target))
+            cfg = read_profile(str(target))
         except ProfileError as exc:
             raise HTTPException(400, str(exc)) from exc
 
+        from terminator.render.number_display import ledger_display_only
+
         render = dict(cfg.get("render") or {})
+        previous_ledgers = render.get("ledgers")
         if body.get("replace") is True:
             render["ledgers"] = raw
         else:
@@ -1762,7 +1797,7 @@ def create_app() -> FastAPI:
             raise HTTPException(400, f"写入失败: {exc}") from exc
 
         try:
-            clear_profile_caches()
+            clear_profile_caches(keep_preview_results=ledger_display_only(previous_ledgers, render["ledgers"]))
             reloaded = load_profile(str(target))
         except Exception as exc:
             raise HTTPException(500, f"写回后无法重新加载: {exc}") from exc
@@ -1827,7 +1862,7 @@ def create_app() -> FastAPI:
             raise HTTPException(404, "Profile 不存在或是链接")
         with _jobs_lock:
             if any(job["profile"] == name and job["status"] in ("queued", "running") for job in _jobs.values()):
-                raise HTTPException(409, "报告正在运行，暂不能新增指标")
+                raise HTTPException(409, "报告正在运行，暂不能更改指标")
             def profile_state():
                 return _profile_config_snapshot(str(target)), runtime_settings.get_settings().model_dump(mode="json")
 
@@ -2413,6 +2448,7 @@ def create_app() -> FastAPI:
             "title": _report_display_title(cfg, profile),
             "outputs": (cfg.get("report") or {}).get("outputs") or {},
             "theme": render.get("theme") or {},
+            "numberDisplay": render.get("number_display"),
             "columnNotes": render.get("column_notes") or {},
             "overviewValues": values,
             "chapters": chapters,

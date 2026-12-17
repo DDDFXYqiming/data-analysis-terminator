@@ -189,6 +189,7 @@ export default function Catalog({
   status,
   onRetry,
   onCreate,
+  onEditMetric,
   onLocate,
   onQuote,
 }: {
@@ -197,6 +198,7 @@ export default function Catalog({
   status: "ready" | "error" | "loading";
   onRetry: () => void;
   onCreate: (name: string) => void;
+  onEditMetric?: (id: string) => void;
   onLocate: (section: Section, index: number) => void;
   title: string;
   fields: FieldDef[];
@@ -776,6 +778,8 @@ export default function Catalog({
                               return (
                                 <div key={id} style={{ overflowWrap: "anywhere", marginTop: 6 }}>
                                   <code>{id}</code>
+                                  {usable && onEditMetric && <Button type="link" size="small"
+                                    aria-label={`编辑指标 ${id}`} onClick={() => onEditMetric(id)}>编辑指标</Button>}
                                   <Button type="link" size="small" aria-label={`引用指标 ${id}`}
                                     onClick={() => onQuote("metric:" + id)}>引用到对话</Button>
                                   <div>

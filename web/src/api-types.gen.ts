@@ -3752,6 +3752,10 @@ export interface components {
         MetricCreateRequest: {
             /** Expected Cleaning */
             expected_cleaning?: string | null;
+            /** Expected Metric */
+            expected_metric?: string | null;
+            /** Remove Params */
+            remove_params?: string[];
             /** Id */
             id: string;
             /** Module */
@@ -4319,6 +4323,10 @@ export interface components {
                 [key: string]: unknown;
             };
             theme?: components["schemas"]["ThemeSpec"] | null;
+            /** Numberdisplay */
+            numberDisplay?: {
+                [key: string]: unknown;
+            } | null;
             /** Columnnotes */
             columnNotes?: {
                 [key: string]: string;
