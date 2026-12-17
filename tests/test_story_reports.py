@@ -40,3 +40,25 @@ def test_story_layout_and_data(name):
         assert sum(item["actual"] for item in data[prefix + "_" + key]["rows"]) == volume
     cfg["metrics"]["metrics"][0]["rows"][0]["actual"] = -99
     assert not story_matches(cfg, name)
+
+
+def test_orchard_export_uses_bound_heat_values(tmp_path, monkeypatch):
+    from terminator.render import chart_docx
+
+    captured = {}
+    def heat(labels, columns, values, *args):
+        captured.update({(r, c): v for r, row in zip(labels, values) for c, v in zip(columns, row)})
+        return "heat.png"
+
+    monkeypatch.setattr(chart_docx, "heat", heat)
+    cfg = load_profile(str(Path(__file__).resolve().parents[1] / "profiles/mock_story_orchard"))
+    data = profile_metrics(cfg, profile_name="mock_story_orchard")
+    monkeypatch.setattr("terminator.render.renderers_core._find_metric_data", lambda raw, key: data[key])
+    chart_docx.render_metric_chart("[图表]orchard_sample|strata|key|successes|heat|抽检||group|stratum|", {}, tmp_path)
+    assert len(captured) == 8
+    assert captured["河谷", "预冷"] - captured["河谷", "常温"] == 12
+    from terminator.render import publication
+
+    monkeypatch.setattr(publication, "_find_metric_data", lambda raw, key: data[key])
+    text = publication.markdown_charts("[图表] orchard_sample|strata|key|successes|heat|抽检||group|stratum|", {})
+    assert "| 河谷 |" in text and "94" in text and "82" in text
