@@ -21,12 +21,12 @@ from pydantic import BaseModel, Field
 from terminator.report_fragments import FragmentPlan, FragmentReview, candidates, project
 from terminator.report_materials import EvidenceTable, inspect_material, months
 from terminator.report_profile_handoff import (
-    SCHEMA,
     HandoffCreated,
     HandoffRequest,
     HandoffReview,
     date_columns,
     eligible_fragments,
+    handoff_schema,
     profile_plan,
     seed_rows,
 )
@@ -897,10 +897,37 @@ def review_router(
         existing = db.execute("SELECT profile,rows FROM review_handoffs WHERE draft=?", (key,)).fetchone()
         plan_row = db.execute("SELECT plan FROM review_fragments WHERE draft=?", (key,)).fetchone()
         fragment_decisions = json.loads(plan_row["plan"]).get("decisions", {}) if plan_row else {}
+        chosen_stores = None
+        store = db.execute("SELECT payload,basis FROM review_store_trials WHERE draft=?", (key,)).fetchone()
+        if fields and store:
+            content = json.loads(store["payload"])
+            cfg = content.get("config") or {}
+            mapping = cfg.get("mapping") or {}
+            if (
+                content.get("adopted") == "computed"
+                and inputs.get(cfg.get("month"), "") == store["basis"]
+                and mapping.get("order") == fields["order"]
+                and mapping.get("status") == fields["status"]
+                and mapping.get("cancelled", "").strip() == fields["cancelled"].strip()
+            ):
+                chosen_stores = {**mapping, "sort": cfg.get("sort", "orders")}
+        trend = db.execute("SELECT payload,basis FROM review_trends WHERE draft=?", (key,)).fetchone()
+        trend_ready = False
+        if fields and trend:
+            cfg = json.loads(trend["payload"])
+            _, current = trend_trial(db, key, inputs)
+            trend_ready = bool(
+                current
+                and trend["basis"] == current
+                and cfg.get("decision") == "series"
+                and (cfg.get("config") or {}).get("mode") == "trial"
+            )
         view = HandoffReview(
             revision=rev,
             ready=bool(fields and matches),
             fragments=eligible_fragments(blocks, confirmed, fragment_decisions),
+            stores_ready=bool(chosen_stores),
+            trend_ready=trend_ready,
             periods=matches,
             date_fields=date_columns(cols),
             static_positions=[
@@ -909,7 +936,7 @@ def review_router(
             pending=sum(i not in confirmed for i, _ in enumerate(blocks)),
             profile=existing["profile"] if existing else "",
         )
-        return view, fields, blocks, confirmed, existing, fragment_decisions
+        return view, fields, blocks, confirmed, existing, fragment_decisions, chosen_stores
 
     @router.get("/{key}/handoff")
     def inspect_handoff(key: str) -> HandoffReview:
@@ -928,7 +955,9 @@ def review_router(
         validate_month(req.month)
         with closing(connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            view, fields, blocks, confirmed, existing, fragment_decisions = handoff_state(db, key)
+            view, fields, blocks, confirmed, existing, fragment_decisions, chosen_stores = handoff_state(
+                db, key
+            )
             if existing:
                 target = profile_root / existing["profile"]
                 if not target.is_dir() or target.is_symlink():
@@ -945,6 +974,11 @@ def review_router(
                 view.ready and req.month in view.periods and req.date_field in view.date_fields and fields
             ):
                 raise HTTPException(422, "请先配对原报告与同期明细，并确认按订单号去重的投诉率口径")
+            if req.include_stores and not chosen_stores:
+                raise HTTPException(422, "先确认未过期的门店重排；订单号、状态、取消值须与投诉试算相同")
+            if req.include_trend and not view.trend_ready:
+                raise HTTPException(422, "先确认未过期、来自同口径试算的趋势")
+            stores = chosen_stores if req.include_stores else None
             bound = {f.block for f in view.fragments if f.id in req.bindings}
             has_static = any(not blocks[i]["level"] and i not in bound for i in confirmed)
             if has_static and not req.keep_static:
@@ -971,9 +1005,9 @@ def review_router(
                 (key, req.month),
             )
             try:
-                rows = seed_rows(((r["name"], r["original"]) for r in raw), fields, req)
+                rows = seed_rows(((r["name"], r["original"]) for r in raw), fields, req, stores)
                 parts = build_profile(
-                    profile_plan(req, fields, blocks, confirmed, name, fragment_decisions), name
+                    profile_plan(req, fields, blocks, confirmed, name, fragment_decisions, stores), name
                 )
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from exc
@@ -994,7 +1028,12 @@ def review_router(
                 clear_profile_caches()
                 load_profile(str(target))
                 dataset.publish_rows(
-                    target, parts["data"], SCHEMA, lambda: (len(rows), iter(rows)), replace=False, expected=0
+                    target,
+                    parts["data"],
+                    handoff_schema(stores),
+                    lambda: (len(rows), iter(rows)),
+                    replace=False,
+                    expected=0,
                 )
             except Exception as exc:
                 if created:

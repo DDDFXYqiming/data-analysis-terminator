@@ -64,6 +64,11 @@ def describe(module, params=None, result=None):
     elif module == "object_conversion":
         rowsets["rows"] = {"group":column("scalar",nullable=True,group=True),"scopeType":column("string"),
                           "base":count,"converted":count,"only_conversion":count,"excluded":count,"pct":share,"state":column("string")}
+        rowsets["groupRows"] = (
+            {**rowsets["rows"], **{name:column("integer",nullable=True)
+               for name in ("base","converted","only_conversion","excluded")}}
+            if (params or {}).get("conversion_month_field") else rowsets["rows"]
+        )
         scalars = {"baseObjects":count,"convertedObjects":count,"rate":share,"onlyConversion":count,"excluded":count}
     elif module == "within_group_rank":
         ranking = {"group": column("scalar", nullable=True, group=True), "key": label,

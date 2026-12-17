@@ -15,6 +15,8 @@ export default function ReadingHandoff({draft,close,open}:{draft:Draft;close:()=
   const [month,setMonth]=useState("");
   const [date,setDate]=useState("");
   const [keep,setKeep]=useState(false);
+  const [stores,setStores]=useState(false);
+  const [trend,setTrend]=useState(false);
   const [bindings,setBindings]=useState<Bindings>({});
   const [busy,setBusy]=useState(true);
   const [error,setError]=useState("");
@@ -26,7 +28,7 @@ export default function ReadingHandoff({draft,close,open}:{draft:Draft;close:()=
       const r=await fetch(endpoint);
       if(!r.ok)throw new Error(await r.text());
       const next:Review=await r.json();
-      setReview(next);setConflict(false);setBindings({});
+      setReview(next);setConflict(false);setBindings({});setStores(false);setTrend(false);
       setMonth(next.periods[0]||"");setDate(next.date_fields.length===1?next.date_fields[0]:"");
     }catch(e){setError(humanError(e));}finally{setBusy(false);}
   }
@@ -36,7 +38,7 @@ export default function ReadingHandoff({draft,close,open}:{draft:Draft;close:()=
     setBusy(true);setError("");
     try{
       const r=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({revision:review.revision,title:title.trim(),month,date_field:date,keep_static:keep,bindings})});
+        body:JSON.stringify({revision:review.revision,title:title.trim(),month,date_field:date,keep_static:keep,include_stores:stores,include_trend:trend,bindings})});
       if(r.status===409)setConflict(true);
       if(!r.ok)throw new Error(await r.text());
       const result:Created=await r.json();
@@ -53,7 +55,7 @@ export default function ReadingHandoff({draft,close,open}:{draft:Draft;close:()=
           onClick={create}>创建独立方案并打开</Button>}
       {(conflict||(!review&&error))&&<Button onClick={refresh}>读取最新版本</Button>}
     </Space>
-    <p>创建独立的本地方案，不会改写原报告或其他方案。正式动态指标只接入已确认的有效订单数、投诉单数和投诉率。</p>
+    <p>创建独立的本地方案，不会改写原报告或其他方案。正式指标来自确认过的本地明细和统计口径。</p>
     {error&&<Alert showIcon type="error" title={error}/>}
     <Spin spinning={busy}>
       {review&&<>
@@ -66,7 +68,14 @@ export default function ReadingHandoff({draft,close,open}:{draft:Draft;close:()=
           <label>订单日期列 <Select aria-label="订单日期列" style={{minWidth:145}} value={date||undefined}
             onChange={setDate} options={review.date_fields.map(c=>({value:c,label:c}))}/></label>
         </div>
-        <p>未确认 {review.pending} 项不会进入方案。门店表、图表和未绑定数字不会自动重算。</p>
+        <div className="reading-advice-list">
+          <h4>可选的正式门店表与趋势</h4>
+          <Checkbox checked={stores} disabled={!review.stores_ready} onChange={e=>setStores(e.target.checked)}>让门店排行按本期明细重排</Checkbox>
+          {!review.stores_ready&&<p>先确认未过期的门店重排，且订单号、状态和取消值须与投诉率试算一致。</p>}
+          <Checkbox checked={trend} disabled={!review.trend_ready} onChange={e=>setTrend(e.target.checked)}>让月度投诉率趋势随本期明细更新</Checkbox>
+          {!review.trend_ready&&<p>先在历史趋势里确认由同口径试算构建的序列。只读截图或原表不冒充本期图。</p>}
+        </div>
+        <p>未确认 {review.pending} 项不会进入方案；没有勾选的视图不会自动转换。</p>
         {!!review.fragments?.length&&<section className="reading-advice-list" aria-label="已确认片段的动态指标映射">
           <h4>把已确认的原文片段接入本期指标</h4>
           <p>只替换所选位置；未绑定的历史值不会被同值覆盖。“本期”不猜日期。</p>

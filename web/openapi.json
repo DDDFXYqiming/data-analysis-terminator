@@ -6303,6 +6303,16 @@
             "title": "Keep Static",
             "default": false
           },
+          "include_stores": {
+            "type": "boolean",
+            "title": "Include Stores",
+            "default": false
+          },
+          "include_trend": {
+            "type": "boolean",
+            "title": "Include Trend",
+            "default": false
+          },
           "bindings": {
             "additionalProperties": {
               "type": "string",
@@ -6361,6 +6371,16 @@
           "pending": {
             "type": "integer",
             "title": "Pending"
+          },
+          "stores_ready": {
+            "type": "boolean",
+            "title": "Stores Ready",
+            "default": false
+          },
+          "trend_ready": {
+            "type": "boolean",
+            "title": "Trend Ready",
+            "default": false
           },
           "fragments": {
             "items": {
