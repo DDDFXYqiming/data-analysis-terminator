@@ -114,7 +114,9 @@ def test_declared_registry_is_explicitly_covered_and_unknowns_remain_safe():
 
 
 def test_historical_rows_and_local_lookups_use_only_isolated_examples(monkeypatch):
-    from terminator.data import dataset
+    from pathlib import Path
+
+    import duckdb
 
     cfg = config()
     cfg["metrics"]["metrics"] += [
@@ -131,14 +133,17 @@ def test_historical_rows_and_local_lookups_use_only_isolated_examples(monkeypatc
          "clean_aliases": "门店示例甲 => 示例统一门店"},
     ]
     seen = []
-    actual_connect = dataset.connect
+    actual_connect = duckdb.connect
 
-    def only_sample(path, **kwargs):
-        assert path.parent.name.startswith("dat-schema-example-")
-        seen.append(path)
-        return actual_connect(path, **kwargs)
+    def only_sample(database=":memory:", **kwargs):
+        assert kwargs["config"]["enable_external_access"] == "false"
+        if database != ":memory:":
+            path = Path(database)
+            assert path.parent.name.startswith("dat-schema-example-")
+            seen.append(path)
+        return actual_connect(database, **kwargs)
 
-    monkeypatch.setattr(dataset, "connect", only_sample)
+    monkeypatch.setattr(duckdb, "connect", only_sample)
     result = profile_metrics(cfg, profile_name="generated_226")
     total = result["orders"]["total"]
     assert result["hist"]["rows"] and result["hist"]["available"] and 0 < result["hist"]["total_matches"] == sum(r["count"] for r in result["hist"]["rows"]) <= total
@@ -450,3 +455,44 @@ def test_duplicate_timeout_and_overload_do_not_restart_or_poison_generation(monk
             proceed.set()
         assert leader.result(2) == {"orders":{"total":2}}
     assert not schema_samples._pending
+
+
+@pytest.mark.parametrize("source_type", ["text", "keyword"])
+def test_declared_keyword_subfield_filters_use_the_same_source_facts(monkeypatch, source_type):
+    import socket
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("关键词示例不得请求真实数据源")
+
+    monkeypatch.setattr(socket.socket, "connect", forbidden)
+    cfg = config()
+    cfg["data"]["field_types"]["verification"] = source_type
+    cfg["data"]["field_aliases"]["核验状态"] = "verification"
+    cfg["data"]["keyword_subfields"] = ["verification"]
+    cfg["metrics"]["metrics"] += [
+        {"id": "state_totals", "module": "terms_distribution", "field": "verification.keyword"},
+        {"id": "verified_count", "module": "filter_count", "field": "verification.keyword",
+         "operator": "term", "value": "已核验"},
+        {"id": "verified_by_shop", "module": "terms_distribution", "field": "shop",
+         "base_filter": {"term": {"verification.keyword": "已核验"}}},
+        {"id": "state_rows", "module": "sample_records", "fields": ["shop", "verification"], "size": 24},
+        {"id": "undeclared_subfield", "module": "terms_distribution", "field": "shop",
+         "base_filter": {"term": {"status.keyword": "已核验"}}},
+    ]
+    if source_type == "keyword":
+        cfg["metrics"]["metrics"].append(
+            {"id": "state_raw_totals", "module": "terms_distribution", "field": "verification"}
+        )
+    result = profile_metrics(cfg)
+    total = result["orders"]["total"]
+    count = result["verified_count"]["doc_count"]
+    assert 0 < count < total
+    assert result["verified_count"]["share_pct"] == round(count / total * 100, 2)
+    by_shop = result["verified_by_shop"]
+    assert by_shop["total"] == sum(row["count"] for row in by_shop["items"]) == count
+    by_state = {row["key"]: row["count"] for row in result["state_totals"]["items"]}
+    assert by_state["已核验"] == count and sum(by_state.values()) == total
+    if source_type == "keyword":
+        assert result["state_raw_totals"]["items"] == result["state_totals"]["items"]
+    assert sum(row["verification"] == "已核验" for row in result["state_rows"]["rows"]) == count
+    assert not result["undeclared_subfield"]["items"]
