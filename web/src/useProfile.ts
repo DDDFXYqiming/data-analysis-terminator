@@ -1,6 +1,6 @@
 import { useEffect, useReducer, useRef, useState, type SetStateAction } from "react";
 import { message } from "antd";
-import { ApiError, fetchEditorContext, fetchOpeningPreview, fetchPreview, fetchPreviewProgress, fetchProfiles, humanError, isBackendStartupError, readWhenBackendReady, type PreviewProgress, type ProfileDetail } from "./api";
+import { ApiError, cancelPreview, fetchEditorContext, fetchOpeningPreview, fetchPreview, fetchPreviewProgress, fetchProfiles, humanError, isBackendStartupError, readWhenBackendReady, type PreviewProgress, type ProfileDetail } from "./api";
 import type { ProfileMeta, ReportPreview } from "./types";
 import type { FieldDef } from "./components/FieldsTab";
 import { keepBlockIds } from "./selection";
@@ -146,6 +146,15 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
   const [lastRealSuccessAt, setLastRealSuccessAt] = useState<string | null>(null);
   const [previewProgress, setPreviewProgress] = useState<PreviewProgress | null>(null);
   const activePreviewPoll = useRef<AbortController | null>(null);
+  useEffect(() => {
+    if (!profile) return;
+    try {
+      const key = sessionStorage.getItem("dat.preview." + profile);
+      if (!key || !/^[0-9a-f]{32}$/.test(key)) return;
+      sessionStorage.removeItem("dat.preview." + profile);
+      void cancelPreview(profile, key, "reports").catch(() => {});
+    } catch {}
+  }, [profile]);
   useEffect(() => () => activePreviewPoll.current?.abort(), [profile]);
   const [refreshFeedback, setRefreshFeedback] = useState<"idle" | "updated" | "busy">("idle");
   useEffect(() => {
@@ -215,6 +224,17 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
     activePreviewPoll.current?.abort();
     activePreviewPoll.current = poll;
     const previewKey = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, "0")).join("");
+    const leave = () => {
+      try { sessionStorage.setItem("dat.preview." + profile, previewKey); } catch {}
+      stop();
+    };
+    const stop = () => {
+      void cancelPreview(profile, previewKey, "reports").catch(() => message.warning("已停止等待，未确认后台是否停止"));
+    };
+    if (!reuseOnly) {
+      window.addEventListener("pagehide", leave);
+      poll.signal.addEventListener("abort", stop, {once:true});
+    }
     const isCurrent = () => !poll.signal.aborted && profile === currentProfile.current && requestId === previewRequest.current;
     setPreviewProgress(null);
     let progressTimer = reuseOnly ? undefined : window.setTimeout(tick, 500);
@@ -234,9 +254,9 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
       // A retry after a competing request may use the result just completed by that request.
       const fresh = await (reuseOnly ? fetchPreview(profile, false, true, false, true)
         : sharedPreviewRetry.current === profile
-        ? fetchPreview(profile, false, false, false, false, previewKey)
-        : fetchPreview(profile, force, false, false, false, previewKey));
-      if (profile !== currentProfile.current || requestId !== previewRequest.current) {
+        ? fetchPreview(profile, false, false, false, false, previewKey, poll.signal)
+        : fetchPreview(profile, force, false, false, false, previewKey, poll.signal));
+      if (!isCurrent()) {
         return { ok: false, kind: "error", error: "预览请求已过期" };
       }
       if (reuseOnly && !fresh.previewReused) {
@@ -283,6 +303,8 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
       setPreviewError(error);
       return { ok: false, kind: "fallback", preview: fresh, error };
     } catch (e) {
+      if (!reuseOnly && !poll.signal.aborted && e instanceof TypeError) leave();
+      if (poll.signal.aborted) return {ok:false, kind:"error", error:"已停止取数"};
       const error = e instanceof Error ? e.message : String(e);
       if (profile === currentProfile.current && requestId === previewRequest.current) {
         if (e instanceof ApiError && e.status === 409 && /"code"\s*:\s*"preview_in_progress"/.test(error)) {
@@ -306,7 +328,9 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
       }
       return { ok: false, kind: "error", error };
     } finally {
-      const keep = isCurrent();
+      const keep = requestId === previewRequest.current && profile === currentProfile.current;
+      window.removeEventListener("pagehide", leave);
+      poll.signal.removeEventListener("abort", stop);
       poll.abort();
       window.clearTimeout(progressTimer);
       if (activePreviewPoll.current === poll) activePreviewPoll.current = null;
@@ -357,6 +381,7 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
   return {
     ...state, profiles, setProfiles, currentProfile,
     listStatus, retryList: () => setListAttempt(n => n + 1),
+    cancelRefresh: () => activePreviewPoll.current?.abort(),
     mockPreview, setMockPreview, previewMode, previewError, previewStale, lastRealSuccessAt, refreshFeedback, previewProgress,
     refreshRealPreview, refreshSavedStructure, invalidateRealPreview,
     retryContext: () => { dispatch({ type: "fieldsLoading" }); setContextAttempt(n => n + 1); },

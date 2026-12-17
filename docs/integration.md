@@ -1,6 +1,6 @@
 # DAT 报告服务接入规范
 
-**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.36　｜　适用版本 v1.6.199　｜　2026-12-17　｜　[下载 Word 版](integration.docx)
+**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.37　｜　适用版本 v1.6.203　｜　2026-12-17　｜　[下载 Word 版](integration.docx)
 
 ## 文档变更记录
 
@@ -43,6 +43,7 @@
 | 35 | 本地汇总表按授权查看明细与版本复核 | V1.34 | 2026-12-17 | DAT 项目组 |
 | 36 | 编辑器草稿按浏览器隔离，恢复与正式保存分开 | V1.35 | 2026-12-17 | DAT 项目组 |
 | 37 | 预览返回口径引用值、枚举文字和二维表原始行 | V1.36 | 2026-12-17 | DAT 项目组 |
+| 38 | 单指标试跑及画布取数进度与取消 | V1.37 | 2026-12-17 | DAT 项目组 |
 
 **目录**　[1 概述](#1-概述) · [2 接入流程](#2-接入流程) · [3 报告交付](#3-报告交付) · [4 数据和方案](#4-数据和方案) · [5 指标和台账](#5-指标和台账) · [6 对话](#6-对话) · [7 运维接口](#7-运维接口) · [8 异常处理与验收](#8-异常处理与验收)
 
@@ -607,6 +608,8 @@ aggregate 的 measures 参数附 rules。operations 按运算给出 field 要求
 `upstream_inputs`（string[]）列出模块需要的上游输入名。比如 `facts` 对应方案 `inputs` 中的别名，实际指标 ID 要从该映射读取。返回 `checks[].source` 时逐项读取检查配置中的 `source`。
 
 `POST /api/metrics/preview` 接收 `profile` 和 `metric`。`profile` 默认 `mock_library`，`metric.module` 必填，其余参数按模块目录填写。
+
+试跑进度与取消　POST /api/metrics/preview 可带 X-DAT-Preview-Key，每次使用独立的 32 位小写十六进制随机值。用同一请求头和 profile 查询参数调用 GET /api/reports/preview-progress，返回 stage、done、total、message、elapsedSeconds，无活动记录返回 null。DELETE /api/metrics/preview 用相同参数和请求头申请取消，仅匹配活动试跑时返回 true。执行器在进度检查点停止，原请求返回 409。画布取数用同一方式传递标识、查询进度，取消时改用 DELETE /api/reports/preview。已发出的查询或模型请求可能仍会完成。
 
 用户主动试跑时可传 `trialFor`（当前对话的 `conversationId`，1 至 120 字符）。方案中已有的 `count_total` 或 `terms_distribution` 返回真实统计时，响应可含 `trialId`。引用仅在当前服务进程内有效，最多保留 15 分钟，缓存满时会提前淘汰。示例和降级结果不可引用。
 

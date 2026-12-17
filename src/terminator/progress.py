@@ -51,6 +51,10 @@ def percent_for(stage: str, done: int = 0, total: int = 0) -> int:
     return max(0, min(99, value))
 
 
+class PreviewCancelled(Exception):
+    pass
+
+
 def emit(
     cb: ProgressCallback | None,
     stage: str,
@@ -63,5 +67,7 @@ def emit(
         return
     try:
         cb(stage, done, total, message)
+    except PreviewCancelled:
+        raise
     except Exception as exc:
         logger.warning("进度回调失败（不影响报告）：%s", exc)

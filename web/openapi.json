@@ -3,7 +3,7 @@
   "info": {
     "title": "Terminator Report API",
     "description": "Profile 驱动的报告生成引擎的 HTTP 薄壳",
-    "version": "1.6.202"
+    "version": "1.6.203"
   },
   "paths": {
     "/api/batch-reports/{name}": {
@@ -2942,15 +2942,34 @@
         "summary": "Preview Metric",
         "description": "试跑目标指标及其上游依赖。allowLLM 默认为 false。若返回 requiresLLM，请先向用户展示 scope，确认后再提交授权。范围变化时须重新确认。",
         "operationId": "preview_metric_api_metrics_preview_post",
+        "parameters": [
+          {
+            "name": "x-dat-preview-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{32}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dat-Preview-Key"
+            }
+          }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/PreviewRequest"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -2959,6 +2978,54 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/MetricPreviewResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Cancel Metric Preview",
+        "operationId": "cancel_metric_preview_api_metrics_preview_delete",
+        "parameters": [
+          {
+            "name": "profile",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Profile"
+            }
+          },
+          {
+            "name": "x-dat-preview-key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$",
+              "title": "X-Dat-Preview-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "boolean",
+                  "title": "Response Cancel Metric Preview Api Metrics Preview Delete"
                 }
               }
             }
@@ -3284,10 +3351,10 @@
         }
       }
     },
-    "/api/reports/preview-progress": {
-      "get": {
-        "summary": "Read Preview Progress",
-        "operationId": "read_preview_progress_api_reports_preview_progress_get",
+    "/api/reports/preview": {
+      "delete": {
+        "summary": "Cancel Report Preview",
+        "operationId": "cancel_report_preview_api_reports_preview_delete",
         "parameters": [
           {
             "name": "profile",
@@ -3315,15 +3382,8 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/PreviewProgressResponse"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ],
-                  "title": "Response Read Preview Progress Api Reports Preview Progress Get"
+                  "type": "boolean",
+                  "title": "Response Cancel Report Preview Api Reports Preview Delete"
                 }
               }
             }
@@ -3339,9 +3399,7 @@
             }
           }
         }
-      }
-    },
-    "/api/reports/preview": {
+      },
       "get": {
         "summary": "Report Preview",
         "description": "返回报告结构和预览块。\n\nstructure=true 只读配置，不执行指标。可提供版式示意的块带 sample=true，\n其余未计算的块 data 为空。mock=true 优先，整份响应使用示例数据。\n默认模式返回指标结果或带 mock 标记的回退数据。reuse=true 只允许复用\n验证过且仍匹配分析输入的真实数据，绝不启动计算。",
@@ -3422,6 +3480,63 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ReportPreviewResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/reports/preview-progress": {
+      "get": {
+        "summary": "Read Preview Progress",
+        "operationId": "read_preview_progress_api_reports_preview_progress_get",
+        "parameters": [
+          {
+            "name": "profile",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Profile"
+            }
+          },
+          {
+            "name": "x-dat-preview-key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$",
+              "title": "X-Dat-Preview-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/PreviewProgressResponse"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Read Preview Progress Api Reports Preview Progress Get"
                 }
               }
             }

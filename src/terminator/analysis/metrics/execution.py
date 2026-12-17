@@ -26,7 +26,7 @@ from terminator.config.schema import MetricDefinition
 from terminator.data.source import local
 from terminator.data.es_client import IncompleteSearch, check_search_result, scroll_pages
 from terminator.logger import get_logger
-from terminator.progress import ProgressCallback, emit
+from terminator.progress import ProgressCallback, PreviewCancelled, emit
 
 logger = get_logger()
 
@@ -317,6 +317,8 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
                 from terminator.render.table_provinces import scope_proof
 
                 results[mid]["_province_scope"] = scope_proof(req.definition, req.body, req.context, index)
+        except PreviewCancelled:
+            raise
         except Exception as exc:
             raise RuntimeError(f"Metric {mid} failed: {exc}") from exc
         finally:

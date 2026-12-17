@@ -28,3 +28,21 @@ def test_progress_scoped_by_profile_and_request_and_always_released(tmp_path, mo
     assert preview_progress.read(profile, key) is None
     with preview_progress.observe(profile, None) as update:
         assert update is None
+
+
+@pytest.mark.parametrize("trial", [True, False])
+def test_cancel_is_scoped_and_stops_at_next_progress(tmp_path, trial):
+    from terminator.progress import PreviewCancelled, emit
+
+    key = "a" * 32
+    with pytest.raises(PreviewCancelled):
+        with preview_progress.observe(tmp_path, key, trial=trial) as update:
+            assert not preview_progress.cancel(tmp_path, key, trial=not trial)
+            assert not preview_progress.cancel(tmp_path / "other", key, trial=trial)
+            assert not preview_progress.cancel(tmp_path, "b" * 32, trial=trial)
+            emit(update, "metrics", 1, 3)
+            assert preview_progress.cancel(tmp_path, key, trial=trial)
+            emit(update, "metrics", 2, 3)
+            pytest.fail("cancelled progress should stop execution")
+    assert preview_progress.read(tmp_path, key) is None
+    assert not preview_progress.cancel(tmp_path, key, trial=trial)

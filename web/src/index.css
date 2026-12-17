@@ -806,18 +806,6 @@ textarea,
   background: var(--hairline-soft);
 }
 
-.report-sheet .block-card:hover {
-  background: #fcfcfd;
-  border-color: var(--hairline);
-  box-shadow: none;
-}
-
-.report-sheet .block-card.selected {
-  background: var(--canvas);
-  border-color: var(--primary);
-  box-shadow: none;
-}
-
 .report-sheet .block-card.locate-flash {
   animation: block-locate-flash 1.6s ease-out 1;
 }

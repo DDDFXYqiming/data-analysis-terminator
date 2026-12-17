@@ -104,6 +104,7 @@ export function fetchPreview(
   mock = false,
   reuse = false,
   previewKey?: string,
+  signal?: AbortSignal,
 ): Promise<ReportPreview> {
   const query = new URLSearchParams({ profile });
   if (refresh) query.set("refresh", "true");
@@ -112,7 +113,7 @@ export function fetchPreview(
   if (reuse && structure && !mock) query.set("reuse", "true");
   return jsonFetch<ReportPreview>(
     `/api/reports/preview?${query}`,
-    previewKey ? { cache: "no-store", headers: { "X-DAT-Preview-Key": previewKey } }
+    previewKey ? { signal, cache: "no-store", headers: { "X-DAT-Preview-Key": previewKey } }
       : refresh || structure || mock ? { cache: "no-store" } : undefined,
   ).then(editableFindings);
 }
@@ -515,15 +516,26 @@ export function testConnection(
   });
 }
 
+export function cancelPreview(profile: string, key: string, kind: "metrics" | "reports") {
+  return jsonFetch<boolean>(`/api/${kind}/preview?${new URLSearchParams({profile})}`, {
+    method:"DELETE", keepalive:true, headers: {"X-DAT-Preview-Key":key},
+  });
+}
+
 export function previewMetric(
   profile: string,
   metric: Record<string, unknown>,
   allowLLM = false,
   scopeRevision?: string,
   trialFor?: string,
+  request?: {key: string; signal: AbortSignal},
 ): Promise<MetricPreviewResult> {
   return jsonFetch("/api/metrics/preview", {
     method: "POST",
+    ...(request && {
+      signal: request.signal,
+      headers: {"Content-Type":"application/json", "X-DAT-Preview-Key":request.key},
+    }),
     body: JSON.stringify({ profile, metric, allowLLM, scopeRevision, trialFor }),
   });
 }

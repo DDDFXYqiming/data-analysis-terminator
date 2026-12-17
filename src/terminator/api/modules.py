@@ -511,6 +511,7 @@ def run_metric_preview(
     profile_config: dict[str, Any] | None = None,
     allow_llm: bool = False,
     plan: PreviewPlan | None = None,
+    on_progress: ProgressCallback | None = None,
     settings: Settings | None = None,
     snapshot=None,
 ) -> dict[str, Any]:
@@ -548,7 +549,7 @@ def run_metric_preview(
     with preview_inference(approved) as warnings:
         if approved and not agent.llm.is_available:
             return {"id": mid, "_error": "模型未配置，请检查服务设置后重试"}
-        result = execute_metrics(es, (mid,), plan.metrics, ctx, skip_llm=not approved)[mid]
+        result = execute_metrics(es, (mid,), plan.metrics, ctx, skip_llm=not approved, **({"on_progress": on_progress} if on_progress else {}))[mid]
         if warnings:
             return {**result, "_error": "、".join(dict.fromkeys(warnings))}
         return result

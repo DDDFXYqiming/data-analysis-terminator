@@ -664,8 +664,21 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
       "分页查询 DAT 真实模块目录，可按名称或别名筛选候选。已知精确 module 名时只传 module，读取完整参数、输出字段、形状和上游输入。",
     parameters: schema.moduleCatalog,
     execute: async (_id, params = {}) => {
-      const data = await get("/api/modules");
+      const catalog = draftRef.catalog;
+      if (!catalog || !profileRef.signal || profileRef.signal.aborted) throw new Error("本轮对话已结束");
+      catalog.read ??= get("/api/modules").catch(error => {
+        catalog.read = null;
+        throw error;
+      });
+      const data = await catalog.read;
       const mods = data?.modules ?? [];
+      const key = JSON.stringify([params.module ?? null, params.query ?? "", params.cursor ?? "", params.limit ?? 20]);
+      if (catalog.seen.has(key)) {
+        return {
+          content: [{ type: "text", text: "本轮已返回相同条件的目录，请使用前面的结果。需要下一页时传入原游标，查详情时传精确模块名。请勿重复相同调用。" }],
+          details: { count: mods.length, repeated: true },
+        };
+      }
       const requirement = m => m.execution === "portable" ? "本地文件或 Elasticsearch"
         : m.execution === "derived" ? "需完整上游结果" : draftRef.local ? "需要 Elasticsearch，当前方案使用本地文件" : "Elasticsearch";
       if (params.module != null) {
@@ -674,6 +687,7 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
         }
         const name = typeof params.module === "string" ? params.module.trim() : "";
         if (!name || name.length > 120) return rejected("module 必须是 1 到 120 个字符的模块名。");
+        catalog.seen.add(key);
         const found = mods.find(item => item.name === name);
         if (!found) {
           return {
@@ -696,6 +710,7 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
         if (error instanceof CatalogQueryError) return rejected(error.message, { code: "invalid_catalog_query" });
         throw error;
       }
+      catalog.seen.add(key);
       const lines = page.items.map((m) => {
         const params = (m.params ?? []).map((p) => p.key || p.name || p).join(", ");
         return `- ${m.name} [${requirement(m)}]${params ? ` (${params})` : ""}${m.requires_llm ? " [需要 LLM]" : ""}`;
@@ -2632,6 +2647,7 @@ const server = http.createServer(async (req, res) => {
         ? "用户明确要求修改当前表格、图表的标题或直接提议新标题时，请先用 set_block_title_short 提案。只问建议、讨论或明确不要编辑时只回答。"
         : "";
       const prefix = [ctxBlock, instructions, titleHint].filter(Boolean).join("\n");
+      entry.draftRef.catalog = { seen: new Set() };
       entry.draftRef.turnContext = prefix;
       if (stream) {
         res.writeHead(200, {
@@ -2727,6 +2743,7 @@ const server = http.createServer(async (req, res) => {
           const summary = details?.waitingForUser ? "已送达，尚未执行" : details?.needsProfile ? "需要选择方案"
             : tool === "get_metric_definition" ? "已读取指标定义"
             : tool === "list_metrics" && Number.isInteger(details?.count) ? details.count + " 个指标"
+            : tool === "list_modules" && details?.repeated ? "相同条件，已复用本轮目录"
             : tool === "list_modules" && Number.isInteger(details?.count) ? details.count + " 个模块"
             : tool === "get_report_structure" && Number.isInteger(details?.chapters) ? totalText(details)
             : "";
@@ -2878,6 +2895,7 @@ const server = http.createServer(async (req, res) => {
         entry.profileRef.signal = null;
         entry.draftRef.value = null;
         entry.draftRef.plan = null;
+        entry.draftRef.catalog = null;
         entry.draftRef.turnContext = "";
         entry.draftRef.shortEdit = null;
         entry.draftRef.conversationId = "";
