@@ -113,6 +113,6 @@ def test_label_placeholder_shows_cn_default() -> None:
 
 
 def test_css_classes_defined() -> None:
-    css = _read(ROOT / "web" / "src" / "index.css")
+    css = _read(ROOT / "web" / "src" / "components" / "Ledgers.css")
     for cls in (".ledger-key-label", ".ledger-key-cn"):
-        assert cls in css, f"{cls} 必须在 index.css 里有样式"
+        assert cls in css, f"{cls} 必须在台账组件里有样式"

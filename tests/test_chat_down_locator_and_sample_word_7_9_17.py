@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import httpx
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "src" / "terminator" / "api" / "app.py"
 STRUCT = ROOT / "web" / "src" / "useEditorStructure.tsx"
@@ -16,23 +19,42 @@ def _read(p: Path) -> str:
     return p.read_text(encoding="utf-8")
 
 
-def test_sidecar_down_message_does_not_leak_shell_command() -> None:
-    code = "\n".join(
-        line for line in _read(APP).splitlines() if not line.lstrip().startswith("#")
-    )
-    assert "cd tools/pi-sidecar && node server.mjs" not in code, (
-        "对话服务没启动的文案还贴着一行终端命令 —— 看界面的人既不知道那个目录，也没有终端"
-    )
-    assert "node server.mjs" not in code
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("phase", ["health", "message"])
+def test_sidecar_unavailable_gives_actionable_error(monkeypatch, tmp_path, stream, phase):
+    from fastapi.testclient import TestClient
+    from terminator import chat_history
+    from terminator.api.app import app
+    from terminator.config import settings
 
+    live = settings.Settings(_env_file=None, LLM_BASE_URL="https://test.invalid/v1", LLM_MODEL="demo", LLM_API_KEY="stub")
+    monkeypatch.setattr(settings, "get_settings", lambda: live)
+    monkeypatch.setattr(chat_history, "CHAT_DIR", tmp_path)
+    attempts = []
 
-def test_sidecar_down_message_exists_for_both_paths() -> None:
-    src = _read(APP)
-    assert "_SIDECAR_DOWN_HINT" in src
-    assert "AI 对话服务没有启动，暂时不能对话" in src
-    assert src.count("_SIDECAR_DOWN_HINT") >= 3, (
-        "常量定义 1 处 + /api/chat 和 /api/chat/stream 各 1 处引用"
-    )
+    def fail(*args, **kwargs):
+        attempts.append("request")
+        raise httpx.ConnectError("unavailable")
+
+    async def fail_stream(*args, **kwargs):
+        fail()
+
+    def ready(*args, **kwargs):
+        return httpx.Response(200, json={"strictModelSelection": True, "modelSelectionProtocol": 3})
+
+    monkeypatch.setattr(httpx, "get", fail if phase == "health" else ready)
+    monkeypatch.setattr(httpx, "post", fail)
+    monkeypatch.setattr(httpx.AsyncClient, "send", fail_stream)
+    with TestClient(app) as client:
+        path = "/api/chat/stream" if stream else "/api/chat"
+        response = client.post(path, json={"conversationId": "offline", "text": "hi"})
+    streaming_error = stream and phase == "message"
+    assert len(attempts) == (2 if streaming_error else 1)
+    assert response.status_code == (200 if streaming_error else 503)
+    message = response.json()["error" if streaming_error else "detail"]
+    assert "AI 对话服务没有启动，暂时不能对话" in message
+    assert "请确认" in message and "管理员" in message
+    assert "node server.mjs" not in message
 
 
 def test_locate_target_derives_from_pending_change() -> None:

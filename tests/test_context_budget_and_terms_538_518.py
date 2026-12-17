@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SIDECAR = ROOT / "tools" / "pi-sidecar" / "server.mjs"
+SIDECAR = ROOT / "tools" / "pi-sidecar" / "turn-context.mjs"
 APP = ROOT / "web" / "src" / "App.tsx"
 
 

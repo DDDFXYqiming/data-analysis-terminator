@@ -1,0 +1,25 @@
+.rename-profile {
+  display: grid;
+  gap: 6px;
+  padding-block: 12px;
+}
+
+.rename-profile label { font-weight: 600; }
+.rename-profile #rename-error { color: var(--danger); }
+.rename-count, .rename-id, #rename-info {
+  font-size: 12px;
+  color: color-mix(in srgb, var(--ink-secondary) 72%, var(--canvas));
+}
+
+.rename-id {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+  margin-top: 10px;
+}
+
+.rename-id code { overflow-wrap: anywhere; user-select: all; }
+.rename-id .ant-btn { width: 32px; height: 32px; }

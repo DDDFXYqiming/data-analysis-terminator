@@ -1,3 +1,4 @@
+import "./PendingChanges.css";
 import { Button, Tooltip } from "antd";
 import type { PendingChange } from "../useDraftOps";
 

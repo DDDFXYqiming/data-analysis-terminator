@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.sidecar_policy import tool_sources
+
 ROOT = Path(__file__).resolve().parents[1]
 SERVER = ROOT / "tools" / "pi-sidecar" / "server.mjs"
 
@@ -19,7 +21,7 @@ def _tool_block(src: str, name: str) -> str:
 def _src() -> str:
     if not SERVER.exists():
         pytest.skip("sidecar 不在这个检出里")
-    return SERVER.read_text(encoding="utf-8")
+    return SERVER.read_text(encoding="utf-8") + tool_sources()
 
 
 def test_end_event_checks_rejected_flag():

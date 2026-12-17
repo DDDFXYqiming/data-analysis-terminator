@@ -14,6 +14,9 @@ import { CSS } from "@dnd-kit/utilities";
 const collision: CollisionDetection = (args) =>
   args.pointerCoordinates ? pointerWithin(args) : closestCenter(args);
 
+const pointerOptions = { activationConstraint: { distance: 6 } };
+const keyboardOptions = { coordinateGetter: sortableKeyboardCoordinates };
+
 interface ListProps {
   disabled?: boolean;
   ids: string[];
@@ -31,8 +34,8 @@ export function SortableList({ ids, onMove, onArrange, children, disabled = fals
   };
   useEffect(() => () => { reset(); }, []);
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+    useSensor(PointerSensor, pointerOptions),
+    useSensor(KeyboardSensor, keyboardOptions),
   );
   const position = (id: string | number) => ids.indexOf(String(id)) + 1;
   return (

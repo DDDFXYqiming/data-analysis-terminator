@@ -1,3 +1,4 @@
+import "./ChatPanel.css";
 import { ScrollCue } from "../components/ScrollCue";
 import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { humanError } from "../api";

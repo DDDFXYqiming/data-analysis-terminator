@@ -7,6 +7,13 @@ function rowKey(data: BlockData) {
     ?? options[0] ?? chartRowsKey(data, undefined);
 }
 
+export const blockNames: Record<string, string> = {
+  kpi: "对照指标卡", fields: "字段", table: "表格", chart: "图表", catalog: "目录", ranked: "排名",
+  summary: "摘要", template: "模板", text: "文字", pairs: "对照", pairs_long: "对照",
+  scope: "口径说明", matrix: "二维表", filters: "筛选统计", count: "计数", enum: "枚举",
+  stats: "统计", findings: "核心发现", row: "并排组",
+};
+
 export const descriptions: Record<string, string> = {
   anomaly_province: "按地区识别异常波动",
   action_plan: "按配置把上游结果拼成计划表",

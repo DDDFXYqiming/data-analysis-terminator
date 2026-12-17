@@ -36,7 +36,7 @@ DAT API 使用 `PI_SIDECAR_URL` 定位对话服务，默认 `http://127.0.0.1:87
 
 `POST /chat` 返回 JSON，`POST /chat/stream` 返回逐行 JSON。两者都要求非空的 `conversationId` 和 `text`，同一会话已有请求在执行时返回 409。切换用户或方案时请更换会话标识。 用户点停止时先通过同轮的控制标识清空 Pi 未投递消息并停止真实运行，再关闭浏览器流。已送到模型的步骤不能撤回。
 
-[服务端工具清单](server.mjs)限定了方案查询、方案校验和编辑提案的范围。工具不提供通用文件读写或命令执行能力。读取报告结构时优先使用 `context.draftChapters`，空数组表示草稿没有章节。未提供草稿时才用 `structure=true` 读取已保存的结构。流式响应通过 `draftOp` 发送提案，由用户在编辑器中审阅。接入方调用方式见[对话接口](../../docs/integration.md#6-对话)。
+[服务端工具清单](turn-policy.mjs)限定了方案查询、方案校验和编辑提案的范围。工具不提供通用文件读写或命令执行能力。读取报告结构时优先使用 `context.draftChapters`，空数组表示草稿没有章节。未提供草稿时才用 `structure=true` 读取已保存的结构。流式响应通过 `draftOp` 发送提案，由用户在编辑器中审阅。接入方调用方式见[对话接口](../../docs/integration.md#6-对话)。
 
 
 ## 清理长对话上下文

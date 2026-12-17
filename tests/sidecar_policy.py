@@ -8,6 +8,11 @@ from pathlib import Path
 SIDE = Path(__file__).resolve().parents[1] / "tools" / "pi-sidecar"
 
 
+def tool_sources() -> str:
+    files = ("editor-tools", "query-tools", "block-tools", "ledger-tools", "plan-tools", "tool-results")
+    return "\n".join((SIDE / f"{name}.mjs").read_text(encoding="utf-8") for name in files)
+
+
 @lru_cache(maxsize=1)
 def active_tools() -> dict[str, list[str]]:
     script = """

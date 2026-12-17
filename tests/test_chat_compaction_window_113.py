@@ -1,9 +1,7 @@
 from fastapi import HTTPException
 import pytest
 
-from importlib import import_module
-
-api = import_module("terminator.api.app")
+from terminator.api import chat_routes as api
 from terminator.api.model_service import candidate, ModelTurn
 from terminator.config import settings
 
@@ -20,7 +18,7 @@ def test_effective_limits_validate_before_authorizing_model():
     assert ModelTurn(changed).selection()["contextWindow"]==24000
 
 
-def test_manual_compaction_forwards_no_draft_notes_tools_or_trial_data(monkeypatch):
+def test_manual_compaction_forwards_no_draft_notes_tools_or_trial_data(monkeypatch, tmp_path):
     history=[{"user":"等门店确认分母", "assistant":"没有改动"}]
     monkeypatch.setattr(settings,"get_settings",lambda:config(LLM_CONTEXT_WINDOW=8192))
     monkeypatch.setattr(api.chat_store,"completed_turns",lambda conversation,scope:history)
@@ -30,12 +28,12 @@ def test_manual_compaction_forwards_no_draft_notes_tools_or_trial_data(monkeypat
     request=api.ChatRequest(conversationId="synthetic-scope",text="",profile="shop",
         maintenance="compact",context={"controlId":"a"*32,"trialId":"synthetic-receipt",
                                        "draftChapters":[{"title":"TEMP_DRAFT"}]})
-    payload,_=api._chat_payload(request)
+    payload,_=api._chat_payload(request, tmp_path)
     assert payload["context"]=={"controlId":"a"*32}
     assert payload["contextWindow"]==8192
     assert payload["history"]==history
     with pytest.raises(HTTPException) as e:
-        api._chat_payload(request.model_copy(update={"text":"not a maintenance request"}))
+        api._chat_payload(request.model_copy(update={"text":"not a maintenance request"}), tmp_path)
     assert e.value.status_code==400
 
 
