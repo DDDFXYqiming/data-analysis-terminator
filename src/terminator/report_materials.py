@@ -51,7 +51,8 @@ class EvidenceTable(BaseModel):
 
 
 def inspect_material(
-    name: str, data: bytes, on_row: Callable[[str, list[str], list[str]], None] | None = None
+    name: str, data: bytes, on_row: Callable[[str, list[str], list[str]], None] | None = None,
+    *, checkpoint: Callable[[], None] | None = None,
 ) -> list[EvidenceTable]:
     result: list[EvidenceTable] = []
     cells = 0
@@ -84,7 +85,9 @@ def inspect_material(
         n = 0
         undated = 0
         digest = hashlib.sha256(json.dumps(head, ensure_ascii=False).encode())
-        for line in it:
+        for line_no, line in enumerate(it):
+            if checkpoint and line_no % 512 == 0:
+                checkpoint()
             cells += len(line)
             if cells > MAX_CELLS:
                 raise ValueError("可读单元格过多，请拆分后重试")
@@ -128,6 +131,8 @@ def inspect_material(
         )
 
     def scan(label, raw):
+        if checkpoint:
+            checkpoint()
         if label.lower().endswith(".csv"):
             with io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8-sig", newline="") as stream:
                 table(label, csv.reader(stream, strict=True))
