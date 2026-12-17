@@ -5,10 +5,15 @@ import {
   ApiError,
   artifactKind,
   artifactUrl,
+  fetchHistoryFiles,
   fetchJob,
   fetchLatestReport,
+  fetchReportHistory,
+  historyFileUrl,
+  humanError,
 } from "../api";
-import type { LatestReport } from "../api";
+import type { LatestReport, WorkbookFile } from "../api";
+import { archiveKind, latestArchive } from "../artifacts/latestArchive";
 import WorkbookArtifact from "./WorkbookArtifact";
 
 const MarkdownArtifact = lazy(() => import("./MarkdownArtifact"));
@@ -31,6 +36,43 @@ const KIND_LABEL: Record<string, string> = {
 };
 
 const KIND_ORDER = ["html", "markdown", "docx", "xlsx", "other"];
+
+type PreviewItem = { key: string; name: string; size: number; kind: string; url: string; file: WorkbookFile };
+type PreviewReport = Omit<LatestReport, "outputs"> & { outputs: PreviewItem[] };
+
+function jobPreview(job: LatestReport): PreviewReport {
+  return {
+    ...job,
+    outputs: job.outputs.map(item => ({
+      ...item, key: item.name, kind: artifactKind(item.name), url: artifactUrl(job.id, item.name),
+      file: { jobId: job.id, filename: item.name },
+    })),
+  };
+}
+
+async function latestPreview(profile: string): Promise<PreviewReport> {
+  const history = await fetchReportHistory(profile).catch(error => {
+    throw new Error("读取历史归档失败：" + humanError(error));
+  });
+  const candidate = latestArchive(history.entries, profile);
+  if (!candidate) return jobPreview(await fetchLatestReport(profile));
+
+  const { entry, finishedAt } = candidate;
+  const listing = await fetchHistoryFiles(entry.name).catch(error => {
+    throw new Error("读不到最近归档的文件清单：" + humanError(error));
+  });
+  if (listing.name !== entry.name) throw new Error("最近归档的文件清单不匹配");
+  const outputs = listing.files.flatMap(item => {
+    const kind = archiveKind(item);
+    if (!kind) return [];
+    return [{
+      key: item.rel, name: item.name, size: item.size, kind, url: historyFileUrl(entry.name, item.rel),
+      file: { directory: entry.name, path: item.rel },
+    }];
+  });
+  if (!outputs.length) throw new Error("最近归档没有可读取的成品文件，请在历史报告中核对");
+  return { id: entry.name, profile, finishedAt, stale: false, staleReason: null, outputs };
+}
 
 function formatSize(n: number): string {
   if (n >= 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
@@ -73,7 +115,7 @@ function describeStale(reason: string | null | undefined): {
 }
 
 export function ArtifactPreview({ profile, jobId, defaultKind, filename, onHistory }: Props) {
-  const [loaded, setLoaded] = useState<LatestReport | null>(null);
+  const [loaded, setLoaded] = useState<PreviewReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [notRun, setNotRun] = useState(false);
   const [gone, setGone] = useState(false);
@@ -87,7 +129,7 @@ export function ArtifactPreview({ profile, jobId, defaultKind, filename, onHisto
     setGone(false);
     setErr(null);
 
-    const request = jobId ? fetchJob(jobId) : fetchLatestReport(profile);
+    const request = jobId ? fetchJob(jobId).then(jobPreview) : latestPreview(profile);
     request
       .then((job) => {
         if (!alive) return;
@@ -122,7 +164,7 @@ export function ArtifactPreview({ profile, jobId, defaultKind, filename, onHisto
       KIND_ORDER.map((kind) => ({
         kind,
         items: (loaded?.outputs ?? []).filter(
-          (o) => artifactKind(o.name) === kind
+          (o) => o.kind === kind
         ),
       })).filter((g) => g.items.length > 0),
     [loaded]
@@ -157,8 +199,8 @@ export function ArtifactPreview({ profile, jobId, defaultKind, filename, onHisto
           image={Empty.PRESENTED_IMAGE_SIMPLE}
           description={
             <div className="artifact-empty">
-              <div>本次服务启动后还没有可预览的成品</div>
-              <div>以前生成的文件可以在历史报告中查看，也可以运行报告生成一份新成品。</div>
+              <div>该方案还没有可预览的成品</div>
+              <div>可在历史报告中查看未关联的文件，或运行报告生成一份新成品。</div>
               {onHistory && <Button onClick={onHistory}>打开历史报告</Button>}
             </div>
           }
@@ -208,7 +250,7 @@ export function ArtifactPreview({ profile, jobId, defaultKind, filename, onHisto
 
   const current =
     groups.find((g) => g.kind === effectiveActive)?.items ?? [];
-  const pickedItem = current.find((o) => o.name === picked) ?? current[0];
+  const pickedItem = current.find((o) => o.key === picked) ?? current[0];
 
   return (
     <div className="artifact-preview">
@@ -250,13 +292,13 @@ export function ArtifactPreview({ profile, jobId, defaultKind, filename, onHisto
         <div className="artifact-picker">
           {current.map((o) => (
             <button
-              key={o.name}
+              key={o.key}
               type="button"
               className={
-                "artifact-pick" + (o.name === pickedItem?.name ? " active" : "")
+                "artifact-pick" + (o.key === pickedItem?.key ? " active" : "")
               }
               onClick={() => {
-                setPicked(o.name);
+                setPicked(o.key);
                 setMdSource(false);
               }}
             >
@@ -290,43 +332,29 @@ export function ArtifactPreview({ profile, jobId, defaultKind, filename, onHisto
             )}
             <a
               className="artifact-download"
-              href={artifactUrl(loaded.id, pickedItem.name)}
+              href={pickedItem.url}
               download={pickedItem.name}
             >
               下载
             </a>
           </div>
           {effectiveActive === "html" ? (
-            <HtmlArtifact
-              key={`${loaded.id}:${pickedItem.name}`}
-              jobId={loaded.id}
-              name={pickedItem.name}
-            />
+            <HtmlArtifact key={pickedItem.url} url={pickedItem.url} name={pickedItem.name} />
           ) : effectiveActive === "markdown" ? (
             <Suspense fallback={<Spin />}>
-              <MarkdownArtifact
-                key={`${loaded.id}:${pickedItem.name}`}
-                jobId={loaded.id}
-                name={pickedItem.name}
-                source={mdSource}
-              />
+              <MarkdownArtifact key={pickedItem.url} sourceUrl={pickedItem.url} source={mdSource} />
             </Suspense>
           ) : effectiveActive === "docx" ? (
             <Suspense fallback={<Spin />}>
-              <DocxArtifact
-                key={`${loaded.id}:${pickedItem.name}`}
-                jobId={loaded.id}
-                name={pickedItem.name}
-              />
+              <DocxArtifact key={pickedItem.url} sourceUrl={pickedItem.url} />
             </Suspense>
           ) : effectiveActive === "xlsx" ? (
-            <WorkbookArtifact key={`${loaded.id}:${pickedItem.name}`}
-              file={{ jobId: loaded.id, filename: pickedItem.name }} />
+            <WorkbookArtifact key={pickedItem.url} file={pickedItem.file} />
           ) : (
             <div className="artifact-binary">
               这类产物不能在浏览器里预览。
               <a
-                href={artifactUrl(loaded.id, pickedItem.name)}
+                href={pickedItem.url}
                 download={pickedItem.name}
               >
                 下载后用对应软件打开
@@ -350,7 +378,7 @@ export function ArtifactPreview({ profile, jobId, defaultKind, filename, onHisto
  * `allow-scripts` 让 pyecharts 的图表脚本能跑；**不给** `allow-same-origin`，
  * iframe 拿到不透明源，拿不到本应用的 cookie / storage / 父页面 DOM。
  */
-function HtmlArtifact({ jobId, name }: { jobId: string; name: string }) {
+function HtmlArtifact({ url, name }: { url: string; name: string }) {
   const [html, setHtml] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -359,14 +387,14 @@ function HtmlArtifact({ jobId, name }: { jobId: string; name: string }) {
     let alive = true;
     setHtml(null);
     setErr(null);
-    fetch(artifactUrl(jobId, name))
+    fetch(url)
       .then((r) => (r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((t) => alive && setHtml(t))
       .catch((e: any) => alive && setErr(String(e?.message || e)));
     return () => {
       alive = false;
     };
-  }, [jobId, name, attempt]);
+  }, [url, attempt]);
 
   if (err) {
     return (
