@@ -48,7 +48,7 @@ def append_row(conversation_id: str, row: dict) -> None:
 
 def append_user(conversation_id: str, text: str, **meta) -> None:
     row = {"role": "user", "text": text}
-    for key in ("scope", "turn", "referenceLabel", "sensitive"):
+    for key in ("scope", "turn", "referenceLabel", "sensitive", "imageCount"):
         if meta.get(key) is not None:
             row[key] = meta[key]
     append_row(conversation_id, row)
@@ -140,11 +140,13 @@ def completed_turns(conversation_id: str, scope: str) -> list[dict]:
         if isinstance(receipt, dict) and receipt.get("status") == "attached":
             continue
         user = users.get(row.get("turn"))
-        if not user or not user.get("text") or not row.get("content"):
+        if not user or not (user.get("text") or user.get("imageCount")) or not row.get("content"):
             continue
         text = user["text"]
         if not isinstance(text, str) or not isinstance(row["content"], str):
             continue
+        if user.get("imageCount"):
+            text = (text + "\n" if text else "") + "［历史轮附带图片，原图不会再次发送］"
         raw_follow = row.get("supplements")
         follow = [item for item in raw_follow if isinstance(item, str)] if isinstance(raw_follow, list) else []
         if follow:

@@ -6663,6 +6663,32 @@
         "title": "ChapterModel",
         "description": "一章节，含若干小节。"
       },
+      "ChatImage": {
+        "properties": {
+          "mimeType": {
+            "type": "string",
+            "enum": [
+              "image/png",
+              "image/jpeg",
+              "image/webp"
+            ],
+            "title": "Mimetype"
+          },
+          "data": {
+            "type": "string",
+            "maxLength": 4194304,
+            "minLength": 1,
+            "title": "Data"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "mimeType",
+          "data"
+        ],
+        "title": "ChatImage"
+      },
       "ChatQueue": {
         "properties": {
           "conversationId": {
@@ -6871,6 +6897,26 @@
               }
             ],
             "title": "Maintenance"
+          },
+          "images": {
+            "items": {
+              "$ref": "#/components/schemas/ChatImage"
+            },
+            "type": "array",
+            "maxItems": 4,
+            "title": "Images"
+          },
+          "imageService": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imageservice"
           },
           "profile": {
             "anyOf": [
@@ -11620,6 +11666,28 @@
               }
             ],
             "title": "Llm Model"
+          },
+          "LLM_CHAT_IMAGES": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Llm Chat Images"
+          },
+          "CHAT_IMAGE_SERVICE": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Image Service"
           },
           "LLM_PROTOCOL": {
             "anyOf": [

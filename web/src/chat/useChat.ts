@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { changeQueue, chatWithAIStream, fetchChatHistory } from "../api";
 import type { DraftOp } from "../api";
 import type { ChatMessage } from "./types";
+import type { ChatDraft, ChatImageTurn } from "./chatImages";
 import { conversationFor, rememberTask, recoverTask, unfinishedTask, type Task } from "./task";
 import { emptyChat, reduceChat, replyDetails, type ReplyDetails } from "./state";
 import { finalNotices, replaceNotice, settleNotices, type ChatNotice } from "./notices";
@@ -13,7 +14,7 @@ export function useChat(profile: string, design = false, enabled = true) {
   const historyProfile = design ? "" : profile;
   const [state, dispatch] = useReducer(reduceChat, undefined, () => emptyChat(conversationFor(scope)));
   const { conversation } = state;
-  const draft = useRef({ text: "", resuming: false });
+  const draft = useRef<ChatDraft>({ text: "", resuming: false });
   const active = useRef(conversation);
   const control = useRef("");
   const [queue, setQueue] = useState({ steering: [] as string[], followUp: [] as string[] });
@@ -62,6 +63,7 @@ export function useChat(profile: string, design = false, enabled = true) {
               referenceLabel: row.referenceLabel ?? m?.[1],
               reference: design ? "plan" : m ? "auto" : undefined,
               content: m ? m[2] : row.text || "",
+              imageCount: row.imageCount,
               createdAt, status: "ok",
             };
             messages.push(userMessage);
@@ -91,6 +93,7 @@ export function useChat(profile: string, design = false, enabled = true) {
     onDraftOp: (op: DraftOp, trace?: ChatTrace) => string | undefined | false | { refusal: string },
     referenceLabel: string,
     reference: string,
+    attachment?: ChatImageTurn,
   ) => {
     if (state.busy || inFlight.current === conversation || active.current !== conversation) return;
     inFlight.current = conversation;
@@ -107,6 +110,7 @@ export function useChat(profile: string, design = false, enabled = true) {
     let turnNotices: ChatNotice[] = [];
     const task: Task = {
       conversation, at: now, text, reference, referenceLabel,
+      imageCount: attachment?.images.length,
       phase: "running", completed: 0, proposed: 0,
     };
     rememberTask(scope, task);
@@ -116,6 +120,7 @@ export function useChat(profile: string, design = false, enabled = true) {
       dispatch({ type: "trialReceipt", conversation, id: `u-${now}`, receipt });
     dispatch({ type: "send", message: {
       id: `u-${now}`, role: "user", referenceLabel, reference, content: text, createdAt: now, status: "ok",
+      imageCount: attachment?.images.length,
       trialReceipt: requestedTrial ? { status: "pending" } : undefined,
     } });
     let streamed = "";
@@ -132,7 +137,15 @@ export function useChat(profile: string, design = false, enabled = true) {
       meta?: ReplyDetails,
     ) => {
       if (active.current !== conversation) return;
-      if (status === "ok") rememberTask(scope, null);
+      if (status === "ok") {
+        rememberTask(scope, null);
+        if (attachment?.images.length) {
+          draft.current.attachments = [];
+          draft.current.imageService = undefined;
+        }
+      } else if (attachment?.images.length && !draft.current.text) {
+        draft.current.text = text;
+      }
       if (status === "error" || status === "stopped") rememberTask(scope, { ...task, phase: status });
       dispatch({ type: "reply", conversation, message: {
         id: `a-${now}`, role: "assistant", content, createdAt: Date.now(), status, supplements: [...supplements], ...meta,
@@ -140,7 +153,7 @@ export function useChat(profile: string, design = false, enabled = true) {
     };
     try {
       await chatWithAIStream(
-        { conversationId: conversation, text, profile: profile || undefined, context: { ...context, referenceLabel, controlId } },
+        { conversationId: conversation, text, profile: profile || undefined, context: { ...context, referenceLabel, controlId }, ...attachment },
         {
           onTrace: value => { trace = value; },
           onQueue: q => { if (control.current === controlId) setQueue(q); },

@@ -143,6 +143,7 @@ ENV_GROUPS: list[dict[str, Any]] = [
             "LLM_PROTOCOL",
             "LLM_BASE_URL",
             "LLM_MODEL",
+            "LLM_CHAT_IMAGES",
             "LLM_API_KEY",
             "LLM_AUTH_TYPE",
             "LLM_TIMEOUT_SECONDS",
@@ -182,6 +183,7 @@ def safe_endpoint(value: str | None) -> str:
 
 _ENV_DEFAULTS: dict[str, str] = {
     "LLM_PROTOCOL": "openai-chat",
+    "LLM_CHAT_IMAGES": "false",
 }
 
 
@@ -230,6 +232,20 @@ def write_env(values: dict[str, Any]) -> int:
     changes = env_changes(values)
     if not changes:
         return 0
+    from terminator.config.settings import get_settings
+
+    live = get_settings()
+    # Carrying a declaration to a different model/service requires an explicit new choice.
+    identity = {
+        "LLM_BASE_URL": (live.llm_base_url or "").rstrip("/"),
+        "LLM_MODEL": live.llm_model,
+        "LLM_PROTOCOL": live.llm_protocol,
+    }
+    if live.llm_chat_images and "LLM_CHAT_IMAGES" not in changes and any(
+        key in changes and (changes[key].strip().rstrip("/") if key == "LLM_BASE_URL" else changes[key].strip())
+        != current for key, current in identity.items()
+    ):
+        changes["LLM_CHAT_IMAGES"] = "false"
     path = _env_path()
     with staged_env(path, changes) as staged:
         staged.replace(path)

@@ -42,6 +42,8 @@ class SettingsEffectiveModel(BaseModel):
 
     LLM_BASE_URL: str | None = None
     LLM_MODEL: str | None = None
+    LLM_CHAT_IMAGES: bool | None = None
+    CHAT_IMAGE_SERVICE: str | None = None
     LLM_PROTOCOL: str | None = None
     LLM_AUTH_TYPE: str | None = None
     LLM_REASONING_EFFORT: str | None = None
@@ -65,12 +67,15 @@ class SettingsResponse(BaseModel):
 def get_settings() -> dict[str, Any]:
     """读取配置项、分组及当前进程的生效值。敏感项仅返回脱敏提示。"""
     live = runtime_settings.get_settings()
+    image_service = model_service.image_service(live)
     return {
         "settings": yaml_io.read_env_masked(),
         "groups": yaml_io.ENV_GROUPS,
         "effective": {
             "LLM_BASE_URL": yaml_io.safe_endpoint(live.llm_base_url),
             "LLM_MODEL": live.llm_model,
+            "LLM_CHAT_IMAGES": live.llm_chat_images,
+            "CHAT_IMAGE_SERVICE": image_service,
             "LLM_PROTOCOL": live.llm_protocol,
             "LLM_AUTH_TYPE": live.llm_auth_type,
             "LLM_REASONING_EFFORT": live.llm_reasoning_effort or "",

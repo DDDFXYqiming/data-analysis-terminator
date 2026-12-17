@@ -103,6 +103,7 @@ async function createSession(conversationId, resolved, thinkingLevel, modelRunti
     modelKey: resolved.key,
     api: resolved.api,
     contextWindow: resolved.contextWindow,
+    imageInput: resolved.imageInput,
     modelRuntime,
     defaultThinking,
     requestedThinking: thinkingLevel,
@@ -140,7 +141,7 @@ export function discard(entry, cancel = false) {
 export async function getOrCreate(conversationId, resolved, thinkingLevel, signal, scope, history) {
   const existing = sessions.get(conversationId);
   if (existing && existing.scope === scope && existing.modelKey === resolved.key && existing.api === resolved.api &&
-      existing.contextWindow === resolved.contextWindow) {
+      existing.contextWindow === resolved.contextWindow && existing.imageInput === resolved.imageInput) {
     await existing.modelRuntime.setRuntimeApiKey("dat", resolved.token);
     signal.throwIfAborted();
     if (existing.requestedThinking !== thinkingLevel) {

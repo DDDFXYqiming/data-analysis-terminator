@@ -25,7 +25,7 @@ def error_message(resp: httpx.Response) -> str:
     return f"对话服务返回 {resp.status_code}，请检查系统配置中的模型服务"
 
 
-def require_strict_model_selection() -> None:
+def require_strict_model_selection(*, images: bool = False) -> None:
     try:
         resp = httpx.get(f"{url()}/health", timeout=3.0)
     except httpx.ConnectError as exc:
@@ -51,3 +51,5 @@ def require_strict_model_selection() -> None:
             503,
             "AI 对话服务版本过旧或选模协议不兼容，无法保证按指定模型回答。消息未发送，请更新并重启对话服务后重试。",
         )
+    if images and data.get("chatImageProtocol") != 1:
+        raise HTTPException(503, "对话服务暂不支持收图，请更新并重启对话服务。图片没有发送。")

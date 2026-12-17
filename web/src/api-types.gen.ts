@@ -3123,6 +3123,16 @@ export interface components {
             /** Sections */
             sections?: components["schemas"]["SectionModel"][];
         };
+        /** ChatImage */
+        ChatImage: {
+            /**
+             * Mimetype
+             * @enum {string}
+             */
+            mimeType: "image/png" | "image/jpeg" | "image/webp";
+            /** Data */
+            data: string;
+        };
         /** ChatQueue */
         ChatQueue: {
             /** Conversationid */
@@ -3193,6 +3203,10 @@ export interface components {
             text: string;
             /** Maintenance */
             maintenance?: "compact" | null;
+            /** Images */
+            images?: components["schemas"]["ChatImage"][];
+            /** Imageservice */
+            imageService?: string | null;
             /**
              * Profile
              * @description 当前 profile
@@ -4557,6 +4571,10 @@ export interface components {
             LLM_BASE_URL?: string | null;
             /** Llm Model */
             LLM_MODEL?: string | null;
+            /** Llm Chat Images */
+            LLM_CHAT_IMAGES?: boolean | null;
+            /** Chat Image Service */
+            CHAT_IMAGE_SERVICE?: string | null;
             /** Llm Protocol */
             LLM_PROTOCOL?: string | null;
             /** Llm Auth Type */
