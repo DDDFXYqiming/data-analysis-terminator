@@ -414,7 +414,9 @@ class MetricCreateRequest(BaseModel):
     expected_cleaning: str | None = Field(None, max_length=48_000)
 
 
-def _append_metric(target: Path, req: MetricCreateRequest) -> tuple[list[str], tuple[str, int, int, str]]:
+def _append_metric(
+    target: Path, req: MetricCreateRequest,
+) -> tuple[list[str], tuple[str, int, int, str], tuple[str, int, int, str]]:
     if modules.module_schema(req.module) is None:
         raise ValueError(f"未知模块：{req.module}")
     allowed = set(getattr(metric_module(req.module), "PARAM_KEYS", ())) | set(UNIVERSAL_PARAMS)
@@ -509,6 +511,8 @@ def _append_metric(target: Path, req: MetricCreateRequest) -> tuple[list[str], t
         source = _find_config_file(original, "metrics")
         if source is None:
             raise ValueError("这个方案没有指标配置，无法新增指标")
+        prior = source.read_bytes()
+        original_stamp = (source.name, source.stat().st_mtime_ns, len(prior), hashlib.sha256(prior).hexdigest())
         shutil.copy2(source, stage / source.name)
         written = profiles_io.write_profile(stage, {"metrics": cfg["metrics"]})
         staged = stage / source.name
@@ -538,7 +542,7 @@ def _append_metric(target: Path, req: MetricCreateRequest) -> tuple[list[str], t
             source.replace(target / source.name)
             clear_profile_caches()
             raise
-        return written, metric_stamp
+        return written, original_stamp, metric_stamp
 
 
 class GroupFieldRequest(BaseModel):
@@ -2066,11 +2070,12 @@ def create_app() -> FastAPI:
             except (OSError, ProfileError, ValueError):
                 before = None
             try:
-                written, metric_stamp = _append_metric(target, req)
+                written, original_stamp, metric_stamp = _append_metric(target, req)
             except (ProfileError, ValueError) as exc:
                 raise HTTPException(400, str(exc)) from exc
-            # This receipt advances a clean editor only for this write, not for a concurrent change.
-            if before is not None:
+            # The staged input must be the same metrics file as the initial snapshot.
+            # Another writer may have committed after that snapshot, before staging.
+            if before is not None and before[0].get("metrics") == original_stamp:
                 snapshot, settings = before
                 expected = {**snapshot, "metrics": metric_stamp}
                 try:

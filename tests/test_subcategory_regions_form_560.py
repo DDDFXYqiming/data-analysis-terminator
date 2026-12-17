@@ -99,3 +99,19 @@ def test_create_does_not_write_an_invalid_or_scope_restricted_definition(tmp_pat
     assert "X-DAT-Revision-After" not in conflicted.headers
     assert yaml.safe_load(metrics.read_text())["metrics"][-1]["id"] == "second_metric"
     assert "Newly changed outside" in (profile / "render.yaml").read_text()
+
+
+    def concurrent_metrics_before_staging(target, req):
+        old = yaml.safe_load(metrics.read_text())
+        old["metrics"].append({"id": "from_other_tab", "module": "count_total"})
+        # Simulate another worker or direct file writer: the HTTP middleware
+        # serializes mutations within one app, but not writes to this shared path.
+        assert service.profiles_io.write_profile(target, {"metrics": old}) == ["metrics.yaml"]
+        return real_append(target, req)
+
+    monkeypatch.setattr(service, "_append_metric", concurrent_metrics_before_staging)
+    conflicted = client.post(url, json={**definition, "id": "third_metric"})
+    assert conflicted.status_code == 201, conflicted.text
+    assert "X-DAT-Revision-Before" not in conflicted.headers
+    assert "X-DAT-Revision-After" not in conflicted.headers
+    assert [m["id"] for m in yaml.safe_load(metrics.read_text())["metrics"]][-2:] == ["from_other_tab", "third_metric"]
