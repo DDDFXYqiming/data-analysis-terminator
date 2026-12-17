@@ -108,6 +108,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/report-reviews/{key}/recognition/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel */
+        post: operations["cancel_api_report_reviews__key__recognition_cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/report-reviews/{key}/recognition": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** View */
+        get: operations["view_api_report_reviews__key__recognition_get"];
+        put?: never;
+        /** Start */
+        post: operations["start_api_report_reviews__key__recognition_post"];
+        /** Revoke */
+        delete: operations["revoke_api_report_reviews__key__recognition_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/report-reviews/{key}/trend": {
         parameters: {
             query?: never;
@@ -1747,6 +1783,58 @@ export interface components {
              * @default
              */
             profile: string;
+        };
+        RecognitionCandidate: {
+            /** Index */
+            index: number;
+            /**
+             * Category
+             * @enum {string}
+             */
+            category: "orders" | "stores" | "trend" | "judgment" | "other";
+            /** Modules */
+            modules?: string[];
+        };
+        RecognitionView: {
+            /**
+             * Status
+             * @default local
+             * @enum {string}
+             */
+            status: "local" | "running" | "available" | "unavailable" | "cancelled" | "revoked" | "changed";
+            /** Revision */
+            revision: number;
+            /**
+             * Sources
+             * @default []
+             */
+            sources: number[];
+            /**
+             * Share Fields
+             * @default false
+             */
+            share_fields: boolean;
+            /**
+             * Candidates
+             * @default []
+             */
+            candidates: components["schemas"]["RecognitionCandidate"][];
+        };
+        RecognitionStart: {
+            /** Revision */
+            revision: number;
+            /** Sources */
+            sources: number[];
+            /**
+             * Share Fields
+             * @default false
+             */
+            share_fields: boolean;
+            /**
+             * Consent
+             * @constant
+             */
+            consent: true;
         };
         StaticEvidenceAttachment: {
             /** Id */
@@ -4596,6 +4684,134 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HandoffReview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_api_report_reviews__key__recognition_cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecognitionView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_api_report_reviews__key__recognition_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecognitionView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_api_report_reviews__key__recognition_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecognitionStart"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecognitionView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    view_api_report_reviews__key__recognition_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecognitionView"];
                 };
             };
             /** @description Validation Error */

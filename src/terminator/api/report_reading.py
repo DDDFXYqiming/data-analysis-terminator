@@ -20,6 +20,7 @@ from zipfile import BadZipFile
 from fastapi import APIRouter, Form, Header, HTTPException, UploadFile, Response
 from pydantic import BaseModel, Field
 
+from terminator.api.report_recognition import recognition_router, recognition_table
 from terminator.report_fragments import FragmentPlan, FragmentReview, candidates, project
 from terminator.report_history import archive_continuation, archive_month, read_manifest
 from terminator.report_materials import EvidenceTable, inspect_material, months
@@ -243,6 +244,7 @@ def review_router(
         db.execute("""CREATE TABLE IF NOT EXISTS archive_judgment_steps (
             draft TEXT, month TEXT, seq INTEGER, source INTEGER, before TEXT, after TEXT NOT NULL,
             applied INTEGER NOT NULL, PRIMARY KEY (draft,month,seq))""")
+        recognition_table(db)
         return db
 
     def archived_basis(db, key):
@@ -1473,4 +1475,5 @@ def review_router(
             bump(db, key)
         return review(key)
 
+    router.include_router(recognition_router(connect,state))
     return router

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button, Checkbox, Input, Select, Space } from "antd";
 import type { components } from "../api-types.gen";
+import ReadingRecognition from "./ReadingRecognition";
 import { inReadingFilter, readingChecklist, readingTrialSummary, type ReadingFilter } from "../readingChecklist";
 
 type Draft = components["schemas"]["ReportReview"];
@@ -126,6 +127,7 @@ export default function ReadingWorkspace({draft, preview, busy, toggle, notes, u
   }
 
   return <>
+    {!preview && <ReadingRecognition key={draft.id} draft={draft} locate={locateSource}/>}
     {!preview && <div className="reading-counts">
       <div>识别结构：章节 {summary.headings} · 表格 {summary.tables} · 可读图片 {summary.pictures}
         {summary.unreadPictures > 0 && " · 未读取图片 " + summary.unreadPictures}</div>
