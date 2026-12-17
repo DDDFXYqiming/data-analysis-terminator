@@ -2188,6 +2188,11 @@ export interface components {
                 [key: string]: components["schemas"]["TrialColumns"];
             };
             /**
+             * Reused Periods
+             * @default []
+             */
+            reused_periods: string[];
+            /**
              * Periods
              * @default []
              */

@@ -44,7 +44,9 @@ from terminator.report_reconciliation import (
     TrialDecision,
     TrialFields,
     TrialInput,
+    TrialPeriod,
     TrialReview,
+    TRIAL_REUSE_VERSION,
     comparisons,
     compute,
     field_candidates,
@@ -944,8 +946,21 @@ def review_router(
             overrides = {m:v.model_dump() for m,v in req.period_columns.items()
                          if any(getattr(fields,k) != value for k,value in v.model_dump().items())}
             results = []
+            reused = []
+            scanned_rows = 0
             archive = archived_basis(db, key)
+            base = fields.model_dump()
+            saved = db.execute("SELECT payload,inputs FROM review_trials WHERE draft=?", (key,)).fetchone()
+            old = json.loads(saved["payload"]) if saved else {}
+            old_inputs = json.loads(saved["inputs"]) if saved else {}
+            previous = {p["month"]:p for p in old.get("periods", [])} if old.get("reuse_version")==TRIAL_REUSE_VERSION else {}
             for month in inputs:
+                effective_fields = {**base, **overrides.get(month,{})}
+                if (month in previous and old_inputs.get(month)==inputs[month]
+                        and trial_fields_for(old,month)==effective_fields):
+                    results.append(TrialPeriod.model_validate(previous[month]))
+                    reused.append(month)
+                    continue
                 original = db.execute(
                     """SELECT r.name,r.blocks FROM period_reports p JOIN reviews r ON r.id=p.report
                                        WHERE p.draft=? AND p.month=?""",
@@ -957,21 +972,23 @@ def review_router(
                                   WHERE p.draft=? AND p.month=? ORDER BY m.name,m.digest""",
                     (key, month),
                 )
-                results.append(
-                    compute(
-                        month,
-                        original["name"] if original else "",
-                        source_rate(json.loads(original["blocks"])) if original else "",
-                        ((row["name"], row["original"]) for row in data),
-                        TrialFields.model_validate({**fields.model_dump(), **overrides.get(month,{})}),
-                        require_source=not archive or month != archive["next_month"],
-                    )
+                result = compute(
+                    month,
+                    original["name"] if original else "",
+                    source_rate(json.loads(original["blocks"])) if original else "",
+                    ((row["name"], row["original"]) for row in data),
+                    TrialFields.model_validate(effective_fields),
+                    require_source=not archive or month != archive["next_month"],
                 )
+                results.append(result)
+                scanned_rows += result.input_rows
         comparisons(results)
         payload = {
-            "fields": fields.model_dump(),
+            "fields": base,
             "periods": [r.model_dump() for r in results],
             "decision": "pending",
+            "reuse_version": TRIAL_REUSE_VERSION,
+            "reused_periods": reused,
         }
         if overrides:
             payload["period_columns"] = overrides
@@ -988,10 +1005,11 @@ def review_router(
             )
             bump(db, key)
         logger.info(
-            "Historical trial calculated draft=%s periods=%d rows=%d",
+            "Historical trial calculated draft=%s periods=%d rows=%d reused=%d",
             key,
-            len(results),
-            sum(p.input_rows for p in results),
+            len(results)-len(reused),
+            scanned_rows,
+            len(reused),
         )
         return get_trial(key)
 

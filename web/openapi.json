@@ -11993,6 +11993,14 @@
             "title": "Period Columns",
             "default": {}
           },
+          "reused_periods": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reused Periods",
+            "default": []
+          },
           "periods": {
             "items": {
               "$ref": "#/components/schemas/TrialPeriod"
