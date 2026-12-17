@@ -233,7 +233,7 @@ def source_months(name, blocks):
 
 def review_router(
     directory: Path, profile_root: Path | None = None, build_profile: Callable | None = None,
-    *, outputs_root: Path | None = None,
+    *, outputs_root: Path | None = None, batch_gate=None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/report-reviews")
 
@@ -1863,7 +1863,16 @@ def review_router(
             and scopes.get(p["month"],"")==scope and trial_fields_for(trial,p["month"])==current_rules
         }
 
+    def batch_origin(db,claim,name):
+        links=db.execute("SELECT draft FROM review_handoffs WHERE profile=? LIMIT 2",(name,)).fetchall()
+        if not links and not claim:
+            return None
+        if len(links)!=1 or links[0]["draft"]!=claim:
+            raise HTTPException(409,"旧稿来源不属于当前常规方案，不能用于批量交付")
+        return claim if archived_basis(db,claim) is not None else None
+
     from terminator.api.report_delivery_routes import delivery_router
-    router.include_router(delivery_router(directory,connect,delivery_context,order_evidence_history))
+    router.include_router(delivery_router(directory,connect,delivery_context,order_evidence_history,
+                                           batch_gate=batch_gate,batch_origin=batch_origin))
     router.include_router(recognition_router(connect,state,suggestion_context))
     return router

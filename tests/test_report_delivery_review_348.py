@@ -97,3 +97,71 @@ def test_bound_section_title_can_still_be_narrower_than_full_area():
     parts['report']['chapters'][0]['sections'][0]['title']='滨江店'
     items=review_items(parts,facts)
     assert [x.patch.block for x in items if x.rule=='rate']==[(1,)]
+
+
+def test_archived_batch_requires_same_current_receipt_and_original_recipient_scope(tmp_path):
+    import json
+    import sqlite3
+    from fastapi import FastAPI, HTTPException
+    from fastapi.testclient import TestClient
+    from tests.test_business_rules_384 import profile
+    from terminator.api.batch_delivery import batch_router
+    from terminator.api.report_delivery_routes import ArchiveBatchAuthorization, delivery_router
+
+    name="history_1234567890abcdef"
+    key="a"*32
+    target,data,_=profile(tmp_path,name,declare=True,batch=True)
+    data["history_origin"]=key
+    data["batch_delivery"]["allowed"]=["hq","west","s2","s3"]
+    config=target/"data.json"
+    def save(**patch):
+        config.write_text(json.dumps({**data,**patch},ensure_ascii=False),encoding="utf-8")
+    save()
+
+    db_file=tmp_path/"archive.sqlite3"
+    def connect():
+        db=sqlite3.connect(db_file)
+        db.row_factory=sqlite3.Row
+        return db
+    def context(_db,_key):
+        return target,"2026-06",3,{},None,False,{}
+    def origin(_db,claim,actual):
+        if claim!=key or actual!=name:
+            raise HTTPException(409,"归档来源不匹配")
+        return key
+
+    gate=ArchiveBatchAuthorization()
+    service=FastAPI()
+    service.include_router(delivery_router(tmp_path,connect,context,lambda *_:{},batch_gate=gate,batch_origin=origin))
+    service.include_router(batch_router(tmp_path/"profiles",tmp_path/"files",archive_check=gate))
+    client=TestClient(service)
+    base=f"/api/batch-reports/{name}"
+    status=client.get(f"/{key}/delivery-check").json()
+    basis=status["basis"]
+    picks={"scope":["west"],"roles":["regional"]}
+    assert client.post(base+"/review",json=picks).status_code==409
+    with connect() as db:
+        db.execute("INSERT INTO archive_delivery_review(draft,basis,status,job,files) VALUES(?,?,?,?,?)",
+                   (key,basis,"checked","fixture-checked",json.dumps([{"id":"html-0","kind":"html","label":"report.html"}])))
+    reviewed=client.post(base+"/review",json=picks)
+    assert reviewed.is_success,reviewed.text
+    draft=reviewed.json()
+    assert len(draft["entries"])==1 and draft["entries"][0]["rows"]==4070
+    nothing=client.post(base+"/review",json={**picks,"scope":["east"]})
+    assert not nothing.json().get("token"),nothing.text
+
+    save(target_month=202607)
+    assert client.post(base+"/review",json=picks).status_code==409
+    save(history_origin="b"*32)
+    assert client.post(base+"/review",json=picks).status_code==409
+    save(history_origin=None)
+    assert client.post(base+"/review",json=picks).status_code==409
+    save()
+    # Changing the official check invalidates the old ticket even if report/data configs did not change.
+    with connect() as db:
+        db.execute("UPDATE archive_delivery_review SET job=? WHERE draft=?",("fixture-rechecked",key))
+    entry=draft["entries"][0]["id"]
+    token=draft["token"]
+    assert client.get(f"{base}/preview/{token}/{entry}/html").status_code==409
+    assert client.post(base+"/confirm",json={"token":token}).status_code==409
+    assert client.post(base+"/review",json=picks).json().get("token")

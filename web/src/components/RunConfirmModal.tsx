@@ -128,7 +128,7 @@ export default function RunConfirmModal({
       {changed.length>0 && <Alert showIcon type="warning" title="尚有未保存的编辑"
         description="提交正式复查前请先返回编辑器保存。未保存内容不会进入成品。" />}
       {changed.length===0 && <ReadingDeliveryChecks key={deliveryRoute.draft} draft={deliveryRoute.draft} expectedProfile={profile}
-        initialItem={deliveryItem} initialShowResolved={deliveryShowResolved} onLocate={onLocateDelivery} close={onCancel} closeLabel="返回编辑器" />}
+        initialItem={deliveryItem} initialShowResolved={deliveryShowResolved} onLocate={onLocateDelivery} onOpenCheckedBatch={onOpenBatch} close={onCancel} closeLabel="返回编辑器" />}
       {onOpenHistory&&<Button type="link" onClick={onOpenHistory}>查看历史原件</Button>}
     </Modal>;
   }

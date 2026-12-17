@@ -1067,15 +1067,17 @@ def create_app() -> FastAPI:
     app.include_router(model_service.router)
     app.include_router(recovery_router(PROFILES_DIR, REPO_ROOT / "data" / "editor-recovery.sqlite3", _operation_version))
     from terminator.api.batch_delivery import batch_router
-    app.include_router(batch_router(PROFILES_DIR, REPO_ROOT / "batch-delivery"))
+    from terminator.api.report_delivery_routes import ArchiveBatchAuthorization
+    archive_batch=ArchiveBatchAuthorization()
     from terminator.api.business_rule_routes import business_rule_routes
 
     app.include_router(business_rule_routes(PROFILES_DIR, REPO_ROOT / "data"))
     app.include_router(review_router(
         REPO_ROOT / "data" / "report_reviews", PROFILES_DIR,
         lambda plan, name: _new_profile_parts(ProfileCreateRequest.model_validate(plan), name),
-        outputs_root=REPO_ROOT / "outputs",
+        outputs_root=REPO_ROOT / "outputs", batch_gate=archive_batch,
     ))
+    app.include_router(batch_router(PROFILES_DIR, REPO_ROOT / "batch-delivery", archive_check=archive_batch))
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:3000"],
