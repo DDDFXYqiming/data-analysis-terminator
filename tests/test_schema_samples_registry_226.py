@@ -276,3 +276,39 @@ def test_range_timezone_and_private_clock_have_no_implicit_fallback():
         "terms": {"sample_hour_field": "stamp", "size": 24},
     }}})
     assert out["aggregations"]["hours"]["buckets"] == [{"key": 14, "doc_count": 1}]
+
+
+def test_portable_and_local_modules_share_one_materialization(monkeypatch):
+    from terminator.api import schema_samples
+    from terminator.api import schema_sample_adapters as adapters
+
+    cfg = config()
+    cfg["metrics"]["metrics"].extend([
+        {"id": "distinct", "module": "explicit_distinct", "distinct_field": "shop"},
+        {"id": "lookup", "module": "lookup_reconcile", "lookup_left_keys": ["shop"],
+         "lookup_right_keys": ["字典门店号"], "lookup_columns": ["负责人"]},
+    ])
+    calls = []
+    insert = adapters.insert_facts
+    def measured(db, schema, rows):
+        calls.append((tuple(schema), len(rows)))
+        return insert(db, schema, rows)
+    monkeypatch.setattr(adapters, "insert_facts", measured)
+    monkeypatch.setattr(schema_samples, "insert_facts", measured)
+    _build_cached.cache_clear()
+    baseline = profile_metrics(cfg)
+    assert len(calls) == 2   # one fact table and its small unique lookup dictionary
+    assert calls[0][1] == 24 and calls[1][0] == ("字典门店号", "负责人")
+    assert baseline["pivot"]["totalRecords"] == baseline["distinct"]["validRows"] == baseline["orders"]["total"]
+    assert baseline["rank"]["rows"] and baseline["lookup"]["mainRows"] == baseline["orders"]["total"]
+
+    def snapshot_unavailable(*args, **kwargs):
+        raise OSError("synthetic test: local sample snapshot unavailable")
+    monkeypatch.setattr(schema_samples, "snapshot", snapshot_unavailable)
+    calls.clear()
+    _build_cached.cache_clear()
+    only_memory = profile_metrics(cfg)
+    assert len(calls) == 1 and only_memory["distinct"]["rows"] == only_memory["lookup"]["rows"] == []
+    for name in set(baseline) - {"distinct", "lookup"}:
+        assert only_memory[name] == baseline[name]
+    _build_cached.cache_clear()

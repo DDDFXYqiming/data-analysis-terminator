@@ -179,8 +179,13 @@ def _demo_text(module, definition, response, context):
 
 
 def insert_facts(db, schema, rows):
+    if len(rows) > 24 or len(schema) > 128:
+        raise ValueError("示例事实超出本地样例上限")
     db.execute("CREATE TABLE records (" + ", ".join(f"c{i} {SQL_TYPES[kind]}" for i, kind in enumerate(schema.values())) + ")")
-    db.executemany("INSERT INTO records VALUES (" + ", ".join("?" for _ in schema) + ")", rows)
+    if rows:
+        slots = "(" + ", ".join("?" for _ in schema) + ")"
+        parameters = [v for row in rows for v in row]
+        db.execute("INSERT INTO records VALUES " + ", ".join([slots] * len(rows)), parameters)
 
 
 def snapshot(path, schema, facts):
