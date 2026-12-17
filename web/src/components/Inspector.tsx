@@ -1,3 +1,4 @@
+import ArchiveOrderBindingEditor, { type OpenBindingEvidence } from "./ArchiveOrderBindingEditor";
 import { findingItems } from "../findings";
 import { METRIC_OPTIONAL_TYPES } from "./blockChoices";
 import React, { useState } from "react";
@@ -38,6 +39,7 @@ export interface MetricOption extends MetricLike {
 
 interface Props {
   tableOutput?: TableOutputContext;
+  openBindingEvidence?: OpenBindingEvidence;
   rightTabs?: import("./RightPanel").RightPanelTab[];
   rightActiveTab?: string;
   onRightTabChange?: (key: string) => void;
@@ -133,6 +135,7 @@ function Field({
 
 export default function Inspector({
   tableOutput,
+  openBindingEvidence,
   block,
   metrics,
   fieldDefs,
@@ -416,6 +419,8 @@ export default function Inspector({
           )}
         </div>
         <Group title="数据源">
+          {openBindingEvidence&&<ArchiveOrderBindingEditor block={block} metricIds={new Set(metrics.map(m=>m.id))}
+            open={openBindingEvidence} patch={patchBlock}/>}
           <Field label="指标" required={!optionalMetric}>
             {metrics.length > 0 ? (
               <Select

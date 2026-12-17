@@ -1,6 +1,9 @@
 import { createContext, useContext } from "react";
 import { OrderEvidence, OrderEvidenceLink, type OrderAnchor } from "./ReadingOrderEvidence";
-const ORDER_COUNT = "history_order_conversion", ORDER_RATE = "history_complaint_pct";
+import {
+  ARCHIVE_ORDER_COUNT as ORDER_COUNT,
+  ARCHIVE_ORDER_BINDING_INVALID, archiveOrderBinding, orderBindingLabel, orderNumberAmount, storedOrderNumber,
+} from "../archiveOrderBinding";
 const ORDER_STORES = "history_store_complaints", ORDER_TREND = "archive_rollforward_series";
 import { findingItems } from "../findings";
 import { METRIC_OPTIONAL_TYPES } from "./blockChoices";
@@ -1215,6 +1218,7 @@ function RankedBlock({ block }: { block: Block }) {
 }
 
 function TextBlock({ block }: { block: Block }) {
+  const archive = useContext(OrderEvidence);
   const cfg = block.config as any;
   const data = (block.data ?? {}) as any;
   if (block.type === "summary") {
@@ -1234,31 +1238,29 @@ function TextBlock({ block }: { block: Block }) {
     const v = pick(data,key);
     return v === undefined || v === null || v === "" ? token : String(v);
   };
-  // Older archive handoffs encode a confirmed span as a text block bound
-  // to the canonical order metric, with a dedicated percent placeholder.
-  const legacyBinding=block.type==="text" && block.metric===ORDER_COUNT && text.includes("{rate:pct}");
-  if((block.type!=="template"&&!legacyBinding) || block.sample || ![ORDER_RATE,ORDER_COUNT].includes(block.metric))
-    return <div className="template-text">{text.replace(/\{([A-Za-z_][A-Za-z0-9_.]*)\}/g,value)}</div>;
-  const pattern=/\{([A-Za-z_][A-Za-z0-9_.]*(?::pct)?)\}/g;
-  const content: React.ReactNode[]=[];
-  let pos=0;
-  for(const match of text.matchAll(pattern)){
-    const offset=match.index;
-    const [token,key]=match;
-    content.push(text.slice(pos,offset));
-    const rate = key==="rate:pct" && legacyBinding ? chartNumber(data.rate) : null;
-    const shown=rate===null ? value(token,key) : fmt(rate,"percent");
-    const field=(block.metric===ORDER_RATE&&key==="shown")||rate!==null?"rate"
-      :block.metric===ORDER_COUNT&&key==="baseObjects"?"valid"
-      :block.metric===ORDER_COUNT&&key==="convertedObjects"?"complaints":undefined;
-    const amount=Number(shown.replace(/[,%％]/g,""));
-    const target:OrderAnchor|undefined=field&&shown!==token&&Number.isFinite(amount)
-      ? {label:field==="rate"?"投诉率":field==="valid"?"有效订单":"投诉订单",expected:{field,value:amount}}:undefined;
-    content.push(target?<OrderEvidenceLink key={offset} target={target}>{shown}</OrderEvidenceLink>:shown);
-    pos=offset+token.length;
+  const fallback=()=>text.replace(/\{([A-Za-z_][A-Za-z0-9_.]*)\}/g,value);
+  if(!archive){
+    const previous=fallback();
+    const rate=!block.sample&&block.type==="text"&&block.metric===ORDER_COUNT ? chartNumber(data.rate) : null;
+    return <div className="template-text">{rate===null?previous:previous.replace(/\{rate:pct\}/g,fmt(rate,"percent"))}</div>;
   }
-  content.push(text.slice(pos));
-  return <div className="template-text">{content}</div>;
+  const bound=archiveOrderBinding(block);
+  if(bound)return <div className="template-text">{bound.map((part,i)=>{
+    if(part.state==="literal")return part.text;
+    if(part.state==="other")return part.text.replace(/\{([A-Za-z_][A-Za-z0-9_.]*)\}/g,value);
+    if(part.state!=="ready")return <span key={i} aria-label={part.text}>{part.text}</span>;
+    return <OrderEvidenceLink key={i} target={{label:orderBindingLabel[part.field],
+      expected:{field:part.field,value:part.amount}}}>{part.text}</OrderEvidenceLink>;
+  })}</div>;
+  const typed=storedOrderNumber(block);
+  if(!typed.attached)return <div className="template-text">{fallback()}</div>;
+  const b=typed.binding;
+  if(!b)return <div className="template-text">{fallback()} <span role="status">{ARCHIVE_ORDER_BINDING_INVALID}</span></div>;
+  return <div className="template-text">{text.slice(0,b.start)}<OrderEvidenceLink target={{
+    label:"已选门店 · "+orderBindingLabel[b.field],month:b.month,store:b.store,
+    expected:{field:b.field,value:orderNumberAmount(b.text,b.field)!,datasetVersion:b.datasetVersion,
+      valid:b.valid,complaints:b.complaints},
+  }}>{b.text}</OrderEvidenceLink>{text.slice(b.start+b.text.length)}</div>;
 }
 
 function PairsBlock({ block }: { block: Block }) {
