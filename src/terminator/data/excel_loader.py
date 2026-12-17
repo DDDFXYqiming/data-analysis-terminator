@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import numbers
-from collections.abc import Collection, Iterable
+from collections.abc import Callable, Collection, Iterable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -180,6 +180,16 @@ def validate_excel_source(
     )
 
 
+def counted_frames(
+    files: list[Path], sheet_name: str | None, read: Callable[[Path], pd.DataFrame],
+) -> tuple[int, Iterable[pd.DataFrame]]:
+    if len(files) == 1:
+        frame = read(files[0])
+        return len(frame), iter([frame])
+    total = sum(len(read_sheet(path, sheet_name=sheet_name or 0, usecols=[0], engine=_engine())) for path in files)
+    return total, map(read, files)
+
+
 def load_excel_files(
     path: Path,
     field_aliases: dict[str, str],
@@ -196,28 +206,24 @@ def load_excel_files(
         name for name, type_name in field_types.items()
         if type_name in {"keyword", "string", "text", "string_list"}
     }
+    text_columns.update({original for original, internal in field_aliases.items() if internal in text_columns})
     read_dtype = dict.fromkeys(text_columns, str) if text_columns else None
 
     options = _archive_options(path, input_glob)
 
+    def read(path: Path) -> pd.DataFrame:
+        logger.info(f"Loading {path}")
+        return read_sheet(path, sheet_name=sheet_name or 0, engine=_engine(), dtype=read_dtype, **options)
+
+    total, frames = counted_frames(files, sheet_name, read)
+
     def iter_records() -> Iterable[dict[str, Any]]:
         row_offset = 0
-        for f in files:
-            logger.info(f"Loading {f}")
-            df = read_sheet(
-                f,
-                sheet_name=sheet_name or 0,
-                engine=_engine(),
-                # 按名字指定，不按位置 —— 表头顺序变了也照样对得上。
-                dtype=read_dtype,
-                **options,
-            )
-
-            rename_map = {}
-            for original, internal in field_aliases.items():
-                if original in df.columns:
-                    rename_map[original] = internal
-            df = df.rename(columns=rename_map)
+        for df in frames:
+            if field_aliases:
+                df = df.rename(columns=field_aliases)
+            if not df.columns.is_unique:
+                raise ValueError("映射后的列名重复，请检查表头映射")
 
             for field, type_name in field_types.items():
                 if field not in df.columns:
@@ -257,10 +263,12 @@ def load_excel_files(
 
             if options:
                 row_offset += len(df)
-            for _, row in df.iterrows():
+            columns = tuple(df.columns)
+            matrix = df.values
+            rows = df.itertuples(index=False, name=None) if matrix.dtype.kind == "M" else matrix
+            for values in rows:
                 record: dict[str, Any] = {}
-                for col in df.columns:
-                    val = row[col]
+                for col, val in zip(columns, values):
                     if isinstance(val, list):
                         record[col] = val
                     elif pd.isna(val):
@@ -277,11 +285,6 @@ def load_excel_files(
                     else:
                         record[col] = val if isinstance(val, numbers.Number) else str(val)
                 yield record
-
-    total = 0
-    for f in files:
-        df = read_sheet(f, sheet_name=sheet_name or 0, usecols=[0], engine=_engine())
-        total += len(df)
 
     return total, iter_records()
 

@@ -1458,15 +1458,16 @@ def create_app() -> FastAPI:
     # ---------- 读表头 ----------
 
     @app.post("/api/data/inspect", response_model=responses.InspectResult)
-    async def inspect_data(file: UploadFile = File(...)) -> dict[str, Any]:
+    def inspect_data(file: UploadFile = File(...)) -> dict[str, Any]:
         name = (file.filename or "").lower()
         if not name.endswith((".xlsx", ".xlsm", ".xls", ".csv")):
             raise HTTPException(400, "请选择 Excel 或 UTF-8 CSV 文件")
         limit = 20 * 1024 * 1024
-        raw = await file.read(limit + 1)
-        if not raw:
+        size = file.file.seek(0, io.SEEK_END)
+        file.file.seek(0)
+        if not size:
             raise HTTPException(400, "文件是空的")
-        if len(raw) > limit:
+        if size > limit:
             raise HTTPException(400, "文件超过 20MB，请先在本地裁剪")
 
         import datetime as dt
@@ -1476,15 +1477,18 @@ def create_app() -> FastAPI:
         sheet_names = []
         try:
             if name.endswith(".csv"):
-                with io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8-sig", newline="") as stream:
+                stream = io.TextIOWrapper(file.file, encoding="utf-8-sig", newline="")
+                try:
                     reader = csv.reader(stream, strict=True)
                     headers = next(reader, [])
                     rows = list(islice(reader, 20))
+                finally:
+                    stream.detach()
                 if any(len(row) != len(headers) for row in rows if row):
                     raise ValueError("样例行的列数与表头不一致")
                 rows = [row or [""] * len(headers) for row in rows]
             else:
-                with pd.ExcelFile(io.BytesIO(raw)) as book:
+                with pd.ExcelFile(file.file) as book:
                     sheet_names = list(book.sheet_names)
                     frame = book.parse(0, header=None, nrows=21, dtype=object, keep_default_na=False)
                 records = frame.itertuples(index=False, name=None)
@@ -1866,14 +1870,15 @@ def create_app() -> FastAPI:
         # #53：空白档案导完数据后字段池别还是空的 —— 按这次的表头把字段补上。
         # 回填失败不影响已经写进索引的数据，只在返回里少一个字段。
         fields_recognized: list[str] = []
-        try:
-            file.file.seek(0)
-            headers_for_pool, sample_rows, _, _ = _read_header_and_rows(file.file, lowered)
-            fields_recognized = _backfill_field_pool(
-                target, headers_for_pool, applied_mapping or {}, sample_rows
-            )
-        except Exception:  # noqa: BLE001 — 辅助步骤，不推翻已完成的导入
-            logger.warning("回填字段池失败: %s", name, exc_info=True)
+        if not cfg["data"].get("field_types"):
+            try:
+                file.file.seek(0)
+                headers_for_pool, sample_rows, _, _ = _read_header_and_rows(file.file, lowered)
+                fields_recognized = _backfill_field_pool(
+                    target, headers_for_pool, applied_mapping or {}, sample_rows
+                )
+            except Exception:
+                logger.warning("回填字段池失败: %s", name, exc_info=True)
 
         return {
             "ok": True,
