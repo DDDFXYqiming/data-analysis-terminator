@@ -137,7 +137,7 @@ def build(story, index):
     first=max(range(len(mix)),key=mix.__getitem__)
     growth="增长" if change>=0 else "下降"
     gap=sum(max(0,t-v) for t,v in zip(goals,split))
-    chapter("opening","一、经营要点" if slug in ("cloud","shop","stage","harbor") else "一、本期观察",[
+    chapter("opening","经营要点" if slug in ("cloud","shop","stage","harbor") else "本期观察",[
         ("summary",headline,[
             text(f"2026 年 6 月，{measure}为 {total:,} {unit}，较五月{growth} {abs(change):.1f}%。{lead}"),
             row(kpi("volume",measure,unit),kpi("quality",quality,qunit),kpi("cost",cost,cunit)),
@@ -151,7 +151,7 @@ def build(story, index):
             text(caution+"。"+reasoning),
         ]),
     ])
-    chapter("structure","二、结构与节奏",[
+    chapter("structure","结构与节奏",[
         ("mix",f"{labels[0]}与{labels[1]}贡献了多少",[
             text(f"六月，{labels[0]}和{labels[1]}合计 {sum(split[:2]):,} {unit}，占总量的 {sum(split[:2])/total:.1%}。其中，{labels[0]}比{labels[1]}多 {split[0]-split[1]:,} {unit}。"),
             row(chart("split","bar",f"按{dim}比较（{unit}）"),chart("mix","pie",f"按{channel}看构成")),
@@ -164,7 +164,7 @@ def build(story, index):
             text(f"复核时还要留意周末、假期和集中活动。按自然日平均只能消除天数差异，不能排除这些因素。"),
         ]),
     ])
-    chapter("actions","三、计划与行动",[
+    chapter("actions","计划与行动",[
         ("targets",f"整体进度与{dim}缺口",[
             text(f"六月{measure}计划为 {sum(goals):,} {unit}，实际完成 {total/sum(goals):.1%}。逐项核对时，超额部分不能自动抵消其他{dim}的缺口。"),
             row(chart("split","bar",f"六月实绩（{unit}）"),chart("split","bar",f"六月计划（{unit}）","target")),
@@ -178,7 +178,7 @@ def build(story, index):
     return name,dict(
         data=dict(adapter="excel",target_month="2026-06",date_field="date",month_field="month",required_fields=[]),
         metrics=dict(metrics=metrics),
-        report=dict(title=title,outputs=outputs,chapters=chapters),
+        report=dict(title=title,heading_titles="plain-v1",outputs=outputs,chapters=chapters),
         render=dict(theme=dict(name=name,primary_color=color,publication=["journal","business","paper"][index%3]),
                     docx=dict(numbering=dict(enabled=True,by_chapter=True),table=dict(width="full")),
                     content_templates=dict(report_title=title,sections=sections)))

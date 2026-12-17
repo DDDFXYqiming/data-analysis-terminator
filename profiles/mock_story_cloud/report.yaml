@@ -1,4 +1,5 @@
 title: 云帆开发者平台用量报告（虚构）
+heading_titles: plain-v1
 outputs:
   markdown:
   - key: markdown
@@ -11,7 +12,7 @@ outputs:
     filename: mock_story_cloud.docx
 chapters:
 - id: opening
-  title: 一、经营要点
+  title: 经营要点
   number: 1
   sections:
   - id: summary
@@ -28,7 +29,7 @@ chapters:
     - cloud_quality
     - cloud_cost
 - id: structure
-  title: 二、结构与节奏
+  title: 结构与节奏
   number: 2
   sections:
   - id: mix
@@ -43,7 +44,7 @@ chapters:
     metrics:
     - cloud_weeks
 - id: actions
-  title: 三、计划与行动
+  title: 计划与行动
   number: 3
   sections:
   - id: targets
