@@ -12,7 +12,7 @@ STAGES: dict[str, tuple[str, int, int]] = {
     "queued": ("排队中", 0, 0),
     "profile": ("加载方案", 5, 5),
     "plan": ("指标计划", 8, 8),
-    "query": ("批量查询", 15, 15),
+    "query": ("批量查询", 9, 15),
     "metrics": ("数据分析", 15, 75),
     "narrative": ("叙事生成", 75, 82),
     "markdown": ("渲染 Markdown", 82, 85),

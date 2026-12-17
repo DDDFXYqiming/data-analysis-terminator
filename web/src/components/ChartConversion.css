@@ -1,0 +1,45 @@
+.shape-chooser {
+  position: fixed;
+  z-index: 1060;
+  width: min(390px, calc(100vw - 32px));
+  height: min(475px, calc(100dvh - 36px));
+  display: flex;
+  flex-direction: column;
+  background: var(--float-heavy, var(--canvas));
+  backdrop-filter: var(--float-filter);
+  border-radius: 14px;
+  border: 1px solid var(--hairline);
+  box-shadow: var(--float-shadow);
+  padding: 12px;
+  gap: 8px;
+  color: var(--ink-secondary);
+  overflow: hidden;
+}
+.shape-chooser header { display: flex; align-items: center; gap: 6px; }
+.shape-chooser header strong { flex: 1; }
+.shape-options {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  padding-right: 3px;
+}
+.shape-options h4 { font-weight: 500; font-size: 12px; margin: 10px 4px 5px; color: var(--ink-tertiary); }
+.shape-options [role=group] > div { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 4px; }
+.shape-options button {
+  border: 0;
+  background: var(--surface);
+  border-radius: 8px;
+  padding: 8px 10px;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.shape-options button:enabled:hover, .shape-options button[aria-pressed=true] { background: var(--selection); color: var(--primary-deep); }
+.shape-options button[aria-pressed=true] { font-weight: 600; }
+.shape-options button:disabled { cursor: not-allowed; color: var(--ink-tertiary); background: transparent; }
+.shape-options small { display: block; font-size: 12px; line-height: 1.45; }
+.shape-options button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }

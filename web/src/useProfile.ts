@@ -208,7 +208,7 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
     return () => controller.abort();
   }, [profile, select, reloadTick, mockPreview]);
 
-  const refreshRealPreview = async (force = true): Promise<PreviewRefreshResult> => {
+  const refreshRealPreview = async (force = true, reuseOnly = false): Promise<PreviewRefreshResult> => {
     if (!profile) return { ok: false, kind: "error", error: "尚未选择方案" };
     const requestId = ++previewRequest.current;
     const poll = new AbortController();
@@ -217,7 +217,7 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
     const previewKey = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, "0")).join("");
     const isCurrent = () => !poll.signal.aborted && profile === currentProfile.current && requestId === previewRequest.current;
     setPreviewProgress(null);
-    let progressTimer = window.setTimeout(tick, 500);
+    let progressTimer = reuseOnly ? undefined : window.setTimeout(tick, 500);
     async function tick() {
       if (!isCurrent()) return;
       try {
@@ -232,11 +232,17 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
     setPreviewError(null);
     try {
       // A retry after a competing request may use the result just completed by that request.
-      const fresh = await (sharedPreviewRetry.current === profile
+      const fresh = await (reuseOnly ? fetchPreview(profile, false, true, false, true)
+        : sharedPreviewRetry.current === profile
         ? fetchPreview(profile, false, false, false, false, previewKey)
         : fetchPreview(profile, force, false, false, false, previewKey));
       if (profile !== currentProfile.current || requestId !== previewRequest.current) {
         return { ok: false, kind: "error", error: "预览请求已过期" };
+      }
+      if (reuseOnly && !fresh.previewReused) {
+        const error = "没有可复用的结果。若上次取数仍在进行，请稍后再试。";
+        message.info(error);
+        return { ok: false, kind: "error", error };
       }
       sharedPreviewRetry.current = null;
       if (!fresh.mock) {
@@ -249,7 +255,8 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
         setPreviewError(null);
         setPreviewStale(false);
         setLastRealSuccessAt(lastSuccessAt);
-        setRefreshFeedback("updated");
+        if (reuseOnly) message.success("已载入同条件的缓存结果，未重新查询。源数据有更新时请重新取数。");
+        else setRefreshFeedback("updated");
         setMockPreviewState(false);
         try { localStorage.setItem("dat.mockPreview", "0"); } catch {  }
         return { ok: true, kind: "real", preview: fresh, lastSuccessAt };

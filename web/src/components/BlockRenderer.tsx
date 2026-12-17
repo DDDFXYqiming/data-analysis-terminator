@@ -760,7 +760,7 @@ function ChartBlock({
         {cfg.title && <div className="block-subtitle">{cfg.title}</div>}
         <div className="chart-unavailable-title">当前图表形态不可用</div>
         <div className="chart-unavailable-reason">{availability.reason}</div>
-        <div className="chart-unavailable-help">可切回表格，或在“换展示形态”里选择当前数据支持的图形。</div>
+        <div className="chart-unavailable-help">可切回表格，或在“图表转换”里选择当前数据支持的图形。</div>
       </div>
     );
   }

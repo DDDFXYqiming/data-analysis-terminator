@@ -19,6 +19,7 @@ export interface RunConfirmProps {
   onCancel: () => void;
   onConfirm: () => void;
   onOpenOutputSettings?: () => void;
+  onOpenHistory?: () => void;
   onOpenBatch?: () => void;
 }
 
@@ -53,7 +54,7 @@ function timingLabel(stats: SourceCheck): string {
 
 export default function RunConfirmModal({
   open, profile, detail, source, metrics, changed, useSaved, onUseSaved, blockedReason, submitting, onCancel, onConfirm, checkError, onRetry,
-  onOpenOutputSettings, onOpenBatch,
+  onOpenOutputSettings, onOpenBatch, onOpenHistory,
 }: RunConfirmProps) {
   const data = useMemo(() => {
     const parts = detail?.parts as Record<string, Record<string, unknown> | null> | undefined;
@@ -117,6 +118,7 @@ export default function RunConfirmModal({
       width={540}
       destroyOnHidden
       footer={[
+        ...(onOpenHistory ? [<Button key="history" type="link" disabled={submitting} onClick={onOpenHistory}>查看历史成品</Button>] : []),
         ...(onOpenBatch ? [<Button key="batch" disabled={submitting} onClick={onOpenBatch}>批量报告</Button>] : []),
         <Button key="cancel" onClick={onCancel} disabled={submitting}>取消</Button>,
         <Button key="run" type="primary" loading={submitting} disabled={blocked}

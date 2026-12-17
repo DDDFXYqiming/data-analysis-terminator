@@ -508,3 +508,11 @@
 .scope-copy p { margin: 4px 0; }
 .scope-copy small { color: var(--ink-tertiary); }
 .block-table.supplemental :is(th,td):not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
+
+.run-compact { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
+.run-compact .run-strip { width: clamp(70px, 12vw, 180px); margin: 0; }
+.run-compact .ant-progress-track, .run-progress .ant-progress-track { transition: width .8s ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  :is(.run-compact,.run-progress) .ant-progress-track { transition: none; }
+  :is(.run-compact,.run-progress) .ant-progress-track::before { animation: none; }
+}

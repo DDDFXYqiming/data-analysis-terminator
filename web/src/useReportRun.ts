@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef } from "react";
 import { message } from "antd";
-import { fetchJob, fetchRecentJobs, type ReportJob } from "./api";
+import { fetchJob, fetchRecentJobs, readWhenBackendReady, type ReportJob } from "./api";
 import { classifyRunError } from "./runError";
 
 interface RunState {
@@ -80,7 +80,10 @@ export function useReportRun(profile: string) {
   const [state, dispatch] = useReducer(reduce, initial);
   const epoch = useRef(0);
   const timer = useRef<number | undefined>(undefined);
+  const reads = useRef(new AbortController());
   const stop = useCallback(() => {
+    reads.current.abort();
+    reads.current = new AbortController();
     epoch.current++;
     window.clearTimeout(timer.current);
     timer.current = undefined;
@@ -96,7 +99,7 @@ export function useReportRun(profile: string) {
     submitLock.current = false;
     let alive = true;
     const epochAtStart = epoch.current;
-    fetchRecentJobs(profile)
+    readWhenBackendReady(() => fetchRecentJobs(profile), reads.current.signal)
       .then(({ jobs }) => {
         if (!alive || epoch.current !== epochAtStart) return;
         if (phaseRef.current !== "idle") return;
@@ -116,7 +119,7 @@ export function useReportRun(profile: string) {
         const tick = async () => {
           if (epoch.current !== epochAtStart) return;
           try {
-            const job = await fetchJob(active.id);
+            const job = await readWhenBackendReady(() => fetchJob(active.id), reads.current.signal);
             if (epoch.current !== epochAtStart) return;
             dispatch({ type: "job", job });
             if (job.status !== "done" && job.status !== "error") {
@@ -161,7 +164,7 @@ export function useReportRun(profile: string) {
       const tick = async () => {
         if (current !== epoch.current) return;
         try {
-          const job = await fetchJob(jobId);
+          const job = await readWhenBackendReady(() => fetchJob(jobId), reads.current.signal);
           if (current !== epoch.current) return;
           dispatch({ type: "job", job });
           if (job.status === "done") {

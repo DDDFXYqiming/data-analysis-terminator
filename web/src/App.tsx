@@ -7,7 +7,8 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useChat } from "./chat/useChat";
 import { usePlanReview } from "./usePlanReview";
 import { aliasOf } from "./catalogInfo";
-import { chartAvailability, chartShapeOf, chartShapes } from "./chartCapabilities";
+import ChartConversion from "./components/ChartConversion";
+import { chartAvailability, chartShapeOf } from "./chartCapabilities";
 import { descriptions } from "./components/blockChoices";
 import { storeDesign } from "./planDraft";
 import ReportSheet from "./components/ReportSheet";
@@ -46,7 +47,6 @@ import {
   Input,
   type InputRef,
   Modal,
-  Progress,
   Select,
   Slider,
   Spin,
@@ -126,6 +126,7 @@ const tabNames = { body: "正文", ledgers: "台账", fields: "数据结构" };
 
 function App() {
   const [manual, setManual] = useState(false);
+  const [conversion, setConversion] = useState<{ id: string; anchor: HTMLElement }>();
   const [openBlockMenu, setOpenBlockMenu] = useState<string | null>(null);
   const selection = useEditorSelection(manual);
   const { activeSection, selected, rightPane, dispatch, selectBlock, closePanel, onRightTabChange } = selection;
@@ -181,6 +182,8 @@ function App() {
     recovered, dismissRecovered, lostJobId, ackLost, reopenRun,
   } = run;
   const [runSource, setRunSource] = useState<SourceCheck | null>(null);
+  const [timing, setTiming] = useState<{ id: string; source: SourceCheck | null }>();
+  const historyTiming = timing?.id === runJob?.id ? timing?.source ?? undefined : undefined;
   const [runCheckError, setRunCheckError] = useState("");
   const [checkAttempt, setCheckAttempt] = useState(0);
   const [runMetrics, setRunMetrics] = useState<MetricCheck | null>(null);
@@ -354,6 +357,7 @@ function App() {
     await submitRun(async () => {
       const result = await execute(approval);
       if (typeof result.jobId !== "string") throw new Error("任务号缺失，请先查看历史报告");
+      setTiming({ id: result.jobId, source: runSource });
       return result.jobId;
     });
   };
@@ -664,7 +668,7 @@ function App() {
   const { dataLabel, dataAction, dataNote, successLabel, samplePage, mixed } = previewStatus({
     previewMode, previewError, previewStale, lastRealSuccessAt, refreshing, progress: source.previewProgress, refreshFeedback, hasSamples,
   });
-  const dataTitle = [dataNote, previewError, `最近成功：${successLabel}`].filter(Boolean).join(" · ");
+  const dataTitle = [dataNote, previewError, `最近载入：${successLabel}`].filter(Boolean).join(" · ");
   const needBlockRefs = layout.right === "chat" || chatBusy;
   const describeBlock = (sec: NonNullable<typeof activeSec>, block: Block, idx: number) => ({
     value: blockId(block), sec, block, idx,
@@ -1325,6 +1329,10 @@ function App() {
                     icon: <ReloadOutlined />, title: "只更新画布数据，不生成报告文件",
                     disabled: !bodyView || !profile || loading || refreshing || editingBusy || regrouping || !refreshPreview,
                     onClick: () => refreshPreview?.() },
+                  { key: "reuse", label: "载入上次取数结果",
+                    title: "仅复用条件一致的缓存，不查询数据源。源数据可能已有更新。",
+                    disabled: !bodyView || !refreshPreview,
+                    onClick: () => void handleRefreshPreview(true, true) },
                   { type: "divider" },
                   { type: "group", label: "画布预览来源" },
                   { key: "real", label: <span className="data-source-option"><span>真实数据</span>{!mockPreview && <CheckOutlined />}</span>,
@@ -1336,7 +1344,7 @@ function App() {
                   { type: "divider" },
                   { key: "note", disabled: true, label: (
                     <div className="data-source-note">
-                      <strong>最近成功 · {successLabel}</strong>
+                      <strong>最近载入 · {successLabel}</strong>
                       <span>{dataNote}</span>
                       {previewError && <span className="data-source-error">{previewError}</span>}
                     </div>
@@ -1437,7 +1445,7 @@ function App() {
       {(running || runError || recovered || lostJobId) && (
         <div className="report-status" role="status">
           {running ? <>
-            <span>{runJob?.stageLabel || "正在提交报告"} {runJob && runJob.progress > 0 ? `${runJob.progress}%` : ""}</span>
+            {runJob ? <RunProgress key={runJob.id} job={runJob} history={historyTiming} compact /> : <span>正在提交报告</span>}
             <Button size="small" type="link" onClick={reopenRun}>查看进度</Button>
           </> : runError ? <>
             <span>上次生成中断，尚未确认结果</span>
@@ -1773,25 +1781,8 @@ function App() {
                 const isSel =
                   selected?.sectionId === activeSec.section.id &&
                   selected.idx === idx;
-                const availability = manual && openBlockMenu === blockId(block)
-                  && (block.type === "chart" || block.type === "table") ? chartAvailability(block) : null;
-                const currentShape = availability && block.type === "chart" ? chartShapeOf(block) : null;
-                const shapeItems = availability ? [
-                  ...chartShapes.map((shape) => {
-                    const state = availability[shape.value];
-                    return {
-                      key: `shape-${shape.value}`,
-                      disabled: !state.enabled,
-                      title: state.enabled ? shape.label : state.reason,
-                      label: `${shape.label}${currentShape === shape.value ? " · 当前" : ""}${state.enabled ? "" : `（${state.reason}）`}`,
-                      onClick: () => changeBlockShape(idx, shape.value),
-                    };
-                  }),
-                  ...(block.type === "chart" ? [
-                    { type: "divider" as const },
-                    { key: "shape-table", label: "转为表格", onClick: () => changeBlockShape(idx, "table") },
-                  ] : []),
-                ] : [];
+                const convertible = block.type === "chart" || block.type === "table";
+                const converting = manual && convertible && conversion?.id === blockId(block);
                 return (
                     <SortableRow
                       key={blockId(block)}
@@ -1825,7 +1816,10 @@ function App() {
                             setOpenBlockMenu(previous => open ? id : previous === id ? null : previous);
                           }} menu={{ items: [
                             ...(block.sample === true && refreshPreview ? [{ key: "refresh", label: "取真实数据", icon: <ReloadOutlined />, onClick: () => refreshPreview() }] : []),
-                            ...(shapeItems.length ? [{ key: "shape", label: "换展示形态", children: shapeItems }] : []),
+                            ...(convertible ? [{ key: "shape", label: "图表转换", onClick: () => {
+                              const anchor = document.getElementById(`convert-${idx}`);
+                              if (anchor) setConversion({ id: blockId(block), anchor });
+                            } }] : []),
                             ...(block.type === "row" ? [
                               { key: "ungroup", label: "拆分并排", onClick: () => ungroupRow(idx) },
                             ] : [
@@ -1838,8 +1832,12 @@ function App() {
                               ] : []),
                             ]),
                           ] }}>
-                            <Button type="text" size="small" icon={<MoreOutlined />} title="更多块操作" aria-label={`第 ${idx + 1} 块更多操作`} />
+                            <Button id={`convert-${idx}`} type="text" size="small" icon={<MoreOutlined />} title="更多块操作" aria-label={`第 ${idx + 1} 块更多操作`} />
                           </Dropdown>}
+                          {converting && conversion && <ChartConversion anchor={conversion.anchor}
+                            available={chartAvailability(block)} current={block.type === "chart" ? chartShapeOf(block) : null}
+                            back={() => setConversion(undefined)}
+                            choose={shape => { setConversion(undefined); changeBlockShape(idx, shape); }} />}
                         </span>
                       </div>}
                       <ErrorBoundary
@@ -2204,6 +2202,7 @@ function App() {
         blockedReason={saveBlocked || ((useSaved || !changedTabs.length) && !approval ? "正在核对执行版本" : "")}
         submitting={savingAll || (running && runJob === null)}
         onCancel={cancelConfirm}
+        onOpenHistory={() => { cancelConfirm(); setHistoryOpen(true); }}
         onOpenBatch={()=>{cancelConfirm();setBatchProfile(profile)}}
         onConfirm={() => useSaved ? void startApproved() : void saveCurrent(true)}
         onOpenOutputSettings={() => {
@@ -2233,7 +2232,9 @@ function App() {
         footer={
           runError || runJob?.status === "error" ? (
             <>
-              <Button type="primary" onClick={resetRunState}>知道了</Button>
+              {runJob?.status === "error" && !runError &&
+                <Button type="primary" onClick={() => { closeRun(); handleRun(); }}>重新核对并生成</Button>}
+              <Button onClick={resetRunState}>知道了</Button>
               <Button onClick={closeRun}>关闭</Button>
             </>
           ) : (
@@ -2253,20 +2254,7 @@ function App() {
           </div>
         ) : (
           <>
-            <Progress className="run-progress"
-              percent={runJob.progress}
-              status={
-                runJob.status === "error"
-                  ? "exception"
-                  : runJob.status === "done"
-                    ? "success"
-                    : "normal"
-              }
-              strokeColor={
-                runJob.status === "error" ? undefined : "var(--primary)"
-              }
-            />
-            <RunProgress job={runJob} />
+            <RunProgress key={runJob.id} job={runJob} history={historyTiming} />
             {runJob.error && (
               (() => {
                 const info = classifyRunError(runJob.error);
