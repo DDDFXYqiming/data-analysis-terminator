@@ -15,7 +15,7 @@ from terminator.data import es_client
 app_module = importlib.import_module("terminator.api.app")
 ROOT = Path(__file__).resolve().parents[1]
 MODAL = ROOT / "web" / "src" / "components" / "ImportDataModal.tsx"
-CSS = ROOT / "web" / "src" / "index.css"
+CSS = ROOT / "web" / "src" / "components" / "ImportDataModal.css"
 URL = "/api/profiles/mock_library/backup"
 
 

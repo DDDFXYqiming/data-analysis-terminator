@@ -1,0 +1,252 @@
+.history-reports {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.history-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.history-item {
+  padding: 10px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+}
+
+.history-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.history-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.history-dir {
+  color: var(--ink-tertiary);
+  font-size: 11px;
+}
+
+.history-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.history-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 6px;
+  color: var(--ink-tertiary);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.history-unknown {
+  color: var(--warning, #ad6800);
+}
+
+.history-files {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--hairline);
+}
+
+.history-file-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 76px minmax(96px, auto);
+  align-items: center;
+  gap: 8px 10px;
+  font-size: 12px;
+  padding: 3px 0;
+}
+
+.history-file-head {
+  padding-bottom: 4px;
+  color: var(--ink-tertiary);
+  font-size: 11px;
+}
+
+.history-file-col-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.history-file-col-size {
+  text-align: right;
+}
+
+.history-file-col-act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.history-file-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  font-size: 16px;
+  color: var(--ink-tertiary);
+}
+
+.history-file-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-file-size {
+  color: var(--ink-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.history-file-row.is-open .history-file-name {
+  font-weight: 500;
+}
+
+.history-file-preview {
+  margin: 2px 0 8px;
+  padding: 6px 8px 8px;
+  border-left: 2px solid var(--hairline);
+}
+
+.history-file-preview-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.history-file-preview-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+@media (max-width: 560px) {
+  .history-file-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .history-file-col-size {
+    grid-column: 1 / 2;
+    text-align: left;
+    font-size: 11px;
+  }
+  .history-file-col-act {
+    grid-column: 2 / 3;
+    grid-row: 1 / span 2;
+  }
+  .history-file-head .history-file-col-size,
+  .history-file-head .history-file-col-act {
+    display: none;
+  }
+}
+
+.history-frame {
+  width: 100%;
+  height: 40vh;
+  margin-top: 6px;
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  background: #fff;
+}
+
+.history-source {
+  max-height: 40vh;
+  margin-top: 6px;
+  overflow: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  background: var(--surface-sunken, #fafafa);
+  font-size: 11.5px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.history-adopt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 6px;
+}
+
+.history-import {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  background: var(--surface-sunken, #fafafa);
+}
+
+.history-import-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.history-import-row > span:first-child {
+  flex: 0 0 150px;
+  color: var(--ink-tertiary);
+}
+
+.history-import-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 3px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  font-size: 12px;
+}
+
+.history-import-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.history-import-toggle {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--primary-deep);
+  font-size: 12px;
+  cursor: pointer;
+  text-decoration: underline;
+}

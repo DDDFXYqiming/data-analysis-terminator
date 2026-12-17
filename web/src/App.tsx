@@ -7,15 +7,12 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useChat } from "./chat/useChat";
 import { usePlanReview } from "./usePlanReview";
 import { aliasOf } from "./catalogInfo";
-import ChartConversion from "./components/ChartConversion";
-import { chartAvailability, chartShapeOf } from "./chartCapabilities";
-import { descriptions } from "./components/blockChoices";
+import { blockNames, descriptions } from "./components/blockChoices";
 import { storeDesign } from "./planDraft";
 import ReportSheet from "./components/ReportSheet";
 import RunProgress from "./components/RunProgress";
 import { useReportRun } from "./useReportRun";
 import { classifyRunError } from "./runError";
-import { ChildHandle, SortableList, SortableRow, SortHandle } from "./components/SortableList";
 import { blockId } from "./selection";
 import { useEditorSelection } from "./useEditorSelection";
 import { createProposalGuard, relevantReceipts } from "./chat/receipts";
@@ -44,8 +41,6 @@ import {
   Alert,
   Button,
   Dropdown,
-  Input,
-  type InputRef,
   Modal,
   Select,
   Slider,
@@ -70,13 +65,8 @@ import {
   EditOutlined,
   PlusOutlined,
   PlusSquareOutlined,
-  ArrowUpOutlined,
-  ArrowDownOutlined,
-  CopyOutlined,
-  DeleteOutlined,
 } from "@ant-design/icons";
 import {
-  renameProfile,
   fetchProfile,
   fetchProfiles,
   checkProfileSource,
@@ -91,6 +81,7 @@ import {
 } from "./api";
 import FirstReport from "./components/FirstReport";
 import ReportsHome, { recordVisit } from "./components/ReportsHome";
+import RenameProfileModal from "./components/RenameProfileModal";
 import NewProfileModal from "./components/NewProfileModal";
 import ImportDataModal from "./components/ImportDataModal";
 import { LinkedSourcesModal } from "./components/LinkedSourcesModal";
@@ -100,7 +91,8 @@ import Outline from "./components/Outline";
 import ChapterOverview, { ChapterOverviewHeading } from "./components/ChapterOverview";
 import GroupFieldEditor from "./components/GroupFieldEditor";
 import Inspector from "./components/Inspector";
-import BlockRenderer, { FindingValues } from "./components/BlockRenderer";
+import { FindingValues } from "./components/BlockRenderer";
+import { CanvasBlocks } from "./components/CanvasBlocks";
 import ErrorBoundary from "./components/ErrorBoundary";
 import Ledgers, { type LedgerDraftSnapshot } from "./components/Ledgers";
 import FieldsTab from "./components/FieldsTab";
@@ -115,20 +107,12 @@ import { ReadingTools } from "./components/ReadingTools";
 import { FullscreenExitOutlined, FullscreenOutlined, LoadingOutlined } from "@ant-design/icons";
 
 const RECEIPT_CONTEXT_MAX = 30;
-const blockNames: Record<string, string> = {
-  kpi: "对照指标卡", fields: "字段", table: "表格", chart: "图表", catalog: "目录", ranked: "排名",
-  summary: "摘要", template: "模板", text: "文字", pairs: "对照", pairs_long: "对照",
-  scope: "口径说明", matrix: "二维表", filters: "筛选统计", count: "计数", enum: "枚举",
-  stats: "统计", findings: "核心发现", row: "并排组",
-};
 const cleanDraft = { dirty: false, saving: false };
 const tabNames = { body: "正文", ledgers: "台账", fields: "数据结构" };
 
 
 function App() {
   const [manual, setManual] = useState(false);
-  const [conversion, setConversion] = useState<{ id: string; anchor: HTMLElement }>();
-  const [openBlockMenu, setOpenBlockMenu] = useState<string | null>(null);
   const selection = useEditorSelection(manual);
   const { activeSection, selected, rightPane, dispatch, selectBlock, closePanel, onRightTabChange } = selection;
   const source = useProfile(dispatch);
@@ -596,29 +580,8 @@ function App() {
   const setImportOpen = (open: boolean, file?: File) => setImportDialog(open ? { file } : null);
 
   const profileMenu = useRef<HTMLButtonElement | HTMLAnchorElement>(null);
-  const renameInput = useRef<InputRef>(null);
   const profileTitle = profiles.find((p) => p.name === profile)?.description || preview?.title || profile;
-  const [renameOpen, setRenameOpen] = useState(false);
-  const [renameDraft, setRenameDraft] = useState("");
-  const [renameBusy, setRenameBusy] = useState(false);
-  const renameError = (() => {
-    const t = renameDraft.trim();
-    if (!t) return "显示名不能为空";
-    if (t.length > 50) return `最多 50 个字（现在 ${t.length} 个）`;
-    if (t.includes("..") || t.includes("{report_period}")) {
-      return "显示名不能包含 .. 或日期占位符 {report_period}";
-    }
-    const bad = [...new Set(t.split("").filter((c) => '/\\:*?"<>|'.includes(c) || c.charCodeAt(0) < 32))];
-    if (bad.length) return `不能用这些字符：${bad.join(" ")}`;
-    if (t === profileTitle) return "";
-    const lower = t.toLowerCase();
-    const dup = profiles.find(
-      (p) => p.name !== profile && (p.description || "").toLowerCase() === lower
-    );
-    if (dup) return `已经有 profile 叫这个名了（${dup.name}）`;
-    return "";
-  })();
-  const renameInFlight = useRef(false);
+  const [renameTitle, setRenameTitle] = useState<string>();
 
   const focusMode = immersive && bodyView && !manual && !home;
   const floating = layout.right === "chat" && (floatingChat || focusMode);
@@ -1076,34 +1039,6 @@ function App() {
     }
   };
 
-  const submitRename = async () => {
-    if (!profile || renameInFlight.current || renameError || renameDraft.trim() === profileTitle) return;
-    const title = renameDraft.trim();
-    renameInFlight.current = true;
-    if (parked || changedTabs.length) { message.info("先处理草稿，再修改方案名"); return; }
-    setRenameBusy(true);
-    try {
-      const res = await renameProfile(profile, title);
-      if (!res.unchanged) {
-        setPreview((current) =>
-          current?.profile === profile ? { ...current, title: res.title } : current
-        );
-      }
-      const fresh = await fetchProfiles();
-      setProfiles(fresh.profiles);
-      void recovery.refreshBase().catch(() => {});
-      setRenameOpen(false);
-      message.success(
-        res.unchanged ? "名字没变" : `已改名为「${res.title}」`
-      );
-    } catch (e: any) {
-      message.error(`改名失败：${humanError(e)}`);
-    } finally {
-      renameInFlight.current = false;
-      setRenameBusy(false);
-    }
-  };
-
   const applyTemplateMode = (next: boolean, inspect?: { sectionId: string; index: number }) => switchTemplateMode(next, () => {
     setEditing(null);
     setOutputSettingsSignal(0);
@@ -1287,10 +1222,7 @@ function App() {
           { key: "create", label: "新建或复制方案", icon: <PlusSquareOutlined />,
             disabled: editingBusy || refreshing || regrouping || trialBusy || loading, onClick: openNewProfile },
           { key: "rename", label: "修改方案显示名", icon: <EditOutlined />,
-            disabled: !profile || editingBusy || refreshing || loading, onClick: () => {
-              setRenameDraft(profileTitle);
-              setRenameOpen(true);
-            } },
+            disabled: !profile || editingBusy || refreshing || loading, onClick: () => setRenameTitle(profileTitle) },
           ...(manual || view === "catalog" ? [{ type: "divider" as const },
           { key: "metric", label: "新建指标", icon: <PlusSquareOutlined />,
             disabled: !profile || loading || editingBusy || running, onClick: () => openCreator() }] : []),
@@ -1787,114 +1719,14 @@ function App() {
                 onEditBlock={lockedDraft || manual || editingBusy || loading || (designing && designChat.busy) ? undefined
                   : (index) => applyTemplateMode(true, { sectionId: activeSec.section.id, index })}
                 updated={refreshFeedback === "updated" ? lastRealSuccessAt : null}>
-              <SortableList disabled={!manual} key={activeSec.section.id} ids={blocksOf(activeSec.section).map(blockId)}
-                onMove={moveBlockTo} onArrange={groupBlocks}>
-              {blocksOf(activeSec.section).map((block, idx) => {
-                const destinations = (child?: number) => blocksOf(activeSec.section).flatMap((dest, to) => {
-                  if (child === undefined && (to === idx || dest.type !== "row")) return [];
-                  const count = Array.isArray(dest.config.blocks) ? dest.config.blocks.length : 1;
-                  const slots = Array.from({ length: count + 1 }, (_, slot) => ({
-                    key: `slot-${to}-${slot}`,
-                    label: slot === 0 ? "最左侧" : slot === count ? "最右侧" : `第 ${slot} 列之后`,
-                    disabled: to === idx && (slot === child || slot - 1 === child),
-                    onClick: () => groupBlocks(idx, to, slot, child),
-                  }));
-                  return [{
-                    key: `dest-${to}`,
-                    label: `第 ${to + 1} 行 · ${dest.config.title || blockNames[dest.type] || "内容块"}`,
-                    children: child === undefined ? slots : [
-                      { key: `above-${to}`, label: "上方独占一行", onClick: () => groupBlocks(idx, to, "before", child) },
-                      ...slots,
-                      { key: `below-${to}`, label: "下方独占一行", onClick: () => groupBlocks(idx, to, "after", child) },
-                    ],
-                  }];
-                });
-                const existingRows = manual && openBlockMenu === blockId(block) ? destinations() : [];
-                const isSel =
-                  selected?.sectionId === activeSec.section.id &&
-                  selected.idx === idx;
-                const convertible = block.type === "chart" || block.type === "table";
-                const converting = manual && convertible && conversion?.id === blockId(block);
-                return (
-                    <SortableRow
-                      key={blockId(block)}
-                      id={blockId(block)}
-                      zoom={effectiveZoom}
-                      kind={block.type}
-                      label={String(block.config?.title || metricDefs[block.metric]?.title || "")}
-                      className={"block-card" + (isSel ? " selected" : "")}
-                      onClick={() => focusBlock(idx)}
-                    >
-                      {manual && <div className="block-tag">
-                        <SortHandle className="drag-dots" label={block.type === "row" ? `整行 ${idx + 1}` : `内容块 ${idx + 1}：${block.metric || block.type}`} />
-                        <span className="type-name" title={[block.type, block.metric].filter(Boolean).join(" · ")}>
-                          {blockNames[block.type] || "内容块"}
-                          {block.metric && block.metric !== (block.config?.title ?? "") && (
-                            <span className="metric-name"> · {block.metric}</span>
-                          )}
-                        </span>
-                        <span className="block-tools" role="group" aria-label={`第 ${idx + 1} 块操作`} onClick={e => e.stopPropagation()}>
-                          <Button type="text" size="small" icon={<ArrowUpOutlined />} title="上移" aria-label="上移"
-                            disabled={idx === 0} onClick={() => moveBlockTo(idx, idx - 1)} />
-                          <Button type="text" size="small" icon={<ArrowDownOutlined />} title="下移" aria-label="下移"
-                            disabled={idx === blocksOf(activeSec.section).length - 1} onClick={() => moveBlockTo(idx, idx + 1)} />
-                          <Button type="text" size="small" icon={<CopyOutlined />} title="复制" aria-label="复制"
-                            onClick={() => duplicateBlock(idx)} />
-                          <Button type="text" size="small" danger icon={<DeleteOutlined />} title="删除内容块" aria-label="删除内容块"
-                            onClick={() => deleteBlock(idx)} />
-                          {(block.sample === true && refreshPreview || block.type === "chart" || block.type === "table" ||
-                            block.type === "row" || blocksOf(activeSec.section).length > 1) && <Dropdown trigger={["click"]} onOpenChange={open => {
-                            const id = blockId(block);
-                            setOpenBlockMenu(previous => open ? id : previous === id ? null : previous);
-                          }} menu={{ items: [
-                            ...(block.sample === true && refreshPreview ? [{ key: "refresh", label: "取真实数据", icon: <ReloadOutlined />, onClick: () => refreshPreview() }] : []),
-                            ...(convertible ? [{ key: "shape", label: "图表转换", onClick: () => {
-                              const anchor = document.getElementById(`convert-${idx}`);
-                              if (anchor) setConversion({ id: blockId(block), anchor });
-                            } }] : []),
-                            ...(block.type === "row" ? [
-                              { key: "ungroup", label: "拆分并排", onClick: () => ungroupRow(idx) },
-                            ] : [
-                              ...(existingRows.length ? [{ key: "insert", label: "插入并排组", children: existingRows }] : []),
-                              ...(idx > 0 && blocksOf(activeSec.section)[idx - 1]?.type !== "row" ? [
-                                { key: "group-up", label: "与上一块并排", onClick: () => groupBlocks(idx, idx - 1, "right") },
-                              ] : []),
-                              ...(idx < blocksOf(activeSec.section).length - 1 && blocksOf(activeSec.section)[idx + 1]?.type !== "row" ? [
-                                { key: "group-down", label: "与下一块并排", onClick: () => groupBlocks(idx, idx + 1, "left") },
-                              ] : []),
-                            ]),
-                          ] }}>
-                            <Button id={`convert-${idx}`} type="text" size="small" icon={<MoreOutlined />} title="更多块操作" aria-label={`第 ${idx + 1} 块更多操作`} />
-                          </Dropdown>}
-                          {converting && conversion && <ChartConversion anchor={conversion.anchor}
-                            available={chartAvailability(block)} current={block.type === "chart" ? chartShapeOf(block) : null}
-                            back={() => setConversion(undefined)}
-                            choose={shape => { setConversion(undefined); changeBlockShape(idx, shape); }} />}
-                        </span>
-                      </div>}
-                      <ErrorBoundary
-                        level="block"
-                        label={`${activeSec.section.title} · 块${idx + 1}`}
-                      >
-                        <FindingValues.Provider value={overviewValues}>
-                        <BlockRenderer
-                          block={block}
-                          theme={preview?.theme}
-                          columnNotes={preview?.columnNotes}
-                          loading={blockLoading[blockId(block)]}
-                          editingTable={manual}
-                          interactive={manual && block.type === "row"}
-                          onRatiosChange={manual && block.type === "row" ? (ratios) => setRowRatios(idx, ratios) : undefined}
-                          childHandle={manual && block.type === "row" ? (i, label) =>
-                            <ChildHandle index={i} label={label} items={destinations(i)} /> : undefined}
-                          onRemoveChild={manual && block.type === "row" ? (childIndex) => removeRowChild(idx, childIndex) : undefined}
-                        />
-                        </FindingValues.Provider>
-                      </ErrorBoundary>
-                    </SortableRow>
-                );
-              })}
-              </SortableList>
+              <FindingValues.Provider value={overviewValues}>
+                <CanvasBlocks blocks={blocksOf(activeSec.section)} sectionTitle={activeSec.section.title}
+                  selectedIndex={selected?.sectionId === activeSec.section.id ? selected.idx : undefined}
+                  manual={manual} zoom={effectiveZoom} theme={preview?.theme} columnNotes={preview?.columnNotes}
+                  metricDefs={metricDefs} blockLoading={blockLoading}
+                  actions={{ moveBlockTo, duplicateBlock, deleteBlock, focusBlock, groupBlocks, ungroupRow,
+                    changeBlockShape, setRowRatios, removeRowChild, refreshPreview }} />
+              </FindingValues.Provider>
               </ReportSheet>
 
               {!blocksOf(activeSec.section).length ? (
@@ -2178,57 +2010,16 @@ function App() {
         />
       )}
 
-      <Modal
-        title="修改方案显示名"
-        open={renameOpen}
-        focusable={{ focusTriggerAfterClose: false }}
-        afterOpenChange={(open) => {
-          if (open) renameInput.current?.focus({ cursor: "all" });
-          else profileMenu.current?.focus();
-        }}
-        onCancel={() => { if (!renameInFlight.current) setRenameOpen(false); }}
-        onOk={submitRename}
-        okText={renameBusy ? "改名中…" : "确认改名"}
-        cancelText="取消"
-        confirmLoading={renameBusy}
-        closable={!renameBusy}
-        cancelButtonProps={{ disabled: renameBusy }}
-        okButtonProps={{ disabled: !!renameError || renameDraft.trim() === profileTitle }}
-        width={460}
-      >
-        <div className="rename-profile">
-          <label htmlFor="rename-profile-title">显示名</label>
-          <Input
-            id="rename-profile-title"
-            ref={renameInput}
-            value={renameDraft}
-            placeholder="例如 云海市图书馆月报"
-            maxLength={50}
-            disabled={renameBusy}
-            suffix={<span className="rename-count">{renameDraft.length} / 50</span>}
-            aria-invalid={!!renameError}
-            aria-describedby={renameError ? "rename-error rename-info" : "rename-info"}
-            status={renameError ? "error" : undefined}
-            onChange={(e) => setRenameDraft(e.target.value)}
-            onPressEnter={(e) => { if (!e.nativeEvent.isComposing) void submitRename(); }}
-          />
-          {renameError && <div id="rename-error" role="alert">{renameError}</div>}
-          <div className="rename-id">
-            <span>系统标识</span>
-            <code>{profile}</code>
-            <Button type="text" aria-label="复制系统标识" title="复制系统标识"
-              icon={<CopyOutlined />} onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(profile);
-                  message.success("已复制系统标识");
-                } catch {
-                  message.info("请选中系统标识后手动复制");
-                }
-              }} />
-          </div>
-          <div id="rename-info">改名只影响显示名，系统标识、分享链接和历史报告不变。</div>
-        </div>
-      </Modal>
+      <RenameProfileModal profile={profile} profiles={profiles} profileTitle={profileTitle}
+        initialTitle={renameTitle} blocked={!!parked || changedTabs.length > 0}
+        onClose={() => setRenameTitle(undefined)} afterClose={() => profileMenu.current?.focus()}
+        onRenamed={async title => {
+          if (title !== undefined) {
+            setPreview(current => current?.profile === profile ? { ...current, title } : current);
+          }
+          setProfiles((await fetchProfiles()).profiles);
+          void recovery.refreshBase().catch(() => {});
+        }} />
 
       {batchProfile && batchProfile===profile && <BatchDelivery key={profile} profile={profile}
         dirty={!!changedTabs.length} onClose={()=>setBatchProfile("")} />}

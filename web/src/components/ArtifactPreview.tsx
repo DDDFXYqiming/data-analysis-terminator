@@ -1,3 +1,4 @@
+import "./ArtifactPreview.css";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Alert, Button, Empty, Spin, Tabs } from "antd";
 import {

@@ -202,7 +202,7 @@ export default function SettingsForm({modelOnly = false}: {modelOnly?: boolean})
   if (loading) {
     return (
       <div style={{ textAlign: "center", padding: "60px 0" }}>
-        <Spin tip="读取配置中…" />
+        <Spin description="读取配置中…" />
       </div>
     );
   }

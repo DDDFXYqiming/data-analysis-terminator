@@ -260,7 +260,7 @@ function BlockRowLayout({
               ×
             </button>
           )}
-          {renderBlock(child, theme, loading, columnNotes, interactive)}
+          {renderBlock(child, theme, loading, columnNotes)}
         </div>
       ))}
       {interactive && onRatiosChange && positions.map((position, index) => (
@@ -334,7 +334,22 @@ function TableSpark({ points, latest, title }: { points: SparkPoint[]; latest: s
   </span>;
 }
 
-function TableBlock({ block, columnNotes, editing }: { editing?: boolean; block: Block; columnNotes?: Record<string, string> }) {
+export const TableEditing = createContext(false);
+
+function OmittedRows({ count }: { count: number }) {
+  return useContext(TableEditing) ? <p className="muted">还有 {count} 行未展示</p> : null;
+}
+
+function LedgerOnlyTable({ block, children }: { block: Block; children: React.ReactNode }) {
+  const editing = useContext(TableEditing);
+  return <div style={{ background:"rgba(128,128,128,.07)", borderLeft:"3px solid #829194", padding:10 }}>
+    <strong>仅台账 · {String(block.config.ledger_sheet || "未指定工作表")}</strong>
+    <div className="muted">{editing ? "这张表不进正文" : String(block.config.title || block.metric) + "（不进正文）"}</div>
+    {editing && children}
+  </div>;
+}
+
+function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record<string, string> }) {
   const cfg = block.config as any;
   const table = tableData(block);
   const [expanded, setExpanded] = useState<{ticket:string; index:number}>();
@@ -489,7 +504,7 @@ function TableBlock({ block, columnNotes, editing }: { editing?: boolean; block:
       {omitted > 0 && cfg.show_limit_note !== false && <p className="table-notes" role="note">
         共 {sourceRows.length} 条，{table.orderNote}展示前 {limit} 条。
       </p>}
-      {editing && omitted > 0 && <p className="muted">还有 {omitted} 行未展示</p>}
+      {omitted > 0 && <OmittedRows count={omitted} />}
       {autoBars && <p className="table-notes">数据条自动范围按本表当前显示的数值行计算（含显示的小计）。</p>}
       {legends.length > 0 && <div className="table-notes" role="note">{legends}</div>}
       {trendLegend.length > 0 && <div className="table-notes" role="note">{trendLegend}</div>}
@@ -1338,7 +1353,7 @@ export default memo(function BlockRenderer(props: BlockRendererProps) {
   const { block, theme, loading, columnNotes } = props;
   const inner = block.type === "row"
     ? <BlockRowLayout {...props} />
-    : renderBlock(block, theme, loading, columnNotes, props.editingTable);
+    : renderBlock(block, theme, loading, columnNotes);
   if (inner === null) {
     return <div className="muted" style={{ fontSize: 12 }}>此内容暂不支持画布预览，原配置已保留。</div>;
   }
@@ -1359,7 +1374,7 @@ export default memo(function BlockRenderer(props: BlockRendererProps) {
   );
 });
 
-function renderBlock(block: Block, theme?: Theme, loading?: boolean, columnNotes?: Record<string, string>, editing?: boolean) {
+function renderBlock(block: Block, theme?: Theme, loading?: boolean, columnNotes?: Record<string, string>) {
   switch (block.type) {
     case "scope":
       return <ScopeBlock block={block} />;
@@ -1376,12 +1391,8 @@ function renderBlock(block: Block, theme?: Theme, loading?: boolean, columnNotes
     case "table": {
       const coverage = aggregateCoverage(block.data) || ((block.data?.calendarSeries || block.data?.rankSeries || block.data?.pivotSeries || block.data?.scopeSeries) ? String(block.data.scope || "") : "");
       const table = <>{coverage && <p className="trial-result-note">{coverage}</p>}
-        <TableBlock block={block} columnNotes={columnNotes} editing={editing} /></>;
-      return block.config.ledger_only ? <div style={{ background:"rgba(128,128,128,.07)", borderLeft:"3px solid #829194", padding:10 }}>
-        <strong>仅台账 · {String(block.config.ledger_sheet || "未指定工作表")}</strong>
-        <div className="muted">{editing ? "这张表不进正文" : String(block.config.title || block.metric) + "（不进正文）"}</div>
-        {editing && table}
-      </div> : table;
+        <TableBlock block={block} columnNotes={columnNotes} /></>;
+      return block.config.ledger_only ? <LedgerOnlyTable block={block}>{table}</LedgerOnlyTable> : table;
     }
     case "chart":
       return <ChartBlock block={block} theme={theme} loading={loading} />;

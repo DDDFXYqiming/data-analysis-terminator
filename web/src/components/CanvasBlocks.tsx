@@ -1,0 +1,172 @@
+import { memo, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { Button, Dropdown } from "antd";
+import { ArrowDownOutlined, ArrowUpOutlined, CopyOutlined, DeleteOutlined, MoreOutlined, ReloadOutlined } from "@ant-design/icons";
+import { blockId } from "../selection";
+import { chartAvailability, chartShapeOf } from "../chartCapabilities";
+import type { Block, ReportPreview } from "../types";
+import type { useEditorStructure } from "../useEditorStructure";
+import { blockNames } from "./blockChoices";
+import BlockRenderer, { TableEditing } from "./BlockRenderer";
+import ChartConversion from "./ChartConversion";
+import ErrorBoundary from "./ErrorBoundary";
+import { ChildHandle, SortableList, SortableRow, SortHandle } from "./SortableList";
+
+type Actions = Pick<ReturnType<typeof useEditorStructure>,
+  "moveBlockTo" | "duplicateBlock" | "deleteBlock" | "groupBlocks" | "ungroupRow" |
+  "changeBlockShape" | "setRowRatios" | "removeRowChild"
+> & { focusBlock: (index: number) => void; refreshPreview?: () => void };
+
+type Display = Pick<ReportPreview, "theme" | "columnNotes"> & {
+  manual: boolean;
+  sectionTitle: string;
+  zoom: number;
+};
+
+type Props = Display & {
+  blocks: Block[];
+  selectedIndex?: number;
+  metricDefs: Record<string, Record<string, unknown>>;
+  blockLoading: Record<string, boolean>;
+  actions: Actions;
+};
+
+export function CanvasBlocks({ blocks, selectedIndex, metricDefs, blockLoading, actions, ...display }: Props) {
+  const [openMenu, setOpenMenu] = useState<string | null>(null);
+  const events = useRef(actions);
+  useLayoutEffect(() => { events.current = actions; });
+  const ids = useMemo(() => blocks.map(blockId), [blocks]);
+  return (
+    <TableEditing.Provider value={display.manual}>
+      <SortableList disabled={!display.manual} ids={ids} onMove={actions.moveBlockTo} onArrange={actions.groupBlocks}>
+        {blocks.map((block, idx) => (
+          <CanvasCard key={ids[idx]} {...display} block={block} idx={idx} events={events}
+            label={String(block.config?.title || metricDefs[block.metric]?.title || "")}
+            selected={idx === selectedIndex} loading={blockLoading[ids[idx]]}
+            canRefresh={block.sample === true && !!actions.refreshPreview}
+            previous={blocks[idx - 1]?.type} next={blocks[idx + 1]?.type}
+            targets={display.manual && (block.type === "row" || openMenu === ids[idx]) ? blocks : undefined}
+            setOpenMenu={setOpenMenu} />
+        ))}
+      </SortableList>
+    </TableEditing.Provider>
+  );
+}
+
+type CardProps = Display & {
+  block: Block;
+  idx: number;
+  label: string;
+  selected: boolean;
+  loading?: boolean;
+  canRefresh: boolean;
+  previous?: string;
+  next?: string;
+  targets?: Block[];
+  events: RefObject<Actions>;
+  setOpenMenu: React.Dispatch<React.SetStateAction<string | null>>;
+};
+
+const CanvasCard = memo(function CanvasCard({
+  block, idx, label, selected, loading, canRefresh, previous, next, targets, events, setOpenMenu,
+  manual, sectionTitle, zoom, theme, columnNotes,
+}: CardProps) {
+  const [anchor, setAnchor] = useState<HTMLElement>();
+  const more = useRef<HTMLButtonElement | HTMLAnchorElement>(null);
+  const convertible = block.type === "chart" || block.type === "table";
+  useLayoutEffect(() => {
+    if (anchor && (!manual || !convertible)) setAnchor(undefined);
+  }, [anchor, manual, convertible]);
+  const destinations = (child?: number) => (targets ?? []).flatMap((dest, to) => {
+    if (child === undefined && (to === idx || dest.type !== "row")) return [];
+    const count = Array.isArray(dest.config.blocks) ? dest.config.blocks.length : 1;
+    const slots = Array.from({ length: count + 1 }, (_, slot) => ({
+      key: `slot-${to}-${slot}`,
+      label: slot === 0 ? "最左侧" : slot === count ? "最右侧" : `第 ${slot} 列之后`,
+      disabled: to === idx && (slot === child || slot - 1 === child),
+      onClick: () => events.current.groupBlocks(idx, to, slot, child),
+    }));
+    return [{
+      key: `dest-${to}`,
+      label: `第 ${to + 1} 行 · ${dest.config.title || blockNames[dest.type] || "内容块"}`,
+      children: child === undefined ? slots : [
+        { key: `above-${to}`, label: "上方独占一行", onClick: () => events.current.groupBlocks(idx, to, "before", child) },
+        ...slots,
+        { key: `below-${to}`, label: "下方独占一行", onClick: () => events.current.groupBlocks(idx, to, "after", child) },
+      ],
+    }];
+  });
+  const existingRows = targets && block.type !== "row" ? destinations() : [];
+  return (
+    <SortableRow
+      id={blockId(block)}
+      zoom={zoom}
+      kind={block.type}
+      label={label}
+      className={"block-card" + (selected ? " selected" : "")}
+      onClick={() => events.current.focusBlock(idx)}
+    >
+      {manual && <div className="block-tag">
+        <SortHandle className="drag-dots" label={block.type === "row" ? `整行 ${idx + 1}` : `内容块 ${idx + 1}：${block.metric || block.type}`} />
+        <span className="type-name" title={[block.type, block.metric].filter(Boolean).join(" · ")}>
+          {blockNames[block.type] || "内容块"}
+          {block.metric && block.metric !== (block.config?.title ?? "") && (
+            <span className="metric-name"> · {block.metric}</span>
+          )}
+        </span>
+        <span className="block-tools" role="group" aria-label={`第 ${idx + 1} 块操作`} onClick={e => e.stopPropagation()}>
+          <Button type="text" size="small" icon={<ArrowUpOutlined />} title="上移" aria-label="上移"
+            disabled={previous === undefined} onClick={() => events.current.moveBlockTo(idx, idx - 1)} />
+          <Button type="text" size="small" icon={<ArrowDownOutlined />} title="下移" aria-label="下移"
+            disabled={next === undefined} onClick={() => events.current.moveBlockTo(idx, idx + 1)} />
+          <Button type="text" size="small" icon={<CopyOutlined />} title="复制" aria-label="复制"
+            onClick={() => events.current.duplicateBlock(idx)} />
+          <Button type="text" size="small" danger icon={<DeleteOutlined />} title="删除内容块" aria-label="删除内容块"
+            onClick={() => events.current.deleteBlock(idx)} />
+          {(canRefresh || block.type === "chart" || block.type === "table" ||
+            block.type === "row" || previous !== undefined || next !== undefined) && <Dropdown trigger={["click"]} onOpenChange={open => {
+            const id = blockId(block);
+            setOpenMenu(previous => open ? id : previous === id ? null : previous);
+          }} menu={{ items: [
+            ...(canRefresh ? [{ key: "refresh", label: "取真实数据", icon: <ReloadOutlined />, onClick: () => events.current.refreshPreview?.() }] : []),
+            ...(convertible ? [{ key: "shape", label: "图表转换", onClick: () => {
+              if (more.current) setAnchor(more.current);
+            } }] : []),
+            ...(block.type === "row" ? [
+              { key: "ungroup", label: "拆分并排", onClick: () => events.current.ungroupRow(idx) },
+            ] : [
+              ...(existingRows.length ? [{ key: "insert", label: "插入并排组", children: existingRows }] : []),
+              ...(previous !== undefined && previous !== "row" ? [
+                { key: "group-up", label: "与上一块并排", onClick: () => events.current.groupBlocks(idx, idx - 1, "right") },
+              ] : []),
+              ...(next !== undefined && next !== "row" ? [
+                { key: "group-down", label: "与下一块并排", onClick: () => events.current.groupBlocks(idx, idx + 1, "left") },
+              ] : []),
+            ]),
+          ] }}>
+            <Button ref={more} type="text" size="small" icon={<MoreOutlined />} title="更多块操作" aria-label={`第 ${idx + 1} 块更多操作`} />
+          </Dropdown>}
+          {convertible && anchor && <ChartConversion anchor={anchor}
+            available={chartAvailability(block)} current={block.type === "chart" ? chartShapeOf(block) : null}
+            back={() => setAnchor(undefined)}
+            choose={shape => { setAnchor(undefined); events.current.changeBlockShape(idx, shape); }} />}
+        </span>
+      </div>}
+      <ErrorBoundary
+        level="block"
+        label={`${sectionTitle} · 块${idx + 1}`}
+      >
+        <BlockRenderer
+          block={block}
+          theme={theme}
+          columnNotes={columnNotes}
+          loading={loading}
+          interactive={manual && block.type === "row"}
+          onRatiosChange={manual && block.type === "row" ? (ratios) => events.current.setRowRatios(idx, ratios) : undefined}
+          childHandle={manual && block.type === "row" ? (i, label) =>
+            <ChildHandle index={i} label={label} items={destinations(i)} /> : undefined}
+          onRemoveChild={manual && block.type === "row" ? (childIndex) => events.current.removeRowChild(idx, childIndex) : undefined}
+        />
+      </ErrorBoundary>
+    </SortableRow>
+  );
+});

@@ -5,7 +5,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SIDECAR = ROOT / "tools" / "pi-sidecar" / "sessions.mjs"
-CSS = ROOT / "web" / "src" / "index.css"
+CSS = ROOT / "web" / "src" / "chat" / "ChatPanel.css"
 
 
 def _read(p: Path) -> str:

@@ -1,3 +1,4 @@
+import "./ImportDataModal.css";
 import { useEffect, useRef, useState } from "react";
 import { Button, Modal, Upload, message } from "antd";
 import { DownloadOutlined, InboxOutlined } from "@ant-design/icons";
