@@ -16,6 +16,7 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from terminator.api.import_archive import ArchiveStore
+from terminator.api.formal_profile_changes import field_change, title_change
 from terminator.config.profile import read_profile
 from terminator.data import dataset
 from terminator.data.source import local
@@ -61,7 +62,20 @@ class SaveLedgers(RequestBase):
     ledgers: dict[str, dict[str, Any]]
 
 
-Spec = Annotated[Generate | ImportRows | SaveBody | SaveLedgers, Field(discriminator="kind")]
+class RenameProfile(RequestBase):
+    kind: Literal["rename-profile"]
+    title: str = Field(min_length=1, max_length=50)
+
+
+class EditProfileField(RequestBase):
+    kind: Literal["edit-field"]
+    field: str = Field(min_length=1, max_length=128)
+    change: Literal["rename", "type", "alias"]
+    value: str = Field(max_length=128)
+
+
+Spec = Annotated[Generate | ImportRows | SaveBody | SaveLedgers | RenameProfile | EditProfileField,
+                 Field(discriminator="kind")]
 adapter = TypeAdapter(Spec)
 
 
@@ -73,7 +87,7 @@ class Receipt(BaseModel):
     id: str
     requestId: str
     profile: str
-    kind: Literal["generate", "import", "body", "ledgers"]
+    kind: Literal["generate", "import", "body", "ledgers", "rename-profile", "edit-field"]
     status: Literal["review", "running", "done", "failed", "rejected", "expired", "changed", "unknown"]
     expiresAt: float
     revision: str
@@ -117,6 +131,14 @@ def impact_of(spec: Spec, target: Path) -> list[str]:
     report = cfg.get("report") or {}
     render = cfg.get("render") or {}
     lines = [f"方案　{report.get('title') or spec.profile}（{spec.profile}）"]
+    if isinstance(spec, RenameProfile):
+        before, title, _ = title_change(target, spec.title)
+        if before == title:
+            raise HTTPException(400, "显示名没有变化")
+        lines.extend([f"显示名　{before} → {title}", "方案 ID、数据、章节和已有成品不变。"])
+    if isinstance(spec, EditProfileField):
+        _, changes = field_change(target, spec.field, spec.change, spec.value)
+        lines.extend(changes)
     if isinstance(spec, (Generate, ImportRows)):
         if local(data):
             active = dataset.versions(target, data)

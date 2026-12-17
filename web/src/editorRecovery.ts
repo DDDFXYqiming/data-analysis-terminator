@@ -212,6 +212,7 @@ export function useRecovery(profile: string, changes: Changes, busy: boolean) {
       session.base = session.revision = receipt.after;
       return true;
     },
+    savedRevision: () => current.current.ready && current.current.profile === profile ? current.current.revision : "",
     refreshBase: async () => {
       const session = current.current;
       const remote = await request(profile);

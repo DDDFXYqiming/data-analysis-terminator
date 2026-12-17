@@ -50,3 +50,22 @@ test("历史、说明、否定、引文、代码与提问不被改为执行结�
     "> 已提交待审提案。\n\n```text\n已保存。\n```",
   ]) assert.equal(verifiedReply(example, {}), example);
 });
+
+test("精确成品只是打开入口，不将列表、失败或刚送达说成已阅读", () => {
+  const state = replyTracker();
+  const unsupported = "我已经打开了这份成品。报告内容是已经验收。";
+  state.begin();
+  state.finish("missing", true, "open_report_artifact");
+  assert.doesNotMatch(Array.from(unsupported, c => state.delta(c)).join(""), /已经打开|内容是已经验收/);
+  assert.equal(state.end(unsupported), "没有打开成品或读取正文，请从历史报告核对准确版本。");
+  state.begin();
+  state.sent({kind:"archiveSelection",stepId:"found"});
+  state.finish("found", false, "open_report_artifact");
+  assert.equal(state.end(unsupported), "已准备成品打开入口，请在页面查看。没有读取正文。");
+  for (const ordinary of ["你已打开这份成品，可以查看。","已准备打开入口，没有读取正文。","I have prepared the report preview."])
+    assert.equal(state.end(ordinary),ordinary);
+  state.begin();
+  state.sent({kind:"formalProfile",stepId:"approval"});
+  state.finish("approval", false, "request_operation");
+  assert.match(state.end("档案已经修改。"), /只发出了人工核对请求，尚未执行正式操作/);
+});

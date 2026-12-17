@@ -405,7 +405,7 @@ const server = http.createServer(async (req, res) => {
             : tool === "get_report_structure" && Number.isInteger(details?.chapters) ? totalText(details)
             : "";
           const step = toolSteps.find((s) => s.id === stepId);
-          tracker.finish(stepId, failed);
+          tracker.finish(stepId, failed, tool);
           if (step) step.state = failed ? "failed" : "done";
           let reason = null;
           if (failed) {

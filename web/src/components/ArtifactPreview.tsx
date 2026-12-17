@@ -10,10 +10,11 @@ import {
   fetchLatestReport,
   fetchProfile,
   fetchReportHistory,
+  fetchSelectedArchive, selectedArchiveFileURL,
   historyFileUrl,
   humanError,
 } from "../api";
-import type { LatestReport, WorkbookFile } from "../api";
+import type { ArchiveSelection, LatestReport, WorkbookFile } from "../api";
 import { archiveKind, latestArchive } from "../artifacts/latestArchive";
 import WorkbookArtifact from "./WorkbookArtifact";
 import ReadingDeliveryChecks, {resolveArchiveDelivery, type DeliveryLocation} from "./ReadingDeliveryChecks";
@@ -23,6 +24,7 @@ const DocxArtifact = lazy(() => import("./DocxArtifact"));
 
 type Props = {
   profile: string;
+  selection?: ArchiveSelection;
   jobId?: string | null;
   defaultKind?: string;
   filename?: string;
@@ -43,7 +45,7 @@ const KIND_LABEL: Record<string, string> = {
 const KIND_ORDER = ["html", "markdown", "docx", "xlsx", "other"];
 
 type PreviewItem = { key: string; name: string; size: number; kind: string; url: string; file: WorkbookFile };
-type PreviewReport = Omit<LatestReport, "outputs"> & { outputs: PreviewItem[] };
+type PreviewReport = Omit<LatestReport, "outputs"> & { outputs: PreviewItem[]; exactArchive?: ArchiveSelection };
 
 function jobPreview(job: LatestReport): PreviewReport {
   return {
@@ -119,7 +121,7 @@ function describeStale(reason: string | null | undefined): {
   };
 }
 
-export function ArtifactPreview({ profile, jobId, defaultKind, filename, onHistory, onClose, onLocateDelivery, hasUnsavedDraft }: Props) {
+export function ArtifactPreview({ profile, selection, jobId, defaultKind, filename, onHistory, onClose, onLocateDelivery, hasUnsavedDraft }: Props) {
   const [loaded, setLoaded] = useState<PreviewReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [notRun, setNotRun] = useState(false);
@@ -138,7 +140,17 @@ export function ArtifactPreview({ profile, jobId, defaultKind, filename, onHisto
     setGone(false);
     setErr(null);
 
-    const request = jobId ? fetchJob(jobId).then(jobPreview) : (async()=>{
+    const request = selection ? fetchSelectedArchive(selection, controller.signal).then(exact => {
+      if (exact.profile !== profile || exact.archive !== selection.archive || exact.version !== selection.version ||
+          exact.filename !== selection.filename || exact.format !== selection.format) {
+        throw new Error("成品或版本与所选项不符，请从历史报告重新核对");
+      }
+      return { id: exact.archive, profile, finishedAt: Date.parse(exact.generatedAt) / 1000,
+        stale: false, staleReason: null, exactArchive: exact,
+        outputs: [{ key: exact.filename, name: exact.filename, size: exact.size, kind: exact.format,
+          url: selectedArchiveFileURL(exact), file: { selection: exact } }],
+      };
+    }) : jobId ? fetchJob(jobId).then(jobPreview) : (async()=>{
       // A selected task keeps its historical path; only the current/latest
       // entry resolves whether this is an archived-period formal report.
       let draft:string|null;
@@ -165,7 +177,7 @@ export function ArtifactPreview({ profile, jobId, defaultKind, filename, onHisto
       .catch((e: any) => {
         if (!alive) return;
         if (e instanceof ApiError && e.status === 404) {
-          if (!jobId) setNotRun(true);
+          if (!jobId && !selection) setNotRun(true);
           else setGone(true);
           return;
         }
@@ -179,7 +191,7 @@ export function ArtifactPreview({ profile, jobId, defaultKind, filename, onHisto
       alive = false;
       controller.abort();
     };
-  }, [profile, jobId, attempt]);
+  }, [profile, selection, jobId, attempt]);
 
   const groups = useMemo(
     () =>
@@ -300,7 +312,8 @@ export function ArtifactPreview({ profile, jobId, defaultKind, filename, onHisto
         />
       )}
       <div className="artifact-subline">
-        <span className="artifact-saved">已保存的成品</span>
+        <span className="artifact-saved">{loaded.exactArchive?.title || "已保存的成品"}</span>
+        {loaded.exactArchive && <span>归档 {loaded.exactArchive.archive}{loaded.exactArchive.month ? ` · ${loaded.exactArchive.month}` : ""}</span>}
         <span>生成于 {formatTime(loaded.finishedAt)}</span>
         <span>共 {loaded.outputs.length} 个文件</span>
       </div>

@@ -34,6 +34,11 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from terminator import __version__
 from terminator.analysis.metrics._registry import UNIVERSAL_PARAMS, metric_module
 from terminator.api.editor_recovery import recovery_router
+from terminator.api.archive_selection import archive_selection_router
+from terminator.api.formal_profile_changes import (
+    field_change as plan_field_change, profile_display_name as _profile_display_name,
+    title_change as plan_title_change, validate_profile_files,
+)
 from terminator.progress import PreviewCancelled
 from terminator.api import mock_data, model_service, modules, operations, preview_cache, preview_progress, profiles_io, settings_routes, trial_context
 from terminator.api import response_types as responses
@@ -963,30 +968,11 @@ class MetricPreviewResponse(BaseModel):
     scope: dict[str, Any] | None = None
 
 
-def _profile_display_name(cfg: dict[str, Any], name: str) -> str:
-    title = str((cfg.get("report") or {}).get("title") or "")
-    index = str((cfg.get("data") or {}).get("es_index") or "")
-    return title.replace("{report_period}", "").strip() or index.strip() or name
-
-
 def _report_display_title(cfg: dict[str, Any], name: str) -> str:
     if (cfg.get("report") or {}).get("title"):
         return _profile_display_name(cfg, name)
     templates = (cfg.get("render") or {}).get("content_templates") or {}
     return str(templates.get("report_title") or "")
-
-
-def _renamed_title(template: str, title: str) -> str:
-    period = "{report_period}"
-    if period not in template:
-        return title
-    parts = template.split(period)
-    labels = [i for i, part in enumerate(parts) if part.strip()]
-    if len(labels) == 1:
-        i = labels[0]
-        parts[i] = parts[i].replace(parts[i].strip(), title)
-        return period.join(parts)
-    return f"{period} {title}"
 
 
 def _merge_legacy_ledgers(submitted: dict[str, Any], existing: Any) -> dict[str, Any]:
@@ -1065,6 +1051,7 @@ def create_app() -> FastAPI:
     from terminator.api.report_reading import review_router
 
     app.include_router(model_service.router)
+    app.include_router(archive_selection_router(PROFILES_DIR, REPO_ROOT / "outputs"))
     app.include_router(recovery_router(PROFILES_DIR, REPO_ROOT / "data" / "editor-recovery.sqlite3", _operation_version))
     from terminator.api.batch_delivery import batch_router
     from terminator.api.report_delivery_routes import ArchiveBatchAuthorization
@@ -1922,6 +1909,9 @@ def create_app() -> FastAPI:
     @app.put("/api/profiles/{name}/fields", response_model=responses.FieldsSaved)
     def put_profile_fields(name: str, body: dict[str, Any]) -> dict[str, Any]:
         """更新方案字段定义并回读，保留其他配置。若写入前方案已被其他操作修改，返回 409。"""
+        return save_profile_fields(name, body)
+
+    def save_profile_fields(name: str, body: dict[str, Any], *, formal: tuple[str, str] | None = None) -> dict[str, Any]:
         target = PROFILES_DIR / name
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {name}")
@@ -1931,7 +1921,7 @@ def create_app() -> FastAPI:
             if any(job["profile"] == name and job["status"] in ("queued", "running") for job in _jobs.values()):
                 raise HTTPException(409, "报告正在运行，暂不能更改字段定义")
             try:
-                return write_fields(target, body.get("fields"))
+                return write_fields(target, body.get("fields"), formal=formal)
             except FieldsConflict as exc:
                 raise HTTPException(409, str(exc)) from exc
             except (ProfileError, ValueError) as exc:
@@ -1960,39 +1950,17 @@ def create_app() -> FastAPI:
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {name}")
 
-        title = str(body.get("title") or "").strip()
-        if not title:
-            raise HTTPException(400, "显示名不能为空")
-        if len(title) > 50:
-            raise HTTPException(400, f"显示名最多 50 个字（现在 {len(title)} 个）")
-        bad = [ch for ch in title if ch in '/\\:*?"<>|' or ord(ch) < 32]
-        if bad:
-            raise HTTPException(
-                400, f"显示名不能包含这些字符：{' '.join(sorted(set(bad)))}"
-            )
-
-        if ".." in title or "{report_period}" in title:
-            raise HTTPException(400, "显示名不能包含 .. 或日期占位符 {report_period}")
-
-        cfg = read_profile(str(target))
-        report = dict(cfg.get("report") or {})
-        if _profile_display_name(cfg, name) == title:
+        expected = body.get("expectedRevision")
+        if expected is not None:
+            target = operations.target_for(PROFILES_DIR, name)
+            validate_profile_files(target)
+            if expected != _operation_version(target):
+                raise HTTPException(409, "正式版本已变化，重新打开报告核对")
+        previous, title, report = plan_title_change(target, body.get("title"), strict_files=expected is not None)
+        if previous == title:
             return {"ok": True, "unchanged": True, "title": title}
-
-        lower = title.lower()
-        for other in sorted(PROFILES_DIR.iterdir()) if PROFILES_DIR.is_dir() else []:
-            if not other.is_dir() or other.name == name:
-                continue
-            try:
-                other_title = _profile_display_name(read_profile(str(other)), other.name)
-            except Exception:
-                continue
-            if other_title.strip().lower() == lower:
-                raise HTTPException(
-                    400, f"已经有 profile 叫这个名了：{other.name}"
-                )
-
-        report["title"] = _renamed_title(str(report.get("title") or ""), title)
+        if expected is not None and expected != _operation_version(target):
+            raise HTTPException(409, "正式版本已变化，重新打开报告核对")
         try:
             written = profiles_io.write_profile(target, {"report": report})
         except Exception as exc:
@@ -2962,6 +2930,8 @@ def create_app() -> FastAPI:
 
     def prepare_action(spec: operations.Spec, file: UploadFile | None) -> Path:
         target = operations.target_for(PROFILES_DIR, spec.profile)
+        if isinstance(spec, (operations.RenameProfile, operations.EditProfileField)):
+            validate_profile_files(target)
         if _operation_version(target) != spec.revision:
             raise HTTPException(409, "方案或运行配置已变化，请重新读取后再确认")
         with _jobs_lock:
@@ -3010,6 +2980,16 @@ def create_app() -> FastAPI:
                 raise HTTPException(400, "缺少待导入的文件")
             return {k: stats[k] for k in ("total", "success", "failed", "recreated", "index",
                                          "conversionIssues", "fieldsRecognized", "archive", "dataset") if k in stats}
+        if isinstance(spec, operations.RenameProfile):
+            result = put_profile_title(spec.profile, {"title": spec.title, "expectedRevision": spec.revision})
+            return {"title": result["title"]}
+        if isinstance(spec, operations.EditProfileField):
+            target = operations.target_for(PROFILES_DIR, spec.profile)
+            fields, _ = plan_field_change(target, spec.field, spec.change, spec.value)
+            result = save_profile_fields(spec.profile, {"fields": fields, "expectedRevision": spec.revision},
+                                         formal=(spec.field, spec.change))
+            return {"field": spec.value.strip() if spec.change == "rename" else spec.field,
+                    "renamedRefs": result.get("renamedRefs", 0)}
         if isinstance(spec, operations.SaveBody):
             return {"written": put_profile(spec.profile, spec.parts)["written"]}
         if isinstance(spec, operations.SaveLedgers):

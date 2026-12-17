@@ -650,9 +650,26 @@ export function fetchLatestReport(profile: string): Promise<LatestReport> {
 }
 
 export type WorkbookPreview = Schemas["WorkbookPreview"];
-export type WorkbookFile = { jobId: string; filename: string } | { directory: string; path: string };
+export type ArchiveSelection = Schemas["ArchiveSelection"];
+export type ProfileChangeProposal = { kind: "rename-profile"; title: string }
+  | { kind: "edit-field"; field: string; change: "rename" | "type" | "alias"; value: string };
+export type WorkbookFile = { jobId: string; filename: string } | { directory: string; path: string }
+  | { selection: ArchiveSelection };
+
+function selectedArchiveURL(item: ArchiveSelection, which = "", extras: Record<string, string> = {}) {
+  const query = new URLSearchParams({ archive: item.archive, kind: item.format, filename: item.filename,
+    version: item.version, ...extras });
+  return `/api/profiles/${encodeURIComponent(item.profile)}/archive-selection${which}?${query}`;
+}
+
+export function fetchSelectedArchive(item: ArchiveSelection, signal?: AbortSignal): Promise<ArchiveSelection> {
+  return jsonFetch(selectedArchiveURL(item), { signal });
+}
+
+export const selectedArchiveFileURL = (item: ArchiveSelection) => BASE + selectedArchiveURL(item, "/file");
 
 export function fetchSheet(file: WorkbookFile, sheet: number, signal: AbortSignal): Promise<WorkbookPreview> {
+  if ("selection" in file) return jsonFetch(selectedArchiveURL(file.selection, "/sheets", { sheet: String(sheet) }), { signal });
   const query = new URLSearchParams({ sheet: String(sheet) });
   if ("jobId" in file) {
     query.set("filename", file.filename);
@@ -771,6 +788,8 @@ export type ProfilePlan = {
 
 export type DraftOp = { stepId?: string } & (
   | { kind: "operation"; action: "generate" | "import" | "save" }
+  | { kind: "formalProfile"; change: ProfileChangeProposal }
+  | { kind: "archiveSelection"; selection: ArchiveSelection }
   | {
       kind: "profilePlan";
       plan: ProfilePlan;

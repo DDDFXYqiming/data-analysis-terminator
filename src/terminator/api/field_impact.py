@@ -85,15 +85,16 @@ def _owner_label(path: str) -> str:
 
 
 def describe_impact(
-    cfg: dict[str, Any], field: str, change: str = "delete", new_type: str | None = None
+    cfg: dict[str, Any], field: str, change: str = "delete", new_type: str | None = None, *, qualified: bool = False
 ) -> dict[str, Any]:
     """分析「删掉 / 改名 / 改类型」会对哪些地方产生影响。
 
     `change` 取 `delete` / `rename` / `retype`。**不做任何写入** —— 这个函数的
     唯一职责是让用户在动手前看到代价；改不改由调用方决定。
     """
-    refs = [r for r in field_references(cfg) if r["field"] == field]
     types = (cfg.get("data") or {}).get("field_types") or {}
+    names = [field, field + ".keyword"] if qualified and field + ".keyword" not in types else [field]
+    refs = field_references(cfg, names)
     current_type = str(types.get(field) or "")
 
     blockers: list[str] = []
