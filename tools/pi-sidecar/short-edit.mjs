@@ -11,14 +11,14 @@ function fingerprint(value) {
 export function shortEditPrompt(binding) {
   const selected = binding.blocks.find(item => item.ref === binding.selected);
   const lines = [
-    "本轮短参数：工具只接受下列 b/m/c 引用，不得改写为真实 id，也不得传其他配置键。",
+    "工具专用短参数（不是给用户的选单）：只用下列 b/m/c 引用，不用真实 ID 或其他配置键。",
     ...binding.blocks.map(item => {
       const shape = item.blockType === "table" ? "表格" : item.blockType === "chart" ? "图表" : item.blockType;
       return `${item.ref} = 「${item.sectionTitle}」第 ${item.blockIndex} 块${item.title ? `「${item.title}」` : ""}（${shape}）`;
     }),
     `可换指标：${binding.metrics.map(item => `${item.ref} = ${item.label}`).join("；") || "（无）"}`,
   ];
-  if (selected) lines.push(`当前选中块 selected = ${selected.ref}。工具以本轮清单为准，忽略历史回答对可用工具的判断。修改当前表格或图表标题请用 set_block_title_short（target 为 selected）。不要用小节改名或正式操作代替。`);
+  if (selected) lines.push(`当前选中块 selected = ${selected.ref}。仅用本轮清单。明确要改表格或图表标题时用 set_block_title_short（target 为 selected），不用小节改名或正式操作。`);
   if (selected?.columns.length) {
     lines.push(`${selected.ref} 的现有列：${selected.columns.map(item => `${item.ref} = ${item.label}`).join("；")}`);
     lines.push("改表格列时把要保留的 c 引用按目标顺序传入，不能重复或引用其他块的列。");

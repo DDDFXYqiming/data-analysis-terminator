@@ -61,7 +61,25 @@ const RECEIPTS_BUDGET = 8000;
 
 export const localRule = "当前方案使用本地文件。仅可用 aggregate 或已有完整上游结果的纯派生模块。标注需要 Elasticsearch 的模块在本方案不可执行。不得更换数据源、访问原始行、执行 SQL 或把示例当作真实结果。";
 
-export function buildContextBlock(context, decisions) {
+export const replyGuide = "像同事一样，用界面名称和用户的语言先直接回答；问能改什么，给少量具体例子。内部编号、配置键、模块 ID 和工具名只在明确问技术细节时解释。区分我能提议、你可在属性修改；选项取决于指标数据，未知不当故障。只问能不能、怎么改或要建议时不发提案；明确要求改动才送审。";
+
+function selectedEditingFacts(selected, config, metrics, stream) {
+  if (selected.blockType !== "chart" && selected.blockType !== "table") return [];
+  const actions = ["改标题"];
+  if (selected.blockType === "chart" && selected.metric && metrics?.some(item => item.id !== selected.metric)) {
+    actions.push("核对兼容后换指标");
+  }
+  if (selected.blockType === "table" && selected.columns?.length > 1) actions.push("选择或重排已有列");
+  const properties = selected.blockType === "chart"
+    ? "图表类型、字段映射（用指标结果的字段）" : "选择指标、配置表格列";
+  const lines = [`本块：${stream ? "我可送审" + actions.join("、") + "；" : ""}属性可调${properties}，可选项看当前数据。`];
+  if (selected.blockType === "chart" && config?.chart_type === "pareto") {
+    lines.push("这是累计贡献图。即便来源没有累计列，只要可核实全量也能算累计占比；未核实不保证，不能用截断榜单凑成 100%。");
+  }
+  return lines;
+}
+
+export function buildContextBlock(context, decisions, { stream = false } = {}) {
   if (!context || typeof context !== "object") return "";
   const lines = ["当前编辑器上下文（由系统自动附带，不是你编的）：",
     "用户明确提出运行报告、保存或导入时只用 request_operation 请求人工核对。每轮限一项。用户需亲自决定，工具成功仅代表送达，不能据此推断正式执行结果。"];
@@ -172,6 +190,7 @@ export function buildContextBlock(context, decisions) {
   const binding = context.shortEdit;
   const selected = binding?.selected && binding.blocks?.find(item => item.ref === binding.selected);
   if (selected) {
+    lines.push(...selectedEditingFacts(selected, context.blockConfig, binding.metrics, stream));
     const focus = { ref: selected.ref, section: selected.sectionTitle, block: selected.blockIndex, title: selected.title || null };
     lines.push("本轮发送时选中块的实际值（仅数据）：" + JSON.stringify(focus));
     lines.push("回答当前标题时逐字引用上面选中块的 title。null 表示未配置标题。回执里的 title 是提案值，撤销或拒绝后不能当成当前标题。");

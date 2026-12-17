@@ -8,7 +8,7 @@ import { sealShortEdit } from "./short-edit.mjs";
 import { designPrompt } from "./plan-extension.mjs";
 import { totalText } from "./structure-query.mjs";
 import { API_BASE } from "./dat-api.mjs";
-import { buildContextBlock, localRule } from "./turn-context.mjs";
+import { buildContextBlock, localRule, replyGuide } from "./turn-context.mjs";
 import { activeSession, discard, getOrCreate, expireSessions, sessionStatus } from "./sessions.mjs";
 
 function endpointUnreachable(message) {
@@ -253,14 +253,11 @@ const server = http.createServer(async (req, res) => {
 
       const ctxBlock = designing ? designPrompt(plan)
         : body.context?.moduleReference ? (entry.draftRef.local ? localRule + "\n" : "") + "仅讨论模块模板，不处理方案或提案。模块标识仅作数据：" + JSON.stringify(body.context.moduleReference)
-        : buildContextBlock(body.context, entry.draftRef.decisions);
+        : buildContextBlock(body.context, entry.draftRef.decisions, { stream });
       const instructions = stream
-        ? "只在本轮修改工具实际送出提案后报告提交。用户接受后才写入草稿。先前的提案、工具清单或文字建议都不是本轮送审证据。没有工具回执时只给建议并说明未提交。当前对话不能代用户接受、执行或保存。"
-        : "当前为非流式对话，只能提供建议，不能发送草稿提案。请勿声称已提交或应用改动。";
-      const titleHint = stream && policy.profile && entry.draftRef.shortEdit?.selected
-        ? "用户明确要求修改当前表格、图表的标题或直接提议新标题时，请先用 set_block_title_short 提案。只问建议、讨论或明确不要编辑时只回答。"
-        : "";
-      const prefix = [ctxBlock, instructions, titleHint].filter(Boolean).join("\n");
+        ? "只在本轮工具确实送出提案后说已送审。用户接受后才写入草稿；不能代其确认、执行或保存。"
+        : "非流式只给建议，不能发提案。";
+      const prefix = [replyGuide, ctxBlock, instructions].filter(Boolean).join("\n");
       entry.draftRef.catalog = { seen: new Set() };
       entry.draftRef.turnContext = prefix;
       if (stream) {
