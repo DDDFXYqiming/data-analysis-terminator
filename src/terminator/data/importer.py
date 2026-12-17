@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import hashlib
 import inspect
+import json
 import threading
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
@@ -14,6 +16,7 @@ from elasticsearch.helpers import bulk, parallel_bulk
 from terminator.data.adapters import get_data_adapter
 from terminator.data.derived_fields import DerivedFields
 from terminator.data.excel_loader import ConversionReport
+from terminator.data.import_history import ImportHistory
 from terminator.logger import get_logger
 
 logger = get_logger()
@@ -98,8 +101,13 @@ def import_excel_to_es(
             success, failed = _rebuild(es, index, mapping, records, chunk_size, identity, **options)
         else:
             ensure_index(es, index, mapping=mapping)
-            if config.get("_archive_batch") and not identity and total >= 50000 and chunk_size == DEFAULT_CHUNK_SIZE:
-                options["parallel"] = True
+            if config.get("_archive_batch"):
+                history = config.get("_import_history")
+                if isinstance(history, ImportHistory) and history.begin(es, index):
+                    options["history"] = history
+                if not identity and total >= 50000 and chunk_size == DEFAULT_CHUNK_SIZE:
+                    options["parallel"] = True
+                    chunk_size = 2000
             success, failed = _bulk_import_chunk(es, index, records, chunk_size, identity, **options)
             es.indices.refresh(index=index)
 
@@ -242,16 +250,16 @@ def _has_identity(record: dict[str, Any], identity: list[str] | None) -> bool:
 
 
 def _build_doc_id(record: dict[str, Any], identity: list[str] | None = None) -> str:
-    import hashlib
-    import json
-
     if identity and _has_identity(record, identity):
         values = [record.get(key) for key in identity]
         key = json.dumps(values, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":"))
         return hashlib.sha256(key.encode("utf-8")).hexdigest()
 
-    payload = json.dumps(record, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":"))
-    return hashlib.md5(payload.encode("utf-8")).hexdigest()
+    return hashlib.md5(_record_bytes(record, default=str)).hexdigest()
+
+
+def _record_bytes(record, *, default=None):
+    return json.dumps(record, ensure_ascii=False, sort_keys=True, default=default, separators=(",", ":")).encode()
 
 
 def _bulk_import_chunk(
@@ -260,24 +268,41 @@ def _bulk_import_chunk(
     records: Iterable[dict[str, Any]],
     chunk_size: int = DEFAULT_CHUNK_SIZE,
     identity: list[str] | None = None,
-    *, batch: dict[str, int] | None = None, parallel: bool = False,
+    *, batch: dict[str, int] | None = None, parallel: bool = False, history: ImportHistory | None = None,
 ) -> tuple[int, int]:
     total_success = 0
     total_failed = 0
 
     def gen_actions():
-        seen: dict[str, int] = {}
+        seen: dict[bytes, int] = {}
+        if history is not None:
+            for pos in range(0, len(history.ids), 16):
+                key = bytes(history.ids[pos:pos + 16])
+                seen[key] = seen.get(key, 0) + 1
         for record in records:
-            base = _build_doc_id(record, identity)
-            occurrence = seen.get(base, 0)
-            seen[base] = occurrence + 1
+            source = record
+            if parallel and not identity:
+                try:
+                    source = _record_bytes(record)
+                except TypeError:
+                    pass
+            if isinstance(source, bytes):
+                key = hashlib.md5(source).digest()
+                base = key.hex()
+            else:
+                base = _build_doc_id(record, identity)
+                key = bytes.fromhex(base)
+            if history is not None and len(key) == 16:
+                history.ids.extend(key)
+            occurrence = seen.get(key, 0)
+            seen[key] = occurrence + 1
             if occurrence and batch is not None and _has_identity(record, identity):
                 batch["updated"] += 1
                 occurrence = 0
             yield {
                 "_index": index,
                 "_id": base if occurrence == 0 else f"{base}#dup{occurrence}",
-                "_source": record,
+                "_source": source,
             }
 
     try:

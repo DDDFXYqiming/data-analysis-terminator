@@ -1,6 +1,6 @@
 # DAT 报告服务接入规范
 
-**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.38　｜　适用版本 v1.6.210（含大包导入补丁）　｜　2026-12-17　｜　[下载 Word 版](integration.docx)
+**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.39　｜　适用版本 v1.6.212（含增量导入补丁）　｜　2026-12-17　｜　[下载 Word 版](integration.docx)
 
 ## 文档变更记录
 
@@ -45,6 +45,7 @@
 | 37 | 预览返回口径引用值、枚举文字和二维表原始行 | V1.36 | 2026-12-17 | DAT 项目组 |
 | 38 | 单指标试跑及画布取数进度与取消 | V1.37 | 2026-12-17 | DAT 项目组 |
 | 39 | 批量导入 ZIP 及工作表解压上限 | V1.38 | 2026-12-17 | DAT 项目组 |
+| 40 | 整包增量导入与取数结果复用 | V1.39 | 2026-12-17 | DAT 项目组 |
 
 **目录**　[1 概述](#1-概述) · [2 接入流程](#2-接入流程) · [3 报告交付](#3-报告交付) · [4 数据和方案](#4-数据和方案) · [5 指标和台账](#5-指标和台账) · [6 对话](#6-对话) · [7 运维接口](#7-运维接口) · [8 异常处理与验收](#8-异常处理与验收)
 
@@ -250,6 +251,9 @@ curl -fS "$BASE/api/reports/jobs/$JOB/files/index.html" -o report.html
 | mock | boolean | `false` | `true` 显式使用示例数据，不读取真实分析缓存 |
 | refresh | boolean | `false` | 在计算模式下传 `true` 可清除该方案的预览缓存并重新取数 |
 | structure | boolean | `false` | `true` 只读结构，跳过分析。与 `mock=true` 同传时优先使用模拟模式 |
+| reuse | boolean | `false` | 与 structure 同传，核对版本后尝试复用。检查 previewReused，未命中时不计算。 |
+
+数据版本、指标和统计范围一致时，可在服务重启后载入上次成功的画布结果。正式报告复用匹配的统计，补算模型分析和依赖它的指标。无法核实版本时重新取数。
 
 **响应参数**　读取 `profile`、`title`、`theme`、`columnNotes` 和 `chapters`。这里的 `outputs` 是输出配置，文件清单请查 3.2。`columnNotes` 按列名或列标签提供表下注释，缺省为空对象。
 
@@ -562,6 +566,8 @@ curl -fsS -F 'file=@sales.xlsx' \
 **检查表头**　`POST /api/profiles/{name}/import/headers`。使用 `multipart/form-data` 传必填字段 `file`，上限见 4.4。单表读取表头与前 5 行样例，ZIP 扫描所有条目并返回基准表样例。返回 `sha256`、`revision`、 `filename`、`headers`、`mapping`、`check`。`mapping.fieldLabels` 按内部名提供已配置别名的显示文本。请按当前映射核对 `mapping.required`，补齐必填列后再导入。此操作不写入索引。
 
 **ZIP 预检**　额外返回 `archiveToken` 和 `archive`。后者的 `baseline` 是基准表路径，`entries`、`tables`、`full`、`partial`、`skipped`、`rows` 分别是条目数、识别表数、完全对齐数、部分对齐数、跳过数和合并行数。`files[]` 逐项列出 `name`、`status`（`full`、`partial` 或 `skipped`）及适用的 `rows`、`missing`、`extra` 或 `reason`。
+
+旧表路径与内容均未变时，reusableRows 表示可复用行数，previousMapping 是上次映射。沿用映射追加时只写新表。archive.rows 仍是整包行数，total 是本次处理行数，重复整包可为 0。更改映射或替换时重新处理整包。
 
 **释放预检**　票据仅在当前服务进程保留 10 分钟，绑定方案、版本、文件名和摘要，执行一次即消耗。关闭窗口或换文件时向 `POST /api/operations/discard-archive` 提交表单字段 `token`，值为 `archiveToken`，返回 `{"ok":true}`。已过期或进程重启时需重新选包。
 

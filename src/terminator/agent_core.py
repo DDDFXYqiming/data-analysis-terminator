@@ -95,6 +95,13 @@ class TerminatorAgent:
 
         required = load_metric_requirements(profile_path)
         emit(on_progress, "profile", 1, 1, f"方案就绪：{len(required.ids)} 个指标")
+        if not skip_llm and not start_date and not end_date:
+            from terminator.analysis.result_store import ResultStore
+
+            store = ResultStore(profile["_dir"], profile, required, self.settings)
+            if store.path.is_file():
+                key = store.key(snapshot=self.snapshot, aux_snapshot=self.aux_snapshot, pinned=self.aux_pinned)
+                context["_verified_preview"] = store.load(key)
         results = execute_metrics(
             context["es"],
             required.ids,

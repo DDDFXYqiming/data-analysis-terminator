@@ -209,6 +209,9 @@ export default function ImportDataModal({
   const { needsConfirm, autoMatched } = splitMappingRows(mapping?.rows, overrides);
   const problems = (preview?.check?.problems ?? []).filter((item) => item.kind !== "missing_required");
   const archiveComplete = Boolean(result && preview?.archive);
+  const reused = !recreate && preview?.previousMapping &&
+    Object.entries(preview.previousMapping).every(([key, value]) => overrides[key] === value)
+    ? preview.reusableRows ?? 0 : 0;
   const canImport = local?.writable !== false && file && preview && !result && !reading && !saving && !busy && !backingUp &&
     !(archiveToken && error) &&
     !missing.length && !duplicates.size && !problems.some((item) => item.severity === "blocking");
@@ -229,7 +232,10 @@ export default function ImportDataModal({
       const stats = { ...done, ok: true, filename: preview.filename } as DataImported;
       setResult(stats);
       setBackupHint("");
-      if (stats.total === 0) {
+      if (stats.total === 0 && reused) {
+        message.success("本批已导入，无需重复写入");
+        return;
+      } else if (stats.total === 0) {
         message.warning("导入完成，但一条记录都没读到 —— 检查表头是否与所选字段一致");
       } else if (stats.failed > 0) {
         message.warning(`导入完成，${stats.failed} 条失败`);
@@ -351,12 +357,15 @@ export default function ImportDataModal({
       </div>}
       {local && preview?.rowCount !== undefined && !result && (
         <p className="import-note" role="status">
-          本次 {preview.rowCount} 行 · {!local.version ? "导入" : recreate ? "替换" : "追加"}后共 {preview.rowCount + (recreate ? 0 : local.rowCount)} 行
+          本次 {preview.rowCount - reused} 行 · {!local.version ? "导入" : recreate ? "替换" : "追加"}后共 {preview.rowCount - reused + (recreate ? 0 : local.rowCount)} 行
           · 将发布 v{local.version + 1}
         </p>
       )}
       {reading && <p className="import-note" role="status">
         {file && /\.zip$/i.test(file.name) ? "正在核对压缩包内每张表的列名和行数…" : "正在读表头…"}
+      </p>}
+      {!!reused && <p className="import-note">
+        已核实 {reused} 行，{reused === preview?.archive?.rows ? "本批无需重复写入" : "仅写入新增表格"}。
       </p>}
       {preview?.archive && (
         <ArchiveDetails summary={result?.archive ?? preview.archive} result={result} />

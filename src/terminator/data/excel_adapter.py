@@ -23,7 +23,12 @@ class ExcelAdapter:
 
     def validate_source(self, path_or_dir: Path) -> ValidationResult:
         from terminator.data.excel_loader import validate_excel_source
+        from terminator.data.field_pool import ReviewedRows
 
+        reviewed = self._profile.get("_reviewed_rows")
+        if isinstance(reviewed, ReviewedRows):
+            missing = set(self._required_fields) - set(reviewed.columns)
+            return ValidationResult(ok=not missing, errors=[f"缺少必填字段 {name}" for name in sorted(missing)])
         return validate_excel_source(
             path_or_dir,
             required_fields=self._required_fields,
@@ -48,6 +53,7 @@ class ExcelAdapter:
             input_glob=self._input_glob,
             field_formats=self._field_formats,
             reviewed_parts=self._profile.get("_reviewed_parts"),
+            reviewed_rows=self._profile.get("_reviewed_rows"),
             report=report,
         )
         return total, records

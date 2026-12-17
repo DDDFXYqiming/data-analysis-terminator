@@ -1291,7 +1291,7 @@ function App() {
                     disabled: !bodyView || !profile || loading || refreshing || editingBusy || regrouping || !refreshPreview,
                     onClick: () => refreshPreview?.() },
                   { key: "reuse", label: "载入上次取数结果",
-                    title: "仅复用条件一致的缓存，不查询数据源。源数据可能已有更新。",
+                    title: "仅核对数据版本并载入匹配的结果，不重新计算指标。",
                     disabled: !bodyView || !refreshPreview,
                     onClick: () => void handleRefreshPreview(true, true) },
                   { type: "divider" },
