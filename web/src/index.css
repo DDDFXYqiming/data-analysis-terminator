@@ -146,6 +146,11 @@ textarea,
   font-size: 13px;
 }
 
+.report-status > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .app-header .brand {
   display: flex;
   align-items: center;
@@ -5988,7 +5993,7 @@ textarea,
 .operation-impact small {
   color: var(--ink-muted, #667085);
 }
-.operation-recovery, .operation-proposal {
+.operation-proposal {
   padding: 9px 12px;
   background: var(--bg-soft, #f2f5fc);
   color: var(--ink, #202b44);
@@ -6002,13 +6007,6 @@ textarea,
 .operation-proposal button {
   margin: 6px 7px 0 0;
 }
-.operation-recovery {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
 .chat-queue {
   max-height: 16vh;
   overflow: auto;

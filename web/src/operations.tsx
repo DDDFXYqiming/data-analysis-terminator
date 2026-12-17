@@ -180,7 +180,7 @@ export function OperationRecovery({ profile, displayedJob, onHistory }: { profil
     };
   }, [profile, attempt]);
   if (!record || record.id !== remembered(profile) || (record.complete && displayedJob && record.id.startsWith(displayedJob))) return null;
-  return <div className="operation-recovery" role="status">
+  return <div className="report-status operation-recovery" role="status">
     <span>{record.text} · {record.id.slice(0, 8)}</span>
     {record.history && <Button type="link" size="small" onClick={onHistory}>历史报告</Button>}
     {record.dismiss ? <Button size="small" onClick={() => track(profile)}>已核对</Button>
