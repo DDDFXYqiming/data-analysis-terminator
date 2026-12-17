@@ -56,7 +56,7 @@ def append_user(conversation_id: str, text: str, **meta) -> None:
 
 def append_assistant(conversation_id: str, content: str, **meta) -> None:
     row = {"role": "assistant", "content": content}
-    for key in ("model", "modelFallback", "requestedModel", "restarted", "trialReceipt", "scope", "turn", "thinkingLevel", "supplements", "steps", "notices", "restoredTurns"):
+    for key in ("model", "modelFallback", "requestedModel", "restarted", "trialReceipt", "scope", "turn", "thinkingLevel", "supplements", "steps", "notices", "restoredTurns", "_layoutProposals"):
         if meta.get(key) is not None:
             row[key] = meta[key]
     append_row(conversation_id, row)
@@ -88,7 +88,8 @@ def _restored_count(value: object) -> int | None:
     return value if type(value) is int and 1 <= value <= 32 else None
 
 
-def record_reply(conversation_id: str, response: dict, *, scope: str, turn: str, trial_receipt: dict | None) -> None:
+def record_reply(conversation_id: str, response: dict, *, scope: str, turn: str, trial_receipt: dict | None,
+                 layout_proposals: list[dict] | None = None) -> None:
     append_assistant(
         conversation_id, str(response.get("content") or ""),
         scope=scope, turn=turn, trialReceipt=trial_receipt,
@@ -97,6 +98,7 @@ def record_reply(conversation_id: str, response: dict, *, scope: str, turn: str,
         restarted=response.get("restarted"), notices=_final_notices(response.get("notices")),
         restoredTurns=_restored_count(response.get("restoredTurns")),
         supplements=response.get("supplements"), steps=response.get("toolSteps"),
+        _layoutProposals=layout_proposals or None,
     )
 
 
@@ -118,6 +120,31 @@ def read_history(conversation_id: str) -> list[dict]:
             if isinstance(row, dict) and row.get("role") in ("user", "assistant"):
                 rows.append(row)
     return rows
+
+def layout_proposals(conversation_id: str, scope: str, wanted: set[tuple[str, str]]) -> dict:
+    rows = read_history(conversation_id)
+    eligible = {row["turn"] for row in rows if row.get("role") == "user"
+                and row.get("scope") == scope and row.get("turn") and not row.get("sensitive")}
+    result = {}
+    ambiguous = set()
+    for row in rows:
+        if row.get("role") != "assistant" or row.get("scope") != scope or row.get("turn") not in eligible:
+            continue
+        proposals = row.get("_layoutProposals")
+        if not isinstance(proposals, list):
+            continue
+        for item in proposals:
+            if not isinstance(item, dict) or not all(isinstance(item.get(k), str)
+                    for k in ("stepId", "sectionId", "chapterId", "title")):
+                continue
+            key = (row["turn"], item["stepId"])
+            if key not in wanted:
+                continue
+            if key in result:
+                ambiguous.add(key)
+            result[key] = item
+    return {key: value for key, value in result.items() if key not in ambiguous}
+
 
 def _bounded_message(text: str, limit: int = 12_000) -> str:
     if len(text) <= limit:

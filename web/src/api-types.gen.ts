@@ -4662,6 +4662,7 @@ export interface components {
                     [key: string]: unknown;
                 };
             };
+            savedLayout?: components["schemas"]["SavedLayoutAnchor"] | null;
         };
         /** SaveLedgers */
         SaveLedgers: {
@@ -4682,6 +4683,20 @@ export interface components {
                     [key: string]: unknown;
                 };
             };
+        };
+        /** SavedLayoutAnchor */
+        SavedLayoutAnchor: {
+            /** Conversationid */
+            conversationId: string;
+            /** Changes */
+            changes: components["schemas"]["SavedLayoutRef"][];
+        };
+        /** SavedLayoutRef */
+        SavedLayoutRef: {
+            /** Turnid */
+            turnId: string;
+            /** Stepid */
+            stepId: string;
         };
         /**
          * SectionModel

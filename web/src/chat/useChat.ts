@@ -179,7 +179,11 @@ export function useChat(profile: string, design = false, enabled = true) {
               traceEvent({ trace, event: "proposal_blocked", stepId: op.stepId, outcome: "duplicate_or_cancelled" });
               return;
             }
-            const operationId = onDraftOp(op, trace);
+            const { savedSectionId: sid, ...operation } = op as DraftOp & { savedSectionId?: unknown };
+            const proposalTrace = trace && operation.kind === "addSection"
+              && typeof sid === "string" && /^ai_section_[a-f0-9]{32}$/.test(sid)
+              ? { ...trace, savedLayout: { conversationId: conversation, sectionId: sid } } : trace;
+            const operationId = onDraftOp(operation, proposalTrace);
             if (operationId === false) {
               blocked.set(op.stepId ?? "", conflict);
               traceEvent({ trace, event: "proposal_blocked", stepId: op.stepId, outcome: "frontend_rejected" });

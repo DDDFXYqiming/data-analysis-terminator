@@ -12104,6 +12104,16 @@
             "type": "object",
             "minProperties": 1,
             "title": "Parts"
+          },
+          "savedLayout": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SavedLayoutAnchor"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -15679,6 +15689,52 @@
           "token"
         ],
         "title": "Confirmation"
+      },
+      "SavedLayoutRef": {
+        "properties": {
+          "turnId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Turnid"
+          },
+          "stepId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,120}$",
+            "title": "Stepid"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "turnId",
+          "stepId"
+        ],
+        "title": "SavedLayoutRef"
+      },
+      "SavedLayoutAnchor": {
+        "properties": {
+          "conversationId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]{1,120}$",
+            "title": "Conversationid"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/SavedLayoutRef"
+            },
+            "type": "array",
+            "maxItems": 12,
+            "minItems": 1,
+            "title": "Changes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "conversationId",
+          "changes"
+        ],
+        "title": "SavedLayoutAnchor"
       }
     }
   }

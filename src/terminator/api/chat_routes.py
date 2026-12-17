@@ -5,14 +5,14 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Callable, Literal
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from terminator import chat_history as chat_store
+from terminator import chat_history as chat_store, chat_saved_layout
 from terminator.api.chat_images import BoundedChatRoute, ChatImage, MAX_IMAGES, verified_images
 from terminator.api import model_service, order_evidence_reference, sidecar, trial_context
 from terminator.api import response_types as responses
@@ -74,7 +74,11 @@ class ChatRequest(BaseModel):
     )
 
 
-def _chat_payload(req: ChatRequest, profiles: Path) -> tuple[dict[str, Any], model_service.ModelTurn]:
+SavedLayoutReader = Callable[[str, str], list[dict]]
+
+
+def _chat_payload(req: ChatRequest, profiles: Path, saved_layout: SavedLayoutReader | None = None
+                  ) -> tuple[dict[str, Any], model_service.ModelTurn]:
     compact_only = req.maintenance == "compact"
     if compact_only and (req.text.strip() or req.images):
         raise HTTPException(400, "压缩不发送新消息，请清空请求正文")
@@ -111,6 +115,13 @@ def _chat_payload(req: ChatRequest, profiles: Path) -> tuple[dict[str, Any], mod
 
     client_context = dict(req.context or {})
     client_context.pop("orderEvidence",None)
+    client_context.pop("savedLayout", None)
+    draft_receipts = client_context.get("draftReceipts")
+    if isinstance(draft_receipts, list):
+        client_context["draftReceipts"] = [
+            {k: v for k, v in item.items() if k != "trace"} for item in draft_receipts
+            if isinstance(item, dict) and (item.get("kind"), item.get("status")) != ("addSection", "已保存")
+        ]
     reference=client_context.pop("orderEvidenceToken",None)
     if reference is not None:
         summary=order_evidence_reference.resolve(reference,req.profile,req.conversationId)
@@ -125,6 +136,10 @@ def _chat_payload(req: ChatRequest, profiles: Path) -> tuple[dict[str, Any], mod
         req.profile, req.conversationId, client_context, profiles, live
     )
     resolved_context.pop("dataEngine", None)
+    if saved_layout and req.profile and not client_context.get("trialId") and not req.images:
+        checked = saved_layout(req.profile, req.conversationId)
+        if checked:
+            resolved_context["savedLayout"] = checked
     if req.profile:
         root = profiles.resolve()
         target = root / req.profile
@@ -220,10 +235,11 @@ class _ChatTurn:
         return {"X-Request-ID": self.trace.request_id, "X-DAT-Turn-ID": self.turn_id}
 
 
-def _begin_chat(request: Request, req: ChatRequest, profiles: Path, *, streaming: bool) -> _ChatTurn:
+def _begin_chat(request: Request, req: ChatRequest, profiles: Path, *, streaming: bool,
+                saved_layout: SavedLayoutReader | None = None) -> _ChatTurn:
     if not streaming and req.maintenance is not None:
         raise HTTPException(400, "手动压缩仅通过流式对话入口执行")
-    payload, model = _chat_payload(req, profiles)
+    payload, model = _chat_payload(req, profiles, saved_layout) if saved_layout else _chat_payload(req, profiles)
     receipt = payload.pop("trialReceipt", None)
     trace = _request_trace(request)
     meta = _chat_trace_metadata(req, payload, receipt)
@@ -239,7 +255,7 @@ def _begin_chat(request: Request, req: ChatRequest, profiles: Path, *, streaming
     return _ChatTurn(payload, model, receipt, trace, turn_id)
 
 
-def chat_router(profiles: Path) -> APIRouter:
+def chat_router(profiles: Path, saved_layout: SavedLayoutReader | None = None) -> APIRouter:
     router = APIRouter(route_class=BoundedChatRoute)
 
     @router.post("/api/chat/receipts", response_model=ChatReceiptAccepted)
@@ -255,7 +271,7 @@ def chat_router(profiles: Path) -> APIRouter:
     @router.post("/api/chat", response_model=responses.ChatResponse)
     def chat_completion(request: Request, req: ChatRequest) -> dict[str, Any]:
         """使用 conversationId 关联会话，返回完整回复、工具列表和模型信息。需要逐步接收提案时使用 /api/chat/stream。"""
-        context = _begin_chat(request, req, profiles, streaming=False)
+        context = _begin_chat(request, req, profiles, streaming=False, saved_layout=saved_layout)
         trace, turn = context.trace, context.turn_id
         chat_timeout = context.payload["timeoutSeconds"]
 
@@ -316,7 +332,7 @@ def chat_router(profiles: Path) -> APIRouter:
     )
     def chat_stream(request: Request, req: ChatRequest) -> StreamingResponse:
         """逐行返回 NDJSON 工具事件、草稿提案和回复增量。收到 done=true 才表示回复完成。响应建立后仍可能返回 error 事件。"""
-        context = _begin_chat(request, req, profiles, streaming=True)
+        context = _begin_chat(request, req, profiles, streaming=True, saved_layout=saved_layout)
         trace, turn = context.trace, context.turn_id
         chat_timeout = context.payload["timeoutSeconds"]
         upstream = f"{sidecar.url()}/chat/stream"
@@ -332,6 +348,10 @@ def chat_router(profiles: Path) -> APIRouter:
             except OSError:
                 logger.warning("chat history unavailable turn=%s", turn)
 
+        track_layout = bool(scope and req.maintenance is None and not req.images
+                            and not (req.context or {}).get("trialId")
+                            and not context.payload.get("context", {}).get("orderEvidence"))
+
         async def relay():
             with context.model.authorize(context.payload):
                 async for chunk in stream_events():
@@ -346,6 +366,7 @@ def chat_router(profiles: Path) -> APIRouter:
             断流自动重试一次（issue #540）：只在**还没转出任何一行**时才重试 ——
             已经吐给浏览器的内容不能撤，重试会让模型答两遍、工具跑两遍。
             """
+            proposals: dict[str, dict] = {}
             for attempt in (1, 2):
                 if attempt > 1:
                     trace.add_retry()
@@ -377,6 +398,16 @@ def chat_router(profiles: Path) -> APIRouter:
                                     trace.mark_cancelled("user_stop")
                                     yield line + "\n"
                                     return
+                                if track_layout and isinstance(evt, dict) and not evt.get("done"):
+                                    operation = evt.get("draftOp")
+                                    proposal = chat_saved_layout.section_proposal(operation)
+                                    if proposal:
+                                        step = proposal["stepId"]
+                                        if len(proposals) < chat_saved_layout.LIMIT or step in proposals:
+                                            proposal = proposals.setdefault(step, proposal)
+                                            if (proposal["chapterId"], proposal["title"]) == (operation["chapterId"], operation["title"].strip()):
+                                                operation["savedSectionId"] = proposal["sectionId"]
+                                                line = json.dumps(evt, ensure_ascii=False)
                                 if isinstance(evt, dict) and evt.get("done"):
                                     if context.receipt is not None:
                                         evt["trialReceipt"] = context.receipt
@@ -385,6 +416,7 @@ def chat_router(profiles: Path) -> APIRouter:
                                         try:
                                             chat_store.record_reply(
                                                 req.conversationId, evt, scope=scope, turn=turn, trial_receipt=context.receipt,
+                                                layout_proposals=list(proposals.values()) if not evt.get("error") and not evt.get("aborted") else None,
                                             )
                                         except OSError:
                                             logger.warning("chat history unavailable turn=%s", turn)
@@ -454,6 +486,7 @@ def chat_router(profiles: Path) -> APIRouter:
                 rows = [row for row in rows if row.get("scope", profile) == profile]
         except chat_store.ChatHistoryError as exc:
             raise HTTPException(400, str(exc)) from exc
-        return {"conversationId": conversationId, "messages": rows}
+        return {"conversationId": conversationId,
+                "messages": [{k: v for k, v in row.items() if k != "_layoutProposals"} for row in rows]}
 
     return router
