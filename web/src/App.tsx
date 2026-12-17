@@ -1849,6 +1849,7 @@ function App() {
                           theme={preview?.theme}
                           columnNotes={preview?.columnNotes}
                           loading={blockLoading[blockId(block)]}
+                          editingTable={manual}
                           interactive={manual && block.type === "row"}
                           onRatiosChange={manual && block.type === "row" ? (ratios) => setRowRatios(idx, ratios) : undefined}
                           childHandle={manual && block.type === "row" ? (i, label) =>
@@ -2055,6 +2056,9 @@ function App() {
             <Inspector
               key={currentBlock ? blockId(currentBlock) : "empty"}
               block={currentBlock}
+              tableOutput={currentBlock?.type === "table" ? {
+                profile, ledgers: ledgerDraft.value, blocks: flatSections.flatMap(({ section }) => blocksOf(section)),
+              } : undefined}
               blockIndex={selected ? selected.idx + 1 : 1}
               blockTypeName={blockNames[currentBlock?.type ?? ""] || "内容块"}
               metrics={profileMetrics}

@@ -10,7 +10,7 @@ from terminator.render.renderers_core import _escape_table, _find_metric_result
 from terminator.render.table_cell_marks import cell_mark, mark_legend, mark_rule
 from terminator.render.table_data_bars import bar_cell, bar_range
 from terminator.render.table_merge import merge_spans
-from terminator.render.table_rows import filter_rows, split_table_row, table_cell
+from terminator.render.table_rows import filter_rows, order_table_rows, split_table_row, table_cell
 from terminator.render.table_views import present
 from terminator.render.table_rows import path_value as _value
 from terminator.render.table_sparklines import (
@@ -331,8 +331,8 @@ def _plain_mark(value: str, *, markdown: bool = False) -> str:
     return re.sub(r"([\\`*_\[\]~])", r"\\\1", escape(value, quote=False)) if markdown else value
 
 
-def _table(data: dict[str, Any], block: dict[str, Any], *, target: str = "markdown") -> list[str]:
-    html_bars = target == "html"
+def display_table(data: dict[str, Any], block: dict[str, Any]):
+    """Resolve the same visible columns and rows for body and routed worksheets."""
     key = block.get("rows")
     if key is None:
         def row_array(value: Any) -> bool:
@@ -356,6 +356,10 @@ def _table(data: dict[str, Any], block: dict[str, Any], *, target: str = "markdo
     original = rows
     if "row_filter" in block:
         rows = filter_rows(rows, block["row_filter"])
+    mode = block["table_view"].get("mode") if isinstance(block.get("table_view"), dict) else None
+    if mode != "groups":
+        rows = order_table_rows(rows, block)
+    count = len(rows)
     keep_next = []
     view = present(data, block, original, rows, keep_next)
     raw = block.get("columns", [])
@@ -379,17 +383,39 @@ def _table(data: dict[str, Any], block: dict[str, Any], *, target: str = "markdo
         columns = [c for c in columns if not c.get("header_hidden")]
         if not columns:
             raise ValueError("表格至少需要一列可见列")
+    ranking = next((rule for c in columns if (rule := spark_rule(c)) and rule.get("order") == "latest_desc"), None)
+    if not block.get("table_order"):
+        rows = sort_sparks(rows, ranking)
+    pivot = data.get("pivotSeries")
+    if not view:
+        totals = [r for r in rows if r.get("pivot_kind") == "汇总"] if pivot else []
+        if totals:
+            rows = [r for r in rows if r.get("pivot_kind") != "汇总"]
+        count = len(rows)
+        if not block.get("limit_unbounded"):
+            rows = rows[:int(block.get("limit", 2000 if pivot else 200))]
+        shown = len(rows)
+        if totals:
+            rows = rows + totals
+    else:
+        shown = min(count, len(rows) if block.get("limit_unbounded") else int(block.get("limit") or 200))
+    note = ""
+    if shown < count and mode != "groups" and block.get("show_limit_note", True):
+        order = block["table_order"] if isinstance(block.get("table_order"), dict) else {}
+        by = "按趋势末值降序" if ranking else "按数据原始顺序"
+        if order.get("key"):
+            label = next((c.get("label") or c["key"] for c in raw or [] if isinstance(c, dict)
+                          and c.get("key") == order["key"]), order["key"])
+            by = f"按{label}{'降序' if order.get('direction') == 'desc' else '升序'}"
+        note = f"共 {count} 条，{by}展示前 {shown} 条。"
+    return key, columns, rows, keep_next, note
+
+
+def _table(data: dict[str, Any], block: dict[str, Any], *, target: str = "markdown") -> list[str]:
+    html_bars = target == "html"
+    key, columns, rows, keep_next, limit_note = display_table(data, block)
     groups = [str(c.get("header_group") or "").strip() for c in columns]
     trends = [spark_rule(column) for column in columns]
-    ranking = next((rule for rule in trends if rule and rule.get("order") == "latest_desc"), None)
-    ordered = sort_sparks(rows, ranking)
-    if view is not None:
-        rows = ordered
-    elif data.get("pivotSeries"):
-        limit = int(block.get("limit", 2000))
-        rows = [r for r in ordered if r.get("pivot_kind") != "汇总"][:limit] + [r for r in ordered if r.get("pivot_kind") == "汇总"]
-    else:
-        rows = ordered[: int(block.get("limit", 200))]
     has_trends = any(trends)
     sequences = [[spark_values(row, rule) for row in rows] if rule else [] for rule in trends]
     scales = [spark_extent(series) if rule and rule["scale"] == "column" else None
@@ -544,6 +570,8 @@ def _table(data: dict[str, Any], block: dict[str, Any], *, target: str = "markdo
             lines.extend(["数据条：本格式保留原数与正负方向，不绘制色条。", ""])
         if any(bounds is not None and c["data_bar"]["mode"] == "auto" for c, bounds in zip(columns, ranges)):
             lines.extend(["数据条自动范围按本表当前显示的数值行计算（含显示的小计）。", ""])
+    if limit_note:
+        lines.extend([_plain_mark(limit_note, markdown=target == "markdown"), ""])
     return lines
 
 

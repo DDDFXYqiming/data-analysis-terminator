@@ -151,7 +151,7 @@ def present(data, block, original, filtered, keep_next=None):
         raise ValueError("对照列组仅支持普通表格")
     if block.get("rows") and not isinstance(table_cell(data, str(block["rows"])), list):
         raise ValueError("对照表缺少指定行集，请检查来源")
-    limit = int(block.get("limit") or 200)
+    limit = max(len(filtered), 1) if block.get("limit_unbounded") else int(block.get("limit") or 200)
     mode = cfg["mode"]
     if mode == "period":
         labels, rows = period(filtered[:limit], cfg)

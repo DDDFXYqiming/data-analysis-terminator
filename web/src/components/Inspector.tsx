@@ -23,6 +23,7 @@ import { tableData } from "../tableData";
 import { fixedBarRange } from "../tableDataBars";
 import { DetailFields } from "./TableDetails";
 import { HeaderEditor } from "./TableHeaders";
+import { TableOutputEditor, type TableOutputContext } from "./TableOutputEditor";
 import { TableViewEditor } from "./TableViewEditor";
 import { TableCellMarkEditor } from "./TableCellMarkEditor";
 import { TableSparkEditor } from "./TableSparkEditor";
@@ -35,6 +36,7 @@ export interface MetricOption extends MetricLike {
 }
 
 interface Props {
+  tableOutput?: TableOutputContext;
   rightTabs?: import("./RightPanel").RightPanelTab[];
   rightActiveTab?: string;
   onRightTabChange?: (key: string) => void;
@@ -128,6 +130,7 @@ function Field({
 }
 
 export default function Inspector({
+  tableOutput,
   block,
   metrics,
   fieldDefs,
@@ -455,6 +458,8 @@ export default function Inspector({
               <div className="muted">0 显示全部，合计保留完整范围。</div>
             </Field>
           </>}
+          {table && tableOutput && !cfg.nested && <TableOutputEditor context={tableOutput}
+            block={block} columns={table.columns} update={onUpdate}/>}
           {isTable && !cfg.nested && !block.data?.pivotSeries && <TableViewEditor value={cfg.table_view}
             fields={fields} update={table_view=>onUpdate({table_view})}/>}
           {isTable && !cfg.nested && !block.data?.pivotSeries && !cfg.table_view?.mode && columns.length > 0 &&

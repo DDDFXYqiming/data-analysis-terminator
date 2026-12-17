@@ -87,7 +87,7 @@ ledgers:
   empty_text: 没有达到四成的类别。
 ```
 
-按原顺序先筛选指标已返回的行，再取 `limit`，最后格式化；不重算分母、不扩大指标的 `size`，也不改变其他表。示例在三条借阅中只显示文学（66.67%）。普通台账工作表可独立配置同样的条件，不支持与 `nested` 合用。
+先筛选指标已返回的行，再按表格的 `table_order`（如 `{key: count, direction: desc}`）稳定排序，最后取 `limit` 并格式化。默认沿用数据顺序或已有趋势排序，空值排在最后。普通表默认最多 200 行，透视表默认 2000 行另保留汇总；勾选“不限”使用 `limit_unbounded: true` 展示全部已返回行。截断说明可用 `show_limit_note: false` 关闭；不重算分母、不扩大指标的 `size`，也不改变其他表。示例在三条借阅中只显示文学（66.67%）。普通台账工作表可独立配置同样的条件，不支持与 `nested` 合用。
 
 - `key` 是原始列名，可不显示；先按完整列名匹配，再按点路径读取（如 `top.0.share_pct`）。
 - 数值比较用 `gt`、`gte`、`lt`、`lte`（大于、大于等于、小于、小于等于）。阈值与数据同单位：0–100 的 `share_pct` 用 40，0–1 的比值用 0.4。数字字符串可比较；布尔、缺失值、非有限数和带百分号的字符串不当作数值。
@@ -210,7 +210,7 @@ metrics:
 - 先保存，再点「运行报告」。[网页任务](../src/terminator/api/app.py)在 Elasticsearch（ES）不可达时也能用示例数据生成文件。交付前核对本次任务的 `logs`、索引和样本量。
 - [预览成品](../web/src/components/ArtifactPreview.tsx)打开当前 Profile 最近完成的文件。配置变动或文件缺失时检查 `staleReason`。服务重启会清空任务记录。
 - [`generate_report()`](../src/terminator/agent_core.py)先分析再生成叙事。[表格小节](../src/terminator/render/table_section.py)在 Markdown 中写入图表占位。[HTML](../src/terminator/render/html_report.py)可嵌入 [matplotlib 图片](../src/terminator/render/chart_docx.py)。[DOCX](../src/terminator/render/docx_report.py)将内存中的 Markdown 转成块，用 `python-docx` 按 `render.yaml` 的 `docx` 设置排版。
-- [XLSX 台账](../src/terminator/render/xlsx_ledger.py)用 `openpyxl` 把指标结果写入工作表。`rows` 默认取 `items`，`limit` 默认 500。网页保存每张表时需填 `rows` 和至少一列。未配 `ledgers` 时跳过，缺少已声明的指标结果时报错。
+- [XLSX 台账](../src/terminator/render/xlsx_ledger.py)用 `openpyxl` 把指标结果写入工作表。`rows` 默认取 `items`，`limit` 默认 500。网页保存每张表时需填 `rows` 和至少一列。未配 `ledgers` 也可在正文表格属性中选“只在 Excel 台账中展示”。该块不进正文，按当前列、排序和展示条数写入 `ledger_sheet`，完整明细请选“不限”。新路由使用 `ledger_only: true`、`ledger_append: true`，已有同名工作表则空一行追加，不改原行和其他工作表；旧配置不追加重复工作表。缺少已声明的指标结果时报错。
 
 在 `render.yaml` 的 `content_templates` 中设置 `html_footer_note`、`html_total_template`、`count_label`、`region_unit`。`chart_defaults: {pie: {unit: 册}}` 统一 Word 和 HTML 饼图的计量单位，单个内容块里的 `chart_options` 优先。
 

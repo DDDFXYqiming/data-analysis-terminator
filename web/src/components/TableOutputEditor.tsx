@@ -1,0 +1,92 @@
+import { useEffect, useState } from "react";
+import { Button, Checkbox, Input, InputNumber, Modal, Select, Space } from "antd";
+import { fetchOpeningLedgers, type Ledger } from "../api";
+import { rowChildrenOf } from "../blockRows";
+import { isRow } from "../chartData";
+import type { Block } from "../types";
+
+export type TableOutputContext = { profile: string; ledgers?: Ledger[]; blocks: Block[] };
+type Props = {
+  context: TableOutputContext;
+  block: Block;
+  columns: {key: string; label?: unknown}[];
+  update: (patch: Record<string, unknown>) => void;
+};
+
+export function TableOutputEditor({ context: { profile, ledgers, blocks }, block, columns, update }: Props) {
+  const cfg = block.config;
+  const [saved, setSaved] = useState<Ledger[]>();
+  const [failed, setFailed] = useState(false);
+  const [name, setName] = useState<string>();
+  useEffect(() => {
+    if (ledgers) return;
+    let active = true;
+    setSaved(undefined);
+    setFailed(false);
+    fetchOpeningLedgers(profile).then(result => { if (active) setSaved(result.ledgers); })
+      .catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, [profile, ledgers]);
+  const routed = blocks.flatMap(b => b.type === "row" ? rowChildrenOf(b) : [b])
+    .filter(b => b.type === "table" && b.config.ledger_only);
+  const names = new Set([
+    ...(ledgers ?? saved ?? []).flatMap(l => l.sheets.map(s => s.sheetName.trim() || l.key)),
+    ...routed.map(b => String(b.config.ledger_sheet || "")),
+  ].filter(Boolean));
+  const own = String(cfg.ledger_sheet || "");
+  const proposed = name?.trim() || "";
+  const exists = (s: string) => [...names].some(n => n.toLowerCase() === s.toLowerCase());
+  const error = !proposed ? "请输入工作表名" : /[\\/?*:[\]]|^'|'$/.test(proposed) || proposed.length > 31
+    ? "请使用有效的 Excel 工作表名（最多 31 字符）" : exists(proposed) ? "已存在，请从下拉列表选择" : "";
+  const route = (sheet: string) => update({ledger_only: true, ledger_sheet: sheet, ledger_append: true});
+  const order = isRow(cfg.table_order) ? cfg.table_order : {};
+  const grouped = isRow(cfg.table_view) && cfg.table_view.mode === "groups";
+  const limit = Number(cfg.limit ?? (block.data?.pivotSeries ? 2000 : 200));
+  const unlimited = !!cfg.limit_unbounded;
+  return <Space orientation="vertical" size={8} style={{width:"100%"}}>
+    <Space wrap>
+      展示条数
+      <InputNumber aria-label="表格展示条数" size="small" min={1} precision={0} disabled={unlimited}
+        value={unlimited ? null : limit} onChange={n => { if (n && n >= 1) update({limit:n}); }}/>
+      <Checkbox checked={unlimited} onChange={e => update({limit_unbounded:e.target.checked})}>不限</Checkbox>
+    </Space>
+    {!grouped && <>
+      <Space.Compact style={{width:"100%"}}>
+        <Select size="small" aria-label="表格排序列" style={{flex:1,minWidth:0}} value={String(order.key || "")}
+          options={[{value:"", label:"默认顺序"}, ...columns.map(c => ({value:c.key, label:String(c.label || c.key)}))]}
+          onChange={key => update({table_order:key ? {key, direction:order.direction || "desc"} : undefined})}/>
+        <Select size="small" aria-label="表格排序方向" style={{width:78}} value={String(order.direction || "desc")}
+          disabled={!order.key} options={[{label:"降序",value:"desc"},{label:"升序",value:"asc"}]}
+          onChange={direction => update({table_order:{...order,direction}})}/>
+      </Space.Compact>
+      <Checkbox checked={cfg.show_limit_note !== false} onChange={e => update({show_limit_note:e.target.checked})}>
+        截断时在表下说明条数和顺序
+      </Checkbox>
+    </>}
+    {grouped && <div className="muted">仅限制明细行，组内排序和小计按表格展示设置。</div>}
+    <Checkbox disabled={!cfg.ledger_only && (!block.metric || !(ledgers || saved))} checked={!!cfg.ledger_only}
+      onChange={e => {
+        if (!e.target.checked) return update({ledger_only:false});
+        if (own) return route(own);
+        const stem = String(cfg.title || block.metric || "明细").replace(/[\\/?*:[\]']/g, "").trim().slice(0,26) || "明细";
+        let sheet = stem;
+        for (let i=2; exists(sheet); i++) sheet = stem + i;
+        route(sheet);
+      }}>只在 Excel 台账中展示</Checkbox>
+    <div className="muted">勾选后不占正文篇幅。本文有 {routed.length} 张表只进台账。</div>
+    {failed && !ledgers && <div role="alert">未能读取台账，请重新选择表格后重试。</div>}
+    {!!cfg.ledger_only && <>
+      <Space.Compact style={{width:"100%"}}>
+        <Select size="small" aria-label="目标工作表" placeholder="选择工作表" value={own || undefined}
+          style={{flex:1,minWidth:0}} options={[...names].map(value=>({value,label:value}))} onChange={route}/>
+        <Button size="small" onClick={()=>setName("")}>新建工作表</Button>
+      </Space.Compact>
+      <div className="muted">按表格展示条数写入。需要完整明细请选择“不限”。已有工作表在底部追加，不覆盖原内容。</div>
+      <Modal title="新建工作表" open={name !== undefined} onCancel={()=>setName(undefined)}
+        okText="创建" okButtonProps={{disabled:!!error}} onOk={()=>{if (!error) {route(proposed);setName(undefined);}}}>
+        <Input aria-label="新工作表名" value={name} onChange={e=>setName(e.target.value)}/>
+        {error && <div className="muted">{error}</div>}
+      </Modal>
+    </>}
+  </Space>;
+}

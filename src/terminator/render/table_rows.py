@@ -78,3 +78,21 @@ def row_predicate(rule: Any) -> Callable[[dict], bool]:
 def filter_rows(rows: Iterable[Any], rule: Any) -> list[dict]:
     matches = row_predicate(rule)
     return [row for row in rows if isinstance(row, dict) and matches(row)]
+
+
+def order_table_rows(rows: list[dict], block: dict) -> list[dict]:
+    """Stable numeric / text ordering. Missing values always come last."""
+    order = block.get("table_order")
+    if not isinstance(order, dict) or not order.get("key"):
+        return rows
+    key = order["key"]
+    values, missing = [], []
+    for row in rows:
+        value = table_cell(row, key)
+        if value is None or value == "":
+            missing.append(row)
+            continue
+        number = _number(value)
+        values.append(((0, number) if number is not None else (1, str(value)), row))
+    values.sort(key=lambda item: item[0], reverse=order.get("direction") == "desc")
+    return [row for _, row in values] + missing

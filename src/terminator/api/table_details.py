@@ -19,7 +19,7 @@ from terminator.analysis.portable.query import bind
 from terminator.config.profile import read_profile
 from terminator.config.schema import MetricDefinition
 from terminator.data import dataset
-from terminator.render.table_rows import filter_rows
+from terminator.render.table_rows import filter_rows, order_table_rows
 from terminator.render.table_sparklines import sort_sparks, spark_rule
 
 
@@ -97,14 +97,15 @@ class TableDetails:
         items = result["items"]
         try:
             visible = filter_rows(items, block["row_filter"]) if "row_filter" in block else items
-            limit = int(block.get("limit", 200))
+            limit = len(visible) if block.get("limit_unbounded") else int(block.get("limit", 200))
         except (ValueError, TypeError):
             return info
         rules = [spark_rule(c) for c in block.get("columns") or [] if isinstance(c, dict) and not c.get("header_hidden")]
         sort = next((r for r in rules if r and r.get("order") == "latest_desc"), None)
         if limit < 1:
             return info
-        allowed = {id(r) for r in sort_sparks(visible, sort)[:limit]}
+        ordered = order_table_rows(visible, block) if block.get("table_order") else sort_sparks(visible, sort)
+        allowed = {id(r) for r in ordered[:limit]}
         groups = {i:tuple(row[d.key] for d in query.spec.dimensions)
                   for i,row in enumerate(items) if id(row) in allowed}
         ticket = secrets.token_urlsafe(24)

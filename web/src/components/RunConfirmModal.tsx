@@ -94,10 +94,10 @@ export default function RunConfirmModal({
     if (files?.markdown?.length) out.push("Markdown");
     if (files?.html?.length) out.push("HTML");
     if (files?.docx?.length) out.push("Word");
-    type Sheet = { ledger_only?: boolean; ledger_sheet?: string; metric?: string };
+    type Sheet = { blocks?: Sheet[]; ledger_only?: boolean; ledger_sheet?: string; metric?: string };
     const templates = render?.content_templates as { sections?: Record<string, { blocks?: Sheet[] }> } | undefined;
     if (Object.keys(render?.ledgers ?? {}).length || Object.values(templates?.sections ?? {}).some(
-      section => Array.isArray(section?.blocks) && section.blocks.some(b => b?.ledger_only && b.ledger_sheet && b.metric)
+      section => Array.isArray(section?.blocks) && section.blocks.flatMap(b => Array.isArray(b?.blocks) ? b.blocks : [b]).some(b => b?.ledger_only && b.ledger_sheet && b.metric)
     )) out.push("Excel 台账");
     return out;
   }, [detail]);

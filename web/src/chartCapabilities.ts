@@ -137,7 +137,9 @@ export function tableToChartPatch(block: Block, shape: ChartShape): Partial<Bloc
     : fields.find((field) => !field.numeric)?.key ?? "key";
   const numeric = fields.filter((field) => field.numeric).map((field) => field.key);
   const value = numeric.includes("count") ? "count" : numeric[0] ?? "count";
-  const { type: _type, metric: _metric, columns: _columns, chart_config: _chart_config, ...rest } = cfg;
+  const { type: _type, metric: _metric, columns: _columns, chart_config: _chart_config,
+    ledger_only: _ledgerOnly, ledger_sheet: _sheet, ledger_append: _append, table_order: _order,
+    limit_unbounded: _unbounded, show_limit_note: _note, ...rest } = cfg;
   return {
     type: "chart",
     config: {
