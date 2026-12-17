@@ -52,11 +52,11 @@ def _write_records(es: Elasticsearch, index: str, output: BinaryIO) -> int:
             first = next(pages)
         except NotFoundError as exc:
             raise HTTPException(404, f"索引 {index} 不存在，没有可备份的数据。") from exc
-        total = first["hits"]["total"]
-        if total["relation"] != "eq":
+        total = es_client.exact_hit_count(first["hits"])
+        if total is None:
             raise es_client.IncompleteSearch("inexact total")
         for page in chain((first,), pages):
-            if page.get("terminated_early") or page["_shards"]["successful"] != page["_shards"]["total"]:
+            if "successful" not in page["_shards"] or "total" not in page["_shards"]:
                 raise es_client.IncompleteSearch("partial page")
             for hit in page["hits"]["hits"]:
                 if not hit.get("_id") or not isinstance(hit.get("_source"), dict):
@@ -64,7 +64,7 @@ def _write_records(es: Elasticsearch, index: str, output: BinaryIO) -> int:
                 record = {"_id": hit["_id"], "_source": hit["_source"]}
                 output.write((json.dumps(record, ensure_ascii=False) + "\n").encode("utf-8"))
                 count += 1
-        if count != total["value"]:
+        if count != total:
             raise es_client.IncompleteSearch("record count mismatch")
     return count
 

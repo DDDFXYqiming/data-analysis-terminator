@@ -197,7 +197,7 @@ metrics:
 1. 新数据源实现 [`DataAdapter`](../src/terminator/data/adapters.py)，在 `ADAPTERS` 注册类。`validate_source(path)` 返回 `ValidationResult`，`load(path)` 返回总行数和可迭代记录。
 2. 新指标按 [`MetricModule`](../src/terminator/analysis/metrics/_protocol.py) 编写 `Module` 类，声明 `module` 和 `PARAM_KEYS`。在 [`_discover_modules()`](../src/terminator/analysis/metrics/_registry.py) 中导入文件并加入实例化列表。
 3. `build_query(definition, context)` 在 `context["query"]` 上加条件和聚合。普通查询由 `_msearch` 批量提交，各自保留响应。纯派生指标返回 `None`，执行器传入空响应。
-4. `__standalone__: true` 或 `size > 0` 且没有 `aggs` 时单独查询。完整明细用 `__scroll__: true`。大批量数据可实现 [`normalize_pages(definition, pages, context)`](../src/terminator/analysis/metrics/standalone/topic_facts.py) 逐页处理。
+4. `__standalone__: true` 或 `size > 0` 且没有 `aggs` 时单独查询。完整明细用 `__scroll__: true`。大批量数据可实现 [`normalize_pages(definition, pages, context)`](../src/terminator/analysis/metrics/standalone/topic_facts.py) 逐页处理。日报和预警的 `fetch_size` 只控制每页条数。取数和归一化共用同一日期截止点，运行结束日计入当天。按原始命中数校验完整性，不能用过滤后的有效行数判断是否翻页。验收时让首页含无效行、预警窗口跨页，对照单页与多页结果，并验证空尾页异常不会产出成功备份或完成进度。
 5. `normalize(definition, response, context)` 在上游完成后读取 `metric_inputs`，返回含 `id` 和 `items`、`rows` 或 `total` 等字段的字典。可参照[分布指标](../src/terminator/analysis/metrics/standard/terms_distribution.py)。
 6. 调用模型的模块标记 `REQUIRES_LLM = True`。同步检查[指标库与单项试跑](../src/terminator/api/modules.py)的 `_LLM_MODULES`、输出字段和参数表单。可用 `PARAM_SCHEMA` 补充类型。
 7. 通用度量从 measure_catalog 读取参数规则。结果契约见 [result_contract.py](../src/terminator/analysis/metrics/result_contract.py)。模块目录和试跑共用 describe。已知输入冲突在依赖排序后、请求构造前检查，动态列保留运行时校验。投影只读上游行，不重查数据源，零行保留声明列。

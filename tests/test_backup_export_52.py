@@ -194,3 +194,12 @@ async def test_download_closes_spilled_file_on_disconnect():
     with pytest.raises(RuntimeError, match="cancelled"):
         await response({"type": "http", "asgi": {"spec_version": "2.4"}}, receive, send)
     assert file.closed
+
+
+@pytest.mark.parametrize("failure", [{"terminated_early": True}, {"_shards": {"failed": 0, "successful": 1, "total": 2}}])
+def test_final_empty_page_must_also_be_complete(client, index, failure):
+    index.pages = [page(A, B), page(cursor="end", **failure)]
+    res = client.get(URL)
+    assert res.status_code == 503
+    assert "content-disposition" not in res.headers
+    assert index.closed and index.cleared == ["end"]
