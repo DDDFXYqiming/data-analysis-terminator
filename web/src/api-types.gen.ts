@@ -490,7 +490,7 @@ export interface paths {
         put?: never;
         /**
          * Read Import Headers
-         * @description 预检 Excel / CSV（100 MiB）或按列名合并的 ZIP（256 MiB），返回映射、缺列及跳过清单。
+         * @description 预检 Excel / CSV（100 MiB）或按列名合并的 ZIP（512 MiB），返回映射、缺列及跳过清单。
          */
         post: operations["read_import_headers_api_profiles__name__import_headers_post"];
         delete?: never;

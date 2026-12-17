@@ -29,13 +29,15 @@ from terminator.api.header_map import apply, normalize, suggest
 from terminator.data.excel_loader import ARCHIVE_PARTS, ReviewedParts
 from terminator.data.field_pool import ReviewedRows
 
-UPLOAD_MIB = 256
-EXPANDED_MIB = 512
+UPLOAD_MIB = 512
+EXPANDED_MIB = 1024
 MAX_ENTRIES = 1000
 MAX_COLUMNS = 1024
 MAX_HEADER = 256
-MAX_UNPACKED_XLSX = 2 * 1024**3
-MAX_OUTPUT = 1024**3
+MAX_UNPACKED_XLSX = 8 * 1024**3
+MAX_SHEET = 1024**3
+MAX_XLSX_PART = 512 * 1024**2
+MAX_OUTPUT = 4 * 1024**3
 PART_ROWS = 10_000
 PART_BYTES = 8 * 1024**2
 TTL_SECONDS = 600
@@ -116,8 +118,10 @@ class _Budget:
                 raise ArchiveLimit("XLSX 内部条目过多，请拆分后导入")
             for item in book.infolist():
                 self.remaining -= item.file_size
-                if self.remaining < 0 or item.file_size > 512 * 1024**2:
-                    raise ArchiveLimit("XLSX 内部解压量超限（单项 512 MiB，合计 2 GiB）")
+                is_sheet = re.fullmatch(r"xl/worksheets/sheet[0-9]+[.]xml", item.filename)
+                limit = MAX_SHEET if is_sheet else MAX_XLSX_PART
+                if self.remaining < 0 or item.file_size > limit:
+                    raise ArchiveLimit("XLSX 内部解压量超限（工作表 1 GiB，其他单项 512 MiB，合计 8 GiB）")
         stream.seek(0)
 
 
@@ -240,11 +244,11 @@ def _add_table(result: Archive, raw_rows: Iterator, names: ColumnNames) -> dict[
         writer.writerow(row)
         count += 1
         if count % 32 == 0 and result.stream.tell() > MAX_OUTPUT:
-            raise ArchiveLimit("合并结果超过 1 GiB，请拆分后导入")
+            raise ArchiveLimit("合并结果超过 4 GiB，请检查重复文件或无关数据")
     if not count:
         raise BadTable("只有表头，没有数据行")
     if result.stream.tell() > MAX_OUTPUT:
-        raise ArchiveLimit("合并结果超过 1 GiB，请拆分后导入")
+        raise ArchiveLimit("合并结果超过 4 GiB，请检查重复文件或无关数据")
     if not result.headers:
         result.headers, result.samples = headers, samples
     return {
@@ -272,8 +276,11 @@ def _read_table(result, rows, names):
 
 
 def _decode(source, sheet_name, headers, names):
-    with source.with_suffix(".csv").open("w", encoding="utf-8", newline="") as output:
-        return _read_table(Archive(output, headers, [], {}), _excel_rows(source, sheet_name), names)
+    try:
+        with source.with_suffix(".csv").open("w", encoding="utf-8", newline="") as output:
+            return _read_table(Archive(output, headers, [], {}), _excel_rows(source, sheet_name), names)
+    finally:
+        source.unlink(missing_ok=True)
 
 
 def _scan(archive: ZipFile, data: dict[str, Any], result: Archive) -> None:
@@ -312,7 +319,7 @@ def _scan(archive: ZipFile, data: dict[str, Any], result: Archive) -> None:
         details, reason = job.result()
         if not reason:
             if result.stream.tell() + path.stat().st_size > MAX_OUTPUT:
-                raise ArchiveLimit("合并结果超过 1 GiB，请拆分后导入")
+                raise ArchiveLimit("合并结果超过 4 GiB，请检查重复文件或无关数据")
             with path.open(encoding="utf-8", newline="") as source:
                 shutil.copyfileobj(source, result.stream)
         path.unlink(missing_ok=True)
@@ -334,7 +341,7 @@ def _scan(archive: ZipFile, data: dict[str, Any], result: Archive) -> None:
                     pool = stack.enter_context(ProcessPoolExecutor(
                         max_workers=_WORKERS, mp_context=multiprocessing.get_context("spawn")
                     ))
-                if len(pending) >= _WORKERS:
+                while pending and (pending[0][1].done() or len(pending) >= 3 * _WORKERS):
                     merge()
                 source = folder / f"{ordinal}.xlsx"
                 try:

@@ -454,3 +454,68 @@ def test_large_archive_with_identity_keeps_sequential_updates(monkeypatch, tmp_p
     result = importer.import_excel_to_es(client, "test", tmp_path, profile={"_archive_batch": True, "identity_fields": ["id"]})
     assert result["updated"] == total - 1
     assert list(storage.values()) == [{"id": "1", "n": total - 1}]
+
+
+def test_business_zip_limits_are_layered(tmp_path):
+    from fastapi import HTTPException, UploadFile
+
+    from terminator.api.app import _check_import_file
+
+    with (tmp_path / "sized").open("w+b") as stream:
+        stream.truncate(388 * 1024**2)
+        assert _check_import_file(UploadFile(file=stream, filename="batch.zip"))[1] == "batch.zip"
+        with pytest.raises(HTTPException):
+            _check_import_file(UploadFile(file=stream, filename="sheet.xlsx"))
+        stream.truncate(az.UPLOAD_MIB * 1024**2 + 1)
+        with pytest.raises(HTTPException):
+            _check_import_file(UploadFile(file=stream, filename="oversize.zip"))
+
+
+def test_sheet_allowance_is_not_inherited_by_other_zip_entries(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    book = MagicMock()
+    monkeypatch.setattr(az, "ZipFile", lambda stream: book)
+    sheet = SimpleNamespace(filename="xl/worksheets/sheet1.xml", file_size=600 * 1024**2)
+    book.__enter__.return_value.infolist.return_value = [sheet]
+    budget = az._Budget()
+    for _ in range(13):
+        budget.check_excel(io.BytesIO())
+    with pytest.raises(az.ArchiveLimit):
+        budget.check_excel(io.BytesIO())
+    for name in ["xl/sharedStrings.xml", "xl/worksheets/sheet1.xml.tmp", "xl/worksheets/../sheet1.xml"]:
+        sheet.filename = name
+        with pytest.raises(az.ArchiveLimit):
+            az._Budget().check_excel(io.BytesIO())
+    sheet.filename = "xl/worksheets/sheet2.xml"
+    sheet.file_size = az.MAX_SHEET + 1
+    with pytest.raises(az.ArchiveLimit):
+        az._Budget().check_excel(io.BytesIO())
+
+
+def test_slow_first_workbook_does_not_idle_other_workers_or_reorder_rows(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    monkeypatch.setattr(az, "_PARALLEL_BYTES", 0)
+    monkeypatch.setattr(az, "_WORKERS", 2)
+    monkeypatch.setattr(az, "ProcessPoolExecutor", lambda max_workers, **kw: ThreadPoolExecutor(max_workers))
+    original = az._decode
+    later_ready = Event()
+
+    def decode(path, *args):
+        if path.stem == "1":
+            assert later_ready.wait(5)
+        answer = original(path, *args)
+        if path.stem == "3":
+            later_ready.set()
+        return answer
+
+    monkeypatch.setattr(az, "_decode", decode)
+    source = pack(*[(f"{i}.xlsx", excel(["id", "city", "amount"], [str(i), "甲", i])) for i in range(7)])
+    archive = az.read_archive(source, DATA)
+    with archive.stream:
+        archive.stream.seek(0)
+        assert [r[0] for r in csv.reader(archive.stream)] == list("0123456")
+        assert archive.summary["full"] == 7
