@@ -2729,6 +2729,10 @@ def create_app() -> FastAPI:
                 "config": {k: v for k, v in block.items() if k not in ("metric",)},
                 "data": data,
             }
+            if btype == "table" and block.get("province_column") and isinstance(data, dict):
+                from terminator.render.table_provinces import with_lookup
+
+                entry["data"] = with_lookup(data, block, metric_results.get(block["province_column"]["metric"]) or {})
             if btype == "enum":
                 from terminator.render.table_section import _enum
 
@@ -2743,7 +2747,7 @@ def create_app() -> FastAPI:
             if btype == "table" and is_local and not is_mock and (not structure_only or preview_reused) and isinstance(data, dict):
                 option = details.describe(target, cfg, block, data, source_revision)
                 if option:
-                    entry["data"] = {**data, "_tableDetail": option}
+                    entry["data"] = {**entry["data"], "_tableDetail": option}
             if is_sample:
                 entry["sample"] = True
             return entry

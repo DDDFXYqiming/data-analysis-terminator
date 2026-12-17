@@ -189,6 +189,11 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path) -> P
         if routed:
             from terminator.render.table_section import display_table
             _, columns, visible, _, _ = display_table(data, block)
+            if block.get("province_column"):
+                from terminator.render.table_provinces import append_column, with_lookup
+
+                data = with_lookup(data, block, _find_metric_result(data_dict, block["province_column"]["metric"]))
+                columns, visible = append_column(columns, visible, block, data)
             header = [str(c.get("label") or c["key"]) for c in columns]
             rows = [[_cell(table_cell(row, c["key"])) for c in columns] for row in visible]
         elif block.get("nested"):

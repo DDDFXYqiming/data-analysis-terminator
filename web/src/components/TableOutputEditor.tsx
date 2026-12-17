@@ -10,10 +10,11 @@ type Props = {
   context: TableOutputContext;
   block: Block;
   columns: {key: string; label?: unknown}[];
+  provinceMetrics: {id: string; title?: string}[];
   update: (patch: Record<string, unknown>) => void;
 };
 
-export function TableOutputEditor({ context: { profile, ledgers, blocks }, block, columns, update }: Props) {
+export function TableOutputEditor({ context: { profile, ledgers, blocks }, block, columns, provinceMetrics, update }: Props) {
   const cfg = block.config;
   const [saved, setSaved] = useState<Ledger[]>();
   const [failed, setFailed] = useState(false);
@@ -43,6 +44,11 @@ export function TableOutputEditor({ context: { profile, ledgers, blocks }, block
   const grouped = isRow(cfg.table_view) && cfg.table_view.mode === "groups";
   const limit = Number(cfg.limit ?? (block.data?.pivotSeries ? 2000 : 200));
   const unlimited = !!cfg.limit_unbounded;
+  const province = isRow(cfg.province_column) ? cfg.province_column : {};
+  const side = isRow(block.data?._province_lookup) ? block.data._province_lookup : {};
+  const types = [...new Set([...columns.map(c => c.key), ...Object.keys((Array.isArray(block.data?.rows) ? block.data.rows[0] : undefined) ?? {})])];
+  const provinceOptions = types.map(key => ({value:key,label:String(columns.find(c => c.key === key)?.label || key)}));
+  const setProvince = (patch: Record<string, unknown>) => update({province_column:{...province,...patch}});
   return <Space orientation="vertical" size={8} style={{width:"100%"}}>
     <Space wrap>
       展示条数
@@ -64,6 +70,23 @@ export function TableOutputEditor({ context: { profile, ledgers, blocks }, block
       </Checkbox>
     </>}
     {grouped && <div className="muted">仅限制明细行，组内排序和小计按表格展示设置。</div>}
+    {!cfg.table_view && !block.data?.pivotSeries && (provinceMetrics.length > 0 || !!province.metric) && <>
+      <Select size="small" aria-label="主要省份来源" style={{width:"100%"}} placeholder="添加主要省份列"
+        allowClear options={provinceMetrics.map(m=>({value:m.id,label:m.title || m.id}))}
+        value={typeof province.metric === "string" ? province.metric : undefined}
+        onChange={metric => update({province_column: metric ? {metric, child: types.includes("level2") ? "level2"
+          : types.includes("group") ? "group" : "key", parent: types.includes("level1") ? "level1" : "", top:3} : undefined})}/>
+      {!!province.metric && <>
+        <Select size="small" style={{width:"100%"}} aria-label="二级分类对应列" options={provinceOptions}
+          value={String(province.child || "")} onChange={child=>setProvince({child})}/>
+        <Select size="small" style={{width:"100%"}} aria-label="上级分类对应列" options={[{value:"",label:"不使用上级分类"},...provinceOptions]}
+          value={String(province.parent || "")} onChange={parent=>setProvince({parent})}/>
+        <Select size="small" aria-label="主要省份个数" options={[{value:3,label:"TOP3"},{value:5,label:"TOP5"}]}
+          value={province.top === 5 ? 5 : 3} onChange={top=>setProvince({top})}/>
+        <div className="muted">{String(side.metric !== province.metric ? "新设来源后保存并获取真实数据；已取数时可即时切换 TOP3/5。"
+          : side.status || "仅使用同范围同分类的实际结果，不另生成表。")}</div>
+      </>}
+    </>}
     <Checkbox disabled={!cfg.ledger_only && (!block.metric || !(ledgers || saved))} checked={!!cfg.ledger_only}
       onChange={e => {
         if (!e.target.checked) return update({ledger_only:false});

@@ -139,7 +139,7 @@ export function tableToChartPatch(block: Block, shape: ChartShape): Partial<Bloc
   const value = numeric.includes("count") ? "count" : numeric[0] ?? "count";
   const { type: _type, metric: _metric, columns: _columns, chart_config: _chart_config,
     ledger_only: _ledgerOnly, ledger_sheet: _sheet, ledger_append: _append, table_order: _order,
-    limit_unbounded: _unbounded, show_limit_note: _note, ...rest } = cfg;
+    limit_unbounded: _unbounded, show_limit_note: _note, province_column: _provinceColumn, ...rest } = cfg;
   return {
     type: "chart",
     config: {

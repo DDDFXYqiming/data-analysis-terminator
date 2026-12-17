@@ -89,6 +89,8 @@ ledgers:
 
 先筛选指标已返回的行，再按表格的 `table_order`（如 `{key: count, direction: desc}`）稳定排序，最后取 `limit` 并格式化。默认沿用数据顺序或已有趋势排序，空值排在最后。普通表默认最多 200 行，透视表默认 2000 行另保留汇总；勾选“不限”使用 `limit_unbounded: true` 展示全部已返回行。截断说明可用 `show_limit_note: false` 关闭；不重算分母、不扩大指标的 `size`，也不改变其他表。示例在三条借阅中只显示文学（66.67%）。普通台账工作表可独立配置同样的条件，不支持与 `nested` 合用。
 
+普通分类计数表可配置 `province_column: {metric: province_metric, child: level2, parent: level1, top: 3}`。来源必须是现有 `subcategory_regions` 指标，并使用相同的查询范围和分类字段；二级名称跨一级重复时，两边均按一级和二级分组。可给省份指标设置 `parent_field`、`province_field`、足够的分类 `size` 与 `province_size`。编辑器选择来源后保存并获取真实数据；TOP3/5 在已取名单里切换，不重新跑计算。查不到分类或无可用省名显示“—”，范围、计数、排名或来源上限无法确认时明确提示；不改变已有表行及独立台账配置。
+
 - `key` 是原始列名，可不显示；先按完整列名匹配，再按点路径读取（如 `top.0.share_pct`）。
 - 数值比较用 `gt`、`gte`、`lt`、`lte`（大于、大于等于、小于、小于等于）。阈值与数据同单位：0–100 的 `share_pct` 用 40，0–1 的比值用 0.4。数字字符串可比较；布尔、缺失值、非有限数和带百分号的字符串不当作数值。
 - 文本用 `row_filter: {key: key, op: contains, value: "文学"}`，按原文匹配子串，区分大小写，不解释正则。缺列或类型不符的行不入选。无匹配时正文沿用 `empty_text`；条件格式错误会报错，不退回全表。

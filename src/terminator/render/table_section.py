@@ -414,6 +414,10 @@ def display_table(data: dict[str, Any], block: dict[str, Any]):
 def _table(data: dict[str, Any], block: dict[str, Any], *, target: str = "markdown") -> list[str]:
     html_bars = target == "html"
     key, columns, rows, keep_next, limit_note = display_table(data, block)
+    if block.get("province_column"):
+        from terminator.render.table_provinces import append_column
+
+        columns, rows = append_column(columns, rows, block, data)
     groups = [str(c.get("header_group") or "").strip() for c in columns]
     trends = [spark_rule(column) for column in columns]
     has_trends = any(trends)
@@ -960,6 +964,10 @@ def _render_block_lines(
         lines.extend([text.strip(), ""])
         return
     if kind == "table":
+        if block.get("province_column"):
+            from terminator.render.table_provinces import with_lookup
+
+            data = with_lookup(data, block, _find_metric_result(report_data, block["province_column"]["metric"]))
         if (data.get("calendarSeries") or data.get("rankSeries") or data.get("pivotSeries") or data.get("scopeSeries")) and data.get("scope"):
             lines.extend([_plain_mark(str(data["scope"]), markdown=True), ""])
         if data.get("groupCoverage"):
