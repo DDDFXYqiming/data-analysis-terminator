@@ -5,7 +5,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "web" / "src" / "App.tsx"
-PANE = ROOT / "web" / "src" / "usePaneWidth.ts"
+PANE = ROOT / "web" / "src" / "paneLayout.ts"
 CSS = ROOT / "web" / "src" / "index.css"
 
 

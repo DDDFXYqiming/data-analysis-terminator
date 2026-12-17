@@ -54,11 +54,16 @@ def test_outline_chapter_section_menu_icons() -> None:
     assert 'label: "删除" + kind, icon: <DeleteOutlined />' in src
 
 
-def test_block_menu_items_have_icons() -> None:
+def test_block_toolbar_retains_named_action_icons() -> None:
     app = _read(APP)
-    for frag in ('label: "上移", icon:', 'label: "下移", icon:', 'label: "复制", icon:',
-                 'label: "删除内容块", icon:', 'label: "取真实数据", icon:'):
-        assert frag in app, frag
+    block_tools = app.split('className="block-tools"', 1)[1].split("</span>", 1)[0]
+    actions, dropdown = block_tools.split("<Dropdown", 1)
+    for name, icon in (("上移", "ArrowUpOutlined"), ("下移", "ArrowDownOutlined"),
+                       ("复制", "CopyOutlined"), ("删除内容块", "DeleteOutlined")):
+        assert f'icon={{<{icon} />}} title="{name}" aria-label="{name}"' in actions
+        assert f'label: "{name}"' not in dropdown
+    assert 'danger icon={<DeleteOutlined />}' in actions
+    assert 'label: "取真实数据", icon: <ReloadOutlined />' in dropdown
 
 
 def test_menu_icons_are_neutral_and_danger_keeps_red() -> None:

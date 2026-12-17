@@ -135,7 +135,7 @@ def test_refresh_success_shows_transient_data_notice() -> None:
     assert 'refreshFeedback === "updated" ? "已更新"' in _read(APP_TSX.parent / "previewStatus.ts")
     assert "refreshFeedback, hasSamples" in app
     hook = _read(APP_TSX.parent / "useProfile.ts")
-    refresh = hook.split("const refreshRealPreview =", 1)[1].split("const rememberRealPreview =", 1)[0]
+    refresh = hook.split("const refreshRealPreview =", 1)[1].split("const refreshSavedStructure =", 1)[0]
     assert refresh.index("if (!fresh.mock)") < refresh.index('setRefreshFeedback("updated")') < refresh.index("return { ok: true")
     assert refresh.count('setRefreshFeedback("updated")') == 1
     assert 'window.setTimeout(() => setRefreshFeedback("idle"), 2400)' in hook

@@ -119,7 +119,7 @@
     view-transition-name: report-workspace;
   }
 
-  :root[data-template-transition] .app-header::after {
+  :root[data-template-transition][data-motion-live] .app-header::after {
     content: "";
     position: absolute;
     inset: 0;
@@ -127,6 +127,7 @@
     background: linear-gradient(to left, transparent 43%, color-mix(in srgb, var(--primary) 7%, transparent), transparent 57%) no-repeat;
     background-size: 500% 100%;
     animation: template-header var(--sweep-time) var(--sweep-ease) var(--sweep-direction) both;
+    animation-delay: calc(var(--sweep-time) * var(--sweep-offset, 0));
   }
 
   .app-header .save-all {
@@ -148,6 +149,7 @@
     background: linear-gradient(var(--sweep-axis), transparent 43%, color-mix(in srgb, var(--primary) 13%, transparent), transparent 57%) no-repeat;
     background-size: 250% 250%;
     animation: template-sweep var(--sweep-time) var(--sweep-ease) var(--sweep-direction) both;
+    animation-delay: calc(var(--sweep-time) * var(--sweep-offset, 0));
   }
 
   :root[data-template-transition]::view-transition-old(report-workspace) {
@@ -156,6 +158,7 @@
     mask-size: 250% 250%;
     mask-repeat: no-repeat;
     animation: template-sweep var(--sweep-time) var(--sweep-ease) var(--sweep-direction) both;
+    animation-delay: calc(var(--sweep-time) * var(--sweep-offset, 0));
   }
 
 }

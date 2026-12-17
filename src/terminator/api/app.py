@@ -36,6 +36,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from terminator import __version__
 from terminator import chat_history as chat_store
 from terminator.analysis.metrics._registry import UNIVERSAL_PARAMS, metric_module
+from terminator.api.editor_recovery import recovery_router
 from terminator.api import mock_data, model_service, modules, operations, preview_cache, profiles_io, trial_context, yaml_io
 from terminator.api import response_types as responses
 from terminator.api.request_log import RequestLogMiddleware, RequestTrace, safe_token
@@ -230,12 +231,29 @@ def _operation_version(target: Path) -> str:
                               live.model_dump(mode="json")])
 
 
-def _preview_version(target: Path, data: dict[str, Any]) -> str:
-    revision = _operation_version(target)
-    if local(data):
-        return revision
-    index = data.get("es_index") or runtime_settings.get_settings().es_index
-    return operations.digest([revision, preview_cache.es_revision(index)])
+def _report_timing_scope(target: Path, start: str | None = None, end: str | None = None,
+                         snapshot: dict | None = None) -> str:
+    from terminator.report_timing import service_origin, timing_scope
+
+    settings = runtime_settings.get_settings()
+    runtime = (service_origin(settings.es_url), settings.es_index, service_origin(settings.llm_base_url), settings.llm_model,
+               settings.llm_protocol, settings.llm_reasoning_effort, settings.llm_disable_thinking,
+               settings.llm_stream, settings.llm_timeout_seconds)
+    return timing_scope(target.name, snapshot if snapshot is not None else _profile_config_snapshot(str(target)),
+                        start, end, runtime)
+
+
+def _preview_versions(target: Path, data: dict[str, Any]) -> tuple[str, str]:
+    snapshot = _profile_config_snapshot(str(target))
+    settings = runtime_settings.get_settings()
+    runtime = settings.model_dump(mode="json")
+    source = None if local(data) else preview_cache.es_revision(data.get("es_index") or settings.es_index)
+    requirements = load_metric_requirements(str(target))
+    revision = operations.digest([target.name, snapshot, runtime])
+    # Match the actual inputs to analyze(); output formatting is not an analysis input.
+    inputs = [snapshot.get(part) for part in ("data", "metrics", "dataset", "auxiliary")]
+    analysis = operations.digest([target.name, inputs, runtime, source, requirements.ids, requirements.by_chapter])
+    return (revision if source is None else operations.digest([revision, source])), analysis
 
 
 def _job_staleness(job: dict[str, Any]) -> tuple[bool, str | None]:
@@ -900,6 +918,7 @@ class ReportPreviewResponse(BaseModel):
     mock_reason: str | None = None
     dataset: responses.DatasetState | None = None
     sourceRevision: str | None = None
+    previewReused: bool = False
     title: str = ""
     outputs: dict[str, Any] = Field(default_factory=dict)
     theme: ThemeSpec | None = None
@@ -1006,6 +1025,9 @@ class HistoryEntryModel(BaseModel):
     formats: list[str]
     file_counts: dict[str, int]
     has_manifest: bool
+    report_month: str | None = None
+    next_month: str | None = None
+    continuation_file: str | None = None
 
 
 class ReportHistoryResponse(BaseModel):
@@ -1218,11 +1240,13 @@ def create_app() -> FastAPI:
     from terminator.api.report_reading import review_router
 
     app.include_router(model_service.router)
+    app.include_router(recovery_router(PROFILES_DIR, REPO_ROOT / "data" / "editor-recovery.sqlite3", _operation_version))
     from terminator.api.batch_delivery import batch_router
     app.include_router(batch_router(PROFILES_DIR, REPO_ROOT / "batch-delivery"))
     app.include_router(review_router(
         REPO_ROOT / "data" / "report_reviews", PROFILES_DIR,
         lambda plan, name: _new_profile_parts(ProfileCreateRequest.model_validate(plan), name),
+        outputs_root=REPO_ROOT / "outputs",
     ))
     app.add_middleware(
         CORSMiddleware,
@@ -1358,15 +1382,16 @@ def create_app() -> FastAPI:
 
 
     @app.post("/api/data/inspect", response_model=responses.InspectResult)
-    async def inspect_data(file: UploadFile = File(...)) -> dict[str, Any]:
+    def inspect_data(file: UploadFile = File(...)) -> dict[str, Any]:
         name = (file.filename or "").lower()
         if not name.endswith((".xlsx", ".xlsm", ".xls", ".csv")):
             raise HTTPException(400, "请选择 Excel 或 UTF-8 CSV 文件")
         limit = 20 * 1024 * 1024
-        raw = await file.read(limit + 1)
-        if not raw:
+        size = file.file.seek(0, io.SEEK_END)
+        file.file.seek(0)
+        if not size:
             raise HTTPException(400, "文件是空的")
-        if len(raw) > limit:
+        if size > limit:
             raise HTTPException(400, "文件超过 20MB，请先在本地裁剪")
 
         import datetime as dt
@@ -1376,15 +1401,18 @@ def create_app() -> FastAPI:
         sheet_names = []
         try:
             if name.endswith(".csv"):
-                with io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8-sig", newline="") as stream:
+                stream = io.TextIOWrapper(file.file, encoding="utf-8-sig", newline="")
+                try:
                     reader = csv.reader(stream, strict=True)
                     headers = next(reader, [])
                     rows = list(islice(reader, 20))
+                finally:
+                    stream.detach()
                 if any(len(row) != len(headers) for row in rows if row):
                     raise ValueError("样例行的列数与表头不一致")
                 rows = [row or [""] * len(headers) for row in rows]
             else:
-                with pd.ExcelFile(io.BytesIO(raw)) as book:
+                with pd.ExcelFile(file.file) as book:
                     sheet_names = list(book.sheet_names)
                     frame = book.parse(0, header=None, nrows=21, dtype=object, keep_default_na=False)
                 records = frame.itertuples(index=False, name=None)
@@ -1519,11 +1547,8 @@ def create_app() -> FastAPI:
                 if not archive:
                     file.file.seek(0)
                     suffix = ".csv" if lowered.endswith(".csv") else ".xlsx"
-                    with TemporaryDirectory(prefix="dat_rows_") as tmp:
-                        staged = Path(tmp) / ("input" + suffix)
-                        with staged.open("wb") as output:
-                            shutil.copyfileobj(file.file, output)
-                        rows = len(read_sheet(staged, sheet_name=data.get("sheet_name") or 0, usecols=[0], engine=_engine()))
+                    rows = len(read_sheet(file.file, suffix=suffix, sheet_name=data.get("sheet_name") or 0,
+                                          usecols=[0], engine=_engine()))
                 else:
                     rows = archive.summary["rows"]
                 local_info = {"dataset": source_info(target, data), "rowCount": rows}
@@ -1640,6 +1665,8 @@ def create_app() -> FastAPI:
                     Path(tmp), recreate_index=recreate, profile_path=str(target), overrides=overrides,
                     **({"expected_version": expected} if is_local else {}),
                 )
+                if not is_local and result.get("success"):
+                    preview_cache.mark_es_import(result["index"])
                 clear_profile_caches()
             except (ValueError, ProfileError) as exc:
                 raise HTTPException(400, f"导入失败：{exc}") from exc
@@ -1651,8 +1678,6 @@ def create_app() -> FastAPI:
 
         recognized: list[str] = []
         if result["success"]:
-            if not is_local:
-                preview_cache.mark_es_import(result["index"])
             try:
                 recognized = _backfill_field_pool(target, archive.headers, mapping or {}, archive.samples)
             except Exception:
@@ -1758,14 +1783,15 @@ def create_app() -> FastAPI:
             raise HTTPException(500, f"导入失败：{exc}") from exc
 
         fields_recognized: list[str] = []
-        try:
-            file.file.seek(0)
-            headers_for_pool, sample_rows, _, _ = _read_header_and_rows(file.file, lowered)
-            fields_recognized = _backfill_field_pool(
-                target, headers_for_pool, applied_mapping or {}, sample_rows
-            )
-        except Exception:
-            logger.warning("回填字段池失败: %s", name, exc_info=True)
+        if not cfg["data"].get("field_types"):
+            try:
+                file.file.seek(0)
+                headers_for_pool, sample_rows, _, _ = _read_header_and_rows(file.file, lowered)
+                fields_recognized = _backfill_field_pool(
+                    target, headers_for_pool, applied_mapping or {}, sample_rows
+                )
+            except Exception:
+                logger.warning("回填字段池失败: %s", name, exc_info=True)
 
         return {
             "ok": True,
@@ -2042,6 +2068,8 @@ def create_app() -> FastAPI:
         target = PROFILES_DIR / name
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {name}")
+        if body.get("expectedRevision") is not None and body["expectedRevision"] != _operation_version(target):
+            raise HTTPException(409, "正式版本已变化，重新打开报告核对草稿")
         with _jobs_lock:
             if any(job["profile"] == name and job["status"] in ("queued", "running") for job in _jobs.values()):
                 raise HTTPException(409, "报告正在运行，暂不能更改字段定义")
@@ -2124,13 +2152,16 @@ def create_app() -> FastAPI:
         target = PROFILES_DIR / name
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {name}")
+        if body.get("expectedRevision") is not None and body["expectedRevision"] != _operation_version(target):
+            raise HTTPException(409, "正式版本已变化，重新打开报告核对草稿")
         try:
             validate_binding(body, read_profile(str(target))["data"])
             written = profiles_io.write_profile(target, body)
         except Exception as exc:
             raise HTTPException(400, f"写入失败: {exc}") from exc
         try:
-            clear_profile_caches()
+            keep_results = all(Path(filename).stem in {"report", "render"} for filename in written)
+            clear_profile_caches(keep_preview_results=keep_results)
             reloaded = load_profile(str(target))
         except Exception as exc:
             raise HTTPException(500, f"写回后无法重新加载: {exc}") from exc
@@ -2548,26 +2579,27 @@ def create_app() -> FastAPI:
         mock: bool = False,
         refresh: bool = False,
         structure: bool = False,
+        reuse: bool = False,
     ) -> dict[str, Any]:
         """返回报告结构和预览块。
 
         structure=true 只读配置，不执行指标。可提供版式示意的块带 sample=true，
         其余未计算的块 data 为空。mock=true 优先，整份响应使用示例数据。
-        默认模式返回指标结果或带 mock 标记的回退数据。
+        默认模式返回指标结果或带 mock 标记的回退数据。reuse=true 只允许复用
+        验证过且仍匹配分析输入的真实数据，绝不启动计算。
         """
         request_mock_flag = mock
         structure_only = structure and not mock
         target = PROFILES_DIR / profile
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {profile}")
-        fingerprint = preview_cache.config_fingerprint(target)
         try:
             cfg = load_profile(str(target))
         except ProfileError as exc:
             raise HTTPException(400, str(exc)) from exc
 
         strict = requires_real(cfg)
-        source_revision = _preview_version(target, cfg["data"]) if strict else None
+        source_revision, analysis_revision = _preview_versions(target, cfg["data"])
         is_local = local(cfg["data"])
         info = source_info(target, cfg["data"]) if is_local else None
         snap = None
@@ -2579,59 +2611,70 @@ def create_app() -> FastAPI:
                     raise HTTPException(400, str(exc)) from exc
                 if info["version"] != snap.version:
                     raise HTTPException(409, "本地数据正在更新，请重新取数")
-        if strict:
-            fingerprint = operations.digest([fingerprint, source_revision])
         spec = load_report_spec(str(target))
         render = cfg.get("render") or {}
         templates = render.get("content_templates") or {}
         section_cfg = templates.get("sections") or {}
 
-        if refresh and not request_mock_flag and not structure_only:
-            preview_cache.clear(target)
-        cached, cached_is_fallback = (None, False) if refresh or structure_only else preview_cache.get_cached(
-            target, bool(request_mock_flag), fingerprint=fingerprint
-        )
-        is_mock = True
-        force_mock = request_mock_flag
-        mock_reason: str | None = None
+        def cached_result():
+            return preview_cache.get_cached(target, fingerprint=analysis_revision)
 
+        def reuse_cached(results: dict[str, Any], fallback: bool):
+            reason = "上次真实分析失败，这份是缓存下来的示例数据（一分钟内有效）" if fallback else None
+            return results, fallback, reason
+
+        preview_reused = False
         if structure_only:
-            metric_results = {} if strict else mock_data.profile_metrics(cfg,profile_name=profile)
-            is_mock = False
-        elif cached is not None:
-            metric_results = cached
-            is_mock = cached_is_fallback
-            if is_mock:
-                mock_reason = "上次真实分析失败，这份是缓存下来的示例数据（一分钟内有效）"
+            # A saved layout may reuse a matching successful result, but cannot start a query.
+            cached, fallback = cached_result() if reuse else (None, False)
+            preview_reused = cached is not None and not fallback
+            metric_results = cached if preview_reused else (
+                {} if strict else mock_data.profile_metrics(cfg, profile_name=profile))
+            is_mock, mock_reason = False, None
+        elif request_mock_flag:
+            metric_results = mock_data.profile_metrics(cfg, profile_name=profile)
+            is_mock, mock_reason = True, "请求显式要求 mock（?mock=true）"
         else:
-            ready = not force_mock and (is_local or modules.es_reachable(cfg))
-            if not ready and strict and not force_mock:
-                raise HTTPException(503, "Elasticsearch 无法连接，未执行真实分析")
-            if ready:
-                try:
-                    metric_results = modules.analyze_profile(str(target), skip_llm=True, **({"snapshot": snap} if snap else {}))
-                    is_mock = False
-                    preview_cache.put(target, metric_results, fingerprint=fingerprint)
-                except Exception as exc:
-                    if strict:
-                        raise HTTPException(400, f"真实分析失败：{_describe_failure(exc)}") from exc
-                    metric_results = mock_data.profile_metrics(cfg,profile_name=profile)
-                    mock_reason = _describe_failure(exc)
-                    logger.warning(
-                        "reports/preview profile=%s 真实分析失败，已降级为 mock：%s",
-                        profile,
-                        mock_reason,
-                    )
-                    preview_cache.put(target, metric_results, fallback=True, fingerprint=fingerprint)
+            cached, fallback = (None, False) if refresh else cached_result()
+            if cached is not None:
+                metric_results, is_mock, mock_reason = reuse_cached(cached, fallback)
             else:
-                metric_results = mock_data.profile_metrics(cfg,profile_name=profile)
-                mock_reason = (
-                    "请求显式要求 mock（?mock=true）"
-                    if force_mock
-                    else "Elasticsearch 连不上，无法取真实数据"
-                )
-                if not force_mock:
-                    preview_cache.put(target, metric_results, fallback=True, fingerprint=fingerprint)
+                with preview_cache.computation_slot(target) as acquired:
+                    if not acquired:
+                        # Only say this authorized profile is busy; never expose another request or result.
+                        raise HTTPException(409, {"code": "preview_in_progress", "message": "本方案已有取数请求，请稍后重试"})
+                    if refresh:
+                        preview_cache.clear(target)
+                    else:
+                        # A competing preview may have finished between the first lookup and the claim.
+                        cached, fallback = cached_result()
+                    if cached is not None:
+                        metric_results, is_mock, mock_reason = reuse_cached(cached, fallback)
+                    elif not (is_local or modules.es_reachable(cfg)):
+                        if strict:
+                            raise HTTPException(503, "Elasticsearch 无法连接，未执行真实分析")
+                        metric_results = mock_data.profile_metrics(cfg, profile_name=profile)
+                        is_mock, mock_reason = True, "Elasticsearch 连不上，无法取真实数据"
+                        preview_cache.put(target, metric_results, fallback=True, fingerprint=analysis_revision)
+                    else:
+                        try:
+                            # Keep preview distinct from a formal run: no model analysis.
+                            metric_results = modules.analyze_profile(str(target), skip_llm=True, **({"snapshot": snap} if snap else {}))
+                            is_mock, mock_reason = False, None
+                        except Exception as exc:  # noqa: BLE001
+                            if strict:
+                                raise HTTPException(400, f"真实分析失败：{_describe_failure(exc)}") from exc
+                            metric_results = mock_data.profile_metrics(cfg, profile_name=profile)
+                            is_mock, mock_reason = True, _describe_failure(exc)
+                            logger.warning(
+                                "reports/preview profile=%s 真实分析失败，已降级为 mock：%s",
+                                profile, mock_reason,
+                            )
+                            preview_cache.put(target, metric_results, fallback=True, fingerprint=analysis_revision)
+                        else:
+                            if (source_revision, analysis_revision) != _preview_versions(target, cfg["data"]):
+                                raise HTTPException(409, "数据或配置已更新，请重新取数")
+                            preview_cache.put(target, metric_results, fingerprint=analysis_revision)
 
         def build_block_entry(block: dict[str, Any]) -> dict[str, Any]:
             btype = str(block.get("type", "table"))
@@ -2653,16 +2696,16 @@ def create_app() -> FastAPI:
             data = metric_results.get(metric_id) if metric_id else None
             if is_mock and data is None and metric_id:
                 data = mock_data.metric_by_id(metric_id,profile_name=profile)
-            if structure_only and data is None and metric_id and not strict:
+            if structure_only and not preview_reused and data is None and metric_id and not strict:
                 data = mock_data.metric_by_id(metric_id,profile_name=profile)
-            is_sample = structure_only and data is not None
+            is_sample = structure_only and not preview_reused and data is not None
             entry = {
                 "type": btype,
                 "metric": metric_id,
                 "config": {k: v for k, v in block.items() if k not in ("metric",)},
                 "data": data,
             }
-            if btype == "table" and is_local and not is_mock and not structure_only and isinstance(data, dict):
+            if btype == "table" and is_local and not is_mock and (not structure_only or preview_reused) and isinstance(data, dict):
                 option = details.describe(target, cfg, block, data, source_revision)
                 if option:
                     entry["data"] = {**data, "_tableDetail": option}
@@ -2698,13 +2741,16 @@ def create_app() -> FastAPI:
                 }
             )
 
-        if strict and source_revision != _preview_version(target, cfg["data"]):
+        if (source_revision, analysis_revision) != _preview_versions(target, cfg["data"]):
             raise HTTPException(409, "数据或配置已更新，请重新取数")
         return {
             "profile": profile,
             "mock": is_mock,
             "dataset": info,
             "sourceRevision": source_revision,
+            "previewReused": preview_reused,
+            # 为什么是 mock —— 前端拿它显示提示，用户不必靠运气判断数据真假。
+            # 真实分析成功时这里是 None，前端就没有任何理由弹提示。
             "mock_reason": None if not is_mock else mock_reason,
             "title": _report_display_title(cfg, profile),
             "outputs": (cfg.get("report") or {}).get("outputs") or {},
@@ -2895,17 +2941,19 @@ def create_app() -> FastAPI:
         stats = {}
         if includeStats:
             from statistics import median
+            from terminator.report_timing import measured_durations, useful_timing_range
 
             with _jobs_lock:
-                completed = sorted(
-                    (j["finishedAt"], j["finishedAt"] - j["startedAt"]) for j in _jobs.values()
-                    if j.get("profile") == name and j.get("status") == "done" and not j.get("mock")
-                    and j.get("finishedAt") and j.get("startedAt") and j["finishedAt"] >= j["startedAt"]
-                )[-5:]
+                live_jobs = [dict(j) for j in _jobs.values() if j.get("profile") == name and j.get("status") == "done"]
+            try:
+                completed = measured_durations(REPO_ROOT / "outputs", name, _report_timing_scope(target), live_jobs)
+            except (OSError, ValueError, RuntimeError):
+                completed = []
             stats = {
                 "matchedRows": matched,
-                "estimatedSeconds": max(1, round(median(t for _, t in completed))) if completed else None,
+                "estimatedSeconds": max(1, round(median(completed))) if completed else None,
                 "timingSamples": len(completed),
+                "timingRangeSeconds": useful_timing_range(completed),
             }
 
         return {
@@ -3002,6 +3050,7 @@ def create_app() -> FastAPI:
             raise HTTPException(404, "job 不存在")
         stale, stale_reason = _job_staleness(job)
         job.pop("configStamp", None)
+        job.pop("timing", None)
         return {**job, "stale": stale, "staleReason": stale_reason}
 
     @app.get(
@@ -3451,8 +3500,13 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
         logger.info("report job=%s stage=%s %s/%s %s", job_id, stage, done, total, message)
 
     try:
+        started = time.monotonic()
         with _jobs_lock:
             job.update(status="running", startedAt=time.time())
+        try:
+            timing_scope = _report_timing_scope(Path(profile_path), start, end, job.get("configStamp"))
+        except (OSError, ValueError, RuntimeError):
+            timing_scope = None
         progress("profile")
         log("加载 profile")
 
@@ -3536,16 +3590,30 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
                     "rel": rel,
                 }
             )
-        try:
-            from terminator.report_history import write_manifest
+        produced_at = time.time()
+        elapsed = time.monotonic() - started
+        timing = None
+        if outputs and not use_mock and timing_scope:
+            from terminator.report_timing import timing_sample
 
+            try:
+                if timing_scope == _report_timing_scope(Path(profile_path), start, end):
+                    timing = timing_sample(timing_scope, produced_at, elapsed)
+            except (OSError, ValueError, RuntimeError):
+                pass
+        try:
+            from terminator.report_history import archive_month, write_manifest
+
+            report_month = archive_month((cfg.get("data") or {}).get("target_month")) if not (use_mock or start or end) else ""
             write_manifest(
                 Path(out),
                 profile=Path(profile_path).name,
                 title=_report_display_title(cfg, Path(profile_path).name),
-                generated_at=job.get("finishedAt") or time.time(),
+                generated_at=produced_at,
                 outputs=produced or {},
                 extra={"job_id": job_id, "engine": engine_of(cfg.get("data", {})), "mock": use_mock,
+                       **({"timing": timing} if timing else {}),
+                       **({"report_month": report_month} if report_month else {}),
                        **({"dataset": pinned.info()} if pinned else {})},
             )
         except Exception as exc:
@@ -3554,6 +3622,8 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
         with _jobs_lock:
             job["outputs"] = outputs
             job["mock"] = use_mock
+            if timing:
+                job["timing"] = timing
             job.update(progress=100, stage="done", stageLabel=stage_label("done"), message="", updatedAt=time.time())
             job["finishedAt"] = time.time()
             job["status"] = "done"

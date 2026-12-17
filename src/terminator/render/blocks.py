@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Union
+
+from terminator.render.table_merge import parse_merges
+from terminator.render.table_rows import split_table_row
 
 ALIGN_LEFT = "l"
 ALIGN_CENTER = "c"
@@ -243,26 +246,17 @@ def markdown_to_blocks(text: str) -> list[Block]:
             notes_text = "\n".join(notes)
             if blocks and isinstance(blocks[-1], Table) and notes_text:
                 last = blocks[-1]
-                blocks[-1] = Table(
-                    headers=last.headers,
-                    rows=last.rows,
-                    align=last.align,
-                    widths=last.widths,
-                    caption=last.caption,
-                    merges=last.merges,
-                    lock_widths=last.lock_widths,
-                    groups=last.groups,
-                    keep_next=last.keep_next,
-                    repeat_headers=last.repeat_headers,
-                    note="\n".join(filter(None, (last.note, notes_text))),
-                )
+                blocks[-1] = replace(last, note="\n".join(filter(None, (last.note, notes_text))))
             elif notes_text:
                 blocks.append(Paragraph(text=notes_text, size=8.5))
             continue
 
-        if stripped.startswith("[表格展示]"):
+        if stripped.startswith("[表格展示] ") and i + 2 < len(lines) and (
+            lines[i + 1].strip().startswith("|") and _is_sep_row(lines[i + 2])
+        ):
+            # #324/#329：合并区段与列宽锁定的样式指令；Word 侧消费后附到下一张表。
             try:
-                raw = json.loads(stripped[len("[表格展示]"):].lstrip()) if stripped[len("[表格展示]"):].strip() else {}
+                raw = json.loads(stripped[len("[表格展示] "):])
             except (ValueError, RecursionError):
                 raw = {}
             pending_styles = raw if isinstance(raw, dict) else {}
@@ -275,23 +269,13 @@ def markdown_to_blocks(text: str) -> list[Block]:
                     keep = pending_styles.get("keep_next")
                     merges = pending_styles.get("merges")
                     widths = pending_styles.get("widths")
-                    table = Table(
-                        headers=table.headers,
+                    table = replace(
+                        table,
+                        merges=parse_merges(merges, len(table.rows), len(table.headers)),
                         keep_next=tuple(i for i in keep if type(i) is int and 0 <= i < len(table.rows)-1)
                         if isinstance(keep, list) else (),
                         groups=header_groups(pending_styles, len(table.headers)),
                         repeat_headers=pending_styles.get("repeat_headers"),
-                        rows=table.rows,
-                        align=table.align,
-                        widths=table.widths,
-                        caption=table.caption,
-                        note=table.note,
-                        merges=tuple(
-                            tuple((int(r), int(s)) for r, s in runs
-                                  if isinstance(r, int) and isinstance(s, int) and s >= 2)
-                            if isinstance(runs, list) else ()
-                            for runs in (merges if isinstance(merges, list) else [])
-                        ),
                         lock_widths=tuple(
                             float(w) if isinstance(w, (int, float)) and not isinstance(w, bool) and w > 0 else None
                             for w in (widths if isinstance(widths, list) else [])
@@ -410,12 +394,7 @@ def _parse_table(lines: list[str], start: int) -> tuple[Table | None, int]:
     )
 
 def _split_row(line: str) -> list[str]:
-    raw = line.strip()
-    if raw.startswith("|"):
-        raw = raw[1:]
-    if raw.endswith("|"):
-        raw = raw[:-1]
-    return [c.strip().replace("<br>", "\n").replace("\\|", "|") for c in raw.split("|")]
+    return [cell.replace("<br>", "\n") for cell in split_table_row(line)]
 
 def _split_lead(text: str) -> tuple[str, str]:
     if text.startswith("**"):

@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import re
 import shutil
 import stat
 from datetime import datetime
@@ -199,11 +200,47 @@ def import_report_dir(
     return describe_report_dir(result)
 
 
+def archive_month(value: Any) -> str:
+    compact = str(value or "").strip()
+    match = re.fullmatch(r"(20[0-9]{2})-?(0[1-9]|1[0-2])", compact)
+    return "-".join(match.groups()) if match else ""
+
+
+def archive_continuation(report_dir: Path, manifest: dict[str, Any]) -> tuple[str, Path | None]:
+    """Use the recorded month and one declared, supported original, never file names or mtimes."""
+    month = archive_month(manifest.get("report_month"))
+    if not month or month == "2099-12" or manifest.get("mock") is not False or not manifest.get("profile"):
+        return "", None
+    year, number = map(int, month.split("-"))
+    next_month = f"{year + (number == 12):04d}-{number % 12 + 1:02d}"
+    files = manifest.get("files")
+    if not isinstance(files, dict) or report_dir.is_symlink():
+        return next_month, None
+    root = report_dir.resolve()
+    for fmt, extensions in (("markdown", {".md", ".markdown"}), ("docx", {".docx"})):
+        declared = {value for value in files.values() if isinstance(value, str)
+                    and Path(value).parts[:1] == (fmt,) and Path(value).suffix.lower() in extensions}
+        if len(declared) != 1:
+            continue
+        path = root / declared.pop()
+        try:
+            if path.resolve() != path or not path.is_relative_to(root):
+                continue
+            for item in (path, *[p for p in path.parents if p != root and p.is_relative_to(root)]):
+                _check_entry(item)
+            if path.is_file() and 0 < path.stat().st_size <= 10_000_000:
+                return next_month, path
+        except (OSError, ValueError, RuntimeError):
+            continue
+    return next_month, None
+
+
 def describe_report_dir(report_dir: Path) -> dict[str, Any]:
     """按磁盘现状列出格式。认领和导入清单里的时间仍是估计值。"""
     manifest = read_manifest(report_dir)
     data = manifest or {}
     formats = _formats_from_dirs(report_dir)
+    next_month, continuation = archive_continuation(report_dir, data)
     generated_at = data.get("generated_at")
     source = data.get("generated_at_source")
     if source not in ("manifest", "mtime"):
@@ -218,6 +255,9 @@ def describe_report_dir(report_dir: Path) -> dict[str, Any]:
         "formats": formats,
         "file_counts": {name: _count_files(report_dir, name) for name in formats},
         "has_manifest": manifest is not None,
+        "report_month": archive_month(data.get("report_month")) or None,
+        "next_month": next_month or None,
+        "continuation_file": continuation.name if continuation else None,
     }
 
 

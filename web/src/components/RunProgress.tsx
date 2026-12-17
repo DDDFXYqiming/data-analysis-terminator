@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { CheckOutlined, CloseOutlined } from "@ant-design/icons";
 import type { ReportJob } from "../api";
+import { runProgressText } from "../runProgressText";
 
 const phases = [
   { label: "准备数据", stages: ["queued", "profile", "plan", "query"] },
@@ -25,7 +26,7 @@ export default function RunProgress({ job }: { job: ReportJob }) {
   const phase = job.status === "done" ? phases.length
     : phases.findIndex(item => item.stages.includes(job.stage || job.status));
   const start = job.startedAt ?? job.createdAt;
-  const wait = now - (job.updatedAt ?? start);
+  const copy = runProgressText(job, now);
   return (
     <div style={{ marginBottom: 12, overflowWrap: "anywhere" }}>
       {phase >= 0 && (
@@ -45,14 +46,12 @@ export default function RunProgress({ job }: { job: ReportJob }) {
         </ol>
       )}
       <div>
-        <strong>{job.stageLabel || (job.status === "queued" ? "排队中" : "报告任务")}</strong>
-        {job.stage === "metrics" && !!job.total && ` · 已完成 ${job.done}/${job.total} 个指标`}
+        <strong>{copy.heading}</strong>
+        {active && job.stage === "metrics" && !!job.total && ` · 已完成 ${job.done}/${job.total} 个指标`}
         {` · 已用时 ${duration((job.finishedAt ?? now) - start)}`}
       </div>
-      {job.message && <div>{job.message}</div>}
-      {active && <div className="run-confirm-dim">
-        距上次进度更新 {duration(wait)}{wait >= 30 ? " · 仍在等待本步完成" : ""}
-      </div>}
+      {copy.info && <div>{copy.info}</div>}
+      {active && <div className="run-confirm-dim" aria-live="polite">{copy.hint}</div>}
     </div>
   );
 }

@@ -38,6 +38,7 @@ class SourceCheck(TypedDict):
     reportPeriod: str
     matchedRows: NotRequired[int | None]
     estimatedSeconds: NotRequired[int | None]
+    timingRangeSeconds: NotRequired[tuple[int, int] | None]
     timingSamples: NotRequired[int]
     requiredFields: list[str]
     missingFields: list[str]

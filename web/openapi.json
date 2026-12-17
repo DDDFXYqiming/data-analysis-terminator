@@ -3,7 +3,7 @@
   "info": {
     "title": "Terminator Report API",
     "description": "Profile 驱动的报告生成引擎的 HTTP 薄壳",
-    "version": "1.6.190"
+    "version": "1.6.196"
   },
   "paths": {
     "/api/batch-reports/{name}": {
@@ -751,6 +751,92 @@
         }
       }
     },
+    "/api/report-reviews/from-archive/{name}": {
+      "post": {
+        "summary": "Continue Archive",
+        "operationId": "continue_archive_api_report_reviews_from_archive__name__post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/report-reviews/{key}/archive-original": {
+      "get": {
+        "summary": "Archive Original",
+        "operationId": "archive_original_api_report_reviews__key__archive_original_get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "download",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Download"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/report-reviews/{key}/periods": {
       "put": {
         "summary": "Pair Report",
@@ -1112,6 +1198,64 @@
             }
           }
         ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdviceReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/report-reviews/{key}/advice/{index}/judgment": {
+      "put": {
+        "summary": "Save Judgment",
+        "operationId": "save_judgment_api_report_reviews__key__advice__index__judgment_put",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "index",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Index"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JudgmentEdit"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -3143,7 +3287,7 @@
     "/api/reports/preview": {
       "get": {
         "summary": "Report Preview",
-        "description": "返回报告结构和预览块。\n\nstructure=true 只读配置，不执行指标。可提供版式示意的块带 sample=true，\n其余未计算的块 data 为空。mock=true 优先，整份响应使用示例数据。\n默认模式返回指标结果或带 mock 标记的回退数据。",
+        "description": "返回报告结构和预览块。\n\nstructure=true 只读配置，不执行指标。可提供版式示意的块带 sample=true，\n其余未计算的块 data 为空。mock=true 优先，整份响应使用示例数据。\n默认模式返回指标结果或带 mock 标记的回退数据。reuse=true 只允许复用\n验证过且仍匹配分析输入的真实数据，绝不启动计算。",
         "operationId": "report_preview_api_reports_preview_get",
         "parameters": [
           {
@@ -3184,6 +3328,16 @@
               "type": "boolean",
               "default": false,
               "title": "Structure"
+            }
+          },
+          {
+            "name": "reuse",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Reuse"
             }
           }
         ],
@@ -4440,6 +4594,24 @@
             },
             "type": "object",
             "title": "Records"
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JudgmentEvidence"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "judgments": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JudgmentRecord"
+            },
+            "type": "object",
+            "title": "Judgments",
+            "default": {}
           }
         },
         "type": "object",
@@ -4646,6 +4818,39 @@
           "measures"
         ],
         "title": "AnalysisSpec"
+      },
+      "ArchiveBasis": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "profile": {
+            "type": "string",
+            "title": "Profile"
+          },
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "next_month": {
+            "type": "string",
+            "title": "Next Month"
+          },
+          "generated_at": {
+            "type": "string",
+            "title": "Generated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "profile",
+          "month",
+          "next_month",
+          "generated_at"
+        ],
+        "title": "ArchiveBasis"
       },
       "ArchiveFile": {
         "properties": {
@@ -6303,6 +6508,21 @@
             "title": "Keep Static",
             "default": false
           },
+          "include_stores": {
+            "type": "boolean",
+            "title": "Include Stores",
+            "default": false
+          },
+          "include_trend": {
+            "type": "boolean",
+            "title": "Include Trend",
+            "default": false
+          },
+          "include_judgments": {
+            "type": "boolean",
+            "title": "Include Judgments",
+            "default": false
+          },
           "bindings": {
             "additionalProperties": {
               "type": "string",
@@ -6361,6 +6581,21 @@
           "pending": {
             "type": "integer",
             "title": "Pending"
+          },
+          "stores_ready": {
+            "type": "boolean",
+            "title": "Stores Ready",
+            "default": false
+          },
+          "trend_ready": {
+            "type": "boolean",
+            "title": "Trend Ready",
+            "default": false
+          },
+          "judgment_count": {
+            "type": "integer",
+            "title": "Judgment Count",
+            "default": 0
           },
           "fragments": {
             "items": {
@@ -6481,6 +6716,39 @@
           "has_manifest": {
             "type": "boolean",
             "title": "Has Manifest"
+          },
+          "report_month": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Month"
+          },
+          "next_month": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Month"
+          },
+          "continuation_file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Continuation File"
           }
         },
         "type": "object",
@@ -6837,6 +7105,121 @@
           "rel"
         ],
         "title": "JobArtifact"
+      },
+      "JudgmentEdit": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "retain",
+              "reject"
+            ],
+            "title": "Action"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 800,
+            "title": "Note"
+          },
+          "candidate": {
+            "type": "string",
+            "maxLength": 800,
+            "title": "Candidate",
+            "default": ""
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Revision"
+          }
+        },
+        "type": "object",
+        "required": [
+          "action",
+          "note",
+          "revision"
+        ],
+        "title": "JudgmentEdit"
+      },
+      "JudgmentEvidence": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "current_rate": {
+            "type": "string",
+            "title": "Current Rate",
+            "default": ""
+          },
+          "prior_rate": {
+            "type": "string",
+            "title": "Prior Rate",
+            "default": ""
+          },
+          "comparable": {
+            "type": "boolean",
+            "title": "Comparable",
+            "default": false
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "pending",
+              "changed"
+            ],
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "month",
+          "status"
+        ],
+        "title": "JudgmentEvidence"
+      },
+      "JudgmentRecord": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "retain",
+              "reject"
+            ],
+            "title": "Action"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          },
+          "candidate": {
+            "type": "string",
+            "title": "Candidate"
+          },
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "basis": {
+            "type": "string",
+            "title": "Basis"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "action",
+          "note",
+          "candidate",
+          "month",
+          "basis"
+        ],
+        "title": "JudgmentRecord"
       },
       "Ledger": {
         "properties": {
@@ -7602,6 +7985,16 @@
           "created": {
             "type": "string",
             "title": "Created"
+          },
+          "archive": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArchiveBasis"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "suggested_months": {
             "items": {
@@ -8387,6 +8780,16 @@
           "created": {
             "type": "string",
             "title": "Created"
+          },
+          "archive": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArchiveBasis"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -8739,6 +9142,11 @@
             ],
             "title": "Sourcerevision"
           },
+          "previewReused": {
+            "type": "boolean",
+            "title": "Previewreused",
+            "default": false
+          },
           "title": {
             "type": "string",
             "title": "Title",
@@ -8799,6 +9207,16 @@
           "created": {
             "type": "string",
             "title": "Created"
+          },
+          "archive": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArchiveBasis"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "blocks": {
             "items": {
@@ -9771,6 +10189,27 @@
               }
             ],
             "title": "Estimatedseconds"
+          },
+          "timingRangeSeconds": {
+            "anyOf": [
+              {
+                "prefixItems": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ],
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timingrangeseconds"
           },
           "timingSamples": {
             "type": "integer",

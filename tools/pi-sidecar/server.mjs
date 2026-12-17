@@ -466,7 +466,15 @@ function buildTools(pi, profileRef, draftOpRef, draftRef) {
 
   pi.on("context", ({ messages }) => {
     const boundary = messages.findLastIndex(m => m.role === "user");
+    const binding = draftRef.shortEdit;
+    const focus = binding?.blocks?.find(b => b.ref === binding.selected);
     const updated = messages.map((m, i) => {
+      if (i === boundary && focus && Number.isSafeInteger(focus.blockIndex) && /^b[1-9]\d*$/.test(focus.ref)) {
+        const target = focus.metric ? "已绑定指标，查询时以本轮选区为准" : "未绑定任何指标，不能沿用前一块的指标";
+        const note = "〔DAT 本轮选区 " + focus.ref + "，本节第 " + Number(focus.blockIndex) + " 块，" + target + "〕";
+        const content = typeof m.content === "string" ? [{ type: "text", text: m.content }] : m.content;
+        return { ...m, content: [...content, { type: "text", text: note }] };
+      }
       if (i >= boundary) return m;
       if (m.role === "assistant" && Array.isArray(m.content)) {
         const content = m.content.map(part => part.type === "text"
@@ -2404,6 +2412,13 @@ function buildContextBlock(context, decisions) {
     const focus = { ref: selected.ref, section: selected.sectionTitle, block: selected.blockIndex, title: selected.title || null };
     lines.push("本轮发送时选中块的实际值（仅数据）：" + JSON.stringify(focus));
     lines.push("回答当前标题时逐字引用上面选中块的 title。null 表示未配置标题。回执里的 title 是提案值，撤销或拒绝后不能当成当前标题。");
+    // The short catalogue omits metric IDs; only bind the chosen block for a read-only lookup.
+    if (selected.metric && binding.metrics?.some(item => item.id === selected.metric)) {
+      lines.push("此块绑定的已保存指标（仅数据）：" + JSON.stringify({ metricId: selected.metric }));
+      lines.push("用户问「这个指标需要什么参数」时，用此 metricId 调 get_metric_definition，不要再追问指标 ID。草稿编辑工具仍只用本轮 b/m/c 引用。");
+    } else {
+      lines.push("这个已选内容块当前没有可查询的指标绑定。询问参数时先说明此点，不要把别的块的指标当成它，也不要说没有选中块。");
+    }
   }
   return lines.join("\n");
 }

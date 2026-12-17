@@ -87,13 +87,13 @@ test("试跑摘要只参与授权轮及该轮的工具调用，普通对话历�
     }
   }
   assert.ok(url, "Pi 对话服务在开始监听前就已退出");
-  async function ask(path, text, trialSummary) {
+  async function ask(path, text, trialSummary, shortEdit) {
     const res = await fetch(url + path, {
       signal: t.signal, method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
       model: "local-check", protocol: "openai-chat", modelToken: "t".repeat(43),
         conversationId: "review", profile: "library", text,
-        context: { blockMetric: "loans", trialSummary },
+        context: { blockMetric: "loans", trialSummary, shortEdit },
       }),
     });
     const body = await res.text();
@@ -130,4 +130,9 @@ test("试跑摘要只参与授权轮及该轮的工具调用，普通对话历�
   assert.match(JSON.stringify(requests[3]), /试跑引用已失效/);
   assert.match(JSON.stringify(requests[3]), /第一问/);
   assert.match(JSON.stringify(requests[3]), /第二问/);
+  const blocks = [{ ref: "b2", blockIndex: 2, blockType: "text", metric: "", columns: [] }];
+  await ask("/chat", "第六问", undefined, { selected: "b2", blocks, metrics: [] });
+  assert.match(JSON.stringify(requests.at(-1).at(-1)), /本轮选区 b2.*未绑定任何指标/);
+  await ask("/chat", "第七问");
+  assert.doesNotMatch(JSON.stringify(requests.at(-1)), /本轮选区 b2/);
 });

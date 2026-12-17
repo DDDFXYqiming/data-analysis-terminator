@@ -1,6 +1,6 @@
 import { useEffect, useReducer, useRef, useState, type SetStateAction } from "react";
 import { message } from "antd";
-import { fetchEditorContext, fetchOpeningPreview, fetchPreview, fetchProfiles, type ProfileDetail } from "./api";
+import { ApiError, fetchEditorContext, fetchOpeningPreview, fetchPreview, fetchProfiles, humanError, isBackendStartupError, readWhenBackendReady, type ProfileDetail } from "./api";
 import type { ProfileMeta, ReportPreview } from "./types";
 import type { FieldDef } from "./components/FieldsTab";
 import { keepBlockIds } from "./selection";
@@ -13,7 +13,7 @@ type ProfileData = Pick<ProfileDetail, "parts" | "fields" | "groupFields" | "dat
 export type PoolField = { name: string; type: string; alias?: string };
 export type PreviewRefreshResult = {
   ok: boolean;
-  kind: "real" | "fallback" | "error";
+  kind: "real" | "fallback" | "busy" | "error";
   preview?: ReportPreview;
   error?: string;
   lastSuccessAt?: string;
@@ -38,26 +38,27 @@ type Metrics = {
   metricDefs: Record<string, Record<string, unknown>>;
 };
 const emptyMetrics: Metrics = { dataset: undefined, fields: [], groupFields: [], poolFields: [], profileMetrics: [], metricDefs: {} };
-type State = Metrics & { profile: string; preview: ReportPreview | null; loading: boolean; fieldsStatus: "loading" | "ready" | "error"; loadError: string | null };
+type State = Metrics & { profile: string; preview: ReportPreview | null; loading: boolean; fieldsStatus: "loading" | "ready" | "error"; loadError: string | null; backendWaiting: boolean; backendUnavailable: boolean };
 type Action =
   | { type: "switch"; name: string }
   | { type: "metrics"; full: ProfileData | null }
   | { type: "preview"; value: SetStateAction<State["preview"]> }
   | { type: "loading" }
   | { type: "loaded" }
-  | { type: "loadError"; message: string | null }
+  | { type: "loadError"; message: string | null; unavailable?: boolean }
+  | { type: "backendWaiting"; waiting: boolean }
   | { type: "fieldsLoading" }
   | { type: "fieldsError" }
   | { type: "fields"; fields: FieldDef[] };
 
 function initial(profile: string): State {
-  return { profile, loading: !!profile, fieldsStatus: "loading", preview: null, loadError: null, ...emptyMetrics };
+  return { profile, loading: !!profile, fieldsStatus: "loading", preview: null, loadError: null, backendWaiting: false, backendUnavailable: false, ...emptyMetrics };
 }
 
 function reduce(state: State, action: Action): State {
   switch (action.type) {
     case "switch": return state.profile === action.name ? state : initial(action.name);
-    case "loading": return { ...state, loading: true, loadError: null };
+    case "loading": return { ...state, loading: true, loadError: null, backendWaiting: false, backendUnavailable: false };
     case "preview": {
       const preview = typeof action.value === "function" ? action.value(state.preview) : action.value;
       const incoming = preview?.dataset;
@@ -67,7 +68,9 @@ function reduce(state: State, action: Action): State {
       return { ...state, preview, dataset };
     }
     case "loaded": return { ...state, loading: false };
-    case "loadError": return { ...state, loadError: action.message };
+    case "loadError": return { ...state, loadError: action.message, backendUnavailable: !!action.unavailable };
+    case "backendWaiting": return { ...state, backendWaiting: action.waiting };
+    // 保存字段后局部更新，避免整页重取把用户正在编辑的其他草稿冲掉
     case "fieldsLoading": return { ...state, fieldsStatus: "loading" };
     case "fieldsError": return { ...state, fieldsStatus: "error" };
     case "fields": return { ...state, fields: action.fields, fieldsStatus: "ready" };
@@ -116,18 +119,18 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
   }, [profile, loading, loadError, contextAttempt]);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
     setListStatus("loading");
-    fetchProfiles().then(({ profiles }) => {
-      if (cancelled) return;
+    readWhenBackendReady(fetchProfiles, controller.signal).then(({ profiles }) => {
+      if (controller.signal.aborted) return;
       setProfiles(profiles);
       setListStatus("ready");
     }).catch(() => {
-      if (cancelled) return;
+      if (controller.signal.aborted) return;
       setListStatus("error");
       if (currentProfile.current) message.error("无法获取方案列表，请检查后端服务");
     });
-    return () => { cancelled = true; };
+    return () => controller.abort();
   }, [listAttempt]);
 
   const [reloadTick, setReloadTick] = useState(0);
@@ -136,14 +139,17 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
   });
   const [realPreviews] = useState(loadRealPreviews);
   const previewRequest = useRef(0);
+  const sharedPreviewRetry = useRef<string | null>(null);
   const [previewMode, setPreviewMode] = useState<PreviewMode>("structure");
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [previewStale, setPreviewStale] = useState(false);
   const [lastRealSuccessAt, setLastRealSuccessAt] = useState<string | null>(null);
-  const [refreshFeedback, setRefreshFeedback] = useState<"idle" | "updated">("idle");
+  const [refreshFeedback, setRefreshFeedback] = useState<"idle" | "updated" | "busy">("idle");
   useEffect(() => {
-    if (refreshFeedback !== "updated") return;
-    const timer = window.setTimeout(() => setRefreshFeedback("idle"), 2400);
+    if (refreshFeedback === "idle") return;
+    const timer = refreshFeedback === "updated"
+      ? window.setTimeout(() => setRefreshFeedback("idle"), 2400)
+      : window.setTimeout(() => setRefreshFeedback("idle"), 6500);
     return () => window.clearTimeout(timer);
   }, [refreshFeedback]);
   useEffect(() => { setRefreshFeedback("idle"); }, [profile, reloadTick]);
@@ -156,8 +162,10 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
 
   useEffect(() => {
     if (!profile) return;
-    let cancelled = false;
+    const controller = new AbortController();
     const requestId = ++previewRequest.current;
+    const current = () => !controller.signal.aborted && requestId === previewRequest.current;
+    dispatch({ type: "backendWaiting", waiting: false });
     const openFirstSection = (preview: ReportPreview) => {
       if (state.preview) return;
       select({ type: "profile", first: preview.chapters.flatMap(c => c.sections)[0]?.id ?? "" });
@@ -167,8 +175,10 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
     setPreviewStale(cached?.stale ?? false);
     setPreviewError(null);
     const load = async () => {
-      const data = await fetchOpeningPreview(profile, mockPreview);
-      if (cancelled || requestId !== previewRequest.current) return;
+      const data = await readWhenBackendReady(() => fetchOpeningPreview(profile, mockPreview), controller.signal, () => {
+        if (current()) dispatch({ type: "backendWaiting", waiting: true });
+      });
+      if (!current()) return;
       const compatible = cached && cached.data.sourceRevision === data.sourceRevision
         && cached.data.dataset?.datasetId === data.dataset?.datasetId
         && cached.data.dataset?.version === data.dataset?.version;
@@ -186,11 +196,13 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
       openFirstSection(preview);
     };
     void load().catch(e => {
-      if (!cancelled && requestId === previewRequest.current) dispatch({ type: "loadError", message: e.message });
+      if (current()) dispatch({ type: "loadError", message: humanError(e), unavailable: isBackendStartupError(e) });
     }).finally(() => {
-      if (!cancelled && requestId === previewRequest.current) dispatch({ type: "loaded" });
+      if (!current()) return;
+      dispatch({ type: "backendWaiting", waiting: false });
+      dispatch({ type: "loaded" });
     });
-    return () => { cancelled = true; };
+    return () => controller.abort();
   }, [profile, select, reloadTick, mockPreview]);
 
   const refreshRealPreview = async (force = true): Promise<PreviewRefreshResult> => {
@@ -199,10 +211,14 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
     setRefreshFeedback("idle");
     setPreviewError(null);
     try {
-      const fresh = await fetchPreview(profile, force, false, false);
+      // A retry after a competing request may use the result just completed by that request.
+      const fresh = await (sharedPreviewRetry.current === profile
+        ? fetchPreview(profile, false, false, false)
+        : fetchPreview(profile, force, false, false));
       if (profile !== currentProfile.current || requestId !== previewRequest.current) {
         return { ok: false, kind: "error", error: "预览请求已过期" };
       }
+      sharedPreviewRetry.current = null;
       if (!fresh.mock) {
         keepBlockIds(state.preview, fresh);
         const lastSuccessAt = new Date().toISOString();
@@ -242,6 +258,12 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
     } catch (e) {
       const error = e instanceof Error ? e.message : String(e);
       if (profile === currentProfile.current && requestId === previewRequest.current) {
+        if (e instanceof ApiError && e.status === 409 && /"code"\s*:\s*"preview_in_progress"/.test(error)) {
+          sharedPreviewRetry.current = profile;
+          setRefreshFeedback("busy");
+          return { ok: false, kind: "busy" };
+        }
+        sharedPreviewRetry.current = null;
         const cached = realPreviews.get(profile);
         setPreviewError(error);
         if (!mockPreview && cached) {
@@ -259,14 +281,32 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
     }
   };
 
-  const rememberRealPreview = (value: ReportPreview) => {
-    if (value.mock) return;
-    const lastSuccessAt = new Date().toISOString();
-    storeRealPreview(realPreviews, profile, { data: value, lastSuccessAt, stale: false });
-    setPreviewMode("real");
+  // A save authorizes new layout/config, not another analysis. Do not let a later
+  // failed explicit refresh bring back an entire pre-save canvas from the cache.
+  const refreshSavedStructure = async (): Promise<ReportPreview | null> => {
+    if (!profile || profile !== currentProfile.current) return null;
+    const requestId = ++previewRequest.current;
+    sharedPreviewRetry.current = null;
+    const previous = realPreviews.get(profile);
+    if (previous) {
+      forgetRealPreview(realPreviews, profile);
+      setLastRealSuccessAt(previous.lastSuccessAt);
+    }
+    setPreviewStale(Boolean(previous || lastRealSuccessAt));
+    setPreviewMode(mockPreview ? "mock" : "structure");
     setPreviewError(null);
-    setPreviewStale(false);
-    setLastRealSuccessAt(lastSuccessAt);
+    setRefreshFeedback("idle");
+    const fresh = await fetchPreview(profile, false, true, mockPreview, Boolean(previous && !previous.stale));
+    if (profile !== currentProfile.current || requestId !== previewRequest.current) return null;
+    keepBlockIds(state.preview, fresh);
+    if (previous && !previous.stale && fresh.previewReused && !mockPreview) {
+      storeRealPreview(realPreviews, profile, { ...previous, data: fresh });
+      setPreviewStale(false);
+      setPreviewMode("real");
+    }
+    dispatch({ type: "loadError", message: null });
+    dispatch({ type: "preview", value: fresh });
+    return fresh;
   };
 
   const invalidateRealPreview = () => {
@@ -285,7 +325,7 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
     ...state, profiles, setProfiles, currentProfile,
     listStatus, retryList: () => setListAttempt(n => n + 1),
     mockPreview, setMockPreview, previewMode, previewError, previewStale, lastRealSuccessAt, refreshFeedback,
-    refreshRealPreview, rememberRealPreview, invalidateRealPreview,
+    refreshRealPreview, refreshSavedStructure, invalidateRealPreview,
     retryContext: () => { dispatch({ type: "fieldsLoading" }); setContextAttempt(n => n + 1); },
     retryLoad: () => { dispatch({ type: "loading" }); setReloadTick(tick => tick + 1); },
     setPreview: (value: SetStateAction<State["preview"]>) => dispatch({ type: "preview", value }),
@@ -293,6 +333,7 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
     clearMetrics: () => { ++contextVersion.current; dispatch({ type: "metrics", full: null }); },
     applyProfileFields: (next: FieldDef[]) => { ++contextVersion.current; dispatch({ type: "fields", fields: next }); },
     switchProfile: (name: string) => {
+      if (name !== profile) sharedPreviewRetry.current = null;
       select({ type: "profile", first: "" });
       dispatch({ type: "switch", name });
     },

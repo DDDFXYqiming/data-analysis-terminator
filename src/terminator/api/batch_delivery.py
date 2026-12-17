@@ -28,7 +28,7 @@ from terminator.analysis.portable.definition import AnalysisSpec, Measure, TEXT
 from terminator.analysis.portable.duckdb import execute
 from terminator.analysis.portable.query import bind
 from terminator.api.batch_naming import names
-from terminator.api.batch_jobs import Busy, Runner, dump, lease, reconcile
+from terminator.api.batch_jobs import Busy, Runner, dump, lease, read_batch, reconcile
 from terminator.api.batch_receipt import signature, basis
 from terminator.api.batch_reference import (MIN_ROWS, approved_options, compare_policy, publication_stamp,
                                             reference_catalog, safe_rows)
@@ -799,7 +799,7 @@ def batch_router(profiles: Path, output: Path):
             manifest=dict(batch=body.token,version=active.version,period=draft.period,basis=draft.basis,
                           createdAt=datetime.now(timezone.utc).isoformat(),selection=draft.selection.model_dump(),
                           entries=lines,files=files,access=access,authorized=draft.authorized,stamp=draft.config)
-            (folder/"manifest.json").write_text(json.dumps(manifest,ensure_ascii=False),encoding="utf-8")
+            dump(folder/"manifest.json",manifest)
         except Exception:
             from shutil import rmtree
             rmtree(folder)
@@ -812,10 +812,10 @@ def batch_router(profiles: Path, output: Path):
             raise HTTPException(404,"批量文件不存在")
         folder=output/name/batch
         entry_file=folder/"manifest.json"
-        if not entry_file.is_file() or entry_file.resolve()!=entry_file.absolute():
-            raise HTTPException(404,"批次不存在或已经移除")
         try:
-            raw=json.loads(entry_file.read_text(encoding="utf-8"))
+            raw=read_batch(entry_file)
+        except FileNotFoundError as exc:
+            raise HTTPException(404,"批次不存在或已经移除") from exc
         except (OSError,ValueError) as exc:
             raise HTTPException(503,"批次记录暂时无法读取") from exc
         return target,cfg,defined,folder,raw

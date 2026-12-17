@@ -13,10 +13,15 @@ from terminator.report_fragments import Fragment, candidates
 from terminator.report_materials import DATE_COLUMN, inspect_material
 
 SCHEMA = {"order_id": "keyword", "order_status": "keyword", "complaint_flag": "keyword", "order_date": "date"}
+STORES = {"store_name": "keyword", "operating_days": "integer"}
+
+
+def handoff_schema(stores):
+    return {**SCHEMA, **STORES} if stores else SCHEMA
 
 
 Binding = Literal["valid", "complaints", "rate", "period"]
-LIVE = {"valid": "{baseObjects}", "complaints": "{convertedObjects}", "rate": "{rate:pct}", "period": "本期"}
+LIVE = {"valid": "{baseObjects}", "complaints": "{convertedObjects}", "rate": "{rate:pct}"}
 LIVE_METRIC = "history_order_conversion"
 
 
@@ -26,6 +31,9 @@ class HandoffRequest(BaseModel):
     month: str
     date_field: str = Field(min_length=1, max_length=256)
     keep_static: bool = False
+    include_stores: bool = False
+    include_trend: bool = False
+    include_judgments: bool = False
     bindings: dict[str, Binding] = Field(default_factory=dict, max_length=200)
 
 
@@ -36,6 +44,9 @@ class HandoffReview(BaseModel):
     date_fields: list[str]
     static_positions: list[str]
     pending: int
+    stores_ready: bool = False
+    trend_ready: bool = False
+    judgment_count: int = 0
     fragments: list[Fragment] = []
     profile: str = ""
 
@@ -56,13 +67,25 @@ def title_text(value: str) -> str:
     return re.sub(r"[\r\n]", " ", safe).strip()[:120]
 
 
+def period_binding(fragment):
+    raw = fragment.original.strip()
+    if re.fullmatch(r"\d{1,2}\s*月", raw):
+        return "{monthLabelSpaced}" if any(c.isspace() for c in raw) else "{monthLabelShort}"
+    if re.fullmatch(r"20\d{2}年\s*\d{1,2}月", raw):
+        return "{monthLabel}"
+    match = re.fullmatch(r"20\d{2}([-./])\d{1,2}", raw)
+    if match:
+        return {"-": "{monthLabelIso}", "/": "{monthLabelSlash}", ".": "{monthLabelDot}"}[match[1]]
+    return None
+
+
 def eligible_fragments(blocks, confirmed, decisions):
     output = []
     for f in candidates(blocks):
         d = decisions.get(f.id) or {}
         if f.block not in confirmed or blocks[f.block]["level"] or not d.get("confirmed"):
             continue
-        if d.get("kind") in {"metric", "period"}:
+        if d.get("kind") == "metric" or (d.get("kind") == "period" and period_binding(f)):
             output.append(f.model_copy(update={"kind": d["kind"], "source": d.get("source") or f.source}))
     return output
 
@@ -74,7 +97,7 @@ def bound_paragraph(text, selected, all_in_block, known):
         parts.append(literal(text[cursor : f.start]))
         choice = selected.get(f.id)
         if choice:
-            parts.append(LIVE[choice])
+            parts.append(period_binding(f) if choice == "period" else LIVE[choice])
         else:
             parts.append(literal(f.original))
             if (known.get(f.id) or {}).get("kind", f.kind) != "fixed":
@@ -84,8 +107,11 @@ def bound_paragraph(text, selected, all_in_block, known):
     return {"type": "text", "metric": LIVE_METRIC, "text": "".join(parts)}
 
 
-def profile_plan(req, fields, blocks, confirmed, name, fragment_decisions=None):
+def profile_plan(req, fields, blocks, confirmed, name, fragment_decisions=None, stores=None,
+                 *, source_month=None, judgments=None):
     aliases = [fields["order"], fields["status"], fields["complaint"], req.date_field]
+    if stores:
+        aliases.extend((stores["store"], stores["days"]))
     if len(set(aliases)) != len(aliases):
         raise ValueError("订单号、订单状态、投诉标记、日期必须用不同的列")
     metric = LIVE_METRIC
@@ -96,7 +122,7 @@ def profile_plan(req, fields, blocks, confirmed, name, fragment_decisions=None):
         "title": title_text(req.title),
         "fields": [
             {"name": k, "type": t, "alias": alias}
-            for (k, t), alias in zip(SCHEMA.items(), aliases, strict=True)
+            for (k, t), alias in zip(handoff_schema(stores).items(), aliases, strict=True)
         ],
         "metrics": [
             {
@@ -134,6 +160,97 @@ def profile_plan(req, fields, blocks, confirmed, name, fragment_decisions=None):
             {"type": "template", "metric": pct, "text": "本期投诉率 **{shown}**。"},
         ]
     }
+
+    if req.include_trend or "period" in req.bindings.values():
+        plan["metrics"][0]["conversion_month_field"] = "order_date"
+
+    def section(key, title, metric, items):
+        plan["chapters"][0]["sections"].append(
+            {"id": key, "title": title, "renderer": "table_section", "metrics": [metric]}
+        )
+        plan["sections"][key] = {"blocks": items}
+
+    if stores:
+        store_metric = "history_store_ranking"
+        sequence = {
+            "days": [{"key": "days_max", "order": "desc"}, {"key": "orders", "order": "desc"}],
+            "store": [],
+        }.get(stores.get("sort"), [{"key": "orders", "order": "desc"}])
+        wording = {"days": "按营业天数上限降序、同天数按订单量", "store": "按门店名称顺序"}.get(
+            stores.get("sort"), "按有效订单数降序"
+        )
+        plan["metrics"].append(
+            {
+                "id": store_metric,
+                "module": "aggregate",
+                "dimensions": [{"key": "store", "field": "store_name"}],
+                "measures": [
+                    {"key": "orders", "op": "distinct", "field": "order_id"},
+                    {"key": "days_min", "op": "min", "field": "operating_days", "precision": 0},
+                    {"key": "days_max", "op": "max", "field": "operating_days", "precision": 0},
+                ],
+                "sort": [*sequence, {"key": "store", "order": "asc"}],
+            }
+        )
+        # Keep both bounds visible so conflicting reports of operating days
+        # cannot quietly turn into a single asserted number.
+        section(
+            "live_stores",
+            "本期门店排行",
+            store_metric,
+            [
+                {
+                    "type": "text",
+                    "text": f"按门店内有效订单号去重，{wording}；不限制前几名或最低营业天数。营业天数上下限不一致时请核对明细。",
+                },
+                {
+                    "type": "table",
+                    "metric": store_metric,
+                    "rows": "items",
+                    "title": "本期门店排行",
+                    "columns": [
+                        {"key": "store", "label": "门店"},
+                        {"key": "orders", "label": "有效订单", "format": "int"},
+                        {"key": "days_min", "label": "营业天数（最小）", "format": "int"},
+                        {"key": "days_max", "label": "营业天数（最大）", "format": "int"},
+                    ],
+                },
+            ],
+        )
+    if req.include_trend:
+        # Same confirmed numerator/denominator for headline, original prose and trend.
+        trend_metric = metric
+        section(
+            "live_trend",
+            "月度投诉率趋势",
+            trend_metric,
+            [
+                {
+                    "type": "chart",
+                    "metric": trend_metric,
+                    "rows": "groupRows",
+                    "label": "group",
+                    "value": "pct",
+                    "chart_type": "line",
+                    "title": "月度投诉率趋势",
+                    "unit": "%",
+                    "chart_options": {"series_field": "scopeType", "ylabel": "投诉率 (%)"},
+                },
+                {
+                    "type": "table",
+                    "metric": trend_metric,
+                    "rows": "groupRows",
+                    "title": "月度投诉率明细",
+                    "columns": [
+                        {"key": "group", "label": "月份"},
+                        {"key": "base", "label": "有效订单", "format": "int"},
+                        {"key": "converted", "label": "投诉单", "format": "int"},
+                        {"key": "pct", "label": "投诉率（%）", "format": "float"},
+                        {"key": "state", "label": "状态"},
+                    ],
+                },
+            ],
+        )
     decision = fragment_decisions or {}
     eligible = {f.id: f for f in eligible_fragments(blocks, confirmed, decision)}
     mapped: dict[int, list[Fragment]] = {}
@@ -176,7 +293,7 @@ def profile_plan(req, fields, blocks, confirmed, name, fragment_decisions=None):
                 {"id": "source_intro", "title": "已确认原文", "renderer": "table_section", "metrics": []}
             )
             plan["sections"]["source_intro"] = {"blocks": []}
-        prefix = f"历史静态资料 · {req.month} · {b['position']}（不是本期结果）"
+        prefix = f"历史静态资料 · {source_month or req.month} · {b['position']}（不是本期结果）"
         if b["rows"]:
             lines = ["| " + " | ".join(literal(x) for x in row) + " |" for row in b["rows"]]
             split = "| " + " | ".join("---" for _ in b["rows"][0]) + " |"
@@ -189,14 +306,43 @@ def profile_plan(req, fields, blocks, confirmed, name, fragment_decisions=None):
             {"type": "text", "text": literal(prefix) + "\n\n" + value}
         )
     if static:
+        for section in static:
+            content = plan["sections"][section["id"]]["blocks"]
+            if not content:
+                content.append({"type": "text", "text": "此处仅保留已确认的原章节标题；没有已确认的正文。"})
         plan["chapters"].append(
             {"id": "historical", "number": 2, "title": "历史静态参考", "sections": static}
         )
+    if judgments:
+        section_id = "judgment_archive"
+        section = {"id": section_id, "title": "人工复核留痕", "renderer": "table_section", "metrics": []}
+        if not static:
+            plan["chapters"].append({"id": "historical", "number": 2, "title": "历史静态参考", "sections": [section]})
+        else:
+            static.append(section)
+        notes = [{
+            "type": "text",
+            "text": "以下是交接时保留的历史复核快照；不是本次计算结果、因果证明或以后期间的规则。",
+        }]
+        labels = {"human": "原报告人工判断", "model": "原报告模型文字", "mixed": "人机协作文字"}
+        for index, (judgment, advice) in sorted(judgments.items()):
+            b = blocks[index]
+            action = "保留原话" if judgment.action == "retain" else "拒绝建议"
+            terms = [
+                f"人工决定 · {judgment.month} · {action}",
+                f"原话 · {source_month} · {b['position']} · {labels.get(advice.get('author'), '来源未核实')}：{b['text']}",
+                f"复核说明：{judgment.note}",
+            ]
+            notes.append({"type": "text", "text": "\n\n".join(literal(t) for t in terms)})
+        plan["sections"][section_id] = {"blocks": notes}
     return plan
 
 
-def seed_rows(materials, fields, req):
+def seed_rows(materials, fields, req, stores=None):
     aliases = (fields["order"], fields["status"], fields["complaint"], req.date_field)
+    if stores:
+        aliases += (stores["store"], stores["days"])
+    schema = handoff_schema(stores)
     pending = []
     signatures = set()
     seen = 0
@@ -214,7 +360,7 @@ def seed_rows(materials, fields, req):
                 raise ValueError("首次交接最多 12.5 万条明细，请缩小数据范围")
             if not all(k in head for k in aliases):
                 raise ValueError("同期明细缺少所选列，未创建方案")
-            order, status, flag, when = (values[head.index(k)] for k in aliases)
+            order, status, flag, when, *store_values = (values[head.index(k)] for k in aliases)
             if not (order and status and flag and when):
                 raise ValueError("发现空订单号、状态、投诉标记或日期，未创建方案")
             if is_case_variant(status, fields["cancelled"].strip()) or is_case_variant(
@@ -227,7 +373,13 @@ def seed_rows(materials, fields, req):
                 raise ValueError("选定日期列中有无法识别的日期，请先修正为 YYYY-MM-DD") from exc
             if parsed.isoformat()[:7] != req.month:
                 raise ValueError("日期字段含错月或混月，不能交接")
-            parts.setdefault(label, []).append(dict(zip(SCHEMA, (order, status, flag, parsed), strict=True)))
+            values = (order, status, flag, parsed)
+            if stores:
+                name, days = store_values
+                if not name or not re.fullmatch(r"\d{1,9}", days):
+                    raise ValueError("门店或营业天数缺失或无效，不能把未知天数当作零")
+                values += (name, int(days))
+            parts.setdefault(label, []).append(dict(zip(schema, values, strict=True)))
 
         for t in inspect_material(name, raw, on_row=row):
             if t.rows and t.signature not in signatures:

@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { Button, Checkbox, Pagination } from "antd";
-import { humanError } from "../api";
 import { isRow } from "../chartData";
 import type { Block } from "../types";
 
@@ -9,6 +8,18 @@ type Source = {
   ticket?:string; selected?:string[]; version?:number;
 };
 type Page = {columns:string[]; rows:(string|null)[][]; version:number; total:number};
+type DetailProblem = {message:string; retry:boolean};
+
+async function detailProblem(response: Response): Promise<DetailProblem> {
+  const payload = await response.json().catch(() => null);
+  const detail = isRow(payload?.detail) ? payload.detail : null;
+  if (response.status === 403) return {message: detail?.code === "row_not_allowed"
+    ? "当前行不在获准的展示范围内。" : "无权查看明细，请联系方案管理员。", retry:false};
+  if (response.status === 410) return {message:"此版明细不可用，请恢复对应的本地数据版本。", retry:false};
+  if (response.status === 409) return {message:detail?.code === "detail_version_changed"
+    ? "方案或数据版本已变化，请返回汇总后重新取数。" : "明细入口已过期，请返回汇总后重新取数。", retry:false};
+  return {message:"暂时不能读取明细，请稍后重试。", retry:response.status >= 500};
+}
 
 export function detailSource(block: Block) {
   const source = block.data?._tableDetail;
@@ -39,7 +50,7 @@ export function DetailPanel({ticket,index,close}:{ticket:string;index:number;clo
   const [page,setPage] = useState(1);
   const [retry,setRetry] = useState(0);
   const [result,setResult] = useState<Page>();
-  const [error,setError] = useState("");
+  const [error,setError] = useState<DetailProblem>();
   useEffect(()=>{
     const controller = new AbortController();
     const {signal} = controller;
@@ -48,15 +59,22 @@ export function DetailPanel({ticket,index,close}:{ticket:string;index:number;clo
       try {
         const response = await fetch("/api/reports/table-details", {method:"POST",signal,cache:"no-store",
           headers:{"Content-Type":"application/json"},body:JSON.stringify({ticket,index,page,verifyOnly})});
-        if(!response.ok) throw Error(await response.text());
+        if (!response.ok) {
+          const problem = await detailProblem(response);
+          if (!signal.aborted) {
+            setResult(undefined);
+            setError(problem);
+          }
+          return;
+        }
         const data:Page = await response.json();
         if(signal.aborted) return;
         if(!verifyOnly) setResult(data);
         timer = window.setTimeout(()=>void read(true),5000);
-      } catch(e) {
+      } catch {
         if(signal.aborted) return;
         setResult(undefined);
-        setError(e instanceof TypeError ? "暂时无法连接明细服务" : humanError(e));
+        setError({message:"暂时无法连接明细服务。", retry:true});
       }
     }
     void read();
@@ -65,7 +83,8 @@ export function DetailPanel({ticket,index,close}:{ticket:string;index:number;clo
   return <section className="table-detail" aria-label="当前行明细" onClick={e=>e.stopPropagation()}>
     <div><strong>{result ? "本地数据 v"+result.version+" · 共 "+result.total+" 条" : "行明细"}</strong>
       <Button type="link" size="small" onClick={close}>返回汇总</Button></div>
-    {error ? <p role="alert">{error}<Button size="small" onClick={()=>{setError("");setRetry(x=>x+1);}}>重试</Button></p>
+    {error ? <p role="alert">{error.message}
+      {error.retry && <Button size="small" onClick={()=>{setError(undefined);setRetry(x=>x+1);}}>重试</Button>}</p>
       : !result ? <span role="status">正在核对明细…</span>
       : !result.total ? <span>当前范围没有匹配的记录。</span> : <>
       <table><thead><tr>{result.columns.map((c,i)=><th key={i}>{c}</th>)}</tr></thead>

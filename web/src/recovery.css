@@ -1,0 +1,27 @@
+.recovery-state {
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  border-radius: 8px;
+  transition: background-color .24s ease;
+}
+.recovery-state:hover, .recovery-state.has-draft { color: var(--ink); background: var(--selection); }
+.draft-strip, .draft-actions, .draft-run {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.draft-strip {
+  padding: 7px 20px;
+  font-size: 13px;
+  color: var(--ink);
+  background: var(--selection);
+  border-bottom: 1px solid var(--line);
+}
+.draft-strip > span, .draft-actions > :first-child { margin-right: auto; }
+.draft-info { font-size: 13px; line-height: 1.9; max-width: 340px; }
+.draft-run { margin: 10px 0; cursor: pointer; }
+@media (prefers-reduced-motion: reduce) {
+  .recovery-state { transition: none; }
+}

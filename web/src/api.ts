@@ -38,6 +38,33 @@ export class ApiError extends Error {
   }
 }
 
+/** 只供工作台打开时的只读请求使用；不重试保存、生成或主动取数。 */
+export function isBackendStartupError(error: unknown): boolean {
+  return error instanceof ApiError ? [502, 503, 504].includes(error.status) : error instanceof TypeError;
+}
+
+export async function readWhenBackendReady<T>(
+  read: () => Promise<T>, signal: AbortSignal, waiting?: () => void, delays = [800, 1600, 2500],
+): Promise<T> {
+  for (let i = 0; ; i++) {
+    signal.throwIfAborted();
+    try { return await read(); }
+    catch (error) {
+      if (signal.aborted || !isBackendStartupError(error) || i >= delays.length) throw error;
+      waiting?.();
+      await new Promise<void>(resolve => {
+        const done = () => {
+          clearTimeout(timer);
+          signal.removeEventListener("abort", done);
+          resolve();
+        };
+        const timer = setTimeout(done, delays[i]);
+        signal.addEventListener("abort", done, { once: true });
+      });
+    }
+  }
+}
+
 async function jsonFetch<T>(path: string, init?: RequestInit, onResponse?: (res: Response) => void): Promise<T> {
   const res = await fetch(BASE + path, {
     headers: { "Content-Type": "application/json" },
@@ -74,11 +101,13 @@ export function fetchPreview(
   refresh = false,
   structure = false,
   mock = false,
+  reuse = false,
 ): Promise<ReportPreview> {
   const query = new URLSearchParams({ profile });
   if (refresh) query.set("refresh", "true");
   if (structure) query.set("structure", "true");
   if (mock) query.set("mock", "true");
+  if (reuse && structure && !mock) query.set("reuse", "true");
   return jsonFetch(
     `/api/reports/preview?${query}`,
     refresh || structure || mock ? { cache: "no-store" } : undefined,
@@ -124,10 +153,11 @@ export function fetchProfile(profile: string): Promise<Schemas["ProfileDetail"]>
 export function saveProfileFields(
   profile: string,
   fields: Array<{ name: string; type: string; role: string; required: boolean; alias?: string; format?: string }>,
+  expectedRevision?: string,
 ): Promise<Schemas["FieldsSaved"]> {
   return jsonFetch(`/api/profiles/${encodeURIComponent(profile)}/fields`, {
     method: "PUT",
-    body: JSON.stringify({ fields }),
+    body: JSON.stringify({ fields, expectedRevision }),
   });
 }
 
@@ -155,10 +185,11 @@ export function saveProfile(
   profile: string,
   parts: Record<string, unknown>,
   onRequestId?: (requestId: string | null) => void,
+  expectedRevision?: string,
 ): Promise<Schemas["ProfileSaved"]> {
   return jsonFetch(`/api/profiles/${encodeURIComponent(profile)}`, {
     method: "PUT",
-    body: JSON.stringify({ parts }),
+    body: JSON.stringify({ parts, expectedRevision }),
   }, res => onRequestId?.(res.headers.get("X-Request-ID")));
 }
 

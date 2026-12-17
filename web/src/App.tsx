@@ -1,3 +1,6 @@
+import { useRecovery, type Changes } from "./editorRecovery";
+import { Popover } from "antd";
+import "./recovery.css";
 import { ScrollCue } from "./components/ScrollCue";
 import { execute, prepare, reject, OperationRecovery, type Approval } from "./operations";
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -17,6 +20,7 @@ import { useEditorSelection } from "./useEditorSelection";
 import { createProposalGuard, relevantReceipts } from "./chat/receipts";
 import { traceEvent, type ChatTrace } from "./chat/telemetry";
 import { makeShortEdit } from "./shortEdit";
+import type { Block } from "./types";
 import { ChatPanel } from "./chat/ChatPanel";
 import type { ScopeItem } from "./chat/ReferencePicker";
 import PaneSplitter from "./components/PaneSplitter";
@@ -32,6 +36,7 @@ import { useProfile } from "./useProfile";
 import { useModuleCatalog } from "./useModuleCatalog";
 import { ArtifactPreview } from "./components/ArtifactPreview";
 import { HistoryReports } from "./components/HistoryReports";
+import ReportReviewDialog from "./components/ReportReviewDialog";
 import RunConfirmModal from "./components/RunConfirmModal";
 import BatchDelivery from "./components/BatchDelivery";
 import {
@@ -144,6 +149,8 @@ function App() {
   const [modelSettings,setModelSettings] = useState(false);
   const [catalogTarget,setCatalogTarget] = useState("");
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [archiveDraft, setArchiveDraft] = useState<Parameters<typeof ReportReviewDialog>[0]["initialDraft"]>();
+  /** #42：运行确认窗的「去配置输出格式」→ 切到正文页并打开正文输出设置（信号 +1） */
   const [outputSettingsSignal, setOutputSettingsSignal] = useState(0);
   const [runDetail, setRunDetail] = useState<ProfileDetail | null>(null);
   const [view, setView] = useState<"editor" | "catalog">("editor");
@@ -220,7 +227,7 @@ function App() {
     proposeRename,
     proposeAddChapter, proposeAddSection, proposeDeleteChapter, proposeDeleteSection, proposeAddBlock,
     proposeMoveSection, proposeMoveBlock, proposeDuplicateBlock, proposeUpdateBlock,
-    nextTurn, draftContext, receipts: structureReceipts, getPending, setProposalTrace,
+    bodyDraft, recoverBody, nextTurn, draftContext, receipts: structureReceipts, getPending, setProposalTrace,
   } = useEditorStructure(source, selection, run, chatBusy, reportChat.conversation);
 
   const layout = paneLayout({ view, editorTab, rightPane, manual, hasSection: Boolean(activeSec) });
@@ -228,11 +235,12 @@ function App() {
   useWorkspaceMotion(scrollRef, home, profile, view === "catalog" ? view : editorTab, activeSection, loading);
   const [saveReceipt, setSaveReceipt] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
-  const [ledgerDraft, setLedgerDraft] = useState(cleanDraft);
-  const [fieldDraft, setFieldDraft] = useState(cleanDraft);
+  const [typing, setTyping] = useState<{ key: string; title: string }>();
+  const [ledgerDraft, setLedgerDraft] = useState<typeof cleanDraft & { loading?: boolean; value?: Changes["ledgers"] }>(cleanDraft);
+  const [fieldDraft, setFieldDraft] = useState<typeof cleanDraft & { value?: Changes["fields"] }>(cleanDraft);
   const ledgerSnapshot = useRef<LedgerDraftSnapshot>({ profile: "", status: "loading" });
-  const ledgerSave = useRef<() => Promise<boolean>>(null);
-  const fieldSave = useRef<() => Promise<boolean>>(null);
+  const ledgerSave = useRef<(revision?: string) => Promise<boolean>>(null);
+  const fieldSave = useRef<(revision?: string) => Promise<boolean>>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
   const unsaved = { body: dirty, ledgers: ledgerDraft.dirty, fields: fieldDraft.dirty };
   const { planReview, setPlanReview, unavailable } = usePlanReview(profile);
@@ -253,6 +261,11 @@ function App() {
   const canvasLoadingLabel = regrouping ? "正在更新指标分组…"
     : mockPreview ? "正在读取示例预览…" : "正在读取报告结构…";
 
+  // 只在台账或报告对话首次需要时挂载，之后保留草稿和 revision；换方案时重置。
+  const [epoch, resetPages] = useState(0);
+  const [seed, setSeed] = useState<Changes>({});
+  const [useSaved, setUseSaved] = useState(false);
+  useEffect(() => { if (!confirmOpen) setUseSaved(false); }, [confirmOpen]);
   const [ledgerProfile, setLedgerProfile] = useState("");
   const needsLedger = Boolean(profile && !home &&
     (editorTab === "ledgers" || (layout.right === "chat" && !designing) || ledgerProposal));
@@ -276,9 +289,24 @@ function App() {
     if (!incompleteDirty) setSaveIncomplete(null);
   }, [incompleteDirty]);
   const editingBusy = savingAll || saving || ledgerDraft.saving || fieldDraft.saving;
+  const checkpointBody = useMemo(() => {
+    if (!typing?.title || editing !== typing.key) return bodyDraft;
+    const structure = bodyDraft?.structure;
+    return {
+      blocks: bodyDraft?.blocks ?? {}, receipts: bodyDraft?.receipts ?? [],
+      structure: { ...structure, titles: { ...structure?.titles, [editing]: typing.title } },
+    };
+  }, [typing, editing, bodyDraft]);
+  const recovery = useRecovery(profile, { body: checkpointBody, ledgers: ledgerDraft.value, fields: fieldDraft.value }, editingBusy);
+  const parked = recovery.offered;
+  const [hiddenDraft, hideDraft] = useState(false);
+  const lockedDraft = !!parked || recovery.state === "loading" || recovery.state === "conflict";
   const changedTabs = (Object.keys(unsaved) as Array<keyof typeof unsaved>).filter(key => unsaved[key]);
   const unsavedNames = changedTabs.map(key => tabNames[key]);
   const saveBlocked = editingBusy ? "保存中…"
+    : fieldDraft.dirty && source.fieldsStatus !== "ready" ? "等待数据结构载入"
+    : ledgerDraft.dirty && ledgerDraft.loading ? "等待台账载入"
+    : changedTabs.length && lockedDraft ? "先核对草稿状态"
     : loading || refreshing || regrouping ? "正在读取方案"
     : !profile || source.loadError ? "方案不可用"
     : pendingChanges.length || ledgerProposal ? "请先处理待审提案"
@@ -286,7 +314,11 @@ function App() {
     : running && fieldDraft.dirty ? "报告生成后可保存字段"
     : "";
   const saveFailed = !!saveIncomplete && !!incompleteDirty;
-  const saveTitle = editingBusy
+  const saveTitle = recovery.state === "conflict" ? "版本冲突，已阻止覆盖"
+    : recovery.state === "failed" ? "草稿读写异常"
+    : recovery.state === "loading" ? "正在检查草稿"
+    : recovery.state === "pending" ? "正在同步草稿"
+    : parked ? "当前显示正式版本，草稿单独保留" : editingBusy
     ? `正在保存${unsavedNames.length ? `：${unsavedNames.join("、")}` : ""}`
     : saveFailed
       ? `${tabNames[saveIncomplete!]}保存失败，当前修改仍保留`
@@ -303,7 +335,7 @@ function App() {
     let ticket: Approval | undefined;
     setApproval(null);
     setApprovalError("");
-    if (!confirmOpen || !runDetail || runDetail.name !== profile || dirty || fieldDraft.dirty || ledgerDraft.dirty || savingAll) return;
+    if (!confirmOpen || !runDetail || runDetail.name !== profile || (!useSaved && (dirty || fieldDraft.dirty || ledgerDraft.dirty)) || savingAll) return;
     void prepare({ kind: "generate", profile, revision: runDetail.revision }).then(value => {
       if (!active) { void reject(value).catch(() => {}); return; }
       ticket = value;
@@ -313,7 +345,7 @@ function App() {
       active = false;
       if (ticket && !consumed.current.has(ticket.ticket.id)) void reject(ticket).catch(() => {});
     };
-  }, [confirmOpen, runDetail, profile, dirty, fieldDraft.dirty, ledgerDraft.dirty, savingAll]);
+  }, [confirmOpen, runDetail, profile, dirty, fieldDraft.dirty, ledgerDraft.dirty, savingAll, useSaved]);
   const consumed = useRef(new Set<string>());
   const startApproved = async () => {
     if (!approval || approval.ticket.profile !== profile || consumed.current.has(approval.ticket.id)) return;
@@ -329,6 +361,7 @@ function App() {
     if (saveBlocked) { message.info(saveBlocked); return false; }
     if (!changedTabs.length) {
       if (andRun) await startApproved();
+      else if (parked) { hideDraft(false); message.info("正在预览正式版本，继续编辑后可保存草稿"); }
       else message.info("全部改动已保存");
       return true;
     }
@@ -339,30 +372,35 @@ function App() {
     const live = () => source.currentProfile.current === profile;
     const saved: string[] = [];
     try {
-      for (const key of ["fields", "ledgers", "body"] as const) {
-        if (!unsaved[key]) continue;
-        if (!live()) return false;
-        const save = key === "fields" ? fieldSave.current : key === "ledgers" ? ledgerSave.current : () => handleSave(explicit);
-        const ok = await save?.();
-        if (!live()) return false;
-        if (!ok) {
-          if (andRun) cancelConfirm();
-          setView("editor");
-          setEditorTab(key);
-          setSaveIncomplete(key);
-          const completed = saved.length ? `已保存${saved.join("、")}。` : "";
-          message.warning(`${completed}请检查${tabNames[key]}，剩余操作已停止${andRun ? "，没有生成报告" : ""}。`);
-          return false;
+      return await recovery.commit(async (checkpoint, latestRevision) => {
+        for (const key of ["fields", "ledgers", "body"] as const) {
+          if (!unsaved[key]) continue;
+          if (!live()) return false;
+          const revision = latestRevision();
+          const ok = key === "fields" ? await fieldSave.current?.(revision)
+            : key === "ledgers" ? await ledgerSave.current?.(revision)
+            : await handleSave(explicit, revision);
+          if (!live()) return false;
+          if (!ok) {
+            if (andRun) cancelConfirm();
+            setView("editor");
+            setEditorTab(key);
+            setSaveIncomplete(key);
+            const completed = saved.length ? `已保存${saved.join("、")}。` : "";
+            message.warning(`${completed}请检查${tabNames[key]}，剩余操作已停止${andRun ? "，没有生成报告" : ""}。`);
+            return false;
+          }
+          saved.push(tabNames[key]);
+          await checkpoint(key);
         }
-        saved.push(tabNames[key]);
-      }
-      recordVisit(profile, "save");
-      setSaveReceipt(true);
-      if (andRun && live()) {
-        setCheckAttempt(n => n + 1);
-        message.info("已保存。请核对保存后的实际配置，再确认运行。");
-      }
-      return true;
+        recordVisit(profile, "save");
+        setSaveReceipt(true);
+        if (andRun && live()) {
+          setCheckAttempt(n => n + 1);
+          message.info("已保存。请核对保存后的实际配置，再确认运行。");
+        }
+        return true;
+      });
     } finally {
       saveLock.current = false;
       setSavingAll(false);
@@ -412,7 +450,7 @@ function App() {
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  const warnOnExit = dirty || fieldDraft.dirty || ledgerDraft.dirty || !!(reviewing && (unavailable || reviewing.open));
+  const warnOnExit = editingBusy || ((!!changedTabs.length || !!checkpointBody) && !recovery.safe) || !!pendingChanges.length || !!ledgerProposal || !!(reviewing && (unavailable || reviewing.open));
   useEffect(() => {
     if (!warnOnExit) return;
     const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = true; };
@@ -481,6 +519,10 @@ function App() {
   };
 
   const openProfile = (name: string) => {
+    if (changedTabs.length && !recovery.safe) { message.warning("草稿未安全保存，暂不能切换"); return; }
+    if (changedTabs.length && !recovery.park()) return;
+    setSeed({});
+    hideDraft(false);
     setHome(false);
     setView("editor");
     setManual(false);
@@ -516,13 +558,13 @@ function App() {
       openProfile(name);
       setPlanReview((cur) => (cur ? { ...cur, open: false } : cur));
     };
-    if (!anyDirty && !ledgerProposal && !pendingChanges.length) {
+    if (!reviewing && (!changedTabs.length || recovery.safe) && !ledgerProposal && !pendingChanges.length) {
       open();
       return;
     }
     Modal.confirm({
       title: `打开 ${name}？`,
-      content: "切换方案会丢弃当前未保存的改动和待审提案。原方案的磁盘内容不受影响。",
+      content: "切换方案会保留草稿并结束待审提案。原方案的磁盘内容不受影响。",
       okText: "打开",
       cancelText: "留在当前方案",
       onOk: open,
@@ -623,13 +665,16 @@ function App() {
   });
   const dataTitle = [dataNote, previewError, `最近成功：${successLabel}`].filter(Boolean).join(" · ");
   const needBlockRefs = layout.right === "chat" || chatBusy;
+  const describeBlock = (sec: NonNullable<typeof activeSec>, block: Block, idx: number) => ({
+    value: blockId(block), sec, block, idx,
+    title: String(block.config?.title || "").trim(),
+    label: `${sec.section.title || "未命名小节"} · 第${idx + 1}块（${blockNames[block.type] || "内容块"}）${block.config?.title || ""}`,
+  });
   const blockRefs = useMemo(() => !needBlockRefs ? [] : flatSections.flatMap((sec) =>
-    blocksOf(sec.section).map((block, idx) => ({
-      value: blockId(block), sec, block, idx,
-      title: String(block.config?.title || "").trim(),
-      label: `${sec.section.title || "未命名小节"} · 第${idx + 1}块（${blockNames[block.type] || "内容块"}）${block.config?.title || ""}`,
-    }))), [needBlockRefs, flatSections, blocksOf]);
-  const autoBlock = currentBlock && blockRefs.find((item) => item.block === currentBlock && item.sec === activeSec);
+    blocksOf(sec.section).map((block, idx) => describeBlock(sec, block, idx))), [needBlockRefs, flatSections, blocksOf]);
+  // The chip and outgoing request share the live selection, not an index rebuilt when a tab mounts.
+  const autoBlock = selected && currentBlock && activeSec?.section.id === selected.sectionId
+    ? describeBlock(activeSec, currentBlock, selected.idx) : undefined;
   const scopeItems = useMemo<ScopeItem[]>(() => {
     if (layout.right !== "chat") return [];
     const uses = new Map<string, (typeof blockRefs)[number]>();
@@ -675,7 +720,6 @@ function App() {
   };
   const liveBlocks = useRef(blockRefs);
   liveBlocks.current = blockRefs;
-  const selectionTarget = { activeSec, currentBlock, selected };
   const changeReference = (value: string) => {
     setReference(value);
   };
@@ -723,7 +767,9 @@ function App() {
   };
   const quotedTrial = currentTrial && autoBlock && (reference === "auto" || reference === autoBlock.value)
     ? currentTrial : null;
+  const selectionSection = activeSec;
   const handleChatSend = (text: string, target = reference, resuming = false, trialId?: string) => {
+    if (lockedDraft && target !== "plan") { hideDraft(false); message.info("先处理草稿，再用 AI 修改报告"); return false; }
     if (chatBusy || saving || loading || (target === "plan") !== designing) return false;
     if (target === "plan") {
       if (reviewing?.restored) {
@@ -771,13 +817,12 @@ function App() {
     const refTarget = resolveReference(target);
     if (!refTarget) { message.info("引用已失效，请重选后再发送"); return false; }
     const pinned = blockRefs.find(item => item.value === target);
-    const { activeSec, currentBlock, selected } = target === "auto" ? selectionTarget : {
-      activeSec: pinned?.sec ?? flatSections.find(({ section }) => "section:" + section.id === target),
-      currentBlock: pinned?.block,
-      selected: pinned,
-    };
+    const selected = target === "auto" ? autoBlock : pinned;
+    const activeSec = selected?.sec ?? (target === "auto"
+      ? selectionSection
+      : flatSections.find(({ section }) => "section:" + section.id === target));
+    const currentBlock = selected?.block;
     const requestDraft = draftContext().draftId;
-    nextTurn();
     const context: Record<string, unknown> = { profile };
     if (ledgerSnapshot.current.profile === profile) {
       context.ledgerSnapshot = { ...ledgerSnapshot.current };
@@ -828,14 +873,20 @@ function App() {
       ...ch,
       sections: (ch.sections ?? []).map(sec => ({ ...sec, blocks: blocksOf(sec) })),
     }));
-    context.shortEdit = makeShortEdit(
+    const binding = makeShortEdit(
       profile,
       requestDraft,
       liveChapters,
       profileMetrics,
       blockId,
-      currentBlock && activeSec ? { sectionId: String(activeSec.section.id), idx: Number(selected?.idx ?? -1) } : null,
+      selected ? { sectionId: String(selected.sec.section.id), idx: selected.idx, identity: selected.value } : null,
     );
+    if (selected && !binding.selected) {
+      message.info("这一轮没有带上选区，请重新选择要引用的块。");
+      return false;
+    }
+    nextTurn();
+    context.shortEdit = binding;
     context.draftDirty = dirty;
     const stepByOp = new Map<string, string>();
     for (const msg of chat.messages) {
@@ -978,13 +1029,14 @@ function App() {
   };
 
   const openNewProfile = () => {
-    if (!anyDirty && !ledgerProposal && !pendingChanges.length && !chatBusy) {
+    // 手动点「新建」不该带上上一次 AI 留下的设计
+    if (!reviewing && (!changedTabs.length || recovery.safe) && !ledgerProposal && !pendingChanges.length && !chatBusy) {
       setNewProfileOpen(true);
       return;
     }
     Modal.confirm({
       title: "新建方案？",
-      content: "创建成功后会切换方案，丢弃未保存的改动和待审提案，并结束当前对话。",
+      content: "创建成功后会切换方案，保留草稿，结束待审提案，并结束当前对话。",
       okText: "继续新建",
       cancelText: "返回编辑",
       onCancel: () => { if (home) changeProfile(profile); },
@@ -1007,6 +1059,7 @@ function App() {
     if (!profile || renameInFlight.current || renameError || renameDraft.trim() === profileTitle) return;
     const title = renameDraft.trim();
     renameInFlight.current = true;
+    if (parked || changedTabs.length) { message.info("先处理草稿，再修改方案名"); return; }
     setRenameBusy(true);
     try {
       const res = await renameProfile(profile, title);
@@ -1017,6 +1070,7 @@ function App() {
       }
       const fresh = await fetchProfiles();
       setProfiles(fresh.profiles);
+      void recovery.refreshBase().catch(() => {});
       setRenameOpen(false);
       message.success(
         res.unchanged ? "名字没变" : `已改名为「${res.title}」`
@@ -1029,55 +1083,126 @@ function App() {
     }
   };
 
-  const applyTemplateMode = (next: boolean) => switchTemplateMode(next, () => {
+  const applyTemplateMode = (next: boolean, inspect?: { sectionId: string; index: number }) => switchTemplateMode(next, () => {
     setEditing(null);
     setOutputSettingsSignal(0);
-    if (next && layout.expanded && rightPane !== "chat") onRightTabChange("chat");
+    if (next && inspect) {
+      setReference("auto");
+      selectBlock(inspect.sectionId, inspect.index);
+      onRightTabChange("inspector");
+      requestAnimationFrame(() => {
+        document.querySelector<HTMLElement>(
+          '.right-panel:has(.inspector-body[role="region"]) .right-panel-tab[aria-selected="true"]',
+        )?.focus({ preventScroll: true });
+      });
+    } else if (next && layout.expanded && rightPane !== "chat") onRightTabChange("chat");
     else if (!layout.expanded && rightPane !== "inspector-empty") closePanel();
     setImmersive(false);
     setManual(next);
   });
-  const toggleTemplate = () => {
-    if (!manual) {
-      applyTemplateMode(true);
-      return;
-    }
-    if (editingBusy) {
-      message.info("正在保存，请稍候再完成编辑");
-      return;
-    }
-    if (!changedTabs.length) {
-      applyTemplateMode(false);
-      return;
-    }
-    Modal.confirm({
-      title: "保存修改并完成编辑？",
-      content: "保存成功后返回展示模式。保存失败会留在编辑模式，当前修改继续保留。",
-      okText: "保存并完成",
-      cancelText: "继续编辑",
-      onOk: async () => {
-        if (await saveCurrent()) applyTemplateMode(false);
-      },
-    });
+  const pendingReview = !!(pendingChanges.length || ledgerProposal || chatBusy);
+  const leaveDraft = (abandon = false) => {
+    resetPages(n => n + 1);
+    setSeed({});
+    setFieldDraft(cleanDraft);
+    setLedgerDraft(cleanDraft);
+    setSaveIncomplete(null);
+    setEditing(null);
+    resetEditor(abandon);
+    setEditorTab("body");
+    setManual(false);
+    closePanel();
+    hideDraft(false);
   };
+  const keepDraft = () => {
+    if (pendingReview) { message.info("先结束对话并处理待审提案"); return false; }
+    if (!recovery.safe || !recovery.park()) { message.error("草稿还未写入，暂不能退出"); return false; }
+    leaveDraft();
+    return true;
+  };
+  const goHome = () => {
+    if (editingBusy) return;
+    if (changedTabs.length && !keepDraft()) return;
+    setManual(false);
+    setHome(true);
+    route("");
+    source.retryList();
+  };
+  const discard = () => Modal.confirm({
+    title: "放弃未保存的修改？",
+    content: "恢复到最近一次正式保存的版本。已保存的内容、对话和历史报告不受影响。此操作无法撤销。",
+    okText: "放弃修改", okButtonProps: { danger: true }, cancelText: "保留草稿",
+    onOk: () => {
+      if (!recovery.discard()) { message.error("草稿状态已变化，重新打开报告核对"); return; }
+      leaveDraft(true);
+      message.info("已放弃未保存的修改");
+    },
+  });
+  const resume = (edit = true) => {
+    if (!parked || loading || recovery.stale || recovery.state === "conflict") return;
+    const { body, fields, ledgers } = parked.changes;
+    resetPages(n => n + 1);
+    setSeed({ fields, ledgers });
+    if (body) recoverBody(body);
+    if (fields) setFieldDraft({ ...cleanDraft, dirty: true, value: fields });
+    if (ledgers) {
+      setLedgerProfile(profile);
+      setLedgerDraft({ ...cleanDraft, dirty: true, loading: true, value: ledgers });
+    }
+    setEditorTab(body ? "body" : fields ? "fields" : "ledgers");
+    recovery.resume();
+    if (edit) applyTemplateMode(true);
+  };
+  const [finishOpen, setFinishOpen] = useState(false);
+  const toggleTemplate = () => {
+    if (parked) { hideDraft(false); resume(); return; }
+    if (!manual) { applyTemplateMode(true); return; }
+    if (editingBusy) return;
+    if (!changedTabs.length) { applyTemplateMode(false); return; }
+    setFinishOpen(true);
+  };
+  const draftTime = parked?.at || recovery.at;
+  const statusText = recovery.state === "conflict" ? "版本冲突"
+    : recovery.state === "failed" ? "草稿异常"
+    : recovery.state === "loading" ? "检查草稿中"
+    : recovery.state === "pending" ? "同步中…"
+    : parked ? "有草稿" : recovery.at || changedTabs.length ? "草稿已保存" : "已保存";
+  const statusRows = parked ? Object.keys(parked.changes) as (keyof Changes)[] : changedTabs;
+  const draftInfo = statusRows.map(k => tabNames[k]).join("、");
+  const saveState = <Popover trigger="click" placement="bottomRight" content={<div className="draft-info">
+    <strong>{statusText}</strong>
+    {draftTime > 0 && <div>{new Date(draftTime).toLocaleString()} · {draftInfo}</div>}
+    <div>{recovery.lastSaved ? "最近正式保存 " + recovery.lastSaved : "本浏览器暂无正式保存记录"}</div>
+    {draftTime > 0 && <div>草稿用于恢复，不会替换正式版本。</div>}
+    {parked && <Button size="small" onClick={() => hideDraft(false)}>查看草稿提示</Button>}
+  </div>}>
+    <button type="button" className={`save-state is-saved recovery-state${saveReceipt ? " is-confirmed" : ""}${draftTime ? " has-draft" : ""}`}
+      onAnimationEnd={event => { if (event.animationName === "dat-saved") setSaveReceipt(false); }}>
+      {recovery.state === "pending" || recovery.state === "loading" ? <LoadingOutlined />
+        : ["conflict","failed"].includes(recovery.state) ? <ExclamationCircleOutlined /> : <CheckOutlined />}
+      <span role="status" title={saveTitle}>{statusText}</span>
+    </button>
+  </Popover>;
 
   const changeProfile = (next: string) => {
     if (editingBusy || refreshing || regrouping || trialBusy) return;
     if (next === profile) {
+      setManual(false);
+      hideDraft(false);
       setHome(false);
       setView("editor");
       route(profile);
       return;
     }
     const switchToProfile = () => openProfile(next);
-    if (!anyDirty && !ledgerProposal && !pendingChanges.length && !chatBusy) {
+    if (!reviewing && (!changedTabs.length || recovery.safe) && !ledgerProposal && !pendingChanges.length && !chatBusy) {
       switchToProfile();
       return;
     }
     Modal.confirm({
       title: "切换方案？",
-      content: "切换后会丢弃未保存的改动和待审提案，并结束当前对话。",
-      okText: "丢弃并切换",
+      content: "切换后会保留草稿，结束待审提案，并结束当前对话。",
+      okText: "确认切换",
       cancelText: "继续编辑",
       onCancel: () => { if (home) changeProfile(profile); },
       onOk: switchToProfile,
@@ -1103,7 +1228,7 @@ function App() {
 
         <nav className="nav-links">
           <button className="nav-link" disabled={editingBusy || refreshing || trialBusy || loading || running}
-            onClick={() => { setHome(true); route(""); source.retryList(); }}>我的报告</button>
+            onClick={goHome}>我的报告</button>
           <button
             className={"nav-link" + (view === "editor" ? " active" : "")}
             onClick={() => setView("editor")}
@@ -1239,6 +1364,9 @@ function App() {
           </div>
           <span className="toolbar-separator" aria-hidden="true" />
           <div className="toolbar-cluster">
+            {view === "editor" && profile && !editingBusy && saveState}
+            {view === "editor" && !!changedTabs.length && !editingBusy &&
+              <Button size="small" type="text" disabled={pendingReview} onClick={discard}>放弃修改</Button>}
             {view === "editor" && (editingBusy || saveFailed || changedTabs.length ? (
               <Tooltip title={saveBlocked || saveTitle}>
                 <Button ref={saveButton}
@@ -1249,15 +1377,10 @@ function App() {
                   {saveLabel}
                 </Button>
               </Tooltip>
-            ) : (
-              <span className={`save-state is-saved${saveReceipt ? " is-confirmed" : ""}`} role="status" title={saveTitle}
-                onAnimationEnd={event => { if (event.animationName === "dat-saved") setSaveReceipt(false); }}>
-                <CheckOutlined /> 已保存
-              </span>
-            ))}
+            ) : null)}
             {view === "editor" && <>
               <Button className={`toolbar-btn template-switch${manual ? " is-active" : ""}`} size="small"
-                aria-pressed={manual} disabled={editingBusy || loading} onClick={toggleTemplate}>
+                aria-pressed={manual} disabled={editingBusy || loading || (lockedDraft && !parked)} onClick={toggleTemplate}>
                 {manual ? "完成编辑" : "编辑模板"}
               </Button>
               <Button ref={chatButton} className={`toolbar-btn chat-switch${layout.right === "chat" ? " is-active" : ""}`} size="small"
@@ -1270,6 +1393,39 @@ function App() {
           </div>
         </div>
       </div>
+      <Modal open={finishOpen} title="如何处理本次修改？" width={500}
+        onCancel={() => setFinishOpen(false)} footer={<div className="draft-actions">
+          <Button type="text" danger disabled={pendingReview || editingBusy}
+            onClick={() => { setFinishOpen(false); discard(); }}>放弃修改</Button>
+          <Button disabled={pendingReview || editingBusy || !recovery.safe}
+            onClick={() => { if (keepDraft()) setFinishOpen(false); }}>保留草稿并退出</Button>
+          <Button type="primary" loading={editingBusy} disabled={!!saveBlocked}
+            onClick={async () => { setFinishOpen(false); if (await saveCurrent()) applyTemplateMode(false); }}>保存并完成</Button>
+        </div>}>
+        {pendingReview ? "先结束对话并处理待审提案。" : recovery.safe
+          ? draftInfo + "已在本机保留。退出后显示正式版本，可随时继续编辑。"
+          : "草稿尚未安全写入，先保存修改。"}
+      </Modal>
+      {profile && view === "editor" && (recovery.state === "conflict" || recovery.state === "failed") &&
+        <div className="draft-strip" role="alert">
+          {recovery.state === "conflict" ? "其他窗口的草稿或正式版本已变化，已阻止覆盖。保留当前页面，另开窗口核对。"
+            : recovery.safe ? "草稿仅保存在此浏览器，服务同步失败。" : "草稿读写失败，暂勿关闭页面。"}
+          {changedTabs.length > 0 && <Button size="small" onClick={recovery.download}>导出草稿</Button>}
+          {recovery.state === "conflict" && !anyDirty && !pendingReview &&
+            <Button size="small" onClick={() => window.location.reload()}>重新读取</Button>}
+          {recovery.state === "failed" && <Button size="small" onClick={recovery.retry}>重试</Button>}
+        </div>}
+      {parked && !hiddenDraft && view === "editor" && recovery.state !== "conflict" &&
+        <div className="draft-strip" role="status">
+          <span><strong>正在预览正式版本</strong>　{new Date(parked.at).toLocaleString()} · {draftInfo}有草稿
+          {recovery.stale && " · 正式版本已变化，已阻止覆盖"}</span>
+          {recovery.stale && <Button size="small" onClick={recovery.download}>导出草稿</Button>}
+          <Button size="small" type="link" disabled={loading || recovery.stale} onClick={() => resume()}>继续编辑</Button>
+          {parked.changes.body && !parked.changes.fields && !parked.changes.ledgers &&
+            <Button size="small" type="text" disabled={loading || recovery.stale} onClick={() => resume(false)}>预览草稿</Button>}
+          <Button size="small" type="text" disabled={pendingReview} onClick={discard}>放弃草稿</Button>
+          <Button size="small" type="text" aria-label="收起草稿提示" onClick={() => hideDraft(true)}>收起</Button>
+        </div>}
       {saveIncomplete && incompleteDirty && (
         <div className="report-status" role="status">
           <span>{tabNames[saveIncomplete]}尚未保存，草稿已保留。</span>
@@ -1329,6 +1485,7 @@ function App() {
         )}
         <div style={{ display: view === "editor" ? "contents" : "none" }}>
         <Outline key={profile} manual={manual} ledgerPending={!!ledgerProposal}
+          onOpenHistory={() => setHistoryOpen(true)}
           chapters={chapters}
           activeSection={activeSection}
           onSelect={(id) => {
@@ -1338,7 +1495,8 @@ function App() {
           }}
           countBlocks={sec => blocksOf(sec).length}
           editing={editing}
-          onEdit={setEditing}
+          onTyping={(key, title) => setTyping({ key, title })}
+          onEdit={key => { setTyping(undefined); setEditing(key); }}
           unsaved={unsaved}
           onReorderChapters={reorderChapters}
           onReorderSections={reorderSections}
@@ -1355,13 +1513,13 @@ function App() {
             setEditorTab(next);
           }}
           outputSettings={<>
-            <OutputSettings key={profile} profile={profile} disabled={loading || refreshing || saving || running || dirty} onSaved={handleRefreshPreview} openSignal={outputSettingsSignal} />
+            <OutputSettings key={profile} profile={profile} disabled={lockedDraft || loading || refreshing || saving || running || !!changedTabs.length} onSaved={() => { void recovery.refreshBase().catch(() => {}); return handleRefreshPreview(); }} openSignal={outputSettingsSignal} />
             {dirty && <div className="output-lock">请先保存，再修改正文输出设置。</div>}
           </>}
           onOpenSettings={() => setSettingsOpen(true)}
         />
 
-        <div className="pane-center" ref={scrollRef} role="region" aria-label="报告工作区">
+        <div className="pane-center" ref={scrollRef} role="region" tabIndex={0} aria-label="报告工作区">
           {layout.right !== "chat" && !chatBusy && chat.messages[chat.messages.length - 1]?.status === "stopped" && (
             <div className="plan-banner" role="status">
               <b>有未完成的对话任务</b>
@@ -1454,7 +1612,7 @@ function App() {
           {!home && bodyView && profile && guide === profile && !loading && !source.loadError && (
             <FirstReport key={profile} profile={profile} sample={mockPreview} importVersion={importVersion}
               hasChapter={!!chapters.length} hasSection={!!flatSections.length} hasContent={hasContent}
-              disabled={editingBusy || trialBusy || refreshing || fieldDraft.dirty} running={running}
+              disabled={lockedDraft || editingBusy || trialBusy || refreshing || fieldDraft.dirty} running={running}
               onImport={() => setImportOpen(true)}
               onStructure={() => {
                 setManual(true);
@@ -1482,7 +1640,7 @@ function App() {
               onUndoRound={undoRound}
             />
           )}
-          {(editorTab === "fields" || fieldDraft.dirty || fieldDraft.saving) && (
+          {(editorTab === "fields" || seed.fields || fieldDraft.dirty || fieldDraft.saving) && (
             <div hidden={editorTab !== "fields"}>
               {!profile ? <div role="status">请先选择方案</div>
                 : source.fieldsStatus !== "ready"
@@ -1491,21 +1649,23 @@ function App() {
                         ? <>字段读取失败 <Button size="small" onClick={source.retryContext}>重试</Button></>
                         : "正在读取字段定义…"}
                     </div>
-                  : <FieldsTab manual={manual} key={profile} profile={profile} fields={fields} onSaved={applyProfileFields}
+                  : <FieldsTab initialDraft={seed.fields} manual={manual} key={profile + ":" + epoch} profile={profile} fields={fields} onSaved={applyProfileFields}
                       onImport={() => setImportOpen(true)} onDraftState={setFieldDraft} saveRef={fieldSave}
                       disabled={running || saving} />}
             </div>
           )}
           {mountLedger && <div hidden={editorTab !== "ledgers"}>
-            <Ledgers manual={manual} key={profile} profile={profile} metrics={profileMetrics} definitions={metricDefs}
+            <Ledgers initialDraft={seed.ledgers} manual={manual} key={profile + ":" + epoch} profile={profile} metrics={profileMetrics} definitions={metricDefs}
               proposal={ledgerProposal} onProposalDone={() => { liveLedgerProposal.current = null; setLedgerProposal(null); }}
               onDraftState={setLedgerDraft} saveRef={ledgerSave} snapshotRef={ledgerSnapshot} />
           </div>}
           {editorTab !== "body" ? null : source.loadError ? (
             <div className="empty-canvas load-error" role="alert">
-              <strong>加载方案失败</strong>
-              <span className="empty-hint">{source.loadError}</span>
-              <span className="empty-hint">可能是网络、后端服务或方案配置的问题。</span>
+              <strong>{source.backendUnavailable ? "暂时连不上后端服务" : "加载方案失败"}</strong>
+              <span className="empty-hint">{source.backendUnavailable
+                ? "已自动重试。后端就绪后可再试，不需要修改方案。"
+                : source.loadError}</span>
+              {!source.backendUnavailable && <span className="empty-hint">请检查方案是否存在或配置是否正确。</span>}
               <div className="load-error-actions">
                 <Button size="small" type="primary" onClick={() => source.retryLoad()}>重试</Button>
                 <Dropdown
@@ -1522,10 +1682,10 @@ function App() {
                 </Dropdown>
               </div>
             </div>
-          ) : loading || regrouping ? (
-            <div className="empty-canvas" aria-hidden="true">
+          ) : source.backendWaiting || loading || regrouping ? (
+            <div className="empty-canvas" role={source.backendWaiting ? "status" : undefined} aria-hidden={source.backendWaiting ? undefined : true}>
               <Spin />
-              <span className="empty-hint">{canvasLoadingLabel}</span>
+              <span className="empty-hint">{source.backendWaiting ? "正在等待后端服务就绪…" : canvasLoadingLabel}</span>
             </div>
           ) : !activeSec ? (
             <div className="empty-canvas">
@@ -1583,6 +1743,8 @@ function App() {
               </header>
 
               <ReportSheet key={activeSec.section.id} blocks={blocksOf(activeSec.section)}
+                onEditBlock={lockedDraft || manual || editingBusy || loading || (designing && designChat.busy) ? undefined
+                  : (index) => applyTemplateMode(true, { sectionId: activeSec.section.id, index })}
                 updated={refreshFeedback === "updated" ? lastRealSuccessAt : null}>
               <SortableList disabled={!manual} key={activeSec.section.id} ids={blocksOf(activeSec.section).map(blockId)}
                 onMove={moveBlockTo} onArrange={groupBlocks}>
@@ -1647,8 +1809,17 @@ function App() {
                             <span className="metric-name"> · {block.metric}</span>
                           )}
                         </span>
-                        <span className="block-tools" onClick={e => e.stopPropagation()}>
-                          <Dropdown trigger={["click"]} onOpenChange={open => {
+                        <span className="block-tools" role="group" aria-label={`第 ${idx + 1} 块操作`} onClick={e => e.stopPropagation()}>
+                          <Button type="text" size="small" icon={<ArrowUpOutlined />} title="上移" aria-label="上移"
+                            disabled={idx === 0} onClick={() => moveBlockTo(idx, idx - 1)} />
+                          <Button type="text" size="small" icon={<ArrowDownOutlined />} title="下移" aria-label="下移"
+                            disabled={idx === blocksOf(activeSec.section).length - 1} onClick={() => moveBlockTo(idx, idx + 1)} />
+                          <Button type="text" size="small" icon={<CopyOutlined />} title="复制" aria-label="复制"
+                            onClick={() => duplicateBlock(idx)} />
+                          <Button type="text" size="small" danger icon={<DeleteOutlined />} title="删除内容块" aria-label="删除内容块"
+                            onClick={() => deleteBlock(idx)} />
+                          {(block.sample === true && refreshPreview || block.type === "chart" || block.type === "table" ||
+                            block.type === "row" || blocksOf(activeSec.section).length > 1) && <Dropdown trigger={["click"]} onOpenChange={open => {
                             const id = blockId(block);
                             setOpenBlockMenu(previous => open ? id : previous === id ? null : previous);
                           }} menu={{ items: [
@@ -1665,15 +1836,9 @@ function App() {
                                 { key: "group-down", label: "与下一块并排", onClick: () => groupBlocks(idx, idx + 1, "left") },
                               ] : []),
                             ]),
-                            { type: "divider" as const },
-                            { key: "up", label: "上移", icon: <ArrowUpOutlined />, disabled: idx === 0, onClick: () => moveBlockTo(idx, idx - 1) },
-                            { key: "down", label: "下移", icon: <ArrowDownOutlined />, disabled: idx === blocksOf(activeSec.section).length - 1, onClick: () => moveBlockTo(idx, idx + 1) },
-                            { key: "copy", label: "复制", icon: <CopyOutlined />, onClick: () => duplicateBlock(idx) },
-                            { type: "divider" },
-                            { key: "remove", label: "删除内容块", icon: <DeleteOutlined />, danger: true, onClick: () => deleteBlock(idx) },
                           ] }}>
-                            <Button type="text" size="small" icon={<MoreOutlined />} aria-label={`第 ${idx + 1} 块菜单`} />
-                          </Dropdown>
+                            <Button type="text" size="small" icon={<MoreOutlined />} title="更多块操作" aria-label={`第 ${idx + 1} 块更多操作`} />
+                          </Dropdown>}
                         </span>
                       </div>}
                       <ErrorBoundary
@@ -1685,7 +1850,7 @@ function App() {
                           theme={preview?.theme}
                           columnNotes={preview?.columnNotes}
                           loading={blockLoading[blockId(block)]}
-                          interactive={manual}
+                          interactive={manual && block.type === "row"}
                           onRatiosChange={manual && block.type === "row" ? (ratios) => setRowRatios(idx, ratios) : undefined}
                           childHandle={manual && block.type === "row" ? (i, label) =>
                             <ChildHandle index={i} label={label} items={destinations(i)} /> : undefined}
@@ -1772,6 +1937,8 @@ function App() {
           <PaneSplitter
             width={paneWidth.width}
             minWidth={paneWidth.minWidth}
+            maxWidth={paneWidth.maxWidth}
+            defaultWidth={paneWidth.defaultWidth}
             onPreview={paneWidth.preview}
             onCancel={paneWidth.endPreview}
             onCommit={paneWidth.commit}
@@ -1844,6 +2011,7 @@ function App() {
                   message.info("原选区已不存在，请在要引用的内容块上重新试跑。");
                   return;
                 }
+                if (lockedDraft) { hideDraft(false); return; }
                 applyTemplateMode(true);
                 selectBlock(found.sec.section.id, found.idx);
                 onRightTabChange("inspector");
@@ -1907,7 +2075,7 @@ function App() {
                   draft={groupDraft?.key === groupKey && groupFields.includes(groupDraft.value) ? groupDraft.value : groupMetric.field}
                   onDraftChange={(value) => setGroupDraft({ key: groupKey, value })}
                   metric={currentBlock.metric} field={groupMetric.field} fields={groupFields}
-                  disabled={groupDisabled} onSave={handleGroupSave} />
+                  disabled={groupDisabled} onSave={async field => { await handleGroupSave(field); await recovery.refreshBase().catch(() => {}); }} />
               ) : null}
               rightTabs={rightTabs}
               rightActiveTab={rightActiveTab}
@@ -1952,6 +2120,7 @@ function App() {
             void handleRefreshPreview(true);
           }}
           onImported={() => {
+            void recovery.refreshBase().catch(() => {});
             setImportVersion(v => v + 1);
             invalidateRealPreview();
             void fetchProfile(profile).then((full) => {
@@ -2024,21 +2193,27 @@ function App() {
         checkError={runCheckError || approvalError}
         onRetry={() => setCheckAttempt(n => n + 1)}
         metrics={runMetrics}
-        changed={unsavedNames}
-        blockedReason={saveBlocked || (!changedTabs.length && !approval ? "正在核对执行版本" : "")}
+        changed={unsavedNames} useSaved={useSaved} onUseSaved={setUseSaved}
+        blockedReason={saveBlocked || ((useSaved || !changedTabs.length) && !approval ? "正在核对执行版本" : "")}
         submitting={savingAll || (running && runJob === null)}
         onCancel={cancelConfirm}
         onOpenBatch={()=>{cancelConfirm();setBatchProfile(profile)}}
-        onConfirm={() => void saveCurrent(true)}
+        onConfirm={() => useSaved ? void startApproved() : void saveCurrent(true)}
         onOpenOutputSettings={() => {
           cancelConfirm();
+          if (lockedDraft) { hideDraft(false); return; }
           setEditorTab("body");
           setManual(true);
           setOutputSettingsSignal((n) => n + 1);
         }}
       />
 
-      <Modal
+      {/*
+        运行进度面板。
+        后端 job 本来就返回 progress / logs，这里把它们显示出来，
+        而不是只给用户一个转圈。失败时把 error 和过程日志一起摊开。
+      */}
+      {!artifactOpen && <Modal
         title={
           runError ? "报告任务状态异常" : runJob?.status === "error"
             ? "报告生成失败"
@@ -2166,30 +2341,34 @@ function App() {
             </div>
           </>
         )}
-      </Modal>
+      </Modal>}
 
-      <Modal
+      {artifactOpen && <Modal
         title="产物预览"
-        open={artifactOpen}
+        open
         onCancel={closeArtifact}
         footer={null}
-        width={960}
+        width="100%"
+        className="artifact-screen"
         destroyOnHidden
       >
         <ArtifactPreview key={JSON.stringify([profile, artifactJobId, artifactFile])} profile={profile} jobId={artifactJobId} filename={artifactFile}
           onHistory={() => { closeArtifact(); setHistoryOpen(true); }} />
-      </Modal>
+      </Modal>}
 
       <Modal
         title="历史报告"
-        open={historyOpen}
+        open={historyOpen && !archiveDraft}
         onCancel={() => setHistoryOpen(false)}
         footer={null}
         width={860}
         destroyOnHidden
       >
-        <HistoryReports profile={profile} />
+        <HistoryReports profile={profile} onContinue={setArchiveDraft} />
       </Modal>
+
+      {archiveDraft && <ReportReviewDialog initialDraft={archiveDraft} close={() => setArchiveDraft(undefined)}
+        openProfile={name => { setArchiveDraft(undefined); setHistoryOpen(false); source.retryList(); changeProfile(name); }} />}
 
       <Modal
         title={modelSettings ? "模型与思考档位" : "设置"}

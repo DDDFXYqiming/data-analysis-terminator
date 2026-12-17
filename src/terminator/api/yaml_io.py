@@ -20,26 +20,20 @@ def _represent_none(representer, data):
     return representer.represent_scalar("tag:yaml.org,2002:null", "null")
 
 
-_yaml = YAML(typ="safe", pure=True)
-_yaml_w = YAML()
-_yaml_w.default_flow_style = False
-_yaml_w.allow_unicode = True
-_yaml_w.indent(mapping=2, sequence=2, offset=0)
-_yaml_w.representer.add_representer(type(None), _represent_none)
+def _writer(*, preserve_quotes: bool = False) -> YAML:
+    writer = YAML()
+    writer.default_flow_style = False
+    writer.allow_unicode = True
+    writer.preserve_quotes = preserve_quotes
+    writer.indent(mapping=2, sequence=2, offset=0)
+    writer.representer.add_representer(type(None), _represent_none)
+    return writer
 
 
 def dump_yaml(data: Any) -> str:
     buf = io.StringIO()
-    _yaml_w.dump(data, buf)
+    _writer().dump(data, buf)
     return buf.getvalue()
-
-
-_yaml_rt = YAML()
-_yaml_rt.default_flow_style = False
-_yaml_rt.allow_unicode = True
-_yaml_rt.preserve_quotes = True
-_yaml_rt.representer.add_representer(type(None), _represent_none)
-_yaml_rt.indent(mapping=2, sequence=2, offset=0)
 
 
 def _same_value(old: Any, new: Any) -> bool:
@@ -109,8 +103,9 @@ def update_yaml_preserving_comments(original_text: str, new_value: Any) -> str:
 
     保不住的情况明确退化——宁可丢注释，也不能写出结构不对的文件。
     """
+    writer = _writer(preserve_quotes=True)
     try:
-        doc = _yaml_rt.load(original_text)
+        doc = writer.load(original_text)
     except Exception:
         return dump_yaml(new_value)
 
@@ -121,14 +116,14 @@ def update_yaml_preserving_comments(original_text: str, new_value: Any) -> str:
         for key, val in new_value.items():
             _assign_preserving_style(doc, key, val)
         buf = io.StringIO()
-        _yaml_rt.dump(doc, buf)
+        writer.dump(doc, buf)
         return buf.getvalue()
 
     return dump_yaml(new_value)
 
 
 def load_yaml_text(text: str) -> Any:
-    return _yaml.load(text)
+    return YAML(typ="safe", pure=True).load(text)
 
 
 def load_yaml_file(path: Path) -> Any:

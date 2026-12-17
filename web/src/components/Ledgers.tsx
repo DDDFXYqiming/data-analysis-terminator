@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { Button, Empty, Input, Modal, Select, Spin, Tag, message } from "antd";
 import {
   DeleteOutlined,
@@ -192,6 +192,7 @@ function SheetSummary({ sheet, index }: { sheet: LedgerSheet; index: number }) {
 
 export default function Ledgers({
   manual,
+  initialDraft,
   onDraftState,
   saveRef,
   profile,
@@ -202,8 +203,9 @@ export default function Ledgers({
   snapshotRef,
 }: {
   manual: boolean;
-  onDraftState: (state: { dirty: boolean; saving: boolean }) => void;
-  saveRef: React.Ref<() => Promise<boolean>>;
+  initialDraft?: Ledger[];
+  onDraftState: (state: { dirty: boolean; saving: boolean; loading?: boolean; value?: Ledger[] }) => void;
+  saveRef: React.Ref<(revision?: string) => Promise<boolean>>;
   profile: string;
   definitions: Record<string, Record<string, unknown>>;
   metrics?: { id: string; module?: string; title?: string; field?: string }[];
@@ -265,8 +267,8 @@ export default function Ledgers({
       .then((r) => {
         if (cancelled) return;
         setData(r);
-        setDrafts(r.ledgers);
-        setDirty(false);
+        setDrafts(initialDraft ?? r.ledgers);
+        setDirty(!!initialDraft);
       })
       .catch((e: any) => {
         if (cancelled) return;
@@ -496,9 +498,9 @@ export default function Ledgers({
     onProposalDone?.();
   };
 
-  useEffect(() => {
-    onDraftState({ dirty, saving });
-  }, [dirty, saving, onDraftState]);
+  useLayoutEffect(() => {
+    if (!initialDraft || data) onDraftState({ dirty, saving, loading, value: dirty ? drafts : undefined });
+  }, [dirty, saving, onDraftState, drafts, initialDraft, data, loading]);
 
   const confirmReset = () => Modal.confirm({
     title: "放弃台账的全部未保存改动？",
@@ -522,7 +524,7 @@ export default function Ledgers({
     setDirty(false);
   };
 
-  const save = async () => {
+  const save = async (revision?: string) => {
     if (saving) return false;
     try {
       const config = ledgerConfig(drafts);
@@ -530,7 +532,7 @@ export default function Ledgers({
       if (!data) return false;
       let operationId = "";
       const r = await confirmAction({
-        profile, kind: "ledgers", revision: data.revision,
+        profile, kind: "ledgers", revision: revision ?? data.revision,
         ledgers: config as Record<string, Record<string, unknown>>,
       }, () => activeProfile.current === profile, undefined, id => { operationId = id; });
       if (!r) return false;

@@ -1,4 +1,5 @@
-import { useEffect, useImperativeHandle, useState } from "react";
+
+import { useLayoutEffect, useImperativeHandle, useState } from "react";
 import { Alert, Button, Empty, Input, Modal, Select, message } from "antd";
 import { ArrowDownOutlined, ArrowUpOutlined, DeleteOutlined, DownloadOutlined, PlusOutlined, ReloadOutlined } from "@ant-design/icons";
 import { fetchFieldImpact, humanError, saveProfileFields } from "../api";
@@ -49,6 +50,7 @@ function losingByTypeChange(row: Draft, nextType: string): string | null {
   return `改成「${TYPES.find((t) => t.value === nextType)?.label ?? nextType}」会清掉${lost.join("、")}。继续吗？`;
 }
 
+export type FieldDraft = Draft;
 type Draft = FieldDef & { key: string };
 
 function ruleSummary(row: Draft): string {
@@ -87,6 +89,7 @@ function stableKey(field: FieldDef & { key?: string }): string {
 
 export default function FieldsTab({
   manual,
+  initialDraft,
   onDraftState,
   saveRef,
   profile,
@@ -96,15 +99,16 @@ export default function FieldsTab({
   disabled,
 }: {
   manual: boolean;
-  onDraftState: (state: { dirty: boolean; saving: boolean }) => void;
-  saveRef: React.Ref<() => Promise<boolean>>;
+  initialDraft?: Draft[];
+  onDraftState: (state: { dirty: boolean; saving: boolean; value?: Draft[] }) => void;
+  saveRef: React.Ref<(revision?: string) => Promise<boolean>>;
   profile: string;
   fields: FieldDef[];
   onSaved: (fields: FieldDef[]) => void;
   onImport: () => void;
   disabled?: boolean;
 }) {
-  const [draft, setDraft] = useState<Draft[]>(() => toDraft(fields));
+  const [draft, setDraft] = useState<Draft[]>(() => initialDraft ? initialDraft.map(row => ({ ...row, key: nextKey() })) : toDraft(fields));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [advanced, setAdvanced] = useState(false);
@@ -185,9 +189,9 @@ export default function FieldsTab({
     setDraft((rows) => rows.filter((r) => r.key !== key));
   };
 
-  useEffect(() => {
-    onDraftState({ dirty, saving });
-  }, [dirty, saving, onDraftState]);
+  useLayoutEffect(() => {
+    onDraftState({ dirty, saving, value: dirty ? draft : undefined });
+  }, [dirty, saving, onDraftState, draft]);
 
   const confirmReset = () => Modal.confirm({
     title: "放弃数据结构的全部未保存改动？",
@@ -203,7 +207,7 @@ export default function FieldsTab({
     setError("");
   };
 
-  const save = async () => {
+  const save = async (revision?: string) => {
     if (saving || disabled) return false;
     setSaving(true);
     setError("");
@@ -211,6 +215,7 @@ export default function FieldsTab({
       const saved = await saveProfileFields(
         profile,
         draft.map(({ key: _key, stable, ...rest }) => ({ ...rest, key: stable ?? "" })),
+        revision,
       );
       setDraft(toDraft(saved.fields));
       onSaved(saved.fields);

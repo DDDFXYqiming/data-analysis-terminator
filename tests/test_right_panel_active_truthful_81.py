@@ -109,4 +109,4 @@ def test_rail_entry_has_no_duplicate_tooltip():
     button, rest = rail.split("</button>", 1)
     assert 'className="empty-rail-main"' in button and 'aria-label="属性"' in button
     assert "<Tooltip" not in button and "title=" not in button
-    assert '<span className="empty-rail-help">' in rest and "<HintIcon" in rest
+    assert "empty-rail-help" not in rest and "<HintIcon" not in rest

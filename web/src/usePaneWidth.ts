@@ -1,13 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
+import { MIN_WIDTH, paneGeometry } from "./paneLayout";
 
 const DEFAULT_WIDTH = 360;
-const MIN_WIDTH = 300;
-export const COLLAPSED_WIDTH = 44;
-const CENTER_RESERVE = 598;
-const OUTLINE_WIDTH = 268;
-const SPLITTER_WIDTH = 8;
-const COLLAPSE_OVERSHOOT = 40;
-
 const STORAGE_KEY = "terminator.right-pane-width";
 
 function readPreference(): number {
@@ -20,27 +14,13 @@ function readPreference(): number {
   return DEFAULT_WIDTH;
 }
 
-export function maxWidthFor(viewportWidth: number, outlineWidth = OUTLINE_WIDTH): number {
-  const byPercent = viewportWidth * 0.45;
-  const byReserve = viewportWidth - outlineWidth - SPLITTER_WIDTH - CENTER_RESERVE;
-  return Math.min(byPercent, byReserve);
-}
-
 export function usePaneWidth(expanded: boolean) {
-  const [preference, setPreference] = useState<number>(() => readPreference());
-  const [live, setLive] = useState<number | null>(null);
-  const [viewport, setViewport] = useState<number>(() =>
+  const [preference, setPreference] = useState(readPreference);
+  const [viewport, setViewport] = useState(() =>
     typeof window === "undefined" ? 1182 : window.innerWidth,
   );
-
-  const outlineWidth = Math.round(Math.max(248, Math.min(OUTLINE_WIDTH, viewport * 0.2)));
-  const maximum = maxWidthFor(viewport, outlineWidth);
-  const canSideBySide = maximum >= MIN_WIDTH;
-
-  const capped = Math.min(Math.max(preference, MIN_WIDTH), maximum);
-  const width = canSideBySide
-    ? Math.min(Math.max(live ?? capped, MIN_WIDTH), maximum)
-    : COLLAPSED_WIDTH;
+  const geometry = paneGeometry(viewport, preference, expanded);
+  const { width, maxWidth, canSideBySide } = geometry;
 
   const applyPreviewVar = useCallback((next: number) => {
     if (typeof document === "undefined") return;
@@ -56,54 +36,21 @@ export function usePaneWidth(expanded: boolean) {
 
   const preview = useCallback(
     (next: number) => {
-      const clamped = canSideBySide
-        ? Math.min(Math.max(next, MIN_WIDTH), maximum)
-        : next;
-      applyPreviewVar(clamped);
+      if (canSideBySide) applyPreviewVar(Math.min(Math.max(next, MIN_WIDTH), maxWidth));
     },
-    [applyPreviewVar, canSideBySide, maximum],
+    [applyPreviewVar, canSideBySide, maxWidth],
   );
-  const endPreview = useCallback(() => {
-    const w = canSideBySide
-      ? Math.min(Math.max(live ?? capped, MIN_WIDTH), maximum)
-      : COLLAPSED_WIDTH;
-    applyPreviewVar(w);
-    setLive(null);
-  }, [applyPreviewVar, canSideBySide, capped, live, maximum]);
-
+  const endPreview = useCallback(() => applyPreviewVar(width), [applyPreviewVar, width]);
   const commit = useCallback((next: number) => {
     const clamped = Math.max(MIN_WIDTH, Math.round(next));
-    setLive(null);
+    preview(clamped);
     setPreference(clamped);
     try {
       window.localStorage.setItem(STORAGE_KEY, String(clamped));
     } catch {
+      return;
     }
-  }, []);
+  }, [preview]);
 
-  const reset = useCallback(() => commit(DEFAULT_WIDTH), [commit]);
-
-  const overlayMax = Math.max(MIN_WIDTH, Math.round(viewport - outlineWidth - 24));
-  const overlayWidth = expanded ? Math.min(Math.max(preference, MIN_WIDTH), overlayMax) : COLLAPSED_WIDTH;
-
-  const dockSpace = viewport - outlineWidth - (expanded ? overlayWidth : COLLAPSED_WIDTH) - 32;
-  const dockFits = dockSpace >= 160;
-
-  return {
-    outlineWidth,
-    width: !expanded ? COLLAPSED_WIDTH : canSideBySide ? width : overlayWidth,
-    dockFits,
-    overlay: !canSideBySide && expanded,
-    overlayWidth,
-    preference,
-    canSideBySide,
-    commit,
-    preview,
-    endPreview,
-    reset,
-    minWidth: MIN_WIDTH,
-    maxWidth: maximum,
-    collapseOvershoot: COLLAPSE_OVERSHOOT,
-    defaultWidth: DEFAULT_WIDTH,
-  };
+  return { ...geometry, minWidth: MIN_WIDTH, defaultWidth: DEFAULT_WIDTH, commit, preview, endPreview };
 }

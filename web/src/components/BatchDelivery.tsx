@@ -245,9 +245,10 @@ export default function BatchDelivery({profile,dirty,onClose}: {profile:string;d
           <h4>{item.role} · {item.recipient}</h4>
           <p>{item.recipientPath.join(" / ")} · {item.rows} 条获准记录</p>
           <Button size="small" disabled={!current?.token} onClick={()=>setPreviewFormat(item.formats[0]??"")}>查看版式预览</Button>
-          {item.comparison&&<Alert title="授权对标" type="info" showIcon
-            description={`本区 ${item.comparison.local} · 总部参考值 ${item.comparison.company} · ${item.comparison.period} · 同期同口径百分比均值，仅发布汇总`}/>}
-          {item.comparisonNote&&<Alert title="不使用对标" description={item.comparisonNote} type="info" showIcon/>}
+          {item.comparison&&<p className="inline-explanation">
+            授权对标 · 本区 {item.comparison.local} · 总部参考值 {item.comparison.company} · {item.comparison.period} · 同期同口径百分比均值，仅发布汇总
+          </p>}
+          {item.comparisonNote&&<p className="inline-explanation">不使用对标 · {item.comparisonNote}</p>}
           {item.blocks.map((b,i)=><div key={b.id}><h5>{i+1}. {b.label}</h5>
             {b.kind==="chart"&&<Space direction="vertical" style={{width:"100%"}}>{b.values.slice(0,12).map((v,j)=>
               <div key={j}><span>{b.rows[j]?.[0]}</span><div aria-hidden="true"

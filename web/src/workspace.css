@@ -399,3 +399,109 @@
 .table-detail > div { display: flex; justify-content: space-between; align-items: center; }
 .table-detail table { width: 100%; margin: 8px 0; border-collapse: collapse; table-layout: fixed; }
 .table-detail table :is(th,td) { overflow-wrap: anywhere; text-align: left; white-space: normal; }
+
+/* Keep the floating scrollbar hit box outside the painted outline rows. */
+.app-shell .outline-scroll { padding-inline-end: 16px; }
+
+.pane-outline .outline-chapter-title {
+  position: relative;
+  isolation: isolate;
+}
+
+.outline-title-text::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 3px;
+}
+
+.outline-section > .outline-title-text::after {
+  left: -2px;
+}
+
+:is(.outline-chapter-title, .outline-section) > :is(.sort-handle, .outline-fold, .outline-more, .outline-new) {
+  position: relative;
+  z-index: 1;
+}
+
+:where(.app-shell, .ant-modal, .ant-drawer) :where(div, section, aside, main, nav, article, pre, ul, ol, figure, table, [tabindex]):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+:root[data-focus-modality="keyboard"] .pane-outline button.outline-title-text:focus-visible {
+  outline: none;
+}
+
+:root[data-focus-modality="keyboard"] .outline-title-text:focus-visible::after {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.inline-explanation, .document-controls {
+  margin: 6px 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink-secondary);
+  overflow-wrap: anywhere;
+}
+.inline-explanation summary { cursor: pointer; width: fit-content; }
+.inline-explanation summary:hover { color: var(--primary-deep); }
+.document-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.document-controls select {
+  color: var(--ink);
+  background: var(--canvas);
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  padding: 3px 6px;
+}
+.artifact-docx-mount { zoom: var(--page-scale, 1); }
+.artifact-docx-body .artifact-docx-mount .artifact-docx-page-wrapper { align-items: flex-start; }
+.ant-modal.artifact-screen {
+  top: 0;
+  margin: 0;
+  max-width: none;
+  padding: 0;
+}
+.artifact-screen :is(.ant-modal-container,.ant-modal-content) {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  padding: 16px clamp(12px, 2vw, 32px);
+  border-radius: 0;
+}
+.artifact-screen .ant-modal-header { margin: 0 0 4px; }
+.artifact-screen :is(.ant-modal-body,.artifact-preview,.artifact-body,.artifact-docx,.workbook-preview) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.artifact-screen .artifact-preview { gap: 6px; }
+.artifact-screen .artifact-subline { position: absolute; top: 22px; right: 68px; }
+.artifact-screen .artifact-picker { max-height: 12vh; overflow: auto; }
+.artifact-screen .ant-tabs .ant-tabs-nav { margin: 0; }
+.artifact-screen .artifact-meta { min-height: 28px; }
+.artifact-screen :is(.artifact-frame,.artifact-docx-stage,.artifact-raw,.artifact-markdown,.workbook-scroll) {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  height: auto;
+}
+.artifact-screen .artifact-markdown {
+  padding-inline: max(16px, calc((100% - 840px) / 2));
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.artifact-screen .workbook-preview { padding: 4px 0 0; }
+.artifact-screen .workbook-scroll table { min-width: 100%; }
+.artifact-screen .artifact-note { max-height: 18vh; overflow: auto; }
+@media (max-width: 640px) {
+  .artifact-screen .artifact-subline { position: static; gap: 6px; }
+  .artifact-screen .artifact-size, .artifact-screen .artifact-saved { display: none; }
+}
+@media (max-height: 480px) {
+  .artifact-screen .ant-modal-body { overflow: auto; }
+  .artifact-screen .artifact-preview { min-height: 360px; }
+}

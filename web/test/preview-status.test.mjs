@@ -62,3 +62,15 @@ test("示例、局部混用与重试在同一入口有区别", () => {
   assert.equal(retry.dataLabel, "取数失败 · 示例");
   assert.equal(retry.dataAction, "重试取数");
 });
+
+test("已有取数不是失败，也不冒充本次已获得新数据", () => {
+  const duplicate = previewStatus({ ...initial, hasSamples: true, refreshFeedback: "busy" });
+  assert.equal(duplicate.dataLabel, "已有取数 · 可重试");
+  assert.match(duplicate.dataNote, /本次未重复计算/);
+  assert.equal(duplicate.dataAction, "重试取数");
+  assert.equal(duplicate.successLabel, "暂无");
+  assert.equal(duplicate.samplePage, true);
+  const existing = previewStatus({ ...real, refreshFeedback: "busy" });
+  assert.equal(existing.successLabel, previewStatus(real).successLabel);
+  assert.equal(existing.samplePage, false);
+});

@@ -12,7 +12,9 @@ export function animate(node: Element | null, frames: Keyframe[], duration = pan
 }
 
 export function reveal(node: Element | null) {
-  animate(node, [{ opacity: .46 }, { opacity: 1 }]);
+  const running = node?.getAnimations().find(animation => animation.id === "dat-local");
+  const opacity = running && node ? getComputedStyle(node).opacity : .46;
+  animate(node, [{ opacity }, { opacity: 1 }]);
 }
 
 export function useMovingSelection<T extends HTMLElement>(
@@ -25,8 +27,11 @@ export function useMovingSelection<T extends HTMLElement>(
     previous.current = next;
     if (!old?.isConnected || !next || next === old || reducedMotion()) return;
     const highlight = next.querySelector<HTMLElement>(".selection-surface");
-    const a = old.getBoundingClientRect();
+    const prior = old.querySelector<HTMLElement>(".selection-surface");
+    const moving = prior?.getAnimations().find(animation => animation.id === "dat-local");
+    const a = (moving && prior ? prior : old).getBoundingClientRect();
     const b = next.getBoundingClientRect();
+    moving?.cancel();
     if (!a.width || !b.width || old.closest("[inert]") || Math.abs(a.y - b.y) > b.height * 2.5) {
       reveal(highlight);
       return;
