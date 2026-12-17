@@ -9,7 +9,7 @@ export default function AppearanceSettings() {
   return <section className="appearance" aria-label="工作台外观">
     <div className="skin-heading">
       <strong>外观</strong>
-      <span role="status">{temporary ? "浏览器存储不可用，仅本页生效" : "即时生效 · 仅在此浏览器保存"}</span>
+      {temporary && <span role="status">浏览器存储不可用，仅本页生效</span>}
     </div>
     <div className="skin-controls">
       <div className="skin-options" role="group" aria-label="工作台配色">
