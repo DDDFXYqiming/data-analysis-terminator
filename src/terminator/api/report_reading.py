@@ -12,10 +12,11 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
+from urllib.parse import quote
 from uuid import uuid4
 from zipfile import BadZipFile
 
-from fastapi import APIRouter, Form, Header, HTTPException, UploadFile
+from fastapi import APIRouter, Form, Header, HTTPException, UploadFile, Response
 from pydantic import BaseModel, Field
 
 from terminator.report_fragments import FragmentPlan, FragmentReview, candidates, project
@@ -388,6 +389,42 @@ def review_router(
                 db.execute("INSERT INTO period_reports VALUES (?,?,?)", (key, basis.month, key))
                 logger.info("Archive review saved archive=%s draft=%s month=%s", name, key, next_month)
         return review(key)
+
+    @router.get("/{key}/archive-original", response_model=None)
+    def archive_original(key: str, download: bool = False) -> dict[str, str] | Response:
+        with closing(connect()) as db:
+            basis = archived_basis(db, key)
+            row = db.execute("SELECT name,digest FROM reviews WHERE id=?", (key,)).fetchone()
+        if not basis or not row or outputs_root is None:
+            raise HTTPException(404, "此草稿没有关联归档")
+        directory = outputs_root / basis["name"]
+        manifest = {}
+        if directory.is_dir() and not directory.is_symlink() and not (directory / "manifest.json").is_symlink():
+            manifest = read_manifest(directory) or {}
+        _, source = archive_continuation(directory, manifest)
+        status = "missing"
+        data = b""
+        if source is not None:
+            try:
+                with source.open("rb") as stream:
+                    data = stream.read(10_000_001)
+                same = (source.name == row["name"] and manifest.get("profile") == basis["profile"]
+                        and archive_month(manifest.get("report_month")) == basis["month"]
+                        and str(manifest.get("generated_at", "")) == basis["generated_at"]
+                        and hashlib.sha256(data).hexdigest() == row["digest"])
+                status = "available" if same else "changed"
+            except OSError:
+                pass
+        logger.info("Archive original checked draft=%s archive=%s status=%s", key, basis["name"], status)
+        if not download:
+            return {"status": status}
+        if status != "available":
+            raise HTTPException(409 if status == "changed" else 404, "原件已变化或不可用，不用其他产物替代")
+        return Response(data, media_type="application/octet-stream", headers={
+            "Content-Disposition": "attachment; filename*=UTF-8''" + quote(row["name"], safe=""),
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        })
 
     def validate_month(month: str):
         if not re.fullmatch(r"20[0-9]{2}-(0[1-9]|1[0-2])", month):

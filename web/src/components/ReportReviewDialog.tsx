@@ -10,6 +10,7 @@ import ReadingAdvice from "./ReadingAdvice";
 import ReadingFragments from "./ReadingFragments";
 import ReadingPeriods from "./ReadingPeriods";
 import ReadingWorkspace from "./ReadingWorkspace";
+import ReadingArchiveOriginal from "./ReadingArchiveOriginal";
 
 const ReadingTrend = lazy(() => import("./ReadingTrend"));
 
@@ -38,6 +39,7 @@ export default function ReportReviewDialog({close,openProfile,initialDraft}: {cl
   const [fragments,setFragments] = useState(false);
   const [periods,setPeriods] = useState(Boolean(initialDraft?.archive));
   const [preview, setPreview] = useState(false);
+  const [archiveOpen,setArchiveOpen] = useState(false);
   const [notes, setNotes] = useState<Record<number,string>>({});
   const [conflict,setConflict] = useState<{index:number;edit:Decision;stale:boolean}>();
 
@@ -146,6 +148,7 @@ export default function ReportReviewDialog({close,openProfile,initialDraft}: {cl
         {" "}归档（{draft.archive.name}，{draft.archive.generated_at.replace("T"," ")} 留存）。旧原件不改写，不自动沿用旧数据。</p>}
       <p>仅核对原文，不代表统计已核实。补充材料仅随草稿保存，不会自动导入或核算。</p>
       <Space wrap>
+        {draft.archive && <Button disabled={busy} onClick={() => setArchiveOpen(true)}>回看 {draft.archive.month} 归档原件</Button>}
         <Button disabled={busy} onClick={() => setPeriods(!periods)}>{periods ? "返回原文核对" : "按期间配对材料"}</Button>
         {!periods && <Button disabled={busy} onClick={() => setFragments(true)}>核对数字与期间</Button>}
         {!periods && <Button disabled={busy} onClick={() => setAdvice(true)}>复核经营建议</Button>}
@@ -173,6 +176,7 @@ export default function ReportReviewDialog({close,openProfile,initialDraft}: {cl
           update={(index,text) => setNotes(old => ({...old,[index]:text}))}/>
         </div>
       </Spin>
+      {archiveOpen && draft.archive && <ReadingArchiveOriginal key={draft.id} draft={draft} close={() => setArchiveOpen(false)}/>}
     </>}
   </Modal>;
 }

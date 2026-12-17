@@ -81,3 +81,26 @@
   text-align: start;
   border-block-end: 1px solid var(--hairline);
 }
+
+.reading-archive-excerpt {
+  max-block-size: 52vh;
+  margin-block-start: 12px;
+  overflow: auto;
+  padding-inline: 12px;
+  border: 1px solid var(--hairline);
+}
+
+.reading-archive-excerpt article {
+  padding-block: 8px;
+  border-block-end: 1px solid var(--hairline);
+}
+
+.reading-archive-excerpt p {
+  margin: 4px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.reading-archive-excerpt img {
+  max-width: 100%;
+}
