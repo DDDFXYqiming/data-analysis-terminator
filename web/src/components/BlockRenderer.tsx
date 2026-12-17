@@ -1316,6 +1316,12 @@ function SupplementalTable({ block }: { block: Block }) {
 
 export default memo(function BlockRenderer(props: BlockRendererProps) {
   const { block, theme, loading, columnNotes } = props;
+  const inner = block.type === "row"
+    ? <BlockRowLayout {...props} />
+    : renderBlock(block, theme, loading, columnNotes);
+  if (inner === null) {
+    return <div className="muted" style={{ fontSize: 12 }}>此内容暂不支持画布预览，原配置已保留。</div>;
+  }
   if (!METRIC_OPTIONAL_TYPES.has(block.type) && !String(block.metric ?? "").trim()) {
     return (
       <div className="block-empty-metric">
@@ -1324,9 +1330,6 @@ export default memo(function BlockRenderer(props: BlockRendererProps) {
       </div>
     );
   }
-  const inner = block.type === "row"
-    ? <BlockRowLayout {...props} />
-    : renderBlock(block, theme, loading, columnNotes);
   if (block.sample !== true) return inner;
   return (
     <div className="block-sample">
@@ -1372,10 +1375,6 @@ function renderBlock(block: Block, theme?: Theme, loading?: boolean, columnNotes
     case "findings":
       return <FindingsBlock block={block} />;
     default:
-      return (
-        <div className="muted" style={{ fontSize: 12 }}>
-          此内容暂不支持画布预览，原配置已保留。
-        </div>
-      );
+      return null;
   }
 }
