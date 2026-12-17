@@ -5,7 +5,8 @@ import { matrixRows } from "../matrixRows";
 import { floatingTooltip } from "../floatingTooltip";
 import { aggregateCoverage } from "../aggregateCoverage";
 import { rowChildrenOf, rowRatios } from "../blockRows";
-import { Fragment, memo, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { packCanvasRow, readableCanvasWidth, resizeCanvasRow, ROW_GAP, rowContentWidth } from "../canvasRowLayout";
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import ReactEChartsCore from "echarts-for-react/lib/core";
 import * as echarts from "echarts/core";
 import { BarChart, BoxplotChart, CustomChart, HeatmapChart, LineChart, PieChart, ScatterChart, SunburstChart, TreemapChart } from "echarts/charts";
@@ -182,41 +183,74 @@ function BlockRowLayout({
   childHandle,
   columnNotes,
 }: BlockRendererProps) {
-  const children = rowChildrenOf(block);
+  const children = useMemo(() => rowChildrenOf(block), [block]);
   const initial = rowRatios(block, children.length);
   const [preview, setPreview] = useState<number[] | null>(null);
+  const [width, setWidth] = useState(0);
+  const [limited, setLimited] = useState(false);
   const ratios = preview ?? initial;
   const root = useRef<HTMLDivElement>(null);
   const stopDrag = useRef<(() => void) | null>(null);
-  useEffect(() => () => stopDrag.current?.(), [block, interactive]);
+  const minima = useMemo(() => children.map(readableCanvasWidth), [children]);
+  const layout = packCanvasRow(minima, ratios, width);
+  const split = layout.lines === 1 && layout.spare > 1 && interactive && onRatiosChange;
+  const previousLayout = useRef<{ lines: number; cells: Map<HTMLElement, [number, number]> }>(null);
+  const movement = useRef<Animation[]>([]);
+  useLayoutEffect(() => {
+    const element = root.current;
+    if (!element) return;
+    const read = () => setWidth(rowContentWidth(element));
+    read();
+    const observer = new ResizeObserver(read);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [children.length > 0]);
+  useLayoutEffect(() => {
+    const cells = new Map(Array.from(root.current?.querySelectorAll<HTMLElement>(":scope > .block-row-cell") ?? [],
+      el => [el, [el.offsetLeft, el.offsetTop] as [number, number]]));
+    const previous = previousLayout.current;
+    previousLayout.current = { lines: layout.lines, cells };
+    if (!previous || previous.lines === layout.lines || reducedMotion() || stopDrag.current) return;
+    movement.current.forEach(a => a.cancel());
+    movement.current = [...cells].flatMap(([el, [left, top]]) => {
+      const old = previous.cells.get(el);
+      if (!old || (left === old[0] && top === old[1])) return [];
+      return [el.animate([{ translate: `${old[0] - left}px ${old[1] - top}px` }, { translate: "0 0" }],
+        { duration: panelTime, easing: getComputedStyle(el).getPropertyValue("--ease").trim() || "ease" })];
+    });
+  }, [layout.lines, width]);
+  useEffect(() => () => stopDrag.current?.(), [block, interactive, width]);
   if (!children.length) return null;
-  const total = ratios.reduce((sum, value) => sum + value, 0);
-  const positions = ratios.slice(0, -1).map((_, index) =>
-    ratios.slice(0, index + 1).reduce((sum, value) => sum + value, 0) / total,
-  );
-  const resize = (index: number, change: number) => {
-    const delta = Math.max(.1 - initial[index], Math.min(initial[index + 1] - .1, change));
-    const next = [...initial];
-    next[index] += delta;
-    next[index + 1] -= delta;
-    return next;
-  };
+  let offset = 4;
+  const positions = layout.widths.slice(0, -1).map(cell => (offset += cell + ROW_GAP, offset - ROW_GAP / 2));
   const startDrag = (index: number, event: ReactPointerEvent) => {
-    if (!interactive || !onRatiosChange || !root.current || event.button !== 0 || stopDrag.current) return;
+    if (!split || !onRatiosChange || !root.current || event.button !== 0 || stopDrag.current) return;
     event.preventDefault();
     event.stopPropagation();
     const target = event.currentTarget as HTMLElement;
-    const width = Array.from(root.current.querySelectorAll(".block-row-cell"))
-      .reduce((sum, el) => sum + el.getBoundingClientRect().width, 0);
-    const { clientX, pointerId } = event;
+    const zoom = root.current.getBoundingClientRect().width / Math.max(root.current.offsetWidth, 1);
+    const { pointerId } = event;
+    let lastX = event.clientX;
+    let current = initial;
+    let aborted = false;
     target.setPointerCapture(pointerId);
-    const update = (e: PointerEvent) => resize(index, (e.clientX - clientX) / Math.max(width, 1) * total);
-    const move = (e: PointerEvent) => setPreview(update(e));
+    const move = (e: PointerEvent) => {
+      if (aborted || e.pointerId !== pointerId || e.clientX === lastX) return;
+      const update = resizeCanvasRow(current, index, e.clientX - lastX, layout.spare * zoom);
+      current = update.result;
+      lastX = e.clientX;
+      setLimited(update.limited);
+      setPreview(current);
+    };
     const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        cancel();
-      }
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      e.preventDefault();
+      aborted = true;
+      setPreview(null);
+      setLimited(false);
+      // Keep capture until the physical pointer is released; otherwise its final
+      // click can open the parent card's inspector under the moving divider.
     };
     const cancel = () => {
       target.removeEventListener("pointermove", move);
@@ -227,11 +261,12 @@ function BlockRowLayout({
       if (target.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId);
       stopDrag.current = null;
       setPreview(null);
+      setLimited(false);
     };
     const end = (e: PointerEvent) => {
+      move(e);
       cancel();
-      const result = update(e);
-      if (result[index] !== initial[index]) onRatiosChange(result);
+      if (!aborted && Math.abs(current[index] - initial[index]) > 1e-7) onRatiosChange(current);
     };
     stopDrag.current = cancel;
     target.addEventListener("pointermove", move);
@@ -241,47 +276,41 @@ function BlockRowLayout({
     document.addEventListener("keydown", key, true);
   };
   return (
-    <div
-      ref={root}
-      className={"block-row-layout" + (interactive ? " interactive" : "")}
-      style={{ gridTemplateColumns: ratios.map((value) => `${value}fr`).join(" ") }}
-    >
+    <div ref={root} data-lines={layout.lines}
+      className={"block-row-layout" + (interactive ? " interactive" : "")}>
       {children.map((child, index) => (
-        <div className="block-row-cell" key={index} data-column={index}>
+        <div className="block-row-cell" key={index} data-column={index} data-readable-width={minima[index]} data-sample-block={child.sample === true}
+          style={width ? { flexBasis: Math.floor(layout.widths[index] * 100) / 100 } : undefined}>
           {childHandle?.(index, String(child.config.title || child.metric || child.type))}
           {interactive && onRemoveChild && children.length > 1 && (
-            <button
-              type="button"
-              className="block-row-remove"
+            <button type="button" className="block-row-remove"
               aria-label={`移除并排第 ${index + 1} 块`}
               title="移除此块，剩下的一块恢复独占一行"
-              onClick={(event) => { event.stopPropagation(); onRemoveChild(index); }}
-            >
-              ×
-            </button>
+              onClick={(event) => { event.stopPropagation(); onRemoveChild(index); }}>×</button>
           )}
           {renderBlock(child, theme, loading, columnNotes)}
         </div>
       ))}
-      {interactive && onRatiosChange && positions.map((position, index) => (
-        <button
-          type="button"
-          key={`split-${index}`}
-          className="block-row-splitter"
-          style={{ gridColumn: `${index + 1} / span 1`, gridRow: "1 / span 1", right: "-17px" }}
-          role="separator" aria-orientation="vertical" aria-valuenow={Math.round(position * 100)}
+      {split && positions.map((position, index) => (
+        <button type="button" key={`split-${index}`} className="block-row-splitter"
+          style={{ insetInlineStart: position - 8 }}
+          role="separator" aria-orientation="vertical" aria-valuenow={Math.round(position / width * 100)}
           onClick={e => e.stopPropagation()}
+          onBlur={() => setLimited(false)}
           onKeyDown={e => {
             if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
             e.preventDefault();
             e.stopPropagation();
-            onRatiosChange(resize(index, (e.key === "ArrowLeft" ? -1 : 1) * total * .02));
+            const update = resizeCanvasRow(initial, index, e.key === "ArrowLeft" ? -12 : 12, layout.spare);
+            setLimited(update.limited);
+            if (Math.abs(update.result[index] - initial[index]) > 1e-7) onRatiosChange?.(update.result);
           }}
           aria-label={`调整第 ${index + 1} 和第 ${index + 2} 块宽度`}
           title="拖动或按左右方向键调整宽度"
           onPointerDown={(event) => startDrag(index, event)}
         />
       ))}
+      {limited && <span className="row-resize-note" role="status">已到最小可读宽度</span>}
     </div>
   );
 }

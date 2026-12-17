@@ -3449,7 +3449,8 @@ textarea,
 
 .block-row-layout {
   position: relative;
-  display: grid;
+  display: flex;
+  flex-wrap: wrap;
   gap: 18px;
   align-items: start;
   min-width: 0;
@@ -3466,7 +3467,13 @@ textarea,
 
 .block-row-cell {
   position: relative;
+  box-sizing: border-box;
+  flex: 0 0 100%;
   min-width: 0;
+}
+
+.block-row-cell .block-subtitle {
+  overflow-wrap: anywhere;
 }
 
 .block-row-cell > :last-child {
@@ -3523,16 +3530,6 @@ textarea,
   left: 2px;
   border-radius: 2px;
   background: var(--primary);
-}
-
-@media (max-width: 720px) {
-  .block-row-layout {
-    grid-template-columns: 1fr !important;
-  }
-
-  .block-row-splitter {
-    display: none;
-  }
 }
 
 .publication-reader .artifact-markdown {

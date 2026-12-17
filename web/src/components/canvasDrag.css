@@ -162,3 +162,29 @@
   .block-row-cell { transition: opacity 180ms var(--ease); }
   .block-row-cell[data-insert]::before { animation: dat-drop-in 150ms var(--ease); }
 }
+
+.canvas-drag-feedback { display: none; }
+.canvas-drag-card[data-blocked] { white-space: normal; flex-wrap: wrap; }
+.canvas-drag-card[data-blocked] .canvas-drag-feedback {
+  display: block;
+  flex-basis: 100%;
+  color: var(--ink-secondary);
+}
+.report-sheet .block-card[data-drop-blocked] {
+  outline: 1px dashed var(--ink-tertiary);
+  outline-offset: -1px;
+}
+.row-resize-note {
+  position: absolute;
+  z-index: 6;
+  bottom: 0;
+  left: 50%;
+  translate: -50% 0;
+  padding: 4px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  color: var(--ink-primary);
+  background: var(--canvas);
+  font-size: 12px;
+  pointer-events: none;
+}

@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, type ReactNode, type RefObject } from "react";
 import {
   DndContext, KeyboardSensor, PointerSensor, closestCenter, pointerWithin,
   useDndContext, useSensor, useSensors, type CollisionDetection,
@@ -94,11 +94,17 @@ interface RowProps {
   zoom?: number;
   kind?: string;
   label?: string;
+  readableWidth?: number;
+  elementRef?: RefObject<HTMLDivElement | null>;
   children: ReactNode;
 }
 
-export function SortableRow({ id, className, onClick, zoom = 1, kind, label, children }: RowProps) {
+export function SortableRow({ id, className, onClick, zoom = 1, kind, label, readableWidth, elementRef, children }: RowProps) {
   const row = useSortable({ id });
+  const setRef = useCallback((element: HTMLDivElement | null) => {
+    row.setNodeRef(element);
+    if (elementRef) elementRef.current = element;
+  }, [row.setNodeRef, elementRef]);
   const { transform, transition, isDragging, isOver } = row;
   const { activatorEvent } = useDndContext();
   const preview = kind && activatorEvent instanceof PointerEvent;
@@ -106,7 +112,8 @@ export function SortableRow({ id, className, onClick, zoom = 1, kind, label, chi
   return (
     <RowContext.Provider value={row}>
       <div
-        ref={row.setNodeRef}
+        ref={setRef}
+        data-readable-width={readableWidth}
         data-sort-id={id}
         data-kind={kind}
         data-label={label}
