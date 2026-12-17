@@ -102,6 +102,14 @@ export default function RunConfirmModal({
     return out;
   }, [detail]);
 
+  const hasWordRows = useMemo(() => {
+    if (!outputs.includes("Word")) return false;
+    const render = detail?.parts?.render as {content_templates?: {sections?: Record<string,{blocks?: {type?: string}[]}>}} | undefined;
+    return Object.values(render?.content_templates?.sections ?? {}).some(
+      section => Array.isArray(section?.blocks) && section.blocks.some(block => block?.type === "row")
+    );
+  }, [detail, outputs]);
+
   const blocked = checking || Boolean(issue || blockedReason) || submitting;
   const findings = metrics?.findings ?? [];
   const warningCount = findings.filter(f => f.severity !== "info").length;
@@ -150,6 +158,7 @@ export default function RunConfirmModal({
           {stats && !!stats.llmMetrics.length && <><dt>模型调用</dt>
             <dd>涉及 {stats.llmMetrics.length} 个指标{stats.llmModel ? ` · ${stats.llmModel}` : ""}</dd></>}
         </dl>
+        {hasWordRows && <p className="run-confirm-unknown">Word 优先保留并排比例。若列宽不足，图表和表格会按原顺序分行，不改变画布。</p>}
         {!!changed.length && <label className="draft-run"><input type="checkbox" checked={useSaved}
           onChange={event => onUseSaved(event.target.checked)} /> 使用已保存版本生成，保留当前草稿</label>}
         {!!changed.length && !useSaved && <Alert type="warning" showIcon

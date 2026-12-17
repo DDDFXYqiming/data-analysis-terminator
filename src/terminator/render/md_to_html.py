@@ -180,8 +180,9 @@ def _md_to_html(md: str, *, in_row: bool = False) -> str:
                         continue
                     minimum = round(readable_px(markdown_to_blocks(md_column), for_html=True))
                     cell = _md_to_html(md_column, in_row=True)
+                    style = " is-kpi" if "<p>本期（" in cell and "<p>对比（" in cell else ""
                     cells.append(
-                        f'<div class="block-row-cell" style="--block-min:{minimum}px;--block-grow:{grow:g}">{cell}</div>'
+                        f'<div class="block-row-cell{style}" style="--block-min:{minimum}px;--block-grow:{grow:g}">{cell}</div>'
                     )
                 if cells:
                     out.append('<div class="block-row">' + "".join(cells) + '</div>')

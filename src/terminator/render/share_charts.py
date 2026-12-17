@@ -133,3 +133,20 @@ def describe(data, block):
         value_cell = "" if shares else f" {format_value(value)} |"
         lines.append(f"| {label_text(key)} |{value_cell} {format_value(share)}% |")
     return lines + [""], True
+
+
+def chart_details(spec, raw):
+    import json
+    from urllib.parse import unquote
+    from terminator.render.renderers_core import _find_metric_data
+
+    fields = [s.strip() for s in spec.removeprefix("[图表]").strip().split("|")]
+    if len(fields) < 8 or fields[4] != "share_chart":
+        return []
+    try:
+        cfg = json.loads(unquote(next(f[12:] for f in fields[7:] if f.startswith("share_chart="))))
+        data = _find_metric_data(raw, fields[0])
+        lines, _ = describe(data, cfg)
+        return lines[2:]
+    except (StopIteration, TypeError, ValueError, KeyError, AttributeError):
+        return []

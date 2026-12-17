@@ -185,17 +185,37 @@ function BlockRowLayout({
   const children = rowChildrenOf(block);
   const initial = rowRatios(block, children.length);
   const [preview, setPreview] = useState<number[] | null>(null);
-  const ratios = preview ?? initial;
+  const [available, setAvailable] = useState(0);
   const root = useRef<HTMLDivElement>(null);
   const stopDrag = useRef<(() => void) | null>(null);
   useEffect(() => () => stopDrag.current?.(), [block, interactive]);
+  useEffect(() => {
+    const row = root.current;
+    if (!row) return;
+    const observer = new ResizeObserver(([entry]) => setAvailable(entry.contentRect.width));
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, [children.length]);
   if (!children.length) return null;
+  const floors = children.map(child => {
+    const cfg = child.config;
+    if (child.type === "table" && Array.isArray(cfg.columns))
+      return Math.max(200, cfg.columns.reduce((sum, c) => sum + Math.max(84, Math.min(180, String(c?.label ?? "").length*15+24)), 0));
+    if (child.type === "chart") return ["pie","donut"].includes(String(cfg.chart_type)) ? 240 : 320;
+    return child.type === "kpi" ? 158 : 200;
+  });
+  const room = available - (children.length - 1) * 18;
+  const wrapped = available > 0 && room < floors.reduce((a,b)=>a+b,0);
+  const ratios = preview ?? initial;
   const total = ratios.reduce((sum, value) => sum + value, 0);
   const positions = ratios.slice(0, -1).map((_, index) =>
     ratios.slice(0, index + 1).reduce((sum, value) => sum + value, 0) / total,
   );
   const resize = (index: number, change: number) => {
-    const delta = Math.max(.1 - initial[index], Math.min(initial[index + 1] - .1, change));
+    const minRatio = (i: number) => Math.max(.1, floors[i] * total / Math.max(room,1));
+    const delta = change > 0
+      ? Math.max(0, Math.min(initial[index + 1] - minRatio(index + 1), change))
+      : Math.min(0, Math.max(minRatio(index) - initial[index], change));
     const next = [...initial];
     next[index] += delta;
     next[index + 1] -= delta;
@@ -244,10 +264,13 @@ function BlockRowLayout({
     <div
       ref={root}
       className={"block-row-layout" + (interactive ? " interactive" : "")}
-      style={{ gridTemplateColumns: ratios.map((value) => `${value}fr`).join(" ") }}
+      style={wrapped ? {display:"flex", flexWrap:"wrap"} : {
+        gridTemplateColumns: ratios.map((value,i) => `minmax(${floors[i]}px, ${value}fr)`).join(" "),
+      }}
     >
       {children.map((child, index) => (
-        <div className="block-row-cell" key={index} data-column={index}>
+        <div className="block-row-cell" key={index} data-column={index}
+          style={wrapped ? {flex: `${ratios[index]} 1 0px`, minWidth: `min(100%, ${floors[index]}px)`} : undefined}>
           {childHandle?.(index, String(child.config.title || child.metric || child.type))}
           {interactive && onRemoveChild && children.length > 1 && (
             <button
@@ -263,7 +286,7 @@ function BlockRowLayout({
           {renderBlock(child, theme, loading, columnNotes)}
         </div>
       ))}
-      {interactive && onRatiosChange && positions.map((position, index) => (
+      {interactive && !wrapped && onRatiosChange && positions.map((position, index) => (
         <button
           type="button"
           key={`split-${index}`}
@@ -914,7 +937,7 @@ function ChartBlock({
 
   const isLine = chartType === "line" || chartType === "line_anomaly" || chartType === "area";
   const isPie = chartType === "pie";
-  const isBarh = chartType === "bar" && ["true", "1", "yes"].includes(String(cfg.chart_options?.vertical ?? "").toLowerCase());
+  const isBarh = chartType === "barh" || chartType === "bar" && ["true", "1", "yes"].includes(String(cfg.chart_options?.vertical ?? "").toLowerCase());
   const pct = valueKey === "share_pct" || Boolean(numerator) || ["1", "true", "yes"].includes(String(cfg.chart_options?.pct).toLowerCase());
   const unit = cfg.chart_options?.unit || cfg.unit || (pct ? "%" : "");
   const axisLabel = (!isLine && (cfg.chart_options?.xlabel || cfg.xlabel)) || cfg.chart_options?.ylabel || cfg.ylabel || cfg.chart_options?.unit || cfg.unit || (pct ? "占比(%)" : "");
@@ -1031,7 +1054,7 @@ function ChartBlock({
   if (isBarh) {
     const categoryAxis = option.xAxis;
     option.xAxis = option.yAxis;
-    option.yAxis = categoryAxis;
+    option.yAxis = { ...categoryAxis, inverse: true };
   }
   if (chartType === "line_anomaly") {
     const anomalyRows = (data.anomaly_rows ?? data.rows ?? []) as any[];

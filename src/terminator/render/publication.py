@@ -11,7 +11,7 @@ def chart_points(spec: str, raw: dict) -> list[tuple[str, float]]:
     fields = [field.strip() for field in spec.split("|")]
     if len(fields) < 5 or fields[4] not in {"line", "bar", "barh", "pie", "area"}:
         return []
-    if any(opt and not opt.startswith(("strict_rows=", "color=")) for opt in fields[7:]):
+    if any(opt and not opt.startswith(("strict_rows=", "color=", "captioned=")) for opt in fields[7:]):
         return []
     data = _find_metric_data(raw, fields[0])
     rows = data.get(fields[1]) if isinstance(data, dict) else None

@@ -90,6 +90,7 @@ def _embed_metric_charts(
 ) -> str:
     from terminator.render.chart_docx import render_metric_chart
     from terminator.render.publication import data_strip
+    from terminator.render.share_charts import chart_details
 
     marker = re.compile(r'<div class="chart-placeholder">\[图表\]\s*([^<|]+\|[^<]+)</div>')
     if not marker.search(content):
@@ -110,9 +111,16 @@ def _embed_metric_charts(
         except (OSError, TypeError, ValueError, AttributeError, ImportError):
             logger.exception("Cannot render HTML chart %s", fields[0])
             return fallback
+        extra = data_strip(spec, raw)
+        details = chart_details(spec, raw)
+        if details:
+            from terminator.render.md_to_html import _md_to_html
+
+            detail = _md_to_html(chr(10).join(details), in_row=True)
+            extra = f'<figcaption><details><summary>查看图中数据</summary>{detail}</details></figcaption>'
         return (
             f'<figure class="chart-card"><img alt="{label}" style="width:100%;height:auto" '
-            f'src="data:image/png;base64,{image}">{data_strip(spec, raw)}</figure>'
+            f'src="data:image/png;base64,{image}">{extra}</figure>'
         )
 
     with TemporaryDirectory(dir=output_dir) as directory:
@@ -1095,11 +1103,17 @@ h3 { font-size: 17px; color: #0f172a; margin: 22px 0 12px; }
   margin: 18px 0 22px;
 }
 .block-row-cell {
-  flex: var(--block-grow, 1) 0 min(100%%, var(--block-min, 140px));
-  min-width: 0;
+  flex: var(--block-grow, 1) 1 0px;
+  min-width: min(100%%, var(--block-min, 140px));
   max-width: 100%%;
   overflow-wrap: anywhere;
 }
+.block-row-cell > p:first-child {margin-top:0}
+.block-row-cell .chart-card {margin:8px 0}
+.block-row-cell .chart-card img {object-fit:contain}
+.block-row-cell.is-kpi {padding:12px 16px;box-sizing:border-box;border:1px solid var(--line);border-radius:8px}
+.block-row-cell.is-kpi p {margin:3px 0;font-size:14px;line-height:1.45}
+.block-row-cell.is-kpi p:nth-child(2) strong {display:block;color:var(--accent);font-size:23px}
 .row-table-scroll { overflow-x: auto; max-width: 100%%; }
 .block-row-cell > :last-child { margin-bottom: 0; }
 .chapter-summary { background: #fff; border-radius: 12px; box-shadow: 0 1px 3px rgba(15,23,42,.10); padding: 22px 28px; margin-bottom: 36px; border: 1px solid #e5e7eb; font-size: 14px; line-height: 1.7; }

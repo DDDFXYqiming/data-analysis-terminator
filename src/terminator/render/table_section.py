@@ -1006,7 +1006,8 @@ def _render_block_lines(
         if card["problem"]:
             lines.extend([card["problem"], ""])
         else:
-            lines.extend(describe(card))
+            stacked = (profile_config or {}).get("_output_target") in ("html", "docx")
+            lines.extend(describe(card, stacked=stacked))
             if card["points"]:
                 lines.extend(["| 周期 | 数值 |", "| --- | ---: |"])
                 for period, value in card["points"]:
@@ -1116,10 +1117,15 @@ def _render_block_lines(
         from terminator.render.share_charts import describe
 
         display, drawable = describe(data, block)
-        if isinstance(numbering, TableNumbering) and numbering.enabled and block.get("title"):
+        target = (profile_config or {}).get("_output_target", "markdown")
+        numbered = isinstance(numbering, TableNumbering) and numbering.enabled and block.get("title")
+        if numbered:
             lines.extend(render_block_title({**block, "kind": "figure"}, data))
-        lines.extend(display)
-        if drawable and (profile_config or {}).get("_output_target", "markdown") != "markdown":
+        if target == "markdown" or not drawable or (target == "docx" and not profile_config.get("_charts_enabled", True)):
+            lines.extend(display[2:] if numbered else display)
+        else:
+            if target == "html" and not numbered:
+                lines.extend(display[:2])
             cfg = {k: block[k] for k in ("chart_type", "title", "rows", "label", "value", "group", "limit", "chart_options", "unit", "color") if k in block}
             encoded = quote(json.dumps(cfg, ensure_ascii=False), safe="")
             title = "环形图" if block["chart_type"] == "donut" else "百分比堆叠"
@@ -1167,6 +1173,8 @@ def _render_block_lines(
             for key in ("series_field", "sort_series"):
                 if key in options:
                     options[key] = quote(str(options[key]), safe="")
+        if isinstance(numbering, TableNumbering) and numbering.enabled and block.get("title"):
+            options["captioned"] = 1
         for key, value in options.items():
             parts.append("%s=%s" % (key, value))
         if isinstance(numbering, TableNumbering) and numbering.enabled and block.get("title"):
