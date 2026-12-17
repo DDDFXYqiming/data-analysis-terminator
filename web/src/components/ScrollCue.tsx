@@ -42,17 +42,18 @@ export function ScrollCue({ target, fade = true, current }: Props) {
     const update = () => {
       frame = 0;
       const height = root.clientHeight;
-      const extent = root.scrollHeight - height;
+      const content = root.scrollHeight;
+      const extent = content - height;
       const offset = Math.max(0, Math.min(extent, root.scrollTop));
       const overflow = extent > 1 && height > 0;
       const track = Math.max(0, height - 8);
-      const length = Math.min(track, Math.max(32, track * height / Math.max(1, root.scrollHeight)));
+      const length = Math.min(track, Math.max(32, track * height / Math.max(1, content)));
       ratio = overflow ? (track - length) / extent : 0;
+      const x = ratio ? root.offsetLeft + root.clientWidth - 15 : 0;
+      const y = ratio ? root.offsetTop + 4 + ratio * offset : 0;
       if (nativeTab === null && root.tabIndex !== (overflow ? 0 : -1)) root.tabIndex = overflow ? 0 : -1;
-      bar.hidden = !ratio;
+      if (bar.hidden !== !ratio) bar.hidden = !ratio;
       if (ratio) {
-        const x = root.offsetLeft + root.clientWidth - 15;
-        const y = root.offsetTop + 4 + ratio * offset;
         bar.style.height = length + "px";
         bar.style.transform = "translate(" + x + "px," + y + "px)";
       } else {
@@ -117,17 +118,17 @@ export function ScrollCue({ target, fade = true, current }: Props) {
     bar.addEventListener("lostpointercapture", finish, { signal });
     bar.addEventListener("wheel", wheel, { passive: false, signal });
     const resize = new ResizeObserver(schedule);
-    const observe = () => {
-      resize.disconnect();
-      resize.observe(root);
-      if (root.parentElement) resize.observe(root.parentElement);
-      for (const child of root.children) resize.observe(child);
+    resize.observe(root);
+    if (root.parentElement) resize.observe(root.parentElement);
+    for (const child of root.children) resize.observe(child);
+    const mutations = new MutationObserver(records => {
+      for (const record of records) {
+        for (const child of record.removedNodes) if (child instanceof Element) resize.unobserve(child);
+        for (const child of record.addedNodes) if (child instanceof Element) resize.observe(child);
+      }
       schedule();
-    };
-    const mutations = new MutationObserver(observe);
+    });
     mutations.observe(root, { childList: true });
-    observe();
-    cancelAnimationFrame(frame);
     update();
     return () => {
       mutations.disconnect();

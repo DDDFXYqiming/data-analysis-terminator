@@ -197,8 +197,12 @@ export default function ImportDataModal({
   const claimed = new Set<string>();
   useEffect(() => {
     if (!initialFile) return;
-    setFile(initialFile);
-    void readHeaders(initialFile);
+    const request = headerRequest.current;
+    queueMicrotask(() => {
+      if (request !== headerRequest.current) return;
+      setFile(initialFile);
+      void readHeaders(initialFile);
+    });
   }, [initialFile, profile]);
 
   const local = preview?.dataset || dataset;

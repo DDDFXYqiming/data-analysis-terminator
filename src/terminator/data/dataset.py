@@ -137,10 +137,12 @@ def _append(conn, records, schema: dict[str, str], identity: list[str]) -> tuple
 
     count = 0
     digest = hashlib.sha256()
+    encode = json.JSONEncoder(separators=(",", ":"), ensure_ascii=False, default=str).encode
+    columns = [f"c{i}" for i in range(len(schema))]
     batch = []
 
     def insert():
-        frame = pd.DataFrame(batch, columns=[f"c{i}" for i in range(len(schema))], dtype=object)
+        frame = pd.DataFrame(batch, columns=columns, dtype=object)
         conn.register("input_batch", frame)
         try:
             conn.execute("INSERT INTO records SELECT * FROM input_batch")
@@ -155,9 +157,9 @@ def _append(conn, records, schema: dict[str, str], identity: list[str]) -> tuple
 
     for row in records:
         values = tuple(canonical(row.get(k)) for k in schema)
-        if any(row.get(key) in (None, "") for key in identity):
+        if identity and any(row.get(key) in (None, "") for key in identity):
             raise ValueError("行标识列存在空值，不能合并")
-        digest.update(json.dumps(values, separators=(",", ":"), ensure_ascii=False, default=str).encode())
+        digest.update(encode(values).encode())
         batch.append(values)
         count += 1
         if len(batch) >= 4096:
@@ -228,6 +230,7 @@ def publish_rows(profile: Path, data: dict[str, Any], schema: dict[str, str], lo
                 shutil.copyfile(prev.path, pending)
             total, rows = load()
             with closing(connect(pending, read_only=False)) as conn:
+                conn.execute("BEGIN TRANSACTION")
                 if mode != "append":
                     ddl = ", ".join(f"c{i} {SQL_TYPES[kind]}" for i, kind in enumerate(schema.values()))
                     conn.execute(f"CREATE TABLE records ({ddl})")
@@ -236,6 +239,7 @@ def publish_rows(profile: Path, data: dict[str, Any], schema: dict[str, str], lo
                 expected_rows = imported + (prev.rows if mode == "append" else 0)
                 if row_count != expected_rows or imported != total:
                     raise ValueError("导入行数校验失败，未发布新版本")
+                conn.execute("COMMIT")
                 conn.execute("CHECKPOINT")
             if mode == "append" and manifest.execute(
                 "SELECT 1 FROM versions WHERE digest = ? AND version >= "
