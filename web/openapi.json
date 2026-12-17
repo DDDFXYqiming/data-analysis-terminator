@@ -5239,7 +5239,19 @@
           "text": {
             "type": "string",
             "title": "Text",
-            "description": "用户这一句"
+            "description": "用户这一句；手动压缩时为空"
+          },
+          "maintenance": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "compact"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maintenance"
           },
           "profile": {
             "anyOf": [
@@ -9460,6 +9472,17 @@
               }
             ],
             "title": "Llm Timeout Seconds"
+          },
+          "LLM_CONTEXT_WINDOW": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Llm Context Window"
           },
           "LLM_API_KEY": {
             "anyOf": [

@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     llm_protocol: str = Field(default="openai-chat", alias="LLM_PROTOCOL")
     llm_auth_type: str = Field(default="bearer", alias="LLM_AUTH_TYPE")
     llm_timeout_seconds: int = Field(default=120, alias="LLM_TIMEOUT_SECONDS")
+    llm_context_window: int = Field(default=500_000, ge=8192, le=2_000_000, alias="LLM_CONTEXT_WINDOW")
     llm_reasoning_effort: str | None = Field(default=None, alias="LLM_REASONING_EFFORT")
     llm_disable_thinking: bool = Field(default=True, alias="LLM_DISABLE_THINKING")
     llm_stream: bool = Field(default=False, alias="LLM_STREAM")
@@ -122,6 +123,7 @@ def _check_destinations(
         ("LLM_AUTH_TYPE", candidate.llm_auth_type),
         ("LLM_REASONING_EFFORT", candidate.llm_reasoning_effort or ""),
         ("LLM_TIMEOUT_SECONDS", str(candidate.llm_timeout_seconds)),
+        ("LLM_CONTEXT_WINDOW", str(candidate.llm_context_window)),
     ):
         if key in changes and changes[key] != effective:
             raise ValueError(f"{key} 由进程环境变量覆盖，请先核对启动配置")

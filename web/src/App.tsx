@@ -1933,7 +1933,8 @@ function App() {
               invalidReference={!resolveReference(reference)}
               onReset={() => { if (!designing) setReference("auto"); chat.reset(); }}
               onStop={chat.cancel}
-              busy={chat.busy}
+              onCompact={() => void chat.compact()} compacting={chat.compacting} compactFeedback={chat.compactFeedback}
+              busy={chat.busy || chat.compacting}
               steps={chat.steps}
               receipts={structureReceipts}
               trial={quotedTrial}

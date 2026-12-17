@@ -738,6 +738,7 @@ export type ChatHistoryRow = {
   modelFallback?: boolean;
   requestedModel?: string | null;
   restarted?: boolean;
+  restoredTurns?: number;
   notices?: ChatNotice[];
 };
 
@@ -912,6 +913,7 @@ export async function chatWithAIStream(
     text: string;
     profile?: string;
     context?: Record<string, unknown>;
+    maintenance?: "compact";
   },
   handlers: {
     onDelta?: (delta: string) => void;
@@ -935,6 +937,7 @@ export async function chatWithAIStream(
       requestedModel?: string | null;
       /** sidecar 这一轮新建了会话（旧会话已被回收）—— issue #537。 */
       restarted?: boolean;
+      restoredTurns?: number;
       notices?: ChatNotice[];
       trialReceipt?: ChatMessage["trialReceipt"];
     }) => void;
@@ -1043,6 +1046,7 @@ export async function chatWithAIStream(
                 modelFallback: Boolean(obj.model_fallback),
                 requestedModel: obj.requested_model ?? null,
                 restarted: Boolean(obj.restarted),
+                restoredTurns: Number.isInteger(obj.restoredTurns) && obj.restoredTurns >= 1 && obj.restoredTurns <= 32 ? obj.restoredTurns : undefined,
                 notices: finalNotices(obj.notices),
                 trialReceipt: obj.trialReceipt && (obj.trialReceipt.status === "attached" || obj.trialReceipt.status === "not_attached")
                   ? { status: obj.trialReceipt.status, reason: typeof obj.trialReceipt.reason === "string" ? obj.trialReceipt.reason : undefined }
