@@ -400,6 +400,9 @@
 .table-detail table { width: 100%; margin: 8px 0; border-collapse: collapse; table-layout: fixed; }
 .table-detail table :is(th,td) { overflow-wrap: anywhere; text-align: left; white-space: normal; }
 
+/* Keep the floating scrollbar hit box outside the painted outline rows. */
+.app-shell .outline-scroll { padding-inline-end: 16px; }
+
 .pane-outline .outline-chapter-title {
   position: relative;
   isolation: isolate;
