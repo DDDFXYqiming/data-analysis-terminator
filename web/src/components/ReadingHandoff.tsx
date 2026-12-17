@@ -6,6 +6,8 @@ import type { components } from "../api-types.gen";
 type Draft=components["schemas"]["ReportReview"];
 type Review=components["schemas"]["HandoffReview"];
 type Created=components["schemas"]["HandoffCreated"];
+type Bindings=NonNullable<components["schemas"]["HandoffRequest"]["bindings"]>;
+const numeric=[{value:"valid",label:"本期有效订单数"},{value:"complaints",label:"本期投诉单数"},{value:"rate",label:"本期投诉率"}] as const;
 
 export default function ReadingHandoff({draft,close,open}:{draft:Draft;close:()=>void;open:(profile:string)=>void}) {
   const [review,setReview]=useState<Review>();
@@ -13,6 +15,7 @@ export default function ReadingHandoff({draft,close,open}:{draft:Draft;close:()=
   const [month,setMonth]=useState("");
   const [date,setDate]=useState("");
   const [keep,setKeep]=useState(false);
+  const [bindings,setBindings]=useState<Bindings>({});
   const [busy,setBusy]=useState(true);
   const [error,setError]=useState("");
   const [conflict,setConflict]=useState(false);
@@ -23,7 +26,7 @@ export default function ReadingHandoff({draft,close,open}:{draft:Draft;close:()=
       const r=await fetch(endpoint);
       if(!r.ok)throw new Error(await r.text());
       const next:Review=await r.json();
-      setReview(next);setConflict(false);
+      setReview(next);setConflict(false);setBindings({});
       setMonth(next.periods[0]||"");setDate(next.date_fields.length===1?next.date_fields[0]:"");
     }catch(e){setError(humanError(e));}finally{setBusy(false);}
   }
@@ -33,18 +36,20 @@ export default function ReadingHandoff({draft,close,open}:{draft:Draft;close:()=
     setBusy(true);setError("");
     try{
       const r=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({revision:review.revision,title:title.trim(),month,date_field:date,keep_static:keep})});
+        body:JSON.stringify({revision:review.revision,title:title.trim(),month,date_field:date,keep_static:keep,bindings})});
       if(r.status===409)setConflict(true);
       if(!r.ok)throw new Error(await r.text());
       const result:Created=await r.json();
       open(result.profile);
     }catch(e){setError(humanError(e));}finally{setBusy(false);}
   }
+  const mapped=new Set((review?.fragments||[]).filter(f=>!!bindings[f.id]).map(f=>draft.blocks[f.block].position));
+  const remaining=review?.static_positions.filter(position=>!mapped.has(position)).length||0;
   return <section className="reading-fragments" aria-label="交接到常规方案">
     <Space wrap>
       <Button disabled={busy} onClick={close}>返回原文核对</Button>
       {review?.profile ? <Button type="primary" onClick={()=>open(review.profile!)}>打开已创建的方案</Button> :
-        <Button type="primary" loading={busy} disabled={busy||!review?.ready||!month||!date||!title.trim()||conflict||(!!review?.static_positions.length&&!keep)}
+        <Button type="primary" loading={busy} disabled={busy||!review?.ready||!month||!date||!title.trim()||conflict||(!!remaining&&!keep)}
           onClick={create}>创建独立方案并打开</Button>}
       {(conflict||(!review&&error))&&<Button onClick={refresh}>读取最新版本</Button>}
     </Space>
@@ -62,8 +67,22 @@ export default function ReadingHandoff({draft,close,open}:{draft:Draft;close:()=
             onChange={setDate} options={review.date_fields.map(c=>({value:c,label:c}))}/></label>
         </div>
         <p>未确认 {review.pending} 项不会进入方案。门店表、图表和未绑定数字不会自动重算。</p>
-        {!!review.static_positions.length&&<Checkbox checked={keep} onChange={e=>setKeep(e.target.checked)}>
-          明确保留已确认正文为历史静态参考（{review.static_positions.length} 项，带原文位置）
+        {!!review.fragments?.length&&<section className="reading-advice-list" aria-label="已确认片段的动态指标映射">
+          <h4>把已确认的原文片段接入本期指标</h4>
+          <p>只替换所选位置；未绑定的历史值不会被同值覆盖。“本期”不猜日期。</p>
+          {review.fragments.map((f,i)=><article key={f.id}>
+            <small>{draft.blocks[f.block].position} · 片段 {i+1} · {f.source}</small>
+            <p>{f.context}</p>
+            <label>原值 {f.original} <Select aria-label={"片段 "+(i+1)+" 的正式绑定"} allowClear
+              value={bindings[f.id]} style={{minWidth:164}} placeholder="不绑定"
+              options={f.kind==="period"?[{value:"period",label:"用本期标签（不猜月份）"}]:[...numeric]}
+              onChange={value=>setBindings(old=>{
+                const next={...old}; if(value)next[f.id]=value;else delete next[f.id];return next;
+              })}/></label>
+          </article>)}
+        </section>}
+        {!!remaining&&<Checkbox checked={keep} onChange={e=>setKeep(e.target.checked)}>
+          明确保留已确认正文为历史静态参考（{remaining} 项，带原文位置）
         </Checkbox>}
       </>}
     </Spin>

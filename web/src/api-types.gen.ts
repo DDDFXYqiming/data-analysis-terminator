@@ -1475,6 +1475,11 @@ export interface components {
             /** Pending */
             pending: number;
             /**
+             * Fragments
+             * @default []
+             */
+            fragments: components["schemas"]["Fragment"][];
+            /**
              * Profile
              * @default
              */
@@ -1495,6 +1500,10 @@ export interface components {
              * @default false
              */
             keep_static: boolean;
+            /** Bindings */
+            bindings?: {
+                [key: string]: "valid" | "complaints" | "rate" | "period";
+            };
         };
         /** HandoffCreated */
         HandoffCreated: {

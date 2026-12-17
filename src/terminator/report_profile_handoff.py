@@ -5,12 +5,19 @@ from __future__ import annotations
 import html
 import re
 from datetime import date
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from terminator.report_fragments import Fragment, candidates
 from terminator.report_materials import DATE_COLUMN, inspect_material
 
 SCHEMA = {"order_id": "keyword", "order_status": "keyword", "complaint_flag": "keyword", "order_date": "date"}
+
+
+Binding = Literal["valid", "complaints", "rate", "period"]
+LIVE = {"valid": "{baseObjects}", "complaints": "{convertedObjects}", "rate": "{rate:pct}", "period": "本期"}
+LIVE_METRIC = "history_order_conversion"
 
 
 class HandoffRequest(BaseModel):
@@ -19,6 +26,7 @@ class HandoffRequest(BaseModel):
     month: str
     date_field: str = Field(min_length=1, max_length=256)
     keep_static: bool = False
+    bindings: dict[str, Binding] = Field(default_factory=dict, max_length=200)
 
 
 class HandoffReview(BaseModel):
@@ -28,6 +36,7 @@ class HandoffReview(BaseModel):
     date_fields: list[str]
     static_positions: list[str]
     pending: int
+    fragments: list[Fragment] = []
     profile: str = ""
 
 
@@ -48,11 +57,39 @@ def title_text(value: str) -> str:
     return re.sub(r"[\r\n]", " ", safe).strip()[:120]
 
 
-def profile_plan(req, fields, blocks, confirmed, name):
+def eligible_fragments(blocks, confirmed, decisions):
+    output = []
+    for f in candidates(blocks):
+        d = decisions.get(f.id) or {}
+        if f.block not in confirmed or blocks[f.block]["level"] or not d.get("confirmed"):
+            continue
+        if d.get("kind") in {"metric", "period"}:
+            output.append(f.model_copy(update={"kind": d["kind"], "source": d.get("source") or f.source}))
+    return output
+
+
+def bound_paragraph(text, selected, all_in_block, known):
+    cursor = 0
+    parts = []
+    for f in all_in_block:
+        parts.append(literal(text[cursor : f.start]))
+        choice = selected.get(f.id)
+        if choice:
+            parts.append(LIVE[choice])
+        else:
+            parts.append(literal(f.original))
+            if (known.get(f.id) or {}).get("kind", f.kind) != "fixed":
+                parts.append("〔历史值，未绑定〕")
+        cursor = f.end
+    parts.append(literal(text[cursor:]))
+    return {"type": "text", "metric": LIVE_METRIC, "text": "".join(parts)}
+
+
+def profile_plan(req, fields, blocks, confirmed, name, fragment_decisions=None):
     aliases = [fields["order"], fields["status"], fields["complaint"], req.date_field]
     if len(set(aliases)) != len(aliases):
         raise ValueError("订单号、订单状态、投诉标记、日期必须用不同的列")
-    metric = "history_order_conversion"
+    metric = LIVE_METRIC
     pct = "history_complaint_pct"
     plan = {
         "name": name,
@@ -98,9 +135,33 @@ def profile_plan(req, fields, blocks, confirmed, name):
             {"type": "template", "metric": pct, "text": "本期投诉率 **{shown}**。"},
         ]
     }
+    decision = fragment_decisions or {}
+    eligible = {f.id: f for f in eligible_fragments(blocks, confirmed, decision)}
+    mapped: dict[int, list[Fragment]] = {}
+    for fid, choice in req.bindings.items():
+        f = eligible.get(fid)
+        if f is None or (f.kind == "period") != (choice == "period"):
+            raise ValueError("片段未确认、来源已变或映射类型不匹配")
+        mapped.setdefault(f.block, []).append(f)
+    mapped_positions = set(mapped)
+    if mapped:
+        base = candidates(blocks)
+        editing = []
+        for i in sorted(mapped_positions):
+            block = blocks[i]
+            mapped_text = bound_paragraph(
+                block["text"], req.bindings, [f for f in base if f.block == i], decision
+            )
+            editing.append(
+                {"type": "text", "text": literal(f"原文位置 {block['position']} · 已绑定本期指标")}
+            )
+            editing.append(mapped_text)
+        plan["sections"]["live_stats"]["blocks"].extend(editing)
     static = []
     for i in confirmed:
         b = blocks[i]
+        if i in mapped_positions:
+            continue
         if b["level"]:
             item = {
                 "id": f"source_{i}",
