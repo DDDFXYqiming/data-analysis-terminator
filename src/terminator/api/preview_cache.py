@@ -68,6 +68,10 @@ def config_fingerprint(profile_dir: Path) -> str:
                 st = path.stat()
                 parts.append(f"{path.name}:{int(st.st_mtime_ns)}:{st.st_size}")
                 break
+    from terminator.business_rules import rule_revision
+
+    if revision := rule_revision(profile_dir):
+        parts.append("rules:" + revision)
     return "|".join(parts)
 
 

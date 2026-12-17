@@ -121,6 +121,9 @@ const cleanDraft = { dirty: false, saving: false };
 const tabNames = { body: "正文", ledgers: "台账", fields: "数据结构" };
 
 
+import BusinessRuleReview from "./components/BusinessRuleReview";
+import { rankingSuggestion, type ChatRuleSuggestion } from "./businessRules";
+
 function App() {
   const [manual, setManual] = useState(false);
   const selection = useEditorSelection(manual);
@@ -177,6 +180,8 @@ function App() {
     recovered, dismissRecovered, lostJobId, ackLost, reopenRun,
   } = run;
   const runDelivery = useArchiveDeliveryRoute(runDetail, profile, confirmOpen);
+  const [ruleProfile, setRuleProfile] = useState("");
+  const [ruleSeed,setRuleSeed]=useState<Extract<ChatRuleSuggestion,{kind:"ranking"}>>();
   const [readingEvidence, setReadingEvidence] = useState<{session:EvidenceSession;target:OrderAnchor}>();
   const [focusedEvidence, setFocusedEvidence] = useState<{profile:string;conversation:string;label:string;token:string}>();
   const previousEvidence = useRef<typeof readingEvidence>(undefined);
@@ -1006,6 +1011,14 @@ function App() {
     }
     const refTarget = resolveReference(target);
     if (!refTarget) { message.info("引用已失效，请重选后再发送"); return false; }
+    const ruleHint=!resuming&&profile ? rankingSuggestion(text,Boolean(attachment?.images.length)) : null;
+    if(ruleHint?.kind==="needs_scope")message.info("你想让新店退出正式排名，还是把订单从统计里剔除？没有确认前不启用规则。");
+    if(ruleHint?.kind==="ranking")message.info({duration:10,content:<span>
+      <span>可以先看看这个榜单门槛的实际影响，未启用规则。</span>
+      <Button size="small" onClick={()=>{
+        if(source.currentProfile.current===profile){setRuleSeed(ruleHint);setRuleProfile(profile);}
+      }}>查看待确认业务规则</Button>
+    </span>});
     const pinned = blockRefs.find(item => item.value === target);
     const selected = target === "auto" ? autoBlock : pinned;
     const activeSec = selected?.sec ?? (target === "auto"
@@ -1452,6 +1465,8 @@ function App() {
           { key: "forward", label: "恢复刚才的修改　Ctrl+Shift+Z", title: nextRedo?.summary,
             disabled: !bodyView || !canRedo || editingBusy, onClick: redo },
           { type: "divider" },
+          { key: "business-rules", label: "业务规则", icon: <SettingOutlined />,
+            disabled: !profile || loading || editingBusy || lockedDraft, onClick: () => {setRuleSeed(undefined);setRuleProfile(profile);} },
           { key: "latest", label: "查看上次成品", icon: <EyeOutlined />,
             disabled: loading || !profile, onClick: () => showArtifact(null) },
           { key: "history", label: "历史报告（查找以前的文件）", icon: <HistoryOutlined />,
@@ -2261,6 +2276,8 @@ function App() {
 
       {batchProfile && batchProfile===profile && <BatchDelivery key={profile} profile={profile}
         dirty={!!changedTabs.length} onClose={()=>setBatchProfile("")} />}
+      {ruleProfile && ruleProfile===profile && <BusinessRuleReview key={profile} profile={profile} initial={ruleSeed}
+        close={()=>{setRuleSeed(undefined);setRuleProfile("");}} changed={()=>{ void refreshPreview?.(); }}/>}
       {readingEvidence?.session.profile===profile&&<ReadingOrderEvidence session={readingEvidence.session} target={readingEvidence.target}
         close={backFromEvidence} ask={askAboutEvidence}/>}
       <RunConfirmModal

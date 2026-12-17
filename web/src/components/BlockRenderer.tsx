@@ -1,3 +1,4 @@
+import { rankingTable } from "../businessRules";
 import { createContext, useContext } from "react";
 import { OrderEvidence, OrderEvidenceLink, type OrderAnchor } from "./ReadingOrderEvidence";
 import {
@@ -409,7 +410,9 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
   let columns: typeof table.columns = presentation?.columns ?? (block.data?.pivotSeries ? table.columns : table.columns.filter(c => !c.header_hidden));
   if (table.invalidFilter) return <div role="alert">表格筛选条件无效，请检查 row_filter 的列名、运算符和取值。</div>;
   const pivot = block.data?.pivotSeries;
-  const sourceRows = presentation ? table.filteredRows : pivot ? table.rows.filter(row => row.pivot_kind !== "汇总") : table.rows;
+  const businessRank=!block.sample&&!presentation ? rankingTable(block.data,cfg) : undefined;
+  if(businessRank?.column)columns=[businessRank.column,...columns];
+  const sourceRows = businessRank?.rows ?? (presentation ? table.filteredRows : pivot ? table.rows.filter(row => row.pivot_kind !== "汇总") : table.rows);
   const limit = cfg.limit_unbounded ? sourceRows.length : Number(cfg.limit ?? (pivot ? 2000 : 200));
   const rows: typeof table.rows = presentation ? presentation.rows : !columns.length ? [] : pivot
     ? [...sourceRows.slice(0, limit), ...table.rows.filter(row => row.pivot_kind === "汇总")]
@@ -559,6 +562,8 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
           })}
         </tbody>
       </table>
+      {businessRank?.note&&<p className="muted" role="status">{businessRank.note}</p>}
+      {businessRank?.review&&<p className="muted" role="status">{businessRank.review}</p>}
       </div>
       {requested && !ticket && <p className="table-notes">{!source && block.data?.engine==="duckdb"
         ? "未获明细权限或当前来源不支持下钻。" : "未加载明细。请保存配置后重新取数。"}</p>}

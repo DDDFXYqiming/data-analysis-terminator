@@ -16,6 +16,8 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
+from terminator.business_rules import RuleExecutionScope, observed_rules
+from terminator.business_rule_review import exception_checks_for_report, ungenerated_terminology_checks
 from terminator.report_delivery_review import DeliveryCheck, apply_patches, carry_rate_links, measured_subject, review_items, stamp
 from terminator.api.report_evidence_routes import evidence_routes, evidence_input, save_snapshot
 from terminator.report_evidence import add_report_notes, add_ledger_notes, report_notes
@@ -91,7 +93,9 @@ def delivery_router(directory, connect, context, evidence_history):
             snapshot=dataset.current(target,data)
             if snapshot.owner!=target.name:
                 raise ValueError('正式方案改为引用其他数据，不能沿用本期复查')
-            basis=stamp(key,revision,evidence,parts,snapshot.dataset,snapshot.version,snapshot.path.name)
+            rule_versions=tuple(s.version for s in observed_rules(target))
+            basis=stamp(key,revision,evidence,parts,snapshot.dataset,snapshot.version,snapshot.path.name,
+                        *((rule_versions,) if rule_versions else ()))
         except (OSError,TypeError,ValueError) as exc:
             raise HTTPException(409,f'未能固定正式报告来源：{exc}') from exc
         return target, month, basis, parts, snapshot, prior, comparable, facts
@@ -132,6 +136,9 @@ def delivery_router(directory, connect, context, evidence_history):
         try:
             subject=measured_subject(parts,snapshot,month,prior,comparable,facts)
             checks=review_items(parts,subject)
+            business_rules=observed_rules(target)
+            checks.extend(exception_checks_for_report(parts,snapshot,month,business_rules))
+            checks.extend(ungenerated_terminology_checks(business_rules,month))
         except (OSError,TypeError,ValueError,RuntimeError) as exc:
             raise HTTPException(422,f'真实来源未完成检查：{exc}') from exc
         with closing(connect()) as db,db:
@@ -202,6 +209,10 @@ def delivery_router(directory, connect, context, evidence_history):
                     raise PreviewCancelled('复查已经取消或被替换')
         try:
             checkpoint()
+            rules=RuleExecutionScope(target,month,tuple(observed_rules(target)))
+            with closing(connect()) as guard:
+                if inputs(guard,key)[2]!=basis:
+                    raise PreviewCancelled('正式稿、证据或已确认的规则版本已经变化')
             patched=apply_patches(parts,state.items,{k for k,v in state.decisions.items() if v in ('apply','disclose')})
             _safe_filenames(patched)
             subject=measured_subject(parts,snapshot,month,prior,comparable,facts)
@@ -234,13 +245,14 @@ def delivery_router(directory, connect, context, evidence_history):
                 agent=TerminatorAgent()
                 agent.snapshot=snapshot
                 agent.aux_pinned=True
+                agent.confirmed_rule_scope=rules
                 result=agent.analyze(profile_path=temp,skip_llm=True,on_progress=checkpoint)
                 measured=result.metric_results.get(subject.live_metric,{})
                 if (measured.get('baseObjects'),measured.get('convertedObjects'))!=(subject.current.total,subject.current.complaints):
                     raise ValueError('渲染前真实指标与复查所核实的分子分母不一致')
                 if any(isinstance(v,dict) and v.get('_error') for v in result.metric_results.values()):
                     raise ValueError('有指标未完成真实核算，未生成复查通过回执')
-                narratives=generate_narratives(result,temp,None,on_progress=checkpoint)
+                narratives=generate_narratives(result,temp,None,on_progress=checkpoint,business_scope=rules)
                 groups=[('html',render_all_html(result,narratives,root/'html',temp)),
                         ('markdown',render_all_markdown(result,narratives,root/'markdown',temp))]
                 checkpoint()

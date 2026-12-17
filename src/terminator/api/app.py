@@ -221,6 +221,10 @@ def _profile_config_snapshot(profile_path: str) -> dict[str, tuple[str, int, int
                 auxiliary = auxiliary_current(root, data)
                 if auxiliary:
                     snapshot["auxiliary"] = (auxiliary.dataset, auxiliary.version, auxiliary.rows, auxiliary.path.name)
+    from terminator.business_rules import rule_revision
+
+    if rules:=rule_revision(root):
+        snapshot["business_rules"]=("business_rules",0,0,rules)
     return snapshot
 
 
@@ -251,6 +255,8 @@ def _preview_versions(target: Path, data: dict[str, Any]) -> tuple[str, str]:
     revision = operations.digest([target.name, snapshot, runtime])
     # Match the actual inputs to analyze(); output formatting is not an analysis input.
     inputs = [snapshot.get(part) for part in ("data", "metrics", "dataset", "auxiliary")]
+    if rules:=snapshot.get("business_rules"):
+        inputs.append(rules)
     analysis = operations.digest([target.name, inputs, runtime, source, requirements.ids, requirements.by_chapter])
     return (revision if source is None else operations.digest([revision, source])), analysis
 
@@ -280,6 +286,8 @@ def _job_staleness(job: dict[str, Any]) -> tuple[bool, str | None]:
         )
         if "dataset" in changed:
             return True, "本地数据已更新，请重新生成报告"
+        if "business_rules" in changed:
+            return True, "业务规则已更新，请重新生成报告"
         if changed:
             names = "、".join(changed)
             return True, f"生成后 profile 配置改过（{names}），成品可能不是当前配置的结果"
@@ -1060,6 +1068,9 @@ def create_app() -> FastAPI:
     app.include_router(recovery_router(PROFILES_DIR, REPO_ROOT / "data" / "editor-recovery.sqlite3", _operation_version))
     from terminator.api.batch_delivery import batch_router
     app.include_router(batch_router(PROFILES_DIR, REPO_ROOT / "batch-delivery"))
+    from terminator.api.business_rule_routes import business_rule_routes
+
+    app.include_router(business_rule_routes(PROFILES_DIR, REPO_ROOT / "data"))
     app.include_router(review_router(
         REPO_ROOT / "data" / "report_reviews", PROFILES_DIR,
         lambda plan, name: _new_profile_parts(ProfileCreateRequest.model_validate(plan), name),
@@ -2459,7 +2470,7 @@ def create_app() -> FastAPI:
     def run_report(req: ReportRunRequest) -> dict[str, Any]:
         return schedule_report(req)
 
-    def schedule_report(req: ReportRunRequest, operation: str | None = None) -> dict[str, Any]:
+    def schedule_report(req: ReportRunRequest, operation: str | None = None, expected_revision: str | None = None) -> dict[str, Any]:
         target = PROFILES_DIR / req.profile
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {req.profile}")
@@ -2469,6 +2480,17 @@ def create_app() -> FastAPI:
         source = read_profile(str(target))["data"]
         if local(source) and not dataset.versions(target, source):
             raise HTTPException(400, "请先导入本地数据，再生成正式报告")
+        from terminator.business_rules import RuleExecutionScope, observed_rules, period_of
+
+        config_stamp=_profile_config_snapshot(str(target))
+        rules=tuple(observed_rules(target))
+        rule_stamp=",".join(str(r.version) for r in rules)
+        if rule_stamp!=(config_stamp.get("business_rules") or ("",0,0,""))[3]:
+            raise HTTPException(409,"确认时业务规则变化，请重新核对")
+        if expected_revision and expected_revision!=operations.digest([
+                target.name,config_stamp,runtime_settings.get_settings().model_dump(mode="json")]):
+            raise HTTPException(409,"方案或已确认的业务规则已变化，请重新核对")
+        rule_scope=RuleExecutionScope(target,period_of(source,req.startDate,req.endDate),rules)
         with _jobs_lock:
             if job_id in _jobs or any(
                 j["profile"] == req.profile and j["status"] in ("queued", "running")
@@ -2486,7 +2508,8 @@ def create_app() -> FastAPI:
                 "error": None,
                 "createdAt": time.time(),
                 "finishedAt": None,
-                "configStamp": _profile_config_snapshot(str(target)),
+                "configStamp": config_stamp,
+                "_businessRuleScope": rule_scope,
             }
         def run_once():
             try:
@@ -2970,7 +2993,7 @@ def create_app() -> FastAPI:
 
     def execute_action(spec: operations.Spec, file: UploadFile | None, op: str) -> dict:
         if isinstance(spec, operations.Generate):
-            return schedule_report(ReportRunRequest(profile=spec.profile), op)
+            return schedule_report(ReportRunRequest(profile=spec.profile), op, spec.revision)
         if isinstance(spec, operations.ImportRows):
             if spec.archiveToken:
                 try:
@@ -3121,6 +3144,7 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
             produced = _render_with_report_data(report_data, out, profile_path, progress)
         else:
             agent = TerminatorAgent()
+            agent.confirmed_rule_scope=job.get("_businessRuleScope")
             if pinned:
                 agent.snapshot = pinned
                 agent.aux_snapshot = pinned_aux

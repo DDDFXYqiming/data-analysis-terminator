@@ -58,6 +58,9 @@ class DefaultNarrativeEngine:
                 try:
                     response = llm.chat(prompt_text, chat_template_kwargs=variant)
                     if self._validate(response, validator):
+                        listener=cfg.get("_new_text")
+                        if callable(listener):
+                            listener()
                         return response
                     logger.warning(
                         f"LLM response failed validation (attempt {attempt + 1}, "
@@ -136,7 +139,7 @@ def generate_narratives(
     report_data: ReportData,
     profile_path: str | None = None,
     llm: Any = None,
-    *, on_progress: ProgressCallback | None = None,
+    *, on_progress: ProgressCallback | None = None, business_scope=None, business_review=None,
 ) -> dict[str, str]:
     spec = load_narrative_spec(profile_path)
     profile = load_profile(profile_path)
@@ -150,6 +153,9 @@ def generate_narratives(
     narratives: dict[str, str] = {}
 
     data_dict = _report_data_to_dict(report_data)
+    from terminator.business_rule_review import NarrativeSegment, active_terminology, approved_narrative
+
+    confirmed=active_terminology(business_scope.rules,business_scope.month) if business_scope else {}
 
     for i, (ch_id, ch_def) in enumerate(spec.chapters.items()):
         emit(on_progress, "narrative", i, len(spec.chapters), f"第 {i+1}/{len(spec.chapters)} 章：{ch_id}")
@@ -160,7 +166,19 @@ def generate_narratives(
         for field_name in ch_def.fields:
             fields[field_name] = str(data_dict.get(field_name, ""))
 
-        narratives[ch_id] = engine.render(prompt_path, fields, llm, fallback_path, llm_config)
+        if state:=confirmed.get(ch_id):
+            generated=[]
+            rendered=engine.render(prompt_path,fields,llm,fallback_path,{**llm_config,"_new_text":lambda:generated.append(True)})
+            segment=NarrativeSegment(kind="generated_summary" if generated else "human",text=rendered)
+            result,checks=approved_narrative(state.terminology,section=ch_id,segments=[segment],generated=bool(generated),
+                causal_evidence=False,rule_version=state.version,period=business_scope.month)
+            narratives[ch_id]=result[0].text
+            if business_review is not None:
+                business_review.extend(checks)
+            if checks:
+                logger.info("narrative business rule version=%d needs_manual_review=%d",state.version,len(checks))
+        else:
+            narratives[ch_id] = engine.render(prompt_path, fields, llm, fallback_path, llm_config)
 
         for extra in spec.extras:
             if extra.is_extra and extra.id.startswith(ch_id):

@@ -384,8 +384,14 @@ def display_table(data: dict[str, Any], block: dict[str, Any]):
         columns = [c for c in columns if not c.get("header_hidden")]
         if not columns:
             raise ValueError("表格至少需要一列可见列")
+    from terminator.business_rules import ranking_table
+
+    business_rank=ranking_table(data,block) if not view else None
+    if business_rank and "rows" in business_rank:
+        rows=business_rank["rows"]
+        columns=[business_rank["column"],*columns]
     ranking = next((rule for c in columns if (rule := spark_rule(c)) and rule.get("order") == "latest_desc"), None)
-    if not block.get("table_order"):
+    if not block.get("table_order") and not (business_rank and "rows" in business_rank):
         rows = sort_sparks(rows, ranking)
     pivot = data.get("pivotSeries")
     if not view:
@@ -409,6 +415,8 @@ def display_table(data: dict[str, Any], block: dict[str, Any]):
                           and c.get("key") == order["key"]), order["key"])
             by = f"按{label}{'降序' if order.get('direction') == 'desc' else '升序'}"
         note = f"共 {count} 条，{by}展示前 {shown} 条。"
+    if business_rank:
+        note=" ".join(filter(None,(business_rank.get("note") or business_rank.get("review"),note)))
     return key, columns, rows, keep_next, note
 
 

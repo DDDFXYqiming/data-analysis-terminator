@@ -7,6 +7,7 @@ from typing import Any
 from terminator.analysis.metrics import param_warnings
 from terminator.analysis.metrics.execution import execute_metrics
 from terminator.analysis.normalize import normalize_aggregations
+from terminator.business_rules import RuleExecutionScope, observed_rules, period_of, report_rankings
 from terminator.config.profile import load_metric_requirements, load_profile, load_report_spec, read_profile
 from terminator.config.schema import ReportData
 from terminator.config.settings import Settings, get_settings
@@ -26,6 +27,8 @@ class TerminatorAgent:
         self.snapshot = None
         self.aux_snapshot = None
         self.aux_pinned = False
+        self.confirmed_rule_scope: RuleExecutionScope | None = None
+        self.last_rule_scope: RuleExecutionScope | None = None
 
     @cached_property
     def es(self):
@@ -95,6 +98,10 @@ class TerminatorAgent:
 
         required = load_metric_requirements(profile_path)
         emit(on_progress, "profile", 1, 1, f"方案就绪：{len(required.ids)} 个指标")
+        bound=self.confirmed_rule_scope
+        source=bound.profile if bound else profile["_dir"]
+        frozen_rules=bound.rules if bound else observed_rules(source)
+        self.last_rule_scope=RuleExecutionScope(source,bound.month if bound else period_of(data_config,start_date,end_date),tuple(frozen_rules))
         results = execute_metrics(
             context["es"],
             required.ids,
@@ -104,6 +111,8 @@ class TerminatorAgent:
             on_progress=on_progress,
             model_name=self.settings.llm_model,
         )
+        results = report_rankings(source, context, metrics_config, results, frozen_rules,
+                                  confirmed_month=bound.month if bound else None)
         return normalize_aggregations(results, required.by_chapter)
 
     def generate_report(
@@ -130,7 +139,7 @@ class TerminatorAgent:
         logger.info("调用工具: terminator.narrative.builder + llm_client.chat")
         narratives = generate_narratives(
             report_data, profile_path, self.llm if engine != "duckdb" and self.llm.is_available else None,
-            on_progress=on_progress
+            on_progress=on_progress, business_scope=self.last_rule_scope
         )
 
         emit(on_progress, "markdown")
