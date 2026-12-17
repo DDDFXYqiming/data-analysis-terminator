@@ -37,7 +37,7 @@ export function ReadingTools({ root, onQuote }: {
     };
     const key = (event: KeyboardEvent) => {
       if (event.key === "Escape") clear();
-      if (event.key === "Shift" && event.type === "keyup") select();
+      if (event.type === "keyup" && event.shiftKey && /^(Arrow(Left|Right|Up|Down)|Home|End|PageUp|PageDown)$/.test(event.key)) select();
     };
     const outside = (event: PointerEvent) => {
       if (!toolbar.current?.contains(event.target as Node)) clear();

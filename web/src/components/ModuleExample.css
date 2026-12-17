@@ -12,7 +12,7 @@
 }
 .app-shell .catalog-card.open .catalog-card-head { flex:0 0 auto; }
 .app-shell .catalog-card .catalog-card-head:hover { background:var(--surface); }
-.app-shell .catalog-page .catalog-card-head:focus-visible { outline:2px solid var(--focus);outline-offset:-3px; }
+:root[data-focus-modality="keyboard"] .app-shell .catalog-page .catalog-card-head:focus-visible { outline:2px solid var(--focus);outline-offset:-3px; }
 .gallery-title {display:flex;align-items:center;gap:8px;min-width:0;}
 .gallery-title .catalog-title {flex:1;min-width:0;overflow-wrap:anywhere;}
 .gallery-title .catalog-alias {font-size:15px;line-height:1.5;font-weight:600;white-space:normal;overflow:visible;}
