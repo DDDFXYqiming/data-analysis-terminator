@@ -1271,7 +1271,10 @@ def create_app() -> FastAPI:
     app.include_router(model_service.router)
     from terminator.api.batch_delivery import batch_router
     app.include_router(batch_router(PROFILES_DIR, REPO_ROOT / "batch-delivery"))
-    app.include_router(review_router(REPO_ROOT / "data" / "report_reviews"))
+    app.include_router(review_router(
+        REPO_ROOT / "data" / "report_reviews", PROFILES_DIR,
+        lambda plan, name: _new_profile_parts(ProfileCreateRequest.model_validate(plan), name),
+    ))
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:3000"],

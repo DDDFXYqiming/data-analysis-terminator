@@ -1593,6 +1593,92 @@
         }
       }
     },
+    "/api/report-reviews/{key}/handoff": {
+      "get": {
+        "summary": "Inspect Handoff",
+        "operationId": "inspect_handoff_api_report_reviews__key__handoff_get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandoffReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Create Handoff",
+        "operationId": "create_handoff_api_report_reviews__key__handoff_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HandoffRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandoffCreated"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/report-reviews/{key}/confirmed": {
       "put": {
         "summary": "Confirm",
@@ -6079,6 +6165,119 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "HandoffCreated": {
+        "properties": {
+          "profile": {
+            "type": "string",
+            "title": "Profile"
+          },
+          "seed_rows": {
+            "type": "integer",
+            "title": "Seed Rows"
+          },
+          "reused": {
+            "type": "boolean",
+            "title": "Reused"
+          }
+        },
+        "type": "object",
+        "required": [
+          "profile",
+          "seed_rows",
+          "reused"
+        ],
+        "title": "HandoffCreated"
+      },
+      "HandoffRequest": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Revision"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "date_field": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Date Field"
+          },
+          "keep_static": {
+            "type": "boolean",
+            "title": "Keep Static",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision",
+          "title",
+          "month",
+          "date_field"
+        ],
+        "title": "HandoffRequest"
+      },
+      "HandoffReview": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "ready": {
+            "type": "boolean",
+            "title": "Ready"
+          },
+          "periods": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Periods"
+          },
+          "date_fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Date Fields"
+          },
+          "static_positions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Static Positions"
+          },
+          "pending": {
+            "type": "integer",
+            "title": "Pending"
+          },
+          "profile": {
+            "type": "string",
+            "title": "Profile",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision",
+          "ready",
+          "periods",
+          "date_fields",
+          "static_positions",
+          "pending"
+        ],
+        "title": "HandoffReview"
       },
       "HealthResponse": {
         "properties": {
