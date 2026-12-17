@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Alert, Button, Input, Select, Space, Tag } from "antd";
 
 const statusText:Record<string,string>={queued:"等待中",running:"生成中",done:"已完成",partial:"部分完成",failed:"失败",revoked:"授权失效",interrupted:"中断"};
-const formatText:Record<string,string>={html:"HTML",docx:"Word",xlsx:"Excel"};
+const formatText:Record<string,string>={html:"HTML",docx:"Word",xlsx:"Excel",summary:"AI 摘要"};
 type Slot={format:string;status:string;reason?:string;attempts:number;
   attemptLog?:{number:number;status:string;reason?:string;finishedAt?:string}[]};
 type Row={id:string;role:string;recipient:string;status:string;formats:Slot[]};
