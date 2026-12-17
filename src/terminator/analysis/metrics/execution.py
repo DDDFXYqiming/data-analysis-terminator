@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import json
+from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
+from time import monotonic
 from contextlib import ExitStack, closing
 from dataclasses import dataclass
 from typing import Any
@@ -74,6 +78,47 @@ def _scroll(es: Elasticsearch, index: str, body: dict[str, Any]) -> dict[str, An
         return result
 
 
+def _parallel_searches(es, index, requests, stack):
+    def independent(req):
+        return (req.standalone and not req.scroll and not req.definition.inputs
+                and not getattr(req.module, "REQUIRES_LLM", False))
+
+    eligible = iter(filter(independent, requests))
+    pool = None
+    pending = {}
+
+    def search(req):
+        start = monotonic()
+        response = es.search(index=index, body=req.body)
+        logger.info("Independent search %s elapsed=%.3fs", req.definition.id, monotonic() - start)
+        return response
+
+    for req in requests:
+        mid = req.definition.id
+        if independent(req):
+            if not pending:
+                group = {}
+                for _ in range(4):
+                    item = next(eligible, None)
+                    if item is None:
+                        break
+                    try:
+                        key = json.dumps(item.body, ensure_ascii=False, separators=(",", ":"))
+                    except (TypeError, ValueError):
+                        key = object()
+                    group.setdefault(key, []).append(item)
+                if pool is None:
+                    pool = stack.enter_context(ThreadPoolExecutor(max_workers=4))
+                logger.info("Independent searches: %d queries for %d metrics", len(group), sum(map(len, group.values())))
+                for items in group.values():
+                    future = pool.submit(search, items[0])
+                    for item in items:
+                        pending[item.definition.id] = (future, len(items) > 1)
+            yield req, pending.pop(mid)
+        else:
+            yield req, None
+
+
 def execute_metrics(
     es: Elasticsearch | None,
     metric_ids: tuple[str, ...],
@@ -128,7 +173,9 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
     if batch:
         emit(on_progress, "query", 0, 1, f"一次批量查询 {len(batch)} 个指标")
         searches = [part for req in batch for part in ({}, req.body)]
+        batch_start = monotonic()
         replies = es.msearch(index=index, searches=searches)["responses"]
+        logger.info("Batch search elapsed=%.3fs", monotonic() - batch_start)
         if len(replies) != len(batch):
             raise RuntimeError("Elasticsearch did not return all metric responses")
         for req, reply in zip(batch, replies, strict=True):
@@ -143,7 +190,8 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
     llm_seen = 0
     results = {}
     skipped: set[str] = set()
-    for position, req in enumerate(requests):
+    for position, (req, pending) in enumerate(_parallel_searches(es, index, requests, stack)):
+        started = monotonic()
         mid = req.definition.id
         if skip_llm and getattr(req.module, "REQUIRES_LLM", False):
             results[mid] = {"_error": f"「{mid}」需要调用大模型，不在预览范围内"}
@@ -183,6 +231,11 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
                 response = {}
             elif req.scroll:
                 response = _scroll(es, index, req.body)
+            elif pending:
+                future, shared = pending
+                response = future.result()
+                if shared:
+                    response = deepcopy(getattr(response, "body", response))
             elif req.standalone:
                 response = es.search(index=index, body=req.body)
             else:
@@ -194,7 +247,9 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
         except Exception as exc:
             raise RuntimeError(f"Metric {mid} failed: {exc}") from exc
         finally:
+            elapsed = monotonic() - started
+            logger.info("Metric %s module=%s processing=%.3fs", mid, req.definition.module, elapsed)
             if mid in results:
                 emit(on_progress, "metrics", position + 1, total_metrics,
-                     f"第 {position + 1}/{total_metrics} 个指标：{mid}")
+                     f"第 {position + 1}/{total_metrics} 个指标：{mid} · {elapsed:.2f} 秒")
     return results

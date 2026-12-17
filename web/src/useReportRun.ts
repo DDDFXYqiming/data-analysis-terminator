@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef } from "react";
 import { message } from "antd";
-import { fetchJob, fetchRecentJobs, type ReportJob } from "./api";
+import { fetchJob, fetchRecentJobs, readWhenBackendReady, type ReportJob } from "./api";
 import { classifyRunError } from "./runError";
 
 interface RunState {
@@ -39,7 +39,8 @@ function readSubmitted(profile: string): string | null {
   }
 }
 
-function clearSubmitted(): void {
+function clearSubmitted(profile: string, jobId: string | null): void {
+  if (!jobId || readSubmitted(profile) !== jobId) return;
   try {
     window.localStorage.removeItem(SUBMIT_KEY);
   } catch {
@@ -80,7 +81,10 @@ export function useReportRun(profile: string) {
   const [state, dispatch] = useReducer(reduce, initial);
   const epoch = useRef(0);
   const timer = useRef<number | undefined>(undefined);
+  const reads = useRef(new AbortController());
   const stop = useCallback(() => {
+    reads.current.abort();
+    reads.current = new AbortController();
     epoch.current++;
     window.clearTimeout(timer.current);
     timer.current = undefined;
@@ -96,7 +100,7 @@ export function useReportRun(profile: string) {
     submitLock.current = false;
     let alive = true;
     const epochAtStart = epoch.current;
-    fetchRecentJobs(profile)
+    readWhenBackendReady(() => fetchRecentJobs(profile), reads.current.signal)
       .then(({ jobs }) => {
         if (!alive || epoch.current !== epochAtStart) return;
         if (phaseRef.current !== "idle") return;
@@ -104,6 +108,7 @@ export function useReportRun(profile: string) {
         if (!active) {
           const finished = jobs.find((job) => job.status === "done" || job.status === "error");
           if (finished) {
+            clearSubmitted(profile, finished.id);
             dispatch({ type: "recovered", job: finished });
             return;
           }
@@ -116,8 +121,9 @@ export function useReportRun(profile: string) {
         const tick = async () => {
           if (epoch.current !== epochAtStart) return;
           try {
-            const job = await fetchJob(active.id);
+            const job = await readWhenBackendReady(() => fetchJob(active.id), reads.current.signal);
             if (epoch.current !== epochAtStart) return;
+            if (job.status === "done" || job.status === "error") clearSubmitted(profile, job.id);
             dispatch({ type: "job", job });
             if (job.status !== "done" && job.status !== "error") {
               timer.current = window.setTimeout(tick, 1200);
@@ -161,8 +167,9 @@ export function useReportRun(profile: string) {
       const tick = async () => {
         if (current !== epoch.current) return;
         try {
-          const job = await fetchJob(jobId);
+          const job = await readWhenBackendReady(() => fetchJob(jobId), reads.current.signal);
           if (current !== epoch.current) return;
+          if (job.status === "done" || job.status === "error") clearSubmitted(profile, job.id);
           dispatch({ type: "job", job });
           if (job.status === "done") {
             submitLock.current = false;
@@ -190,7 +197,7 @@ export function useReportRun(profile: string) {
     recovered: state.recovered,
     dismissRecovered: () => dispatch({ type: "dismissRecovered" }),
     lostJobId: state.lostJobId,
-    ackLost: () => { clearSubmitted(); submitLock.current = false; dispatch({ type: "reset" }); },
+    ackLost: () => { clearSubmitted(profile, state.lostJobId); submitLock.current = false; dispatch({ type: "reset" }); },
     artifactOpen: state.artifact !== null, artifactJobId: state.artifact?.jobId ?? null,
     resetRunState: () => { stop(); submitLock.current = false; dispatch({ type: "reset" }); },
     closeRun: () => dispatch({ type: "close" }),

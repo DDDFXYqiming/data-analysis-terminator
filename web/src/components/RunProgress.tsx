@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { CheckOutlined, CloseOutlined } from "@ant-design/icons";
-import type { ReportJob } from "../api";
+import type { ReportJob, SourceCheck } from "../api";
+import { Progress } from "antd";
+import { remainingLabel, runPace } from "../runPace";
 import { runProgressText } from "../runProgressText";
 
 const phases = [
@@ -15,7 +17,10 @@ function duration(seconds: number) {
   return s < 60 ? `${s} 秒` : `${Math.floor(s / 60)} 分 ${s % 60} 秒`;
 }
 
-export default function RunProgress({ job }: { job: ReportJob }) {
+export default function RunProgress({ job, history, compact = false }: {
+  job: ReportJob; history?: SourceCheck; compact?: boolean;
+}) {
+  const [pace, setPace] = useState(() => runPace(job, Date.now() / 1000, history));
   const [now, setNow] = useState(() => Date.now() / 1000);
   const active = job.status === "running" || job.status === "queued";
   useEffect(() => {
@@ -23,12 +28,28 @@ export default function RunProgress({ job }: { job: ReportJob }) {
     const timer = window.setInterval(() => setNow(Date.now() / 1000), 1000);
     return () => window.clearInterval(timer);
   }, [active]);
+  useEffect(() => {
+    setPace(previous => runPace(job, now, history, previous));
+  }, [job, now, history]);
+  const percent = job.status === "done" ? 100 : !active ? job.progress : Math.max(pace.percent, job.progress);
+  const remaining = remainingLabel(pace.range);
+  const stageElapsed = Math.max(0, now - (job.updatedAt ?? job.startedAt ?? job.createdAt));
+  const model = job.stage === "metrics" && /^模型指标 /.test(job.message ?? "");
+  const bar = <Progress className={compact ? "run-strip" : "run-progress"}
+    percent={percent} showInfo={!compact} format={() => job.progress + "%"}
+    status={job.status === "error" ? "exception" : job.status === "done" ? "success" : "active"}
+    strokeColor={job.status === "error" ? undefined : "var(--primary)"} />;
   const phase = job.status === "done" ? phases.length
     : phases.findIndex(item => item.stages.includes(job.stage || job.status));
   const start = job.startedAt ?? job.createdAt;
   const copy = runProgressText(job, now);
+  if (compact) return <span className="run-compact">
+    <span>{copy.heading} · {job.progress}%</span>{bar}
+    {remaining && <span className="run-confirm-dim">{remaining}</span>}
+  </span>;
   return (
     <div style={{ marginBottom: 12, overflowWrap: "anywhere" }}>
+      {bar}
       {phase >= 0 && (
         <ol className="run-phases" aria-label="生成步骤">
           {phases.map(({ label }, i) => {
@@ -51,6 +72,9 @@ export default function RunProgress({ job }: { job: ReportJob }) {
         {` · 已用时 ${duration((job.finishedAt ?? now) - start)}`}
       </div>
       {copy.info && <div>{copy.info}</div>}
+      {active && (model || job.stage === "query" || job.stage === "docx") &&
+        <div>{model ? "本次模型分析" : job.stage === "query" ? "本批查询" : "本次 Word 渲染"}已用 {duration(stageElapsed)}</div>}
+      {active && remaining && <div className="run-confirm-dim">{remaining} · 仅供参考</div>}
       {active && <div className="run-confirm-dim" aria-live="polite">{copy.hint}</div>}
     </div>
   );

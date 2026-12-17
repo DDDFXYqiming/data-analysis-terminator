@@ -1598,14 +1598,14 @@ export function useEditorStructure(
     }
   };
 
-  const handleRefreshPreview = async (force = false): Promise<boolean> => {
+  const handleRefreshPreview = async (force = false, reuseOnly = false): Promise<boolean> => {
     if (!profile || profile !== currentProfile.current || loading || saving || refreshing || regrouping || trialBusy) return false;
     setTrialRef(null);
     if (force) setRefreshing(true);
     try {
       let fresh: ReportPreview;
       if (force) {
-        const result = await refreshRealPreview(true);
+        const result = await refreshRealPreview(true, reuseOnly);
         if (!result.ok || !result.preview) return false;
         fresh = result.preview;
       } else {

@@ -27,7 +27,7 @@ class Module:
             "track_total_hits": True,
             "query": query,
             "_source": fields,
-            "sort": params.get("sort") or [{"created_at": {"order": "desc"}}],
+            "sort": params.get("sort") or ["_doc"],
         }
 
     def normalize(self, definition: MetricDefinition, response: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
