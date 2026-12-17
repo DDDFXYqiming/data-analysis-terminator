@@ -25,4 +25,3 @@ def test_story_layout_and_data(name):
         assert sum(item["actual"] for item in data[prefix + "_" + key]["rows"]) == volume
     cfg["metrics"]["metrics"][0]["rows"][0]["actual"] = -99
     assert not story_matches(cfg, name)
-
