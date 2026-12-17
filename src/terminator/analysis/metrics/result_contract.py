@@ -70,6 +70,9 @@ def describe(module, params=None, result=None):
             if (params or {}).get("conversion_month_field") else rowsets["rows"]
         )
         scalars = {"baseObjects":count,"convertedObjects":count,"rate":share,"onlyConversion":count,"excluded":count}
+        if (params or {}).get("conversion_month_field"):
+            scalars.update({f"monthLabel{tail}":column("string")
+                            for tail in ("","Short","Spaced","Iso","Slash","Dot")})
     elif module == "within_group_rank":
         ranking = {"group": column("scalar", nullable=True, group=True), "key": label,
                    "rank": column("integer"), "value": column("number")}

@@ -224,6 +224,19 @@ class ObjectConversion:
         return object_conversion(response,bool(params.get("conversion_group_field")) or monthly,monthly=monthly)
 
 
+def actual_month_labels(months, complete_period):
+    """Render a label from observed facts, never from today's date or a draft filename."""
+    formats = ("monthLabel", "monthLabelShort", "monthLabelSpaced", "monthLabelIso", "monthLabelSlash", "monthLabelDot")
+    if not months or not complete_period:
+        return dict.fromkeys(formats, "期间待核对")
+    low,high=min(months),max(months)
+    if low!=high:
+        display=f"{low.year}年{low.month}月至{high.year}年{high.month}月"
+        return dict.fromkeys(formats,display)
+    return dict(zip(formats, (f"{low.year}年{low.month}月", f"{low.month}月", f"{low.month} 月",
+                             low.strftime("%Y-%m"), low.strftime("%Y/%m"), low.strftime("%Y.%m")),strict=True))
+
+
 def object_conversion(data,grouped,*,monthly=False):
     base=dict(scopeSeries=True,labels=CONVERSION_LABELS,
               scope="同一个对象可在不同记录命中两条件，不要求先后。分组内分别求交，全体跨组重新去重求交。")
@@ -255,14 +268,18 @@ def object_conversion(data,grouped,*,monthly=False):
     whole=row("全部","全体",*global_set,sum(missing.values()))
     rows=[whole] + [row(name,"组内",left,right,missing[key]) for key,(name,left,right) in sorted(groups.items())] if grouped else [whole]
     groups_rows=rows[1:]
+    period_labels={}
     if monthly:
         from datetime import date
         by_month={date.fromisoformat(str(r["group"])[:7]+"-01"):r for r in groups_rows if r["group"]}
+        period_labels = actual_month_labels(by_month, not any(not r["group"] for r in groups_rows))
         if by_month:
             low,high=min(by_month),max(by_month)
             start,end=low.year*12+low.month-1,high.year*12+high.month-1
             if end-start>=120:
-                return dict(base,rows=rows,groupRows=[],status="incomplete",reason="跨度超过 120 个月，请缩小区间")
+                return dict(base,rows=rows,groupRows=[],status="incomplete",reason="跨度超过 120 个月，请缩小区间",
+                            baseObjects=whole["base"],convertedObjects=whole["converted"],rate=whole["pct"],
+                            onlyConversion=whole["only_conversion"],excluded=whole["excluded"],**period_labels)
             groups_rows=[]
             for idx in range(start,end+1):
                 month=date(idx//12,idx%12+1,1)
@@ -273,4 +290,4 @@ def object_conversion(data,grouped,*,monthly=False):
         else:
             groups_rows=[]
     return dict(base,rows=rows,groupRows=groups_rows,status="ok",baseObjects=whole["base"],convertedObjects=whole["converted"],
-                rate=whole["pct"],onlyConversion=whole["only_conversion"],excluded=whole["excluded"])
+                rate=whole["pct"],onlyConversion=whole["only_conversion"],excluded=whole["excluded"], **period_labels)

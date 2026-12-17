@@ -436,7 +436,7 @@ def test_bound_sentence_uses_exact_fragments_and_keeps_other_values_static():
     assert last["metric"] == "history_order_conversion"
     assert (
         last["text"]
-        == "本期有效订单共 {baseObjects} 单，涉及投诉 {convertedObjects} 单，投诉率 {rate:pct}；门店 001、试行 30 天，另记 231〔历史值，未绑定〕。"
+        == "{monthLabelSpaced}有效订单共 {baseObjects} 单，涉及投诉 {convertedObjects} 单，投诉率 {rate:pct}；门店 001、试行 30 天，另记 231〔历史值，未绑定〕。"
     )
     fixed = HandoffRequest(**config, bindings={fs[4].id: "valid"})
     with pytest.raises(ValueError, match="片段未确认"):
@@ -473,7 +473,8 @@ def test_formal_handoff_view_plan_uses_registered_metrics():
     )
     ranking = next(item for item in by_days["metrics"] if item["id"] == "history_store_ranking")
     assert ranking["sort"][0] == {"key": "days_max", "order": "desc"}
-    assert parts["metrics"]["metrics"][-1]["conversion_month_field"] == "order_date"
+    assert parts["metrics"]["metrics"][0]["conversion_month_field"] == "order_date"
     blocks = parts["render"]["content_templates"]["sections"]["live_trend"]["blocks"]
     assert blocks[0]["rows"] == "groupRows"
     assert blocks[0]["chart_type"] == "line"
+    assert blocks[0]["metric"] == parts["metrics"]["metrics"][0]["id"]
