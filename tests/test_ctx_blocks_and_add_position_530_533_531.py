@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "web" / "src" / "App.tsx"
 STRUCT = ROOT / "web" / "src" / "useEditorStructure.tsx"
 API = ROOT / "web" / "src" / "api.ts"
-SIDE = ROOT / "tools" / "pi-sidecar" / "server.mjs"
+SIDE = ROOT / "tools" / "pi-sidecar" / "turn-context.mjs"
 
 
 def _read(p: Path) -> str:
@@ -28,7 +28,7 @@ def test_draft_context_carries_per_block_summaries():
 
 
 def test_sidecar_renders_each_block():
-    src = _read(SIDE)
+    src = _read(SIDE.with_name("query-tools.mjs"))
     assert "第${b.no ?? \"?\"}块" in src
     assert '共 ${section.blockCount} 块' in src
     assert 'b.type, b.metric, title' in src
@@ -52,7 +52,7 @@ def test_addblock_position_end_to_end():
     app = _read(APP)
     api = _read(API)
     st = _read(STRUCT)
-    side = _read(SIDE)
+    side = _read(SIDE.with_name("block-tools.mjs"))
     assert "position?: number" in api, "DraftOp addBlock 要带 position"
     assert "position: op.position != null ? Number(op.position) : undefined" in app
     assert "opts?: { type?: string; title?: string; summary?: string; position?: number }" in st

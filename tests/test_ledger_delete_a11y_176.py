@@ -4,7 +4,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 LEDGERS = ROOT / "web" / "src" / "components" / "Ledgers.tsx"
-CSS = ROOT / "web" / "src" / "index.css"
+CSS = ROOT / "web" / "src" / "components" / "Ledgers.css"
 
 
 def _read(p: Path) -> str:

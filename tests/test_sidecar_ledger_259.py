@@ -8,7 +8,7 @@ import pytest
 from tests.sidecar_policy import active_tools
 
 ROOT = Path(__file__).resolve().parents[1]
-SERVER = ROOT / "tools" / "pi-sidecar" / "server.mjs"
+SERVER = ROOT / "tools" / "pi-sidecar" / "ledger-tools.mjs"
 
 
 def _source() -> str:

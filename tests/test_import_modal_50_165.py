@@ -5,7 +5,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MODAL = ROOT / "web" / "src" / "components" / "ImportDataModal.tsx"
-CSS = ROOT / "web" / "src" / "index.css"
+CSS = ROOT / "web" / "src" / "components" / "ImportDataModal.css"
 LOGIC = ROOT / "web" / "src" / "importMapping.ts"
 
 
@@ -80,4 +80,4 @@ def test_css_defines_new_classes() -> None:
         ".import-method", ".import-method-option", ".import-replace-risk",
         ".import-map-group", ".import-map-auto", ".import-map-badge.recommend",
     ):
-        assert cls in css, f"{cls} 必须在 index.css 里有样式"
+        assert cls in css, f"{cls} 必须在台账组件里有样式"

@@ -110,7 +110,7 @@ def test_chat_timeout_follows_settings(client, monkeypatch):
 def test_chat_forwards_model_fallback_fields():
     from pathlib import Path
 
-    src = (Path(__file__).resolve().parents[1] / "src" / "terminator" / "api" / "app.py").read_text(
+    src = (Path(__file__).resolve().parents[1] / "src" / "terminator" / "api" / "chat_routes.py").read_text(
         encoding="utf-8"
     )
     assert "model_fallback" in src, "转发层必须把 model_fallback 带出去"
@@ -169,7 +169,7 @@ def test_chat_forwards_thinking_level(client, monkeypatch):
 def test_chat_forwards_thinking_level_to_response():
     from pathlib import Path
 
-    src = (Path(__file__).resolve().parents[1] / "src" / "terminator" / "api" / "app.py").read_text(
+    src = (Path(__file__).resolve().parents[1] / "src" / "terminator" / "api" / "chat_routes.py").read_text(
         encoding="utf-8"
     )
     chat_seg = src[src.index("def chat_completion"):src.index("def chat_stream")]

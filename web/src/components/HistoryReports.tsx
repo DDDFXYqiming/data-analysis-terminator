@@ -1,3 +1,4 @@
+import "./HistoryReports.css";
 import WorkbookArtifact from "./WorkbookArtifact";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, Button, Empty, Select, Spin, Tag, message } from "antd";

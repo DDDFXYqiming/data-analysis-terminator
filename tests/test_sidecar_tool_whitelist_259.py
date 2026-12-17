@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.sidecar_policy import active_tools
+from tests.sidecar_policy import active_tools, tool_sources
 
 ROOT = Path(__file__).resolve().parents[1]
 SERVER = ROOT / "tools" / "pi-sidecar" / "server.mjs"
@@ -14,24 +14,25 @@ SERVER = ROOT / "tools" / "pi-sidecar" / "server.mjs"
 def _source() -> str:
     if not SERVER.exists():
         pytest.skip("sidecar 不在这个检出里")
-    return SERVER.read_text(encoding="utf-8")
+    return tool_sources()
 
 
 def _registered_names(src: str) -> set[str]:
     return set(re.findall(r'pi\.registerTool\(\{\s*\n\s*name:\s*"([a-z_]+)"', src))
 
 
-def _allowed_names(src: str) -> set[str]:
+def _allowed_names() -> set[str]:
+    src = SERVER.with_name("sessions.mjs").read_text(encoding="utf-8")
     assert re.search(r'const allowedTools\s*=\s*registeredTools\s*;', src)
     assert re.search(r'createAgentSession\(\{[^}]*tools:\s*allowedTools', src)
-    assert "setActiveToolsByName(tools)" in src
+    assert "setActiveToolsByName(tools)" in SERVER.read_text(encoding="utf-8")
     return set(active_tools()["registered"])
 
 
 def test_every_registered_tool_is_whitelisted():
     src = _source()
     registered = _registered_names(src)
-    allowed = _allowed_names(src)
+    allowed = _allowed_names()
     missing = registered - allowed
     assert not missing, (
         f"这些工具注册了但不在白名单里，模型会看不到：{sorted(missing)}。"
@@ -41,7 +42,7 @@ def test_every_registered_tool_is_whitelisted():
 
 def test_whitelist_has_no_ghost_entries():
     src = _source()
-    ghosts = _allowed_names(src) - _registered_names(src)
+    ghosts = _allowed_names() - _registered_names(src)
     assert not ghosts, f"白名单里有不存在的工具：{sorted(ghosts)}"
 
 
@@ -49,7 +50,7 @@ def test_second_batch_tools_are_present():
     src = _source()
     for name in ("move_section", "move_block", "duplicate_block"):
         assert name in _registered_names(src), f"{name} 没有被注册"
-        assert name in _allowed_names(src), f"{name} 不在白名单里"
+        assert name in _allowed_names(), f"{name} 不在白名单里"
         assert name in active_tools()["edit"] and name not in active_tools()["read"]
 
 

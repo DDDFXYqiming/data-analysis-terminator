@@ -135,6 +135,6 @@ def test_endpoint_forwards_field_types():
 
 
 def test_sidecar_schema_exposes_field_types():
-    src = (ROOT / "tools" / "pi-sidecar" / "server.mjs").read_text(encoding="utf-8")
+    src = (ROOT / "tools" / "pi-sidecar" / "plan-tools.mjs").read_text(encoding="utf-8")
     assert "fieldTypes:" in src
     assert "fieldTypes: params.fieldTypes" in src

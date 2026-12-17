@@ -11,7 +11,7 @@ SERVER = ROOT / "tools" / "pi-sidecar" / "server.mjs"
 def _src() -> str:
     if not SERVER.exists():
         pytest.skip("sidecar 不在这个检出里")
-    return SERVER.read_text(encoding="utf-8")
+    return SERVER.with_name("sessions.mjs").read_text(encoding="utf-8") + SERVER.read_text(encoding="utf-8")
 
 
 def test_discard_awaits_abort():

@@ -58,7 +58,7 @@ def editor(tmp_path, monkeypatch):
     monkeypatch.setattr(modules, "run_metric_preview", preview)
     monkeypatch.setattr(httpx, "post", post)
     monkeypatch.setattr(httpx.AsyncClient, "send", send)
-    with TestClient(api.app) as client:
+    with TestClient(api.create_app()) as client:
         yield client, seen, live
 
 

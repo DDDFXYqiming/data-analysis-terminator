@@ -1,0 +1,158 @@
+.pending-changes {
+  margin: 0 0 14px;
+  padding: 12px 14px;
+  border: 1px solid #fde68a;
+  border-radius: 6px;
+  background: #fffbeb;
+}
+
+.pending-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.pending-head b {
+  font-size: 13px;
+  color: #92400e;
+}
+
+.pending-count {
+  font-size: 12px;
+  font-weight: 500;
+  color: #b45309;
+}
+
+.pending-hint {
+  font-size: 11.5px;
+  color: var(--ink-tertiary);
+}
+
+.pending-group + .pending-group {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed #fde68a;
+}
+
+.pending-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.pending-turn {
+  font-size: 12px;
+  font-weight: 500;
+  color: #92400e;
+}
+
+.pending-group-count {
+  font-size: 11.5px;
+  color: var(--ink-tertiary);
+}
+
+.pending-group-actions {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.pending-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pending-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 7px 0;
+}
+
+.pending-item + .pending-item {
+  border-top: 1px solid rgb(253 230 138 / 60%);
+}
+
+.pending-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.pending-summary {
+  font-size: 12.5px;
+  color: var(--ink-primary);
+  line-height: 1.5;
+}
+
+.pending-badge {
+  display: inline-block;
+  flex: none;
+  min-width: 15px;
+  margin-right: 5px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+  border-radius: 3px;
+  padding: 0 3px;
+  vertical-align: 1px;
+}
+
+.pending-badge.add {
+  color: #15803d;
+  background: #dcfce7;
+}
+
+.pending-badge.mod {
+  color: #b45309;
+  background: #fef3c7;
+}
+
+.pending-badge.del {
+  color: #b91c1c;
+  background: #fee2e2;
+}
+
+.pending-item.is-del .pending-summary {
+  color: var(--ink-secondary);
+}
+
+.pending-item.is-del .pending-after {
+  color: #b91c1c;
+}
+
+.pending-diff {
+  margin-top: 3px;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11.5px;
+  flex-wrap: wrap;
+}
+
+.pending-before {
+  color: var(--ink-tertiary);
+  text-decoration: line-through;
+  text-decoration-color: rgb(134 138 151 / 50%);
+}
+
+.pending-arrow {
+  color: var(--ink-tertiary);
+}
+
+.pending-after {
+  color: #b45309;
+  font-weight: 500;
+}
+
+.pending-actions {
+  flex: none;
+  display: flex;
+  gap: 6px;
+}

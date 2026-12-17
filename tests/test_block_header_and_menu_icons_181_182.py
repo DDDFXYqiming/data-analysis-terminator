@@ -55,7 +55,7 @@ def test_outline_chapter_section_menu_icons() -> None:
 
 
 def test_block_toolbar_retains_named_action_icons() -> None:
-    app = _read(APP)
+    app = _read(APP.parent / "components" / "CanvasBlocks.tsx")
     block_tools = app.split('className="block-tools"', 1)[1].split("</span>", 1)[0]
     actions, dropdown = block_tools.split("<Dropdown", 1)
     for name, icon in (("上移", "ArrowUpOutlined"), ("下移", "ArrowDownOutlined"),

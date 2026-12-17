@@ -1,6 +1,7 @@
 import { exampleFor } from "../catalogExamples";
 import { MiniExample, ModuleExample } from "./ModuleExample";
 import "./ModuleExample.css";
+import "./Catalog.css";
 import { requiredMetrics } from "../findings";
 import { shareSurface } from "../switchTemplateMode";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
