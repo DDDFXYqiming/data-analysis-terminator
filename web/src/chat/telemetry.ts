@@ -1,6 +1,7 @@
 export type ChatTrace = {
   requestId: string;
   turnId: string;
+  savedLayout?: { conversationId: string; sectionId: string };
 };
 
 export type TraceEventName =

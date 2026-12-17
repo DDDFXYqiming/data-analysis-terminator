@@ -745,7 +745,7 @@ export function useEditorStructure(
     const duplicate = resuming && duplicateAddition(view, title, chapterId);
     if (duplicate) return duplicate;
     const chapterTitle = view.chapter(chapterId)?.title || chapterId;
-    const id = proposalId(view, "section");
+    const id = proposalContext.current.trace?.savedLayout?.sectionId ?? proposalId(view, "section");
     propose({
       kind: "addSection",
       targetId: `${chapterId}:${id}`,
@@ -1409,9 +1409,18 @@ export function useEditorStructure(
       const destructive = !!removals && (removals.chapters.length || Object.values(removals.sections).some(ids => ids.length));
       if (review || destructive || draftOps.receipts.some(r => r.source === "ai" && r.status === "已应用")) {
         let operationId = "";
+        const additions = draftOps.receipts.filter(r => r.source === "ai" && r.status === "已应用"
+          && r.kind === "addSection" && r.stepId && r.trace?.savedLayout);
+        const conversationId = additions[additions.length - 1]?.trace?.savedLayout?.conversationId;
+        const savedLayout = conversationId ? {
+          conversationId,
+          changes: additions.filter(r => r.trace?.savedLayout?.conversationId === conversationId)
+            .slice(-12).map(r => ({ turnId: r.trace!.turnId, stepId: r.stepId! })),
+        } : undefined;
         const saved = await confirmAction({
           kind: "body", profile, revision: full.revision,
           parts: changes as Record<string, Record<string, unknown>>,
+          ...(savedLayout ? { savedLayout } : {}),
         }, () => isCurrent() && sameDraft(submitted, snapshot()), undefined, id => { operationId = id; });
         if (!saved) return false;
         savedWith = { operationId };

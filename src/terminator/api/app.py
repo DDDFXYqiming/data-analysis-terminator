@@ -17,6 +17,7 @@ import logging
 import os
 import re
 import shutil
+import sqlite3
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -30,8 +31,9 @@ from terminator.api.table_details import DetailRequest, TableDetails
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
+import yaml
 
-from terminator import __version__
+from terminator import __version__, chat_saved_layout
 from terminator.analysis.metrics._registry import UNIVERSAL_PARAMS, metric_module
 from terminator.api.editor_recovery import recovery_router
 from terminator.api.archive_selection import archive_selection_router
@@ -2166,7 +2168,17 @@ def create_app() -> FastAPI:
 
         return {"profile": name, "limit": limit, "sheets": sheets_out}
 
-    app.include_router(chat_router(PROFILES_DIR))
+    def read_saved_chat_layout(name: str, conversation: str) -> list[dict]:
+        try:
+            rows = receipts.saved_layout(name, conversation)
+            if not rows:
+                return []
+            target = operations.target_for(PROFILES_DIR, name)
+            return chat_saved_layout.current_records(rows, read_profile(str(target))["report"])
+        except (OSError, ValueError, sqlite3.Error, HTTPException, ProfileError, yaml.YAMLError):
+            return []
+
+    app.include_router(chat_router(PROFILES_DIR, read_saved_chat_layout))
 
     details = TableDetails(_operation_version)
 
@@ -2991,7 +3003,21 @@ def create_app() -> FastAPI:
             return {"field": spec.value.strip() if spec.change == "rename" else spec.field,
                     "renamedRefs": result.get("renamedRefs", 0)}
         if isinstance(spec, operations.SaveBody):
-            return {"written": put_profile(spec.profile, spec.parts)["written"]}
+            target = operations.target_for(PROFILES_DIR, spec.profile)
+            submitted = spec.parts.get("report")
+            anchor = spec.savedLayout if submitted is not None else None
+            before = read_profile(str(target))["report"] if anchor else None
+            saved = put_profile(spec.profile, {**spec.parts, "expectedRevision": spec.revision})
+            result = {"written": saved["written"]}
+            if anchor and before is not None and submitted is not None:
+                try:
+                    after = read_profile(str(target))["report"]
+                    confirmed = chat_saved_layout.verified_write(spec.profile, anchor, before, submitted, after)
+                    if confirmed:
+                        result[chat_saved_layout.RESULT_KEY] = confirmed
+                except (OSError, ValueError, ProfileError, yaml.YAMLError):
+                    logger.warning("verified chat layout receipt unavailable operation=%s", op)
+            return result
         if isinstance(spec, operations.SaveLedgers):
             report = put_ledgers(spec.profile, {"ledgers": spec.ledgers, "replace": True})
             return {"count": report["count"]}

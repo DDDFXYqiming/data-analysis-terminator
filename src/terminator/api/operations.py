@@ -15,6 +15,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
+from terminator import chat_saved_layout
 from terminator.api.import_archive import ArchiveStore
 from terminator.api.formal_profile_changes import field_change, title_change
 from terminator.config.profile import read_profile
@@ -52,9 +53,22 @@ class ImportRows(RequestBase):
         return self.profile, self.revision, self.filename, self.sha256
 
 
+class SavedLayoutRef(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    turnId: str = Field(pattern=r"^[a-f0-9]{32}$")
+    stepId: str = Field(pattern=r"^[A-Za-z0-9_.:-]{1,120}$")
+
+
+class SavedLayoutAnchor(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    conversationId: str = Field(pattern=r"^[A-Za-z0-9._-]{1,120}$")
+    changes: list[SavedLayoutRef] = Field(min_length=1, max_length=chat_saved_layout.LIMIT)
+
+
 class SaveBody(RequestBase):
     kind: Literal["body"]
     parts: dict[Literal["report", "render"], dict[str, Any]] = Field(min_length=1)
+    savedLayout: SavedLayoutAnchor | None = None
 
 
 class SaveLedgers(RequestBase):
@@ -77,6 +91,13 @@ class EditProfileField(RequestBase):
 Spec = Annotated[Generate | ImportRows | SaveBody | SaveLedgers | RenameProfile | EditProfileField,
                  Field(discriminator="kind")]
 adapter = TypeAdapter(Spec)
+
+
+def _spec_digest(spec: Spec) -> str:
+    body = spec.model_dump()
+    if isinstance(spec, SaveBody) and spec.savedLayout is None:
+        body.pop("savedLayout")
+    return digest(body)
 
 
 class Rejection(BaseModel):
@@ -208,7 +229,7 @@ class Operations:
             with closing(self.connect()) as db, db:
                 db.execute("INSERT INTO actions VALUES(?,?,?,?,?,?,?,'review',?,?,NULL)",
                            (op, spec.requestId, spec.kind, spec.profile, spec.revision,
-                            digest(spec.model_dump()), digest(proof), expires, OWNER))
+                            _spec_digest(spec), digest(proof), expires, OWNER))
         except sqlite3.IntegrityError as exc:
             raise HTTPException(409, "此请求已登记，请先核对原操作状态") from exc
         log.info("operation=%s request=%s action=%s revision=%.12s state=review", op, spec.requestId, spec.kind, spec.revision)
@@ -221,6 +242,22 @@ class Operations:
             raise HTTPException(404, "未找到操作记录，请核对方案与历史记录，切勿重复提交")
         return record
 
+    def saved_layout(self, profile: str, conversation: str) -> list[dict]:
+        if not self.path.exists():
+            return []
+        with closing(self.connect()) as db:
+            rows = db.execute("""
+                SELECT result FROM actions WHERE kind='body' AND status='done' AND profile=?
+                 AND json_extract(result, '$._chatSavedLayout.conversationId')=?
+                ORDER BY rowid DESC LIMIT ?
+            """, (profile, conversation, chat_saved_layout.LIMIT)).fetchall()
+        return [item for row in rows
+                for item in json.loads(row["result"])[chat_saved_layout.RESULT_KEY]["records"]]
+
+    @staticmethod
+    def _public_result(result: dict | None) -> dict | None:
+        return {k: v for k, v in result.items() if k != chat_saved_layout.RESULT_KEY} if result is not None else None
+
     def read(self, op: str) -> dict:
         row = self.row(op)
         if row["status"] == "review" and row["expires"] <= time.time():
@@ -231,7 +268,7 @@ class Operations:
             status = "unknown"
         return {"id": op, "requestId": row["request_id"], "profile": row["profile"],
                 "kind": row["kind"], "revision": row["revision"], "status": status,
-                "expiresAt": row["expires"], "result": json.loads(row["result"]) if row["result"] else None}
+                "expiresAt": row["expires"], "result": self._public_result(json.loads(row["result"])) if row["result"] else None}
 
     def change(self, op: str, status: str, result: dict | None = None, previous: str = "review") -> bool:
         with closing(self.connect()) as db, db:
@@ -261,7 +298,7 @@ class Operations:
         row = self.checked(op, proof)
         try:
             spec = adapter.validate_json(request)
-            same = hmac.compare_digest(row["params"], digest(spec.model_dump()))
+            same = hmac.compare_digest(row["params"], _spec_digest(spec))
             staged = isinstance(spec, ImportRows) and spec.archiveToken is not None
             if not same or (isinstance(spec, ImportRows) and not staged) != (file is not None):
                 raise HTTPException(409, "操作参数已变化，原确认失效，请重新审阅")
@@ -288,7 +325,7 @@ class Operations:
             raise
         if not job:
             self.change(op, "done", {k: v for k, v in result.items() if k not in ("conversionIssues", "archive")}, "running")
-            return {**self.read(op), "result": result}
+            return {**self.read(op), "result": self._public_result(result)}
         return self.read(op)
 
     def router(self, prepare, execute):
