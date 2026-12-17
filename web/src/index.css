@@ -134,13 +134,15 @@ textarea,
   z-index: 20;
 }
 
-.report-status {
+.report-status, .operation-recovery {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
   padding: 4px 20px;
+  text-align: right;
+  overflow-wrap: anywhere;
   color: var(--ink-secondary);
   background: var(--surface-sunken);
   font-size: 13px;
@@ -954,6 +956,10 @@ textarea,
   width: 24px;
   min-width: 24px;
   padding-inline: 0;
+}
+
+@media (hover: none) {
+  .block-tools { opacity: 1; pointer-events: auto; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -5988,25 +5994,17 @@ textarea,
 .operation-impact small {
   color: var(--ink-muted, #667085);
 }
-.operation-recovery, .operation-proposal {
+.operation-proposal {
   padding: 9px 12px;
   background: var(--bg-soft, #f2f5fc);
   color: var(--ink, #202b44);
   font-size: 13px;
   line-height: 1.6;
-}
-.operation-proposal {
   border-radius: 9px;
   margin-bottom: 8px;
 }
 .operation-proposal button {
   margin: 6px 7px 0 0;
-}
-.operation-recovery {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
 }
 
 .chat-queue {
