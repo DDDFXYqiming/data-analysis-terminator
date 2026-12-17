@@ -261,12 +261,17 @@ def _report_timing_scope(target: Path, start: str | None = None, end: str | None
                         start, end, runtime)
 
 
-def _preview_version(target: Path, data: dict[str, Any]) -> str:
-    revision = _operation_version(target)
-    if local(data):
-        return revision
-    index = data.get("es_index") or runtime_settings.get_settings().es_index
-    return operations.digest([revision, preview_cache.es_revision(index)])
+def _preview_versions(target: Path, data: dict[str, Any]) -> tuple[str, str]:
+    snapshot = _profile_config_snapshot(str(target))
+    settings = runtime_settings.get_settings()
+    runtime = settings.model_dump(mode="json")
+    source = None if local(data) else preview_cache.es_revision(data.get("es_index") or settings.es_index)
+    requirements = load_metric_requirements(str(target))
+    revision = operations.digest([target.name, snapshot, runtime])
+    # Match the actual inputs to analyze(); output formatting is not an analysis input.
+    inputs = [snapshot.get(part) for part in ("data", "metrics", "dataset", "auxiliary")]
+    analysis = operations.digest([target.name, inputs, runtime, source, requirements.ids, requirements.by_chapter])
+    return (revision if source is None else operations.digest([revision, source])), analysis
 
 
 def _job_staleness(job: dict[str, Any]) -> tuple[bool, str | None]:
@@ -967,6 +972,7 @@ class ReportPreviewResponse(BaseModel):
     mock_reason: str | None = None
     dataset: responses.DatasetState | None = None
     sourceRevision: str | None = None
+    previewReused: bool = False
     title: str = ""
     outputs: dict[str, Any] = Field(default_factory=dict)
     theme: ThemeSpec | None = None
@@ -1736,6 +1742,8 @@ def create_app() -> FastAPI:
                     Path(tmp), recreate_index=recreate, profile_path=str(target), overrides=overrides,
                     **({"expected_version": expected} if is_local else {}),
                 )
+                if not is_local and result.get("success"):
+                    preview_cache.mark_es_import(result["index"])
                 clear_profile_caches()
             except (ValueError, ProfileError) as exc:
                 raise HTTPException(400, f"导入失败：{exc}") from exc
@@ -1747,8 +1755,6 @@ def create_app() -> FastAPI:
 
         recognized: list[str] = []
         if result["success"]:
-            if not is_local:
-                preview_cache.mark_es_import(result["index"])
             try:
                 recognized = _backfill_field_pool(target, archive.headers, mapping or {}, archive.samples)
             except Exception:
@@ -2245,7 +2251,8 @@ def create_app() -> FastAPI:
         # 必须清掉全部 profile 缓存 —— 只清 load_profile 的话，
         # load_report_spec 仍会返回改写前的章节，页面存完再看还是旧的（已复现）。
         try:
-            clear_profile_caches()
+            keep_results = all(Path(filename).stem in {"report", "render"} for filename in written)
+            clear_profile_caches(keep_preview_results=keep_results)
             reloaded = load_profile(str(target))
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(500, f"写回后无法重新加载: {exc}") from exc
@@ -2681,26 +2688,27 @@ def create_app() -> FastAPI:
         mock: bool = False,
         refresh: bool = False,
         structure: bool = False,
+        reuse: bool = False,
     ) -> dict[str, Any]:
         """返回报告结构和预览块。
 
         structure=true 只读配置，不执行指标。可提供版式示意的块带 sample=true，
         其余未计算的块 data 为空。mock=true 优先，整份响应使用示例数据。
-        默认模式返回指标结果或带 mock 标记的回退数据。
+        默认模式返回指标结果或带 mock 标记的回退数据。reuse=true 只允许复用
+        验证过且仍匹配分析输入的真实数据，绝不启动计算。
         """
         request_mock_flag = mock
         structure_only = structure and not mock
         target = PROFILES_DIR / profile
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {profile}")
-        fingerprint = preview_cache.config_fingerprint(target)
         try:
             cfg = load_profile(str(target))
         except ProfileError as exc:
             raise HTTPException(400, str(exc)) from exc
 
         strict = requires_real(cfg)
-        source_revision = _preview_version(target, cfg["data"]) if strict else None
+        source_revision, analysis_revision = _preview_versions(target, cfg["data"])
         is_local = local(cfg["data"])
         info = source_info(target, cfg["data"]) if is_local else None
         snap = None
@@ -2712,23 +2720,25 @@ def create_app() -> FastAPI:
                     raise HTTPException(400, str(exc)) from exc
                 if info["version"] != snap.version:
                     raise HTTPException(409, "本地数据正在更新，请重新取数")
-        if strict:
-            fingerprint = operations.digest([fingerprint, source_revision])
         spec = load_report_spec(str(target))
         render = cfg.get("render") or {}
         templates = render.get("content_templates") or {}
         section_cfg = templates.get("sections") or {}
 
         def cached_result():
-            return preview_cache.get_cached(target, fingerprint=fingerprint)
+            return preview_cache.get_cached(target, fingerprint=analysis_revision)
 
         def reuse_cached(results: dict[str, Any], fallback: bool):
             reason = "上次真实分析失败，这份是缓存下来的示例数据（一分钟内有效）" if fallback else None
             return results, fallback, reason
 
+        preview_reused = False
         if structure_only:
-            # Layout and explicit examples never claim the analysis slot.
-            metric_results = {} if strict else mock_data.profile_metrics(cfg, profile_name=profile)
+            # A saved layout may reuse a matching successful result, but cannot start a query.
+            cached, fallback = cached_result() if reuse else (None, False)
+            preview_reused = cached is not None and not fallback
+            metric_results = cached if preview_reused else (
+                {} if strict else mock_data.profile_metrics(cfg, profile_name=profile))
             is_mock, mock_reason = False, None
         elif request_mock_flag:
             metric_results = mock_data.profile_metrics(cfg, profile_name=profile)
@@ -2754,13 +2764,12 @@ def create_app() -> FastAPI:
                             raise HTTPException(503, "Elasticsearch 无法连接，未执行真实分析")
                         metric_results = mock_data.profile_metrics(cfg, profile_name=profile)
                         is_mock, mock_reason = True, "Elasticsearch 连不上，无法取真实数据"
-                        preview_cache.put(target, metric_results, fallback=True, fingerprint=fingerprint)
+                        preview_cache.put(target, metric_results, fallback=True, fingerprint=analysis_revision)
                     else:
                         try:
                             # Keep preview distinct from a formal run: no model analysis.
                             metric_results = modules.analyze_profile(str(target), skip_llm=True, **({"snapshot": snap} if snap else {}))
                             is_mock, mock_reason = False, None
-                            preview_cache.put(target, metric_results, fingerprint=fingerprint)
                         except Exception as exc:  # noqa: BLE001
                             if strict:
                                 raise HTTPException(400, f"真实分析失败：{_describe_failure(exc)}") from exc
@@ -2770,7 +2779,11 @@ def create_app() -> FastAPI:
                                 "reports/preview profile=%s 真实分析失败，已降级为 mock：%s",
                                 profile, mock_reason,
                             )
-                            preview_cache.put(target, metric_results, fallback=True, fingerprint=fingerprint)
+                            preview_cache.put(target, metric_results, fallback=True, fingerprint=analysis_revision)
+                        else:
+                            if (source_revision, analysis_revision) != _preview_versions(target, cfg["data"]):
+                                raise HTTPException(409, "数据或配置已更新，请重新取数")
+                            preview_cache.put(target, metric_results, fingerprint=analysis_revision)
 
         def build_block_entry(block: dict[str, Any]) -> dict[str, Any]:
             btype = str(block.get("type", "table"))
@@ -2792,16 +2805,16 @@ def create_app() -> FastAPI:
             data = metric_results.get(metric_id) if metric_id else None
             if is_mock and data is None and metric_id:
                 data = mock_data.metric_by_id(metric_id,profile_name=profile)
-            if structure_only and data is None and metric_id and not strict:
+            if structure_only and not preview_reused and data is None and metric_id and not strict:
                 data = mock_data.metric_by_id(metric_id,profile_name=profile)
-            is_sample = structure_only and data is not None
+            is_sample = structure_only and not preview_reused and data is not None
             entry = {
                 "type": btype,
                 "metric": metric_id,
                 "config": {k: v for k, v in block.items() if k not in ("metric",)},
                 "data": data,
             }
-            if btype == "table" and is_local and not is_mock and not structure_only and isinstance(data, dict):
+            if btype == "table" and is_local and not is_mock and (not structure_only or preview_reused) and isinstance(data, dict):
                 option = details.describe(target, cfg, block, data, source_revision)
                 if option:
                     entry["data"] = {**data, "_tableDetail": option}
@@ -2837,13 +2850,14 @@ def create_app() -> FastAPI:
                 }
             )
 
-        if strict and source_revision != _preview_version(target, cfg["data"]):
+        if (source_revision, analysis_revision) != _preview_versions(target, cfg["data"]):
             raise HTTPException(409, "数据或配置已更新，请重新取数")
         return {
             "profile": profile,
             "mock": is_mock,
             "dataset": info,
             "sourceRevision": source_revision,
+            "previewReused": preview_reused,
             # 为什么是 mock —— 前端拿它显示提示，用户不必靠运气判断数据真假。
             # 真实分析成功时这里是 None，前端就没有任何理由弹提示。
             "mock_reason": None if not is_mock else mock_reason,

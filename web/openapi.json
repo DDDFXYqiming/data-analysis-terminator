@@ -3287,7 +3287,7 @@
     "/api/reports/preview": {
       "get": {
         "summary": "Report Preview",
-        "description": "返回报告结构和预览块。\n\nstructure=true 只读配置，不执行指标。可提供版式示意的块带 sample=true，\n其余未计算的块 data 为空。mock=true 优先，整份响应使用示例数据。\n默认模式返回指标结果或带 mock 标记的回退数据。",
+        "description": "返回报告结构和预览块。\n\nstructure=true 只读配置，不执行指标。可提供版式示意的块带 sample=true，\n其余未计算的块 data 为空。mock=true 优先，整份响应使用示例数据。\n默认模式返回指标结果或带 mock 标记的回退数据。reuse=true 只允许复用\n验证过且仍匹配分析输入的真实数据，绝不启动计算。",
         "operationId": "report_preview_api_reports_preview_get",
         "parameters": [
           {
@@ -3328,6 +3328,16 @@
               "type": "boolean",
               "default": false,
               "title": "Structure"
+            }
+          },
+          {
+            "name": "reuse",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Reuse"
             }
           }
         ],
@@ -9121,6 +9131,11 @@
               }
             ],
             "title": "Sourcerevision"
+          },
+          "previewReused": {
+            "type": "boolean",
+            "title": "Previewreused",
+            "default": false
           },
           "title": {
             "type": "string",

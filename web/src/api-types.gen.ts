@@ -3722,6 +3722,11 @@ export interface components {
             /** Sourcerevision */
             sourceRevision?: string | null;
             /**
+             * Previewreused
+             * @default false
+             */
+            previewReused: boolean;
+            /**
              * Title
              * @default
              */
@@ -6525,6 +6530,7 @@ export interface operations {
                 mock?: boolean;
                 refresh?: boolean;
                 structure?: boolean;
+                    reuse?: boolean;
             };
             header?: never;
             path?: never;

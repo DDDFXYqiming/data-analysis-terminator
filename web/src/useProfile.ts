@@ -317,9 +317,14 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
     setPreviewMode(mockPreview ? "mock" : "structure");
     setPreviewError(null);
     setRefreshFeedback("idle");
-    const fresh = await fetchPreview(profile, false, true, mockPreview);
+    const fresh = await fetchPreview(profile, false, true, mockPreview, Boolean(previous && !previous.stale));
     if (profile !== currentProfile.current || requestId !== previewRequest.current) return null;
     keepBlockIds(state.preview, fresh);
+    if (previous && !previous.stale && fresh.previewReused && !mockPreview) {
+      storeRealPreview(realPreviews, profile, { ...previous, data: fresh });
+      setPreviewStale(false);
+      setPreviewMode("real");
+    }
     dispatch({ type: "loadError", message: null });
     dispatch({ type: "preview", value: fresh });
     return fresh;
