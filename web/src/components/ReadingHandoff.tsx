@@ -78,13 +78,13 @@ export default function ReadingHandoff({draft,close,open}:{draft:Draft;close:()=
         <p>未确认 {review.pending} 项不会进入方案；没有勾选的视图不会自动转换。</p>
         {!!review.fragments?.length&&<section className="reading-advice-list" aria-label="已确认片段的动态指标映射">
           <h4>把已确认的原文片段接入本期指标</h4>
-          <p>只替换所选位置；未绑定的历史值不会被同值覆盖。“本期”不猜日期。</p>
+          <p>只替换所选位置；未绑定的历史值不会被同值覆盖。月份取本期有效明细；日期无法核清时明确标出。</p>
           {review.fragments.map((f,i)=><article key={f.id}>
             <small>{draft.blocks[f.block].position} · 片段 {i+1} · {f.source}</small>
             <p>{f.context}</p>
             <label>原值 {f.original} <Select aria-label={"片段 "+(i+1)+" 的正式绑定"} allowClear
               value={bindings[f.id]} style={{minWidth:164}} placeholder="不绑定"
-              options={f.kind==="period"?[{value:"period",label:"用本期标签（不猜月份）"}]:[...numeric]}
+              options={f.kind==="period"?[{value:"period",label:"用本期实际月份"}]:[...numeric]}
               onChange={value=>setBindings(old=>{
                 const next={...old}; if(value)next[f.id]=value;else delete next[f.id];return next;
               })}/></label>

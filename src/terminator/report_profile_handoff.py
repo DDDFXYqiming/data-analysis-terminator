@@ -21,7 +21,7 @@ def handoff_schema(stores):
 
 
 Binding = Literal["valid", "complaints", "rate", "period"]
-LIVE = {"valid": "{baseObjects}", "complaints": "{convertedObjects}", "rate": "{rate:pct}", "period": "本期"}
+LIVE = {"valid": "{baseObjects}", "complaints": "{convertedObjects}", "rate": "{rate:pct}"}
 LIVE_METRIC = "history_order_conversion"
 
 
@@ -66,13 +66,25 @@ def title_text(value: str) -> str:
     return re.sub(r"[\r\n]", " ", safe).strip()[:120]
 
 
+def period_binding(fragment):
+    raw = fragment.original.strip()
+    if re.fullmatch(r"\d{1,2}\s*月", raw):
+        return "{monthLabelSpaced}" if any(c.isspace() for c in raw) else "{monthLabelShort}"
+    if re.fullmatch(r"20\d{2}年\s*\d{1,2}月", raw):
+        return "{monthLabel}"
+    match = re.fullmatch(r"20\d{2}([-./])\d{1,2}", raw)
+    if match:
+        return {"-": "{monthLabelIso}", "/": "{monthLabelSlash}", ".": "{monthLabelDot}"}[match[1]]
+    return None
+
+
 def eligible_fragments(blocks, confirmed, decisions):
     output = []
     for f in candidates(blocks):
         d = decisions.get(f.id) or {}
         if f.block not in confirmed or blocks[f.block]["level"] or not d.get("confirmed"):
             continue
-        if d.get("kind") in {"metric", "period"}:
+        if d.get("kind") == "metric" or (d.get("kind") == "period" and period_binding(f)):
             output.append(f.model_copy(update={"kind": d["kind"], "source": d.get("source") or f.source}))
     return output
 
@@ -84,7 +96,7 @@ def bound_paragraph(text, selected, all_in_block, known):
         parts.append(literal(text[cursor : f.start]))
         choice = selected.get(f.id)
         if choice:
-            parts.append(LIVE[choice])
+            parts.append(period_binding(f) if choice == "period" else LIVE[choice])
         else:
             parts.append(literal(f.original))
             if (known.get(f.id) or {}).get("kind", f.kind) != "fixed":
@@ -147,6 +159,9 @@ def profile_plan(req, fields, blocks, confirmed, name, fragment_decisions=None, 
         ]
     }
 
+    if req.include_trend or "period" in req.bindings.values():
+        plan["metrics"][0]["conversion_month_field"] = "order_date"
+
     def section(key, title, metric, items):
         plan["chapters"][0]["sections"].append(
             {"id": key, "title": title, "renderer": "table_section", "metrics": [metric]}
@@ -201,10 +216,8 @@ def profile_plan(req, fields, blocks, confirmed, name, fragment_decisions=None, 
             ],
         )
     if req.include_trend:
-        trend_metric = "history_monthly_conversion"
-        plan["metrics"].append(
-            {**plan["metrics"][0], "id": trend_metric, "conversion_month_field": "order_date"}
-        )
+        # Same confirmed numerator/denominator for headline, original prose and trend.
+        trend_metric = metric
         section(
             "live_trend",
             "月度投诉率趋势",

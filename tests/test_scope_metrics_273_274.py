@@ -98,3 +98,14 @@ def test_monthly_conversion_keeps_only_observed_months_and_explicit_gaps():
     assert out["rows"][0]["group"]=="全部"
     assert [(r["group"],r["base"],r["pct"]) for r in out["groupRows"]]==[
         ("2026-06",2,50.0),("2026-07",None,None),("2026-08",1,0.0)]
+
+
+def test_actual_month_labels_follow_observed_data_and_disclose_missing_dates():
+    from datetime import date
+    from terminator.analysis.metrics.standalone.scope_metrics import actual_month_labels
+
+    single=actual_month_labels([date(2026,7,1)],True)
+    assert single["monthLabelSpaced"]=="7 月"
+    assert single["monthLabelIso"]=="2026-07"
+    assert actual_month_labels([date(2026,6,1),date(2026,7,1)],True)["monthLabel"]=="2026年6月至2026年7月"
+    assert actual_month_labels([date(2026,7,1)],False)["monthLabelShort"]=="期间待核对"
