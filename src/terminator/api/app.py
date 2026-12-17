@@ -248,6 +248,18 @@ def _operation_version(target: Path) -> str:
                               live.model_dump(mode="json")])
 
 
+def _report_timing_scope(target: Path, start: str | None = None, end: str | None = None,
+                         snapshot: dict | None = None) -> str:
+    from terminator.report_timing import service_origin, timing_scope
+
+    settings = runtime_settings.get_settings()
+    runtime = (service_origin(settings.es_url), settings.es_index, service_origin(settings.llm_base_url), settings.llm_model,
+               settings.llm_protocol, settings.llm_reasoning_effort, settings.llm_disable_thinking,
+               settings.llm_stream, settings.llm_timeout_seconds)
+    return timing_scope(target.name, snapshot if snapshot is not None else _profile_config_snapshot(str(target)),
+                        start, end, runtime)
+
+
 def _preview_version(target: Path, data: dict[str, Any]) -> str:
     revision = _operation_version(target)
     if local(data):
@@ -3030,16 +3042,17 @@ def create_app() -> FastAPI:
         stats = {}
         if includeStats:
             from statistics import median
+            from terminator.report_timing import measured_durations
 
             with _jobs_lock:
-                completed = sorted(
-                    (j["finishedAt"], j["finishedAt"] - j["startedAt"]) for j in _jobs.values()
-                    if j.get("profile") == name and j.get("status") == "done" and not j.get("mock")
-                    and j.get("finishedAt") and j.get("startedAt") and j["finishedAt"] >= j["startedAt"]
-                )[-5:]
+                live_jobs = [dict(j) for j in _jobs.values() if j.get("profile") == name and j.get("status") == "done"]
+            try:
+                completed = measured_durations(REPO_ROOT / "outputs", name, _report_timing_scope(target), live_jobs)
+            except (OSError, ValueError, RuntimeError):
+                completed = []
             stats = {
                 "matchedRows": matched,
-                "estimatedSeconds": max(1, round(median(t for _, t in completed))) if completed else None,
+                "estimatedSeconds": max(1, round(median(completed))) if completed else None,
                 "timingSamples": len(completed),
             }
 
@@ -3137,6 +3150,7 @@ def create_app() -> FastAPI:
             raise HTTPException(404, "job 不存在")
         stale, stale_reason = _job_staleness(job)
         job.pop("configStamp", None)
+        job.pop("timing", None)
         return {**job, "stale": stale, "staleReason": stale_reason}
 
     @app.get(
@@ -3601,8 +3615,13 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
         logger.info("report job=%s stage=%s %s/%s %s", job_id, stage, done, total, message)
 
     try:
+        started = time.monotonic()
         with _jobs_lock:
             job.update(status="running", startedAt=time.time())
+        try:
+            timing_scope = _report_timing_scope(Path(profile_path), start, end, job.get("configStamp"))
+        except (OSError, ValueError, RuntimeError):
+            timing_scope = None
         progress("profile")
         log("加载 profile")
 
@@ -3703,6 +3722,17 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
                     "rel": rel,
                 }
             )
+        produced_at = time.time()
+        elapsed = time.monotonic() - started
+        timing = None
+        if outputs and not use_mock and timing_scope:
+            from terminator.report_timing import timing_sample
+
+            try:
+                if timing_scope == _report_timing_scope(Path(profile_path), start, end):
+                    timing = timing_sample(timing_scope, produced_at, elapsed)
+            except (OSError, ValueError, RuntimeError):
+                pass
         try:
             from terminator.report_history import archive_month, write_manifest
 
@@ -3711,9 +3741,10 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
                 Path(out),
                 profile=Path(profile_path).name,
                 title=_report_display_title(cfg, Path(profile_path).name),
-                generated_at=job.get("finishedAt") or time.time(),
+                generated_at=produced_at,
                 outputs=produced or {},
                 extra={"job_id": job_id, "engine": engine_of(cfg.get("data", {})), "mock": use_mock,
+                       **({"timing": timing} if timing else {}),
                        **({"report_month": report_month} if report_month else {}),
                        **({"dataset": pinned.info()} if pinned else {})},
             )
@@ -3723,6 +3754,8 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
         with _jobs_lock:
             job["outputs"] = outputs
             job["mock"] = use_mock
+            if timing:
+                job["timing"] = timing
             job.update(progress=100, stage="done", stageLabel=stage_label("done"), message="", updatedAt=time.time())
             job["finishedAt"] = time.time()
             job["status"] = "done"
