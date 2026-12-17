@@ -5,11 +5,11 @@ export function findingItems(block: Block): FindingItem[] {
 }
 
 export function editableFindings(report: ReportPreview) {
-  for (const section of report.chapters.flatMap(ch => ch.sections)) {
+  for (const section of (report.chapters ?? []).flatMap(ch => ch.sections)) {
     if (!section.findings) continue;
     const { metric, items, title, ...other } = section.findings;
     const source = String(metric || "");
-    const cleaned = items.map(item => {
+    const cleaned = (items ?? []).map(item => {
       const row = { ...item };
       if (row.text == null) delete row.text;
       if (row.metric == null) delete row.metric;
@@ -37,4 +37,13 @@ export function requiredMetrics(block: Block): string[] {
     for (const child of block.data.children) ids.push(...requiredMetrics(child));
   }
   return ids;
+}
+
+export function findingSignature(value: unknown) {
+  return JSON.stringify(value ?? null, (_, v) => {
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      return Object.fromEntries(Object.keys(v).sort().filter(key => v[key] != null).map(key => [key, v[key]]));
+    }
+    return v;
+  });
 }

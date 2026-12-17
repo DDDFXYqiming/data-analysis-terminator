@@ -1,4 +1,4 @@
-import { requiredMetrics } from "./findings";
+import { findingSignature, requiredMetrics } from "./findings";
 import { packRow, placeBlock, rowChildrenOf, rowRatios, type Placement } from "./blockRows";
 import { savedBlockShape } from "./blockPersistence";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -1293,7 +1293,7 @@ export function useEditorStructure(
         const clean = (submitted.blocks[sid] ?? []).map(savedBlockShape);
         const existing = templateSections[sid] ?? {};
         const original = flatSections.find(s => s.section.id === sid)?.section.findings;
-        if (existing.findings && !original) throw new Error("小节的核心发现已变化，请重新载入后再编辑");
+        if (findingSignature(existing.findings) !== findingSignature(original)) throw new Error("小节的核心发现已变化，请重新载入后再编辑");
         templateSections[sid] = { ...existing, blocks: clean };
         if (original) delete templateSections[sid].findings;
       }
