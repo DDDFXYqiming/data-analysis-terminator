@@ -31,6 +31,7 @@ from terminator.report_profile_handoff import (
     handoff_schema,
     profile_plan,
     seed_rows,
+    static_heading_markers,
 )
 from terminator.report_reading import read_report
 from terminator.report_reconciliation import (
@@ -1238,11 +1239,14 @@ def review_router(
             )
             try:
                 rows = seed_rows(((r["name"], r["original"]) for r in raw), fields, req, stores)
-                parts = build_profile(
-                    profile_plan(req, fields, blocks, confirmed, name, fragment_decisions, stores,
-                                 source_month=archive["month"] if archive else None,
-                                 judgments=judgments if req.include_judgments else None), name
-                )
+                plan = profile_plan(req, fields, blocks, confirmed, name, fragment_decisions, stores,
+                                    source_month=archive["month"] if archive else None,
+                                    judgments=judgments if req.include_judgments else None)
+                parts = build_profile(plan, name)
+                heading_markers = static_heading_markers(plan["chapters"])
+                if heading_markers:
+                    templates = parts["render"]["content_templates"]
+                    templates.setdefault("chapter_summaries", {}).update(heading_markers)
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from exc
             parts["report"]["outputs"]["docx"] = [{"key": "word", "filename": f"{name}.docx"}]
