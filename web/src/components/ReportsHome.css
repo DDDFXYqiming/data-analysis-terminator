@@ -171,7 +171,3 @@
 }
 .first-report li button[aria-current="step"] > span { color: white; background: var(--primary); }
 .first-report li button[data-done="true"] > span { color: var(--teal); }
-
-.report-archive {margin:28px 0;color:var(--ink-secondary);font-size:13px}
-.report-archive summary {cursor:pointer;padding:10px 0}
-.report-archive .ant-btn {font-size:13px;color:var(--ink-secondary)}

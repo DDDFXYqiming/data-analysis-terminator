@@ -12,43 +12,14 @@ outputs:
     filename: mock_story_harbor.docx
 chapters:
 - id: opening
-  title: 经营要点
   number: 1
+  title: 港区增量
   sections:
-  - id: summary
-    title: 吞吐量突破五万标箱，堆存时间继续缩短
-    renderer: table_section
-    metrics:
-    - harbor_volume
-    - harbor_quality
-    - harbor_cost
-  - id: balance
-    title: 量的变化与服务表现
-    renderer: table_section
-    metrics:
-    - harbor_quality
-    - harbor_cost
+  - {id: summary, title: 新增的 3100 标箱从哪里来, renderer: table_section, metrics: [harbor_bridge, harbor_cost]}
+  - {id: dock, title: 四个作业区的增减账, renderer: table_section, metrics: [harbor_bridge]}
 - id: structure
-  title: 结构与节奏
   number: 2
+  title: 箱子在港多久
   sections:
-  - id: mix
-    title: 北港与东堤贡献了多少
-    renderer: table_section
-    metrics:
-    - harbor_split
-    - harbor_mix
-  - id: rhythm
-    title: 六月哪一段最忙
-    renderer: table_section
-    metrics:
-    - harbor_weeks
-- id: actions
-  title: 计划与行动
-  number: 3
-  sections:
-  - id: targets
-    title: 整体进度与作业区缺口
-    renderer: table_section
-    metrics:
-    - harbor_split
+  - {id: balance, title: 二月之后的周转变化, renderer: table_section, metrics: [harbor_volume, harbor_cost]}
+  - {id: exit, title: 近半数箱子从公路离港, renderer: table_section, metrics: [harbor_mix, harbor_quality]}

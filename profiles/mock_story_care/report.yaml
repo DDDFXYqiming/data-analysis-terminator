@@ -12,43 +12,14 @@ outputs:
     filename: mock_story_care.docx
 chapters:
 - id: opening
-  title: 本期观察
   number: 1
+  title: 餐桌与家门口
   sections:
-  - id: summary
-    title: 供餐突破一万份，剩余率首次低于 5%
-    renderer: table_section
-    metrics:
-    - care_volume
-    - care_quality
-    - care_cost
-  - id: balance
-    title: 量的变化与服务表现
-    renderer: table_section
-    metrics:
-    - care_quality
-    - care_cost
+  - {id: summary, title: 每天 360 份饭，怎样送到需要的人手里, renderer: table_section, metrics: [care_mix, care_quality, care_cost]}
+  - {id: stations, title: 一半以上的餐出自两个站, renderer: table_section, metrics: [care_split]}
 - id: structure
-  title: 结构与节奏
   number: 2
+  title: 公平比较
   sections:
-  - id: mix
-    title: 梧桐里与青石巷贡献了多少
-    renderer: table_section
-    metrics:
-    - care_split
-    - care_mix
-  - id: rhythm
-    title: 六月哪一段最忙
-    renderer: table_section
-    metrics:
-    - care_weeks
-- id: actions
-  title: 计划与行动
-  number: 3
-  sections:
-  - id: targets
-    title: 整体进度与供餐站缺口
-    renderer: table_section
-    metrics:
-    - care_split
+  - {id: routes, title: 如果两条路线的远近单一样多, renderer: table_section, metrics: [care_routes]}
+  - {id: kitchen, title: 把备餐和送餐分开改进, renderer: table_section, metrics: [care_cost, care_weeks]}

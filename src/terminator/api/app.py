@@ -1075,7 +1075,13 @@ def create_app() -> FastAPI:
         if not PROFILES_DIR.is_dir():
             return {"profiles": []}
         items = []
+        fixtures = {
+            "mock_library", "mock_cafe", "mock_gameops", "mock_compat193", "mock_e2e_324",
+            "mock_e2e_340", "mock_e2e_342", "mock_e2e_funnel", "mock_e2e_newmods",
+        }
         for entry in sorted(PROFILES_DIR.iterdir()):
+            if entry.name in fixtures:
+                continue
             if not entry.is_dir() or entry.name.startswith("."):
                 continue
             try:

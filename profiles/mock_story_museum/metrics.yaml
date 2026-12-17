@@ -137,3 +137,9 @@ metrics:
   - group: 29–30 日
     actual: 2212
     target: null
+- id: museum_bridge
+  module: period_decomposition
+  group_key: group
+  count_key: count
+  before: [{group: 个人预约, count: 15000}, {group: 团队预约, count: 14112}, {group: 现场登记, count: 6088}]
+  after: [{group: 个人预约, count: 15168}, {group: 团队预约, count: 10112}, {group: 现场登记, count: 6320}]

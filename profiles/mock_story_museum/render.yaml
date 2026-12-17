@@ -13,168 +13,31 @@ content_templates:
   sections:
     summary:
       blocks:
-      - type: text
-        text: 2026 年 6 月，入馆量为 31,600 人次，较五月下降 10.2%。五月入馆量达到半年高点，六月的平均停留时间则比五月多了十五分钟。场馆接待压力不能只看闸机计数。
+      - {type: text, text: "五月有 35,200 人次入馆，平均停留 63 分钟。六月少来 3,600 人次，每人却多停留了 15 分钟。"}
       - type: row
-        ratios:
-        - 1
-        - 1
-        - 1
+        ratios: [1, 1]
         blocks:
-        - type: kpi
-          title: 入馆量
-          metric: museum_volume
-          rows: rows
-          period: group
-          value: actual
-          unit: 人次
-          current: 2026-06
-          baseline: 2026-05
-          trend: false
-          direction: higher
-        - type: kpi
-          title: 预约到馆率
-          metric: museum_quality
-          rows: rows
-          period: group
-          value: actual
-          unit: '%'
-          current: 2026-06
-          baseline: 2026-05
-          trend: false
-          direction: higher
-        - type: kpi
-          title: 平均停留
-          metric: museum_cost
-          rows: rows
-          period: group
-          value: actual
-          unit: 分钟
-          current: 2026-06
-          baseline: 2026-05
-          trend: false
-          direction: higher
-      - type: chart
-        metric: museum_volume
-        rows: rows
-        label: group
-        value: actual
-        chart_type: bar
-        title: 上半年入馆量（人次）
-      - type: text
-        text: 前六个月合计 161,300 人次。5 月达到 35,200 人次，六月占半年总量的 19.6%。
-      - type: text
-        text: 阅读说明：本报告使用脚本生成的虚构数据。月度序列覆盖一至六月，分类图与计划对照只统计六月。
-    balance:
+        - {type: chart, chart_type: bar, metric: museum_volume, rows: rows, label: group, value: actual, title: 入馆人次}
+        - {type: chart, chart_type: area, metric: museum_cost, rows: rows, label: group, value: actual, title: 平均停留（分钟）}
+      - {type: text, text: "将入馆人次乘以平均停留时间，五月约为 36,960 人时，六月约为 41,080 人时。观众在馆总时长增加约 11%。这提示我们关注休息座椅和讲解容量，实际拥挤程度仍要看同一时刻的人数。"}
+    entry:
       blocks:
-      - type: text
-        text: 与五月相比，预约到馆率增加 7 个百分点，平均停留增加 15 分钟。预约到馆率在 6 月最高，达到 91%。
-      - type: row
-        ratios:
-        - 1
-        - 1
-        blocks:
-        - type: chart
-          metric: museum_quality
-          rows: rows
-          label: group
-          value: actual
-          chart_type: line
-          title: 预约到馆率（%）
-        - type: chart
-          metric: museum_cost
-          rows: rows
-          label: group
-          value: actual
-          chart_type: bar
-          title: 平均停留（分钟）
-      - type: text
-        text: 从第一站看观展动线。每位观众只归入最先进入的展厅。工坊首访人数较少，可能与场次和预约容量有关，不能直接推断吸引力较弱。
-    mix:
+      - {type: chart, chart_type: waterfall, metric: museum_bridge, rows: rows, sequence_label: group, sequence_value: delta, title: 五月至六月入馆人次变化}
+      - {type: text, text: "团队预约减少 4,000 人次，个人预约和现场登记合计增加 400 人次。团队人数的下降超过了全馆净降幅。"}
+    booking:
       blocks:
-      - type: text
-        text: 六月，运河记忆和城市考古合计 20,224 人次，占总量的 64.0%。其中，运河记忆比城市考古多 1,896 人次。
       - type: row
-        ratios:
-        - 1
-        - 1
+        ratios: [2, 3]
         blocks:
-        - type: chart
-          metric: museum_split
-          rows: rows
-          label: group
-          value: actual
-          chart_type: bar
-          title: 按首访展厅比较（人次）
-        - type: chart
-          metric: museum_mix
-          rows: rows
-          label: group
-          value: actual
-          chart_type: pie
-          title: 按入馆方式看构成
-      - type: text
-        text: 换一个角度看，个人预约占 48.0%，对应 15,168 人次。左右两幅图都完整覆盖六月，合计应分别等于 31,600 人次。
-    rhythm:
+        - {type: kpi, metric: museum_quality, rows: rows, period: group, value: actual, unit: "%", current: 2026-06, baseline: 2026-05, trend: false, direction: higher, title: 预约到馆率}
+        - {type: chart, chart_type: donut, chart_options: {donut_complete: true}, metric: museum_mix, rows: rows, label: group, value: actual, title: 六月入馆方式}
+      - {type: text, text: "每五位观众中就有一位现场登记。到馆率只计算预约观众，不能把现场访客也计入预约兑现人数。"}
+    gallery:
       blocks:
-      - type: text
-        text: 将六月按七天一段拆开，前四段可以直接比较总量。最后一段只有两天，柱子较短并不意味着需求突然下降。
+      - {type: chart, chart_type: barh, metric: museum_split, rows: rows, label: group, value: actual, title: 第一站选择（人次）}
       - type: row
-        ratios:
-        - 3
-        - 2
+        ratios: [1, 1]
         blocks:
-        - type: chart
-          metric: museum_weeks
-          rows: rows
-          label: group
-          value: actual
-          chart_type: bar
-          title: 六月分段入馆量（人次）
-        - type: text
-          text: 15 至 21 日共 7,900 人次。月末两天日均 1,106.0 人次，全月日均 1,053.3 人次。按全月日均折算，两天的参考量为 2,106.7 人次。
-      - type: text
-        text: 复核时还要留意周末、假期和集中活动。按自然日平均只能消除天数差异，不能排除这些因素。
-    targets:
-      blocks:
-      - type: text
-        text: 六月入馆量计划为 32,194 人次，实际完成 98.2%。逐项核对时，超额部分不能自动抵消其他首访展厅的缺口。
-      - type: row
-        ratios:
-        - 1
-        - 1
-        blocks:
-        - type: chart
-          metric: museum_split
-          rows: rows
-          label: group
-          value: actual
-          chart_type: bar
-          title: 六月实绩（人次）
-        - type: chart
-          metric: museum_split
-          rows: rows
-          label: group
-          value: target
-          chart_type: bar
-          title: 六月计划（人次）
-      - type: text
-        text: 城市考古和手作工坊尚未达到计划，两项合计还差 1,678 人次。下表的待补按每项单独计算，达到计划即记为零。
-      - type: table
-        metric: museum_split
-        rows: rows
-        title: 六月首访展厅核对表（人次）
-        columns:
-        - key: group
-          label: 首访展厅
-        - key: actual
-          label: 实际
-          format: float
-        - key: target
-          label: 计划
-          format: float
-        - key: gap
-          label: 待补
-          format: float
-      - type: text
-        text: 下期安排。下月在运河展厅增设一条短路线，保留原来的完整讲解。分时记录两条路线的排队时长和展后问卷，判断是否需要增加导览场次。
+        - {type: text, text: "长线 · 运河记忆首访 11,060 人次。周末保留完整讲解，把开场介绍移到入口外侧，减少展柜前的停顿。"}
+        - {type: text, text: "短线 · 手作工坊首访 4,740 人次。增加一场免预约演示，看看限制首访的是场次还是距离。"}
+      - {type: text, text: "每次入馆只归到第一间展厅，后续跨厅参观不重复计算。"}

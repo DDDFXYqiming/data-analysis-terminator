@@ -12,43 +12,18 @@ outputs:
     filename: mock_story_shop.docx
 chapters:
 - id: opening
-  title: 经营要点
   number: 1
+  title: 大促之后
   sections:
-  - id: summary
-    title: 大促退潮后，老客贡献值得细看
-    renderer: table_section
-    metrics:
-    - shop_volume
-    - shop_quality
-    - shop_cost
-  - id: balance
-    title: 规模之外的两条曲线
-    renderer: table_section
-    metrics:
-    - shop_quality
-    - shop_cost
+  - {id: summary, title: 人还在回来，每单却买得少了, renderer: table_section, metrics: [shop_volume, shop_quality, shop_cost]}
 - id: structure
-  title: 结构与节奏
   number: 2
+  title: 线上试购
   sections:
-  - id: mix
-    title: 徒步装备与露营家具贡献了多少
-    renderer: table_section
-    metrics:
-    - shop_split
-    - shop_mix
-  - id: rhythm
-    title: 六月哪一段最忙
-    renderer: table_section
-    metrics:
-    - shop_weeks
+  - {id: pathway, title: 在加购之前，已经流失了三个人, renderer: table_section, metrics: [shop_path]}
+  - {id: mix, title: 哪些系列值得先改详情页, renderer: table_section, metrics: [shop_split, shop_mix]}
 - id: actions
-  title: 计划与行动
   number: 3
+  title: 下月选品
   sections:
-  - id: targets
-    title: 整体进度与商品系列缺口
-    renderer: table_section
-    metrics:
-    - shop_split
+  - {id: targets, title: 露营家具和防晒配件各差五万元, renderer: table_section, metrics: [shop_split]}

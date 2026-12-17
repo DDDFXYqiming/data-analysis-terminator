@@ -137,3 +137,14 @@ metrics:
   - group: 29–30 日
     actual: 64
     target: null
+- id: wind_pairs
+  module: pairwise_correlation
+  field_x: 停机小时
+  field_y: 上网电量
+  rows:
+  - {停机小时: 28, 上网电量: 890}
+  - {停机小时: 22, 上网电量: 940}
+  - {停机小时: 17, 上网电量: 1130}
+  - {停机小时: 25, 上网电量: 1040}
+  - {停机小时: 46, 上网电量: 832}
+  - {停机小时: 19, 上网电量: 905}

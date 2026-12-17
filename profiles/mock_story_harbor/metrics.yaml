@@ -137,3 +137,9 @@ metrics:
   - group: 29–30 日
     actual: 3584
     target: null
+- id: harbor_bridge
+  module: period_decomposition
+  group_key: group
+  count_key: count
+  before: [{group: 北港, count: 16000}, {group: 东堤, count: 15000}, {group: 南湾, count: 10000}, {group: 内河港, count: 7100}]
+  after: [{group: 北港, count: 18432}, {group: 东堤, count: 14336}, {group: 南湾, count: 10752}, {group: 内河港, count: 7680}]
