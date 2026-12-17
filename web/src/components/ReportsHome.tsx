@@ -20,6 +20,7 @@ type Props = {
   onOpen: (name: string) => void;
   onNew: () => void;
   onDesign: () => void;
+  onCatalog: () => void;
   onSettings: () => void;
 };
 
@@ -38,7 +39,7 @@ function recent(name: string, kind: "open" | "save") {
 const example = (profile: ProfileMeta) => profile.name.startsWith("mock_");
 
 export default function ReportsHome({
-  profiles, memory, status, current, unsaved, onRetry, onOpen, onNew, onDesign, onSettings,
+  profiles, memory, status, current, unsaved, onRetry, onOpen, onNew, onDesign, onSettings, onCatalog,
 }: Props) {
   const [search, setSearch] = useState(memory.current.search);
   const [review, setReview] = useState(false);
@@ -124,6 +125,7 @@ export default function ReportsHome({
         <span className="nav-divider" />
         <span>报告工作台</span>
         <div className="spacer" />
+        <Button type="text" onClick={onCatalog}>模块库</Button>
         <Button type="text" icon={<SettingOutlined />} onClick={onSettings}>系统配置</Button>
       </header>
       <main className="reports-main">

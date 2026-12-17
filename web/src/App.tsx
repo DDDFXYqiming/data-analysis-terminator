@@ -1245,6 +1245,7 @@ function App() {
         <ReportsHome memory={shelf} profiles={profiles} current={profile} status={source.listStatus}
           unsaved={anyDirty || !!pendingChanges.length || !!ledgerProposal || chatBusy}
           onOpen={changeProfile} onNew={openNewProfile} onRetry={source.retryList}
+          onCatalog={() => { setCatalogTarget(""); setView("catalog"); setHome(false); }}
           onSettings={() => setSettingsOpen(true)}
           onDesign={() => {
             if (chatBusy) { message.info("请先等本轮对话结束"); return; }
@@ -1261,7 +1262,7 @@ function App() {
             onClick={goHome}>我的报告</button>
           <button
             className={"nav-link" + (view === "editor" ? " active" : "")}
-            onClick={() => setView("editor")}
+            onClick={() => profile ? setView("editor") : goHome()}
           >
             编辑器
           </button>

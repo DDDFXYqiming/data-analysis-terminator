@@ -133,7 +133,7 @@ export function inferPurpose(schema: ModuleSchema, forms: DisplayForm[]): Purpos
   const name = schema.name;
   const fields = schema.output_fields ?? [];
   const upstream = schema.upstream_inputs ?? [];
-  if (["cohort_retention", "period_decomposition", "subcategory_series", "region_month"].includes(name)) return "trend";
+  if (name.startsWith("calendar_") || ["cohort_retention", "period_decomposition", "subcategory_series", "region_month"].includes(name)) return "trend";
   if (["direct_standardization", "pairwise_correlation", "multidimensional_breakdown"].includes(name)) return "cross";
 
   if (upstream.length > 0) return "narrative";

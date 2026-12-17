@@ -1,3 +1,6 @@
+import { exampleFor } from "../catalogExamples";
+import { MiniExample, ModuleExample } from "./ModuleExample";
+import "./ModuleExample.css";
 import { requiredMetrics } from "../findings";
 import { shareSurface } from "../switchTemplateMode";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -30,7 +33,7 @@ import { descriptions } from "./blockChoices";
 import { depsMeta, expandScrollDelta, outputSummary, restoreScroll } from "../catalogDetail";
 import { outputSample } from "../catalogSample";
 import type { FieldDef } from "./FieldsTab";
-import { AreaChartOutlined, PieChartOutlined, AlertOutlined, EditOutlined, FilterOutlined } from "@ant-design/icons";
+import { DownOutlined, AreaChartOutlined, PieChartOutlined, AlertOutlined, EditOutlined, FilterOutlined } from "@ant-design/icons";
 
 const tasks = [
   ["trend", "看趋势", "按时间看变化，对比两个时段", AreaChartOutlined],
@@ -38,7 +41,7 @@ const tasks = [
   ["anomaly", "找异常", "定位波动、重复和超时", AlertOutlined],
   ["narrative", "写结论", "整理发现，生成摘要与建议", EditOutlined],
 ] as const;
-const starters = new Set(["count_total", "terms_distribution", "date_histogram", "date_range", "monthly_comparison", "period_summary"]);
+const starters = new Set(["count_total", "terms_distribution", "date_histogram", "date_range", "monthly_comparison", "period_summary", "group_share", "calendar_rolling", "latest_key_rows", "explicit_distinct", "target_attainment", "pivot_matrix", "category_concentration", "filter_count", "ordered_funnel"]);
 const typeNames: Record<string, string> = {
   string: "文本", integer: "整数", number: "数值", boolean: "是或否",
   enum: "选项", array: "列表", object: "组合条件", any: "按用途填写",
@@ -215,6 +218,7 @@ export default function Catalog({
       const restore = pendingRestore.current;
       pendingRestore.current = null;
       if (!restore) return;
+      root.querySelector<HTMLButtonElement>(`.catalog-card[data-module="${restore.name}"] .catalog-card-head`)?.focus({preventScroll:true});
       root.scrollTop = restoreScroll(restore.saved, root.scrollHeight - root.clientHeight);
       return;
     }
@@ -223,7 +227,7 @@ export default function Catalog({
     const card = root.querySelector<HTMLElement>(`.catalog-card[data-module="${pending.name}"]`);
     const head = card?.querySelector<HTMLElement>(".catalog-card-head");
     const purpose = card?.querySelector<HTMLElement>(".catalog-purpose");
-    const reveal = card?.querySelector<HTMLElement>(".catalog-sample");
+    const reveal = card?.querySelector<HTMLElement>(".module-lab");
     if (!head) return;
     const viewTop = root.getBoundingClientRect().top;
     const delta = expandScrollDelta({
@@ -243,7 +247,7 @@ export default function Catalog({
       setExpanded(null);
       return;
     }
-    const saved = pageRef.current ? pageRef.current.scrollTop : 0;
+    const saved = pendingReveal.current?.saved ?? pageRef.current?.scrollTop ?? 0;
     pendingReveal.current = { name, saved };
     setExpanded(name);
   }, [expanded]);
@@ -286,7 +290,7 @@ export default function Catalog({
         const hitName = m.name.toLowerCase().includes(kw);
         const hitParam = m.params.some((p) => p.key.toLowerCase().includes(kw));
         const hitDesc = m.params.some((p) => (p.desc || "").toLowerCase().includes(kw));
-        const hitAlias = aliasOf(m.name).includes(kw);
+        const hitAlias = aliasOf(m.name).includes(kw) || (descriptions[m.name] || "").toLowerCase().includes(kw) || exampleFor(m.name)?.[1].includes(kw);
         const hitPurpose = PURPOSE_LABELS[info.purpose].includes(kw);
         const hitSynonym = synced.has(m.name);
         const refs = terms.get(m.name);
@@ -322,7 +326,44 @@ export default function Catalog({
     ? [{ purpose: null, items: list.filter(info => starters.has(info.schema.name)) }]
     : PURPOSE_ORDER.map(purpose => ({ purpose, items: list.filter(info => info.purpose === purpose) }))
         .filter(g => g.items.length);
+  useLayoutEffect(() => {
+    if (expanded && !groups.some(group => group.items.some(info => info.schema.name === expanded))) {
+      pendingReveal.current = null;
+      setExpanded(null);
+    }
+  }, [expanded, list, recommended]);
+
+  const positions = useRef(new Map<string, DOMRect>());
+  useLayoutEffect(() => {
+    const root = pageRef.current;
+    if (!root || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const before = positions.current;
+    const next = new Map<string, DOMRect>();
+    const bounds = root.getBoundingClientRect();
+    const cards = Array.from(root.querySelectorAll<HTMLElement>(".catalog-card[data-module]"));
+    for (const card of cards) {
+      const box = card.getBoundingClientRect();
+      if (box.top < bounds.bottom && box.bottom > bounds.top) next.set(card.dataset.module!, box);
+    }
+    if (before.size && !expanded && !pendingReveal.current) {
+      for (const card of cards) {
+        const id = card.dataset.module!;
+        const here = next.get(id);
+        if (!here) continue;
+        const prev = before.get(id);
+        const x = prev ? Math.max(-64,Math.min(64,prev.x-here.x)) : 0;
+        const y = prev ? Math.max(-40,Math.min(40,prev.y-here.y)) : 10;
+        if (!x && !y) continue;
+        card.getAnimations().filter(a=>a.id==="catalog-reflow").forEach(a=>a.cancel());
+        card.animate([{opacity:prev ? .8 : .2, transform:`translate(${x}px, ${y}px)`},{opacity:1,transform:"none"}],
+          {id:"catalog-reflow",duration:330,easing:"cubic-bezier(.2,.7,.2,1)"});
+      }
+    }
+    positions.current = next;
+  }, [list, recommended, filtersOpen]);
+
   const reset = () => {
+    setExpanded(null);
     setBrowseAll(false);
     setQ("");
     setModel("any");
@@ -550,6 +591,7 @@ export default function Catalog({
                 const sentence = descriptions[m.name] && descriptions[m.name] !== label
                   ? descriptions[m.name]
                   : PURPOSE_HINTS[info.purpose];
+                const demo = exampleFor(m.name);
                 const sample = open ? outputSample(m.name, sections, definitions) : null;
                 return (
                   <div className={"catalog-card" + (open ? " open" : "")} key={m.name} data-module={m.name}>
@@ -557,11 +599,20 @@ export default function Catalog({
                       className="catalog-card-head" aria-label={`${label} ${m.name}`}
                       onClick={event => shareSurface("module", event.currentTarget.parentElement!, () => toggle(m.name))}
                     >
-                      <Icon className="catalog-symbol" />
+                      <span className="gallery-title"><Icon className="catalog-symbol" />
                       <span className="catalog-title">
                         <span className="catalog-alias">{label}</span>
 
                       </span>
+                      {!!instances.length && <small title="本方案的指标数">{instances.length} 项</small>}
+                      <span className="gallery-arrow" aria-hidden="true"><DownOutlined /></span></span>
+                      <span className="catalog-purpose">{demo?.[1] || sentence}</span>
+                      {!open && demo && <MiniExample kind={demo[0]} />}
+                    </button>
+                    {open && <>
+                      {demo && <ModuleExample kind={demo[0]} chat={!usable || !profile}
+                        onUse={() => usable && profile ? onCreate(m.name) : onQuote("module:" + m.name, starter)}/>}
+                      <div className="gallery-meta">
                       <span className="catalog-badges">
                         {m.execution === "portable" && <span className="pill">本地文件 / ES</span>}
                         {m.requires_llm && <span className="pill pill-llm">需要 AI 模型</span>}
@@ -571,12 +622,7 @@ export default function Catalog({
                           </Tooltip>
                         )}
                       </span>
-                    </button>
-
-                    <p className="catalog-purpose">
-                      {sentence}
-
-                    </p>
+                    <span className="gallery-description">{sentence}</span>
                     <div className="catalog-card-brief">
                       {info.forms.length > 0 ? (
                         info.forms.map((f) => (
@@ -596,9 +642,15 @@ export default function Catalog({
                       </div>
                     )}
 
-                    {!!instances.length && <Button size="small" type="link"
-                      aria-expanded={open} aria-label={`查看 ${m.name} 的方案引用`}
-                      onClick={() => toggle(m.name)}>本方案使用 · {instances.length} 个指标</Button>}
+                    </div>
+                    {!!instances.length && <Button size="small" type="link" aria-label={`查看 ${m.name} 的方案引用`}
+                      onClick={event => {
+                        const target=event.currentTarget.closest(".catalog-card")?.querySelector<HTMLDetailsElement>(".catalog-refs");
+                        if (!target) return;
+                        target.open = true;
+                        target.querySelector("summary")?.focus({preventScroll:true});
+                        target.scrollIntoView({block:"nearest",behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth"});
+                      }}>本方案使用 · {instances.length} 个指标</Button>}
                     <div className="catalog-actions">
                       {usable ? (
                         <>
@@ -609,6 +661,7 @@ export default function Catalog({
                         <Button className="catalog-quote-button" size="small" onClick={() => onQuote("module:" + m.name, starter)}>引用到对话</Button>
                       )}
                     </div>
+                    </>}
                     {open && (
                       <div className="catalog-detail">
                         <div className="module-identifier">
@@ -619,20 +672,15 @@ export default function Catalog({
                               catch { message.info("请选择旁边的标识手动复制"); }
                             }} />
                         </div>
-                        <div className="catalog-sample" aria-label="输出示意">
+                        {sample && <div className="catalog-sample" aria-label="方案对照">
                           <div className="catalog-sample-head">
-                            <span className="catalog-sample-title">输出示意</span>
+                            <span className="catalog-sample-title">方案对照</span>
                             {sample && (
                               <span className="catalog-sample-from">
                                 {sample.example ? "示例数据" : "当前方案输出"}
                               </span>
                             )}
                           </div>
-                          {!sample && (
-                            <p className="catalog-sample-empty">
-                              当前方案还没有用到它。加上块并取数后，这里会显示前几行输出。
-                            </p>
-                          )}
                           {sample?.kind === "ranked" && (
                             <div className="catalog-sample-rows">
                               {sample.rows.map((row, i) => (
@@ -655,7 +703,7 @@ export default function Catalog({
                               ))}
                             </div>
                           )}
-                        </div>
+                        </div>}
 
                         <details className="catalog-deps">
                           <summary>
@@ -705,7 +753,7 @@ export default function Catalog({
                         </details>
 
                         {profile && (instances.length ? (
-                          <details className="catalog-refs" open>
+                          <details className="catalog-refs" open={instances.length<=3}>
                             <summary>
                               <span>本方案引用</span>
                               <span className="catalog-fold-meta">{instances.length} 个指标</span>
