@@ -10,11 +10,13 @@ const rules = selector => {
   return appearance.slice(start + marker.length, appearance.indexOf("}", start));
 };
 
-test("选中的画布块接管发现容器表面，不改全局高亮或非选中容器", () => {
+test("本节速览在画布的所有状态只使用外层卡片高亮", () => {
+  const hover = rules(".app-shell .report-sheet .block-card:not(.selected):hover");
+  assert.match(hover, /background-color:\s*color-mix\(/);
   const card = rules(".app-shell .report-sheet .block-card.selected");
   assert.match(card, /background-image:\s*linear-gradient\(/);
   assert.match(card, /box-shadow:\s*var\(--sheet-shadow\)/);
-  const selector = ".app-shell .report-sheet .block-card.selected :where(.findings-box)";
+  const selector = ".app-shell .report-sheet .block-card :where(.findings-box)";
   assert.deepEqual(rules(selector).trim().split(/;\s*/).filter(Boolean),
     ["background-color: transparent", "border-color: transparent"]);
   assert.deepEqual(appearance.split("\n").filter(line => line.includes(".findings-box")), [selector + " {"]);

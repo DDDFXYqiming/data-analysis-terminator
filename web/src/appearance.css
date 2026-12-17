@@ -229,9 +229,8 @@
   border-color: var(--sheet-stroke);
   box-shadow: var(--sheet-shadow);
 }
-/* A selected canvas card owns the highlight; keep the unselected findings
-   treatment and the row/member focus affordances unchanged. */
-.app-shell .report-sheet .block-card.selected :where(.findings-box) {
+/* Canvas cards own the hover and selection surfaces, not their findings. */
+.app-shell .report-sheet .block-card :where(.findings-box) {
   background-color: transparent;
   border-color: transparent;
 }
