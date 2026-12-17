@@ -92,11 +92,19 @@ function ledgerFromConfig(key: string, config: Record<string, unknown>): Ledger 
           label: String(label ?? ""),
           options: { ...rest, ...(options as Record<string, unknown> | undefined) },
         }));
+      const { sheet_name, sheetName, rows, columns: _columns, options, ...rest } = s;
+      const nested = options && typeof options === "object" && !Array.isArray(options) ? options : {};
+      // A frozen config has the stored shape: the renderer reads flat keys. A
+      // panel DTO uses camelCase and wraps options; do not activate shadowed
+      // nested keys when round-tripping a real stored config.
+      const sheetOptions = typeof sheet_name === "string"
+        ? { ...rest, ...(options === undefined ? {} : { options }) }
+        : { ...nested, ...rest };
       return {
-        sheetName: String(s.sheet_name ?? s.sheetName ?? `Sheet${i + 1}`),
-        rows: String(s.rows ?? ""),
+        sheetName: String(sheet_name ?? sheetName ?? `Sheet${i + 1}`),
+        rows: String(rows ?? ""),
         columns: columns.length ? columns : [blankColumn()],
-        options: (s.options as Record<string, unknown>) ?? {},
+        options: sheetOptions,
       };
     });
   const { metric, sheets: _drop, ...rest } = config;
@@ -457,10 +465,11 @@ export default function Ledgers({
   };
 
   const incoming = proposal && ledgerFromConfig(proposal.ledgerKey, proposal.config);
-  let proposalStale = false;
-  if (proposal?.baseText != null) {
+  let proposalStale = Boolean(proposal);
+  if (proposal?.baseText != null && proposal.baseRevision && data) {
     try {
-      proposalStale = !data || JSON.stringify(ledgerConfig(drafts)) !== proposal.baseText
+      const exists = drafts.some(draft => draft.key.trim() === proposal.ledgerKey.trim());
+      proposalStale = exists === proposal.isNew || JSON.stringify(ledgerConfig(drafts)) !== proposal.baseText
         || proposal.baseRevision !== data.revision;
     } catch {
       proposalStale = true;
@@ -474,7 +483,8 @@ export default function Ledgers({
     }
     setDrafts((prev) => {
       const at = prev.findIndex((d) => d.key.trim() === proposal.ledgerKey.trim());
-      if (at < 0) return [...prev, incoming];
+      if (proposal.isNew) return at < 0 ? [...prev, incoming] : prev;
+      if (at < 0) return prev;
       const next = [...prev];
       next[at] = incoming;
       return next;

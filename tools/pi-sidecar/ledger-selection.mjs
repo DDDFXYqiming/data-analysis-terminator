@@ -17,6 +17,23 @@ function snapshotConfig(snapshot) {
   return { config };
 }
 
+export function newLedgerBase(snapshot, key, saved) {
+  const read = snapshotConfig(snapshot);
+  if (read.error) return read;
+  if (!Array.isArray(saved?.ledgers) || saved.ledgers.some(ledger => typeof ledger?.key !== "string")
+      || typeof snapshot.revision !== "string" || !/^[a-f0-9]{64}$/.test(snapshot.revision)
+      || typeof saved.revision !== "string") {
+    return { error: "当前工作簿或保存版本无法核对，没有生成建议。请重新打开台账页。" };
+  }
+  if (Object.hasOwn(read.config, key) || saved.ledgers.some(ledger => ledger.key.trim() === key)) {
+    return { error: `台账「${key}」已存在。新建不能覆盖已有台账；改单表请用 select_ledger_columns，复制追加请用 add_ledger_sheet，整本高级配置请手动编辑。` };
+  }
+  if (snapshot.revision !== saved.revision) {
+    return { error: "台账保存版本已变化。请重新读取或核对当前草稿，再新建台账。" };
+  }
+  return { baseText: snapshot.text, baseRevision: snapshot.revision };
+}
+
 export function ledgerDirectoryLines(snapshot) {
   if (!plain(snapshot)) return ["- 台账草稿未载入。修改现有台账前先打开台账页，不能假设没有台账。"];
   const read = snapshotConfig(snapshot);
@@ -37,7 +54,7 @@ export function ledgerDirectoryLines(snapshot) {
     }));
     lines.push(`  · 台账 ${key}，指标 ${String(ledger.metric ?? "")}：${JSON.stringify(directory)}`);
   }
-  lines.push("- 只调整某张已有工作表的列时，用 select_ledger_columns 选择并排列已有列键；程序保留其他表、选项、行来源和标签。不要用 propose_ledger 重写整本。");
+  lines.push("- 只调整某张已有工作表的列时，用 select_ledger_columns 选择并排列已有列键；程序保留其他表、选项、行来源和标签。propose_ledger 仅用于新建，不能重写整本。");
   lines.push("- 要在已有台账中追加工作表时，可用 add_ledger_sheet 从该台账的一张已有工作表复制结构、另起表名并选择要保留的列。它不能换指标、行来源或创建新台账。");
   return lines;
 }

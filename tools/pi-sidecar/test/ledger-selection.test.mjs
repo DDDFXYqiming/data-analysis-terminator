@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addLedgerSheet, ledgerDirectoryLines, selectLedgerColumns } from "../ledger-selection.mjs";
+import { addLedgerSheet, ledgerDirectoryLines, newLedgerBase, selectLedgerColumns } from "../ledger-selection.mjs";
+
+import { registerLedgerTools } from "../ledger-tools.mjs";
 
 const config = {
   branch_monthly: {
@@ -111,4 +113,44 @@ test("追加工作表拒绝跨台账、未知列、重名与无效 Excel 表名�
   assert.match(addLedgerSheet(snapshot, p({ sheetName: "a/b" })).error, /不能含/);
   assert.match(addLedgerSheet(snapshot, p({ sheetName: "'名" })).error, /单引号/);
   assert.match(addLedgerSheet(snapshot, p({ sheetName: "长".repeat(32) })).error, /31/);
+});
+
+test("新建台账需要冻结的完整草稿与相同磁盘版本，两处占用都不能覆盖", () => {
+  const revision = "a".repeat(64);
+  const current = { ...snapshot, revision };
+  const saved = { revision, ledgers: [{ key: "saved-only" }] };
+  assert.deepEqual(newLedgerBase(current, "new-book", saved), { baseText: current.text, baseRevision: revision });
+  assert.match(newLedgerBase(current, "other", saved).error, /已存在.*不能覆盖/);
+  assert.match(newLedgerBase(current, "saved-only", saved).error, /已存在.*不能覆盖/);
+  assert.match(newLedgerBase(current, "new-book", { ...saved, revision: "b".repeat(64) }).error, /版本已变化/);
+  assert.match(newLedgerBase({ ...current, status: "loading" }, "new-book", saved).error, /尚未读取完整/);
+  assert.match(newLedgerBase(current, "new-book", undefined).error, /无法核对/);
+});
+
+test("旧宽提案无法吞掉非首本的兄弟工作表，真正新建仍送审一次", async () => {
+  const tools = new Map();
+  const proposals = [];
+  const revision = "a".repeat(64);
+  const current = { ...snapshot, revision };
+  const registerTool = tool => tools.set(tool.name, tool);
+  const ctx = {
+    profileRef: { value: "mock" }, draftRef: { ledger: current },
+    get: async path => path.endsWith("/ledgers")
+      ? { revision, ledgers: [{ key: "branch_monthly" }, { key: "other" }] }
+      : { parts: { metrics: { metrics: [{ id: "other_metric" }] } } },
+    emitOp: op => { proposals.push(op); return true; },
+  };
+  registerLedgerTools({ registerTool }, ctx);
+  const broad = tools.get("propose_ledger");
+  const shape = { metric: "other_metric", sheets: [{ sheetName: "一张表", rows: "items", columns: [{ key: "id" }] }] };
+  const refused = await broad.execute("old-broad", { ...shape, ledgerKey: "other" });
+  assert.ok(refused.details.rejected);
+  assert.match(refused.content[0].text, /select_ledger_columns/);
+  assert.deepEqual(proposals, []);
+  await broad.execute("new-book", { ...shape, ledgerKey: "new-book" });
+  assert.equal(proposals.length, 1);
+  assert.equal(proposals[0].isNew, true);
+  assert.equal(proposals[0].baseText, current.text);
+  assert.equal(proposals[0].baseRevision, revision);
+  assert.equal(proposals[0].config.sheets[0].sheet_name, "一张表");
 });
