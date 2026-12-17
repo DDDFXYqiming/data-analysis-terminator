@@ -1,14 +1,20 @@
 from __future__ import annotations
 
 from collections import Counter
-from datetime import datetime, timedelta
+from collections.abc import Iterable, Iterator
+from datetime import datetime
 from typing import Any
 
+from terminator.analysis.metrics.standalone._record_scan import (
+    ChronologicalMetric,
+    chronological_query,
+    window_counts,
+)
 from terminator.analysis.metrics.standalone._samples import sample_fields, sample_source
 from terminator.config.schema import MetricDefinition
 
 
-class Module:
+class Module(ChronologicalMetric):
     module = "sliding_window_warning"
     PARAM_KEYS = (
         "sample_fields",
@@ -27,15 +33,11 @@ class Module:
         fetch_size = int(definition.params.get("fetch_size", 5000))
         time_field = str(definition.params.get("time_field", "timestamp"))
         label_field = str(definition.params.get("label_field", "subcategory"))
-        return {
-            "size": fetch_size,
-            "query": dict(context.get("query") or {"match_all": {}}),
-            "sort": [{time_field: {"order": "asc"}}],
-            "_source": [time_field, label_field, *sample_fields(definition.params).values()],
-        }
+        query = dict(context.get("query") or {"match_all": {}})
+        fields = [time_field, label_field, *sample_fields(definition.params).values()]
+        return chronological_query(query, fields, time_field, fetch_size)
 
-    def normalize(self, definition: MetricDefinition, response: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
-        hits = response.get("hits", {}).get("hits", [])
+    def normalize_hits(self, definition: MetricDefinition, hits: Iterable[dict], context: dict[str, Any]) -> dict[str, Any]:
         params = {k: v for k, v in definition.params.items() if k not in ("module",)}
 
         window_minutes = int(params.get("window_minutes", 30))
@@ -44,52 +46,10 @@ class Module:
         red_threshold = int(params.get("red_threshold", 50))
         dedup_minutes = int(params.get("dedup_minutes", 5))
         top_n = int(params.get("top_n", 3))
-        time_field = str(params.get("time_field", "timestamp"))
-        label_field = str(params.get("label_field", "subcategory"))
 
-        fields = sample_fields(params)
-        records = []
-        for hit in hits:
-            source = hit.get("_source", {})
-            time_str = source.get(time_field)
-            if not time_str:
-                continue
-            try:
-                dt = datetime.fromisoformat(str(time_str).replace("Z", "+00:00"))
-            except (ValueError, TypeError):
-                continue
-
-            label_val = source.get(label_field, "")
-            if isinstance(label_val, list):
-                label_val = label_val[0] if label_val else ""
-
-            source = sample_source(source, fields)
-            sample = (
-                source.get("excerpt")
-                or source.get("action")
-                or source.get("reply")
-                or source.get("content", "")
-            )
-            if isinstance(sample, list):
-                sample = sample[0] if sample else ""
-
-            records.append({
-                "dt": dt,
-                "label": str(label_val).strip(),
-                "sample": str(sample)[:200],
-                "record_id": source.get("record_id", ""),
-            })
-
-        events = []
-        for i, rec in enumerate(records):
-            window_start = rec["dt"] - timedelta(minutes=window_minutes)
-            count = 0
-            for j in range(i, -1, -1):
-                if records[j]["dt"] < window_start:
-                    break
-                if records[j]["label"] == rec["label"]:
-                    count += 1
-
+        deduped = []
+        last_time = None
+        for rec, count in window_counts(_records(hits, params), window_minutes):
             level = None
             if count >= red_threshold:
                 level = "red"
@@ -98,31 +58,22 @@ class Module:
             elif count >= yellow_threshold:
                 level = "yellow"
 
-            if level:
-                events.append({
-                    "trigger_time": rec["dt"].isoformat(),
-                    "secondary_label": rec["label"],
-                    "level": level,
-                    "count": count,
-                    "record_id": rec["record_id"],
-                    "samples": [rec["sample"]],
-                })
-
-        deduped = []
-        for event in events:
-            if not deduped:
-                deduped.append(event)
+            if not level:
                 continue
-            last = deduped[-1]
-            if event["secondary_label"] == last["secondary_label"] and event["level"] == last["level"]:
-                try:
-                    t1 = datetime.fromisoformat(event["trigger_time"])
-                    t2 = datetime.fromisoformat(last["trigger_time"])
-                    if abs((t1 - t2).total_seconds()) <= dedup_minutes * 60:
-                        continue
-                except (ValueError, TypeError):
-                    pass
-            deduped.append(event)
+            if last_time is not None:
+                last = deduped[-1]
+                if (rec["label"] == last["secondary_label"] and level == last["level"]
+                        and abs((rec["dt"] - last_time).total_seconds()) <= dedup_minutes * 60):
+                    continue
+            last_time = rec["dt"]
+            deduped.append({
+                "trigger_time": rec["dt"].isoformat(),
+                "secondary_label": rec["label"],
+                "level": level,
+                "count": count,
+                "record_id": rec["record_id"],
+                "samples": [rec["sample"]],
+            })
 
         summary = {"yellow": 0, "orange": 0, "red": 0, "total": 0}
         for event in deduped:
@@ -143,3 +94,39 @@ class Module:
             "params": params,
         }
 
+
+def _records(hits: Iterable[dict], params: dict) -> Iterator[dict]:
+    time_field = str(params.get("time_field", "timestamp"))
+    label_field = str(params.get("label_field", "subcategory"))
+
+    fields = sample_fields(params)
+    for hit in hits:
+        source = hit.get("_source", {})
+        time_str = source.get(time_field)
+        if not time_str:
+            continue
+        try:
+            dt = datetime.fromisoformat(str(time_str).replace("Z", "+00:00"))
+        except (ValueError, TypeError):
+            continue
+
+        label_val = source.get(label_field, "")
+        if isinstance(label_val, list):
+            label_val = label_val[0] if label_val else ""
+
+        source = sample_source(source, fields)
+        sample = (
+            source.get("excerpt")
+            or source.get("action")
+            or source.get("reply")
+            or source.get("content", "")
+        )
+        if isinstance(sample, list):
+            sample = sample[0] if sample else ""
+
+        yield {
+            "dt": dt,
+            "label": str(label_val).strip(),
+            "sample": str(sample)[:200],
+            "record_id": source.get("record_id", ""),
+        }

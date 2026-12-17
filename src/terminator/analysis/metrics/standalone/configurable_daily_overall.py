@@ -1,17 +1,16 @@
 from __future__ import annotations
 
-from datetime import timedelta
 import json
-from terminator.logger import get_logger
+from collections.abc import Iterable
+from datetime import timedelta
 from typing import Any
 
-from terminator.config.schema import MetricDefinition
 from terminator.analysis.metrics.standalone import configurable_daily_common as common
+from terminator.analysis.metrics.standalone._record_scan import ChronologicalMetric
+from terminator.config.schema import MetricDefinition
 
-logger = get_logger()
 
-
-class Module:
+class Module(ChronologicalMetric):
 
     module = "configurable_daily_overall"
     PARAM_KEYS = (
@@ -52,18 +51,9 @@ class Module:
     def build_query(self, definition: MetricDefinition, context: dict[str, Any]) -> dict[str, Any]:
         return common.build_source_query(definition.params, context)
 
-    def normalize(self, definition: MetricDefinition, response: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
+    def normalize_hits(self, definition: MetricDefinition, hits: Iterable[dict], context: dict[str, Any]) -> dict[str, Any]:
         params = dict(definition.params)
-        records = common.records_from_response(response, params)
-
-        fetch_size = int(params.get("fetch_size", 10000))
-        if len(records) >= fetch_size:
-            logger.info("Overall records may be truncated (%s >= %s), using scroll API", len(records), fetch_size)
-            es, index = context["es"], context["es_index"]
-            query_body = self.build_query(definition, context)
-            query_body.pop("__standalone__", None)
-            all_hits = common.scroll_fetch_all(es, index, query_body)
-            records = common.records_from_hits(all_hits, params)
+        records = common.records_from_hits(hits, params)
 
         if not records:
             result = common.empty_daily_result(definition.id, params)

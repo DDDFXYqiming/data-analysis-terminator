@@ -88,18 +88,50 @@ def check_search_result(response: Any) -> None:
         raise IncompleteSearch("Elasticsearch returned incomplete search results")
 
 
+def exact_hit_count(hits: dict[str, Any]) -> int | None:
+    total = hits.get("total")
+    if isinstance(total, dict) and total.get("relation") == "eq":
+        value = total.get("value")
+        if type(value) is not int or value < 0:
+            raise IncompleteSearch("Elasticsearch 查询总数无效")
+        return value
+    return None
+
+
+def _scroll_hits(page: Any) -> dict[str, Any]:
+    check_search_result(page)
+    shards = page.get("_shards")
+    if page.get("terminated_early") or (shards is not None and shards.get("successful") != shards.get("total")):
+        raise IncompleteSearch("Elasticsearch 分页结果不完整")
+    return page["hits"]
+
+
 def scroll_pages(es: Elasticsearch, index: str, body: dict[str, Any]) -> Generator[dict[str, Any], None, None]:
     page = es.search(index=index, body=body, scroll="2m")
     scroll_id = page.get("_scroll_id")
     try:
-        check_search_result(page)
-        yield dict(page)
-        while scroll_id and page["hits"]["hits"]:
+        hits = _scroll_hits(page)
+        exact = exact_hit_count(hits)
+        total = hits.get("total")
+        minimum = total["value"] if isinstance(total, dict) and total.get("relation") == "gte" else 0
+        scanned = 0
+        while hits["hits"]:
+            scanned += len(hits["hits"])
+            if exact is not None and scanned > exact:
+                raise IncompleteSearch("Elasticsearch 分页数量和查询总数不一致")
+            if not page.get("_scroll_id"):
+                if scanned != exact:
+                    raise IncompleteSearch("Elasticsearch 分页缺少游标，无法确认明细完整")
+                yield dict(page)
+                return
+            yield dict(page)
             page = es.scroll(scroll_id=scroll_id, scroll="2m")
             scroll_id = page.get("_scroll_id") or scroll_id
-            check_search_result(page)
-            if page["hits"]["hits"]:
-                yield dict(page)
+            hits = _scroll_hits(page)
+        if (exact is not None and scanned != exact) or scanned < minimum:
+            raise IncompleteSearch("Elasticsearch 分页提前停止，未使用不完整结果")
+        if not scanned:
+            yield dict(page)
     finally:
         if scroll_id:
             try:

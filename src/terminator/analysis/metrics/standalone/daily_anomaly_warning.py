@@ -1,14 +1,20 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from datetime import datetime, timedelta
+from collections.abc import Iterable
+from datetime import timedelta
 from typing import Any
 
+from terminator.analysis.metrics.standalone import _daily_window as daily
+from terminator.analysis.metrics.standalone._record_scan import (
+    ChronologicalMetric,
+    window_counts,
+)
 from terminator.analysis.metrics.standalone._samples import sample_fields, sample_source
 from terminator.config.schema import MetricDefinition
 
 
-class Module:
+class Module(ChronologicalMetric):
 
     module = "daily_anomaly_warning"
     PARAM_KEYS = (
@@ -28,19 +34,12 @@ class Module:
     )
 
     def build_query(self, definition: MetricDefinition, context: dict[str, Any]) -> dict[str, Any]:
-        fetch_size = int(definition.params.get("fetch_size", 10000))
         date_field = str(definition.params.get("date_field", "timestamp"))
         label_field = str(definition.params.get("label_field", "label"))
-        end_date = definition.params.get("end_date") or context.get("query_end_date") or context.get("end_date")
-        query = {"range": {date_field: {"lt": end_date}}} if end_date else {"match_all": {}}
-        return {
-            "size": fetch_size,
-            "query": query,
-            "sort": [{date_field: {"order": "asc"}}],
-            "_source": [date_field, label_field, *sample_fields(definition.params).values()],
-        }
+        fields = [date_field, label_field, *sample_fields(definition.params).values()]
+        return daily.query(definition.params, context, fields)
 
-    def normalize(self, definition: MetricDefinition, response: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
+    def normalize_hits(self, definition: MetricDefinition, hits: Iterable[dict], context: dict[str, Any]) -> dict[str, Any]:
         params = dict(definition.params)
         date_field = str(params.get("date_field", "timestamp"))
         label_field = str(params.get("label_field", "label"))
@@ -52,15 +51,10 @@ class Module:
 
         fields = sample_fields(params)
         records = []
-        for hit in response.get("hits", {}).get("hits", []):
-            source = hit.get("_source", {})
-            dt = _parse_dt(source.get(date_field))
-            label = _first_value(source.get(label_field))
-            if not dt or not label:
-                continue
+        for dt, label, source in daily.rows(hits, date_field, label_field):
             records.append({"dt": dt, "label": label, "source": sample_source(source, fields)})
 
-        start, end = _resolve_window(records, params, context)
+        start, end = daily.resolve(records, params, context)
         if not start:
             return {"id": definition.id, "events": [], "summary": {}, "params": params}
 
@@ -72,12 +66,7 @@ class Module:
         previous_counts = Counter(r["label"] for r in previous)
 
         events_by_label: dict[str, dict[str, Any]] = {}
-        for idx, rec in enumerate(current):
-            window_start = rec["dt"] - timedelta(minutes=window_minutes)
-            count = sum(
-                1 for other in current[: idx + 1]
-                if other["label"] == rec["label"] and other["dt"] >= window_start
-            )
+        for rec, count in window_counts(current, window_minutes):
             if count >= window_threshold:
                 existing = events_by_label.get(rec["label"])
                 if not existing or count > existing.get("window_peak", 0):
@@ -148,37 +137,6 @@ class Module:
             "end_date": end.date().isoformat() if end else "",
             "params": params,
         }
-
-
-def _parse_dt(value: Any) -> datetime | None:
-    if not value:
-        return None
-    try:
-        return datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
-    except ValueError:
-        return None
-
-
-def _resolve_window(records: list[dict[str, Any]], params: dict[str, Any], context: dict[str, Any]) -> tuple[datetime | None, datetime | None]:
-    start_text = params.get("start_date") or context.get("start_date")
-    end_text = params.get("end_date") or context.get("query_end_date") or context.get("end_date")
-    if start_text:
-        start = datetime.fromisoformat(str(start_text))
-        end = datetime.fromisoformat(str(end_text)) if end_text else start + timedelta(days=1)
-        return start, end
-    if not records:
-        return None, None
-    latest = max(r["dt"] for r in records)
-    start = datetime(latest.year, latest.month, latest.day)
-    return start, start + timedelta(days=1)
-
-
-def _first_value(value: Any) -> str:
-    if isinstance(value, list):
-        return str(value[0]).strip() if value else ""
-    if value is None:
-        return ""
-    return str(value).strip()
 
 
 def _build_preferred_events(
@@ -288,13 +246,5 @@ def _first_trigger_time(records: list[dict[str, Any]]) -> str:
 
 
 def _window_peak(records: list[dict[str, Any]], window_minutes: int) -> int:
-    if not records:
-        return 0
     ordered = sorted(records, key=lambda rec: rec["dt"])
-    peak = 0
-    for idx, rec in enumerate(ordered):
-        start = rec["dt"] - timedelta(minutes=window_minutes)
-        count = sum(1 for other in ordered[: idx + 1] if other["dt"] >= start)
-        peak = max(peak, count)
-    return peak
-
+    return max((count for _, count in window_counts(ordered, window_minutes, by_label=False)), default=0)
