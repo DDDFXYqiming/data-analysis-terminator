@@ -11,7 +11,7 @@ const names={orders:"按订单号去重",rows:"按有效明细行",skip:"暂时�
 const labels={order:"订单号列",status:"取消状态列",complaint:"投诉标记列"} as const;
 const cols=Object.keys(labels) as Array<keyof typeof labels>;
 
-function Result({period:p,k}:{period:Period;k:"orders"|"rows"}) {
+function Result({period:p,k,showDelta=true}:{period:Period;k:"orders"|"rows";showDelta?:boolean}) {
   const result=p[k];
   if(!result)return null;
   return <div className="trial-result">
@@ -19,8 +19,38 @@ function Result({period:p,k}:{period:Period;k:"orders"|"rows"}) {
     <p>{result.numerator.toLocaleString("zh-CN")} / {result.denominator.toLocaleString("zh-CN")}
       {" · "}{result.rate ? result.rate+"%" : "分母为零，无法核对"}</p>
     {result.matches_source!=null && <p>{result.matches_source ? "报表数字吻合，仅为候选" : "与历史成稿不符"}</p>}
-    <p>环比 {result.mom ? result.mom+" 个百分点" : "基期待核对"} · 同比 {result.yoy ? result.yoy+" 个百分点" : "去年同期缺失或待核对"}</p>
+    {showDelta&&<p>环比 {result.mom ? result.mom+" 个百分点" : "基期待核对"} · 同比 {result.yoy ? result.yoy+" 个百分点" : "去年同期缺失或待核对"}</p>}
   </div>;
+}
+
+function ArchiveImpact({draft,review,dirty}:{draft:Draft;review:Review;dirty:boolean}) {
+  const archive=draft.archive;
+  if(!archive)return null;
+  const prior=review.periods.find(p=>p.month===archive.month)?.orders;
+  const current=review.periods.find(p=>p.month===archive.next_month)?.orders;
+  const sameScope=(draft.scopes[archive.month]||"").trim()===(draft.scopes[archive.next_month]||"").trim();
+  const fresh=!review.stale&&!dirty;
+  const comparable=Boolean(fresh && sameScope && prior?.denominator && current?.denominator);
+  const rows=[
+    {label:"有效订单",key:"denominator"}, {label:"投诉订单",key:"numerator"}, {label:"投诉率",key:"rate"},
+  ] as const;
+  const show=(data:Period["orders"],key:typeof rows[number]["key"])=>{
+    if(!fresh||!data?.denominator)return "未核实";
+    return key==="rate" ? data.rate+"%" : data[key].toLocaleString("zh-CN");
+  };
+  return <section className="reading-advice-list" aria-labelledby="archive-impact-heading">
+    <h4 id="archive-impact-heading">更新前核对 · 订单影响</h4>
+    <p>下表按订单号去重试算。保留所选上期原件和已有人工判断，不覆盖原方案；确认只针对当前字段、范围和附件，不会立即生成报告。</p>
+    <table className="archive-impact">
+      <thead><tr><th scope="col">已读明细</th><th scope="col">归档期 {archive.month}</th><th scope="col">续做期 {archive.next_month}</th></tr></thead>
+      <tbody>{rows.map(({label,key})=><tr key={key}><th scope="row">{label}</th><td>{show(prior,key)}</td><td>{show(current,key)}</td></tr>)}</tbody>
+    </table>
+    {!fresh ? <p>字段、期间或附件已变化，请重新试算后再确认。</p>
+      : !prior?.denominator || !current?.denominator ? <p>缺少可核实的两期订单明细，不计算环比。</p>
+      : !sameScope ? <p>两期登记的范围不同，不计算环比。</p>
+      : comparable && current?.mom ? <p>投诉率变化：{current.mom} 个百分点</p> : null}
+    <p>首次响应时限与回访满意度不在本次订单试算中，需另核依据。</p>
+  </section>;
 }
 
 export default function ReadingTrial({draft,close}: {draft:Draft;close:()=>void}) {
@@ -76,6 +106,7 @@ export default function ReadingTrial({draft,close}: {draft:Draft;close:()=>void}
           <label>取消对应值 <Input aria-label="取消对应值" value={fields.cancelled} maxLength={80} onChange={e=>update("cancelled",e.target.value)}/></label>
           <label>投诉对应值 <Input aria-label="投诉对应值" value={fields.flagged} maxLength={80} onChange={e=>update("flagged",e.target.value)}/></label>
         </div>
+        {draft.archive&&<ArchiveImpact draft={draft} review={review} dirty={dirty}/>}
         {periods.length>0&&<>
           <h4>{review.stale ? "材料已变化，试算待复核" : "口径状态："+names[review.decision||"pending"]}</h4>
           {dirty&&<Alert type="info" title="字段已改；下方仍是上次试算，需重跑后再确认"/>}
@@ -92,7 +123,7 @@ export default function ReadingTrial({draft,close}: {draft:Draft;close:()=>void}
               <p>读取 {p.input_rows?.toLocaleString("zh-CN")} 行，排除取消 {p.cancelled_rows?.toLocaleString("zh-CN")} 行，重复有效明细 {p.duplicate_valid_rows?.toLocaleString("zh-CN")} 行</p>
               {p.tables?.length ? <details><summary>明细来源 · {p.tables.length} 张表</summary><ul>{p.tables.map(t=><li key={t}>{t}</li>)}</ul></details> : null}
               {p.issues?.length ? <Alert showIcon type="warning" title={p.issues.join("；")}/> : null}
-              <div className="trial-models"><Result period={p} k="orders"/><Result period={p} k="rows"/></div>
+              <div className="trial-models"><Result period={p} k="orders" showDelta={!draft.archive}/><Result period={p} k="rows" showDelta={!draft.archive}/></div>
             </article>)}
           </div>
         </>}
