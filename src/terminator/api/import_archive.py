@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import html
 import io
 import multiprocessing
@@ -28,6 +29,8 @@ from openpyxl import load_workbook
 from terminator.api.header_map import apply, normalize, suggest
 from terminator.data.excel_loader import ARCHIVE_PARTS, ReviewedParts
 from terminator.data.field_pool import ReviewedRows
+from terminator.data.import_history import ImportHistory
+from terminator.data.plain_sheet import worksheet_values
 
 UPLOAD_MIB = 512
 EXPANDED_MIB = 1024
@@ -43,7 +46,7 @@ PART_BYTES = 8 * 1024**2
 TTL_SECONDS = 600
 MAX_PENDING = 4
 _PARALLEL_BYTES = 8 * 1024**2
-_WORKERS = min(3, max(1, (os.cpu_count() or 1) // 2))
+_WORKERS = min(5, max(1, (os.cpu_count() or 1) // 2))
 _decode_slot = threading.BoundedSemaphore(1)
 
 
@@ -125,15 +128,26 @@ class _Budget:
         stream.seek(0)
 
 
+def _copy_book(member, dest, info, history):
+    if not history or info.filename in history.members:
+        shutil.copyfileobj(member, dest, length=1024**2)
+        return
+    key = hashlib.sha256()
+    for chunk in iter(lambda: member.read(1024**2), b""):
+        key.update(chunk)
+        dest.write(chunk)
+    history.members[info.filename] = {"sha": key.hexdigest()}
+
+
 @contextmanager
-def _rows(archive: ZipFile, info: ZipInfo, data: dict[str, Any], budget: _Budget):
+def _rows(archive: ZipFile, info: ZipInfo, data: dict[str, Any], budget: _Budget, history=None):
     with archive.open(info) as member:
         if info.filename.lower().endswith(".csv"):
             with io.TextIOWrapper(member, encoding="utf-8-sig", newline="") as stream:
                 yield csv.reader(stream, strict=True)
             return
         with SpooledTemporaryFile(max_size=8 * 1024**2) as source:
-            shutil.copyfileobj(member, source, length=1024**2)
+            _copy_book(member, source, info, history)
             budget.check_excel(source)
             with _excel_rows(source, data.get("sheet_name")) as rows:
                 yield rows
@@ -146,7 +160,7 @@ def _excel_rows(source, sheet_name):
         selected = sheet_name or 0
         sheet = book.worksheets[selected] if isinstance(selected, int) else book[selected]
         sheet.reset_dimensions()
-        yield sheet.iter_rows(values_only=True)
+        yield worksheet_values(sheet)
     finally:
         book.close()
 
@@ -157,6 +171,32 @@ class Archive:
     headers: list[str]
     samples: list[list[str]]
     summary: dict[str, Any]
+
+    history: ImportHistory | None = None
+    original: BinaryIO | None = None
+
+    def close(self):
+        self.stream.close()
+        if self.original:
+            self.original.close()
+
+    def reusable_rows(self, mapping, recreate):
+        if self.history and self.history.reused and not recreate and mapping == self.history.previous["mapping"]:
+            return self.history.reused
+        return 0
+
+    @property
+    def pending_rows(self):
+        return self.summary["rows"] - (self.history.reused if self.history else 0)
+
+    def for_import(self, stack, data, mapping, recreate):
+        if not self.history or not self.history.reused or self.reusable_rows(mapping, recreate):
+            return self
+        self.original.seek(0)
+        history = None if recreate else ImportHistory(self.history.path, self.history.binding, None)
+        full = read_archive(self.original, data, history=history)
+        stack.callback(full.close)
+        return full
 
     def write_parts(
         self, directory: Path, data: dict[str, Any], mapping: dict[str, str] | None, *, direct: bool = False
@@ -177,14 +217,15 @@ class Archive:
         for entry in self.summary["files"]:
             if entry["status"] == "partial" and all(self.headers[i] in entry["missing"] for i, _ in selected):
                 raise ValueError(f"「{entry['name']}」与选中字段没有交集，请调整映射或移除该文件")
+        total = self.pending_rows
         nonempty = set(data.get("no_empty_fields") or [])
         self.stream.seek(0)
-        if direct and data.get("adapter") == "field_pool" and len(fields) == len(self.headers) and not nonempty:
-            return {"_archive_batch": True, "_reviewed_rows": ReviewedRows(self.stream, fields, self.summary["rows"])}
+        if direct and data.get("adapter") in ("field_pool", "excel") and len(fields) == len(self.headers) and not nonempty:
+            return {"_archive_batch": True, "_reviewed_rows": ReviewedRows(self.stream, fields, total)}
         reader = csv.reader(self.stream, strict=True)
         written = 0
         part = 0
-        while written < self.summary["rows"]:
+        while written < total:
             with (directory / f"part-{part:08d}.csv").open("w", encoding="utf-8", newline="") as output:
                 writer = csv.writer(output)
                 writer.writerow(fields)
@@ -198,7 +239,7 @@ class Archive:
                             raise ValueError(f"「{name}」不允许为空，请检查缺列清单与原表")
                     writer.writerow(row)
                     written += 1
-                    if written == self.summary["rows"] or output.buffer.tell() >= PART_BYTES:
+                    if written == total or output.buffer.tell() >= PART_BYTES:
                         break
             part += 1
         return {
@@ -224,20 +265,23 @@ def _add_table(result: Archive, raw_rows: Iterator, names: ColumnNames) -> dict[
     writer = csv.writer(result.stream)
     count = 0
     samples = []
+    aligned = positions == list(range(len(headers)))
+    cell_limit = csv.field_size_limit()
     for values in raw_rows:
         if not any(v is not None and str(v).strip() for v in values):
             continue
         if len(values) > len(headers) and any(v not in ("", None) for v in values[len(headers) :]):
             raise BadTable("数据行有未命名的多余列，请核对表头")
-        row = [
+        row = values if aligned and len(values) == len(headers) and all(type(v) is str for v in values) else [
             str(values[i]) if i is not None and i < len(values) and values[i] is not None else ""
             for i in positions
         ]
-        if any("\x00" in v or len(v) > csv.field_size_limit() for v in row):
+        combined = "".join(row)
+        if "\x00" in combined or (len(combined) > cell_limit and any(len(v) > cell_limit for v in row)):
             raise BadTable("有无效或过长的数据单元格")
-        if not any(v.strip() for v in row):
+        if not aligned and not any(v.strip() for v in row):
             raise BadTable("有数据行只在被丢弃的列中有值，无法安全合并")
-        if sum(map(len, row)) > 2 * 1024**2:
+        if len(combined) > 2 * 1024**2:
             raise ArchiveLimit("表格单行内容过长，请拆分后导入")
         if len(samples) < 5:
             samples.append([v[:200] for v in row])
@@ -304,6 +348,26 @@ def _scan(archive: ZipFile, data: dict[str, Any], result: Archive) -> None:
                 raise ValueError(f"ZIP 内有重复的表格路径「{path}」，请先重命名")
             seen.add(path)
 
+    history = result.history
+    reused = {}
+    if history:
+        for info in ordered:
+            if _skip(info) or (not history.previous and info.filename.lower().endswith(".xlsx")):
+                continue
+            key = hashlib.sha256()
+            with archive.open(info) as file:
+                for chunk in iter(lambda: file.read(1024**2), b""):
+                    key.update(chunk)
+            history.members[info.filename] = {"sha": key.hexdigest()}
+        old = history.previous.get("members", {})
+        names_now = list(history.members)
+        if (old and names_now and names_now[0] == next(iter(old))
+                and (not data.get("identity_fields") or names_now[:len(old)] == list(old))
+                and all(history.members.get(k, {}).get("sha") == v["sha"] for k, v in old.items())):
+            reused = old
+        else:
+            history.ids.clear()
+
     def record(info, reason, details):
         entry = {"name": info.filename, "status": "skipped", **details}
         if reason:
@@ -313,6 +377,8 @@ def _scan(archive: ZipFile, data: dict[str, Any], result: Archive) -> None:
         summary["files"].append(entry)
         summary[entry["status"]] += 1
         summary["rows"] += entry.get("rows", 0)
+        if history and not reason:
+            history.members[info.filename]["rows"] = entry["rows"]
 
     def merge():
         info, job, path = pending.popleft()
@@ -320,8 +386,9 @@ def _scan(archive: ZipFile, data: dict[str, Any], result: Archive) -> None:
         if not reason:
             if result.stream.tell() + path.stat().st_size > MAX_OUTPUT:
                 raise ArchiveLimit("合并结果超过 4 GiB，请检查重复文件或无关数据")
-            with path.open(encoding="utf-8", newline="") as source:
-                shutil.copyfileobj(source, result.stream)
+            result.stream.flush()
+            with path.open("rb") as source:
+                shutil.copyfileobj(source, result.stream.buffer, 1024**2)
         path.unlink(missing_ok=True)
         record(info, reason, details)
 
@@ -334,6 +401,27 @@ def _scan(archive: ZipFile, data: dict[str, Any], result: Archive) -> None:
             reason = _skip(info)
             if not reason:
                 summary["tables"] += 1
+            if not reason and info.filename in reused:
+                while pending:
+                    merge()
+                if not result.headers:
+                    from itertools import islice
+                    with _rows(archive, info, data, budget) as rows:
+                        result.headers = [_header(h) for h in next(rows)]
+                        filled = (row for row in rows if any(v is not None and str(v).strip() for v in row))
+                        for row in islice(filled, 5):
+                            sample = [str(v if v is not None else "")[:200] for v in row[:len(result.headers)]]
+                            result.samples.append(sample + [""] * (len(result.headers) - len(sample)))
+                    if result.headers != history.previous["headers"]:
+                        raise ValueError("历史表头与本批不一致，请重新预检")
+                elif info.filename.lower().endswith(".xlsx"):
+                    with archive.open(info) as member, SpooledTemporaryFile(max_size=8 * 1024**2) as book:
+                        shutil.copyfileobj(member, book, 1024**2)
+                        budget.check_excel(book)
+                rows = reused[info.filename]["rows"]
+                history.reused += rows
+                record(info, "", {"rows": rows, "status": "full", "missing": [], "extra": []})
+                continue
             if parallel and result.headers and not reason and info.filename.lower().endswith(".xlsx"):
                 if pool is None:
                     stack.enter_context(_decode_slot)
@@ -346,7 +434,7 @@ def _scan(archive: ZipFile, data: dict[str, Any], result: Archive) -> None:
                 source = folder / f"{ordinal}.xlsx"
                 try:
                     with archive.open(info) as member, source.open("w+b") as stream:
-                        shutil.copyfileobj(member, stream, 1024**2)
+                        _copy_book(member, stream, info, history)
                         stream.seek(0)
                         budget.check_excel(stream)
                 except (BadZipFile, NotImplementedError, RuntimeError):
@@ -360,13 +448,18 @@ def _scan(archive: ZipFile, data: dict[str, Any], result: Archive) -> None:
             details = {}
             if not reason:
                 offset = result.stream.tell()
-                details, reason = _read_table(result, _rows(archive, info, data, budget), names)
+                details, reason = _read_table(result, _rows(archive, info, data, budget, history), names)
                 if reason:
                     result.stream.seek(offset)
                     result.stream.truncate()
             record(info, reason, details)
         while pending:
             merge()
+    if history:
+        # XLSX digests can arrive during decoding, after CSV digests have been
+        # recorded. Publish the actual merge order, not digest completion order.
+        history.members = {info.filename: history.members[info.filename] for info in ordered
+                           if info.filename in history.members}
     if not result.headers:
         first = next(
             (e["reason"] for e in summary["files"] if e["name"].lower().endswith((".xlsx", ".csv"))), ""
@@ -374,20 +467,26 @@ def _scan(archive: ZipFile, data: dict[str, Any], result: Archive) -> None:
         raise ValueError("ZIP 内没有可合并的有效 XLSX / CSV 表格" + (f"：{first}" if first else ""))
 
 
-def read_archive(source: BinaryIO, data: dict[str, Any]) -> Archive:
+def read_archive(source: BinaryIO, data: dict[str, Any], *, history: ImportHistory | None = None) -> Archive:
     stream = TemporaryFile(mode="w+", encoding="utf-8", newline="")
     result = Archive(
         stream, [], [], {"tables": 0, "full": 0, "partial": 0, "skipped": 0, "rows": 0, "files": []}
     )
+    result.history = history
     try:
         try:
             with ZipFile(source) as archive:
                 _scan(archive, data, result)
+            if history and history.reused:
+                result.original = TemporaryFile()
+                source.seek(0)
+                shutil.copyfileobj(source, result.original, 1024**2)
+                result.original.seek(0)
         except (BadZipFile, UnicodeDecodeError, NotImplementedError) as exc:
             raise ValueError("ZIP 损坏或压缩格式不受支持，请重新打包") from exc
         return result
     except Exception:
-        stream.close()
+        result.close()
         raise
 
 
@@ -404,7 +503,7 @@ class ArchiveStore:
         timer.daemon = True
         with self._lock:
             if len(self._pending) >= MAX_PENDING:
-                archive.stream.close()
+                archive.close()
                 raise ValueError("待确认的 ZIP 过多，请先关闭其他导入窗口或稍后重试")
             self._pending[token] = (binding, archive, timer)
             timer.start()
@@ -415,7 +514,7 @@ class ArchiveStore:
             stored = self._pending.pop(token, None)
         if stored:
             stored[2].cancel()
-            stored[1].stream.close()
+            stored[1].close()
 
     def get(self, token: str, binding: tuple[str, ...], *, take: bool = False) -> Archive:
         with self._lock:

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import hashlib
 import inspect
+import json
 import threading
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
@@ -9,11 +11,13 @@ from pathlib import Path
 from typing import Any
 
 from elasticsearch import Elasticsearch
-from elasticsearch.helpers import bulk, parallel_bulk
+from elasticsearch.helpers import bulk
 
+from terminator.data.bulk_pipeline import encoded_rows, parallel_bulk, record_bytes
 from terminator.data.adapters import get_data_adapter
 from terminator.data.derived_fields import DerivedFields
 from terminator.data.excel_loader import ConversionReport
+from terminator.data.import_history import ImportHistory
 from terminator.logger import get_logger
 
 logger = get_logger()
@@ -92,14 +96,22 @@ def import_excel_to_es(
         report = ConversionReport()
         kwargs = {"report": report} if "report" in inspect.signature(adapter.load).parameters else {}
         total, records = adapter.load(input_path, **kwargs)
-        if derived.rules:
+        fast = (config.get("_archive_batch") and not identity and not recreate_index
+                and total >= 50000 and chunk_size == DEFAULT_CHUNK_SIZE)
+        if fast:
+            options["derived"] = derived
+            options["parallel"] = True
+            chunk_size = 4000
+        elif derived.rules:
             records = map(derived.apply, records)
         if recreate_index:
             success, failed = _rebuild(es, index, mapping, records, chunk_size, identity, **options)
         else:
             ensure_index(es, index, mapping=mapping)
-            if config.get("_archive_batch") and not identity and total >= 50000 and chunk_size == DEFAULT_CHUNK_SIZE:
-                options["parallel"] = True
+            if config.get("_archive_batch"):
+                history = config.get("_import_history")
+                if isinstance(history, ImportHistory) and history.begin(es, index):
+                    options["history"] = history
             success, failed = _bulk_import_chunk(es, index, records, chunk_size, identity, **options)
             es.indices.refresh(index=index)
 
@@ -242,16 +254,12 @@ def _has_identity(record: dict[str, Any], identity: list[str] | None) -> bool:
 
 
 def _build_doc_id(record: dict[str, Any], identity: list[str] | None = None) -> str:
-    import hashlib
-    import json
-
     if identity and _has_identity(record, identity):
         values = [record.get(key) for key in identity]
         key = json.dumps(values, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":"))
         return hashlib.sha256(key.encode("utf-8")).hexdigest()
 
-    payload = json.dumps(record, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":"))
-    return hashlib.md5(payload.encode("utf-8")).hexdigest()
+    return hashlib.md5(record_bytes(record, default=str)).hexdigest()
 
 
 def _bulk_import_chunk(
@@ -260,32 +268,47 @@ def _bulk_import_chunk(
     records: Iterable[dict[str, Any]],
     chunk_size: int = DEFAULT_CHUNK_SIZE,
     identity: list[str] | None = None,
-    *, batch: dict[str, int] | None = None, parallel: bool = False,
+    *, batch: dict[str, int] | None = None, parallel: bool = False, history: ImportHistory | None = None,
+    derived: DerivedFields | None = None,
 ) -> tuple[int, int]:
+    parallel = parallel and not identity
     total_success = 0
     total_failed = 0
 
     def gen_actions():
-        seen: dict[str, int] = {}
-        for record in records:
-            base = _build_doc_id(record, identity)
-            occurrence = seen.get(base, 0)
-            seen[base] = occurrence + 1
+        seen: dict[bytes, int] = {}
+        if history is not None:
+            for pos in range(0, len(history.ids), 16):
+                key = bytes(history.ids[pos:pos + 16])
+                seen[key] = seen.get(key, 0) + 1
+        stream = encoded_rows(records, derived) if parallel else records
+        for record in stream:
+            if parallel:
+                key, source = record
+                base = key.hex()
+            else:
+                source = record
+                base = _build_doc_id(record, identity)
+                key = bytes.fromhex(base)
+            if history is not None and len(key) == 16:
+                history.ids.extend(key)
+            occurrence = seen.get(key, 0)
+            seen[key] = occurrence + 1
             if occurrence and batch is not None and _has_identity(record, identity):
                 batch["updated"] += 1
                 occurrence = 0
             yield {
                 "_index": index,
                 "_id": base if occurrence == 0 else f"{base}#dup{occurrence}",
-                "_source": record,
+                "_source": source,
             }
 
     try:
         if parallel:
             errors = []
             for ok, item in parallel_bulk(
-                es, gen_actions(), chunk_size=chunk_size, thread_count=2, queue_size=2,
-                max_chunk_bytes=4 * 1024**2, raise_on_error=False,
+                es, gen_actions(), chunk_size=chunk_size, thread_count=4 if derived else 2, queue_size=4 if derived else 2,
+                max_chunk_bytes=4 * 1024**2,
             ):
                 if ok:
                     total_success += 1

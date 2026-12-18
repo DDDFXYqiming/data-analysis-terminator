@@ -337,7 +337,11 @@ class Operations:
             impact = impact_of(spec, target)
             if isinstance(spec, ImportRows) and spec.archiveToken:
                 try:
-                    summary = self.archives.get(spec.archiveToken, spec.archive_binding).summary
+                    archive = self.archives.get(spec.archiveToken, spec.archive_binding)
+                    summary = archive.summary
+                    reused = archive.reusable_rows(spec.mapping, spec.recreate)
+                    if reused:
+                        impact.append(f"已核实 {reused} 行，本次处理 {archive.pending_rows} 行")
                 except ValueError as exc:
                     raise HTTPException(409, str(exc)) from exc
                 impact.append(f"ZIP　共 {summary['rows']} 行；完全对齐 {summary['full']} 个，"

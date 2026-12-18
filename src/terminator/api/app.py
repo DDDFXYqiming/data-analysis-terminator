@@ -21,6 +21,7 @@ import sqlite3
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from itertools import islice
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -58,6 +59,9 @@ from terminator.api.file_check import SUPPORTED_FORMATS
 from terminator.api.fields_io import FieldsConflict, write_fields
 from terminator.api.group_field import GroupConflict, change_group_field, group_fields, semantic_fields
 from terminator.api.import_archive import UPLOAD_MIB, Archive, read_archive
+from terminator.analysis.result_store import ResultStore
+from terminator.data.import_history import ImportHistory
+from terminator.data.revisions import revision as source_revision
 from terminator.api.workbook_preview import WorkbookPreview, preview_workbook
 from terminator.config import settings as runtime_settings
 from terminator.config.profile import (
@@ -1360,7 +1364,7 @@ def create_app() -> FastAPI:
         archive = None
         try:
             if lowered.endswith(".zip"):
-                archive = read_archive(file.file, data)
+                archive = read_archive(file.file, data, history=ImportHistory.open(target, data))
                 headers, sample_rows, sheet_names, active_sheet = archive.headers, archive.samples, [], None
             else:
                 headers, sample_rows, sheet_names, active_sheet = _read_header_and_rows(file.file, lowered)
@@ -1391,6 +1395,9 @@ def create_app() -> FastAPI:
                 if _operation_version(target) != revision:
                     raise HTTPException(409, "预检时方案已变化，请重新选择 ZIP")
                 preview["archive"] = archive.summary
+                if archive.history and archive.history.reused:
+                    preview["reusableRows"] = archive.history.reused
+                    preview["previousMapping"] = archive.history.previous["mapping"]
                 preview["archiveToken"] = receipts.archives.save((name, revision, shown, digest), archive)
                 archive = None
             return preview
@@ -1402,7 +1409,7 @@ def create_app() -> FastAPI:
             raise HTTPException(400, f"读取失败: {exc}") from exc
         finally:
             if archive:
-                archive.stream.close()
+                archive.close()
 
     @app.post("/api/profiles/{name}/field-aliases")
     async def save_field_aliases(name: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -1475,24 +1482,41 @@ def create_app() -> FastAPI:
     ) -> dict[str, Any]:
         from terminator.agent_core import TerminatorAgent
         from terminator.api.modules import es_reachable
+        from terminator.config.settings import get_settings
 
-        with archive.stream, TemporaryDirectory(prefix="dat_zip_") as tmp:
+        with ExitStack() as stack, TemporaryDirectory(prefix="dat_zip_") as tmp:
+            stack.callback(archive.close)
             try:
                 cfg = read_profile(str(target))
                 is_local = local(cfg["data"])
                 expected = source_info(target, cfg["data"])["version"] if is_local else None
                 if not is_local and not es_reachable(cfg):
                     raise HTTPException(503, "Elasticsearch 连不上，先启动 ES 再导入")
-                overrides = archive.write_parts(Path(tmp), cfg.get("data") or {}, mapping, direct=True)
+                data = cfg["data"]
+                archive = archive.for_import(stack, data, mapping, recreate)
+                history = archive.history
+                if history and history.reused and source_revision(target, data, get_settings()) != history.version:
+                    raise HTTPException(409, "预检后数据已变化，请重新选择 ZIP")
+                overrides = archive.write_parts(Path(tmp), data, mapping, direct=True) if archive.pending_rows else {}
+                if history and not recreate:
+                    overrides["_import_history"] = history
                 if revision and _operation_version(target) != revision:
                     raise HTTPException(409, "方案或运行配置已变化，请重新选择 ZIP")
-                result = TerminatorAgent().import_data(
-                    Path(tmp), recreate_index=recreate, profile_path=str(target), overrides=overrides,
-                    **({"expected_version": expected} if is_local else {}),
-                )
-                if not is_local and result.get("success"):
-                    preview_cache.mark_es_import(result["index"])
-                clear_profile_caches()
+                if not archive.pending_rows:
+                    result = {"total": 0, "success": 0, "failed": 0,
+                              "index": "" if is_local else data.get("es_index") or get_settings().es_index}
+                    if is_local:
+                        result["dataset"] = source_info(target, data)
+                else:
+                    result = TerminatorAgent().import_data(
+                        Path(tmp), recreate_index=recreate, profile_path=str(target), overrides=overrides,
+                        **({"expected_version": expected} if is_local else {}),
+                    )
+                    if not is_local and result.get("success"):
+                        preview_cache.mark_es_import(result["index"])
+                    clear_profile_caches()
+                    if history and not recreate:
+                        history.publish(target, data, mapping, archive, result)
             except (ValueError, ProfileError) as exc:
                 raise HTTPException(400, f"导入失败：{exc}") from exc
             except HTTPException:
@@ -2257,8 +2281,18 @@ def create_app() -> FastAPI:
         templates = render.get("content_templates") or {}
         section_cfg = templates.get("sections") or {}
 
+        store = ResultStore(target, cfg, load_metric_requirements(str(target)), runtime_settings.get_settings())
+
         def cached_result():
-            return preview_cache.get_cached(target, fingerprint=analysis_revision)
+            key = store.key(snapshot=snap) if store.path.is_file() else None
+            fingerprint = analysis_revision + (key or "")
+            cached, fallback = preview_cache.get_cached(target, fingerprint=fingerprint)
+            if cached is None and key:
+                cached = store.load(key)
+                if cached is not None:
+                    logger.info("Restored %d preview metrics from disk", len(cached))
+                    preview_cache.put(target, cached, fingerprint=fingerprint)
+            return cached, fallback
 
         def reuse_cached(results: dict[str, Any], fallback: bool):
             reason = "上次真实分析失败，这份是缓存下来的示例数据（一分钟内有效）" if fallback else None
@@ -2309,6 +2343,7 @@ def create_app() -> FastAPI:
                     else:
                         try:
                             # Keep preview distinct from a formal run: no model analysis.
+                            result_key = store.key(snapshot=snap)
                             options: dict[str, Any] = {"snapshot": snap} if snap else {}
                             if progress is not None:
                                 options["on_progress"] = progress
@@ -2335,7 +2370,9 @@ def create_app() -> FastAPI:
                         else:
                             if (source_revision, analysis_revision) != _preview_versions(target, cfg["data"]):
                                 raise HTTPException(409, "数据或配置已更新，请重新取数")
-                            preview_cache.put(target, metric_results, fingerprint=analysis_revision)
+                            store.save(result_key, metric_results)
+                            fingerprint = analysis_revision + (result_key or "")
+                            preview_cache.put(target, metric_results, fingerprint=fingerprint)
 
         def build_block_entry(block: dict[str, Any]) -> dict[str, Any]:
             btype = str(block.get("type", "table"))

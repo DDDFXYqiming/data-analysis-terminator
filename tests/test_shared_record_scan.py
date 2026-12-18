@@ -225,3 +225,41 @@ def test_failed_prefetched_page_cannot_publish_partial_data():
     with pytest.raises(RuntimeError):
         execute(client)
     assert client.cleared == ["1"]
+
+
+def test_report_reuses_scanned_facts_and_completes_model_columns(monkeypatch):
+    import json
+    from types import SimpleNamespace
+    from terminator.analysis.metrics.standalone import duplicate_groups, top_topics
+
+    prompts = []
+    def chat(prompt):
+        prompts.append(prompt)
+        return "借阅|定义" if prompt.startswith("说明") else "甲|原因"
+
+    client = SimpleNamespace(chat=chat, is_available=True)
+    monkeypatch.setattr(top_topics, "get_llm_client", lambda: client)
+    monkeypatch.setattr(duplicate_groups, "get_llm_client", lambda: client)
+    metrics = [{**METRICS[0], "meaning_prompt": "说明{payload}", "reason_prompt": "原因{payload}"},
+               METRICS[1]]
+    ids = tuple(m["id"] for m in metrics)
+    rows = [dict(row, region="甲") for row in ROWS]
+    saved = json.loads(json.dumps(execute(Client(rows), metrics), ensure_ascii=False))
+    assert not prompts
+    actual = Client(rows)
+    result = execute_metrics(actual, ids, metrics, {"es_index": "library", "_verified_preview": saved})
+    assert not actual.searches and prompts
+    reuse_prompts = list(prompts)
+    prompts.clear()
+    assert result == execute_metrics(Client(rows), ids, metrics, {"es_index": "library"})
+    assert prompts == reuse_prompts
+
+
+def test_failed_preview_metric_is_queried_again():
+    saved = execute(Client(ROWS))
+    saved["topics"] = {"_error": "unavailable"}
+    actual = Client(ROWS)
+    result = execute_metrics(actual, ("copies", "topics"), METRICS,
+                             {"es_index": "library", "_verified_preview": saved})
+    assert len(actual.searches) == 1
+    assert result == execute(Client(ROWS))

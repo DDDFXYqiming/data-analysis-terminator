@@ -55,7 +55,7 @@ def test_explicit_refresh_is_real() -> None:
     assert "() => handleRefreshPreview(true)" in _read(APP)
     profile = _read(PROFILE)
     refresh = profile.split("const refreshRealPreview =", 1)[1].split("const refreshSavedStructure =", 1)[0]
-    assert "fetchPreview(profile, force, false, false, false, previewKey)" in refresh
+    assert "fetchPreview(profile, force, false, false, false, previewKey, poll.signal)" in refresh
     structure = profile.split("const refreshSavedStructure =", 1)[1].split("const invalidateRealPreview =", 1)[0]
     assert "fetchPreview(profile, false, true, mockPreview, Boolean(previous && !previous.stale))" in structure
     assert "forgetRealPreview" in structure

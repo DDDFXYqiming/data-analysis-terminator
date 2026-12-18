@@ -276,7 +276,7 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
         setPreviewError(null);
         setPreviewStale(false);
         setLastRealSuccessAt(lastSuccessAt);
-        if (reuseOnly) message.success("已载入同条件的缓存结果，未重新查询。源数据有更新时请重新取数。");
+        if (reuseOnly) message.success("已载入同条件的缓存结果，未重新计算指标。源数据有更新时请重新取数。");
         else setRefreshFeedback("updated");
         setMockPreviewState(false);
         try { localStorage.setItem("dat.mockPreview", "0"); } catch {  }

@@ -103,6 +103,13 @@ class TerminatorAgent:
         source=bound.profile if bound else profile["_dir"]
         frozen_rules=bound.rules if bound else observed_rules(source)
         self.last_rule_scope=RuleExecutionScope(source,bound.month if bound else period_of(data_config,start_date,end_date),tuple(frozen_rules))
+        if not skip_llm and not start_date and not end_date:
+            from terminator.analysis.result_store import ResultStore
+
+            store = ResultStore(profile["_dir"], profile, required, self.settings)
+            if store.path.is_file():
+                key = store.key(snapshot=self.snapshot, aux_snapshot=self.aux_snapshot, pinned=self.aux_pinned)
+                context["_verified_preview"] = store.load(key)
         results = execute_metrics(
             context["es"],
             required.ids,
