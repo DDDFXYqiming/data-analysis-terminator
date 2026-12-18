@@ -1004,6 +1004,7 @@ class HistoryFilesResponse(BaseModel):
     name: str
     files: list[HistoryFileModel]
     businessRuleUsage: list[HistoryRuleUse] | None = None
+    esOrderEvidence: bool = False
 
 
 class HistoryImportCandidateModel(BaseModel):
@@ -1125,9 +1126,10 @@ def _llm_preview_scope(
 
 def create_app() -> FastAPI:
     from terminator.analysis.preview_worker import preview_lifespan
+    from terminator.api.report_es_archive_routes import archive_order_lifespan, es_evidence_routes
 
     app = FastAPI(
-        lifespan=preview_lifespan,
+        lifespan=archive_order_lifespan(REPO_ROOT / "data", preview_lifespan),
         title="Terminator Report API",
         description="Profile 驱动的报告生成引擎的 HTTP 薄壳",
         version=__version__,
@@ -1142,6 +1144,7 @@ def create_app() -> FastAPI:
 
     app.include_router(profile_migration_router(PROFILES_DIR, _operation_version))
     app.include_router(archive_selection_router(PROFILES_DIR, REPO_ROOT / "outputs"))
+    app.include_router(es_evidence_routes(PROFILES_DIR, REPO_ROOT / "outputs", REPO_ROOT / "data"))
     app.include_router(recovery_router(PROFILES_DIR, REPO_ROOT / "data" / "editor-recovery.sqlite3", _operation_version))
     from terminator.api.batch_delivery import batch_router
     from terminator.api.report_delivery_routes import ArchiveBatchAuthorization
@@ -3118,14 +3121,17 @@ def create_app() -> FastAPI:
     def list_history_files(name: str) -> dict[str, Any]:
         """列出指定历史报告的可展示文件及相对路径。"""
         from terminator.business_rule_audit import recorded_usage_for
-        from terminator.report_history import list_files
+        from terminator.report_history import list_files, read_manifest
 
         base = (REPO_ROOT / "outputs").resolve()
         target_dir = (base / name).resolve()
         if base not in target_dir.parents or not target_dir.is_dir():
             raise HTTPException(404, "产物目录不存在")
+        manifest = read_manifest(target_dir) or {}
         return {"name": target_dir.name, "files": list_files(target_dir),
-                "businessRuleUsage": recorded_usage_for(target_dir)}
+                "businessRuleUsage": recorded_usage_for(target_dir),
+                "esOrderEvidence": bool(manifest.get("profile") and manifest.get("engine") == "elasticsearch"
+                                        and manifest.get("mock") is False)}
 
     def history_profile(raw: str) -> str:
         name = raw.strip()
@@ -3526,6 +3532,7 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
         except FileExistsError:
             raise ValueError("该任务的成品目录已存在，未覆盖原成品") from None
         business_rule_usage = []
+        order_capture = None
         if use_mock:
             log("使用方案内置的虚构示例数据" if story else "ES 不可达 → 走 mock 数据（产物结构与真实跑一致，内容为虚构）")
             progress("metrics", message="加载示例数据")
@@ -3539,6 +3546,11 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
                 agent.snapshot = pinned
                 agent.aux_snapshot = pinned_aux
                 agent.aux_pinned = True
+            else:
+                from terminator.report_es_archive import Capture
+
+                order_capture = Capture.prepare(Path(profile_path), REPO_ROOT / "data", cfg, start, end)
+                agent.archive_order_capture = order_capture
             log(f"分析指标 → 输出目录 {out.name}")
             produced = agent.generate_report(out, start, end, profile_path, on_progress=progress,
                                              checkpoint_for_render=True)
@@ -3595,6 +3607,12 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
             )
         except Exception as exc:
             log(f"manifest 写入失败（不影响产物）: {exc}")
+        else:
+            if order_capture and outputs:
+                try:
+                    order_capture.save(job_id, out, produced or {}, produced_at)
+                except Exception:
+                    logger.warning("Historical order evidence could not be retained; report is unchanged")
 
         with _jobs_lock:
             job["outputs"] = outputs

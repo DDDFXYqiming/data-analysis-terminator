@@ -145,6 +145,15 @@ class TerminatorAgent:
                 if checkpoint_for_render and key and not verify_checkpoint():
                     key = loaded = None
                 context["_verified_preview"] = loaded
+        evidence = getattr(self, "archive_order_capture", None)
+        if evidence and not skip_llm:
+            from terminator.report_es_archive import config_matches
+            from terminator.analysis.portable.runtime import order_evidence_checkpoint
+
+            grant = evidence.grant
+            if config_matches(grant, profile, context.get("es_index")) and order_evidence_checkpoint(grant, loaded, metrics_config):
+                context["archive_order_capture"] = evidence
+                context["_verified_preview"] = None
         results = execute_metrics(
             context["es"],
             required.ids,

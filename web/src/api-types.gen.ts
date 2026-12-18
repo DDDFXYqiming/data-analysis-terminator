@@ -4,6 +4,40 @@
  */
 
 export interface paths {
+    "/api/profiles/{profile}/history-order-evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Summary */
+        get: operations["summary_api_profiles__profile__history_order_evidence_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/profiles/{profile}/history-order-evidence/details": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Details */
+        post: operations["details_api_profiles__profile__history_order_evidence_details_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/profile-migration/{name}/recoverable": {
         parameters: {
             query?: never;
@@ -4117,6 +4151,8 @@ export interface components {
             files: components["schemas"]["HistoryFileModel"][];
             /** Businessruleusage */
             businessRuleUsage?: components["schemas"]["HistoryRuleUse"][] | null;
+            /** @default false */
+            esOrderEvidence: boolean;
         };
         /** HistoryRuleUse */
         HistoryRuleUse: {
@@ -5800,7 +5836,7 @@ export interface components {
              * Details
              * @enum {string}
              */
-            details: "available" | "not_authorized" | "historical_unavailable" | "temporarily_unavailable";
+            details: "available" | "not_authorized" | "historical_unavailable" | "temporarily_unavailable" | "expired" | "unverifiable";
         };
         /** DetailInput */
         DetailInput: {
@@ -5981,6 +6017,81 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    summary_api_profiles__profile__history_order_evidence_get: {
+        parameters: {
+            query: {
+                archive: string;
+                filename: string;
+                version: string;
+                month?: string;
+                store?: string;
+            };
+            header?: never;
+            path: {
+                profile: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvidenceView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    details_api_profiles__profile__history_order_evidence_details_post: {
+        parameters: {
+            query: {
+                archive: string;
+                filename: string;
+            };
+            header?: never;
+            path: {
+                profile: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DetailInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DetailView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     recoverable_api_profile_migration__name__recoverable_get: {
         parameters: {
             query?: never;
