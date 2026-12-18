@@ -17,7 +17,7 @@ from terminator.analysis.metrics._query_plan import (
     required_definitions,
 )
 from terminator.analysis.metrics._registry import metric_module
-from terminator.analysis.portable import runtime
+from terminator.analysis.portable import legacy_scope, runtime
 from terminator.analysis.portable.derived import check_inputs
 from terminator.analysis.metrics.result_contract import validate_links
 from terminator.analysis.portable.query import Query, bind
@@ -41,6 +41,7 @@ class _Request:
     analysis: Query | None = None
     record_scope: Query | None = None
     local_legacy: bool = False
+    local_scope: legacy_scope.LocalScope | None = None
 
 
 def _request(definition: MetricDefinition, context: dict[str, Any]) -> _Request:
@@ -51,6 +52,9 @@ def _request(definition: MetricDefinition, context: dict[str, Any]) -> _Request:
     is_local = local(context.get("data_profile") or {})
     if is_local:
         runtime.local_support(definition.module, definition.inputs, module)
+        bound_scope = legacy_scope.bind_scope(definition, context)
+        if bound_scope is not None:
+            return _Request(definition, module, metric_context, None, False, False, local_scope=bound_scope)
         legacy_plan = runtime.local_adapter_plan(definition, context)
         if legacy_plan is not None:
             return _Request(definition, module, metric_context, None, False, False, legacy_plan, local_legacy=True)
@@ -373,6 +377,13 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
                 response = runtime.run(req.analysis, mid, req.context)
                 if req.local_legacy:
                     response = runtime.LOCAL_ADAPTERS[req.definition.module].response(req.definition, response, req.context)
+            elif req.local_scope is not None:
+                from terminator.analysis.portable.duckdb import legacy_scope_read
+
+                snapshot = req.context["snapshot"]
+                response = legacy_scope_read(req.local_scope, snapshot)
+                logger.info("analysis metric=%s engine=duckdb version=%s scoped=%s",
+                            mid, snapshot.version, req.definition.module)
             elif req.body is None:
                 response = {}
             elif req.scroll:
@@ -386,7 +397,7 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
                 response = es.search(index=index, body=req.body)
             else:
                 response = responses[mid]
-            if req.analysis is None:
+            if req.analysis is None and req.local_scope is None:
                 check_search_result(response)
             metric_context = {**req.context, "metric_inputs": inputs}
             results[mid] = req.module.normalize(req.definition, response, metric_context)

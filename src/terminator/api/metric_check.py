@@ -152,6 +152,7 @@ def check_profile(profile_path: str | None = None) -> dict[str, Any]:
     if is_local or has_analysis(list(by_id.values())):
         from terminator.analysis.metrics._registry import metric_module
         from terminator.analysis.metrics._query_plan import build_metric_definitions
+        from terminator.analysis.portable.legacy_scope import bind_scope
         from terminator.analysis.portable.query import bind
         from terminator.analysis.portable.runtime import (
             build_analysis, local_adapter_plan, local_support, record_scope, validate_local_fact_bindings,
@@ -164,12 +165,18 @@ def check_profile(profile_path: str | None = None) -> dict[str, Any]:
                 name = metric["module"]
                 module = metric_module(name)
                 adapted = None
+                scoped = None
                 if is_local:
                     local_support(name, metric.get("inputs"), module)
                     validate_local_fact_bindings(metric, by_id)
                     definition = build_metric_definitions([metric])[mid]
-                    adapted = local_adapter_plan(definition, {"data_profile": data_cfg})
-                if adapted is not None:
+                    context = {"data_profile": data_cfg}
+                    scoped = bind_scope(definition, context)
+                    if scoped is None:
+                        adapted = local_adapter_plan(definition, context)
+                if scoped is not None:
+                    fields = scoped.fields
+                elif adapted is not None:
                     fields = adapted.fields
                 elif is_local and hasattr(module, "record_collector"):
                     definition = build_metric_definitions([metric])[mid]

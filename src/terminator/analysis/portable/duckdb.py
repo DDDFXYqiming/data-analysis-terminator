@@ -191,3 +191,30 @@ def record_pages(query: Query, snap: Snapshot, fields: list[str]):
     for rows in projected_batches(snap, selected, query):
         hits = [{"_source": dict(zip(selected, row[:-1], strict=True))} for row in rows]
         yield {"hits": {"hits": hits}}
+
+
+def legacy_scope_read(scope, snap: Snapshot) -> dict:
+    from .legacy_scope import date_aggregation, datum
+
+    names = {name: f"c{i}" for i, name in enumerate(snap.schema)}
+    for field in scope.fields:
+        if field not in names or snap.schema[field] != scope.query.types.get(field):
+            raise ValueError(f"字段「{field}」与固定的本地数据版本不符")
+    filters, params = scoped_filters(scope.query, names)
+    source = " FROM records" + (" WHERE " + " AND ".join(filters) if filters else "")
+    with closing(connect(snap.path)) as conn:
+        if not scope.order:
+            field = names[scope.projected[0]]
+            first, last = conn.execute(f"SELECT min({field}), max({field})" + source, params).fetchone()
+            return {"aggregations": {"period_min": date_aggregation(first), "period_max": date_aggregation(last)}}
+        key = names[scope.order[-1][0]]
+        total, unique = conn.execute(f"SELECT count(*), count(DISTINCT {key})" + source, params).fetchone()
+        if unique != total:
+            raise ValueError("当前授权范围内末位业务键存在重复或空值，不能按不稳定顺序返回明细")
+        projected = ", ".join(names[f] for f in scope.projected)
+        ordering = ", ".join(f"{names[f]} {direction.upper()} NULLS LAST" for f, direction in scope.order)
+        rows = conn.execute(f"SELECT {projected}" + source + f" ORDER BY {ordering} LIMIT ?",
+                            [*params, scope.limit]).fetchall()
+    return {"hits": {"total": {"value": total}, "hits": [
+        {"_source": {f: datum(value) for f, value in zip(scope.projected, row, strict=True)}} for row in rows
+    ]}}

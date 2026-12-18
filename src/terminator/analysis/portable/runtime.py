@@ -8,6 +8,7 @@ from typing import Any
 
 from terminator.analysis.portable.derived import DERIVED, LOCAL_FACTS_ONLY
 from terminator.analysis.portable.legacy import LOCAL_ADAPTERS
+from terminator.analysis.portable import legacy_scope
 from terminator.analysis.portable.query import Query, bind, primary_query
 from terminator.data import dataset
 from terminator.data.source import engine_of
@@ -42,6 +43,8 @@ def engine_support(name: str, module: Any) -> dict[str, dict[str, str]]:
         elastic = {"state": "conditional", "reason": "必须按模块配置提供适用的上游或已明确输入"}
     if name in LOCAL_ADAPTERS:
         duck = {"state": "conditional", "reason": LOCAL_ADAPTERS[name].note}
+    elif legacy_scope.note(name):
+        duck = {"state": "conditional", "reason": legacy_scope.note(name)}
     elif name in LOCAL_FACTS_ONLY:
         duck = {"state": "needs_binding", "reason": "本地先绑定同范围的主题事实；不会运行模型或额外读取原文"}
     elif needs_inputs:
