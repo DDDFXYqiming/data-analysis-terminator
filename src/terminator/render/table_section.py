@@ -262,9 +262,9 @@ def _format(value: Any, kind: str) -> str:
             return "{:,}".format(int(round(float(value))))
         if kind == "float":
             return "{:,.2f}".format(float(value))
-        if kind == "percent":
+        if kind in ("percent", "percent2", "pct", "pct2"):
             return "%.2f%%" % float(value)
-        if kind == "percent1":
+        if kind in ("percent1", "pct1"):
             return "%.1f%%" % float(value)
         if kind == "hours":
             return "{:,.1f}".format(float(value))
@@ -276,15 +276,17 @@ def _format(value: Any, kind: str) -> str:
 _PCT_KINDS = frozenset({"pct", "percent", "pct2", "percent2"})
 _PCT1_KINDS = frozenset({"pct1", "percent1"})
 _SIGN_KINDS = frozenset({"signpct", "signpct2"})
-_WAN_KINDS = frozenset({"wan", "w"})
 
 
-def format_scalar(value: float, kind: str) -> str:
+def format_scalar(value: float, kind: str, *, display=None, metric: str = "") -> str:
     number = float(value)
-    if kind in _WAN_KINDS:
-        if abs(number) >= 10000:
-            return "%.1f万" % (number / 10000.0)
-        return "{:,}".format(int(round(number)))
+    wan = re.fullmatch(r"(?:wan|w)([0-6])?", kind)
+    if wan:
+        if abs(number) < 10000:
+            return "{:,}".format(int(round(number)))
+        rule, _ = select_rule(display, metric, {"format": "int"})
+        digits = int(wan[1]) if wan[1] is not None else (rule or {}).get("digits", 1)
+        return display_text(number / 10000, {"digits": digits, "group": False, "suffix": "万"})
     if kind == "share":
         return "%.2f%%" % (number * 100)
     if kind in _PCT_KINDS:
@@ -669,17 +671,33 @@ def _ratio(data: dict[str, Any], block: dict[str, Any]) -> list[str]:
     return lines
 
 
-def _stats(data: dict[str, Any], block: dict[str, Any]) -> list[str]:
+def _stats(data: dict[str, Any], block: dict[str, Any], *, display=None) -> list[str]:
     stats = data.get("stats") or {}
     percentiles = data.get("percentiles") or {}
     labels = block.get("labels") or {}
-    lines: list[str] = []
-    lines.extend(render_block_title(block, data))
+    items = block.get("items")
+    if items is None:
+        items = [{"key": key, "label": labels.get(key, label)} for label, key in (
+            (block.get("count_label", "数量"), "count"), ("平均值", "avg"), ("中位数(P50)", "50.0"),
+            ("P95", "95.0"), ("最大值", "max"))]
+    lines = render_block_title(block, data)
     lines.extend(["| 指标 | 数值 |", "| --- | ---: |"])
-    for label, key in ((block.get("count_label", "数量"), "count"), ("平均值", "avg"), ("中位数(P50)", "50.0"), ("P95", "95.0"), ("最大值", "max")):
-        if key in stats or key in percentiles:
-            value = stats.get(key, percentiles.get(key))
-            lines.append("| %s | %s |" % (labels.get(key, label), _format(value, "hours" if key != "count" else "int")))
+    for item in items:
+        key = item.get("key", "")
+        if key in data:
+            value = data[key]
+        elif key in stats:
+            value = stats[key]
+        elif key in percentiles:
+            value = percentiles[key]
+        else:
+            continue
+        legacy = item.get("format") or ("hours" if key != "count" else "int")
+        rule, _ = select_rule(display, str(block.get("metric", "")), {
+            "format": legacy, "number_display": item.get("number_display") or block.get("number_display"),
+        })
+        formatted = display_text(value, rule, legacy) if rule else _format(value, legacy)
+        lines.append("| %s | %s |" % (_escape_table(item.get("label", key)), _escape_table(formatted)))
     lines.append("")
     return lines
 
@@ -765,7 +783,7 @@ _TEMPLATE_RE = re.compile(
 )
 
 
-def _render_text(template: str, data: dict[str, Any]) -> str:
+def _render_text(template: str, data: dict[str, Any], *, display=None, metric: str = "") -> str:
     def repl(match: re.Match) -> str:
         key = match.group(1)
         kind = match.group(2) or ""
@@ -775,7 +793,7 @@ def _render_text(template: str, data: dict[str, Any]) -> str:
         if isinstance(value, bool):
             return "是" if value else "否"
         if kind and isinstance(value, (int, float)):
-            formatted = format_scalar(float(value), kind)
+            formatted = format_scalar(float(value), kind, display=display, metric=metric)
             if formatted:
                 return formatted
         if isinstance(value, int):
@@ -798,7 +816,7 @@ def _render_text(template: str, data: dict[str, Any]) -> str:
     return _TEMPLATE_RE.sub(repl, str(template))
 
 
-def _findings(report_data: dict[str, Any], block: dict[str, Any]) -> list[str]:
+def _findings(report_data: dict[str, Any], block: dict[str, Any], *, display=None) -> list[str]:
     lines: list[str] = []
     default_metric = str(block.get("metric", ""))
     rendered = []
@@ -808,7 +826,7 @@ def _findings(report_data: dict[str, Any], block: dict[str, Any]) -> list[str]:
         if data.get("_finding_notice") and not data.get("text"):
             data = {**data, "text": data["_finding_notice"]}
         if "text" in item:
-            text = _render_text(str(item["text"] or ""), data).strip()
+            text = _render_text(str(item["text"] or ""), data, display=display, metric=metric_id).strip()
         else:
             text = str(data.get("text") or "").strip()
         if text:
@@ -855,7 +873,7 @@ def _catalog(block: dict[str, Any], report_data: dict[str, Any], data: dict[str,
                 _render_text(str(item.get("name", "")), metric_data),
                 _render_text(str(item.get("formula", "")), metric_data),
                 value,
-                _render_text(str(item.get("note", "")), metric_data),
+                _render_text(str(item.get("note", item.get("desc", ""))), metric_data),
             )
         )
     lines.append("")
@@ -974,7 +992,7 @@ def scope_template(block: dict, data: dict) -> str:
 def scope_preview(block: dict, data: dict, results: dict, config: dict) -> dict:
     text = scope_template(block, data)
     report = {"metric_results": results}
-    values = {key: _scope_text(key, report, data, config)
+    values = {key: _scope_text(key, report, data, config, metric=str(block.get("metric", "")))
               for key in dict.fromkeys(match.group(0) for match in _TEMPLATE_RE.finditer(text))}
     return {"text": text, "values": values}
 
@@ -999,7 +1017,7 @@ def _render_block_lines(
     if kind in ("text", "scope"):
         body_data = _find_metric_result(report_data, str(block.get("metric", "")))
         body = scope_template(block, body_data) if kind == "scope" else str(block.get("text", ""))
-        body = _apply_refs(_scope_text(body, report_data, body_data, profile_config), numbering)
+        body = _apply_refs(_scope_text(body, report_data, body_data, profile_config, metric=str(block.get("metric", ""))), numbering)
         if kind == "text" and block.get("history_emphasis"):
             from .raster_evidence import INLINE_MARKER
 
@@ -1026,7 +1044,9 @@ def _render_block_lines(
         for key, value in data.items():
             if isinstance(value, (str, int, float)):
                 text = text.replace("{%s}" % key, _format(value, "int" if isinstance(value, int) else "text"))
-        text = re.sub(r"\{([A-Za-z_][A-Za-z0-9_.]*)\}", lambda m: _template_value(data, m), text)
+        text = _TEMPLATE_RE.sub(
+            lambda m: _render_text(m[0], data, display=(profile_config or {}).get("_number_display"),
+                                   metric=str(block.get("metric", ""))) if m[2] else _template_value(data, m), text)
         lines.extend([text.strip(), ""])
         return
     if kind == "table":
@@ -1047,12 +1067,14 @@ def _render_block_lines(
     elif kind == "fields":
         config = profile_config or {}
         lines.extend(_fields(data, block, display=config.get("_number_display"), markdown=config.get("_output_target") not in ("html","docx")))
+    elif kind == "stats":
+        lines.extend(_stats(data, block, display=(profile_config or {}).get("_number_display")))
     elif kind in _DATA_BLOCKS:
         lines.extend(_DATA_BLOCKS[kind](data, block))
     elif kind == "catalog":
         lines.extend(_catalog(block, report_data, data))
     elif kind == "findings":
-        lines.extend(_findings(report_data, block))
+        lines.extend(_findings(report_data, block, display=(profile_config or {}).get("_number_display")))
     elif kind == "kpi":
         from urllib.parse import quote
         from terminator.render.kpi_card import describe, evaluate, format_value
@@ -1309,7 +1331,7 @@ def render_table_section(report_data: dict, narratives: dict, section: Any, prof
         lines.extend(['<small style="color:#888;font-size:0.85em;">数据范围：%s</small>' % _scope_text(str(config["scope"]), report_data, config=profile_config), ""])
     return "\n".join(lines).rstrip() + "\n"
 
-def _scope_text(text: str, report_data: dict, data: dict | None = None, config: dict | None = None) -> str:
+def _scope_text(text: str, report_data: dict, data: dict | None = None, config: dict | None = None, *, metric: str = "") -> str:
     config = config or {}
     metrics = config.get("scope_metrics") or {}
     total_data = _find_metric_result(report_data, metrics.get("total", "sample_total"))
@@ -1327,8 +1349,8 @@ def _scope_text(text: str, report_data: dict, data: dict | None = None, config: 
     month_data = _find_metric_result(report_data, metrics.get("trend", "month_trend_stats"))
     month_count = month_data.get("month_count") if isinstance(month_data, dict) else None
     replacements = {
-        "sample_total": str(total) if total is not None else "",
-        "sample_total_all": str(total_all) if total_all is not None else (str(total) if total is not None else ""),
+        "sample_total": total if total is not None else "",
+        "sample_total_all": total_all if total_all is not None else (total if total is not None else ""),
         "month_count": str(month_count) if month_count is not None else "",
         "province_scope": scope or "—",
     }
@@ -1348,14 +1370,14 @@ def _scope_text(text: str, report_data: dict, data: dict | None = None, config: 
         key = match.group(1)
         kind = match.group(2) or ""
         if key in replacements and not kind:
-            return replacements[key]
+            return str(replacements[key])
         value = _value(pool, key)
         if value is None or value == "":
             return "—"
         if isinstance(value, bool):
             return "是" if value else "否"
         if kind and isinstance(value, (int, float)):
-            formatted = format_scalar(float(value), kind)
+            formatted = format_scalar(float(value), kind, display=config.get("_number_display"), metric=metric)
             if formatted:
                 return formatted
         if isinstance(value, int):

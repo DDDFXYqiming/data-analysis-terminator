@@ -32,7 +32,7 @@ import { mergeSpans } from "../tableMerge";
 import { tableNotes } from "../tableNotes";
 import { barCell, barRange } from "../tableDataBars";
 import { NumberDisplayContext } from "../numberDisplayContext";
-import { displayAlert, displayLabel, displayLink, displayRule, type ColumnDisplay } from "../numberDisplay";
+import { displayAlert, displayLabel, displayLink, displayRule, templateWan, type ColumnDisplay } from "../numberDisplay";
 import { directionLegend, directionRule, matchRange, rangeLegend, rangeRule, tableMark } from "../tableCellMarks";
 import type { Block } from "../types";
 import { sparkColumn, sparkEnds, sparkExtent, sparkPoints, sparkSegments, sparkValues, type SparkPoint } from "../tableSparklines";
@@ -130,8 +130,12 @@ function fmt(value: unknown, format?: string): string {
       return Number.isNaN(num) ? String(value) : Math.round(num).toLocaleString("en-US");
     case "float":
       return Number.isNaN(num) ? String(value) : num.toFixed(2);
+    case "pct":
+    case "pct2":
+    case "percent2":
     case "percent":
       return Number.isNaN(num) ? String(value) : `${num.toFixed(2)}%`;
+    case "pct1":
     case "percent1":
       return Number.isNaN(num) ? String(value) : `${num.toFixed(1)}%`;
     case "hours":
@@ -1200,9 +1204,9 @@ function CatalogBlock({ block }: { block: Block }) {
           <div>
             <div className="cat-name">{it.name}</div>
             {it.formula && <div className="cat-desc">{it.formula}</div>}
-            {it.note && (
+            {(it.note ?? it.desc) && (
               <div className="cat-desc">
-                {it.note}
+                {it.note ?? it.desc}
               </div>
             )}
           </div>
@@ -1245,6 +1249,7 @@ function RankedBlock({ block }: { block: Block }) {
 }
 
 function TextBlock({ block }: { block: Block }) {
+  const policy = useContext(NumberDisplayContext);
   const archive = useContext(OrderEvidence);
   const cfg = block.config as any;
   const data = (block.data ?? {}) as any;
@@ -1261,20 +1266,19 @@ function TextBlock({ block }: { block: Block }) {
     return <div className="template-text">{text}</div>;
   }
   const text = String(cfg.text ?? "");
-  const value = (token:string,key:string) => {
+  const value = (token:string,key:string,kind?:string) => {
     const v = pick(data,key);
-    return v === undefined || v === null || v === "" ? token : String(v);
+    if (v === undefined || v === null || v === "") return token;
+    if (kind) return templateWan(v, kind, policy, block.metric) ?? fmt(v, kind);
+    return String(v);
   };
-  const fallback=()=>text.replace(/\{([A-Za-z_][A-Za-z0-9_.]*)\}/g,value);
-  if(!archive){
-    const previous=fallback();
-    const rate=!block.sample&&block.type==="text"&&block.metric===ORDER_COUNT ? chartNumber(data.rate) : null;
-    return <div className="template-text">{rate===null?previous:previous.replace(/\{rate:pct\}/g,fmt(rate,"percent"))}</div>;
-  }
+  const scalarToken = /\{([A-Za-z_][A-Za-z0-9_.]*)(?::([a-z][a-z0-9_]*))?\}/g;
+  const fallback=()=>text.replace(scalarToken,(token,key,kind)=>value(token,key,kind));
+  if(!archive)return <div className="template-text">{fallback()}</div>;
   const bound=archiveOrderBinding(block);
   if(bound)return <div className="template-text">{bound.map((part,i)=>{
     if(part.state==="literal")return part.text;
-    if(part.state==="other")return part.text.replace(/\{([A-Za-z_][A-Za-z0-9_.]*)\}/g,value);
+    if(part.state==="other")return part.text.replace(scalarToken,(token,key,kind)=>value(token,key,kind));
     if(part.state!=="ready")return <span key={i} aria-label={part.text}>{part.text}</span>;
     return <OrderEvidenceLink key={i} target={{label:orderBindingLabel[part.field],
       expected:{field:part.field,value:part.amount}}}>{part.text}</OrderEvidenceLink>;
@@ -1353,36 +1357,35 @@ function PairsBlock({ block }: { block: Block }) {
 }
 
 function StatsBlock({ block }: { block: Block }) {
+  const policy = useContext(NumberDisplayContext);
   const cfg = block.config as any;
   const data = (block.data ?? {}) as any;
-  const items: any[] =
-    cfg.items ??
-    ["min", "max", "avg", "sum"].map((k) => ({ key: k, label: k }));
-  return (
-    <>
-      {cfg.title && (
-        <div className="block-subtitle">
-          {cfg.title}
-        </div>
-      )}
-      <div className="kpi-row">
-        {items.map((it: any, i: number) => {
-          const raw = data[it.key];
-          return (
-            <div className="kpi-cell" key={i}>
-              <div className="kpi-value">{fmt(raw, it.format ?? "float")}</div>
-              <div className="kpi-label">{it.label ?? it.key}</div>
-            </div>
-          );
-        })}
-      </div>
-    </>
-  );
+  const items: any[] = cfg.items ?? [
+    ["count",cfg.count_label || "数量"],["avg","平均值"],["50.0","中位数(P50)"],["95.0","P95"],["max","最大值"],
+  ].map(([key,label])=>({key,label:cfg.labels?.[key] ?? label}));
+  return <>
+    {cfg.title && <div className="block-subtitle">{cfg.title}</div>}
+    <div className="kpi-row">
+      {items.map((item,i)=>{
+        const slots=[data,data.stats,data.percentiles];
+        const slot=slots.find(s=>s && Object.prototype.hasOwnProperty.call(s,item.key));
+        if (!slot) return null;
+        const raw=slot[item.key];
+        const legacy=item.format || (item.key==="count" ? "int" : "hours");
+        const {rule}=displayRule(policy,block.metric,item.number_display ?? cfg.number_display,legacy);
+        return <div className="kpi-cell" key={i}>
+          <div className="kpi-value">{rule ? displayLabel(raw,rule,legacy) : fmt(raw,legacy)}</div>
+          <div className="kpi-label">{item.label ?? item.key}</div>
+        </div>;
+      })}
+    </div>
+  </>;
 }
 
 export const FindingValues = createContext<Record<string, Record<string, string>>>({});
 
 function FindingsBlock({ block }: { block: Block }) {
+  const policy = useContext(NumberDisplayContext);
   const values = useContext(FindingValues);
   const texts = findingItems(block).map(item => {
     const data = item.metric && item.metric !== block.metric ? null : block.data;
@@ -1394,7 +1397,8 @@ function FindingsBlock({ block }: { block: Block }) {
       if (value == null) return values[item.metric || block.metric]?.[name] ?? token;
       if (typeof value === "object") return token;
       if (typeof value === "boolean") return value ? "是" : "否";
-      return fmt(value, kind || (Number.isInteger(value) ? "int" : undefined));
+      return (kind && templateWan(value,kind,policy,item.metric || block.metric)) ||
+        fmt(value, kind || (Number.isInteger(value) ? "int" : undefined));
     });
   }).filter(Boolean);
   return <div className="findings-box">

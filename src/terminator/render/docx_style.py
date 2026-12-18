@@ -691,16 +691,6 @@ def _write_table(doc, block: Table, cfg: DocxConfig) -> None:
         _zero_indent(note_para._p.get_or_add_pPr())
         note_run = note_para.add_run(_plain(block.note))
         _apply_run_font(note_run, cfg, max(cfg.table_font_size - 0.5, 7.5))
-    if overflow_cm > 0.05:
-        warn_para = doc.add_paragraph()
-        _zero_indent(warn_para._p.get_or_add_pPr())
-        warn_run = warn_para.add_run(_plain(
-            "列宽提示：本表所需宽度超出可用空间约 %.1f 厘米，已按比例缩窄各列，字号不变。"
-            "如需减少换行，可减少列数、缩短说明或调整锁定列宽。"
-            % overflow_cm
-        ))
-        warn_run.font.bold = True
-        _apply_run_font(warn_run, cfg, max(cfg.table_font_size - 0.5, 7.5))
     if groups:
         for i, end, title in header_runs(groups):
             if not title:

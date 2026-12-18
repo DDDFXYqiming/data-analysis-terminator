@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
 
 
@@ -70,3 +71,29 @@ def validate_metric_edit(metrics: list[dict], definition: dict) -> None:
         validate_links([items[metric_id] for metric_id in sorted(affected_ids(items, target))], items)
     except ValueError as exc:
         raise ValueError(f"此改动与已有引用不兼容：{exc}") from exc
+
+
+def chapter_summary_params(params, inputs):
+    """Validate the editor's pick map, preserving the stored YAML object format."""
+    params = dict(params)
+    prompt = params.get("prompt")
+    if "prompt" in params and (not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 20000):
+        raise ValueError("章节摘要提示词须为 1–20000 字")
+    digits = params.get("narrative_digits")
+    if "narrative_digits" in params and (type(digits) is not int or not 0 <= digits <= 6):
+        raise ValueError("摘要小数位须为 0 至 6")
+    if "pick" not in params:
+        return params
+    raw = params["pick"]
+    try:
+        pick = json.loads(raw) if isinstance(raw, str) and len(raw) <= 20000 else None
+    except (ValueError, RecursionError) as exc:
+        raise ValueError("章节摘要取数字段不是有效映射") from exc
+    if (not isinstance(pick, dict) or len(pick) > 100 or pick.keys() - inputs.keys()
+            or any(not isinstance(paths, list) or len(paths) > 100 or any(
+                not isinstance(path, str) or not 0 < len(path) <= 128
+                or not re.fullmatch(r"[\w-]+(?:\.[\w-]+)*", path) for path in paths
+            ) for paths in pick.values())):
+        raise ValueError("请从现有上游指标选择字段，每条路径只能含字段名与点")
+    params["pick"] = {name: list(dict.fromkeys(paths)) for name, paths in pick.items() if paths}
+    return params

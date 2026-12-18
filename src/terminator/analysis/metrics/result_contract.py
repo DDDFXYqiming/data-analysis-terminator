@@ -44,6 +44,16 @@ def describe(module, params=None, result=None):
     elif module == "date_histogram":
         rowsets = {"points": {"key": column("string", group=True), "count": count},
                    "buckets": {**buckets, "key": column("integer", "ms", group=True), "key_as_string": column("string")}}
+    elif module == "topic_coverage":
+        scalars = {"sample_size": count, "covered_count": count, "display_covered_count": count,
+                   "display_top_n": column("integer"), "label_coverage.sample_size": count,
+                   "label_coverage.matched_count": count, "label_coverage.matched_pct": share,
+                   "label_coverage.missing_count": count}
+        coverage = {"name": label, "count": count, "share_pct": share}
+        rowsets = {"top_coverage": coverage, "label_coverage.rows": {**coverage, "state": column("string")},
+                   "emerging": {"category": label, "category_two": label, "business_object": label,
+                                "count": count, "share_pct": share, "example": column("string"),
+                                "merge_hint": column("string")}}
     elif module == "filters":
         status = "dynamic"
     elif module == "metric_formula":

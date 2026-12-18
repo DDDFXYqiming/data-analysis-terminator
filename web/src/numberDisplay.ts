@@ -116,3 +116,13 @@ export function displayLink(value: unknown, rule?: NumberDisplay) {
     if (["http:","https:"].includes(url.protocol) && url.hostname && !url.username && !url.password) return value;
   } catch { /* Non-URLs are ordinary text. */ }
 }
+
+
+// An explicit wanN is always in 万, never switches large values to 亿.
+export function templateWan(value: unknown, kind: string, policy?: DisplayPolicy, metric = "") {
+  const match = /^(?:wan|w)([0-6])?$/u.exec(kind);
+  if (!match || typeof value !== "number" || !Number.isFinite(value)) return undefined;
+  if (Math.abs(value) < 10000) return new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }).format(Math.round(value));
+  const { rule } = displayRule(policy, metric, undefined, "int");
+  return displayLabel(value / 10000, { digits: match[1] == null ? rule?.digits ?? 1 : +match[1], group:false, suffix:"万" });
+}

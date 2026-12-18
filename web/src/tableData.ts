@@ -80,6 +80,8 @@ export function tableData({ data, config }: Block) {
   const rowOptions = data?.pivotSeries
     ? ["rows", "transposed"].filter(key => Array.isArray(data[key]) && (data[key] as unknown[]).length > 0)
     : chartRowOptions(data, true);
+  const labelRows = data && chartCell(data, "label_coverage.rows");
+  if (Array.isArray(labelRows)) rowOptions.push("label_coverage.rows");
   const legacyRows = ["items", "rows", String(config.rows ?? "items").trim()];
   for (const key of legacyRows) {
     if (isRow(data?.[key]) && !rowOptions.includes(key)) rowOptions.push(key);
@@ -94,7 +96,8 @@ export function tableData({ data, config }: Block) {
   const source = filtered && data && rowsKey.includes(".")
     ? { [rowsKey]: chartCell(data, rowsKey) } : data;
   const rows = chartRows(source, rowsKey);
-  const effective = filtered ? (matches ? rows.filter(matches) : []) : rows.length || data?.pivotSeries ? rows : singleRow(data);
+  const effective = filtered ? (matches ? rows.filter(matches) : []) :
+    rows.length || data?.pivotSeries || rowsKey === "label_coverage.rows" ? rows : singleRow(data);
   const fields = fieldKeys(filtered ? rows : effective);
   const raw = config.columns;
   const auto = raw === undefined || (Array.isArray(raw) && !raw.length);
