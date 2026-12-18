@@ -13,6 +13,9 @@ test("真实 Pi 请求限定本轮工具：历史只读、并发 409、拒绝编
   const dir = await mkdtemp(join(tmpdir(), "dat-tools-"));
   const model = [];
   const backend = [];
+  const pending = Promise.withResolvers();
+  const disconnected = Promise.withResolvers();
+  let pause = false;
   let started;
   let resume;
   const firstRequest = new Promise(resolve => { started = resolve; });
@@ -27,6 +30,11 @@ test("真实 Pi 请求限定本轮工具：历史只读、并发 409、拒绝编
     let data = "";
     for await (const chunk of req) data += chunk;
     model.push(JSON.parse(data));
+    if (pause) {
+      res.once("close", disconnected.resolve);
+      pending.resolve();
+      return;
+    }
     const first = model.length === 1;
     if (first) {
       started();
@@ -99,6 +107,11 @@ test("真实 Pi 请求限定本轮工具：历史只读、并发 409、拒绝编
   assert.ok(events.some(e => e.tool === "list_reports" && e.stepState === "done"));
   assert.ok(events.some(e => e.tool === "update_block" && e.stepState === "failed" && e.stepError));
   assert.ok(!events.some(e => e.draftOp));
+  const failed = events.find(e => e.tool === "update_block" && e.stepState === "failed");
+  const saved = events.at(-1).toolSteps.find(s => s.id === failed.stepId);
+  assert.equal(saved.error, failed.stepError);
+  assert.ok(Number.isFinite(saved.ms) && saved.ms >= 0);
+  assert.equal(saved.ms, failed.stepMs);
   const history = model[1].messages.find(m => m.role === "tool" && m.tool_call_id === "read_history");
   assert.match(JSON.stringify(history), /没有生成过成品/);
   assert.match(JSON.stringify(history), /request_operation.*申请确认/);
@@ -119,4 +132,34 @@ test("真实 Pi 请求限定本轮工具：历史只读、并发 409、拒绝编
   }
   assert.deepEqual(exposed[3].toSorted(), ["check_metric_plan", "list_modules"]);
   assert.deepEqual(backend, [["GET", "/api/reports/history?profile=library"]]);
+
+  const sessions = async () => (await (await fetch(url + "/health", { signal: t.signal })).json()).sessions;
+  await t.test("正常完成保留会话，下一轮能读取前一轮回复", async () => {
+    assert.equal(await sessions(), 1);
+    for (const turn of model.slice(2)) {
+      assert.ok(turn.messages.some(m => m.role === "assistant" && JSON.stringify(m.content).includes("本轮完成")));
+    }
+  });
+
+  await t.test("主动停止中断模型连接并丢弃会话，下一轮不复用中断记录", async () => {
+    pause = true;
+    const controlId = "1".repeat(32);
+    const waiting = ask("/chat/stream", { controlId });
+    await pending.promise;
+    const stop = await fetch(url + "/chat/queue", {
+      method: "POST", signal: t.signal, headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ conversationId: "tools", controlId, action: "stop" }),
+    });
+    assert.equal(stop.status, 200);
+    const terminal = (await (await waiting).text()).trim().split("\n").map(line => JSON.parse(line)).at(-1);
+    assert.deepEqual(terminal, { settled: true, aborted: true, userStopped: true });
+    await disconnected.promise;
+    assert.equal(await sessions(), 0);
+    pause = false;
+    const fresh = await ask("/chat", {});
+    assert.equal(fresh.status, 200);
+    assert.match(await fresh.text(), /本轮完成/);
+    assert.ok(!model.at(-1).messages.some(m => m.role === "assistant"));
+    assert.equal(await sessions(), 1);
+  });
 });

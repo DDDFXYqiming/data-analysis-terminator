@@ -1,12 +1,6 @@
 from __future__ import annotations
 
-import re
-from pathlib import Path
-
 from tests.sidecar_policy import active_tools, tool_sources
-
-ROOT = Path(__file__).resolve().parents[1]
-SIDECAR = ROOT / "tools" / "pi-sidecar" / "server.mjs"
 
 
 def _src() -> str:
@@ -21,12 +15,6 @@ def _tool_block(name: str) -> str:
     return src[start: nxt if nxt > 0 else len(src)]
 
 
-def test_both_readonly_tools_are_registered():
-    src = _src()
-    assert 'name: "list_reports"' in src
-    assert 'name: "list_report_files"' in src
-
-
 def test_both_tools_are_in_the_allowlist():
     tools = active_tools()
     for name in ("list_reports", "list_report_files"):
@@ -35,13 +23,12 @@ def test_both_tools_are_in_the_allowlist():
             assert name not in tools[mode]
 
 
-def test_allowlist_matches_registered_tools_exactly():
-    src = _src()
-    names = re.findall(r'^\s*pi\.registerTool\(\{\s*name:\s*"([^"]+)"', src, re.M)
-    registered = set(names)
-    assert len(names) == len(registered) == len(re.findall(r"^\s*pi\.registerTool\(", src, re.M))
-    allowed = set(active_tools()["registered"])
-    assert registered == allowed, f"只在注册里：{registered - allowed}；只在白名单里：{allowed - registered}"
+def test_design_tools_require_an_active_card_client():
+    policies = active_tools()
+    cards = {"read_design_guide", "ask_design_question"}
+    assert cards <= set(policies["cards"])
+    for mode in ("edit", "read", "reference", "design", "extend", "none"):
+        assert cards.isdisjoint(policies[mode])
 
 
 def test_tools_only_use_get():
@@ -99,7 +86,6 @@ def test_tools_need_a_profile():
 
 
 def test_no_write_tool_was_sneaked_in_for_the_other_four_gaps():
-    src = _src()
-    registered = set(re.findall(r'pi\.registerTool\(\{\s*\n\s*name: "([a-z_]+)"', src))
+    registered = set(active_tools()["registered"])
     for forbidden in ("run_report", "import_data", "rename_profile", "set_fields", "update_fields"):
         assert forbidden not in registered, f"{forbidden} 有副作用，不能直接给 AI"

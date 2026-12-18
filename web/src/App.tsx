@@ -23,7 +23,7 @@ import { traceEvent, type ChatTrace } from "./chat/telemetry";
 import { makeShortEdit } from "./shortEdit";
 import type { Block } from "./types";
 import { ChatPanel } from "./chat/ChatPanel";
-import type { ScopeItem } from "./chat/ReferencePicker";
+import { chatReferences, type ScopeItem } from "./chat/ReferencePicker";
 import PaneSplitter from "./components/PaneSplitter";
 import { RightPanelEmpty } from "./components/RightPanel";
 import { paneLayout } from "./paneLayout";
@@ -894,9 +894,9 @@ function App() {
   // The chip and outgoing request share the live selection, not an index rebuilt when a tab mounts.
   const autoBlock = selected && currentBlock && activeSec?.section.id === selected.sectionId
     ? describeBlock(activeSec, currentBlock, selected.idx) : undefined;
-  const evidenceChoice: ScopeItem|undefined = focusedEvidence?.profile===profile&&focusedEvidence.conversation===chat.conversation
+  const evidenceChoice = useMemo<ScopeItem | undefined>(() => focusedEvidence?.profile === profile && focusedEvidence.conversation === chat.conversation
     ? {kind:"metric",value:"order-evidence",name:focusedEvidence.label,detail:"只读 · 已核证据",
-       label:"数字依据 · "+focusedEvidence.label} : undefined;
+       label:"数字依据 · "+focusedEvidence.label} : undefined, [focusedEvidence, profile, chat.conversation]);
   const scopeItems = useMemo<ScopeItem[]>(() => {
     if (!layout.chatOpen) return [];
     const uses = new Map<string, (typeof blockRefs)[number]>();
@@ -930,16 +930,12 @@ function App() {
       }),
     ];
   }, [layout.chatOpen, flatSections, activeSec, blockRefs, profileMetrics, metricDefs, modules]);
-  const refOptions = [
-    { value: "auto", label: autoBlock ? `聚焦选中块 · ${autoBlock.label}`
-      : activeSec ? `当前小节 · ${activeSec.section.title || "未命名小节"}` : "当前报告结构" },
-    { value: "none", label: "不关注当前选区" },
-    planOption, ...(evidenceChoice?[evidenceChoice]:[]), ...scopeItems,
-  ];
-  const resolveReference = (value: string) => {
-    const matches = refOptions.filter(item => item.value === value);
-    return matches.length === 1 ? matches[0] : undefined;
-  };
+  const autoLabel = autoBlock ? `聚焦选中块 · ${autoBlock.label}`
+    : activeSec ? `当前小节 · ${activeSec.section.title || "未命名小节"}` : "当前报告结构";
+  const refOptions = useMemo(() => chatReferences(evidenceChoice ? [evidenceChoice, ...scopeItems] : scopeItems, [
+    { value: "auto", label: autoLabel }, { value: "none", label: "不关注当前选区" }, planOption,
+  ]), [scopeItems, evidenceChoice, autoLabel, planOption]);
+  const resolveReference = refOptions.resolve;
   const liveBlocks = useRef(blockRefs);
   liveBlocks.current = blockRefs;
   const changeReference = (value: string) => {
@@ -2242,7 +2238,7 @@ function App() {
                 message.info("已定位原内容块，请在属性栏重新试跑后再引用。");
               }}
               reference={reference}
-              options={evidenceChoice?[evidenceChoice,...scopeItems]:scopeItems}
+              options={refOptions.options}
               onReturn={leaveDesign}
               hasProfile={!!profile && !designFromHome.current}
               onReference={changeReference}

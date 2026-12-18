@@ -4,7 +4,7 @@ import { registeredTools } from "./turn-policy.mjs";
 import { createModelRuntime, compactionBudget } from "./model-selection.mjs";
 import { registerContext } from "./turn-context.mjs";
 import { buildTools } from "./editor-tools.mjs";
-import { createDesignCards, registerDesignCardTools } from "./design-cards.mjs";
+import { createDesignCards } from "./design-cards.mjs";
 import {
   createAgentSession,
   createEventBus,
@@ -71,7 +71,6 @@ async function createSession(conversationId, resolved, thinkingLevel, modelRunti
     extensionFactories: [(pi) => {
       registerContext(pi, draftRef);
       buildTools(pi, profileRef, draftOpRef, draftRef);
-      registerDesignCardTools(pi, draftRef);
     }],
   });
   await resourceLoader.reload();

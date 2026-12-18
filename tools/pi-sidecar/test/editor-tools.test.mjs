@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildTools } from "../editor-tools.mjs";
-import { registerDesignCardTools } from "../design-cards.mjs";
 import { registeredTools, turnPolicy } from "../turn-policy.mjs";
 import { queryStructure } from "../structure-query.mjs";
 
@@ -20,7 +19,6 @@ function registry() {
   };
   const draft = { permits: policy.permits };
   buildTools(pi, profile, { emit: op => proposals.push(op) }, draft);
-  registerDesignCardTools(pi, draft);
   const call = (name, input) => tools.get(name).execute("step", input);
   return { tools, profile, call, events, proposals };
 }
