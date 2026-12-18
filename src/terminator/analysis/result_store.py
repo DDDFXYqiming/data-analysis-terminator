@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Lock
@@ -106,36 +107,42 @@ class ResultStore:
             return None
 
     def load(self, key, *, allow_checkpoint=False):
+        result, _ = self.load_stamped(key, allow_checkpoint=allow_checkpoint)
+        return result
+
+    def load_stamped(self, key, *, allow_checkpoint=False):
+        """A timestamp is attached only to a verified complete canvas receipt."""
         if not key:
-            return None
+            return None, None
         try:
             if self.path.resolve() != self.path:
-                return None
+                return None, None
             with self.path.open("rb") as stream:
                 header = stream.readline(131)
                 if header.endswith(b"\n"):
                     proof = header[:-1].split(b" ")
                 else:
-                    return None
+                    return None, None
                 legacy = proof == [key.legacy.encode()]
                 canvas = (len(proof) == 2 and len(proof[0]) == 64 and key.canvas
                           and proof[1] == key.canvas.encode())
                 if not (legacy or canvas):
-                    return None
+                    return None, None
                 checksum = stream.readline(66)
                 content = stream.read(_MAX_BYTES + 1)
+                created_at = os.fstat(stream.fileno()).st_mtime
             if len(content) > _MAX_BYTES or hashlib.sha256(content).hexdigest().encode() + b"\n" != checksum:
-                return None
+                return None, None
             results = json.loads(content)
             if (isinstance(results, dict) and all(isinstance(v, dict) for v in results.values())
                     and set(self.required.ids).issubset(results)):
-                return results
+                return results, created_at
             if (legacy and allow_checkpoint and isinstance(results, list) and len(results) == 2
                     and results[0] == _FORMAL and isinstance(results[1], dict)):
-                return deterministic_results(self.metrics.get("metrics", []), self.required.ids, results[1])
+                return deterministic_results(self.metrics.get("metrics", []), self.required.ids, results[1]), None
         except (OSError, TypeError, ValueError, KeyError, RecursionError):
             pass
-        return None
+        return None, None
 
     def load_for_analysis(self, key, *, allow_checkpoint=False):
         results = self.load(key, allow_checkpoint=allow_checkpoint)
@@ -160,7 +167,7 @@ class ResultStore:
 
     def save(self, key, results):
         if key and results and set(self.required.ids).issubset(results):
-            self._write(key, results, formal=False)
+            return self._write(key, results, formal=False)
 
     def save_checkpoint(self, key, results):
         if not key:
@@ -190,9 +197,11 @@ class ResultStore:
                 # same-release-only receipt. Never mint cross-release proof.
                 first_line = key.legacy if formal or not key.canvas else f"{key.legacy} {key.canvas}"
                 atomic_write(self.path, first_line.encode(), b"\n", checksum, b"\n", content)
+                stamped = self.path.stat().st_mtime
             if formal:
                 get_logger().info("Checkpointed %d completed deterministic report metrics", len(results[1]))
             else:
                 get_logger().info("Saved %d preview metrics for reuse", len(results))
+                return stamped
         except (TypeError, ValueError, OSError, RecursionError):
             get_logger().info("结果仅保留在当前进程内")

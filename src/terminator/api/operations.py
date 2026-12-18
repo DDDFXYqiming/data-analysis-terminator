@@ -151,6 +151,8 @@ def target_for(root: Path, name: str) -> Path:
 
 
 def import_identity(data: dict, recreate: bool, append_by_content: bool) -> list[str]:
+    if data.get("connected_read_only") is True:
+        raise ValueError("此方案连接既有索引，仅供读取，不可导入或替换。可单独创建本地方案或迁移候选。")
     if local(data) or recreate:
         if append_by_content:
             raise ValueError("按整行追加只用于未设置记录标识的 Elasticsearch 方案")

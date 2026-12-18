@@ -14,7 +14,7 @@ _MAX_ENTRIES = 8
 
 _FAILURE_TTL_SECONDS = 60.0
 
-_cache: dict[str, tuple[str, dict[str, Any], float, bool]] = {}
+_cache: dict[str, tuple[str, dict[str, Any], float, bool, float | None]] = {}
 
 # uvicorn 默认在线程池里跑同步端点，两个请求可能同时进 `put`。
 _lock = threading.Lock()
@@ -78,8 +78,15 @@ def config_fingerprint(profile_dir: Path) -> str:
 def get_cached(
     profile_dir: Path, mock_flag: bool = False, *, fingerprint: str | None = None
 ) -> tuple[dict[str, Any] | None, bool]:
+    cached, fallback, _ = get_stamped(profile_dir, mock_flag, fingerprint=fingerprint)
+    return cached, fallback
+
+
+def get_stamped(
+    profile_dir: Path, mock_flag: bool = False, *, fingerprint: str | None = None,
+) -> tuple[dict[str, Any] | None, bool, float | None]:
     if mock_flag:
-        return None, False
+        return None, False, None
 
     fingerprint_now = config_fingerprint(profile_dir) if fingerprint is None else fingerprint
     name = profile_dir.name
@@ -87,21 +94,24 @@ def get_cached(
     with _lock:
         entry = _cache.get(name)
         if entry is None:
-            return None, False
+            return None, False, None
 
-        fingerprint, results, stored_at, is_fallback = entry
+        fingerprint, results, stored_at, is_fallback, fetched_at = entry
         if fingerprint != fingerprint_now:
             _cache.pop(name, None)
-            return None, False
+            return None, False, None
 
         if is_fallback and (time.monotonic() - stored_at) > _FAILURE_TTL_SECONDS:
             _cache.pop(name, None)
-            return None, False
+            return None, False, None
 
-        return results, is_fallback
+        return results, is_fallback, fetched_at
 
 
-def put(profile_dir: Path, results: dict[str, Any], *, fallback: bool = False, fingerprint: str | None = None) -> None:
+def put(
+    profile_dir: Path, results: dict[str, Any], *, fallback: bool = False,
+    fingerprint: str | None = None, fetched_at: float | None = None,
+) -> None:
     """缓存一次分析结果。
 
     `fallback=True` 表示这是**真实分析失败后**的 mock 兜底 ——
@@ -119,6 +129,7 @@ def put(profile_dir: Path, results: dict[str, Any], *, fallback: bool = False, f
             results,
             time.monotonic(),
             fallback,
+            None if fallback else fetched_at,
         )
 
         while len(_cache) > _MAX_ENTRIES:

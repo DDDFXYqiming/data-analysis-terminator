@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { Button, Modal, Select } from "antd";
-import { CopyOutlined, FileAddOutlined, FileExcelOutlined, UploadOutlined } from "@ant-design/icons";
-import { createProfile, inspectData } from "../api";
+import { Button, Input, Modal, Select } from "antd";
+import { CopyOutlined, DatabaseOutlined, FileAddOutlined, FileExcelOutlined, UploadOutlined } from "@ant-design/icons";
+import { checkExistingIndex, checkProfileSource, createProfile, inspectData, type SourceCheck } from "../api";
 import { ProfileIdentityFields, useProfileIdentity } from "./ProfileIdentity";
 import { fieldTypes } from "../fieldTypes";
 import { FileAnalysis, analysisParams, keepSelections, type AnalysisDraft } from "./FileAnalysis";
@@ -25,11 +25,14 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
 }) {
   const [values, setValues] = useState({ name: "", title: "" });
   const identity = useProfileIdentity(values, profiles);
-  const [mode, setMode] = useState<"blank" | "inspect" | "copy">("inspect");
+  const [mode, setMode] = useState<"blank" | "inspect" | "connect" | "copy">("inspect");
   const [engine, setEngine] = useState<"duckdb" | "elasticsearch" | "legacy">("duckdb");
   const [analysis, setAnalysis] = useState<AnalysisDraft>({});
   const inspectFile = useRef<File | undefined>(undefined);
-  const portable = mode === "inspect" && engine !== "legacy";
+  const portable = mode === "connect" || mode === "inspect" && engine !== "legacy";
+  const [index, setIndex] = useState("");
+  const [checkedIndex, setCheckedIndex] = useState("");
+  const [copySource, setCopySource] = useState<SourceCheck | null>(null);
   const [source, setSource] = useState<string>();
   const [fields, setFields] = useState<Candidate[]>([]);
   const [group, setGroup] = useState<string>();
@@ -48,6 +51,16 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
     if (identity.conflict && !creating) document.getElementById("profile-name")?.focus();
   }, [identity.conflict, creating]);
 
+  useEffect(() => {
+    setCopySource(null);
+    if (mode !== "copy" || !source) return;
+    let current = true;
+    void checkProfileSource(source).then(result => {
+      if (current && result.profile === source) setCopySource(result);
+    }).catch(() => {});
+    return () => { current = false; };
+  }, [mode, source]);
+
   const clearInspection = () => {
     identity.clearError();
     inspection.current?.abort();
@@ -55,6 +68,7 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
     setReading(false);
     setError("");
     setAnalysis({});
+    setCheckedIndex("");
     inspectFile.current = undefined;
     setFileName("");
     setFields([]);
@@ -95,6 +109,28 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
     }
   };
 
+  const verifyIndex = async () => {
+    const wanted = index.trim();
+    if (!wanted || inspection.current) return;
+    clearInspection();
+    const controller = new AbortController();
+    inspection.current = controller;
+    setReading(true);
+    try {
+      const result = await checkExistingIndex(wanted, controller.signal);
+      if (controller.signal.aborted) return;
+      setCheckedIndex(result.index);
+      setFields(result.fields.map(f => ({ ...f, type: f.type === "empty" ? "string" : f.type, selected: true, sample: [] })));
+    } catch (e) {
+      if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "无法核对索引");
+    } finally {
+      if (!controller.signal.aborted) {
+        inspection.current = null;
+        setReading(false);
+      }
+    }
+  };
+
   const changeFields = (next: Candidate[]) => {
     identity.clearError();
     setFields(next);
@@ -111,7 +147,8 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
     name, type, role: role || (["number", "integer", "float", "datetime", "date"].includes(type) ? "calculate" : "display"),
   }));
   const modeReady = !creating && (!portable || !analysis.filter || Boolean(analysis.value?.trim())) &&
-    (mode === "blank" || (mode === "copy" ? !!source : !reading && picked.length > 0));
+    (mode === "blank" || (mode === "copy" ? !!source : !reading && picked.length > 0
+      && (mode !== "connect" || checkedIndex === index.trim())));
 
   const submit = async () => {
     if (!modeReady || inspection.current || submitting.current) return;
@@ -128,10 +165,11 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
         identity.name,
         mode === "copy" ? source : undefined,
         identity.title,
-        mode === "inspect" ? picked : undefined,
+        mode === "inspect" || mode === "connect" ? picked : undefined,
         portable ? analysis.group || undefined : mode === "inspect" ? group : undefined,
-        mode === "inspect" && engine !== "legacy" ? engine : undefined,
+        mode === "connect" ? "elasticsearch" : mode === "blank" ? "duckdb" : mode === "inspect" && engine !== "legacy" ? engine : undefined,
         portable ? analysisParams(analysis) : undefined,
+        mode === "connect" ? checkedIndex : undefined,
       );
     } catch (e) {
       identity.fail(e);
@@ -139,11 +177,11 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
       setCreating(false);
       return;
     }
-    onCreated(identity.name, portable ? inspectFile.current : undefined);
+    onCreated(identity.name, mode === "inspect" && portable ? inspectFile.current : undefined);
   };
 
   return (
-    <Modal open centered title="新建方案" width={mode === "inspect" ? 780 : 700}
+    <Modal open centered title="新建方案" width={mode === "inspect" || mode === "connect" ? 780 : 700}
       styles={{ body: { maxHeight: "70dvh", overflowY: "auto" } }}
       onCancel={() => {
         if (!submitting.current) {
@@ -163,8 +201,9 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
         <label>创建方式</label>
         <div className="new-profile-modes" role="radiogroup" aria-label="创建方式">
           {([
-            ["inspect", FileExcelOutlined, "从表格创建", "提取字段，设置分析口径"],
-            ["blank", FileAddOutlined, "空白创建", "先编排章节，稍后接入 ES"],
+            ["inspect", FileExcelOutlined, "从表格创建", "Excel 或 CSV，默认本地分析"],
+            ["connect", DatabaseOutlined, "连接现有索引", "使用部署已授权的 Elasticsearch"],
+            ["blank", FileAddOutlined, "空白创建", "先编排章节，稍后准备数据"],
             ["copy", CopyOutlined, "复制方案", "沿用来源的字段与结构"],
           ] as const).map(([value, Icon, label, hint]) => (
             <label key={value} className={"new-profile-mode" + (mode === value ? " on" : "")}>
@@ -198,29 +237,49 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
               options={profiles.map((p) => ({ value: p.name, label: p.description ? p.description + " · " + p.name : p.name }))}
               onChange={(value) => { identity.clearError(); setSource(value); }} />
             <div id="profile-shared-index">
-              本地方案只复制配置，使用新的空数据集。ES 方案与来源共用索引，导入或替换会影响其他引用该索引的方案。
+              {copySource?.engine === "duckdb"
+                ? "只复制字段、指标和报告结构，使用新的空本地数据集。原数据、版本和旧成品不复制，之后需导入数据。"
+                : copySource?.engine === "elasticsearch" && copySource.index
+                  ? <>继承原方案绑定的 Elasticsearch 索引「{copySource.index}」及范围；不会复制索引数据和旧成品。若索引允许写入，其他引用同一索引的方案也会受到影响。</>
+                  : "只复制配置，不复制数据和旧成品。选中来源后核对其实际绑定；未核实时不要误以为得到独立数据。"}
             </div>
           </>
         )}
         {mode === "blank" && (
           <p className="add-hint">
-            创建后直接进入新方案，可以先编排章节、保存草稿，再到「数据结构」页签加字段。
+            先编排章节、保存草稿。未连接任何数据；准备好后可在「数据结构」加字段，再导入本机 Excel 或 CSV。
           </p>
         )}
-        {mode === "inspect" && (
+        {(mode === "inspect" || mode === "connect") && (
           <div className="inspect-block">
-            <div className="file-source" role="radiogroup" aria-label="数据来源">
-              {([["duckdb", "本地文件分析"], ["elasticsearch", "Elasticsearch"], ["legacy", "传统 ES 分组"]] as const)
-                .map(([id, label]) => (
-                  <label key={id}>
-                    <input type="radio" name="engine" value={id} checked={engine === id}
-                      disabled={creating} onChange={() => setEngine(id)} />{label}
-                  </label>
-                ))}
-            </div>
-            <p className="inspect-note">{engine === "duckdb"
-              ? "数据保存在本机。下次导入可追加或替换，保留原版本，无需启动 Elasticsearch。"
-              : "使用方案绑定的 Elasticsearch 索引。使用现有索引可直接打开原方案。"}</p>
+            {mode === "connect" ? <>
+              <label htmlFor="existing-index">现有索引名</label>
+              <div className="inspect-file">
+                <Input id="existing-index" value={index} maxLength={255} disabled={creating}
+                  placeholder="请输入部署已授权的完整索引名" onChange={event => {
+                    clearInspection();
+                    setIndex(event.target.value);
+                  }} />
+                <Button disabled={creating || reading || !index.trim()} loading={reading}
+                  onClick={() => void verifyIndex()}>核对索引</Button>
+              </div>
+              <p className="inspect-note">只读连接，不复制、不覆盖索引。仅核对字段和可读状态，不显示记录、地址或凭据。</p>
+              {checkedIndex && <p className="inspect-note" role="status">已核对「{checkedIndex}」· {fields.length} 个可用字段</p>}
+            </> : <>
+            <p className="inspect-note">默认从本机文件分析，不需要启动 Elasticsearch。创建后还会核对导入，确认前不写入数据。</p>
+            <details className="inspect-note">
+              <summary>高级选项：使用 Elasticsearch</summary>
+              <div className="file-source" role="radiogroup" aria-label="高级分析方式">
+                {([["duckdb", "本地文件分析（默认）"], ["elasticsearch", "导入到专用 ES 索引"], ["legacy", "传统 ES 分组（兼容）"]] as const)
+                  .map(([id, label]) => (
+                    <label key={id}>
+                      <input type="radio" name="engine" value={id} checked={engine === id}
+                        disabled={creating} onChange={() => setEngine(id)} />{label}
+                    </label>
+                  ))}
+              </div>
+              {engine !== "duckdb" && <p>为新方案建立专用索引绑定。不会因 Elasticsearch 不可用而改用本地。</p>}
+            </details>
             <input hidden ref={fileInput} type="file" accept=".xlsx,.xlsm,.xls,.csv"
               disabled={creating} onChange={(e) => {
                 const file = e.target.files?.[0];
@@ -235,7 +294,8 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
               <span role="status">{reading ? "正在读取：" : ""}{fileName || "Excel 或 UTF-8 CSV"}</span>
             </div>
             <p className="inspect-note" id="inspect-tip">先读取表头和前 20 行。{portable ? "创建后核对导入，确认前不会写入明细。" : "创建后请另行导入。"}</p>
-            {error && <p className="add-error" role="alert">{error}，请更换或重新选择文件。</p>}
+            </>}
+            {error && <p className="add-error" role="alert">{error}</p>}
             {!reading && !error && activeSheet && (
               <p className="inspect-note inspect-sheet-note">
                 {sheets.length > 1
@@ -268,9 +328,9 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
                       <div>
                         <label><input type="checkbox" checked={f.selected} disabled={creating}
                           onChange={(e) => update(f.name, { selected: e.target.checked })} /> {f.name}</label>
-                        <div className="inspect-sample">{f.sample.join(" / ") || "前 20 行无样例"}</div>
+                        {mode === "inspect" && <div className="inspect-sample">{f.sample.join(" / ") || "前 20 行无样例"}</div>}
                       </div>
-                      <select aria-label={f.name + "的类型"} value={f.type} disabled={creating || !f.selected}
+                      <select aria-label={f.name + "的类型"} value={f.type} disabled={creating || !f.selected || mode === "connect"}
                         onChange={(e) => update(f.name, { type: e.target.value as Candidate["type"] })}>
                         {fieldTypes.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
                       </select>

@@ -18,6 +18,7 @@ class Settings(BaseSettings):
 
     es_url: str = Field(default="http://localhost:9200", alias="ES_URL")
     es_index: str = Field(default="example", alias="ES_INDEX")
+    es_profile_bind_index: str | None = Field(default=None, alias="ES_PROFILE_BIND_INDEX")
     es_user: str | None = Field(
         default=None,
         validation_alias=AliasChoices("ES_USERNAME", "ES_USER"),
