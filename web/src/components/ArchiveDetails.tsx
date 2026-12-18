@@ -18,8 +18,10 @@ export function ArchiveDetails({ summary, result }: {
         <span> · {entries} 个条目，识别 {tables} 张表，共 {rows} 行</span>
         {result && (
           <div>
-            写入成功 {result.success} 行，失败 {result.failed} 行
-            {Boolean(updated) && <span>（其中 {updated} 行更新了包内同一主键）</span>}
+            {result.added !== undefined
+              ? <>新增 {result.added} 条、更新 {result.updated ?? 0} 条、跳过 {result.skipped ?? 0} 条</>
+              : <>写入成功 {result.success} 行，失败 {result.failed} 行
+                {Boolean(updated) && <span>（其中 {updated} 行更新了包内同一主键）</span>}</>}
           </div>
         )}
       </div>

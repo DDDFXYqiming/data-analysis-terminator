@@ -77,7 +77,7 @@ class DerivedFields:
             known.add(name)
             pending.remove(name)
 
-    def apply(self, record: dict[str, Any]) -> dict[str, Any]:
+    def apply(self, record: dict[str, Any], *, provided_only: bool = False) -> dict[str, Any]:
         if not self.rules:
             return record
         row = dict(record)
@@ -90,8 +90,13 @@ class DerivedFields:
 
         for name, rule in self.rules.items():
             source = rule["source"]
-            value = row.get(source)
             op = rule["op"]
+            if provided_only and (source not in row or op == "elapsed_hours" and rule["end"] not in row):
+                # An omitted source is different from one explicitly provided empty.
+                # Also keep dependent derived fields from treating this skipped value as supplied.
+                row.pop(name, None)
+                continue
+            value = row.get(source)
             result = rule.get("default")
             if op == "lookup":
                 key = str(value).strip() if value is not None else ""

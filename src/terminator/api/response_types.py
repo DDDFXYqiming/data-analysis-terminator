@@ -184,6 +184,9 @@ class DataImported(TypedDict):
     success: int
     failed: int
     recreated: bool
+    added: NotRequired[int]
+    updated: NotRequired[int]
+    skipped: NotRequired[int]
     conversionIssues: NotRequired[dict[str, Any] | None]
     fieldsRecognized: NotRequired[list[str]]
     archive: NotRequired[ArchiveSummary]

@@ -199,7 +199,8 @@ class Archive:
         return full
 
     def write_parts(
-        self, directory: Path, data: dict[str, Any], mapping: dict[str, str] | None, *, direct: bool = False
+        self, directory: Path, data: dict[str, Any], mapping: dict[str, str] | None, *,
+        direct: bool = False, exact_selected: bool = False,
     ) -> dict[str, Any]:
         """只写用户选中的列。所有分片作为一批交给原适配器与原重建事务。"""
         if mapping is None:
@@ -215,7 +216,13 @@ class Archive:
         if len(fields) != len(set(fields)):
             raise ValueError("多个表头对应同一字段")
         for entry in self.summary["files"]:
-            if entry["status"] == "partial" and all(self.headers[i] in entry["missing"] for i, _ in selected):
+            if entry["status"] != "partial":
+                continue
+            absent = [self.headers[i] for i, _ in selected if self.headers[i] in entry["missing"]]
+            if exact_selected and absent:
+                names = "、".join(absent[:8]) + ("等" if len(absent) > 8 else "")
+                raise ValueError(f"「{entry['name']}」缺少合并所选列：{names}，本批未写入。请补齐表头或调整所选列")
+            if len(absent) == len(selected):
                 raise ValueError(f"「{entry['name']}」与选中字段没有交集，请调整映射或移除该文件")
         total = self.pending_rows
         nonempty = set(data.get("no_empty_fields") or [])

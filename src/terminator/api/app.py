@@ -1368,7 +1368,10 @@ def create_app() -> FastAPI:
         archive = None
         try:
             if lowered.endswith(".zip"):
-                archive = read_archive(file.file, data, history=ImportHistory.open(target, data))
+                # A keyed merge must verify every input record against the actual
+                # index, even when the exact same ZIP was imported before.
+                history = ImportHistory.open(target, data) if local(data) or not data.get("identity_fields") else None
+                archive = read_archive(file.file, data, history=history)
                 headers, sample_rows, sheet_names, active_sheet = archive.headers, archive.samples, [], None
             else:
                 headers, sample_rows, sheet_names, active_sheet = _read_header_and_rows(file.file, lowered)
@@ -1482,9 +1485,10 @@ def create_app() -> FastAPI:
 
     def import_archive_data(
         target: Path, shown: str, archive: Archive, recreate: bool, mapping: dict[str, str] | None,
-        *, revision: str | None = None,
+        *, revision: str | None = None, append_by_content: bool = False,
     ) -> dict[str, Any]:
         from terminator.agent_core import TerminatorAgent
+        from terminator.data.es_import_merge import MergeWriteError
         from terminator.api.modules import es_reachable
         from terminator.config.settings import get_settings
 
@@ -1492,6 +1496,7 @@ def create_app() -> FastAPI:
             stack.callback(archive.close)
             try:
                 cfg = read_profile(str(target))
+                keys = operations.import_identity(cfg["data"], recreate, append_by_content)
                 is_local = local(cfg["data"])
                 expected = source_info(target, cfg["data"])["version"] if is_local else None
                 if not is_local and not es_reachable(cfg):
@@ -1501,7 +1506,8 @@ def create_app() -> FastAPI:
                 history = archive.history
                 if history and history.reused and source_revision(target, data, get_settings()) != history.version:
                     raise HTTPException(409, "预检后数据已变化，请重新选择 ZIP")
-                overrides = archive.write_parts(Path(tmp), data, mapping, direct=True) if archive.pending_rows else {}
+                overrides = (archive.write_parts(Path(tmp), data, mapping, direct=True, exact_selected=bool(keys))
+                             if archive.pending_rows else {})
                 if history and not recreate:
                     overrides["_import_history"] = history
                 if revision and _operation_version(target) != revision:
@@ -1521,6 +1527,10 @@ def create_app() -> FastAPI:
                     clear_profile_caches()
                     if history and not recreate:
                         history.publish(target, data, mapping, archive, result)
+            except MergeWriteError as exc:
+                preview_cache.mark_es_import(cfg["data"].get("es_index") or get_settings().es_index)
+                clear_profile_caches()
+                raise HTTPException(409, str(exc)) from None
             except (ValueError, ProfileError) as exc:
                 raise HTTPException(400, f"导入失败：{exc}") from exc
             except HTTPException:
@@ -1540,6 +1550,7 @@ def create_app() -> FastAPI:
             "archive": {**archive.summary, "updated": result.get("updated", 0)},
             **({"dataset": result["dataset"]} if "dataset" in result else {}),
             **{k: result.get(k) for k in ("index", "total", "success", "failed", "conversionIssues")},
+            **{k: result[k] for k in ("added", "updated", "skipped") if k in result},
         }
 
     @app.post("/api/profiles/{name}/import", response_model=responses.DataImported)
@@ -1548,12 +1559,15 @@ def create_app() -> FastAPI:
         file: UploadFile = File(...),
         recreate: bool = False,
         mapping: str | None = Form(None),
+        append_by_content: bool = False,
     ) -> dict[str, Any]:
-        """按当前方案导入 Excel、CSV 或 ZIP。本地默认追加，替换也保留以前的版本。"""
-        return import_upload(name, file, recreate, mapping)
+        """按当前方案导入。无标识的 ES 追加需明确启用 append_by_content；本地保留原版本。"""
+        return import_upload(name, file, recreate, mapping, append_by_content=append_by_content)
 
     def import_upload(name: str, file: UploadFile, recreate: bool, mapping: str | None,
-                      revision: str | None = None) -> dict[str, Any]:
+                      revision: str | None = None, *, append_by_content: bool = False) -> dict[str, Any]:
+        from terminator.data.es_import_merge import MergeWriteError
+        from terminator.config.settings import get_settings
         target = PROFILES_DIR / name
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {name}")
@@ -1565,7 +1579,8 @@ def create_app() -> FastAPI:
 
         try:
             cfg = read_profile(str(target))
-        except ProfileError as exc:
+            operations.import_identity(cfg["data"], recreate, append_by_content)
+        except (ProfileError, ValueError) as exc:
             raise HTTPException(400, str(exc)) from exc
 
         if lowered.endswith(".zip"):
@@ -1577,7 +1592,8 @@ def create_app() -> FastAPI:
                 archive = read_archive(file.file, cfg.get("data") or {})
             except ValueError as exc:
                 raise HTTPException(400, str(exc)) from exc
-            return import_archive_data(target, shown, archive, recreate, resolved, revision=revision)
+            return import_archive_data(target, shown, archive, recreate, resolved, revision=revision,
+                                       append_by_content=append_by_content)
 
         is_local = local(cfg["data"])
         expected = source_info(target, cfg["data"])["version"] if is_local else None
@@ -1629,6 +1645,10 @@ def create_app() -> FastAPI:
             if not is_local and result.get("success"):
                 preview_cache.mark_es_import(result["index"])
             clear_profile_caches()
+        except MergeWriteError as exc:
+            preview_cache.mark_es_import(cfg["data"].get("es_index") or get_settings().es_index)
+            clear_profile_caches()
+            raise HTTPException(409, str(exc)) from None
         except ValueError as exc:
             raise HTTPException(400, f"导入失败：{exc}") from exc
         except Exception as exc:
@@ -1656,6 +1676,7 @@ def create_app() -> FastAPI:
             "recreated": bool(recreate),
             "conversionIssues": result.get("conversionIssues"),
             "fieldsRecognized": fields_recognized,
+            **{k: result[k] for k in ("added", "updated", "skipped") if k in result},
             **({"dataset": result["dataset"]} if "dataset" in result else {}),
         }
 
@@ -3037,6 +3058,9 @@ def create_app() -> FastAPI:
                 apply(spec.mapping, headers, data)
                 if set(data.get("required_fields") or []) - set(spec.mapping.values()):
                     raise ValueError("仍有必填字段未映射，请重新检查")
+                keys = operations.import_identity(data, spec.recreate, spec.appendByContent)
+                if set(keys) - set(spec.mapping.values()):
+                    raise ValueError("记录标识没有全部映射：" + " + ".join(keys))
             except (ValueError, ProfileError) as exc:
                 raise HTTPException(400, str(exc)) from exc
         return target
@@ -3051,13 +3075,16 @@ def create_app() -> FastAPI:
                 except ValueError as exc:
                     raise HTTPException(409, str(exc)) from exc
                 stats = import_archive_data(PROFILES_DIR / spec.profile, spec.filename, archive,
-                                            spec.recreate, spec.mapping, revision=spec.revision)
+                                            spec.recreate, spec.mapping, revision=spec.revision,
+                                            append_by_content=spec.appendByContent)
             elif file is not None:
-                stats = import_upload(spec.profile, file, spec.recreate, json.dumps(spec.mapping), spec.revision)
+                stats = import_upload(spec.profile, file, spec.recreate, json.dumps(spec.mapping), spec.revision,
+                                      append_by_content=spec.appendByContent)
             else:
                 raise HTTPException(400, "缺少待导入的文件")
             return {k: stats[k] for k in ("total", "success", "failed", "recreated", "index",
-                                         "conversionIssues", "fieldsRecognized", "archive", "dataset") if k in stats}
+                                         "conversionIssues", "fieldsRecognized", "archive", "dataset",
+                                         "added", "updated", "skipped") if k in stats}
         if isinstance(spec, operations.RenameProfile):
             result = put_profile_title(spec.profile, {"title": spec.title, "expectedRevision": spec.revision})
             return {"title": result["title"]}

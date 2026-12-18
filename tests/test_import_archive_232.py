@@ -92,6 +92,25 @@ def test_real_adapters_preserve_alignment_missing_values_and_text_ids(tmp_path, 
         ]
 
 
+def test_keyed_archive_distinguishes_missing_selected_column_from_explicit_blank(tmp_path):
+    archive = az.read_archive(mixed(), DATA)
+    try:
+        with pytest.raises(ValueError, match="3/数据.XLSX.*缺少合并所选列.*amount.*本批未写入"):
+            archive.write_parts(tmp_path, DATA, None, exact_selected=True)
+        assert not list(tmp_path.iterdir())
+    finally:
+        archive.close()
+
+    headers = ["id", "city", "amount"]
+    archive = az.read_archive(pack(("1.xlsx", excel(headers, ["001", "北市", None]))), DATA)
+    try:
+        options = archive.write_parts(tmp_path, DATA, None, direct=True, exact_selected=True)
+        _, records = get_data_adapter("excel", {**DATA, **options}).load(tmp_path)
+        assert list(records) == [{"id": "001", "city": "北市", "amount": None}]
+    finally:
+        archive.close()
+
+
 def test_unreadable_or_ambiguous_member_does_not_leak_earlier_rows(tmp_path):
     archive = az.read_archive(
         pack(
@@ -295,7 +314,11 @@ def test_confirm_requires_the_same_archive_and_profile(api, change):
 
 def test_direct_import_api_keeps_summary_and_uses_same_alignment(api):
     client, writes, _ = api
-    response = client.post("/api/profiles/zip_test/import", files={"file": ("batch.zip", mixed())})
+    files = {"file": ("batch.zip", mixed())}
+    denied = client.post("/api/profiles/zip_test/import", files=files)
+    assert denied.status_code == 400 and "未配置记录标识" in denied.json()["detail"]
+    assert not writes
+    response = client.post("/api/profiles/zip_test/import", params={"append_by_content": True}, files=files)
     assert response.status_code == 200, response.text
     assert response.json()["archive"]["rows"] == 3
     assert writes[0][0][2] == {"id": "003", "city": "南市", "amount": None}
@@ -432,7 +455,7 @@ def test_parallel_bulk_counts_all_failures_and_preserves_duplicate_ids(monkeypat
     assert actions[1] == actions[0] + "#dup1"
 
 
-def test_large_archive_with_identity_keeps_sequential_updates(monkeypatch, tmp_path):
+def test_conflicting_archive_rows_never_start_es_writes(monkeypatch, tmp_path):
     from types import SimpleNamespace
 
     total = 50000
@@ -442,18 +465,14 @@ def test_large_archive_with_identity_keeps_sequential_updates(monkeypatch, tmp_p
     )
     monkeypatch.setattr(importer, "get_data_adapter", lambda *a, **kw: adapter)
     monkeypatch.setattr("terminator.data.es_client.ensure_index", lambda *a, **kw: None)
-    storage = {}
-
-    def write(es, records, **options):
-        for action in records:
-            storage[action["_id"]] = action["_source"]
-        return total, []
-
-    monkeypatch.setattr(importer, "bulk", write)
-    client = SimpleNamespace(indices=SimpleNamespace(refresh=lambda **kw: None))
-    result = importer.import_excel_to_es(client, "test", tmp_path, profile={"_archive_batch": True, "identity_fields": ["id"]})
-    assert result["updated"] == total - 1
-    assert list(storage.values()) == [{"id": "1", "n": total - 1}]
+    def unexpected(**kwargs):
+        raise AssertionError("a conflicting source must stop before touching the index")
+    client = SimpleNamespace(indices=SimpleNamespace(
+        get_mapping=lambda **kw: {"test":{"mappings":{"properties":{"id":{"type":"keyword"}}}}},
+        refresh=unexpected,
+    ))
+    with pytest.raises(ValueError, match="本批同一记录标识出现不同内容"):
+        importer.import_excel_to_es(client, "test", tmp_path, profile={"_archive_batch": True, "identity_fields": ["id"]})
 
 
 def test_business_zip_limits_are_layered(tmp_path):
