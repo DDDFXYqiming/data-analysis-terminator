@@ -175,6 +175,8 @@ def build_markdown_content(
     data_dict: dict,
     narratives: dict,
     profile_config: dict | None,
+    *,
+    numbered_chapter_headings: bool = False,
 ) -> str:
     chapter = spec.chapter(output_spec.chapter_id) if output_spec.chapter_id else None
 
@@ -222,7 +224,12 @@ def build_markdown_content(
             nested = False
             chapter_summaries = (profile_config or {}).get("chapter_summaries", {}) or {}
             overview = render_chapter_overview(chapter_overviews.get(cid), data_dict)
-            show_chapter = publication and not any(sec.renderer in title_renderers for sec in ch.sections)
+            # Word's full report keeps the saved outline independently of its visual preset.
+            structural = False
+            if numbered_chapter_headings and _chapter_number(ch) > 0 and ch.sections:
+                heading = getattr(ch, "heading_title", None)
+                structural = bool((ch.title if heading is None else heading).strip())
+            show_chapter = (publication or structural) and not any(sec.renderer in title_renderers for sec in ch.sections)
             if len(ch.sections) == 1 and ch.sections[0].title in (ch.title, "本期" + ch.title):
                 show_chapter = False
             if cid and cid not in emitted and (show_chapter or overview or cid in chapter_summaries):
