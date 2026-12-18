@@ -1081,11 +1081,13 @@ function App() {
     const refTarget = resolveReference(target);
     if (!refTarget) { message.info("引用已失效，请重选后再发送"); return false; }
     const ruleHint=!resuming&&profile ? rankingSuggestion(text,Boolean(attachment?.images.length)) : null;
+    const ruleSource = ruleHint?.kind === "ranking" ? {conversation:chat.conversation,
+      marker:Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join("")} : undefined;
     if(ruleHint?.kind==="needs_scope")message.info("你想让新店退出正式排名，还是把订单从统计里剔除？没有确认前不启用规则。");
     if(ruleHint?.kind==="ranking")message.info({duration:10,content:<span>
       <span>可以先看看这个榜单门槛的实际影响，未启用规则。</span>
       <Button size="small" onClick={()=>{
-        if(source.currentProfile.current===profile){setRuleSeed(ruleHint);setRuleProfile(profile);}
+        if(source.currentProfile.current===profile){setRuleSeed({...ruleHint,source:ruleSource});setRuleProfile(profile);}
       }}>查看待确认业务规则</Button>
     </span>});
     const pinned = blockRefs.find(item => item.value === target);
@@ -1096,7 +1098,8 @@ function App() {
     const currentBlock = selected?.block;
     const requestDraft = draftContext().draftId;
     const formalRevision = formalScope.current.blocked ? "" : recovery.savedRevision();
-    const context: Record<string, unknown> = { profile, uiCards: { v: 1, scope: cardScope } };
+    const context: Record<string, unknown> = { profile, uiCards: { v: 1, scope: cardScope },
+      ...(ruleSource ? {ruleSourceMarker:ruleSource.marker} : {}) };
     if (ledgerSnapshot.current.profile === profile) {
       context.ledgerSnapshot = { ...ledgerSnapshot.current };
     }

@@ -48,7 +48,7 @@ def append_row(conversation_id: str, row: dict) -> None:
 
 def append_user(conversation_id: str, text: str, **meta) -> None:
     row = {"role": "user", "text": text}
-    for key in ("scope", "turn", "referenceLabel", "sensitive", "imageCount"):
+    for key in ("scope", "turn", "referenceLabel", "sensitive", "imageCount", "_ruleSource"):
         if meta.get(key) is not None:
             row[key] = meta[key]
     append_row(conversation_id, row)

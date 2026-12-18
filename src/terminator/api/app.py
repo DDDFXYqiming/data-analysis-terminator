@@ -939,9 +939,19 @@ class HistoryFileModel(BaseModel):
     size: int
 
 
+class HistoryRuleUse(BaseModel):
+    version: int
+    kind: Literal["ranking", "sample", "terminology"]
+    period: str
+    location: str
+    metric: str
+    output: Literal["markdown", "html", "docx", "ledger", "narrative"]
+
+
 class HistoryFilesResponse(BaseModel):
     name: str
     files: list[HistoryFileModel]
+    businessRuleUsage: list[HistoryRuleUse] | None = None
 
 
 class HistoryImportCandidateModel(BaseModel):
@@ -2935,13 +2945,15 @@ def create_app() -> FastAPI:
     @app.get("/api/reports/history/{name}/list", response_model=HistoryFilesResponse)
     def list_history_files(name: str) -> dict[str, Any]:
         """列出指定历史报告的可展示文件及相对路径。"""
+        from terminator.business_rule_audit import recorded_usage_for
         from terminator.report_history import list_files
 
         base = (REPO_ROOT / "outputs").resolve()
         target_dir = (base / name).resolve()
         if base not in target_dir.parents or not target_dir.is_dir():
             raise HTTPException(404, "产物目录不存在")
-        return {"name": target_dir.name, "files": list_files(target_dir)}
+        return {"name": target_dir.name, "files": list_files(target_dir),
+                "businessRuleUsage": recorded_usage_for(target_dir)}
 
     def history_profile(raw: str) -> str:
         name = raw.strip()
@@ -3304,6 +3316,7 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
             if stamp and stamp[3] != pinned.path.name:
                 raise ValueError("本地数据版本与确认时不一致，请重新生成")
             log(f"本地 DuckDB · {pinned.dataset} · v{pinned.version} · {pinned.rows} 行")
+        business_rule_usage = []
         if use_mock:
             log("使用方案内置的虚构示例数据" if story else "ES 不可达 → 走 mock 数据（产物结构与真实跑一致，内容为虚构）")
             progress("metrics", message="加载示例数据")
@@ -3320,6 +3333,7 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
             log(f"分析指标 → 输出目录 {out.name}")
             produced = agent.generate_report(out, start, end, profile_path, on_progress=progress,
                                              checkpoint_for_render=True)
+            business_rule_usage = agent.last_rule_usage
         progress("manifest")
         outputs = []
         seen: set[str] = set()
@@ -3367,7 +3381,8 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
                 extra={"job_id": job_id, "engine": engine_of(cfg.get("data", {})), "mock": use_mock,
                        **({"timing": timing} if timing else {}),
                        **({"report_month": report_month} if report_month else {}),
-                       **({"dataset": pinned.info()} if pinned else {})},
+                       **({"dataset": pinned.info()} if pinned else {}),
+                       **({"business_rule_usage": business_rule_usage} if not use_mock else {})},
             )
         except Exception as exc:
             log(f"manifest 写入失败（不影响产物）: {exc}")
