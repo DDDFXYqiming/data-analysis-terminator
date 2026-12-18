@@ -124,7 +124,7 @@ def test_blank_profile_is_not_bound_to_deployment_es_default(api, monkeypatch):
     created = c.post("/api/profiles", json={"name":"unbound_local", "title":"空白草稿", "engine":"duckdb"})
     assert created.status_code == 200, created.text
     part = c.get("/api/profiles/unbound_local").json()["parts"]["data"]
-    assert part["engine"] == "duckdb" and part["required_fields"] == []
+    assert part["engine"] == "duckdb" and part["adapter"] == "field_pool" and part["required_fields"] == []
     assert part.get("dataset_id") and not part.get("es_index")
     assert log == []
 
