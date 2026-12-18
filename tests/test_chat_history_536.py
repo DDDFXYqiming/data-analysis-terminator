@@ -48,8 +48,12 @@ def test_corrupt_lines_skipped_not_fatal(store):
 
 def test_history_endpoint_exists_and_validates(store):
     store.append_user("reader", "最初的问题")
+    steps = [{"id": "a", "tool": "list_modules", "state": "done", "ms": 0},
+             {"id": "b", "tool": "update_block", "state": "failed", "ms": 77, "error": "小节不存在"}]
+    store.record_reply("reader", {"content": "未修改", "toolSteps": steps}, scope="demo", turn="t", trial_receipt=None)
     with TestClient(app) as client:
         result = client.get("/api/chat/history", params={"conversationId": "reader"})
         assert result.status_code == 200
         assert result.json() == {"conversationId": "reader", "messages": store.read_history("reader")}
+        assert result.json()["messages"][-1]["steps"] == steps
         assert client.get("/api/chat/history", params={"conversationId": "../invalid"}).status_code == 400

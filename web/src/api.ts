@@ -751,7 +751,7 @@ export type ChatHistoryRow = {
   trialReceipt?: ChatMessage["trialReceipt"];
   thinkingLevel?: string;
   supplements?: string[];
-  steps?: {id: string; tool: string; state: "done" | "failed"}[];
+  steps?: {id: string; tool: string; state: "done" | "failed"; ms?: number; error?: string; summary?: string}[];
   role: "user" | "assistant";
   at?: string;
   text?: string;
@@ -943,7 +943,7 @@ export async function chatWithAIStream(
       model: string | null;
       thinkingLevel?: string | null;
       toolsUsed: string[];
-      toolSteps?: { id: string; tool: string; state: string }[];
+      toolSteps?: ChatHistoryRow["steps"];
       modelFallback?: boolean;
       requestedModel?: string | null;
       restarted?: boolean;

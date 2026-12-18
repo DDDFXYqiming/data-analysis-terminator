@@ -5,6 +5,7 @@ import os
 
 import pytest
 
+from terminator.api.mock_data import story_matches
 from terminator.config.profile import read_profile
 from terminator.data.field_pool import selected_fields
 from terminator.data.importer import _FIELD_TYPE_MAP
@@ -24,7 +25,13 @@ def test_every_real_profile_passes_field_pool() -> None:
 
     failed = {}
     for name in names:
-        data = read_profile(os.path.join("profiles", name))["data"]
+        cfg = read_profile(os.path.join("profiles", name))
+        data = cfg["data"]
+        if story_matches(cfg, name):
+            assert data["required_fields"] == [] and not data.get("field_types")
+            with pytest.raises(ValueError, match="至少选择一列"):
+                selected_fields(data)
+            continue
         if name.startswith("mock_e2e_") and "required_fields" not in data:
             assert "field_types" not in data
             with pytest.raises(ValueError, match="至少选择一列"):
