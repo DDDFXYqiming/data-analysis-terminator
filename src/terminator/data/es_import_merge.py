@@ -108,9 +108,12 @@ def _stage(db, records, specs, total, valid_input):
 
 def _search(es, index, db, specs, visit):
     """Page a point-in-time view, validating complete ES responses."""
-    pit = es.open_point_in_time(index=index, keep_alive="3m", allow_partial_search_results=False)["id"]
+    opened = es.open_point_in_time(index=index, keep_alive="3m")
+    pit = opened["id"]
     fields = [s[0] for s in specs]
     try:
+        if opened.get("_shards", {}).get("failed"):
+            raise ValueError("Elasticsearch 记录标识核对不完整，不能确认写入结果")
         terms = db.execute("SELECT DISTINCT term FROM staged ORDER BY term")
         while batch := terms.fetchmany(_TERMS):
             values = [json.loads(row[0]) for row in batch]
