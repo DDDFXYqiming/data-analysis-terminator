@@ -222,12 +222,20 @@ export function createProfile(
   groupField?: string,
   engine?: "duckdb" | "elasticsearch",
   analysis?: AnalysisSetup,
+  existingIndex?: string,
 ): Promise<Schemas["ProfileCreated"]> {
   return jsonFetch("/api/profiles", {
     method: "POST",
-    body: JSON.stringify({ name, from, title, fields, group_field: groupField, engine, analysis }),
+    body: JSON.stringify({ name, from, title, fields, group_field: groupField, engine, analysis, existing_index: existingIndex }),
   });
 }
+
+export function checkExistingIndex(index: string, signal?: AbortSignal) {
+  return jsonFetch<Schemas["ExistingIndex"]>("/api/profile-sources/existing-index/check", {
+    method: "POST", body: JSON.stringify({ index }), signal,
+  });
+}
+
 
 function profilePlanBody(plan: ProfilePlan) {
   const body: Record<string, unknown> = { name: plan.name.trim() };

@@ -6860,6 +6860,47 @@
           }
         }
       }
+    },
+    "/api/profile-sources/existing-index/check": {
+      "post": {
+        "tags": [
+          "profile sources"
+        ],
+        "summary": "Check Existing Index",
+        "operationId": "check_existing_index_api_profile_sources_existing_index_check_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExistingIndexRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExistingIndex"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -11172,6 +11213,19 @@
             ],
             "title": "Sections",
             "description": "小节内容块，键是小节 id"
+          },
+          "existing_index": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Existing Index"
           }
         },
         "additionalProperties": false,
@@ -12124,6 +12178,17 @@
             },
             "type": "array",
             "title": "Chapters"
+          },
+          "previewFetchedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previewfetchedat"
           }
         },
         "type": "object",
@@ -13281,6 +13346,25 @@
           "reportMonthsUnavailable": {
             "type": "boolean",
             "title": "Reportmonthsunavailable"
+          },
+          "readOnly": {
+            "type": "boolean",
+            "title": "Readonly"
+          },
+          "targetMonth": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Targetmonth"
+          },
+          "filterCount": {
+            "type": "integer",
+            "title": "Filtercount"
           }
         },
         "type": "object",
@@ -16231,6 +16315,83 @@
           "output"
         ],
         "title": "HistoryRuleUse"
+      },
+      "ExistingIndex": {
+        "properties": {
+          "index": {
+            "type": "string",
+            "title": "Index"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/IndexField"
+            },
+            "type": "array",
+            "title": "Fields"
+          }
+        },
+        "type": "object",
+        "required": [
+          "index",
+          "fields"
+        ],
+        "title": "ExistingIndex"
+      },
+      "ExistingIndexRequest": {
+        "properties": {
+          "index": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Index"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "index"
+        ],
+        "title": "ExistingIndexRequest"
+      },
+      "IndexField": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "string",
+              "keyword",
+              "text",
+              "number",
+              "integer",
+              "float",
+              "datetime",
+              "date",
+              "boolean",
+              "string_list",
+              "empty"
+            ],
+            "title": "Type"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "display",
+              "calculate"
+            ],
+            "title": "Role"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "type",
+          "role"
+        ],
+        "title": "IndexField"
       }
     }
   }

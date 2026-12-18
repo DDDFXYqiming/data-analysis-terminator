@@ -414,6 +414,7 @@ class ProfileCreateRequest(BaseModel):
     fields: list[PoolField] | None = Field(None, min_length=1)
     engine: Literal["duckdb", "elasticsearch"] | None = None
     analysis: AnalysisSetup | None = None
+    existing_index: str | None = Field(default=None, min_length=1, max_length=255)
     group_field: str | None = None
     metrics: list[dict[str, Any]] | None = Field(
         None, description="指标设计；给了就不再用字段池自动推导"
@@ -639,7 +640,11 @@ def _new_profile_parts(req: ProfileCreateRequest, name: str) -> dict[str, Any]:
     data: dict[str, Any] = {
         "adapter": "field_pool" if fields else "excel", "required_fields": names,
     }
-    if engine == "duckdb":
+    if req.existing_index:
+        if engine != "elasticsearch" or not fields or plan:
+            raise ValueError("连接现有索引需要从已核对字段建立方案")
+        data.update(es_index=req.existing_index, engine=engine, connected_read_only=True)
+    elif engine == "duckdb":
         data.update(engine=engine, portable=True, timezone="+08:00", dataset_id=dataset.new_id())
     else:
         data["es_index"] = f"profile.{name}_index" if name.startswith("_") else f"{name}_index"
@@ -663,7 +668,8 @@ def _new_profile_parts(req: ProfileCreateRequest, name: str) -> dict[str, Any]:
         "html": [{"key": "index", "filename": "index.html"}],
     } if fields or plan else {}
     group = req.group_field
-    if req.engine == "duckdb" or req.analysis is not None:
+    blank_local = req.engine == "duckdb" and not ({"fields", "analysis", "group_field"} & req.model_fields_set) and not plan
+    if not blank_local and (req.engine == "duckdb" or req.analysis is not None or req.existing_index):
         if not fields:
             raise ValueError("请先从 Excel 或 CSV 提取本次分析需要的字段")
         if plan and req.analysis is not None:
@@ -805,6 +811,7 @@ class ReportPreviewResponse(BaseModel):
     dataset: responses.DatasetState | None = None
     sourceRevision: str | None = None
     previewReused: bool = False
+    previewFetchedAt: str | None = None
     title: str = ""
     outputs: dict[str, Any] = Field(default_factory=dict)
     theme: ThemeSpec | None = None
@@ -1083,6 +1090,9 @@ def create_app() -> FastAPI:
     from terminator.api.report_reading import review_router
 
     app.include_router(model_service.router)
+    from terminator.api.profile_sources import router as profile_sources_router
+
+    app.include_router(profile_sources_router)
     app.include_router(archive_selection_router(PROFILES_DIR, REPO_ROOT / "outputs"))
     app.include_router(recovery_router(PROFILES_DIR, REPO_ROOT / "data" / "editor-recovery.sqlite3", _operation_version))
     from terminator.api.batch_delivery import batch_router
@@ -1180,11 +1190,21 @@ def create_app() -> FastAPI:
                 raise HTTPException(400, "来源 Profile 不能使用目录链接")
             if not src.is_dir():
                 raise HTTPException(404, f"来源 profile 不存在: {source}")
+            from terminator.api.profile_sources import verify_saved_source
 
-        if source and {"metrics", "chapters", "sections", "fields", "engine", "analysis"} & req.model_fields_set:
+            verify_saved_source(read_profile(str(src))["data"])
+
+        if source and {"metrics", "chapters", "sections", "fields", "engine", "analysis", "existing_index"} & req.model_fields_set:
             raise HTTPException(400, "复制方案时不能同时提交新设计")
         if source and req.group_field is not None:
             raise HTTPException(400, "复制 Profile 时不能指定分组字段")
+        if req.existing_index is not None:
+            from terminator.api.profile_sources import inspect_existing_index
+
+            verified = inspect_existing_index(req.existing_index)
+            available = {field.name: field.type for field in verified.fields}
+            if not req.fields or any(available.get(field.name) != field.type for field in req.fields):
+                raise HTTPException(409, "索引字段或类型发生变化，请重新核对")
         try:
             parts = _new_profile_parts(req, name) if src is None else {}
         except ValueError as exc:
@@ -2105,6 +2125,8 @@ def create_app() -> FastAPI:
         except PreviewCancelled as exc:
             logger.info("Metric trial stopped at progress checkpoint")
             raise HTTPException(409, str(exc)) from exc
+        except HTTPException:
+            raise
         except Exception as exc:
             if local(plan.data) or plan.data.get("portable") or plan.data.get("row_filters") or has_analysis(plan.metrics):
                 raise HTTPException(400, f"真实试跑失败：{_describe_failure(exc)}") from exc
@@ -2310,6 +2332,10 @@ def create_app() -> FastAPI:
             # configuration look current. This request never clears other profiles.
             config_stamp = _profile_config_snapshot(str(target))
             cfg = read_profile(str(target))
+            from terminator.api.profile_sources import verify_saved_source
+
+            if not mock:
+                verify_saved_source(cfg["data"])
             spec = report_spec_from_profile(cfg)
             requirements = metric_requirements_from_profile(cfg, spec)
             strict = requires_real(cfg)
@@ -2343,16 +2369,19 @@ def create_app() -> FastAPI:
 
         store = ResultStore(target, cfg, requirements, runtime_settings.get_settings())
 
+        fetched_at: float | None = None
+
         def cached_result(key: ResultKey | None = None):
+            nonlocal fetched_at
             if key is None and store.path.is_file():
                 key = store.key(snapshot=snap)
             fingerprint = analysis_revision + ((key.canvas or key.legacy) if key else "")
-            cached, fallback = preview_cache.get_cached(target, fingerprint=fingerprint)
+            cached, fallback, fetched_at = preview_cache.get_stamped(target, fingerprint=fingerprint)
             if cached is None and key:
-                cached = store.load(key)
+                cached, fetched_at = store.load_stamped(key)
                 if cached is not None:
                     logger.info("Restored %d preview metrics from disk", len(cached))
-                    preview_cache.put(target, cached, fingerprint=fingerprint)
+                    preview_cache.put(target, cached, fingerprint=fingerprint, fetched_at=fetched_at)
             return cached, fallback
 
         def reuse_cached(results: dict[str, Any], fallback: bool):
@@ -2434,9 +2463,9 @@ def create_app() -> FastAPI:
                         else:
                             if not inputs_current():
                                 raise HTTPException(409, "数据或配置已更新，请重新取数")
-                            store.save(result_key, metric_results)
+                            fetched_at = store.save(result_key, metric_results) or time.time()
                             fingerprint = analysis_revision + ((result_key.canvas or result_key.legacy) if result_key else "")
-                            preview_cache.put(target, metric_results, fingerprint=fingerprint)
+                            preview_cache.put(target, metric_results, fingerprint=fingerprint, fetched_at=fetched_at)
 
         def build_block_entry(block: dict[str, Any]) -> dict[str, Any]:
             btype = str(block.get("type", "table"))
@@ -2536,6 +2565,8 @@ def create_app() -> FastAPI:
             "dataset": info,
             "sourceRevision": source_revision,
             "previewReused": preview_reused,
+            "previewFetchedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(fetched_at))
+            if not is_mock and fetched_at is not None else None,
             # 为什么是 mock —— 前端拿它显示提示，用户不必靠运气判断数据真假。
             # 真实分析成功时这里是 None，前端就没有任何理由弹提示。
             "mock_reason": None if not is_mock else mock_reason,
@@ -2561,6 +2592,9 @@ def create_app() -> FastAPI:
 
         job_id = operation[:12] if operation else uuid.uuid4().hex[:12]
         source = read_profile(str(target))["data"]
+        from terminator.api.profile_sources import verify_saved_source
+
+        verify_saved_source(source)
         if local(source) and not dataset.versions(target, source):
             raise HTTPException(400, "请先导入本地数据，再生成正式报告")
         from terminator.business_rules import RuleExecutionScope, observed_rules, period_of, rule_state_revision
@@ -2711,7 +2745,10 @@ def create_app() -> FastAPI:
         types_declared = bool(types)
         missing = [f for f in required if types_declared and f not in types]
 
-        is_local = local(data_cfg)
+        try:
+            is_local = local(data_cfg)
+        except ValueError as exc:
+            raise HTTPException(403 if data_cfg.get("connected_read_only") is True else 400, str(exc)) from None
         info = source_info(target, data_cfg) if is_local else None
         story = mock_data.story_matches(cfg, name)
         reachable = story or is_local or es_reachable(cfg)
@@ -2735,6 +2772,9 @@ def create_app() -> FastAPI:
 
             try:
                 with create_es_client() as es:
+                    from terminator.api.profile_sources import verify_saved_source
+
+                    verify_saved_source(data_cfg, es)
                     index_exists = bool(es.options(request_timeout=0.6, max_retries=0).indices.exists(index=index_name))
                     if index_exists and includeStats and requires_real(cfg):
                         from terminator.analysis.portable.elasticsearch import ElasticAnalysis
@@ -2759,6 +2799,8 @@ def create_app() -> FastAPI:
                             period = estimate_period(cfg, str(target), es)
                         except Exception as exc:
                             logger.warning("报告期暂不可用 profile=%s (%s)", name, type(exc).__name__)
+            except HTTPException:
+                raise
             except Exception:
                 index_exists = None
 
@@ -2821,6 +2863,9 @@ def create_app() -> FastAPI:
         return {
             "ok": True,
             "engine": engine_of(data_cfg),
+            "readOnly": data_cfg.get("connected_read_only") is True,
+            "targetMonth": month if re.fullmatch(r"[0-9]{6}", month := str(data_cfg.get("target_month") or "")) else None,
+            "filterCount": len(data_cfg.get("row_filters") or []),
             **({"dataset": info} if info else {}),
             **stats,
             **month_data,
