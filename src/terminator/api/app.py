@@ -104,6 +104,33 @@ def _check_import_file(file: UploadFile) -> tuple[str, str]:
     return shown, lowered
 
 
+def _bounded_import_source_rows(source: BinaryIO, suffix: str, sheet_name: str | int) -> int | None:
+    """Optional uploaded-file count, not validation against mapping or the destination."""
+    from zipfile import BadZipFile, ZipFile
+
+    from terminator.data.excel_loader import _engine, read_sheet
+
+    if suffix not in {".csv", ".xlsx", ".xlsm"}:
+        return None
+    max_rows = 20_000
+    try:
+        if source.seek(0, io.SEEK_END) > 2 * 1024**2:
+            return None
+        source.seek(0)
+        if suffix != ".csv":
+            with ZipFile(source) as book:
+                if sum(item.file_size for item in book.infolist()) > 8 * 1024**2:
+                    return None
+            source.seek(0)
+        rows = len(read_sheet(source, suffix=suffix, sheet_name=sheet_name, engine=_engine(),
+                              nrows=max_rows + 1, usecols=[0]))
+        return rows if rows <= max_rows else None
+    except (BadZipFile, OSError, ValueError):
+        return None
+    finally:
+        source.seek(0)
+
+
 def _read_header_and_rows(
     source: BinaryIO, lowered_name: str, sample: int = 5
 ) -> tuple[list[str], list[list[str]], list[str], str | None]:
@@ -1493,6 +1520,10 @@ def create_app() -> FastAPI:
                 else:
                     rows = archive.summary["rows"]
                 local_info = {"dataset": source_info(target, data), "rowCount": rows}
+            elif not archive and data.get("adapter", "field_pool") == "field_pool":
+                rows = _bounded_import_source_rows(file.file, Path(lowered).suffix, data.get("sheet_name") or 0)
+                if rows is not None:
+                    local_info = {"sourceRows": rows}
             preview = {
                 **local_info,
                 "filename": shown,

@@ -395,6 +395,7 @@ export type ArchiveSummary = Schemas["ArchiveSummary"];
 export interface HeaderPreview {
   dataset?: DatasetState;
   rowCount?: number;
+  sourceRows?: number;
   archive?: ArchiveSummary;
   archiveToken?: string;
   reusableRows?: number;
