@@ -8,6 +8,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
+from terminator.analysis.metrics._llm_usage import metric_uses_llm
 from terminator.analysis.metrics._query_plan import build_metric_definitions, order_metric_dependencies
 from terminator.analysis.metrics._registry import metric_module
 from terminator.analysis.portable.definition import offset_minutes
@@ -116,12 +117,17 @@ def check_layout(cfg: dict, engine: Engine) -> list[MigrationFinding]:
         plan = validate_metric_plan(chosen, required, fields)
         if not plan["ok"]:
             add("metric-plan", "blocked", "有字段、上游或指标结果契约未通过检查，请先在指标编辑中核对。")
+        definitions_json = {m["id"]: m for m in chosen}
+        if not ordered:
+            add("metric-plan", "blocked", "没有可对账的指标；不会启用空报告候选。")
         for mid in ordered:
             definition = definitions[mid]
             module = metric_module(definition.module)
             try:
+                if metric_uses_llm(definitions_json[mid]):
+                    raise ValueError("此指标需要调用模型，迁移不会用两份跳过模型的结果代替实际对账")
                 if engine == "duckdb":
-                    local_support(definition.module, next((m.get("inputs") for m in chosen if m["id"] == mid), None), module)
+                    local_support(definition.module, definitions_json[mid].get("inputs"), module)
                 # Only execution already shared by both engines can count here;
                 # admission on one side alone is not semantic equivalence (#665).
                 kind = execution_kind(definition.module, module)

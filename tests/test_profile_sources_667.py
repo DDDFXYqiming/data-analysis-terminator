@@ -263,3 +263,50 @@ def test_migration_preflight_resolves_saved_report_and_ledger():
     findings = check_layout(cfg, "elasticsearch")
     assert any(f.key == "metrics" and f.status == "ready" for f in findings)
     assert not [f for f in findings if f.status == "blocked"]
+
+
+def test_candidate_proof_cannot_treat_equal_errors_or_missing_metrics_as_equivalent():
+    from terminator.api.migration_candidate import _numeric_proof
+
+    required = ("orders", "required_upstream")
+    with pytest.raises(ValueError, match="缺失或计算失败"):
+        _numeric_proof({"orders": {"sum": 8}}, required)
+    with pytest.raises(ValueError, match="缺失或计算失败"):
+        _numeric_proof({"orders": {"sum": 8}, "required_upstream": {"_error": "跳过模型"}}, required)
+    assert _numeric_proof({"orders": {"sum": 0}}, ("orders",)) == {"orders": {"sum": 0}}
+
+
+def test_restart_cleanup_checks_every_resource_first_and_retains_the_receipt(tmp_path):
+    import json
+    from terminator.api.migration_journal import CandidateJournal
+
+    root = tmp_path / "profiles"
+    root.mkdir()
+    token = "a" * 32
+    key = "ds_" + "e" * 32
+    destination = tmp_path / "data" / "datasets" / key
+    destination.mkdir(parents=True)
+    (destination / "synthetic-copy").write_text("保留")
+    journal = CandidateJournal(root)
+    journal.mark(destination, token)
+    record = {"source":"source", "target":"candidate", "phase":"staging", "dataset":key}
+    with journal.lock(token):
+        journal.write(token, record)
+        staged = journal.base / token
+        staged.mkdir()
+        marker = staged / "unknown-owner"
+        marker.touch()
+        with pytest.raises(ValueError, match="无法证明"):
+            journal.cleanup(token, record)
+        assert (destination / "synthetic-copy").exists()
+        assert journal.read(token) == record
+        marker.unlink()
+        journal.mark(staged, token)
+        adopted = root / "other_foreign_profile"
+        adopted.mkdir()
+        data={"engine":"duckdb","dataset_id":key,"required_fields":[],"adapter":"field_pool"}
+        (adopted / "data.json").write_text(json.dumps(data))
+        with pytest.raises(ValueError, match="已被方案绑定"):
+            journal.cleanup(token, record)
+        assert (destination / "synthetic-copy").exists()
+        assert journal.read(token) == record
