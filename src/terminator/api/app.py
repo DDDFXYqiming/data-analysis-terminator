@@ -638,7 +638,7 @@ def _new_profile_parts(req: ProfileCreateRequest, name: str) -> dict[str, Any]:
     roles = {f.name: f.role for f in fields}
     engine = req.engine or ("duckdb" if req.analysis is not None else None)
     data: dict[str, Any] = {
-        "adapter": "field_pool" if fields else "excel", "required_fields": names,
+        "adapter": "field_pool" if fields or engine == "duckdb" else "excel", "required_fields": names,
     }
     if req.existing_index:
         if engine != "elasticsearch" or not fields or plan:
