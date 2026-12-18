@@ -11,7 +11,7 @@ import {
 } from "@ant-design/icons";
 import { RightPanel } from "../components/RightPanel";
 import type { ChatMessage, ChatQueueAction, ChatQueueState } from "./types";
-import { DesignCardHost } from "./DesignCards";
+import { DesignCardHost } from "./DesignCardHost";
 import type { DesignAnswer, SelectedDesignAnswer } from "./designCards";
 import {
   attachImageURL, CHAT_IMAGE_ACCEPT, CHAT_IMAGE_LIMIT, CHAT_IMAGES_BYTES, CHAT_IMAGE_BYTES, readChatImage,
