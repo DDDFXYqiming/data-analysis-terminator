@@ -31,13 +31,14 @@ function poolFields(full: ProfileData | null): PoolField[] {
 
 type Metrics = {
   dataset?: ProfileData["dataset"];
+  sourceReadOnly?: boolean;
   fields: FieldDef[];
   groupFields: string[];
   poolFields: PoolField[];
   profileMetrics: { id: string; module?: string; title?: string; field?: string }[];
   metricDefs: Record<string, Record<string, unknown>>;
 };
-const emptyMetrics: Metrics = { dataset: undefined, fields: [], groupFields: [], poolFields: [], profileMetrics: [], metricDefs: {} };
+const emptyMetrics: Metrics = { dataset: undefined, sourceReadOnly: false, fields: [], groupFields: [], poolFields: [], profileMetrics: [], metricDefs: {} };
 type State = Metrics & { profile: string; preview: ReportPreview | null; loading: boolean; fieldsStatus: "loading" | "ready" | "error"; loadError: string | null; backendWaiting: boolean; backendUnavailable: boolean };
 type Action =
   | { type: "switch"; name: string }
@@ -80,6 +81,7 @@ function reduce(state: State, action: Action): State {
       const list = Array.isArray(part?.metrics) ? part.metrics.filter((m) => m?.id) : [];
       return {
         ...state, fieldsStatus: "ready", dataset: action.full.dataset ?? state.dataset, groupFields: action.full.groupFields ?? [],
+        sourceReadOnly: action.full.parts.data?.connected_read_only === true,
         fields: action.full.fields ?? [],
         poolFields: poolFields(action.full),
         profileMetrics: list.map((m) => ({

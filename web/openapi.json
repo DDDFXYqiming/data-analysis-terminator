@@ -6860,6 +6860,307 @@
           }
         }
       }
+    },
+    "/api/profile-sources/existing-index/check": {
+      "post": {
+        "tags": [
+          "profile sources"
+        ],
+        "summary": "Check Existing Index",
+        "operationId": "check_existing_index_api_profile_sources_existing_index_check_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExistingIndexRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExistingIndex"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/profile-migration/{name}/check": {
+      "post": {
+        "tags": [
+          "profile migration"
+        ],
+        "summary": "Check",
+        "operationId": "check_api_profile_migration__name__check_post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MigrationCheckRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MigrationCheck"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/profile-migration/{name}/prepare": {
+      "post": {
+        "tags": [
+          "profile migration"
+        ],
+        "summary": "Prepare",
+        "operationId": "prepare_api_profile_migration__name__prepare_post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrepareRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidateResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/profile-migration/{name}/status": {
+      "post": {
+        "tags": [
+          "profile migration"
+        ],
+        "summary": "Status",
+        "operationId": "status_api_profile_migration__name__status_post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CandidateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidateResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/profile-migration/{name}/activate": {
+      "post": {
+        "tags": [
+          "profile migration"
+        ],
+        "summary": "Activate",
+        "operationId": "activate_api_profile_migration__name__activate_post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CandidateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidateResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/profile-migration/{name}/discard": {
+      "post": {
+        "tags": [
+          "profile migration"
+        ],
+        "summary": "Discard",
+        "operationId": "discard_api_profile_migration__name__discard_post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CandidateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidateResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -11172,6 +11473,19 @@
             ],
             "title": "Sections",
             "description": "小节内容块，键是小节 id"
+          },
+          "existing_index": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Existing Index"
           }
         },
         "additionalProperties": false,
@@ -12124,6 +12438,17 @@
             },
             "type": "array",
             "title": "Chapters"
+          },
+          "previewFetchedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previewfetchedat"
           }
         },
         "type": "object",
@@ -13281,6 +13606,25 @@
           "reportMonthsUnavailable": {
             "type": "boolean",
             "title": "Reportmonthsunavailable"
+          },
+          "readOnly": {
+            "type": "boolean",
+            "title": "Readonly"
+          },
+          "targetMonth": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Targetmonth"
+          },
+          "filterCount": {
+            "type": "integer",
+            "title": "Filtercount"
           }
         },
         "type": "object",
@@ -16231,6 +16575,297 @@
           "output"
         ],
         "title": "HistoryRuleUse"
+      },
+      "CandidateRequest": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Token"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "title": "CandidateRequest"
+      },
+      "CandidateResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "planned",
+              "running",
+              "ready",
+              "enabled",
+              "cancelled",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "candidate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate"
+          },
+          "summary": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Summary"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "candidate",
+          "summary",
+          "error"
+        ],
+        "title": "CandidateResponse"
+      },
+      "ExistingIndex": {
+        "properties": {
+          "index": {
+            "type": "string",
+            "title": "Index"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/IndexField"
+            },
+            "type": "array",
+            "title": "Fields"
+          }
+        },
+        "type": "object",
+        "required": [
+          "index",
+          "fields"
+        ],
+        "title": "ExistingIndex"
+      },
+      "ExistingIndexRequest": {
+        "properties": {
+          "index": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Index"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "index"
+        ],
+        "title": "ExistingIndexRequest"
+      },
+      "IndexField": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "string",
+              "keyword",
+              "text",
+              "number",
+              "integer",
+              "float",
+              "datetime",
+              "date",
+              "boolean",
+              "string_list",
+              "empty"
+            ],
+            "title": "Type"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "display",
+              "calculate"
+            ],
+            "title": "Role"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "type",
+          "role"
+        ],
+        "title": "IndexField"
+      },
+      "MigrationCheck": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "sourceEngine": {
+            "type": "string",
+            "enum": [
+              "duckdb",
+              "elasticsearch"
+            ],
+            "title": "Sourceengine"
+          },
+          "targetEngine": {
+            "type": "string",
+            "enum": [
+              "duckdb",
+              "elasticsearch"
+            ],
+            "title": "Targetengine"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "copy",
+              "bind"
+            ],
+            "title": "Mode"
+          },
+          "data": {
+            "type": "string",
+            "title": "Data"
+          },
+          "canVerify": {
+            "type": "boolean",
+            "title": "Canverify"
+          },
+          "token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/MigrationFinding"
+            },
+            "type": "array",
+            "title": "Findings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "sourceEngine",
+          "targetEngine",
+          "mode",
+          "data",
+          "canVerify",
+          "findings"
+        ],
+        "title": "MigrationCheck"
+      },
+      "MigrationCheckRequest": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "copy",
+              "bind"
+            ],
+            "title": "Mode",
+            "default": "copy"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "MigrationCheckRequest"
+      },
+      "MigrationFinding": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "review",
+              "blocked"
+            ],
+            "title": "Status"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "status",
+          "text"
+        ],
+        "title": "MigrationFinding"
+      },
+      "PrepareRequest": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Token"
+          },
+          "targetName": {
+            "type": "string",
+            "maxLength": 49,
+            "minLength": 2,
+            "title": "Targetname"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "token",
+          "targetName"
+        ],
+        "title": "PrepareRequest"
       }
     }
   }

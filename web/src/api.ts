@@ -67,6 +67,20 @@ export async function readWhenBackendReady<T>(
   }
 }
 
+export type MigrationPlan = Schemas["MigrationCheck"];
+export type MigrationCandidate = Schemas["CandidateResponse"];
+
+export function checkMigration(profile: string, mode: "copy" | "bind", target?: string) {
+  return jsonFetch<MigrationPlan>(`/api/profile-migration/${encodeURIComponent(profile)}/check`, {
+    method: "POST", body: JSON.stringify({ mode, ...(mode === "bind" ? { target } : {}) }),
+  });
+}
+export function migrateCandidate(profile: string, step: "prepare" | "status" | "activate" | "discard", token: string, targetName?: string) {
+  return jsonFetch<MigrationCandidate>(`/api/profile-migration/${encodeURIComponent(profile)}/${step}`, {
+    method: "POST", body: JSON.stringify({ token, ...(targetName ? { targetName: targetName.trim() } : {}) }),
+  });
+}
+
 async function jsonFetch<T>(path: string, init?: RequestInit, onResponse?: (res: Response) => void): Promise<T> {
   const res = await fetch(BASE + path, {
     headers: { "Content-Type": "application/json" },
@@ -222,12 +236,20 @@ export function createProfile(
   groupField?: string,
   engine?: "duckdb" | "elasticsearch",
   analysis?: AnalysisSetup,
+  existingIndex?: string,
 ): Promise<Schemas["ProfileCreated"]> {
   return jsonFetch("/api/profiles", {
     method: "POST",
-    body: JSON.stringify({ name, from, title, fields, group_field: groupField, engine, analysis }),
+    body: JSON.stringify({ name, from, title, fields, group_field: groupField, engine, analysis, existing_index: existingIndex }),
   });
 }
+
+export function checkExistingIndex(index: string, signal?: AbortSignal) {
+  return jsonFetch<Schemas["ExistingIndex"]>("/api/profile-sources/existing-index/check", {
+    method: "POST", body: JSON.stringify({ index }), signal,
+  });
+}
+
 
 function profilePlanBody(plan: ProfilePlan) {
   const body: Record<string, unknown> = { name: plan.name.trim() };

@@ -99,6 +99,8 @@ import ReportsHome, { recordVisit } from "./components/ReportsHome";
 import RenameProfileModal from "./components/RenameProfileModal";
 import NewProfileModal from "./components/NewProfileModal";
 import ImportDataModal from "./components/ImportDataModal";
+import ProfileMigrationModal from "./components/ProfileMigrationModal";
+import ProfileSourceInfo, { fetchedAtLabel } from "./components/ProfileSourceInfo";
 import { LinkedSourcesModal } from "./components/LinkedSourcesModal";
 import BlockPicker from "./components/BlockPicker";
 import MetricCreator from "./components/MetricCreator";
@@ -206,6 +208,8 @@ function App() {
   const returnToDelivery=deliveryReturn?.profile===profile ? deliveryReturn : undefined;
   useEffect(()=>{setDeliveryReturn(undefined);setDeliveryJump(undefined);},[profile]);
   const [runSource, setRunSource] = useState<SourceCheck | null>(null);
+  const [migrationProfile, setMigrationProfile] = useState("");
+  const [sourceInfoProfile, setSourceInfoProfile] = useState("");
   const [timing, setTiming] = useState<{ id: string; source: SourceCheck | null }>();
   const historyTiming = timing?.id === runJob?.id ? timing?.source ?? undefined : undefined;
   const [runCheckError, setRunCheckError] = useState("");
@@ -876,10 +880,11 @@ function App() {
   }, [loading, profile, preview?.profile, hasContent, runJob?.status]);
 
   const hasSamples = catalogSections.some(sec => sec.blocks.some(b => b.sample === true));
-  const { dataLabel, dataAction, dataNote, successLabel, samplePage, mixed } = previewStatus({
+  const { dataLabel, dataAction, dataNote, samplePage, mixed } = previewStatus({
     previewMode, previewError, previewStale, lastRealSuccessAt, refreshing, progress: source.previewProgress, refreshFeedback, hasSamples,
   });
-  const dataTitle = [dataNote, previewError, `最近载入：${successLabel}`].filter(Boolean).join(" · ");
+  const fetchedAt = preview?.profile === profile ? preview.previewFetchedAt : undefined;
+  const dataTitle = [dataNote, previewError, `最近成功取数：${fetchedAtLabel(fetchedAt)}`].filter(Boolean).join(" · ");
   const needBlockRefs = layout.chatOpen || chatBusy;
   const describeBlock = (sec: NonNullable<typeof activeSec>, block: Block, idx: number) => ({
     value: blockId(block), sec, block, idx,
@@ -1534,6 +1539,8 @@ function App() {
             disabled: loading || editingBusy || chatBusy, onClick: continuePlan },
           { key: "create", label: "新建或复制方案", icon: <PlusSquareOutlined />,
             disabled: editingBusy || refreshing || regrouping || trialBusy || loading, onClick: openNewProfile },
+          { key: "source-info", label: "查看数据来源与范围", icon: <DatabaseOutlined />,
+            disabled: !profile || loading, onClick: () => setSourceInfoProfile(profile) },
           { key: "rename", label: "修改方案显示名", icon: <EditOutlined />,
             disabled: !profile || editingBusy || refreshing || loading, onClick: () => setRenameTitle(profileTitle) },
           ...(manual || view === "catalog" ? [{ type: "divider" as const },
@@ -1584,9 +1591,11 @@ function App() {
                 },
                 selectedKeys: [mockPreview ? "sample" : "real"],
                 items: [
-                  { key: "import", label: fieldDraft.dirty ? "请先保存字段再导入" : "导入数据",
+                  { key: "source-info", label: "查看数据来源与范围", icon: <DatabaseOutlined />,
+                    disabled: !profile || loading, onClick: () => setSourceInfoProfile(profile) },
+                  { key: "import", label: source.sourceReadOnly ? "只读索引不可导入" : fieldDraft.dirty ? "请先保存字段再导入" : "导入数据",
                     icon: <CloudUploadOutlined />,
-                    disabled: !profile || editingBusy || refreshing || loading || fieldDraft.dirty,
+                    disabled: !profile || editingBusy || refreshing || loading || fieldDraft.dirty || source.sourceReadOnly,
                     onClick: () => setImportOpen(true) },
                   ...(source.dataset ? [{key:"linked",label:"数据源与辅助字典",onClick:()=>setLinkedSourcesOpen(true)}] : []),
                   { key: "refresh", label: dataAction,
@@ -1608,7 +1617,7 @@ function App() {
                   { type: "divider" },
                   { key: "note", disabled: true, label: (
                     <div className="data-source-note">
-                      <strong>最近载入 · {successLabel}</strong>
+                      <strong>最近成功取数 · {fetchedAtLabel(fetchedAt)}</strong>
                       <span>{dataNote}</span>
                       {previewError && <span className="data-source-error">{previewError}</span>}
                     </div>
@@ -2394,11 +2403,18 @@ function App() {
         close={()=>{setRuleSeed(undefined);setRuleProfile("");}} changed={()=>{ void refreshPreview?.(); }}/>}
       {readingEvidence?.session.profile===profile&&<ReadingOrderEvidence session={readingEvidence.session} target={readingEvidence.target}
         close={backFromEvidence} ask={askAboutEvidence}/>}
+      {sourceInfoProfile && sourceInfoProfile === profile && <ProfileSourceInfo key={profile} profile={profile}
+        fetchedAt={fetchedAt} sample={samplePage} stale={previewStale}
+        close={() => setSourceInfoProfile("")} migrate={() => { setSourceInfoProfile(""); setMigrationProfile(profile); }} />}
+      {migrationProfile && migrationProfile === profile && <ProfileMigrationModal key={profile} profile={profile} profiles={profiles}
+        close={() => { setMigrationProfile(""); setSourceInfoProfile(profile); }}
+        enabled={name => { setMigrationProfile(""); handleProfileCreated(name); }} />}
       <RunConfirmModal
         open={confirmOpen}
         profile={profile}
         detail={runDetail}
         source={runSource}
+        fetchedAt={fetchedAt}
         checkError={runCheckError || approvalError}
         onRetry={() => setCheckAttempt(n => n + 1)}
         onSaveReportMonth={async (month, revision) => {
