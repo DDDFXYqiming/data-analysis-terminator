@@ -10,6 +10,21 @@ def _pct(count: int, total: int) -> float:
     return round(count / total * 100, 2) if total else 0.0
 
 
+def excluded_values(definition: MetricDefinition, context: dict[str, Any], hit_field: str) -> list[str]:
+    exclude = definition.param("exclude")
+    if exclude is None:
+        profile = context.get("data_profile") or {}
+        if hit_field == profile.get("topic_field", "topic"):
+            exclude = profile.get("theme_fallbacks") or label_items(context, "theme_fallbacks")
+        else:
+            exclude = []
+    if isinstance(exclude, (list, tuple)):
+        exclude = [str(item) for item in exclude]
+    else:
+        exclude = [str(exclude)] if exclude else []
+    return exclude
+
+
 class Module:
     module = "filtered_share"
     PARAM_KEYS = ("exclude", "field", "hit_field", "size")
@@ -18,17 +33,7 @@ class Module:
         field = definition.text_param("field", default="topic")
         hit_field = definition.text_param("hit_field", default="topic")
         size = definition.int_param("size", default=50)
-        exclude = definition.param("exclude")
-        if exclude is None:
-            profile = context.get("data_profile") or {}
-            if hit_field == profile.get("topic_field", "topic"):
-                exclude = profile.get("theme_fallbacks") or label_items(context, "theme_fallbacks")
-            else:
-                exclude = []
-        if isinstance(exclude, (list, tuple)):
-            exclude = [str(item) for item in exclude]
-        else:
-            exclude = [str(exclude)] if exclude else []
+        exclude = excluded_values(definition, context, hit_field)
         terms: dict[str, Any] = {"field": field, "size": size}
         if exclude:
             terms["exclude"] = exclude
