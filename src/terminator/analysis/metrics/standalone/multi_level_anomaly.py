@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from terminator.analysis.metrics._report_month import focus_month, selected_pair
 from terminator.analysis.metrics.standalone._record_scan import label_text, labels
 from terminator.config.schema import MetricDefinition
 
@@ -93,11 +94,19 @@ class Module:
         sources["province"] = str(sources.get("province") or "地区反馈")
         board["sources"] = sources
         feedback = self._feedback(definition, board)
+        focus_key = focus_month(definition, context)
+
+        def comparison(series):
+            if not focus_key:
+                return series
+            current, prior = selected_pair(series, focus_key)
+            return [prior, current] if prior is not None else []
+
         rows: list[dict[str, Any]] = []
         series_rows: list[dict[str, Any]] = []
         totals = [{"month": _month(bucket.get("key_as_string")), "count": bucket.get("doc_count", 0)} for bucket in buckets]
         series_rows.extend({"month": item["month"], "group": levels.get("total", ""), "count": item["count"]} for item in totals)
-        rows.extend(self._level_rows(levels.get("total", ""), board.get("nationwide", ""), totals, threshold, feedback, board=board))
+        rows.extend(self._level_rows(levels.get("total", ""), board.get("nationwide", ""), comparison(totals), threshold, feedback, board=board))
         level_series: dict[str, dict[str, list[dict[str, Any]]]] = {}
         grid_province: dict[str, str] = {}
         for month_bucket in buckets:
@@ -119,16 +128,14 @@ class Module:
                 series.sort(key=lambda item: item["month"])
                 series_rows.extend({"month": item["month"], "group": "%s:%s" % (level, key), "count": item["count"]} for item in series)
                 level_series.setdefault(level, {})[key] = series
-                rows.extend(self._level_rows(level, key, series, threshold, feedback, key_field, grid_province, board))
+                rows.extend(self._level_rows(level, key, comparison(series), threshold, feedback, key_field, grid_province, board))
         if not rows:
-            rows.extend(self._cross_rows(level_series, feedback, board, params))
-        focus = str(context.get("target_month") or "").strip()
-        focus_key = "%s-%s" % (focus[:4], focus[4:]) if len(focus) == 6 and focus.isdigit() else ""
-        if focus_key:
-            for row in rows:
-                if not row.get("month"):
-                    row["month"] = focus_key
-            rows = [row for row in rows if row.get("month") == focus_key]
+            candidate_series = level_series if not focus_key else {
+                level: {group: current for group, items in groups.items()
+                        if (current := [item for item in items if item["month"] == focus_key])}
+                for level, groups in level_series.items()
+            }
+            rows.extend(self._cross_rows(candidate_series, feedback, board, params))
         rows.sort(key=lambda row: -abs(row.get("mom_pct") or 0))
         return {
             "id": definition.id,
@@ -136,6 +143,9 @@ class Module:
             "anomaly_count": len(rows),
             "series_rows": series_rows,
             "totals": totals,
+            "coverage_start": totals[0]["month"] if totals else "",
+            "coverage_end": totals[-1]["month"] if totals else "",
+            "focus_month": focus_key,
             "threshold": threshold,
             "feedback_count": sum(row["cause_source"] == sources["province"] for row in rows),
             "level_count": len({row["level"] for row in rows}),

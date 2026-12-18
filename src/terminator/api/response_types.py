@@ -41,6 +41,8 @@ class SourceCheck(TypedDict):
     timingRangeSeconds: NotRequired[tuple[int, int] | None]
     timingSamples: NotRequired[int]
     resumableMetrics: NotRequired[int]
+    reportMonths: NotRequired[list[str]]
+    reportMonthsUnavailable: NotRequired[bool]
     requiredFields: list[str]
     missingFields: list[str]
     typesDeclared: bool

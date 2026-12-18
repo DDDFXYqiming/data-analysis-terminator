@@ -67,6 +67,7 @@ from terminator.config import settings as runtime_settings
 from terminator.config.profile import (
     ProfileError,
     _find_config_file,
+    _load_config_file,
     clear_profile_caches,
     load_metric_requirements,
     load_profile,
@@ -376,6 +377,17 @@ class PreviewRequest(BaseModel):
     allowLLM: StrictBool = False
     trialFor: str | None = Field(None, min_length=1, max_length=120)
     scopeRevision: str | None = Field(None, description="确认时回传首次响应的 scope.revision，防止执行范围变化")
+
+
+class ReportMonthRequest(BaseModel):
+    month: str
+    expectedRevision: str
+
+
+class ReportMonthResponse(BaseModel):
+    ok: bool
+    month: str
+    revision: str
 
 
 class ReportRunRequest(BaseModel):
@@ -2625,6 +2637,48 @@ def create_app() -> FastAPI:
 
         return {"entries": scan_history(REPO_ROOT / "outputs", profile=profile)}
 
+    @app.put("/api/profiles/{name}/report-month", response_model=ReportMonthResponse)
+    def save_report_month(name: str, body: ReportMonthRequest) -> dict[str, Any]:
+        from terminator.api.report_period import month_candidates, month_field
+        from terminator.data.es_client import create_es_client
+
+        target = operations.target_for(PROFILES_DIR, name)
+        validate_profile_files(target)
+        desired = body.month
+        if not re.fullmatch(r"[0-9]{4}(?:0[1-9]|1[0-2])", desired):
+            raise HTTPException(422, "只能选择真实数据里已有的月份")
+        before = body.expectedRevision
+        if not before or before != _operation_version(target):
+            raise HTTPException(409, "正式方案已变化，请重新打开生成确认")
+        cfg = read_profile(str(target))
+        data = cfg["data"]
+        if mock_data.story_matches(cfg, name) or not month_field(data):
+            raise HTTPException(422, "此方案不开放通过生成确认修改本期")
+        with _jobs_lock:
+            if any(job["profile"] == name and job["status"] in ("queued", "running") for job in _jobs.values()):
+                raise HTTPException(409, "报告正在运行，暂不能更改本期")
+        settings = runtime_settings.get_settings()
+        try:
+            with create_es_client(settings) as es:
+                available = month_candidates(data, settings.es_index, es)
+        except Exception:
+            raise HTTPException(503, "当前无法核对真实数据的月份，请稍后重试") from None
+        if desired not in available:
+            raise HTTPException(409, "所选月份不在当前已核实的范围，请重新选择")
+        if before != _operation_version(target):
+            raise HTTPException(409, "正式方案已变化，请重新打开生成确认")
+        if str(data.get("target_month") or "") != desired:
+            original = data.get("target_month")
+            value = int(desired) if isinstance(original, int) and not isinstance(original, bool) else desired
+            source = _find_config_file(target, "data")
+            if source is None:
+                raise HTTPException(409, "方案已变化，请重新打开生成确认")
+            # Read the persisted part, not read_profile()'s transient metric corrections.
+            raw = _load_config_file(source)
+            profiles_io.write_profile(target, {"data": {**raw, "target_month": value}})
+            clear_profile_caches()
+        return {"ok": True, "month": desired, "revision": _operation_version(target)}
+
     @app.get("/api/profiles/{name}/source-check", response_model=responses.SourceCheck)
     def check_profile_source(name: str, includeStats: bool = False) -> dict[str, Any]:
         """检查数据源可达性、索引、必填字段和可能调用模型的指标。标题使用报告期时可聚合日期边界。includeStats 可选计数并估计耗时，不读取明细、不调用模型。"""
@@ -2717,6 +2771,18 @@ def create_app() -> FastAPI:
                 llm_model = None
 
         stats = {}
+        month_data = {}
+        if includeStats and not story and reachable and not is_local:
+            from terminator.api.report_period import month_candidates, month_field
+            if month_field(data_cfg):
+                from terminator.data.es_client import create_es_client
+
+                settings = runtime_settings.get_settings()
+                try:
+                    with create_es_client(settings) as es:
+                        month_data = {"reportMonths": month_candidates(data_cfg, settings.es_index, es)}
+                except Exception:
+                    month_data = {"reportMonthsUnavailable": True}
         if includeStats:
             from statistics import median
             from terminator.report_timing import measured_durations, useful_timing_range
@@ -2747,6 +2813,7 @@ def create_app() -> FastAPI:
             "engine": engine_of(data_cfg),
             **({"dataset": info} if info else {}),
             **stats,
+            **month_data,
             "profile": name,
             "index": index_name,
             "reachable": reachable,
