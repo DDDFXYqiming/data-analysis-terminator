@@ -3862,6 +3862,8 @@ export interface components {
             updated?: number;
             /** Skipped */
             skipped?: number;
+            /** Targetrows */
+            targetRows?: number;
             /** Conversionissues */
             conversionIssues?: {
                 [key: string]: unknown;

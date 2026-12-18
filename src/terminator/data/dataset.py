@@ -232,7 +232,7 @@ def _merge(conn, schema, identity, fields, imported, *, preview=False):
     ).fetchone()
     stats = dict(added=unique - matched, updated=updated, skipped=imported - unique + matched - updated)
     if preview:
-        return {**stats, "matched": matched}
+        return {**stats, "matched": matched, "duplicates": imported - unique}
     assignments = ", ".join(f"{c} = b.{c}" for c in columns)
     conn.execute(f"UPDATE records AS a SET {assignments} FROM incoming b WHERE {match} AND ({changes})")
     conn.execute(f"INSERT INTO records SELECT b.* FROM incoming b ANTI JOIN records a ON {match}")
@@ -282,7 +282,8 @@ def import_local(
             imported, _ = _append(conn, rows, snap.schema, identity, staging=True)
             if imported != total:
                 raise ValueError("导入行数校验失败")
-            return _merge(conn, snap.schema, identity, merge_fields, imported, preview=True)
+            return {**_merge(conn, snap.schema, identity, merge_fields, imported, preview=True),
+                    "total": total, "currentRows": snap.rows}
 
     return publish_rows(profile, data, schema, load, identity=identity, replace=replace, expected=expected, merge_fields=merge_fields)
 
@@ -344,6 +345,11 @@ def publish_rows(profile: Path, data: dict[str, Any], schema: dict[str, str], lo
                 "(SELECT max(version) FROM versions WHERE mode IN ('initial', 'replace'))", (digest,),
             ).fetchone():
                 raise ValueError("这一批明细已经导入，无需重复追加")
+            if mode == "merge" and not stats["added"] and not stats["updated"]:
+                pending.unlink()
+                pending = None
+                return {"total": total, "success": 0, "failed": 0, "index": "",
+                        "conversionIssues": None, "dataset": prev.info(), **stats}
             now = datetime.now(timezone.utc).isoformat(timespec="seconds")
             manifest.execute("INSERT INTO versions VALUES (?,?,?,?,?,?,?,?,?,?)", (
                 version, token, json.dumps(schema), row_count, now, imported, mode, profile.name, digest, identity_text,

@@ -2373,10 +2373,11 @@ function App() {
             setEditorTab("body");
             void handleRefreshPreview(true);
           }}
-          onImported={() => {
-            void recovery.refreshBase().catch(() => {});
+          onImported={(outcome) => {
+            if (outcome !== "uncertain") void recovery.refreshBase().catch(() => {});
             setImportVersion(v => v + 1);
             invalidateRealPreview();
+            if (outcome === "uncertain") return;
             void fetchProfile(profile).then((full) => {
               if (source.currentProfile.current === profile) applyProfileMetrics(full);
             }).catch(() => undefined);

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button, Modal, Upload, message } from "antd";
 import { DownloadOutlined, InboxOutlined } from "@ant-design/icons";
 import type { UploadFile } from "antd";
-import { confirmAction } from "../operations";
+import { confirmAction, ImportWriteUncertain } from "../operations";
 import { discardArchive, fetchProfile, readImportHeaders, saveFieldAliases, testConnection } from "../api";
 import type { ConnectionTestResult } from "../api";
 import type { DataImported, DatasetState, HeaderMatchRow, HeaderPreview } from "../api";
@@ -24,7 +24,7 @@ export default function ImportDataModal({
 }: {
   profile: string;
   onClose: () => void;
-  onImported: (value: DataImported) => void;
+  onImported: (outcome?: "uncertain") => void;
   initialFile?: File;
   onPreview: () => void;
   onOpenSettings?: () => void;
@@ -49,7 +49,7 @@ export default function ImportDataModal({
   const [saving, setSaving] = useState(false);
   const [esCheck, setEsCheck] = useState<ConnectionTestResult | null>(null);
   const [dataset, setDataset] = useState<DatasetState>();
-  const [targetInfo, setTargetInfo] = useState<{ title: string; index: string; keys: string[] }>({ title: "", index: "", keys: [] });
+  const [targetInfo, setTargetInfo] = useState<{ title: string; index: string; keys: string[]; keyedReview?: boolean }>({ title: "", index: "", keys: [] });
   useEffect(() => {
     let alive = true;
     setTargetInfo({ title: "", index: "", keys: [] });
@@ -67,7 +67,8 @@ export default function ImportDataModal({
       const index = typeof parts.data?.es_index === "string" ? parts.data.es_index.trim() : "";
       const keys = Array.isArray(parts.data?.identity_fields)
         ? parts.data.identity_fields.filter((k): k is string => typeof k === "string" && !!k) : [];
-      setTargetInfo({ title, index, keys });
+      const keyedReview = parts.data?.adapter === "field_pool" && !!parts.data?.field_types;
+      setTargetInfo({ title, index, keys, keyedReview });
       setDataset(detail.dataset);
       if (detail.dataset || parts.data?.engine === "duckdb") return;
       void testConnection("es", {})
@@ -211,10 +212,11 @@ export default function ImportDataModal({
     if (claimed.has(target)) duplicates.add(target);
     claimed.add(target);
   }
-  const updating = !!local && !recreate && columns !== null;
-  const choices = [...claimed].filter(k => !targetInfo.keys.includes(k));
-  const mergeFields = updating ? columns.filter(k => choices.includes(k)) : undefined;
   const keys = !local && !recreate ? targetInfo.keys : [];
+  const updating = !recreate && (local ? columns !== null : keys.length > 0 && !!targetInfo.keyedReview);
+  const choices = [...claimed].filter(k => !targetInfo.keys.includes(k));
+  const selected = columns === null && !local ? choices : (columns ?? []).filter(k => choices.includes(k));
+  const mergeFields = updating ? selected : undefined;
   const missing = [...new Set([...(mapping?.required ?? []), ...keys])].filter(field => !claimed.has(field));
   const mergeModeSelected = !!local || recreate || keys.length > 0 || appendByContent;
   const { needsConfirm, autoMatched } = splitMappingRows(mapping?.rows, overrides);
@@ -225,7 +227,7 @@ export default function ImportDataModal({
     ? preview.reusableRows ?? 0 : 0;
   const canImport = local?.writable !== false && file && preview && !result && !reading && !saving && !busy && !backingUp &&
     !(archiveToken && error) &&
-    (!updating || !!mergeFields?.length) && mergeModeSelected && !missing.length && !duplicates.size && !problems.some((item) => item.severity === "blocking");
+    (!updating || !local || !!mergeFields?.length) && mergeModeSelected && !missing.length && !duplicates.size && !problems.some((item) => item.severity === "blocking");
 
   const submit = async () => {
     if (submitting.current || backupRequest.current || !canImport || !file) return;
@@ -256,8 +258,9 @@ export default function ImportDataModal({
       } else {
         message.success(`已导入 ${stats.success} 条`);
       }
-      onImported(stats);
+      if (stats.added !== 0 || stats.updated !== 0) onImported();
     } catch (err) {
+      if (err instanceof ImportWriteUncertain) onImported("uncertain");
       const detail = err instanceof Error ? err.message : String(err);
       setError(archiveToken && !/请先核对索引|勿重复提交/.test(detail)
         ? detail + " 请核对导入结果，重试前重新选择 ZIP。" : detail);
@@ -291,7 +294,7 @@ export default function ImportDataModal({
         <Button key="cancel" disabled={busy} onClick={onClose}>
           关闭
         </Button>,
-        result?.dataset ? <Button key="preview" type="primary" onClick={onPreview}>查看统计结果</Button> :
+        result ? <Button key="preview" type="primary" onClick={onPreview}>查看统计结果</Button> :
         <Button
           key="go"
           type="primary"
@@ -389,20 +392,19 @@ export default function ImportDataModal({
 
       {!archiveComplete && !result && (local || targetInfo.title) && <div className="import-method" role="radiogroup" aria-label="导入方式">
         <div className="import-method-title">导入方式</div>
-        {(local || targetInfo.keys.length > 0) ? (
+        {local ? (
           <div className={`import-method-option${!updating && !recreate ? " is-selected" : ""}`}>
             <label className="import-method-label">
               <input type="radio" name="import-method" checked={!updating && !recreate} disabled={busy || backingUp}
                 aria-describedby={`import-method-merge-${profile}`}
                 onChange={() => { setColumns(null); setRecreate(false); setAppendByContent(false); }} />
-              <span>{local ? "追加新明细（默认）" : "合并更新（默认）"}</span>
+              <span>追加新明细（默认）</span>
             </label>
             <p className="import-method-desc" id={`import-method-merge-${profile}`}>
-              {local ? "保留上期明细。重复批次或重复行标识会被拒绝。"
-                : `记录标识：${targetInfo.keys.join(" + ")}。唯一匹配时更新所选列，未匹配新增，保留其他记录。`}
+              保留上期明细。重复批次或重复行标识会被拒绝。
             </p>
           </div>
-        ) : (
+        ) : !targetInfo.keys.length && (
           <div className={`import-method-option${!recreate && appendByContent ? " is-selected" : ""}`}>
             <label className="import-method-label">
               <input type="radio" name="import-method" checked={!recreate && appendByContent} disabled={busy || backingUp}
@@ -415,19 +417,22 @@ export default function ImportDataModal({
             </p>
           </div>
         )}
-        {local && local.version > 0 && <div className={`import-method-option${updating ? " is-selected" : ""}`}>
+        {(local ? local.version > 0 : targetInfo.keys.length > 0) && <div className={`import-method-option${!recreate && (updating || !local) ? " is-selected" : ""}`}>
           <label className="import-method-label">
-            <input type="radio" name="import-method" checked={updating} disabled={busy || !targetInfo.keys.length}
-              onChange={() => { setRecreate(false); setColumns([]); }} />
-            按标识合并更新
+            <input type="radio" name="import-method" checked={!recreate && (updating || !local)} disabled={busy || !targetInfo.keys.length}
+              onChange={() => { setRecreate(false); setColumns(local ? [] : null); }} />
+            {local ? "按标识合并更新" : "按标识合并更新（默认）"}
           </label>
           <p className="import-method-desc">{targetInfo.keys.length
-            ? `按 ${targetInfo.keys.join(" + ")} 匹配。新记录整行新增，已有记录仅更新勾选列，空值会清空原值。`
+            ? `按 ${targetInfo.keys.join(" + ")} 匹配。${local || targetInfo.keyedReview
+                ? "新记录整行新增，已有记录仅更新勾选列，空值会清空原值。"
+                : "沿用此旧方案的原合并设置，不支持逐列预估。"}`
             : "未设置行标识。请用含唯一编号的文件新建方案，一单多行可使用组合标识。"}</p>
           {updating && <fieldset className="merge-fields" disabled={busy}>
             <legend>选择要覆盖的列，提交后先核对变化</legend>
-            {choices.map(k => <label key={k}><input type="checkbox" checked={columns.includes(k)}
-              onChange={e => setColumns(e.target.checked ? [...columns, k] : columns.filter(v => v !== k))} /> {k}</label>)}
+            {!local && !selected.length && <p>已有记录不变，只新增未匹配的记录。</p>}
+            {choices.map(k => <label key={k}><input type="checkbox" checked={selected.includes(k)}
+              onChange={e => setColumns(e.target.checked ? [...selected, k] : selected.filter(v => v !== k))} /> {fieldLabel(k)}</label>)}
           </fieldset>}
         </div>}
         <div className={`import-method-option import-recreate${recreate ? " is-selected" : ""}`}>
@@ -649,14 +654,15 @@ export default function ImportDataModal({
         <div className="import-result">
           <div>
             {result.dataset ? `本地数据 v${result.dataset.version} 已启用，共 ${result.dataset.rowCount} 行`
-              : <>索引 <code>{result.index || "（未返回）"}</code></>}
+              : <>索引 <code>{result.index || "（未返回）"}</code>{result.targetRows !== undefined && ` · 写后核对共 ${result.targetRows} 行`}</>}
           </div>
-          {(!archiveComplete || result.dataset?.mode === "merge") && <div>
+          {(!archiveComplete || result.added !== undefined) && <div>
             读到 <strong>{result.total}</strong> 条，{result.added !== undefined
               ? <>新增 <strong>{result.added}</strong> 条、更新 <strong>{result.updated ?? 0}</strong> 条、跳过 <strong>{result.skipped ?? 0}</strong> 条</>
               : <>成功 <strong>{result.success}</strong> 条</>}
             {result.failed > 0 && <> ，失败 <strong>{result.failed}</strong> 条</>}
           </div>}
+          {result.added === 0 && result.updated === 0 && <div className="import-note">没有记录变化，保留现有数据{result.dataset ? "版本" : ""}。</div>}
           {result.recreated && !result.dataset && <div className="import-note">索引已按勾选重建</div>}
           {(result.fieldsRecognized?.length ?? 0) > 0 && (
             <div className="import-note">

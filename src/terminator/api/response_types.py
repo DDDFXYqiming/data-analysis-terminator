@@ -192,6 +192,7 @@ class DataImported(TypedDict):
     added: NotRequired[int]
     updated: NotRequired[int]
     skipped: NotRequired[int]
+    targetRows: NotRequired[int]
     conversionIssues: NotRequired[dict[str, Any] | None]
     fieldsRecognized: NotRequired[list[str]]
     archive: NotRequired[ArchiveSummary]
