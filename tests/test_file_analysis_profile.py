@@ -171,3 +171,56 @@ def test_legacy_es_layout_reuse_checks_import_revision(tmp_path, monkeypatch):
     after_import = client.get(endpoint, params=view).json()
     assert after_import["sourceRevision"] != reused["sourceRevision"] and not after_import["previewReused"]
     assert computations == [True]
+
+
+def test_legacy_preview_keeps_verified_scope_fallback_without_using_it_as_a_result(tmp_path, monkeypatch):
+    from terminator.analysis import result_store
+    from terminator.config.profile import load_metric_requirements
+
+    api = importlib.import_module("terminator.api.app")
+    root = tmp_path / "profiles"
+    root.mkdir()
+    monkeypatch.setattr(api, "PROFILES_DIR", root)
+    monkeypatch.setattr(api, "REPO_ROOT", tmp_path)
+    client = TestClient(api.create_app())
+    name = "legacy_fallback_preview"
+    route = "/api/profiles/" + name
+    assert client.post("/api/profiles", json={
+        "name": name, "fields": [{"name": "store", "type": "string"}],
+    }).is_success
+    target = root / name
+    assert not api.requires_real(api.load_profile(str(target)))
+    revision = ["isolated-source", {"0": 11}, 12]
+    monkeypatch.setattr(result_store, "revision", lambda *_: revision)
+    monkeypatch.setattr(api.modules, "es_reachable", lambda _: True)
+    calls = []
+
+    def analyze(*_, **__):
+        calls.append(True)
+        if len(calls) > 1:
+            raise RuntimeError("受控统计失败")
+        return {mid: {"total": 12} for mid in load_metric_requirements(str(target)).ids}
+
+    monkeypatch.setattr(api.modules, "analyze_profile", analyze)
+    endpoint = "/api/reports/preview"
+
+    def preview(**params):
+        response = client.get(endpoint, params={"profile": name, **params})
+        assert response.is_success, response.text
+        return response.json()
+
+    assert preview(refresh=True)["previewFetchedAt"]
+    revision = ["isolated-source", {"0": 12}, 13]
+    assert preview()["mock"] and len(calls) == 2
+    # Merely opening an editable canvas must neither reveal the fallback as a
+    # saved result nor consume the still-valid one-minute retry suppression.
+    structure = preview(structure=True, reuse=True)
+    assert not structure["previewReused"] and structure["previewFetchedAt"] is None
+    again = preview()
+    assert again["mock"] and again["previewFetchedAt"] is None
+    assert "缓存下来的示例" in again["mock_reason"] and len(calls) == 2
+
+    config = client.get(route).json()["parts"]["report"]
+    config["title"] = "改变方案后需重新核对"
+    assert client.put(route, json={"parts": {"report": config}}).is_success
+    assert preview()["mock"] and len(calls) == 3

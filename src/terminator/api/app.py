@@ -2388,16 +2388,17 @@ def create_app() -> FastAPI:
                 cached, fallback, _ = preview_cache.get_stamped(target, fingerprint=fallback_fingerprint)
                 return (cached, True) if fallback and not structure_only else (None, False)
             fingerprint = preview_fingerprint(key)
-            cached, _, fetched_at = preview_cache.get_stamped(target, fingerprint=fingerprint)
-            if cached is None and key:
-                cached, fetched_at = store.load_stamped(key)
-                if cached is not None:
-                    logger.info("Restored %d preview metrics from disk", len(cached))
-                    preview_cache.put(target, cached, fingerprint=fingerprint, fetched_at=fetched_at)
-            if cached is not None or structure_only:
+            cached, fallback, fetched_at = preview_cache.get_stamped(
+                target, fingerprint=fingerprint, fallback_fingerprint=fallback_fingerprint,
+            )
+            if cached is not None and not fallback:
                 return cached, False
-            fallback_cached, fallback, _ = preview_cache.get_stamped(target, fingerprint=fallback_fingerprint)
-            return (fallback_cached, True) if fallback else (None, False)
+            restored, fetched_at = store.load_stamped(key)
+            if restored is not None:
+                logger.info("Restored %d preview metrics from disk", len(restored))
+                preview_cache.put(target, restored, fingerprint=fingerprint, fetched_at=fetched_at)
+                return restored, False
+            return (cached, True) if fallback and not structure_only else (None, False)
 
         def reuse_cached(results: dict[str, Any], fallback: bool):
             reason = "上次真实分析失败，这份是缓存下来的示例数据（一分钟内有效）" if fallback else None

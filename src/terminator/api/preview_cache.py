@@ -84,6 +84,7 @@ def get_cached(
 
 def get_stamped(
     profile_dir: Path, mock_flag: bool = False, *, fingerprint: str | None = None,
+    fallback_fingerprint: str | None = None,
 ) -> tuple[dict[str, Any] | None, bool, float | None]:
     if mock_flag:
         return None, False, None
@@ -97,7 +98,10 @@ def get_stamped(
             return None, False, None
 
         fingerprint, results, stored_at, is_fallback, fetched_at = entry
-        if fingerprint != fingerprint_now:
+        # Real and fallback results are alternate proofs in the same cache slot.
+        # Compare the entry against the appropriate proof before evicting it.
+        expected = fallback_fingerprint if is_fallback and fallback_fingerprint is not None else fingerprint_now
+        if fingerprint != expected:
             _cache.pop(name, None)
             return None, False, None
 
