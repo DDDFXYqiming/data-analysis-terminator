@@ -241,11 +241,17 @@ export function createProfile(
   engine?: "duckdb" | "elasticsearch",
   analysis?: AnalysisSetup,
   existingIndex?: string,
+  blankStructureCopy?: Schemas["BlankStructureCopy"],
 ): Promise<Schemas["ProfileCreated"]> {
   return jsonFetch("/api/profiles", {
     method: "POST",
-    body: JSON.stringify({ name, from, title, fields, group_field: groupField, engine, analysis, existing_index: existingIndex }),
+    body: JSON.stringify({ name, from, title, fields, group_field: groupField, engine, analysis,
+      existing_index: existingIndex, blank_structure_copy: blankStructureCopy }),
   });
+}
+
+export function checkBlankStructure(name: string, signal?: AbortSignal) {
+  return jsonFetch<Schemas["BlankStructure"]>(`/api/profile-sources/${encodeURIComponent(name)}/blank-structure`, { signal });
 }
 
 export function checkExistingIndex(index: string, signal?: AbortSignal) {

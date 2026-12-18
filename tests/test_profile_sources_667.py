@@ -310,3 +310,142 @@ def test_restart_cleanup_checks_every_resource_first_and_retains_the_receipt(tmp
             journal.cleanup(token, record)
         assert (destination / "synthetic-copy").exists()
         assert journal.read(token) == record
+
+
+def _create_blank_structure(client, root, name="first-draft"):
+    from terminator.api.profiles_io import write_profile
+
+    r = client.post("/api/profiles", json={"name": name, "engine": "duckdb", "title": "虚构空白蓝图"})
+    assert r.status_code == 200, r.text
+    target = root / name
+    detail = client.get(f"/api/profiles/{name}").json()["parts"]
+    write_profile(target, {
+        "data": {**detail["data"], "required_fields": ["id"], "field_types": {"id": "keyword"}},
+        "report": {**detail["report"], "heading_titles": "plain-v2", "chapters": [{
+            "id": "intro", "number": 1, "title": "虚构章节", "sections": [{
+                "id": "plain", "title": "虚构小节", "renderer": "table_section", "metrics": [],
+            }],
+        }]},
+        "render": {**detail["render"], "content_templates": {
+            "report_title": "虚构空白蓝图", "sections": {"plain": {"blocks": [
+                {"type": "text", "metric": "", "text": "虚构静态说明"},
+            ]}},
+        }},
+    })
+    return target
+
+
+def test_copy_saved_blank_structure_binds_only_explicit_index(api, monkeypatch):
+    client, root = api
+    calls = _fake_es(monkeypatch)
+    target = _create_blank_structure(client, root)
+    snapshot = {path.name: path.read_bytes() for path in target.iterdir()}
+    check = client.get("/api/profile-sources/first-draft/blank-structure")
+    assert check.status_code == 200, check.text
+    summary = check.json()
+    assert summary["chapterCount"] == summary["sectionCount"] == 1 and not calls
+    body = {"name": "second-draft", "title": "虚构已连报告", "engine": "elasticsearch",
+            "existing_index": "permitted-source", "fields": [{"name": "id", "type": "keyword"}],
+            "blank_structure_copy": {"source": summary["profile"], "revision": summary["revision"]}}
+    assert client.post("/api/profiles", json={**body, "existing_index": "ungranted"}).status_code == 403
+    assert not calls and not (root / "second-draft").exists()
+    wrong = {**body, "fields": [{"name": "message", "type": "text"}]}
+    assert client.post("/api/profiles", json=wrong).status_code == 409
+    assert not (root / "second-draft").exists()
+    r = client.post("/api/profiles", json=body)
+    assert r.status_code == 200, r.text
+    assert {path.name: path.read_bytes() for path in target.iterdir()} == snapshot
+    new = client.get("/api/profiles/second-draft").json()["parts"]
+    assert new["report"]["title"] == "虚构已连报告"
+    assert new["report"]["chapters"][0]["sections"][0]["title"] == "虚构小节"
+    assert new["render"]["content_templates"]["sections"]["plain"]["blocks"][0]["text"] == "虚构静态说明"
+    assert new["metrics"] == {"metrics": []}
+    assert new["data"]["connected_read_only"] and new["data"]["es_index"] == "permitted-source"
+    assert "dataset_id" not in new["data"] and "row_filters" not in new["data"]
+    assert all(c[2] == {"match_none": {}} for c in calls if isinstance(c, tuple) and c[0] == "count")
+    assert client.post("/api/profiles", json=body).status_code == 409
+
+
+def test_copy_blank_structure_rejects_new_revision_or_unsuitable_source(api, monkeypatch):
+    from terminator.api.profiles_io import write_profile
+    from terminator.config.profile import read_profile
+    from terminator.data import dataset
+
+    client, root = api
+    _fake_es(monkeypatch)
+    target = _create_blank_structure(client, root)
+    check = "/api/profile-sources/first-draft/blank-structure"
+    summary = client.get(check).json()
+    parts = read_profile(str(target))
+    write_profile(target, {"report": {**parts["report"], "title": "刚编辑的标题"}})
+    request = {"name": "stale-copy", "engine": "elasticsearch", "existing_index": "permitted-source",
+               "fields": [{"name": "id", "type": "keyword"}], "blank_structure_copy": {
+                   "source": "first-draft", "revision": summary["revision"],
+               }}
+    assert client.post("/api/profiles", json=request).status_code == 409
+    assert not (root / "stale-copy").exists()
+    write_profile(target, {"data": {**parts["data"], "row_filters": [{"field": "id", "op": "eq", "value": "A"}]}})
+    result = client.get(check)
+    assert result.status_code == 409 and "筛选" in result.json()["detail"]
+    write_profile(target, {"data": parts["data"]})
+    write_profile(target, {"metrics": {"metrics": [{"id": "x", "module": "count_total"}]}})
+    result = client.get(check)
+    assert result.status_code == 409 and "指标" in result.json()["detail"]
+    write_profile(target, {"metrics": parts["metrics"]})
+    dataset.publish_rows(target, parts["data"], {"id": "keyword"},
+                         lambda: (1, iter([{"id": "A"}])), replace=True)
+    result = client.get(check)
+    assert result.status_code == 409 and "数据" in result.json()["detail"]
+    assert not (root / "stale-copy").exists()
+
+
+def test_blank_structure_rechecks_target_fields_before_returning_new_profile(api, monkeypatch):
+    client, root = api
+    _fake_es(monkeypatch)
+    target = _create_blank_structure(client, root)
+    proof = client.get("/api/profile-sources/first-draft/blank-structure").json()
+    original = profile_sources.inspect_existing_index
+    attempts = 0
+
+    def checked(index):
+        nonlocal attempts
+        attempts += 1
+        result = original(index)
+        if attempts == 2:
+            result.fields = [field for field in result.fields if field.name != "id"]
+        return result
+
+    monkeypatch.setattr(profile_sources, "inspect_existing_index", checked)
+    before = {p.name: p.read_bytes() for p in target.iterdir()}
+    response = client.post("/api/profiles", json={
+        "name": "no-copy", "engine": "elasticsearch", "existing_index": "permitted-source",
+        "fields": [{"name": "id", "type": "keyword"}],
+        "blank_structure_copy": {"source": proof["profile"], "revision": proof["revision"]},
+    })
+    assert response.status_code == 409 and "创建时发生变化" in response.json()["detail"]
+    assert attempts == 2 and not (root / "no-copy").exists()
+    assert {p.name: p.read_bytes() for p in target.iterdir()} == before
+
+
+def test_blank_structure_does_not_adopt_an_archive_or_custom_output(api):
+    from terminator.api.profiles_io import write_profile
+    from terminator.config.profile import read_profile
+    from terminator.report_history import write_manifest
+
+    client, root = api
+    target = _create_blank_structure(client, root)
+    endpoint = "/api/profile-sources/first-draft/blank-structure"
+    report = read_profile(str(target))["report"]
+    write_profile(target, {"report": {**report, "outputs": {"ledger": [{"filename": "fixed.xlsx"}]}}})
+    blocked = client.get(endpoint)
+    assert blocked.status_code == 409 and "定制输出" in blocked.json()["detail"]
+    write_profile(target, {"report": report})
+    archive = root.parent / "outputs" / "report_fixture"
+    archive.mkdir(parents=True)
+    write_manifest(archive, profile="unrelated")
+    assert client.get(endpoint).is_success
+    manifest = write_manifest(archive, profile=target.name)
+    before = manifest.read_bytes()
+    blocked = client.get(endpoint)
+    assert blocked.status_code == 409 and "归档" in blocked.json()["detail"]
+    assert manifest.read_bytes() == before

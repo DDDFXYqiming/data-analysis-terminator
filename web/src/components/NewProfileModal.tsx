@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, Input, Modal, Select } from "antd";
 import { CopyOutlined, DatabaseOutlined, FileAddOutlined, FileExcelOutlined, UploadOutlined } from "@ant-design/icons";
-import { checkExistingIndex, checkProfileSource, createProfile, inspectData, type SourceCheck } from "../api";
+import { checkBlankStructure, checkExistingIndex, checkProfileSource, createProfile, humanError, inspectData, type SourceCheck } from "../api";
 import { ProfileIdentityFields, useProfileIdentity } from "./ProfileIdentity";
 import { fieldTypes } from "../fieldTypes";
 import { FileAnalysis, analysisParams, keepSelections, type AnalysisDraft } from "./FileAnalysis";
@@ -18,14 +18,18 @@ function canGroup(field: Candidate) {
   return field.selected && ["string", "keyword"].includes(field.type) && field.role === "display";
 }
 
-export default function NewProfileModal({ profiles, onClose, onCreated }: {
+export default function NewProfileModal({ profiles, onClose, onCreated, blankSource }: {
   profiles: ProfileMeta[];
+  blankSource?: string;
   onClose: () => void;
   onCreated: (name: string, file?: File) => void;
 }) {
   const [values, setValues] = useState({ name: "", title: "" });
   const identity = useProfileIdentity(values, profiles);
-  const [mode, setMode] = useState<"blank" | "inspect" | "connect" | "copy">("inspect");
+  const [mode, setMode] = useState<"blank" | "inspect" | "connect" | "copy">(blankSource ? "connect" : "inspect");
+  const [blankProof, setBlankProof] = useState<Awaited<ReturnType<typeof checkBlankStructure>>>();
+  const [blankError, setBlankError] = useState("");
+  const [blankAttempt, setBlankAttempt] = useState(0);
   const [blankEngine, setBlankEngine] = useState<"duckdb" | "legacy">("duckdb");
   const [engine, setEngine] = useState<"duckdb" | "elasticsearch" | "legacy">("duckdb");
   const [analysis, setAnalysis] = useState<AnalysisDraft>({});
@@ -61,6 +65,17 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
     }).catch(() => {});
     return () => { current = false; };
   }, [mode, source]);
+
+  useEffect(() => {
+    if (!blankSource) return;
+    const controller = new AbortController();
+    setBlankProof(undefined);
+    setBlankError("");
+    void checkBlankStructure(blankSource, controller.signal).then(proof => {
+      if (!controller.signal.aborted && proof.profile === blankSource) setBlankProof(proof);
+    }).catch(e => { if (!controller.signal.aborted) setBlankError(humanError(e)); });
+    return () => controller.abort();
+  }, [blankSource, blankAttempt]);
 
   const clearInspection = () => {
     identity.clearError();
@@ -147,7 +162,8 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
   const picked: ProfileField[] = selected.map(({ name, type, role }) => ({
     name, type, role: role || (["number", "integer", "float", "datetime", "date"].includes(type) ? "calculate" : "display"),
   }));
-  const modeReady = !creating && (!portable || !analysis.filter || Boolean(analysis.value?.trim())) &&
+  const modeReady = !creating && (!blankSource || !!blankProof) &&
+    (!portable || !analysis.filter || Boolean(analysis.value?.trim())) &&
     (mode === "blank" || (mode === "copy" ? !!source : !reading && picked.length > 0
       && (mode !== "connect" || checkedIndex === index.trim())));
 
@@ -167,13 +183,15 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
         mode === "copy" ? source : undefined,
         identity.title,
         mode === "inspect" || mode === "connect" ? picked : undefined,
-        portable ? analysis.group || undefined : mode === "inspect" ? group : undefined,
+        !blankSource && portable ? analysis.group || undefined : mode === "inspect" ? group : undefined,
         mode === "connect" ? "elasticsearch" : mode === "blank" ? blankEngine === "duckdb" ? "duckdb" : undefined : mode === "inspect" && engine !== "legacy" ? engine : undefined,
-        portable ? analysisParams(analysis) : undefined,
+        portable && !blankSource ? analysisParams(analysis) : undefined,
         mode === "connect" ? checkedIndex : undefined,
+        blankProof ? { source: blankProof.profile, revision: blankProof.revision } : undefined,
       );
     } catch (e) {
-      identity.fail(e);
+      if (blankSource) setBlankError(humanError(e));
+      else identity.fail(e);
       submitting.current = false;
       setCreating(false);
       return;
@@ -182,7 +200,7 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
   };
 
   return (
-    <Modal open centered title="新建方案" width={mode === "inspect" || mode === "connect" ? 780 : 700}
+    <Modal open centered title={blankSource ? "复制草稿结构并连接索引" : "新建方案"} width={mode === "inspect" || mode === "connect" ? 780 : 700}
       styles={{ body: { maxHeight: "70dvh", overflowY: "auto" } }}
       onCancel={() => {
         if (!submitting.current) {
@@ -190,7 +208,7 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
           onClose();
         }
       }}
-      onOk={submit} okText="创建" cancelText="取消" confirmLoading={creating}
+      onOk={submit} okText={blankSource ? "确认创建新方案" : "创建"} cancelText="取消" confirmLoading={creating}
       okButtonProps={{ disabled: !modeReady }} cancelButtonProps={{ disabled: creating }}
     >
       <div className="add-form new-profile-form">
@@ -199,7 +217,14 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
             identity.clearError();
             setValues((current) => ({ ...current, ...patch }));
           }} />
-        <label>创建方式</label>
+        {blankSource ? <div className="inspect-note">
+          {blankProof ? <p>从「{blankProof.title}」复制 {blankProof.chapterCount} 章、{blankProof.sectionCount} 节及普通正文。</p>
+            : !blankError && <p role="status">正在核对已保存的空白草稿…</p>}
+          <p>只创建一个新方案，读已获准的现有索引。不会改原草稿、搬数据或复制成品。</p>
+          {blankError && <p className="add-error" role="alert">{blankError}
+            <Button type="link" size="small" onClick={() => setBlankAttempt(n => n + 1)}>重新核对草稿</Button>
+          </p>}
+        </div> : <><label>创建方式</label>
         <div className="new-profile-modes" role="radiogroup" aria-label="创建方式">
           {([
             ["inspect", FileExcelOutlined, "从表格创建", "Excel 或 CSV，默认本地分析"],
@@ -228,7 +253,7 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
               <small>{hint}</small>
             </label>
           ))}
-        </div>
+        </div></>}
 
         {mode === "copy" && (
           <>
@@ -260,7 +285,7 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
             </details>
           </>
         )}
-        {(mode === "inspect" || mode === "connect") && (
+        {(!blankSource || blankProof) && (mode === "inspect" || mode === "connect") && (
           <div className="inspect-block">
             {mode === "connect" ? <>
               <label htmlFor="existing-index">现有索引名</label>
@@ -351,14 +376,14 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
                     </li>
                   ))}
                 </ul>
-                {portable ? <FileAnalysis fields={picked} draft={analysis} change={setAnalysis} disabled={creating} /> : <>
+                {!blankSource && (portable ? <FileAnalysis fields={picked} draft={analysis} change={setAnalysis} disabled={creating} /> : <>
                 <label htmlFor="pool-group">首张统计表的分组字段（可选）</label>
                 <Select id="pool-group" value={group} allowClear disabled={creating || !groups.length}
                   style={{ width: "100%" }}
                   placeholder={!selected.length ? "请先选择字段" : groups.length ? "默认按 " + groups[0].name + " 分组" : "无可分组字段，默认统计总条数"}
                   options={groups.map((f) => ({ value: f.name, label: f.name }))}
                   onChange={(value) => { identity.clearError(); setGroup(value); }} />
-                </>}
+                </>)}
               </div>
             )}
           </div>

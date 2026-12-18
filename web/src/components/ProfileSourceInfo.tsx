@@ -20,13 +20,14 @@ export function fetchedAtLabel(value: string | null | undefined): string {
   return "暂无可核实记录";
 }
 
-export default function ProfileSourceInfo({ profile, fetchedAt, sample, stale, close, migrate }: {
+export default function ProfileSourceInfo({ profile, fetchedAt, sample, stale, close, migrate, copyBlank }: {
   profile: string;
   fetchedAt?: string | null;
   sample: boolean;
   stale: boolean;
   close: () => void;
   migrate: () => void;
+  copyBlank?: () => void;
 }) {
   const [info, setInfo] = useState<SourceCheck>();
   const [error, setError] = useState("");
@@ -44,7 +45,9 @@ export default function ProfileSourceInfo({ profile, fetchedAt, sample, stale, c
   const month = info?.targetMonth;
   return <Modal open title="数据来源与范围" onCancel={close}
     footer={[<Button key="close" onClick={close}>关闭</Button>,
-      <Button key="migration" disabled={!info || example} onClick={migrate}>迁移预检</Button>]}>
+      <Button key="migration" disabled={!info || example} onClick={migrate}>迁移预检</Button>,
+      ...(copyBlank && !example && info?.engine === "duckdb" && !info.dataset?.version
+        ? [<Button key="copy" onClick={copyBlank}>复制草稿结构并连接索引</Button>] : [])]}>
     {error ? <Alert showIcon type="warning" title="无法核对此方案的数据源" description={error}
       action={<Button size="small" onClick={() => setCheck(n => n + 1)}>重试</Button>} />
       : !info ? <p role="status">正在核对已保存方案…</p>

@@ -743,6 +743,7 @@ function App() {
   };
   const [linkedSourcesOpen,setLinkedSourcesOpen]=useState(false);
   const [newProfileOpen, setNewProfileOpen] = useState(false);
+  const [blankCopyProfile, setBlankCopyProfile] = useState("");
   const openCreatedProfile = (name: string) => {
     const open = () => {
       openProfile(name);
@@ -1323,6 +1324,7 @@ function App() {
   };
 
   const openNewProfile = () => {
+    setBlankCopyProfile("");
     // 手动点「新建」不该带上上一次 AI 留下的设计
     if (!reviewing && (!changedTabs.length || recovery.safe) && !ledgerProposal && !pendingChanges.length && !chatBusy) {
       setNewProfileOpen(true);
@@ -2354,7 +2356,8 @@ function App() {
       {newProfileOpen && (
         <NewProfileModal
           profiles={profiles}
-          onClose={() => setNewProfileOpen(false)}
+          blankSource={blankCopyProfile || undefined}
+          onClose={() => { setNewProfileOpen(false); setBlankCopyProfile(""); }}
           onCreated={handleProfileCreated}
         />
       )}
@@ -2401,7 +2404,10 @@ function App() {
         close={backFromEvidence} ask={askAboutEvidence}/>}
       {sourceInfoProfile && sourceInfoProfile === profile && <ProfileSourceInfo key={profile} profile={profile}
         fetchedAt={fetchedAt} sample={samplePage} stale={previewStale}
-        close={() => setSourceInfoProfile("")} migrate={() => { setSourceInfoProfile(""); setMigrationProfile(profile); }} />}
+        close={() => setSourceInfoProfile("")} migrate={() => { setSourceInfoProfile(""); setMigrationProfile(profile); }}
+        copyBlank={changedTabs.length || !!lockedDraft || editingBusy || !!reviewing || chatBusy ? undefined : () => {
+          setSourceInfoProfile(""); setBlankCopyProfile(profile); setNewProfileOpen(true);
+        }} />}
       {migrationProfile && migrationProfile === profile && <ProfileMigrationModal key={profile} profile={profile} profiles={profiles}
         close={() => { setMigrationProfile(""); setSourceInfoProfile(profile); }}
         enabled={name => { setMigrationProfile(""); handleProfileCreated(name); }} />}
