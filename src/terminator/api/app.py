@@ -3492,8 +3492,8 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
         from terminator.agent_core import TerminatorAgent
         from terminator.output_naming import build_output_path
 
-        out = build_output_path(str(REPO_ROOT / "outputs"))
-
+        dated_path = build_output_path(str(REPO_ROOT / "outputs"))
+        out = dated_path.with_name(f"{dated_path.name}-{job_id}")
 
         cfg = {}
         try:
@@ -3519,6 +3519,12 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
             if stamp and stamp[3] != pinned.path.name:
                 raise ValueError("本地数据版本与确认时不一致，请重新生成")
             log(f"本地 DuckDB · {pinned.dataset} · v{pinned.version} · {pinned.rows} 行")
+
+        # 一秒内可以运行多个正式任务；每个任务只写自己的成品目录。
+        try:
+            out.mkdir(parents=True, exist_ok=False)
+        except FileExistsError:
+            raise ValueError("该任务的成品目录已存在，未覆盖原成品") from None
         business_rule_usage = []
         if use_mock:
             log("使用方案内置的虚构示例数据" if story else "ES 不可达 → 走 mock 数据（产物结构与真实跑一致，内容为虚构）")
