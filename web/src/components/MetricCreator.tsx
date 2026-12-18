@@ -6,6 +6,7 @@ import { matchesFieldType } from "../fieldTypes";
 import type { PoolField } from "../useProfile";
 import type { MetricPreviewResult, ModuleSchema } from "../types";
 
+import { LLMPreviewScope } from "./LLMPreviewScope";
 import { NumberDisplayFields } from "./NumberDisplayFields";
 import { SavedAggregateFields } from "./SavedAggregateFields";
 import { displayRuleProblem, type DisplayPolicy, type NumberDisplay } from "../numberDisplay";
@@ -15,7 +16,7 @@ import { aliasOf, formModule, moduleRestriction, omittedFormParams, sourceRestri
 
 function fieldGroup(param: Param): "required" | "common" | "advanced" {
   if (requiredParam(param)) return "required";
-  if (["size", "sub_agg", "calendar_interval", "top_n", "top_size", "calendar_group_field", "calendar_measure", "calendar_value_field",
+  if (["size", "sub_agg", "calendar_interval", "top_n", "top_size", "display_top_n", "emerging_top_n", "emerge_min", "calendar_group_field", "calendar_measure", "calendar_value_field",
     "calendar_timezone", "calendar_as_of", "calendar_gaps", "calendar_reset", "shown_start", "shown_end",
     "reverse_display", "window_periods", "min_periods", "include_current", "rank_group_field", "rank_measure", "rank_value_field",
     "rank_direction", "rank_ties", "rank_boundary", "rank_limit", "rank_time_field", "rank_start", "rank_end",
@@ -38,6 +39,8 @@ function paramProblem(param: Param, value: unknown): string {
     if (!Number.isInteger(group.size) || !group.size || group.size < 1 || group.size > 1000) return "分类数量应为 1 至 1000 的整数";
   }
   if (typeof value === "number" && !Number.isFinite(value)) return "请填写数字";
+  if (["display_top_n", "emerging_top_n", "emerge_min"].includes(param.key) &&
+      (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 100000)) return "请输入 1–100000 的整数";
   if (param.key === "distinct_capacity" && (typeof value !== "number" || !Number.isInteger(value) || value<128 || value>16384)) {
     return "样本容量必须是 128 至 16384 的整数";
   }
@@ -174,6 +177,9 @@ function ResultView({ result }: { result: MetricPreviewResult }) {
     return <p role="alert" className="metric-error">试跑没有取得真实结果。{failureHint(result.error || data?._error)}</p>;
   }
   if (!data) return <p className="metric-result">试跑没有返回数据，请检查所选字段和统计范围。</p>;
+  if ("chapter_id" in data && ("text" in data || "_finding_notice" in data)) {
+    return <p className="metric-result" role="status">{String(data.text || data._finding_notice || "本期未生成摘要。")}</p>;
+  }
   if (data.linkSeries) {
     const audit=Array.isArray(data.auditRows)?data.auditRows as Record<string,unknown>[]:[];
     const counts=typeof data.matchingRows==="number"
@@ -272,8 +278,14 @@ export default function MetricCreator({
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
   const skipped = modules.length - usable.length;
-  const schema = usable.find((m) => m.name === moduleName);
   const originalSchema = modules.find(m => m.name === moduleName);
+  const summaryEdit = !!editId && moduleName === "chapter_summary";
+  const coverageEdit = !!editId && moduleName === "topic_coverage";
+  const savedFields = summaryEdit ? new Set(["prompt","pick","narrative_digits"])
+    : coverageEdit ? new Set(["display_top_n","emerging_top_n","emerge_min"]) : null;
+  const schema = originalSchema && savedFields && !sourceRestriction(originalSchema, local)
+    ? {...originalSchema, params: originalSchema.params.filter(param => savedFields.has(param.key))}
+    : usable.find(m => m.name === moduleName);
   const omittedParams = originalSchema && schema ? omittedFormParams(originalSchema) : [];
   const requiredParams = schema?.params.filter((param) => fieldGroup(param) === "required") ?? [];
   const commonParams = schema?.params.filter((param) => fieldGroup(param) === "common") ?? [];
@@ -291,7 +303,10 @@ export default function MetricCreator({
     : movement && typeof draft.current_id === "string" && typeof draft.previous_id === "string" && draft.current_id !== draft.previous_id
       && chosenRanks.includes(draft.current_id) && chosenRanks.includes(draft.previous_id)
       ? {current:draft.current_id,previous:draft.previous_id} : undefined;
-  const paramsFor = (data: Draft) => calc ? calculationDefinition(moduleName,data).params
+  const paramsFor = (data: Draft) => summaryEdit && schema
+    ? Object.fromEntries(["prompt","pick","narrative_digits"].filter(k => data[k] !== undefined && data[k] !== null)
+        .map(k => [k, data[k]]))
+    : calc ? calculationDefinition(moduleName,data).params
     : portable ? genericEdit ? savedAggregate(data) : aggregateParams(poolFields, data) : schema ? cleanParams(schema, data) : {};
   const params = paramsFor(draft);
   const delta = genericEdit && !portable ? metricDelta(paramsFor(seed),params) : undefined;
@@ -312,7 +327,8 @@ export default function MetricCreator({
   const revisionReady = moduleName !== "latest_key_rows" || draft.revision_mode === "keep_all" ||
     (Array.isArray(draft.revision_keys) && draft.revision_keys.length > 0 && typeof draft.revision_time === "string");
   const canTrial = !!schema && revisionReady && !busy && !styleBusy && !missing.length && !paramErrors.length && (!(projection || movement) || !!inputs) && (!calc || !!calc.ok);
-  const canSave = canTrial && !!id && (genericEdit || !idError) && (!editId || !!editingSnapshot) && calculationChanged;
+  const summaryReady = !summaryEdit || typeof draft.prompt === "string" && !!draft.prompt.trim();
+  const canSave = canTrial && summaryReady && !!id && (genericEdit || !idError) && (!editId || !!editingSnapshot) && calculationChanged;
 
   const changeParams = (next: Draft) => {
     setDraft(next);
@@ -342,7 +358,21 @@ export default function MetricCreator({
       if (portable && existing) {
         for (const key of Object.keys(savedAggregate(existing))) if (!(key in params)) delete input[key];
       }
-      setTrial(await previewMetric(profile, { ...input, id: editId || availableId("_trial", used), module: moduleName, ...(inputs ? {inputs} : {}) }));
+      const proposed = { ...input, id: editId || availableId("_trial", used), module: moduleName, ...(inputs ? {inputs} : {}) };
+      let result = await previewMetric(profile, proposed);
+      if (summaryEdit && result.requiresLLM) {
+        const scope = result.scope;
+        const revision = scope?.revision;
+        if (typeof revision !== "string" || !revision || scope?.complete === false) throw new Error("试跑范围不完整，请核对当前方案和上游指标");
+        const approved = await new Promise<boolean>(resolve => {
+          Modal.confirm({title:"确认调用模型试跑章节摘要",width:560,
+            content:<LLMPreviewScope scope={scope} reason={result.reason}/>,okText:"确认试跑",cancelText:"取消",
+            onOk:()=>{resolve(true);},onCancel:()=>{resolve(false);},afterClose:()=>{resolve(false);}});
+        });
+        if (!approved) return;
+        result = await previewMetric(profile, proposed, true, revision);
+      }
+      setTrial(result);
     } catch (e) {
       setError(`试跑失败。${failureHint(e)}`);
     } finally {
@@ -355,7 +385,10 @@ export default function MetricCreator({
     setBusy("save");
     setError("");
     try {
-      const res = await createMetric(profile, id, moduleName, delta?.params ?? params, inputs,
+      const saved = {...(delta?.params ?? params)};
+      // The existing scalar transport carries this one validated map as JSON.
+      if (summaryEdit && Object.prototype.hasOwnProperty.call(saved,"pick")) saved.pick = JSON.stringify(saved.pick);
+      const res = await createMetric(profile, id, moduleName, saved, inputs,
         cleaning ? editingSnapshot : undefined, genericEdit && editingSnapshot ? {expected:editingSnapshot,removed:delta?.removed} : undefined);
       if (!editId) setReserved((ids) => [...ids, res.id]);
       message.success(cleaning ? "清洗规则已保存，请刷新真实取数。" : genericEdit ? "已有指标参数已保存" : `已新增指标 ${res.id}`);
@@ -602,7 +635,7 @@ export default function MetricCreator({
             placeholder="选择模块"
             options={[...usable, ...modules.filter(m => !usableModule(m) || sourceRestriction(m, local))].map(m => {
               const restriction = sourceRestriction(m, local);
-              const disabled = !!restriction || !usableModule(m);
+              const disabled = !!restriction || (!usableModule(m) && !(savedFields && m.name === moduleName));
               const name = aliasOf(m.name) ? `${aliasOf(m.name)} · ${m.name}` : m.name;
               return { value: m.name, disabled, label: disabled ? `${name} · 暂不支持（${restriction || moduleRestriction(m)}）` : name };
             })}
@@ -632,7 +665,38 @@ export default function MetricCreator({
           </fieldset>}
           {linkedError && ["source_key_audit","lookup_reconcile","column_quality","source_cleaning"].includes(moduleName) &&
             <p role="alert" className="metric-error">{linkedError}</p>}
-          {calc ? <CalculationFields mode={moduleName} draft={draft} change={changeParams} defs={definitions}
+          {summaryEdit && schema ? <fieldset className="measure-options">
+            <legend>章节摘要</legend>
+            <label>提示词
+              <Input.TextArea aria-label="章节摘要提示词" rows={5} maxLength={20000} disabled={!!busy}
+                value={typeof draft.prompt === "string" ? draft.prompt : ""}
+                onChange={e=>changeParams({...draft,prompt:e.target.value})}/>
+            </label>
+            <p className="metric-note">用系统提供的实际统计账期，不要在提示词里写死月份。模型只在获准试跑或正式生成时调用。</p>
+            <label>摘要小数位
+              <InputNumber aria-label="摘要小数位" min={0} max={6} precision={0} size="small" disabled={!!busy}
+                placeholder="默认" value={typeof draft.narrative_digits==="number"?draft.narrative_digits:null}
+                onChange={value=>changeParams({...draft,narrative_digits:value??undefined})}/>
+            </label>
+            <p className="metric-note">用于百分比、小时和万单位，整数和年月不变。</p>
+            {Object.entries((existing?.inputs ?? {}) as Record<string,string>).map(([alias,mid])=>{
+              const mapping = (draft.pick ?? {}) as Record<string,string[]>;
+              const module = modules.find(m=>m.name===definitions[mid]?.module);
+              const declared = module?.result_schema;
+              const labels:Record<string,string> = {"label_coverage.matched_count":"真实标签命中量",
+                "label_coverage.matched_pct":"真实标签命中率", "covered_count":"前 N 主题合计（非标签覆盖率）",
+                "label_coverage.rows":"按标签状态分行"};
+              const keys=[...new Set([...Object.keys(declared?.scalars ?? {}),...Object.keys(declared?.rowSets ?? {}),
+                ...(module?.output_fields ?? []),...(mapping[alias] ?? [])])];
+              return <label key={alias}>{alias} · {mid} 的字段
+                <Select mode="tags" size="small" showSearch aria-label={alias+"的取数字段"} disabled={!!busy}
+                  placeholder="不限制字段（沿用当前上游）" value={mapping[alias] ?? []}
+                  options={keys.map(value=>({value,label:labels[value] ? `${labels[value]} · ${value}` : value}))}
+                  onChange={(value:string[])=>{const next={...mapping};if(value.length)next[alias]=value;else delete next[alias];
+                    changeParams({...draft,pick:next});}}/>
+              </label>;
+            })}
+          </fieldset> : calc ? <CalculationFields mode={moduleName} draft={draft} change={changeParams} defs={definitions}
             modules={modules} fields={poolFields} owner={id} busy={!!busy} local={local} /> : projection ? <ProjectionFields profile={profile} local={local} defs={definitions} modules={modules}
             ownerId={id} saved={draft} busy={!!busy} onChange={next=>changeParams(next)} /> : portable ? (
             genericEdit ? <SavedAggregateFields fields={poolFields} value={draft} onChange={changeParams} disabled={!!busy || styleBusy}/>

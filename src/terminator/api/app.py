@@ -510,6 +510,15 @@ def _append_metric(
         except ValueError:
             pool = []
         params = dict(req.params)
+        if req.module == "chapter_summary":
+            from terminator.api.metric_edit import chapter_summary_params
+
+            params = chapter_summary_params(params, inputs)
+        if req.module == "topic_coverage" and any(
+            key in params and (type(params[key]) is not int or not 1 <= params[key] <= 100_000)
+            for key in ("display_top_n", "emerging_top_n", "emerge_min")
+        ):
+            raise ValueError("主题覆盖阈值须为 1–100000 的整数")
         for key, value in req.params.items():
             category = req.module == "date_histogram_nested" and key == "sub_agg"
             if isinstance(value, TimeCategory):

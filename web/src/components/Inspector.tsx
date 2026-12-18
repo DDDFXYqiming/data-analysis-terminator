@@ -321,7 +321,11 @@ export default function Inspector({
         pivot_view_columns: {...stored, [rowsKey]: Array.isArray(cfg.columns) ? cfg.columns : []} });
       return;
     }
-    if (table.auto) {
+    // The existing format and column layouts remain valid for the two coverage row sets.
+    const coverageViews = ["top_coverage", "label_coverage.rows"];
+    const sameCoverageColumns = coverageViews.includes(key) && coverageViews.includes(rowsKey)
+      && columns.every(c => ["name", "count", "share_pct"].includes(c.key));
+    if (table.auto || sameCoverageColumns) {
       onUpdate({ rows: key });
       return;
     }
@@ -522,7 +526,9 @@ export default function Inspector({
                   placeholder={`当前数据里没有 ${rowsKey}，换一组`}
                   options={rowOptions.map((value) => ({
                     value, label: isChart ? rowLabelFor(value) : block.data?.pivotSeries
-                      ? (value === "transposed" ? "行列互换" : "原始行列") : value, title: value,
+                      ? (value === "transposed" ? "行列互换" : "原始行列")
+                      : value === "label_coverage.rows" ? "标签状态覆盖率（按状态分行）"
+                      : value === "top_coverage" ? "前 N 个主题合计（非标签覆盖率）" : value, title: value,
                   }))}
                   onChange={isTable ? changeTableRows : changeRows}
                   style={{ width: "100%" }}
@@ -1309,6 +1315,7 @@ export default function Inspector({
                         size="small"
                         value={String(it.name ?? "")}
                         placeholder="名称"
+                        aria-label={`条目 ${i + 1} 名称`}
                         onChange={(e) =>
                           updateItem(i, { name: e.target.value })
                         }
@@ -1329,11 +1336,17 @@ export default function Inspector({
                     </div>
                     <Input
                       size="small"
-                      value={String(it.desc ?? "")}
+                      value={String(it.formula ?? "")}
+                      placeholder="计算口径（可留空）"
+                      aria-label={`条目 ${i + 1} 计算口径`}
+                      onChange={(e) => updateItem(i, { formula: e.target.value })}
+                    />
+                    <Input
+                      size="small"
+                      value={String(it.note ?? it.desc ?? "")}
                       placeholder="说明（可留空）"
-                      onChange={(e) =>
-                        updateItem(i, { desc: e.target.value })
-                      }
+                      aria-label={`条目 ${i + 1} 说明`}
+                      onChange={(e) => updateItem(i, { note: e.target.value })}
                     />
                   </div>
                 ))}
@@ -1343,7 +1356,7 @@ export default function Inspector({
               size="small"
               block
               onClick={() =>
-                updateItems([...(cfg.items ?? []), { name: "", desc: "" }])
+                updateItems([...(cfg.items ?? []), { name: "", formula: "", note: "" }])
               }
             >
               + 添加条目

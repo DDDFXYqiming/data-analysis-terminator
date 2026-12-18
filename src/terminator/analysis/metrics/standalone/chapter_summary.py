@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 from contextlib import nullcontext
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
 from terminator.analysis.metrics.standalone.configurable_daily_common import as_bool
@@ -22,7 +23,7 @@ _LABELS = {
     "avg_hours": "平均处理时长(小时)",
     "average": "月均数量",
     "count": "数量",
-    "covered_count": "覆盖数量",
+    "covered_count": "前 N 个主题合计数量（非标签命中）",
     "covered_share": "覆盖率(%)",
     "doc_count": "数量",
     "exact_reducible": "可减少数量",
@@ -385,8 +386,8 @@ def _months_text(points: list[Any]) -> str:
     for row in points:
         if not isinstance(row, dict):
             continue
-        month = str(row.get("key") or "")[:7]
-        if len(month) == 7 and month[4] == "-":
+        month = str(row.get("key_as_string") or row.get("period") or row.get("month") or row.get("key") or "")[:7]
+        if re.fullmatch(r"[0-9]{4}-(?:0[1-9]|1[0-2])", month):
             found.add(month)
     months = sorted(found)
     if not months:
@@ -397,6 +398,98 @@ def _months_text(points: list[Any]) -> str:
     if first[:4] == last[:4]:
         return "%s年%d-%d月" % (first[:4], int(first[5:7]), int(last[5:7]))
     return "%s年%d月-%s年%d月" % (first[:4], int(first[5:7]), last[:4], int(last[5:7]))
+
+
+def choose_fields(value: Any, paths: list[str]) -> Any:
+    """Keep the selected object shape; old direct keys still work."""
+    if isinstance(value, list):
+        return [choose_fields(item, paths) for item in value if isinstance(item, dict)]
+    if not isinstance(value, dict):
+        return value
+    out = {}
+    for path in paths:
+        if path in value:
+            out[path] = value[path]
+            continue
+        key, dot, rest = path.partition(".")
+        if dot and isinstance(value.get(key), dict):
+            selected = choose_fields(value[key], [rest])
+            if selected:
+                existing = out.get(key)
+                if not isinstance(existing, dict):
+                    out[key] = selected
+                elif key not in paths:
+                    _merge_fields(existing, selected)
+    return out
+
+
+def _merge_fields(target, source):
+    for key, value in source.items():
+        if isinstance(value, dict) and isinstance(target.get(key), dict):
+            _merge_fields(target[key], value)
+        else:
+            target[key] = value
+
+
+def _current_period(inputs, context) -> str:
+    period_input = inputs.get("账期")
+    points = (period_input.get("points") or []) if isinstance(period_input, dict) else []
+    period = _months_text(points)
+    if period:
+        return period
+    window = [context.get("start_date"), context.get("end_date")]
+    bounds = _months_text([{"key": point} for point in window if isinstance(point, str)])
+    if bounds:
+        return bounds
+    month = str((context.get("data_profile") or {}).get("target_month") or "")
+    if re.fullmatch(r"[0-9]{6}", month):
+        month = month[:4] + "-" + month[4:]
+    return _months_text([{"key": month}])
+
+
+def _coverage_fact(value: Any) -> tuple[int, float, float] | None:
+    if not isinstance(value, dict) or not isinstance(value.get("label_coverage"), dict):
+        return None
+    coverage = value["label_coverage"]
+    total, hits, pct = coverage.get("sample_size"), coverage.get("matched_count"), coverage.get("matched_pct")
+    top = value.get("covered_count")
+    if (type(total) is not int or type(hits) is not int or not 0 <= hits <= total or not total
+            or type(pct) not in (int, float) or type(top) is not int or not 0 <= top <= hits
+            or abs(pct - hits / total * 100) > 0.015):
+        return None
+    return hits, float(pct), top / total * 100
+
+
+_QUANTITY = re.compile(r"(?<![0-9.])([+-]?[0-9]+(?:\.[0-9]+)?)([％%]|小时|万)")
+_COVERAGE_RATE = re.compile(r"((?:标签|主题)(?:的)?(?:命中率|覆盖率)(?:为|是|约|达|：|:|\s)*)([0-9]+(?:\.[0-9]+)?)([％%])")
+
+
+def _display_narrative(text: str, digits: int | None, coverage: tuple[float | None, float] | None) -> str:
+    if coverage:
+        actual, top = coverage
+
+        def guard(match):
+            # Only correct an explicit, mistakenly named TOP N percentage, not a
+            # historical comparison, a denominator selection, or arbitrary LLM prose.
+            prefix = re.split(r"[。；，、\n]", match.string[:match.start()])[-1][-30:]
+            current = float(match[2])
+            if (not re.search(r"前\s*[0-9一二三四五六七八九十]+|top|历史|上期|上月|环比|同期", prefix, re.I)
+                    and abs(current - top) <= 0.02
+                    and (actual is None or abs(actual - top) > 0.03 and abs(current - actual) > 0.02)):
+                if actual is None:
+                    return f"前 N 个主题合计占比为{match[2]}{match[3]}"
+                precision = 2 if digits is None else digits
+                return f"{match[1]}{actual:.{precision}f}{match[3]}"
+            return match[0]
+        text = _COVERAGE_RATE.sub(guard, text)
+    if digits is None:
+        return text
+    exponent = Decimal(1).scaleb(-digits)
+    def quantity(match):
+        if len(match[1]) > 20:
+            return match[0]
+        return f"{Decimal(match[1]).quantize(exponent, rounding=ROUND_HALF_UP):.{digits}f}{match[2]}"
+    return _QUANTITY.sub(quantity, text)
 
 
 class Module:
@@ -411,6 +504,7 @@ class Module:
         "chapter_id",
         "max_chars",
         "min_numbers",
+        "narrative_digits",
         "prompt",
         "max_depth",
         "list_limit",
@@ -431,26 +525,40 @@ class Module:
         inputs = context.get("metric_inputs") or {}
         pick = definition.map_param("pick")
         payload: dict[str, Any] = {}
+        coverage_facts = {}
+        guard_facts: set[tuple[float | None, float]] = set()
         for name in definition.inputs:
             value = inputs.get(name)
             if value is None:
                 continue
-            keys = pick.get(name)
-            if keys:
-                if isinstance(value, dict):
-                    value = {key: value[key] for key in keys if key in value}
-                elif isinstance(value, list):
-                    value = [
-                        {key: item for key, item in row.items() if key in keys} if isinstance(row, dict) else row
-                        for row in value
-                    ]
+            keys = pick.get(name) or []
+            coverage = _coverage_fact(value)
+            if coverage is not None:
+                hits, actual, top = coverage
+                full = not keys or "label_coverage" in keys
+                top_chosen = not keys or any(key in {"covered_count", "display_covered_count", "top_coverage"} for key in keys)
+                picked_facts = {}
+                if full or "label_coverage.matched_count" in keys:
+                    picked_facts["真实标签命中数量"] = hits
+                if full or "label_coverage.matched_pct" in keys:
+                    picked_facts["真实标签命中率"] = f"{actual:.2f}%"
+                if top_chosen:
+                    if "top_coverage" in keys or not keys:
+                        picked_facts["前 N 个主题合计占比（不是标签命中率）"] = f"{top:.2f}%"
+                    guard_facts.add((actual if "真实标签命中率" in picked_facts else None, top))
+                if picked_facts:
+                    coverage_facts[name] = picked_facts
+            if isinstance(keys, list) and keys:
+                value = choose_fields(value, keys)
             compacted = _compact(value, 0, _options(definition, name))
             if compacted:
                 payload[name] = compacted
-        period = _months_text((inputs.get("账期") or {}).get("points") or [])
-        if period:
-            payload = {"账期": period, **payload}
         numbers = _count_numbers(payload)
+        period = _current_period(inputs, context)
+        if period:
+            payload = {"实际统计账期": period, **payload}
+        if coverage_facts:
+            payload["已选的标签覆盖口径（来自同一上游）"] = coverage_facts
         minimum = definition.int_param("min_numbers", default=6)
         result = {
             "id": definition.id,
@@ -467,6 +575,14 @@ class Module:
         if not prompt:
             result["_finding_notice"] = "本节未配置分析提示词，未生成核心发现。"
             return result
+        raw_digits = definition.params.get("narrative_digits")
+        digits = raw_digits if type(raw_digits) is int and 0 <= raw_digits <= 6 else None
+        if period:
+            prompt += "\n本次只按事实中的实际统计账期撰写；不要使用提示词旧例中的年月或固定月数。"
+        if coverage_facts or guard_facts:
+            prompt += "\n只有已选的真实标签命中率可作标签覆盖率；没有选中则不写。前 N 合计不是覆盖率。"
+        if digits is not None:
+            prompt += f"\n百分比、时长（小时）及万单位写为 {digits} 位小数；整数工单数和年月按原样。"
         text = self._llm(prompt, payload, definition.int_param("max_chars", default=220))
         if not text:
             result["_finding_notice"] = (
@@ -477,7 +593,7 @@ class Module:
             return result
         if as_bool(definition.params.get("verify_terms")):
             text = self._verified(text, context, definition)
-        result["text"] = text
+        result["text"] = _display_narrative(text, digits, next(iter(guard_facts)) if len(guard_facts) == 1 else None)
         return result
 
     def _verified(self, text: str, context: dict[str, Any], definition: MetricDefinition) -> str:
@@ -525,7 +641,10 @@ class Module:
         llm = get_llm_client()
         if not llm.is_available:
             return None
-        prompt = template.replace("{payload}", json.dumps(payload, ensure_ascii=False, default=str))
+        evidence = json.dumps(payload, ensure_ascii=False, default=str)
+        prompt = template.replace("{payload}", evidence)
+        if "{payload}" not in template:
+            prompt += "\n本次数据：" + evidence
         prompt = prompt.replace("{max_chars}", str(max_chars))
         for attempt in range(2):
             try:

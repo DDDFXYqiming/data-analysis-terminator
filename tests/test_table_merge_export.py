@@ -94,7 +94,7 @@ def test_locked_widths_fit_the_page_and_split_containers():
     full, locked, first_wide, second_wide, split = document.tables
     assert sum(column.width.cm for column in full.columns) == pytest.approx(17, abs=0.03)
     assert [column.width.cm for column in locked.columns] == pytest.approx([2, 3], abs=0.01)
-    assert any("列宽提示" in paragraph.text for paragraph in document.paragraphs)
+    assert not any("列宽提示" in paragraph.text for paragraph in document.paragraphs)
     # Individually overwide tables get a full-width row, not two unusable half-width cells.
     for table in (first_wide, second_wide):
         assert sum(column.width.cm for column in table.columns) == pytest.approx(17, abs=0.03)

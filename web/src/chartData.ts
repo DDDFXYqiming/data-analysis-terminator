@@ -13,7 +13,7 @@ export function chartRowsKey(data: Row | null, configured: unknown) {
 }
 
 export function chartRows(data: Row | null, key: string): Row[] {
-  const source = data?.[key];
+  const source = data ? chartCell(data, key) : undefined;
   if (Array.isArray(source)) return source.filter(isRow);
   if (isRow(source)) return Object.entries(source).map(([key, count]) => ({ key, count }));
   return [];

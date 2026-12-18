@@ -47,7 +47,8 @@ def _sheet_from_block(data: dict[str, Any], block: dict[str, Any]) -> tuple[list
     if "row_filter" in block and block.get("rows") is not None:
         rows = table_cell(data, rows_key) or []
     else:
-        rows = data.get(rows_key) or data.get("items") or data.get("rows") or []
+        selected = table_cell(data, rows_key)
+        rows = (selected or []) if "." in rows_key else selected or data.get("items") or data.get("rows") or []
     if isinstance(rows, dict):
         rows = [{"key": key, "count": value} for key, value in rows.items()]
     if "row_filter" in block:
