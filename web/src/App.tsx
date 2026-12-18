@@ -99,6 +99,7 @@ import ReportsHome, { recordVisit } from "./components/ReportsHome";
 import RenameProfileModal from "./components/RenameProfileModal";
 import NewProfileModal from "./components/NewProfileModal";
 import ImportDataModal from "./components/ImportDataModal";
+import ProfileMigrationModal from "./components/ProfileMigrationModal";
 import ProfileSourceInfo, { fetchedAtLabel } from "./components/ProfileSourceInfo";
 import { LinkedSourcesModal } from "./components/LinkedSourcesModal";
 import BlockPicker from "./components/BlockPicker";
@@ -207,6 +208,7 @@ function App() {
   const returnToDelivery=deliveryReturn?.profile===profile ? deliveryReturn : undefined;
   useEffect(()=>{setDeliveryReturn(undefined);setDeliveryJump(undefined);},[profile]);
   const [runSource, setRunSource] = useState<SourceCheck | null>(null);
+  const [migrationProfile, setMigrationProfile] = useState("");
   const [sourceInfoProfile, setSourceInfoProfile] = useState("");
   const [timing, setTiming] = useState<{ id: string; source: SourceCheck | null }>();
   const historyTiming = timing?.id === runJob?.id ? timing?.source ?? undefined : undefined;
@@ -2399,7 +2401,10 @@ function App() {
         close={backFromEvidence} ask={askAboutEvidence}/>}
       {sourceInfoProfile && sourceInfoProfile === profile && <ProfileSourceInfo key={profile} profile={profile}
         fetchedAt={fetchedAt} sample={samplePage} stale={previewStale}
-        close={() => setSourceInfoProfile("")} />}
+        close={() => setSourceInfoProfile("")} migrate={() => { setSourceInfoProfile(""); setMigrationProfile(profile); }} />}
+      {migrationProfile && migrationProfile === profile && <ProfileMigrationModal key={profile} profile={profile} profiles={profiles}
+        close={() => { setMigrationProfile(""); setSourceInfoProfile(profile); }}
+        enabled={name => { setMigrationProfile(""); handleProfileCreated(name); }} />}
       <RunConfirmModal
         open={confirmOpen}
         profile={profile}

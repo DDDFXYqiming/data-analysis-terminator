@@ -67,6 +67,24 @@ export async function readWhenBackendReady<T>(
   }
 }
 
+export type MigrationPlan = Schemas["MigrationCheck"];
+export type MigrationCandidate = Schemas["CandidateResponse"];
+
+export function checkMigration(profile: string, mode: "copy" | "bind", target?: string) {
+  return jsonFetch<MigrationPlan>(`/api/profile-migration/${encodeURIComponent(profile)}/check`, {
+    method: "POST", body: JSON.stringify({ mode, ...(mode === "bind" ? { target } : {}) }),
+  });
+}
+export function recoverableMigrations(profile: string) {
+  return jsonFetch<Schemas["InterruptedCandidate"][]>(`/api/profile-migration/${encodeURIComponent(profile)}/recoverable`);
+}
+
+export function migrateCandidate(profile: string, step: "prepare" | "status" | "activate" | "discard", token: string, targetName?: string) {
+  return jsonFetch<MigrationCandidate>(`/api/profile-migration/${encodeURIComponent(profile)}/${step}`, {
+    method: "POST", body: JSON.stringify({ token, ...(targetName ? { targetName: targetName.trim() } : {}) }),
+  });
+}
+
 async function jsonFetch<T>(path: string, init?: RequestInit, onResponse?: (res: Response) => void): Promise<T> {
   const res = await fetch(BASE + path, {
     headers: { "Content-Type": "application/json" },
