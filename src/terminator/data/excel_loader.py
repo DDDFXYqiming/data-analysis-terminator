@@ -224,7 +224,7 @@ def load_excel_files(
                 raise ValueError("映射后的列名重复，请检查表头映射")
 
             for field, type_name in field_types.items():
-                if field not in df.columns:
+                if field not in df.columns or type_name not in ("date", "datetime", "string_list", "number"):
                     continue
                 before = df[field].notna() if report is not None else None
 
@@ -261,7 +261,7 @@ def load_excel_files(
             for values in rows:
                 record: dict[str, Any] = {}
                 for col, val in zip(columns, values):
-                    if isinstance(val, list):
+                    if type(val) is str or isinstance(val, list):
                         record[col] = val
                     elif pd.isna(val):
                         record[col] = None

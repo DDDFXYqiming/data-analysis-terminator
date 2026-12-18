@@ -112,7 +112,7 @@ def test_process_reuses_slot_after_cancel_and_reloads_profile(tmp_path):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
 
-    from terminator.analysis.preview_worker import PreviewWorker
+    from terminator.analysis.preview_worker import PreviewWorker, _ready
     from terminator.api.metric_check import check_profile
     from terminator.config.settings import Settings
 
@@ -147,6 +147,7 @@ def test_process_reuses_slot_after_cancel_and_reloads_profile(tmp_path):
         assert worker.prepare({"metrics": config}, ids)
         settings = Settings(_env_file=None)
         process_pool = worker._pool
+        assert process_pool.submit(_ready).result(timeout=45)
         with ThreadPoolExecutor(max_workers=2) as pool:
             first = pool.submit(worker.analyze, str(profile), settings, snapshot, cancel)
             assert first_at_metric.wait(8)
@@ -176,3 +177,51 @@ def test_native_es_date_query_is_not_rewritten():
     query = {"range": {"created_at": {"gte": date(2026, 1, 1)}}}
     execute(client, query=query)
     assert [s["query"] for s in client.searches] == [query, query]
+
+
+def test_shared_scan_overlaps_only_the_next_page_and_cleans_up(monkeypatch):
+    from threading import Event
+
+    from terminator.analysis.metrics._registry import metric_module
+    from terminator.analysis.metrics.standalone._record_scan import RecordCollector
+
+    client = Client(ROWS)
+    fetching = Event()
+    original = client.scroll
+    module = metric_module("duplicate_groups")
+    collector = module.record_collector
+
+    def scroll(**kwargs):
+        page = original(**kwargs)
+        fetching.set()
+        return page
+
+    def start(definition, context):
+        inner = collector(definition, context)
+
+        def consume(page):
+            assert fetching.wait(3)
+            assert client.offset == 2
+            raise PreviewCancelled("停止消费")
+
+        return RecordCollector(consume, inner.finish)
+
+    client.scroll = scroll
+    monkeypatch.setattr(module, "record_collector", start)
+    with pytest.raises(PreviewCancelled):
+        execute(client)
+    assert client.cleared == ["1"]
+
+
+def test_failed_prefetched_page_cannot_publish_partial_data():
+    client = Client(ROWS)
+
+    def scroll(**kwargs):
+        page = client.page(1)
+        page["timed_out"] = True
+        return page
+
+    client.scroll = scroll
+    with pytest.raises(RuntimeError):
+        execute(client)
+    assert client.cleared == ["1"]

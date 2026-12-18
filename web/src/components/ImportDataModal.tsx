@@ -12,7 +12,7 @@ import { splitMappingRows } from "../importMapping";
 import { ArchiveDetails } from "./ArchiveDetails";
 
 const importLimitMB = 100;
-const archiveLimitMB = 256;
+const archiveLimitMB = 512;
 
 export default function ImportDataModal({
   profile,
@@ -343,7 +343,7 @@ export default function ImportDataModal({
         <p className="ant-upload-text">点这里选 Excel / CSV / ZIP，或拖进来</p>
         <p className="ant-upload-hint">
           单表上限 {importLimitMB} MiB，CSV 需 UTF-8 编码<br />
-          ZIP 内的 XLSX / CSV 按列名合并，压缩包上限 {archiveLimitMB} MiB，解压后合计上限 512 MiB
+          ZIP 内的 XLSX / CSV 按列名合并，压缩包上限 {archiveLimitMB} MiB，解压后合计上限 1 GiB
         </p>
       </Upload.Dragger>
       {error && <div className="import-error" role="alert" ref={errorRef}>{error}

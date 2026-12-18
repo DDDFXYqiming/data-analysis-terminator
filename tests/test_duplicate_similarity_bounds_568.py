@@ -47,3 +47,20 @@ def test_more_than_64_cluster_heads_match_legacy_exactly():
     words += [w + "附" for w in words[61:73]]
     items = [[text, str(i)] for i,text in enumerate(words)]
     assert _cluster_candidates(items, .9) == _old_clusters(items, .9)
+
+
+def test_character_bound_matches_quick_ratio_on_both_sides_of_cutoff():
+    from collections import Counter
+
+    from terminator.analysis.metrics.standalone.duplicate_groups import _can_reach_threshold
+
+    rng = Random(623)
+    for _ in range(400):
+        left, right = ("".join(rng.choices("标签0123😀关键词", k=rng.randrange(1, 110))) for _ in range(2))
+        bound = SequenceMatcher(None, left, right).quick_ratio()
+        length, total = len(left), len(left) + len(right)
+        for threshold in (bound, nextafter(bound, 1.1), nextafter(bound, 0), 0.9):
+            possible = 2.0 * min(length, len(right)) / total >= threshold and _can_reach_threshold(
+                Counter(left), Counter(right), length, total, threshold
+            )
+            assert possible == (bound >= threshold)
