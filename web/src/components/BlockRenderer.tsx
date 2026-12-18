@@ -385,9 +385,11 @@ function OmittedRows({ count }: { count: number }) {
 
 function LedgerOnlyTable({ block, children }: { block: Block; children: React.ReactNode }) {
   const editing = useContext(TableEditing);
-  return <div style={{ background:"rgba(128,128,128,.07)", borderLeft:"3px solid #829194", padding:10 }}>
-    <strong>仅台账 · {String(block.config.ledger_sheet || "未指定工作表")}</strong>
-    <div className="muted">{editing ? "这张表不进正文" : String(block.config.title || block.metric) + "（不进正文）"}</div>
+  return <div className="ledger-only-table">
+    <div className="ledger-only-notice">
+      <strong>仅台账 · {String(block.config.ledger_sheet || "未指定工作表")}</strong>
+      <div className="muted">{editing ? "这张表不进正文" : String(block.config.title || block.metric) + "（不进正文）"}</div>
+    </div>
     {editing && children}
   </div>;
 }

@@ -26,7 +26,7 @@ import { tableData } from "../tableData";
 import { fixedBarRange } from "../tableDataBars";
 import { DetailFields } from "./TableDetails";
 import { HeaderEditor } from "./TableHeaders";
-import { TableOutputEditor, type TableOutputContext } from "./TableOutputEditor";
+import { TableDisplayEditor, TableOutputEditor, type TableOutputContext } from "./TableOutputEditor";
 import { TableViewEditor } from "./TableViewEditor";
 import { TableCellMarkEditor } from "./TableCellMarkEditor";
 import { TableSparkEditor } from "./TableSparkEditor";
@@ -380,6 +380,34 @@ export default function Inspector({
     updateItems(next);
   };
 
+  const metricControls = <>
+    {metrics.length > 0 ? (
+      <Select
+        size="small"
+        value={block.metric || undefined}
+        placeholder="选择指标"
+        aria-label="指标"
+        showSearch
+        optionFilterProp="search"
+        onChange={(v) => onUpdate({ metric: v })}
+        options={metricOptions(metrics, aliasOfField)}
+        optionRender={(option) => (
+          <div title={String(option.data.title ?? "")}>{option.data.label}</div>
+        )}
+        style={{ width: "100%" }}
+      />
+    ) : (
+      <Input
+        size="small"
+        value={block.metric}
+        placeholder="metric id"
+        aria-label="指标"
+        onChange={(e) => onUpdate({ metric: e.target.value })}
+      />
+    )}
+    {onEditMetric && block.metric && <Button size="small" onClick={onEditMetric}>编辑指标</Button>}
+  </>;
+
   return (
     <RightPanel
       tabs={rightTabs}
@@ -429,29 +457,7 @@ export default function Inspector({
           {openBindingEvidence&&<ArchiveOrderBindingEditor block={block} metricIds={new Set(metrics.map(m=>m.id))}
             open={openBindingEvidence} patch={patchBlock}/>}
           <Field label="指标" required={!optionalMetric}>
-            {metrics.length > 0 ? (
-              <Select
-                size="small"
-                value={block.metric || undefined}
-                placeholder="选择指标"
-                showSearch
-                optionFilterProp="search"
-                onChange={(v) => onUpdate({ metric: v })}
-                options={metricOptions(metrics, aliasOfField)}
-                optionRender={(option) => (
-                  <div title={String(option.data.title ?? "")}>{option.data.label}</div>
-                )}
-                style={{ width: "100%" }}
-              />
-            ) : (
-              <Input
-                size="small"
-                value={block.metric}
-                placeholder="metric id"
-                onChange={(e) => onUpdate({ metric: e.target.value })}
-              />
-            )}
-            {onEditMetric && block.metric && <Button size="small" onClick={onEditMetric}>编辑指标</Button>}
+            {isTable ? <div className="ins-table-actions">{metricControls}</div> : metricControls}
             {!optionalMetric && !String(block.metric ?? "").trim() && (
               <div className="ins-required-hint">还没选指标，这个块现在是空的。</div>
             )}
@@ -496,12 +502,6 @@ export default function Inspector({
               <div className="muted">0 显示全部，合计保留完整范围。</div>
             </Field>
           </>}
-          {table && tableOutput && !cfg.nested && <TableOutputEditor context={tableOutput}
-            block={block} columns={table.columns} provinceMetrics={metrics.filter(m=>m.module === "subcategory_regions")} update={onUpdate}/>}
-          {isTable && !cfg.nested && !block.data?.pivotSeries && <TableViewEditor value={cfg.table_view}
-            fields={fields} update={table_view=>onUpdate({table_view})}/>}
-          {isTable && !cfg.nested && !block.data?.pivotSeries && !cfg.table_view?.mode && columns.length > 0 &&
-            <HeaderEditor columns={columns} repeat={cfg.repeat_headers} update={onUpdate}/>}
           {isTable && block.metric && isSampleTable(cfg) && <div className="muted">
             <Button size="small" onClick={()=>onUpdate({business_sample_id:cfg.business_sample_id
               ? "" : "sample_"+crypto.randomUUID()})}>
@@ -511,7 +511,6 @@ export default function Inspector({
               ?"已登记 "+String(cfg.business_sample_id).slice(-8)+"。保存方案后，在「业务规则 → 子表样本」预览；不会自动改统计。"
               :"只登记当前这张表，榜单和其他统计不变。"}</p>
           </div>}
-          {isTable && !cfg.nested && !cfg.table_view?.mode && <DetailFields block={block} update={onUpdate}/>}
           {(isChart || isTable) && groupEditor}
           {(isChart || isTable) && (
             <Field label="数据行">
@@ -532,6 +531,7 @@ export default function Inspector({
                 <Input
                   key={rowsKey}
                   size="small"
+                  aria-label="数据行"
                   defaultValue={rowsKey}
                   onBlur={(e) => {
                     const key = e.currentTarget.value;
@@ -569,9 +569,17 @@ export default function Inspector({
               size="small"
               value={String(cfg.title ?? "")}
               placeholder="（可留空）"
+              aria-label="标题"
               onChange={(e) => onUpdate({ title: e.target.value })}
             />
           </Field>
+          {isTable && !cfg.nested && !block.data?.pivotSeries && <TableViewEditor value={cfg.table_view}
+            Field={Field} fields={fields} update={table_view=>onUpdate({table_view})}/>}
+          {table && tableOutput && !cfg.nested && <TableDisplayEditor Field={Field}
+            block={block} columns={table.columns} provinceMetrics={metrics.filter(m=>m.module === "subcategory_regions")} update={onUpdate}/>}
+          {isTable && !cfg.nested && !block.data?.pivotSeries && !cfg.table_view?.mode && columns.length > 0 &&
+            <HeaderEditor columns={columns} repeat={cfg.repeat_headers} update={onUpdate}/>}
+          {isTable && !cfg.nested && !cfg.table_view?.mode && <DetailFields block={block} update={onUpdate}/>}
           <details className="ins-tech">
             <summary>配置标识</summary>
             类型 <code>{block.type}</code> {block.metric && <>指标 <code>{block.metric}</code></>}
@@ -597,6 +605,10 @@ export default function Inspector({
             </Field>
           )}
         </Group>
+
+        {table && tableOutput && !cfg.nested && <Group title="台账输出">
+          <TableOutputEditor context={tableOutput} Field={Field} block={block} update={onUpdate}/>
+        </Group>}
 
         {isChart && (
           <>
