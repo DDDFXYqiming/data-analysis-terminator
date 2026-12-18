@@ -33,6 +33,7 @@ class TerminatorAgent:
         self.aux_pinned = False
         self.confirmed_rule_scope: RuleExecutionScope | None = None
         self.last_rule_scope: RuleExecutionScope | None = None
+        self.last_rule_usage: list[dict] = []
 
     @cached_property
     def es(self):
@@ -165,6 +166,7 @@ class TerminatorAgent:
         profile_path: str | None = None,
         *, on_progress: ProgressCallback | None = None, checkpoint_for_render: bool = False,
     ) -> dict[str, Path]:
+        from terminator.business_rule_audit import capture
         from terminator.narrative.builder import generate_narratives
         from terminator.render.html_report import render_all_html
         from terminator.render.markdown import render_all_markdown
@@ -180,22 +182,25 @@ class TerminatorAgent:
         emit(on_progress, "narrative")
         log_section(logger, "Step 2: 叙事生成 (LLM)")
         logger.info("调用工具: terminator.narrative.builder + llm_client.chat")
+        self.last_rule_usage = []
         narratives = generate_narratives(
             report_data, profile_path, self.llm if engine != "duckdb" and self.llm.is_available else None,
-            on_progress=on_progress, business_scope=self.last_rule_scope
+            on_progress=on_progress, business_scope=self.last_rule_scope, business_usage=self.last_rule_usage
         )
 
         emit(on_progress, "markdown")
         log_section(logger, "Step 3: 渲染 Markdown")
         logger.info("调用工具: terminator.render.markdown")
         md_dir = output_dir / "markdown"
-        md_results = render_all_markdown(report_data, narratives, md_dir, profile_path)
+        with capture(self.last_rule_usage, "markdown"):
+            md_results = render_all_markdown(report_data, narratives, md_dir, profile_path)
 
         emit(on_progress, "html")
         log_section(logger, "Step 4: 渲染 HTML")
         logger.info("调用工具: terminator.render.html_report")
         html_dir = output_dir / "html"
-        html_results = render_all_html(report_data, narratives, html_dir, profile_path)
+        with capture(self.last_rule_usage, "html"):
+            html_results = render_all_html(report_data, narratives, html_dir, profile_path)
 
         emit(on_progress, "docx")
         log_section(logger, "Step 5: 渲染 DOCX")
@@ -204,15 +209,20 @@ class TerminatorAgent:
         if load_report_spec(profile_path).docx_outputs:
             from terminator.render.docx_report import render_all_docx
 
-            docx_results = render_all_docx(report_data, narratives, output_dir / "docx", profile_path)
+            with capture(self.last_rule_usage, "docx"):
+                docx_results = render_all_docx(report_data, narratives, output_dir / "docx", profile_path)
 
         emit(on_progress, "xlsx")
         log_section(logger, "Step 6: 渲染台账 XLSX")
         logger.info("调用工具: terminator.render.xlsx_ledger")
         from terminator.render.xlsx_ledger import render_all_ledger
 
-        ledger_results = render_all_ledger(report_data, output_dir / "ledger", profile_path)
+        with capture(self.last_rule_usage, "ledger"):
+            ledger_results = render_all_ledger(report_data, output_dir / "ledger", profile_path)
 
+        rendered_formats = {key for key, outputs in (("markdown", md_results), ("html", html_results),
+                                                     ("docx", docx_results), ("ledger", ledger_results)) if outputs}
+        self.last_rule_usage = [entry for entry in self.last_rule_usage if entry["output"] in rendered_formats or (rendered_formats and entry["output"]=="narrative")]
         log_section(logger, "Terminator 报告生成流水线 完成")
         return {**md_results, **html_results, **docx_results, **ledger_results}
 

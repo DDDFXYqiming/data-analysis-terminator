@@ -1,9 +1,10 @@
 export type RankingContract = { metric:string;shop:string;orders:string;min_days:string;max_days:string };
 export type RulePurpose = "ranking"|"exception";
 export type RuleScope = "once"|"profile"|"general";
-export type RuleMutation =
+export type RuleSourceAnchor = {conversation:string;marker:string};
+export type RuleMutation = {reason?:string} & (
   | {action:"apply";decision:{scope:RuleScope;threshold:number;targets:string[];orders_above?:number}}
-  | {action:"disable"|"restore";previous:number};
+  | {action:"disable"|"restore";previous:number});
 export type RuleRange = {start?:string;end?:string};
 type RuleVersion = {version:number;scope:RuleScope;period:string;threshold:number;enabled:boolean;operation:string;created:number;orders_above?:number|null};
 type Rank = {row:Record<string,unknown>;status:"ranked"|"new"|"missing";rank:number|null};
@@ -27,8 +28,8 @@ async function call<T>(profile:string, action:string, data?:unknown, signal?:Abo
 export const targetsFor=(profile:string,signal:AbortSignal)=>call<Available>(profile,"targets",undefined,signal);
 export const statusOf=(profile:string,contract:RankingContract,range:RuleRange,signal:AbortSignal,purpose:RulePurpose="ranking")=>
   call<Status>(profile,"status",{contract,purpose,...range},signal);
-export const previewRule=(profile:string,contract:RankingContract,range:RuleRange,mutation:RuleMutation,signal:AbortSignal,purpose:RulePurpose="ranking")=>
-  call<RulePreview>(profile,"preview",{contract,purpose,...range,mutation},signal);
+export const previewRule=(profile:string,contract:RankingContract,range:RuleRange,mutation:RuleMutation,signal:AbortSignal,purpose:RulePurpose="ranking",source?:RuleSourceAnchor)=>
+  call<RulePreview>(profile,"preview",{contract,purpose,...range,mutation,...(source ? {source} : {})},signal);
 export const confirmRule=(profile:string,contract:RankingContract,range:RuleRange,token:string,signal:AbortSignal,purpose:RulePurpose="ranking")=>
   call<RuleVersion>(profile,"confirm",{contract,purpose,...range,token},signal);
 
@@ -48,7 +49,7 @@ export function rankingTable(data:Record<string,unknown>|null,config:Record<stri
     note:`规则 v${rank.rule_version} · ${rank.period||"本次数据"} · ${rank.threshold} 天以下单列 ${rank.new} 家，缺依据 ${rank.missing} 家；全部范围有效订单 ${rank.total_orders.toLocaleString("en-US")}，不因单列减少。`};
 }
 
-export type ChatRuleSuggestion = {kind:"ranking";threshold:number;scope:RuleScope} | {kind:"needs_scope"};
+export type ChatRuleSuggestion = {kind:"ranking";threshold:number;scope:RuleScope;source?:RuleSourceAnchor} | {kind:"needs_scope"};
 
 /** Only directly typed requests are eligible; the result is a review shortcut, never a write. */
 export function rankingSuggestion(text:string,hasAttachments=false):ChatRuleSuggestion|null {
@@ -69,9 +70,9 @@ export type TermChoice = {id:string;label:string};
 export type TermMapping = {section:string;source:string;preferred:string;avoid_unsupported_causality:boolean};
 export type TermPreview = {period:string;token:string;before:string;after:string;warnings:string[];overridden:boolean};
 export type TermVersion = Omit<RuleVersion,"threshold"> & {terminology:TermMapping|null};
-type TermMutation =
+type TermMutation = {reason?:string} & (
   | {action:"apply";decision:{scope:"once"|"profile";targets:string[];terminology:TermMapping}}
-  | {action:"disable"|"restore";previous:number};
+  | {action:"disable"|"restore";previous:number});
 export const termTargets=(profile:string,signal:AbortSignal)=>
   call<{sections:TermChoice[];period:string}>(profile,"terminology/targets",undefined,signal);
 export const termStatus=(profile:string,section:string,signal:AbortSignal)=>
@@ -107,3 +108,20 @@ export function sampleTable(data:Record<string,unknown>|null,config:Record<strin
   if(!Array.isArray(sample.rows))return undefined;
   return {rows:sample.rows,note:`子表规则 v${sample.rule_version} · 本表有效订单 ${sample.subtable_orders.toLocaleString("en-US")} / 全区 ${sample.total_orders.toLocaleString("en-US")} · 排除 ${sample.excluded_shops} 家，${sample.unverified} 家缺营业天数依据，仍保留。`};
 }
+
+export type DecisionHistory = {
+  version:number; purpose:"ranking"|"sample"|"exception"|"terminology"; scope:RuleScope;
+  period:string; threshold:number|null; ordersAbove:number|null; terminology:TermMapping|null;
+  operation:"apply"|"restore"|"disable"; enabled:boolean; restoredFrom:number|null; confirmedAt:number;
+  target:{metric?:string;section?:string;block?:{section:string;block_id:string}};
+  scopeLabel:string; confirmationId:string|null; confirmedBy:string|null; reason:string; confirmPeriod:string; sourceState:"restricted"|"not_recorded";
+};
+type RuleUse = {period:string; location:string; metric:string; output:"html"|"docx"|"ledger"|"markdown"|"narrative"};
+type RuleReport = {name:string;title:string;generatedAt:string;uses:RuleUse[];files:{rel:string;name:string}[]};
+type RuleOriginal = {status:"not_recorded"|"restricted"|"unavailable"} | {status:"available";text:string;at:string|null};
+export const decisionsFor=(profile:string,before:number|undefined,signal:AbortSignal)=>
+  call<{decisions:DecisionHistory[];before:number|null}>(profile,"decisions"+(before ? "?before="+before : ""),undefined,signal);
+export const decisionDetail=(profile:string,version:number,signal:AbortSignal)=>
+  call<DecisionHistory & {previous:DecisionHistory|null;reports:RuleReport[]}>(profile,"decisions/"+version,undefined,signal);
+export const ruleOriginal=(profile:string,version:number,signal:AbortSignal)=>
+  call<RuleOriginal>(profile,"decisions/"+version+"/source",undefined,signal);

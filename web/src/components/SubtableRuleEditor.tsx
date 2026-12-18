@@ -1,4 +1,4 @@
-import { Alert, Button, InputNumber, Radio, Select, Space, Table } from "antd";
+import { Alert, Button, Input, InputNumber, Radio, Select, Space, Table } from "antd";
 import { useEffect, useRef, useState } from "react";
 import { sampleConfirm, samplePreview, sampleStatus, sampleTargets, type RuleMutation } from "../businessRules";
 
@@ -12,6 +12,7 @@ export default function SubtableRuleEditor({profile,changed}:{profile:string;cha
   const [id,select]=useState("");
   const [scope,setScope]=useState<"once"|"profile">("profile");
   const [days,setDays]=useState(30);
+  const [reason,setReason]=useState("");
   const [view,setView]=useState<Status>();
   const [proposal,propose]=useState<Preview>();
   const [error,fail]=useState("");
@@ -48,7 +49,7 @@ export default function SubtableRuleEditor({profile,changed}:{profile:string;cha
     if(!option)return;
     const ctl=begin();propose(undefined);
     try {
-      const proposal=await samplePreview(profile,option.target,mutation,ctl.signal);
+      const proposal=await samplePreview(profile,option.target,{...mutation,reason:reason.trim()},ctl.signal);
       if(!ctl.signal.aborted)propose(proposal);
     } catch(e){if(!ctl.signal.aborted)fail(message(e));}
     finally{if(!ctl.signal.aborted)setBusy(false);}
@@ -81,6 +82,8 @@ export default function SubtableRuleEditor({profile,changed}:{profile:string;cha
       <p><Radio.Group aria-label="子表规则范围" value={scope} disabled={busy}
         options={[{value:"profile",label:"当前方案"},{value:"once",label:"仅本期",disabled:!view?.period}]}
         onChange={e=>{setScope(e.target.value);propose(undefined);}}/></p>
+      <p><Input aria-label="子表规则采用理由" value={reason} placeholder="可选：写下采用理由，不粘贴原话或私密信息"
+        maxLength={300} disabled={busy} onChange={e=>{setReason(e.target.value);propose(undefined);}}/></p>
       <Space wrap>
         <Button loading={busy} disabled={!view} onClick={()=>void check({action:"apply",decision:{scope,threshold:days,targets:[profile]}})}>预览子表范围变化</Button>
         {view?.active&&<Button disabled={busy} onClick={()=>void check({action:"disable",previous:view.active!.version})}>预览停用当前规则</Button>}

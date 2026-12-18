@@ -9,6 +9,7 @@ export default function TerminologyRuleEditor({profile,changed}:{profile:string;
   const [previous,setPrevious]=useState("");
   const [preferred,setPreferred]=useState("");
   const [sample,setSample]=useState("");
+  const [reason,setReason]=useState("");
   const [view,setView]=useState<Awaited<ReturnType<typeof termStatus>>>();
   const [preview,setPreview]=useState<TermPreview>();
   const [status,setStatus]=useState("");
@@ -60,8 +61,10 @@ export default function TerminologyRuleEditor({profile,changed}:{profile:string;
       </Space>
       <p><Input.TextArea aria-label="要审阅的示例摘要" placeholder="可选：输入示例句对照，不会改已经保存的文字"
         value={sample} maxLength={700} disabled={busy} onChange={e=>{setSample(e.target.value);clear();}}/></p>
+      <p><Input aria-label="术语规则采用理由" value={reason} placeholder="可选：写下采用理由，不粘贴原话或私密信息"
+        maxLength={300} disabled={busy} onChange={e=>{setReason(e.target.value);clear();}}/></p>
       <Button loading={busy} disabled={!view||!previous.trim()||!preferred.trim()||previous===preferred||scope==="once"&&!view.period}
-        onClick={()=>action(sig=>termPreview(profile,section,{action:"apply",decision:{scope,targets:[profile],
+        onClick={()=>action(sig=>termPreview(profile,section,{action:"apply",reason:reason.trim(),decision:{scope,targets:[profile],
           terminology:{section,source:previous,preferred,avoid_unsupported_causality:true}}},sample,sig),setPreview)}>预览术语草案</Button>
       {preview&&<section aria-label="术语预览">
         <p>原句：{preview.before||"未填示例"}</p><p>拟呈现：{preview.after||"无替换示例"}</p>
@@ -79,9 +82,9 @@ export default function TerminologyRuleEditor({profile,changed}:{profile:string;
         {view?.history.map(r=><p key={r.version}><Space wrap>
           <span>v{r.version} · {r.terminology?.preferred} · {scopes[r.scope]} · {r.enabled?"启用":"停用"}</span>
           <Button disabled={busy||!!r.period&&r.period!==view.period} size="small"
-            onClick={()=>action(sig=>termPreview(profile,section,{action:"restore",previous:r.version},sample,sig),setPreview)}>预览恢复术语</Button>
+            onClick={()=>action(sig=>termPreview(profile,section,{action:"restore",previous:r.version,reason:reason.trim()},sample,sig),setPreview)}>预览恢复术语</Button>
           {r.version===view.active?.version&&<Button disabled={busy} size="small"
-            onClick={()=>action(sig=>termPreview(profile,section,{action:"disable",previous:r.version},sample,sig),setPreview)}>预览停用术语</Button>}
+            onClick={()=>action(sig=>termPreview(profile,section,{action:"disable",previous:r.version,reason:reason.trim()},sample,sig),setPreview)}>预览停用术语</Button>}
         </Space></p>)}
       </section>
     </>}

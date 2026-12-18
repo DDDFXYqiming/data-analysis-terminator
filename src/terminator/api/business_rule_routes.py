@@ -6,7 +6,7 @@ from dataclasses import fields
 from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from terminator.analysis.portable.definition import AnalysisSpec
@@ -14,6 +14,7 @@ from terminator.analysis.portable.duckdb import execute
 from terminator.analysis.portable.query import bind
 from terminator.api.profile_plan import PROFILE_NAME_RE
 from terminator.business_rules import Contract, Mutation, NarrativeTarget, OPERATING_UNIT_REQUIRED, SampleBlock, SampleTarget, RuleConflict, RuleError, RuleStore, approved_rule_scope, disposition, exact_ranking_inputs, fingerprint, operating_day_basis, period_of, proposed_state, scoped_signature
+from terminator.business_rule_audit import bind_source, original_source, public_decision, trusted_actor, used_reports
 from terminator.business_rule_subtable import picked_sample, registered_blocks, sample_signature, stable_shop_fields
 from terminator.business_rule_review import ExceptionCriterion, NarrativeSegment, approved_narrative, store_exception_checks
 from terminator.config.profile import ProfileError, read_profile
@@ -32,8 +33,15 @@ class Target(BaseModel):
     end:str|None=Field(default=None,pattern=r"^20\d\d-\d\d-\d\d$")
 
 
+class SourceAnchor(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True)
+    conversation: str = Field(pattern=r"^[A-Za-z0-9._-]{1,120}$")
+    marker: str = Field(pattern=r"^[a-f0-9]{32}$")
+
+
 class Preview(Target):
     mutation:Mutation
+    source: SourceAnchor | None = None
 
 
 class Confirmation(Target):
@@ -111,6 +119,53 @@ def business_rule_routes(profiles: Path, directory: Path):
             return stamp,period,basis,snapshot,query,units
         except (ProfileError,ValueError,RuntimeError) as exc:
             raise HTTPException(422,str(exc)) from exc
+
+    @router.get("/{name}/decisions")
+    def decisions(name: str, before: int | None = None):
+        profile_path(name)
+        from terminator.business_rules import is_applicable
+
+        with closing(store.connect()) as db:
+            found = []
+            for row in db.execute("SELECT * FROM decisions WHERE (profile=? OR scope='general') "
+                                  "AND (? IS NULL OR version<?) ORDER BY version DESC", (name, before, before)):
+                state = store.decode(row)
+                if is_applicable(directory, name, state):
+                    found.append(public_decision(state, store.evidence(db, state.version), viewer=name))
+                    if len(found) >= 51:
+                        break
+        return {"decisions": found[:50], "before": found[49]["version"] if len(found) > 50 else None}
+
+    def decision_record(name: str, version: int):
+        profile_path(name)
+        from terminator.business_rules import is_applicable
+
+        with closing(store.connect()) as db:
+            row = db.execute("SELECT * FROM decisions WHERE version=?", (version,)).fetchone()
+            if row is None:
+                raise HTTPException(404, "当前方案没有此条规则决定")
+            state = store.decode(row)
+            if not is_applicable(directory, name, state):
+                raise HTTPException(404, "当前方案没有此条规则决定")
+            record = store.evidence(db, version)
+            previous = RuleStore.active([x for x in store.states(db, state.contract, name) if x.version < state.version],
+                                        state.period)
+        return state, record, previous
+
+    @router.get("/{name}/decisions/{version}")
+    def decision_details(name: str, version: int):
+        state, record, previous = decision_record(name, version)
+        view = public_decision(state, record, viewer=name)
+        view["previous"] = public_decision(previous, None, viewer=name) if previous else None
+        return {**view, "reports": used_reports(directory.parent / "outputs", name, version)}
+
+    @router.get("/{name}/decisions/{version}/source")
+    def decision_source(name: str, version: int, request: Request):
+        _state, record, _previous = decision_record(name, version)
+        from fastapi.responses import JSONResponse
+
+        return JSONResponse(original_source((record or {}).get("source"), trusted_actor(request)),
+                            headers={"Cache-Control": "private, no-store"})
 
     @router.get("/{name}/targets")
     def targets(name: str):
@@ -196,7 +251,9 @@ def business_rule_routes(profiles: Path, directory: Path):
                     view[target]["alerts"]=[c.model_dump() for c in store_exception_checks(
                         ExceptionCriterion(days_below=after.threshold,orders_above=after.orders_above),
                         req.contract,grouped,total,rule_version=after.version,month=current_period,location="门店排行")]
-            token=store.preview(name,stamp,req.contract,req.purpose,period,fingerprint({k:v[0] for k,v in records.items()}),version,req.mutation)
+            origin = bind_source(name, req.source.conversation, req.source.marker) \
+                     if req.source and req.mutation.action == "apply" and req.purpose == "ranking" else None
+            token=store.preview(name,stamp,req.contract,req.purpose,period,fingerprint({k:v[0] for k,v in records.items()}),version,req.mutation,source=origin)
             log.info("business rule preview profile=%s period=%s version=%d targets=%d operation=%s",name,period,version,len(records),req.mutation.action)
             return dict(token=token,period=period,rule_version=version,impact=view)
         except RuleConflict as exc:
@@ -205,7 +262,7 @@ def business_rule_routes(profiles: Path, directory: Path):
             raise HTTPException(422,str(exc)) from exc
 
     @router.post("/{name}/confirm")
-    def confirm(name: str, req: Confirmation):
+    def confirm(name: str, req: Confirmation, request: Request):
         profile_path(name)
         def committed_basis(mutation,states):
             try:
@@ -217,7 +274,7 @@ def business_rule_routes(profiles: Path, directory: Path):
                     raise RuleConflict(OPERATING_UNIT_REQUIRED) from exc
                 raise
         try:
-            state=store.confirm(name,req.token,committed_basis)
+            state=store.confirm(name,req.token,committed_basis,actor=trusted_actor(request))
         except RuleConflict as exc:
             raise HTTPException(409,str(exc)) from exc
         log.info("business rule confirmed profile=%s period=%s version=%d scope=%s operation=%s",name,state.period,state.version,state.scope,state.operation)
@@ -280,9 +337,9 @@ def business_rule_routes(profiles: Path, directory: Path):
             raise HTTPException(422,str(exc)) from exc
 
     @router.post("/{name}/terminology/confirm")
-    def term_confirm(name: str, req: NarrativeConfirmation):
+    def term_confirm(name: str, req: NarrativeConfirmation, request: Request):
         try:
-            state=store.confirm(name,req.token,lambda _mutation,_states:term_inputs(name,req.contract)[2])
+            state=store.confirm(name,req.token,lambda _mutation,_states:term_inputs(name,req.contract)[2],actor=trusted_actor(request))
         except RuleConflict as exc:
             raise HTTPException(409,str(exc)) from exc
         if state.purpose!="terminology":
@@ -373,7 +430,7 @@ def business_rule_routes(profiles: Path, directory: Path):
             raise HTTPException(422,str(exc)) from exc
 
     @router.post("/{name}/sample/confirm")
-    def sample_confirm(name:str,req:SampleConfirmation):
+    def sample_confirm(name:str,req:SampleConfirmation,request:Request):
         def current(_mutation,_states):
             try:
                 return sample_context(name,req.target)[2]
@@ -382,7 +439,7 @@ def business_rule_routes(profiles: Path, directory: Path):
         try:
             # Check the current registered scope even for an idempotent replay.
             current(None,None)
-            state=store.confirm(name,req.token,current,sample=req.target)
+            state=store.confirm(name,req.token,current,sample=req.target,actor=trusted_actor(request))
         except RuleConflict as exc:
             raise HTTPException(409,str(exc)) from exc
         log.info("business sample rule confirmed profile=%s period=%s version=%d scope=%s",name,state.period,state.version,state.scope)
