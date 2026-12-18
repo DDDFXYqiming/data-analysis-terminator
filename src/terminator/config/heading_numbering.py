@@ -1,7 +1,9 @@
 """Structural headings for current reports; archival artifacts are never read here."""
 
+import re
+
 # Exact identities and titles of the originally shipped numbered sample chapters.
-# The lookup is deliberately not a parser: arbitrary digit-prefixed author text is legal.
+# These anchors still identify exact bundled titles after an old profile was reordered.
 _LEGACY_CHAPTER = {('content', '三、玩法类型与时段'): '玩法类型与时段',
  ('content', '三、类别与时段'): '类别与时段',
  ('detail', '二、明细'): '明细',
@@ -94,11 +96,67 @@ def heading_text(prefix: str, title: str) -> str:
     return (prefix + title).rstrip() if not title else prefix + title
 
 
-def chapter_title(chapter_id: str, title: str, legacy: bool) -> tuple[str, str | None]:
-    known = _LEGACY_CHAPTER.get((chapter_id, title)) if legacy else None
-    return (known, title) if known is not None else (title, None)
+_CN = {chapter_prefix(n)[:-1]: n for n in range(1, 100)}
+_CHAPTER = re.compile(r"^([一二三四五六七八九十]+)、\s*(\S.*)$")
+_SECTION_CN = re.compile(r"^(?:（([一二三四五六七八九十]+)）|\(([一二三四五六七八九十]+)\))\s*(\S.*)$")
+_SECTION_DECIMAL = re.compile(r"^([1-9][0-9]{0,2})\.([1-9][0-9]{0,2})[ \t　]+(\S.*)$")
+# A decimal followed by a unit is the headline's value, not an ordinal.
+_DECIMAL_UNIT = re.compile(r"^(?:[万亿千百]?(?:元|吨|人次|件|笔|单|平方米)|小时|分钟|天|米|个百分点|%|％|℃|(?:GB|TB|MB)(?![A-Za-z]))")
 
 
-def section_title(chapter_id: str, section_id: str, title: str, legacy: bool) -> tuple[str, str | None]:
-    known = _LEGACY_SECTION.get((chapter_id, section_id, title)) if legacy else None
-    return (known, title) if known is not None else (title, None)
+def _cn_chapter(title: str) -> tuple[int, str] | None:
+    match = _CHAPTER.fullmatch(title)
+    if match and (number := _CN.get(match[1])):
+        return number, match[2]
+    return None
+
+
+def legacy_titles(chapters: list[dict], marker: str | None) -> dict[tuple[str, ...], str]:
+    """Infer legacy structural prefixes without treating isolated decimals as numbering.
+
+    Explicit contemporary saves already store author text. The previous marker
+    could also mark *unmigrated* text after a save, so require corroborating
+    chapter and section conventions to revisit those older marked profiles.
+    """
+    if marker == "plain-v2":
+        return {}
+    old = marker != "plain-v1"
+    titles: dict[tuple[str, ...], str] = {}
+    position = 0
+    for chapter in chapters:
+        previous = chapter.get("number", 0)
+        if previous <= 0:
+            continue
+        position += 1
+        cid = chapter["id"]
+        raw = chapter.get("title", "")
+        ordinal = _cn_chapter(raw)
+        chapter_candidate = ordinal[1] if ordinal and ordinal[0] in (previous, position) else None
+        sections = chapter.get("sections", [])
+        chinese: dict[tuple[str, ...], str] = {}
+        decimals: dict[int, dict[tuple[str, ...], str]] = {}
+        for number, section in enumerate(sections, 1):
+            sid, title = section["id"], section.get("title", "")
+            if old and (known := _LEGACY_SECTION.get((cid, sid, title))) is not None:
+                titles[cid, sid] = known
+            if (match := _SECTION_CN.fullmatch(title)) and _CN.get(match[1] or match[2]) == number:
+                chinese[cid, sid] = match[3]
+            if (match := _SECTION_DECIMAL.fullmatch(title)) and int(match[2]) == number:
+                number_in_title = int(match[1])
+                if number_in_title in (previous, position) and not _DECIMAL_UNIT.match(match[3]):
+                    decimals.setdefault(number_in_title, {})[cid, sid] = match[3]
+
+        # A coherent decimal series corroborates the heading convention; an
+        # isolated “1.1 指标口径” or “1.1 万元收入” remains literal author text.
+        decimal_series = [series for series in decimals.values() if len(series) >= 2]
+        coherent = bool(chapter_candidate and (len(chinese) >= 2 or decimal_series))
+        if old or coherent:
+            chapter_title = _LEGACY_CHAPTER.get((cid, raw)) if old else None
+            if (heading := chapter_title or chapter_candidate) is not None:
+                titles[cid,] = heading
+            for key, heading in chinese.items():
+                titles.setdefault(key, heading)
+            for series in decimal_series:
+                for key, heading in series.items():
+                    titles.setdefault(key, heading)
+    return titles

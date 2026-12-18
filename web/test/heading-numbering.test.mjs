@@ -36,7 +36,7 @@ test("显式保存仅迁移精确旧标题，保留节点内容及后来同字�
     {id: "trend", headingTitle: "月度趋势", legacyTitle: "1.2 月度趋势"},
   ]}];
   saveHeadingTitles(raw, preview);
-  assert.equal(raw.heading_titles, "plain-v1");
+  assert.equal(raw.heading_titles, "plain-v2");
   assert.equal(raw.chapters[1].number, 1);
   assert.equal(raw.chapters[1].title, "总量与趋势");
   assert.deepEqual(raw.chapters[1].sections, [
@@ -63,4 +63,22 @@ test("旧章未声明 number 时保持不编号，新章从第一章开始", () 
   saveHeadingTitles(report, []);
   assert.equal(Object.prototype.hasOwnProperty.call(report.chapters[0], "number"), false);
   assert.equal(report.chapters[1].number, 1);
+});
+
+test("只在显式保存时迁移从旧 plain-v1 方案识别的前缀", () => {
+  const raw = {heading_titles:"plain-v1", chapters:[{id:"ops", number:2, title:"二、经营", sections:[
+    {id:"b", title:"（二）分类"}, {id:"a", title:"（一）总量"},
+  ]}]};
+  const server = [{id:"ops",legacyTitle:"二、经营",headingTitle:"经营",sections:[
+    {id:"a",legacyTitle:"（一）总量",headingTitle:"总量"},
+    {id:"b",legacyTitle:"（二）分类",headingTitle:"分类"},
+  ]}];
+  saveHeadingTitles(raw,server);
+  assert.equal(raw.heading_titles,"plain-v2");
+  assert.deepEqual(raw.chapters,[{id:"ops",number:1,title:"经营",sections:[
+    {id:"b",title:"分类"},{id:"a",title:"总量"},
+  ]}]);
+  raw.chapters[0].sections[1].title="（一）总量";
+  saveHeadingTitles(raw,server);
+  assert.equal(raw.chapters[0].sections[1].title,"（一）总量");
 });
