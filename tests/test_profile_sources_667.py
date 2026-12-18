@@ -461,7 +461,7 @@ def test_migration_preflight_checks_the_real_es_mapping_before_offering_a_candid
     monkeypatch.setattr(profile_migration, "index_revision", lambda *_: ["synth", {"0": 2}, 3])
     planned = []
     monkeypatch.setattr(profile_migration.MigrationCandidates, "plan",
-                        lambda self, *args: planned.append(args) or "a" * 32)
+                        lambda self, *args, **kwargs: planned.append(args) or "a" * 32)
 
     def profile(name, missing=False):
         directory = root / name
@@ -522,3 +522,83 @@ def test_migration_reuses_authorization_before_revision_or_row_session(monkeypat
             assert "raw service" not in str(result.value)
     monkeypatch.setattr(mod, "revision", lambda *_: ["old", {"0": 1}, 2])
     assert mod.migration_revision(tmp_path, {"engine":"elasticsearch"}, Settings(_env_file=None)) == ["old", {"0": 1}, 2]
+
+
+def test_migration_accepts_only_bound_pure_date_utc_monthly_histogram():
+    from terminator.api.profile_migration import monthly_date_field
+    from terminator.config.schema import MetricDefinition
+
+    profile = {"date_field": "day", "timezone": "UTC", "required_fields": ["day", "id"],
+               "field_types": {"day": "date", "id": "keyword"}, "identity_fields": ["id"]}
+    requested = {"field": "day", "calendar_interval": "month", "scope": "all"}
+
+    def definition(**changes):
+        return MetricDefinition(id="month_counts", module="date_histogram", params={**requested, **changes})
+
+    assert monthly_date_field(definition(), profile) == "day"
+    assert monthly_date_field(definition(calendar_interval="1M"), profile) == "day"
+    bad = [
+        (definition(calendar_interval="day"), profile, "月分桶"),
+        (definition(query={"match_all": {}}), profile, "原生筛选"),
+        (definition(offset="6h"), profile, "自定义"),
+        (definition(), {**profile, "timezone": "+08:00"}, "UTC"),
+        (definition(), {**profile, "target_month": "202601"}, "限制"),
+        (definition(), {**profile, "row_filters": [{"field":"id","op":"eq","value":"QA"}]}, "行级"),
+        (definition(), {**profile, "field_types": {"day": "datetime", "id": "keyword"}}, "纯日期"),
+    ]
+    for metric, data, message in bad:
+        with pytest.raises(ValueError, match=message):
+            monthly_date_field(metric, data)
+
+
+def test_monthly_migration_checks_actual_mapping_without_changing_other_consumers():
+    from types import SimpleNamespace
+    from terminator.api.migration_rows import check_local_dates, validate_mapping
+
+    current = {"type": "date"}
+    client = SimpleNamespace(indices=SimpleNamespace(get_mapping=lambda **_: {
+        "isolated-index": {"mappings": {"properties": {"day": current, "ticket": {"type": "keyword"}}}}
+    }))
+    schema = {"day": "date", "ticket": "keyword"}
+    validate_mapping(client, "isolated-index", schema, exact_dates=("day",))
+    for current in ({"type": "date", "format": "yyyy-MM-dd"}, {"type": "date", "ignore_malformed": True}):
+        validate_mapping(client, "isolated-index", schema)
+        with pytest.raises(ValueError, match="自定义"):
+            validate_mapping(client, "isolated-index", schema, exact_dates=("day",))
+    check_local_dates(SimpleNamespace(schema=schema), ("day",))
+    with pytest.raises(ValueError, match="本地快照"):
+        check_local_dates(SimpleNamespace(schema={"day":"datetime"}), ("day",))
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_migration_releases_row_iterator_before_client_on_failure_or_cancellation(monkeypatch, tmp_path, cancel):
+    from contextlib import contextmanager, ExitStack
+    from terminator.api import migration_candidate as mod
+
+    trace = []
+    item = mod.Candidate("a" * 32, tmp_path, "config-revision", ["data-revision"], "duckdb", "copy")
+    @contextmanager
+    def client():
+        try:
+            yield object()
+        finally:
+            trace.append("client closed")
+
+    def read(*, guard, es, **kwargs):
+        try:
+            yield {"ticket": "QA"}
+            if cancel:
+                item.cancel.set()
+                guard()
+            yield {"ticket": "QA"}  # duplicate key fails out of the accumulator
+        finally:
+            trace.append("iterator closed")
+
+    def context(stack, data):
+        return {"es": stack.enter_context(client())}
+    monkeypatch.setattr(mod, "_client", context)
+    monkeypatch.setattr(mod, "read_rows", read)
+    with pytest.raises(ValueError, match="迁移已取消" if cancel else "记录标识"):
+        with ExitStack() as stack:
+            mod._rows_proof(stack, tmp_path, {}, {"ticket":"keyword"}, ["ticket"], item)
+    assert trace == ["iterator closed", "client closed"]

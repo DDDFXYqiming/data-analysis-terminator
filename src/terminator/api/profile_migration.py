@@ -14,12 +14,13 @@ from terminator.analysis.metrics._query_plan import build_metric_definitions, or
 from terminator.analysis.metrics._registry import metric_module
 from terminator.analysis.portable.definition import offset_minutes
 from terminator.analysis.portable.query import primary_query
-from terminator.analysis.portable.runtime import execution_kind, local_support
+from terminator.analysis.portable.runtime import execution_kind, local_adapter_plan, local_support
 from terminator.api import operations
 from terminator.api.metric_plan import validate_metric_plan
 from terminator.api.migration_candidate import MigrationCandidates, valid_prefix, verify_migration_source
-from terminator.api.migration_rows import validate_mapping
+from terminator.api.migration_rows import check_local_dates, validate_mapping
 from terminator.config.profile import metric_requirements_from_profile, read_profile, report_spec_from_profile
+from terminator.config.schema import MetricDefinition
 from terminator.config.settings import get_settings
 from terminator.data import dataset
 from terminator.data.es_client import create_es_client
@@ -90,7 +91,27 @@ def declared_schema(data: dict) -> dict[str, str]:
     return {name: fields[name] for name in required}
 
 
-def check_layout(cfg: dict, engine: Engine) -> list[MigrationFinding]:
+def monthly_date_field(definition: MetricDefinition, data: dict) -> str:
+    """A narrow migration eligibility check; the runtime adapter defines the plan."""
+    params = definition.params
+    field = params.get("field")
+    if params.get("calendar_interval") not in ("month", "1M"):
+        raise ValueError("旧日期直方图目前只预检明确的月分桶；其他粒度尚不能迁移")
+    if not isinstance(field, str) or field != data.get("date_field") or declared_schema(data).get(field) != "date":
+        raise ValueError("月分桶需要方案的纯日期字段，不能转换时间戳或未选中的字段")
+    if data.get("row_filters") or data.get("target_month"):
+        raise ValueError("旧月分桶含行级或目标月限制，不能为了迁移扩大范围")
+    if definition.inputs or params.get("scope") not in (None, "all", "current") or (
+        set(params) - {"field", "calendar_interval", "scope", "title", "label", "aliases"}
+    ):
+        raise ValueError("旧月分桶不能带原生筛选、自定义分桶参数或上游绑定")
+    plan = local_adapter_plan(definition, {"data_profile": data})
+    if plan is None or field not in plan.fields:
+        raise ValueError("无法用现有双引擎月度计划核对")
+    return field
+
+
+def check_layout(cfg: dict, engine: Engine, *, exact_dates: set[str] | None = None) -> list[MigrationFinding]:
     output: list[MigrationFinding] = []
 
     def add(key: str, status: Status, text: str):
@@ -143,8 +164,15 @@ def check_layout(cfg: dict, engine: Engine) -> list[MigrationFinding]:
                 # Only execution already shared by both engines can count here;
                 # admission on one side alone is not semantic equivalence (#665).
                 kind = execution_kind(definition.module, module)
-                if kind == "elasticsearch" or getattr(module, "DIRECT_LOCAL_ACCESS", False):
+                if getattr(module, "DIRECT_LOCAL_ACCESS", False):
                     raise ValueError("当前只具备一个引擎的可验证执行路径")
+                if kind == "elasticsearch":
+                    if definition.module != "date_histogram":
+                        raise ValueError("当前只具备一个引擎的可验证执行路径")
+                    date_field = monthly_date_field(definition, data)
+                    if exact_dates is not None:
+                        exact_dates.add(date_field)
+                    add("metric:" + mid, "review", f"{mid}：仅核对同一纯日期 UTC 月分桶；仍须两端实际成品和数值一致。")
                 if definition.module == "archive_rollforward_series":
                     raise ValueError("历史拼接需要原报告的可信交接，当前不能自动复制")
                 if any((m.get("scope") == "all") for m in chosen if m["id"] == mid) and data.get("target_month"):
@@ -169,10 +197,11 @@ def check_layout(cfg: dict, engine: Engine) -> list[MigrationFinding]:
     return output
 
 
-def inspect_source(path: Path, cfg: dict, schema: dict[str, str]) -> tuple[str, int]:
+def inspect_source(path: Path, cfg: dict, schema: dict[str, str], exact_dates: tuple[str, ...] = ()) -> tuple[str, int]:
     data = cfg["data"]
     if engine_of(data) == "duckdb":
         snap = dataset.current(path, data)
+        check_local_dates(snap, exact_dates)
         if snap.rows > _MAX_ROWS:
             raise ValueError("此版本超过本入口核对的 100,000 行上限")
         return f"本地文件 v{snap.version}", snap.rows
@@ -189,7 +218,7 @@ def inspect_source(path: Path, cfg: dict, schema: dict[str, str]) -> tuple[str, 
             if check[2] > _MAX_ROWS:
                 raise ValueError("该索引超过本入口核对的 100,000 行上限")
             if schema:
-                validate_mapping(es.options(request_timeout=3, max_retries=0), name, schema)
+                validate_mapping(es.options(request_timeout=3, max_retries=0), name, schema, exact_dates=exact_dates)
     except (ApiError, TransportError):
         raise ValueError("无法核对实际索引映射或权限；未读取或复制数据") from None
     return f"Elasticsearch · {name}", check[2]
@@ -211,7 +240,9 @@ def profile_migration_router(root: Path, operation_version) -> APIRouter:
             raise HTTPException(400, "无法读取来源方案或授权范围") from exc
         engine = "elasticsearch" if source_engine == "duckdb" else "duckdb"
         schema = declared_schema(cfg["data"])
-        findings = check_layout(cfg, engine)
+        monthly_fields: set[str] = set()
+        findings = check_layout(cfg, engine, exact_dates=monthly_fields)
+        exact_dates = tuple(sorted(monthly_fields))
         from terminator.business_rules import rule_revision
         from terminator.data.link_sources import auxiliary_current
 
@@ -224,7 +255,7 @@ def profile_migration_router(root: Path, operation_version) -> APIRouter:
         source_label = ""
         dest_path = dest = None
         try:
-            source_label, _ = inspect_source(path, cfg, schema)
+            source_label, _ = inspect_source(path, cfg, schema, exact_dates)
             physical = f"及 {len(schema)} 个已声明字段的实际映射" if source_engine == "elasticsearch" and schema else ""
             findings.append(MigrationFinding(key="source",status="ready",
                 text=f"已核对来源版本{physical}。实际迁移时才核对已授权范围内的有效记录。"))
@@ -246,7 +277,7 @@ def profile_migration_router(root: Path, operation_version) -> APIRouter:
                         raise ValueError("两端行级限制、月份或时区不一致；不重新绑定扩大范围")
                     if engine == "elasticsearch" and dest["data"].get("es_index") != get_settings().es_profile_bind_index:
                         raise ValueError("目标不在部署显式允许的只读连接范围")
-                    label, _ = inspect_source(dest_path, dest, schema)
+                    label, _ = inspect_source(dest_path, dest, schema, exact_dates)
                     findings.append(MigrationFinding(key="target",status="review",
                         text=f"已核实目标 {label}。重新绑定不复制也不写原数据，仍需实际对账后才能启用。"))
                 except (ValueError, KeyError):
@@ -261,7 +292,7 @@ def profile_migration_router(root: Path, operation_version) -> APIRouter:
         token=None
         if not any(item.status == "blocked" for item in findings):
             try:
-                token=candidates.plan(path,cfg,engine,request.mode,dest_path,dest)
+                token=candidates.plan(path,cfg,engine,request.mode,dest_path,dest,exact_dates=exact_dates)
             except ValueError as exc:
                 findings.append(MigrationFinding(key="proof",status="blocked",text=str(exc)))
         return MigrationCheck(source=name,sourceEngine=source_engine,targetEngine=engine,mode=request.mode,data=source_label,

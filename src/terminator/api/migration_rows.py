@@ -31,7 +31,9 @@ def mapping_for(schema: dict[str,str], transaction: str):
             "properties": {k: {"type": _DEST_TYPES[v]} for k,v in schema.items()}}
 
 
-def validate_mapping(es, index: str, schema: dict[str,str]):
+def validate_mapping(es, index: str, schema: dict[str,str], *, exact_dates: tuple[str, ...] = ()):
+    if any(schema.get(name) != "date" for name in exact_dates):
+        raise ValueError("迁移未锁定已声明的纯日期列；请重新预检")
     mapping = es.indices.get_mapping(index=index, expand_wildcards="none")
     if set(mapping) != {index}:
         raise ValueError("读取仅限一个真实索引，不能把别名作为迁移来源")
@@ -41,6 +43,8 @@ def validate_mapping(es, index: str, schema: dict[str,str]):
     props = result.get("properties", {})
     for name, kind in schema.items():
         rule = props.get(name, {})
+        if name in exact_dates and rule != {"type": "date"}:
+            raise ValueError(f"月度字段「{name}」须使用 Elasticsearch 默认 date 映射；自定义格式或映射不迁移")
         if (rule.get("type") not in _SOURCE_TYPES[kind] or rule.get("index") is False
                 or rule.get("doc_values") is False or {"normalizer", "null_value", "script", "copy_to"} & rule.keys()):
             raise ValueError(f"字段「{name}」缺失或旧映射不能保证相同语义，未复制")
@@ -98,17 +102,23 @@ def serial(value):
     raise TypeError(type(value).__name__)
 
 
+def check_local_dates(snap, exact_dates: tuple[str, ...]) -> None:
+    if any(snap.schema.get(name) != "date" for name in exact_dates):
+        raise ValueError("本地快照的月度字段不是已声明的纯日期；请核对实际数据列")
+
+
 def read_rows(*, owner: Path, data: dict, schema: dict[str,str], es=None, index: str | None=None,
-              guard=lambda:None):
+              guard=lambda:None, exact_dates: tuple[str, ...] = ()):
     scope = primary_query({"data_profile": data})
     if es is None:
         snap=dataset.current(owner,data)
+        check_local_dates(snap, exact_dates)
         parts=projected_batches(snap,list(schema),scope,limit=MAX_ROWS+1)
         for packet in parts:
             guard()
             yield from (transported(dict(zip(schema,row[:-1],strict=True)),schema,"UTC") for row in packet)
         return
-    validate_mapping(es,index,schema)
+    validate_mapping(es,index,schema,exact_dates=exact_dates)
     before=index_revision(es,index)
     if before is None:
         raise ValueError("无法核对 Elasticsearch 的确切版本")
