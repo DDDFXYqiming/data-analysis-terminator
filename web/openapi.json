@@ -3,7 +3,7 @@
   "info": {
     "title": "Terminator Report API",
     "description": "Profile 驱动的报告生成引擎的 HTTP 薄壳",
-    "version": "1.6.230"
+    "version": "1.6.231"
   },
   "paths": {
     "/api/batch-reports/{name}": {
