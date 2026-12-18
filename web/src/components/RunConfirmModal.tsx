@@ -170,6 +170,10 @@ export default function RunConfirmModal({
             </dd>
             <dt>预估耗时</dt>
             <dd>{timingLabel(stats)}</dd>
+            {!story && <><dt>本次计算</dt>
+              <dd>{changed.length && !useSaved ? "保存后重新核对可复用的计算"
+                : stats.resumableMetrics ? `已核对 ${stats.resumableMetrics} 个同条件的统计；可复用，模型步骤和渲染仍会运行。若开始前条件变化则重算。`
+                : "没有核对到可复用的计算，将按当前范围重算。"}</dd></>}
           </>}
           {stats && !!stats.llmMetrics.length && <><dt>模型调用</dt>
             <dd>涉及 {stats.llmMetrics.length} 个指标{stats.llmModel ? ` · ${stats.llmModel}` : ""}</dd></>}

@@ -9,7 +9,7 @@ from terminator.analysis.metrics.execution import execute_metrics
 from terminator.analysis.normalize import normalize_aggregations
 from terminator.business_rule_subtable import report_subtables
 from terminator.business_rules import RuleExecutionScope, observed_rules, period_of, report_rankings
-from terminator.config.profile import load_metric_requirements, load_profile, load_report_spec, read_profile
+from terminator.config.profile import ProfileError, load_metric_requirements, load_profile, load_report_spec, read_profile
 from terminator.config.schema import ReportData
 from terminator.config.settings import Settings, get_settings
 from terminator.data.es_client import create_es_client
@@ -77,6 +77,7 @@ class TerminatorAgent:
         profile_path: str | None = None,
         *,
         skip_llm: bool = False,
+        checkpoint_for_render: bool = False,
         on_progress: ProgressCallback | None = None,
     ) -> ReportData:
         emit(on_progress, "profile", 0, 0, "加载方案")
@@ -103,13 +104,29 @@ class TerminatorAgent:
         source=bound.profile if bound else profile["_dir"]
         frozen_rules=bound.rules if bound else observed_rules(source)
         self.last_rule_scope=RuleExecutionScope(source,bound.month if bound else period_of(data_config,start_date,end_date),tuple(frozen_rules))
+        store = None
+        key = None
+        loaded = None
+        pins = dict(snapshot=self.snapshot, aux_snapshot=self.aux_snapshot, pinned=self.aux_pinned)
+
+        def verify_checkpoint():
+            # read_profile bypasses the parse cache; a concurrent formal edit
+            # may not be combined with results from the old operation.
+            try:
+                return read_profile(str(profile["_dir"])) == profile and store.key(**pins) == key
+            except (OSError, ValueError, TypeError, ProfileError):
+                return False
+
         if not skip_llm and not start_date and not end_date:
             from terminator.analysis.result_store import ResultStore
 
             store = ResultStore(profile["_dir"], profile, required, self.settings)
-            if store.path.is_file():
-                key = store.key(snapshot=self.snapshot, aux_snapshot=self.aux_snapshot, pinned=self.aux_pinned)
-                context["_verified_preview"] = store.load_for_analysis(key)
+            if checkpoint_for_render or store.path.is_file():
+                key = store.key(**pins)
+                loaded = store.load_for_analysis(key, allow_checkpoint=checkpoint_for_render)
+                if checkpoint_for_render and key and not verify_checkpoint():
+                    key = loaded = None
+                context["_verified_preview"] = loaded
         results = execute_metrics(
             context["es"],
             required.ids,
@@ -119,6 +136,11 @@ class TerminatorAgent:
             on_progress=on_progress,
             model_name=self.settings.llm_model,
         )
+        if checkpoint_for_render and store is not None and key:
+            if verify_checkpoint():
+                store.save_checkpoint(key, results)
+            elif loaded:
+                raise ValueError("生成期间数据或统计口径已变化，未复用旧结果生成报告，请重新核对运行")
         results = report_rankings(source, context, metrics_config, results, frozen_rules,
                                   confirmed_month=bound.month if bound else None)
         results = report_subtables(source, profile, context, metrics_config, results, frozen_rules, self.last_rule_scope.month)
@@ -130,7 +152,7 @@ class TerminatorAgent:
         start_date: str | None = None,
         end_date: str | None = None,
         profile_path: str | None = None,
-        *, on_progress: ProgressCallback | None = None,
+        *, on_progress: ProgressCallback | None = None, checkpoint_for_render: bool = False,
     ) -> dict[str, Path]:
         from terminator.narrative.builder import generate_narratives
         from terminator.render.html_report import render_all_html
@@ -141,7 +163,8 @@ class TerminatorAgent:
 
         engine = engine_of(load_profile(profile_path)["data"])
         log_section(logger, f"Step 1: 数据分析 ({engine} → ReportData)")
-        report_data = self.analyze(start_date, end_date, profile_path, on_progress=on_progress)
+        report_data = self.analyze(start_date, end_date, profile_path, on_progress=on_progress,
+                                   checkpoint_for_render=checkpoint_for_render)
 
         emit(on_progress, "narrative")
         log_section(logger, "Step 2: 叙事生成 (LLM)")

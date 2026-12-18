@@ -4910,6 +4910,7 @@ export interface components {
                 number
             ] | null;
             /** Timingsamples */
+            resumableMetrics?: number;
             timingSamples?: number;
             /** Requiredfields */
             requiredFields: string[];
