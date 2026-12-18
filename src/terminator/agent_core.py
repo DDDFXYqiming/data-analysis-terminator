@@ -9,7 +9,10 @@ from terminator.analysis.metrics.execution import execute_metrics
 from terminator.analysis.normalize import normalize_aggregations
 from terminator.business_rule_subtable import report_subtables
 from terminator.business_rules import RuleExecutionScope, observed_rules, period_of, report_rankings
-from terminator.config.profile import ProfileError, load_metric_requirements, load_profile, load_report_spec, read_profile
+from terminator.config.profile import (
+    ProfileError, load_metric_requirements, load_profile, load_report_spec,
+    metric_requirements_from_profile, read_profile, report_spec_from_profile,
+)
 from terminator.config.schema import ReportData
 from terminator.config.settings import Settings, get_settings
 from terminator.data.es_client import create_es_client
@@ -81,7 +84,9 @@ class TerminatorAgent:
         on_progress: ProgressCallback | None = None,
     ) -> ReportData:
         emit(on_progress, "profile", 0, 0, "加载方案")
-        profile = load_profile(profile_path)
+        # Canvas refresh must calculate the actual current profile, even after a
+        # file edit outside the API; formal generation retains its own lifecycle.
+        profile = read_profile(profile_path) if skip_llm else load_profile(profile_path)
         metrics_config = profile["metrics"].get("metrics", [])
         for warning in param_warnings(metrics_config):
             logger.warning(warning)
@@ -98,7 +103,8 @@ class TerminatorAgent:
         if self.aux_pinned:
             context["aux_snapshot"] = self.aux_snapshot
 
-        required = load_metric_requirements(profile_path)
+        required = (metric_requirements_from_profile(profile, report_spec_from_profile(profile))
+                    if skip_llm else load_metric_requirements(profile_path))
         emit(on_progress, "profile", 1, 1, f"方案就绪：{len(required.ids)} 个指标")
         bound=self.confirmed_rule_scope
         source=bound.profile if bound else profile["_dir"]

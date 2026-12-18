@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import dataclass
 from pathlib import Path
 from threading import Lock
 
 from terminator import __version__
+from terminator.analysis.cache_contract import receipt_scope
 from terminator.business_rules import rule_revision
 from terminator.data.revisions import atomic_write, digest, revision, storage
 from terminator.data.source import local
@@ -14,6 +16,13 @@ from terminator.logger import get_logger
 _MAX_BYTES = 64 * 1024**2
 _WRITE_LOCK = Lock()
 _FORMAL = "completed-deterministic-v1"
+_CANVAS = "verified-canvas-v2"
+
+
+@dataclass(frozen=True)
+class ResultKey:
+    legacy: str
+    canvas: str | None
 
 
 def deterministic_results(metrics, required, results):
@@ -80,11 +89,18 @@ class ResultStore:
             rules = rule_revision(self.target)
             if not isinstance(rules, str):
                 return None
-            return digest([
-                __version__, str(self.target.resolve()), self.data, self.metrics, self.required.ids, rules,
+            inputs = [
+                str(self.target.resolve()), self.data, self.metrics, self.required.ids, rules,
                 self.settings.model_dump(mode="json"), version, auxiliary,
                 list(_dependencies([self.data, self.metrics])),
-            ])
+            ]
+            legacy = digest([__version__, *inputs])
+            producer = receipt_scope(self.metrics.get("metrics", []), self.required.ids)
+            if producer is None:
+                return ResultKey(legacy, None)
+            implementation, aggregate_only = producer
+            canvas = digest([_CANVAS, implementation, None if aggregate_only else __version__, *inputs])
+            return ResultKey(legacy, canvas)
         except Exception:
             get_logger().info("无法核对取数依据，跳过结果复用")
             return None
@@ -96,7 +112,15 @@ class ResultStore:
             if self.path.resolve() != self.path:
                 return None
             with self.path.open("rb") as stream:
-                if stream.readline(66) != key.encode() + b"\n":
+                header = stream.readline(131)
+                if header.endswith(b"\n"):
+                    proof = header[:-1].split(b" ")
+                else:
+                    return None
+                legacy = proof == [key.legacy.encode()]
+                canvas = (len(proof) == 2 and len(proof[0]) == 64 and key.canvas
+                          and proof[1] == key.canvas.encode())
+                if not (legacy or canvas):
                     return None
                 checksum = stream.readline(66)
                 content = stream.read(_MAX_BYTES + 1)
@@ -106,7 +130,7 @@ class ResultStore:
             if (isinstance(results, dict) and all(isinstance(v, dict) for v in results.values())
                     and set(self.required.ids).issubset(results)):
                 return results
-            if (allow_checkpoint and isinstance(results, list) and len(results) == 2
+            if (legacy and allow_checkpoint and isinstance(results, list) and len(results) == 2
                     and results[0] == _FORMAL and isinstance(results[1], dict)):
                 return deterministic_results(self.metrics.get("metrics", []), self.required.ids, results[1])
         except (OSError, TypeError, ValueError, KeyError, RecursionError):
@@ -135,7 +159,7 @@ class ResultStore:
             return 0
 
     def save(self, key, results):
-        if results and set(self.required.ids).issubset(results):
+        if key and key.canvas and results and set(self.required.ids).issubset(results):
             self._write(key, results, formal=False)
 
     def save_checkpoint(self, key, results):
@@ -162,7 +186,8 @@ class ResultStore:
                 if formal and self.load(key) is not None:
                     return
                 checksum = hashlib.sha256(content).hexdigest().encode()
-                atomic_write(self.path, key.encode(), b"\n", checksum, b"\n", content)
+                first_line = key.legacy if formal else f"{key.legacy} {key.canvas}"
+                atomic_write(self.path, first_line.encode(), b"\n", checksum, b"\n", content)
             if formal:
                 get_logger().info("Checkpointed %d completed deterministic report metrics", len(results[1]))
             else:

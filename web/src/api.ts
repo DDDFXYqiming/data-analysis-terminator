@@ -131,7 +131,7 @@ export function fetchPreviewProgress(profile: string, previewKey: string, signal
 const openingPreviews = new Map<string, Promise<ReportPreview>>();
 export function fetchOpeningPreview(profile: string, mock: boolean): Promise<ReportPreview> {
   return shareRead(openingPreviews, JSON.stringify([profile, mock]), () =>
-    fetchPreview(profile, false, !mock, mock));
+    fetchPreview(profile, false, !mock, mock, !mock));
 }
 
 const editorContexts = new Map<string, Promise<Schemas["ProfileEditorContext"]>>();
