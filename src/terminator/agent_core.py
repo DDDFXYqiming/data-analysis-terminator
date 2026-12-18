@@ -99,6 +99,10 @@ class TerminatorAgent:
             context["es_index"] = data_config.get("es_index") or self.settings.es_index
         context["profile_path"] = str(profile["_dir"])
         context["es"] = None if local(data_config) else self.es
+        if data_config.get("connected_read_only") is True:
+            from terminator.api.profile_sources import verify_saved_source
+
+            verify_saved_source(data_config, context["es"])
         if self.snapshot is not None:
             context["snapshot"] = self.snapshot
         if self.aux_pinned:

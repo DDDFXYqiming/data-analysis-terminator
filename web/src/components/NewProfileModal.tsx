@@ -26,6 +26,7 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
   const [values, setValues] = useState({ name: "", title: "" });
   const identity = useProfileIdentity(values, profiles);
   const [mode, setMode] = useState<"blank" | "inspect" | "connect" | "copy">("inspect");
+  const [blankEngine, setBlankEngine] = useState<"duckdb" | "legacy">("duckdb");
   const [engine, setEngine] = useState<"duckdb" | "elasticsearch" | "legacy">("duckdb");
   const [analysis, setAnalysis] = useState<AnalysisDraft>({});
   const inspectFile = useRef<File | undefined>(undefined);
@@ -167,7 +168,7 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
         identity.title,
         mode === "inspect" || mode === "connect" ? picked : undefined,
         portable ? analysis.group || undefined : mode === "inspect" ? group : undefined,
-        mode === "connect" ? "elasticsearch" : mode === "blank" ? "duckdb" : mode === "inspect" && engine !== "legacy" ? engine : undefined,
+        mode === "connect" ? "elasticsearch" : mode === "blank" ? blankEngine === "duckdb" ? "duckdb" : undefined : mode === "inspect" && engine !== "legacy" ? engine : undefined,
         portable ? analysisParams(analysis) : undefined,
         mode === "connect" ? checkedIndex : undefined,
       );
@@ -203,7 +204,7 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
           {([
             ["inspect", FileExcelOutlined, "从表格创建", "Excel 或 CSV，默认本地分析"],
             ["connect", DatabaseOutlined, "连接现有索引", "使用部署已授权的 Elasticsearch"],
-            ["blank", FileAddOutlined, "空白创建", "先编排章节，稍后准备数据"],
+            ["blank", FileAddOutlined, "空白草稿", "先编排章节，稍后导入数据"],
             ["copy", CopyOutlined, "复制方案", "沿用来源的字段与结构"],
           ] as const).map(([value, Icon, label, hint]) => (
             <label key={value} className={"new-profile-mode" + (mode === value ? " on" : "")}>
@@ -246,9 +247,18 @@ export default function NewProfileModal({ profiles, onClose, onCreated }: {
           </>
         )}
         {mode === "blank" && (
-          <p className="add-hint">
-            先编排章节、保存草稿。未连接任何数据；准备好后可在「数据结构」加字段，再导入本机 Excel 或 CSV。
-          </p>
+          <>
+            <p className="add-hint">{blankEngine === "duckdb"
+              ? "默认是空白本地草稿。先编排章节，之后可以添加字段、导入 Excel 或 CSV；不是以后任选引擎。"
+              : "传统 Elasticsearch 草稿保留原专用索引配置。之后按原流程填写字段和导入，不会自动切换到本地。"}</p>
+            <details>
+              <summary>高级选项：传统 Elasticsearch 空白草稿</summary>
+              <label><input type="radio" name="blank-engine" checked={blankEngine === "duckdb"} disabled={creating}
+                onChange={() => setBlankEngine("duckdb")} />空白本地草稿（默认）</label>
+              <label><input type="radio" name="blank-engine" checked={blankEngine === "legacy"} disabled={creating}
+                onChange={() => setBlankEngine("legacy")} />传统 Elasticsearch 草稿</label>
+            </details>
+          </>
         )}
         {(mode === "inspect" || mode === "connect") && (
           <div className="inspect-block">

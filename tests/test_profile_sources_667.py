@@ -125,3 +125,18 @@ def test_blank_profile_is_not_bound_to_deployment_es_default(api, monkeypatch):
     assert part["engine"] == "duckdb" and part["required_fields"] == []
     assert part.get("dataset_id") and not part.get("es_index")
     assert log == []
+
+
+def test_saved_connection_requires_live_grant_and_concrete_target(api, monkeypatch):
+    c,_ = api
+    _fake_es(monkeypatch)
+    data={"name":"revocable_es", "title":"可撤回索引", "engine":"elasticsearch",
+          "existing_index":"permitted-source", "fields":[{"name":"id", "type":"keyword"}]}
+    assert c.post("/api/profiles", json=data).status_code == 200
+    for configured,actual in ((None,None),("permitted-source","not-permitted")):
+        log = _fake_es(monkeypatch, configured=configured, actual=actual)
+        assert c.get("/api/reports/preview?profile=revocable_es&structure=true").status_code == 403
+        assert c.post("/api/profiles", json={"name":"copy_revoked","from":"revocable_es"}).status_code == 403
+        assert c.post("/api/reports/run", json={"profile":"revocable_es"}).status_code == 403
+        if configured is None:
+            assert log == []

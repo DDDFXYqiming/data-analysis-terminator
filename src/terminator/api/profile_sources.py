@@ -101,3 +101,34 @@ def inspect_existing_index(index: str) -> ExistingIndex:
 @router.post("/existing-index/check")
 def check_existing_index(body: ExistingIndexRequest) -> ExistingIndex:
     return inspect_existing_index(body.index)
+
+
+def verify_saved_source(data: dict, es=None) -> None:
+    """An opt-in source must remain granted and a literal concrete index."""
+    if data.get("connected_read_only") is not True:
+        return
+    settings = get_settings()
+    index = data.get("es_index")
+    if data.get("engine") != "elasticsearch" or not isinstance(index, str):
+        raise HTTPException(403, "此方案已没有可核实的连接来源")
+    target = bound_index(index, settings.es_profile_bind_index or "")
+
+    def verify(client):
+        mapping = client.options(request_timeout=3, max_retries=0).indices.get_mapping(
+            index=target, expand_wildcards="none",
+        )
+        if set(mapping) != {target}:
+            raise HTTPException(403, "已连接来源不再是授权的具体索引，未读取数据")
+
+    try:
+        if es is None:
+            with create_es_client(settings) as client:
+                verify(client)
+        else:
+            verify(es)
+    except ApiError as exc:
+        if exc.status_code in (401, 403, 404):
+            raise HTTPException(403, "已连接索引不可读或授权已撤回") from None
+        raise HTTPException(503, "暂时无法核对已连接索引") from None
+    except TransportError:
+        raise HTTPException(503, "暂时无法核对已连接索引") from None

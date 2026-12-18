@@ -1190,6 +1190,9 @@ def create_app() -> FastAPI:
                 raise HTTPException(400, "来源 Profile 不能使用目录链接")
             if not src.is_dir():
                 raise HTTPException(404, f"来源 profile 不存在: {source}")
+            from terminator.api.profile_sources import verify_saved_source
+
+            verify_saved_source(read_profile(str(src))["data"])
 
         if source and {"metrics", "chapters", "sections", "fields", "engine", "analysis", "existing_index"} & req.model_fields_set:
             raise HTTPException(400, "复制方案时不能同时提交新设计")
@@ -2327,6 +2330,10 @@ def create_app() -> FastAPI:
             # configuration look current. This request never clears other profiles.
             config_stamp = _profile_config_snapshot(str(target))
             cfg = read_profile(str(target))
+            from terminator.api.profile_sources import verify_saved_source
+
+            if not mock:
+                verify_saved_source(cfg["data"])
             spec = report_spec_from_profile(cfg)
             requirements = metric_requirements_from_profile(cfg, spec)
             strict = requires_real(cfg)
@@ -2583,6 +2590,9 @@ def create_app() -> FastAPI:
 
         job_id = operation[:12] if operation else uuid.uuid4().hex[:12]
         source = read_profile(str(target))["data"]
+        from terminator.api.profile_sources import verify_saved_source
+
+        verify_saved_source(source)
         if local(source) and not dataset.versions(target, source):
             raise HTTPException(400, "请先导入本地数据，再生成正式报告")
         from terminator.business_rules import RuleExecutionScope, observed_rules, period_of, rule_state_revision
@@ -2760,6 +2770,9 @@ def create_app() -> FastAPI:
 
             try:
                 with create_es_client() as es:
+                    from terminator.api.profile_sources import verify_saved_source
+
+                    verify_saved_source(data_cfg, es)
                     index_exists = bool(es.options(request_timeout=0.6, max_retries=0).indices.exists(index=index_name))
                     if index_exists and includeStats and requires_real(cfg):
                         from terminator.analysis.portable.elasticsearch import ElasticAnalysis
@@ -2784,6 +2797,8 @@ def create_app() -> FastAPI:
                             period = estimate_period(cfg, str(target), es)
                         except Exception as exc:
                             logger.warning("报告期暂不可用 profile=%s (%s)", name, type(exc).__name__)
+            except HTTPException:
+                raise
             except Exception:
                 index_exists = None
 
