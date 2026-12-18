@@ -66,6 +66,37 @@ def test_summary_uses_current_period_selected_nested_fields_and_display_policy(m
     assert "前 N 个主题合计占比为49.30%" in out["text"] and "72.27" not in str(out["payload"])
 
 
+def test_summary_does_not_rewrite_the_same_percentage_in_another_scope(monkeypatch):
+    answer = "本期主题覆盖率为49.3%。"
+    monkeypatch.setattr(Summary, "_llm", lambda *_: answer)
+    overall = coverage()
+    branch = {"covered_count": 3000, "label_coverage": {"sample_size": 10000, "matched_count": 4930, "matched_pct": 49.30}}
+    params = {"prompt": "使用已选字段", "narrative_digits": 2, "min_numbers": 1,
+              "pick": {"总体": ["top_coverage", "label_coverage.matched_pct"],
+                       "区域": ["label_coverage.matched_pct"]}}
+    definition = MetricDefinition(id="qa", module="chapter_summary", inputs={"总体":"whole", "区域":"branch"}, params=params)
+    got = Summary().normalize(definition, {}, {"metric_inputs": {"总体": overall, "区域": branch}})
+    assert got["text"] == "本期主题覆盖率为49.30%。"
+    assert "真实标签命中数量" not in str(got["payload"])
+    assert "72.27%" in str(got["payload"]) and "49.30%" in str(got["payload"])
+    single = MetricDefinition(id="qa", module="chapter_summary", inputs={"总体":"whole"}, params=params)
+    answer = "华北分组中，本期主题覆盖率为49.3%。本期标签命中率为49.3%（子样本）。"
+    got = Summary().normalize(single, {}, {"metric_inputs": {"总体": overall}})
+    assert got["text"] == "华北分组中，本期主题覆盖率为49.30%。本期标签命中率为49.30%（子样本）。"
+    answer = "本期总体主题覆盖率为49.3%。"
+    got = Summary().normalize(single, {}, {"metric_inputs": {"总体": overall}})
+    assert got["text"] == "本期总体主题覆盖率为72.27%。"
+    for example in (
+        "2026年9月主题覆盖率为49.30%，11月主题覆盖率为72.27%",
+        "主题覆盖率为49.30%（9月）",
+        "分省主题覆盖率为49.30%",
+        "本期主题覆盖率为49.30%（9月）",
+    ):
+        answer = example
+        assert Summary().normalize(single, {}, {"metric_inputs": {"总体": overall}})["text"] == example
+
+
+
 def test_save_uses_a_validated_field_map_without_rewriting_old_parameters():
     chosen={"覆盖":["label_coverage.matched_count","label_coverage.matched_pct"]}
     result=chapter_summary_params({"prompt":"使用真实数据","narrative_digits":2,"pick":json.dumps(chosen)},

@@ -471,9 +471,11 @@ def _display_narrative(text: str, digits: int | None, coverage: tuple[float | No
         def guard(match):
             # Only correct an explicit, mistakenly named TOP N percentage, not a
             # historical comparison, a denominator selection, or arbitrary LLM prose.
-            prefix = re.split(r"[。；，、\n]", match.string[:match.start()])[-1][-30:]
+            prefix = re.split(r"[。；;!?！？\n]", match.string[:match.start()])[-1]
+            tail = match.string[match.end():].lstrip()
             current = float(match[2])
-            if (not re.search(r"前\s*[0-9一二三四五六七八九十]+|top|历史|上期|上月|环比|同期", prefix, re.I)
+            if (re.fullmatch(r"\s*(?:[-•]\s*)?(?:本期|当期|本次)(?:整体|总体|全量)?(?:的)?\s*", prefix)
+                    and (not tail or tail[0] in "。；;!?！？、，,")
                     and abs(current - top) <= 0.02
                     and (actual is None or abs(actual - top) > 0.03 and abs(current - actual) > 0.02)):
                 if actual is None:
@@ -526,12 +528,16 @@ class Module:
         pick = definition.map_param("pick")
         payload: dict[str, Any] = {}
         coverage_facts = {}
+        coverage_sources = 0
         guard_facts: set[tuple[float | None, float]] = set()
         for name in definition.inputs:
             value = inputs.get(name)
             if value is None:
                 continue
-            keys = pick.get(name) or []
+            raw_keys = pick.get(name)
+            keys = raw_keys if isinstance(raw_keys, list) else []
+            if isinstance(value, dict) and isinstance(value.get("label_coverage"), dict):
+                coverage_sources += 1
             coverage = _coverage_fact(value)
             if coverage is not None:
                 hits, actual, top = coverage
@@ -593,7 +599,8 @@ class Module:
             return result
         if as_bool(definition.params.get("verify_terms")):
             text = self._verified(text, context, definition)
-        result["text"] = _display_narrative(text, digits, next(iter(guard_facts)) if len(guard_facts) == 1 else None)
+        guard = next(iter(guard_facts)) if coverage_sources == 1 and len(guard_facts) == 1 else None
+        result["text"] = _display_narrative(text, digits, guard)
         return result
 
     def _verified(self, text: str, context: dict[str, Any], definition: MetricDefinition) -> str:
