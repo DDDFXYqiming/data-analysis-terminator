@@ -1590,10 +1590,11 @@ def create_app() -> FastAPI:
 
     def import_archive_data(
         target: Path, shown: str, archive: Archive, recreate: bool, mapping: dict[str, str] | None,
-        *, revision: str | None = None, append_by_content: bool = False, merge_fields=None, preview=False, expected_plan=None,
+        *, revision: str | None = None, append_by_content: bool = False, merge_fields=None, preview=False, expected_plan=None, append_checkpoint=None,
     ) -> dict[str, Any]:
         from terminator.agent_core import TerminatorAgent
         from terminator.data.es_import_merge import MergeWriteError, StaleMergePlan
+        from terminator.data.importer import AppendWriteError
         from terminator.api.modules import es_reachable
         from terminator.config.settings import get_settings
 
@@ -1615,6 +1616,8 @@ def create_app() -> FastAPI:
                              if archive.pending_rows else {})
                 if history and not recreate and merge_fields is None:
                     overrides["_import_history"] = history
+                if append_checkpoint is not None:
+                    overrides["_append_checkpoint"] = append_checkpoint
                 if revision and _operation_version(target) != revision:
                     raise HTTPException(409, "方案或运行配置已变化，请重新选择 ZIP")
                 if preview and not archive.pending_rows:
@@ -1638,8 +1641,9 @@ def create_app() -> FastAPI:
                     clear_profile_caches()
                     if history and not recreate and merge_fields is None:
                         history.publish(target, data, mapping, archive, result)
-            except MergeWriteError as exc:
-                preview_cache.mark_es_import(cfg["data"].get("es_index") or get_settings().es_index)
+            except (MergeWriteError, AppendWriteError) as exc:
+                if exc.receipt["partialWrite"]:
+                    preview_cache.mark_es_import(exc.receipt.get("index") or cfg["data"].get("es_index") or get_settings().es_index)
                 clear_profile_caches()
                 raise HTTPException(409, exc.receipt if revision else str(exc)) from None
             except StaleMergePlan as exc:
@@ -1678,8 +1682,9 @@ def create_app() -> FastAPI:
         return import_upload(name, file, recreate, mapping, append_by_content=append_by_content)
 
     def import_upload(name: str, file: UploadFile, recreate: bool, mapping: str | None,
-                      revision: str | None = None, *, append_by_content: bool = False, merge_fields=None, preview=False, expected_plan=None) -> dict[str, Any]:
+                      revision: str | None = None, *, append_by_content: bool = False, merge_fields=None, preview=False, expected_plan=None, append_checkpoint=None) -> dict[str, Any]:
         from terminator.data.es_import_merge import MergeWriteError, StaleMergePlan
+        from terminator.data.importer import AppendWriteError
         from terminator.config.settings import get_settings
         target = PROFILES_DIR / name
         if not target.is_dir():
@@ -1707,7 +1712,7 @@ def create_app() -> FastAPI:
                 raise HTTPException(400, str(exc)) from exc
             return import_archive_data(target, shown, archive, recreate, resolved, revision=revision,
                                        append_by_content=append_by_content, merge_fields=merge_fields, preview=preview,
-                                       expected_plan=expected_plan)
+                                       expected_plan=expected_plan, append_checkpoint=append_checkpoint)
 
         is_local = local(cfg["data"])
         expected = source_info(target, cfg["data"])["version"] if is_local else None
@@ -1739,6 +1744,8 @@ def create_app() -> FastAPI:
         else:
             applied_mapping = None
 
+        if append_checkpoint is not None:
+            overrides["_append_checkpoint"] = append_checkpoint
         suffix = ".csv" if lowered.endswith(".csv") else ".xlsx"
         try:
             from terminator.agent_core import TerminatorAgent
@@ -1763,8 +1770,9 @@ def create_app() -> FastAPI:
             if not is_local and result.get("success"):
                 preview_cache.mark_es_import(result["index"])
             clear_profile_caches()
-        except MergeWriteError as exc:
-            preview_cache.mark_es_import(cfg["data"].get("es_index") or get_settings().es_index)
+        except (MergeWriteError, AppendWriteError) as exc:
+            if exc.receipt["partialWrite"]:
+                preview_cache.mark_es_import(exc.receipt.get("index") or cfg["data"].get("es_index") or get_settings().es_index)
             clear_profile_caches()
             raise HTTPException(409, exc.receipt if revision else str(exc)) from None
         except StaleMergePlan as exc:
@@ -3309,6 +3317,7 @@ def create_app() -> FastAPI:
         if isinstance(spec, operations.Generate):
             return schedule_report(ReportRunRequest(profile=spec.profile), op, spec.revision)
         if isinstance(spec, operations.ImportRows):
+            checkpoint = (lambda result: receipts.checkpoint_import(op, result)) if spec.appendByContent else None
             if spec.archiveToken:
                 try:
                     archive = receipts.archives.get(spec.archiveToken, spec.archive_binding, take=True)
@@ -3317,11 +3326,11 @@ def create_app() -> FastAPI:
                 stats = import_archive_data(PROFILES_DIR / spec.profile, spec.filename, archive,
                                             spec.recreate, spec.mapping, revision=spec.revision,
                                             append_by_content=spec.appendByContent, merge_fields=spec.mergeFields,
-                                            expected_plan=expected_plan)
+                                            expected_plan=expected_plan, append_checkpoint=checkpoint)
             elif file is not None:
                 stats = import_upload(spec.profile, file, spec.recreate, json.dumps(spec.mapping), spec.revision,
                                       append_by_content=spec.appendByContent, merge_fields=spec.mergeFields,
-                                      expected_plan=expected_plan)
+                                      expected_plan=expected_plan, append_checkpoint=checkpoint)
             else:
                 raise HTTPException(400, "缺少待导入的文件")
             return {k: stats[k] for k in ("total", "success", "failed", "recreated", "index",

@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from elasticsearch import Elasticsearch
-from elasticsearch.helpers import bulk
+from elasticsearch.helpers import bulk, streaming_bulk
 
 from terminator.data.bulk_pipeline import encoded_rows, parallel_bulk, record_bytes
 from terminator.data.adapters import get_data_adapter
@@ -24,6 +24,27 @@ from terminator.logger import get_logger
 logger = get_logger()
 
 DEFAULT_CHUNK_SIZE = 500
+
+
+def _append_counts(index, total, success, failed):
+    return {"appendCheck": True, "index": index, "total": total, "success": success, "failed": failed,
+            "unconfirmed": max(0, total - success - failed)}
+
+
+class AppendWriteError(ValueError):
+    """An explicit content append could not be fully confirmed."""
+
+    def __init__(self, index, total, success, failed, *, uncertain=False):
+        stats = _append_counts(index, total, success, failed)
+        partial = uncertain or success > 0 or stats["unconfirmed"] > 0
+        if partial:
+            message = (f"索引 {index} 的整行追加未完整确认：已确认写入 {success} 条、明确拒写 {failed} 条、"
+                       f"未获确认 {stats['unconfirmed']} 条（也可能尚未提交）。"
+                       "请先核对索引，勿重复提交。")
+        else:
+            message = f"索引 {index} 整行追加失败：{failed} 条全部被拒写，本批未写入任何记录。请核对字段或索引配置。"
+        super().__init__(message)
+        self.receipt = {**stats, "partialWrite": partial, "message": message}
 
 _FIELD_TYPE_MAP: dict[str, str] = {
     "empty": "keyword",
@@ -136,8 +157,18 @@ def import_excel_to_es(
                     history = config.get("_import_history")
                     if isinstance(history, ImportHistory) and history.begin(es, index):
                         options["history"] = history
+                checkpoint = config.get("_append_checkpoint")
+                if callable(checkpoint):
+                    options.update(append_checkpoint=checkpoint, append_total=total)
                 success, failed = _bulk_import_chunk(es, index, records, chunk_size, identity, **options)
-                es.indices.refresh(index=index)
+                try:
+                    refreshed = es.indices.refresh(index=index)
+                    if callable(checkpoint) and refreshed["_shards"]["failed"]:
+                        raise ValueError("索引刷新未全部完成")
+                except Exception:
+                    if callable(checkpoint):
+                        raise AppendWriteError(index, total, success, failed, uncertain=True) from None
+                    raise
 
     issues = report.summary() if report.has_issues else None
     if issues:
@@ -295,6 +326,7 @@ def _bulk_import_chunk(
     identity: list[str] | None = None,
     *, batch: dict[str, int] | None = None, parallel: bool = False, history: ImportHistory | None = None,
     derived: DerivedFields | None = None,
+    append_checkpoint=None, append_total=None,
 ) -> tuple[int, int]:
     parallel = parallel and not identity
     total_success = 0
@@ -328,29 +360,54 @@ def _bulk_import_chunk(
                 "_source": source,
             }
 
+    # Only the explicitly confirmed content-append flow uses this durable
+    # receipt. Save the initial state before passing any actions to ES.
+    tracked = append_checkpoint is not None
+    if tracked:
+        append_checkpoint(_append_counts(index, append_total, 0, 0))
+    last_saved = 0
     try:
-        if parallel:
+        writer = es.options(max_retries=0, retry_on_timeout=False) if tracked else es
+        if parallel or tracked:
+            if parallel:
+                replies = parallel_bulk(
+                    writer, gen_actions(), chunk_size=chunk_size, thread_count=4 if derived else 2, queue_size=4 if derived else 2,
+                    max_chunk_bytes=4 * 1024**2,
+                )
+            else:
+                replies = streaming_bulk(writer, gen_actions(), chunk_size=chunk_size,
+                                         raise_on_error=False, max_retries=0)
             errors = []
-            for ok, item in parallel_bulk(
-                es, gen_actions(), chunk_size=chunk_size, thread_count=4 if derived else 2, queue_size=4 if derived else 2,
-                max_chunk_bytes=4 * 1024**2,
-            ):
+            for ok, item in replies:
                 if ok:
                     total_success += 1
                 else:
                     total_failed += 1
                     if len(errors) < 5:
                         errors.append(item)
+                observed = total_success + total_failed
+                if tracked and observed - last_saved >= min(chunk_size, 500):
+                    append_checkpoint(_append_counts(index, append_total, total_success, total_failed))
+                    last_saved = observed
         else:
             total_success, errors = bulk(es, gen_actions(), chunk_size=chunk_size, raise_on_error=False)
             total_failed = len(errors) if isinstance(errors, list) else 0
-        if total_failed:
-            for err in errors[:5]:
-                item = err.get("index", {})
-                logger.warning("写入被拒，状态 %s，类型 %s", item.get("status"), item.get("error", {}).get("type"))
-    except Exception as e:
-        logger.error(f"Bulk import failed: {e}")
+        for err in errors[:5] if total_failed else ():
+            item = err.get("index", {})
+            error = item.get("error")
+            logger.warning("写入被拒，状态 %s，类型 %s", item.get("status"),
+                           error.get("type") if isinstance(error, dict) else None)
+        if tracked:
+            append_checkpoint(_append_counts(index, append_total, total_success, total_failed))
+    except Exception as exc:
+        if tracked:
+            logger.warning("追加批次回执不完整 type=%s accepted=%d rejected=%d",
+                           type(exc).__name__, total_success, total_failed)
+            raise AppendWriteError(index, append_total, total_success, total_failed, uncertain=True) from None
+        logger.error(f"Bulk import failed: {exc}")
         raise
+    if tracked and (total_failed or total_success != append_total):
+        raise AppendWriteError(index, append_total, total_success, total_failed)
 
     logger.info(f"Import complete: {total_success} success, {total_failed} failed")
     return total_success, total_failed

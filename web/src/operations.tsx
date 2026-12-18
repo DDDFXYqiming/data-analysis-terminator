@@ -46,20 +46,25 @@ function remembered(profile: string) {
 }
 
 function describe(r: Receipt) {
+  const progress = r.kind === "import" && r.result?.appendCheck
+    ? `索引 ${r.result.index} 的整行追加：已确认写入 ${r.result.success} 条、明确拒写 ${r.result.failed} 条、未获确认 ${r.result.unconfirmed} 条`
+    : "";
   switch (r.status) {
     case "done":
       if (r.kind === "import") return `导入成功 ${r.result?.success} 条，失败 ${r.result?.failed} 条`;
       if (r.kind === "generate") return `生成完成，共 ${r.result?.outputs} 个文件${r.result?.mock ? "（模拟数据）" : ""}`;
       return label[r.kind] + "已完成，请重新读取后再编辑";
-    case "running": return label[r.kind] + "进行中，请勿重复提交";
+    case "running": return progress ? progress + "。还在执行，请勿重复提交。" : label[r.kind] + "进行中，请勿重复提交";
     case "review": return "尚未收到执行结果，正在核对原请求";
     case "changed": return "参数或版本已变化，请重新审阅";
     case "expired": return "确认已过期，请重新审阅";
     case "rejected": return "已拒绝，没有执行";
     case "failed":
-      if (r.kind === "import" && r.result?.partialWrite && typeof r.result.message === "string") return r.result.message;
+      if (r.kind === "import" && (r.result?.partialWrite || progress) && typeof r.result?.message === "string") return r.result.message;
       return label[r.kind] + "失败，请先核对已写入的内容";
-    case "unknown": return "服务已重启，原操作结果未知。请先核对数据或历史报告，勿重复提交。";
+    case "unknown": return progress
+      ? "服务已重启。" + progress + "；未确认的记录也可能尚未提交。请先核对索引，勿重复提交。"
+      : "服务已重启，原操作结果未知。请先核对数据或历史报告，勿重复提交。";
   }
 }
 
@@ -109,6 +114,9 @@ export async function execute({ ticket, request: raw }: Approval, file?: File) {
       if (ticket.kind === "import" && recovered.status === "failed" && recovered.result?.partialWrite) {
         throw new ImportWriteUncertain(describe(recovered));
       }
+      if (recovered.status === "failed" && recovered.result?.appendCheck) {
+        throw new OperationResponseError(describe(recovered));
+      }
       track(ticket.profile);
       if (recovered.status === "changed" && !(error instanceof OperationResponseError)) {
         throw new OperationResponseError(typeof recovered.result?.message === "string"
@@ -124,7 +132,7 @@ export async function execute({ ticket, request: raw }: Approval, file?: File) {
   if (result.id !== ticket.id || result.profile !== ticket.profile || result.kind !== ticket.kind ||
       result.requestId !== ticket.requestId) throw new Error("返回的操作与本次请求不符，请核对历史记录。");
   if (result.status !== "unknown" && result.status !== "running" && result.status !== "review" &&
-      !(result.kind === "import" && result.status === "failed" && result.result?.partialWrite)) track(ticket.profile);
+      !(result.kind === "import" && result.status === "failed" && (result.result?.partialWrite || result.result?.appendCheck))) track(ticket.profile);
   if (result.status !== "done" && !(result.kind === "generate" && result.status === "running")) {
     if (result.kind === "import" && (result.result?.partialWrite || ["running", "unknown"].includes(result.status))) {
       throw new ImportWriteUncertain(describe(result));

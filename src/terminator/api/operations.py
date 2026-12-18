@@ -208,7 +208,7 @@ def impact_of(spec: Spec, target: Path) -> list[str]:
             lines[-1:] = ([
                 "记录标识　" + " + ".join(keys),
                 "按上述标识查找现有工单：唯一匹配时更新所选列，未匹配新增。发现重复无法唯一对应时拒绝，不自动清理。",
-            ] if keys else ["未设置记录标识。本次明确选择按整行追加；改过内容的同一工单可能另增一条，不按工单号覆盖。"])
+            ] if keys else ["未设置记录标识。本次明确选择按整行追加；改过内容的同一工单可能另增一条，不按工单号覆盖。本次不能逐行预估新增，执行后以实际回执为准。"])
             if spec.mergeFields is not None:
                 lines[-1] = ("只新增　已有记录不变。" if not spec.mergeFields else
                              "仅更新　" + "、".join(spec.mergeFields) + "。空值会清空原值。")
@@ -320,6 +320,16 @@ class Operations:
             log.info("operation=%s state=%s", op, status)
         return bool(changed)
 
+    def checkpoint_import(self, op: str, result: dict) -> None:
+        """Keep only aggregate acknowledged counts for interrupted ES appends."""
+        with closing(self.connect()) as db, db:
+            changed = db.execute(
+                "UPDATE actions SET result=? WHERE id=? AND kind='import' AND status='running' AND owner=?",
+                (json.dumps(result), op, OWNER),
+            ).rowcount
+        if not changed:
+            raise RuntimeError("找不到当前追加导入的执行回执")
+
     def checked(self, op: str, proof: str) -> sqlite3.Row:
         row = self.row(op)
         if not hmac.compare_digest(row["proof"], digest(proof)):
@@ -363,8 +373,8 @@ class Operations:
             if isinstance(spec, ImportRows) and isinstance(exc, HTTPException) and isinstance(exc.detail, dict):
                 partial = exc.detail.get("partialWrite")
                 not_written = exc.detail.get("notWritten")
-                if partial is True or not_written is True:
-                    self.change(op, "failed" if partial else "changed", exc.detail, "running")
+                if partial is True or not_written is True or exc.detail.get("appendCheck") is True:
+                    self.change(op, "changed" if not_written else "failed", exc.detail, "running")
                     raise
             self.change(op, "failed", job, "running")
             raise
