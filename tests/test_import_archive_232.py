@@ -92,6 +92,25 @@ def test_real_adapters_preserve_alignment_missing_values_and_text_ids(tmp_path, 
         ]
 
 
+def test_keyed_archive_distinguishes_missing_selected_column_from_explicit_blank(tmp_path):
+    archive = az.read_archive(mixed(), DATA)
+    try:
+        with pytest.raises(ValueError, match="3/数据.XLSX.*缺少合并所选列.*amount.*本批未写入"):
+            archive.write_parts(tmp_path, DATA, None, exact_selected=True)
+        assert not list(tmp_path.iterdir())
+    finally:
+        archive.close()
+
+    headers = ["id", "city", "amount"]
+    archive = az.read_archive(pack(("1.xlsx", excel(headers, ["001", "北市", None]))), DATA)
+    try:
+        options = archive.write_parts(tmp_path, DATA, None, direct=True, exact_selected=True)
+        _, records = get_data_adapter("excel", {**DATA, **options}).load(tmp_path)
+        assert list(records) == [{"id": "001", "city": "北市", "amount": None}]
+    finally:
+        archive.close()
+
+
 def test_unreadable_or_ambiguous_member_does_not_leak_earlier_rows(tmp_path):
     archive = az.read_archive(
         pack(

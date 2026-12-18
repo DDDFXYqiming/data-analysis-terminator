@@ -13,13 +13,16 @@ const label = { generate: "生成报告", import: "导入数据", body: "保存�
 const key = (profile: string) => "dat.operation.v1/" + encodeURIComponent(profile);
 const changed = "dat.operation.changed";
 
+class OperationResponseError extends Error {}
+
 async function request<T>(path: string, body?: string | FormData): Promise<T> {
   const response = await fetch(base + path, body === undefined ? { cache: "no-store" } : {
     method: "POST", body, headers: typeof body === "string" ? { "Content-Type": "application/json" } : {},
   });
   if (!response.ok) {
     const data = await response.json().catch(() => null);
-    throw new Error(typeof data?.detail === "string" ? data.detail : "操作未通过核对，请检查参数和当前方案。");
+    if (typeof data?.detail === "string") throw new OperationResponseError(data.detail);
+    throw new Error("操作未通过核对，请检查参数和当前方案。");
   }
   return response.json();
 }
@@ -88,6 +91,9 @@ export async function execute({ ticket, request: raw }: Approval, file?: File) {
     if (!recovered || recovered.status === "review") throw new Error("连接中断，正在核对原操作，暂勿重复提交。");
     if (recovered.status === "changed" || recovered.status === "failed") {
       track(ticket.profile);
+      if (ticket.kind === "import" && recovered.status === "failed" && !(error instanceof OperationResponseError)) {
+        throw new Error("导入失败且未收到完整回执，部分记录可能已写入。请先核对索引，勿重复提交。");
+      }
       throw error;
     }
     result = recovered;

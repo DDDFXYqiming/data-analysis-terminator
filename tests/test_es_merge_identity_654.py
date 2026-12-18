@@ -68,3 +68,30 @@ def test_real_optimistic_conflict_is_not_reported_as_success(target, monkeypatch
         run(es, index, [dict(row, label="should not overwrite")])
     assert es.count(index=index)["count"] == 1
     assert es.get(index=index, id="legacy")["_source"]["label"] == "concurrent"
+
+
+def test_partial_update_keeps_derived_fields_and_new_rows_follow_original_rules(target):
+    from decimal import Decimal
+
+    from terminator.data.derived_fields import DerivedFields
+
+    es, index = target
+    derived = DerivedFields({"derived_fields": {
+        "label": {"op": "lookup", "source": "status", "values": {"done": "closed"}, "default": "unknown"},
+        "bucket": {"op": "lookup", "source": "label", "values": {"closed": "old"}},
+        "duration": {"op": "elapsed_hours", "source": "start", "end": "end"},
+    }})
+    es.index(index=index, id="legacy", refresh=True, document={
+        "order_num": "O", "year": 2026, "label": "closed", "bucket": "old", "duration": 9,
+    })
+    rows = [
+        {"order_num": "O", "year": 2026, "start": "2026-09-01", "amount": Decimal("1.25")},
+        {"order_num": "NEW", "year": 2026, "start": "2026-09-01"},
+    ]
+    assert merger.merge(es, index, rows, ["order_num", "year"], len(rows), lambda: True,
+                        chunk_size=10, derived=derived) == {"added": 1, "updated": 1, "skipped": 0}
+    updated = es.get(index=index, id="legacy")["_source"]
+    assert updated["label"] == "closed" and updated["bucket"] == "old" and updated["duration"] == 9
+    assert updated["amount"] == 1.25 and updated["start"] == "2026-09-01"
+    added = es.search(index=index, query={"term": {"order_num": "NEW"}})["hits"]["hits"][0]["_source"]
+    assert added["label"] == "unknown" and added["bucket"] is None and added["duration"] is None

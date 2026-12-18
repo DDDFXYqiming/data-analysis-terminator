@@ -14,6 +14,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from elasticsearch.helpers import streaming_bulk
+from elasticsearch.serializer import JSONSerializer
 
 from terminator.data.bulk_pipeline import record_bytes
 from terminator.logger import get_logger
@@ -83,6 +84,7 @@ def _stage(db, records, specs, total, valid_input):
     )""")
     seen = 0
     skipped = 0
+    serial = JSONSerializer()
     with db:
         for seen, row in enumerate(records, 1):
             try:
@@ -90,7 +92,7 @@ def _stage(db, records, specs, total, valid_input):
             except ValueError as exc:
                 raise ValueError(f"第 {seen} 条记录的标识不可用，未写入任何记录：{exc}") from None
             # Canonical field order prevents representation-only repeated input.
-            source = record_bytes(row, default=str)
+            source = record_bytes(row, default=serial.default)
             inserted = db.execute("INSERT OR IGNORE INTO staged(k,term,source) VALUES(?,?,?)",
                                   (key,json.dumps(first,ensure_ascii=False),source)).rowcount
             if not inserted:
@@ -147,7 +149,7 @@ def _search(es, index, db, specs, visit):
             log.warning("未能主动关闭导入核对视图，将等待过期")
 
 
-def merge(es, index, records, keys, total, valid_input, *, chunk_size):
+def merge(es, index, records, keys, total, valid_input, *, chunk_size, derived=None):
     specs = _specifications(es, index, keys)
     with TemporaryDirectory(prefix="dat_es_merge_") as directory, closing(
         sqlite3.connect(Path(directory)/"input.sqlite")
@@ -164,6 +166,15 @@ def merge(es, index, records, keys, total, valid_input, *, chunk_size):
                        (hit["_id"],hit["_seq_no"],hit["_primary_term"],key))
         with db:
             _search(es,index,db,specs,match)
+
+        if derived and derived.rules:
+            with db:
+                staged = db.execute("SELECT rowid,k,source,prior FROM staged ORDER BY rowid")
+                for rowid, key, source, prior in staged:
+                    doc = derived.apply(json.loads(source), provided_only=prior is not None)
+                    if _key(doc, specs)[1] != key:
+                        raise ValueError("派生字段不能改写记录标识，本批未写入任何记录")
+                    db.execute("UPDATE staged SET source=? WHERE rowid=?", (record_bytes(doc), rowid))
 
         def actions():
             for key, source, prior, seq, primary in db.execute(

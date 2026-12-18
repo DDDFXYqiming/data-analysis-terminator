@@ -1496,7 +1496,7 @@ def create_app() -> FastAPI:
             stack.callback(archive.close)
             try:
                 cfg = read_profile(str(target))
-                operations.import_identity(cfg["data"], recreate, append_by_content)
+                keys = operations.import_identity(cfg["data"], recreate, append_by_content)
                 is_local = local(cfg["data"])
                 expected = source_info(target, cfg["data"])["version"] if is_local else None
                 if not is_local and not es_reachable(cfg):
@@ -1506,7 +1506,8 @@ def create_app() -> FastAPI:
                 history = archive.history
                 if history and history.reused and source_revision(target, data, get_settings()) != history.version:
                     raise HTTPException(409, "预检后数据已变化，请重新选择 ZIP")
-                overrides = archive.write_parts(Path(tmp), data, mapping, direct=True) if archive.pending_rows else {}
+                overrides = (archive.write_parts(Path(tmp), data, mapping, direct=True, exact_selected=bool(keys))
+                             if archive.pending_rows else {})
                 if history and not recreate:
                     overrides["_import_history"] = history
                 if revision and _operation_version(target) != revision:

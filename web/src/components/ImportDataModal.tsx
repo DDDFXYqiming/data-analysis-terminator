@@ -254,7 +254,8 @@ export default function ImportDataModal({
       onImported(stats);
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
-      setError(archiveToken ? detail + " 请核对导入结果，重试前重新选择 ZIP。" : detail);
+      setError(archiveToken && !/请先核对索引|勿重复提交/.test(detail)
+        ? detail + " 请核对导入结果，重试前重新选择 ZIP。" : detail);
     } finally {
       submitting.current = false;
       setBusy(false);

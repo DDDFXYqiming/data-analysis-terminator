@@ -104,7 +104,7 @@ def import_excel_to_es(
             options["derived"] = derived
             options["parallel"] = True
             chunk_size = 4000
-        elif derived.rules:
+        elif derived.rules and (recreate_index or not identity):
             records = map(derived.apply, records)
         if recreate_index:
             success, failed = _rebuild(es, index, mapping, records, chunk_size, identity, **options)
@@ -112,7 +112,7 @@ def import_excel_to_es(
             ensure_index(es, index, mapping=mapping)
             if identity:
                 counts = merge(es,index,records,identity,total,lambda:not report.has_issues,
-                               chunk_size=chunk_size)
+                               chunk_size=chunk_size, derived=derived)
                 success, failed = counts["added"] + counts["updated"], 0
             else:
                 if config.get("_archive_batch"):
