@@ -100,3 +100,127 @@ def test_sample_metrics_follow_report_chapters(name):
         assert tuple(report.raw[chapter]) == metrics
         for metric in metrics:
             assert report.raw[chapter][metric] == report.metric_results[metric]
+
+
+# Frozen v1.6.238 cohort: these native modules pre-date the explicit-declaration
+# check. Do not add new IDs here. An existing ID exits the exception by gaining
+# a shared implementation/adapter, or by declaring ES_ONLY = True in its module.
+_V1238_IMPLICIT_NATIVE = frozenset({
+    "action_plan",
+    "anomaly_province",
+    "category_anomaly_series",
+    "category_concentration",
+    "chapter_summary",
+    "checklist",
+    "classified_distribution",
+    "cohort_retention",
+    "configurable_daily_overall",
+    "configurable_ranked_group",
+    "daily_anomaly_warning",
+    "daily_top_problems",
+    "daily_two_chapter_summary",
+    "duration_percentiles",
+    "emotion_dist",
+    "entity_scale",
+    "group_quality",
+    "group_share",
+    "history_compare",
+    "issue_summary",
+    "low_volume_catalog",
+    "multi_level_anomaly",
+    "multidimensional_breakdown",
+    "nested_terms",
+    "nested_top_hits",
+    "ordered_funnel",
+    "pairwise_correlation",
+    "period_quality",
+    "period_summary",
+    "region_catalog",
+    "region_month",
+    "root_causes",
+    "sliding_window_warning",
+    "stats_range",
+    "subcategory_objects",
+    "subcategory_regions",
+    "subcategory_series",
+    "suggestions",
+    "summary_overall_analysis",
+    "terminology_check",
+    "time_slot_distribution",
+    "top_hits_by_term",
+    "top_topics",
+    "topic_assessment",
+})
+assert len(_V1238_IMPLICIT_NATIVE) == 44
+
+
+def _assert_engine_support_declared(modules):
+    from terminator.analysis.portable.derived import LOCAL_FACTS_ONLY
+    from terminator.analysis.portable.legacy import LOCAL_ADAPTERS
+    from terminator.analysis.portable.legacy_scope import note
+    from terminator.analysis.portable.runtime import execution_kind
+
+    missing, conflicts, invalid = [], [], []
+    for name, module in sorted(modules.items()):
+        shared = (
+            execution_kind(name, module) != "elasticsearch"
+            or name in LOCAL_ADAPTERS
+            or name in LOCAL_FACTS_ONLY
+            or note(name) is not None
+        )
+        es_only = getattr(module, "ES_ONLY", False)
+        if es_only is not False and es_only is not True:
+            invalid.append(name)
+        elif es_only and shared:
+            conflicts.append(name)
+        elif not (es_only or shared or name in _V1238_IMPLICIT_NATIVE):
+            missing.append(name)
+    issues = []
+    if missing:
+        issues.append("Missing engine declarations (use an explicit local path or ES_ONLY = True): " + ", ".join(missing))
+    if conflicts:
+        issues.append("ES_ONLY conflicts with an existing local execution path: " + ", ".join(conflicts))
+    if invalid:
+        issues.append("ES_ONLY must be boolean: " + ", ".join(invalid))
+    assert not issues, "; ".join(issues)
+
+
+def test_registered_metrics_have_an_explicit_path_or_frozen_native_exception():
+    from terminator.analysis.metrics._registry import get_metric_modules
+
+    _assert_engine_support_declared(get_metric_modules())
+
+
+def test_new_metric_must_declare_a_capability_and_name_missing_ids():
+    class NewMetric:
+        pass
+
+    with pytest.raises(AssertionError, match="Missing engine declarations.*new_undeclared_metric"):
+        _assert_engine_support_declared({"new_undeclared_metric": NewMetric()})
+
+    with pytest.raises(AssertionError, match="ES_ONLY must be boolean.*new_undeclared_metric"):
+        NewMetric.ES_ONLY = "yes"
+        _assert_engine_support_declared({"new_undeclared_metric": NewMetric()})
+
+    NewMetric.ES_ONLY = True
+    _assert_engine_support_declared({"new_undeclared_metric": NewMetric()})
+
+
+def test_explicit_local_path_cannot_also_claim_to_be_es_only():
+    class NewPortableMetric:
+        def build_analysis(self, definition):
+            from terminator.analysis.portable.definition import AnalysisSpec, Measure
+
+            return AnalysisSpec(measures=[Measure(key="records", op="count")])
+
+    _assert_engine_support_declared({"new_portable_metric": NewPortableMetric()})
+    NewPortableMetric.ES_ONLY = True
+    with pytest.raises(AssertionError, match="ES_ONLY conflicts.*new_portable_metric"):
+        _assert_engine_support_declared({"new_portable_metric": NewPortableMetric()})
+
+    class AmbiguousDerived:
+        DIRECT_LOCAL_ACCESS = True
+
+    # A flag without an execution/derived declaration cannot admit local work.
+    with pytest.raises(AssertionError, match="Missing engine declarations.*new_ambiguous_derived"):
+        _assert_engine_support_declared({"new_ambiguous_derived": AmbiguousDerived()})
