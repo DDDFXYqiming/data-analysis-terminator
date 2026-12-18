@@ -371,3 +371,7 @@
   color: var(--primary-deep);
   background: var(--selection);
 }
+
+.merge-fields { display: flex; flex-wrap: wrap; gap: 8px 18px; border: 0; padding: 0 0 4px 24px; min-width: 0; }
+.merge-fields legend { padding: 6px 0; font-size: 13px; }
+.merge-fields label { overflow-wrap: anywhere; cursor: pointer; }

@@ -1,6 +1,6 @@
 # DAT 报告服务接入规范
 
-**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.40　｜　适用版本 v1.6.223（含对话恢复补丁）　｜　2026-12-18　｜　[下载 Word 版](integration.docx)
+**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.41　｜　适用版本 v1.6.227（含本地合并补丁）　｜　2026-12-18　｜　[下载 Word 版](integration.docx)
 
 ## 文档变更记录
 
@@ -47,6 +47,7 @@
 | 39 | 批量导入 ZIP 及工作表解压上限 | V1.38 | 2026-12-17 | DAT 项目组 |
 | 40 | 整包增量导入与取数结果复用 | V1.39 | 2026-12-17 | DAT 项目组 |
 | 41 | 对话历史恢复步骤耗时与失败原因 | V1.40 | 2026-12-18 | DAT 项目组 |
+| 42 | 本地按行标识合并预检及导入回执 | V1.41 | 2026-12-18 | DAT 项目组 |
 
 **目录**　[1 概述](#1-概述) · [2 接入流程](#2-接入流程) · [3 报告交付](#3-报告交付) · [4 数据和方案](#4-数据和方案) · [5 指标和台账](#5-指标和台账) · [6 对话](#6-对话) · [7 运维接口](#7-运维接口) · [8 异常处理与验收](#8-异常处理与验收)
 
@@ -756,6 +757,8 @@ DAT 发送前检查 `GET /health`。对话服务须返回 `modelSelectionProtoco
 正式操作由用户审阅。Pi 的 `request_operation` 只发核对请求，不接触确认凭据。`POST /api/operations/review` 接收 `requestId`（32 位小写十六进制）、`profile`、`revision` 和 `kind`。从最新方案详情或对应编辑接口取版本。生成报告用 `generate`，正文覆盖用 `body` 并提供 `parts`，台账替换用 `ledgers` 并提供完整的 `ledgers` 对象。
 
 导入用 `import`，需附 `filename`、`sha256`、`mapping` 和 `recreate`。从表头预检响应取文件摘要与版本，ZIP 还须附 `archiveToken`。审核响应含 `id`、`impact`、`proof` 和以秒计的 `expiresAt`，有效期 5 分钟。确认凭据仅留在当前页面，禁止写入模型消息、日志或历史。
+
+本地文件默认追加。按标识更新时用 POST /api/operations/review-merge，表单 file 提交原文件，request 提交 import 请求 JSON，另含 mergeFields（要覆盖的非标识原始列数组）。需映射全部必填字段，不能同时替换。单键或组合键必须唯一且非空。相同重复行跳过，同键冲突拒绝。新记录写入全部映射列，匹配记录只更新指定列，空白会清空。确认沿用下述流程。版本模式为 merge，added、updated、skipped 分别为新增、更新、跳过条数。
 
 `POST /api/operations/{op}/confirm` 使用表单提交 `proof` 与原请求的 JSON 字符串 `request`，单表导入同时提交原文件 `file`。ZIP 不再传文件，首次确认响应的 `result.archive` 含合并清单，后续查询回执不保留清单。拒绝用 `POST /api/operations/{op}/reject`，JSON 仅需 `proof`。参数变化、版本变化和过期均须重新核对。重复确认只查原回执。
 

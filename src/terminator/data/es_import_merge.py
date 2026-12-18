@@ -186,7 +186,7 @@ def merge(es, index, records, keys, total, valid_input, *, chunk_size, derived=N
                 doc = json.loads(source)
                 if prior is not None:
                     yield {"_op_type":"update","_index":index,"_id":prior,"_if_seq_no":seq,
-                           "_if_primary_term":primary,"doc":doc,"detect_noop":False}
+                           "_if_primary_term":primary,"doc":doc,"detect_noop":True}
                 else:
                     identifier = hashlib.sha256(key.encode()).hexdigest()
                     yield {"_op_type":"create","_index":index,"_id":identifier,"_source":doc}
@@ -200,6 +200,8 @@ def merge(es, index, records, keys, total, valid_input, *, chunk_size, derived=N
                     added += 1
                 elif ok and op == "update" and result.get("result") == "updated":
                     updated += 1
+                elif ok and op == "update" and result.get("result") == "noop":
+                    skipped += 1
                 else:
                     failed += 1
             es.indices.refresh(index=index)

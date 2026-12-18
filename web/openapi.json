@@ -6901,6 +6901,44 @@
           }
         }
       }
+    },
+    "/api/operations/review-merge": {
+      "post": {
+        "summary": "Review Merge",
+        "operationId": "review_merge_api_operations_review_merge_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_review_merge_api_operations_review_merge_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Review"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -8448,7 +8486,8 @@
             "enum": [
               "initial",
               "append",
-              "replace"
+              "replace",
+              "merge"
             ],
             "title": "Mode"
           }
@@ -9686,6 +9725,21 @@
             "type": "boolean",
             "title": "Appendbycontent",
             "default": false
+          },
+          "mergeFields": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mergefields"
           },
           "archiveToken": {
             "anyOf": [
@@ -16392,6 +16446,26 @@
           "role"
         ],
         "title": "IndexField"
+      },
+      "Body_review_merge_api_operations_review_merge_post": {
+        "properties": {
+          "request": {
+            "type": "string",
+            "title": "Request"
+          },
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "request",
+          "file"
+        ],
+        "title": "Body_review_merge_api_operations_review_merge_post"
       }
     }
   }

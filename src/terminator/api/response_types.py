@@ -15,7 +15,7 @@ class DatasetVersion(TypedDict):
     rowCount: int
     createdAt: str
     imported: int
-    mode: Literal["initial", "append", "replace"]
+    mode: Literal["initial", "append", "replace", "merge"]
 
 
 class DatasetState(TypedDict):

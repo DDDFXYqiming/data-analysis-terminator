@@ -59,7 +59,7 @@ function describe(r: Receipt) {
   }
 }
 
-export async function prepare(spec: Input<Spec>): Promise<Approval> {
+export async function prepare(spec: Input<Spec>, file?: File): Promise<Approval> {
   const previous = remembered(spec.profile);
   if (previous) {
     const old = await receipt(previous);
@@ -67,7 +67,14 @@ export async function prepare(spec: Input<Spec>): Promise<Approval> {
   }
   const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, "0")).join("");
   const raw = JSON.stringify({ ...spec, requestId });
-  const ticket = await request<Schema["Review"]>("/review", raw);
+  const merge = spec.kind === "import" && spec.mergeFields;
+  const form = new FormData();
+  if (merge) {
+    if (!file) throw new Error("请重新选择文件核对合并变化");
+    form.append("request", raw);
+    form.append("file", file);
+  }
+  const ticket = await request<Schema["Review"]>(merge ? "/review-merge" : "/review", merge ? form : raw);
   if (ticket.profile !== spec.profile || ticket.kind !== spec.kind || ticket.requestId !== requestId ||
       ticket.status !== "review" || ticket.revision !== spec.revision) throw new Error("操作核对失败，请重新审阅");
   return { ticket, request: raw };
@@ -110,7 +117,7 @@ export async function execute({ ticket, request: raw }: Approval, file?: File) {
 export async function confirmAction(
   input: Input<Spec>, stillCurrent: () => boolean, file?: File, onOperation?: (id: string) => void,
 ) {
-  const approval = await prepare(input);
+  const approval = await prepare(input, file);
   if (!stillCurrent()) {
     await reject(approval);
     throw new Error("当前方案或草稿已变化，请重新核对。");
@@ -139,7 +146,7 @@ export async function confirmAction(
     return null;
   }
   onOperation?.(approval.ticket.id);
-  return execute(approval, file);
+  return execute(approval, input.kind === "import" && input.archiveToken ? undefined : file);
 }
 
 export function OperationRecovery({ profile, displayedJob, onHistory }: { profile: string; displayedJob?: string; onHistory: () => void }) {
