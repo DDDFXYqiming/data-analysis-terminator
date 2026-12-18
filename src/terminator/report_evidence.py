@@ -45,6 +45,28 @@ def store_id(store: str) -> str:
     return sha256(store.encode()).hexdigest()[:32]
 
 
+def store_code_field(profile, parts, snap):
+    """A locally approved identity field, not a name alias or client assertion."""
+    from terminator.business_rule_subtable import stable_shop_fields
+
+    if snap.owner != profile.name or 'store_name' not in snap.schema:
+        return None
+    declared = parts['data'].get('field_types', {})
+    fields = [name for name in stable_shop_fields(profile.parent.parent / 'data', profile.name)
+              if name != 'store_name' and snap.schema.get(name) in ('keyword', 'string', 'integer')
+              and declared.get(name) == snap.schema[name]]
+    return fields[0] if len(fields) == 1 else None
+
+
+def _code_prefix(field):
+    return 'archive-order-evidence/store/v1\x1f' + field + '\x1f'
+
+
+def coded_store_id(field, code):
+    # Prefix with an invalid UTF-8 byte so no legacy name can be the same hash input.
+    return sha256(b"\xff" + (_code_prefix(field) + code).encode()).hexdigest()[:32]
+
+
 def order_scope(parts, snap, month):
     """Same scope as the formal rate, allowing only its cancellation predicate to be removed."""
     from terminator.analysis.portable.query import primary_query
@@ -61,17 +83,29 @@ def order_scope(parts, snap, month):
     return primary_query({'data_profile': without_cancelled}), cancelled, complained
 
 
-def _order_query(parts,snap,month):
+def _order_query(parts,snap,month,*,store_field=None):
     from terminator.analysis.portable.duckdb import scoped_filters
     bound, cancelled, complained = order_scope(parts,snap,month)
     names={key:f'c{i}' for i,key in enumerate(snap.schema)}
     filters, params=scoped_filters(bound,names)
     shop=f"coalesce(cast({names['store_name']} AS varchar),'')" if 'store_name' in names else "''"
+    code = f"coalesce(cast({names[store_field]} AS varchar),'')" if store_field else shop
+    label_column = f",{shop} AS shop_label" if store_field else ""
     predicate=' WHERE '+' AND '.join(filters) if filters else ''
+    # An unknown/unstable code never becomes a partial name-based store.
+    # No public code can bind to multiple labels within this frozen period.
+    code_keys = """
+        , coded_shops AS (
+            SELECT shop, min(shop_label) AS label FROM source
+            GROUP BY shop
+            HAVING regexp_full_match(shop, '[A-Za-z0-9._-]{1,32}')
+               AND count(DISTINCT shop_label)=1 AND min(shop_label)<>''
+        )
+    """ if store_field else ""
     identity,day,status,flag=(names[key] for key in ('order_id','order_date','order_status','complaint_flag'))
     return f"""
     WITH source AS MATERIALIZED (
-        SELECT {identity} AS identity,{day} AS day,{shop} AS shop,
+        SELECT {identity} AS identity,{day} AS day,{code} AS shop{label_column},
                {status} = ? AS cancelled,{flag} = ? AS complain
         FROM records{predicate}
     ), orders AS MATERIALIZED (
@@ -88,6 +122,7 @@ def _order_query(parts,snap,month):
                             OR cancelled IS NULL OR complain IS NULL) AS invalid,
                EXISTS(SELECT 1 FROM orders WHERE cancelled<>all_cancelled) AS mixed
     )
+    {code_keys}
     """,[cancelled,complained,*params,month]
 
 
@@ -112,17 +147,19 @@ def _snapshot_query(snap, statement, params):
         raise ValueError('此版订单快照暂时无法读取') from None
 
 
-def current_points(parts,snap,month,subject,checkpoint=None):
+def current_points(parts,snap,month,subject,checkpoint=None,*,store_field=None):
     """DuckDB performs de-duplication; the summary endpoint never reads order identifiers."""
-    query,params=_order_query(parts,snap,month)
+    query,params=_order_query(parts,snap,month,store_field=store_field)
     counts = "count(*) AS total,count(*) FILTER (WHERE cancelled),count(*) FILTER (WHERE NOT cancelled),count(*) FILTER (WHERE complaint),coalesce(sum(raw_rows-1),0)"
+    label = "min(coded_shops.label)" if store_field else "min(orders.shop)"
+    trusted = "JOIN coded_shops USING(shop)" if store_field else ""
     rows=_snapshot_query(snap,query+f"""
             , scopes AS (
-                SELECT '' AS shop,{counts} FROM orders
+                SELECT '' AS shop,'' AS label,{counts} FROM orders
                 UNION ALL
-                SELECT shop,{counts} FROM orders
-                    WHERE shop<>'' AND shops=1 AND shop NOT IN (SELECT shop FROM ambiguous)
-                    GROUP BY shop
+                SELECT orders.shop,{label},{counts} FROM orders {trusted}
+                    WHERE orders.shop<>'' AND shops=1 AND orders.shop NOT IN (SELECT shop FROM ambiguous)
+                    GROUP BY orders.shop
             ) SELECT scopes.*,checks.* FROM scopes CROSS JOIN checks ORDER BY shop LIMIT 4097
         """,params)
     if checkpoint:
@@ -130,9 +167,11 @@ def current_points(parts,snap,month,subject,checkpoint=None):
     if len(rows)>4096:
         raise ValueError('门店范围过多，无法完整核对')
     points=[]
-    for shop,total,cancelled,valid,complaints,duplicate,invalid,mixed in rows:
+    for shop, label, total, cancelled, valid, complaints, duplicate, invalid, mixed in rows:
         _complete(invalid,mixed)
-        points.append(EvidencePoint(month=month,store=store_id(shop) if shop else '',label=shop or '全区',
+        key = (coded_store_id(store_field,shop) if store_field else store_id(shop)) if shop else ''
+        shown = f'{label} · 门店码 {shop}' if shop and store_field else label or '全区'
+        points.append(EvidencePoint(month=month,store=key,label=shown,
                       source='current',version=str(snap.version),retained_at=snap.created,total=total,
                       cancelled=cancelled,valid=valid,complaints=complaints,duplicate_rows=duplicate))
     area=points[0]
@@ -141,23 +180,32 @@ def current_points(parts,snap,month,subject,checkpoint=None):
     return points
 
 
-def detail_page(parts,snap,month,store,scope,page,search):
+def detail_page(parts,snap,month,store,scope,page,search,*,store_field=None):
     """Fetch only the current authorized page from the immutable orders."""
-    query, params=_order_query(parts,snap,month)
+    query, params=_order_query(parts,snap,month,store_field=store_field)
     clauses=[]
     if store:
-        clauses.append("shops=1 AND shop<>'' AND substr(sha256(shop),1,32)=? AND shop NOT IN (SELECT shop FROM ambiguous)")
-        params.append(store)
+        if store_field:
+            clauses.append("shop IN (SELECT shop FROM coded_shops) AND substr(sha256(from_hex('ff') || encode(? || shop)),1,32)=?")
+            params.extend([_code_prefix(store_field), store])
+        else:
+            clauses.append("substr(sha256(shop),1,32)=?")
+            params.append(store)
+        clauses.append("shops=1 AND shop<>'' AND shop NOT IN (SELECT shop FROM ambiguous)")
     allowed={'complaints':'complaint','valid':'NOT cancelled','cancelled':'cancelled','all':'true'}
     clauses.append(allowed[scope])
+    # Only per-store coded details use codes as identity. Area detail stays as
+    # before; its grant is not repurposed to authorize any per-store scope.
+    shop_label = ("(SELECT label FROM coded_shops WHERE coded_shops.shop=orders.shop)"
+                  if store_field else "shop")
     if search:
-        clauses.append("strpos(lower(identity),?)>0 OR (shops=1 AND strpos(lower(shop),?)>0)")
+        clauses.append(f"strpos(lower(identity),?)>0 OR (shops=1 AND strpos(lower({shop_label}),?)>0)")
         params.extend([search.lower(),search.lower()])
     filters=' AND '.join(f'({clause})' for clause in clauses)
     params.append((page-1)*20)
     result=_snapshot_query(snap,query+f"""
             , matching AS MATERIALIZED (
-                SELECT identity,day,CASE WHEN shops=1 THEN shop ELSE '' END AS visible_shop,cancelled,complaint
+                SELECT identity,day,CASE WHEN shops=1 THEN coalesce({shop_label},'') ELSE '' END AS visible_shop,cancelled,complaint
                 FROM orders WHERE {filters}
             ), counts AS (SELECT count(*) AS total FROM matching)
             SELECT counts.total,checks.invalid,checks.mixed,shown.* FROM counts CROSS JOIN checks LEFT JOIN (

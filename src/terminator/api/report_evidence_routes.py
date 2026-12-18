@@ -8,7 +8,9 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
-from terminator.report_evidence import EvidencePoint, EvidenceSnapshot, current_points, detail_page, retained_points, order_scope
+from terminator.report_evidence import (
+    EvidencePoint, EvidenceSnapshot, current_points, detail_page, retained_points, order_scope, store_code_field,
+)
 from terminator.api.table_details import read_table_policy
 from terminator.report_delivery_review import order_definition
 from terminator.api import order_evidence_reference
@@ -141,6 +143,21 @@ def evidence_routes(connect, delivery_inputs, history):
             save_snapshot(db,key,snapshot)
         return snapshot
 
+    def scoped_points(initial, snapshot, month, field):
+        # This is a read projection only. Leave archived/persisted evidence and
+        # the report generation scope untouched. Never query current rows for a past month.
+        _, actual, _, parts, snap, *_ = initial
+        if not field or month != actual:
+            return snapshot.points
+        try:
+            live = current_points(parts, snap, actual, None, store_field=field)
+            saved_area = next(p for p in snapshot.points if (p.month, p.store) == (actual, ''))
+            if live[0] != saved_area:
+                raise ValueError('current snapshot differs from the retained report total')
+        except (KeyError, ValueError, TypeError, RuntimeError, OSError, StopIteration):
+            raise HTTPException(503,'无法核实同版门店编码；未用店名或其他月份替代') from None
+        return [live[0], *live[1:], *(p for p in snapshot.points if p.month != actual)]
+
     def ref_check(db,key,basis):
         initial=delivery_inputs(db,key)
         if initial[2]!=basis:
@@ -154,15 +171,21 @@ def evidence_routes(connect, delivery_inputs, history):
         response.headers['Cache-Control']='no-store'
         snapshot = load(key,basis)
         select_month = month or snapshot.month
-        point = next((p for p in snapshot.points if (p.month,p.store)==(select_month,store)),None)
+        with closing(connect()) as db:
+            initial=ref_check(db,key,basis)
+        field = store_code_field(initial[0],initial[3],initial[4]) if select_month == snapshot.month else None
+        points = scoped_points(initial,snapshot,select_month,field)
+        point = next((p for p in points if (p.month,p.store)==(select_month,store)),None)
         status = ('ready' if point.valid else 'no_valid_orders') if point else 'no_retained_evidence'
         log.info('Order evidence read scope=%s year_month=%s result=%s',
                  'store' if store else 'area',select_month,status)
         with closing(connect()) as db:
             initial=ref_check(db,key,basis)
+            if select_month == snapshot.month and field != store_code_field(initial[0],initial[3],initial[4]):
+                raise HTTPException(409,'门店编码依据已变化，请重新打开')
             allowed=point is not None and current_grant(initial,select_month,store) is not None
         return EvidenceView(basis=basis,profile=snapshot.profile,current_month=snapshot.month,dataset_version=initial[4].version,status=status,
-                            choices=[EvidenceChoice(month=p.month,store=p.store,label=p.label) for p in snapshot.points],
+                            choices=[EvidenceChoice(month=p.month,store=p.store,label=p.label) for p in points],
                             point=point,rate=point.rate if point else '',
                             details='historical_unavailable' if select_month!=snapshot.month else
                             ('available' if allowed else 'not_authorized'))
@@ -183,7 +206,9 @@ def evidence_routes(connect, delivery_inputs, history):
             if initial[0].name!=profile or not record:
                 raise HTTPException(409,'数字依据已改变')
             same=EvidenceSnapshot.model_validate_json(record['evidence'])
-            point=next((p for p in same.points if (p.month,p.store)==(request.month,request.store)),None)
+            field = store_code_field(initial[0],initial[3],initial[4]) if request.store and request.month == same.month else None
+            points = scoped_points(initial,same,request.month,field)
+            point=next((p for p in points if (p.month,p.store)==(request.month,request.store)),None)
             if point is None:
                 raise HTTPException(404,'没有这期这个范围的已确认依据')
             log.info('Order evidence referenced scope=%s year_month=%s',
@@ -197,35 +222,36 @@ def evidence_routes(connect, delivery_inputs, history):
     @router.post('/{key}/order-evidence/details')
     def details(key: str, request: DetailInput, response: Response) -> DetailView:
         response.headers['Cache-Control']='no-store'
-        def authorize(db):
+        def authorize(db, *, verify_point=True):
             initial=ref_check(db,key,request.basis)
             if initial[1]!=request.month:
                 raise HTTPException(410,'历史明细不可用，请恢复对应版本的台账')
             grant=current_grant(initial,request.month,request.store)
             if not grant:
                 raise HTTPException(403,'无权查看订单，请联系数据负责人')
-            if request.store:
+            field = store_code_field(initial[0],initial[3],initial[4]) if request.store else None
+            if request.store and verify_point:
                 _table(db)
                 row=db.execute('SELECT evidence FROM archive_order_evidence WHERE draft=? AND basis=?',
                                (key,request.basis)).fetchone()
                 if not row or not any((p.month,p.store)==(request.month,request.store)
-                                      for p in EvidenceSnapshot.model_validate_json(row['evidence']).points):
+                                      for p in scoped_points(initial,EvidenceSnapshot.model_validate_json(row['evidence']),request.month,field)):
                     raise HTTPException(409,'这家店没有已核实且唯一归属的依据，请重新核对范围')
-            return initial,grant
+            return initial,grant,field
 
         with closing(connect()) as db:
-            initial,grant=authorize(db)
+            initial,grant,field=authorize(db)
         # No order rows are read unless this exact version and scope is authorized.
         if request.verify_only:
             return DetailView(basis=request.basis,page=request.page)
         try:
             total, rows=detail_page(initial[3],initial[4],request.month,request.store,
-                                    request.scope,request.page,request.search.strip())
+                                    request.scope,request.page,request.search.strip(),store_field=field)
         except (OSError,ValueError,RuntimeError,TypeError,KeyError):
             raise HTTPException(503,'订单明细暂时无法完整读取，请重试') from None
         with closing(connect()) as db:
-            _, latest=authorize(db)
-            if latest!=grant:
+            _, latest, latest_field=authorize(db,verify_point=False)
+            if latest!=grant or latest_field!=field:
                 raise HTTPException(403,'明细授权已变化，请重新打开依据')
         page=[DetailRow(order=identity,day=day,store=shop,cancelled=cancelled,complaint=complaint)
               for identity,day,shop,cancelled,complaint in rows]
