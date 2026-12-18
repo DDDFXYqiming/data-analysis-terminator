@@ -599,6 +599,14 @@ export function fetchJob(jobId: string): Promise<ReportJob> {
 }
 
 export type SourceCheck = Schemas["SourceCheck"];
+export function saveReportMonth(profile: string, month: string, expectedRevision: string):
+  Promise<{ok: boolean; month: string; revision: string}> {
+  return jsonFetch(`/api/profiles/${encodeURIComponent(profile)}/report-month`, {
+    method: "PUT", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({month, expectedRevision}),
+  });
+}
+
 
 export function checkProfileSource(profile: string): Promise<SourceCheck> {
   return jsonFetch(`/api/profiles/${encodeURIComponent(profile)}/source-check?includeStats=true`);

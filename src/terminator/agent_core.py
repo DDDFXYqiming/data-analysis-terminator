@@ -150,7 +150,12 @@ class TerminatorAgent:
         results = report_rankings(source, context, metrics_config, results, frozen_rules,
                                   confirmed_month=bound.month if bound else None)
         results = report_subtables(source, profile, context, metrics_config, results, frozen_rules, self.last_rule_scope.month)
-        return normalize_aggregations(results, required.by_chapter)
+        report = normalize_aggregations(results, required.by_chapter)
+        if not skip_llm and not local(data_config) and not data_config.get("history_origin"):
+            from terminator.analysis.metrics._report_month import configured_month
+
+            report.report_focus_month = configured_month(context)
+        return report
 
     def generate_report(
         self,

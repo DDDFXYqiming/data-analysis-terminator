@@ -81,6 +81,7 @@ import {
 } from "@ant-design/icons";
 import {
   fetchProfile,
+  saveReportMonth,
   fetchProfiles,
   checkProfileSource,
   checkProfileMetrics,
@@ -2397,6 +2398,17 @@ function App() {
         source={runSource}
         checkError={runCheckError || approvalError}
         onRetry={() => setCheckAttempt(n => n + 1)}
+        onSaveReportMonth={async (month, revision) => {
+          if (runDelivery.kind !== "ordinary" || changedTabs.length || lockedDraft || formalLock.current) throw new Error("请先保存草稿并重新核对当前方案");
+          await saveReportMonth(profile, month, revision);
+          if (source.currentProfile.current !== profile) return;
+          invalidateRealPreview();
+          setApproval(null);
+          setRunDetail(null);
+          setRunSource(null);
+          void recovery.refreshBase().catch(() => {});
+          setCheckAttempt(n => n + 1);
+        }}
         metrics={runMetrics}
         changed={unsavedNames} useSaved={useSaved} onUseSaved={setUseSaved}
         blockedReason={saveBlocked || ((useSaved || !changedTabs.length) && !approval ? "正在核对执行版本" : "")}

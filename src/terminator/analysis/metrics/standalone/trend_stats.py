@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from terminator.analysis.metrics._report_month import focus_month, selected_pair
 from terminator.analysis.metrics.standalone._record_scan import label_map
 from terminator.config.schema import MetricDefinition
 
@@ -23,13 +24,6 @@ def _months(response: dict[str, Any], metric_id: str) -> list[dict[str, Any]]:
             row["avg"] = round(float(stats.get("avg") or 0), 2)
         rows.append(row)
     return rows
-
-
-def _focus_month(context: dict[str, Any]) -> str:
-    month = str(context.get("target_month") or "").strip()
-    if len(month) == 6 and month.isdigit():
-        return "%s-%s" % (month[:4], month[4:])
-    return ""
 
 
 class Module:
@@ -103,7 +97,7 @@ class Module:
         if not rows:
             return self._empty(definition)
         marks = label_map(context, "trend")
-        return self._assemble(definition, response, rows, _focus_month(context), marks)
+        return self._assemble(definition, response, rows, focus_month(definition, context), marks)
 
     def _empty(self, definition: MetricDefinition) -> dict[str, Any]:
         return {"id": definition.id, "rows": [], "total": 0, "average": 0, "month_count": 0, "peak": {}, "valley": {}, "latest": {}, "mom_pct": None}
@@ -117,24 +111,25 @@ class Module:
         totals = self._totals(rows, focus)
         series = self._series(response, definition)
         growth_limit = max(0, definition.int_param("growth_top_n", default=5))
-        growth_all = self._growth(response, definition)
+        growth_all = self._growth(response, definition, focus)
         growth_rows = [row for row in growth_all if row["growth_pct"] > growth_threshold]
         if growth_all:
             fastest = growth_all[0]
         else:
             fastest = {}
+        month_heading = f"{focus}（本期）" if focus else "最新月"
         if growth_rows:
             top = growth_rows[0]
-            growth_finding = f"最新月环比增幅超过%s%%的二级分类共%s个，增幅最高的是%s：%s{unit}增至%s{unit}（%+.2f%%）。" % (
+            growth_finding = f"{month_heading}环比增幅超过%s%%的二级分类共%s个，增幅最高的是%s：%s{unit}增至%s{unit}（%+.2f%%）。" % (
                 _number(growth_threshold), _number(len(growth_rows)), top["key"],
                 _number(top["previous"]), _number(top["count"]), top["growth_pct"],
             )
         elif fastest:
-            growth_finding = f"最新月没有环比增幅超过%s%%的二级分类；增幅相对最高的是%s，由%s{unit}增至%s{unit}（%+.2f%%）。仅两个月数据，不据此判断长期趋势。" % (
+            growth_finding = f"{month_heading}没有环比增幅超过%s%%的二级分类；增幅相对最高的是%s，由%s{unit}增至%s{unit}（%+.2f%%）。环比仅比较相邻两个月，不据此判断长期趋势。" % (
                 _number(growth_threshold), fastest["key"], _number(fastest["previous"]), _number(fastest["count"]), fastest["growth_pct"],
             )
         else:
-            growth_finding = "最新月没有可比较的二级分类环比数据。"
+            growth_finding = f"{month_heading}没有可比较的二级分类环比数据。"
         return {
             "id": definition.id,
             "series_rows": series,
@@ -154,7 +149,8 @@ class Module:
             "level1_totals": level1_totals,
             "level1_total": sum(level1_totals.values()),
             "top3_share_all_pct": round(sum(row.get("share_all_pct") or 0 for row in summary_rows[:3]), 2),
-            "latest_month": rows[-1]["month"],
+            "latest_month": totals["latest"].get("month"),
+            "coverage_end": rows[-1]["month"],
             **self._extremes(series),
             **totals,
         }
@@ -178,15 +174,8 @@ class Module:
     def _totals(self, rows: list[dict[str, Any]], focus: str) -> dict[str, Any]:
         counts = [row["count"] for row in rows]
         total = sum(counts)
-        latest = rows[-1]
-        previous = rows[-2] if len(rows) > 1 else None
-        if focus:
-            for index, row in enumerate(rows):
-                if row["month"] == focus:
-                    latest = row
-                    previous = rows[index - 1] if index > 0 else None
-                    break
-        mom = round((latest["count"] - previous["count"]) / previous["count"] * 100, 2) if previous and previous["count"] else None
+        latest, previous = selected_pair(rows, focus)
+        mom = round((latest["count"] - previous["count"]) / previous["count"] * 100, 2) if latest and previous and previous["count"] else None
         for index, row in enumerate(rows, 1):
             row["mom_pct"] = round((row["count"] - rows[index - 2]["count"]) / rows[index - 2]["count"] * 100, 2) if index > 1 and rows[index - 2]["count"] else None
         return {
@@ -196,7 +185,7 @@ class Module:
             "month_count": len(rows),
             "peak": max(rows, key=lambda row: row["count"]),
             "valley": min(rows, key=lambda row: row["count"]),
-            "latest": latest,
+            "latest": latest or {},
             "mom_pct": mom,
         }
 
@@ -222,13 +211,14 @@ class Module:
             return str(marks.get("fall") or "")
         return str(marks.get("flat") or "")
 
-    def _growth(self, response: dict[str, Any], definition: MetricDefinition) -> list[dict[str, Any]]:
+    def _growth(self, response: dict[str, Any], definition: MetricDefinition, focus: str = "") -> list[dict[str, Any]]:
         buckets = response.get("aggregations", {}).get(definition.id, {}).get("buckets", [])
-        if len(buckets) < 2:
+        chosen, before = selected_pair(buckets, focus, month=lambda row: str(row.get("key_as_string", ""))[:7])
+        if chosen is None or before is None:
             return []
         name = definition.id + "_group"
-        latest = buckets[-1].get(name, {}).get("buckets", [])
-        previous = {str(bucket.get("key")): bucket.get("doc_count", 0) for bucket in buckets[-2].get(name, {}).get("buckets", [])}
+        latest = chosen.get(name, {}).get("buckets", [])
+        previous = {str(bucket.get("key")): bucket.get("doc_count", 0) for bucket in before.get(name, {}).get("buckets", [])}
         rows = []
         excluded = self._excluded(definition)
         for bucket in latest:
@@ -299,16 +289,11 @@ class Module:
             total = sum(counts)
             peak = max(series, key=lambda item: item["count"])
             valley = min(series, key=lambda item: item["count"])
-            latest = series[-1]["count"]
-            before = series[-2]["count"] if len(series) > 1 else 0
-            if focus:
-                for index, item in enumerate(series):
-                    if item["month"] == focus:
-                        latest = item["count"]
-                        before = series[index - 1]["count"] if index > 0 else 0
-                        break
-            mom = round((latest - before) / before * 100, 2) if before else None
-            trend = self._trend(mom, marks)
+            current, previous = selected_pair(series, focus)
+            latest = current["count"] if current else None
+            before = previous["count"] if previous else 0
+            mom = round((latest - before) / before * 100, 2) if latest is not None and before else None
+            trend = "" if focus and mom is None else self._trend(mom, marks)
             rows.append({
                 "group": key,
                 "total": total,

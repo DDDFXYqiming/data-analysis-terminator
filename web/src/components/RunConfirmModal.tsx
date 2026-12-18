@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Alert, Button, Modal, Tag } from "antd";
 import type { MetricCheck, ProfileDetail, SourceCheck } from "../api";
 import { runScope } from "../runScope";
@@ -11,6 +11,7 @@ export interface RunConfirmProps {
   source: SourceCheck | null;
   checkError: string;
   onRetry: () => void;
+  onSaveReportMonth: (month: string, revision: string) => Promise<void>;
   metrics: MetricCheck | null;
   useSaved: boolean;
   onUseSaved: (use: boolean) => void;
@@ -58,7 +59,7 @@ function timingLabel(stats: SourceCheck): string {
 }
 
 export default function RunConfirmModal({
-  open, profile, detail, source, metrics, changed, useSaved, onUseSaved, blockedReason, submitting, onCancel, onConfirm, checkError, onRetry,
+  open, profile, detail, source, metrics, changed, useSaved, onUseSaved, blockedReason, submitting, onCancel, onConfirm, checkError, onRetry, onSaveReportMonth,
   onOpenOutputSettings, onOpenBatch, onOpenHistory, deliveryRoute, deliveryItem, deliveryShowResolved, onLocateDelivery,
 }: RunConfirmProps) {
   const data = useMemo(() => {
@@ -80,6 +81,25 @@ export default function RunConfirmModal({
   const indexPath = pick(data, "es_index");
   const adapter = pick(data, "adapter");
   const targetMonth = pick(data, "target_month");
+  const [selectedMonth, setSelectedMonth] = useState("");
+  const [switchingMonth, setSwitchingMonth] = useState(false);
+  const [monthError, setMonthError] = useState("");
+  useEffect(() => {
+    setSelectedMonth(targetMonth);
+    setMonthError("");
+  }, [open, profile, targetMonth, detail?.revision]);
+  const months = source?.profile === profile ? source.reportMonths : undefined;
+  const latest = months?.[months.length - 1];
+  const switching = selectedMonth !== targetMonth && !!selectedMonth;
+  const openMonth = async () => {
+    if (!detail || !months?.includes(selectedMonth) || switchingMonth) return;
+    setSwitchingMonth(true);
+    setMonthError("");
+    try { await onSaveReportMonth(selectedMonth, detail.revision); }
+    catch (error) { setMonthError(error instanceof Error ? error.message : "保存本期失败，请重新核对"); }
+    finally { setSwitchingMonth(false); }
+  };
+
   const monthField = pick(data, "month_field") || "data_month";
   const loaded = detail !== null;
   const checking = !loaded || !source || source.profile !== profile;
@@ -116,7 +136,7 @@ export default function RunConfirmModal({
   }, [detail, outputs]);
 
   const originBlocked=deliveryRoute.kind!=="ordinary";
-  const blocked = checking || detail?.name!==profile || originBlocked || Boolean(issue || blockedReason) || submitting;
+  const blocked = checking || detail?.name!==profile || originBlocked || Boolean(issue || blockedReason) || submitting || switchingMonth || switching;
   const findings = metrics?.findings ?? [];
   const warningCount = findings.filter(f => f.severity !== "info").length;
   const story = profile.startsWith("mock_story_") && source?.reportPeriod?.endsWith("内置虚构数据");
@@ -168,6 +188,25 @@ export default function RunConfirmModal({
               {story ? "按示例中标注的统计期间生成" : <>{scope.range} · <strong>{scope.count}</strong></>}
               {scope.note && <div>{scope.note}</div>}
             </dd>
+            {!story && <><dt>本期 / 目标月份</dt><dd>
+              {targetMonth ? targetMonth.slice(0, 4) + "-" + targetMonth.slice(4) : "未指定本期（沿用方案全量范围）"}
+              {months && months.length > 0 && !changed.length && <div>
+                <select aria-label="选择目标月份" value={months.includes(selectedMonth) ? selectedMonth : ""}
+                  style={{minWidth: 160, marginRight: 8, padding: "4px 8px", color: "inherit", background: "var(--bg-panel, Canvas)"}}
+                  disabled={submitting || switchingMonth} onChange={event => setSelectedMonth(event.target.value)}>
+                  <option value="" disabled>选择数据中已有的月份</option>
+                  {[...months].reverse().map(month => <option key={month} value={month}>{month.slice(0, 4)}-{month.slice(4)}</option>)}
+                </select>
+                <Button size="small" disabled={!switching || submitting} loading={switchingMonth} onClick={() => void openMonth()}>保存本期</Button>
+                {switching && <Button type="link" size="small" disabled={switchingMonth}
+                  onClick={() => {setSelectedMonth(targetMonth);setMonthError("");}}>取消选择</Button>}
+              </div>}
+              {months && changed.length > 0 && <div>请先保存或放弃草稿，再更改本期。</div>}
+              {latest && !targetMonth && <div>数据最新到 {latest.slice(0, 4) + "-" + latest.slice(4)}；要按某月生成，可在上方选择并保存。</div>}
+              {latest && targetMonth && latest > targetMonth && <div role="status">数据中已有 {latest.slice(0, 4) + "-" + latest.slice(4)}，本期仍按已保存的月份。需要时可更新。</div>}
+              {stats.reportMonthsUnavailable && <div>暂时无法核对可选月份，已保存的本期不变。</div>}
+              {monthError && <div role="alert">{monthError}</div>}
+            </dd></>}
             <dt>预估耗时</dt>
             <dd>{timingLabel(stats)}</dd>
             {!story && <><dt>本次计算</dt>
