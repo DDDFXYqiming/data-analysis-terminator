@@ -396,6 +396,9 @@ class PoolField(BaseModel):
     alias: str | None = None
 
 
+from terminator.api.profile_sources import BlankStructure, BlankStructureCopy
+
+
 class ProfileCreateRequest(BaseModel):
     """以字段池、完整设计方案或已有方案为来源创建方案。复制时不接受新的设计。"""
 
@@ -408,6 +411,7 @@ class ProfileCreateRequest(BaseModel):
     engine: Literal["duckdb", "elasticsearch"] | None = None
     analysis: AnalysisSetup | None = None
     existing_index: str | None = Field(default=None, min_length=1, max_length=255)
+    blank_structure_copy: BlankStructureCopy | None = None
     group_field: str | None = None
     metrics: list[dict[str, Any]] | None = Field(
         None, description="指标设计；给了就不再用字段池自动推导"
@@ -1177,6 +1181,12 @@ def create_app() -> FastAPI:
 
     from terminator.api.profile_plan import PROFILE_NAME_RE as _PROFILE_NAME_RE
 
+    @app.get("/api/profile-sources/{name}/blank-structure", response_model=BlankStructure)
+    def check_blank_structure(name: str) -> BlankStructure:
+        from terminator.api.profile_sources import blank_structure
+
+        return blank_structure(PROFILES_DIR, name, _operation_version)[0]
+
     @app.post("/api/profiles", response_model=responses.ProfileCreated)
     def create_profile(req: ProfileCreateRequest) -> dict[str, Any]:
         name = (req.name or "").strip()
@@ -1189,6 +1199,12 @@ def create_app() -> FastAPI:
         root = PROFILES_DIR.resolve()
         target = root / name
         source = (req.from_ or "").strip()
+        blueprint = req.blank_structure_copy
+        if blueprint is not None and (
+            source or req.engine != "elasticsearch" or not req.existing_index
+            or {"analysis", "group_field", "metrics", "chapters", "sections"} & req.model_fields_set
+        ):
+            raise HTTPException(400, "复制空白结构仅可连接经核对的现有索引，不能同时提交其他设计")
         src = None
         if source:
             if Path(source).name != source or source in {".", ".."}:
@@ -1218,6 +1234,24 @@ def create_app() -> FastAPI:
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
 
+        if blueprint is not None:
+            from terminator.api.profile_sources import blank_structure
+
+            checked, original = blank_structure(root, blueprint.source, _operation_version)
+            if checked.revision != blueprint.revision:
+                raise HTTPException(409, "空白草稿已经变更，请重新从来源核对")
+            declared = original["data"].get("field_types") or {}
+            if any(available.get(field) != kind or parts["data"]["field_types"].get(field) != kind
+                   for field, kind in declared.items()):
+                raise HTTPException(409, "草稿已声明的字段需在索引中选用且类型一致；未创建方案")
+            chosen_title = str(req.title or checked.title)
+            report = original["report"]
+            render = original.get("render") or {}
+            parts["report"].update(report, title=chosen_title, outputs=report.get("outputs") or parts["report"]["outputs"])
+            parts["render"] = {**render, "content_templates": {
+                **(render.get("content_templates") or {}), "report_title": chosen_title,
+            }}
+            parts["metrics"] = original["metrics"]
         try:
             target.mkdir(parents=True)
         except FileExistsError as exc:
@@ -1254,7 +1288,19 @@ def create_app() -> FastAPI:
             clear_profile_caches()
             raise HTTPException(500, f"创建后无法加载，已回滚: {exc}") from exc
 
-        return {"ok": True, "name": name, "from": source or None}
+        if blueprint is not None:
+            try:
+                if blank_structure(root, blueprint.source, _operation_version)[0].revision != blueprint.revision:
+                    raise HTTPException(409, "空白草稿在创建时发生变化，请重新核对")
+                refreshed = inspect_existing_index(req.existing_index)
+                mapping = {field.name: field.type for field in refreshed.fields}
+                if any(mapping.get(field.name) != field.type for field in req.fields):
+                    raise HTTPException(409, "索引字段或类型在创建时发生变化；未创建方案")
+            except Exception:
+                shutil.rmtree(target, ignore_errors=True)
+                clear_profile_caches()
+                raise
+        return {"ok": True, "name": name, "from": blueprint.source if blueprint else source or None}
 
     @app.post("/api/profiles/plan-check", response_model=responses.ProfilePlanCheck)
     def check_profile_plan(req: dict[str, Any]) -> dict[str, Any]:

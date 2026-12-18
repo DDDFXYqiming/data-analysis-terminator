@@ -642,6 +642,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/profile-sources/{name}/blank-structure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Check Blank Structure */
+        get: operations["check_blank_structure_api_profile_sources__name__blank_structure_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/profiles/plan-check": {
         parameters: {
             query?: never;
@@ -3457,6 +3474,26 @@ export interface components {
             /** Updated */
             updated?: number;
         };
+        /** BlankStructure */
+        BlankStructure: {
+            /** Profile */
+            profile: string;
+            /** Title */
+            title: string;
+            /** Chaptercount */
+            chapterCount: number;
+            /** Sectioncount */
+            sectionCount: number;
+            /** Revision */
+            revision: string;
+        };
+        /** BlankStructureCopy */
+        BlankStructureCopy: {
+            /** Source */
+            source: string;
+            /** Revision */
+            revision: string;
+        };
         /**
          * BlockDataModel
          * @description 块的数据。形状随 metric 而变，所以保留任意附加字段。
@@ -4576,6 +4613,7 @@ export interface components {
             /** Engine */
             engine?: ("duckdb" | "elasticsearch") | null;
             analysis?: components["schemas"]["AnalysisSetup"] | null;
+            blank_structure_copy?: components["schemas"]["BlankStructureCopy"] | null;
             /** Group Field */
             group_field?: string | null;
             /**
@@ -7360,6 +7398,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProfileCreated"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_blank_structure_api_profile_sources__name__blank_structure_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BlankStructure"];
                 };
             };
             /** @description Validation Error */

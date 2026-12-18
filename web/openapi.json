@@ -2013,6 +2013,45 @@
         }
       }
     },
+    "/api/profile-sources/{name}/blank-structure": {
+      "get": {
+        "summary": "Check Blank Structure",
+        "operationId": "check_blank_structure_api_profile_sources__name__blank_structure_get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BlankStructure"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/profiles/plan-check": {
       "post": {
         "summary": "Check Profile Plan",
@@ -7828,6 +7867,61 @@
         ],
         "title": "ArchiveSummary"
       },
+      "BlankStructure": {
+        "properties": {
+          "profile": {
+            "type": "string",
+            "title": "Profile"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "chapterCount": {
+            "type": "integer",
+            "title": "Chaptercount"
+          },
+          "sectionCount": {
+            "type": "integer",
+            "title": "Sectioncount"
+          },
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          }
+        },
+        "type": "object",
+        "required": [
+          "profile",
+          "title",
+          "chapterCount",
+          "sectionCount",
+          "revision"
+        ],
+        "title": "BlankStructure"
+      },
+      "BlankStructureCopy": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "maxLength": 49,
+            "minLength": 2,
+            "title": "Source"
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Revision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "source",
+          "revision"
+        ],
+        "title": "BlankStructureCopy"
+      },
       "BlockDataModel": {
         "properties": {
           "id": {
@@ -11573,6 +11667,29 @@
               }
             ]
           },
+          "existing_index": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Existing Index"
+          },
+          "blank_structure_copy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BlankStructureCopy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "group_field": {
             "anyOf": [
               {
@@ -11628,19 +11745,6 @@
             ],
             "title": "Sections",
             "description": "小节内容块，键是小节 id"
-          },
-          "existing_index": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 255,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Existing Index"
           }
         },
         "additionalProperties": false,
