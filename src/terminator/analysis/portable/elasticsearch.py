@@ -28,7 +28,14 @@ def _check_mapping(mapping, query: Query) -> None:
             prop = mapping.get(parent, {}).get("fields", {}).get(key)
         if not prop:
             raise ValueError(f"ES 未声明字段「{name}」，请检查数据映射")
-        if prop.get("type") not in ES_TYPES.get(query.types[name], set()) or prop.get("doc_values") is False:
+        actual_type = prop.get("type")
+        declared_type = query.types[name]
+        if actual_type not in ES_TYPES.get(declared_type, set()) or prop.get("doc_values") is False:
+            if actual_type == "float" and declared_type in {"float", "number"} and prop.get("doc_values") is not False:
+                raise ValueError(
+                    f"ES 字段「{name}」使用单精度浮点数（float），此统计无法保证与本地同口径，已停止。"
+                    "如需跨引擎核对，请保留旧索引，用原始表新建方案并将该列设为「数值」，再核对结果。"
+                )
             raise ValueError(f"ES 字段「{name}」的映射不支持此分析，请使用匹配的单值字段或 keyword 子列")
         if any(k in prop for k in ("normalizer", "null_value", "script")):
             raise ValueError(f"ES 字段「{name}」在索引中经过额外转换，无法保证与原始值同口径")
