@@ -5,7 +5,7 @@ import type { ProfileMeta, ReportPreview } from "./types";
 import type { FieldDef } from "./components/FieldsTab";
 import { keepBlockIds } from "./selection";
 import type { useEditorSelection } from "./useEditorSelection";
-import { forgetRealPreview, loadRealPreviews, storeRealPreview } from "./previewStorage";
+import { forgetRealPreview, loadRealPreviews, realPreviewFetchedAt, storeRealPreview } from "./previewStorage";
 import type { PreviewMode } from "./previewStatus";
 
 type ProfileData = Pick<ProfileDetail, "parts" | "fields" | "groupFields" | "dataset">;
@@ -145,7 +145,10 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
   const [previewMode, setPreviewMode] = useState<PreviewMode>("structure");
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [previewStale, setPreviewStale] = useState(false);
-  const [lastRealSuccessAt, setLastRealSuccessAt] = useState<string | null>(null);
+  const [lastReceipt, setLastReceipt] = useState<{profile: string; fetchedAt: string | null} | null>(null);
+  const lastRealSuccessAt = lastReceipt?.profile === profile ? lastReceipt.fetchedAt : null;
+  const rememberReceipt = (data?: ReportPreview | null) =>
+    setLastReceipt(data ? { profile, fetchedAt: realPreviewFetchedAt(profile, data) } : null);
   const [previewProgress, setPreviewProgress] = useState<PreviewProgress | null>(null);
   const activePreviewPoll = useRef<AbortController | null>(null);
   useEffect(() => {
@@ -185,7 +188,7 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
       select({ type: "profile", first: preview.chapters.flatMap(c => c.sections)[0]?.id ?? "" });
     };
     const cached = realPreviews.get(profile);
-    setLastRealSuccessAt(cached?.lastSuccessAt ?? null);
+    rememberReceipt(cached?.data);
     setPreviewStale(cached?.stale ?? false);
     setPreviewError(null);
     const load = async () => {
@@ -197,12 +200,11 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
       // and analysis inputs; a browser session copy cannot prove an ES revision.
       const restore = !mockPreview && !data.mock && data.previewReused && data.profile === profile;
       if (restore) {
-        const loadedAt = new Date().toISOString();
-        storeRealPreview(realPreviews, profile, { data, lastSuccessAt: loadedAt, stale: false });
-        setLastRealSuccessAt(loadedAt);
+        storeRealPreview(realPreviews, profile, { data, stale: false });
+        rememberReceipt(data);
       } else if (!mockPreview) {
         forgetRealPreview(realPreviews, profile);
-        setLastRealSuccessAt(null);
+        rememberReceipt();
       }
       setPreviewStale(false);
       keepBlockIds(state.preview, data);
@@ -273,15 +275,15 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
       sharedPreviewRetry.current = null;
       if (!fresh.mock) {
         keepBlockIds(state.preview, fresh);
-        const lastSuccessAt = new Date().toISOString();
-        storeRealPreview(realPreviews, profile, { data: fresh, lastSuccessAt, stale: false });
+        const lastSuccessAt = realPreviewFetchedAt(profile, fresh) ?? undefined;
+        storeRealPreview(realPreviews, profile, { data: fresh, stale: false });
         dispatch({ type: "loadError", message: null });
         dispatch({ type: "preview", value: fresh });
         setPreviewMode("real");
         setPreviewError(null);
         setPreviewStale(false);
-        setLastRealSuccessAt(lastSuccessAt);
-        if (reuseOnly) message.success("已载入同条件的缓存结果，未重新计算指标。源数据有更新时请重新取数。");
+        rememberReceipt(fresh);
+        if (reuseOnly || fresh.previewReused) message.success("已载入同条件的缓存结果，未重新计算指标。源数据有更新时请重新取数。");
         else setRefreshFeedback("updated");
         setMockPreviewState(false);
         try { localStorage.setItem("dat.mockPreview", "0"); } catch {  }
@@ -295,8 +297,8 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
         setPreviewMode(mockPreview ? "mock" : "real");
         setPreviewError(error);
         setPreviewStale(cached.stale);
-        setLastRealSuccessAt(cached.lastSuccessAt);
-        return { ok: false, kind: "fallback", preview: cached.data, error, lastSuccessAt: cached.lastSuccessAt };
+        rememberReceipt(cached.data);
+        return { ok: false, kind: "fallback", preview: cached.data, error, lastSuccessAt: realPreviewFetchedAt(profile, cached.data) ?? undefined };
       }
       if (mockPreview) {
         setPreviewMode("mock");
@@ -325,7 +327,7 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
           dispatch({ type: "loadError", message: null });
           dispatch({ type: "preview", value: cached.data });
           setPreviewMode("real");
-          setLastRealSuccessAt(cached.lastSuccessAt);
+          rememberReceipt(cached.data);
           setPreviewStale(cached.stale);
         } else {
           if (mockPreview) setPreviewMode("mock");
@@ -353,9 +355,9 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
     const previous = realPreviews.get(profile);
     if (previous) {
       forgetRealPreview(realPreviews, profile);
-      setLastRealSuccessAt(previous.lastSuccessAt);
+      rememberReceipt(previous.data);
     }
-    setPreviewStale(Boolean(previous || lastRealSuccessAt));
+    setPreviewStale(Boolean(previous || lastReceipt?.profile === profile));
     setPreviewMode(mockPreview ? "mock" : "structure");
     setPreviewError(null);
     setRefreshFeedback("idle");
@@ -364,6 +366,7 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
     keepBlockIds(state.preview, fresh);
     if (previous && !previous.stale && fresh.previewReused && !mockPreview) {
       storeRealPreview(realPreviews, profile, { ...previous, data: fresh });
+      rememberReceipt(fresh);
       setPreviewStale(false);
       setPreviewMode("real");
     }
@@ -376,7 +379,7 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
     const cached = realPreviews.get(profile);
     if (cached) {
       storeRealPreview(realPreviews, profile, { ...cached, stale: true });
-      setLastRealSuccessAt(cached.lastSuccessAt);
+      rememberReceipt(cached.data);
     }
     setPreviewError(null);
     setRefreshFeedback("idle");
@@ -388,7 +391,7 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
     ...state, profiles, setProfiles, currentProfile,
     listStatus, retryList: () => setListAttempt(n => n + 1),
     cancelRefresh: () => activePreviewPoll.current?.abort(),
-    mockPreview, setMockPreview, previewMode, previewError, previewStale, lastRealSuccessAt, refreshFeedback, previewProgress,
+    mockPreview, setMockPreview, previewMode, previewError, previewStale, lastRealSuccessAt, hasRealPreview: realPreviews.has(profile), refreshFeedback, previewProgress,
     refreshRealPreview, refreshSavedStructure, invalidateRealPreview,
     retryContext: () => { dispatch({ type: "fieldsLoading" }); setContextAttempt(n => n + 1); },
     retryLoad: () => { dispatch({ type: "loading" }); setReloadTick(tick => tick + 1); },

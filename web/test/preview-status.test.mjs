@@ -74,3 +74,15 @@ test("已有取数不是失败，也不冒充本次已获得新数据", () => {
   assert.equal(existing.successLabel, previewStatus(real).successLabel);
   assert.equal(existing.samplePage, false);
 });
+
+test("无可信成功时间的旧结果和没有真实结果仍是两种状态", () => {
+  const legacy = {...real, lastRealSuccessAt: null, hasRealPreview: true};
+  const failed = previewStatus({...legacy, previewError: "不可用"});
+  assert.equal(failed.dataLabel, "失败 · 旧值");
+  assert.equal(failed.successLabel, "暂无");
+  assert.equal(failed.canvasSource, "取数失败，保留上次真实结果");
+  const sample = previewStatus({...legacy, previewMode: "mock", previewError: "不可用"});
+  assert.equal(sample.canvasSource, "取数失败，仍显示示例");
+  assert.equal(previewStatus({...initial, hasSamples: true}).canvasSource, "未取数，当前显示排版示例");
+  assert.equal(previewStatus(initial).canvasSource, "未取数，仅显示方案结构");
+});

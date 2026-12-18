@@ -4,6 +4,7 @@ export type PreviewMode = "structure" | "real" | "mock" | "fallback";
 
 interface PreviewStatus {
   hasSamples?: boolean;
+  hasRealPreview?: boolean;
   previewMode: PreviewMode;
   previewError: string | null;
   previewStale: boolean;
@@ -14,7 +15,8 @@ interface PreviewStatus {
 }
 
 export function previewStatus({
-  previewMode, previewError, previewStale, lastRealSuccessAt, refreshing, progress, refreshFeedback, hasSamples = false,
+  previewMode, previewError, previewStale, lastRealSuccessAt, refreshing, progress, refreshFeedback,
+  hasSamples = false, hasRealPreview = previewMode === "real" || Boolean(lastRealSuccessAt),
 }: PreviewStatus) {
   const busy = refreshFeedback === "busy";
   const failed = Boolean(previewError || previewMode === "fallback");
@@ -32,7 +34,7 @@ export function previewStatus({
         month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
       })
     : "暂无";
-  const dataAction = failed || busy ? "重试取数" : lastRealSuccessAt ? "重新取数" : "获取真实数据";
+  const dataAction = failed || busy ? "重试取数" : hasRealPreview ? "重新取数" : "获取真实数据";
   let dataNote = "切换来源不计算，示例仅用于画布";
   if (failed) {
     dataNote = previewMode === "fallback" ? "已回退到示例数据"
@@ -40,7 +42,7 @@ export function previewStatus({
       : previewMode === "real" ? "仍显示上次真实结果" : "未获取真实结果";
   } else if (previewStale) {
     dataNote = "数据或配置已变化，请重新取数";
-  } else if (previewMode === "mock" && lastRealSuccessAt) {
+  } else if (previewMode === "mock" && hasRealPreview) {
     dataNote = "切回真实数据可恢复上次结果";
   }
   const samplePage = previewMode !== "real" && (hasSamples || previewMode === "mock" || previewMode === "fallback");
@@ -60,5 +62,12 @@ export function previewStatus({
     : previewMode === "structure" && hasSamples ? "示例 · 未取数"
     : failed || previewStale ? status
     : mixed ? "真实 · 含示例" : status;
-  return { dataLabel, successLabel, dataAction, dataNote, samplePage, mixed };
+  const canvasSource = previewMode === "fallback" ? "取数失败，当前显示示例"
+    : previewMode === "mock" ? (failed ? "取数失败，仍显示示例" : "显示示例，未切换报告数据源")
+    : previewMode === "structure" ? (failed ? "取数失败，未取得真实结果"
+      : samplePage ? "未取数，当前显示排版示例" : "未取数，仅显示方案结构")
+    : failed ? (mixed ? "取数失败，保留上次真实结果（含示例块）" : "取数失败，保留上次真实结果")
+    : previewStale ? (mixed ? "显示待更新的上次结果（含示例块）" : "显示待更新的上次真实结果")
+    : mixed ? "显示真实结果，标记的块仍是示例" : "显示真实结果";
+  return { dataLabel, successLabel, dataAction, dataNote, samplePage, mixed, canvasSource };
 }
