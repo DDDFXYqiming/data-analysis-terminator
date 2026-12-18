@@ -72,6 +72,9 @@ def import_excel_to_es(
     recreate_index: bool = False,
     chunk_size: int = DEFAULT_CHUNK_SIZE,
     profile: dict[str, Any] | None = None,
+    merge_fields: list[str] | None = None,
+    preview: bool = False,
+    expected_plan: str | None = None,
 ) -> dict[str, Any]:
     from terminator.data.es_client import ensure_index
 
@@ -87,6 +90,12 @@ def import_excel_to_es(
     identity = (config.get("identity_fields", []) if recreate_index else declared_fields(config))
     if not isinstance(identity, list) or any(not isinstance(k, str) or not k.strip() for k in identity):
         raise ValueError("identity_fields 必须是字段名列表")
+    if preview or merge_fields is not None:
+        if (recreate_index or not identity or merge_fields is None or config.get("row_filters")
+                or config.get("connected_read_only") is True
+                or len(merge_fields) != len(set(merge_fields))
+                or not set(merge_fields) <= set(config.get("field_types", {})) - set(identity) - set(derived.types)):
+            raise ValueError("合并更新需要可写入的明确标识与已声明的非标识原始列")
     if config.get("portable"):
         fields = {k: "number" if v == "float" else v for k, v in fields.items()}
     mapping = build_es_mapping(fields, config.get("keyword_subfields"))
@@ -106,13 +115,20 @@ def import_excel_to_es(
             chunk_size = 4000
         elif derived.rules and (recreate_index or not identity):
             records = map(derived.apply, records)
-        if recreate_index:
+        if preview or expected_plan is not None:
+            counts = merge(es, index, records, identity, total, lambda: not report.has_issues,
+                           chunk_size=chunk_size, derived=derived, selected=merge_fields, preview=preview,
+                           expected_plan=expected_plan, create_mapping=mapping)
+            if preview:
+                return counts
+            success, failed = counts["added"] + counts["updated"], 0
+        elif recreate_index:
             success, failed = _rebuild(es, index, mapping, records, chunk_size, identity, **options)
         else:
             ensure_index(es, index, mapping=mapping)
             if identity:
                 counts = merge(es,index,records,identity,total,lambda:not report.has_issues,
-                               chunk_size=chunk_size, derived=derived)
+                               chunk_size=chunk_size, derived=derived, selected=merge_fields)
                 success, failed = counts["added"] + counts["updated"], 0
             else:
                 if config.get("_archive_batch"):

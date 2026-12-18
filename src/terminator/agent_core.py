@@ -51,6 +51,8 @@ class TerminatorAgent:
         overrides: dict[str, Any] | None = None,
         expected_version: int | None = None,
         merge_fields: list[str] | None = None,
+        preview: bool = False,
+        expected_plan: str | None = None,
     ) -> dict[str, Any]:
         full_profile = read_profile(profile_path)
         dp = full_profile.get("data", {})
@@ -58,13 +60,11 @@ class TerminatorAgent:
             if {"dataset_id", "engine", "es_index", "portable", "row_filters"} & overrides.keys():
                 raise ValueError("导入参数不能更改方案的数据源或可见范围")
             dp.update(overrides)
-        if merge_fields is not None and not local(dp):
-            raise ValueError("本地合并不能写入索引")
         if local(dp):
             from terminator.data.dataset import import_local
 
             return import_local(full_profile["_dir"], dp, input_path, replace=recreate_index, expected=expected_version,
-                                merge_fields=merge_fields)
+                                merge_fields=merge_fields, preview=preview)
         dp["_dir"] = full_profile.get("_dir")
         adapter_id = dp.get("adapter")
         index = dp.get("es_index") or self.settings.es_index
@@ -76,6 +76,8 @@ class TerminatorAgent:
             adapter_id=adapter_id,
             recreate_index=recreate_index,
             profile=dp,
+            **({"merge_fields": merge_fields, "preview": preview, "expected_plan": expected_plan}
+               if merge_fields is not None or preview else {}),
         )
 
     def analyze(

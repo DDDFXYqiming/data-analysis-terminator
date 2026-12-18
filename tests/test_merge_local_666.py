@@ -49,12 +49,12 @@ def mixed():
     return stream.getvalue()
 
 
-def review(client, file):
+def review(client, file, selected=None):
     head = client.post("/api/profiles/tickets/import/headers", files={"file": file})
     assert head.status_code == 200, head.text
     doc = head.json()
     spec = dict(kind="import", profile="tickets", requestId=uuid4().hex, recreate=False,
-                mapping={k: k for k in doc["headers"]}, mergeFields=["status"],
+                mapping={k: k for k in doc["headers"]}, mergeFields=["status"] if selected is None else selected,
                 **{k: doc[k] for k in ("revision", "sha256", "archiveToken", "filename") if k in doc})
     raw = json.dumps(spec)
     response = client.post("/api/operations/review-merge", data={"request": raw}, files={"file": file})
@@ -94,6 +94,8 @@ def test_review_publish_retry(tmp_path, monkeypatch, archive):
         result = client.post(f"/api/operations/{again['id']}/confirm", **params)
         assert result.json()["result"]["skipped"] == 2
         snap = dataset.current(root, data)
+        assert snap.version == 2
+        assert result.json()["result"]["dataset"]["version"] == 2
         assert dataset.append_parent(snap) is None
         with closing(dataset.connect(snap.path)) as conn:
             assert conn.execute("SELECT c0,c1,c2 FROM records ORDER BY c0").fetchall() == [

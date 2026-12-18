@@ -48,7 +48,7 @@ class ImportRows(RequestBase):
     recreate: bool
     mapping: dict[str, str]
     appendByContent: bool = False
-    mergeFields: list[str] | None = Field(default=None, min_length=1)
+    mergeFields: list[str] | None = None
     archiveToken: str | None = Field(default=None, pattern=r"^[a-f0-9]{48}$")
 
     @property
@@ -209,6 +209,9 @@ def impact_of(spec: Spec, target: Path) -> list[str]:
                 "记录标识　" + " + ".join(keys),
                 "按上述标识查找现有工单：唯一匹配时更新所选列，未匹配新增。发现重复无法唯一对应时拒绝，不自动清理。",
             ] if keys else ["未设置记录标识。本次明确选择按整行追加；改过内容的同一工单可能另增一条，不按工单号覆盖。"])
+            if spec.mergeFields is not None:
+                lines[-1] = ("只新增　已有记录不变。" if not spec.mergeFields else
+                             "仅更新　" + "、".join(spec.mergeFields) + "。空值会清空原值。")
     if isinstance(spec, SaveLedgers):
         old = set(render.get("ledgers") or {})
         lines.append(f"台账　由 {len(old)} 份更新为 {len(spec.ledgers)} 份")
@@ -253,15 +256,16 @@ class Operations:
         """)
         return db
 
-    def create(self, spec: Spec, impact: list[str]) -> dict:
+    def create(self, spec: Spec, impact: list[str], merge_plan: str | None = None) -> dict:
         op = secrets.token_hex(16)
         proof = secrets.token_urlsafe(32)
         expires = time.time() + TTL
         try:
             with closing(self.connect()) as db, db:
-                db.execute("INSERT INTO actions VALUES(?,?,?,?,?,?,?,'review',?,?,NULL)",
+                db.execute("INSERT INTO actions VALUES(?,?,?,?,?,?,?,'review',?,?,?)",
                            (op, spec.requestId, spec.kind, spec.profile, spec.revision,
-                            _spec_digest(spec), digest(proof), expires, OWNER))
+                            _spec_digest(spec), digest(proof), expires, OWNER,
+                            json.dumps({"_mergePlan": merge_plan}) if merge_plan is not None else None))
         except sqlite3.IntegrityError as exc:
             raise HTTPException(409, "此请求已登记，请先核对原操作状态") from exc
         log.info("operation=%s request=%s action=%s revision=%.12s state=review", op, spec.requestId, spec.kind, spec.revision)
@@ -288,7 +292,9 @@ class Operations:
 
     @staticmethod
     def _public_result(result: dict | None) -> dict | None:
-        return {k: v for k, v in result.items() if k != chat_saved_layout.RESULT_KEY} if result is not None else None
+        if result is None or set(result) == {"_mergePlan"}:
+            return None
+        return {k: v for k, v in result.items() if k not in (chat_saved_layout.RESULT_KEY, "_mergePlan")}
 
     def read(self, op: str) -> dict:
         row = self.row(op)
@@ -351,8 +357,15 @@ class Operations:
         if not self.change(op, "running", job):
             return self.read(op)
         try:
-            result = execute(spec, file, op)
-        except Exception:
+            plan = json.loads(row["result"]).get("_mergePlan") if row["result"] else None
+            result = execute(spec, file, op, expected_plan=plan) if plan is not None else execute(spec, file, op)
+        except Exception as exc:
+            if isinstance(spec, ImportRows) and isinstance(exc, HTTPException) and isinstance(exc.detail, dict):
+                partial = exc.detail.get("partialWrite")
+                not_written = exc.detail.get("notWritten")
+                if partial is True or not_written is True:
+                    self.change(op, "failed" if partial else "changed", exc.detail, "running")
+                    raise
             self.change(op, "failed", job, "running")
             raise
         if not job:
@@ -365,8 +378,8 @@ class Operations:
 
         @router.post("/review", response_model=Review)
         def review(spec: Spec):
-            if isinstance(spec, ImportRows) and spec.mergeFields:
-                raise HTTPException(400, "本地合并请提交文件核对变化")
+            if isinstance(spec, ImportRows) and spec.mergeFields is not None:
+                raise HTTPException(400, "合并更新请提交文件核对变化")
             target = prepare(spec, None)
             impact = impact_of(spec, target)
             if isinstance(spec, ImportRows) and spec.archiveToken:

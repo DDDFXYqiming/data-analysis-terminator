@@ -27,7 +27,16 @@ _PAGE = 1024
 
 
 class MergeWriteError(ValueError):
-    """Writes may have gone through; the operator must recheck the target."""
+    """Writes may have gone through; only acknowledged changes are counted."""
+
+    def __init__(self, message, *, added, updated, skipped, failed):
+        super().__init__(f"合并未完整确认：{message}。已有回执：新增 {added} 条、更新 {updated} 条；请先核对索引，不自动清理")
+        self.receipt = {"message": str(self), "added": added, "updated": updated,
+                        "skipped": skipped, "failed": failed, "partialWrite": True}
+
+
+class StaleMergePlan(ValueError):
+    """The estimate no longer describes the target; nothing was written."""
 
 
 def declared_fields(config: dict) -> list[str]:
@@ -39,11 +48,13 @@ def declared_fields(config: dict) -> list[str]:
     return fields
 
 
-def _specifications(es, index, keys):
-    sources = es.indices.get_mapping(index=index)
-    if set(sources) != {index}:
-        raise ValueError("按记录标识合并须指定唯一具体索引，不能通过别名或索引模式写入")
-    properties = sources[index].get("mappings", {}).get("properties", {})
+def _specifications(es, index, keys, mapping=None):
+    if mapping is None:
+        sources = es.indices.get_mapping(index=index)
+        if set(sources) != {index}:
+            raise ValueError("按记录标识合并须指定唯一具体索引，不能通过别名或索引模式写入")
+        mapping = sources[index]
+    properties = mapping.get("mappings", {}).get("properties", {})
     result = []
     for name in keys:
         spec = properties.get(name, {})
@@ -77,10 +88,10 @@ def _key(row, specs):
     return values[0], json.dumps(values, ensure_ascii=False, separators=(",", ":"))
 
 
-def _stage(db, records, specs, total, valid_input):
+def _stage(db, records, specs, total, valid_input, selected=()):
     db.execute("""CREATE TABLE staged(
         k TEXT PRIMARY KEY, term TEXT NOT NULL, source BLOB NOT NULL,
-        prior TEXT, seq INTEGER, primary_term INTEGER
+        prior TEXT, seq INTEGER, primary_term INTEGER, differs INTEGER
     )""")
     seen = 0
     skipped = 0
@@ -91,6 +102,8 @@ def _stage(db, records, specs, total, valid_input):
                 first, key = _key(row, specs)
             except ValueError as exc:
                 raise ValueError(f"第 {seen} 条记录的标识不可用，未写入任何记录：{exc}") from None
+            if any(field not in row for field in selected):
+                raise ValueError(f"第 {seen} 条缺少选定更新列，本批未写入；空值请保留列并留空")
             # Canonical field order prevents representation-only repeated input.
             source = record_bytes(row, default=serial.default)
             inserted = db.execute("INSERT OR IGNORE INTO staged(k,term,source) VALUES(?,?,?)",
@@ -106,7 +119,7 @@ def _stage(db, records, specs, total, valid_input):
     return skipped
 
 
-def _search(es, index, db, specs, visit):
+def _search(es, index, db, specs, visit, *, source_fields=(), exact_total=False):
     """Page a point-in-time view, validating complete ES responses."""
     opened = es.open_point_in_time(index=index, keep_alive="3m")
     pit = opened["id"]
@@ -114,6 +127,13 @@ def _search(es, index, db, specs, visit):
     try:
         if opened.get("_shards", {}).get("failed"):
             raise ValueError("Elasticsearch 记录标识核对不完整，不能确认写入结果")
+        if exact_total:
+            count = es.search(pit={"id": pit, "keep_alive": "3m"}, size=0, track_total_hits=True,
+                              allow_partial_search_results=False)
+            pit = count.get("pit_id", pit)
+            total = count["hits"]["total"]
+            if count.get("timed_out") or count["_shards"].get("failed") or total["relation"] != "eq":
+                raise ValueError("Elasticsearch 总行数核对不完整")
         terms = db.execute("SELECT DISTINCT term FROM staged ORDER BY term")
         while batch := terms.fetchmany(_TERMS):
             values = [json.loads(row[0]) for row in batch]
@@ -123,7 +143,7 @@ def _search(es, index, db, specs, visit):
                 page = es.search(
                     pit={"id": pit, "keep_alive": "3m"}, query={"terms": {fields[0]: values}},
                     sort=[{"_shard_doc": "asc"}], size=_PAGE, track_total_hits=False,
-                    source_includes=fields, docvalue_fields=fields, seq_no_primary_term=True,
+                    source_includes=[*fields, *source_fields], docvalue_fields=fields, seq_no_primary_term=True,
                     allow_partial_search_results=False, **cursor,
                 )
                 pit = page.get("pit_id", pit)
@@ -145,6 +165,7 @@ def _search(es, index, db, specs, visit):
                 if not next_after or next_after == after:
                     raise ValueError("Elasticsearch 记录标识分页不完整")
                 after = next_after
+        return total["value"] if exact_total else None
     finally:
         try:
             es.close_point_in_time(id=pit)
@@ -152,33 +173,109 @@ def _search(es, index, db, specs, visit):
             log.warning("未能主动关闭导入核对视图，将等待过期")
 
 
-def merge(es, index, records, keys, total, valid_input, *, chunk_size, derived=None):
-    specs = _specifications(es, index, keys)
+def _update_doc(doc, keys, selected, derived):
+    if selected == []:
+        return {}
+    if selected is not None:
+        keep = set(keys) | set(selected)
+        doc = {k: v for k, v in doc.items() if k in keep}
+    if derived and derived.rules:
+        doc = derived.apply(doc, provided_only=True)
+    # A numerically equivalent key in old _source must not be rewritten.
+    if selected is not None:
+        doc = {k: v for k, v in doc.items() if k not in keys}
+    return doc
+
+
+def merge(es, index, records, keys, total, valid_input, *, chunk_size, derived=None,
+          selected=None, preview=False, expected_plan=None, create_mapping=None):
+    planning = preview or expected_plan is not None
+    missing = planning and not es.indices.exists(index=index)
+    if missing:
+        specs = _specifications(es, index, keys, create_mapping or {})
+        identity = None
+    else:
+        specs = _specifications(es, index, keys)
+        if planning:
+            settings = es.indices.get_settings(index=index)
+            if set(settings) != {index}:
+                raise ValueError("按记录标识合并须指定唯一具体索引")
+            identity = settings[index]["settings"]["index"]["uuid"]
     with TemporaryDirectory(prefix="dat_es_merge_") as directory, closing(
         sqlite3.connect(Path(directory)/"input.sqlite")
     ) as db:
-        skipped = _stage(db, records, specs, total, valid_input)
-        es.indices.refresh(index=index)
+        duplicates = _stage(db, records, specs, total, valid_input, selected or ())
+        if not preview and not missing:
+            refreshed = es.indices.refresh(index=index)
+            if refreshed["_shards"]["failed"]:
+                raise ValueError("Elasticsearch 刷新后仍无法完整核对，本批未写入")
+        serial = JSONSerializer()
+
         def match(key, hit):
-            row = db.execute("SELECT prior FROM staged WHERE k=?",(key,)).fetchone()
+            row = db.execute("SELECT prior,source FROM staged WHERE k=?", (key,)).fetchone()
             if row is None:
                 return
             if row[0] is not None:
                 raise ValueError("索引中有本批标识对应多条记录，本批未写入；请先核对已有重复，系统不会自动删除")
-            db.execute("UPDATE staged SET prior=?,seq=?,primary_term=? WHERE k=?",
-                       (hit["_id"],hit["_seq_no"],hit["_primary_term"],key))
-        with db:
-            _search(es,index,db,specs,match)
+            differs = None
+            if planning:
+                patch = _update_doc(json.loads(row[1]), keys, selected, derived)
+                current = hit["_source"]
+                differs = any(k not in current or record_bytes(current[k]) != record_bytes(v, default=serial.default)
+                              for k, v in patch.items())
+            db.execute("UPDATE staged SET prior=?,seq=?,primary_term=?,differs=? WHERE k=?",
+                       (hit["_id"], hit["_seq_no"], hit["_primary_term"], differs, key))
 
+        # For a preview, only the compared fields and required derived values
+        # may be read. The plan locks the actual matched records, not just counts.
+        compare = set(selected or ())
         if derived and derived.rules:
-            with db:
-                staged = db.execute("SELECT rowid,k,source,prior FROM staged ORDER BY rowid")
-                for rowid, key, source, prior in staged:
-                    doc = derived.apply(json.loads(source), provided_only=prior is not None)
-                    if _key(doc, specs)[1] != key:
-                        raise ValueError("派生字段不能改写记录标识，本批未写入任何记录")
-                    db.execute("UPDATE staged SET source=? WHERE rowid=?", (record_bytes(doc), rowid))
+            compare.update(derived.types)
+        with db:
+            current_rows = 0 if missing else _search(
+                es, index, db, specs, match, source_fields=sorted(compare - set(keys)),
+                exact_total=planning,
+            )
+        if planning:
+            if selected is None:
+                raise ValueError("合并预估必须明确选择更新列")
+            matched, changed = db.execute(
+                "SELECT count(prior), coalesce(sum(differs),0) FROM staged"
+            ).fetchone()
+            signature = hashlib.sha256(record_bytes([identity, current_rows, specs]))
+            for row in db.execute("SELECT k,prior,seq,primary_term FROM staged ORDER BY k"):
+                signature.update(record_bytes(row) + b"\n")
+            stamp = signature.hexdigest()
+            if preview:
+                return {"total": total, "currentRows": current_rows, "matched": matched,
+                        "added": total - duplicates - matched, "updated": changed,
+                        "duplicates": duplicates, "skipped": duplicates + matched - changed,
+                        "_mergePlan": stamp}
+            if stamp != expected_plan:
+                raise StaleMergePlan("预检后索引记录已变化，本批未写入，请重新核对")
 
+        def make_doc(key, source, matched):
+            doc = json.loads(source)
+            if matched:
+                changed = _update_doc(doc, keys, selected, derived)
+            else:
+                changed = derived.apply(doc) if derived and derived.rules else doc
+            if _key({**doc, **changed}, specs)[1] != key:
+                raise ValueError("派生字段不能改写记录标识，本批未写入任何记录")
+            return changed
+
+        if derived and derived.rules or selected is not None:
+            with db:
+                for rowid, key, source, prior in db.execute("SELECT rowid,k,source,prior FROM staged ORDER BY rowid"):
+                    db.execute("UPDATE staged SET source=? WHERE rowid=?",
+                               (record_bytes(make_doc(key, source, prior is not None), default=serial.default), rowid))
+
+        writer = es.options(max_retries=0, retry_on_timeout=False)
+        if missing:
+            # Never modify an index created by someone else after our check.
+            writer.indices.create(index=index, mappings=(create_mapping or {}).get("mappings"))
+
+        skipped = duplicates
         def actions():
             for key, source, prior, seq, primary in db.execute(
                 "SELECT k,source,prior,seq,primary_term FROM staged ORDER BY rowid"
@@ -193,7 +290,7 @@ def merge(es, index, records, keys, total, valid_input, *, chunk_size, derived=N
 
         added = updated = failed = 0
         try:
-            for ok, response in streaming_bulk(es, actions(), chunk_size=chunk_size, max_chunk_bytes=4*1024**2,
+            for ok, response in streaming_bulk(writer, actions(), chunk_size=chunk_size, max_chunk_bytes=4*1024**2,
                                                raise_on_error=False, max_retries=0):
                 op, result = next(iter(response.items()))
                 if ok and op == "create" and result.get("result") == "created":
@@ -223,6 +320,6 @@ def merge(es, index, records, keys, total, valid_input, *, chunk_size, derived=N
                 raise ValueError("本批部分标识写后不可核实")
         except Exception as exc:
             message = str(exc) if type(exc) is ValueError else "连接或保存回执不完整"
-            raise MergeWriteError(f"合并未完整确认：{message}。已有回执：新增 {added} 条、更新 {updated} 条；请先核对索引，不自动清理") from None
+            raise MergeWriteError(message, added=added, updated=updated, skipped=skipped, failed=failed) from None
     log.info("ES identity import index=%s added=%d updated=%d skipped=%d",index,added,updated,skipped)
     return {"added":added,"updated":updated,"skipped":skipped}
