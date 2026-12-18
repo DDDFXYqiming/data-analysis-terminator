@@ -380,6 +380,14 @@ export default function ImportDataModal({
           · 将发布 v{local.version + 1}
         </p>
       )}
+      {!local && !updating && preview && !preview.archive && !result && (
+        <p className="import-note" role="status">
+          {preview.sourceRows === undefined
+            ? "预检未核准文件的总行数。"
+            : `文件解析出 ${preview.sourceRows} 行。`}
+          这不是有效写入数，也不表示有多少条会新增或更新；请以执行回执为准。
+        </p>
+      )}
       {reading && <p className="import-note" role="status">
         {file && /\.zip$/i.test(file.name) ? "正在核对压缩包内每张表的列名和行数…" : "正在读表头…"}
       </p>}
@@ -455,7 +463,7 @@ export default function ImportDataModal({
           <div className="import-replace-risk" role="alert">
             <div className="import-replace-risk-head">整份替换会删掉目标索引里的全部旧记录</div>
             <ul className="import-replace-risk-list">
-              <li>影响范围：共用这个索引的所有方案都会看到替换后的数据。</li>
+              <li>共用这个索引的方案下次取数或生成会用替换后的数据；已保存的报告成品不会更改。</li>
               <li>这次导入没带上的记录会被删除，且不能撤销。</li>
               <li>点「开始导入」后还会再弹一次确认；建议先导出一次备份。</li>
             </ul>
