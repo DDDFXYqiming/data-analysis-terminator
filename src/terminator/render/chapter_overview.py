@@ -1,14 +1,9 @@
 """Shared chapter-overview references. Resolve only explicit scalar metric results."""
 from __future__ import annotations
 
-import re
 from math import isfinite
 
-_REF = re.compile(r"\{([A-Za-z_][A-Za-z0-9_-]*)\.([A-Za-z_][A-Za-z0-9_-]*)\}")
-
-
-def overview_metric_ids(text: object) -> tuple[str, ...]:
-    return tuple(dict.fromkeys(m[1] for m in _REF.finditer(text))) if isinstance(text, str) else ()
+from terminator.config.profile import OVERVIEW_REF, overview_metric_ids
 
 
 def overview_values(results: dict) -> dict[str, dict[str, str]]:
@@ -38,4 +33,4 @@ def render_chapter_overview(text: object, report_data: dict) -> str:
 
     metric_results = {name: _find_metric_result(report_data, name) for name in overview_metric_ids(text)}
     values = overview_values(metric_results)
-    return _REF.sub(lambda m: values.get(m[1], {}).get(m[2], "待核对"), text.strip())
+    return OVERVIEW_REF.sub(lambda m: values.get(m[1], {}).get(m[2], "待核对"), text.strip())

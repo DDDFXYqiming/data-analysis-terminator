@@ -115,6 +115,9 @@ def update_yaml_preserving_comments(original_text: str, new_value: Any) -> str:
                 del doc[key]
         for key, val in new_value.items():
             _assign_preserving_style(doc, key, val)
+            if key == "ledgers" and isinstance(val, dict) and list(doc[key]) != list(val):
+                for name in val:
+                    doc[key].move_to_end(name)
         buf = io.StringIO()
         writer.dump(doc, buf)
         return buf.getvalue()

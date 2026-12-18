@@ -76,7 +76,6 @@ from terminator.config.profile import (
     read_profile_listing,
     report_spec_from_profile,
 )
-from terminator.config.schema import MetricRequirements
 from terminator.data.field_pool import PoolFieldType, selected_fields
 from terminator.data.field_pool import check_field_names as _check_field_names
 from terminator.logger import get_logger, setup_logger
@@ -260,20 +259,14 @@ def _report_timing_scope(target: Path, start: str | None = None, end: str | None
                         start, end, runtime)
 
 
-def _preview_versions(target: Path, data: dict[str, Any], requirements: MetricRequirements,
-                      snapshot: dict | None = None) -> tuple[str, str]:
+def _preview_revision(target: Path, data: dict[str, Any], snapshot: dict | None = None) -> str:
     if snapshot is None:
         snapshot = _profile_config_snapshot(str(target))
     settings = runtime_settings.get_settings()
     runtime = settings.model_dump(mode="json")
     source = None if local(data) else preview_cache.es_revision(data.get("es_index") or settings.es_index)
     revision = operations.digest([target.name, snapshot, runtime])
-    # Match the actual inputs to analyze(); output formatting is not an analysis input.
-    inputs = [snapshot.get(part) for part in ("data", "metrics", "dataset", "auxiliary")]
-    if rules:=snapshot.get("business_rules"):
-        inputs.append(rules)
-    analysis = operations.digest([target.name, inputs, runtime, source, requirements.ids, requirements.by_chapter])
-    return (revision if source is None else operations.digest([revision, source])), analysis
+    return revision if source is None else operations.digest([revision, source])
 
 
 def _job_staleness(job: dict[str, Any]) -> tuple[bool, str | None]:
@@ -1833,10 +1826,7 @@ def create_app() -> FastAPI:
         except ProfileError as exc:
             raise HTTPException(400, str(exc)) from exc
 
-        from terminator.render.number_display import ledger_display_only
-
         render = dict(cfg.get("render") or {})
-        previous_ledgers = render.get("ledgers")
         if body.get("replace") is True:
             render["ledgers"] = raw
         else:
@@ -1848,7 +1838,7 @@ def create_app() -> FastAPI:
             raise HTTPException(400, f"写入失败: {exc}") from exc
 
         try:
-            clear_profile_caches(keep_preview_results=ledger_display_only(previous_ledgers, render["ledgers"]))
+            clear_profile_caches(keep_preview_results=True)
             reloaded = load_profile(str(target))
         except Exception as exc:
             raise HTTPException(500, f"写回后无法重新加载: {exc}") from exc
@@ -2017,7 +2007,7 @@ def create_app() -> FastAPI:
         except Exception as exc:
             raise HTTPException(400, f"写入失败: {exc}") from exc
 
-        clear_profile_caches()
+        clear_profile_caches(keep_preview_results=True)
         actual = (read_profile(str(target)).get("report") or {}).get("title")
         if actual != report["title"]:
             raise HTTPException(500, "写回后的报告标题与预期不符")
@@ -2036,8 +2026,7 @@ def create_app() -> FastAPI:
         except Exception as exc:
             raise HTTPException(400, f"写入失败: {exc}") from exc
         try:
-            keep_results = all(Path(filename).stem in {"report", "render"} for filename in written)
-            clear_profile_caches(keep_preview_results=keep_results)
+            clear_profile_caches(keep_preview_results=True)
             reloaded = load_profile(str(target))
         except Exception as exc:
             raise HTTPException(500, f"写回后无法重新加载: {exc}") from exc
@@ -2289,9 +2278,9 @@ def create_app() -> FastAPI:
             config_stamp = _profile_config_snapshot(str(target))
             cfg = read_profile(str(target))
             spec = report_spec_from_profile(cfg)
-            requirements = metric_requirements_from_profile(cfg, spec)
+            requirements = metric_requirements_from_profile(cfg)
             strict = requires_real(cfg)
-            versions = _preview_versions(target, cfg["data"], requirements, config_stamp)
+            source_revision = _preview_revision(target, cfg["data"], config_stamp)
         except ProfileError as exc:
             raise HTTPException(400, str(exc)) from exc
         except (OSError, ValueError, KeyError, TypeError, AttributeError, yaml.YAMLError) as exc:
@@ -2299,11 +2288,10 @@ def create_app() -> FastAPI:
 
         def inputs_current() -> bool:
             try:
-                return versions == _preview_versions(target, cfg["data"], requirements)
+                return source_revision == _preview_revision(target, cfg["data"])
             except (OSError, ValueError, KeyError, TypeError, AttributeError, yaml.YAMLError):
                 return False
 
-        source_revision, analysis_revision = versions
         is_local = local(cfg["data"])
         info = source_info(target, cfg["data"]) if is_local else None
         snap = None
@@ -2321,10 +2309,13 @@ def create_app() -> FastAPI:
 
         store = ResultStore(target, cfg, requirements, runtime_settings.get_settings())
 
+        def preview_fingerprint(key: ResultKey | None) -> str:
+            return (key.canvas or key.legacy) if key else source_revision
+
         def cached_result(key: ResultKey | None = None):
             if key is None and store.path.is_file():
                 key = store.key(snapshot=snap)
-            fingerprint = analysis_revision + ((key.canvas or key.legacy) if key else "")
+            fingerprint = preview_fingerprint(key)
             cached, fallback = preview_cache.get_cached(target, fingerprint=fingerprint)
             if cached is None and key:
                 cached = store.load(key)
@@ -2381,7 +2372,7 @@ def create_app() -> FastAPI:
                             raise HTTPException(503, "Elasticsearch 无法连接，未执行真实分析")
                         metric_results = mock_data.profile_metrics(cfg, profile_name=profile)
                         is_mock, mock_reason = True, "Elasticsearch 连不上，无法取真实数据"
-                        preview_cache.put(target, metric_results, fallback=True, fingerprint=analysis_revision)
+                        preview_cache.put(target, metric_results, fallback=True, fingerprint=source_revision)
                     else:
                         try:
                             # Keep preview distinct from a formal run: no model analysis.
@@ -2408,12 +2399,12 @@ def create_app() -> FastAPI:
                                 "reports/preview profile=%s 真实分析失败，已降级为 mock：%s",
                                 profile, mock_reason,
                             )
-                            preview_cache.put(target, metric_results, fallback=True, fingerprint=analysis_revision)
+                            preview_cache.put(target, metric_results, fallback=True, fingerprint=source_revision)
                         else:
                             if not inputs_current():
                                 raise HTTPException(409, "数据或配置已更新，请重新取数")
                             store.save(result_key, metric_results)
-                            fingerprint = analysis_revision + ((result_key.canvas or result_key.legacy) if result_key else "")
+                            fingerprint = preview_fingerprint(result_key)
                             preview_cache.put(target, metric_results, fingerprint=fingerprint)
 
         def build_block_entry(block: dict[str, Any]) -> dict[str, Any]:

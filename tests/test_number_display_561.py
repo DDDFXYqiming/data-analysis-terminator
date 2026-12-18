@@ -56,12 +56,24 @@ def test_display_alert_and_link_metadata_is_typed_and_safe():
     assert "(https://example.org?q=a&b=true)" in markdown and "（超出显示阈值）" in markdown
 
 
-def test_ledger_display_does_not_invalidate_result_revision():
-    from terminator.render.number_display import ledger_display_only
+def test_ledger_display_does_not_invalidate_result_revision(tmp_path, monkeypatch):
+    from terminator.analysis import result_store
+    from terminator.config.profile import metric_requirements_from_profile
+    from terminator.config.settings import Settings
+
+    monkeypatch.setattr(result_store, "revision", lambda *args: ["test", {"0": 1}, 2])
+    cfg = {"report": {}, "data": {}, "metrics": {"metrics": [
+        {"id": mid, "module": "count_total"} for mid in ("a", "b")
+    ]}}
+
+    def identity(ledgers):
+        cfg["render"] = {"ledgers": ledgers}
+        required = metric_requirements_from_profile(cfg)
+        return result_store.ResultStore(tmp_path, cfg, required, Settings()).key()
 
     original = {"one": {"metric": "a", "sheets": [{"sheet_name": "同版", "rows": "items", "columns": [{"key": "count"}]}]}}
     updated = {"one": {"metric": "a", "sheets": [{"sheet_name": "同版", "rows": "items", "columns": [{"key": "count", "number_display": {"digits": 2}}]}]}}
-    assert ledger_display_only(original, updated)
-    assert ledger_display_only(updated, original)
-    assert not ledger_display_only(original, {"one": {**updated["one"], "metric": "b"}})
-    assert not ledger_display_only(original, {"one": {"metric": "a", "sheets": [{"sheet_name": "同版", "rows": "different", "columns": [{"key": "count"}]}]}})
+    before = identity(original)
+    assert before and before.canvas and identity(updated) == before
+    assert identity({"one": {**updated["one"], "metric": "b"}}) != before
+    assert identity({"one": {"metric": "a", "sheets": [{"sheet_name": "同版", "rows": "different", "columns": [{"key": "count"}]}]}}) == before

@@ -8,7 +8,9 @@ from threading import Lock
 
 from terminator import __version__
 from terminator.analysis.cache_contract import receipt_scope
+from terminator.analysis.metrics._query_plan import required_definitions
 from terminator.business_rules import rule_revision
+from terminator.config.schema import MetricRequirements
 from terminator.data.revisions import atomic_write, digest, revision, storage
 from terminator.data.source import local
 from terminator.logger import get_logger
@@ -16,7 +18,7 @@ from terminator.logger import get_logger
 _MAX_BYTES = 64 * 1024**2
 _WRITE_LOCK = Lock()
 _FORMAL = "completed-deterministic-v1"
-_CANVAS = "verified-canvas-v2"
+_CANVAS = "verified-canvas-v3"
 
 
 @dataclass(frozen=True)
@@ -28,12 +30,9 @@ class ResultKey:
 def deterministic_results(metrics, required, results):
     """Keep completed independent statistics, never model or raw sample results."""
     from terminator.analysis.metrics._llm_usage import metric_uses_llm
-    from terminator.analysis.metrics._query_plan import build_metric_definitions, order_metric_dependencies
 
-    definitions = build_metric_definitions(metrics)
     accepted = {}
-    for mid in order_metric_dependencies(required, definitions):
-        metric = definitions[mid]
+    for mid, metric in required_definitions(required, metrics).items():
         data = results.get(mid)
         if (isinstance(data, dict) and "_error" not in data
                 and metric.module != "sample_records"
@@ -64,9 +63,10 @@ def _dependencies(value):
 
 
 class ResultStore:
-    def __init__(self, target, cfg, required, settings):
+    def __init__(self, target, cfg, required: MetricRequirements, settings):
         self.target = Path(target)
         self.path = storage(self.target) / "preview.json"
+        self.cfg = cfg
         self.data = cfg["data"]
         self.metrics = cfg["metrics"]
         self.settings = settings
@@ -89,13 +89,24 @@ class ResultStore:
             rules = rule_revision(self.target)
             if not isinstance(rules, str):
                 return None
+            metrics = self.metrics
+            items = metrics.get("metrics", [])
+            definitions = required_definitions(self.required.ids, items)
+            producer = receipt_scope(definitions)
+            if producer:
+                selected = sorted((item for item in items if item["id"] in definitions), key=lambda item: item["id"])
+                metrics = {**metrics, "metrics": selected}
             inputs = [
-                str(self.target.resolve()), self.data, self.metrics, self.required.ids, rules,
+                str(self.target.resolve()), self.data, metrics, self.required.bindings if producer else self.required.ids, rules,
                 self.settings.model_dump(mode="json"), version, auxiliary,
-                list(_dependencies([self.data, self.metrics])),
+                list(_dependencies([self.data, metrics])),
             ]
+            if rules and local(self.data):
+                from terminator.business_rule_subtable import registered_blocks
+
+                inputs.append(sorted((section, block["business_sample_id"], block.get("metric"))
+                                     for section, block, _ in registered_blocks(self.cfg)))
             legacy = digest([__version__, *inputs])
-            producer = receipt_scope(self.metrics.get("metrics", []), self.required.ids)
             if producer is None:
                 return ResultKey(legacy, None)
             implementation, aggregate_only = producer

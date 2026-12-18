@@ -13,9 +13,8 @@ from elasticsearch import Elasticsearch
 from terminator.analysis.metrics._llm_usage import metric_uses_llm
 from terminator.analysis.metrics._protocol import MetricModule
 from terminator.analysis.metrics._query_plan import (
-    build_metric_definitions,
     is_standalone,
-    order_metric_dependencies,
+    required_definitions,
 )
 from terminator.analysis.metrics._registry import metric_module
 from terminator.analysis.portable import runtime
@@ -246,15 +245,12 @@ def execute_metrics(
 
 
 def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progress, model_name):
-    definitions = build_metric_definitions(metrics_config)
-    if len(definitions) != len(metrics_config):
-        raise ValueError("Duplicate metric IDs in metrics profile")
-    order = order_metric_dependencies(metric_ids, definitions)
+    definitions = required_definitions(metric_ids, metrics_config)
     by_id = {m["id"]: m for m in metrics_config}
-    validate_links((by_id[mid] for mid in order), by_id)
+    validate_links((by_id[mid] for mid in definitions), by_id)
     metric_context = runtime.pin({**context, "es": es, "skip_llm": skip_llm})
     cached = metric_context.pop("_verified_preview", None) or {}
-    requests = [_request(definitions[mid], metric_context) for mid in order]
+    requests = [_request(definition, metric_context) for definition in definitions.values()]
     portable = {req.definition.id for req in requests if req.analysis is not None}
     for req in requests:
         if portable.intersection(req.definition.inputs.values()) and req.body is not None:
@@ -387,7 +383,7 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
             results[mid] = req.module.normalize(req.definition, response, metric_context)
             # Only direct ES results with known grouping fields can supply this exact-scope proof.
             if req.body is not None and req.definition.module in {"terms_distribution", "subcategory_regions", "trend_stats"}:
-                from terminator.render.table_provinces import scope_proof
+                from terminator.analysis.metrics.standalone.subcategory_regions import scope_proof
 
                 results[mid]["_province_scope"] = scope_proof(req.definition, req.body, req.context, index)
         except PreviewCancelled:

@@ -11,7 +11,7 @@ from terminator.business_rule_subtable import report_subtables
 from terminator.business_rules import RuleExecutionScope, observed_rules, period_of, report_rankings
 from terminator.config.profile import (
     ProfileError, load_metric_requirements, load_profile, load_report_spec,
-    metric_requirements_from_profile, read_profile, report_spec_from_profile,
+    metric_requirements_from_profile, read_profile,
 )
 from terminator.config.schema import ReportData
 from terminator.config.settings import Settings, get_settings
@@ -103,7 +103,7 @@ class TerminatorAgent:
         if self.aux_pinned:
             context["aux_snapshot"] = self.aux_snapshot
 
-        required = (metric_requirements_from_profile(profile, report_spec_from_profile(profile))
+        required = (metric_requirements_from_profile(profile)
                     if skip_llm else load_metric_requirements(profile_path))
         emit(on_progress, "profile", 1, 1, f"方案就绪：{len(required.ids)} 个指标")
         bound=self.confirmed_rule_scope
