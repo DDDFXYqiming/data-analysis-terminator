@@ -252,6 +252,9 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
     definitions = required_definitions(metric_ids, metrics_config)
     by_id = {m["id"]: m for m in metrics_config}
     validate_links((by_id[mid] for mid in definitions), by_id)
+    if local(context.get("data_profile") or {}):
+        for mid in definitions:
+            runtime.validate_local_fact_bindings(by_id[mid], by_id)
     metric_context = runtime.pin({**context, "es": es, "skip_llm": skip_llm})
     cached = metric_context.pop("_verified_preview", None) or {}
     requests = [_request(definition, metric_context) for definition in definitions.values()]

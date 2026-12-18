@@ -3,10 +3,11 @@ from __future__ import annotations
 
 FACT_INPUTS = {
     "topic_coverage": ("sample_size", "ranked[].count", "label_counts", "fallback_labels", "emerging"),
+    "topic_hotspots": ("sample_size", "ranked[].count", "province_totals", "province_themes", "province_examples"),
     "topic_assessment": (),
     "top_topics": (),
     "issue_summary": (),
-    "subcategory_topics": (),
+    "subcategory_topics": ("sample_size", "composition"),
 }
 
 
@@ -150,7 +151,7 @@ def describe(module, params=None, result=None):
     elif module != "count_total":
         status = "unknown"
     shape = {"status": status, "scalars": scalars, "rowSets": rowsets}
-    if module == "topic_coverage":
+    if module in FACT_INPUTS and FACT_INPUTS[module]:
         shape["requires"] = {"facts": {"module": "topic_facts", "paths": list(FACT_INPUTS[module])}}
     return shape
 

@@ -1,9 +1,11 @@
 """Explicit adapters for scalar local files; the original Elasticsearch queries stay untouched."""
 from __future__ import annotations
 
+from datetime import date, timedelta
 from typing import Any, Callable, NamedTuple
 
 from terminator.analysis.portable.definition import AnalysisSpec, Condition, Dimension, Measure, Sort
+from terminator.analysis.portable.query import MAX_GROUPS
 from terminator.config.schema import MetricDefinition
 
 
@@ -71,7 +73,71 @@ def _terms_response(definition: MetricDefinition, result: dict) -> dict:
     }}}
 
 
+_CALENDAR_GRAINS = {
+    "day": "day", "1d": "day", "week": "week", "1w": "week",
+    "month": "month", "1M": "month", "quarter": "quarter", "1q": "quarter", "year": "year", "1y": "year",
+}
+_EPOCH = date(1970, 1, 1)
+
+
+def _monthly_plan(params: dict) -> AnalysisSpec:
+    if params.get("breakdowns"):
+        raise ValueError("本地旧月度对比仅支持无月内子分组的计数；组合分组请改用通用聚合")
+    return _date_histogram_plan({**params, "calendar_interval": "month"})
+
+
+def _date_grain(params: dict) -> str:
+    interval = params.get("calendar_interval", "day")
+    if not isinstance(interval, str) or interval not in _CALENDAR_GRAINS:
+        raise ValueError("本地旧直方图仅支持日、周、月、季度、年；更细粒度请另选统计口径")
+    return _CALENDAR_GRAINS[interval]
+
+
+def _date_histogram_plan(params: dict) -> AnalysisSpec:
+    if params.get("time_zone") is not None or params.get("offset") is not None:
+        raise ValueError("本地旧直方图只复用原生 UTC 分桶，时区或偏移请改用明确的连续周期")
+    return AnalysisSpec(dimensions=[Dimension(key="period", field=params.get("field", "timestamp"), grain=_date_grain(params))],
+                        measures=[Measure(key="count", op="count")])
+
+
+def _date_bounds(key: str, grain: str) -> date:
+    if grain == "quarter":
+        return date(int(key[:4]), (int(key[-1]) - 1) * 3 + 1, 1)
+    return date.fromisoformat(key + ({"month": "-01", "year": "-01-01"}.get(grain, "")))
+
+
+def _next_bucket(day: date, grain: str) -> date:
+    step = {"month": 1, "quarter": 3, "year": 12}.get(grain)
+    if step is None:
+        return day + timedelta(days=7 if grain == "week" else 1)
+    year, month0 = divmod(day.year * 12 + day.month - 1 + step, 12)
+    return date(year, month0 + 1, 1)
+
+
+def _date_histogram_response(definition: MetricDefinition, result: dict) -> dict:
+    monthly = definition.module == "monthly_comparison"
+    grain = "month" if monthly else _date_grain(definition.params)
+    counts = {_date_bounds(row["period"], grain): row["count"] for row in result["items"] if row["period"] is not None}
+    buckets = []
+    if counts:
+        current, last = min(counts), max(counts)
+        while True:
+            if len(buckets) >= MAX_GROUPS:
+                raise ValueError(f"连续日期分组超过 {MAX_GROUPS} 桶，请缩小范围或选择更粗粒度")
+            buckets.append({"key": (current - _EPOCH).days * 86_400_000,
+                            "key_as_string": current.isoformat()[:7 if monthly else 10],
+                            "doc_count": counts.get(current, 0)})
+            if current == last:
+                break
+            current = _next_bucket(current, grain)
+    return {"aggregations": {definition.id: {"buckets": buckets}}}
+
+
 LOCAL_ADAPTERS = {
+    "date_histogram": LegacyAdapter(_date_histogram_plan, _date_histogram_response,
+                                    "本地仅按原旧版 UTC 的日、周、月、季度、年分桶；其他时区请核对连续周期"),
+    "monthly_comparison": LegacyAdapter(_monthly_plan, _date_histogram_response,
+                                        "本地可复用旧版 UTC 月度计数；月内子分组不自动转换"),
     "count_total": LegacyAdapter(_total_plan, _total_response, "本地按当前统计范围统计记录行数"),
     "filter_count": LegacyAdapter(_filter_plan, _filter_response, "本地按声明的单值字段统计有值、缺失、精确匹配或范围"),
     "terms_distribution": LegacyAdapter(_terms_plan, _terms_response, "本地支持单值文本或整数的分组、排名和占比，不支持原生 ES 筛选或排除值"),
