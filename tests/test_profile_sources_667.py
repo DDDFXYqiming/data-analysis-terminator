@@ -449,3 +449,76 @@ def test_blank_structure_does_not_adopt_an_archive_or_custom_output(api):
     blocked = client.get(endpoint)
     assert blocked.status_code == 409 and "归档" in blocked.json()["detail"]
     assert manifest.read_bytes() == before
+
+
+def test_migration_preflight_checks_the_real_es_mapping_before_offering_a_candidate(api, monkeypatch):
+    from terminator.api import profile_migration, profiles_io
+
+    client, root = api
+    calls = _fake_es(monkeypatch)
+    monkeypatch.setattr(profile_migration, "get_settings", profile_sources.get_settings)
+    monkeypatch.setattr(profile_migration, "create_es_client", profile_sources.create_es_client)
+    monkeypatch.setattr(profile_migration, "index_revision", lambda *_: ["synth", {"0": 2}, 3])
+    planned = []
+    monkeypatch.setattr(profile_migration.MigrationCandidates, "plan",
+                        lambda self, *args: planned.append(args) or "a" * 32)
+
+    def profile(name, missing=False):
+        directory = root / name
+        directory.mkdir()
+        fields = {"id": "keyword", "amount": "float"}
+        if missing:
+            fields["old_flag"] = "keyword"
+        profiles_io.write_profile(directory, {"data": {
+            "adapter": "field_pool", "engine": "elasticsearch", "es_index": "permitted-source",
+            "connected_read_only": True, "portable": True, "required_fields": list(fields),
+            "field_types": fields, "identity_fields": ["id"],
+        }, "metrics": {"metrics": [{"id": "total", "module": "aggregate", "dimensions": [],
+                                    "measures": [{"key": "n", "op": "count"}]}]},
+            "report": {"title": "虚构索引", "chapters": [{"id":"main", "number":1, "title":"章",
+                "sections":[{"id":"sec","title":"节","renderer":"table_section","metrics":["total"]}]}]},
+            "render": {}})
+    profile("mapping_ok")
+    profile("mapping_missing", True)
+
+    response = client.post("/api/profile-migration/mapping_missing/check", json={})
+    assert response.status_code == 200, response.text
+    no = response.json()
+    assert not no["canVerify"] and not no["token"] and not planned
+    assert any(row["status"] == "blocked" and "字段「old_flag」缺失" in row["text"] for row in no["findings"])
+    valid = client.post("/api/profile-migration/mapping_ok/check", json={}).json()
+    assert valid["canVerify"] and len(planned) == 1, valid
+    assert any(row["status"] == "ready" and "实际映射" in row["text"] for row in valid["findings"])
+    assert set(p.name for p in root.iterdir()) == {"mapping_ok", "mapping_missing"}
+    assert all(call == "connect" or call[:1] == ("mapping",) for call in calls)
+
+
+def test_migration_reuses_authorization_before_revision_or_row_session(monkeypatch, tmp_path):
+    from contextlib import ExitStack
+    from fastapi import HTTPException
+    from terminator.api import migration_candidate as mod
+
+    class LocalClient:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            pass
+    monkeypatch.setattr(mod, "create_es_client", lambda settings: LocalClient())
+    monkeypatch.setattr(mod, "index_revision", lambda *_: pytest.fail("must obtain a grant before revision"))
+    monkeypatch.setattr(mod, "get_settings", lambda: Settings(_env_file=None))
+    monkeypatch.setattr(mod, "engine_of", lambda _: "elasticsearch")  # Configuration admitted; the live grant still must be verified.
+
+    def denied(*_):
+        raise HTTPException(403, "raw service details not for display")
+    monkeypatch.setattr(mod, "verify_saved_source", denied)
+    data = {"engine":"elasticsearch", "connected_read_only":True, "es_index":"authorized-fixture"}
+    for func in (
+        lambda: mod.migration_revision(tmp_path, data, Settings(_env_file=None)),
+        lambda: mod._client(stack, data),
+    ):
+        with ExitStack() as stack:
+            with pytest.raises(ValueError, match="读取授权") as result:
+                func()
+            assert "raw service" not in str(result.value)
+    monkeypatch.setattr(mod, "revision", lambda *_: ["old", {"0": 1}, 2])
+    assert mod.migration_revision(tmp_path, {"engine":"elasticsearch"}, Settings(_env_file=None)) == ["old", {"0": 1}, 2]

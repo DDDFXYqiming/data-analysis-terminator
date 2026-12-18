@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 from typing import Literal
 
+from elasticsearch import ApiError, TransportError
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -16,7 +17,8 @@ from terminator.analysis.portable.query import primary_query
 from terminator.analysis.portable.runtime import execution_kind, local_support
 from terminator.api import operations
 from terminator.api.metric_plan import validate_metric_plan
-from terminator.api.migration_candidate import MigrationCandidates, valid_prefix
+from terminator.api.migration_candidate import MigrationCandidates, valid_prefix, verify_migration_source
+from terminator.api.migration_rows import validate_mapping
 from terminator.config.profile import metric_requirements_from_profile, read_profile, report_spec_from_profile
 from terminator.config.settings import get_settings
 from terminator.data import dataset
@@ -78,6 +80,16 @@ class CandidateResponse(BaseModel):
     error: str | None
 
 
+def declared_schema(data: dict) -> dict[str, str]:
+    fields, required = data.get("field_types"), data.get("required_fields")
+    if not isinstance(fields, dict) or not isinstance(required, list) or not required:
+        return {}
+    if any(not isinstance(name, str) or not _FIELD.fullmatch(name)
+           or not isinstance(fields.get(name), str) or fields[name] not in _COMMON for name in required):
+        return {}
+    return {name: fields[name] for name in required}
+
+
 def check_layout(cfg: dict, engine: Engine) -> list[MigrationFinding]:
     output: list[MigrationFinding] = []
 
@@ -87,7 +99,7 @@ def check_layout(cfg: dict, engine: Engine) -> list[MigrationFinding]:
     data = cfg["data"]
     fields = data.get("field_types") or {}
     required = data.get("required_fields") or []
-    if not required or any(not _FIELD.fullmatch(name) or fields.get(name) not in _COMMON for name in required):
+    if not declared_schema(data):
         add("schema", "blocked", "迁移需要有明确类型的顶层标量字段；复杂映射、列表及未声明字段不自动转换。")
     else:
         add("schema", "ready", f"检查 {len(required)} 个已声明字段；写入前还需核类型与精度，不猜测转换。")
@@ -157,7 +169,7 @@ def check_layout(cfg: dict, engine: Engine) -> list[MigrationFinding]:
     return output
 
 
-def inspect_source(path: Path, cfg: dict) -> tuple[str, int]:
+def inspect_source(path: Path, cfg: dict, schema: dict[str, str]) -> tuple[str, int]:
     data = cfg["data"]
     if engine_of(data) == "duckdb":
         snap = dataset.current(path, data)
@@ -168,12 +180,18 @@ def inspect_source(path: Path, cfg: dict) -> tuple[str, int]:
     name = data.get("es_index") or settings.es_index
     if not _INDEX.fullmatch(name):
         raise ValueError("需要具体 ES 索引，不能迁移字符串模式、别名或多个索引")
-    with create_es_client(settings) as es:
-        check = index_revision(es, name)
-    if not check:
-        raise ValueError("无法核对原索引的权限、完整分片或版本；未读取或复制数据")
-    if check[2] > _MAX_ROWS:
-        raise ValueError("该索引超过本入口核对的 100,000 行上限")
+    try:
+        with create_es_client(settings) as es:
+            verify_migration_source(data, es)
+            check = index_revision(es, name)
+            if not check:
+                raise ValueError("无法核对索引权限、完整分片或版本；未读取或复制数据")
+            if check[2] > _MAX_ROWS:
+                raise ValueError("该索引超过本入口核对的 100,000 行上限")
+            if schema:
+                validate_mapping(es.options(request_timeout=3, max_retries=0), name, schema)
+    except (ApiError, TransportError):
+        raise ValueError("无法核对实际索引映射或权限；未读取或复制数据") from None
     return f"Elasticsearch · {name}", check[2]
 
 
@@ -192,6 +210,7 @@ def profile_migration_router(root: Path, operation_version) -> APIRouter:
         except (KeyError, ValueError, OSError) as exc:
             raise HTTPException(400, "无法读取来源方案或授权范围") from exc
         engine = "elasticsearch" if source_engine == "duckdb" else "duckdb"
+        schema = declared_schema(cfg["data"])
         findings = check_layout(cfg, engine)
         from terminator.business_rules import rule_revision
         from terminator.data.link_sources import auxiliary_current
@@ -205,9 +224,10 @@ def profile_migration_router(root: Path, operation_version) -> APIRouter:
         source_label = ""
         dest_path = dest = None
         try:
-            source_label, _ = inspect_source(path,cfg)
+            source_label, _ = inspect_source(path, cfg, schema)
+            physical = f"及 {len(schema)} 个已声明字段的实际映射" if source_engine == "elasticsearch" and schema else ""
             findings.append(MigrationFinding(key="source",status="ready",
-                text="已核对来源版本。实际迁移前只核对已授权范围内的有效记录，不展示索引总量。"))
+                text=f"已核对来源版本{physical}。实际迁移时才核对已授权范围内的有效记录。"))
         except ValueError as exc:
             findings.append(MigrationFinding(key="source",status="blocked",text=str(exc)))
         if request.mode == "bind":
@@ -226,12 +246,12 @@ def profile_migration_router(root: Path, operation_version) -> APIRouter:
                         raise ValueError("两端行级限制、月份或时区不一致；不重新绑定扩大范围")
                     if engine == "elasticsearch" and dest["data"].get("es_index") != get_settings().es_profile_bind_index:
                         raise ValueError("目标不在部署显式允许的只读连接范围")
-                    label, _ = inspect_source(dest_path,dest)
+                    label, _ = inspect_source(dest_path, dest, schema)
                     findings.append(MigrationFinding(key="target",status="review",
                         text=f"已核实目标 {label}。重新绑定不复制也不写原数据，仍需实际对账后才能启用。"))
                 except (ValueError, KeyError):
                     findings.append(MigrationFinding(key="target",status="blocked",
-                        text="目标类型、授权、版本或已保存范围不匹配，不能复用。"))
+                        text="目标类型、授权、版本、已保存范围或实际字段映射不匹配，不能复用。"))
         elif engine == "elasticsearch" and not valid_prefix(get_settings().es_profile_migration_prefix):
             findings.append(MigrationFinding(key="target",status="blocked",
                 text="部署未配置专用迁移索引范围，不会向任何现有索引写入。"))
