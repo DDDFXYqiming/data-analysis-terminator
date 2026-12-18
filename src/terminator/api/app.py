@@ -2685,8 +2685,16 @@ def create_app() -> FastAPI:
                 completed = measured_durations(REPO_ROOT / "outputs", name, _report_timing_scope(target), live_jobs)
             except (OSError, ValueError, RuntimeError):
                 completed = []
+            resume_metrics = 0
+            if not story and reachable and index_exists:
+                try:
+                    store = ResultStore(target, cfg, load_metric_requirements(str(target)), runtime_settings.get_settings())
+                    resume_metrics = store.resume_count()
+                except (ProfileError, OSError, ValueError, TypeError):
+                    pass
             stats = {
                 "matchedRows": matched,
+                "resumableMetrics": resume_metrics,
                 "estimatedSeconds": max(1, round(median(completed))) if completed else None,
                 "timingSamples": len(completed),
                 "timingRangeSeconds": useful_timing_range(completed),
@@ -3195,7 +3203,8 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
                 agent.aux_snapshot = pinned_aux
                 agent.aux_pinned = True
             log(f"分析指标 → 输出目录 {out.name}")
-            produced = agent.generate_report(out, start, end, profile_path, on_progress=progress)
+            produced = agent.generate_report(out, start, end, profile_path, on_progress=progress,
+                                             checkpoint_for_render=True)
         progress("manifest")
         outputs = []
         seen: set[str] = set()

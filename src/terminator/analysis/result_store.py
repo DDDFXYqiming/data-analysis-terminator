@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+from threading import Lock
 
 from terminator import __version__
 from terminator.business_rules import rule_revision
@@ -11,6 +12,26 @@ from terminator.data.source import local
 from terminator.logger import get_logger
 
 _MAX_BYTES = 64 * 1024**2
+_WRITE_LOCK = Lock()
+_FORMAL = "completed-deterministic-v1"
+
+
+def deterministic_results(metrics, required, results):
+    """Keep completed independent statistics, never model or raw sample results."""
+    from terminator.analysis.metrics._llm_usage import metric_uses_llm
+    from terminator.analysis.metrics._query_plan import build_metric_definitions, order_metric_dependencies
+
+    definitions = build_metric_definitions(metrics)
+    accepted = {}
+    for mid in order_metric_dependencies(required, definitions):
+        metric = definitions[mid]
+        data = results.get(mid)
+        if (isinstance(data, dict) and "_error" not in data
+                and metric.module != "sample_records"
+                and not metric_uses_llm({**metric.params, "module": metric.module})
+                and all(dep in accepted for dep in metric.inputs.values())):
+            accepted[mid] = data
+    return accepted
 
 
 def _dependencies(value):
@@ -68,7 +89,7 @@ class ResultStore:
             get_logger().info("无法核对取数依据，跳过结果复用")
             return None
 
-    def load(self, key):
+    def load(self, key, *, allow_checkpoint=False):
         if not key:
             return None
         try:
@@ -85,12 +106,15 @@ class ResultStore:
             if (isinstance(results, dict) and all(isinstance(v, dict) for v in results.values())
                     and set(self.required.ids).issubset(results)):
                 return results
-        except (OSError, TypeError, ValueError, RecursionError):
+            if (allow_checkpoint and isinstance(results, list) and len(results) == 2
+                    and results[0] == _FORMAL and isinstance(results[1], dict)):
+                return deterministic_results(self.metrics.get("metrics", []), self.required.ids, results[1])
+        except (OSError, TypeError, ValueError, KeyError, RecursionError):
             pass
         return None
 
-    def load_for_analysis(self, key):
-        results = self.load(key)
+    def load_for_analysis(self, key, *, allow_checkpoint=False):
+        results = self.load(key, allow_checkpoint=allow_checkpoint)
         if results is None:
             return None
         # The persisted canvas has presentation-only rule projections. The
@@ -101,17 +125,47 @@ class ResultStore:
             for metric, result in results.items()
         }
 
+    def resume_count(self):
+        if not self.path.is_file():
+            return 0
+        try:
+            results = self.load_for_analysis(self.key(), allow_checkpoint=True) or {}
+            return len(deterministic_results(self.metrics.get("metrics", []), self.required.ids, results))
+        except (OSError, TypeError, ValueError, KeyError, RecursionError):
+            return 0
+
     def save(self, key, results):
-        if not key or not results or not set(self.required.ids).issubset(results):
+        if results and set(self.required.ids).issubset(results):
+            self._write(key, results, formal=False)
+
+    def save_checkpoint(self, key, results):
+        if not key:
+            return
+        try:
+            statistics = deterministic_results(self.metrics.get("metrics", []), self.required.ids, results)
+            if statistics:
+                self._write(key, [_FORMAL, statistics], formal=True)
+        except (TypeError, ValueError, KeyError, RecursionError):
+            get_logger().info("本次正式指标不适合保留复用检查点")
+
+    def _write(self, key, results, *, formal):
+        if not key:
             return
         try:
             content = json.dumps(results, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
             if len(content) > _MAX_BYTES or json.loads(content) != results:
                 return
-            if self.key() != key:
-                return
-            checksum = hashlib.sha256(content).hexdigest().encode()
-            atomic_write(self.path, key.encode(), b"\n", checksum, b"\n", content)
-            get_logger().info("Saved %d preview metrics for reuse", len(results))
+            with _WRITE_LOCK:
+                if self.key() != key:
+                    return
+                # One slot only. Do not displace a compatible full canvas with a partial checkpoint.
+                if formal and self.load(key) is not None:
+                    return
+                checksum = hashlib.sha256(content).hexdigest().encode()
+                atomic_write(self.path, key.encode(), b"\n", checksum, b"\n", content)
+            if formal:
+                get_logger().info("Checkpointed %d completed deterministic report metrics", len(results[1]))
+            else:
+                get_logger().info("Saved %d preview metrics for reuse", len(results))
         except (TypeError, ValueError, OSError, RecursionError):
             get_logger().info("结果仅保留在当前进程内")

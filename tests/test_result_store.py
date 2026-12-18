@@ -101,3 +101,43 @@ def test_committed_rule_changes_invalidate_canvas_cache_and_analysis_uses_base_o
         raise OSError("cannot read rule metadata")
     monkeypatch.setattr(result_store, "rule_revision", unavailable)
     assert store().key() is None
+
+
+def test_formal_checkpoint_reuses_only_complete_independent_statistics(tmp_path):
+    target = tmp_path / "profiles" / "checkpoint"
+    target.mkdir(parents=True)
+    schema = {"store": "keyword"}
+    data = {"engine": "duckdb", "dataset_id": dataset.new_id(), "field_types": schema}
+    definitions = [
+        {"id": "basic", "module": "aggregate"},
+        {"id": "model", "module": "root_causes"},
+        {"id": "dependent", "module": "result_projection", "inputs": {"source": "model"}},
+        {"id": "raw", "module": "sample_records"},
+        {"id": "bad", "module": "aggregate"},
+    ]
+    cfg = {"data": data, "metrics": {"metrics": definitions}}
+    required = SimpleNamespace(ids=tuple(x["id"] for x in definitions))
+    dataset.publish_rows(target, data, schema, lambda: (1, iter([{"store": "只作虚构测试"}])), replace=True)
+    def restart():
+        return ResultStore(target, cfg, required, Settings())
+    values = {
+        "basic": {"count": 1}, "model": {"answer": "MODEL_OUTPUT_NOT_A_CHECKPOINT"},
+        "dependent": {"value": "MODEL_DEPENDENT_NOT_A_CHECKPOINT"},
+        "raw": {"rows": [{"text": "RAW_ROW_NOT_A_CHECKPOINT"}]},
+        "bad": {"_error": "failed normalizer"},
+    }
+    before = restart()
+    key = before.key()
+    before.save_checkpoint(key, values)
+    after = restart()
+    assert key == after.key() and after.resume_count() == 1
+    assert after.load(key) is None  # Never surface partial formal work on the canvas.
+    assert after.load_for_analysis(key, allow_checkpoint=True) == {"basic": values["basic"]}
+    assert b"NOT_A_CHECKPOINT" not in after.path.read_bytes()
+
+    after.save(key, values)  # A full canvas entry supersedes the checkpoint.
+    after.save_checkpoint(key, values)
+    assert restart().load(key) == values
+    data["target_month"] = "202611"
+    assert restart().resume_count() == 0
+    assert restart().load_for_analysis(restart().key(), allow_checkpoint=True) is None

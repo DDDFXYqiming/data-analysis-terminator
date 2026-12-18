@@ -12881,6 +12881,10 @@
             ],
             "title": "Timingrangeseconds"
           },
+          "resumableMetrics": {
+            "type": "integer",
+            "title": "Resumablemetrics"
+          },
           "timingSamples": {
             "type": "integer",
             "title": "Timingsamples"
