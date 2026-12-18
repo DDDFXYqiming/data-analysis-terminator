@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import pytest
-
 from terminator.analysis.metrics.standalone import (
     category_concentration,
     subcategory_regions,
@@ -174,9 +172,3 @@ def test_concentration_detail_limit_truncates_but_reports_total():
     )
     assert len(out["detail_rows"]) == 5
     assert out["detail_total"] == 30
-
-
-@pytest.mark.parametrize("module", [subcategory_regions, filtered_share, category_concentration])
-def test_modules_declare_their_name(module):
-    assert module.Module.module == module.__name__.rsplit(".", 1)[-1]
-    assert hasattr(module.Module, "build_query") and hasattr(module.Module, "normalize")

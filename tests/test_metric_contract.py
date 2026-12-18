@@ -68,21 +68,12 @@ EXPECTED_MODULES = [
 
 class TestMetricRegistry:
 
-    def test_all_modules_registered(self):
+    def test_registered_modules_keep_legacy_ids_and_execution_contract(self):
         modules = get_metric_modules()
-        for module_id in EXPECTED_MODULES:
-            assert module_id in modules, f"Module {module_id} not registered"
-
-    def test_module_count(self):
-        modules = get_metric_modules()
-        missing = [m for m in EXPECTED_MODULES if m not in modules]
-        assert not missing, f"这些模块从注册表消失了: {missing}"
-        assert len(modules) >= len(EXPECTED_MODULES)
-
-    def test_metric_module_function(self):
-        for module_id in EXPECTED_MODULES:
-            mod = metric_module(module_id)
-            assert mod.module == module_id
+        assert set(EXPECTED_MODULES) <= modules.keys()
+        for name, module in modules.items():
+            assert module.module == name
+            assert callable(module.build_query) and callable(module.normalize), name
 
     def test_unknown_module_raises(self):
         with pytest.raises(ValueError, match="Unknown metric module"):
@@ -158,4 +149,3 @@ class TestMetricNormalize:
         assert len(result["items"]) == 2
         assert result["items"][0]["key"] == "A"
         assert result["items"][0]["count"] == 10
-

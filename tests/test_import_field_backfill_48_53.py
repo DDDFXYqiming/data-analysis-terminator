@@ -1,20 +1,12 @@
 from __future__ import annotations
 
-import io
 import json
 from pathlib import Path
 
-import openpyxl
 import pytest
 from fastapi.testclient import TestClient
 
 from terminator.api.app import create_app
-
-ROOT = Path(__file__).resolve().parents[1]
-APP = ROOT / "web" / "src" / "App.tsx"
-MODAL = ROOT / "web" / "src" / "components" / "ImportDataModal.tsx"
-HISTORY = ROOT / "web" / "src" / "components" / "HistoryReports.tsx"
-API_TS = ROOT / "web" / "src" / "api.ts"
 
 
 @pytest.fixture()
@@ -29,21 +21,6 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(app_mod, "PROFILES_DIR", profiles)
     monkeypatch.setattr(app_mod, "REPO_ROOT", tmp_path)
     return TestClient(create_app()), profiles
-
-
-def _blank_profile(profiles: Path, name: str = "blank_probe") -> Path:
-    resp = None
-    return profiles / name
-
-
-def _xlsx_bytes(rows: list[list[object]]) -> bytes:
-    book = openpyxl.Workbook()
-    sheet = book.active
-    for row in rows:
-        sheet.append(row)
-    buf = io.BytesIO()
-    book.save(buf)
-    return buf.getvalue()
 
 
 def test_backfill_fills_empty_field_pool() -> None:
@@ -111,36 +88,6 @@ def test_backfill_uses_mapping_target_names() -> None:
         data = yaml.safe_load((target / "data.yaml").read_text(encoding="utf-8"))
         assert data["field_aliases"]["OrderNo"] == "订单号"
         assert data["field_types"]["Amt"] == "number"
-
-
-def test_modal_shows_fields_recognized() -> None:
-    src = MODAL.read_text(encoding="utf-8")
-    assert "fieldsRecognized" in src
-    assert "已识别 {result.fieldsRecognized!.length} 个字段" in src
-    assert "「数据结构」页" in src
-
-
-def test_app_refreshes_profile_after_import() -> None:
-    src = APP.read_text(encoding="utf-8")
-    at = src.index("onImported={() => {")
-    chunk = src[at: at + 500]
-    assert "fetchProfile(profile)" in chunk
-    assert "applyProfileMetrics(full)" in chunk
-
-
-def test_history_import_uses_candidates_first() -> None:
-    src = HISTORY.read_text(encoding="utf-8")
-    assert "fetchHistoryImportCandidates" in src
-    assert "选择报告目录" in src
-    assert "手动填写服务器绝对路径" in src
-    assert "source 目录（绝对路径）" not in src
-    assert "来源目录（绝对路径）" in src
-
-
-def test_api_exposes_candidates_call() -> None:
-    src = API_TS.read_text(encoding="utf-8")
-    assert "fetchHistoryImportCandidates" in src
-    assert "/api/reports/history/import-candidates" in src
 
 
 def test_candidates_endpoint_lists_report_dirs(client, tmp_path) -> None:

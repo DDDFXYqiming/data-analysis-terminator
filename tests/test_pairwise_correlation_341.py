@@ -3,7 +3,6 @@ from __future__ import annotations
 import pytest
 
 from terminator.analysis.metrics._registry import metric_module
-from terminator.analysis.metrics.standalone.pairwise_correlation import Module
 from terminator.config.schema import MetricDefinition
 
 
@@ -12,12 +11,8 @@ def _definition(**params) -> MetricDefinition:
 
 
 def _run(rows, **params):
-    module = Module()
+    module = metric_module("pairwise_correlation")
     return module.normalize(_definition(field_x="wait", field_y="score", **params), {}, {"metric_inputs": {"rows": rows}})
-
-
-def test_module_is_registered():
-    assert metric_module("pairwise_correlation").__class__.__name__ == "Module"
 
 
 def test_output_fields_are_declared():
@@ -167,7 +162,7 @@ def test_group_with_constant_column_is_constant_not_zero():
 
 
 def test_missing_field_names_is_an_error():
-    module = Module()
+    module = metric_module("pairwise_correlation")
     definition = MetricDefinition(id="corr", module="pairwise_correlation", params={})
     result = module.normalize(definition, {}, {"metric_inputs": {"rows": [{"a": 1}]}})
     assert result["rows"] == []
@@ -183,7 +178,7 @@ def test_no_rows_is_an_error_not_zero_r():
 
 
 def test_accepts_bare_list_upstream():
-    module = Module()
+    module = metric_module("pairwise_correlation")
     result = module.normalize(
         _definition(field_x="wait", field_y="score"),
         {},
@@ -204,6 +199,6 @@ def test_r_is_clamped_to_unit_interval():
 
 
 def test_build_query_returns_none_when_rows_given():
-    module = Module()
+    module = metric_module("pairwise_correlation")
     definition = _definition(rows=[{"wait": 1, "score": 1}])
     assert module.build_query(definition, {}) is None

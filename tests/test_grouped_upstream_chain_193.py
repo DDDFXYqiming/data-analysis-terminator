@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from terminator.analysis.metrics._registry import get_metric_modules
+from terminator.analysis.metrics._registry import metric_module
 from terminator.analysis.metrics.standalone import topic_hotspots, subcategory_objects, subcategory_topics
 from terminator.config.schema import MetricDefinition
 
@@ -45,15 +45,9 @@ def _assessment() -> dict:
     }
 
 
-def test_all_three_registered():
-    modules = get_metric_modules()
-    for name in ("topic_hotspots", "subcategory_topics", "subcategory_objects"):
-        assert name in modules, f"{name} 没注册"
-
-
 def test_upstream_modules_do_not_query_es():
-    for module in (topic_hotspots, subcategory_topics, subcategory_objects):
-        m = module.Module()
+    for name in ("topic_hotspots", "subcategory_topics", "subcategory_objects"):
+        m = metric_module(name)
         definition = MetricDefinition(id="t", module=m.module, params={})
         assert m.build_query(definition, {"query": {"match_all": {}}, "metric_inputs": {}}) is None
 

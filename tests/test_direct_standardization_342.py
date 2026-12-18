@@ -3,7 +3,6 @@ from __future__ import annotations
 import pytest
 
 from terminator.analysis.metrics._registry import metric_module
-from terminator.analysis.metrics.standalone.direct_standardization import Module
 from terminator.config.schema import MetricDefinition
 
 
@@ -12,7 +11,7 @@ def _definition(**params) -> MetricDefinition:
 
 
 def _run(rows, weights, **params):
-    module = Module()
+    module = metric_module("direct_standardization")
     base = {
         "group_field": "group",
         "stratum_field": "stratum",
@@ -191,9 +190,3 @@ def test_blank_stratum_falls_back_to_placeholder():
     ]
     result = _run(rows, {"(未填)": 1.0})
     assert result["status"] == "duplicate"
-
-
-def test_module_is_registered():
-    module = metric_module("direct_standardization")
-    assert module is not None
-    assert module.module == "direct_standardization"

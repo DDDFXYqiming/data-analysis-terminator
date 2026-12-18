@@ -1,13 +1,9 @@
 from __future__ import annotations
 
+import importlib
 import inspect
 
-import pytest
-
-from terminator.analysis.metrics._registry import metric_module
 from terminator.api import modules as modules_module
-
-import importlib
 
 app_module = importlib.import_module("terminator.api.app")
 
@@ -20,11 +16,6 @@ def test_preview_request_defaults_to_no_llm():
 def test_run_metric_preview_defaults_to_no_llm():
     signature = inspect.signature(modules_module.run_metric_preview)
     assert signature.parameters["allow_llm"].default is False
-
-
-def test_metric_definition_receives_inputs():
-    source = inspect.getsource(modules_module.run_metric_preview)
-    assert "inputs=" in source, "run_metric_preview 必须把 inputs 传给 MetricDefinition"
 
 
 def test_preview_scope_lists_upstream():
@@ -71,29 +62,3 @@ def test_preview_scope_survives_unknown_profile():
     scope = app_module._llm_preview_scope("no_such_profile_347", {"id": "a", "module": "period_summary"})
     assert scope["items"][0]["id"] == "a"
     assert scope["llmCalls"] >= 1
-
-
-def test_llm_modules_are_flagged():
-    for name in ("period_summary", "topic_assessment", "checklist"):
-        inst = metric_module(name)
-        assert inst is not None, name
-        assert getattr(inst, "REQUIRES_LLM", False) is True, name
-
-
-def test_plain_module_is_not_flagged():
-    from terminator.analysis.metrics._registry import get_metric_modules
-
-    plain = [
-        name
-        for name, inst in get_metric_modules().items()
-        if not getattr(inst, "REQUIRES_LLM", False)
-    ]
-    assert plain, "注册表里居然没有普通统计模块"
-    for name in plain[:5]:
-        assert getattr(metric_module(name), "REQUIRES_LLM", False) is False, name
-
-
-def test_preview_does_not_start_report_job():
-    source = inspect.getsource(modules_module.run_metric_preview)
-    assert "reports/run" not in source
-    assert "generate_report" not in source

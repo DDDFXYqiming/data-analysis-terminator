@@ -1,10 +1,19 @@
 import shutil
 import subprocess
+from functools import cache
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+@cache
+def supports_typescript(node):
+    return subprocess.check_output(
+        [node, "-p", "process.allowedNodeEnvironmentFlags.has('--experimental-strip-types')"],
+        text=True, timeout=10,
+    ).strip() == "true"
 
 
 def node_tests():
@@ -23,11 +32,7 @@ def test_node_regressions(target):
     script = ROOT / target
     flags = []
     if target.startswith("web/"):
-        supports_ts = subprocess.check_output(
-            [node, "-p", "process.allowedNodeEnvironmentFlags.has('--experimental-strip-types')"],
-            text=True, timeout=10,
-        )
-        if supports_ts.strip() != "true":
+        if not supports_typescript(node):
             pytest.skip("前端测试需要支持 TypeScript 的 Node.js")
         flags.append("--experimental-strip-types")
     elif not (script.parents[1] / "node_modules/@earendil-works/pi-coding-agent").is_dir():

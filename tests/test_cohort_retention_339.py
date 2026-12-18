@@ -3,7 +3,6 @@ from __future__ import annotations
 import pytest
 
 from terminator.analysis.metrics._registry import metric_module
-from terminator.analysis.metrics.standalone.cohort_retention import Module
 from terminator.config.schema import MetricDefinition
 
 
@@ -14,7 +13,7 @@ def _definition(**params):
 
 
 def _run(rows, **params):
-    return Module().normalize(_definition(**params), {}, {"metric_inputs": {"rows": rows}})
+    return metric_module("cohort_retention").normalize(_definition(**params), {}, {"metric_inputs": {"rows": rows}})
 
 
 def _issue_rows():
@@ -30,10 +29,6 @@ def _issue_rows():
 
 def _by_age(result, cohort):
     return {row["age"]: row for row in result["rows"] if row["cohort"] == cohort}
-
-
-def test_registered():
-    assert metric_module("cohort_retention").__class__.__name__ == "Module"
 
 
 def test_output_fields_declared():
@@ -125,7 +120,7 @@ def test_empty_rows_is_an_error():
 
 
 def test_missing_params_are_errors():
-    module = Module()
+    module = metric_module("cohort_retention")
     definition = MetricDefinition(id="c", module="cohort_retention", params={})
     result = module.normalize(definition, {}, {"metric_inputs": {"rows": [{"a": 1}]}})
     assert result["rows"] == []

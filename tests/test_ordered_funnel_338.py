@@ -3,7 +3,6 @@ from __future__ import annotations
 import pytest
 
 from terminator.analysis.metrics._registry import metric_module
-from terminator.analysis.metrics.standalone.ordered_funnel import Module
 from terminator.config.schema import MetricDefinition
 
 STEPS = [
@@ -20,7 +19,7 @@ def _definition(**params):
 
 
 def _run(rows, **params):
-    return Module().normalize(_definition(**params), {}, {"metric_inputs": {"rows": rows}})
+    return metric_module("ordered_funnel").normalize(_definition(**params), {}, {"metric_inputs": {"rows": rows}})
 
 
 def _issue_rows():
@@ -37,10 +36,6 @@ def _issue_rows():
         {"uid": "丁", "ts": 3600, "act": "cart"},
         {"uid": "丁", "ts": 90000, "act": "pay"},
     ]
-
-
-def test_registered():
-    assert metric_module("ordered_funnel").__class__.__name__ == "Module"
 
 
 def test_output_fields_declared():
@@ -157,7 +152,7 @@ def test_zero_first_step_leaves_rates_empty():
 
 
 def test_missing_params_are_errors():
-    module = Module()
+    module = metric_module("ordered_funnel")
     definition = MetricDefinition(id="f", module="ordered_funnel", params={})
     result = module.normalize(definition, {}, {"metric_inputs": {"rows": [{"a": 1}]}})
     assert result["rows"] == []

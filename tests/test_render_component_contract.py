@@ -19,9 +19,9 @@ class TestComponentRegistry:
         for comp_type in EXPECTED_COMPONENTS:
             assert comp_type in COMPONENT_REGISTRY, f"Component {comp_type} not registered"
 
-    def test_render_component_returns_string(self):
-        html = render_component("metric_cards", {"metrics": []})
-        assert isinstance(html, str)
+    def test_metric_card_keeps_zero_and_label(self):
+        html = render_component("metric_cards", {"metrics": [{"label": "未归还", "value": 0}]})
+        assert "未归还" in html and ">0<" in html
 
     def test_unknown_component_returns_comment(self):
         html = render_component("unknown_type", {})

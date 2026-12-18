@@ -168,3 +168,13 @@ test("用真实选区区分待审和属性，累计列不是累计线的必要�
   const noSelection = buildContextBlock({ ...context, shortEdit: { ...context.shortEdit, selected: null } }, new Map(), { stream: true });
   assert.doesNotMatch(noSelection, /本块：|累计贡献图/);
 });
+
+test("操作回执保留最近的唯一状态，超长历史不能挤掉最新回执", () => {
+  const rows = Array.from({ length: 40 }, (_, i) => ({ id: "item-" + i, title: "update-" + i }));
+  const prompt = draftReceipts => buildContextBlock({ draftReceipts }, new Map(), { stream: true });
+  const text = prompt([...rows, { id: "item-39", title: "newest" }]);
+  assert.ok(!text.includes("update-9") && !text.includes("update-39"));
+  assert.ok(text.includes("update-10") && text.indexOf("update-10") < text.indexOf("newest"));
+  const limited = prompt([{ id: "very-long", title: "x".repeat(9000) }, rows[39]]);
+  assert.ok(!limited.includes("very-long") && limited.includes("update-39"));
+});
