@@ -122,7 +122,7 @@ def test_derivation_requires_exact_compatible_inputs(local_dataset, monkeypatch)
         with pytest.raises(RuntimeError, match=reason):
             run(root, data, [{**first, **bad}, second, change])
     with pytest.raises(ValueError, match="需要 Elasticsearch"):
-        run(root, data, [{"module": "count_total", "id": "old"}])
+        run(root, data, [{"module": "date_histogram_nested", "id": "old"}])
     with pytest.raises(ValueError, match="当前数据集"):
         run(root, data, [measure()], snapshot=replace(dataset.current(root, data), dataset=dataset.new_id()))
     for bad in [{"dataset": "arbitrary"}, {"query": {"match_all": {}}}, {"scope": "all"},

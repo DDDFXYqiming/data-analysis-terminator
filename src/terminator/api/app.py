@@ -837,6 +837,17 @@ class ModuleParam(BaseModel):
     required: bool = False
 
 
+class ModuleEngineSupport(BaseModel):
+    state: Literal["direct", "conditional", "needs_binding", "unavailable"]
+    reason: str
+    alternative: str | None = None
+
+
+class ModuleEngineMatrix(BaseModel):
+    duckdb: ModuleEngineSupport
+    elasticsearch: ModuleEngineSupport
+
+
 class ModuleSchemaModel(BaseModel):
     """`/api/modules` 里的一条。
 
@@ -848,6 +859,7 @@ class ModuleSchemaModel(BaseModel):
     params: list[ModuleParam]
     output_fields: list[str]
     execution: Literal["portable", "derived", "elasticsearch"] = "elasticsearch"
+    engine_support: ModuleEngineMatrix
     result_schema: dict[str, Any] = Field(default_factory=dict)
     output_shape: str
     requires_llm: bool

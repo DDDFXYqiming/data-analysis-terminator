@@ -170,8 +170,13 @@ export function registerQueries(pi, { profileRef, draftRef, get, currentChapters
           details: { count: mods.length, repeated: true },
         };
       }
-      const requirement = m => m.execution === "portable" ? "本地文件或 Elasticsearch"
-        : m.execution === "derived" ? "需完整上游结果" : draftRef.local ? "需要 Elasticsearch，当前方案使用本地文件" : "Elasticsearch";
+      const requirement = m => {
+        const support = m.engine_support?.[draftRef.local ? "duckdb" : "elasticsearch"];
+        if (!support) return "尚无当前引擎的能力声明，不能视为已可执行";
+        const label = { direct: "支持当前引擎", conditional: "有条件支持当前引擎",
+          needs_binding: "需绑定", unavailable: "当前引擎不可用" }[support.state];
+        return [label, support.reason, support.alternative && `可考虑 ${support.alternative}`].filter(Boolean).join(" · ");
+      };
       if (params.module != null) {
         if (params.query != null || params.cursor != null || params.limit != null) {
           return rejected("module 精确查询不能与 query、cursor 或 limit 同时使用。");

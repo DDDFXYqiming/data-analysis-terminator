@@ -351,9 +351,8 @@ export function formModule(schema: ModuleSchema) {
 }
 
 export function sourceRestriction(schema: ModuleSchema, local: boolean) {
-  if (!local && ["source_key_audit","lookup_reconcile","latest_key_rows","column_quality","explicit_distinct","source_cleaning"].includes(schema.name)) return "只支持本地 DuckDB 数据源";
-  if (!local || schema.execution === "portable" || ["result_projection", "rank_movement", "metric_formula", "source_key_audit", "lookup_reconcile", "latest_key_rows", "column_quality", "explicit_distinct", "source_cleaning"].includes(schema.name)) return "";
-  return schema.execution === "derived" ? "本地文件需先绑定完整的上游结果" : "需要 Elasticsearch，当前方案使用本地文件";
+  const support = schema.engine_support?.[local ? "duckdb" : "elasticsearch"];
+  return support?.state === "unavailable" ? support.reason : "";
 }
 
 export function usableModule(schema: ModuleSchema) {
@@ -372,6 +371,8 @@ export function moduleRestriction(schema: ModuleSchema) {
 
 export function moduleEntryNotes(schema: ModuleSchema) {
   const notes: string[] = [];
+  const local = schema.engine_support?.duckdb;
+  if (local?.state === "conditional") notes.push(local.reason);
   if (schema.requires_llm) notes.push("由模型生成，每次运行会计入时间和额度");
   if (schema.upstream_inputs.length) {
     notes.push(`需要先有 ${schema.upstream_inputs.join("、")} 的结果作为输入`);

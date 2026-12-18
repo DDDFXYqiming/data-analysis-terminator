@@ -10962,6 +10962,57 @@
         "title": "MetricPreviewResponse",
         "description": "单指标试跑结果。先检查 requiresLLM 和 scope，确认后再允许推理。回退数据和错误提示不能作为真实统计结果。"
       },
+      "ModuleEngineMatrix": {
+        "properties": {
+          "duckdb": {
+            "$ref": "#/components/schemas/ModuleEngineSupport"
+          },
+          "elasticsearch": {
+            "$ref": "#/components/schemas/ModuleEngineSupport"
+          }
+        },
+        "type": "object",
+        "required": [
+          "duckdb",
+          "elasticsearch"
+        ],
+        "title": "ModuleEngineMatrix"
+      },
+      "ModuleEngineSupport": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "direct",
+              "conditional",
+              "needs_binding",
+              "unavailable"
+            ],
+            "title": "State"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "alternative": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alternative"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "reason"
+        ],
+        "title": "ModuleEngineSupport"
+      },
       "ModuleParam": {
         "properties": {
           "key": {
@@ -11022,6 +11073,9 @@
             "title": "Execution",
             "default": "elasticsearch"
           },
+          "engine_support": {
+            "$ref": "#/components/schemas/ModuleEngineMatrix"
+          },
           "result_schema": {
             "additionalProperties": true,
             "type": "object",
@@ -11048,6 +11102,7 @@
           "name",
           "params",
           "output_fields",
+          "engine_support",
           "output_shape",
           "requires_llm",
           "upstream_inputs"

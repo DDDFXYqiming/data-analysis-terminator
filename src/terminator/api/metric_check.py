@@ -153,7 +153,7 @@ def check_profile(profile_path: str | None = None) -> dict[str, Any]:
         from terminator.analysis.metrics._registry import metric_module
         from terminator.analysis.metrics._query_plan import build_metric_definitions
         from terminator.analysis.portable.query import bind
-        from terminator.analysis.portable.runtime import build_analysis, local_support, record_scope
+        from terminator.analysis.portable.runtime import build_analysis, local_adapter_plan, local_support, record_scope
         from terminator.data import dataset
 
         active = dataset.versions(cfg["_dir"], data_cfg) if is_local else []
@@ -161,9 +161,14 @@ def check_profile(profile_path: str | None = None) -> dict[str, Any]:
             try:
                 name = metric["module"]
                 module = metric_module(name)
+                adapted = None
                 if is_local:
                     local_support(name, metric.get("inputs"), module)
-                if is_local and hasattr(module, "record_collector"):
+                    definition = build_metric_definitions([metric])[mid]
+                    adapted = local_adapter_plan(definition, {"data_profile": data_cfg})
+                if adapted is not None:
+                    fields = adapted.fields
+                elif is_local and hasattr(module, "record_collector"):
                     definition = build_metric_definitions([metric])[mid]
                     bound = record_scope(module, definition, {"data_profile": data_cfg})
                     fields = bound.fields | set(module.scan_fields(definition)).intersection(declared)

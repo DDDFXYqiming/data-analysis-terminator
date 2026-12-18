@@ -22,7 +22,9 @@ test("真实 Pi 请求按页读取目录，再按精确名称查详情", { timeo
     { id: "lib_org_dist", module: "terms_distribution", aliases: ["分馆分布"] },
   ];
   const modules = [
-    { name: "count_total", params: [], output_fields: ["value"], output_shape: "scalar", requires_llm: false, upstream_inputs: [] },
+    { name: "count_total", params: [], output_fields: ["value"], output_shape: "scalar", requires_llm: false, upstream_inputs: [],
+      engine_support: { duckdb: { state: "conditional", reason: "测试：沿用同一统计范围" },
+        elasticsearch: { state: "direct", reason: "" } } },
     { name: "date_histogram", params: [], output_fields: ["rows"], output_shape: "series", requires_llm: false, upstream_inputs: [] },
     { name: "terms_distribution", params: [], output_fields: ["items"], output_shape: "distribution", requires_llm: false, upstream_inputs: [] },
     { name: "trend_stats", params: [], output_fields: ["rows"], output_shape: "series", requires_llm: false, upstream_inputs: [] },
@@ -102,7 +104,7 @@ test("真实 Pi 请求按页读取目录，再按精确名称查详情", { timeo
     signal: t.signal, method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       model: "local-check", protocol: "openai-chat", modelToken: "t".repeat(43),
-      conversationId: "catalog", profile: "library", text: "先看候选再读定义",
+      conversationId: "catalog", profile: "library", context: { dataEngine: "duckdb" }, text: "先看候选再读定义",
     }),
   });
   const events = (await res.text()).trim().split("\n").map(line => JSON.parse(line));
@@ -124,7 +126,7 @@ test("真实 Pi 请求按页读取目录，再按精确名称查详情", { timeo
   assert.equal(new Set(listed).size, metrics.length);
   assert.match(toolMessages[3], /"id": "lib_month_trend"[\s\S]*"calendar_interval": "month"|"module": "date_histogram"/);
   assert.match(toolMessages[6], /本轮已返回相同条件/);
-  assert.match(toolMessages[4], /count_total/);
+  assert.match(toolMessages[4], /count_total.*有条件支持当前引擎.*沿用同一统计范围/);
   assert.match(toolMessages[5], /"output_fields": \[\s*"value"\s*\]/);
   assert.match(toolMessages[5], /"output_shape": "scalar"/);
 });

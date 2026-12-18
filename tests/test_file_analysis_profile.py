@@ -117,7 +117,9 @@ def test_local_preview_uses_only_published_rows_and_rejects_source_changes(tmp_p
     assert second["sourceRevision"] != first["sourceRevision"]
     assert second["chapters"][0]["sections"][0]["blocks"][0]["data"]["items"][0]["amount"] == 40
     trial = "/api/metrics/preview"
-    other = client.post(trial, json={**name, "metric": {"id": "x1", "module": "count_total"}})
+    count = client.post(trial, json={**name, "metric": {"id": "x1", "module": "count_total"}})
+    assert count.is_success and not count.json()["mock"] and count.json()["data"]["total"] == 3
+    other = client.post(trial, json={**name, "metric": {"id": "x2", "module": "date_histogram_nested"}})
     assert other.status_code == 400 and "Elasticsearch" in other.json()["detail"]
     stat = {"id": "unique_region", "module": "aggregate"}
     params = {"measures": [{"key": "n", "op": "distinct", "field": "region"}]}

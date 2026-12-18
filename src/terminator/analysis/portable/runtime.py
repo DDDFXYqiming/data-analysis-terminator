@@ -7,7 +7,8 @@ from pathlib import Path
 from typing import Any
 
 from terminator.analysis.portable.derived import DERIVED
-from terminator.analysis.portable.query import Query, primary_query
+from terminator.analysis.portable.legacy import LOCAL_ADAPTERS
+from terminator.analysis.portable.query import Query, bind, primary_query
 from terminator.data import dataset
 from terminator.data.source import engine_of
 from terminator.logger import get_logger
@@ -28,14 +29,51 @@ def execution_kind(name: str, module: Any) -> str:
     return "derived" if name in DERIVED else "elasticsearch"
 
 
-def local_support(name: str, inputs: dict | None, module: Any) -> None:
+def engine_support(name: str, module: Any) -> dict[str, dict[str, str]]:
+    """Declaration for catalog consumers; actual plan binding still checks the fields and scope."""
     kind = execution_kind(name, module)
-    if kind == "portable" or kind == "derived" and (inputs or getattr(module, "CONSTANT_EXPRESSION", False)
-                                                   or getattr(module, "DIRECT_LOCAL_ACCESS", False)):
-        return
-    if kind == "derived":
+    direct_local = getattr(module, "DIRECT_LOCAL_ACCESS", False)
+    needs_inputs = kind == "derived" and not getattr(module, "CONSTANT_EXPRESSION", False) and not direct_local
+    upstream = {"state": "needs_binding", "reason": "需要绑定完整的上游结果"}
+    elastic = {"state": "direct", "reason": ""}
+    if direct_local:
+        elastic = {"state": "unavailable", "reason": "只支持本地 DuckDB 数据源"}
+    elif needs_inputs:
+        elastic = {"state": "conditional", "reason": "必须按模块配置提供适用的上游或已明确输入"}
+    if name in LOCAL_ADAPTERS:
+        duck = {"state": "conditional", "reason": LOCAL_ADAPTERS[name].note}
+    elif needs_inputs:
+        duck = upstream
+    elif kind in ("portable", "derived"):
+        duck = {"state": "direct", "reason": ""}
+    else:
+        duck = {"state": "unavailable", "reason": "需要 Elasticsearch，当前方案使用本地文件"}
+    return {"duckdb": duck, "elasticsearch": elastic}
+
+
+def local_support(name: str, inputs: dict | None, module: Any) -> None:
+    support = engine_support(name, module)["duckdb"]
+    if support["state"] == "unavailable":
+        raise ValueError(f"模块「{name}」{support['reason']}。不能自动转换统计口径")
+    if support["state"] == "needs_binding" and not inputs:
         raise ValueError(f"模块「{name}」需要指定上游结果，当前方案使用本地文件。请先配置上游指标")
-    raise ValueError(f"模块「{name}」需要 Elasticsearch，当前方案使用本地文件。请改用通用聚合指标")
+
+
+def local_adapter_plan(definition, context: dict[str, Any]) -> Query | None:
+    adapter = LOCAL_ADAPTERS.get(definition.module)
+    if not adapter:
+        return None
+    params = definition.params
+    if any(key in params and params[key] is not None for key in ("query", "filter", "filters")):
+        raise ValueError("本地旧版指标不支持附加原生筛选，请在通用聚合中明确配置")
+    spec = adapter.plan(params)
+    if definition.module == "terms_distribution":
+        kind = (context["data_profile"].get("field_types") or {}).get(spec.dimensions[0].field)
+        if kind not in {"string", "keyword", "integer"}:
+            raise ValueError("本地旧版分组只支持声明为单值文本或整数的字段；其他类型请配置通用聚合")
+    # The original canonical context is used to reject raw DSL. “All” only drops
+    # temporal bounds: explicit row-level restrictions still apply in bind().
+    return bind(spec, context, all_periods=definition.params.get("scope") == "all")
 
 
 def record_scope(module, definition, context: dict) -> Query:
