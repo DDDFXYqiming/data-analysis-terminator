@@ -75,7 +75,8 @@ export function TableOutputEditor({ context: { profile, ledgers, blocks }, block
 export function TableDisplayEditor({ block, columns, provinceMetrics, update, Field }: DisplayProps) {
   const cfg = block.config;
   const order = isRow(cfg.table_order) ? cfg.table_order : {};
-  const grouped = isRow(cfg.table_view) && cfg.table_view.mode === "groups";
+  const mode = isRow(cfg.table_view) ? cfg.table_view.mode : undefined;
+  const grouped = mode === "groups";
   const limit = Number(cfg.limit ?? (block.data?.pivotSeries ? 2000 : 200));
   const unlimited = !!cfg.limit_unbounded;
   const province = isRow(cfg.province_column) ? cfg.province_column : {};
@@ -109,7 +110,7 @@ export function TableDisplayEditor({ block, columns, provinceMetrics, update, Fi
       </Field>
     </>}
     {grouped && <p className="ins-hint ins-table-hint">仅限制明细行，组内排序和小计按表格展示设置。</p>}
-    {!cfg.table_view && !block.data?.pivotSeries && (provinceMetrics.length > 0 || !!province.metric) && <>
+    {!mode && !block.data?.pivotSeries && (provinceMetrics.length > 0 || !!province.metric) && <>
       <Field label="主要省份">
         <Select size="small" aria-label="主要省份来源" style={{width:"100%"}} placeholder="添加主要省份列"
           allowClear options={provinceMetrics.map(m=>({value:m.id,label:m.title || m.id}))}
