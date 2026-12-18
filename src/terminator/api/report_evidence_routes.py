@@ -35,7 +35,7 @@ class EvidenceView(BaseModel):
     point: EvidencePoint | None = None
     rate: str = ''
     status: Literal['ready','no_valid_orders','no_retained_evidence']
-    details: Literal['available','not_authorized','historical_unavailable','temporarily_unavailable']
+    details: Literal['available','not_authorized','historical_unavailable','temporarily_unavailable','expired','unverifiable']
 
 
 class EvidenceChatReference(BaseModel):

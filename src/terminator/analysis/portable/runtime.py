@@ -131,7 +131,22 @@ def open_executor(stack, context: dict, index: str):
     if engine == "elasticsearch":
         from terminator.analysis.portable.elasticsearch import ElasticAnalysis
 
-        return stack.enter_context(ElasticAnalysis(context["es"], index)).execute
+        engine = ElasticAnalysis(context["es"], index)
+        capture = context.get("archive_order_capture")
+        index_verified = bool(capture and index == capture.grant.index and capture.accepts(engine))
+        executor = stack.enter_context(engine)
+        if not index_verified:
+            return executor.execute
+
+        def execute(query, mid):
+            result = executor.execute(query, mid)
+            try:
+                capture.observe(executor, query, mid, result, index_verified)
+            except Exception:  # This optional proof must not affect a valid formal metric.
+                pass
+            return result
+
+        return execute
     raise ValueError(f"没有可用的分析引擎：{engine}")
 
 
@@ -158,3 +173,15 @@ def pin(context: dict[str, Any]) -> dict[str, Any]:
     if "aux_snapshot" not in context and context.get("profile_path"):
         auxiliary = auxiliary_current(Path(context["profile_path"]), data)
     return {**context, "snapshot": snapshot, "aux_snapshot": auxiliary, "es": None}
+
+
+def order_evidence_checkpoint(grant, cached, metrics):
+    """Do not mix a stale dependent formula or unrelated cached report inputs with the proof."""
+    if not cached:
+        return True
+    allowed = {grant.metric}
+    for metric in metrics:
+        if (metric.get("module") == "metric_formula"
+                and metric.get("inputs") == {"complaints": grant.metric, "valid": grant.metric}):
+            allowed.add(metric["id"])
+    return set(cached) <= allowed
