@@ -522,8 +522,18 @@ function HistoryFileList({ name }: { name: string }) {
     );
   }
 
+  const usage=data.businessRuleUsage;
+  const formatNames={markdown:"Markdown",html:"HTML",docx:"Word",ledger:"Excel",narrative:"生成摘要"};
   return (
     <div className="history-files">
+      <section aria-label="这份成品的业务规则">
+        <h4>这份成品的业务规则</h4>
+        {usage==null ? <p>没有留存这份成品的规则使用记录，不能据此判断当时是否应用过规则。</p>
+          : usage.length ? <ul>{usage.map((item,index)=><li key={index}>规则 v{item.version} · {formatNames[item.output]} · {item.period||"本次数据范围"}
+            {item.location||item.metric ? " · "+(item.location||item.metric) : ""}
+            {item.output==="narrative"&&"（不推断导出位置）"}</li>)}</ul>
+          : <p>这次生成未记录业务规则应用到输出。</p>}
+      </section>
       <div className="history-file-row history-file-head" aria-hidden="true">
         <span className="history-file-col-name">文件</span>
         <span className="history-file-col-size">大小</span>

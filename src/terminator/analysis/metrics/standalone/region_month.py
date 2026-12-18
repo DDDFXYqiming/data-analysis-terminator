@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from terminator.analysis.metrics._report_month import focus_month, selected_pair
 from terminator.analysis.metrics.standalone._record_scan import province_names
 from terminator.config.schema import MetricDefinition
 
@@ -44,18 +45,11 @@ class Module:
         params = definition.params
         aggs = response.get("aggregations", {})
         months = aggs.get(definition.id + "_month", {}).get("buckets", [])
-        latest = str(context.get("target_month") or (context.get("data_profile") or {}).get("target_month") or "")
-        focus = "%s-%s" % (latest[:4], latest[4:]) if len(latest) == 6 and latest.isdigit() else ""
-        if not focus and months:
-            focus = str(months[-1].get("key_as_string") or "")[:7]
-        buckets = []
-        for month in months:
-            if str(month.get("key_as_string") or "")[:7] == focus:
-                buckets = month.get(definition.id, {}).get("buckets", [])
-                break
-        if not buckets and months:
-            buckets = months[-1].get(definition.id, {}).get("buckets", [])
-            focus = str(months[-1].get("key_as_string") or "")[:7]
+        focus = focus_month(definition, context)
+        current, _ = selected_pair(months, focus, month=lambda row: str(row.get("key_as_string") or "")[:7])
+        buckets = (current or {}).get(definition.id, {}).get("buckets", [])
+        if not focus and current:
+            focus = str(current.get("key_as_string") or "")[:7]
         province_top = int(params.get("province_top", 5))
         rows: list[dict[str, Any]] = []
         matrix_rows: list[dict[str, Any]] = []

@@ -116,6 +116,7 @@ def _chat_payload(req: ChatRequest, profiles: Path, saved_layout: SavedLayoutRea
     client_context = dict(req.context or {})
     client_context.pop("orderEvidence",None)
     client_context.pop("savedLayout", None)
+    client_context.pop("ruleSourceMarker", None)
     draft_receipts = client_context.get("draftReceipts")
     if isinstance(draft_receipts, list):
         client_context["draftReceipts"] = [
@@ -340,7 +341,13 @@ def chat_router(profiles: Path, saved_layout: SavedLayoutReader | None = None) -
         if req.maintenance is None:
             try:
                 label = (req.context or {}).get("referenceLabel")
-                chat_store.append_user(req.conversationId, req.text, scope=scope, turn=turn,
+                from terminator.business_rule_audit import chat_marker
+
+                sensitive = bool((req.context or {}).get("trialId") or
+                                 context.payload.get("context", {}).get("orderEvidence"))
+                observed = chat_marker((req.context or {}).get("ruleSourceMarker"), request,
+                                       eligible=bool(scope and not sensitive and not req.images and 0 < len(req.text) <= 180))
+                chat_store.append_user(req.conversationId, req.text, scope=scope, turn=turn, _ruleSource=observed,
                                        imageCount=len(req.images) or None,
                                        referenceLabel=label[:240] if isinstance(label, str) else None,
                                        sensitive=bool((req.context or {}).get("trialId") or
@@ -487,6 +494,6 @@ def chat_router(profiles: Path, saved_layout: SavedLayoutReader | None = None) -
         except chat_store.ChatHistoryError as exc:
             raise HTTPException(400, str(exc)) from exc
         return {"conversationId": conversationId,
-                "messages": [{k: v for k, v in row.items() if k != "_layoutProposals"} for row in rows]}
+                "messages": [{k: v for k, v in row.items() if k not in {"_layoutProposals", "_ruleSource"}} for row in rows]}
 
     return router

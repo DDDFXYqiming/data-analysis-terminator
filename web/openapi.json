@@ -3,7 +3,7 @@
   "info": {
     "title": "Terminator Report API",
     "description": "Profile 驱动的报告生成引擎的 HTTP 薄壳",
-    "version": "1.6.222"
+    "version": "1.6.227"
   },
   "paths": {
     "/api/batch-reports/{name}": {
@@ -5603,6 +5603,49 @@
         }
       }
     },
+    "/api/report-reviews/{key}/delivery-check/versions": {
+      "get": {
+        "summary": "Previous",
+        "operationId": "previous_api_report_reviews__key__delivery_check_versions_get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ArchivedDelivery"
+                  },
+                  "title": "Response Previous Api Report Reviews  Key  Delivery Check Versions Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/report-reviews/{key}/delivery-check/jobs/{job}/files/{file}": {
       "get": {
         "summary": "Download",
@@ -5707,6 +5750,17 @@
               "pattern": "^(?:[0-9a-f]{32})?$",
               "default": "",
               "title": "Store"
+            }
+          },
+          {
+            "name": "job",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:[a-f0-9]{32})?$",
+              "default": "",
+              "title": "Job"
             }
           }
         ],
@@ -6612,6 +6666,241 @@
           }
         }
       }
+    },
+    "/api/profiles/{name}/report-month": {
+      "put": {
+        "summary": "Save Report Month",
+        "operationId": "save_report_month_api_profiles__name__report_month_put",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportMonthRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportMonthResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/business-rules/{name}/decisions": {
+      "get": {
+        "summary": "Decisions",
+        "operationId": "decisions_api_business_rules__name__decisions_get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/business-rules/{name}/decisions/{version}": {
+      "get": {
+        "summary": "Decision Details",
+        "operationId": "decision_details_api_business_rules__name__decisions__version__get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Version"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/business-rules/{name}/decisions/{version}/source": {
+      "get": {
+        "summary": "Decision Source",
+        "operationId": "decision_source_api_business_rules__name__decisions__version__source_get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Version"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/profile-sources/existing-index/check": {
+      "post": {
+        "tags": [
+          "profile sources"
+        ],
+        "summary": "Check Existing Index",
+        "operationId": "check_existing_index_api_profile_sources_existing_index_check_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExistingIndexRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExistingIndex"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -7037,6 +7326,63 @@
           "generated_at"
         ],
         "title": "ArchiveBasis"
+      },
+      "ArchivedDelivery": {
+        "properties": {
+          "job": {
+            "type": "string",
+            "title": "Job"
+          },
+          "basis": {
+            "type": "string",
+            "title": "Basis"
+          },
+          "profile": {
+            "type": "string",
+            "title": "Profile"
+          },
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "created": {
+            "type": "string",
+            "title": "Created"
+          },
+          "dataset_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Version"
+          },
+          "rate": {
+            "type": "string",
+            "title": "Rate",
+            "default": ""
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/DeliveryReceipt"
+            },
+            "type": "array",
+            "title": "Files"
+          }
+        },
+        "type": "object",
+        "required": [
+          "job",
+          "basis",
+          "profile",
+          "month",
+          "created",
+          "files"
+        ],
+        "title": "ArchivedDelivery"
       },
       "ArchiveFile": {
         "properties": {
@@ -9160,6 +9506,20 @@
             },
             "type": "array",
             "title": "Files"
+          },
+          "businessRuleUsage": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/HistoryRuleUse"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Businessruleusage"
           }
         },
         "type": "object",
@@ -10853,6 +11213,19 @@
             ],
             "title": "Sections",
             "description": "小节内容块，键是小节 id"
+          },
+          "existing_index": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Existing Index"
           }
         },
         "additionalProperties": false,
@@ -11805,6 +12178,17 @@
             },
             "type": "array",
             "title": "Chapters"
+          },
+          "previewFetchedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previewfetchedat"
           }
         },
         "type": "object",
@@ -12951,6 +13335,36 @@
               }
             ],
             "title": "Llmmodel"
+          },
+          "reportMonths": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reportmonths"
+          },
+          "reportMonthsUnavailable": {
+            "type": "boolean",
+            "title": "Reportmonthsunavailable"
+          },
+          "readOnly": {
+            "type": "boolean",
+            "title": "Readonly"
+          },
+          "targetMonth": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Targetmonth"
+          },
+          "filterCount": {
+            "type": "integer",
+            "title": "Filtercount"
           }
         },
         "type": "object",
@@ -14859,7 +15273,8 @@
             "enum": [
               "available",
               "not_authorized",
-              "historical_unavailable"
+              "historical_unavailable",
+              "temporarily_unavailable"
             ],
             "title": "Details"
           }
@@ -14892,6 +15307,12 @@
             "type": "string",
             "pattern": "^(?:[0-9a-f]{32})?$",
             "title": "Store",
+            "default": ""
+          },
+          "job": {
+            "type": "string",
+            "pattern": "^(?:[a-f0-9]{32})?$",
+            "title": "Job",
             "default": ""
           },
           "scope": {
@@ -15167,6 +15588,16 @@
           },
           "mutation": {
             "$ref": "#/components/schemas/Mutation"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceAnchor"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -15209,6 +15640,12 @@
               }
             ],
             "title": "Previous"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 300,
+            "title": "Reason",
+            "default": ""
           }
         },
         "additionalProperties": false,
@@ -15766,6 +16203,195 @@
           "changes"
         ],
         "title": "SavedLayoutAnchor"
+      },
+      "ReportMonthRequest": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "expectedRevision": {
+            "type": "string",
+            "title": "Expectedrevision"
+          }
+        },
+        "type": "object",
+        "required": [
+          "month",
+          "expectedRevision"
+        ],
+        "title": "ReportMonthRequest"
+      },
+      "ReportMonthResponse": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "month",
+          "revision"
+        ],
+        "title": "ReportMonthResponse"
+      },
+      "SourceAnchor": {
+        "properties": {
+          "conversation": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]{1,120}$",
+            "title": "Conversation"
+          },
+          "marker": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Marker"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "conversation",
+          "marker"
+        ],
+        "title": "SourceAnchor"
+      },
+      "HistoryRuleUse": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "ranking",
+              "sample",
+              "terminology"
+            ],
+            "title": "Kind"
+          },
+          "period": {
+            "type": "string",
+            "title": "Period"
+          },
+          "location": {
+            "type": "string",
+            "title": "Location"
+          },
+          "metric": {
+            "type": "string",
+            "title": "Metric"
+          },
+          "output": {
+            "type": "string",
+            "enum": [
+              "markdown",
+              "html",
+              "docx",
+              "ledger",
+              "narrative"
+            ],
+            "title": "Output"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "kind",
+          "period",
+          "location",
+          "metric",
+          "output"
+        ],
+        "title": "HistoryRuleUse"
+      },
+      "ExistingIndex": {
+        "properties": {
+          "index": {
+            "type": "string",
+            "title": "Index"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/IndexField"
+            },
+            "type": "array",
+            "title": "Fields"
+          }
+        },
+        "type": "object",
+        "required": [
+          "index",
+          "fields"
+        ],
+        "title": "ExistingIndex"
+      },
+      "ExistingIndexRequest": {
+        "properties": {
+          "index": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Index"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "index"
+        ],
+        "title": "ExistingIndexRequest"
+      },
+      "IndexField": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "string",
+              "keyword",
+              "text",
+              "number",
+              "integer",
+              "float",
+              "datetime",
+              "date",
+              "boolean",
+              "string_list",
+              "empty"
+            ],
+            "title": "Type"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "display",
+              "calculate"
+            ],
+            "title": "Role"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "type",
+          "role"
+        ],
+        "title": "IndexField"
       }
     }
   }

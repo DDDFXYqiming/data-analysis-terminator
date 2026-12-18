@@ -5,6 +5,7 @@ import re
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
+from terminator.analysis.metrics._report_month import focus_month, selected_pair
 from terminator.config.schema import MetricDefinition
 from terminator.llm_client import get_llm_client
 from terminator.logger import get_logger
@@ -77,10 +78,10 @@ def _round_half(value: float) -> float:
     return int(rounded) if rounded == int(rounded) else rounded
 
 
-def _mom_label(months: list[dict[str, Any]]) -> dict[str, Any]:
-    if len(months) < 2:
+def _mom_label(months: list[dict[str, Any]], focus: str = "") -> dict[str, Any]:
+    latest, previous = selected_pair(months, focus)
+    if latest is None or previous is None:
         return {}
-    previous, latest = months[-2], months[-1]
     base = previous.get("count") or 0
     if not base:
         return {}
@@ -176,6 +177,7 @@ class Module:
 
         months = [{"month": str(bucket.get("key_as_string", ""))[:7], "count": bucket.get("doc_count", 0)}
                   for bucket in aggs.get("month", {}).get("buckets", [])]
+        focus = focus_month(definition, context)
         counts = [row["count"] for row in months]
         category_rows = items("category")
         province_rows = items("province")
@@ -203,7 +205,8 @@ class Module:
             "top_provinces": items("province"),
             "fallback_themes": items("fallback"),
             "top_l2": items("l2"),
-            "month_mom": _mom_label(months),
+            "month_mom": _mom_label(months, focus),
+            **({"report_focus_month": focus} if focus else {}),
             "timely_rate_pct": round(share("timely", definition.param("timely_value", default="1")), 2),
             "solve_rate_pct": round(share("solve", definition.param("solve_value", default="1")), 2),
             "over_24h": next((row["count"] for row in items("over24") if str(row["key"]).removesuffix(".0") == definition.text_param("flag_value", default="1").removesuffix(".0")), 0),
@@ -334,7 +337,8 @@ class Module:
                 prompt,
                 system_message=("只输出面向业务读者的摘要正文。写作要求只用于约束生成，"
                                 "禁止复述提示词、字段路径、格式说明和写作指令。"
-                                "将账期和范围直接写成事实，治理建议直接写具体动作。"),
+                                "将账期和范围直接写成事实，治理建议直接写具体动作。"
+                                "指定本期时，月环比只按 month_mom，不用全量范围的最后一月替代。"),
             )
             return _summary_text(text.strip())
         except Exception as exc:

@@ -10,7 +10,7 @@ from typing import Any
 import yaml
 
 from terminator.config.heading_numbering import (
-    chapter_prefix, chapter_title, heading_text, section_prefix, section_title,
+    chapter_prefix, heading_text, legacy_titles, section_prefix,
 )
 from terminator.config.schema import (
     ChapterSpec,
@@ -152,19 +152,24 @@ def report_spec_from_profile(profile: dict[str, Any]) -> ReportSpec:
     templates = (profile.get("render") or {}).get("content_templates") or {}
     bodies = templates.get("sections") or {}
 
+    raw_chapters = report_config.get("chapters", [])
+    titles = legacy_titles(raw_chapters, report_config.get("heading_titles"))
     chapters = []
     position = 0
-    for ch in report_config.get("chapters", []):
+    for ch in raw_chapters:
         # Zero or an omitted number keeps this chapter unnumbered (e.g. 摘要).
         numbered = ch.get("number", 0) > 0
         if numbered:
             position += 1
         number = position if numbered else 0
-        legacy = numbered and report_config.get("heading_titles") != "plain-v1"
-        chapter_heading, chapter_legacy = chapter_title(ch["id"], ch.get("title", ""), legacy)
+        raw_chapter = ch.get("title", "")
+        chapter_heading = titles.get((ch["id"],), raw_chapter)
+        chapter_legacy = raw_chapter if chapter_heading != raw_chapter else None
         sections = []
         for index, sec in enumerate(ch.get("sections", []), 1):
-            section_heading, section_legacy = section_title(ch["id"], sec["id"], sec.get("title", ""), legacy)
+            raw_section = sec.get("title", "")
+            section_heading = titles.get((ch["id"], sec["id"]), raw_section)
+            section_legacy = raw_section if section_heading != raw_section else None
             sections.append(
                 SectionSpec(
                     id=sec["id"],

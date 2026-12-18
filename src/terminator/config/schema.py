@@ -253,6 +253,7 @@ class ReportData:
     labeled_total: int = 0
     unlabeled_count: int = 0
     date_range: tuple[str, str] = ("", "")
+    report_focus_month: str = ""
 
     l1_dist: dict[str, int] = field(default_factory=dict)
     l2_dist: dict[str, int] = field(default_factory=dict)

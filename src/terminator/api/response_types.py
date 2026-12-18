@@ -29,6 +29,9 @@ class DatasetState(TypedDict):
 
 class SourceCheck(TypedDict):
     engine: NotRequired[Literal["duckdb", "elasticsearch"]]
+    readOnly: NotRequired[bool]
+    targetMonth: NotRequired[str | None]
+    filterCount: NotRequired[int]
     dataset: NotRequired[DatasetState]
     ok: bool
     profile: str
@@ -41,6 +44,8 @@ class SourceCheck(TypedDict):
     timingRangeSeconds: NotRequired[tuple[int, int] | None]
     timingSamples: NotRequired[int]
     resumableMetrics: NotRequired[int]
+    reportMonths: NotRequired[list[str]]
+    reportMonthsUnavailable: NotRequired[bool]
     requiredFields: list[str]
     missingFields: list[str]
     typesDeclared: bool

@@ -275,6 +275,8 @@ def review_router(
             applied INTEGER NOT NULL, PRIMARY KEY (draft,month,seq))""")
         recognition_table(db)
         trial_run_table(db)
+        from terminator.report_archive_orders import table as archive_delivery_table
+        archive_delivery_table(db)
         db.execute("""CREATE TABLE IF NOT EXISTS review_period_facts (
             draft TEXT NOT NULL, month TEXT NOT NULL, name TEXT NOT NULL, digest TEXT NOT NULL,
             facts TEXT NOT NULL, PRIMARY KEY(draft,month))""")
@@ -1875,6 +1877,6 @@ def review_router(
 
     from terminator.api.report_delivery_routes import delivery_router
     router.include_router(delivery_router(directory,connect,delivery_context,order_evidence_history,
-                                           batch_gate=batch_gate,batch_origin=batch_origin))
+                                           batch_gate=batch_gate,batch_origin=batch_origin,profile_root=profile_root))
     router.include_router(recognition_router(connect,state,suggestion_context))
     return router

@@ -23,7 +23,7 @@ import { traceEvent, type ChatTrace } from "./chat/telemetry";
 import { makeShortEdit } from "./shortEdit";
 import type { Block } from "./types";
 import { ChatPanel } from "./chat/ChatPanel";
-import type { ScopeItem } from "./chat/ReferencePicker";
+import { chatReferences, type ScopeItem } from "./chat/ReferencePicker";
 import PaneSplitter from "./components/PaneSplitter";
 import { RightPanelEmpty } from "./components/RightPanel";
 import { paneLayout } from "./paneLayout";
@@ -81,6 +81,7 @@ import {
 } from "@ant-design/icons";
 import {
   fetchProfile,
+  saveReportMonth,
   fetchProfiles,
   checkProfileSource,
   checkProfileMetrics,
@@ -98,6 +99,7 @@ import ReportsHome, { recordVisit } from "./components/ReportsHome";
 import RenameProfileModal from "./components/RenameProfileModal";
 import NewProfileModal from "./components/NewProfileModal";
 import ImportDataModal from "./components/ImportDataModal";
+import ProfileSourceInfo, { fetchedAtLabel } from "./components/ProfileSourceInfo";
 import { LinkedSourcesModal } from "./components/LinkedSourcesModal";
 import BlockPicker from "./components/BlockPicker";
 import MetricCreator from "./components/MetricCreator";
@@ -205,6 +207,7 @@ function App() {
   const returnToDelivery=deliveryReturn?.profile===profile ? deliveryReturn : undefined;
   useEffect(()=>{setDeliveryReturn(undefined);setDeliveryJump(undefined);},[profile]);
   const [runSource, setRunSource] = useState<SourceCheck | null>(null);
+  const [sourceInfoProfile, setSourceInfoProfile] = useState("");
   const [timing, setTiming] = useState<{ id: string; source: SourceCheck | null }>();
   const historyTiming = timing?.id === runJob?.id ? timing?.source ?? undefined : undefined;
   const [runCheckError, setRunCheckError] = useState("");
@@ -875,10 +878,11 @@ function App() {
   }, [loading, profile, preview?.profile, hasContent, runJob?.status]);
 
   const hasSamples = catalogSections.some(sec => sec.blocks.some(b => b.sample === true));
-  const { dataLabel, dataAction, dataNote, successLabel, samplePage, mixed } = previewStatus({
+  const { dataLabel, dataAction, dataNote, samplePage, mixed } = previewStatus({
     previewMode, previewError, previewStale, lastRealSuccessAt, refreshing, progress: source.previewProgress, refreshFeedback, hasSamples,
   });
-  const dataTitle = [dataNote, previewError, `最近载入：${successLabel}`].filter(Boolean).join(" · ");
+  const fetchedAt = preview?.profile === profile ? preview.previewFetchedAt : undefined;
+  const dataTitle = [dataNote, previewError, `最近成功取数：${fetchedAtLabel(fetchedAt)}`].filter(Boolean).join(" · ");
   const needBlockRefs = layout.chatOpen || chatBusy;
   const describeBlock = (sec: NonNullable<typeof activeSec>, block: Block, idx: number) => ({
     value: blockId(block), sec, block, idx,
@@ -890,9 +894,9 @@ function App() {
   // The chip and outgoing request share the live selection, not an index rebuilt when a tab mounts.
   const autoBlock = selected && currentBlock && activeSec?.section.id === selected.sectionId
     ? describeBlock(activeSec, currentBlock, selected.idx) : undefined;
-  const evidenceChoice: ScopeItem|undefined = focusedEvidence?.profile===profile&&focusedEvidence.conversation===chat.conversation
+  const evidenceChoice = useMemo<ScopeItem | undefined>(() => focusedEvidence?.profile === profile && focusedEvidence.conversation === chat.conversation
     ? {kind:"metric",value:"order-evidence",name:focusedEvidence.label,detail:"只读 · 已核证据",
-       label:"数字依据 · "+focusedEvidence.label} : undefined;
+       label:"数字依据 · "+focusedEvidence.label} : undefined, [focusedEvidence, profile, chat.conversation]);
   const scopeItems = useMemo<ScopeItem[]>(() => {
     if (!layout.chatOpen) return [];
     const uses = new Map<string, (typeof blockRefs)[number]>();
@@ -926,16 +930,12 @@ function App() {
       }),
     ];
   }, [layout.chatOpen, flatSections, activeSec, blockRefs, profileMetrics, metricDefs, modules]);
-  const refOptions = [
-    { value: "auto", label: autoBlock ? `聚焦选中块 · ${autoBlock.label}`
-      : activeSec ? `当前小节 · ${activeSec.section.title || "未命名小节"}` : "当前报告结构" },
-    { value: "none", label: "不关注当前选区" },
-    planOption, ...(evidenceChoice?[evidenceChoice]:[]), ...scopeItems,
-  ];
-  const resolveReference = (value: string) => {
-    const matches = refOptions.filter(item => item.value === value);
-    return matches.length === 1 ? matches[0] : undefined;
-  };
+  const autoLabel = autoBlock ? `聚焦选中块 · ${autoBlock.label}`
+    : activeSec ? `当前小节 · ${activeSec.section.title || "未命名小节"}` : "当前报告结构";
+  const refOptions = useMemo(() => chatReferences(evidenceChoice ? [evidenceChoice, ...scopeItems] : scopeItems, [
+    { value: "auto", label: autoLabel }, { value: "none", label: "不关注当前选区" }, planOption,
+  ]), [scopeItems, evidenceChoice, autoLabel, planOption]);
+  const resolveReference = refOptions.resolve;
   const liveBlocks = useRef(blockRefs);
   liveBlocks.current = blockRefs;
   const changeReference = (value: string) => {
@@ -1080,11 +1080,13 @@ function App() {
     const refTarget = resolveReference(target);
     if (!refTarget) { message.info("引用已失效，请重选后再发送"); return false; }
     const ruleHint=!resuming&&profile ? rankingSuggestion(text,Boolean(attachment?.images.length)) : null;
+    const ruleSource = ruleHint?.kind === "ranking" ? {conversation:chat.conversation,
+      marker:Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join("")} : undefined;
     if(ruleHint?.kind==="needs_scope")message.info("你想让新店退出正式排名，还是把订单从统计里剔除？没有确认前不启用规则。");
     if(ruleHint?.kind==="ranking")message.info({duration:10,content:<span>
       <span>可以先看看这个榜单门槛的实际影响，未启用规则。</span>
       <Button size="small" onClick={()=>{
-        if(source.currentProfile.current===profile){setRuleSeed(ruleHint);setRuleProfile(profile);}
+        if(source.currentProfile.current===profile){setRuleSeed({...ruleHint,source:ruleSource});setRuleProfile(profile);}
       }}>查看待确认业务规则</Button>
     </span>});
     const pinned = blockRefs.find(item => item.value === target);
@@ -1095,7 +1097,8 @@ function App() {
     const currentBlock = selected?.block;
     const requestDraft = draftContext().draftId;
     const formalRevision = formalScope.current.blocked ? "" : recovery.savedRevision();
-    const context: Record<string, unknown> = { profile, uiCards: { v: 1, scope: cardScope } };
+    const context: Record<string, unknown> = { profile, uiCards: { v: 1, scope: cardScope },
+      ...(ruleSource ? {ruleSourceMarker:ruleSource.marker} : {}) };
     if (ledgerSnapshot.current.profile === profile) {
       context.ledgerSnapshot = { ...ledgerSnapshot.current };
     }
@@ -1530,6 +1533,8 @@ function App() {
             disabled: loading || editingBusy || chatBusy, onClick: continuePlan },
           { key: "create", label: "新建或复制方案", icon: <PlusSquareOutlined />,
             disabled: editingBusy || refreshing || regrouping || trialBusy || loading, onClick: openNewProfile },
+          { key: "source-info", label: "查看数据来源与范围", icon: <DatabaseOutlined />,
+            disabled: !profile || loading, onClick: () => setSourceInfoProfile(profile) },
           { key: "rename", label: "修改方案显示名", icon: <EditOutlined />,
             disabled: !profile || editingBusy || refreshing || loading, onClick: () => setRenameTitle(profileTitle) },
           ...(manual || view === "catalog" ? [{ type: "divider" as const },
@@ -1580,9 +1585,11 @@ function App() {
                 },
                 selectedKeys: [mockPreview ? "sample" : "real"],
                 items: [
-                  { key: "import", label: fieldDraft.dirty ? "请先保存字段再导入" : "导入数据",
+                  { key: "source-info", label: "查看数据来源与范围", icon: <DatabaseOutlined />,
+                    disabled: !profile || loading, onClick: () => setSourceInfoProfile(profile) },
+                  { key: "import", label: source.sourceReadOnly ? "只读索引不可导入" : fieldDraft.dirty ? "请先保存字段再导入" : "导入数据",
                     icon: <CloudUploadOutlined />,
-                    disabled: !profile || editingBusy || refreshing || loading || fieldDraft.dirty,
+                    disabled: !profile || editingBusy || refreshing || loading || fieldDraft.dirty || source.sourceReadOnly,
                     onClick: () => setImportOpen(true) },
                   ...(source.dataset ? [{key:"linked",label:"数据源与辅助字典",onClick:()=>setLinkedSourcesOpen(true)}] : []),
                   { key: "refresh", label: dataAction,
@@ -1604,7 +1611,7 @@ function App() {
                   { type: "divider" },
                   { key: "note", disabled: true, label: (
                     <div className="data-source-note">
-                      <strong>最近载入 · {successLabel}</strong>
+                      <strong>最近成功取数 · {fetchedAtLabel(fetchedAt)}</strong>
                       <span>{dataNote}</span>
                       {previewError && <span className="data-source-error">{previewError}</span>}
                     </div>
@@ -2231,7 +2238,7 @@ function App() {
                 message.info("已定位原内容块，请在属性栏重新试跑后再引用。");
               }}
               reference={reference}
-              options={evidenceChoice?[evidenceChoice,...scopeItems]:scopeItems}
+              options={refOptions.options}
               onReturn={leaveDesign}
               hasProfile={!!profile && !designFromHome.current}
               onReference={changeReference}
@@ -2390,13 +2397,28 @@ function App() {
         close={()=>{setRuleSeed(undefined);setRuleProfile("");}} changed={()=>{ void refreshPreview?.(); }}/>}
       {readingEvidence?.session.profile===profile&&<ReadingOrderEvidence session={readingEvidence.session} target={readingEvidence.target}
         close={backFromEvidence} ask={askAboutEvidence}/>}
+      {sourceInfoProfile && sourceInfoProfile === profile && <ProfileSourceInfo key={profile} profile={profile}
+        fetchedAt={fetchedAt} sample={samplePage} stale={previewStale}
+        close={() => setSourceInfoProfile("")} />}
       <RunConfirmModal
         open={confirmOpen}
         profile={profile}
         detail={runDetail}
         source={runSource}
+        fetchedAt={fetchedAt}
         checkError={runCheckError || approvalError}
         onRetry={() => setCheckAttempt(n => n + 1)}
+        onSaveReportMonth={async (month, revision) => {
+          if (runDelivery.kind !== "ordinary" || changedTabs.length || lockedDraft || formalLock.current) throw new Error("请先保存草稿并重新核对当前方案");
+          await saveReportMonth(profile, month, revision);
+          if (source.currentProfile.current !== profile) return;
+          invalidateRealPreview();
+          setApproval(null);
+          setRunDetail(null);
+          setRunSource(null);
+          void recovery.refreshBase().catch(() => {});
+          setCheckAttempt(n => n + 1);
+        }}
         metrics={runMetrics}
         changed={unsavedNames} useSaved={useSaved} onUseSaved={setUseSaved}
         blockedReason={saveBlocked || ((useSaved || !changedTabs.length) && !approval ? "正在核对执行版本" : "")}

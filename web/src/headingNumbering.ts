@@ -38,7 +38,7 @@ type StoredReport = { heading_titles?: string; chapters?: StoredChapter[] };
 
 /** Only a revision-checked, explicit body structure save writes the migration. */
 export function saveHeadingTitles(report: StoredReport, saved: Chapter[]) {
-  const legacy = report.heading_titles !== "plain-v1";
+  const legacy = report.heading_titles !== "plain-v2";
   const byId = new Map(saved.map(chapter => [String(chapter.id), chapter]));
   const migrate = (node: StoredNode, source?: { headingTitle?: string | null; legacyTitle?: string | null }) => {
     if (legacy && source?.legacyTitle != null && node.title === source.legacyTitle && source.headingTitle != null) {
@@ -55,5 +55,5 @@ export function saveHeadingTitles(report: StoredReport, saved: Chapter[]) {
     const sections = new Map(original?.sections.map(section => [String(section.id), section]));
     for (const section of chapter.sections) migrate(section, sections.get(String(section.id)));
   }
-  report.heading_titles = "plain-v1";
+  report.heading_titles = "plain-v2";
 }

@@ -24,6 +24,8 @@ def active_tools() -> dict[str, list[str]]:
       for (const [name, body, stream] of [
         ['edit', profile, true], ['read', profile, false], ['none', {}, true],
         ['reference', { ...profile, context: { moduleReference: 'terms' } }, true],
+        ['cards', { context: { planMode: 'new', controlId: '1'.repeat(32),
+          uiCards: { v: 1, scope: '2'.repeat(32) } } }, true],
         ['design', { ...profile, context: { planMode: 'new' } }, true],
         ['extend', { ...profile, context: { planMode: 'extend',
           profilePlan: { name: 'demo', fields: [], chapters: [] } } }, true],

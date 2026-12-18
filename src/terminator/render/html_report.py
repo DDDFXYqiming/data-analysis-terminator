@@ -12,6 +12,7 @@ from terminator.config.profile import load_profile, load_render_runtime, load_re
 from terminator.logger import get_logger
 from terminator.render.chapter_overview import render_chapter_overview
 from terminator.render.md_to_html import _e, _md_to_html
+from terminator.analysis.metrics._report_month import focus_label
 from terminator.render.renderers_core import report_period_label
 from terminator.render.sanitize import (
     collect_banned_words,
@@ -267,6 +268,8 @@ def _render_page(
         coverage = report_period_label(report_data)
         if coverage:
             subtitle_bits.append("数据覆盖 " + coverage)
+    if focus := focus_label(report_data):
+        subtitle_bits.insert(0, focus)
     badges = _render_badges("", total, report_data, pc) if pc.get("html_show_hero_badges", True) else ""
     badge_block = '<div class="hero-kicker">%s</div>' % badges if badges else ""
     count_text = str(pc.get("html_total_template", "共 {total} 条")).replace("{total}", str(total)) if total else ""

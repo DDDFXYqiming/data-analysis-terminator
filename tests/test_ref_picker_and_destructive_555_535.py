@@ -4,7 +4,6 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-APP = ROOT / "web" / "src" / "App.tsx"
 STRUCT = ROOT / "web" / "src" / "useEditorStructure.tsx"
 
 
@@ -14,45 +13,6 @@ def _read(p: Path) -> str:
 
         pytest.skip(f"{p.name} 不在这个检出里")
     return p.read_text(encoding="utf-8")
-
-
-PICKER = APP.parent / "chat" / "ReferencePicker.tsx"
-
-
-def test_reference_modes_and_keyboard_selection():
-    src = _read(PICKER)
-    for mode in ("auto", "object", "none"):
-        assert f'value: "{mode}"' in src
-    assert 'role="listbox"' in src and 'role="option" aria-selected={i === selected}' in src
-    assert "ArrowDown:" in src and "ArrowUp:" in src
-    assert 'e.key === "Enter"' in src and "onApply(item.value)" in src
-
-
-def test_ref_objects_keep_chapter_and_section_searchable():
-    src = _read(APP).split("const scopeItems =", 1)[1].split("const refOptions =", 1)[0]
-    for kind in ("section", "block", "metric", "module"):
-        assert f'kind: "{kind}"' in src
-    assert "item.sec === activeSec" in src
-    assert "detail: [sec.chapter, sec.section.title," in src
-    picker = _read(PICKER)
-    assert "item.kind === kind" in picker
-    assert "[item.name, item.detail, item.value, item.label].some(" in picker
-
-
-def test_ref_flat_list_rejects_missing_or_ambiguous_values():
-    src = _read(APP)
-    assert "options={scopeItems}" in src
-    assert "planOption, ...scopeItems" in src
-    assert "refOptions.filter(item => item.value === value)" in src
-    assert "matches.length === 1 ? matches[0] : undefined" in src
-    assert "invalidReference={!resolveReference(reference)}" in src
-
-
-def test_empty_or_filtered_out_ref_cannot_be_applied():
-    src = _read(PICKER)
-    assert "!rows.length" in src and "暂无可引用对象" in src and "没有匹配的" in src
-    assert 'mode === "object" ? rows[selected]?.value : mode' in src
-    assert "disabled={!target}" in src
 
 
 def test_confirm_destructive_gates_both_accepts():

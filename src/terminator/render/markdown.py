@@ -7,6 +7,7 @@ from typing import Any
 from terminator.config.profile import load_profile, load_report_spec
 from terminator.config.schema import SectionSpec
 from terminator.logger import get_logger
+from terminator.analysis.metrics._report_month import focus_label
 from terminator.render.renderers_core import report_period_label
 from terminator.render.table_section import TableNumbering, _apply_refs
 from terminator.render.sanitize import (
@@ -186,6 +187,7 @@ def build_markdown_content(
 
     chapter_overviews = (profile_config or {}).get("chapter_overviews", {}) or {}
     publication = profile_config.get("_publication")
+    focus = focus_label(data_dict)
     if chapter:
         numbering.begin_chapter(_chapter_number(chapter))
         overview = render_chapter_overview(chapter_overviews.get(chapter.id), data_dict)
@@ -201,6 +203,8 @@ def build_markdown_content(
                 content += caption + "\n\n"
         elif overview:
             content += f"# {chapter.title}\n\n{overview}\n\n"
+        if focus:
+            content += focus + "\n\n"
         content += _render_sections(
             list(chapter.sections), data_dict, narratives, profile_config, numbering
         )
@@ -210,6 +214,8 @@ def build_markdown_content(
             getattr(sec, "renderer", "") in title_renderers for ch in spec.chapters for sec in ch.sections
         )
         content = "" if has_title_section else "# %s\n\n" % profile_config.get("report_title", "Report")
+        if focus:
+            content += focus + "\n\n"
         emitted = set()
         for ch in spec.chapters:
             cid = getattr(ch, "id", "")

@@ -4,6 +4,23 @@
  */
 
 export interface paths {
+    "/api/profile-sources/existing-index/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check Existing Index */
+        post: operations["check_existing_index_api_profile_sources_existing_index_check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/business-rules/{name}/sample/targets": {
         parameters: { query?: never; header?: never; path?: never; cookie?: never; };
         get: operations["sample_targets_api_business_rules__name__sample_targets_get"];
@@ -1872,6 +1889,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/report-reviews/{key}/delivery-check/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Previous */
+        get: operations["previous_api_report_reviews__key__delivery_check_versions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/report-reviews/{key}/delivery-check/jobs/{job}/files/{file}": {
         parameters: {
             query?: never;
@@ -1991,10 +2025,102 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/profiles/{name}/report-month": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Save Report Month */
+        put: operations["save_report_month_api_profiles__name__report_month_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/business-rules/{name}/decisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Decisions */
+        get: operations["decisions_api_business_rules__name__decisions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/business-rules/{name}/decisions/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Decision Details */
+        get: operations["decision_details_api_business_rules__name__decisions__version__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/business-rules/{name}/decisions/{version}/source": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Decision Source */
+        get: operations["decision_source_api_business_rules__name__decisions__version__source_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        ExistingIndex: {
+            /** Index */
+            index: string;
+            /** Fields */
+            fields: components["schemas"]["IndexField"][];
+        };
+        ExistingIndexRequest: {
+            /** Index */
+            index: string;
+        };
+        IndexField: {
+            /** Name */
+            name: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "string" | "keyword" | "text" | "number" | "integer" | "float" | "datetime" | "date" | "boolean" | "string_list" | "empty";
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "display" | "calculate";
+        };
         "SampleSelection": { "target": components["schemas"]["SampleTarget"]; };
         "SampleTarget": { "block": components["schemas"]["SampleBlock"]; "ranking": components["schemas"]["Contract"]; };
         "SampleBlock": { "section": string; "block_id": string; "metric": string; "shop_key_field": string; };
@@ -3737,6 +3863,29 @@ export interface components {
             name: string;
             /** Files */
             files: components["schemas"]["HistoryFileModel"][];
+            /** Businessruleusage */
+            businessRuleUsage?: components["schemas"]["HistoryRuleUse"][] | null;
+        };
+        /** HistoryRuleUse */
+        HistoryRuleUse: {
+            /** Version */
+            version: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "ranking" | "sample" | "terminology";
+            /** Period */
+            period: string;
+            /** Location */
+            location: string;
+            /** Metric */
+            metric: string;
+            /**
+             * Output
+             * @enum {string}
+             */
+            output: "markdown" | "html" | "docx" | "ledger" | "narrative";
         };
         /**
          * HistoryImportCandidateModel
@@ -4218,6 +4367,7 @@ export interface components {
             sections?: {
                 [key: string]: unknown;
             } | null;
+            existing_index?: string | null;
         };
         /** ProfileCreated */
         ProfileCreated: {
@@ -4538,6 +4688,7 @@ export interface components {
             };
             /** Chapters */
             chapters?: components["schemas"]["ChapterModel"][];
+            previewFetchedAt?: string | null;
         };
         /** ReportReview */
         ReportReview: {
@@ -4930,6 +5081,13 @@ export interface components {
             llmMetrics: string[];
             /** Llmmodel */
             llmModel: string | null;
+            /** Reportmonths */
+            reportMonths?: string[];
+            /** Reportmonthsunavailable */
+            reportMonthsUnavailable?: boolean;
+            readOnly?: boolean;
+            targetMonth?: string | null;
+            filterCount?: number;
         };
         /**
          * ThemeSpec
@@ -5247,6 +5405,27 @@ export interface components {
             error: string;
         };
         /** DeliveryReceipt */
+        ArchivedDelivery: {
+            /** Job */
+            job: string;
+            /** Basis */
+            basis: string;
+            /** Profile */
+            profile: string;
+            /** Month */
+            month: string;
+            /** Created */
+            created: string;
+            /** Dataset Version */
+            dataset_version?: number | null;
+            /**
+             * Rate
+             * @default
+             */
+            rate: string;
+            /** Files */
+            files: components["schemas"]["DeliveryReceipt"][];
+        };
         DeliveryReceipt: {
             /** Id */
             id: string;
@@ -5349,7 +5528,7 @@ export interface components {
              * Details
              * @enum {string}
              */
-            details: "available" | "not_authorized" | "historical_unavailable";
+            details: "available" | "not_authorized" | "historical_unavailable" | "temporarily_unavailable";
         };
         /** DetailInput */
         DetailInput: {
@@ -5362,6 +5541,11 @@ export interface components {
              * @default
              */
             store: string;
+            /**
+             * Job
+             * @default
+             */
+            job?: string;
             /**
              * Scope
              * @default complaints
@@ -5500,6 +5684,22 @@ export interface components {
              */
             background: boolean;
         };
+        /** ReportMonthRequest */
+        ReportMonthRequest: {
+            /** Month */
+            month: string;
+            /** Expectedrevision */
+            expectedRevision: string;
+        };
+        /** ReportMonthResponse */
+        ReportMonthResponse: {
+            /** Ok */
+            ok: boolean;
+            /** Month */
+            month: string;
+            /** Revision */
+            revision: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -5509,6 +5709,39 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    check_existing_index_api_profile_sources_existing_index_check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExistingIndexRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExistingIndex"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     sample_targets_api_business_rules__name__sample_targets_get: {
         parameters: { query?: never; header?: never; path: { name: string; }; cookie?: never; };
         requestBody?: never;
@@ -9516,6 +9749,37 @@ export interface operations {
             };
         };
     };
+    previous_api_report_reviews__key__delivery_check_versions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArchivedDelivery"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     download_api_report_reviews__key__delivery_check_jobs__job__files__file__get: {
         parameters: {
             query?: {
@@ -9555,6 +9819,7 @@ export interface operations {
                 basis: string;
                 month?: string;
                 store?: string;
+                job?: string;
             };
             header?: never;
             path: {
@@ -9747,6 +10012,138 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkbookPreview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_report_month_api_profiles__name__report_month_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReportMonthRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportMonthResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decisions_api_business_rules__name__decisions_get: {
+        parameters: {
+            query?: {
+                before?: number | null;
+            };
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decision_details_api_business_rules__name__decisions__version__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decision_source_api_business_rules__name__decisions__version__source_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

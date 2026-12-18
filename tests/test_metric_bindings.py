@@ -139,6 +139,8 @@ def test_reorder_uses_memory_disk_and_formal_results_in_current_order(tmp_path, 
 
     first = preview(refresh=True)
     assert first["overviewValues"]["money"]["total"] == "3"
+    fetched_at = first["previewFetchedAt"]
+    assert fetched_at and fetched_at.endswith("Z")
     chapters.reverse()
     assert client.put(base, json={"parts": {"report": {"chapters": chapters}}}).is_success
     assert client.put(base + "/ledgers", json={"ledgers": dict(reversed(list(ledgers.items()))), "replace": True}).is_success
@@ -147,13 +149,18 @@ def test_reorder_uses_memory_disk_and_formal_results_in_current_order(tmp_path, 
     items[-1] = measure("spare", "min")
     assert client.put(base, json={"parts": {"metrics": {"metrics": items}}}).is_success
     with monkeypatch.context() as patch:
-        patch.setattr(ResultStore, "load", lambda *_: pytest.fail("unexpected disk load"))
+        patch.setattr(ResultStore, "load_stamped", lambda *_: pytest.fail("unexpected disk load"))
         current = preview(structure=True, reuse=True)
         assert [c["id"] for c in current["chapters"]] == ["floor", "peak"]
         assert current["previewReused"] and current["sourceRevision"] != first["sourceRevision"]
+        assert current["previewFetchedAt"] == fetched_at
 
     preview_cache.clear(target)
-    assert preview(structure=True, reuse=True)["previewReused"]
+    # Recreate the API and its memory cache; the surviving bytes are the stamped receipt.
+    client = TestClient(api.create_app())
+    restored = preview(structure=True, reuse=True)
+    assert restored["previewReused"] and restored["previewFetchedAt"] == fetched_at
+    assert preview(structure=True, reuse=False)["previewFetchedAt"] is None
     monkeypatch.setattr(runtime, "open_executor", lambda *_: pytest.fail("unexpected query"))
     report = TerminatorAgent().analyze(profile_path=str(target))
     assert tuple(report.metric_results) == ("floor", "peak", "mean", "money")
@@ -166,4 +173,13 @@ def test_reorder_uses_memory_disk_and_formal_results_in_current_order(tmp_path, 
         book.close()
     items[0] = measure("money", "avg")
     assert client.put(base, json={"parts": {"metrics": {"metrics": items}}}).is_success
-    assert not preview(structure=True, reuse=True)["previewReused"]
+    changed = preview(structure=True, reuse=True)
+    assert not changed["previewReused"] and changed["previewFetchedAt"] is None
+
+    items[0] = measure("money", "sum")
+    assert client.put(base, json={"parts": {"metrics": {"metrics": items}}}).is_success
+    assert preview(structure=True, reuse=True)["previewReused"]
+    csv.write_text("amount\n50\n", encoding="utf-8")
+    dataset.import_local(target, data, csv, replace=False)
+    changed = preview(structure=True, reuse=True)
+    assert not changed["previewReused"] and changed["previewFetchedAt"] is None

@@ -139,7 +139,7 @@ def generate_narratives(
     report_data: ReportData,
     profile_path: str | None = None,
     llm: Any = None,
-    *, on_progress: ProgressCallback | None = None, business_scope=None, business_review=None,
+    *, on_progress: ProgressCallback | None = None, business_scope=None, business_review=None, business_usage=None,
 ) -> dict[str, str]:
     spec = load_narrative_spec(profile_path)
     profile = load_profile(profile_path)
@@ -173,6 +173,9 @@ def generate_narratives(
             result,checks=approved_narrative(state.terminology,section=ch_id,segments=[segment],generated=bool(generated),
                 causal_evidence=False,rule_version=state.version,period=business_scope.month)
             narratives[ch_id]=result[0].text
+            if business_usage is not None and generated and result[0].text != rendered:
+                business_usage.append({"version": state.version, "kind": "terminology",
+                                       "period": business_scope.month, "location": ch_id, "metric": "", "output": "narrative"})
             if business_review is not None:
                 business_review.extend(checks)
             if checks:
