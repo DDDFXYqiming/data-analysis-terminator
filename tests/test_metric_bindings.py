@@ -79,6 +79,27 @@ def test_only_active_dependencies_identify_a_verified_calculation(tmp_path, monk
     assert store.key() is None
 
 
+def test_business_sample_binding_is_part_of_the_calculation_scope(tmp_path, monkeypatch):
+    from terminator.analysis import result_store
+
+    monkeypatch.setattr(result_store, "revision", lambda *_: ["dataset", "v1", 1])
+    monkeypatch.setattr(result_store, "rule_revision", lambda *_: "confirmed")
+    block = {"type": "table", "metric": "n", "business_sample_id": "first"}
+    cfg = {
+        "data": {"engine": "duckdb", "dataset_id": dataset.new_id()},
+        "report": {"chapters": [{"id": "a", "sections": [{"id": "s", "metrics": ["n"]}]}]},
+        "metrics": {"metrics": [{"id": "n", "module": "aggregate"}]},
+        "render": {"content_templates": {"sections": {"s": {"blocks": [block]}}}},
+    }
+    store = ResultStore(tmp_path / "profiles" / "sample", cfg, metric_requirements_from_profile(cfg), Settings())
+    key = store.key()
+    assert key and key.canvas
+    block["title"] = "新标题"
+    assert store.key() == key
+    block["business_sample_id"] = "second"
+    assert store.key().canvas != key.canvas
+
+
 def test_reorder_uses_memory_disk_and_formal_results_in_current_order(tmp_path, monkeypatch):
     api = import_module("terminator.api.app")
     target = tmp_path / "profiles" / "fact_order"

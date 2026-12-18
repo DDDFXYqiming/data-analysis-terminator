@@ -134,12 +134,12 @@ ES 的 `sample_records` 未指定排序时按 `_doc` 取样，样本不保证最
 
 模块库默认不假定复杂参数能省略。时间嵌套聚合可显式选用字段池里的分类字段和每期数量，关闭细分时省略 `sub_agg`，原有配置不变。旧 ES 模块可在 `PARAM_SCHEMA` 用 `formOmit` 说明省略的后果；`formOmitChangesShape` 还会在卡片和表单上提示变化。省略项不会从表单写入方案，仍由原执行器处理。对需要复杂输入的枚举选项，可用 `formOptions` 限制表单范围，例如条件过滤计数只开放缺失或有值，原有精确匹配和范围配置不受影响。
 
-[`load_metric_requirements()`](../src/terminator/config/profile.py)合并五处声明，按指标 ID 去重。
+[`load_metric_requirements()`](../src/terminator/config/profile.py)按首次引用顺序合并下列声明。各类引用仍保留原来的位置和写法，无须迁移旧方案。
 
 | 文件 | 触发计算的字段 |
 |---|---|
 | `report.yaml` | `chapters[].sections[].metrics` 和顶层 `metrics` |
-| `render.yaml` | `content_templates.chapter_summaries.<章 ID>[].metric` 和 `ledgers.<组名>.metric` |
+| `render.yaml` | `content_templates.chapter_summaries.<章 ID>[].metric`、`content_templates.chapter_overviews.<章 ID>` 中已定义的 `{指标.字段}`、小节表格（含并排子表）的 `province_column.metric`、`ledgers.<组名>.metric` |
 | `narrative.yaml` | 顶层 `metrics` |
 
 - `blocks[].metric` 供渲染时取数。新增块时把指标写入小节的 `metrics`。删掉正文表格后，台账引用的指标仍会计算。
