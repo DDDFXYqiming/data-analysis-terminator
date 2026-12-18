@@ -1342,7 +1342,7 @@ def create_app() -> FastAPI:
 
     @app.post("/api/profiles/{name}/import/headers")
     def read_import_headers(name: str, file: UploadFile = File(...)) -> dict[str, Any]:
-        """预检 Excel / CSV（100 MiB）或按列名合并的 ZIP（256 MiB），返回映射、缺列及跳过清单。"""
+        """预检 Excel / CSV（100 MiB）或按列名合并的 ZIP（512 MiB），返回映射、缺列及跳过清单。"""
         target = PROFILES_DIR / name
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {name}")

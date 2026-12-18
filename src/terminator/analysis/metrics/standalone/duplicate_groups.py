@@ -18,6 +18,20 @@ def _clean(text: str) -> str:
     return " ".join(_UUID.sub("", str(text or "")).split())
 
 
+def _can_reach_threshold(counts, head_counts, length, total, threshold):
+    if len(counts) > len(head_counts):
+        counts, head_counts = head_counts, counts
+        length = total - length
+    possible = length
+    for ch, n in counts.items():
+        available = head_counts.get(ch, 0)
+        if n > available:
+            possible -= n - available
+            if 2.0 * possible / total < threshold:
+                return False
+    return True
+
+
 def _cluster_candidates(items, threshold: float):
     """Keep the original greedy first-match order and exact SequenceMatcher decisions."""
     from difflib import SequenceMatcher
@@ -44,9 +58,7 @@ def _cluster_candidates(items, threshold: float):
                 head_counts = Counter(head)
                 if index < 64:
                     group[1] = head_counts
-            small, large = (counts, head_counts) if len(counts) <= len(head_counts) else (head_counts, counts)
-            shared = sum(min(n, large.get(ch, 0)) for ch, n in small.items())
-            if 2.0 * shared / total < threshold:
+            if not _can_reach_threshold(counts, head_counts, length, total, threshold):
                 continue
             if matcher is None:
                 matcher = SequenceMatcher(None, "", head)
@@ -223,6 +235,7 @@ class Module:
                         bucket["dates"].add(day)
 
         def finish():
+            pending.clear()
             state = {
                 "details": details,
                 "semantic": semantic,
