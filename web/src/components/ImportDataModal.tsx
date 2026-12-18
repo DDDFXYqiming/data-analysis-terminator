@@ -31,6 +31,7 @@ export default function ImportDataModal({
 }) {
   const [file, setFile] = useState<File | null>(null);
   const [recreate, setRecreate] = useState(false);
+  const [appendByContent, setAppendByContent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [backingUp, setBackingUp] = useState(false);
   const [backupHint, setBackupHint] = useState("");
@@ -47,10 +48,11 @@ export default function ImportDataModal({
   const [saving, setSaving] = useState(false);
   const [esCheck, setEsCheck] = useState<ConnectionTestResult | null>(null);
   const [dataset, setDataset] = useState<DatasetState>();
-  const [targetInfo, setTargetInfo] = useState<{ title: string; index: string }>({ title: "", index: "" });
+  const [targetInfo, setTargetInfo] = useState<{ title: string; index: string; keys: string[] }>({ title: "", index: "", keys: [] });
   useEffect(() => {
     let alive = true;
-    setTargetInfo({ title: "", index: "" });
+    setTargetInfo({ title: "", index: "", keys: [] });
+    setAppendByContent(false);
     setDataset(undefined);
     setEsCheck(null);
     fetchProfile(profile).then((detail) => {
@@ -61,7 +63,9 @@ export default function ImportDataModal({
       };
       const title = typeof parts.report?.title === "string" ? parts.report.title.trim() : "";
       const index = typeof parts.data?.es_index === "string" ? parts.data.es_index.trim() : "";
-      setTargetInfo({ title, index });
+      const keys = Array.isArray(parts.data?.identity_fields)
+        ? parts.data.identity_fields.filter((k): k is string => typeof k === "string" && !!k) : [];
+      setTargetInfo({ title, index, keys });
       setDataset(detail.dataset);
       if (detail.dataset || parts.data?.engine === "duckdb") return;
       void testConnection("es", {})
@@ -205,7 +209,9 @@ export default function ImportDataModal({
     if (claimed.has(target)) duplicates.add(target);
     claimed.add(target);
   }
-  const missing = mapping?.required.filter((field) => !claimed.has(field)) ?? [];
+  const keys = !local && !recreate ? targetInfo.keys : [];
+  const missing = [...new Set([...(mapping?.required ?? []), ...keys])].filter(field => !claimed.has(field));
+  const mergeModeSelected = !!local || recreate || keys.length > 0 || appendByContent;
   const { needsConfirm, autoMatched } = splitMappingRows(mapping?.rows, overrides);
   const problems = (preview?.check?.problems ?? []).filter((item) => item.kind !== "missing_required");
   const archiveComplete = Boolean(result && preview?.archive);
@@ -214,7 +220,7 @@ export default function ImportDataModal({
     ? preview.reusableRows ?? 0 : 0;
   const canImport = local?.writable !== false && file && preview && !result && !reading && !saving && !busy && !backingUp &&
     !(archiveToken && error) &&
-    !missing.length && !duplicates.size && !problems.some((item) => item.severity === "blocking");
+    mergeModeSelected && !missing.length && !duplicates.size && !problems.some((item) => item.severity === "blocking");
 
   const submit = async () => {
     if (submitting.current || backupRequest.current || !canImport || !file) return;
@@ -227,6 +233,7 @@ export default function ImportDataModal({
       const done = await confirmAction({
         kind: "import", profile, revision: preview.revision, filename: preview.filename,
         sha256: preview.sha256, recreate, mapping: overrides, archiveToken,
+        ...(appendByContent && !recreate && !local ? { appendByContent: true } : {}),
       }, () => version === headerRequest.current, archiveToken ? undefined : file);
       if (!done) return;
       const stats = { ...done, ok: true, filename: preview.filename } as DataImported;
@@ -239,6 +246,8 @@ export default function ImportDataModal({
         message.warning("导入完成，但一条记录都没读到 —— 检查表头是否与所选字段一致");
       } else if (stats.failed > 0) {
         message.warning(`导入完成，${stats.failed} 条失败`);
+      } else if (stats.added !== undefined) {
+        message.success(`新增 ${stats.added} 条、更新 ${stats.updated ?? 0} 条、跳过 ${stats.skipped ?? 0} 条`);
       } else {
         message.success(`已导入 ${stats.success} 条`);
       }
@@ -290,7 +299,8 @@ export default function ImportDataModal({
     >
       <p className="inspect-note">
         {!local && !targetInfo.title ? "正在核对数据源…" : local ? "先核对列名和行数。导入成功后才会启用新版本，失败不会替换原数据。"
-          : "先核对表头映射。默认保留其他数据，相同记录会更新。导入后请核对成功、失败行数和转换提示。"}
+          : targetInfo.keys.length ? "先核对表头映射。合并更新只更新标识相同记录的所选列，其他记录保留。"
+            : "此方案没有记录标识，不能按工单号合并。请配置方案的 identity_fields，或明确选择按整行追加。"}
       </p>
       {local && !result && <details className="dataset-details">
         <summary>本地数据集 · {local.datasetId.slice(-8)} · 版本记录</summary>
@@ -373,22 +383,32 @@ export default function ImportDataModal({
 
       {!archiveComplete && !result && (local || targetInfo.title) && <div className="import-method" role="radiogroup" aria-label="导入方式">
         <div className="import-method-title">导入方式</div>
-        <div className={`import-method-option${!recreate ? " is-selected" : ""}`}>
-          <label className="import-method-label">
-            <input
-              type="radio"
-              name="import-method"
-              checked={!recreate}
-              disabled={busy || backingUp}
-              aria-describedby={`import-method-merge-${profile}`}
-              onChange={() => setRecreate(false)}
-            />
-            <span>{local ? "追加新明细（默认）" : "合并更新（默认）"}</span>
-          </label>
-          <p className="import-method-desc" id={`import-method-merge-${profile}`}>
-            {local ? "保留上期明细。重复批次或重复行标识会被拒绝。" : "保留索引里已有的其他记录，相同记录会更新。日常补数据选这个。"}
-          </p>
-        </div>
+        {(local || targetInfo.keys.length > 0) ? (
+          <div className={`import-method-option${!recreate ? " is-selected" : ""}`}>
+            <label className="import-method-label">
+              <input type="radio" name="import-method" checked={!recreate} disabled={busy || backingUp}
+                aria-describedby={`import-method-merge-${profile}`}
+                onChange={() => { setRecreate(false); setAppendByContent(false); }} />
+              <span>{local ? "追加新明细（默认）" : "合并更新（默认）"}</span>
+            </label>
+            <p className="import-method-desc" id={`import-method-merge-${profile}`}>
+              {local ? "保留上期明细。重复批次或重复行标识会被拒绝。"
+                : `记录标识：${targetInfo.keys.join(" + ")}。唯一匹配时更新所选列，未匹配新增，保留其他记录。`}
+            </p>
+          </div>
+        ) : (
+          <div className={`import-method-option${!recreate && appendByContent ? " is-selected" : ""}`}>
+            <label className="import-method-label">
+              <input type="radio" name="import-method" checked={!recreate && appendByContent} disabled={busy || backingUp}
+                aria-describedby={`import-method-merge-${profile}`}
+                onChange={() => { setRecreate(false); setAppendByContent(true); }} />
+              <span>按整行追加（不按工单号更新）</span>
+            </label>
+            <p className="import-method-desc" id={`import-method-merge-${profile}`}>
+              保留其他记录。整行内容不同，即使工单号相同也可能新增；如需按工单合并，请先配置记录标识。
+            </p>
+          </div>
+        )}
         <div className={`import-method-option import-recreate${recreate ? " is-selected" : ""}`}>
           <label className="import-method-label">
             <input
@@ -397,7 +417,7 @@ export default function ImportDataModal({
               checked={recreate}
               disabled={busy}
               aria-describedby={`import-method-replace-${profile}`}
-              onChange={() => setRecreate(true)}
+              onChange={() => { setRecreate(true); setAppendByContent(false); }}
             />
             <span>{local ? "用完整文件替换" : "重建索引，整份替换现有数据"}</span>
           </label>
@@ -611,7 +631,9 @@ export default function ImportDataModal({
               : <>索引 <code>{result.index || "（未返回）"}</code></>}
           </div>
           {!archiveComplete && <div>
-            读到 <strong>{result.total}</strong> 条，成功 <strong>{result.success}</strong> 条
+            读到 <strong>{result.total}</strong> 条，{result.added !== undefined
+              ? <>新增 <strong>{result.added}</strong> 条、更新 <strong>{result.updated ?? 0}</strong> 条、跳过 <strong>{result.skipped ?? 0}</strong> 条</>
+              : <>成功 <strong>{result.success}</strong> 条</>}
             {result.failed > 0 && <> ，失败 <strong>{result.failed}</strong> 条</>}
           </div>}
           {result.recreated && !result.dataset && <div className="import-note">索引已按勾选重建</div>}

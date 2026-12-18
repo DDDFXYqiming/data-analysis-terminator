@@ -3480,6 +3480,12 @@ export interface components {
             failed: number;
             /** Recreated */
             recreated: boolean;
+            /** Added */
+            added?: number;
+            /** Updated */
+            updated?: number;
+            /** Skipped */
+            skipped?: number;
             /** Conversionissues */
             conversionIssues?: {
                 [key: string]: unknown;
@@ -3800,6 +3806,8 @@ export interface components {
             mapping: {
                 [key: string]: string;
             };
+            /** @default false */
+            appendByContent?: boolean;
             /** Archivetoken */
             archiveToken?: string | null;
         };
@@ -7336,6 +7344,7 @@ export interface operations {
         parameters: {
             query?: {
                 recreate?: boolean;
+                append_by_content?: boolean;
             };
             header?: never;
             path: {

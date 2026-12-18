@@ -295,7 +295,11 @@ def test_confirm_requires_the_same_archive_and_profile(api, change):
 
 def test_direct_import_api_keeps_summary_and_uses_same_alignment(api):
     client, writes, _ = api
-    response = client.post("/api/profiles/zip_test/import", files={"file": ("batch.zip", mixed())})
+    files = {"file": ("batch.zip", mixed())}
+    denied = client.post("/api/profiles/zip_test/import", files=files)
+    assert denied.status_code == 400 and "未配置记录标识" in denied.json()["detail"]
+    assert not writes
+    response = client.post("/api/profiles/zip_test/import", params={"append_by_content": True}, files=files)
     assert response.status_code == 200, response.text
     assert response.json()["archive"]["rows"] == 3
     assert writes[0][0][2] == {"id": "003", "city": "南市", "amount": None}
@@ -432,7 +436,7 @@ def test_parallel_bulk_counts_all_failures_and_preserves_duplicate_ids(monkeypat
     assert actions[1] == actions[0] + "#dup1"
 
 
-def test_large_archive_with_identity_keeps_sequential_updates(monkeypatch, tmp_path):
+def test_conflicting_archive_rows_never_start_es_writes(monkeypatch, tmp_path):
     from types import SimpleNamespace
 
     total = 50000
@@ -442,18 +446,14 @@ def test_large_archive_with_identity_keeps_sequential_updates(monkeypatch, tmp_p
     )
     monkeypatch.setattr(importer, "get_data_adapter", lambda *a, **kw: adapter)
     monkeypatch.setattr("terminator.data.es_client.ensure_index", lambda *a, **kw: None)
-    storage = {}
-
-    def write(es, records, **options):
-        for action in records:
-            storage[action["_id"]] = action["_source"]
-        return total, []
-
-    monkeypatch.setattr(importer, "bulk", write)
-    client = SimpleNamespace(indices=SimpleNamespace(refresh=lambda **kw: None))
-    result = importer.import_excel_to_es(client, "test", tmp_path, profile={"_archive_batch": True, "identity_fields": ["id"]})
-    assert result["updated"] == total - 1
-    assert list(storage.values()) == [{"id": "1", "n": total - 1}]
+    def unexpected(**kwargs):
+        raise AssertionError("a conflicting source must stop before touching the index")
+    client = SimpleNamespace(indices=SimpleNamespace(
+        get_mapping=lambda **kw: {"test":{"mappings":{"properties":{"id":{"type":"keyword"}}}}},
+        refresh=unexpected,
+    ))
+    with pytest.raises(ValueError, match="本批同一记录标识出现不同内容"):
+        importer.import_excel_to_es(client, "test", tmp_path, profile={"_archive_batch": True, "identity_fields": ["id"]})
 
 
 def test_business_zip_limits_are_layered(tmp_path):

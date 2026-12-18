@@ -20,6 +20,7 @@ from terminator.api.import_archive import ArchiveStore
 from terminator.api.formal_profile_changes import field_change, title_change
 from terminator.config.profile import read_profile
 from terminator.data import dataset
+from terminator.data.es_import_merge import declared_fields
 from terminator.data.source import local
 from terminator.config.settings import get_settings
 
@@ -46,6 +47,7 @@ class ImportRows(RequestBase):
     sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     recreate: bool
     mapping: dict[str, str]
+    appendByContent: bool = False
     archiveToken: str | None = Field(default=None, pattern=r"^[a-f0-9]{48}$")
 
     @property
@@ -97,6 +99,8 @@ def _spec_digest(spec: Spec) -> str:
     body = spec.model_dump()
     if isinstance(spec, SaveBody) and spec.savedLayout is None:
         body.pop("savedLayout")
+    if isinstance(spec, ImportRows) and not spec.appendByContent:
+        body.pop("appendByContent")
     return digest(body)
 
 
@@ -146,6 +150,19 @@ def target_for(root: Path, name: str) -> Path:
     return target
 
 
+def import_identity(data: dict, recreate: bool, append_by_content: bool) -> list[str]:
+    if local(data) or recreate:
+        if append_by_content:
+            raise ValueError("按整行追加只用于未设置记录标识的 Elasticsearch 方案")
+        return []
+    identity = declared_fields(data)
+    if identity and append_by_content:
+        raise ValueError("此方案已设置记录标识，请使用合并更新")
+    if not identity and not append_by_content:
+        raise ValueError("此方案未配置记录标识（identity_fields）。请先设置记录标识，或明确选择按整行追加；必填字段不会自动成为标识")
+    return identity
+
+
 def impact_of(spec: Spec, target: Path) -> list[str]:
     cfg = read_profile(str(target))
     data = cfg.get("data") or {}
@@ -177,6 +194,12 @@ def impact_of(spec: Spec, target: Path) -> list[str]:
         if local(data):
             lines[-1] = ("替换全部明细，原版本保留。" if spec.recreate
                          else "按明细行追加，保留原版本。重复批次或重复行标识会被拒绝。")
+        elif not spec.recreate:
+            keys = import_identity(data, False, spec.appendByContent)
+            lines[-1:] = ([
+                "记录标识　" + " + ".join(keys),
+                "按上述标识查找现有工单：唯一匹配时更新所选列，未匹配新增。发现重复无法唯一对应时拒绝，不自动清理。",
+            ] if keys else ["未设置记录标识。本次明确选择按整行追加；改过内容的同一工单可能另增一条，不按工单号覆盖。"])
     if isinstance(spec, SaveLedgers):
         old = set(render.get("ledgers") or {})
         lines.append(f"台账　由 {len(old)} 份更新为 {len(spec.ledgers)} 份")

@@ -2344,7 +2344,7 @@
     "/api/profiles/{name}/import": {
       "post": {
         "summary": "Import Profile Data",
-        "description": "按当前方案导入 Excel、CSV 或 ZIP。本地默认追加，替换也保留以前的版本。",
+        "description": "按当前方案导入。无标识的 ES 追加需明确启用 append_by_content；本地保留原版本。",
         "operationId": "import_profile_data_api_profiles__name__import_post",
         "parameters": [
           {
@@ -2364,6 +2364,16 @@
               "type": "boolean",
               "default": false,
               "title": "Recreate"
+            }
+          },
+          {
+            "name": "append_by_content",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Append By Content"
             }
           }
         ],
@@ -7970,6 +7980,18 @@
             "type": "boolean",
             "title": "Recreated"
           },
+          "added": {
+            "type": "integer",
+            "title": "Added"
+          },
+          "updated": {
+            "type": "integer",
+            "title": "Updated"
+          },
+          "skipped": {
+            "type": "integer",
+            "title": "Skipped"
+          },
           "conversionIssues": {
             "anyOf": [
               {
@@ -9299,6 +9321,11 @@
             },
             "type": "object",
             "title": "Mapping"
+          },
+          "appendByContent": {
+            "type": "boolean",
+            "title": "Appendbycontent",
+            "default": false
           },
           "archiveToken": {
             "anyOf": [

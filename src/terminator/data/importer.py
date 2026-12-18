@@ -18,6 +18,7 @@ from terminator.data.adapters import get_data_adapter
 from terminator.data.derived_fields import DerivedFields
 from terminator.data.excel_loader import ConversionReport
 from terminator.data.import_history import ImportHistory
+from terminator.data.es_import_merge import declared_fields, merge
 from terminator.logger import get_logger
 
 logger = get_logger()
@@ -83,14 +84,15 @@ def import_excel_to_es(
     config = profile or {}
     derived = DerivedFields(config)
     fields = {**derived.types, **(config.get("field_types") or {})}
-    identity = config.get("identity_fields", [])
+    identity = (config.get("identity_fields", []) if recreate_index else declared_fields(config))
     if not isinstance(identity, list) or any(not isinstance(k, str) or not k.strip() for k in identity):
         raise ValueError("identity_fields 必须是字段名列表")
     if config.get("portable"):
         fields = {k: "number" if v == "float" else v for k, v in fields.items()}
     mapping = build_es_mapping(fields, config.get("keyword_subfields"))
-    batch = {"updated": 0} if config.get("_archive_batch") and identity else None
+    batch = {"updated": 0} if config.get("_archive_batch") and identity and recreate_index else None
     options = {"batch": batch} if batch is not None else {}
+    counts = {}
 
     with _import_slot(index):
         report = ConversionReport()
@@ -108,12 +110,17 @@ def import_excel_to_es(
             success, failed = _rebuild(es, index, mapping, records, chunk_size, identity, **options)
         else:
             ensure_index(es, index, mapping=mapping)
-            if config.get("_archive_batch"):
-                history = config.get("_import_history")
-                if isinstance(history, ImportHistory) and history.begin(es, index):
-                    options["history"] = history
-            success, failed = _bulk_import_chunk(es, index, records, chunk_size, identity, **options)
-            es.indices.refresh(index=index)
+            if identity:
+                counts = merge(es,index,records,identity,total,lambda:not report.has_issues,
+                               chunk_size=chunk_size)
+                success, failed = counts["added"] + counts["updated"], 0
+            else:
+                if config.get("_archive_batch"):
+                    history = config.get("_import_history")
+                    if isinstance(history, ImportHistory) and history.begin(es, index):
+                        options["history"] = history
+                success, failed = _bulk_import_chunk(es, index, records, chunk_size, identity, **options)
+                es.indices.refresh(index=index)
 
     issues = report.summary() if report.has_issues else None
     if issues:
@@ -125,6 +132,7 @@ def import_excel_to_es(
         "index": index,
         "conversionIssues": issues,
         **(batch if batch and not failed else {}),
+        **counts,
     }
 
 
