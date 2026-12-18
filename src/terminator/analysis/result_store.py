@@ -159,7 +159,7 @@ class ResultStore:
             return 0
 
     def save(self, key, results):
-        if key and key.canvas and results and set(self.required.ids).issubset(results):
+        if key and results and set(self.required.ids).issubset(results):
             self._write(key, results, formal=False)
 
     def save_checkpoint(self, key, results):
@@ -186,7 +186,9 @@ class ResultStore:
                 if formal and self.load(key) is not None:
                     return
                 checksum = hashlib.sha256(content).hexdigest().encode()
-                first_line = key.legacy if formal else f"{key.legacy} {key.canvas}"
+                # If implementation provenance is unavailable, keep the old
+                # same-release-only receipt. Never mint cross-release proof.
+                first_line = key.legacy if formal or not key.canvas else f"{key.legacy} {key.canvas}"
                 atomic_write(self.path, first_line.encode(), b"\n", checksum, b"\n", content)
             if formal:
                 get_logger().info("Checkpointed %d completed deterministic report metrics", len(results[1]))

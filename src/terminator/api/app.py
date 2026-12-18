@@ -2326,7 +2326,7 @@ def create_app() -> FastAPI:
             # Open/save may restore results, but must not start analysis or trust
             # a process-only fingerprint when the current source is unverifiable.
             reuse_key = store.key() if reuse and store.path.is_file() else None
-            cached, fallback = cached_result(reuse_key) if reuse_key and reuse_key.canvas else (None, False)
+            cached, fallback = cached_result(reuse_key) if reuse_key else (None, False)
             preview_reused = cached is not None and not fallback
             if worker and not preview_reused:
                 worker.prepare(cfg, store.required.ids)

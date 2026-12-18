@@ -204,7 +204,8 @@ def test_verified_canvas_survives_ui_release_without_minting_proof_for_legacy_or
     assert store.load(store.key()) is None
 
 
-def test_unverified_custom_module_does_not_write_compatible_canvas_receipt(tmp_path, monkeypatch):
+def test_unverified_custom_module_keeps_only_same_release_canvas_receipt(tmp_path, monkeypatch):
+    from terminator.analysis import result_store
     from terminator.analysis.metrics import _registry
 
     target = tmp_path / "profiles" / "report"
@@ -221,5 +222,9 @@ def test_unverified_custom_module_does_not_write_compatible_canvas_receipt(tmp_p
     store = ResultStore(target, cfg, SimpleNamespace(ids=("one",)), Settings())
     key = store.key()
     assert key and key.legacy and key.canvas is None
-    store.save(key, {"one": {"total": 13}})
-    assert not store.path.exists()
+    results = {"one": {"total": 13}}
+    store.save(key, results)
+    assert store.path.read_bytes().split(b"\n", 1)[0] == key.legacy.encode()
+    assert store.load(store.key()) == results
+    monkeypatch.setattr(result_store, "__version__", "next-ui-only")
+    assert store.load(store.key()) is None

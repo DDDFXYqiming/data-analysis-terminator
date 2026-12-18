@@ -92,5 +92,17 @@ def test_opening_preview_restores_only_a_verified_complete_canvas(tmp_path, monk
         assert invalid.status_code == 400 and "虚构门店" not in invalid.text
         cfg_file.write_bytes(previous)
         assert opening() == (True, results["orders"])
+
+        # Legitimate source-less builds still get a complete same-release
+        # canvas once they fetch it; their new receipt contains no v2 proof.
+        monkeypatch.setattr(result_store, "receipt_scope", lambda *args: None)
+        preview_cache.clear(target)
+        assert opening() == (False, None)  # Cannot verify the old v2 producer.
+        weak_scope = store.key()
+        assert weak_scope and weak_scope.canvas is None
+        store.save(weak_scope, results)
+        assert opening() == (True, results["orders"])
+        monkeypatch.setattr(result_store, "__version__", "next-ui-only")
+        assert opening() == (False, None)
     finally:
         preview_cache.clear(target)
