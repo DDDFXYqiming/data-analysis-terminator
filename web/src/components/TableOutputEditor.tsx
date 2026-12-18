@@ -1,20 +1,24 @@
-import { useEffect, useState } from "react";
-import { Button, Checkbox, Input, InputNumber, Modal, Select, Space } from "antd";
+import { useEffect, useState, type ComponentType, type ReactNode } from "react";
+import { Button, Checkbox, Input, InputNumber, Modal, Select } from "antd";
 import { fetchOpeningLedgers, type Ledger } from "../api";
 import { rowChildrenOf } from "../blockRows";
 import { isRow } from "../chartData";
 import type { Block } from "../types";
 
 export type TableOutputContext = { profile: string; ledgers?: Ledger[]; blocks: Block[] };
-type Props = {
-  context: TableOutputContext;
+export type TablePropertyField = ComponentType<{ label: string; children: ReactNode }>;
+type Common = {
   block: Block;
-  columns: {key: string; label?: unknown}[];
-  provinceMetrics: {id: string; title?: string}[];
+  Field: TablePropertyField;
   update: (patch: Record<string, unknown>) => void;
 };
+type DisplayProps = Common & {
+  columns: {key: string; label?: unknown}[];
+  provinceMetrics: {id: string; title?: string}[];
+};
+type LedgerProps = Common & { context: TableOutputContext };
 
-export function TableOutputEditor({ context: { profile, ledgers, blocks }, block, columns, provinceMetrics, update }: Props) {
+export function TableOutputEditor({ context: { profile, ledgers, blocks }, block, update, Field }: LedgerProps) {
   const cfg = block.config;
   const [saved, setSaved] = useState<Ledger[]>();
   const [failed, setFailed] = useState(false);
@@ -40,6 +44,36 @@ export function TableOutputEditor({ context: { profile, ledgers, blocks }, block
   const error = !proposed ? "请输入工作表名" : /[\\/?*:[\]]|^'|'$/.test(proposed) || proposed.length > 31
     ? "请使用有效的 Excel 工作表名（最多 31 字符）" : exists(proposed) ? "已存在，请从下拉列表选择" : "";
   const route = (sheet: string) => update({ledger_only: true, ledger_sheet: sheet, ledger_append: true});
+  return <>
+    <Field label="输出位置"><Checkbox disabled={!cfg.ledger_only && (!block.metric || !(ledgers || saved))} checked={!!cfg.ledger_only}
+      onChange={e => {
+        if (!e.target.checked) return update({ledger_only:false});
+        if (own) return route(own);
+        const stem = String(cfg.title || block.metric || "明细").replace(/[\\/?*:[\]']/g, "").trim().slice(0,26) || "明细";
+        let sheet = stem;
+        for (let i=2; exists(sheet); i++) sheet = stem + i;
+        route(sheet);
+      }}>只在 Excel 台账中展示</Checkbox></Field>
+    {!!cfg.ledger_only && <>
+      <Field label="工作表"><div className="ins-table-actions">
+        <Select size="small" aria-label="目标工作表" placeholder="选择工作表" value={own || undefined}
+          style={{flex:1,minWidth:0}} options={[...names].map(value=>({value,label:value}))} onChange={route}/>
+        <Button size="small" onClick={()=>setName("")}>新建工作表</Button>
+      </div></Field>
+      <p className="ins-hint ins-table-hint">按表格展示条数写入。需要完整明细请选择“不限”。已有工作表在底部追加，不覆盖原内容。</p>
+      <Modal title="新建工作表" open={name !== undefined} onCancel={()=>setName(undefined)}
+        okText="创建" okButtonProps={{disabled:!!error}} onOk={()=>{if (!error) {route(proposed);setName(undefined);}}}>
+        <Input aria-label="新工作表名" value={name} onChange={e=>setName(e.target.value)}/>
+        {error && <div className="muted">{error}</div>}
+      </Modal>
+    </>}
+    <p className="ins-hint ins-table-hint">勾选后不占正文篇幅。本文有 {routed.length} 张表只进台账。</p>
+    {failed && !ledgers && <p className="ins-hint ins-table-hint" role="alert">未能读取台账，请重新选择表格后重试。</p>}
+  </>;
+}
+
+export function TableDisplayEditor({ block, columns, provinceMetrics, update, Field }: DisplayProps) {
+  const cfg = block.config;
   const order = isRow(cfg.table_order) ? cfg.table_order : {};
   const grouped = isRow(cfg.table_view) && cfg.table_view.mode === "groups";
   const limit = Number(cfg.limit ?? (block.data?.pivotSeries ? 2000 : 200));
@@ -49,67 +83,56 @@ export function TableOutputEditor({ context: { profile, ledgers, blocks }, block
   const types = [...new Set([...columns.map(c => c.key), ...Object.keys((Array.isArray(block.data?.rows) ? block.data.rows[0] : undefined) ?? {})])];
   const provinceOptions = types.map(key => ({value:key,label:String(columns.find(c => c.key === key)?.label || key)}));
   const setProvince = (patch: Record<string, unknown>) => update({province_column:{...province,...patch}});
-  return <Space orientation="vertical" size={8} style={{width:"100%"}}>
-    <Space wrap>
-      展示条数
-      <InputNumber aria-label="表格展示条数" size="small" min={1} precision={0} disabled={unlimited}
-        value={unlimited ? null : limit} onChange={n => { if (n && n >= 1) update({limit:n}); }}/>
-      <Checkbox checked={unlimited} onChange={e => update({limit_unbounded:e.target.checked})}>不限</Checkbox>
-    </Space>
+  return <>
+    <Field label="展示条数">
+      <div className="ins-table-actions">
+        <InputNumber aria-label="表格展示条数" size="small" min={1} precision={0} disabled={unlimited}
+          value={unlimited ? null : limit} onChange={n => { if (n && n >= 1) update({limit:n}); }}/>
+        <Checkbox checked={unlimited} onChange={e => update({limit_unbounded:e.target.checked})}>不限</Checkbox>
+      </div>
+    </Field>
     {!grouped && <>
-      <Space.Compact style={{width:"100%"}}>
-        <Select size="small" aria-label="表格排序列" style={{flex:1,minWidth:0}} value={String(order.key || "")}
+      <Field label="排序列">
+        <Select size="small" aria-label="表格排序列" style={{width:"100%"}} value={String(order.key || "")}
           options={[{value:"", label:"默认顺序"}, ...columns.map(c => ({value:c.key, label:String(c.label || c.key)}))]}
           onChange={key => update({table_order:key ? {key, direction:order.direction || "desc"} : undefined})}/>
-        <Select size="small" aria-label="表格排序方向" style={{width:78}} value={String(order.direction || "desc")}
+      </Field>
+      <Field label="排序方向">
+        <Select size="small" aria-label="表格排序方向" style={{width:"100%"}} value={String(order.direction || "desc")}
           disabled={!order.key} options={[{label:"降序",value:"desc"},{label:"升序",value:"asc"}]}
           onChange={direction => update({table_order:{...order,direction}})}/>
-      </Space.Compact>
-      <Checkbox checked={cfg.show_limit_note !== false} onChange={e => update({show_limit_note:e.target.checked})}>
-        截断时在表下说明条数和顺序
-      </Checkbox>
+      </Field>
+      <Field label="表下说明">
+        <Checkbox checked={cfg.show_limit_note !== false} onChange={e => update({show_limit_note:e.target.checked})}>
+          截断时在表下说明条数和顺序
+        </Checkbox>
+      </Field>
     </>}
-    {grouped && <div className="muted">仅限制明细行，组内排序和小计按表格展示设置。</div>}
+    {grouped && <p className="ins-hint ins-table-hint">仅限制明细行，组内排序和小计按表格展示设置。</p>}
     {!cfg.table_view && !block.data?.pivotSeries && (provinceMetrics.length > 0 || !!province.metric) && <>
-      <Select size="small" aria-label="主要省份来源" style={{width:"100%"}} placeholder="添加主要省份列"
-        allowClear options={provinceMetrics.map(m=>({value:m.id,label:m.title || m.id}))}
-        value={typeof province.metric === "string" ? province.metric : undefined}
-        onChange={metric => update({province_column: metric ? {metric, child: types.includes("level2") ? "level2"
-          : types.includes("group") ? "group" : "key", parent: types.includes("level1") ? "level1" : "", top:3} : undefined})}/>
+      <Field label="主要省份">
+        <Select size="small" aria-label="主要省份来源" style={{width:"100%"}} placeholder="添加主要省份列"
+          allowClear options={provinceMetrics.map(m=>({value:m.id,label:m.title || m.id}))}
+          value={typeof province.metric === "string" ? province.metric : undefined}
+          onChange={metric => update({province_column: metric ? {metric, child: types.includes("level2") ? "level2"
+            : types.includes("group") ? "group" : "key", parent: types.includes("level1") ? "level1" : "", top:3} : undefined})}/>
+      </Field>
       {!!province.metric && <>
-        <Select size="small" style={{width:"100%"}} aria-label="二级分类对应列" options={provinceOptions}
-          value={String(province.child || "")} onChange={child=>setProvince({child})}/>
-        <Select size="small" style={{width:"100%"}} aria-label="上级分类对应列" options={[{value:"",label:"不使用上级分类"},...provinceOptions]}
-          value={String(province.parent || "")} onChange={parent=>setProvince({parent})}/>
-        <Select size="small" aria-label="主要省份个数" options={[{value:3,label:"TOP3"},{value:5,label:"TOP5"}]}
-          value={province.top === 5 ? 5 : 3} onChange={top=>setProvince({top})}/>
-        <div className="muted">{String(side.metric !== province.metric ? "新设来源后保存并获取真实数据；已取数时可即时切换 TOP3/5。"
-          : side.status || "仅使用同范围同分类的实际结果，不另生成表。")}</div>
+        <Field label="二级分类">
+          <Select size="small" style={{width:"100%"}} aria-label="二级分类对应列" options={provinceOptions}
+            value={String(province.child || "")} onChange={child=>setProvince({child})}/>
+        </Field>
+        <Field label="上级分类">
+          <Select size="small" style={{width:"100%"}} aria-label="上级分类对应列" options={[{value:"",label:"不使用上级分类"},...provinceOptions]}
+            value={String(province.parent || "")} onChange={parent=>setProvince({parent})}/>
+        </Field>
+        <Field label="省份个数">
+          <Select size="small" style={{width:"100%"}} aria-label="主要省份个数" options={[{value:3,label:"TOP3"},{value:5,label:"TOP5"}]}
+            value={province.top === 5 ? 5 : 3} onChange={top=>setProvince({top})}/>
+        </Field>
+        <p className="ins-hint ins-table-hint">{String(side.metric !== province.metric ? "新设来源后保存并获取真实数据；已取数时可即时切换 TOP3/5。"
+          : side.status || "仅使用同范围同分类的实际结果，不另生成表。")}</p>
       </>}
     </>}
-    <Checkbox disabled={!cfg.ledger_only && (!block.metric || !(ledgers || saved))} checked={!!cfg.ledger_only}
-      onChange={e => {
-        if (!e.target.checked) return update({ledger_only:false});
-        if (own) return route(own);
-        const stem = String(cfg.title || block.metric || "明细").replace(/[\\/?*:[\]']/g, "").trim().slice(0,26) || "明细";
-        let sheet = stem;
-        for (let i=2; exists(sheet); i++) sheet = stem + i;
-        route(sheet);
-      }}>只在 Excel 台账中展示</Checkbox>
-    <div className="muted">勾选后不占正文篇幅。本文有 {routed.length} 张表只进台账。</div>
-    {failed && !ledgers && <div role="alert">未能读取台账，请重新选择表格后重试。</div>}
-    {!!cfg.ledger_only && <>
-      <Space.Compact style={{width:"100%"}}>
-        <Select size="small" aria-label="目标工作表" placeholder="选择工作表" value={own || undefined}
-          style={{flex:1,minWidth:0}} options={[...names].map(value=>({value,label:value}))} onChange={route}/>
-        <Button size="small" onClick={()=>setName("")}>新建工作表</Button>
-      </Space.Compact>
-      <div className="muted">按表格展示条数写入。需要完整明细请选择“不限”。已有工作表在底部追加，不覆盖原内容。</div>
-      <Modal title="新建工作表" open={name !== undefined} onCancel={()=>setName(undefined)}
-        okText="创建" okButtonProps={{disabled:!!error}} onOk={()=>{if (!error) {route(proposed);setName(undefined);}}}>
-        <Input aria-label="新工作表名" value={name} onChange={e=>setName(e.target.value)}/>
-        {error && <div className="muted">{error}</div>}
-      </Modal>
-    </>}
-  </Space>;
+  </>;
 }
