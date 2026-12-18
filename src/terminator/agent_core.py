@@ -109,7 +109,7 @@ class TerminatorAgent:
             store = ResultStore(profile["_dir"], profile, required, self.settings)
             if store.path.is_file():
                 key = store.key(snapshot=self.snapshot, aux_snapshot=self.aux_snapshot, pinned=self.aux_pinned)
-                context["_verified_preview"] = store.load(key)
+                context["_verified_preview"] = store.load_for_analysis(key)
         results = execute_metrics(
             context["es"],
             required.ids,

@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from terminator import __version__
+from terminator.business_rules import rule_revision
 from terminator.data.revisions import atomic_write, digest, revision, storage
 from terminator.data.source import local
 from terminator.logger import get_logger
@@ -55,8 +56,11 @@ class ResultStore:
                 auxiliary = aux.path.name if aux else None
                 if pinned and auxiliary != (aux_snapshot.path.name if aux_snapshot else None):
                     return None
+            rules = rule_revision(self.target)
+            if not isinstance(rules, str):
+                return None
             return digest([
-                __version__, str(self.target.resolve()), self.data, self.metrics, self.required.ids,
+                __version__, str(self.target.resolve()), self.data, self.metrics, self.required.ids, rules,
                 self.settings.model_dump(mode="json"), version, auxiliary,
                 list(_dependencies([self.data, self.metrics])),
             ])
@@ -84,6 +88,18 @@ class ResultStore:
         except (OSError, TypeError, ValueError, RecursionError):
             pass
         return None
+
+    def load_for_analysis(self, key):
+        results = self.load(key)
+        if results is None:
+            return None
+        # The persisted canvas has presentation-only rule projections. The
+        # formal run resolves them again for its current approved rule scope.
+        return {
+            metric: {name: value for name, value in result.items()
+                     if name not in ("businessRanking", "businessSubtables")}
+            for metric, result in results.items()
+        }
 
     def save(self, key, results):
         if not key or not results or not set(self.required.ids).issubset(results):

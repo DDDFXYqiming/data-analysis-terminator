@@ -39,3 +39,65 @@ def test_restart_edit_dependency_change_pin_and_corrupt_receipt(tmp_path):
     assert fresh().load(key) == results
     store.path.write_bytes(store.path.read_bytes()[:-1])
     assert not fresh().load(key)
+
+
+def test_committed_rule_changes_invalidate_canvas_cache_and_analysis_uses_base_only(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from tests.test_business_rules_384 import CONTRACT, profile
+
+    from terminator.agent_core import TerminatorAgent
+    from terminator.analysis import result_store
+    from terminator.api.business_rule_routes import business_rule_routes
+    from terminator.config.profile import load_metric_requirements, read_profile
+
+    target, _, _ = profile(tmp_path, "cached", declare=True)
+    api = FastAPI()
+    api.include_router(business_rule_routes(tmp_path / "profiles", tmp_path / "data"))
+    client = TestClient(api)
+
+    def do(mutation):
+        base = "/api/business-rules/cached"
+        proposal = client.post(base + "/preview", json={"contract": CONTRACT, "mutation": mutation})
+        assert proposal.is_success, proposal.text
+        result = client.post(base + "/confirm", json={"contract": CONTRACT, "token": proposal.json()["token"]})
+        assert result.is_success, result.text
+        return result.json()["version"]
+
+    def use_threshold(threshold):
+        return do({"action": "apply", "decision": {"scope": "profile", "threshold": threshold, "targets": ["cached"]}})
+
+    use_threshold(30)
+    agent = TerminatorAgent()
+    cfg = read_profile(str(target))
+    def store():
+        return ResultStore(target, cfg, load_metric_requirements(str(target)), agent.settings)
+    initial = store()
+    key = initial.key()
+    current = agent.analyze(profile_path=str(target), skip_llm=True).metric_results
+    assert current["shops"]["businessRanking"]["threshold"] == 30
+    current["shops"]["businessSubtables"] = {"canvas_only": True}
+    initial.save(key, current)
+    assert store().load(store().key()) == current
+    clean = store().load_for_analysis(store().key())
+    assert clean == {"shops": {k: val for k, val in current["shops"].items()
+                               if k not in ("businessRanking", "businessSubtables")}}
+    formal = agent.analyze(profile_path=str(target)).metric_results
+    assert formal["shops"]["items"] == current["shops"]["items"]
+    assert formal["shops"]["businessRanking"]["threshold"] == 30
+    assert "businessSubtables" not in formal["shops"]
+
+    version = use_threshold(14)
+    assert store().key() != key and store().load(store().key()) is None
+    changed = agent.analyze(profile_path=str(target), skip_llm=True).metric_results
+    assert changed["shops"]["businessRanking"]["threshold"] == 14
+    store().save(store().key(), changed)
+    assert store().load(store().key()) == changed
+    do({"action": "disable", "previous": version})
+    assert store().load(store().key()) is None
+    assert "businessRanking" not in agent.analyze(profile_path=str(target)).metric_results["shops"]
+
+    def unavailable(_):
+        raise OSError("cannot read rule metadata")
+    monkeypatch.setattr(result_store, "rule_revision", unavailable)
+    assert store().key() is None
