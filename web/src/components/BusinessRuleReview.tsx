@@ -122,8 +122,8 @@ export default function BusinessRuleReview({profile,close,changed,initial}:{prof
       {scope==="general"&&<Select mode="multiple" aria-label="通用规则的已获准方案" style={{minWidth:200}}
         value={targets} options={active.compatible_profiles.map(x=>({value:x,label:x}))} disabled={busy}
         onChange={x=>{setTargets(x);setAndClear();}}/>}
-      <p><Input aria-label="规则采用理由" placeholder="可选：写下采用理由，不粘贴原话或私密信息"
-        value={decisionReason} maxLength={300} disabled={busy} onChange={event=>{setDecisionReason(event.target.value);setAndClear();}}/></p>
+      <p><label>采用理由（本方案可读，不随规则共享）<Input aria-label="规则采用理由" placeholder="可选，不粘贴原话或私密信息"
+        value={decisionReason} maxLength={300} disabled={busy} onChange={event=>{setDecisionReason(event.target.value);setAndClear();}}/></label></p>
       <p><Button loading={busy} disabled={!status||scope==="general"&&!targets.length||scope==="once"&&!status.period}
         onClick={()=>dryRun({action:"apply",decision:{scope,threshold,targets:[profile,...(scope==="general"?targets:[])],...(purpose==="exception"?{orders_above:ordersAbove}:{})}})}>
         预览实际影响
@@ -140,6 +140,7 @@ export default function BusinessRuleReview({profile,close,changed,initial}:{prof
       </section>}
       {preview&&<section aria-label="规则预览">
         <Alert type="info" showIcon message="预览未发布。原始有效订单和旧成品不变，确认后才应用。"/>
+        {preview.sourceLinked===false&&<p role="status">未能核验对话来源，本次可人工审阅，但不关联原话。</p>}
         {Object.entries(preview.impact).map(([name,entry])=><div key={name}>
           <h3>{name===profile?"当前方案":name} · 数据 v{entry.dataset_version}</h3>
           {entry.overridden&&<p>已有更具体的规则，本期此范围的名次不变</p>}

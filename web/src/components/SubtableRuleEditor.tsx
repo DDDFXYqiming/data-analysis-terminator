@@ -82,8 +82,8 @@ export default function SubtableRuleEditor({profile,changed}:{profile:string;cha
       <p><Radio.Group aria-label="子表规则范围" value={scope} disabled={busy}
         options={[{value:"profile",label:"当前方案"},{value:"once",label:"仅本期",disabled:!view?.period}]}
         onChange={e=>{setScope(e.target.value);propose(undefined);}}/></p>
-      <p><Input aria-label="子表规则采用理由" value={reason} placeholder="可选：写下采用理由，不粘贴原话或私密信息"
-        maxLength={300} disabled={busy} onChange={e=>{setReason(e.target.value);propose(undefined);}}/></p>
+      <p><label>采用理由（本方案可读）<Input aria-label="子表规则采用理由" value={reason} placeholder="可选，不粘贴原话或私密信息"
+        maxLength={300} disabled={busy} onChange={e=>{setReason(e.target.value);propose(undefined);}}/></label></p>
       <Space wrap>
         <Button loading={busy} disabled={!view} onClick={()=>void check({action:"apply",decision:{scope,threshold:days,targets:[profile]}})}>预览子表范围变化</Button>
         {view?.active&&<Button disabled={busy} onClick={()=>void check({action:"disable",previous:view.active!.version})}>预览停用当前规则</Button>}

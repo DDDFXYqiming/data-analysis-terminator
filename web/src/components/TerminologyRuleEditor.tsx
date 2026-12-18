@@ -61,8 +61,8 @@ export default function TerminologyRuleEditor({profile,changed}:{profile:string;
       </Space>
       <p><Input.TextArea aria-label="要审阅的示例摘要" placeholder="可选：输入示例句对照，不会改已经保存的文字"
         value={sample} maxLength={700} disabled={busy} onChange={e=>{setSample(e.target.value);clear();}}/></p>
-      <p><Input aria-label="术语规则采用理由" value={reason} placeholder="可选：写下采用理由，不粘贴原话或私密信息"
-        maxLength={300} disabled={busy} onChange={e=>{setReason(e.target.value);clear();}}/></p>
+      <p><label>采用理由（本方案可读）<Input aria-label="术语规则采用理由" value={reason} placeholder="可选，不粘贴原话或私密信息"
+        maxLength={300} disabled={busy} onChange={e=>{setReason(e.target.value);clear();}}/></label></p>
       <Button loading={busy} disabled={!view||!previous.trim()||!preferred.trim()||previous===preferred||scope==="once"&&!view.period}
         onClick={()=>action(sig=>termPreview(profile,section,{action:"apply",reason:reason.trim(),decision:{scope,targets:[profile],
           terminology:{section,source:previous,preferred,avoid_unsupported_causality:true}}},sample,sig),setPreview)}>预览术语草案</Button>

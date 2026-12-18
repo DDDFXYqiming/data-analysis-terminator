@@ -131,7 +131,8 @@ def business_rule_routes(profiles: Path, directory: Path):
                                   "AND (? IS NULL OR version<?) ORDER BY version DESC", (name, before, before)):
                 state = store.decode(row)
                 if is_applicable(directory, name, state):
-                    found.append(public_decision(state, store.evidence(db, state.version), viewer=name))
+                    record = store.evidence(db, state.version) if state.profile == name else None
+                    found.append(public_decision(state, record, viewer=name))
                     if len(found) >= 51:
                         break
         return {"decisions": found[:50], "before": found[49]["version"] if len(found) > 50 else None}
@@ -147,7 +148,7 @@ def business_rule_routes(profiles: Path, directory: Path):
             state = store.decode(row)
             if not is_applicable(directory, name, state):
                 raise HTTPException(404, "当前方案没有此条规则决定")
-            record = store.evidence(db, version)
+            record = store.evidence(db, version) if state.profile == name else None
             previous = RuleStore.active([x for x in store.states(db, state.contract, name) if x.version < state.version],
                                         state.period)
         return state, record, previous
@@ -161,10 +162,12 @@ def business_rule_routes(profiles: Path, directory: Path):
 
     @router.get("/{name}/decisions/{version}/source")
     def decision_source(name: str, version: int, request: Request):
-        _state, record, _previous = decision_record(name, version)
+        state, record, _previous = decision_record(name, version)
         from fastapi.responses import JSONResponse
 
-        return JSONResponse(original_source((record or {}).get("source"), trusted_actor(request)),
+        response = {"status": "restricted"} if state.profile != name else original_source(
+            (record or {}).get("source"), trusted_actor(request))
+        return JSONResponse(response,
                             headers={"Cache-Control": "private, no-store"})
 
     @router.get("/{name}/targets")
@@ -222,7 +225,7 @@ def business_rule_routes(profiles: Path, directory: Path):
                     history=[safe(a) for a in states if a.profile==name])
 
     @router.post("/{name}/preview")
-    def preview(name: str, req: Preview):
+    def preview(name: str, req: Preview, request: Request):
         stamp,period,basis,snapshot,query,units=load_target(name,req)
         try:
             with closing(store.connect()) as db:
@@ -251,11 +254,12 @@ def business_rule_routes(profiles: Path, directory: Path):
                     view[target]["alerts"]=[c.model_dump() for c in store_exception_checks(
                         ExceptionCriterion(days_below=after.threshold,orders_above=after.orders_above),
                         req.contract,grouped,total,rule_version=after.version,month=current_period,location="门店排行")]
-            origin = bind_source(name, req.source.conversation, req.source.marker) \
+            origin = bind_source(name, req.source.conversation, req.source.marker, trusted_actor(request)) \
                      if req.source and req.mutation.action == "apply" and req.purpose == "ranking" else None
             token=store.preview(name,stamp,req.contract,req.purpose,period,fingerprint({k:v[0] for k,v in records.items()}),version,req.mutation,source=origin)
             log.info("business rule preview profile=%s period=%s version=%d targets=%d operation=%s",name,period,version,len(records),req.mutation.action)
-            return dict(token=token,period=period,rule_version=version,impact=view)
+            return dict(token=token,period=period,rule_version=version,impact=view,
+                        **({"sourceLinked": bool(origin)} if req.source else {}))
         except RuleConflict as exc:
             raise HTTPException(409,str(exc)) from exc
         except RuleError as exc:

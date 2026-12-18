@@ -3822,6 +3822,29 @@ export interface components {
             name: string;
             /** Files */
             files: components["schemas"]["HistoryFileModel"][];
+            /** Businessruleusage */
+            businessRuleUsage?: components["schemas"]["HistoryRuleUse"][] | null;
+        };
+        /** HistoryRuleUse */
+        HistoryRuleUse: {
+            /** Version */
+            version: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "ranking" | "sample" | "terminology";
+            /** Period */
+            period: string;
+            /** Location */
+            location: string;
+            /** Metric */
+            metric: string;
+            /**
+             * Output
+             * @enum {string}
+             */
+            output: "markdown" | "html" | "docx" | "ledger" | "narrative";
         };
         /**
          * HistoryImportCandidateModel

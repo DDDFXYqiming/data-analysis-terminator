@@ -44,25 +44,52 @@ def trusted_actor(request) -> dict | None:
         return None
     if not isinstance(identity, str) or not identity.strip() or len(identity) > 200:
         return None
-    return {"id": identity, "label": label[:120] if isinstance(label, str) and label.strip() else identity}
+    return {"id": identity, "label": label[:120] if isinstance(label, str) and label.strip() else "已认证（无显示名）"}
 
 
 def public_decision(row, evidence: dict | None, *, viewer: str) -> dict:
-    original = evidence or {}
+    shared = row.profile != viewer
+    original = (evidence or {}) if not shared else {}
     actor = original.get("actor")
+    reference = original.get("source")
+    source_state = ("shared" if shared else "not_recorded" if not isinstance(reference, dict)
+                    else "restricted" if reference.get("actor") else "unverified")
     return {
         "version": row.version, "purpose": row.purpose, "target": row.target.model_dump(),
         "threshold": row.threshold, "ordersAbove": row.orders_above,
         "terminology": row.terminology.model_dump() if row.terminology else None,
         "scope": row.scope, "period": row.period, "operation": row.operation,
-        "enabled": row.enabled, "restoredFrom": row.restored_from, "confirmedAt": row.created,
-        "scopeLabel": "本方案" if row.profile == viewer else "当前已获准方案",
+        "enabled": row.enabled, "restoredFrom": row.restored_from, "confirmedAt": None if shared else row.created,
+        "scopeLabel": "当前已获准方案" if shared else "本方案",
+        "shared": shared,
         "confirmationId": original.get("receipt"),
         "confirmedBy": actor.get("label") if isinstance(actor, dict) else None,
         "reason": original.get("reason") or "",
         "confirmPeriod": original.get("period") or "",
-        "sourceState": "restricted" if original.get("source") else "not_recorded",
+        "sourceState": source_state,
     }
+
+
+def manifest_usage(manifest) -> list[dict[str, Any]] | None:
+    if not isinstance(manifest, dict) or manifest.get("mock") is not False:
+        return None
+    entries = manifest.get("business_rule_usage")
+    if not isinstance(entries, list):
+        return None
+    return [{key: item[key] for key in ("version", "kind", "period", "location", "metric", "output")}
+            for item in entries if isinstance(item, dict)
+            and type(item.get("version")) is int and item["version"] > 0
+            and item.get("output") in {"markdown", "html", "docx", "ledger", "narrative"}
+            and item.get("kind") in {"ranking", "sample", "terminology"}
+            and all(isinstance(item.get(key), str) for key in ("period", "location", "metric"))]
+
+
+def recorded_usage_for(directory: Path) -> list[dict[str, Any]] | None:
+    from terminator.report_history import read_manifest
+
+    if (directory / "manifest.json").is_symlink():
+        return None
+    return manifest_usage(read_manifest(directory))
 
 
 def used_reports(outputs: Path, profile: str, version: int) -> list[dict[str, Any]]:
@@ -79,13 +106,10 @@ def used_reports(outputs: Path, profile: str, version: int) -> list[dict[str, An
         manifest = read_manifest(directory)
         if not manifest or manifest.get("profile") != profile or manifest.get("mock") is not False:
             continue
-        events = manifest.get("business_rule_usage")
         files = manifest.get("files")
-        if not isinstance(events, list) or not isinstance(files, dict):
+        if not isinstance(files, dict):
             continue
-        selected = [e for e in events if isinstance(e, dict) and e.get("version") == version
-                    and e.get("output") in {"markdown", "html", "docx", "ledger", "narrative"} and
-                    all(isinstance(e.get(k), str) for k in ("kind", "period", "location", "metric"))]
+        selected = [e for e in (manifest_usage(manifest) or []) if e["version"] == version]
         if not selected:
             continue
         applicable = {e["output"] for e in selected}
@@ -121,7 +145,7 @@ def _safe_original(row, profile):
             and isinstance(row.get("text"), str) and 0 < len(row["text"]) <= 180)
 
 
-def bind_source(profile: str, conversation: str, marker: str) -> dict | None:
+def bind_source(profile: str, conversation: str, marker: str, actor: dict | None) -> dict | None:
     """Correlate an actual server-recorded turn. The marker does not grant read access."""
     from terminator.chat_history import ChatHistoryError, read_history
 
@@ -138,6 +162,8 @@ def bind_source(profile: str, conversation: str, marker: str) -> dict | None:
     if len(seen) != 1 or not isinstance(seen[0].get("turn"), str):
         return None
     row = seen[0]
+    if row["_ruleSource"].get("actor") != (actor or {}).get("id"):
+        return None
     return {"conversation": conversation, "profile": profile, "turn": row["turn"],
             "digest": sha256(row["text"].encode()).hexdigest(), "actor": row["_ruleSource"].get("actor")}
 

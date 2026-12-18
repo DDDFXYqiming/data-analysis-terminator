@@ -5,7 +5,7 @@ import {decisionDetail, decisionsFor, ruleOriginal, scopes, type DecisionHistory
 const purpose = {ranking:"榜单门槛", sample:"子表样本", exception:"异常人工复核", terminology:"摘要术语"};
 const action = {apply:"采用", restore:"恢复", disable:"停用"};
 const output = {html:"HTML", docx:"Word", markdown:"Markdown", ledger:"Excel", narrative:"生成摘要"};
-const when = (at: number) => at ? new Date(at * 1000).toLocaleString() : "未记录";
+const when = (at: number | null) => at ? new Date(at * 1000).toLocaleString() : "未记录";
 
 function condition(item: DecisionHistory) {
   if (item.terminology) return `「${item.terminology.source}」改为「${item.terminology.preferred}」`;
@@ -68,7 +68,7 @@ export default function BusinessRuleHistory({profile, revision}: {profile: strin
     {error && <Alert type="warning" showIcon message={error}/>}
     {expanded && !entries.length && <p>当前没有已读取的规则决定。</p>}
     {expanded && entries.map(item => <p key={item.version}>
-      v{item.version} · {purpose[item.purpose]} · {scopes[item.scope]} {item.period} · {action[item.operation]} · {when(item.confirmedAt)}{" "}
+      v{item.version} · {purpose[item.purpose]} · {scopes[item.scope]} {item.period} · {action[item.operation]}{!item.shared&&" · "+when(item.confirmedAt)}{" "}
       <Button size="small" type="link" onClick={() => {setVersion(item.version);setError("");}}>查看规则 v{item.version}</Button>
     </p>)}
     {expanded && before != null && <Button size="small" onClick={() => setPage(before)}>加载更早的决定</Button>}
@@ -79,14 +79,16 @@ export default function BusinessRuleHistory({profile, revision}: {profile: strin
         <dt>条件与处理</dt><dd>{condition(detail)}</dd>
         <dt>适用位置</dt><dd>{detail.target.block?.section ?? detail.target.section ?? detail.target.metric ?? "已登记对象"}</dd>
         <dt>适用范围</dt><dd>{scopes[detail.scope]} · {detail.scopeLabel}{detail.period ? " · "+detail.period : " · 长期条件"}</dd>
-        <dt>确认动作</dt><dd>{action[detail.operation]} · {when(detail.confirmedAt)} · {detail.confirmedBy ?? "确认人未核实"}
+        <dt>确认动作</dt><dd>{action[detail.operation]}{!detail.shared&&" · "+when(detail.confirmedAt)}
+          {detail.shared ? " · 原方案确认身份不共享" : " · "+(detail.confirmedBy ?? "确认人未核实")}
           {detail.confirmPeriod&&" · 确认时核对 "+detail.confirmPeriod}</dd>
         <dt>该版状态</dt><dd>{detail.enabled ? "当时启用" : "当时停用"}</dd>
-        <dt>确认回执</dt><dd>{detail.confirmationId ?? "旧版本无可核验的确认回执"}</dd>
+        {!detail.shared&&<><dt>确认回执</dt><dd>{detail.confirmationId ?? "旧版本无可核验的确认回执"}</dd></>}
         {detail.previous && <><dt>此前生效的条件</dt><dd>v{detail.previous.version} · {condition(detail.previous)}</dd></>}
         {detail.restoredFrom != null && <><dt>采用的历史条件</dt><dd>v{detail.restoredFrom}</dd></>}
-        <dt>采用理由</dt><dd>{detail.reason || "未留存人工说明"}</dd>
-        <dt>原对话来源</dt><dd>{detail.sourceState === "not_recorded" ? "来源未留存" :
+        <dt>采用理由</dt><dd>{detail.shared ? "原方案的说明不共享" : detail.reason || "未留存人工说明"}</dd>
+        <dt>原对话来源</dt><dd>{detail.sourceState === "shared" ? "原方案的对话来源不共享" : detail.sourceState === "not_recorded" ? "来源未留存" :
+          detail.sourceState === "unverified" ? "原话作者未核实；来源仅留存，不开放读取" :
           <><span>从对话进入审阅，实际条件以确认版本为准。 </span><Button size="small" onClick={() => {setOriginal(undefined);setSourceAttempt(n=>n+1);}}>按权限查看原话</Button>
             {original?.status === "restricted" && <p role="status">无权查看原话；仅显示已确认的规则与理由。</p>}
             {original?.status === "unavailable" && <p role="status">原话已不可用，或与确认时的记录不一致。</p>}

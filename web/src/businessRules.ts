@@ -10,7 +10,7 @@ type RuleVersion = {version:number;scope:RuleScope;period:string;threshold:numbe
 type Rank = {row:Record<string,unknown>;status:"ranked"|"new"|"missing";rank:number|null};
 export type Ranking = {rows:Rank[];total_orders:number;ranked:number;new:number;missing:number;threshold:number|null};
 export type RulePreview = {
-  period:string;token:string;rule_version:number;
+  period:string;token:string;rule_version:number;sourceLinked?:boolean;
   impact:Record<string,{before:Ranking;after:Ranking;dataset_version:number;overridden:boolean;alerts?:{id:string;title:string;reference:string;detail:string}[]}>;
 };
 type Available = {targets:{contract:RankingContract;label:string;compatible_profiles:string[]}[];period:string;reason?:string|null};
@@ -112,9 +112,9 @@ export function sampleTable(data:Record<string,unknown>|null,config:Record<strin
 export type DecisionHistory = {
   version:number; purpose:"ranking"|"sample"|"exception"|"terminology"; scope:RuleScope;
   period:string; threshold:number|null; ordersAbove:number|null; terminology:TermMapping|null;
-  operation:"apply"|"restore"|"disable"; enabled:boolean; restoredFrom:number|null; confirmedAt:number;
+  operation:"apply"|"restore"|"disable"; enabled:boolean; restoredFrom:number|null; confirmedAt:number|null;
   target:{metric?:string;section?:string;block?:{section:string;block_id:string}};
-  scopeLabel:string; confirmationId:string|null; confirmedBy:string|null; reason:string; confirmPeriod:string; sourceState:"restricted"|"not_recorded";
+  scopeLabel:string; shared:boolean; confirmationId:string|null; confirmedBy:string|null; reason:string; confirmPeriod:string; sourceState:"restricted"|"not_recorded"|"shared"|"unverified";
 };
 type RuleUse = {period:string; location:string; metric:string; output:"html"|"docx"|"ledger"|"markdown"|"narrative"};
 type RuleReport = {name:string;title:string;generatedAt:string;uses:RuleUse[];files:{rel:string;name:string}[]};
