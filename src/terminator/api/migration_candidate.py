@@ -5,7 +5,7 @@ import logging
 import os
 import secrets
 import time
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from copy import deepcopy
 from decimal import Decimal
 from dataclasses import dataclass, field
@@ -14,11 +14,12 @@ from tempfile import TemporaryDirectory
 from threading import Event, Lock
 from zipfile import ZipFile
 
+from elasticsearch import ApiError, TransportError
 from elasticsearch.helpers import streaming_bulk
 from fastapi import HTTPException
 
 from terminator.api import profiles_io
-from terminator.api.migration_rows import mapping_for, prove, read_rows, serial
+from terminator.api.migration_rows import check_local_dates, mapping_for, prove, read_rows, serial, validate_mapping
 from terminator.api.profile_sources import verify_saved_source
 from terminator.api.migration_journal import CandidateJournal, NAME, valid_prefix
 from terminator.config.profile import metric_requirements_from_profile, read_profile
@@ -43,6 +44,7 @@ class Candidate:
     existing: Path | None = None
     existing_version: str | None = None
     existing_data_version: object = None
+    exact_dates: tuple[str, ...] = ()
     created: float = field(default_factory=time.monotonic)
     cancel: Event = field(default_factory=Event)
     state: str = "planned"
@@ -68,12 +70,22 @@ def verify_migration_source(data, es):
         raise ValueError("无法核实已连接索引的当前读取授权；未检查字段或复制数据") from None
 
 
-def migration_revision(profile, data, settings):
-    if data.get("connected_read_only") is not True:
+def migration_revision(profile, data, settings, exact_dates: tuple[str, ...] = ()):
+    if data.get("connected_read_only") is not True and (not exact_dates or engine_of(data) == "duckdb"):
+        if exact_dates:
+            check_local_dates(dataset.current(profile, data), exact_dates)
         return revision(profile, data, settings)
-    with create_es_client(settings) as es:
-        verify_migration_source(data, es)
-        return index_revision(es, data["es_index"])
+    target = data.get("es_index") or settings.es_index
+    try:
+        with create_es_client(settings) as es:
+            verify_migration_source(data, es)
+            current = index_revision(es, target)
+            if current is not None and exact_dates:
+                validate_mapping(es.options(request_timeout=3, max_retries=0), target,
+                                 dict.fromkeys(exact_dates, "date"), exact_dates=exact_dates)
+            return current
+    except (ApiError, TransportError):
+        raise ValueError("无法核对实际字段映射或索引权限；未启用候选") from None
 
 
 def _client(stack, data):
@@ -83,6 +95,14 @@ def _client(stack, data):
     es = stack.enter_context(create_es_client(settings))
     verify_migration_source(data, es)
     return {"es": es.options(request_timeout=8, max_retries=0), "index": data.get("es_index") or settings.es_index}
+
+
+def _rows_proof(stack, owner, data, schema, identity, item):
+    # Close yielded pages while their ES client is still live, including when
+    # row validation fails or cancellation raises out of the accumulator.
+    with closing(read_rows(owner=owner, data=data, schema=schema, guard=item.active, exact_dates=item.exact_dates,
+                           **_client(stack, data))) as rows:
+        return prove(rows, identity)
 
 
 def _numeric_proof(results, required=()):
@@ -167,14 +187,15 @@ class MigrationCandidates:
             raise ValueError("未找到当前方案的迁移检查，请重新预检")
         return item
 
-    def plan(self, source, source_cfg, engine, mode, existing=None, existing_cfg=None):
+    def plan(self, source, source_cfg, engine, mode, existing=None, existing_cfg=None, *,
+             exact_dates: tuple[str, ...] = ()):
         settings=get_settings()
-        sv=migration_revision(source,source_cfg["data"],settings)
-        dv=migration_revision(existing,existing_cfg["data"],settings) if existing else None
+        sv=migration_revision(source,source_cfg["data"],settings,exact_dates)
+        dv=migration_revision(existing,existing_cfg["data"],settings,exact_dates) if existing else None
         if sv is None or (existing and dv is None):
             raise ValueError("无法核对当前数据身份，请重新预检")
         item=Candidate(secrets.token_hex(16),source,self.version(source),sv,engine,mode,existing,
-                       self.version(existing) if existing else None,dv)
+                       self.version(existing) if existing else None,dv,exact_dates=exact_dates)
         if sum(1 for _ in self.journal.list()) >= _MAX_PENDING:
             raise ValueError("已有多个未完成候选，请先核对并清理之前的迁移")
         expired=[]
@@ -204,14 +225,14 @@ class MigrationCandidates:
     def _source_unchanged(self,item):
         current=read_profile(str(item.source))
         if (self.version(item.source)!=item.source_version
-                or migration_revision(item.source,current["data"],get_settings())!=item.source_data_version):
+                or migration_revision(item.source,current["data"],get_settings(),item.exact_dates)!=item.source_data_version):
             raise ValueError("来源方案配置或数据版本已经变化，请重新预检")
         return current
 
     def _other_unchanged(self,item):
         other=read_profile(str(item.existing))
         if (self.version(item.existing)!=item.existing_version
-                or migration_revision(item.existing,other["data"],get_settings())!=item.existing_data_version):
+                or migration_revision(item.existing,other["data"],get_settings(),item.exact_dates)!=item.existing_data_version):
             raise ValueError("目标已有数据或保存范围变了，请重新预检")
         return other
 
@@ -265,9 +286,7 @@ class MigrationCandidates:
         identity=list(data["identity_fields"])
         settings=get_settings()
         with ExitStack() as stack:
-            origin=prove(read_rows(owner=item.source,data=data,schema=schema,guard=item.active,
-                                   **_client(stack,data)),identity)
-            rows, row_digest=origin
+            rows, row_digest = _rows_proof(stack, item.source, data, schema, identity, item)
             if not rows:
                 raise ValueError("当前范围没有能对账的数据；没有创建空候选")
             # Captures data profile AFTER source proof, before any target mutation.
@@ -304,6 +323,9 @@ class MigrationCandidates:
                 self._persist(item, index=target_index)
                 es.indices.create(index=target_index, mappings=mapping_for(schema,item.token),
                                   settings={"number_of_replicas":0})
+                if item.exact_dates:
+                    # An index template can affect the actual mapping. Confirm it before sending rows.
+                    validate_mapping(es, target_index, schema, exact_dates=item.exact_dates)
                 def actions():
                     for i,row in enumerate(rows):
                         item.active()
@@ -315,11 +337,10 @@ class MigrationCandidates:
                     if not ok:raise ValueError("候选索引写入未完成，未启用；原索引不受影响")
                 es.indices.refresh(index=target_index)
             owner=item.existing or item.destination
-            other_rows,other_proof=prove(read_rows(owner=owner,data=candidate_data,schema=schema,guard=item.active,
-                                                   **_client(stack,candidate_data)),identity)
+            other_rows, other_proof = _rows_proof(stack, owner, candidate_data, schema, identity, item)
             if len(other_rows)!=len(rows) or other_proof!=row_digest:
                 raise ValueError("两端有效行、字段值或精度不一致，拒绝启用候选")
-            target_version=migration_revision(owner,candidate_data,settings)
+            target_version=migration_revision(owner,candidate_data,settings,item.exact_dates)
             if target_version is None:
                 raise ValueError("无法核对候选数据的确切版本")
             item.active()
@@ -347,7 +368,7 @@ class MigrationCandidates:
             self._source_unchanged(item)
             if self.version(home) != checked_configuration:
                 raise ValueError("候选配置在对账期间变化，未启用")
-            if migration_revision(owner,candidate_data,settings)!=target_version or digest(baseline)!=digest(probe):
+            if migration_revision(owner,candidate_data,settings,item.exact_dates)!=target_version or digest(baseline)!=digest(probe):
                 raise ValueError("候选的实际指标或数据版本未通过对账，未启用")
             item.staged_config_version = checked_configuration
             item.target_data_version=target_version
@@ -367,7 +388,7 @@ class MigrationCandidates:
                 self._other_unchanged(item)
             owner = item.existing or item.destination
             staged = read_profile(str(item.hidden))
-            if migration_revision(owner, staged["data"], get_settings()) != item.target_data_version:
+            if migration_revision(owner, staged["data"], get_settings(), item.exact_dates) != item.target_data_version:
                 raise ValueError("候选版本变了，未启用；先重新预检")
             if self.version(item.hidden) != item.staged_config_version:
                 raise ValueError("待启用方案的配置已变化，请丢弃后重新预检")
