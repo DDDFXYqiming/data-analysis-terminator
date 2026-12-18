@@ -1,13 +1,8 @@
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 
 from terminator.api.metric_plan import validate_metric_plan
-
-
-ROOT = Path(__file__).resolve().parents[1]
 
 
 TYPES = {"loan_date": "date", "branch_name": "keyword", "title": "text", "amount": "float"}
@@ -30,23 +25,22 @@ def _kinds(report):
 )
 def test_correct_pairing_passes(module, field):
     report = validate_metric_plan(
-        [{"id": "m", "module": module, field_key(module): field}],
+        [{"id": "m", "module": module, "field": field}],
         FIELDS,
         TYPES,
     )
     assert report["ok"], report["findings"]
 
 
-def field_key(module):
-    return "field"
-
-
 def test_keyword_given_to_date_histogram_is_flagged():
-    report = validate_metric_plan(
-        [{"id": "m", "module": "date_histogram", "field": "branch_name"}],
-        FIELDS,
-        TYPES,
-    )
+    from fastapi.testclient import TestClient
+    from terminator.api.app import app
+
+    api = TestClient(app)
+    body = {"metrics": [{"id": "m", "module": "date_histogram", "field": "branch_name"}], "fields": FIELDS}
+    endpoint = "/api/metrics/plan-check"
+    assert api.post(endpoint, json={**body, "fieldTypes": []}).status_code == 400
+    report = api.post(endpoint, json={**body, "fieldTypes": TYPES}).json()
     assert not report["ok"]
     assert "type_mismatch" in _kinds(report)
     finding = next(f for f in report["findings"] if f["kind"] == "type_mismatch")
@@ -116,25 +110,3 @@ def test_no_module_rule_means_no_type_check():
         TYPES,
     )
     assert "type_mismatch" not in _kinds(report)
-
-
-def test_rules_come_from_modules_not_a_copy():
-    src = (ROOT / "src" / "terminator" / "api" / "metric_plan.py").read_text(encoding="utf-8")
-    assert "_FIELD_TYPE_RULES" in src
-    assert "from terminator.api.modules import _FIELD_TYPE_RULES" in src
-
-
-def test_endpoint_rejects_bad_field_types_shape():
-    src = (ROOT / "src" / "terminator" / "api" / "app.py").read_text(encoding="utf-8")
-    assert 'fieldTypes 必须是对象或省略' in src
-
-
-def test_endpoint_forwards_field_types():
-    src = (ROOT / "src" / "terminator" / "api" / "app.py").read_text(encoding="utf-8")
-    assert "validate_metric_plan(metrics, fields, field_types)" in src
-
-
-def test_sidecar_schema_exposes_field_types():
-    src = (ROOT / "tools" / "pi-sidecar" / "plan-tools.mjs").read_text(encoding="utf-8")
-    assert "fieldTypes:" in src
-    assert "fieldTypes: params.fieldTypes" in src

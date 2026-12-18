@@ -1,178 +1,92 @@
 from __future__ import annotations
 
+import json
+import re
+
+import httpx
 import pytest
+from fastapi.testclient import TestClient
+
+from terminator import chat_history
+from terminator.api.app import app
+from terminator.config import settings
 
 
-@pytest.fixture()
-def client():
-    from fastapi.testclient import TestClient
+@pytest.mark.parametrize("configured, expected", [(0, 120), (275, 275)])
+@pytest.mark.parametrize("route", ["chat", "chat/stream"])
+def test_model_settings_and_timeout_reach_both_transports(monkeypatch, tmp_path, route, configured, expected):
+    live = settings.Settings(_env_file=None, LLM_TIMEOUT_SECONDS=configured,
+                             LLM_BASE_URL="https://test.invalid/v1", LLM_MODEL="requested", LLM_API_KEY="stub", LLM_REASONING_EFFORT="low")
+    monkeypatch.setattr(settings, "get_settings", lambda: live)
+    monkeypatch.setattr(httpx, "get", lambda *a, **k: httpx.Response(200, json={
+        "strictModelSelection": True, "modelSelectionProtocol": 3,
+    }))
+    monkeypatch.setattr(chat_history, "CHAT_DIR", tmp_path)
+    captured = []
 
-    import importlib
+    def check_model(body):
+        assert body["model"] == "requested" and "provider" not in body
+        assert body["thinkingLevel"] == "low"
 
-    app_module = importlib.import_module("terminator.api.app")
-    return TestClient(app_module.app)
+    def post(url, *, json, headers, timeout):
+        check_model(json)
+        captured.append((json["timeoutSeconds"], timeout, headers["X-Request-ID"], headers["X-DAT-Turn-ID"]))
+        return httpx.Response(200, json={
+            "content": "ok", "model": "other", "requested_model": "requested",
+            "model_fallback": True, "thinking_level": "low",
+        })
 
+    async def send(self, request, **kwargs):
+        payload = json.loads(request.content)
+        check_model(payload)
+        captured.append((
+            payload["timeoutSeconds"], self.timeout.read, request.headers["X-Request-ID"], request.headers["X-DAT-Turn-ID"],
+        ))
+        return httpx.Response(200, json={"content": "ok", "done": True})
 
-def test_chat_forwards_current_model_and_timeout(client, monkeypatch):
-    from terminator.config import settings as settings_module
-    import httpx
-
-    captured: dict[str, object] = {}
-
-    class _FakeResp:
-        status_code = 200
-
-        @staticmethod
-        def json():
-            return {"content": "ok", "model": "magpie/test-model", "toolsUsed": []}
-
-    def fake_post(url, json=None, timeout=None, **kw):
-        captured["payload"] = json
-        captured["timeout"] = timeout
-        return _FakeResp()
-
-    monkeypatch.setattr(httpx, "post", fake_post)
-    monkeypatch.setattr(
-        httpx,
-        "get",
-        lambda url, timeout=None: type(
-            "Health", (), {
-                "status_code": 200,
-                "json": staticmethod(lambda: {
-                    "strictModelSelection": True,
-                    "modelSelectionProtocol": 3,
-                }),
-            }
-        )(),
-    )
-
-    real = settings_module.Settings(_env_file=None, LLM_BASE_URL="https://fake.invalid/v1",
-                                    LLM_MODEL="chat", LLM_API_KEY="stub")
-    monkeypatch.setattr(
-        settings_module,
-        "get_settings",
-        lambda: real.model_copy(
-            update={"llm_model": "xiaomi-token-plan-cn/mimo-v2.6-pro", "llm_timeout_seconds": 240}
-        ),
-    )
-
-    r = client.post("/api/chat", json={"conversationId": "t1", "text": "hi"})
-    assert r.status_code == 200, r.text
-
-    payload = captured["payload"]
-    assert payload["model"] == "xiaomi-token-plan-cn/mimo-v2.6-pro", (
-        "设置里的模型必须随请求带过去 —— 不带就是旧行为（对话另走一套常量）"
-    )
-    assert "provider" not in payload
-    assert captured["timeout"] == 240.0 + 10, "超时要来自配置（+10 秒兜底），不能写死"
+    monkeypatch.setattr(httpx, "post", post)
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    with TestClient(app) as client:
+        response = client.post(f"/api/{route}", json={"conversationId": "clock", "text": "hi"})
+    assert response.status_code == 200 and response.json()["content"] == "ok"
+    if route == "chat":
+        reply = response.json()
+        assert reply["model_fallback"] is True and reply["requested_model"] == "requested"
+        assert reply["model"] == "other" and reply["thinking_level"] == "low"
+    request_id = response.headers["X-Request-ID"]
+    turn_id = response.headers["X-DAT-Turn-ID"]
+    assert re.fullmatch(r"[a-f0-9]{32}", request_id) and re.fullmatch(r"[a-f0-9]{32}", turn_id)
+    assert captured == [(expected, expected + 10, request_id, turn_id)]
 
 
-def test_chat_timeout_follows_settings(client, monkeypatch):
-    from terminator.config import settings as settings_module
-    import httpx
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("phase", ["health", "message"])
+def test_sidecar_unavailable_gives_actionable_error(monkeypatch, tmp_path, stream, phase):
+    live = settings.Settings(_env_file=None, LLM_BASE_URL="https://test.invalid/v1", LLM_MODEL="demo", LLM_API_KEY="stub")
+    monkeypatch.setattr(settings, "get_settings", lambda: live)
+    monkeypatch.setattr(chat_history, "CHAT_DIR", tmp_path)
+    attempts = []
 
-    captured: dict[str, object] = {}
+    def fail(*args, **kwargs):
+        attempts.append("request")
+        raise httpx.ConnectError("unavailable")
 
-    class _FakeResp:
-        status_code = 200
+    async def fail_stream(*args, **kwargs):
+        fail()
 
-        @staticmethod
-        def json():
-            return {"content": "ok", "model": "m", "toolsUsed": []}
+    def ready(*args, **kwargs):
+        return httpx.Response(200, json={"strictModelSelection": True, "modelSelectionProtocol": 3})
 
-    monkeypatch.setattr(
-        httpx, "post", lambda url, json=None, timeout=None, **kw: (captured.update(timeout=timeout), _FakeResp())[1]
-    )
-    monkeypatch.setattr(
-        httpx,
-        "get",
-        lambda url, timeout=None: type(
-            "Health", (), {
-                "status_code": 200,
-                "json": staticmethod(lambda: {
-                    "strictModelSelection": True,
-                    "modelSelectionProtocol": 3,
-                }),
-            }
-        )(),
-    )
-
-    real = settings_module.Settings(_env_file=None, LLM_BASE_URL="https://fake.invalid/v1",
-                                    LLM_MODEL="chat", LLM_API_KEY="stub")
-    monkeypatch.setattr(
-        settings_module, "get_settings", lambda: real.model_copy(update={"llm_timeout_seconds": 45})
-    )
-
-    client.post("/api/chat", json={"conversationId": "t2", "text": "hi"})
-    assert captured["timeout"] == 45.0 + 10, "跟着设置变（外加 10 秒兜底）就不是常量"
-
-
-def test_chat_forwards_model_fallback_fields():
-    from pathlib import Path
-
-    src = (Path(__file__).resolve().parents[1] / "src" / "terminator" / "api" / "chat_routes.py").read_text(
-        encoding="utf-8"
-    )
-    assert "model_fallback" in src, "转发层必须把 model_fallback 带出去"
-    assert "requested_model" in src, "转发层必须把 requested_model 也带出去"
-    chat_seg = src[src.index("def chat_completion"):src.index("def chat_stream")]
-    assert "model_fallback" in chat_seg, "要落在 /chat 的返回构造里"
-
-
-def test_chat_forwards_thinking_level(client, monkeypatch):
-    from terminator.config import settings as settings_module
-    import httpx
-
-    captured: dict[str, object] = {}
-
-    class _FakeResp:
-        status_code = 200
-
-        @staticmethod
-        def json():
-            return {"content": "ok", "model": "m", "toolsUsed": []}
-
-    def fake_post(url, json=None, timeout=None, **kw):
-        captured["payload"] = json
-        return _FakeResp()
-
-    monkeypatch.setattr(httpx, "post", fake_post)
-    monkeypatch.setattr(
-        httpx,
-        "get",
-        lambda url, timeout=None: type(
-            "Health", (), {
-                "status_code": 200,
-                "json": staticmethod(lambda: {
-                    "strictModelSelection": True,
-                    "modelSelectionProtocol": 3,
-                }),
-            }
-        )(),
-    )
-
-    real = settings_module.Settings(_env_file=None, LLM_BASE_URL="https://fake.invalid/v1",
-                                    LLM_MODEL="chat", LLM_API_KEY="stub")
-    monkeypatch.setattr(
-        settings_module,
-        "get_settings",
-        lambda: real.model_copy(update={"llm_reasoning_effort": "low"}),
-    )
-
-    r = client.post("/api/chat", json={"conversationId": "t3", "text": "hi"})
-    assert r.status_code == 200, r.text
-    assert captured["payload"]["thinkingLevel"] == "low", (
-        "设置里的思考等级必须随请求带过去，否则 Pi 用它自己的全局默认（high）"
-    )
-
-
-def test_chat_forwards_thinking_level_to_response():
-    from pathlib import Path
-
-    src = (Path(__file__).resolve().parents[1] / "src" / "terminator" / "api" / "chat_routes.py").read_text(
-        encoding="utf-8"
-    )
-    chat_seg = src[src.index("def chat_completion"):src.index("def chat_stream")]
-    assert "thinking_level" in chat_seg, (
-        "转发层必须把 thinking_level 带出去，否则前端看不到实际跑的档位"
-    )
+    monkeypatch.setattr(httpx, "get", fail if phase == "health" else ready)
+    monkeypatch.setattr(httpx, "post", fail)
+    monkeypatch.setattr(httpx.AsyncClient, "send", fail_stream)
+    with TestClient(app) as client:
+        path = "/api/chat/stream" if stream else "/api/chat"
+        response = client.post(path, json={"conversationId": "offline", "text": "hi"})
+    streaming_error = stream and phase == "message"
+    assert len(attempts) == (2 if streaming_error else 1)
+    assert response.status_code == (200 if streaming_error else 503)
+    message = response.json()["error" if streaming_error else "detail"]
+    assert "AI 对话服务没有启动，暂时不能对话" in message
+    assert "请确认" in message and "管理员" in message
+    assert "node server.mjs" not in message

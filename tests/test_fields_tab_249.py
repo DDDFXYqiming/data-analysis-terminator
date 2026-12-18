@@ -203,31 +203,21 @@ class TestWriteFields:
             write_fields(target, [{"name": "a", "type": "string"}])
 
 
-class TestFieldTypesContract:
-    def test_types_cover_every_type_used_by_real_profiles(self) -> None:
-        from pathlib import Path
+def test_fields_io_has_the_full_set():
+    from terminator.api.profile_plan import _FIELD_TYPES
+    from terminator.data.field_pool import POOL_FIELD_TYPES
+    from terminator.data.importer import _FIELD_TYPE_MAP
 
-        used: set[str] = set()
-        for profile_dir in Path("profiles").iterdir():
-            if not profile_dir.is_dir():
-                continue
-            for name in ("data.yaml", "data.yml", "data.json"):
-                path = profile_dir / name
-                if not path.exists():
-                    continue
-                try:
-                    if path.suffix == ".json":
-                        import json
+    assert {"keyword", "text", "date", "boolean", "string_list"} <= set(FIELD_TYPES)
+    assert set(FIELD_TYPES) | {"empty"} == set(POOL_FIELD_TYPES) == _FIELD_TYPES == set(_FIELD_TYPE_MAP)
 
-                        body = json.loads(path.read_text(encoding="utf-8"))
-                    else:
-                        import yaml
 
-                        body = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-                except Exception:
-                    continue
-                used |= {str(v) for v in (body.get("field_types") or {}).values()}
-                break
+def test_types_cover_sample_profiles():
+    import yaml
 
-        missing = used - set(FIELD_TYPES)
-        assert not missing, f"白名单缺了真实档案在用的类型：{sorted(missing)}"
+    profiles = Path(__file__).resolve().parents[1] / "profiles"
+    used = set()
+    for path in profiles.glob("mock_*/data.yaml"):
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        used.update((data.get("field_types") or {}).values())
+    assert used and used <= set(FIELD_TYPES)

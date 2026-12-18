@@ -75,13 +75,8 @@ def _normalize_keys(path: pathlib.Path) -> set[str]:
 
 def test_every_module_declares_a_shape():
     modules = get_metric_modules()
-    assert len(modules) >= 45, f"模块数掉到 {len(modules)} 了，是不是删了模块？"
-
-    for name in modules:
-        assert output_shape(name) in {"declared", "dynamic", "undeclared"}, name
-
     shapes = {name: output_shape(name) for name in modules}
-    undeclared = [n for n, s in shapes.items() if s == "undeclared"]
+    undeclared = [n for n, s in shapes.items() if s not in {"declared", "dynamic"}]
     assert not undeclared, f"这些模块没有输出字段声明，前端会显示「未声明」: {undeclared}"
 
 

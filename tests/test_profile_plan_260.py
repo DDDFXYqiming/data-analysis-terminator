@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import shutil
 from pathlib import Path
 
 import pytest
@@ -213,6 +212,7 @@ def test_plan_round_trip_through_runtime(client):
     del plan["sections"]["s_m"]
     check = api.post("/api/profiles/plan-check", json=plan).json()
     assert check["ok"] and check["fields"][0]["role"] == "display"
+    assert "table_section" in check["renderers"]
     path = root / plan["name"]
     assert not path.exists()
     assert api.post("/api/profiles", json=plan).status_code == 200
@@ -234,6 +234,10 @@ def test_published_api_includes_current_routes_and_plan_contracts(client):
     for spec in (actual, published):
         assert "/api/profiles/plan-check" in spec["paths"]
         assert "/api/metrics/plan-check" in spec["paths"]
+        schema = spec["components"]["schemas"]["ProfilePlanCheck"]
+        assert "renderers" in schema["required"] and schema["properties"]["renderers"]["type"] == "array"
+        effective = spec["components"]["schemas"]["SettingsEffectiveModel"]["properties"]
+        assert {"ES_URL", "ES_INDEX", "ES_VERIFY_CERTS"} <= effective.keys()
     assert {(path, method) for path, methods in actual["paths"].items() for method in methods} == {
         (path, method) for path, methods in published["paths"].items() for method in methods
     }

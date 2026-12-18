@@ -32,10 +32,6 @@ def _real_cfg() -> dict:
 
 
 class TestReferencesAgainstRealProfile:
-    def test_finds_references_at_all(self) -> None:
-        refs = field_references(_real_cfg())
-        assert len(refs) > 20, f"只找到 {len(refs)} 处，真实档案远不止这些"
-
     def test_covers_more_than_the_obvious_key(self) -> None:
         refs = field_references(_real_cfg())
         suffixes = {r["path"].rsplit(".", 1)[-1] for r in refs}

@@ -3,10 +3,7 @@ from __future__ import annotations
 import pytest
 
 from terminator.analysis.metrics._registry import metric_module
-from terminator.analysis.metrics.standalone.period_decomposition import (
-    MISSING_GROUP,
-    Module,
-)
+from terminator.analysis.metrics.standalone.period_decomposition import MISSING_GROUP
 from terminator.config.schema import MetricDefinition
 
 
@@ -15,13 +12,9 @@ def _definition(**params) -> MetricDefinition:
 
 
 def _run(before_rows, after_rows, **params):
-    module = Module()
+    module = metric_module("period_decomposition")
     context = {"metric_inputs": {"before": before_rows, "after": after_rows}}
     return module.normalize(_definition(**params), {}, context)
-
-
-def test_module_is_registered():
-    assert metric_module("period_decomposition").__class__.__name__ == "Module"
 
 
 def test_output_fields_are_declared():
@@ -169,7 +162,7 @@ def test_accepts_common_count_keys(key):
 
 
 def test_accepts_bare_list_as_upstream():
-    module = Module()
+    module = metric_module("period_decomposition")
     result = module.normalize(
         _definition(),
         {},
@@ -191,13 +184,13 @@ def test_accepts_custom_group_and_count_keys():
 
 
 def test_build_query_is_none_when_upstream_given():
-    module = Module()
+    module = metric_module("period_decomposition")
     definition = _definition(time_field="created_at", group_field="channel.keyword")
     assert module.build_query(definition, {"metric_inputs": {"before": []}}) is None
 
 
 def test_build_query_builds_two_period_queries():
-    module = Module()
+    module = metric_module("period_decomposition")
     definition = _definition(
         time_field="created_at",
         group_field="channel.keyword",
@@ -214,7 +207,7 @@ def test_build_query_builds_two_period_queries():
 
 
 def test_normalize_reads_es_response_when_no_upstream():
-    module = Module()
+    module = metric_module("period_decomposition")
     response = {
         "before": {"aggregations": {"by_group": {"buckets": [{"key": "甲", "doc_count": 10}]}}},
         "after": {"aggregations": {"by_group": {"buckets": [{"key": "甲", "doc_count": 15}]}}},

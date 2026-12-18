@@ -3,7 +3,6 @@ from __future__ import annotations
 import pytest
 
 from terminator.analysis.metrics._registry import metric_module
-from terminator.analysis.metrics.standalone.target_attainment import Module
 from terminator.config.schema import MetricDefinition
 
 
@@ -12,7 +11,7 @@ def _definition(**params) -> MetricDefinition:
 
 
 def _run(rows, **params):
-    module = Module()
+    module = metric_module("target_attainment")
     base = {"group_field": "store", "actual_field": "actual", "target_field": "target"}
     base.update(params)
     return module.normalize(
@@ -212,7 +211,7 @@ def test_mean_agg_does_not_sum():
 
 
 def test_target_rows_merged_by_key():
-    module = Module()
+    module = metric_module("target_attainment")
     result = module.normalize(
         _definition(
             group_field="store",
@@ -233,7 +232,7 @@ def test_target_rows_merged_by_key():
 
 
 def test_target_rows_missing_group_stays_missing():
-    module = Module()
+    module = metric_module("target_attainment")
     result = module.normalize(
         _definition(
             group_field="store",
@@ -250,7 +249,7 @@ def test_target_rows_missing_group_stays_missing():
 
 
 def test_no_group_field_treats_all_rows_as_one_group():
-    module = Module()
+    module = metric_module("target_attainment")
     result = module.normalize(
         _definition(group_field="", actual_field="actual", target_field="target"),
         {},
@@ -268,9 +267,3 @@ def test_blank_group_value_falls_back_to_placeholder():
     )
     assert len(result["rows"]) == 1
     assert result["rows"][0]["group"] == "(未填)"
-
-
-def test_module_is_registered():
-    module = metric_module("target_attainment")
-    assert module is not None
-    assert module.module == "target_attainment"

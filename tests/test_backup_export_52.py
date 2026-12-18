@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import importlib
 import json
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -13,9 +12,6 @@ from terminator.api import modules
 from terminator.data import es_client
 
 app_module = importlib.import_module("terminator.api.app")
-ROOT = Path(__file__).resolve().parents[1]
-MODAL = ROOT / "web" / "src" / "components" / "ImportDataModal.tsx"
-CSS = ROOT / "web" / "src" / "components" / "ImportDataModal.css"
 URL = "/api/profiles/mock_library/backup"
 
 
@@ -137,22 +133,6 @@ def test_inexact_total_cannot_certify_a_backup(client, index):
     index.pages = [first, page()]
     assert client.get(URL).status_code == 503
     assert index.closed and index.cleared == ["first"]
-
-
-def test_frontend_offers_backup_link_next_to_recreate() -> None:
-    src = MODAL.read_text(encoding="utf-8")
-    assert "/backup" in src and "encodeURIComponent(profile)" in src
-    assert "先导出一次备份" in src
-    assert "DownloadOutlined" in src
-    a = src.index("import-recreate")
-    b = src.index("import-backup-row")
-    assert a < b
-
-
-def test_backup_row_styles_exist() -> None:
-    css = CSS.read_text(encoding="utf-8")
-    assert ".import-backup-row" in css
-    assert ".import-backup-link" in css
 
 
 def test_metric_scroll_keeps_complete_result_and_releases_last_cursor(index):

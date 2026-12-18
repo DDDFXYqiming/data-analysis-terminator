@@ -12,7 +12,14 @@ test("交互能力不等于提案权限，只有显式设计开放登记手册�
   assert.equal(turnPolicy({context:{...ctx,uiCards:undefined}},true).tools.includes("read_design_guide"),false);
   assert.equal(turnPolicy({context:{...ctx,uiCards:{v:2,scope:token}}},true).tools.includes("ask_design_question"),false);
   assert.equal(turnPolicy({context:ctx},true).tools.includes("ask_design_question"),true);
-  assert.equal(turnPolicy({context:ctx},true).tools.includes("request_operation"),false);
+  for (const name of ["request_operation", "update_block", "propose_ledger"]) {
+    assert.ok(turnPolicy({profile:"demo"},true).permits(name));
+    for (const context of [ctx, {...ctx, planMode:"extend", profilePlan:{...plan, chapters:[]}}, {moduleReference:"terms"}]) {
+      assert.ok(!turnPolicy({profile:"demo", context},true).permits(name));
+    }
+    assert.ok(!turnPolicy({},true).permits(name));
+    assert.ok(!turnPolicy({profile:"demo"},false).permits(name));
+  }
   const methods = {};
   registerDesignCardTools({registerTool: t=>{methods[t.name]=t}}, {});
   return methods.read_design_guide.execute("x",{id:"../../README.md"}).then(v=>assert.match(v.details.rejected,/只支持登记/));
