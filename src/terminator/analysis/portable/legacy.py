@@ -7,7 +7,9 @@ from typing import Any, Callable, NamedTuple
 from terminator.analysis.portable.definition import AnalysisSpec, Condition, Dimension, Measure, Sort
 from terminator.analysis.portable.legacy_calendar import month_count_params, month_count_plan, month_count_totals
 from terminator.analysis.portable.legacy_conditions import segment_params
-from terminator.analysis.portable.legacy_groups import two_level_params, two_level_plan, two_level_response
+from terminator.analysis.portable.legacy_groups import (
+    matrix_count_params, matrix_count_response, two_level_params, two_level_plan, two_level_response,
+)
 from terminator.analysis.portable.query import MAX_GROUPS
 from terminator.config.schema import MetricDefinition
 
@@ -203,6 +205,9 @@ def _segments_response(definition: MetricDefinition, result: dict, context: dict
 
 
 LOCAL_ADAPTERS = {
+    "classification_matrix": LegacyAdapter(two_level_plan, matrix_count_response,
+                                           "本地只支持完整单值的分类计数与明确固定域；不转换一致性审查或样本明细",
+                                           matrix_count_params),
     "terms_nested": LegacyAdapter(two_level_plan, two_level_response,
                                   "本地支持两层完整的单值关键词或整数分组；不转换原生嵌套、筛选或截断排名",
                                   two_level_params),
