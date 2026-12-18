@@ -1086,6 +1086,9 @@ def create_app() -> FastAPI:
     from terminator.api.profile_sources import router as profile_sources_router
 
     app.include_router(profile_sources_router)
+    from terminator.api.profile_migration import profile_migration_router
+
+    app.include_router(profile_migration_router(PROFILES_DIR, _operation_version))
     app.include_router(archive_selection_router(PROFILES_DIR, REPO_ROOT / "outputs"))
     app.include_router(recovery_router(PROFILES_DIR, REPO_ROOT / "data" / "editor-recovery.sqlite3", _operation_version))
     from terminator.api.batch_delivery import batch_router

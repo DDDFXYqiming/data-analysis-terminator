@@ -1,6 +1,6 @@
 # DAT 报告服务接入规范
 
-**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.41　｜　适用版本 v1.6.227（含本地合并补丁）　｜　2026-12-18　｜　[下载 Word 版](integration.docx)
+**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.42　｜　适用版本 v1.6.227（含迁移候选补丁）　｜　2026-12-18　｜　[下载 Word 版](integration.docx)
 
 ## 文档变更记录
 
@@ -48,6 +48,7 @@
 | 40 | 整包增量导入与取数结果复用 | V1.39 | 2026-12-17 | DAT 项目组 |
 | 41 | 对话历史恢复步骤耗时与失败原因 | V1.40 | 2026-12-18 | DAT 项目组 |
 | 42 | 本地按行标识合并预检及导入回执 | V1.41 | 2026-12-18 | DAT 项目组 |
+| 43 | 跨引擎迁移预检、候选核对及中断恢复 | V1.42 | 2026-12-18 | DAT 项目组 |
 
 **目录**　[1 概述](#1-概述) · [2 接入流程](#2-接入流程) · [3 报告交付](#3-报告交付) · [4 数据和方案](#4-数据和方案) · [5 指标和台账](#5-指标和台账) · [6 对话](#6-对话) · [7 运维接口](#7-运维接口) · [8 异常处理与验收](#8-异常处理与验收)
 
@@ -374,6 +375,10 @@ curl -fsSG "$BASE/api/reports/jobs" \
 摘要含 `id`、`profile`、`status`、`progress`、`createdAt`、`finishedAt`、`outputs`、`error`。这里的 `outputs` 是文件数量。核对原任务号后用 3.2 取详情与文件清单。列表只覆盖当前进程，服务重启后先查 3.6，避免重复生成和重复计费。
 
 ## 4 数据和方案
+
+跨引擎迁移　以 /api/profile-migration/{name}/ 为前缀。POST check 提交 JSON，mode 为 copy（复制到独立目标）或 bind（只绑定已有数据，target 填目标方案标识）。仅核对已授权范围，最多 100,000 行、64 MiB。新建 ES 目标须配置专用 ES_PROFILE_MIGRATION_PREFIX。检查 findings 和 canVerify，通过后保留本次 token。
+
+用户确认后 POST prepare，提交 token 和新方案标识 targetName。POST status 查询，ready 时核对 summary，再单独确认 POST activate。POST discard 放弃未启用候选。除 prepare 外，以上三项只提交 token。有效期 20 分钟。中断后 GET recoverable 核对遗留项，确认归属再清理并重新预检。不要自动重放写入，原方案及历史归档保持不变。
 
 编辑器内部恢复　GET 和 PUT /api/editor-recovery/{name} 以 X-Draft-Key 区分浏览器，不纳入外部接入。读取返回 revision、token、content。写入提交 previous、token、content，成功返回 token，空内容清除草稿。版本冲突返回 409，不覆盖其他窗口。草稿不修改方案，不参与报告生成。正文、字段 PUT 可带 expectedRevision，正式版本变化返回 409。
 

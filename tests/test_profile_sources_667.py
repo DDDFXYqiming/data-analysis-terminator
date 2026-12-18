@@ -147,3 +147,119 @@ def test_saved_connection_requires_live_grant_and_concrete_target(api, monkeypat
         assert "data" not in trial.json()
         if configured is None:
             assert log == []
+
+
+def test_migration_preserves_exact_scalar_types_and_original_key():
+    from datetime import datetime, timedelta, timezone
+    from terminator.api.migration_rows import convert, prove, serial
+
+    utc = datetime(2026, 1, 1, 3, 0, 0, 123000)
+    assert convert("2025-12-31T22:00:00.123-05:00", "datetime", "+08:00") == utc
+    assert serial(utc) == "2026-01-01T03:00:00.123000Z"
+    assert convert("0004", "string", "UTC") == "0004"
+    assert convert(391, "integer", "UTC") == 391
+    assert convert("2025-12-31", "date", "UTC").year == 2025
+    assert serial(datetime(2026,1,1,tzinfo=timezone(timedelta(hours=8)))) == "2026-01-01T00:00:00+08:00"
+    rows = [{"id": "0004", "amount": 3}, {"id": "0005", "amount": 0}]
+    assert prove(rows, ["id"])[1] == prove(reversed(rows), ["id"])[1]
+    assert prove(rows[:1], ["id"])[1] != prove(rows, ["id"])[1]
+    with pytest.raises(ValueError, match="记录标识"):
+        prove([rows[0], rows[0]], ["id"])
+    with pytest.raises(ValueError, match="毫秒"):
+        convert("2026-01-02T00:00:00.000001Z", "datetime", "UTC")
+    for value in (True, "001", 2147483648):
+        with pytest.raises(ValueError, match="字段类型"):
+            convert(value, "integer", "UTC")
+
+
+def test_migration_compares_business_values_not_backend_identity():
+    from terminator.api.migration_candidate import _numeric_proof
+
+    rows = {"items": [{"value": 3}], "groups": 1, "total": 3, "units": {"value": "元"}}
+    def proof(**kw): return _numeric_proof({"out": {**rows, **kw}})
+    assert proof(engine="elasticsearch", version=None) == proof(engine="duckdb", version=1, datasetId="internal")
+    assert proof(items=[{"value": 0}]) != proof()
+    assert proof(units={"value": "件"}) != proof()
+    assert proof(total=4) != proof()
+
+
+def test_migration_never_exposes_hidden_candidate_or_allows_unsafe_target(api):
+    c,_ = api
+    payload = {"name": "from_local", "title": "合成方案", "engine": "duckdb",
+               "fields": [{"name": "id", "type": "keyword"}]}
+    assert c.post("/api/profiles", json=payload).status_code == 200
+    check = c.post("/api/profile-migration/from_local/check", json={"mode": "copy"}).json()
+    assert not check["canVerify"] and not check["token"]
+    assert {row["key"] for row in check["findings"] if row["status"] == "blocked"} >= {"key", "source", "target"}
+    assert c.post("/api/profile-migration/from_local/activate", json={"token": "a"*32}).status_code == 409
+    assert c.post("/api/profile-migration/from_local/prepare", json={"token": "a"*32, "targetName": "../target"}).status_code == 409
+    assert c.post("/api/profile-migration/from_local/prepare", json={"token": "a"*32, "targetName": "target", "url": "x"}).status_code == 422
+    assert c.get("/api/profiles").json()["profiles"][0]["name"] == "from_local"
+
+
+def test_recovery_only_removes_its_own_local_copy_and_never_an_enabled_target(tmp_path):
+    from terminator.api.migration_journal import CandidateJournal
+
+    root = tmp_path / "profiles"
+    root.mkdir()
+    token = "a" * 32
+    journal = CandidateJournal(root)
+    key = "ds_" + "c" * 32
+    owned = tmp_path / "data" / "datasets" / key
+    owned.mkdir(parents=True)
+    other = tmp_path / "data" / "datasets" / ("ds_" + "d" * 32)
+    other.mkdir()
+    (other / "keep").touch()
+    record = {"source": "source", "target": "candidate", "phase": "staging", "dataset": key}
+    with journal.lock(token):
+        journal.write(token, record)
+        journal.mark(owned, token)
+        (owned / "synthetic-file").touch()
+    after_restart = CandidateJournal(root)
+    assert list(after_restart.list("other")) == []
+    assert list(after_restart.list("source")) == [(token, record)]
+    with after_restart.lock(token):
+        assert after_restart.cleanup(token, record) == "cancelled"
+    assert not owned.exists() and (other / "keep").exists()
+    owned.mkdir()
+    (owned / "keep").touch()
+    target = root / "candidate"
+    target.mkdir()
+    after_restart.mark(target, token)
+    with after_restart.lock(token):
+        after_restart.write(token, {**record, "phase": "activating"})
+        assert after_restart.cleanup(token, record) == "enabled"
+    assert target.is_dir() and (owned / "keep").exists()
+
+
+def test_recovery_refuses_unowned_nonempty_local_copy(tmp_path):
+    from terminator.api.migration_journal import CandidateJournal
+
+    root = tmp_path / "profiles"
+    root.mkdir()
+    token = "b" * 32
+    key = "ds_" + "d" * 32
+    unrelated = tmp_path / "data" / "datasets" / key
+    unrelated.mkdir(parents=True)
+    keep = unrelated / "keep"
+    keep.touch()
+    journal = CandidateJournal(root)
+    record = {"source": "from", "target": "target", "phase": "staging", "dataset": key}
+    with journal.lock(token):
+        journal.write(token, record)
+        with pytest.raises(ValueError, match="无法证明"):
+            journal.cleanup(token, record)
+    assert keep.exists()
+    assert journal.read(token) == record
+
+
+def test_migration_preflight_resolves_saved_report_and_ledger():
+    from terminator.api.analysis_setup import AnalysisSetup, starter
+    from terminator.api.profile_migration import check_layout
+
+    data = {"engine": "duckdb", "adapter": "field_pool", "required_fields": ["id"],
+            "field_types": {"id": "keyword"}}
+    cfg = starter("tickets", "工单", data, None, AnalysisSetup(identity_fields=["id"]), {})
+    findings = check_layout(cfg, "elasticsearch")
+    assert any(f.key == "metrics" and f.status == "ready" for f in findings)
+    assert not [f for f in findings if f.status == "blocked"]
