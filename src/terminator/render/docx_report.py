@@ -81,7 +81,9 @@ def render_all_docx(
         header_text = str(cfg.header_text or "").replace("{report_title}", content_templates["report_title"])
         doc = build_document(cfg, profile_dir=Path(profile_dir) if profile_dir else None, header_text=header_text)
 
-        markdown = build_markdown_content(spec, output_spec, data_dict, narratives, content_templates)
+        markdown = build_markdown_content(
+            spec, output_spec, data_dict, narratives, content_templates, numbered_chapter_headings=True,
+        )
         markdown = sanitize_output_protecting_labels(markdown, banned_words, protected_labels)
         blocks = _blocks_with_charts(
             markdown_to_blocks(markdown),
