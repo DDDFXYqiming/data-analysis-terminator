@@ -13,6 +13,8 @@ from terminator.report_evidence import (
 )
 from terminator.api.table_details import read_table_policy
 from terminator.report_delivery_review import order_definition
+from terminator.data.dataset import DatasetVersionUnavailable
+from terminator import report_archive_orders as versions
 from terminator.api import order_evidence_reference
 
 log = logging.getLogger(__name__)
@@ -33,7 +35,7 @@ class EvidenceView(BaseModel):
     point: EvidencePoint | None = None
     rate: str = ''
     status: Literal['ready','no_valid_orders','no_retained_evidence']
-    details: Literal['available','not_authorized','historical_unavailable']
+    details: Literal['available','not_authorized','historical_unavailable','temporarily_unavailable']
 
 
 class EvidenceChatReference(BaseModel):
@@ -51,6 +53,7 @@ class DetailInput(BaseModel):
     basis: str = Field(pattern=r'^[a-f0-9]{64}$')
     month: str = Field(pattern=r'^[0-9]{4}-(?:0[1-9]|1[0-2])$')
     store: str = Field(default='', pattern=r'^(?:[0-9a-f]{32})?$')
+    job: str = Field(default='',pattern=r'^(?:[a-f0-9]{32})?$')
     scope: Literal['complaints','valid','cancelled','all'] = 'complaints'
     page: int = Field(default=1,ge=1,le=12500,strict=True)
     search: str = Field(default='',max_length=80)
@@ -72,36 +75,52 @@ class DetailView(BaseModel):
     rows: list[DetailRow] = Field(default_factory=list)
 
 
+def scope_grant(target,parts,dataset_id,version,month,store):
+    policy=read_table_policy(target,'archive_order_evidence')
+    if not policy:
+        return None
+    entries=policy['grants'] if set(policy)=={'grants'} else [policy]
+    if not isinstance(entries,list):
+        return None
+    matches=[]
+    for grant in entries:
+        if not isinstance(grant,dict) or set(grant)!={'dataset','version','month','scope','row_filters','expires_at'}:
+            continue
+        expiry=grant['expires_at']
+        scopes=grant['scope']
+        if (grant['dataset']!=dataset_id or type(grant['version']) is not int or grant['version']!=version
+                or grant['month']!=month or grant['row_filters']!=parts['data'].get('row_filters',[])
+                or not isinstance(scopes,list) or any(not isinstance(x,str) or not re.fullmatch(r'(?:area|[a-f0-9]{32})',x) for x in scopes)
+                or (store or 'area') not in scopes or not isinstance(expiry,str)):
+            continue
+        try:
+            until=datetime.fromisoformat(expiry)
+            if until.tzinfo is not None and until > datetime.now(timezone.utc):
+                matches.append(grant)
+        except ValueError:
+            pass
+    return matches[0] if len(matches)==1 else None
+
+
 def current_grant(initial,month,store):
     target, actual, _, parts, snap, *_ = initial
     if month != actual:
         return None
-    grant=read_table_policy(target,'archive_order_evidence')
-    if not grant or set(grant)!={'dataset','version','month','scope','row_filters','expires_at'}:
-        return None
-    expiry=grant['expires_at']
-    scopes=grant['scope']
-    if (grant['dataset']!=snap.dataset or type(grant['version']) is not int or grant['version']!=snap.version
-            or grant['month']!=month or grant['row_filters']!=parts['data'].get('row_filters',[])
-            or not isinstance(scopes,list) or any(not isinstance(x,str) or not re.fullmatch(r'(?:area|[a-f0-9]{32})',x) for x in scopes)
-            or (store or 'area') not in scopes or not isinstance(expiry,str)):
-        return None
-    try:
-        until=datetime.fromisoformat(expiry)
-        if until.tzinfo is None or until <= datetime.now(timezone.utc):
+    grant=scope_grant(target,parts,snap.dataset,snap.version,month,store)
+    if grant:
+        try:
+            order_scope(parts,snap,month)
+        except (ValueError,KeyError,TypeError):
             return None
-        order_scope(parts,snap,month)
-    except (ValueError,KeyError,TypeError):
-        return None
     return grant
 
 
-def evidence_input(initial, history, *, subject=None, checkpoint=None):
+def evidence_input(initial, history, *, subject=None, checkpoint=None, store_field=None):
     target, month, basis, parts, snap, _, _, _ = initial
     cancelled, _ = order_definition(parts,month)
     same_scope = parts['data'].get('row_filters',[]) == [{'field':'order_status','op':'ne','value':cancelled}]
     return EvidenceSnapshot(basis=basis, profile=target.name, month=month,
-                            points=[*current_points(parts,snap,month,subject,checkpoint),
+                            points=[*current_points(parts,snap,month,subject,checkpoint,store_field=store_field),
                                     *retained_points(history if same_scope else {})])
 
 
@@ -117,7 +136,7 @@ def save_snapshot(db, key, snapshot):
                (key, snapshot.basis, snapshot.model_dump_json()))
 
 
-def evidence_routes(connect, delivery_inputs, history):
+def evidence_routes(connect, delivery_inputs, history, *, archive_binding=None):
     router = APIRouter()
 
     def load(key, basis):
@@ -164,11 +183,78 @@ def evidence_routes(connect, delivery_inputs, history):
             raise HTTPException(409,'报告引用已过期，请重新打开依据')
         return initial
 
+    def archived(db,key,job,basis):
+        if archive_binding is None:
+            raise HTTPException(404,'未找到这份报告的归档依据')
+        binding=archive_binding(db,key)
+        row=versions.load(db,key,job,basis,binding=binding.proof)
+        if row is None or (row['profile'],row['month'])!=(binding.target.name,binding.month):
+            raise HTTPException(404,'未找到这份报告的归档依据；不会改读当前数据')
+        try:
+            if row['evidence']:
+                snapshot=EvidenceSnapshot.model_validate_json(row['evidence'])
+                if (snapshot.basis,snapshot.profile,snapshot.month)!=(row['basis'],row['profile'],row['month']):
+                    raise ValueError("unbound evidence")
+            else:
+                snapshot=EvidenceSnapshot(basis=row['basis'],profile=row['profile'],month=row['month'],points=[])
+            source=versions.ArchiveOrderSource.model_validate_json(row['source']) if row['source'] else None
+        except ValueError:
+            raise HTTPException(503,'归档依据暂时无法核对，请稍后重试') from None
+        return row,snapshot,source,binding
+
+    def archived_access(binding,row,source,store):
+        target,current=binding.target,binding.parts
+        data=current['data']
+        if (source.dataset!=data.get('dataset_id')
+                or source.parts['data'].get('row_filters',[])!=data.get('row_filters',[])):
+            raise HTTPException(403,'该报告的原订单范围已不可访问')
+        grant=scope_grant(target,source.parts,source.dataset,source.version,row['month'],store)
+        if grant is None:
+            raise HTTPException(403,'无权查看该版订单，请联系数据负责人')
+        return target,current,grant
+
+    def archived_snapshot(target,current,source,store):
+        try:
+            snap=versions.matching_snapshot(target,source)
+        except (DatasetVersionUnavailable, FileNotFoundError):
+            raise HTTPException(410,'此成品未留存可核对的原订单或版本已失效；保留归档汇总') from None
+        except (OSError,ValueError,KeyError):
+            raise HTTPException(503,'历史明细暂时无法读取，请稍后重试') from None
+        if store and source.store_field and (
+            store_code_field(target,source.parts,snap)!=source.store_field
+            or store_code_field(target,current,snap)!=source.store_field
+        ):
+            raise HTTPException(403,'已无法核对本版门店编码授权，不以同名门店替代')
+        return snap
+
+    def archived_view(db,key,job,basis,month,store):
+        row,aggregate,source,binding=archived(db,key,job,basis)
+        month=month or aggregate.month
+        point=next((p for p in aggregate.points if (p.month,p.store)==(month,store)),None)
+        details='historical_unavailable'
+        if source is not None and month==aggregate.month and point is not None:
+            try:
+                target,current,_=archived_access(binding,row,source,store)
+                archived_snapshot(target,current,source,store)
+                details='available'
+            except HTTPException as exc:
+                details={403:'not_authorized',410:'historical_unavailable',503:'temporarily_unavailable'}[exc.status_code]
+        version=source.version if source else next((int(p.version) for p in aggregate.points
+                if p.month==aggregate.month and not p.store and p.version.isdecimal()),0)
+        status=('ready' if point.valid else 'no_valid_orders') if point else 'no_retained_evidence'
+        return EvidenceView(basis=basis,profile=aggregate.profile,current_month=aggregate.month,dataset_version=version,
+                            choices=[EvidenceChoice(month=p.month,store=p.store,label=p.label) for p in aggregate.points],
+                            point=point,rate=point.rate if point else '',status=status,details=details)
+
     @router.get('/{key}/order-evidence')
     def read(key: str, response: Response, basis: str = Query(pattern=r'^[a-f0-9]{64}$'),
                    month: str = Query(default='',pattern=r'^(?:[0-9]{4}-(?:0[1-9]|1[0-2]))?$'),
-                   store: str = Query(default='',pattern=r'^(?:[0-9a-f]{32})?$')) -> EvidenceView:
+                   store: str = Query(default='',pattern=r'^(?:[0-9a-f]{32})?$'),
+                   job: str = Query(default='',pattern=r'^(?:[a-f0-9]{32})?$')) -> EvidenceView:
         response.headers['Cache-Control']='no-store'
+        if job:
+            with closing(connect()) as db:
+                return archived_view(db,key,job,basis,month,store)
         snapshot = load(key,basis)
         select_month = month or snapshot.month
         with closing(connect()) as db:
@@ -222,6 +308,34 @@ def evidence_routes(connect, delivery_inputs, history):
     @router.post('/{key}/order-evidence/details')
     def details(key: str, request: DetailInput, response: Response) -> DetailView:
         response.headers['Cache-Control']='no-store'
+        if request.job:
+            def restored(db):
+                row,aggregate,source,binding=archived(db,key,request.job,request.basis)
+                if source is None or request.month!=aggregate.month:
+                    raise HTTPException(410,'此成品未留存可核对的原订单；保留归档汇总')
+                target,current,grant=archived_access(binding,row,source,request.store)
+                point=next((p for p in aggregate.points if (p.month,p.store)==(request.month,request.store)),None)
+                if point is None:
+                    raise HTTPException(409,'这家店没有可核实的归档依据，不以其他范围替代')
+                return target,source,archived_snapshot(target,current,source,request.store),grant
+            with closing(connect()) as db:
+                target,source,snap,grant=restored(db)
+            if request.verify_only:
+                return DetailView(basis=request.basis,page=request.page)
+            try:
+                total,rows=detail_page(source.parts,snap,request.month,request.store,request.scope,request.page,
+                                       request.search.strip(),store_field=(source.store_field or None) if request.store else None)
+            except (OSError,ValueError,RuntimeError,TypeError,KeyError):
+                raise HTTPException(503,'历史明细暂时无法完整读取，请稍后重试') from None
+            with closing(connect()) as db:
+                if restored(db)!=(target,source,snap,grant):
+                    raise HTTPException(403,'明细授权已变化，请重新打开依据')
+            page=[DetailRow(order=identity,day=day,store=shop,cancelled=cancelled,complaint=complaint)
+                  for identity,day,shop,cancelled,complaint in rows]
+            log.info('Archived order detail read job=%s version=%d month=%s scope=%s row_count=%d',
+                     request.job,snap.version,request.month,'store' if request.store else 'area',len(page))
+            return DetailView(basis=request.basis,page=request.page,total=total,rows=page)
+
         def authorize(db, *, verify_point=True):
             initial=ref_check(db,key,request.basis)
             if initial[1]!=request.month:
