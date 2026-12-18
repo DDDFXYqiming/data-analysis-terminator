@@ -4412,6 +4412,23 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** ModuleEngineMatrix */
+        ModuleEngineMatrix: {
+            duckdb: components["schemas"]["ModuleEngineSupport"];
+            elasticsearch: components["schemas"]["ModuleEngineSupport"];
+        };
+        /** ModuleEngineSupport */
+        ModuleEngineSupport: {
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "direct" | "conditional" | "needs_binding" | "unavailable";
+            /** Reason */
+            reason: string;
+            /** Alternative */
+            alternative?: string | null;
+        };
         /**
          * ModuleSchemaModel
          * @description `/api/modules` 里的一条。
@@ -4432,6 +4449,7 @@ export interface components {
              * @enum {string}
              */
             execution: "portable" | "derived" | "elasticsearch";
+            engine_support: components["schemas"]["ModuleEngineMatrix"];
             /** Result Schema */
             result_schema?: {
                 [key: string]: unknown;

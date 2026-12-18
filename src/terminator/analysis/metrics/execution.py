@@ -40,6 +40,7 @@ class _Request:
     scroll: bool
     analysis: Query | None = None
     record_scope: Query | None = None
+    local_legacy: bool = False
 
 
 def _request(definition: MetricDefinition, context: dict[str, Any]) -> _Request:
@@ -50,6 +51,9 @@ def _request(definition: MetricDefinition, context: dict[str, Any]) -> _Request:
     is_local = local(context.get("data_profile") or {})
     if is_local:
         runtime.local_support(definition.module, definition.inputs, module)
+        legacy_plan = runtime.local_adapter_plan(definition, context)
+        if legacy_plan is not None:
+            return _Request(definition, module, metric_context, None, False, False, legacy_plan, local_legacy=True)
     if hasattr(module, "build_analysis"):
         spec = runtime.build_analysis(module, definition, metric_context)
         if spec is not None:
@@ -364,6 +368,8 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
                 continue
             if req.analysis is not None:
                 response = runtime.run(req.analysis, mid, req.context)
+                if req.local_legacy:
+                    response = runtime.LOCAL_ADAPTERS[req.definition.module].response(req.definition, response)
             elif req.body is None:
                 response = {}
             elif req.scroll:

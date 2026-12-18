@@ -14,7 +14,7 @@ from typing import Any
 from terminator.analysis.metrics._registry import get_metric_modules, metric_module
 from terminator.analysis.metrics.result_contract import describe, validate_links
 from terminator.config.settings import Settings
-from terminator.analysis.portable.runtime import execution_kind, local_support
+from terminator.analysis.portable.runtime import engine_support, execution_kind, local_support
 from terminator.data.source import local
 from terminator.progress import ProgressCallback
 
@@ -392,6 +392,7 @@ def module_schema(name: str) -> dict[str, Any] | None:
         "name": name,
         "params": params,
         "execution": execution_kind(name, inst),
+        "engine_support": engine_support(name, inst),
         "output_fields": get_output_fields(name) or [],
         "output_shape": output_shape(name),
         "result_schema": describe(name),
