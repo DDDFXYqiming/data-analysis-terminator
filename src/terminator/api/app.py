@@ -2125,6 +2125,8 @@ def create_app() -> FastAPI:
         except PreviewCancelled as exc:
             logger.info("Metric trial stopped at progress checkpoint")
             raise HTTPException(409, str(exc)) from exc
+        except HTTPException:
+            raise
         except Exception as exc:
             if local(plan.data) or plan.data.get("portable") or plan.data.get("row_filters") or has_analysis(plan.metrics):
                 raise HTTPException(400, f"真实试跑失败：{_describe_failure(exc)}") from exc

@@ -528,6 +528,10 @@ def run_metric_preview(
         raise ValueError("试跑指标或其上游可能调用大模型，需要确认")
 
     agent = TerminatorAgent(settings)
+    if plan.data.get("connected_read_only") is True:
+        from terminator.api.profile_sources import verify_saved_source
+
+        verify_saved_source(plan.data, agent.es)
     ctx = agent._build_context(None, None, plan.data)
     es = None if local(plan.data) else agent.es
     ctx.update(es=es, data_profile=plan.data, profile_path=str(plan.path), snapshot=snapshot)

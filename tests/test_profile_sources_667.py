@@ -45,6 +45,8 @@ def _fake_es(monkeypatch, configured="permitted-source", actual=None):
             return {"count": 0, "_shards": {"total": 1, "successful": 1, "failed": 0}}
 
     monkeypatch.setattr(profile_sources, "create_es_client", lambda settings: Client())
+    from terminator import agent_core
+    monkeypatch.setattr(agent_core, "create_es_client", lambda settings: Client())
     return requests
 
 
@@ -138,5 +140,10 @@ def test_saved_connection_requires_live_grant_and_concrete_target(api, monkeypat
         assert c.get("/api/reports/preview?profile=revocable_es&structure=true").status_code == 403
         assert c.post("/api/profiles", json={"name":"copy_revoked","from":"revocable_es"}).status_code == 403
         assert c.post("/api/reports/run", json={"profile":"revocable_es"}).status_code == 403
+        trial = c.post("/api/metrics/preview", json={"profile": "revocable_es", "metric": {
+            "module": "aggregate", "measures": [{"key":"records", "op":"count"}],
+        }})
+        assert trial.status_code == (400 if configured is None else 403), trial.text
+        assert "data" not in trial.json()
         if configured is None:
             assert log == []
