@@ -3,7 +3,7 @@ from typing import Any
 
 from terminator.agent_core import TerminatorAgent
 from terminator.analysis.metrics.execution import _request
-from terminator.analysis.metrics._query_plan import build_metric_definitions, order_metric_dependencies
+from terminator.analysis.metrics._query_plan import required_definitions
 from terminator.config.profile import load_metric_requirements
 from terminator.render.renderers_core import report_period_label
 
@@ -24,17 +24,16 @@ def _dates(node):
 
 def estimate_period(cfg: dict[str, Any], path: str, es) -> str:
     data = cfg['data']
-    defs = build_metric_definitions(cfg['metrics']['metrics'])
-    order = order_metric_dependencies(load_metric_requirements(path).ids, defs)
+    defs = required_definitions(load_metric_requirements(path).ids, cfg['metrics']['metrics'])
     ctx = TerminatorAgent.query_context(None, None, data, data['es_index'])
     ctx['data_profile'] = data
     groups = {}
-    for mid in order:
-        if defs[mid].module not in _MONTH_MODULES:
+    for definition in defs.values():
+        if definition.module not in _MONTH_MODULES:
             continue
-        body = _request(defs[mid], ctx).body or {}
+        body = _request(definition, ctx).body or {}
         query = body.get('query', {'match_all': {}})
-        focus_only = defs[mid].module == 'region_month'
+        focus_only = definition.module == 'region_month'
         for field in _dates(body.get('aggs', {})):
             groups[(field, repr(query), focus_only)] = query
     if not groups:

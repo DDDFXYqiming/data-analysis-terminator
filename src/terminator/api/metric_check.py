@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from terminator.config.profile import load_profile, load_report_spec
+from terminator.config.profile import load_profile, metric_requirements_from_profile, report_spec_from_profile
 from terminator.data.source import has_analysis, local
 
 
@@ -22,32 +22,31 @@ def _field_params(metric: dict[str, Any]) -> list[tuple[str, str]]:
     return out
 
 
-def _referenced_metrics(profile: dict[str, Any], profile_path: str | None) -> dict[str, list[str]]:
-    used: dict[str, list[str]] = {}
-
-    def note(metric_id: str, where: str) -> None:
-        if not metric_id:
-            return
-        used.setdefault(metric_id, []).append(where)
-
+def _referenced_metrics(profile: dict[str, Any]) -> dict[str, list[str]]:
+    required = metric_requirements_from_profile(profile)
+    used: dict[str, list[str]] = {mid: [] for mid in required.ids if mid}
     try:
-        spec = load_report_spec(profile_path)
-    except Exception:
-        spec = None
-
-    if spec is not None:
-        for chapter in spec.chapters:
-            for section in chapter.sections:
-                for mid in section.metrics:
-                    note(mid, f"章节「{chapter.title}」/ 小节「{section.title}」")
-
-    render = profile.get("render") or {}
-    for ledger_id, spec_item in (render.get("ledgers") or {}).items():
-        if isinstance(spec_item, dict):
-            note(str(spec_item.get("metric") or ""), f"台账「{ledger_id}」")
-
-    for mid in (profile.get("report") or {}).get("metrics") or ():
-        note(str(mid), "报告级指标")
+        chapters = report_spec_from_profile(profile).chapters
+    except (AttributeError, KeyError, TypeError, ValueError):
+        chapters = ()
+    for chapter in chapters:
+        direct = set()
+        for section in chapter.sections:
+            for mid in section.metrics:
+                if mid in used:
+                    direct.add(mid)
+                    used[mid].append(f"章节「{chapter.title}」/ 小节「{section.title}」")
+        for mid in required.by_chapter[chapter.id]:
+            if mid in used and mid not in direct:
+                used[mid].append(f"章节「{chapter.title}」")
+    ledgers = (profile.get("render") or {}).get("ledgers") or {}
+    for ledger_id, mid in zip(ledgers, required.ledger, strict=True):
+        if mid in used:
+            used[mid].append(f"台账「{ledger_id}」")
+    for ids, label in ((required.report, "报告级指标"), (required.narrative, "叙事指标")):
+        for mid in ids:
+            if mid in used:
+                used[mid].append(label)
 
     definitions = {str(m["id"]): m for m in (profile.get("metrics") or {}).get("metrics", []) if m.get("id")}
     pending = list(used)
@@ -58,7 +57,7 @@ def _referenced_metrics(profile: dict[str, Any], profile_path: str | None) -> di
             continue
         for dep in inputs.values():
             if isinstance(dep, str) and dep in definitions and dep not in used:
-                note(dep, f"指标「{mid}」的上游")
+                used[dep] = [f"指标「{mid}」的上游"]
                 pending.append(dep)
     return used
 
@@ -114,7 +113,7 @@ def check_profile(profile_path: str | None = None) -> dict[str, Any]:
     by_id = {str(m.get("id")): m for m in metrics_list if m.get("id")}
 
     findings: list[dict[str, Any]] = []
-    used = _referenced_metrics(cfg, profile_path)
+    used = _referenced_metrics(cfg)
 
     missing_metrics = sorted(mid for mid in used if mid not in by_id)
     for mid in missing_metrics:

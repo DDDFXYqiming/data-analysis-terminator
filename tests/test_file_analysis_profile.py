@@ -144,9 +144,15 @@ def test_legacy_es_layout_reuse_checks_import_revision(tmp_path, monkeypatch):
     assert not api.requires_real(api.load_profile(str(target)))
     computations = []
 
+    from terminator.analysis import result_store
+    from terminator.config.profile import load_metric_requirements
+
+    version = ["fictional-index", {"0": 11}, 12]
+    monkeypatch.setattr(result_store, "revision", lambda *args: version)
+
     def analyze(*args, **kwargs):
         computations.append(True)
-        return {"result-marker": {"total": 12}}
+        return {mid: {"total": 12} for mid in load_metric_requirements(str(target)).ids}
 
     monkeypatch.setattr(api.modules, "analyze_profile", analyze)
     monkeypatch.setattr(api.modules, "es_reachable", lambda cfg: True)
@@ -160,6 +166,7 @@ def test_legacy_es_layout_reuse_checks_import_revision(tmp_path, monkeypatch):
     view = {**lookup, "structure": True, "reuse": True}
     reused = client.get(endpoint, params=view).json()
     assert reused["previewReused"] and reused["title"] == "变更展示名"
+    version = ["fictional-index", {"0": 12}, 13]
     api.preview_cache.mark_es_import(cfg["data"]["es_index"])
     after_import = client.get(endpoint, params=view).json()
     assert after_import["sourceRevision"] != reused["sourceRevision"] and not after_import["previewReused"]

@@ -1,32 +1,7 @@
 """Attach known in-scope province rankings without changing the source rowset."""
-from hashlib import sha256
-import json
-
 from terminator.render.table_rows import table_cell
 
 COLUMN = "_dat_province_names"
-
-
-def metric_ids(section):
-    for block in section.get("blocks") or []:
-        if not isinstance(block, dict):
-            continue
-        if block.get("type") == "row":
-            yield from metric_ids(block)
-        config = block.get("province_column")
-        if block.get("type") == "table" and isinstance(config, dict) and isinstance(config.get("metric"), str):
-            yield config["metric"]
-
-
-def scope_proof(definition, body, context, index):
-    module = definition.module
-    field = definition.text_param("group_field" if module == "trend_stats" else "field",
-                                  default="subcategory" if module == "subcategory_regions" else "")
-    parent = definition.text_param("parent_field") if module == "subcategory_regions" else ""
-    query = body.get("query") or {"match_all": {}}
-    digest = sha256(json.dumps([index, query], sort_keys=True, ensure_ascii=False).encode()).hexdigest()
-    month = context.get("target_month") if definition.params.get("scope") != "all" else None
-    return dict(signature=digest, field=field, parent=parent, module=module, month=month)
 
 
 def with_lookup(data, block, source):

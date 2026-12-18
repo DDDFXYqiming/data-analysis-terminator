@@ -269,25 +269,3 @@ def validate_display_config(render: dict[str, Any]) -> None:
             pending.extend(item.values())
         elif isinstance(item, list):
             pending.extend(item)
-
-
-def ledger_display_only(before: object, after: object) -> bool:
-    """True only when every worksheet and raw column definition is unchanged."""
-    def strip_column(col):
-        return {k: v for k, v in col.items() if k != "number_display"} if isinstance(col, dict) else col
-
-    def strip_sheet(sheet):
-        if not isinstance(sheet, dict) or not isinstance(sheet.get("columns"), list):
-            return sheet
-        return {**sheet, "columns": [strip_column(col) for col in sheet["columns"]]}
-
-    def strip_metric(ledger):
-        if not isinstance(ledger, dict) or not isinstance(ledger.get("sheets"), list):
-            return ledger
-        return {**ledger, "sheets": [strip_sheet(sheet) for sheet in ledger["sheets"]]}
-
-    def strip_ledgers(ledgers):
-        return {i: strip_metric(ledger) for i, ledger in ledgers.items()} if isinstance(ledgers, dict) else ledgers
-
-    return (isinstance(before, dict) and isinstance(after, dict) and before != after
-            and strip_ledgers(before) == strip_ledgers(after))

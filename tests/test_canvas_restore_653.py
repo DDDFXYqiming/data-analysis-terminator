@@ -63,7 +63,7 @@ def test_opening_preview_restores_only_a_verified_complete_canvas(tmp_path, monk
 
         # A weak entry cannot masquerade as verified data if ES loses version access.
         version = None
-        _, weak = api._preview_versions(target, cfg["data"], store.required)
+        weak = api._preview_revision(target, cfg["data"])
         preview_cache.put(target, results, fingerprint=weak)
         assert opening() == (False, None)
 
@@ -93,11 +93,9 @@ def test_opening_preview_restores_only_a_verified_complete_canvas(tmp_path, monk
         cfg_file.write_bytes(previous)
         assert opening() == (True, results["orders"])
 
-        # Legitimate source-less builds still get a complete same-release
-        # canvas once they fetch it; their new receipt contains no v2 proof.
         monkeypatch.setattr(result_store, "receipt_scope", lambda *args: None)
         preview_cache.clear(target)
-        assert opening() == (False, None)  # Cannot verify the old v2 producer.
+        assert opening() == (False, None)
         weak_scope = store.key()
         assert weak_scope and weak_scope.canvas is None
         store.save(weak_scope, results)

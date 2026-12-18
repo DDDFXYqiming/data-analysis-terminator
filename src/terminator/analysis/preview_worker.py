@@ -9,7 +9,7 @@ from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from contextlib import asynccontextmanager
 
-from terminator.analysis.metrics._query_plan import build_metric_definitions, order_metric_dependencies
+from terminator.analysis.metrics._query_plan import required_definitions
 from terminator.analysis.metrics._registry import get_metric_modules
 from terminator.logger import DATE_FORMAT, LOG_FORMAT, get_logger
 from terminator.progress import PreviewCancelled, emit
@@ -78,11 +78,10 @@ class PreviewWorker:
             return False
         modules = get_metric_modules()
         try:
-            definitions = build_metric_definitions((cfg.get("metrics") or {}).get("metrics") or [])
-            order = order_metric_dependencies(required, definitions)
+            definitions = required_definitions(required, (cfg.get("metrics") or {}).get("metrics") or [])
         except (KeyError, TypeError, ValueError):
             return False
-        if not any(hasattr(modules.get(definitions[mid].module), "record_collector") for mid in order):
+        if not any(hasattr(modules.get(item.module), "record_collector") for item in definitions.values()):
             return False
         if self._slot.acquire(blocking=False):
             try:
