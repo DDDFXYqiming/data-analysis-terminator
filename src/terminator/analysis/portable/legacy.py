@@ -5,6 +5,7 @@ from datetime import date, timedelta
 from typing import Any, Callable, NamedTuple
 
 from terminator.analysis.portable.definition import AnalysisSpec, Condition, Dimension, Measure, Sort
+from terminator.analysis.portable.legacy_calendar import month_count_params, month_count_plan, month_count_totals
 from terminator.analysis.portable.legacy_conditions import segment_params
 from terminator.analysis.portable.query import MAX_GROUPS
 from terminator.config.schema import MetricDefinition
@@ -120,6 +121,10 @@ def _date_histogram_response(definition: MetricDefinition, result: dict, _contex
     monthly = definition.module == "monthly_comparison"
     grain = "month" if monthly else _date_grain(definition.params)
     counts = {_date_bounds(row["period"], grain): row["count"] for row in result["items"] if row["period"] is not None}
+    return {"aggregations": {definition.id: {"buckets": _format_buckets(counts, grain, short_month=monthly)}}}
+
+
+def _format_buckets(counts: dict[date, int], grain: str, *, short_month=False) -> list[dict]:
     buckets = []
     if counts:
         current, last = min(counts), max(counts)
@@ -127,11 +132,23 @@ def _date_histogram_response(definition: MetricDefinition, result: dict, _contex
             if len(buckets) >= MAX_GROUPS:
                 raise ValueError(f"连续日期分组超过 {MAX_GROUPS} 桶，请缩小范围或选择更粗粒度")
             buckets.append({"key": (current - _EPOCH).days * 86_400_000,
-                            "key_as_string": current.isoformat()[:7 if monthly else 10],
+                            "key_as_string": current.isoformat()[:7 if short_month else 10],
                             "doc_count": counts.get(current, 0)})
             if current == last:
                 break
             current = _next_bucket(current, grain)
+    return buckets
+
+
+def _month_count_response(definition: MetricDefinition, result: dict, context: dict) -> dict:
+    params = month_count_params(definition, context)
+    counts, categories = month_count_totals(result, params)
+    buckets = _format_buckets({_date_bounds(key, "month"): n for key, n in counts.items()}, "month")
+    if "group" in params:
+        for bucket in buckets:
+            groups = sorted(categories.get(bucket["key_as_string"][:7], []), key=lambda item: (-item[1], item[0]))
+            bucket[params["output"]] = {"buckets": [{"key": key, "doc_count": count} for key, count in groups],
+                                        "doc_count_error_upper_bound": 0, "sum_other_doc_count": 0}
     return {"aggregations": {definition.id: {"buckets": buckets}}}
 
 
@@ -185,6 +202,12 @@ def _segments_response(definition: MetricDefinition, result: dict, context: dict
 
 
 LOCAL_ADAPTERS = {
+    "date_histogram_nested": LegacyAdapter(month_count_plan, _month_count_response,
+                                           "本地按纯日期分月，可选一层完整关键词分组；超过分组上限不套用原生 ES 截断排名",
+                                           month_count_params),
+    "trend_stats": LegacyAdapter(month_count_plan, _month_count_response,
+                                 "本地按纯日期统计不分组的月度计数；不转换数值均值或分组、父级和地区趋势",
+                                 month_count_params),
     "date_histogram": LegacyAdapter(_date_histogram_plan, _date_histogram_response,
                                     "本地仅按原旧版 UTC 的日、周、月、季度、年分桶；其他时区请核对连续周期"),
     "monthly_comparison": LegacyAdapter(_monthly_plan, _date_histogram_response,
