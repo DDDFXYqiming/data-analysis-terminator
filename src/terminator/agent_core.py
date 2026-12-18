@@ -99,6 +99,7 @@ class TerminatorAgent:
             context["es_index"] = data_config.get("es_index") or self.settings.es_index
         context["profile_path"] = str(profile["_dir"])
         context["es"] = None if local(data_config) else self.es
+        evidence = getattr(self, "_es_archive_capture", None) if not skip_llm and not local(data_config) else None
         if self.snapshot is not None:
             context["snapshot"] = self.snapshot
         if self.aux_pinned:
@@ -133,16 +134,21 @@ class TerminatorAgent:
                 loaded = store.load_for_analysis(key, allow_checkpoint=checkpoint_for_render)
                 if checkpoint_for_render and key and not verify_checkpoint():
                     key = loaded = None
-                context["_verified_preview"] = loaded
-        results = execute_metrics(
-            context["es"],
-            required.ids,
-            metrics_config,
-            context,
-            skip_llm=skip_llm,
-            on_progress=on_progress,
-            model_name=self.settings.llm_model,
-        )
+                # A cached result does not have the formal execution's PIT.
+                context["_verified_preview"] = ({k: v for k, v in loaded.items() if k != evidence.grant.metric}
+                                                if evidence is not None and loaded else loaded)
+        from terminator.report_es_archive import capture_scope
+
+        with capture_scope(evidence):
+            results = execute_metrics(
+                context["es"],
+                required.ids,
+                metrics_config,
+                context,
+                skip_llm=skip_llm,
+                on_progress=on_progress,
+                model_name=self.settings.llm_model,
+            )
         if checkpoint_for_render and store is not None and key:
             if verify_checkpoint():
                 store.save_checkpoint(key, results)

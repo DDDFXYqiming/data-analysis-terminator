@@ -6860,6 +6860,150 @@
           }
         }
       }
+    },
+    "/api/profiles/{profile}/archive-order-evidence": {
+      "get": {
+        "summary": "Summary",
+        "operationId": "summary_api_profiles__profile__archive_order_evidence_get",
+        "parameters": [
+          {
+            "name": "profile",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Profile"
+            }
+          },
+          {
+            "name": "archive",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Archive"
+            }
+          },
+          {
+            "name": "filename",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Filename"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$",
+              "title": "Version"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArchiveOrderView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/profiles/{profile}/archive-order-evidence/orders": {
+      "post": {
+        "summary": "Details",
+        "operationId": "details_api_profiles__profile__archive_order_evidence_orders_post",
+        "parameters": [
+          {
+            "name": "profile",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Profile"
+            }
+          },
+          {
+            "name": "archive",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Archive"
+            }
+          },
+          {
+            "name": "filename",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Filename"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$",
+              "title": "Version"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderPageRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArchiveOrderPage"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -16231,6 +16375,161 @@
           "output"
         ],
         "title": "HistoryRuleUse"
+      },
+      "ArchiveOrderPage": {
+        "properties": {
+          "page": {
+            "type": "integer",
+            "title": "Page"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/ArchiveOrderRow"
+            },
+            "type": "array",
+            "title": "Rows"
+          }
+        },
+        "type": "object",
+        "required": [
+          "page",
+          "total",
+          "rows"
+        ],
+        "title": "ArchiveOrderPage"
+      },
+      "ArchiveOrderRow": {
+        "properties": {
+          "order": {
+            "type": "string",
+            "title": "Order"
+          },
+          "day": {
+            "type": "string",
+            "title": "Day"
+          },
+          "store": {
+            "type": "string",
+            "title": "Store"
+          },
+          "cancelled": {
+            "type": "boolean",
+            "title": "Cancelled"
+          },
+          "complaint": {
+            "type": "boolean",
+            "title": "Complaint"
+          }
+        },
+        "type": "object",
+        "required": [
+          "order",
+          "day",
+          "store",
+          "cancelled",
+          "complaint"
+        ],
+        "title": "ArchiveOrderRow"
+      },
+      "ArchiveOrderView": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "not_applicable",
+              "not_retained",
+              "not_authorized",
+              "expired",
+              "unavailable"
+            ],
+            "title": "Status"
+          },
+          "month": {
+            "type": "string",
+            "title": "Month",
+            "default": ""
+          },
+          "metric": {
+            "type": "string",
+            "title": "Metric",
+            "default": ""
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/OrderPoint"
+            },
+            "type": "array",
+            "title": "Points"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "ArchiveOrderView"
+      },
+      "OrderPageRequest": {
+        "properties": {
+          "store": {
+            "type": "string",
+            "maxLength": 128,
+            "title": "Store",
+            "default": ""
+          },
+          "cohort": {
+            "type": "string",
+            "enum": [
+              "all",
+              "base",
+              "complaints",
+              "cancelled"
+            ],
+            "title": "Cohort",
+            "default": "all"
+          },
+          "page": {
+            "type": "integer",
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "title": "Page",
+            "default": 1
+          }
+        },
+        "type": "object",
+        "title": "OrderPageRequest"
+      },
+      "OrderPoint": {
+        "properties": {
+          "store": {
+            "type": "string",
+            "title": "Store"
+          },
+          "base": {
+            "type": "integer",
+            "title": "Base"
+          },
+          "complaints": {
+            "type": "integer",
+            "title": "Complaints"
+          },
+          "rate": {
+            "type": "string",
+            "title": "Rate"
+          }
+        },
+        "type": "object",
+        "required": [
+          "store",
+          "base",
+          "complaints",
+          "rate"
+        ],
+        "title": "OrderPoint"
       }
     }
   }

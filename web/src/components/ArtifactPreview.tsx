@@ -17,6 +17,7 @@ import {
 import type { ArchiveSelection, LatestReport, WorkbookFile } from "../api";
 import { archiveKind, latestArchive } from "../artifacts/latestArchive";
 import WorkbookArtifact from "./WorkbookArtifact";
+import ArchivedEsOrders from "./ArchivedEsOrders";
 import ReadingDeliveryChecks, {resolveArchiveDelivery, type DeliveryLocation} from "./ReadingDeliveryChecks";
 
 const MarkdownArtifact = lazy(() => import("./MarkdownArtifact"));
@@ -381,7 +382,10 @@ export function ArtifactPreview({ profile, selection, jobId, defaultKind, filena
             </a>
           </div>
           {effectiveActive === "html" ? (
-            <HtmlArtifact key={pickedItem.url} url={pickedItem.url} name={pickedItem.name} />
+            <>
+              {loaded.exactArchive && <ArchivedEsOrders key={loaded.exactArchive.version} file={loaded.exactArchive} />}
+              <HtmlArtifact key={pickedItem.url} url={pickedItem.url} name={pickedItem.name} />
+            </>
           ) : effectiveActive === "markdown" ? (
             <Suspense fallback={<Spin />}>
               <MarkdownArtifact key={pickedItem.url} sourceUrl={pickedItem.url} source={mdSource} />

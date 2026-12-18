@@ -107,6 +107,7 @@ class ElasticAnalysis:
         definitions = self.client.indices.get_mapping(index=self.index)
         if len(definitions) != 1:
             raise ValueError("通用分析只支持绑定单个 ES 索引")
+        self.concrete_index = next(iter(definitions))
         self.fields = next(iter(definitions.values())).get("mappings", {}).get("properties", {})
         reply = self.client.open_point_in_time(index=self.index, keep_alive="2m")
         self.pit = reply["id"]

@@ -68,7 +68,19 @@ def open_executor(stack, context: dict, index: str):
     if engine == "elasticsearch":
         from terminator.analysis.portable.elasticsearch import ElasticAnalysis
 
-        return stack.enter_context(ElasticAnalysis(context["es"], index)).execute
+        executor = stack.enter_context(ElasticAnalysis(context["es"], index))
+        from terminator.report_es_archive import active_capture
+
+        capture = active_capture()
+        if capture is None:
+            return executor.execute
+
+        def run(query, mid):
+            result = executor.execute(query, mid)
+            capture.observe(executor, query, mid, result)
+            return result
+
+        return run
     raise ValueError(f"没有可用的分析引擎：{engine}")
 
 

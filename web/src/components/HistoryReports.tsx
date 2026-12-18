@@ -1,5 +1,6 @@
 import "./HistoryReports.css";
 import WorkbookArtifact from "./WorkbookArtifact";
+import ArchivedEsOrders from "./ArchivedEsOrders";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { Alert, Button, Empty, Select, Spin, Tag, message } from "antd";
 import {
@@ -18,9 +19,10 @@ import {
   fetchReportHistory,
   historyFileUrl,
   importHistoryReport,
+  selectedArchiveFileURL,
 } from "../api";
 import type { components } from "../api-types.gen";
-import type { HistoryEntry, HistoryFiles, HistoryImportCandidate } from "../api";
+import type { ArchiveSelection, HistoryEntry, HistoryFiles, HistoryImportCandidate } from "../api";
 
 const FORMAT_LABEL: Record<string, string> = {
   markdown: "Markdown",
@@ -278,7 +280,7 @@ export function HistoryReports({ profile, onContinue }: { profile?: string; onCo
               </div>
               {continuationError?.name === entry.name && <Alert type="warning" showIcon title={continuationError.message} />}
               <div id={filesRegion + encodeURIComponent(entry.name)} hidden={openName !== entry.name}>
-                {openName === entry.name && <HistoryFileList name={entry.name} />}
+                {openName === entry.name && <HistoryFileList name={entry.name} profile={entry.profile || undefined} />}
               </div>
             </li>
           ))}
@@ -492,7 +494,7 @@ function AdoptForm({
   );
 }
 
-function HistoryFileList({ name }: { name: string }) {
+function HistoryFileList({ name, profile }: { name: string; profile?: string }) {
   const [data, setData] = useState<HistoryFiles | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
@@ -587,7 +589,7 @@ function HistoryFileList({ name }: { name: string }) {
                 </div>
                 {workbook
                   ? <WorkbookArtifact key={file.rel} file={{ directory: name, path: file.rel }} />
-                  : <HistoryPreview name={name} rel={file.rel} kind={file.format} />
+                  : <HistoryPreview key={file.rel} name={name} rel={file.rel} kind={file.format} profile={profile} filename={file.name} />
                 }
               </div>
             )}
@@ -602,40 +604,56 @@ function HistoryPreview({
   name,
   rel,
   kind,
+  profile,
+  filename,
 }: {
   name: string;
   rel: string;
   kind: string;
+  profile?: string;
+  filename: string;
 }) {
-  const [text, setText] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{ text: string; exact?: ArchiveSelection }>();
   const [err, setErr] = useState<string | null>(null);
 
   useEffect(() => {
-    let alive = true;
-    setText(null);
+    const control = new AbortController();
+    setPreview(undefined);
     setErr(null);
-    fetch(historyFileUrl(name, rel))
-      .then((r) =>
-        r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`))
-      )
-      .then((t) => alive && setText(t))
-      .catch((e: any) => alive && setErr(String(e?.message || e)));
-    return () => {
-      alive = false;
-    };
-  }, [name, rel]);
+    const init = { signal: control.signal, cache: "no-store" as const };
+    async function open() {
+      let exact: ArchiveSelection | undefined;
+      if (kind === "html" && profile && rel === `html/${filename}`) {
+        const query = new URLSearchParams({archive:name,kind,filename});
+        const r = await fetch(`/api/profiles/${encodeURIComponent(profile)}/archive-selection?${query}`, init);
+        if (r.ok) {
+          const item: ArchiveSelection = await r.json();
+          if (item.profile === profile && item.archive === name && item.filename === filename && item.format === kind) exact = item;
+        }
+      }
+      const response = await fetch(exact ? selectedArchiveFileURL(exact) : historyFileUrl(name, rel), init);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const text = await response.text();
+      if (!control.signal.aborted) setPreview({text, exact});
+    }
+    open().catch(e => { if (!control.signal.aborted) setErr(String(e?.message || e)); });
+    return () => control.abort();
+  }, [name, rel, kind, profile, filename]);
 
   if (err) return <Alert type="error" showIcon message={`读取失败：${err}`} />;
-  if (text === null) return <Spin />;
+  if (!preview) return <Spin />;
   if (kind === "html") {
     return (
-      <iframe
-        className="history-frame"
-        title={rel}
-        srcDoc={text}
-        sandbox="allow-scripts"
-      />
+      <>
+        {preview.exact && <ArchivedEsOrders key={preview.exact.version} file={preview.exact} />}
+        <iframe
+          className="history-frame"
+          title={rel}
+          srcDoc={preview.text}
+          sandbox="allow-scripts"
+        />
+      </>
     );
   }
-  return <pre className="history-source">{text}</pre>;
+  return <pre className="history-source">{preview.text}</pre>;
 }

@@ -1072,10 +1072,12 @@ def _llm_preview_scope(
 
 
 def create_app() -> FastAPI:
-    from terminator.analysis.preview_worker import preview_lifespan
+    from terminator.api.report_es_archive_routes import (
+        OrderEvidenceGenerationPrincipal, evidence_lifespan, es_evidence_router, generation_principal,
+    )
 
     app = FastAPI(
-        lifespan=preview_lifespan,
+        lifespan=evidence_lifespan(REPO_ROOT / "data"),
         title="Terminator Report API",
         description="Profile 驱动的报告生成引擎的 HTTP 薄壳",
         version=__version__,
@@ -1084,6 +1086,8 @@ def create_app() -> FastAPI:
 
     app.include_router(model_service.router)
     app.include_router(archive_selection_router(PROFILES_DIR, REPO_ROOT / "outputs"))
+    app.include_router(es_evidence_router(PROFILES_DIR, REPO_ROOT / "outputs", REPO_ROOT / "data"))
+    app.add_middleware(OrderEvidenceGenerationPrincipal)
     app.include_router(recovery_router(PROFILES_DIR, REPO_ROOT / "data" / "editor-recovery.sqlite3", _operation_version))
     from terminator.api.batch_delivery import batch_router
     from terminator.api.report_delivery_routes import ArchiveBatchAuthorization
@@ -2593,6 +2597,7 @@ def create_app() -> FastAPI:
                 "finishedAt": None,
                 "configStamp": config_stamp,
                 "_businessRuleScope": rule_scope,
+                "_archiveOrderPrincipal": generation_principal(),
             }
         def run_once():
             try:
@@ -3243,6 +3248,7 @@ def _render_with_report_data(
 def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str | None) -> None:
     with _jobs_lock:
         job = _jobs.get(job_id)
+        order_principal = job.pop("_archiveOrderPrincipal", None) if job else None
     if job is None:
         return
 
@@ -3317,6 +3323,16 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
                 raise ValueError("本地数据版本与确认时不一致，请重新生成")
             log(f"本地 DuckDB · {pinned.dataset} · v{pinned.version} · {pinned.rows} 行")
         business_rule_usage = []
+        es_evidence = None
+        if cfg and not use_mock and not local(cfg["data"]):
+            from terminator.report_es_archive import Capture
+            es_evidence = Capture.prepare(Path(profile_path), REPO_ROOT / "data", cfg,
+                                          cfg["data"].get("es_index") or runtime_settings.get_settings().es_index, start, end,
+                                          order_principal)
+            if es_evidence is not None:
+                # Independent jobs can finish in the same second. A retention
+                # record never binds to another job's output directory.
+                out = out.with_name(f"{out.name}-{job_id}")
         if use_mock:
             log("使用方案内置的虚构示例数据" if story else "ES 不可达 → 走 mock 数据（产物结构与真实跑一致，内容为虚构）")
             progress("metrics", message="加载示例数据")
@@ -3330,6 +3346,8 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
                 agent.snapshot = pinned
                 agent.aux_snapshot = pinned_aux
                 agent.aux_pinned = True
+            if es_evidence is not None:
+                agent._es_archive_capture = es_evidence
             log(f"分析指标 → 输出目录 {out.name}")
             produced = agent.generate_report(out, start, end, profile_path, on_progress=progress,
                                              checkpoint_for_render=True)
@@ -3386,6 +3404,14 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
             )
         except Exception as exc:
             log(f"manifest 写入失败（不影响产物）: {exc}")
+        else:
+            if es_evidence is not None and outputs:
+                try:
+                    es_evidence.save(job_id, out, produced, produced_at)
+                except (OSError, ValueError, RuntimeError):
+                    # The approved daily report isn't contingent on optional
+                    # evidence storage. No raw exception details in job logs.
+                    logger.info("Report archived order proof not retained")
 
         with _jobs_lock:
             job["outputs"] = outputs

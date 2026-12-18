@@ -4,6 +4,40 @@
  */
 
 export interface paths {
+    "/api/profiles/{profile}/archive-order-evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Summary */
+        get: operations["summary_api_profiles__profile__archive_order_evidence_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/profiles/{profile}/archive-order-evidence/orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Details */
+        post: operations["details_api_profiles__profile__archive_order_evidence_orders_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/business-rules/{name}/sample/targets": {
         parameters: { query?: never; header?: never; path?: never; cookie?: never; };
         get: operations["sample_targets_api_business_rules__name__sample_targets_get"];
@@ -2080,6 +2114,78 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** ArchiveOrderPage */
+        ArchiveOrderPage: {
+            /** Page */
+            page: number;
+            /** Total */
+            total: number;
+            /** Rows */
+            rows: components["schemas"]["ArchiveOrderRow"][];
+        };
+        /** ArchiveOrderRow */
+        ArchiveOrderRow: {
+            /** Order */
+            order: string;
+            /** Day */
+            day: string;
+            /** Store */
+            store: string;
+            /** Cancelled */
+            cancelled: boolean;
+            /** Complaint */
+            complaint: boolean;
+        };
+        /** ArchiveOrderView */
+        ArchiveOrderView: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ready" | "not_applicable" | "not_retained" | "not_authorized" | "expired" | "unavailable";
+            /**
+             * Month
+             * @default
+             */
+            month: string;
+            /**
+             * Metric
+             * @default
+             */
+            metric: string;
+            /** Points */
+            points?: components["schemas"]["OrderPoint"][];
+        };
+        /** OrderPageRequest */
+        OrderPageRequest: {
+            /**
+             * Store
+             * @default
+             */
+            store: string;
+            /**
+             * Cohort
+             * @default all
+             * @enum {string}
+             */
+            cohort: "all" | "base" | "complaints" | "cancelled";
+            /**
+             * Page
+             * @default 1
+             */
+            page: number;
+        };
+        /** OrderPoint */
+        OrderPoint: {
+            /** Store */
+            store: string;
+            /** Base */
+            base: number;
+            /** Complaints */
+            complaints: number;
+            /** Rate */
+            rate: string;
+        };
         "SampleSelection": { "target": components["schemas"]["SampleTarget"]; };
         "SampleTarget": { "block": components["schemas"]["SampleBlock"]; "ranking": components["schemas"]["Contract"]; };
         "SampleBlock": { "section": string; "block_id": string; "metric": string; "shop_key_field": string; };
@@ -5663,6 +5769,80 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    summary_api_profiles__profile__archive_order_evidence_get: {
+        parameters: {
+            query: {
+                archive: string;
+                filename: string;
+                version: string;
+            };
+            header?: never;
+            path: {
+                profile: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArchiveOrderView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    details_api_profiles__profile__archive_order_evidence_orders_post: {
+        parameters: {
+            query: {
+                archive: string;
+                filename: string;
+                version: string;
+            };
+            header?: never;
+            path: {
+                profile: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrderPageRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArchiveOrderPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     sample_targets_api_business_rules__name__sample_targets_get: {
         parameters: { query?: never; header?: never; path: { name: string; }; cookie?: never; };
         requestBody?: never;
