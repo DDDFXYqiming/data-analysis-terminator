@@ -14,6 +14,7 @@ const key = (profile: string) => "dat.operation.v1/" + encodeURIComponent(profil
 const changed = "dat.operation.changed";
 
 class OperationResponseError extends Error {}
+export class ImportWriteUncertain extends Error {}
 
 async function request<T>(path: string, body?: string | FormData): Promise<T> {
   const response = await fetch(base + path, body === undefined ? { cache: "no-store" } : {
@@ -22,6 +23,7 @@ async function request<T>(path: string, body?: string | FormData): Promise<T> {
   if (!response.ok) {
     const data = await response.json().catch(() => null);
     if (typeof data?.detail === "string") throw new OperationResponseError(data.detail);
+    if (typeof data?.detail?.message === "string") throw new OperationResponseError(data.detail.message);
     throw new Error("操作未通过核对，请检查参数和当前方案。");
   }
   return response.json();
@@ -54,7 +56,9 @@ function describe(r: Receipt) {
     case "changed": return "参数或版本已变化，请重新审阅";
     case "expired": return "确认已过期，请重新审阅";
     case "rejected": return "已拒绝，没有执行";
-    case "failed": return label[r.kind] + "失败，请先核对已写入的内容";
+    case "failed":
+      if (r.kind === "import" && r.result?.partialWrite && typeof r.result.message === "string") return r.result.message;
+      return label[r.kind] + "失败，请先核对已写入的内容";
     case "unknown": return "服务已重启，原操作结果未知。请先核对数据或历史报告，勿重复提交。";
   }
 }
@@ -63,7 +67,8 @@ export async function prepare(spec: Input<Spec>, file?: File): Promise<Approval>
   const previous = remembered(spec.profile);
   if (previous) {
     const old = await receipt(previous);
-    if (["running", "review", "unknown"].includes(old.status)) throw new Error(describe(old));
+    if (["running", "review", "unknown"].includes(old.status) ||
+        (spec.kind === "import" && old.status === "failed" && old.result?.partialWrite)) throw new Error(describe(old));
   }
   const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, "0")).join("");
   const raw = JSON.stringify({ ...spec, requestId });
@@ -95,11 +100,22 @@ export async function execute({ ticket, request: raw }: Approval, file?: File) {
     result = await request<Receipt>(`/${ticket.id}/confirm`, data);
   } catch (error) {
     const recovered = await receipt(ticket.id).catch(() => null);
-    if (!recovered || recovered.status === "review") throw new Error("连接中断，正在核对原操作，暂勿重复提交。");
+    if (!recovered || recovered.status === "review") {
+      const message = "连接中断，正在核对原操作，暂勿重复提交。";
+      if (ticket.kind === "import") throw new ImportWriteUncertain(message);
+      throw new Error(message);
+    }
     if (recovered.status === "changed" || recovered.status === "failed") {
+      if (ticket.kind === "import" && recovered.status === "failed" && recovered.result?.partialWrite) {
+        throw new ImportWriteUncertain(describe(recovered));
+      }
       track(ticket.profile);
+      if (recovered.status === "changed" && !(error instanceof OperationResponseError)) {
+        throw new OperationResponseError(typeof recovered.result?.message === "string"
+          ? recovered.result.message : describe(recovered));
+      }
       if (ticket.kind === "import" && recovered.status === "failed" && !(error instanceof OperationResponseError)) {
-        throw new Error("导入失败且未收到完整回执，部分记录可能已写入。请先核对索引，勿重复提交。");
+        throw new ImportWriteUncertain("导入失败且未收到完整回执，部分记录可能已写入。请先核对索引，勿重复提交。");
       }
       throw error;
     }
@@ -107,8 +123,12 @@ export async function execute({ ticket, request: raw }: Approval, file?: File) {
   }
   if (result.id !== ticket.id || result.profile !== ticket.profile || result.kind !== ticket.kind ||
       result.requestId !== ticket.requestId) throw new Error("返回的操作与本次请求不符，请核对历史记录。");
-  if (result.status !== "unknown" && result.status !== "running" && result.status !== "review") track(ticket.profile);
+  if (result.status !== "unknown" && result.status !== "running" && result.status !== "review" &&
+      !(result.kind === "import" && result.status === "failed" && result.result?.partialWrite)) track(ticket.profile);
   if (result.status !== "done" && !(result.kind === "generate" && result.status === "running")) {
+    if (result.kind === "import" && (result.result?.partialWrite || ["running", "unknown"].includes(result.status))) {
+      throw new ImportWriteUncertain(describe(result));
+    }
     throw new Error(describe(result));
   }
   return result.result ?? {};
