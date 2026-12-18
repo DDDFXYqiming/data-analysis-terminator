@@ -14,6 +14,17 @@ export interface ScopeItem {
   label: string;
 }
 
+export function chatReferences(items: ScopeItem[], modes: { value: string; label: string }[]) {
+  const byValue = new Map<string, { label: string } | undefined>();
+  for (const item of [...modes, ...items]) {
+    byValue.set(item.value, byValue.has(item.value) ? undefined : item);
+  }
+  return {
+    options: items.filter(item => byValue.get(item.value) === item),
+    resolve: (value: string) => byValue.get(value),
+  };
+}
+
 interface Props {
   items: ScopeItem[];
   reference: string;

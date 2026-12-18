@@ -429,7 +429,6 @@ const server = http.createServer(async (req, res) => {
             : "";
           const step = toolSteps.find((s) => s.id === stepId);
           tracker.finish(stepId, failed, tool);
-          if (step) step.state = failed ? "failed" : "done";
           let reason = null;
           if (failed) {
             const res = event.result;
@@ -441,6 +440,12 @@ const server = http.createServer(async (req, res) => {
                 ? "工具拒绝了请求，详情已隐藏"
                 : String(text || "").replace(/\s+/g, " ").trim().slice(0, 300) || null;
           }
+          if (step) {
+            step.state = failed ? "failed" : "done";
+            if (Number.isFinite(event.durationMs)) step.ms = event.durationMs;
+            if (reason) step.error = reason;
+            if (!failed && summary) step.summary = summary;
+          }
           console.info("[pi-sidecar] tool request=%s turn=%s call_id=%s tool=%s state=%s outcome=%s duration_ms=%s",
             requestId, turnId, logToken(stepId), logToken(tool), failed ? "failed" : "done", outcome,
             typeof event.durationMs === "number" ? Math.round(event.durationMs) : "-");
@@ -450,7 +455,7 @@ const server = http.createServer(async (req, res) => {
             stepState: failed ? "failed" : "done",
             stepOutcome: outcome,
             ...(typeof event.durationMs === "number" ? { stepMs: event.durationMs } : {}),
-            stepSummary: failed ? "" : summary || step.summary || (step.stage ? stageLabels[step.stage] : ""),
+            stepSummary: failed ? "" : summary || step?.summary || (step?.stage ? stageLabels[step.stage] : ""),
             ...(reason ? { stepError: reason } : {}),
           });
           return;

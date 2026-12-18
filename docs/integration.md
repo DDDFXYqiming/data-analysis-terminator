@@ -1,6 +1,6 @@
 # DAT 报告服务接入规范
 
-**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.40　｜　适用版本 v1.6.224（含本地合并补丁）　｜　2026-12-18　｜　[下载 Word 版](integration.docx)
+**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.41　｜　适用版本 v1.6.227（含本地合并补丁）　｜　2026-12-18　｜　[下载 Word 版](integration.docx)
 
 ## 文档变更记录
 
@@ -46,7 +46,8 @@
 | 38 | 单指标试跑及画布取数进度与取消 | V1.37 | 2026-12-17 | DAT 项目组 |
 | 39 | 批量导入 ZIP 及工作表解压上限 | V1.38 | 2026-12-17 | DAT 项目组 |
 | 40 | 整包增量导入与取数结果复用 | V1.39 | 2026-12-17 | DAT 项目组 |
-| 41 | 本地按行标识合并预检及导入回执 | V1.40 | 2026-12-18 | DAT 项目组 |
+| 41 | 对话历史恢复步骤耗时与失败原因 | V1.40 | 2026-12-18 | DAT 项目组 |
+| 42 | 本地按行标识合并预检及导入回执 | V1.41 | 2026-12-18 | DAT 项目组 |
 
 **目录**　[1 概述](#1-概述) · [2 接入流程](#2-接入流程) · [3 报告交付](#3-报告交付) · [4 数据和方案](#4-数据和方案) · [5 指标和台账](#5-指标和台账) · [6 对话](#6-对话) · [7 运维接口](#7-运维接口) · [8 异常处理与验收](#8-异常处理与验收)
 
@@ -814,7 +815,7 @@ sequenceDiagram
 | `stepId`、`stepState` | string | 同一轮按步骤 ID 更新。状态为 running、done 或 failed。校验被拒也会失败 |
 | `stepMs`、`stepError` | number、string | 可选的耗时（毫秒）和失败原因 |
 | `stepOutcome` | string | 可选终态类别：ok、validation_rejected、validation_failed、needs_profile、failed 或 error |
-| `toolSteps` | object[] | 结束事件可携带步骤列表，每项含 id、tool、state |
+| `toolSteps` | object[] | 每项含 id、tool、state，可带 ms（毫秒）、error（失败原因）、summary（摘要）。历史消息的 steps 同形，旧记录可缺省可选字段。 |
 | `delta` | string | 按到达顺序追加到当前回复 |
 | `done`、`content` | boolean、string | `done=true` 时以 `content` 为最终全文，避免追加两次 |
 | `toolsUsed` | string[] | 成功时记录实际工具名单，失败事件中也可能出现 |

@@ -384,6 +384,7 @@ def display_table(data: dict[str, Any], block: dict[str, Any]):
         columns = [c for c in columns if not c.get("header_hidden")]
         if not columns:
             raise ValueError("表格至少需要一列可见列")
+    from terminator.business_rule_audit import note_use
     from terminator.business_rules import ranking_table
 
     from terminator.business_rule_subtable import subtable_display
@@ -391,9 +392,13 @@ def display_table(data: dict[str, Any], block: dict[str, Any]):
     sample=subtable_display(data,block) if not view else None
     if sample and "rows" in sample:
         rows=sample["rows"]
+        note_use(sample, kind="sample", location=str(block.get("title") or block.get("business_sample_id") or ""),
+                 metric=str(block.get("metric") or ""))
     business_rank=ranking_table(data,block) if not view and not (sample and "rows" in sample) else None
     if business_rank and "rows" in business_rank:
         rows=business_rank["rows"]
+        note_use(data["businessRanking"], kind="ranking", location=str(block.get("title") or block.get("metric") or ""),
+                 metric=str(block.get("metric") or ""))
         columns=[business_rank["column"],*columns]
     ranking = next((rule for c in columns if (rule := spark_rule(c)) and rule.get("order") == "latest_desc"), None)
     if not block.get("table_order") and not (business_rank and "rows" in business_rank):

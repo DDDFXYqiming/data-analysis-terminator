@@ -9,13 +9,13 @@ export type OrderAnchor = {
   choose?: {span:OrderNumberSpan;field:OrderBindingField;onPick:(binding:StoredOrderNumberBinding)=>void};
 };
 export type EvidenceFocus = {draft:string; basis:string; month:string; store:string; label:string};
-export type EvidenceSession = {draft:string; profile:string; datasetVersion:number};
+export type EvidenceSession = {draft:string; profile:string; datasetVersion:number; archive?:{job:string;basis:string}};
 export const OrderEvidence = createContext<((target:OrderAnchor, source:HTMLElement)=>void)|null>(null);
 type Choice={month:string;store:string;label:string};
 type Point=Choice & {source:"current"|"archive";version:string;retained_at:string;total:number|null;cancelled:number|null;
   valid:number;complaints:number;duplicate_rows:number|null;source_rows:number|null;excluded_rows:number|null};
 type View={basis:string;profile:string;current_month:string;dataset_version:number;choices:Choice[];point:Point|null;rate:string;
-  status:"ready"|"no_valid_orders"|"no_retained_evidence";details:"available"|"not_authorized"|"historical_unavailable"};
+  status:"ready"|"no_valid_orders"|"no_retained_evidence";details:"available"|"not_authorized"|"historical_unavailable"|"temporarily_unavailable"};
 const scopes=[
   {value:"complaints",label:"投诉订单"}, {value:"valid",label:"有效订单"},
   {value:"cancelled",label:"取消订单"}, {value:"all",label:"全部订单"},
@@ -51,7 +51,7 @@ export function OrderEvidenceLink({target,children}: {target:OrderAnchor;childre
     onClick={(e:MouseEvent<HTMLButtonElement>)=>{e.stopPropagation();open(target,e.currentTarget);}}>{children}</button> : <>{children}</>;
 }
 
-function OrderDetails({draft,view,point,back}:{draft:string;view:View;point:Point;back:()=>void}){
+function OrderDetails({draft,job,view,point,back}:{draft:string;job?:string;view:View;point:Point;back:()=>void}){
   const [scope,setScope]=useState("complaints");
   const [filter,setFilter]=useState("");
   const [search,setSearch]=useState("");
@@ -64,7 +64,7 @@ function OrderDetails({draft,view,point,back}:{draft:string;view:View;point:Poin
     if(locked)return;
     const controller=new AbortController();
     let checking=false;
-    const key={basis:view.basis,month:point.month,store:point.store};
+    const key={basis:view.basis,month:point.month,store:point.store,...(job?{job}:{})};
     function fail(value:unknown, duringRecheck=false){
       if(controller.signal.aborted)return;
       setResult(undefined);
@@ -98,7 +98,7 @@ function OrderDetails({draft,view,point,back}:{draft:string;view:View;point:Poin
     window.addEventListener("focus",revalidate);
     return ()=>{controller.abort();window.clearInterval(interval);document.removeEventListener("visibilitychange",visibility);
       window.removeEventListener("focus",revalidate);};
-  },[draft,view.basis,point.month,point.store,scope,page,search,retry,locked]);
+  },[draft,job,view.basis,point.month,point.store,scope,page,search,retry,locked]);
   const reset=()=>{setFilter("");setSearch("");setPage(1);setResult(undefined);};
   return <section aria-label="订单明细" className="reading-evidence-detail">
     <Button onClick={back}>返回数字依据</Button>
@@ -138,19 +138,20 @@ export default function ReadingOrderEvidence({session,target,close,ask}:{
   const [details,setDetails]=useState(false);
   const backFromDetail=useRef<HTMLButtonElement|null>(null);
   const generation=useRef(0);
-  const {draft,profile,datasetVersion}=session;
+  const {draft,profile,datasetVersion,archive}=session;
   useEffect(()=>{
     const run=++generation.current;
     const controller=new AbortController();
     setView(undefined);setError("");
     const get=async()=>{
-      const delivery=await evidenceFetch<{basis:string;profile:string}>(
-        "/api/report-reviews/"+encodeURIComponent(draft)+"/delivery-check",controller.signal);
+      const delivery=archive?{basis:archive.basis,profile}
+        : await evidenceFetch<{basis:string;profile:string}>(
+          "/api/report-reviews/"+encodeURIComponent(draft)+"/delivery-check",controller.signal);
       if(delivery.profile!==profile)throw new Error("这份依据不属于当前报告");
-      const baseline=endpoint(draft)+"?basis="+encodeURIComponent(delivery.basis);
+      const baseline=endpoint(draft)+"?"+new URLSearchParams({basis:delivery.basis,...(archive?{job:archive.job}:{})});
       const initial=await evidenceFetch<View>(baseline,controller.signal);
       if(initial.profile!==profile || initial.dataset_version!==datasetVersion)
-        throw new Error("画布与依据使用的数据版本不同，请重新取数再核对");
+        throw new Error(archive?"成品与归档依据版本不匹配，未读取其他版本":"画布与依据使用的数据版本不同，请重新取数再核对");
       if(!choice && target.expected?.datasetVersion !== undefined && target.expected.datasetVersion !== initial.dataset_version)
         throw new Error("这个门店数字绑定的是旧数据版，请回模板重新核对");
       if(run===generation.current&&!controller.signal.aborted)
@@ -176,7 +177,7 @@ export default function ReadingOrderEvidence({session,target,close,ask}:{
       setError(value instanceof Error?value.message:"暂时读取不到数字依据");
     }});
     return ()=>controller.abort();
-  },[draft,profile,datasetVersion,target,choice,retry]);
+  },[draft,profile,datasetVersion,archive,target,choice,retry]);
   const point=view?.point;
   const choose=target.choose;
   const choosingAmount=choose ? orderNumberAmount(choose.span.text,choose.field) : null;
@@ -200,7 +201,7 @@ export default function ReadingOrderEvidence({session,target,close,ask}:{
       {((choice||point)?.month!==navigation.current_month||(choice||point)?.store)&&<Button
         onClick={()=>select({month:navigation.current_month,store:"",label:"全区"})}>回到本期全区</Button>}
     </div>}
-    {view&&point&&details ? <OrderDetails key={point.month+point.store} draft={draft} view={view} point={point} back={()=>{
+    {view&&point&&details ? <OrderDetails key={point.month+point.store} draft={draft} job={archive?.job} view={view} point={point} back={()=>{
       setDetails(false);setRetry(n=>n+1);requestAnimationFrame(()=>backFromDetail.current?.focus());
     }}/> : view&&<>
       {!point ? <Alert message="这期未留存可验证的依据，不使用本期数字补齐" type="info" showIcon/> : <>
@@ -208,7 +209,7 @@ export default function ReadingOrderEvidence({session,target,close,ask}:{
         {point.valid ? <p className="reading-evidence-equation">{number(point.complaints)} ÷ {number(point.valid)} = <strong>{view.rate}%</strong></p>
           : <p role="status">无有效订单，投诉率不适用</p>}
         <Descriptions column={1} size="small" items={[
-          {key:"source",label:"来源",children:point.source==="current"?"本期已确认本地台账":"归档时已确认的汇总"},
+          {key:"source",label:"来源",children:point.source==="current"?(archive?"成品生成时固定的本地台账":"本期已确认本地台账"):"归档时已确认的汇总"},
           {key:"version",label:"版本",children:point.source==="current"?"第 "+point.version+" 版":"未记录独立数据版本"},
           ...(point.retained_at?[{key:"saved",label:point.source==="archive"?"原件登记":"数据留存",children:point.retained_at.slice(0,10)}]:[]),
           ...(point.total===null?[]:[{key:"raw",label:"原始订单",children:number(point.total)+" 笔"}]),
@@ -229,7 +230,11 @@ export default function ReadingOrderEvidence({session,target,close,ask}:{
           }}>选为模板数字依据</Button>
         </div> : <Space wrap>
           {view.details==="available"?<Button ref={backFromDetail} onClick={()=>setDetails(true)}>查看订单明细</Button>
-            : <span role="status">{view.details==="historical_unavailable"?"历史明细不可用；如需查单，请恢复对应版台账":"无权查看订单；可联系数据负责人"}</span>}
+            : view.details==="temporarily_unavailable" ? <><span role="status">历史明细暂时无法读取，归档汇总仍可核对</span>
+              <Button onClick={()=>setRetry(n=>n+1)}>重试读取明细</Button></>
+            : <span role="status">{view.details==="historical_unavailable"
+              ? (archive?"未留存可核对的原订单或原版本已失效；不会用新数据替代":"历史明细不可用；如需查单，请恢复对应版台账")
+              : "无权查看订单；可联系数据负责人"}</span>}
           {ask&&point.valid>0&&<Button onClick={()=>ask({draft,basis:view.basis,month:point.month,store:point.store,label:point.month+" · "+point.label})}>在 AI 对话中追问</Button>}
         </Space>}
       </>}

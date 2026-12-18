@@ -96,3 +96,35 @@ def test_partial_update_keeps_derived_fields_and_new_rows_follow_original_rules(
     assert updated["amount"] == 1.25 and updated["start"] == "2026-09-01"
     added = es.search(index=index, query={"term": {"order_num": "NEW"}})["hits"]["hits"][0]["_source"]
     assert added["label"] == "unknown" and added["bucket"] is None and added["duration"] is None
+
+
+@pytest.mark.parametrize("failure", ["open", "page", "timeout", None])
+def test_pit_accepts_legacy_arguments_and_rejects_incomplete_reads(failure):
+    from types import SimpleNamespace
+
+    closed = []
+
+    class Client:
+        def open_point_in_time(self, *, index, keep_alive):
+            assert index == "orders" and keep_alive
+            if failure == "open":
+                return {"id": "first", "_shards": {"failed": 1}}
+            return {"id": "first"}
+
+        def search(self, *, pit, allow_partial_search_results, **kwargs):
+            assert failure != "open" and pit["id"] == "first"
+            assert allow_partial_search_results is False
+            return {"pit_id": "latest", "hits": {"hits": []}, "timed_out": failure == "timeout",
+                    "_shards": {"failed": int(failure == "page")}}
+
+        def close_point_in_time(self, *, id):
+            closed.append(id)
+
+    batches = iter([[('"A"',)], []])
+    db = SimpleNamespace(execute=lambda _: SimpleNamespace(fetchmany=lambda count: next(batches)))
+    if failure:
+        with pytest.raises(ValueError, match="核对不完整"):
+            merger._search(Client(), "orders", db, [("id",)], pytest.fail)
+    else:
+        merger._search(Client(), "orders", db, [("id",)], pytest.fail)
+    assert closed == ["first" if failure == "open" else "latest"]

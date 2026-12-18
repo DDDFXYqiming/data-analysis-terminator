@@ -10,7 +10,7 @@ from contextlib import closing
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from pathlib import Path
-from secrets import token_urlsafe
+from secrets import token_hex, token_urlsafe
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
@@ -85,6 +85,7 @@ class Mutation(BaseModel):
     action: Literal["apply", "disable", "restore"]
     decision: Decision | None = None
     previous: int | None = Field(default=None, ge=1)
+    reason: str = Field(default="", max_length=300)
 
 
 @dataclass(frozen=True)
@@ -328,6 +329,12 @@ class RuleStore:
             token TEXT PRIMARY KEY, profile TEXT NOT NULL, contract TEXT NOT NULL, target TEXT NOT NULL, purpose TEXT NOT NULL, period TEXT NOT NULL,
             basis TEXT NOT NULL, expected_version INTEGER NOT NULL, proposal TEXT NOT NULL,
             expires INTEGER NOT NULL, result_version INTEGER);
+          CREATE TABLE IF NOT EXISTS decision_evidence(
+            version INTEGER PRIMARY KEY REFERENCES decisions(version),
+            record TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS rule_preview_source(
+            token TEXT PRIMARY KEY REFERENCES rule_preview(token),
+            source TEXT NOT NULL);
         """)
         return db
 
@@ -336,6 +343,11 @@ class RuleStore:
         return RuleState(**{**dict(row),"target":_RULE_TARGET.validate_json(row["target"]),
                             "terminology":TerminologyCriterion.model_validate_json(row["terminology"]) if row["terminology"] else None,
                             "targets":tuple(json.loads(row["targets"])),"enabled":bool(row["enabled"])})
+
+    @staticmethod
+    def evidence(db, version: int) -> dict | None:
+        row = db.execute("SELECT record FROM decision_evidence WHERE version=?", (version,)).fetchone()
+        return json.loads(row[0]) if row else None
 
     def version(self, db) -> int:
         return db.execute("SELECT coalesce(max(version),0) FROM decisions").fetchone()[0]
@@ -361,18 +373,22 @@ class RuleStore:
                     return state
         return None
 
-    def preview(self, profile, contract, target: Contract|NarrativeTarget|SampleTarget, purpose, period, basis, expected, mutation: Mutation):
+    def preview(self, profile, contract, target: Contract|NarrativeTarget|SampleTarget, purpose, period, basis, expected, mutation: Mutation, *, source=None):
         token=token_urlsafe(24)
         with closing(self.connect()) as db,db:
             db.execute("BEGIN IMMEDIATE")
+            db.execute("DELETE FROM rule_preview_source WHERE token IN "
+                       "(SELECT token FROM rule_preview WHERE expires<? AND result_version IS NULL)", (int(time.time()),))
             db.execute("DELETE FROM rule_preview WHERE expires<? AND result_version IS NULL",(int(time.time()),))
             if self.version(db)!=expected:
                 raise RuleConflict("规则发生变化，请重新预览")
             db.execute("INSERT INTO rule_preview VALUES(?,?,?,?,?,?,?,?,?,?,NULL)",
                 (token,profile,contract,target.model_dump_json(),purpose,period,basis,expected,mutation.model_dump_json(),int(time.time())+300))
+            if source:
+                db.execute("INSERT INTO rule_preview_source VALUES(?,?)", (token, json.dumps(source, ensure_ascii=False)))
         return token
 
-    def confirm(self, profile, token, basis_now, *, sample: SampleTarget | None = None):
+    def confirm(self, profile, token, basis_now, *, sample: SampleTarget | None = None, actor=None):
         with closing(self.connect()) as db,db:
             db.execute("BEGIN IMMEDIATE")
             row=db.execute("SELECT * FROM rule_preview WHERE profile=? AND token=?",(profile,token)).fetchone()
@@ -401,6 +417,12 @@ class RuleStore:
                                     next_state.scope,next_state.period,
                                     json.dumps(next_state.targets),next_state.threshold,int(next_state.enabled),next_state.operation,
                                     next_state.restored_from,next_state.created)).lastrowid
+                origin = db.execute("SELECT source FROM rule_preview_source WHERE token=?", (token,)).fetchone()
+                evidence = {"receipt": token_hex(16), "actor": actor, "reason": mutation.reason.strip(),
+                            "period": row["period"],
+                            "source": json.loads(origin[0]) if origin else None}
+                db.execute("INSERT INTO decision_evidence VALUES(?,?)", (version, json.dumps(evidence, ensure_ascii=False)))
+            db.execute("DELETE FROM rule_preview_source WHERE token=?", (token,))
             db.execute("UPDATE rule_preview SET result_version=? WHERE token=?",(version,token))
             return self.decode(db.execute("SELECT * FROM decisions WHERE version=?",(version,)).fetchone())
 

@@ -1,7 +1,8 @@
 import SubtableRuleEditor from "./SubtableRuleEditor";
 import TerminologyRuleEditor from "./TerminologyRuleEditor";
+import BusinessRuleHistory from "./BusinessRuleHistory";
 import { useEffect, useRef, useState } from "react";
-import { Alert, Button, InputNumber, Modal, Radio, Select, Space, Table } from "antd";
+import { Alert, Button, Input, InputNumber, Modal, Radio, Select, Space, Table } from "antd";
 import { confirmRule, previewRule, scopes, statusOf, targetsFor, type RuleMutation, type RulePreview, type RulePurpose, type ChatRuleSuggestion, type RuleScope, type Ranking } from "../businessRules";
 
 const number=(value:number)=>value.toLocaleString("en-US");
@@ -18,6 +19,8 @@ export default function BusinessRuleReview({profile,close,changed,initial}:{prof
   const [status,setStatus]=useState<Awaited<ReturnType<typeof statusOf>>>();
   const [preview,setPreview]=useState<RulePreview>();
   const [reason,setReason]=useState("");
+  const [decisionReason,setDecisionReason]=useState("");
+  const [initialSource,setInitialSource]=useState(initial?.source);
   const [busy,setBusy]=useState(false);
   const [receipt,setReceipt]=useState("");
   const [tick,reload]=useState(0);
@@ -52,7 +55,8 @@ export default function BusinessRuleReview({profile,close,changed,initial}:{prof
     if(!active||busy||(purpose==="terminology"||purpose==="sample"))return;
     const ctl=begin();
     setPreview(undefined);
-    void previewRule(profile,active.contract,{},mutation,ctl.signal,purpose).then(value=>{
+    void previewRule(profile,active.contract,{},{...mutation,reason:decisionReason.trim()},ctl.signal,purpose,
+      mutation.action==="apply"&&purpose==="ranking" ? initialSource : undefined).then(value=>{
       if(!ctl.signal.aborted)setPreview(value);
     }).catch(e=>{if(!ctl.signal.aborted)setReason(nameOf(e));})
       .finally(()=>{if(!ctl.signal.aborted)setBusy(false);});
@@ -62,7 +66,7 @@ export default function BusinessRuleReview({profile,close,changed,initial}:{prof
     const ctl=begin();
     void confirmRule(profile,active.contract,{},preview.token,ctl.signal,purpose).then(value=>{
       if(ctl.signal.aborted)return;
-      setPreview(undefined);setReceipt("已确认规则 v"+value.version);reload(t=>t+1);changed();
+      setPreview(undefined);setInitialSource(undefined);setDecisionReason("");setReceipt("已确认规则 v"+value.version);reload(t=>t+1);changed();
     }).catch(e=>{
       if(!ctl.signal.aborted){setReason(nameOf(e));setPreview(undefined);reload(t=>t+1);}
     }).finally(()=>{if(!ctl.signal.aborted)setBusy(false);});
@@ -95,8 +99,8 @@ export default function BusinessRuleReview({profile,close,changed,initial}:{prof
     <p><Radio.Group aria-label="规则用途" value={purpose} disabled={busy} onChange={e=>{
       setPurpose(e.target.value as RulePurpose|"terminology"|"sample");setAndClear();
     }} options={[{value:"ranking",label:"榜单门槛"},{value:"exception",label:"异常人工复核"},{value:"terminology",label:"摘要术语"},{value:"sample",label:"子表样本"}]}/></p>
-    {purpose==="sample"&&<SubtableRuleEditor profile={profile} changed={changed}/>}
-    {purpose==="terminology"&&<TerminologyRuleEditor profile={profile} changed={changed}/>}
+    {purpose==="sample"&&<SubtableRuleEditor profile={profile} changed={()=>{reload(x=>x+1);changed();}}/>}
+    {purpose==="terminology"&&<TerminologyRuleEditor profile={profile} changed={()=>{reload(x=>x+1);changed();}}/>}
     {purpose!=="terminology"&&purpose!=="sample"&&available&&!active&&<Alert type="info" showIcon message={available.reason??"无可核验榜单"}/>}
     {purpose!=="terminology"&&purpose!=="sample"&&active&&<>
       <Space wrap>
@@ -118,6 +122,8 @@ export default function BusinessRuleReview({profile,close,changed,initial}:{prof
       {scope==="general"&&<Select mode="multiple" aria-label="通用规则的已获准方案" style={{minWidth:200}}
         value={targets} options={active.compatible_profiles.map(x=>({value:x,label:x}))} disabled={busy}
         onChange={x=>{setTargets(x);setAndClear();}}/>}
+      <p><label>采用理由（本方案可读，不随规则共享）<Input aria-label="规则采用理由" placeholder="可选，不粘贴原话或私密信息"
+        value={decisionReason} maxLength={300} disabled={busy} onChange={event=>{setDecisionReason(event.target.value);setAndClear();}}/></label></p>
       <p><Button loading={busy} disabled={!status||scope==="general"&&!targets.length||scope==="once"&&!status.period}
         onClick={()=>dryRun({action:"apply",decision:{scope,threshold,targets:[profile,...(scope==="general"?targets:[])],...(purpose==="exception"?{orders_above:ordersAbove}:{})}})}>
         预览实际影响
@@ -134,6 +140,7 @@ export default function BusinessRuleReview({profile,close,changed,initial}:{prof
       </section>}
       {preview&&<section aria-label="规则预览">
         <Alert type="info" showIcon message="预览未发布。原始有效订单和旧成品不变，确认后才应用。"/>
+        {preview.sourceLinked===false&&<p role="status">未能核验对话来源，本次可人工审阅，但不关联原话。</p>}
         {Object.entries(preview.impact).map(([name,entry])=><div key={name}>
           <h3>{name===profile?"当前方案":name} · 数据 v{entry.dataset_version}</h3>
           {entry.overridden&&<p>已有更具体的规则，本期此范围的名次不变</p>}
@@ -146,5 +153,6 @@ export default function BusinessRuleReview({profile,close,changed,initial}:{prof
         </div>)}
       </section>}
     </>}
+    <BusinessRuleHistory profile={profile} revision={tick}/>
   </Modal>;
 }

@@ -131,7 +131,7 @@ def validate_binding(body: dict, previous: dict) -> None:
     updated = parts["data"]
     if not isinstance(updated, dict):
         raise ValueError("data 必须是对象")
-    fixed = ("engine", "dataset_id", "portable", "row_filters")
+    fixed = ("engine", "dataset_id", "portable", "row_filters", "connected_read_only")
     if local(previous) or previous.get("portable") or previous.get("row_filters"):
         fixed += ("es_index", "identity_fields", "timezone")
     if any(previous.get(key) != updated.get(key) for key in fixed):

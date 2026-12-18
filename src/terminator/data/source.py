@@ -5,6 +5,11 @@ from typing import Any
 
 def engine_of(data: dict[str, Any]) -> str:
     engine = data.get("engine", "elasticsearch")
+    if data.get("connected_read_only") is True:
+        from terminator.config.settings import get_settings
+
+        if engine != "elasticsearch" or not data.get("es_index") or get_settings().es_profile_bind_index != data["es_index"]:
+            raise ValueError("部署未授权读取此连接索引。请返回原方案或请部署管理员核对连接范围。")
     if engine not in ("elasticsearch", "duckdb"):
         raise ValueError("不支持此计算引擎，请核对方案的数据源")
     if engine == "duckdb" and data.get("es_index"):

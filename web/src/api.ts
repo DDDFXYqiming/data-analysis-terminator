@@ -222,12 +222,20 @@ export function createProfile(
   groupField?: string,
   engine?: "duckdb" | "elasticsearch",
   analysis?: AnalysisSetup,
+  existingIndex?: string,
 ): Promise<Schemas["ProfileCreated"]> {
   return jsonFetch("/api/profiles", {
     method: "POST",
-    body: JSON.stringify({ name, from, title, fields, group_field: groupField, engine, analysis }),
+    body: JSON.stringify({ name, from, title, fields, group_field: groupField, engine, analysis, existing_index: existingIndex }),
   });
 }
+
+export function checkExistingIndex(index: string, signal?: AbortSignal) {
+  return jsonFetch<Schemas["ExistingIndex"]>("/api/profile-sources/existing-index/check", {
+    method: "POST", body: JSON.stringify({ index }), signal,
+  });
+}
+
 
 function profilePlanBody(plan: ProfilePlan) {
   const body: Record<string, unknown> = { name: plan.name.trim() };
@@ -751,7 +759,7 @@ export type ChatHistoryRow = {
   trialReceipt?: ChatMessage["trialReceipt"];
   thinkingLevel?: string;
   supplements?: string[];
-  steps?: {id: string; tool: string; state: "done" | "failed"}[];
+  steps?: {id: string; tool: string; state: "done" | "failed"; ms?: number; error?: string; summary?: string}[];
   role: "user" | "assistant";
   at?: string;
   text?: string;
@@ -943,7 +951,7 @@ export async function chatWithAIStream(
       model: string | null;
       thinkingLevel?: string | null;
       toolsUsed: string[];
-      toolSteps?: { id: string; tool: string; state: string }[];
+      toolSteps?: ChatHistoryRow["steps"];
       modelFallback?: boolean;
       requestedModel?: string | null;
       restarted?: boolean;

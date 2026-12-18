@@ -103,6 +103,22 @@ def versions(profile: Path, data: dict[str, Any], limit: int = 1) -> list[Snapsh
         raise ValueError("本地版本记录暂时不可用，请稍后重试") from exc
 
 
+def at_version(profile: Path, data: dict[str, Any], version: int) -> Snapshot:
+    """Resolve a retained immutable version; never fall back to the current one."""
+    root = directory(profile, data)
+    manifest = root / "versions.sqlite"
+    if not manifest.exists():
+        raise DatasetVersionUnavailable("未留存此数据版本")
+    try:
+        with closing(sqlite3.connect(manifest.as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
+            row = db.execute(f"SELECT {_COLUMNS} FROM versions WHERE version=?", (version,)).fetchone()
+    except sqlite3.Error as exc:
+        raise ValueError("本地版本记录暂时不可用，请稍后重试") from exc
+    if row is None:
+        raise DatasetVersionUnavailable("未留存此数据版本")
+    return _snapshot(root, row)
+
+
 def append_parent(snapshot: Snapshot) -> Path | None:
     if snapshot.mode != "append" or snapshot.imported <= 0:
         return None

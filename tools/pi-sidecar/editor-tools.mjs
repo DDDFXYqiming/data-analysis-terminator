@@ -1,3 +1,4 @@
+import { registerDesignCardTools } from "./design-cards.mjs";
 import { profileReader } from "./dat-api.mjs";
 import { registerQueries } from "./query-tools.mjs";
 import { registerBlockTools } from "./block-tools.mjs";
@@ -117,4 +118,5 @@ export function buildTools(pi, profileRef, draftOpRef, draftRef) {
   registerBlockTools(pi, { profileRef, draftRef, get, currentChapters, emitOp });
   registerLedgerTools(pi, { profileRef, draftRef, get, emitOp });
   registerPlanTools(pi, { profileRef, draftRef, emitOp });
+  registerDesignCardTools(pi, draftRef);
 }

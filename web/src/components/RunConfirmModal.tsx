@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Alert, Button, Modal, Tag } from "antd";
 import type { MetricCheck, ProfileDetail, SourceCheck } from "../api";
 import { runScope } from "../runScope";
+import { fetchedAtLabel, sourceLabel } from "./ProfileSourceInfo";
 import ReadingDeliveryChecks, {type ArchiveDeliveryRoute, type DeliveryLocation} from "./ReadingDeliveryChecks";
 
 export interface RunConfirmProps {
@@ -9,6 +10,7 @@ export interface RunConfirmProps {
   profile: string;
   detail: ProfileDetail | null;
   source: SourceCheck | null;
+  fetchedAt?: string | null;
   checkError: string;
   onRetry: () => void;
   onSaveReportMonth: (month: string, revision: string) => Promise<void>;
@@ -59,7 +61,7 @@ function timingLabel(stats: SourceCheck): string {
 }
 
 export default function RunConfirmModal({
-  open, profile, detail, source, metrics, changed, useSaved, onUseSaved, blockedReason, submitting, onCancel, onConfirm, checkError, onRetry, onSaveReportMonth,
+  open, profile, detail, source, fetchedAt, metrics, changed, useSaved, onUseSaved, blockedReason, submitting, onCancel, onConfirm, checkError, onRetry, onSaveReportMonth,
   onOpenOutputSettings, onOpenBatch, onOpenHistory, deliveryRoute, deliveryItem, deliveryShowResolved, onLocateDelivery,
 }: RunConfirmProps) {
   const data = useMemo(() => {
@@ -179,10 +181,11 @@ export default function RunConfirmModal({
           <dd>
             {issue ? <span className="run-confirm-bad">{issue}</span> : checking
               ? "正在核对方案和数据源…"
-              : <span className="run-confirm-ok">{story ? "方案内置虚构数据" : source?.dataset ? `本地数据 v${source.dataset.version} · 已就绪` : "已就绪"}</span>}
+              : <span className="run-confirm-ok">{source ? sourceLabel(source, !!story) : "已就绪"}</span>}
             {issue && <Button type="link" size="small" disabled={submitting} onClick={onRetry}>重新检查</Button>}
           </dd>
           {stats && !issue && <>
+            {!story && <><dt>最近成功取数</dt><dd>{fetchedAtLabel(fetchedAt)}</dd></>}
             <dt>默认范围</dt>
             <dd>
               {story ? "按示例中标注的统计期间生成" : <>{scope.range} · <strong>{scope.count}</strong></>}

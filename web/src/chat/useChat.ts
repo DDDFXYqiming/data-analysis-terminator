@@ -76,7 +76,7 @@ export function useChat(profile: string, design = false, enabled = true) {
               createdAt, status: "ok",
               ...replyDetails(row),
               supplements: row.supplements,
-              steps: row.steps?.map(s => ({ stepId: s.id, tool: s.tool, state: s.state })),
+              steps: row.steps?.map(({ id, tool, state, ms, error, summary }) => ({ stepId: id, tool, state, ms, error, summary })),
             });
           }
         });
