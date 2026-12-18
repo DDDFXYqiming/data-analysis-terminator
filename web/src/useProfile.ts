@@ -191,22 +191,25 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
         if (current()) dispatch({ type: "backendWaiting", waiting: true });
       });
       if (!current()) return;
-      const compatible = cached && cached.data.sourceRevision === data.sourceRevision
-        && cached.data.dataset?.datasetId === data.dataset?.datasetId
-        && cached.data.dataset?.version === data.dataset?.version;
-      if (cached && !compatible) {
+      // Only the server can verify the persisted result against the current source
+      // and analysis inputs; a browser session copy cannot prove an ES revision.
+      const restore = !mockPreview && !data.mock && data.previewReused && data.profile === profile;
+      if (restore) {
+        const loadedAt = new Date().toISOString();
+        storeRealPreview(realPreviews, profile, { data, lastSuccessAt: loadedAt, stale: false });
+        setLastRealSuccessAt(loadedAt);
+      } else if (!mockPreview) {
         forgetRealPreview(realPreviews, profile);
+        setLastRealSuccessAt(null);
       }
-      const restore = !mockPreview && compatible;
-      const preview = restore ? cached.data : data;
-      setPreviewStale(compatible ? cached.stale : false);
-      setLastRealSuccessAt(compatible ? cached.lastSuccessAt : null);
+      setPreviewStale(false);
+      keepBlockIds(state.preview, data);
       dispatch({ type: "loadError", message: null });
-      dispatch({ type: "preview", value: preview });
+      dispatch({ type: "preview", value: data });
       const builtIn = data.mock && data.mock_reason === "方案自带的虚构数据，不读取外部数据源";
       setPreviewMode(mockPreview || builtIn ? "mock" : restore ? "real" : data.mock ? "fallback" : "structure");
       setPreviewError(!mockPreview && !builtIn && data.mock ? data.mock_reason || "真实取数未成功，当前显示示例" : null);
-      openFirstSection(preview);
+      openFirstSection(data);
     };
     void load().catch(e => {
       if (current()) dispatch({ type: "loadError", message: humanError(e), unavailable: isBackendStartupError(e) });

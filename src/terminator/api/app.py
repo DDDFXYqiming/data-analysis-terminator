@@ -59,7 +59,7 @@ from terminator.api.file_check import SUPPORTED_FORMATS
 from terminator.api.fields_io import FieldsConflict, write_fields
 from terminator.api.group_field import GroupConflict, change_group_field, group_fields, semantic_fields
 from terminator.api.import_archive import UPLOAD_MIB, Archive, read_archive
-from terminator.analysis.result_store import ResultStore
+from terminator.analysis.result_store import ResultKey, ResultStore
 from terminator.data.import_history import ImportHistory
 from terminator.data.revisions import revision as source_revision
 from terminator.api.workbook_preview import WorkbookPreview, preview_workbook
@@ -71,9 +71,12 @@ from terminator.config.profile import (
     load_metric_requirements,
     load_profile,
     load_report_spec,
+    metric_requirements_from_profile,
     read_profile,
     read_profile_listing,
+    report_spec_from_profile,
 )
+from terminator.config.schema import MetricRequirements
 from terminator.data.field_pool import PoolFieldType, selected_fields
 from terminator.data.field_pool import check_field_names as _check_field_names
 from terminator.logger import get_logger, setup_logger
@@ -257,12 +260,13 @@ def _report_timing_scope(target: Path, start: str | None = None, end: str | None
                         start, end, runtime)
 
 
-def _preview_versions(target: Path, data: dict[str, Any]) -> tuple[str, str]:
-    snapshot = _profile_config_snapshot(str(target))
+def _preview_versions(target: Path, data: dict[str, Any], requirements: MetricRequirements,
+                      snapshot: dict | None = None) -> tuple[str, str]:
+    if snapshot is None:
+        snapshot = _profile_config_snapshot(str(target))
     settings = runtime_settings.get_settings()
     runtime = settings.model_dump(mode="json")
     source = None if local(data) else preview_cache.es_revision(data.get("es_index") or settings.es_index)
-    requirements = load_metric_requirements(str(target))
     revision = operations.digest([target.name, snapshot, runtime])
     # Match the actual inputs to analyze(); output formatting is not an analysis input.
     inputs = [snapshot.get(part) for part in ("data", "metrics", "dataset", "auxiliary")]
@@ -2259,12 +2263,26 @@ def create_app() -> FastAPI:
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {profile}")
         try:
-            cfg = load_profile(str(target))
+            # Snapshot before reading so concurrent writes cannot make stale
+            # configuration look current. This request never clears other profiles.
+            config_stamp = _profile_config_snapshot(str(target))
+            cfg = read_profile(str(target))
+            spec = report_spec_from_profile(cfg)
+            requirements = metric_requirements_from_profile(cfg, spec)
+            strict = requires_real(cfg)
+            versions = _preview_versions(target, cfg["data"], requirements, config_stamp)
         except ProfileError as exc:
             raise HTTPException(400, str(exc)) from exc
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, yaml.YAMLError) as exc:
+            raise HTTPException(400, "方案配置无法读取，请检查配置后重试") from exc
 
-        strict = requires_real(cfg)
-        source_revision, analysis_revision = _preview_versions(target, cfg["data"])
+        def inputs_current() -> bool:
+            try:
+                return versions == _preview_versions(target, cfg["data"], requirements)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError, yaml.YAMLError):
+                return False
+
+        source_revision, analysis_revision = versions
         is_local = local(cfg["data"])
         info = source_info(target, cfg["data"]) if is_local else None
         snap = None
@@ -2276,16 +2294,16 @@ def create_app() -> FastAPI:
                     raise HTTPException(400, str(exc)) from exc
                 if info["version"] != snap.version:
                     raise HTTPException(409, "本地数据正在更新，请重新取数")
-        spec = load_report_spec(str(target))
         render = cfg.get("render") or {}
         templates = render.get("content_templates") or {}
         section_cfg = templates.get("sections") or {}
 
-        store = ResultStore(target, cfg, load_metric_requirements(str(target)), runtime_settings.get_settings())
+        store = ResultStore(target, cfg, requirements, runtime_settings.get_settings())
 
-        def cached_result():
-            key = store.key(snapshot=snap) if store.path.is_file() else None
-            fingerprint = analysis_revision + (key or "")
+        def cached_result(key: ResultKey | None = None):
+            if key is None and store.path.is_file():
+                key = store.key(snapshot=snap)
+            fingerprint = analysis_revision + ((key.canvas or key.legacy) if key else "")
             cached, fallback = preview_cache.get_cached(target, fingerprint=fingerprint)
             if cached is None and key:
                 cached = store.load(key)
@@ -2300,15 +2318,18 @@ def create_app() -> FastAPI:
 
         worker = getattr(request.app.state, "preview_worker", None)
         preview_reused = False
+        reuse_key = None
         if mock_data.story_matches(cfg, profile):
             metric_results = mock_data.profile_metrics(cfg, profile_name=profile)
             is_mock, mock_reason = True, "方案自带的虚构数据，不读取外部数据源"
         elif structure_only:
-            if worker and not reuse:
-                worker.prepare(cfg, load_metric_requirements(str(target)).ids)
-            # A saved layout may reuse a matching successful result, but cannot start a query.
-            cached, fallback = cached_result() if reuse else (None, False)
+            # Open/save may restore results, but must not start analysis or trust
+            # a process-only fingerprint when the current source is unverifiable.
+            reuse_key = store.key() if reuse and store.path.is_file() else None
+            cached, fallback = cached_result(reuse_key) if reuse_key else (None, False)
             preview_reused = cached is not None and not fallback
+            if worker and not preview_reused:
+                worker.prepare(cfg, store.required.ids)
             metric_results = cached if preview_reused else (
                 {} if strict else mock_data.profile_metrics(cfg, profile_name=profile))
             is_mock, mock_reason = False, None
@@ -2347,7 +2368,7 @@ def create_app() -> FastAPI:
                             options: dict[str, Any] = {"snapshot": snap} if snap else {}
                             if progress is not None:
                                 options["on_progress"] = progress
-                            if worker and progress and worker.prepare(cfg, load_metric_requirements(str(target)).ids):
+                            if worker and progress and worker.prepare(cfg, requirements.ids):
                                 metric_results = worker.analyze(str(target), runtime_settings.get_settings(), snap, progress)
                             else:
                                 metric_results = modules.analyze_profile(str(target), skip_llm=True, **options)
@@ -2368,10 +2389,10 @@ def create_app() -> FastAPI:
                             )
                             preview_cache.put(target, metric_results, fallback=True, fingerprint=analysis_revision)
                         else:
-                            if (source_revision, analysis_revision) != _preview_versions(target, cfg["data"]):
+                            if not inputs_current():
                                 raise HTTPException(409, "数据或配置已更新，请重新取数")
                             store.save(result_key, metric_results)
-                            fingerprint = analysis_revision + (result_key or "")
+                            fingerprint = analysis_revision + ((result_key.canvas or result_key.legacy) if result_key else "")
                             preview_cache.put(target, metric_results, fingerprint=fingerprint)
 
         def build_block_entry(block: dict[str, Any]) -> dict[str, Any]:
@@ -2464,7 +2485,7 @@ def create_app() -> FastAPI:
                 }
             )
 
-        if (source_revision, analysis_revision) != _preview_versions(target, cfg["data"]):
+        if not inputs_current() or (preview_reused and store.key() != reuse_key):
             raise HTTPException(409, "数据或配置已更新，请重新取数")
         return {
             "profile": profile,

@@ -15,9 +15,9 @@ test("editor opening coalesces identical reads, but separates modes, profiles an
   const other = fetchOpeningPreview("other", false);
   const refresh = fetchPreview("demo", true);
   assert.deepEqual(seen, [
-    ["/api/reports/preview?profile=demo&structure=true", "no-store"],
+    ["/api/reports/preview?profile=demo&structure=true&reuse=true", "no-store"],
     ["/api/reports/preview?profile=demo&mock=true", "no-store"],
-    ["/api/reports/preview?profile=other&structure=true", "no-store"],
+    ["/api/reports/preview?profile=other&structure=true&reuse=true", "no-store"],
     ["/api/reports/preview?profile=demo&refresh=true", "no-store"],
   ]);
   for (const resolve of pending.splice(0)) resolve(new Response("{}"));

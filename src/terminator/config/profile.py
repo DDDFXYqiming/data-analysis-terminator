@@ -143,7 +143,10 @@ def section_renderer(section: dict, template: dict | None) -> str:
 
 @lru_cache(maxsize=8)
 def load_report_spec(profile_path: str | None = None) -> ReportSpec:
-    profile = load_profile(profile_path)
+    return report_spec_from_profile(load_profile(profile_path))
+
+
+def report_spec_from_profile(profile: dict[str, Any]) -> ReportSpec:
     report_config = profile.get("report", {})
     templates = (profile.get("render") or {}).get("content_templates") or {}
     bodies = templates.get("sections") or {}
@@ -227,7 +230,10 @@ def load_report_spec(profile_path: str | None = None) -> ReportSpec:
 
 @lru_cache(maxsize=8)
 def load_metric_requirements(profile_path: str | None = None) -> MetricRequirements:
-    profile = load_profile(profile_path)
+    return metric_requirements_from_profile(load_profile(profile_path), load_report_spec(profile_path))
+
+
+def metric_requirements_from_profile(profile: dict[str, Any], spec: ReportSpec) -> MetricRequirements:
     render = profile.get("render") or {}
     templates = render.get("content_templates") or {}
     from terminator.render.chapter_overview import overview_metric_ids
@@ -238,7 +244,7 @@ def load_metric_requirements(profile_path: str | None = None) -> MetricRequireme
     overviews = templates.get("chapter_overviews") or {}
     known = {metric["id"] for metric in (profile.get("metrics") or {}).get("metrics", ()) if metric.get("id")}
     by_chapter = {}
-    for chapter in load_report_spec(profile_path).chapters:
+    for chapter in spec.chapters:
         by_chapter[chapter.id] = tuple(dict.fromkeys(
             [mid for section in chapter.sections for mid in section.metrics]
             + [mid for section in chapter.sections for mid in metric_ids(sections.get(section.id) or {})]
