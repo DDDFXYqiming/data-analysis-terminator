@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { loadRealPreviews, storeRealPreview } from "../src/previewStorage.ts";
+import { loadRealPreviews, realPreviewFetchedAt, storeRealPreview } from "../src/previewStorage.ts";
 
 function storage(t, maxEntries = 3) {
   const original = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
@@ -68,4 +68,16 @@ test("单份预览超限也不能在重开时复活已失效的数据", t => {
   storeRealPreview(cache, "a", result("a", "新标题"));
   assert.equal(loadRealPreviews().size, 0);
   assert.equal(cache.get("a").data.chapters[0].title, "新标题");
+});
+
+test("只展示本方案非示例结果中的服务端原取数时间，不展示旧的浏览器写入时间", t => {
+  const seed = storage(t);
+  const legacy = result("a");
+  seed(JSON.stringify([["a", legacy]]));
+  assert.equal(realPreviewFetchedAt("a", loadRealPreviews().get("a").data), null);
+  const fetched = {...legacy.data, previewFetchedAt: "2026-05-03T12:00:01Z"};
+  assert.equal(realPreviewFetchedAt("a", fetched), "2026-05-03T12:00:01Z");
+  assert.equal(realPreviewFetchedAt("b", fetched), null);
+  assert.equal(realPreviewFetchedAt("a", {...fetched, mock: true}), null);
+  assert.equal(realPreviewFetchedAt("a", {...fetched, previewFetchedAt: "broken"}), null);
 });

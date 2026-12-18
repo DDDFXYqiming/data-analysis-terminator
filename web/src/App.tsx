@@ -143,7 +143,7 @@ function App() {
   const source = useProfile(dispatch);
   const { profiles, setProfiles, profile, preview, setPreview, loading, profileMetrics,
     metricDefs, groupFields, poolFields, fields, applyProfileMetrics, applyProfileFields, switchProfile,
-    mockPreview, setMockPreview, previewMode, previewError, previewStale, refreshFeedback, lastRealSuccessAt,
+    mockPreview, setMockPreview, previewMode, previewError, previewStale, refreshFeedback, lastRealSuccessAt, hasRealPreview,
     invalidateRealPreview } = source;
   const shelf = useRef({ search: "", scroll: 0 });
   const [immersive, setImmersive] = useState(false);
@@ -881,10 +881,10 @@ function App() {
   }, [loading, profile, preview?.profile, hasContent, runJob?.status]);
 
   const hasSamples = catalogSections.some(sec => sec.blocks.some(b => b.sample === true));
-  const { dataLabel, dataAction, dataNote, samplePage, mixed } = previewStatus({
-    previewMode, previewError, previewStale, lastRealSuccessAt, refreshing, progress: source.previewProgress, refreshFeedback, hasSamples,
+  const { dataLabel, dataAction, dataNote, samplePage, mixed, canvasSource } = previewStatus({
+    previewMode, previewError, previewStale, lastRealSuccessAt, refreshing, progress: source.previewProgress, refreshFeedback, hasSamples, hasRealPreview,
   });
-  const fetchedAt = preview?.profile === profile ? preview.previewFetchedAt : undefined;
+  const fetchedAt = preview?.profile === profile ? lastRealSuccessAt : null;
   const dataTitle = [dataNote, previewError, `最近成功取数：${fetchedAtLabel(fetchedAt)}`].filter(Boolean).join(" · ");
   const needBlockRefs = layout.chatOpen || chatBusy;
   const describeBlock = (sec: NonNullable<typeof activeSec>, block: Block, idx: number) => ({
@@ -2404,7 +2404,7 @@ function App() {
       {readingEvidence?.session.profile===profile&&<ReadingOrderEvidence session={readingEvidence.session} target={readingEvidence.target}
         close={backFromEvidence} ask={askAboutEvidence}/>}
       {sourceInfoProfile && sourceInfoProfile === profile && <ProfileSourceInfo key={profile} profile={profile}
-        fetchedAt={fetchedAt} sample={samplePage} stale={previewStale}
+        fetchedAt={fetchedAt} canvasSource={canvasSource} stale={previewStale}
         close={() => setSourceInfoProfile("")} migrate={() => { setSourceInfoProfile(""); setMigrationProfile(profile); }}
         copyBlank={changedTabs.length || !!lockedDraft || editingBusy || !!reviewing || chatBusy ? undefined : () => {
           setSourceInfoProfile(""); setBlankCopyProfile(profile); setNewProfileOpen(true);

@@ -2,12 +2,18 @@ import type { ReportPreview } from "./types";
 
 type RealPreview = {
   data: ReportPreview;
-  lastSuccessAt: string;
   stale: boolean;
 };
 
 const REAL_PREVIEW_CACHE_KEY = "dat.realPreviewCache.v1";
 const LIMIT = 3;
+
+// A browser-open or restore time is not a real fetch. Old browser caches may
+// contain lastSuccessAt, but only the server's timestamp in the receipt counts.
+export function realPreviewFetchedAt(profile: string, data?: ReportPreview | null): string | null {
+  const value = data?.previewFetchedAt;
+  return data?.profile === profile && !data.mock && value && Number.isFinite(Date.parse(value)) ? value : null;
+}
 
 export function loadRealPreviews() {
   try {

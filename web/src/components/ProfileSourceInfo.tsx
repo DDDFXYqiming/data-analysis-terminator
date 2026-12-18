@@ -20,10 +20,10 @@ export function fetchedAtLabel(value: string | null | undefined): string {
   return "暂无可核实记录";
 }
 
-export default function ProfileSourceInfo({ profile, fetchedAt, sample, stale, close, migrate, copyBlank }: {
+export default function ProfileSourceInfo({ profile, fetchedAt, canvasSource, stale, close, migrate, copyBlank }: {
   profile: string;
   fetchedAt?: string | null;
-  sample: boolean;
+  canvasSource: string;
   stale: boolean;
   close: () => void;
   migrate: () => void;
@@ -56,7 +56,7 @@ export default function ProfileSourceInfo({ profile, fetchedAt, sample, stale, c
           <dt>当前范围</dt><dd>{example ? info.reportPeriod : month ? `${month.slice(0,4)}-${month.slice(4)}` : "方案全量范围"}
             {!example && !!info.filterCount && ` · ${info.filterCount} 条已保存行级限制`}</dd>
           <dt>最近成功取数</dt><dd>{fetchedAtLabel(fetchedAt)}{stale && fetchedAt && " · 待更新"}</dd>
-          <dt>当前画布</dt><dd>{sample || example ? "显示示例，未切换报告数据源" : "真实取数模式"}</dd>
+          <dt>当前画布</dt><dd>{example ? "显示方案内置示例，不读取外部数据源" : canvasSource}</dd>
         </dl>}
   </Modal>;
 }
