@@ -82,7 +82,8 @@ def local_adapter_plan(definition, context: dict[str, Any]) -> Query | None:
     if not adapter:
         return None
     params = definition.params
-    if any(key in params and params[key] is not None for key in ("query", "filter", "filters")):
+    raw_keys = ("query", "filter") if definition.module == "filters" else ("query", "filter", "filters")
+    if any(key in params and params[key] is not None for key in raw_keys):
         raise ValueError("本地旧版指标不支持附加原生筛选，请在通用聚合中明确配置")
     spec = adapter.plan(adapter.prepare(definition, context) if adapter.prepare else params)
     calendar = definition.module in {"date_histogram", "monthly_comparison"}

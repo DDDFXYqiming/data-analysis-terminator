@@ -5,6 +5,7 @@ from datetime import date, timedelta
 from typing import Any, Callable, NamedTuple
 
 from terminator.analysis.portable.definition import AnalysisSpec, Condition, Dimension, Measure, Sort
+from terminator.analysis.portable.legacy_conditions import segment_params
 from terminator.analysis.portable.query import MAX_GROUPS
 from terminator.config.schema import MetricDefinition
 
@@ -170,6 +171,17 @@ def _filtered_share_response(definition: MetricDefinition, result: dict, context
         definition.id + "_hit": {"doc_count": sum(row["hit"] for row in result["items"])},
     }}
 
+def _segments_plan(params: dict) -> AnalysisSpec:
+    return AnalysisSpec(measures=[Measure(key=f"group_{i}", op="count", where=conditions or None)
+                                  for i, (_name, conditions) in enumerate(params["groups"])])
+
+
+def _segments_response(definition: MetricDefinition, result: dict, context: dict) -> dict:
+    groups = segment_params(definition, context)["groups"]
+    rows = result["items"]
+    return {"hits": _hits(result), "aggregations": {
+        name: {"doc_count": rows[0][f"group_{i}"] if rows else 0} for i, (name, _conditions) in enumerate(groups)
+    }}
 
 
 LOCAL_ADAPTERS = {
@@ -179,6 +191,9 @@ LOCAL_ADAPTERS = {
                                         "本地可复用旧版 UTC 月度计数；月内子分组不自动转换"),
     "filtered_share": LegacyAdapter(_filtered_share_plan, _filtered_share_response,
                                     "本地支持单值文本的全量与命中双分母，最多 15 个明确排除值", _filtered_share_params),
+    "filters": LegacyAdapter(_segments_plan, _segments_response,
+                             "本地支持独立条件组：关键词/布尔/整数/纯日期，缺失按已导入空值，小数仅判断有值/缺失；原生分析型文本和多值不转换",
+                             segment_params),
     "count_total": LegacyAdapter(_total_plan, _total_response, "本地按当前统计范围统计记录行数"),
     "filter_count": LegacyAdapter(_filter_plan, _filter_response, "本地按声明的单值字段统计有值、缺失、精确匹配或范围"),
     "terms_distribution": LegacyAdapter(_terms_plan, _terms_response, "本地支持单值文本或整数的分组、排名和占比，不支持原生 ES 筛选或排除值"),
