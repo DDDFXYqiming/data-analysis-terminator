@@ -6,7 +6,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from terminator.analysis.portable.derived import DERIVED
+from terminator.analysis.portable.derived import DERIVED, LOCAL_FACTS_ONLY
 from terminator.analysis.portable.legacy import LOCAL_ADAPTERS
 from terminator.analysis.portable.query import Query, bind, primary_query
 from terminator.data import dataset
@@ -42,6 +42,8 @@ def engine_support(name: str, module: Any) -> dict[str, dict[str, str]]:
         elastic = {"state": "conditional", "reason": "必须按模块配置提供适用的上游或已明确输入"}
     if name in LOCAL_ADAPTERS:
         duck = {"state": "conditional", "reason": LOCAL_ADAPTERS[name].note}
+    elif name in LOCAL_FACTS_ONLY:
+        duck = {"state": "needs_binding", "reason": "本地先绑定同范围的主题事实；不会运行模型或额外读取原文"}
     elif needs_inputs:
         duck = upstream
     elif kind in ("portable", "derived"):
@@ -55,8 +57,21 @@ def local_support(name: str, inputs: dict | None, module: Any) -> None:
     support = engine_support(name, module)["duckdb"]
     if support["state"] == "unavailable":
         raise ValueError(f"模块「{name}」{support['reason']}。不能自动转换统计口径")
+    if name in LOCAL_FACTS_ONLY and set(inputs or {}) != {"facts"}:
+        raise ValueError(f"模块「{name}」本地只接受一项绑定：完整的 facts 主题事实")
     if support["state"] == "needs_binding" and not inputs:
         raise ValueError(f"模块「{name}」需要指定上游结果，当前方案使用本地文件。请先配置上游指标")
+
+
+def validate_local_fact_bindings(metric: dict, definitions: dict[str, dict]) -> None:
+    """Reuse the catalog's fact identifier checks, without tightening old ES profiles."""
+    if metric["module"] not in LOCAL_FACTS_ONLY:
+        return
+    from terminator.analysis.metrics.result_contract import check_facts
+
+    check_facts(metric, definitions)
+    if str(metric.get("meaning_prompt") or "").strip():
+        raise ValueError("本地主题事实路径不会将原文发送给模型；请清除含义生成提示并保留人工释义")
 
 
 def local_adapter_plan(definition, context: dict[str, Any]) -> Query | None:
@@ -66,14 +81,18 @@ def local_adapter_plan(definition, context: dict[str, Any]) -> Query | None:
     params = definition.params
     if any(key in params and params[key] is not None for key in ("query", "filter", "filters")):
         raise ValueError("本地旧版指标不支持附加原生筛选，请在通用聚合中明确配置")
-    spec = adapter.plan(params)
+    spec = adapter.plan(adapter.prepare(definition, context) if adapter.prepare else params)
+    calendar = definition.module in {"date_histogram", "monthly_comparison"}
+    if calendar and context["data_profile"].get("timezone") not in (None, "", "UTC", "+00:00", "-00:00"):
+        raise ValueError("本地旧直方图仅支持 UTC 范围，不会静默改动方案时区；请改用连续周期并核对时区")
     if definition.module == "terms_distribution":
         kind = (context["data_profile"].get("field_types") or {}).get(spec.dimensions[0].field)
         if kind not in {"string", "keyword", "integer"}:
             raise ValueError("本地旧版分组只支持声明为单值文本或整数的字段；其他类型请配置通用聚合")
     # The original canonical context is used to reject raw DSL. “All” only drops
     # temporal bounds: explicit row-level restrictions still apply in bind().
-    return bind(spec, context, all_periods=definition.params.get("scope") == "all")
+    return bind(spec, context, all_periods=definition.params.get("scope") == "all",
+                preserve_measure_values=definition.module == "stats_range")
 
 
 def record_scope(module, definition, context: dict) -> Query:
