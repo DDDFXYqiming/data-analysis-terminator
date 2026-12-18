@@ -30,6 +30,7 @@ export default function ImportDataModal({
   onOpenSettings?: () => void;
 }) {
   const [file, setFile] = useState<File | null>(null);
+  const [columns, setColumns] = useState<string[] | null>(null);
   const [recreate, setRecreate] = useState(false);
   const [appendByContent, setAppendByContent] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -52,6 +53,7 @@ export default function ImportDataModal({
   useEffect(() => {
     let alive = true;
     setTargetInfo({ title: "", index: "", keys: [] });
+    setColumns(null);
     setAppendByContent(false);
     setDataset(undefined);
     setEsCheck(null);
@@ -116,7 +118,7 @@ export default function ImportDataModal({
   useEffect(() => {
     headerRequest.current++;
     setReading(false);
-    setRecreate(false);
+    setColumns(null); setRecreate(false);
     setFile(null);
     setResult(null);
     setError("");
@@ -209,18 +211,21 @@ export default function ImportDataModal({
     if (claimed.has(target)) duplicates.add(target);
     claimed.add(target);
   }
+  const updating = !!local && !recreate && columns !== null;
+  const choices = [...claimed].filter(k => !targetInfo.keys.includes(k));
+  const mergeFields = updating ? columns.filter(k => choices.includes(k)) : undefined;
   const keys = !local && !recreate ? targetInfo.keys : [];
   const missing = [...new Set([...(mapping?.required ?? []), ...keys])].filter(field => !claimed.has(field));
   const mergeModeSelected = !!local || recreate || keys.length > 0 || appendByContent;
   const { needsConfirm, autoMatched } = splitMappingRows(mapping?.rows, overrides);
   const problems = (preview?.check?.problems ?? []).filter((item) => item.kind !== "missing_required");
   const archiveComplete = Boolean(result && preview?.archive);
-  const reused = !recreate && preview?.previousMapping &&
+  const reused = !updating && !recreate && preview?.previousMapping &&
     Object.entries(preview.previousMapping).every(([key, value]) => overrides[key] === value)
     ? preview.reusableRows ?? 0 : 0;
   const canImport = local?.writable !== false && file && preview && !result && !reading && !saving && !busy && !backingUp &&
     !(archiveToken && error) &&
-    mergeModeSelected && !missing.length && !duplicates.size && !problems.some((item) => item.severity === "blocking");
+    (!updating || !!mergeFields?.length) && mergeModeSelected && !missing.length && !duplicates.size && !problems.some((item) => item.severity === "blocking");
 
   const submit = async () => {
     if (submitting.current || backupRequest.current || !canImport || !file) return;
@@ -232,9 +237,9 @@ export default function ImportDataModal({
       const version = headerRequest.current;
       const done = await confirmAction({
         kind: "import", profile, revision: preview.revision, filename: preview.filename,
-        sha256: preview.sha256, recreate, mapping: overrides, archiveToken,
+        sha256: preview.sha256, recreate, mapping: overrides, archiveToken, mergeFields,
         ...(appendByContent && !recreate && !local ? { appendByContent: true } : {}),
-      }, () => version === headerRequest.current, archiveToken ? undefined : file);
+      }, () => version === headerRequest.current, archiveToken && !updating ? undefined : file);
       if (!done) return;
       const stats = { ...done, ok: true, filename: preview.filename } as DataImported;
       setResult(stats);
@@ -294,7 +299,7 @@ export default function ImportDataModal({
           disabled={!canImport}
           onClick={() => void submit()}
         >
-          {busy ? "导入中…" : "开始导入"}
+          {busy ? "处理中…" : updating ? "核对合并变化" : "开始导入"}
         </Button>,
       ]}
     >
@@ -308,7 +313,7 @@ export default function ImportDataModal({
         <code>{local.datasetId}</code>
         {local.versions.map(item => <div key={item.version}>
           v{item.version} · {new Date(item.createdAt).toLocaleString("zh-CN")} ·
-          {item.mode === "append" ? "追加" : item.mode === "replace" ? "替换" : "首次导入"} {item.imported} 行 · 共 {item.rowCount} 行
+          {item.mode === "merge" ? "合并" : item.mode === "append" ? "追加" : item.mode === "replace" ? "替换" : "首次导入"} {item.imported} 行 · 共 {item.rowCount} 行
         </div>)}
       </details>}
       {local?.writable === false && <div role="alert">此方案只读引用已有数据集，请从原方案更新。</div>}
@@ -338,14 +343,14 @@ export default function ImportDataModal({
           setFile(picked);
           setResult(null);
           setError("");
-          setRecreate(false);
+          setColumns(null); setRecreate(false);
           void readHeaders(picked);
           return false;
         }}
         onRemove={() => {
           headerRequest.current++;
           setReading(false);
-          setRecreate(false);
+          setColumns(null); setRecreate(false);
           setError("");
           setFile(null);
           setResult(null);
@@ -366,7 +371,7 @@ export default function ImportDataModal({
       {error && <div className="import-error" role="alert" ref={errorRef}>{error}
         {local && <div>{local.version ? `上次有效版本 v${local.version} · ${local.rowCount} 行。可重新打开核对。` : "尚无已发布版本。"}</div>}
       </div>}
-      {local && preview?.rowCount !== undefined && !result && (
+      {local && !updating && preview?.rowCount !== undefined && !result && (
         <p className="import-note" role="status">
           本次 {preview.rowCount - reused} 行 · {!local.version ? "导入" : recreate ? "替换" : "追加"}后共 {preview.rowCount - reused + (recreate ? 0 : local.rowCount)} 行
           · 将发布 v{local.version + 1}
@@ -385,11 +390,11 @@ export default function ImportDataModal({
       {!archiveComplete && !result && (local || targetInfo.title) && <div className="import-method" role="radiogroup" aria-label="导入方式">
         <div className="import-method-title">导入方式</div>
         {(local || targetInfo.keys.length > 0) ? (
-          <div className={`import-method-option${!recreate ? " is-selected" : ""}`}>
+          <div className={`import-method-option${!updating && !recreate ? " is-selected" : ""}`}>
             <label className="import-method-label">
-              <input type="radio" name="import-method" checked={!recreate} disabled={busy || backingUp}
+              <input type="radio" name="import-method" checked={!updating && !recreate} disabled={busy || backingUp}
                 aria-describedby={`import-method-merge-${profile}`}
-                onChange={() => { setRecreate(false); setAppendByContent(false); }} />
+                onChange={() => { setColumns(null); setRecreate(false); setAppendByContent(false); }} />
               <span>{local ? "追加新明细（默认）" : "合并更新（默认）"}</span>
             </label>
             <p className="import-method-desc" id={`import-method-merge-${profile}`}>
@@ -402,7 +407,7 @@ export default function ImportDataModal({
             <label className="import-method-label">
               <input type="radio" name="import-method" checked={!recreate && appendByContent} disabled={busy || backingUp}
                 aria-describedby={`import-method-merge-${profile}`}
-                onChange={() => { setRecreate(false); setAppendByContent(true); }} />
+                onChange={() => { setColumns(null); setRecreate(false); setAppendByContent(true); }} />
               <span>按整行追加（不按工单号更新）</span>
             </label>
             <p className="import-method-desc" id={`import-method-merge-${profile}`}>
@@ -410,6 +415,21 @@ export default function ImportDataModal({
             </p>
           </div>
         )}
+        {local && local.version > 0 && <div className={`import-method-option${updating ? " is-selected" : ""}`}>
+          <label className="import-method-label">
+            <input type="radio" name="import-method" checked={updating} disabled={busy || !targetInfo.keys.length}
+              onChange={() => { setRecreate(false); setColumns([]); }} />
+            按标识合并更新
+          </label>
+          <p className="import-method-desc">{targetInfo.keys.length
+            ? `按 ${targetInfo.keys.join(" + ")} 匹配。新记录整行新增，已有记录仅更新勾选列，空值会清空原值。`
+            : "未设置行标识。请用含唯一编号的文件新建方案，一单多行可使用组合标识。"}</p>
+          {updating && <fieldset className="merge-fields" disabled={busy}>
+            <legend>选择要覆盖的列，提交后先核对变化</legend>
+            {choices.map(k => <label key={k}><input type="checkbox" checked={columns.includes(k)}
+              onChange={e => setColumns(e.target.checked ? [...columns, k] : columns.filter(v => v !== k))} /> {k}</label>)}
+          </fieldset>}
+        </div>}
         <div className={`import-method-option import-recreate${recreate ? " is-selected" : ""}`}>
           <label className="import-method-label">
             <input
@@ -418,7 +438,7 @@ export default function ImportDataModal({
               checked={recreate}
               disabled={busy}
               aria-describedby={`import-method-replace-${profile}`}
-              onChange={() => { setRecreate(true); setAppendByContent(false); }}
+              onChange={() => { setColumns(null); setRecreate(true); setAppendByContent(false); }}
             />
             <span>{local ? "用完整文件替换" : "重建索引，整份替换现有数据"}</span>
           </label>
@@ -631,7 +651,7 @@ export default function ImportDataModal({
             {result.dataset ? `本地数据 v${result.dataset.version} 已启用，共 ${result.dataset.rowCount} 行`
               : <>索引 <code>{result.index || "（未返回）"}</code></>}
           </div>
-          {!archiveComplete && <div>
+          {(!archiveComplete || result.dataset?.mode === "merge") && <div>
             读到 <strong>{result.total}</strong> 条，{result.added !== undefined
               ? <>新增 <strong>{result.added}</strong> 条、更新 <strong>{result.updated ?? 0}</strong> 条、跳过 <strong>{result.skipped ?? 0}</strong> 条</>
               : <>成功 <strong>{result.success}</strong> 条</>}

@@ -77,7 +77,6 @@ from terminator.config.profile import (
     read_profile_listing,
     report_spec_from_profile,
 )
-from terminator.config.schema import MetricRequirements
 from terminator.data.field_pool import PoolFieldType, selected_fields
 from terminator.data.field_pool import check_field_names as _check_field_names
 from terminator.logger import get_logger, setup_logger
@@ -261,20 +260,14 @@ def _report_timing_scope(target: Path, start: str | None = None, end: str | None
                         start, end, runtime)
 
 
-def _preview_versions(target: Path, data: dict[str, Any], requirements: MetricRequirements,
-                      snapshot: dict | None = None) -> tuple[str, str]:
+def _preview_revision(target: Path, data: dict[str, Any], snapshot: dict | None = None) -> str:
     if snapshot is None:
         snapshot = _profile_config_snapshot(str(target))
     settings = runtime_settings.get_settings()
     runtime = settings.model_dump(mode="json")
     source = None if local(data) else preview_cache.es_revision(data.get("es_index") or settings.es_index)
     revision = operations.digest([target.name, snapshot, runtime])
-    # Match the actual inputs to analyze(); output formatting is not an analysis input.
-    inputs = [snapshot.get(part) for part in ("data", "metrics", "dataset", "auxiliary")]
-    if rules:=snapshot.get("business_rules"):
-        inputs.append(rules)
-    analysis = operations.digest([target.name, inputs, runtime, source, requirements.ids, requirements.by_chapter])
-    return (revision if source is None else operations.digest([revision, source])), analysis
+    return revision if source is None else operations.digest([revision, source])
 
 
 def _job_staleness(job: dict[str, Any]) -> tuple[bool, str | None]:
@@ -1530,7 +1523,7 @@ def create_app() -> FastAPI:
 
     def import_archive_data(
         target: Path, shown: str, archive: Archive, recreate: bool, mapping: dict[str, str] | None,
-        *, revision: str | None = None, append_by_content: bool = False,
+        *, revision: str | None = None, append_by_content: bool = False, merge_fields=None, preview=False,
     ) -> dict[str, Any]:
         from terminator.agent_core import TerminatorAgent
         from terminator.data.es_import_merge import MergeWriteError
@@ -1543,20 +1536,25 @@ def create_app() -> FastAPI:
                 cfg = read_profile(str(target))
                 keys = operations.import_identity(cfg["data"], recreate, append_by_content)
                 is_local = local(cfg["data"])
+                if (preview or merge_fields) and not is_local:
+                    raise ValueError("本地合并不能写入索引")
                 expected = source_info(target, cfg["data"])["version"] if is_local else None
                 if not is_local and not es_reachable(cfg):
                     raise HTTPException(503, "Elasticsearch 连不上，先启动 ES 再导入")
                 data = cfg["data"]
-                archive = archive.for_import(stack, data, mapping, recreate)
+                archive = archive.for_import(stack, data, mapping, recreate or bool(merge_fields))
                 history = archive.history
                 if history and history.reused and source_revision(target, data, get_settings()) != history.version:
                     raise HTTPException(409, "预检后数据已变化，请重新选择 ZIP")
-                overrides = (archive.write_parts(Path(tmp), data, mapping, direct=True, exact_selected=bool(keys))
+                overrides = (archive.write_parts(Path(tmp), data, mapping, direct=True, exact_selected=bool(keys or merge_fields))
                              if archive.pending_rows else {})
-                if history and not recreate:
+                if history and not recreate and not merge_fields:
                     overrides["_import_history"] = history
                 if revision and _operation_version(target) != revision:
                     raise HTTPException(409, "方案或运行配置已变化，请重新选择 ZIP")
+                if preview:
+                    return dataset.import_local(target, {**data, **overrides}, Path(tmp), replace=False,
+                                                expected=expected, merge_fields=merge_fields, preview=True)
                 if not archive.pending_rows:
                     result = {"total": 0, "success": 0, "failed": 0,
                               "index": "" if is_local else data.get("es_index") or get_settings().es_index}
@@ -1566,11 +1564,12 @@ def create_app() -> FastAPI:
                     result = TerminatorAgent().import_data(
                         Path(tmp), recreate_index=recreate, profile_path=str(target), overrides=overrides,
                         **({"expected_version": expected} if is_local else {}),
+                        **({"merge_fields": merge_fields} if merge_fields else {}),
                     )
                     if not is_local and result.get("success"):
                         preview_cache.mark_es_import(result["index"])
                     clear_profile_caches()
-                    if history and not recreate:
+                    if history and not recreate and not merge_fields:
                         history.publish(target, data, mapping, archive, result)
             except MergeWriteError as exc:
                 preview_cache.mark_es_import(cfg["data"].get("es_index") or get_settings().es_index)
@@ -1610,7 +1609,7 @@ def create_app() -> FastAPI:
         return import_upload(name, file, recreate, mapping, append_by_content=append_by_content)
 
     def import_upload(name: str, file: UploadFile, recreate: bool, mapping: str | None,
-                      revision: str | None = None, *, append_by_content: bool = False) -> dict[str, Any]:
+                      revision: str | None = None, *, append_by_content: bool = False, merge_fields=None, preview=False) -> dict[str, Any]:
         from terminator.data.es_import_merge import MergeWriteError
         from terminator.config.settings import get_settings
         target = PROFILES_DIR / name
@@ -1624,6 +1623,8 @@ def create_app() -> FastAPI:
 
         try:
             cfg = read_profile(str(target))
+            if (merge_fields or preview) and not local(cfg["data"]):
+                raise ValueError("本地合并不能写入索引")
             operations.import_identity(cfg["data"], recreate, append_by_content)
         except (ProfileError, ValueError) as exc:
             raise HTTPException(400, str(exc)) from exc
@@ -1638,7 +1639,7 @@ def create_app() -> FastAPI:
             except ValueError as exc:
                 raise HTTPException(400, str(exc)) from exc
             return import_archive_data(target, shown, archive, recreate, resolved, revision=revision,
-                                       append_by_content=append_by_content)
+                                       append_by_content=append_by_content, merge_fields=merge_fields, preview=preview)
 
         is_local = local(cfg["data"])
         expected = source_info(target, cfg["data"])["version"] if is_local else None
@@ -1680,12 +1681,16 @@ def create_app() -> FastAPI:
                 with staged.open("wb") as output:
                     shutil.copyfileobj(file.file, output)
                 agent = TerminatorAgent()
+                if preview:
+                    return dataset.import_local(target, {**cfg["data"], **overrides}, staged, replace=False,
+                                                expected=expected, merge_fields=merge_fields, preview=True)
                 result = agent.import_data(
                     staged,
                     recreate_index=bool(recreate),
                     profile_path=str(target),
                     overrides=overrides or None,
                     **({"expected_version": expected} if is_local else {}),
+                    **({"merge_fields": merge_fields} if merge_fields else {}),
                 )
             if not is_local and result.get("success"):
                 preview_cache.mark_es_import(result["index"])
@@ -1878,10 +1883,7 @@ def create_app() -> FastAPI:
         except ProfileError as exc:
             raise HTTPException(400, str(exc)) from exc
 
-        from terminator.render.number_display import ledger_display_only
-
         render = dict(cfg.get("render") or {})
-        previous_ledgers = render.get("ledgers")
         if body.get("replace") is True:
             render["ledgers"] = raw
         else:
@@ -1893,7 +1895,7 @@ def create_app() -> FastAPI:
             raise HTTPException(400, f"写入失败: {exc}") from exc
 
         try:
-            clear_profile_caches(keep_preview_results=ledger_display_only(previous_ledgers, render["ledgers"]))
+            clear_profile_caches(keep_preview_results=True)
             reloaded = load_profile(str(target))
         except Exception as exc:
             raise HTTPException(500, f"写回后无法重新加载: {exc}") from exc
@@ -2062,7 +2064,7 @@ def create_app() -> FastAPI:
         except Exception as exc:
             raise HTTPException(400, f"写入失败: {exc}") from exc
 
-        clear_profile_caches()
+        clear_profile_caches(keep_preview_results=True)
         actual = (read_profile(str(target)).get("report") or {}).get("title")
         if actual != report["title"]:
             raise HTTPException(500, "写回后的报告标题与预期不符")
@@ -2081,8 +2083,7 @@ def create_app() -> FastAPI:
         except Exception as exc:
             raise HTTPException(400, f"写入失败: {exc}") from exc
         try:
-            keep_results = all(Path(filename).stem in {"report", "render"} for filename in written)
-            clear_profile_caches(keep_preview_results=keep_results)
+            clear_profile_caches(keep_preview_results=True)
             reloaded = load_profile(str(target))
         except Exception as exc:
             raise HTTPException(500, f"写回后无法重新加载: {exc}") from exc
@@ -2340,9 +2341,9 @@ def create_app() -> FastAPI:
             if not mock:
                 verify_saved_source(cfg["data"])
             spec = report_spec_from_profile(cfg)
-            requirements = metric_requirements_from_profile(cfg, spec)
+            requirements = metric_requirements_from_profile(cfg)
             strict = requires_real(cfg)
-            versions = _preview_versions(target, cfg["data"], requirements, config_stamp)
+            source_revision = _preview_revision(target, cfg["data"], config_stamp)
         except ProfileError as exc:
             raise HTTPException(400, str(exc)) from exc
         except (OSError, ValueError, KeyError, TypeError, AttributeError, yaml.YAMLError) as exc:
@@ -2350,11 +2351,10 @@ def create_app() -> FastAPI:
 
         def inputs_current() -> bool:
             try:
-                return versions == _preview_versions(target, cfg["data"], requirements)
+                return source_revision == _preview_revision(target, cfg["data"])
             except (OSError, ValueError, KeyError, TypeError, AttributeError, yaml.YAMLError):
                 return False
 
-        source_revision, analysis_revision = versions
         is_local = local(cfg["data"])
         info = source_info(target, cfg["data"]) if is_local else None
         snap = None
@@ -2373,19 +2373,31 @@ def create_app() -> FastAPI:
         store = ResultStore(target, cfg, requirements, runtime_settings.get_settings())
 
         fetched_at: float | None = None
+        fallback_fingerprint = "fallback:" + source_revision
+
+        def preview_fingerprint(key: ResultKey) -> str:
+            # The receipt covers the verified calculation inputs; presentation-only
+            # changes do not invalidate its values or their original fetch time.
+            return "verified:" + (key.canvas or key.legacy)
 
         def cached_result(key: ResultKey | None = None):
             nonlocal fetched_at
             if key is None and store.path.is_file():
                 key = store.key(snapshot=snap)
-            fingerprint = analysis_revision + ((key.canvas or key.legacy) if key else "")
-            cached, fallback, fetched_at = preview_cache.get_stamped(target, fingerprint=fingerprint)
+            if not key:
+                cached, fallback, _ = preview_cache.get_stamped(target, fingerprint=fallback_fingerprint)
+                return (cached, True) if fallback and not structure_only else (None, False)
+            fingerprint = preview_fingerprint(key)
+            cached, _, fetched_at = preview_cache.get_stamped(target, fingerprint=fingerprint)
             if cached is None and key:
                 cached, fetched_at = store.load_stamped(key)
                 if cached is not None:
                     logger.info("Restored %d preview metrics from disk", len(cached))
                     preview_cache.put(target, cached, fingerprint=fingerprint, fetched_at=fetched_at)
-            return cached, fallback
+            if cached is not None or structure_only:
+                return cached, False
+            fallback_cached, fallback, _ = preview_cache.get_stamped(target, fingerprint=fallback_fingerprint)
+            return (fallback_cached, True) if fallback else (None, False)
 
         def reuse_cached(results: dict[str, Any], fallback: bool):
             reason = "上次真实分析失败，这份是缓存下来的示例数据（一分钟内有效）" if fallback else None
@@ -2435,7 +2447,7 @@ def create_app() -> FastAPI:
                             raise HTTPException(503, "Elasticsearch 无法连接，未执行真实分析")
                         metric_results = mock_data.profile_metrics(cfg, profile_name=profile)
                         is_mock, mock_reason = True, "Elasticsearch 连不上，无法取真实数据"
-                        preview_cache.put(target, metric_results, fallback=True, fingerprint=analysis_revision)
+                        preview_cache.put(target, metric_results, fallback=True, fingerprint=fallback_fingerprint)
                     else:
                         try:
                             # Keep preview distinct from a formal run: no model analysis.
@@ -2462,13 +2474,15 @@ def create_app() -> FastAPI:
                                 "reports/preview profile=%s 真实分析失败，已降级为 mock：%s",
                                 profile, mock_reason,
                             )
-                            preview_cache.put(target, metric_results, fallback=True, fingerprint=analysis_revision)
+                            preview_cache.put(target, metric_results, fallback=True, fingerprint=fallback_fingerprint)
                         else:
                             if not inputs_current():
                                 raise HTTPException(409, "数据或配置已更新，请重新取数")
-                            fetched_at = store.save(result_key, metric_results) or time.time()
-                            fingerprint = analysis_revision + ((result_key.canvas or result_key.legacy) if result_key else "")
-                            preview_cache.put(target, metric_results, fingerprint=fingerprint, fetched_at=fetched_at)
+                            stamped = store.save(result_key, metric_results)
+                            fetched_at = stamped or time.time()
+                            if result_key and stamped is not None:
+                                preview_cache.put(target, metric_results,
+                                                  fingerprint=preview_fingerprint(result_key), fetched_at=stamped)
 
         def build_block_entry(block: dict[str, Any]) -> dict[str, Any]:
             btype = str(block.get("type", "table"))
@@ -3186,11 +3200,37 @@ def create_app() -> FastAPI:
                 if set(data.get("required_fields") or []) - set(spec.mapping.values()):
                     raise ValueError("仍有必填字段未映射，请重新检查")
                 keys = operations.import_identity(data, spec.recreate, spec.appendByContent)
+                if spec.mergeFields:
+                    keys = data.get("identity_fields") or []
+                    if not local(data) or not keys or spec.recreate or spec.appendByContent:
+                        raise ValueError("本地合并需行标识，且不能同时追加或替换")
+                    if not set(spec.mergeFields) <= set(spec.mapping.values()) - set(keys) - {""}:
+                        raise ValueError("更新列必须是已映射的非标识列")
                 if set(keys) - set(spec.mapping.values()):
                     raise ValueError("记录标识没有全部映射：" + " + ".join(keys))
             except (ValueError, ProfileError) as exc:
                 raise HTTPException(400, str(exc)) from exc
         return target
+
+    @app.post("/api/operations/review-merge", response_model=operations.Review)
+    def review_merge(request: str = Form(...), file: UploadFile = File(...)):
+        try:
+            spec = operations.ImportRows.model_validate_json(request)
+        except ValueError as exc:
+            raise HTTPException(400, "本地合并参数无效") from exc
+        _check_import_file(file)
+        if not spec.mergeFields or file.filename != spec.filename or operations.file_digest(file) != spec.sha256:
+            raise HTTPException(400, "请核对文件和更新列")
+        target = prepare_action(spec, None)
+        stats = import_upload(spec.profile, file, False, json.dumps(spec.mapping), spec.revision,
+                              merge_fields=spec.mergeFields, preview=True)
+        impact = operations.impact_of(spec, target)
+        current = dataset.current(target, read_profile(str(target))["data"])
+        if _operation_version(target) != spec.revision:
+            raise HTTPException(409, "方案或数据已变化，请重新核对")
+        impact.append(f"预计新增 {stats['added']} 条、更新 {stats['updated']} 条、相同或重复跳过 {stats['skipped']} 条，"
+                      f"保留未匹配 {current.rows - stats['matched']} 条，共 {current.rows + stats['added']} 条")
+        return receipts.create(spec, impact)
 
     def execute_action(spec: operations.Spec, file: UploadFile | None, op: str) -> dict:
         if isinstance(spec, operations.Generate):
@@ -3203,10 +3243,10 @@ def create_app() -> FastAPI:
                     raise HTTPException(409, str(exc)) from exc
                 stats = import_archive_data(PROFILES_DIR / spec.profile, spec.filename, archive,
                                             spec.recreate, spec.mapping, revision=spec.revision,
-                                            append_by_content=spec.appendByContent)
+                                            append_by_content=spec.appendByContent, merge_fields=spec.mergeFields)
             elif file is not None:
                 stats = import_upload(spec.profile, file, spec.recreate, json.dumps(spec.mapping), spec.revision,
-                                      append_by_content=spec.appendByContent)
+                                      append_by_content=spec.appendByContent, merge_fields=spec.mergeFields)
             else:
                 raise HTTPException(400, "缺少待导入的文件")
             return {k: stats[k] for k in ("total", "success", "failed", "recreated", "index",

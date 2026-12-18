@@ -1,8 +1,21 @@
 from __future__ import annotations
 
+from hashlib import sha256
+import json
 from typing import Any
 
 from terminator.config.schema import MetricDefinition
+
+
+def scope_proof(definition, body, context, index):
+    module = definition.module
+    field = definition.text_param("group_field" if module == "trend_stats" else "field",
+                                  default="subcategory" if module == "subcategory_regions" else "")
+    parent = definition.text_param("parent_field") if module == "subcategory_regions" else ""
+    query = body.get("query") or {"match_all": {}}
+    digest = sha256(json.dumps([index, query], sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    month = context.get("target_month") if definition.params.get("scope") != "all" else None
+    return dict(signature=digest, field=field, parent=parent, module=module, month=month)
 
 
 class Module:

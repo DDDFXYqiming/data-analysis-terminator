@@ -14,7 +14,7 @@ def config(tmp_path, monkeypatch):
     project = tmp_path / "project"
     project.mkdir()
     parent, local = tmp_path / ".env", project / ".env"
-    for name in ("LLM_TIMEOUT_SECONDS", "ES_URL", "ES_USER", "ES_USERNAME", "ES_PASSWORD", "LLM_API_KEY", "LLM_MODEL", "LLM_BASE_URL"):
+    for name in ("LLM_TIMEOUT_SECONDS", "ES_URL", "ES_INDEX", "ES_VERIFY_CERTS", "ES_USER", "ES_USERNAME", "ES_PASSWORD", "LLM_API_KEY", "LLM_MODEL", "LLM_BASE_URL"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(settings, "_PROJECT_ROOT", project)
     monkeypatch.setattr(settings, "_REPO_ROOT", tmp_path)
@@ -66,7 +66,14 @@ def test_es_credentials_stay_with_the_configured_service(config):
     assert "local-only" not in response.text
     keep = client.put("/api/settings", json={"settings": {"ES_URL": "https://index.invalid/", "ES_INDEX": "new"}})
     assert keep.status_code == 200
-    assert settings.get_settings().es_index == "new"
+    live = settings.get_settings()
+    assert live.es_index == "new"
+    current = client.get("/api/settings")
+    assert "local-only" not in current.text
+    effective = current.json()["effective"]
+    assert effective["ES_URL"] == "https://index.invalid/"
+    assert effective["ES_INDEX"] == live.es_index
+    assert effective["ES_VERIFY_CERTS"] is live.es_verify_certs
 
 
 def test_save_uses_exactly_the_reviewed_configuration(config):

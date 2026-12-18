@@ -1,4 +1,4 @@
-from terminator.analysis.metrics.standalone.subcategory_regions import Module
+from terminator.analysis.metrics.standalone.subcategory_regions import Module, scope_proof
 from terminator.config.schema import MetricDefinition
 
 
@@ -26,7 +26,7 @@ def test_subcategory_regions_can_group_by_parent_and_child_without_changing_scop
 
 
 def test_left_join_uses_composite_key_and_never_emits_results_from_other_scope():
-    from terminator.render.table_provinces import COLUMN, append_column, scope_proof, with_lookup
+    from terminator.render.table_provinces import COLUMN, append_column, with_lookup
 
     module = Module()
     definition = MetricDefinition(id="p", module=module.module,

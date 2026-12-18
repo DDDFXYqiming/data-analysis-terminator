@@ -11,7 +11,7 @@ from terminator.business_rule_subtable import report_subtables
 from terminator.business_rules import RuleExecutionScope, observed_rules, period_of, report_rankings
 from terminator.config.profile import (
     ProfileError, load_metric_requirements, load_profile, load_report_spec,
-    metric_requirements_from_profile, read_profile, report_spec_from_profile,
+    metric_requirements_from_profile, read_profile,
 )
 from terminator.config.schema import ReportData
 from terminator.config.settings import Settings, get_settings
@@ -50,6 +50,7 @@ class TerminatorAgent:
         profile_path: str | None = None,
         overrides: dict[str, Any] | None = None,
         expected_version: int | None = None,
+        merge_fields: list[str] | None = None,
     ) -> dict[str, Any]:
         full_profile = read_profile(profile_path)
         dp = full_profile.get("data", {})
@@ -57,10 +58,13 @@ class TerminatorAgent:
             if {"dataset_id", "engine", "es_index", "portable", "row_filters"} & overrides.keys():
                 raise ValueError("导入参数不能更改方案的数据源或可见范围")
             dp.update(overrides)
+        if merge_fields is not None and not local(dp):
+            raise ValueError("本地合并不能写入索引")
         if local(dp):
             from terminator.data.dataset import import_local
 
-            return import_local(full_profile["_dir"], dp, input_path, replace=recreate_index, expected=expected_version)
+            return import_local(full_profile["_dir"], dp, input_path, replace=recreate_index, expected=expected_version,
+                                merge_fields=merge_fields)
         dp["_dir"] = full_profile.get("_dir")
         adapter_id = dp.get("adapter")
         index = dp.get("es_index") or self.settings.es_index
@@ -108,7 +112,7 @@ class TerminatorAgent:
         if self.aux_pinned:
             context["aux_snapshot"] = self.aux_snapshot
 
-        required = (metric_requirements_from_profile(profile, report_spec_from_profile(profile))
+        required = (metric_requirements_from_profile(profile)
                     if skip_llm else load_metric_requirements(profile_path))
         emit(on_progress, "profile", 1, 1, f"方案就绪：{len(required.ids)} 个指标")
         bound=self.confirmed_rule_scope

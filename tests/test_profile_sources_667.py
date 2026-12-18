@@ -251,3 +251,15 @@ def test_recovery_refuses_unowned_nonempty_local_copy(tmp_path):
             journal.cleanup(token, record)
     assert keep.exists()
     assert journal.read(token) == record
+
+
+def test_migration_preflight_resolves_saved_report_and_ledger():
+    from terminator.api.analysis_setup import AnalysisSetup, starter
+    from terminator.api.profile_migration import check_layout
+
+    data = {"engine": "duckdb", "adapter": "field_pool", "required_fields": ["id"],
+            "field_types": {"id": "keyword"}}
+    cfg = starter("tickets", "工单", data, None, AnalysisSetup(identity_fields=["id"]), {})
+    findings = check_layout(cfg, "elasticsearch")
+    assert any(f.key == "metrics" and f.status == "ready" for f in findings)
+    assert not [f for f in findings if f.status == "blocked"]

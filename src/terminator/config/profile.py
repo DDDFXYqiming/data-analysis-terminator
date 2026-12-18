@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -233,34 +234,51 @@ def report_spec_from_profile(profile: dict[str, Any]) -> ReportSpec:
     )
 
 
+OVERVIEW_REF = re.compile(r"\{([A-Za-z_][A-Za-z0-9_-]*)\.([A-Za-z_][A-Za-z0-9_-]*)\}")
+
+
+def overview_metric_ids(text: object) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(m[1] for m in OVERVIEW_REF.finditer(text))) if isinstance(text, str) else ()
+
+
+def _province_metric_ids(section):
+    for block in section.get("blocks") or []:
+        if not isinstance(block, dict):
+            continue
+        if block.get("type") == "row":
+            yield from _province_metric_ids(block)
+        config = block.get("province_column")
+        if block.get("type") == "table" and isinstance(config, dict) and isinstance(config.get("metric"), str):
+            yield config["metric"]
+
+
 @lru_cache(maxsize=8)
 def load_metric_requirements(profile_path: str | None = None) -> MetricRequirements:
-    return metric_requirements_from_profile(load_profile(profile_path), load_report_spec(profile_path))
+    return metric_requirements_from_profile(load_profile(profile_path))
 
 
-def metric_requirements_from_profile(profile: dict[str, Any], spec: ReportSpec) -> MetricRequirements:
+def metric_requirements_from_profile(profile: dict[str, Any]) -> MetricRequirements:
     render = profile.get("render") or {}
     templates = render.get("content_templates") or {}
-    from terminator.render.chapter_overview import overview_metric_ids
-
     chapter_summaries = templates.get("chapter_summaries") or {}
-    from terminator.render.table_provinces import metric_ids
     sections = templates.get("sections") or {}
     overviews = templates.get("chapter_overviews") or {}
     known = {metric["id"] for metric in (profile.get("metrics") or {}).get("metrics", ()) if metric.get("id")}
     by_chapter = {}
-    for chapter in spec.chapters:
-        by_chapter[chapter.id] = tuple(dict.fromkeys(
-            [mid for section in chapter.sections for mid in section.metrics]
-            + [mid for section in chapter.sections for mid in metric_ids(sections.get(section.id) or {})]
-            + [item["metric"] for item in chapter_summaries.get(chapter.id, ()) if item.get("metric")]
-            + [mid for mid in overview_metric_ids(overviews.get(chapter.id)) if mid in known]
+    for chapter in profile["report"].get("chapters", []):
+        chapter_id = chapter["id"]
+        entries = chapter.get("sections", [])
+        by_chapter[chapter_id] = tuple(dict.fromkeys(
+            [mid for section in entries for mid in section.get("metrics", [])]
+            + [mid for section in entries for mid in _province_metric_ids(sections.get(section["id"]) or {})]
+            + [item["metric"] for item in chapter_summaries.get(chapter_id, ()) if item.get("metric")]
+            + [mid for mid in overview_metric_ids(overviews.get(chapter_id)) if mid in known]
         ))
     return MetricRequirements(
         by_chapter=by_chapter,
         report=tuple(profile["report"].get("metrics") or ()),
         narrative=tuple((profile.get("narrative") or {}).get("metrics") or ()),
-        ledger=tuple(spec["metric"] for spec in (render.get("ledgers") or {}).values()),
+        ledger=tuple(ledger["metric"] for ledger in (render.get("ledgers") or {}).values()),
     )
 
 

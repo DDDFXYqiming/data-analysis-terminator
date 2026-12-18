@@ -105,8 +105,8 @@ def check_layout(cfg: dict, engine: Engine) -> list[MigrationFinding]:
 
     metrics = (cfg.get("metrics") or {}).get("metrics") or []
     try:
-        spec = report_spec_from_profile(cfg)
-        needed = metric_requirements_from_profile(cfg, spec).ids
+        report_spec_from_profile(cfg)
+        needed = metric_requirements_from_profile(cfg).ids
         definitions = build_metric_definitions(metrics)
         ordered = order_metric_dependencies(needed, definitions)
         missing = set(needed) - definitions.keys()

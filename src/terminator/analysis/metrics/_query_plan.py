@@ -42,6 +42,15 @@ def order_metric_dependencies(
     return tuple(ordered)
 
 
+def required_definitions(
+    metric_ids: tuple[str, ...], metrics_config: list[dict],
+) -> dict[str, MetricDefinition]:
+    definitions = build_metric_definitions(metrics_config)
+    if len(definitions) != len(metrics_config):
+        raise ValueError("Duplicate metric IDs in metrics profile")
+    return {mid: definitions[mid] for mid in order_metric_dependencies(metric_ids, definitions)}
+
+
 def is_standalone(query: dict[str, Any]) -> bool:
     if query.get("__standalone__"):
         return True

@@ -135,6 +135,15 @@ class MetricRequirements:
             mid for ids in (*self.by_chapter.values(), self.report, self.narrative, self.ledger) for mid in ids
         ))
 
+    @property
+    def bindings(self) -> dict:
+        return {
+            "chapters": {chapter: sorted(set(ids)) for chapter, ids in self.by_chapter.items() if ids},
+            "report": sorted(set(self.report)),
+            "narrative": sorted(set(self.narrative)),
+            "ledger": sorted(set(self.ledger)),
+        }
+
 
 @dataclass(frozen=True)
 class RenderComponentSpec:

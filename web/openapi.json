@@ -6902,6 +6902,44 @@
         }
       }
     },
+    "/api/operations/review-merge": {
+      "post": {
+        "summary": "Review Merge",
+        "operationId": "review_merge_api_operations_review_merge_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_review_merge_api_operations_review_merge_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Review"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/profile-migration/{name}/check": {
       "post": {
         "tags": [
@@ -6937,156 +6975,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/MigrationCheck"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/profile-migration/{name}/recoverable": {
-      "get": {
-        "tags": [
-          "profile migration"
-        ],
-        "summary": "Recoverable",
-        "operationId": "recoverable_api_profile_migration__name__recoverable_get",
-        "parameters": [
-          {
-            "name": "name",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Name"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/InterruptedCandidate"
-                  },
-                  "title": "Response Recoverable Api Profile Migration  Name  Recoverable Get"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/profile-migration/{name}/prepare": {
-      "post": {
-        "tags": [
-          "profile migration"
-        ],
-        "summary": "Prepare",
-        "operationId": "prepare_api_profile_migration__name__prepare_post",
-        "parameters": [
-          {
-            "name": "name",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Name"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PrepareRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CandidateResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/profile-migration/{name}/status": {
-      "post": {
-        "tags": [
-          "profile migration"
-        ],
-        "summary": "Status",
-        "operationId": "status_api_profile_migration__name__status_post",
-        "parameters": [
-          {
-            "name": "name",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Name"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CandidateRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CandidateResponse"
                 }
               }
             }
@@ -7156,6 +7044,104 @@
         }
       }
     },
+    "/api/profile-migration/{name}/prepare": {
+      "post": {
+        "tags": [
+          "profile migration"
+        ],
+        "summary": "Prepare",
+        "operationId": "prepare_api_profile_migration__name__prepare_post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrepareRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidateResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/profile-migration/{name}/recoverable": {
+      "get": {
+        "tags": [
+          "profile migration"
+        ],
+        "summary": "Recoverable",
+        "operationId": "recoverable_api_profile_migration__name__recoverable_get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/InterruptedCandidate"
+                  },
+                  "title": "Response Recoverable Api Profile Migration  Name  Recoverable Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/profile-migration/{name}/discard": {
       "post": {
         "tags": [
@@ -7163,6 +7149,58 @@
         ],
         "summary": "Discard",
         "operationId": "discard_api_profile_migration__name__discard_post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CandidateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidateResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/profile-migration/{name}/status": {
+      "post": {
+        "tags": [
+          "profile migration"
+        ],
+        "summary": "Status",
+        "operationId": "status_api_profile_migration__name__status_post",
         "parameters": [
           {
             "name": "name",
@@ -8754,7 +8792,8 @@
             "enum": [
               "initial",
               "append",
-              "replace"
+              "replace",
+              "merge"
             ],
             "title": "Mode"
           }
@@ -9992,6 +10031,21 @@
             "type": "boolean",
             "title": "Appendbycontent",
             "default": false
+          },
+          "mergeFields": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mergefields"
           },
           "archiveToken": {
             "anyOf": [
@@ -16699,6 +16753,54 @@
         ],
         "title": "IndexField"
       },
+      "Body_review_merge_api_operations_review_merge_post": {
+        "properties": {
+          "request": {
+            "type": "string",
+            "title": "Request"
+          },
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "request",
+          "file"
+        ],
+        "title": "Body_review_merge_api_operations_review_merge_post"
+      },
+      "MigrationFinding": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "review",
+              "blocked"
+            ],
+            "title": "Status"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "status",
+          "text"
+        ],
+        "title": "MigrationFinding"
+      },
       "CandidateRequest": {
         "properties": {
           "token": {
@@ -16713,57 +16815,6 @@
           "token"
         ],
         "title": "CandidateRequest"
-      },
-      "CandidateResponse": {
-        "properties": {
-          "status": {
-            "type": "string",
-            "enum": [
-              "planned",
-              "running",
-              "ready",
-              "enabled",
-              "cancelled",
-              "failed"
-            ],
-            "title": "Status"
-          },
-          "candidate": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Candidate"
-          },
-          "summary": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Summary"
-          },
-          "error": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Error"
-          }
-        },
-        "type": "object",
-        "required": [
-          "status",
-          "candidate",
-          "summary",
-          "error"
-        ],
-        "title": "CandidateResponse"
       },
       "InterruptedCandidate": {
         "properties": {
@@ -16862,6 +16913,28 @@
         ],
         "title": "MigrationCheck"
       },
+      "PrepareRequest": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Token"
+          },
+          "targetName": {
+            "type": "string",
+            "maxLength": 49,
+            "minLength": 2,
+            "title": "Targetname"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "token",
+          "targetName"
+        ],
+        "title": "PrepareRequest"
+      },
       "MigrationCheckRequest": {
         "properties": {
           "mode": {
@@ -16891,55 +16964,56 @@
         "type": "object",
         "title": "MigrationCheckRequest"
       },
-      "MigrationFinding": {
+      "CandidateResponse": {
         "properties": {
-          "key": {
-            "type": "string",
-            "title": "Key"
-          },
           "status": {
             "type": "string",
             "enum": [
+              "planned",
+              "running",
               "ready",
-              "review",
-              "blocked"
+              "enabled",
+              "cancelled",
+              "failed"
             ],
             "title": "Status"
           },
-          "text": {
-            "type": "string",
-            "title": "Text"
-          }
-        },
-        "type": "object",
-        "required": [
-          "key",
-          "status",
-          "text"
-        ],
-        "title": "MigrationFinding"
-      },
-      "PrepareRequest": {
-        "properties": {
-          "token": {
-            "type": "string",
-            "pattern": "^[a-f0-9]{32}$",
-            "title": "Token"
+          "candidate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate"
           },
-          "targetName": {
-            "type": "string",
-            "maxLength": 49,
-            "minLength": 2,
-            "title": "Targetname"
+          "summary": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Summary"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
           }
         },
-        "additionalProperties": false,
         "type": "object",
         "required": [
-          "token",
-          "targetName"
+          "status",
+          "candidate",
+          "summary",
+          "error"
         ],
-        "title": "PrepareRequest"
+        "title": "CandidateResponse"
       }
     }
   }

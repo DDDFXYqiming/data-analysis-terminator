@@ -13,6 +13,7 @@ export type AnalysisDraft = {
   filter?: string;
   value?: string;
   identity?: string;
+  extraKeys?: string[];
   zone?: string;
 };
 
@@ -27,7 +28,7 @@ export function analysisParams(draft: AnalysisDraft): AnalysisSetup {
     group_label: draft.groupLabel?.trim() || undefined,
     timezone: draft.zone || "+08:00",
     filters: draft.filter ? [{ field: draft.filter, op: "eq", value: draft.value }] : [],
-    identity_fields: draft.identity ? [draft.identity] : [],
+    identity_fields: draft.identity ? [draft.identity, ...(draft.extraKeys || []).filter(k => k !== draft.identity)] : [],
   };
 }
 
@@ -47,6 +48,7 @@ export function keepSelections(draft: AnalysisDraft, fields: ProfileField[]) {
   for (const k of Object.keys(pool) as (keyof typeof pool)[]) {
     if (next[k] && !pool[k].some(field => field.name === next[k])) delete next[k];
   }
+  next.extraKeys = next.identity ? next.extraKeys?.filter(k => k !== next.identity && pool.identity.some(f => f.name === k)) : undefined;
   if (!next.filter) delete next.value;
   return next;
 }
@@ -62,7 +64,7 @@ export function FileAnalysis({ fields, draft, change, disabled }: {
     <label>
       <span>{label}</span>
       <select aria-label={label} disabled={disabled || !pool[key].length} value={draft[key] || ""}
-        onChange={e => change({ ...draft, [key]: e.target.value, ...(key === "filter" ? { value: "" } : {}) })}>
+        onChange={e => change({ ...draft, [key]: e.target.value, ...(key === "identity" ? { extraKeys: [] } : {}), ...(key === "filter" ? { value: "" } : {}) })}>
         <option value="">{pool[key].length ? "不使用" : empty}</option>
         {pool[key].map(f => <option key={f.name} value={f.name}>{f.name}</option>)}
       </select>
@@ -101,7 +103,16 @@ export function FileAnalysis({ fields, draft, change, disabled }: {
         </label>
       </div>
       {draft.amount && <p>按明细行求和。金额空白不计入均值，零元计入。如果整单金额在多行重复，请先拆分。</p>}
-      {draft.identity && <p>明细行标识应逐行唯一。一单多行时，请使用明细编号。</p>}
+      {draft.identity && <details>
+        <summary>组合标识 · {[draft.identity, ...(draft.extraKeys || [])].join(" + ")}</summary>
+        <p>一单多行时可加选行号。组合必须逐行唯一，带前导零的编号请选择文本类型。</p>
+        {pool.identity.filter(f => f.name !== draft.identity).map(({ name }) => {
+          const keys = draft.extraKeys || [];
+          return <label key={name}><input type="checkbox" checked={keys.includes(name)}
+            disabled={disabled || (keys.length >= 7 && !keys.includes(name))}
+            onChange={e => change({ ...draft, extraKeys: e.target.checked ? [...keys, name] : keys.filter(k => k !== name) })} /> {name} </label>;
+        })}
+      </details>}
       {draft.filter && !draft.value?.trim() && <p role="status">填写筛选值，或将筛选字段设为「不使用」。</p>}
     </div>
   );

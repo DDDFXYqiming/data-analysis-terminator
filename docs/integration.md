@@ -1,6 +1,6 @@
 # DAT 报告服务接入规范
 
-**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.40　｜　适用版本 v1.6.223（含对话恢复补丁）　｜　2026-12-18　｜　[下载 Word 版](integration.docx)
+**Data Analysis Terminator · HTTP 接口**　｜　文档 V1.42　｜　适用版本 v1.6.227（含迁移候选补丁）　｜　2026-12-18　｜　[下载 Word 版](integration.docx)
 
 ## 文档变更记录
 
@@ -47,6 +47,8 @@
 | 39 | 批量导入 ZIP 及工作表解压上限 | V1.38 | 2026-12-17 | DAT 项目组 |
 | 40 | 整包增量导入与取数结果复用 | V1.39 | 2026-12-17 | DAT 项目组 |
 | 41 | 对话历史恢复步骤耗时与失败原因 | V1.40 | 2026-12-18 | DAT 项目组 |
+| 42 | 本地按行标识合并预检及导入回执 | V1.41 | 2026-12-18 | DAT 项目组 |
+| 43 | 跨引擎迁移预检、候选核对及中断恢复 | V1.42 | 2026-12-18 | DAT 项目组 |
 
 **目录**　[1 概述](#1-概述) · [2 接入流程](#2-接入流程) · [3 报告交付](#3-报告交付) · [4 数据和方案](#4-数据和方案) · [5 指标和台账](#5-指标和台账) · [6 对话](#6-对话) · [7 运维接口](#7-运维接口) · [8 异常处理与验收](#8-异常处理与验收)
 
@@ -373,6 +375,10 @@ curl -fsSG "$BASE/api/reports/jobs" \
 摘要含 `id`、`profile`、`status`、`progress`、`createdAt`、`finishedAt`、`outputs`、`error`。这里的 `outputs` 是文件数量。核对原任务号后用 3.2 取详情与文件清单。列表只覆盖当前进程，服务重启后先查 3.6，避免重复生成和重复计费。
 
 ## 4 数据和方案
+
+跨引擎迁移　以 /api/profile-migration/{name}/ 为前缀。POST check 提交 JSON，mode 为 copy（复制到独立目标）或 bind（只绑定已有数据，target 填目标方案标识）。仅核对已授权范围，最多 100,000 行、64 MiB。新建 ES 目标须配置专用 ES_PROFILE_MIGRATION_PREFIX。检查 findings 和 canVerify，通过后保留本次 token。
+
+用户确认后 POST prepare，提交 token 和新方案标识 targetName。POST status 查询，ready 时核对 summary，再单独确认 POST activate。POST discard 放弃未启用候选。除 prepare 外，以上三项只提交 token。有效期 20 分钟。中断后 GET recoverable 核对遗留项，确认归属再清理并重新预检。不要自动重放写入，原方案及历史归档保持不变。
 
 编辑器内部恢复　GET 和 PUT /api/editor-recovery/{name} 以 X-Draft-Key 区分浏览器，不纳入外部接入。读取返回 revision、token、content。写入提交 previous、token、content，成功返回 token，空内容清除草稿。版本冲突返回 409，不覆盖其他窗口。草稿不修改方案，不参与报告生成。正文、字段 PUT 可带 expectedRevision，正式版本变化返回 409。
 
@@ -756,6 +762,8 @@ DAT 发送前检查 `GET /health`。对话服务须返回 `modelSelectionProtoco
 正式操作由用户审阅。Pi 的 `request_operation` 只发核对请求，不接触确认凭据。`POST /api/operations/review` 接收 `requestId`（32 位小写十六进制）、`profile`、`revision` 和 `kind`。从最新方案详情或对应编辑接口取版本。生成报告用 `generate`，正文覆盖用 `body` 并提供 `parts`，台账替换用 `ledgers` 并提供完整的 `ledgers` 对象。
 
 导入用 `import`，需附 `filename`、`sha256`、`mapping` 和 `recreate`。从表头预检响应取文件摘要与版本，ZIP 还须附 `archiveToken`。审核响应含 `id`、`impact`、`proof` 和以秒计的 `expiresAt`，有效期 5 分钟。确认凭据仅留在当前页面，禁止写入模型消息、日志或历史。
+
+本地文件默认追加。按标识更新时用 POST /api/operations/review-merge，表单 file 提交原文件，request 提交 import 请求 JSON，另含 mergeFields（要覆盖的非标识原始列数组）。需映射全部必填字段，不能同时替换。单键或组合键必须唯一且非空。相同重复行跳过，同键冲突拒绝。新记录写入全部映射列，匹配记录只更新指定列，空白会清空。确认沿用下述流程。版本模式为 merge，added、updated、skipped 分别为新增、更新、跳过条数。
 
 `POST /api/operations/{op}/confirm` 使用表单提交 `proof` 与原请求的 JSON 字符串 `request`，单表导入同时提交原文件 `file`。ZIP 不再传文件，首次确认响应的 `result.archive` 含合并清单，后续查询回执不保留清单。拒绝用 `POST /api/operations/{op}/reject`，JSON 仅需 `proof`。参数变化、版本变化和过期均须重新核对。重复确认只查原回执。
 

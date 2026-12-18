@@ -7,16 +7,17 @@ from functools import lru_cache
 from importlib import metadata
 from pathlib import Path
 
+from terminator.config.schema import MetricDefinition
 from terminator.data.revisions import digest
 
 _PACKAGE = Path(__file__).resolve().parents[1]
 # Only the configuration, source, execution and normalization stack. API UI,
 # report rendering, SDK entry points, __version__ and front-end assets are not
-# part of a saved aggregate. These two rendering helpers discover metric inputs.
+# part of a saved aggregate.
 _TREES = ("analysis", "config", "data")
 _FILES = (
     "agent_core.py", "business_rules.py", "business_rule_subtable.py",
-    "llm_client.py", "progress.py", "render/chapter_overview.py", "render/table_provinces.py",
+    "llm_client.py", "progress.py",
 )
 _DEPENDENCIES = (
     "duckdb", "elasticsearch", "elastic-transport", "urllib3",
@@ -59,19 +60,17 @@ def implementation_stamp() -> str | None:
         return None
 
 
-def receipt_scope(metrics: list[dict], required) -> tuple[str, bool] | None:
-    from terminator.analysis.metrics._query_plan import build_metric_definitions, order_metric_dependencies
+def receipt_scope(definitions: dict[str, MetricDefinition]) -> tuple[str, bool] | None:
     from terminator.analysis.metrics._registry import get_metric_modules
 
     stamp = implementation_stamp()
     if stamp is None:
         return None
     try:
-        definitions = build_metric_definitions(metrics)
         modules = get_metric_modules()
         aggregate_only = True
-        for mid in order_metric_dependencies(required, definitions):
-            name = definitions[mid].module
+        for definition in definitions.values():
+            name = definition.module
             module = modules[name]
             owner = type(module).__module__
             source = Path(sys.modules[owner].__file__).resolve()
