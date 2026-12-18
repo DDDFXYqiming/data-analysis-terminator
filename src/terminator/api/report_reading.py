@@ -1875,6 +1875,6 @@ def review_router(
 
     from terminator.api.report_delivery_routes import delivery_router
     router.include_router(delivery_router(directory,connect,delivery_context,order_evidence_history,
-                                           batch_gate=batch_gate,batch_origin=batch_origin))
+                                           batch_gate=batch_gate,batch_origin=batch_origin,profile_root=profile_root))
     router.include_router(recognition_router(connect,state,suggestion_context))
     return router

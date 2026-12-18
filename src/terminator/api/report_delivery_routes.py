@@ -21,7 +21,8 @@ from terminator.business_rules import RuleExecutionScope, observed_rules, rule_p
 from terminator.business_rule_review import exception_checks_for_report, ungenerated_terminology_checks
 from terminator.report_delivery_review import DeliveryCheck, apply_patches, carry_rate_links, measured_subject, review_items, stamp
 from terminator.api.report_evidence_routes import evidence_routes, evidence_input, save_snapshot
-from terminator.report_evidence import add_report_notes, add_ledger_notes, report_notes
+from terminator.report_evidence import EvidenceSnapshot, add_report_notes, add_ledger_notes, report_notes, store_code_field
+from terminator import report_archive_orders as versions
 
 log=logging.getLogger(__name__)
 
@@ -42,6 +43,17 @@ class DeliveryState(BaseModel):
     files: list[DeliveryReceipt] = Field(default_factory=list)
     job: str = ''
     error: str = ''
+
+
+class ArchivedDelivery(BaseModel):
+    job: str
+    basis: str
+    profile: str
+    month: str
+    created: str
+    dataset_version: int | None = None
+    rate: str = ''
+    files: list[DeliveryReceipt]
 
 
 class DeliveryRequest(BaseModel):
@@ -88,7 +100,7 @@ class ArchiveBatchAuthorization:
         return self._resolve(target,claim,cfg)
 
 
-def delivery_router(directory, connect, context, evidence_history, *, batch_gate=None, batch_origin=None):
+def delivery_router(directory, connect, context, evidence_history, *, batch_gate=None, batch_origin=None, profile_root=None):
     """Use the archive router's sole database, draft revision and source facts."""
     from terminator.config.profile import read_profile
     from terminator.data import dataset
@@ -193,6 +205,7 @@ def delivery_router(directory, connect, context, evidence_history, *, batch_gate
             row=active(db,key)
             if row and row['basis']==basis:
                 return view(current,row)
+            versions.save_legacy(db,key,current[0].name,current[1],row)
             kept={}
             if row:
                 checks,kept=carry_rate_links(parts,subject,checks,[DeliveryCheck.model_validate(x) for x in json.loads(row['items'])],
@@ -231,6 +244,7 @@ def delivery_router(directory, connect, context, evidence_history, *, batch_gate
                 value.decisions.pop(item,None)
             else:
                 value.decisions[item]=(request.note.strip() if request.action=='retain' else request.action)
+            versions.save_legacy(db,key,current[0].name,current[1],row)
             db.execute("UPDATE archive_delivery_review SET decisions=?,status='listed',job='',files='[]',error='' WHERE draft=?",
                        (json.dumps(value.decisions,ensure_ascii=False),key))
             return view(current,active(db,key))
@@ -265,6 +279,10 @@ def delivery_router(directory, connect, context, evidence_history, *, batch_gate
             with closing(connect()) as history_db:
                 historical=evidence_history(history_db,key) if subject.comparable else {}
             order_evidence=evidence_input(initial,historical,subject=subject,checkpoint=checkpoint)
+            stored_field=store_code_field(target,parts,snapshot)
+            version_evidence=(evidence_input(initial,historical,subject=subject,checkpoint=checkpoint,store_field=stored_field)
+                              if stored_field else order_evidence)
+            version_source=versions.capture(target,parts,snapshot,stored_field)
             lines=report_notes(order_evidence)
             add_report_notes(patched,lines)
             for unresolved in review_items(patched,subject):
@@ -327,9 +345,13 @@ def delivery_router(directory, connect, context, evidence_history, *, batch_gate
                     raise PreviewCancelled('迟到的复查结果已作废')
                 if inputs(db,key)[2]!=basis:
                     raise ValueError('本期来源已变化，请重新检查')
+                versions.matching_snapshot(target,version_source)
+                files_json=json.dumps(files,ensure_ascii=False)
                 save_snapshot(db,key,order_evidence)
+                versions.save(db,job=job,draft=key,basis=basis,profile=target.name,month=month,files=files_json,
+                              evidence=version_evidence.model_dump_json(),source=version_source.model_dump_json())
                 db.execute("UPDATE archive_delivery_review SET status='checked',files=? WHERE draft=? AND job=?",
-                           (json.dumps(files,ensure_ascii=False),key,job))
+                           (files_json,key,job))
             log.info('Delivery verified draft=%s job=%s version=%d count=%d',key,job,snapshot.version,len(files))
         except Exception as exc:
             shutil.rmtree(root,ignore_errors=True)
@@ -358,6 +380,7 @@ def delivery_router(directory, connect, context, evidence_history, *, batch_gate
                 previous=outbox/value.job
                 if all((previous/f['path']).is_file() and digest(previous/f['path'])==f['digest'] for f in json.loads(row['files'])):
                     return value
+                versions.save_legacy(db,key,current[0].name,current[1],row)
             if value.status in ('needs_check','outdated') or any(x.id not in value.decisions for x in value.items):
                 raise HTTPException(409,'先完成本期交付检查的待办')
             job=uuid4().hex
@@ -377,13 +400,42 @@ def delivery_router(directory, connect, context, evidence_history, *, batch_gate
             db.execute("UPDATE archive_delivery_review SET status='cancelled',files='[]' WHERE draft=? AND job=?",(key,job))
             return view(current,active(db,key))
 
+    @router.get('/{key}/delivery-check/versions')
+    def previous(key:str,response:Response) -> list[ArchivedDelivery]:
+        response.headers['Cache-Control']='no-store'
+        with closing(connect()) as db,db:
+            # The pre-feature receipt can still be opened even when the
+            # current data did not load. Only the durable archive linkage is read.
+            if profile_root is not None:
+                db.execute('BEGIN IMMEDIATE')
+                legacy=db.execute('''SELECT h.profile,a.basis FROM review_handoffs h
+                                     JOIN archive_reviews a ON a.draft=h.draft WHERE h.draft=?''',(key,)).fetchone()
+                if legacy:
+                    month=json.loads(legacy['basis'])['next_month']
+                    versions.save_legacy(db,key,legacy['profile'],month,active(db,key))
+            rows=versions.previous(db,key)
+        values=[]
+        for row in rows:
+            try:
+                summary=EvidenceSnapshot.model_validate_json(row['evidence']) if row['evidence'] else None
+            except ValueError:
+                summary=None
+            area=next((p for p in summary.points if p.month==row['month'] and not p.store),None) if summary else None
+            values.append(ArchivedDelivery(job=row['job'],basis=row['basis'],profile=row['profile'],month=row['month'],
+                                           created=row['created'],rate=area.rate if area else '',
+                                           dataset_version=int(area.version) if area and area.version.isdecimal() else None,
+                                           files=[DeliveryReceipt.model_validate(x) for x in json.loads(row['files'])]))
+        return values
+
     @router.get('/{key}/delivery-check/jobs/{job}/files/{file}',response_class=FileResponse)
     def download(key:str,job:str,file:str,inline:bool=False):
         with closing(connect()) as db:
-            current=inputs(db,key)
-            row=active(db,key)
-            if not row or not row['job']==job or row['basis']!=current[2] or row['status']!='checked':
-                raise HTTPException(409,'成品已过期或未复查，请回到交付检查')
+            row=versions.load(db,key,job)
+            if not row:
+                current=inputs(db,key)
+                row=active(db,key)
+                if not row or not row['job']==job or row['basis']!=current[2] or row['status']!='checked':
+                    raise HTTPException(409,'未找到这份已复查成品')
             found=next((x for x in json.loads(row['files']) if x['id']==file),None)
             if not found:
                 raise HTTPException(404,'本版未生成该产物')
@@ -394,5 +446,5 @@ def delivery_router(directory, connect, context, evidence_history, *, batch_gate
             return FileResponse(path,filename=found['label'],content_disposition_type='inline' if inline and found['kind']=='html' else 'attachment',
                                 headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',
                                          **({'Content-Security-Policy':'sandbox allow-scripts'} if inline else {})})
-    router.include_router(evidence_routes(connect,inputs,evidence_history))
+    router.include_router(evidence_routes(connect,inputs,evidence_history,profile_root=profile_root))
     return router

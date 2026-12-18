@@ -5603,6 +5603,49 @@
         }
       }
     },
+    "/api/report-reviews/{key}/delivery-check/versions": {
+      "get": {
+        "summary": "Previous",
+        "operationId": "previous_api_report_reviews__key__delivery_check_versions_get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ArchivedDelivery"
+                  },
+                  "title": "Response Previous Api Report Reviews  Key  Delivery Check Versions Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/report-reviews/{key}/delivery-check/jobs/{job}/files/{file}": {
       "get": {
         "summary": "Download",
@@ -5707,6 +5750,17 @@
               "pattern": "^(?:[0-9a-f]{32})?$",
               "default": "",
               "title": "Store"
+            }
+          },
+          {
+            "name": "job",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:[a-f0-9]{32})?$",
+              "default": "",
+              "title": "Job"
             }
           }
         ],
@@ -7086,6 +7140,63 @@
           "generated_at"
         ],
         "title": "ArchiveBasis"
+      },
+      "ArchivedDelivery": {
+        "properties": {
+          "job": {
+            "type": "string",
+            "title": "Job"
+          },
+          "basis": {
+            "type": "string",
+            "title": "Basis"
+          },
+          "profile": {
+            "type": "string",
+            "title": "Profile"
+          },
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "created": {
+            "type": "string",
+            "title": "Created"
+          },
+          "dataset_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Version"
+          },
+          "rate": {
+            "type": "string",
+            "title": "Rate",
+            "default": ""
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/DeliveryReceipt"
+            },
+            "type": "array",
+            "title": "Files"
+          }
+        },
+        "type": "object",
+        "required": [
+          "job",
+          "basis",
+          "profile",
+          "month",
+          "created",
+          "files"
+        ],
+        "title": "ArchivedDelivery"
       },
       "ArchiveFile": {
         "properties": {
@@ -14919,7 +15030,8 @@
             "enum": [
               "available",
               "not_authorized",
-              "historical_unavailable"
+              "historical_unavailable",
+              "temporarily_unavailable"
             ],
             "title": "Details"
           }
@@ -14952,6 +15064,12 @@
             "type": "string",
             "pattern": "^(?:[0-9a-f]{32})?$",
             "title": "Store",
+            "default": ""
+          },
+          "job": {
+            "type": "string",
+            "pattern": "^(?:[a-f0-9]{32})?$",
+            "title": "Job",
             "default": ""
           },
           "scope": {

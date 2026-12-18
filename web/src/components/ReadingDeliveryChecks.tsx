@@ -1,6 +1,7 @@
 import {useEffect, useRef, useState} from "react";
 import {Alert, Button, Checkbox, Input, Space, Spin} from "antd";
 import {humanError} from "../api";
+import ReadingOrderEvidence, {type EvidenceSession, type OrderAnchor} from "./ReadingOrderEvidence";
 import type {ProfileDetail} from "../api";
 import {rowChildrenOf} from "../blockRows";
 import type {Section} from "../types";
@@ -85,6 +86,65 @@ export function useArchiveDeliveryRoute(detail:ProfileDetail|null,profile:string
   if(!enabled || !detail || detail.name!==profile)return {kind:"pending"};
   if(!hasOrigin)return {kind:"ordinary"};
   return resolved?.profile===profile && resolved.detail===detail ? resolved.route : {kind:"pending"};
+}
+
+type ArchivedVersion={job:string;basis:string;profile:string;month:string;created:string;dataset_version:number|null;
+  rate:string;files:Receipt[]};
+const areaAnchor:OrderAnchor={label:"全区投诉率"};
+
+function ArchivedDeliveries({endpoint,draft,expectedProfile,revision}:{
+  endpoint:string;draft:string;expectedProfile?:string;revision?:string;
+}) {
+  const [listed,setListed]=useState(false);
+  const [items,setItems]=useState<ArchivedVersion[]>();
+  const [selected,setSelected]=useState<ArchivedVersion>();
+  const [session,setSession]=useState<EvidenceSession>();
+  const [error,setError]=useState("");
+  const [retry,reload]=useState(0);
+  const source=useRef<HTMLElement|null>(null);
+  useEffect(()=>{
+    if(!listed)return;
+    const controller=new AbortController();
+    setError("");
+    void fetch(endpoint+"/versions",{cache:"no-store",signal:controller.signal}).then(async r=>{
+      if(!r.ok)throw new Error(await r.text());
+      const rows:ArchivedVersion[]=await r.json();
+      if(!controller.signal.aborted)setItems(rows.filter(x=>!expectedProfile||x.profile===expectedProfile));
+    }).catch(e=>{if(!controller.signal.aborted)setError(humanError(e));});
+    return ()=>controller.abort();
+  },[listed,endpoint,expectedProfile,revision,retry]);
+  const fileURL=(job:string,id:string)=>endpoint+"/jobs/"+encodeURIComponent(job)+"/files/"+encodeURIComponent(id);
+  return <section aria-label="归档交付版本">
+    <Button aria-expanded={listed} onClick={()=>{setListed(!listed);setSelected(undefined);setSession(undefined);}}>
+      {listed?"收起历史交付版本":"查看历史交付版本"}
+    </Button>
+    {listed&&<>
+      {error&&<Alert title={error} type="warning" action={<Button onClick={()=>reload(n=>n+1)}>重试</Button>}/>}
+      {!items&&!error&&<Spin aria-label="正在读取历史交付版本"/>}
+      {items?.length===0&&<p>暂无可打开的归档交付版本。</p>}
+      {items?.map((item,index)=>{
+        const suffix=item.dataset_version===null?"":" · 数据第 "+item.dataset_version+" 版";
+        const heading=item.month+suffix+" · 第 "+(items.length-index)+" 份";
+        return <div key={item.job}><Button type="link" aria-pressed={selected?.job===item.job}
+          onClick={()=>{setSelected(item);setSession(undefined);}}>打开 {heading}</Button>
+          {selected?.job===item.job&&<section aria-label={heading+" 归档成品"}>
+            <h5>{heading} 归档成品</h5>
+            <p>{item.rate?"全区投诉率 ":"此交付未留存完整可核对数字。 "}
+              <Button type="link" ref={node=>{source.current=node;}} onClick={()=>{
+                setSession({draft,profile:item.profile,datasetVersion:item.dataset_version??0,
+                            archive:{job:item.job,basis:item.basis}});
+              }}>{item.rate?item.rate+"% · 查看依据":"查看归档依据"}</Button>
+            </p>
+            <Space wrap>{item.files.map(f=><a key={f.id} href={fileURL(item.job,f.id)} download={f.label}>下载 {f.kind.toUpperCase()} · {f.label}</a>)}</Space>
+            {item.files.find(f=>f.kind==="html")&&<iframe title={heading+" 成品预览"} sandbox="allow-scripts"
+              src={fileURL(item.job,item.files.find(f=>f.kind==="html")!.id)+"?inline=true"} style={{width:"100%",height:520}}/>}
+          </section>}
+        </div>;
+      })}
+    </>}
+    {session&&<ReadingOrderEvidence key={session.archive?.job} session={session} target={areaAnchor}
+      close={()=>{setSession(undefined);requestAnimationFrame(()=>source.current?.focus());}}/>}
+  </section>;
 }
 
 export default function ReadingDeliveryChecks({draft,close,closeLabel="返回本期变化",expectedProfile,initialItem,initialShowResolved=false,onLocate,onOpenCheckedBatch}:{
@@ -186,6 +246,8 @@ export default function ReadingDeliveryChecks({draft,close,closeLabel="返回本
   return <section className="reading-advice-list" aria-label="正式交付检查">
     <h4 tabIndex={-1} ref={heading}>正式交付检查 {value?.month}</h4>
     <Space wrap><Button onClick={close}>{closeLabel}</Button><Button onClick={()=>void request()} disabled={busy}>刷新检查状态</Button></Space>
+    <ArchivedDeliveries key={draft+":"+expectedProfile} endpoint={endpoint} draft={draft} expectedProfile={expectedProfile}
+      revision={value?.status==="checked"?value.job:undefined}/>
     {error&&<Alert showIcon type="error" title={error}/>}
     {!value&&!error&&<Spin/>}
     {value&&<>

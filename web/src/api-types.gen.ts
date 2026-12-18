@@ -1872,6 +1872,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/report-reviews/{key}/delivery-check/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Previous */
+        get: operations["previous_api_report_reviews__key__delivery_check_versions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/report-reviews/{key}/delivery-check/jobs/{job}/files/{file}": {
         parameters: {
             query?: never;
@@ -5268,6 +5285,27 @@ export interface components {
             error: string;
         };
         /** DeliveryReceipt */
+        ArchivedDelivery: {
+            /** Job */
+            job: string;
+            /** Basis */
+            basis: string;
+            /** Profile */
+            profile: string;
+            /** Month */
+            month: string;
+            /** Created */
+            created: string;
+            /** Dataset Version */
+            dataset_version?: number | null;
+            /**
+             * Rate
+             * @default
+             */
+            rate: string;
+            /** Files */
+            files: components["schemas"]["DeliveryReceipt"][];
+        };
         DeliveryReceipt: {
             /** Id */
             id: string;
@@ -5370,7 +5408,7 @@ export interface components {
              * Details
              * @enum {string}
              */
-            details: "available" | "not_authorized" | "historical_unavailable";
+            details: "available" | "not_authorized" | "historical_unavailable" | "temporarily_unavailable";
         };
         /** DetailInput */
         DetailInput: {
@@ -5383,6 +5421,11 @@ export interface components {
              * @default
              */
             store: string;
+            /**
+             * Job
+             * @default
+             */
+            job?: string;
             /**
              * Scope
              * @default complaints
@@ -9553,6 +9596,37 @@ export interface operations {
             };
         };
     };
+    previous_api_report_reviews__key__delivery_check_versions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArchivedDelivery"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     download_api_report_reviews__key__delivery_check_jobs__job__files__file__get: {
         parameters: {
             query?: {
@@ -9592,6 +9666,7 @@ export interface operations {
                 basis: string;
                 month?: string;
                 store?: string;
+                job?: string;
             };
             header?: never;
             path: {
