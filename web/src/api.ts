@@ -365,6 +365,8 @@ export interface HeaderPreview {
   rowCount?: number;
   archive?: ArchiveSummary;
   archiveToken?: string;
+  reusableRows?: number;
+  previousMapping?: Record<string, string>;
   revision: string;
   sha256: string;
   filename: string;

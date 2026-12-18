@@ -253,17 +253,35 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
     by_id = {m["id"]: m for m in metrics_config}
     validate_links((by_id[mid] for mid in order), by_id)
     metric_context = runtime.pin({**context, "es": es, "skip_llm": skip_llm})
+    cached = metric_context.pop("_verified_preview", None) or {}
     requests = [_request(definitions[mid], metric_context) for mid in order]
     portable = {req.definition.id for req in requests if req.analysis is not None}
     for req in requests:
         if portable.intersection(req.definition.inputs.values()) and req.body is not None:
             raise ValueError(f"指标 {req.definition.id} 绑定通用分析后不能附带新的 ES 查询")
+    reused = {}
+    independent = set()
+    for position, req in enumerate(requests):
+        mid = req.definition.id
+        if (mid not in cached or "_error" in cached[mid]
+                or not independent.issuperset(req.definition.inputs.values())):
+            continue
+        if metric_uses_llm({**req.definition.params, "module": req.definition.module}):
+            if not hasattr(req.module, "complete_preview"):
+                continue
+        else:
+            independent.add(mid)
+        reused[mid] = cached[mid]
+        requests[position] = replace(req, body=None, analysis=None, standalone=False, scroll=False)
+    if reused:
+        logger.info("Reused preview computation for %d of %d metrics", len(reused), len(requests))
+        emit(on_progress, "profile", 1, 1, f"复用画布已有计算 {len(reused)} 个，按需补充模型分析")
     batch = [req for req in requests if req.body is not None and not req.standalone]
     index = context.get("es_index", "")
     responses: dict[str, Any] = {}
     groups = _scan_groups(requests)
     deferred = {}
-    if portable:
+    if portable.difference(reused):
         execute = runtime.open_executor(stack, metric_context, index)
         for req in requests:
             if req.analysis:
@@ -330,6 +348,12 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
         try:
             inputs = {name: results[dep] for name, dep in req.definition.inputs.items()}
             check_inputs(req.definition, inputs)
+            if mid in reused:
+                result = reused[mid]
+                if mid not in independent:
+                    result = req.module.complete_preview(req.definition, result, req.context)
+                results[mid] = result
+                continue
             streaming = req.scroll and hasattr(req.module, "normalize_pages")
             if streaming:
                 if mid in deferred:

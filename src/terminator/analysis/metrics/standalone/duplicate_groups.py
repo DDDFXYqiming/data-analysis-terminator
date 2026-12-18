@@ -245,7 +245,8 @@ class Module:
                 "theme_provinces": theme_provinces,
                 "province_totals": province_totals,
             }
-            return self._build(definition, state, context)
+            result = self._build(definition, state, context)
+            return self.complete_preview(definition, result, context)
 
         return RecordCollector(consume, finish)
 
@@ -346,7 +347,7 @@ class Module:
             bucket["reducible"] += row["reducible"]
             bucket["provinces"] = sorted(set(bucket["provinces"]) | set(filter(None, row["provinces"].split("、"))))
         theme_limit = max(0, definition.int_param("theme_top_n", default=15))
-        theme_rows, group_rows = self._theme_rows(rows, state, params, context)
+        theme_rows, group_rows = self._theme_rows(rows, state, params)
         display_theme_rows = [row for row in theme_rows if row["fallback"] == "否" and row["theme"]]
         fallback_theme_rows = [row for row in theme_rows if row["fallback"] == "是"]
         actions = label_map(context, "duplicate_actions")
@@ -360,7 +361,6 @@ class Module:
             summary_rows.append(bucket)
         summary_rows.sort(key=lambda row: (-row["reducible"], -row["group_count"]))
         exact_reducible = sum(row["reducible"] for row in rows if row["type_id"] == "exact")
-        meanings = {row["theme"]: row["meaning"] for row in theme_rows}
         fallback_labels = set(params.get("fallback_labels") or [])
         province_theme: dict[str, Counter[str]] = defaultdict(Counter)
         province_theme_reducible: dict[str, Counter[str]] = defaultdict(Counter)
@@ -398,8 +398,8 @@ class Module:
             province_rows.append({
                 "province": province,
                 "theme": theme,
-                "theme_label": f"{theme}：{meanings[theme]}" if meanings.get(theme) else theme,
-                "meaning": str(meanings.get(theme) or ""),
+                "theme_label": theme,
+                "meaning": "",
                 "count": repeated,
                 "group_count": province_theme_groups[province].get(theme, 0),
                 "reducible": province_theme_reducible[province].get(theme, 0),
@@ -427,26 +427,6 @@ class Module:
                 "share_pct": round(involved / province_total * 100, 2) if province_total else 0,
             })
         province_summary_rows.sort(key=lambda row: (-row["reducible"], -row["count"], row["province"]))
-        reason_prompt = definition.text_param("reason_prompt")
-        llm = get_llm_client() if reason_prompt and province_rows and not context.get("skip_llm") else None
-        if llm and llm.is_available:
-            payload = [
-                {"province": row["province"], "theme": row["theme"], "meaning": row["meaning"],
-                 "count": row["count"], "group_count": row["group_count"], "example": row["example"]}
-                for row in province_rows
-            ]
-            try:
-                text = llm.chat(reason_prompt.replace("{payload}", json.dumps(payload, ensure_ascii=False)))
-                generated = {}
-                for line in text.replace("｜", "|").splitlines():
-                    cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-                    if len(cells) >= 2 and cells[1] and cells[0] not in {definition.text_param("region_header", default="区域"), "---"} and "---" not in cells[1]:
-                        generated[cells[0]] = cells[1]
-                for row in province_rows:
-                    if generated.get(row["province"]):
-                        row["reason"] = generated[row["province"]]
-            except Exception as exc:
-                logger.warning("duplicate reason LLM failed: %s", exc)
         semantic_reducible = sum(row["reducible"] for row in rows if row["type_id"] == "semantic")
         sample_size = state["total"]
         return {
@@ -493,7 +473,42 @@ class Module:
             "theme_display": theme_limit,
         }
 
-    def _theme_rows(self, rows, state, params, context):
+    def complete_preview(self, definition, result, context):
+        themes = sorted(result["all_theme_rows"], key=lambda row: (-row["count"], -row["group_count"], row["theme"]))
+        prompt = "" if context.get("skip_llm") else str(definition.params.get("meaning_prompt") or "")
+        meanings = _meanings(prompt, themes, (context.get("data_profile") or {}).get("theme_meanings"))
+        for name in ("theme_rows", "display_theme_rows", "all_theme_rows"):
+            for row in result[name]:
+                row["meaning"] = meanings.get(row["theme"], "")
+        province_rows = result["province_rows"]
+        for row in province_rows:
+            theme = row["theme"]
+            row["meaning"] = str(meanings.get(theme) or "")
+            row["theme_label"] = f"{theme}：{meanings[theme]}" if meanings.get(theme) else theme
+        reason_prompt = definition.text_param("reason_prompt")
+        llm = get_llm_client() if reason_prompt and province_rows and not context.get("skip_llm") else None
+        if llm and llm.is_available:
+            payload = [
+                {"province": row["province"], "theme": row["theme"], "meaning": row["meaning"],
+                 "count": row["count"], "group_count": row["group_count"], "example": row["example"]}
+                for row in province_rows
+            ]
+            try:
+                text = llm.chat(reason_prompt.replace("{payload}", json.dumps(payload, ensure_ascii=False)))
+                generated = {}
+                for line in text.replace("｜", "|").splitlines():
+                    cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+                    if len(cells) >= 2 and cells[1] and cells[0] not in {definition.text_param("region_header", default="区域"), "---"} and "---" not in cells[1]:
+                        generated[cells[0]] = cells[1]
+                for row in province_rows:
+                    if generated.get(row["province"]):
+                        row["reason"] = generated[row["province"]]
+            except Exception as exc:
+                logger.warning("duplicate reason LLM failed: %s", exc)
+        result["province_top"] = province_rows[0] if province_rows else {}
+        return result
+
+    def _theme_rows(self, rows, state, params):
         unit = str(params.get("unit_text", "条"))
         fallback_labels = set(params.get("fallback_labels") or [])
         grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -540,10 +555,6 @@ class Module:
         theme_rows.sort(key=lambda row: (-row["count"], -row["group_count"], row["theme"]))
         order = {row["theme"]: index for index, row in enumerate(theme_rows)}
         group_rows.sort(key=lambda row: (row["theme"] in fallback_labels, order[row["theme"]], -row["count"]))
-        prompt = "" if context.get("skip_llm") else str(params.get("meaning_prompt") or "")
-        meanings = _meanings(prompt, theme_rows, (context.get("data_profile") or {}).get("theme_meanings"))
-        for row in theme_rows:
-            row["meaning"] = meanings.get(row["theme"], "")
         return theme_rows, group_rows
 
     def _similar(

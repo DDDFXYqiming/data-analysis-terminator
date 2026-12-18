@@ -193,8 +193,11 @@ def load_excel_files(
     field_formats: dict[str, str] | None = None,
     report: ConversionReport | None = None,
     reviewed_parts: ReviewedParts | None = None,
+    reviewed_rows=None,
 ) -> tuple[int, Iterable[dict[str, Any]]]:
     formats = field_formats or {}
+    from terminator.data.field_pool import ReviewedRows
+
     files = _excel_files(path, input_glob)
 
     text_columns = {
@@ -210,7 +213,18 @@ def load_excel_files(
         logger.info(f"Loading {path}")
         return read_sheet(path, sheet_name=sheet_name or 0, engine=_engine(), dtype=read_dtype, **options)
 
-    if options and isinstance(reviewed_parts, ReviewedParts):
+    if isinstance(reviewed_rows, ReviewedRows):
+        total = reviewed_rows.total
+        field_aliases = {}
+        options = {"keep_default_na": False, "na_values": [""]}
+        def stream_frames():
+            reviewed_rows.stream.seek(0)
+            with pd.read_csv(reviewed_rows.stream, header=None, names=reviewed_rows.columns, dtype=read_dtype,
+                             chunksize=10000, **options) as chunks:
+                for frame in chunks:
+                    yield frame.reset_index(drop=True)
+        frames = stream_frames()
+    elif options and isinstance(reviewed_parts, ReviewedParts):
         total, frames = reviewed_parts.total, map(read, files)
     else:
         total, frames = counted_frames(files, sheet_name, read)
@@ -257,6 +271,11 @@ def load_excel_files(
                 row_offset += len(df)
             columns = tuple(df.columns)
             matrix = df.values
+            if (isinstance(reviewed_rows, ReviewedRows) and matrix.dtype.kind == "O"
+                    and all(field_types.get(col) in {"keyword", "string", "text", "number"} for col in columns)):
+                for values in df.to_numpy(dtype=object, na_value=None).tolist():
+                    yield dict(zip(columns, values))
+                continue
             rows = df.itertuples(index=False, name=None) if matrix.dtype.kind == "M" else matrix
             for values in rows:
                 record: dict[str, Any] = {}

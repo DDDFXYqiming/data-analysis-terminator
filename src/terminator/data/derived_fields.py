@@ -23,7 +23,12 @@ def _date(value: Any) -> datetime | None:
     text = str(value or "").strip().removesuffix(".0").replace("T", " ", 1)
     try:
         if text.isdigit() and len(text) in (8, 14):
-            return datetime.strptime(text, "%Y%m%d" if len(text) == 8 else "%Y%m%d%H%M%S")
+            if not text.isascii():
+                return datetime.strptime(text, "%Y%m%d" if len(text) == 8 else "%Y%m%d%H%M%S")
+            iso = f"{text[:4]}-{text[4:6]}-{text[6:8]}"
+            if len(text) == 14:
+                iso += f"T{text[8:10]}:{text[10:12]}:{text[12:]}"
+            return datetime.fromisoformat(iso)
         return datetime.fromisoformat(text[:19])
     except ValueError:
         return None
@@ -95,7 +100,13 @@ class DerivedFields:
                 result = int(value is not None and float(value) > rule["limit"])
             elif (start := parsed(source)) is not None:
                 if op == "date":
-                    result = start.strftime(rule.get("format", "%Y-%m-%d %H:%M:%S"))
+                    fmt = rule.get("format", "%Y-%m-%d %H:%M:%S")
+                    if fmt == "%Y-%m-%d %H:%M:%S" and start.year >= 1000:
+                        result = start.isoformat(" ", timespec="seconds")
+                    elif fmt == "%Y-%m" and start.year >= 1000:
+                        result = start.date().isoformat()[:7]
+                    else:
+                        result = start.strftime(fmt)
                 elif op == "elapsed_hours":
                     end = parsed(rule["end"])
                     if end is not None and end >= start:
