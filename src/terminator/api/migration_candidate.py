@@ -12,13 +12,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event, Lock
+from zipfile import ZipFile
 
 from elasticsearch.helpers import streaming_bulk
 
 from terminator.api import profiles_io
 from terminator.api.migration_rows import mapping_for, prove, read_rows, serial
 from terminator.api.migration_journal import CandidateJournal, NAME, valid_prefix
-from terminator.config.profile import read_profile
+from terminator.config.profile import metric_requirements_from_profile, read_profile
 from terminator.config.settings import get_settings
 from terminator.data import dataset
 from terminator.data.es_client import create_es_client
@@ -47,6 +48,7 @@ class Candidate:
     destination: Path | None = None
     receipt: dict = field(default_factory=dict)
     target_data_version: object = None
+    staged_config_version: str | None = None
     summary: dict = field(default_factory=dict)
     failure: str | None = None
     # Never persist credentials, raw records, or provider errors in a public receipt.
@@ -64,11 +66,15 @@ def _client(stack, owner, data):
     return {"es":es.options(request_timeout=8,max_retries=0),"index":data.get("es_index") or settings.es_index}
 
 
-def _numeric_proof(results):
-    # Only portable plans that the preflight accepted are computed. Presentation
-    # scope, engine indicator, and execution time are not business numbers.
-    noise={"engine", "version", "datasetId", "elapsedMs"}
-    return {key:{k:v for k,v in val.items() if k not in noise} for key,val in results.items() if isinstance(val,dict)}
+def _numeric_proof(results, required=()):
+    # Equal error/fallback placeholders are not equivalent calculations.
+    if not results or not set(required) <= results.keys() or any(
+        not isinstance(value, dict) or not value or any(key in value for key in ("_error", "error"))
+        for value in results.values()
+    ):
+        raise ValueError("两侧至少有一项指标缺失或计算失败，不能作为等价结果")
+    noise = {"engine", "version", "datasetId", "elapsedMs"}
+    return {key: {k: v for k, v in val.items() if k not in noise} for key, val in results.items()}
 
 
 def _analyze(home: Path, snapshot=None):
@@ -85,7 +91,10 @@ def _render_proof(report, profile: Path, workspace: Path):
         _build_filename_vars, _report_data_to_dict, _resolve_filename, render_all_markdown,
     )
 
+    from hashlib import sha256
     from openpyxl import load_workbook
+    from terminator.render.docx_report import render_all_docx
+    from terminator.render.html_report import render_all_html
     from terminator.render.xlsx_ledger import render_all_ledger
 
     def check_filename(name):
@@ -96,7 +105,7 @@ def _render_proof(report, profile: Path, workspace: Path):
     # Reject paths leaving the proof directory before invoking the renderers.
     spec = load_report_spec(str(profile))
     values = _build_filename_vars(_report_data_to_dict(report))
-    for output in spec.markdown_outputs:
+    for output in (*spec.markdown_outputs, *spec.html_outputs, *spec.docx_outputs):
         check_filename(_resolve_filename(output.filename, values))
     config = read_profile(str(profile)).get("render") or {}
     check_filename(str(config.get("ledger_filename") or "分析台账.xlsx"))
@@ -104,6 +113,15 @@ def _render_proof(report, profile: Path, workspace: Path):
         folder = Path(temporary)
         md = render_all_markdown(report, {}, folder / "markdown", str(profile))
         checks = {"markdown:" + key: digest(p.read_text(encoding="utf-8")) for key, p in md.items()}
+        for key, path in render_all_html(report, {}, folder / "html", str(profile)).items():
+            checks["html:" + key] = sha256(path.read_bytes()).hexdigest()
+        for key, path in render_all_docx(report, {}, folder / "docx", str(profile)).items():
+            # ZIP container timestamps are transport metadata. Compare every
+            # package member (including relationships and images) directly.
+            with ZipFile(path) as archive:
+                checks["docx:" + key] = digest({
+                    name: sha256(archive.read(name)).hexdigest() for name in archive.namelist()
+                })
         for key, path in render_all_ledger(report, folder / "xlsx", str(profile)).items():
             book = load_workbook(path, read_only=True, data_only=False)
             try:
@@ -295,18 +313,24 @@ class MigrationCandidates:
             parts={k:deepcopy(cfg[k]) for k in profiles_io.PARTS if k in cfg}
             parts["data"]=candidate_data
             profiles_io.write_profile(home,parts)
+            checked_configuration = self.version(home)
+            required_metrics = metric_requirements_from_profile(cfg).ids
             source_report = _analyze(item.source)
             snapshot = dataset.current(owner, candidate_data) if item.target_engine=="duckdb" else None
             candidate_report = _analyze(home, snapshot)
-            baseline = _numeric_proof(source_report.metric_results)
-            probe = _numeric_proof(candidate_report.metric_results)
+            baseline = _numeric_proof(source_report.metric_results, required_metrics)
+            probe = _numeric_proof(candidate_report.metric_results, required_metrics)
             publication = _render_proof(source_report, item.source, home)
+            if not publication:
+                raise ValueError("方案没有可在两侧重复生成并核验的成品，未启用候选")
             if publication != _render_proof(candidate_report, home, home):
-                raise ValueError("两侧报告正文或台账不同，未启用候选")
+                raise ValueError("两侧正文、Word、网页或台账有差异，未启用候选")
             self._source_unchanged(item)
-            if (revision(owner,candidate_data,settings)!=target_version or digest(baseline)!=digest(probe)
-                    or not baseline):
+            if self.version(home) != checked_configuration:
+                raise ValueError("候选配置在对账期间变化，未启用")
+            if revision(owner,candidate_data,settings)!=target_version or digest(baseline)!=digest(probe):
                 raise ValueError("候选的实际指标或数据版本未通过对账，未启用")
+            item.staged_config_version = checked_configuration
             item.target_data_version=target_version
             item.summary={"rows":len(rows),"metrics":len(baseline),"target":candidate_data.get("es_index") or f"本地数据 v{snapshot.version}",
                           "scope":"当前已保存范围，不复制归档","rowProof":row_digest[:12],"verifiedOutputs":len(publication)}
@@ -326,6 +350,8 @@ class MigrationCandidates:
             staged = read_profile(str(item.hidden))
             if revision(owner, staged["data"], get_settings()) != item.target_data_version:
                 raise ValueError("候选版本变了，未启用；先重新预检")
+            if self.version(item.hidden) != item.staged_config_version:
+                raise ValueError("待启用方案的配置已变化，请丢弃后重新预检")
             self._persist(item, phase="activating")
             if os.name == "nt":
                 # Windows rename rejects an existing destination; replace over

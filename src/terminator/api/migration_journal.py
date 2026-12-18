@@ -111,6 +111,13 @@ class CandidateJournal:
     def published(self, token: str, info: dict) -> bool:
         return self._owns(_straight(self.root / info["target"]), token)
 
+    def _check_directory(self, directory: Path, token: str) -> None:
+        directory = _straight(directory)
+        if directory.exists() and not (
+            self._owns(directory, token) or directory.is_dir() and not any(directory.iterdir())
+        ):
+            raise ValueError("无法证明暂存目录归属；未清理，回执已保留")
+
     def _clear_directory(self, directory: Path, token: str) -> None:
         directory = _straight(directory)
         if not directory.exists():
@@ -151,10 +158,14 @@ class CandidateJournal:
             return "enabled"
         if target.exists() or self._profile_uses_target(info):
             raise ValueError("目标已存在或资源已被方案绑定；未清理这些资源")
+        staged = self._path(token, "")
+        self._check_directory(staged, token)
+        dataset_dir = None
         if ds := info.get("dataset"):
             if not isinstance(ds, str) or not DATASET.fullmatch(ds):
                 raise ValueError("迁移数据集标识无效，未清理")
-            self._clear_directory(_straight(self.root.parent / "data" / "datasets" / ds), token)
+            dataset_dir = _straight(self.root.parent / "data" / "datasets" / ds)
+            self._check_directory(dataset_dir, token)
         if index := info.get("index"):
             settings = get_settings()
             prefix = settings.es_profile_migration_prefix
@@ -168,6 +179,8 @@ class CandidateJournal:
                     if set(md) != {index} or md[index]["mappings"].get("_meta", {}).get("dat_migration") != token:
                         raise ValueError("无法核实待清理索引归属；未删除任何索引")
                     es.indices.delete(index=index)
-        self._clear_directory(self._path(token, ""), token)
+        if dataset_dir is not None:
+            self._clear_directory(dataset_dir, token)
+        self._clear_directory(staged, token)
         self.delete(token)
         return "cancelled"

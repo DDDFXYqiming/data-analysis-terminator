@@ -103,11 +103,11 @@ export default function ProfileMigrationModal({ profile, profiles, close, enable
       </>}
       {token && !candidate && !running && <Input aria-label="新方案名称" placeholder="新方案名称" value={name} maxLength={49}
         onChange={e => setName(e.target.value)} />}
-      {running && <p role="status">正在核对数据、指标、报告正文和台账…</p>}
+      {running && <p role="status">正在核对数据、指标和实际成品…</p>}
       {candidate?.error && <Alert type="error" showIcon title={candidate.error} />}
       {candidate?.status === "cancelled" && <p role="status">已取消，原方案没变。</p>}
       {ready && <Alert type="success" showIcon title="候选已通过核对，尚未启用"
-        description={`候选：${candidate.candidate} · ${String(candidate.summary.rows ?? "—")} 行 · ${String(candidate.summary.metrics ?? "—")} 项指标 · ${String(candidate.summary.verifiedOutputs ?? "—")} 份正文或台账一致；保留原方案供切回。`} />}
+        description={`候选：${candidate.candidate} · ${String(candidate.summary.rows ?? "—")} 行 · ${String(candidate.summary.metrics ?? "—")} 项指标 · ${String(candidate.summary.verifiedOutputs ?? "—")} 份成品一致；保留原方案供切回。`} />}
     </Space>
   </Modal>;
 }
