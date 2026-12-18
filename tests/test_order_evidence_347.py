@@ -115,3 +115,75 @@ def test_scoped_permission_and_conversation_reference(tmp_path,caplog):
     basis[0]='b'*64
     with pytest.raises(Exception,match='未发送'):
         order_evidence_reference.resolve(token,profile.name,'SAME')
+
+
+def test_opted_in_same_name_uses_codes_and_exact_nonlegacy_grants(tmp_path, caplog):
+    from terminator.report_evidence import coded_store_id
+
+    profile, parts, before = fixture(tmp_path, [('prior','ok','yes','滨江店')])
+    code = 'store_code'
+    fields = {**before.schema, code:'keyword'}
+    parts['data']['field_types'] = fields
+    rows = [
+        ('A-one','ok','yes','滨江店','A001'), ('A-two','ok','no','滨江店','A001'),
+        ('B-one','ok','no','滨江店','B002'), ('B-two','ok','no','滨江店','B002'),
+        ('c','ok','no','无码',''), ('d','ok','no','甲店','X3'),
+        ('e','ok','no','乙店','X3'),  # code ambiguously owned by two labels
+        ('repeat','ok','no','此店','X4'), ('repeat','ok','no','此店','X5'),
+    ]
+    iterable=[dict(zip(fields, (i,status,flag,'2026-06-17',store,key))) for i,status,flag,store,key in rows]
+    dataset.publish_rows(profile,parts['data'],fields,lambda:(len(iterable),iter(iterable)),replace=True)
+    snapshot=dataset.current(profile,parts['data'])
+    evidence = tmp_path/'data'
+    registry = evidence/'business_rule_shop_keys.json'
+    policy=evidence/'table_access.json'
+    basis=['a'*64]
+    def connect():
+        conn=sqlite3.connect(tmp_path/'review.db')
+        conn.row_factory=sqlite3.Row
+        return conn
+    api=FastAPI()
+    api.include_router(evidence_routes(connect,lambda *_:(profile,'2026-06',basis[0],parts,snapshot,None,True,{}),lambda *_:{}))
+    c=TestClient(api)
+    root='/review/order-evidence'
+    q={'basis':basis[0],'month':'2026-06'}
+    old=store_id('滨江店')
+    a,b=coded_store_id(code,'A001'),coded_store_id(code,'B002')
+    def allow(ids,version=snapshot.version):
+        policy.write_text(json.dumps({profile.name:{'archive_order_evidence':{
+            'dataset':snapshot.dataset,'version':version,'month':q['month'],'scope':ids,
+            'row_filters':parts['data']['row_filters'],'expires_at':(datetime.now(timezone.utc)+timedelta(minutes=1)).isoformat(),
+        }}}))
+    allow([old])
+    legacy=c.get(root,params={**q,'store':old}).json()
+    assert legacy['point']['valid']==4 and legacy['details']=='available'
+    registry.write_text(json.dumps({profile.name:[code]}))
+    view=c.get(root,params=q).json()
+    assert view['point']['valid']==8
+    assert {(p['store'],p['label']) for p in view['choices'] if p['store']}=={
+        (a,'滨江店 · 门店码 A001'), (b,'滨江店 · 门店码 B002')}
+    assert c.get(root,params={**q,'store':a}).json()['rate']=='50.00'
+    assert c.get(root,params={**q,'store':b}).json()['rate']=='0.00'
+    assert c.get(root,params={**q,'store':old}).json()['point'] is None
+    assert c.post(root+'/details',json={**q,'store':old}).status_code==409
+    assert c.post(root+'/details',json={**q,'store':a}).status_code==403
+    allow([a],before.version)
+    assert c.post(root+'/details',json={**q,'store':a}).status_code==403
+    allow([a])
+    scoped=c.post(root+'/details',json={**q,'store':a,'scope':'all'})
+    assert scoped.status_code==200, scoped.text
+    assert {r['order'] for r in scoped.json()['rows']}=={'A-one','A-two'}
+    assert c.post(root+'/details',json={**q,'store':b}).status_code==403
+    assert c.post(root+'/details',json={**q,'store':''}).status_code==403
+    assert c.post(root+'/details',json={**q,'store':a,'month':'2026-05'}).status_code==410
+    assert c.post(root+'/details',json={**q,'store':a,'basis':'b'*64}).status_code==409
+    assert 'A-one' not in caplog.text and 'B-one' not in caplog.text
+    token=c.post(root+'/chat-reference',json={**q,'store':a,'conversation':'CODE'}).json()['token']
+    assert order_evidence_reference.resolve(token,profile.name,'CODE')['valid']==2
+    registry.unlink()
+    with pytest.raises(Exception,match='未发送'):
+        order_evidence_reference.resolve(token,profile.name,'CODE')
+    registry.write_text(json.dumps({profile.name:[code]}))
+    policy.unlink()
+    assert c.post(root+'/details',json={**q,'store':a,'verify_only':True}).status_code==403
+    assert c.get(root,params={**q,'store':a}).json()['point']['valid']==2

@@ -155,8 +155,9 @@ export default function ReadingOrderEvidence({session,target,close,ask}:{
         throw new Error("这个门店数字绑定的是旧数据版，请回模板重新核对");
       if(run===generation.current&&!controller.signal.aborted)
         setNavigation({current_month:initial.current_month,choices:initial.choices});
-      const fromTable=target.storeLabel && initial.choices.find(x=>x.month===initial.current_month&&x.label===target.storeLabel);
-      if(target.storeLabel&&!fromTable&&!choice)throw new Error("没有这家门店的已核依据，不用全区数字代替");
+      const candidates=target.storeLabel ? initial.choices.filter(x=>x.month===initial.current_month&&x.label===target.storeLabel&&!x.label.includes(" · 门店码 ")) : [];
+      const fromTable=candidates.length===1 ? candidates[0] : undefined;
+      if(target.storeLabel&&!fromTable&&!choice)throw new Error("表格没有可唯一对应的门店依据。如有已核门店码，请在上方明确选择，不用全区或同名项代替");
       const selected=choice || fromTable || {month:target.month || initial.current_month,store:target.store || "",label:target.label || "全区"};
       const value=selected.month===initial.current_month && !selected.store ? initial
         : await evidenceFetch<View>(baseline+"&"+new URLSearchParams({month:selected.month,store:selected.store}),controller.signal);
@@ -195,6 +196,7 @@ export default function ReadingOrderEvidence({session,target,close,ask}:{
       <Select aria-label="核对期次与门店" value={choice ? choice.month+"/"+choice.store : point?point.month+"/"+point.store:undefined}
         options={navigation.choices.map(c=>({value:c.month+"/"+c.store,label:c.month+" · "+c.label}))}
         onChange={value=>{const next=navigation.choices.find(c=>value===c.month+"/"+c.store);if(next)select(next);}}/>
+      <small>有已核门店码时按编码区分；只有名称时按同名合计，不区分不同门店。</small>
       {((choice||point)?.month!==navigation.current_month||(choice||point)?.store)&&<Button
         onClick={()=>select({month:navigation.current_month,store:"",label:"全区"})}>回到本期全区</Button>}
     </div>}
