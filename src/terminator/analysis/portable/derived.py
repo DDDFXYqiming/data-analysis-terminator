@@ -4,7 +4,9 @@ from typing import Any
 
 from terminator.config.schema import MetricDefinition
 
-DERIVED = frozenset({"period_decomposition", "target_attainment", "direct_standardization", "region_flags", "result_projection", "rank_movement", "metric_formula", "source_key_audit", "lookup_reconcile", "latest_key_rows", "column_quality", "explicit_distinct", "source_cleaning", "archive_rollforward_series"})
+LOCAL_FACTS_ONLY = frozenset({"topic_coverage", "topic_hotspots", "subcategory_topics"})
+
+DERIVED = LOCAL_FACTS_ONLY | frozenset({"period_decomposition", "target_attainment", "direct_standardization", "region_flags", "result_projection", "rank_movement", "metric_formula", "source_key_audit", "lookup_reconcile", "latest_key_rows", "column_quality", "explicit_distinct", "source_cleaning", "archive_rollforward_series"})
 
 
 def _require_shape(result: dict, dimensions: list[str], measures: dict[str, set[str]]) -> None:
