@@ -77,7 +77,7 @@ export default function ArchivedEsOrders({ file }: { file: ArchiveSelection }) {
     const message = ({not_applicable: "", not_retained: "此版未留存可核对的订单", not_authorized: "此版订单未授权或授权已失效",
       expired: "此版订单留存已到期", unavailable: "此版订单依据暂时无法读取", ready: "此版未留存可核对的订单"})[summary.status];
     return opened ? <Alert type="info" title={message} action={<Button onClick={()=>{setRetry(x=>x+1);}}>重新核对</Button>} />
-      : <Button type="link" onClick={()=>setOpened(true)}>查看历史数字依据</Button>;
+      : null;
   }
   return <section aria-label="此版数字依据" style={{padding: "8px 12px"}}>
     {!opened ? <Button type="link" onClick={()=>setOpened(true)}>查看此版 {area.rate}% 的订单依据</Button>

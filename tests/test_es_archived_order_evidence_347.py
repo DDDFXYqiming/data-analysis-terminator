@@ -137,3 +137,50 @@ def test_saved_proof_checks_exact_file_current_reader_and_expiry(project):
         assert client.post(route+"/orders",params=query,headers=headers,json={}).status_code==410
         assert purge_expired(d)==1 and not private.exists() and html.is_file()
         assert client.get(route,params=query,headers=headers).json()["status"]=="not_retained"
+
+
+def test_queued_generation_keeps_trusted_identity_out_of_job_storage(monkeypatch, project):
+    import importlib
+    api = importlib.import_module("terminator.api.app")
+    from terminator import business_rules
+    p,d,_,_,_,_=project
+    work = []
+    passed = []
+    sentinel = "trusted-only-subject"
+
+    class Queue:
+        def submit(self, callback):
+            work.append(callback)
+
+    monkeypatch.setattr(api, "PROFILES_DIR", p.parent)
+    monkeypatch.setattr(api, "REPO_ROOT", d.parent)
+    monkeypatch.setattr(api, "_jobs", {})
+    monkeypatch.setattr(api, "_execd", Queue())
+    monkeypatch.setattr(api, "_profile_config_snapshot", lambda *_: {"business_rules":("",0,0,"same")})
+    monkeypatch.setattr(api, "_job_staleness", lambda *_: (False,None))
+    monkeypatch.setattr(business_rules, "observed_rules", lambda *_: ())
+    monkeypatch.setattr(business_rules, "rule_state_revision", lambda *_: "same")
+    monkeypatch.setattr(api, "_run_report_job", lambda *args, **kw: passed.append((args,kw)))
+    native=api.create_app()
+
+    async def auth_app(scope, receive, send):
+        if scope.get("type")=="http" and dict(scope["headers"]).get(b"authorization")==b"trusted-test":
+            scope["user"]=Actor(sentinel)
+            scope["auth"]=AuthCredentials(["dat:archive-orders:capture"])
+        await native(scope,receive,send)
+
+    with TestClient(auth_app) as client:
+        headers={"Authorization":"trusted-test"}
+        queued=client.post("/api/reports/run",headers=headers,json={"profile":PROFILE_NAME})
+        assert queued.status_code==200,queued.text
+        job=queued.json()["jobId"]
+        assert sentinel not in repr(api._jobs[job])
+        assert not any("principal" in key.lower() for key in api._jobs[job])
+        assert sentinel not in client.get(f"/api/reports/jobs/{job}").text
+        assert sentinel not in client.get("/api/reports/jobs",params={"profile":PROFILE_NAME}).text
+        work.pop(0)()
+        assert passed.pop()[1] == {"order_principal":sentinel}
+        queued=client.post("/api/reports/run",headers={"X-Forwarded-User":sentinel},json={"profile":PROFILE_NAME})
+        assert queued.status_code==200,queued.text
+        work.pop(0)()
+        assert passed.pop()[1] == {}

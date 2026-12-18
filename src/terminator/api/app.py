@@ -2597,11 +2597,17 @@ def create_app() -> FastAPI:
                 "finishedAt": None,
                 "configStamp": config_stamp,
                 "_businessRuleScope": rule_scope,
-                "_archiveOrderPrincipal": generation_principal(),
             }
+        # The trusted generation identity is never copied into the public
+        # job state or persisted operation receipts.
+        order_principal = generation_principal()
         def run_once():
             try:
-                _run_report_job(job_id, str(target), req.startDate, req.endDate)
+                args = (job_id, str(target), req.startDate, req.endDate)
+                if order_principal is None:
+                    _run_report_job(*args)
+                else:
+                    _run_report_job(*args, order_principal=order_principal)
             finally:
                 if operation:
                     with _jobs_lock:
@@ -3245,10 +3251,10 @@ def _render_with_report_data(
     return {**md, **html, **docx, **ledger}
 
 
-def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str | None) -> None:
+def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str | None, *,
+                    order_principal: str | None = None) -> None:
     with _jobs_lock:
         job = _jobs.get(job_id)
-        order_principal = job.pop("_archiveOrderPrincipal", None) if job else None
     if job is None:
         return
 

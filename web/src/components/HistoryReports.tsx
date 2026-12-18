@@ -625,12 +625,18 @@ function HistoryPreview({
       let exact: ArchiveSelection | undefined;
       if (kind === "html" && profile && rel === `html/${filename}`) {
         const query = new URLSearchParams({archive:name,kind,filename});
-        const r = await fetch(`/api/profiles/${encodeURIComponent(profile)}/archive-selection?${query}`, init);
-        if (r.ok) {
-          const item: ArchiveSelection = await r.json();
-          if (item.profile === profile && item.archive === name && item.filename === filename && item.format === kind) exact = item;
+        const response = await fetch(`/api/profiles/${encodeURIComponent(profile)}/archive-selection?${query}`, init)
+          .catch(() => undefined);
+        // Optional evidence checks must not stop ordinary legacy previews.
+        // A genuine access denial must never fall back to a different URL.
+        if (response?.status === 401 || response?.status === 403) throw new Error(`HTTP ${response.status}`);
+        if (response?.ok) {
+          const item: ArchiveSelection | null = await response.json().catch(() => null);
+          if (item && item.profile === profile && item.archive === name && item.filename === filename &&
+              item.format === kind && /^[a-f0-9]{64}$/.test(item.version)) exact = item;
         }
       }
+      if (control.signal.aborted) return;
       const response = await fetch(exact ? selectedArchiveFileURL(exact) : historyFileUrl(name, rel), init);
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const text = await response.text();
