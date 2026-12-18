@@ -2,9 +2,10 @@
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import json
+import os
 import sqlite3
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from terminator import report_archive_orders as versions
@@ -38,7 +39,7 @@ def test_receipt_reads_its_own_snapshot_and_rechecks_each_version_grant(tmp_path
         with connect() as db:
             versions.save(db,job=job,draft=key,basis=basis,profile=target.name,month="2026-06",
                           files="[]",evidence=summary.model_dump_json(),
-                          source=versions.capture(target,parts,snap,None).model_dump_json() if original else None)
+                          source=versions.capture(target,parts,snap,None).model_dump_json() if original else None,binding="trusted-test")
 
     with connect() as db:
         db.execute("CREATE TABLE review_handoffs(draft TEXT PRIMARY KEY,profile TEXT)")
@@ -58,7 +59,11 @@ def test_receipt_reads_its_own_snapshot_and_rechecks_each_version_grant(tmp_path
     app=FastAPI()
     def no_live(*_):
         raise AssertionError("historical receipt used a live profile snapshot")
-    app.include_router(evidence_routes(connect,no_live,no_live,profile_root=target.parent))
+    def bound(db, key):
+        if not db.execute("SELECT 1 FROM review_handoffs WHERE draft=?",(key,)).fetchone():
+            raise HTTPException(404,"no archived delivery")
+        return versions.ArchiveBinding(target,"2026-06",parts,"trusted-test")
+    app.include_router(evidence_routes(connect,no_live,no_live,archive_binding=bound))
     c=TestClient(app)
     endpoint=f"/{key}/order-evidence"
     def args(job, month="2026-06", store=""):
@@ -104,14 +109,26 @@ def test_receipt_reads_its_own_snapshot_and_rechecks_each_version_grant(tmp_path
     assert (view["point"]["valid"],view["details"])==(2,"historical_unavailable")
     assert details(a).status_code==410 and details(b).status_code==200
     assert "archived-only" not in caplog.text
+    with connect() as db:
+        db.execute("DELETE FROM review_handoffs WHERE draft=?",(key,))
+    assert c.get(endpoint,params=args(b)).status_code==404
+    assert details(b).status_code==404
 
 
 def test_exact_version_file_does_not_fall_back_or_accept_changed_bytes(tmp_path):
     target, parts, snap = fixture(tmp_path,[("a","ok","yes","North")])
     assert dataset.at_version(target,parts["data"],snap.version)==snap
     reference=versions.capture(target,parts,snap,None)
-    with snap.path.open("ab") as stream:
-        stream.write(b"changed")
+    assert versions.matching_snapshot(target,reference)==snap  # prime cache
+    before=snap.path.stat()
+    original=snap.path.read_bytes()
+    with snap.path.open("r+b") as stream:
+        stream.seek(-1,os.SEEK_END)
+        stream.write(bytes([original[-1]^1]))
+    os.utime(snap.path,ns=(before.st_atime_ns,before.st_mtime_ns))
+    assert snap.path.stat().st_size==before.st_size and snap.path.stat().st_mtime_ns==before.st_mtime_ns
     from pytest import raises
     with raises(dataset.DatasetVersionUnavailable):
         versions.matching_snapshot(target,reference)
+    snap.path.write_bytes(original)
+    assert versions.matching_snapshot(target,reference)==snap

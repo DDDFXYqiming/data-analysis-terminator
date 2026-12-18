@@ -275,6 +275,8 @@ def review_router(
             applied INTEGER NOT NULL, PRIMARY KEY (draft,month,seq))""")
         recognition_table(db)
         trial_run_table(db)
+        from terminator.report_archive_orders import table as archive_delivery_table
+        archive_delivery_table(db)
         db.execute("""CREATE TABLE IF NOT EXISTS review_period_facts (
             draft TEXT NOT NULL, month TEXT NOT NULL, name TEXT NOT NULL, digest TEXT NOT NULL,
             facts TEXT NOT NULL, PRIMARY KEY(draft,month))""")

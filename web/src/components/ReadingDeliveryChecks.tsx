@@ -110,7 +110,9 @@ function ArchivedDeliveries({endpoint,draft,expectedProfile,revision}:{
       if(!r.ok)throw new Error(await r.text());
       const rows:ArchivedVersion[]=await r.json();
       if(!controller.signal.aborted)setItems(rows.filter(x=>!expectedProfile||x.profile===expectedProfile));
-    }).catch(e=>{if(!controller.signal.aborted)setError(humanError(e));});
+    }).catch(e=>{
+      if(!controller.signal.aborted){setItems(undefined);setSelected(undefined);setSession(undefined);setError(humanError(e));}
+    });
     return ()=>controller.abort();
   },[listed,endpoint,expectedProfile,revision,retry]);
   const fileURL=(job:string,id:string)=>endpoint+"/jobs/"+encodeURIComponent(job)+"/files/"+encodeURIComponent(id);

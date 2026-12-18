@@ -13,7 +13,6 @@ from terminator.report_evidence import (
 )
 from terminator.api.table_details import read_table_policy
 from terminator.report_delivery_review import order_definition
-from terminator.config.profile import read_profile, ProfileError
 from terminator.data.dataset import DatasetVersionUnavailable
 from terminator import report_archive_orders as versions
 from terminator.api import order_evidence_reference
@@ -137,7 +136,7 @@ def save_snapshot(db, key, snapshot):
                (key, snapshot.basis, snapshot.model_dump_json()))
 
 
-def evidence_routes(connect, delivery_inputs, history, *, profile_root=None):
+def evidence_routes(connect, delivery_inputs, history, *, archive_binding=None):
     router = APIRouter()
 
     def load(key, basis):
@@ -185,8 +184,11 @@ def evidence_routes(connect, delivery_inputs, history, *, profile_root=None):
         return initial
 
     def archived(db,key,job,basis):
-        row=versions.load(db,key,job,basis)
-        if row is None:
+        if archive_binding is None:
+            raise HTTPException(404,'未找到这份报告的归档依据')
+        binding=archive_binding(db,key)
+        row=versions.load(db,key,job,basis,binding=binding.proof)
+        if row is None or (row['profile'],row['month'])!=(binding.target.name,binding.month):
             raise HTTPException(404,'未找到这份报告的归档依据；不会改读当前数据')
         try:
             if row['evidence']:
@@ -198,24 +200,14 @@ def evidence_routes(connect, delivery_inputs, history, *, profile_root=None):
             source=versions.ArchiveOrderSource.model_validate_json(row['source']) if row['source'] else None
         except ValueError:
             raise HTTPException(503,'归档依据暂时无法核对，请稍后重试') from None
-        return row,snapshot,source
+        return row,snapshot,source,binding
 
-    def archived_access(db,key,row,source,store):
-        if profile_root is None or not re.fullmatch(r'history_[a-f0-9]{16}',row['profile']):
-            raise HTTPException(403,'无权查看该报告的订单')
-        linked=db.execute('SELECT profile FROM review_handoffs WHERE draft=?',(key,)).fetchone()
-        target=profile_root/row['profile']
-        if not linked or linked['profile']!=row['profile'] or target.is_symlink() or not target.is_dir():
-            raise HTTPException(403,'无权查看该报告的订单')
-        try:
-            current=read_profile(str(target))
-            data=current['data']
-            expected=source.parts['data']
-            if (data.get('history_origin')!=key or expected.get('dataset_id')!=data.get('dataset_id')
-                 or data.get('engine')!='duckdb' or data.get('row_filters',[])!=expected.get('row_filters',[])):
-                raise ValueError('source binding')
-        except (OSError,ValueError,KeyError,ProfileError):
-            raise HTTPException(403,'无权查看该报告的订单，请联系数据负责人') from None
+    def archived_access(binding,row,source,store):
+        target,current=binding.target,binding.parts
+        data=current['data']
+        if (source.dataset!=data.get('dataset_id')
+                or source.parts['data'].get('row_filters',[])!=data.get('row_filters',[])):
+            raise HTTPException(403,'该报告的原订单范围已不可访问')
         grant=scope_grant(target,source.parts,source.dataset,source.version,row['month'],store)
         if grant is None:
             raise HTTPException(403,'无权查看该版订单，请联系数据负责人')
@@ -236,13 +228,13 @@ def evidence_routes(connect, delivery_inputs, history, *, profile_root=None):
         return snap
 
     def archived_view(db,key,job,basis,month,store):
-        row, aggregate, source=archived(db,key,job,basis)
+        row,aggregate,source,binding=archived(db,key,job,basis)
         month=month or aggregate.month
         point=next((p for p in aggregate.points if (p.month,p.store)==(month,store)),None)
         details='historical_unavailable'
         if source is not None and month==aggregate.month and point is not None:
             try:
-                target,current,_=archived_access(db,key,row,source,store)
+                target,current,_=archived_access(binding,row,source,store)
                 archived_snapshot(target,current,source,store)
                 details='available'
             except HTTPException as exc:
@@ -318,10 +310,10 @@ def evidence_routes(connect, delivery_inputs, history, *, profile_root=None):
         response.headers['Cache-Control']='no-store'
         if request.job:
             def restored(db):
-                row,aggregate,source=archived(db,key,request.job,request.basis)
+                row,aggregate,source,binding=archived(db,key,request.job,request.basis)
                 if source is None or request.month!=aggregate.month:
                     raise HTTPException(410,'此成品未留存可核对的原订单；保留归档汇总')
-                target,current,grant=archived_access(db,key,row,source,request.store)
+                target,current,grant=archived_access(binding,row,source,request.store)
                 point=next((p for p in aggregate.points if (p.month,p.store)==(request.month,request.store)),None)
                 if point is None:
                     raise HTTPException(409,'这家店没有可核实的归档依据，不以其他范围替代')
