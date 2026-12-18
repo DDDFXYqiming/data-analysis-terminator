@@ -153,9 +153,10 @@ def _writer(root: Path) -> Iterator[sqlite3.Connection]:
         raise ValueError("本地版本目录无法写入，请检查空间与权限") from exc
 
 
-def _append(conn, records, schema: dict[str, str], identity: list[str]) -> tuple[int, str]:
+def _append(conn, records, schema: dict[str, str], identity: list[str], *, staging=False) -> tuple[int, str]:
     import pandas as pd
 
+    table = "incoming" if staging else "records"
     count = 0
     digest = hashlib.sha256()
     encode = json.JSONEncoder(separators=(",", ":"), ensure_ascii=False, default=str).encode
@@ -166,7 +167,7 @@ def _append(conn, records, schema: dict[str, str], identity: list[str]) -> tuple
         frame = pd.DataFrame(batch, columns=columns, dtype=object)
         conn.register("input_batch", frame)
         try:
-            conn.execute("INSERT INTO records SELECT * FROM input_batch")
+            conn.execute(f"INSERT INTO {table} SELECT * FROM input_batch")
         except Exception as exc:
             raise ValueError("数据与声明的列类型不符，本次导入未发布") from exc
         finally:
@@ -178,7 +179,7 @@ def _append(conn, records, schema: dict[str, str], identity: list[str]) -> tuple
 
     for row in records:
         values = tuple(canonical(row.get(k)) for k in schema)
-        if identity and any(row.get(key) in (None, "") for key in identity):
+        if identity and any(row.get(key) is None or not str(row[key]).strip() for key in identity):
             raise ValueError("行标识列存在空值，不能合并")
         digest.update(encode(values).encode())
         batch.append(values)
@@ -191,13 +192,40 @@ def _append(conn, records, schema: dict[str, str], identity: list[str]) -> tuple
         raise ValueError("文件没有明细行，保留原有数据版本")
     if identity:
         keys = ", ".join(f"c{list(schema).index(name)}" for name in identity)
-        if conn.execute(f"SELECT 1 FROM records GROUP BY {keys} HAVING count(*) > 1 LIMIT 1").fetchone():
+        if not staging and conn.execute(f"SELECT 1 FROM {table} GROUP BY {keys} HAVING count(*) > 1 LIMIT 1").fetchone():
             raise ValueError("行标识重复。请核对新增文件或使用完整文件替换，原数据不变")
     return count, digest.hexdigest()
 
 
+def _merge(conn, schema, identity, fields, imported, *, preview=False):
+    names = {name: f"c{i}" for i, name in enumerate(schema)}
+    keys = ", ".join(names[key] for key in identity)
+    duplicate_keys = f"SELECT 1 FROM incoming GROUP BY {keys} HAVING count(*) > 1 LIMIT 1"
+    if conn.execute(duplicate_keys).fetchone():
+        conn.execute("CREATE OR REPLACE TEMP TABLE incoming AS SELECT DISTINCT * FROM incoming")
+        if conn.execute(duplicate_keys).fetchone():
+            raise ValueError("本批行标识重复且内容不同，不能确定更新顺序")
+    unique = conn.execute("SELECT count(*) FROM incoming").fetchone()[0]
+    if conn.execute(f"SELECT 1 FROM records GROUP BY {keys} HAVING count(*) > 1 LIMIT 1").fetchone():
+        raise ValueError("已有明细的行标识重复，不能唯一匹配")
+    match = " AND ".join(f"a.{names[k]} = b.{names[k]}" for k in identity)
+    columns = [names[k] for k in fields]
+    changes = " OR ".join(f"a.{c} IS DISTINCT FROM b.{c}" for c in columns)
+    matched, updated = conn.execute(
+        f"SELECT count(*), count(*) FILTER (WHERE {changes}) FROM records a JOIN incoming b ON {match}"
+    ).fetchone()
+    stats = dict(added=unique - matched, updated=updated, skipped=imported - unique + matched - updated)
+    if preview:
+        return {**stats, "matched": matched}
+    assignments = ", ".join(f"{c} = b.{c}" for c in columns)
+    conn.execute(f"UPDATE records AS a SET {assignments} FROM incoming b WHERE {match} AND ({changes})")
+    conn.execute(f"INSERT INTO records SELECT b.* FROM incoming b ANTI JOIN records a ON {match}")
+    return stats
+
+
 def import_local(
-    profile: Path, data: dict[str, Any], source: Path, *, replace: bool, expected: int | None = None,
+    profile: Path, data: dict[str, Any], source: Path, *, replace: bool, expected: int | None = None, merge_fields: list[str] | None = None,
+    preview=False,
 ) -> dict[str, Any]:
     if data.get("adapter") != "field_pool":
         raise ValueError("本地分析需要字段池，请先从文件提取字段")
@@ -212,16 +240,41 @@ def import_local(
         raise ValueError("数据集中有不支持的列类型")
     identity = data.get("identity_fields") or []
 
+    if merge_fields is not None:
+        if replace or not identity or len(set(identity)) != len(identity):
+            raise ValueError("合并更新需配置唯一行标识，不能同时替换")
+        if data.get("row_filters") or any(schema.get(k) not in ("string", "keyword", "integer") for k in identity):
+            raise ValueError("行级限制或非文本、整数标识不支持本地合并")
+        if not merge_fields or len(set(merge_fields)) != len(merge_fields) or not set(merge_fields) <= set(schema) - set(identity) - set(derived.types):
+            raise ValueError("请选择需要更新的非标识原始列")
+        if derived.rules:
+            if set(merge_fields) != set(selected_fields(data)) - set(identity):
+                raise ValueError("存在派生列时需更新全部原始列以保持计算一致")
+            merge_fields = [*merge_fields, *derived.types]
+
     def load():
         total, rows = adapter.load(source)
         return total, map(derived.apply, rows) if derived.rules else rows
 
-    return publish_rows(profile, data, schema, load, identity=identity, replace=replace, expected=expected)
+    if preview:
+        snap = current(profile, data)
+        if not merge_fields or snap.owner != profile.name or snap.schema != schema or snap.version != expected:
+            raise ValueError("请从原方案重新核对字段和版本")
+        total, rows = load()
+        with closing(connect(snap.path)) as conn:
+            conn.execute("CREATE TEMP TABLE incoming AS SELECT * FROM records LIMIT 0")
+            imported, _ = _append(conn, rows, snap.schema, identity, staging=True)
+            if imported != total:
+                raise ValueError("导入行数校验失败")
+            return _merge(conn, snap.schema, identity, merge_fields, imported, preview=True)
+
+    return publish_rows(profile, data, schema, load, identity=identity, replace=replace, expected=expected, merge_fields=merge_fields)
 
 
 def publish_rows(profile: Path, data: dict[str, Any], schema: dict[str, str], load, *,
-                 identity=None, replace: bool, expected: int | None = None) -> dict[str, Any]:
+                 identity=None, replace: bool, expected: int | None = None, merge_fields=None) -> dict[str, Any]:
     """Publish a validated record stream as a separate immutable version."""
+    stats = {}
     start = time.monotonic()
     root = directory(profile, data)
     identity = identity if identity is not None else []
@@ -247,17 +300,25 @@ def publish_rows(profile: Path, data: dict[str, Any], schema: dict[str, str], lo
             token = uuid4().hex
             pending = root / f"v{version}-{token}.duckdb"
             mode = "replace" if replace and prev else "append" if prev else "initial"
-            if mode == "append":
+            if merge_fields is not None:
+                if mode != "append" or not identity:
+                    raise ValueError("请先导入带行标识的初始版本")
+                mode = "merge"
+            if mode in ("append", "merge"):
                 shutil.copyfile(prev.path, pending)
             total, rows = load()
             with closing(connect(pending, read_only=False)) as conn:
                 conn.execute("BEGIN TRANSACTION")
-                if mode != "append":
+                if mode == "merge":
+                    conn.execute("CREATE TEMP TABLE incoming AS SELECT * FROM records LIMIT 0")
+                elif mode != "append":
                     ddl = ", ".join(f"c{i} {SQL_TYPES[kind]}" for i, kind in enumerate(schema.values()))
                     conn.execute(f"CREATE TABLE records ({ddl})")
-                imported, digest = _append(conn, rows, schema, identity)
+                imported, digest = _append(conn, rows, schema, identity, staging=mode == "merge")
+                if mode == "merge":
+                    stats = _merge(conn, schema, identity, merge_fields, imported)
                 row_count = conn.execute("SELECT count(*) FROM records").fetchone()[0]
-                expected_rows = imported + (prev.rows if mode == "append" else 0)
+                expected_rows = stats.get("added", imported) + (prev.rows if mode in ("append", "merge") else 0)
                 if row_count != expected_rows or imported != total:
                     raise ValueError("导入行数校验失败，未发布新版本")
                 conn.execute("COMMIT")
@@ -279,4 +340,5 @@ def publish_rows(profile: Path, data: dict[str, Any], schema: dict[str, str], lo
         raise
     logger.info("local import dataset=%s v=%d mode=%s imported=%d rows=%d ms=%d",
                 root.name, version, mode, imported, row_count, (time.monotonic() - start) * 1000)
-    return {"total": total, "success": imported, "failed": 0, "index": "", "conversionIssues": None, "dataset": snap.info()}
+    return {"total": total, "success": imported - stats.get("skipped", 0), "failed": 0, "index": "",
+            "conversionIssues": None, "dataset": snap.info(), **stats}

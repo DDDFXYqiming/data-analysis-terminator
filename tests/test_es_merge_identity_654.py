@@ -43,6 +43,7 @@ def test_composite_paging_real_old_id_and_explicit_clear(target):
     row = {"order_num": "O", "year": 1026, "label": None}
     rows = [row, {"order_num": "NEW", "year": 5, "label": "added"}, row]
     assert run(es, index, rows) == {"added": 1, "updated": 1, "skipped": 1}
+    assert run(es, index, rows) == {"added": 0, "updated": 0, "skipped": 3}
     assert es.count(index=index)["count"] == 1028
     assert es.get(index=index, id="legacy-1026")["_source"] == {**row, "unselected": "keep"}
     assert es.get(index=index, id="legacy-1025")["_source"]["label"] == "old"

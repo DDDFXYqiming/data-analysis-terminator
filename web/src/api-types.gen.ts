@@ -1609,6 +1609,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/operations/review-merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Review Merge */
+        post: operations["review_merge_api_operations_review_merge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/operations/review": {
         parameters: {
             query?: never;
@@ -3172,6 +3189,16 @@ export interface components {
             /** Sample */
             sample?: boolean | null;
         };
+        /** Body_review_merge_api_operations_review_merge_post */
+        Body_review_merge_api_operations_review_merge_post: {
+            /** Request */
+            request: string;
+            /**
+             * File
+             * Format: binary
+             */
+            file: string;
+        };
         /** Body_confirm_api_operations__op__confirm_post */
         Body_confirm_api_operations__op__confirm_post: {
             /** Proof */
@@ -3542,7 +3569,7 @@ export interface components {
              * Mode
              * @enum {string}
              */
-            mode: "initial" | "append" | "replace";
+            mode: "initial" | "append" | "replace" | "merge";
         };
         /** DetailRequest */
         DetailRequest: {
@@ -3825,6 +3852,7 @@ export interface components {
             };
             /** @default false */
             appendByContent?: boolean;
+            mergeFields?: string[] | null;
             /** Archivetoken */
             archiveToken?: string | null;
         };
@@ -8878,6 +8906,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthResponse"];
+                };
+            };
+        };
+    };
+    review_merge_api_operations_review_merge_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_review_merge_api_operations_review_merge_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Review"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

@@ -48,6 +48,7 @@ class ImportRows(RequestBase):
     recreate: bool
     mapping: dict[str, str]
     appendByContent: bool = False
+    mergeFields: list[str] | None = Field(default=None, min_length=1)
     archiveToken: str | None = Field(default=None, pattern=r"^[a-f0-9]{48}$")
 
     @property
@@ -101,6 +102,8 @@ def _spec_digest(spec: Spec) -> str:
         body.pop("savedLayout")
     if isinstance(spec, ImportRows) and not spec.appendByContent:
         body.pop("appendByContent")
+    if isinstance(spec, ImportRows) and spec.mergeFields is None:
+        body.pop("mergeFields")
     return digest(body)
 
 
@@ -194,6 +197,10 @@ def impact_of(spec: Spec, target: Path) -> list[str]:
         if local(data):
             lines[-1] = ("替换全部明细，原版本保留。" if spec.recreate
                          else "按明细行追加，保留原版本。重复批次或重复行标识会被拒绝。")
+            if spec.mergeFields:
+                lines[-1:] = ["按行标识合并　" + " + ".join(data["identity_fields"]),
+                              "仅更新　" + "、".join(spec.mergeFields),
+                              "选中列的空值会清空原值。新记录导入全部映射列，保留上个版本。"]
         elif not spec.recreate:
             keys = import_identity(data, False, spec.appendByContent)
             lines[-1:] = ([
@@ -356,6 +363,8 @@ class Operations:
 
         @router.post("/review", response_model=Review)
         def review(spec: Spec):
+            if isinstance(spec, ImportRows) and spec.mergeFields:
+                raise HTTPException(400, "本地合并请提交文件核对变化")
             target = prepare(spec, None)
             impact = impact_of(spec, target)
             if isinstance(spec, ImportRows) and spec.archiveToken:
