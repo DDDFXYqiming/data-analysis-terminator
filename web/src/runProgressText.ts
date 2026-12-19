@@ -1,12 +1,14 @@
 import type { ReportJob } from "./api";
 
 type ProgressJob = Pick<ReportJob,
-  "status" | "stage" | "stageLabel" | "message" | "done" | "createdAt" | "startedAt" | "updatedAt" | "outputs"
+  "status" | "stage" | "stageLabel" | "message" | "done" | "createdAt" | "startedAt" | "updatedAt" | "outputs" | "findingReview"
 >;
 
 export function runProgressText(job: ProgressJob, now: number) {
   if (job.status === "done") {
-    return { heading: job.outputs.length ? "报告已生成" : "报告任务已结束", info: "", hint: "" };
+    const heading = job.findingReview?.missing.length ? "报告文件已生成，核心发现待补齐"
+      : job.outputs.length ? "报告已生成" : "报告任务已结束";
+    return { heading, info: "", hint: "" };
   }
   if (job.status === "error") {
     return { heading: job.stageLabel ? job.stageLabel + "未完成" : "报告生成失败", info: "", hint: "" };

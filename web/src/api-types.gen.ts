@@ -4099,6 +4099,27 @@ export interface components {
              */
             title: string;
         };
+        /** FindingGap */
+        FindingGap: {
+            /** Sectionid */
+            sectionId: string;
+            /** Sectiontitle */
+            sectionTitle: string;
+            /** Metric */
+            metric: string;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "insufficient_data" | "prompt_missing" | "model_missing" | "model_unavailable" | "model_empty";
+        };
+        /** FindingReview */
+        FindingReview: {
+            /** Expected */
+            expected: number;
+            /** Missing */
+            missing: components["schemas"]["FindingGap"][];
+        };
         /**
          * HistoryEntryModel
          * @description 一份历史报告及其归属、格式和生成时间。缺少清单时归属可能未知。
@@ -4128,6 +4149,8 @@ export interface components {
             next_month?: string | null;
             /** Continuation File */
             continuation_file?: string | null;
+            /** Findinggaps */
+            findingGaps?: number | null;
         };
         /**
          * HistoryFileModel
@@ -4151,8 +4174,12 @@ export interface components {
             files: components["schemas"]["HistoryFileModel"][];
             /** Businessruleusage */
             businessRuleUsage?: components["schemas"]["HistoryRuleUse"][] | null;
-            /** @default false */
+            /**
+             * Esorderevidence
+             * @default false
+             */
             esOrderEvidence: boolean;
+            findingReview?: components["schemas"]["FindingReview"] | null;
         };
         /** HistoryRuleUse */
         HistoryRuleUse: {
@@ -4915,6 +4942,7 @@ export interface components {
             logs: string[];
             /** Outputs */
             outputs: components["schemas"]["JobArtifact"][];
+            findingReview?: components["schemas"]["FindingReview"];
             /** Error */
             error: string | null;
             /** Createdat */
@@ -4946,6 +4974,7 @@ export interface components {
             staleReason: string | null;
             /** Outputs */
             outputs: components["schemas"]["ReportArtifactModel"][];
+            findingReview?: components["schemas"]["FindingReview"] | null;
         };
         /**
          * ReportPreviewResponse
@@ -5942,6 +5971,7 @@ export interface components {
             size: number;
             /** Version */
             version: string;
+            findingReview?: components["schemas"]["FindingReview"] | null;
         };
         /** EditProfileField */
         EditProfileField: {

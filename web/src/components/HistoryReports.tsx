@@ -1,6 +1,7 @@
 import HistoryOrderLink from "./HistoryOrderLink";
 import "./HistoryReports.css";
 import WorkbookArtifact from "./WorkbookArtifact";
+import ReportFindingsNotice from "./ReportFindingsNotice";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { Alert, Button, Empty, Select, Spin, Tag, message } from "antd";
 import {
@@ -267,6 +268,7 @@ export function HistoryReports({ profile, onContinue }: { profile?: string; onCo
               </div>
               <div className="history-meta">
                 <span>{entry.report_month ? "归档统计月 " + entry.report_month : "未记录正式统计月"}</span>
+                {!!entry.findingGaps && <Tag color="warning">{entry.findingGaps} 处核心发现未生成</Tag>}
                 {entry.continuation_file && entry.next_month
                   ? <>
                     <Button size="small" type="link" disabled={Boolean(continuing && continuing !== entry.name)}
@@ -527,6 +529,7 @@ function HistoryFileList({ name, profile }: { name: string; profile?: string }) 
   const formatNames={markdown:"Markdown",html:"HTML",docx:"Word",ledger:"Excel",narrative:"生成摘要"};
   return (
     <div className="history-files">
+      <ReportFindingsNotice review={data.findingReview} />
       <section aria-label="这份成品的业务规则">
         <h4>这份成品的业务规则</h4>
         {usage==null ? <p>没有留存这份成品的规则使用记录，不能据此判断当时是否应用过规则。</p>

@@ -575,10 +575,12 @@ class Module:
         }
         if numbers < minimum:
             logger.warning("chapter summary skipped: %s has only %d numbers", definition.id, numbers)
+            result["_finding_status"] = "insufficient_data"
             result["_finding_notice"] = "本节可用数据不足，未生成核心发现。"
             return result
         prompt = str(definition.params.get("prompt") or "").strip()
         if not prompt:
+            result["_finding_status"] = "prompt_missing"
             result["_finding_notice"] = "本节未配置分析提示词，未生成核心发现。"
             return result
         raw_digits = definition.params.get("narrative_digits")
@@ -591,6 +593,10 @@ class Module:
             prompt += f"\n百分比、时长（小时）及万单位写为 {digits} 位小数；整数工单数和年月按原样。"
         text = self._llm(prompt, payload, definition.int_param("max_chars", default=220))
         if not text:
+            if text is not None:
+                result["_finding_status"] = "model_empty"
+            else:
+                result["_finding_status"] = "model_unavailable" if get_llm_client().is_available else "model_missing"
             result["_finding_notice"] = (
                 "本期模型服务不可用，核心发现暂缺。"
                 if text is None
@@ -600,6 +606,7 @@ class Module:
         if as_bool(definition.params.get("verify_terms")):
             text = self._verified(text, context, definition)
         guard = next(iter(guard_facts)) if coverage_sources == 1 and len(guard_facts) == 1 else None
+        result["_finding_status"] = "complete"
         result["text"] = _display_narrative(text, digits, guard)
         return result
 

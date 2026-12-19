@@ -14,6 +14,7 @@ from pydantic import BaseModel
 
 from terminator.api.workbook_preview import WorkbookPreview, preview_workbook
 from terminator.report_history import manifest_path
+from terminator.report_findings import FindingReview, recorded_review
 
 from terminator.api.operations import digest, target_for
 
@@ -36,6 +37,7 @@ class ArchiveSelection(BaseModel):
     month: str | None
     size: int
     version: str
+    findingReview: FindingReview | None = None
 
 
 def _basename(value: str) -> bool:
@@ -112,7 +114,7 @@ def select_archive(
         profile=profile, archive=archive, filename=file.name, format=kind,
         title=str(record.get("title") or archive), generatedAt=generated,
         month=record.get("report_month") if isinstance(record.get("report_month"), str) else None,
-        size=stat.st_size, version=version,
+        size=stat.st_size, version=version, findingReview=recorded_review(record),
     ), file
 
 

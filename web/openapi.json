@@ -9969,6 +9969,62 @@
         "title": "HistoryAdoptRequest",
         "description": "为尚无归属的历史报告指定方案和可选标题。"
       },
+      "FindingGap": {
+        "properties": {
+          "sectionId": {
+            "type": "string",
+            "title": "Sectionid"
+          },
+          "sectionTitle": {
+            "type": "string",
+            "title": "Sectiontitle"
+          },
+          "metric": {
+            "type": "string",
+            "title": "Metric"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "insufficient_data",
+              "prompt_missing",
+              "model_missing",
+              "model_unavailable",
+              "model_empty"
+            ],
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sectionId",
+          "sectionTitle",
+          "metric",
+          "reason"
+        ],
+        "title": "FindingGap"
+      },
+      "FindingReview": {
+        "properties": {
+          "expected": {
+            "type": "integer",
+            "title": "Expected"
+          },
+          "missing": {
+            "items": {
+              "$ref": "#/components/schemas/FindingGap"
+            },
+            "type": "array",
+            "title": "Missing"
+          }
+        },
+        "type": "object",
+        "required": [
+          "expected",
+          "missing"
+        ],
+        "title": "FindingReview"
+      },
       "HistoryEntryModel": {
         "properties": {
           "name": {
@@ -10048,6 +10104,17 @@
               }
             ],
             "title": "Continuation File"
+          },
+          "findingGaps": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Findinggaps"
           }
         },
         "type": "object",
@@ -10124,6 +10191,16 @@
             "type": "boolean",
             "title": "Esorderevidence",
             "default": false
+          },
+          "findingReview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FindingReview"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -12645,6 +12722,9 @@
             "type": "array",
             "title": "Outputs"
           },
+          "findingReview": {
+            "$ref": "#/components/schemas/FindingReview"
+          },
           "error": {
             "anyOf": [
               {
@@ -12745,6 +12825,16 @@
             },
             "type": "array",
             "title": "Outputs"
+          },
+          "findingReview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FindingReview"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -16709,6 +16799,16 @@
           "version": {
             "type": "string",
             "title": "Version"
+          },
+          "findingReview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FindingReview"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",

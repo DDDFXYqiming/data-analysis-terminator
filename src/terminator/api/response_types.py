@@ -5,6 +5,8 @@ from typing import Any, Literal
 from pydantic import BaseModel
 from typing_extensions import NotRequired, TypedDict
 
+from terminator.report_findings import FindingReview
+
 
 ProfileCreated = TypedDict("ProfileCreated", {"ok": bool, "name": str, "from": str | None})
 
@@ -281,6 +283,7 @@ class ReportJob(TypedDict):
     updatedAt: NotRequired[float]
     logs: list[str]
     outputs: list[JobArtifact]
+    findingReview: NotRequired[FindingReview]
     error: str | None
     createdAt: float
     finishedAt: float | None

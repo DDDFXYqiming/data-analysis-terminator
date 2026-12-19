@@ -17,6 +17,7 @@ import {
 import type { ArchiveSelection, LatestReport, WorkbookFile } from "../api";
 import { archiveKind, latestArchive } from "../artifacts/latestArchive";
 import WorkbookArtifact from "./WorkbookArtifact";
+import ReportFindingsNotice from "./ReportFindingsNotice";
 import ReadingDeliveryChecks, {resolveArchiveDelivery, type DeliveryLocation} from "./ReadingDeliveryChecks";
 
 const MarkdownArtifact = lazy(() => import("./MarkdownArtifact"));
@@ -30,6 +31,8 @@ type Props = {
   filename?: string;
   onHistory?: () => void;
   onClose?: () => void;
+  onModelSettings?: () => void;
+  onRerun?: () => void;
   onLocateDelivery?:(value:DeliveryLocation)=>void;
   hasUnsavedDraft?: boolean;
 };
@@ -78,7 +81,7 @@ async function latestPreview(profile: string): Promise<PreviewReport> {
     }];
   });
   if (!outputs.length) throw new Error("最近归档没有可读取的成品文件，请在历史报告中核对");
-  return { id: entry.name, profile, finishedAt, stale: false, staleReason: null, outputs };
+  return { id: entry.name, profile, finishedAt, stale: false, staleReason: null, outputs, findingReview: listing.findingReview };
 }
 
 function formatSize(n: number): string {
@@ -121,7 +124,7 @@ function describeStale(reason: string | null | undefined): {
   };
 }
 
-export function ArtifactPreview({ profile, selection, jobId, defaultKind, filename, onHistory, onClose, onLocateDelivery, hasUnsavedDraft }: Props) {
+export function ArtifactPreview({ profile, selection, jobId, defaultKind, filename, onHistory, onClose, onLocateDelivery, hasUnsavedDraft, onModelSettings, onRerun }: Props) {
   const [loaded, setLoaded] = useState<PreviewReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [notRun, setNotRun] = useState(false);
@@ -146,7 +149,7 @@ export function ArtifactPreview({ profile, selection, jobId, defaultKind, filena
         throw new Error("成品或版本与所选项不符，请从历史报告重新核对");
       }
       return { id: exact.archive, profile, finishedAt: Date.parse(exact.generatedAt) / 1000,
-        stale: false, staleReason: null, exactArchive: exact,
+        stale: false, staleReason: null, exactArchive: exact, findingReview: exact.findingReview,
         outputs: [{ key: exact.filename, name: exact.filename, size: exact.size, kind: exact.format,
           url: selectedArchiveFileURL(exact), file: { selection: exact } }],
       };
@@ -311,6 +314,7 @@ export function ArtifactPreview({ profile, selection, jobId, defaultKind, filena
           }
         />
       )}
+      <ReportFindingsNotice review={loaded.findingReview} onModelSettings={onModelSettings} onRerun={onRerun} />
       <div className="artifact-subline">
         <span className="artifact-saved">{loaded.exactArchive?.title || "已保存的成品"}</span>
         {loaded.exactArchive && <span>归档 {loaded.exactArchive.archive}{loaded.exactArchive.month ? ` · ${loaded.exactArchive.month}` : ""}</span>}

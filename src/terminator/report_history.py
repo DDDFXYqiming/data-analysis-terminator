@@ -240,6 +240,9 @@ def describe_report_dir(report_dir: Path) -> dict[str, Any]:
     manifest = read_manifest(report_dir)
     data = manifest or {}
     formats = _formats_from_dirs(report_dir)
+    from terminator.report_findings import recorded_review
+
+    review = recorded_review(data) if not manifest_path(report_dir).is_symlink() else None
     next_month, continuation = archive_continuation(report_dir, data)
     generated_at = data.get("generated_at")
     source = data.get("generated_at_source")
@@ -258,6 +261,7 @@ def describe_report_dir(report_dir: Path) -> dict[str, Any]:
         "report_month": archive_month(data.get("report_month")) or None,
         "next_month": next_month or None,
         "continuation_file": continuation.name if continuation else None,
+        "findingGaps": len(review["missing"]) if review else None,
     }
 
 
