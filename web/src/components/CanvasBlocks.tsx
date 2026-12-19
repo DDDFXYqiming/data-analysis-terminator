@@ -16,7 +16,7 @@ import { ChildHandle, SortableList, SortableRow, SortHandle } from "./SortableLi
 type Actions = Pick<ReturnType<typeof useEditorStructure>,
   "moveBlockTo" | "duplicateBlock" | "deleteBlock" | "groupBlocks" | "ungroupRow" |
   "changeBlockShape" | "setRowRatios" | "removeRowChild"
-> & { focusBlock: (index: number) => void; refreshPreview?: () => void; openTransfer?: (block: Block, title: string) => void };
+> & { focusBlock: (index: number) => void; refreshPreview?: () => void; openTransfer?: (block: Block) => void };
 
 type Display = Pick<ReportPreview, "theme" | "columnNotes"> & {
   manual: boolean;
@@ -151,8 +151,8 @@ const CanvasCard = memo(function CanvasCard({
             const id = blockId(block);
             setOpenMenu(previous => open ? id : previous === id ? null : previous);
           }} menu={{ items: [
-            ...(canTransfer ? [{ key: "transfer", label: "移动或复制到其他小节",
-              onClick: () => events.current.openTransfer?.(block, label || blockNames[block.type] || "内容块") }] : []),
+            ...(canTransfer ? [{ key: "transfer", label: "移动或复制内容块",
+              onClick: () => events.current.openTransfer?.(block) }] : []),
             ...(canRefresh ? [{ key: "refresh", label: "取真实数据", icon: <ReloadOutlined />, onClick: () => events.current.refreshPreview?.() }] : []),
             ...(convertible ? [{ key: "shape", label: "图表转换", onClick: () => {
               if (more.current) setAnchor(more.current);

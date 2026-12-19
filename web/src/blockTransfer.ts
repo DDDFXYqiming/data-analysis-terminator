@@ -2,10 +2,10 @@ import type { Block } from "./types";
 
 export type TransferRequest = {
   source: string;
-  block: string;
+  blocks: string[];
   destination: string;
   mode: "move" | "copy";
-  atStart: boolean;
+  before: string | null;
 };
 export type TransferSection = { id: string; chapter: string; title: string; blocks: Block[] };
 
@@ -67,25 +67,27 @@ export function planBlockTransfer(
   request: TransferRequest,
   identify: (block: Block) => string,
   reservedSheetNames: string[] = [],
-): { error: string } | { transferred: Block; index: number; updates: Record<string, Block[]>; newSheets: string[] } {
+): { error: string } | { transferred: Block[]; index: number; updates: Record<string, Block[]>; newSheets: string[] } {
   const source = sections.find(section => section.id === request.source);
   const destination = sections.find(section => section.id === request.destination);
-  const block = source?.blocks.find(item => identify(item) === request.block);
-  if (!source || !destination || !block || source === destination)
-    return { error: "内容块或目标小节已变化，请关闭后重新选择" };
+  if (!source || !destination) return { error: "目标小节已变化，请关闭后重新选择" };
+  const selected = new Set(request.blocks);
+  const originals = source.blocks.filter(item => selected.has(identify(item)));
+  if (!selected.size || selected.size !== request.blocks.length || originals.length !== selected.size)
+    return { error: "所选内容块已变化，请关闭后重新选择" };
 
   const copy = request.mode === "copy";
-  const transferred = copy ? { ...block, config: structuredClone(block.config) } : block;
+  const transferred = copy ? originals.map(block => ({ ...block, config: structuredClone(block.config) })) : originals;
   const newSheets: string[] = [];
-  if (copy) {
+  if (copy && transferred.some(block => routedLedgerSheets(block).length)) {
     const normalize = (name: string) => name.slice(0, 31).toLowerCase();
     const taken = new Set([...reservedSheetNames,
       ...sections.flatMap(section => section.blocks.flatMap(routedLedgerSheets))].map(normalize));
-    walkSheets(transferred.config, transferred.type, config => {
+    for (const item of transferred) walkSheets(item.config, item.type, config => {
       const stem = String(config.ledger_sheet).replace(/[\\/?*:[\]']/g, "").trim() || "台账";
       let name = "";
       for (let i = 1; ; i++) {
-        const suffix = i === 1 ? "（副本）" : `（副本${i}）`;
+        const suffix = i === 1 ? "（副本）" : "（副本" + i + "）";
         name = stem.slice(0, 31 - suffix.length) + suffix;
         if (!taken.has(normalize(name))) break;
       }
@@ -94,18 +96,27 @@ export function planBlockTransfer(
       newSheets.push(name);
     });
   }
-  const index = request.atStart ? 0 : destination.blocks.length;
-  const next = destination.blocks.slice();
-  next.splice(index, 0, transferred);
+
+  const sourceRest = copy ? source.blocks : source.blocks.filter(item => !selected.has(identify(item)));
+  const target = source === destination ? sourceRest : destination.blocks;
+  const index = request.before === null ? target.length : target.findIndex(item => identify(item) === request.before);
+  if (index < 0) return { error: "插入位置已变化，请重新选择位置" };
+  const next = target.slice();
+  next.splice(index, 0, ...transferred);
+  if (!copy && source === destination && next.every((block, i) => block === source.blocks[i]))
+    return { error: "内容顺序没有变化，请选择其他位置" };
   const updates: Record<string, Block[]> = { [destination.id]: next };
-  if (!copy) updates[source.id] = source.blocks.filter(item => item !== block);
+  if (!copy && source !== destination) updates[source.id] = sourceRest;
 
   const affected = sections.filter(section => section.chapter === source.chapter || section.chapter === destination.chapter);
   const before = new Map(referenceGraph(affected, identify).map(ref => [ref.id, ref]));
   const after = referenceGraph(affected.map(section => ({ ...section, blocks: updates[section.id] ?? section.blocks })), identify);
-  const copyId = copy ? identify(transferred) : "";
-  const origin = (id: string) => copyId && (id === copyId || id.startsWith(copyId + "/"))
-    ? request.block + id.slice(copyId.length) : id;
+  const copyIds = new Map(copy ? transferred.map((block, i) => [identify(block), identify(originals[i])]) : []);
+  const origin = (id: string) => {
+    const root = id.split("/", 1)[0];
+    const original = copyIds.get(root);
+    return original ? original + id.slice(root.length) : id;
+  };
   for (const ref of after) {
     const prior = before.get(origin(ref.id));
     const newReference = origin(ref.id) !== ref.id;

@@ -622,10 +622,11 @@ export function useEditorStructure(
     const sections = chapters.flatMap(chapter => chapter.sections
       .filter(section => section.renderer === "table_section")
       .map(section => ({ id: section.id, title: section.title, chapter: chapter.id, blocks: blocksOf(section) })));
-    const block = sections.find(section => section.id === request.source)?.blocks.find(item => blockId(item) === request.block);
+    const sourceBlocks = sections.find(section => section.id === request.source)?.blocks ?? [];
+    const selected = new Set(request.blocks);
     let sheets = [...draftSheets, ...chapters.flatMap(chapter => chapter.sections
       .filter(section => section.renderer !== "table_section").flatMap(section => blocksOf(section).flatMap(routedLedgerSheets)))];
-    if (request.mode === "copy" && block && routedLedgerSheets(block).length) {
+    if (request.mode === "copy" && sourceBlocks.some(block => selected.has(blockId(block)) && routedLedgerSheets(block).length)) {
       try {
         const formal = await fetchLedgers(profile);
         sheets = [...sheets, ...formal.ledgers.flatMap(ledger => ledger.sheets.map(sheet => sheet.sheetName))];
@@ -640,17 +641,19 @@ export function useEditorStructure(
     const next = { ...before, blocks: { ...before.blocks, ...result.updates } };
     const action = request.mode === "move" ? "移动" : "复制";
     draftOps.run(
-      { kind: request.mode === "move" ? "moveBlock" : "duplicateBlock", targetId: blockId(result.transferred),
-        summary: action + "内容块到另一小节" },
+      { kind: request.mode === "move" ? "moveBlock" : "duplicateBlock", targetId: blockId(result.transferred[0]),
+        summary: action + " " + result.transferred.length + " 个内容块" },
       () => { setLocalBlocks(next.blocks); return next; },
       snapshot,
     );
-    if (request.mode === "move") {
-      const index = sections.find(section => section.id === request.source)!.blocks.indexOf(result.transferred);
-      dispatch({ type: "removeBlock", id: request.source, index });
+    if (request.mode === "move" && request.source !== request.destination) {
+      for (let index = sourceBlocks.length - 1; index >= 0; index--) {
+        if (selected.has(blockId(sourceBlocks[index]))) dispatch({ type: "removeBlock", id: request.source, index });
+      }
     }
     selectBlock(request.destination, result.index);
-    message.success(result.newSheets.length ? `已复制到草稿，工作表：${result.newSheets.join("、")}` : `已${action}到草稿，保存后生效`);
+    message.success(result.newSheets.length ? "已复制到草稿，工作表：" + result.newSheets.join("、")
+      : "已" + action + " " + result.transferred.length + " 块到草稿，保存后生效");
     return undefined;
   };
 

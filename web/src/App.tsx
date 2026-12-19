@@ -1382,10 +1382,16 @@ function App() {
     setManual(next);
   });
   const pendingReview = !!(pendingChanges.length || ledgerProposal || chatBusy);
-  const [transfer, setTransfer] = useState<{ profile: string; source: string; block: string; title: string; hasLedger: boolean }>();
-  const transferTargets = (except: string) => chapters.flatMap(chapter => chapter.sections
-    .filter(section => section.id !== except && section.renderer === "table_section")
-    .map(section => ({ label: `${chapter.title} / ${section.title}`, value: section.id })));
+  const [transfer, setTransfer] = useState<{ profile: string; source: string; initial: string[] }>();
+  const transferTargets = () => chapters.flatMap(chapter => chapter.sections
+    .filter(section => section.renderer === "table_section")
+    .map(section => ({ label: chapter.title + " / " + section.title, value: section.id,
+      blocks: blocksOf(section).map((block, index) => ({
+        id: blockId(block),
+        label: "第 " + (index + 1) + " 块 · " + String(block.config.title || blockNames[block.type] || "内容块"),
+        ledger: routedLedgerSheets(block).length > 0,
+      })),
+    })));
   const canTransfer = manual && !editingBusy && !lockedDraft && !pendingReview && !loading
     && !refreshing && !trialBusy && !running;
 
@@ -2053,6 +2059,9 @@ function App() {
                   <div className="section-title-group">
                     <h1 className="canvas-title">{activeSec.section.title}</h1>
                   </div>
+                  {canTransfer && activeSec.section.renderer === "table_section" && blocksOf(activeSec.section).length > 1 &&
+                    <Button size="small" type="text"
+                      onClick={() => setTransfer({ profile, source: activeSec.section.id, initial: [] })}>批量编排</Button>}
                   {manual && !!blocksOf(activeSec.section).length && (
                     <Button
                       size="small"
@@ -2077,9 +2086,8 @@ function App() {
                   metricDefs={metricDefs} blockLoading={blockLoading}
                   actions={{ moveBlockTo, duplicateBlock, deleteBlock, focusBlock, groupBlocks, ungroupRow,
                     changeBlockShape, setRowRatios, removeRowChild, refreshPreview,
-                    openTransfer: canTransfer && activeSec.section.renderer === "table_section" && transferTargets(activeSec.section.id).length
-                      ? (block, title) => setTransfer({ profile, source: activeSec.section.id, block: blockId(block), title,
-                        hasLedger: routedLedgerSheets(block).length > 0 })
+                    openTransfer: canTransfer && activeSec.section.renderer === "table_section"
+                      ? block => setTransfer({ profile, source: activeSec.section.id, initial: [blockId(block)] })
                       : undefined }} />
               </OrderEvidence.Provider>
               </ReportSheet>
@@ -2389,11 +2397,11 @@ function App() {
         onSaved={source.retryList}
         onOpen={name => { setProfileImportOpen(false); changeProfile(name); }} />}
       {transfer?.profile === profile && (
-        <BlockTransferModal title={transfer.title} hasLedger={transfer.hasLedger} targets={transferTargets(transfer.source)}
+        <BlockTransferModal source={transfer.source} initial={transfer.initial} targets={transferTargets()}
           close={() => setTransfer(undefined)}
           apply={async options => {
             if (!canTransfer) return "当前无法编辑草稿，请关闭后核对方案状态";
-            const reason = await transferBlock({ source: transfer.source, block: transfer.block, ...options },
+            const reason = await transferBlock({ source: transfer.source, ...options },
               ledgerDraft.value?.flatMap(ledger => ledger.sheets.map(sheet => sheet.sheetName)) ?? []);
             if (!reason) setTransfer(undefined);
             return reason;
