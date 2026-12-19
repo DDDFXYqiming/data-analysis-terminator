@@ -1,5 +1,5 @@
 import { planBlockTransfer, routedLedgerSheets, type TransferRequest } from "./blockTransfer";
-import { findingSignature, requiredMetrics } from "./findings";
+import { findingSignature, requiredMetrics, retainedFindingSources } from "./findings";
 import { packRow, placeBlock, rowChildrenOf, rowRatios, type Placement } from "./blockRows";
 import { savedBlockShape } from "./blockPersistence";
 import { outlineHeadings, saveHeadingTitles } from "./headingNumbering";
@@ -364,9 +364,14 @@ export function useEditorStructure(
       snapshot,
     );
 
+    const retained = retainedFindingSources(cur, list[idx]);
+    if (retained.length) {
+      const which = retained.map(({ metric, items }) => `第 ${items.join("、")} 条仍保留原指标「${metric}」`).join("；");
+      message.warning(which + "。请核对是否有意跨指标引用。");
+    }
     if (metricChanged && nextMetric) {
       const cfg = cur.config ?? {};
-      void loadBlock(sec.id, list[idx], Boolean(cfg.items || cfg.rows || cfg.label || cfg.value));
+      void loadBlock(sec.id, list[idx], !retained.length && Boolean(cfg.items || cfg.rows || cfg.label || cfg.value));
     }
   };
 

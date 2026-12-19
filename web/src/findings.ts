@@ -37,6 +37,32 @@ function proseMetrics(source: unknown) {
   return typeof source === "string" ? [...source.matchAll(explicitMetricToken())].map(m => m[1]) : [];
 }
 
+export function retainedFindingSources(before: Block, after: Block) {
+  if (before.type !== "findings" || after.type !== "findings") return [];
+  const previous = findingItems(before);
+  const items = findingItems(after);
+  if (previous.length !== items.length) return [];
+
+  const retained = new Map<string, Set<number>>();
+  function add(metric: string, index: number) {
+    const matching = retained.get(metric) ?? new Set<number>();
+    matching.add(index + 1);
+    retained.set(metric, matching);
+  }
+
+  for (const [index, item] of items.entries()) {
+    const explicit = proseMetrics(item.text);
+    const oldDefault = before.metric;
+    if (oldDefault && oldDefault !== after.metric &&
+        (item.metric === oldDefault || explicit.includes(oldDefault))) add(oldDefault, index);
+    const oldItem = previous[index].metric || oldDefault;
+    const newItem = item.metric || after.metric;
+    if (oldItem && oldItem !== newItem && previous[index].text === item.text && explicit.includes(oldItem))
+      add(oldItem, index);
+  }
+  return [...retained].map(([metric, items]) => ({ metric, items: [...items] }));
+}
+
 export function requiredMetrics(block: Block): string[] {
   const ids = block.metric ? [block.metric] : [];
   const lookup = block.config?.province_column;

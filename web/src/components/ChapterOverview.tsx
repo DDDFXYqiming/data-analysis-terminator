@@ -18,12 +18,12 @@ export function ChapterOverviewHeading({chapter, values, stale, onEdit}: {
   chapter: Chapter; values: Values; stale?: boolean; onEdit?: () => void;
 }) {
   if (!chapter.overview?.trim()) return null;
-  const verified = !stale && chapter.overviewPreview?.source === chapter.overview ? chapter.overviewPreview : null;
+  const reviewed = !stale && chapter.overviewPreview?.source === chapter.overview ? chapter.overviewPreview : null;
   return <section className="canvas-chapter-overview" aria-label="章节概要">
     <h2>{chapter.title}</h2>
-    <div>{verified?.text ?? overviewText(chapter.overview, values)}</div>
-    {!!verified?.issues.length && <ul aria-label="章节概要引用待核对">
-      {verified.issues.map(({metric, ref, reason}, i) => <li key={i}>{metric} · {ref} · {reason}</li>)}
+    <div>{reviewed?.text ?? overviewText(chapter.overview, values)}</div>
+    {!!reviewed?.issues.length && <ul aria-label="章节概要待核对">
+      {reviewed.issues.map(({metric, ref, reason}, i) => <li key={i}>{metric ? metric + " · " : ""}{ref} · {reason}</li>)}
     </ul>}
     {onEdit && <Button type="link" size="small" onClick={onEdit}>编辑章节概要</Button>}
   </section>;

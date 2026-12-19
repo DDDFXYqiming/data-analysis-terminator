@@ -36,3 +36,29 @@ def test_overview_dependencies_include_defined_metrics_not_unknown_keys(tmp_path
     write("render", {"content_templates":{"chapter_overviews":{"ch":"{used.total} {unknown.total}"}}})
     write("metrics", {"metrics":[{"id":"used","module":"total_count"},{"id":"unused","module":"total_count"}]})
     assert load_metric_requirements(str(tmp_path)).by_chapter["ch"] == ("used",)
+
+
+def test_overview_uses_field_provenance_but_flags_authored_scope_without_leaking_copy():
+    from terminator.render.chapter_overview import overview_preview
+    from terminator.report_findings import capture, summarize
+
+    chapter = SimpleNamespace(id="scope", title="账期核对")
+    metrics = {"trend": {"latest": {"count": 30}, "total": 100, "zero": 0, "empty": None}}
+    original = ("仅统计当月，以命中量为分母。累计 {trend.total}条、末月 {trend.latest.count}条，"
+                "手写覆盖70%。真零 {trend::zero:pct}%，本期空 {trend.empty}%，错误字段 {trend.invalid}%。")
+    preview = overview_preview(original, metrics.get)
+    assert preview["source"] == original
+    assert preview["text"] == ("仅统计当月，以命中量为分母。累计 100条、末月 30条，手写覆盖70%。"
+                               "真零 0.00%，本期空 〔本期为空〕，错误字段 待核对。〔手写内容待核对〕")
+    observed, checks = {}, {}
+    with capture(observed, checks):
+        out = render_chapter_overview(original, {"metric_results": metrics}, chapter=chapter)
+    assert out == preview["text"]
+    review = summarize(observed, checks)
+    assert {(r["reference"], r["kind"]) for r in review["checks"]} == {
+       ("invalid", "invalid_reference"), ("固定数字", "manual_review"),
+       ("去重或分母口径", "manual_review"), ("统计期间", "manual_review")}
+    assert all(row["sectionId"]=="scope" and row["block"]=="章节概要" for row in review["checks"])
+    assert "手写覆盖70%" not in str(review) and "仅统计当月" not in str(review)
+    pure = overview_preview("实际累计 {trend.total}条，末月 {trend.latest.count}条。", metrics.get)
+    assert pure["issues"] == [] and pure["text"] == "实际累计 100条，末月 30条。"

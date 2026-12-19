@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { editableFindings, findingItems, findingSignature, findingText, requiredMetrics } from "../src/findings.ts";
+import { editableFindings, findingItems, findingSignature, findingText, requiredMetrics, retainedFindingSources } from "../src/findings.ts";
 import { savedBlockShape } from "../src/blockPersistence.ts";
 import { reduceSelection } from "../src/selection.ts";
 
@@ -54,4 +54,29 @@ test("body and table notes add explicit metric dependencies but ledger-only note
   const original = {type:"table", metric:"table", config:{note:"显示 {facts::items.0.count}%"}, data:null};
   assert.deepEqual(requiredMetrics(original), ["table", "facts"]);
   assert.deepEqual(requiredMetrics({...original, config:{...original.config, ledger_only:true}}), ["table"]);
+});
+
+test("changing the default metric lists only finding items retaining that prior source", () => {
+  const before = {type:"findings", metric:"old", config:{items:[
+    {text:"{total}条"},
+    {metric:"old",text:"保留这个来源 {total}条"},
+    {text:"继续对照 {old::total}条与 {new::total}条"},
+    {metric:"other",text:"这个来源没有变 {total}条"},
+  ]}};
+  const after = {...before, metric:"new"};
+  assert.deepEqual(retainedFindingSources(before,after), [{metric:"old",items:[2,3]}]);
+  assert.deepEqual(retainedFindingSources(before,before), []);
+  assert.deepEqual(requiredMetrics(after), ["new","old","other"]);
+});
+
+test("changing one finding indicates old explicit references without adjusting other items", () => {
+  const before = {type:"findings",metric:"parent",config:{items:[
+    {metric:"old",text:"明确对照 {{old::items.0.count}}条；本条 {total}"},
+    {metric:"old",text:"无意改变第二条"},
+  ]}};
+  const [a,b] = before.config.items;
+  const after = {...before,config:{items:[{...a,metric:"new"},b]}};
+  assert.deepEqual(retainedFindingSources(before,after), [{metric:"old",items:[1]}]);
+  assert.deepEqual(retainedFindingSources(before,{...before,config:{items:[b]}}), []);
+  assert.deepEqual(retainedFindingSources(before,{...before,config:{items:[{...a,text:"{old::size}"},b]}}), []);
 });
