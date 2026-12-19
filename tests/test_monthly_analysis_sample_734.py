@@ -56,9 +56,12 @@ def test_monthly_sample_real_profile_and_next_month(tmp_path: Path, monkeypatch)
         assert delivery["2026-01", "新区"] == ("已报", 0)
         assert delivery["2026-02", "南区"] == ("缺报", None)
         assert delivery["2026-02", "新区"] == ("未开办", None)
-        assert [(item["record_id"], item["category"], item["region"]) for item in base["inversions"]["items"]] == [
-            ("J002", "入口引导", "北区"),
-        ]
+        inversion = base["inversions"]
+        assert [(item["evidence_key"], item["topic"], item["region"], item["excluded"])
+                for item in inversion["inversion_evidence"]] == [("J002", "公共设备状态查询", "北区", True)]
+        assert inversion["inversion_totals"]["observed"] == 7
+        assert inversion["inversion_totals"]["reversed"] == inversion["inversion_totals"]["undetermined"] == 1
+        assert inversion["inversion_totals"]["retained_reversed"] == 0
         assert base["region_delta"]["delta_total"] == -1
         activity = {(item["period"], item["region"]): (item["observed"], item["without_activity"])
                     for item in base["activity_comparison"]["items"]}
@@ -79,4 +82,7 @@ def test_monthly_sample_real_profile_and_next_month(tmp_path: Path, monkeypatch)
         assert current["governance"]["values"]["known_receipts"] == 1
         assert current["governance"]["values"]["actual_reduction"] == 0
         assert current["coverage_counts"]["values"]["all_events"] == 8
+        march = next(r for r in current["inversions"]["inversion_rows"] if r["month"] == "2026-03")
+        assert (march["observed"], march["parseable"], march["reversed"], march["retained_parseable"]) == (1, 1, 0, 0)
+        assert march["inversion_pct"] == 0 and march["retained_inversion_pct"] is None
         assert install(profile)["version"] == 2

@@ -22,6 +22,53 @@ function values(row: Tally) {
 const valueHeads = ["全量", "有效", "超时", "未超时", "排除", "分母", "超时率"];
 const limit = 30;
 
+type InversionTally = {observed: number; parseable: number; reversed: number; undetermined: number;
+  inversion_pct: number | null; retained_observed: number; retained_parseable: number; retained_reversed: number;
+  retained_undetermined: number; retained_inversion_pct: number | null; excluded: number; marker_missing: number};
+type InversionGroup = InversionTally & {month: string | null; region: string | null; topic: string | null};
+type Evidence = Pick<InversionGroup, "month" | "region" | "topic"> & {
+  evidence_key: string; started_at: string; ended_at: string; excluded: boolean;
+};
+type ReviewRule = {exclude_field: string | null; exclude_values: string | null; evidence_omitted: number};
+const rate = (value: number | null) => value === null ? "无可判定事项" : value.toFixed(2) + "%";
+
+function InversionTrial({ data }: {data: Record<string, unknown>}) {
+  const totals = data.inversion_totals as InversionTally;
+  const groups = data.inversion_rows as InversionGroup[];
+  const evidence = data.inversion_evidence as Evidence[];
+  const [rule] = data.inversion_rule_rows as ReviewRule[];
+  return <div aria-label="倒挂同口径复核">
+    <strong>时间倒挂复核：剔除前后</strong>
+    <p>剔除前：{totals.observed} 条事项、{totals.parseable} 条可判定、{totals.reversed} 条倒挂
+      （{rate(totals.inversion_pct)}）、{totals.undetermined} 条不能判定</p>
+    <p>剔除后：{totals.retained_observed} 条事项、{totals.retained_parseable} 条可判定、{totals.retained_reversed} 条倒挂
+      （{rate(totals.retained_inversion_pct)}）、{totals.retained_undetermined} 条不能判定</p>
+    <p>{rule.exclude_field ? `剔除标记：${rule.exclude_field} 命中 ${rule.exclude_values}，共 ${totals.excluded} 条；无标记保留 ${totals.marker_missing} 条`
+      : "未指定剔除标记，前后使用同一批记录"}</p>
+    <details><summary>按账期、地区和主题 · {groups.length} 组</summary>
+      {groups.length > limit && <p>首 {limit} 组供试跑查看；正式指标数据包含全部分组。</p>}
+      <table className="sequence-table"><thead><tr>
+        {["账期", "地区", "主题", "可判定（前→后）", "倒挂（前→后）", "不能判定（前→后）", "倒挂率（前→后）"]
+          .map(head => <th key={head}>{head}</th>)}
+      </tr></thead><tbody>{groups.slice(0, limit).map(row =>
+        <tr key={JSON.stringify([row.month, row.region, row.topic])}>
+          <td>{row.month ?? "未分组"}</td><td>{row.region ?? "未分组"}</td><td>{row.topic ?? "未分组"}</td>
+          <td>{row.parseable} → {row.retained_parseable}</td><td>{row.reversed} → {row.retained_reversed}</td>
+          <td>{row.undetermined} → {row.retained_undetermined}</td>
+          <td>{rate(row.inversion_pct)} → {rate(row.retained_inversion_pct)}</td>
+        </tr>)}</tbody></table>
+    </details>
+    <details><summary>脱敏证据 · {evidence.length} 条</summary>
+      {(rule.evidence_omitted > 0 || evidence.length > limit) &&
+        <p>未展示 {rule.evidence_omitted + Math.max(0, evidence.length - limit)} 条，不影响统计。</p>}
+      <ul>{evidence.slice(0, limit).map((row, index) => <li key={index}>
+        {row.evidence_key} · {row.month ?? "未分组"} / {row.region ?? "未分组"} / {row.topic ?? "未分组"}
+        · {row.started_at} → {row.ended_at} · {row.excluded ? "命中剔除" : "保留"}
+      </li>)}</ul>
+    </details>
+  </div>;
+}
+
 export function DurationAuditTrial({ data }: {data: Record<string, unknown>}) {
   const totals = data.duration_totals as Tally;
   const rules = data.duration_rules as Rules;
@@ -29,6 +76,7 @@ export function DurationAuditTrial({ data }: {data: Record<string, unknown>}) {
   const quality = data.time_quality_rows as ReasonRow[];
   const cross = data.cross_rows as Cross[];
   return <section className="metric-result" aria-label="时长超时试跑结果" role="status">
+    {data.inversion_totals != null && <InversionTrial data={data} />}
     <strong>时长核对结果</strong>
     <p>全量 {totals.total} · 有效 {totals.valid} · 超时 {totals.overdue} · 未超时 {totals.within_limit} · 排除 {totals.excluded}</p>
     <p>超时率 {totals.overdue_pct == null ? "无分母" : totals.overdue_pct.toFixed(2) + "%"} · 分母 {totals.denominator}（{rules.denominator === "all_rows" ? "全部取数行" : "仅有效时长行"}）</p>

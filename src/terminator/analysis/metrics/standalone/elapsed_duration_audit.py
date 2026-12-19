@@ -9,10 +9,12 @@ from math import isfinite
 import re
 
 from terminator.analysis.metrics.standalone._record_scan import RecordCollector, scan_query
+from terminator.analysis.metrics.standalone.duration_review import Review, ReviewRules
 from terminator.analysis.portable.definition import input_datetime, instant, offset_minutes
 
 _FIELDS = ("duration_start_field", "duration_end_field", "duration_status_field",
-           "duration_month_field", "duration_region_field", "duration_category_field", "duration_flag_field")
+           "duration_month_field", "duration_region_field", "duration_category_field", "duration_flag_field",
+           "duration_topic_field", "duration_exclude_field", "duration_evidence_field")
 _BUCKET_LIMIT = 150_000
 _REASONS = {
     "status_missing": "业务状态为空", "status_ineligible": "业务状态不符合",
@@ -96,13 +98,14 @@ class Rules:
     offset: str
     local_delta: timedelta
     slot_hours: int
+    review: ReviewRules | None
 
     @classmethod
     def parse(cls, params, profile):
         fields = [params.get(key) for key in _FIELDS]
         if any(value is not None and (not isinstance(value, str) or not value.strip()) for value in fields):
             raise ValueError("建立时长核对时，请从方案选择有效字段")
-        start, end, status, month, region, category, flag = fields
+        start, end, status, month, region, category, flag = fields[:7]
         if not start or not end or start == end:
             raise ValueError("请分别选择不同的开始和结束时间字段")
         raw = params.get("duration_status_values", [])
@@ -125,7 +128,7 @@ class Rules:
         if type(slot) is not int or slot not in (1, 2, 3, 4, 6, 8, 12, 24):
             raise ValueError("时段小时数须整除 24，例如 6")
         return cls(start, end, status, month, region, category, flag, accepted, hours,
-                   Decimal(str(hours)) * 3_600_000_000, basis, offset, delta, slot)
+                   Decimal(str(hours)) * 3_600_000_000, basis, offset, delta, slot, ReviewRules.parse(params))
 
 
 @dataclass
@@ -194,6 +197,13 @@ class Module:
         "duration_region_field": {"type": "string", "desc": "省份或地区字段", "fieldType": "not_datetime"},
         "duration_category_field": {"type": "string", "desc": "分类字段", "fieldType": "not_datetime"},
         "duration_flag_field": {"type": "string", "desc": "原始及时标记字段（仅供对照）", "fieldType": "any"},
+        "duration_topic_field": {"type": "string", "desc": "按地区与主题复核倒挂（可选）", "fieldType": "not_datetime"},
+        "duration_exclude_field": {"type": "string", "desc": "前后复算的剔除标记字段", "fieldType": "not_datetime"},
+        "duration_exclude_values": {"type": "array", "itemType": "string",
+                                    "desc": "剔除的标记值（布尔填 true 或 false；空标记保留）"},
+        "duration_evidence_field": {"type": "string", "desc": "仅展示该脱敏证据编号（不要选择原始工单或正文）",
+                                     "fieldType": "not_datetime"},
+        "duration_evidence_limit": {"type": "integer", "desc": "最多展示多少条倒挂证据（默认 20）"},
         "duration_limit_hours": {"type": "number", "desc": "严格超过几小时算超时", "default": 24},
         "duration_denominator": {"type": "enum", "options": ["valid_only", "all_rows"], "desc": "超时率分母", "default": "valid_only"},
         "duration_timezone": {"type": "string", "desc": "时区（UTC 或 +08:00 等固定偏移）"},
@@ -230,6 +240,8 @@ class Module:
             "month", "region", "category", "weekday", "day_type", "slot", "flag",
         )}
         crossings = defaultdict(Tally)
+        review = Review(r.review) if r.review else None
+        local_snapshot = (context.get("data_profile") or {}).get("engine") == "duckdb"
 
         def consume(page):
             for hit in page:
@@ -254,6 +266,23 @@ class Module:
                 month = _month(_source_value(row, r.month)) if r.month else derived_month
                 region = _label(_source_value(row, r.region)) if r.region else None
                 category = _label(_source_value(row, r.category)) if r.category else None
+                if review is not None and business_state is None:
+                    # DuckDB datetime columns are already stored as UTC instants.
+                    # Explicitly preserve that basis in the new evidence without
+                    # changing earlier duration and calendar results.
+                    review_start = _time(raw_start, "UTC") if local_snapshot and isinstance(raw_start, datetime) else start
+                    review_end = _time(raw_end, "UTC") if local_snapshot and isinstance(raw_end, datetime) else end
+                    review_state = _time_reason(raw_start, raw_end, review_start, review_end)
+                    review_month = month
+                    if r.month is None and review_start is not start:
+                        try:
+                            review_month = (review_start + r.local_delta).date().isoformat()[:7] if review_start else None
+                        except OverflowError:
+                            review_month = None
+                    topic = _label(_source_value(row, r.review.topic))
+                    marker = _label(_source_value(row, r.review.marker))
+                    evidence = _label(_source_value(row, r.review.evidence)) if review_state == "reversed" else None
+                    review.add((review_month, region, topic), review_state, marker, evidence, review_start, review_end)
                 dimensions = {"month": month, "region": region, "category": category, "weekday": weekday,
                               "day_type": day_type, "slot": slot}
                 if r.flag:
@@ -275,6 +304,7 @@ class Module:
                            for value, tally in sorted(counts.items(), key=lambda kv: _order(kv[0]))]
                      for key, counts in by_dimension.items()}
             return {
+                **(review.finish() if review is not None else {}),
                 "id": definition.id, "duration_totals": totals, "duration_rules": {
                     "start_field": r.start, "end_field": r.end, "status_field": r.status,
                     "status_values": sorted(r.accepted), "month_field": r.month, "flag_field": r.flag,

@@ -325,6 +325,7 @@ _OUTPUT_FIELDS: dict[str, list[str]] = {
 _DYNAMIC_OUTPUT_MODULES = frozenset({
     "action_plan",
     "directional_contribution",
+    "elapsed_duration_audit",
     "history_compare",
     "configurable_daily_overall",
     "configurable_ranked_group",

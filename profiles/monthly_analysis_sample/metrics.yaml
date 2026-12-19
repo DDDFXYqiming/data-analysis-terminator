@@ -55,32 +55,18 @@ metrics:
   - key: count
     op: count
 - id: inversions
-  module: aggregate
-  dimensions:
-  - key: period
-    field: period
-  - key: region
-    field: region
-  - key: category
-    field: category
-  - key: record_id
-    field: record_id
-  - key: opened_at
-    field: opened_at
-    grain: instant
-  - key: closed_at
-    field: closed_at
-    grain: instant
-  filters:
-  - field: row_kind
-    op: eq
-    value: event
-  - field: duration_minutes
-    op: lt
-    value: 0
-  measures:
-  - key: count
-    op: count
+  module: elapsed_duration_audit
+  duration_start_field: opened_at
+  duration_end_field: closed_at
+  duration_status_field: row_kind
+  duration_status_values: [event]
+  duration_month_field: period
+  duration_region_field: region
+  duration_category_field: category
+  duration_topic_field: content
+  duration_exclude_field: notice
+  duration_exclude_values: ['true']
+  duration_evidence_field: record_id
 - id: activity_comparison
   module: aggregate
   dimensions:
