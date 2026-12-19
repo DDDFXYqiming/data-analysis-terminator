@@ -77,7 +77,7 @@ def test_refuses_ambiguous_targets_and_shows_real_body_changes(tmp_path: Path):
     assert read_artifacts(prepare_artifacts(profile, spec, report), paths)[0]["status"] == "mismatch"
     p.write_text(same + "\n" + same, encoding="utf-8")
     assert read_artifacts(prepare_artifacts(profile, spec, report), paths)[0]["status"] == "manual"
-    block["table_order"] = {"key": "count", "direction": "desc"}
+    block["table_order"] = {"key": "count", "direction": "sideways"}
     result = read_artifacts(prepare_artifacts(profile, spec, report), paths)
     assert len(result) == 1 and result[0]["format"] == "binding" and result[0]["status"] == "manual"
     del block["table_order"]
@@ -91,3 +91,70 @@ def test_readback_baseline_does_not_change_after_a_writer_mutates_source_values(
     plan = prepare_artifacts(profile, spec, report)
     report["metric_results"]["m"]["items"][0]["count"] = 77
     assert all(item["status"] == "verified" for item in read_artifacts(plan, paths))
+
+
+
+def test_sorted_filtered_snapshot_can_be_covered_by_sheet_in_a_different_order(tmp_path):
+    profile, spec, report, _, block = fixture(tmp_path)
+    raw = report["metric_results"]["m"]["items"]
+    raw[:] = [{"code": "040", "count": 40}, {"code": "030", "count": 30},
+              {"code": "020", "count": 20}, {"code": "010", "count": 10}]
+    base = {"key": "count", "op": "gte", "value": 20}
+    block.update(limit=2, row_filter=base, table_order={"key": "count", "direction": "asc"})
+    ledger = profile["render"]["ledgers"]["counts"]["sheets"][0]
+    ledger.update(row_filter=base, limit_unbounded=True)
+    plan = prepare_artifacts(profile, spec, report)
+    assert not plan.checks and len(plan.tables) == 1
+    table = plan.tables[0]
+    assert table.body_rows == [["020", "20"], ["030", "30"]]
+    assert table.sheet_rows == [["040", 40], ["030", 30], ["020", 20]]
+    raw[2]["count"] = 999
+    assert table.sheet_rows[-1] == ["020", 20]  # Frozen before document rendering.
+
+    raw[2]["count"] = 20
+    ledger["row_filter"] = {"key": "count", "op": "gte", "value": 30}
+    plan = prepare_artifacts(profile, spec, report)
+    assert not plan.tables and plan.checks[0]["status"] == "manual"
+    assert "未覆盖正文实际选择的源记录" in plan.checks[0]["reason"]
+
+
+def test_duplicate_occurrences_and_missing_sort_key_are_not_passed_by_equal_counts(tmp_path):
+    profile, spec, report, _, block = fixture(tmp_path)
+    row = {"code": "同一内容", "count": 1}
+    report["metric_results"]["m"]["items"] = [row, {"code": "其他", "count": 10}, row]
+    block.update(limit=2, table_order={"key": "count", "direction": "asc"})
+    ledger = profile["render"]["ledgers"]["counts"]["sheets"][0]
+    ledger["limit"] = 2
+    plan = prepare_artifacts(profile, spec, report)
+    assert not plan.tables and "未覆盖正文" in plan.checks[0]["reason"]
+    ledger["limit_unbounded"] = True
+    assert len(prepare_artifacts(profile, spec, report).tables) == 1
+    block["table_order"] = {"key": "not_in_result", "direction": "asc"}
+    assert "排序字段" in prepare_artifacts(profile, spec, report).checks[0]["reason"]
+
+
+def test_exact_long_identifiers_are_supported_as_text_but_not_with_lossy_integer_format(tmp_path):
+    profile, spec, report, _, block = fixture(tmp_path)
+    exact_id = 123456789012345678
+    report["metric_results"]["m"]["items"][0]["count"] = exact_id
+    plan = prepare_artifacts(profile, spec, report)
+    assert not plan.tables and "精度" in plan.checks[0]["reason"]
+    block["columns"][1]["format"] = "text"
+    plan = prepare_artifacts(profile, spec, report)
+    assert plan.tables[0].body_rows[0][1] == str(exact_id)
+    assert plan.tables[0].sheet_rows[0][1] == str(exact_id)
+
+
+def test_word_continuation_is_manual_without_downgrading_other_outputs(tmp_path):
+    profile, spec, report, paths, _ = fixture(tmp_path)
+    path = paths["docx"]["docx"]
+    doc = Document(path)
+    later = doc.add_table(rows=1, cols=2)
+    caption = OxmlElement("w:tblCaption")
+    caption.set(qn("w:val"), "表 1-1 分类表（续表 2/2）")
+    later._tbl.tblPr.append(caption)
+    doc.save(path)
+    checks = read_artifacts(prepare_artifacts(profile, spec, report), paths)
+    assert {row["format"]: row["status"] for row in checks} == {
+        "markdown": "verified", "html": "verified", "docx": "manual", "xlsx": "verified"}
+    assert "多段续表" in checks[2]["reason"]
