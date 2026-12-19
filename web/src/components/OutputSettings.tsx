@@ -17,6 +17,8 @@ import { NumberDisplayFields } from "./NumberDisplayFields";
 import { displayRuleProblem, type DisplayCategory, type DisplayPolicy } from "../numberDisplay";
 import { reportPalette } from "../palette";
 import "./OutputSettings.css";
+import WordStyleImport from "./WordStyleImport";
+import { applyWordStyle } from "../wordStyle";
 
 const formats = { markdown: "Markdown", html: "HTML", docx: "Word" };
 type Format = keyof typeof formats;
@@ -321,6 +323,18 @@ function WordOptions({ value: d, change }: { value: Docx; change: (patch: Docx) 
           <InputNumber min={0.5} max={5} step={0.1} value={d.fonts?.body?.line_spacing??1.5}
             onChange={v=>v!==null && change({fonts:{...d.fonts,body:{...d.fonts?.body,line_spacing:v}}})}/>
         </label>}
+        <label>正文首行缩进（字）
+          <InputNumber min={0} max={8} step={0.25} value={d.fonts?.body?.first_line_chars??0}
+            onChange={v=>v!==null && change({fonts:{...d.fonts,body:{...d.fonts?.body,first_line_chars:v}}})}/>
+        </label>
+        <label>正文段前（磅）
+          <InputNumber min={0} max={100} value={d.fonts?.body?.space_before_pt}
+            onChange={v=>change({fonts:{...d.fonts,body:{...d.fonts?.body,space_before_pt:v??undefined}}})}/>
+        </label>
+        <label>正文段后（磅）
+          <InputNumber min={0} max={100} value={d.fonts?.body?.space_after_pt??0}
+            onChange={v=>v!==null && change({fonts:{...d.fonts,body:{...d.fonts?.body,space_after_pt:v}}})}/>
+        </label>
         <label>表格宽度
           <Select aria-label="表格宽度" value={d.table?.width??"auto"}
             options={[{value:"auto",label:"按内容分配"},{value:"full",label:"统一铺满版心"}]}
@@ -551,6 +565,9 @@ export default function OutputSettings({
                 }}/>
             </details>
             <TemplateChoices draft={draft} update={setDraft} toggle={toggleFormat} saving={saving}/>
+            <WordStyleImport disabled={saving} onApply={reference => setDraft(current => current && ({
+              ...current, render: { ...current.render, docx: applyWordStyle(current.render.docx ?? {}, reference) },
+            }))}/>
             <button type="button" className="output-disclosure" aria-expanded={advanced}
               onClick={() => setAdvanced(!advanced)}>
               <SettingOutlined/><strong>分章、文件名与排版</strong>

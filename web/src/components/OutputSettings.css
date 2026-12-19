@@ -281,3 +281,14 @@
 @media (prefers-reduced-motion: reduce) {
   .output-disclosure, .output-disclosure > span:last-child { transition: none; }
 }
+
+.output-word-import { display: grid; gap: 8px; justify-items: start; }
+.output-word-import section {
+  width: 100%;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.output-word-import dl { margin: 8px 0; }
+.output-word-import dt { font-weight: 600; }
+.output-word-import dd { margin: 0 0 6px; }

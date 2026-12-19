@@ -45,6 +45,8 @@ class DocxConfig:
     line_spacing: float = 1.5
     line_spacing_pt: float = 0.0
     body_first_line_chars: float = 0.0
+    body_space_before_pt: float | None = None
+    body_space_after_pt: float = 0.0
     table_style: str = "three_line"
     table_font_size: float = 9.0
     table_full: bool = False
@@ -87,6 +89,9 @@ class DocxConfig:
         cfg.line_spacing = float(body.get("line_spacing", cfg.line_spacing))
         cfg.line_spacing_pt = float(body.get("line_spacing_pt", cfg.line_spacing_pt) or 0)
         cfg.body_first_line_chars = float(body.get("first_line_chars", cfg.body_first_line_chars) or 0)
+        if body.get("space_before_pt") is not None:
+            cfg.body_space_before_pt = float(body["space_before_pt"])
+        cfg.body_space_after_pt = float(body.get("space_after_pt") or 0)
         levels = fonts.get("levels")
         if isinstance(levels, (list, tuple)):
             parsed: list[dict[str, Any]] = []
@@ -257,16 +262,19 @@ def _clear_theme_fonts(style) -> None:
 def _apply_styles(doc, cfg: DocxConfig) -> None:
     _set_style_font(doc.styles["Normal"], cfg.body_font_asia, cfg.body_font_latin, cfg.body_size)
     try:
+        from docx.shared import Pt
+
         normal_pf = doc.styles["Normal"].paragraph_format
         if cfg.line_spacing_pt:
-            from docx.shared import Pt
-
             normal_pf.line_spacing = Pt(cfg.line_spacing_pt)
         else:
             normal_pf.line_spacing = cfg.line_spacing
-        normal_pf.space_after = 0
-        if cfg.formal:
+        normal_pf.space_after = Pt(cfg.body_space_after_pt)
+        if cfg.body_space_before_pt is not None:
+            normal_pf.space_before = Pt(cfg.body_space_before_pt)
+        elif cfg.formal:
             normal_pf.space_before = 0
+        if cfg.formal:
             _clear_theme_fonts(doc.styles["Normal"])
     except Exception:
         pass
