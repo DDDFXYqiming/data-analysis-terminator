@@ -109,3 +109,9 @@ profiles/**
 !profiles/mock_library/metrics.yaml
 !profiles/mock_library/render.yaml
 !profiles/mock_library/report.yaml
+
+!profiles/monthly_analysis_sample/
+!profiles/monthly_analysis_sample/data.yaml
+!profiles/monthly_analysis_sample/metrics.yaml
+!profiles/monthly_analysis_sample/render.yaml
+!profiles/monthly_analysis_sample/report.yaml

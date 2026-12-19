@@ -1,0 +1,392 @@
+metrics:
+- id: delivery
+  module: aggregate
+  dimensions:
+  - key: period
+    field: period
+  - key: region
+    field: region
+  - key: delivery_state
+    field: delivery_state
+  - key: record_source
+    field: record_source
+  filters:
+  - field: row_kind
+    op: eq
+    value: receipt
+  measures:
+  - key: declared
+    op: sum
+    field: declared_volume
+- id: category_breakdown
+  module: aggregate
+  dimensions:
+  - key: period
+    field: period
+  - key: category
+    field: category
+  - key: region
+    field: region
+  filters:
+  - field: row_kind
+    op: eq
+    value: event
+  measures:
+  - key: count
+    op: count
+- id: mapping_check
+  module: aggregate
+  dimensions:
+  - key: period
+    field: period
+  - key: mapping_version
+    field: mapping_version
+  - key: raw_category
+    field: raw_category
+  - key: category
+    field: category
+  - key: record_source
+    field: record_source
+  filters:
+  - field: row_kind
+    op: eq
+    value: event
+  measures:
+  - key: count
+    op: count
+- id: inversions
+  module: aggregate
+  dimensions:
+  - key: period
+    field: period
+  - key: region
+    field: region
+  - key: category
+    field: category
+  - key: record_id
+    field: record_id
+  - key: opened_at
+    field: opened_at
+    grain: instant
+  - key: closed_at
+    field: closed_at
+    grain: instant
+  filters:
+  - field: row_kind
+    op: eq
+    value: event
+  - field: duration_minutes
+    op: lt
+    value: 0
+  measures:
+  - key: count
+    op: count
+- id: activity_comparison
+  module: aggregate
+  dimensions:
+  - key: period
+    field: period
+  - key: region
+    field: region
+  filters:
+  - field: row_kind
+    op: eq
+    value: event
+  measures:
+  - key: observed
+    op: count
+  - key: without_activity
+    op: count
+    where:
+    - field: activity
+      op: eq
+      value: false
+- id: jan_regions
+  module: aggregate
+  dimensions:
+  - key: region
+    field: region
+  filters:
+  - field: row_kind
+    op: eq
+    value: event
+  - field: period
+    op: eq
+    value: 2026-01
+  measures:
+  - key: count
+    op: count
+- id: feb_regions
+  module: aggregate
+  dimensions:
+  - key: region
+    field: region
+  filters:
+  - field: row_kind
+    op: eq
+    value: event
+  - field: period
+    op: eq
+    value: 2026-02
+  measures:
+  - key: count
+    op: count
+- id: region_delta
+  module: period_decomposition
+  inputs:
+    before: jan_regions
+    after: feb_regions
+  group_key: region
+  count_key: count
+  before_metric: before
+  after_metric: after
+- id: duplicates
+  module: aggregate
+  dimensions: []
+  filters:
+  - field: row_kind
+    op: eq
+    value: event
+  measures:
+  - key: whole_extra
+    op: extra_rows
+    keys: &id002
+    - region
+    - grid
+    - content
+  - key: monthly_extra
+    op: extra_rows
+    keys: &id001
+    - period
+    - region
+    - grid
+    - content
+  - key: excluded_keys
+    op: key_missing
+    keys: *id001
+- id: duplicate_by_region
+  module: aggregate
+  dimensions:
+  - key: period
+    field: period
+  - key: region
+    field: region
+  - key: grid
+    field: grid
+  filters:
+  - field: row_kind
+    op: eq
+    value: event
+  measures:
+  - key: count
+    op: count
+  - key: reducible
+    op: extra_rows
+    keys: *id002
+- id: topic_candidates
+  module: aggregate
+  dimensions:
+  - key: period
+    field: period
+  - key: region
+    field: region
+  - key: grid
+    field: grid
+  - key: category
+    field: category
+  filters:
+  - field: row_kind
+    op: eq
+    value: event
+  - field: category
+    op: ne
+    value: 未映射
+  measures:
+  - key: count
+    op: count
+  sort:
+  - key: count
+    order: desc
+  limit: 5
+- id: governance
+  module: aggregate
+  dimensions: []
+  filters:
+  - field: row_kind
+    op: eq
+    value: event
+  measures:
+  - key: notices
+    op: count
+    where:
+    - &id003
+      field: notice
+      op: eq
+      value: true
+  - key: self_service_matches
+    op: count
+    where:
+    - &id004
+      field: self_service
+      op: eq
+      value: true
+  - key: overlap
+    op: count
+    where:
+    - *id003
+    - *id004
+  - key: notice_extra
+    op: extra_rows
+    keys: *id001
+    where:
+    - *id003
+  - key: self_service_extra
+    op: extra_rows
+    keys: *id001
+    where:
+    - *id004
+  - key: known_receipts
+    op: present
+    field: verified_reduction
+  - key: actual_reduction
+    op: sum
+    field: verified_reduction
+- id: coverage_counts
+  module: aggregate
+  dimensions: []
+  filters:
+  - field: row_kind
+    op: eq
+    value: event
+  measures:
+  - key: all_events
+    op: count
+  - key: matched
+    op: count
+    where:
+    - field: category
+      op: ne
+      value: 未映射
+  - key: entry_hits
+    op: count
+    where:
+    - field: category
+      op: eq
+      value: 入口引导
+  - key: repair_hits
+    op: count
+    where:
+    - field: category
+      op: eq
+      value: 设备检修
+- id: theme_ranks
+  module: result_projection
+  inputs:
+    source: category_rank_source
+  row_set: items
+  key_column: category
+  value_column: count
+  key_name: category
+  value_name: count
+- id: category_rank_source
+  module: aggregate
+  dimensions:
+  - key: category
+    field: category
+  filters:
+  - field: row_kind
+    op: eq
+    value: event
+  - field: category
+    op: ne
+    value: 未映射
+  measures:
+  - key: count
+    op: count
+  sort:
+  - key: count
+    order: desc
+  - key: category
+  limit: 20
+- id: window_difference
+  module: metric_formula
+  inputs:
+    all_window: duplicates
+    by_month: duplicates
+  formula_expression: all_window - by_month
+  formula_label: 窗口口径差额
+  formula_bindings:
+  - all_window=values.whole_extra
+  - by_month=values.monthly_extra
+- id: coverage_union
+  module: metric_formula
+  inputs:
+    notice_count: governance
+    service_count: governance
+    overlap_count: governance
+  formula_expression: notice_count + service_count - overlap_count
+  formula_label: 动作候选（按记录并集）
+  formula_bindings:
+  - notice_count=values.notices
+  - service_count=values.self_service_matches
+  - overlap_count=values.overlap
+- id: notice_scenario
+  module: metric_formula
+  inputs:
+    available: governance
+  formula_expression: available * 0.50
+  formula_label: 通知情景试算
+  formula_bindings:
+  - available=values.notice_extra
+- id: self_service_scenario
+  module: metric_formula
+  inputs:
+    available: governance
+  formula_expression: available * 0.25
+  formula_label: 自助情景试算
+  formula_bindings:
+  - available=values.self_service_extra
+- id: entry_share_all
+  module: metric_formula
+  inputs:
+    themed: coverage_counts
+    denominator: coverage_counts
+  formula_expression: themed / denominator
+  formula_percent: true
+  formula_label: 入口引导占记录全量（%）
+  formula_bindings:
+  - themed=values.entry_hits
+  - denominator=values.all_events
+- id: entry_share_matched
+  module: metric_formula
+  inputs:
+    themed: coverage_counts
+    denominator: coverage_counts
+  formula_expression: themed / denominator
+  formula_percent: true
+  formula_label: 入口引导占已映射记录（%）
+  formula_bindings:
+  - themed=values.entry_hits
+  - denominator=values.matched
+- id: repair_share_all
+  module: metric_formula
+  inputs:
+    themed: coverage_counts
+    denominator: coverage_counts
+  formula_expression: themed / denominator
+  formula_percent: true
+  formula_label: 设备检修占记录全量（%）
+  formula_bindings:
+  - themed=values.repair_hits
+  - denominator=values.all_events
+- id: repair_share_matched
+  module: metric_formula
+  inputs:
+    themed: coverage_counts
+    denominator: coverage_counts
+  formula_expression: themed / denominator
+  formula_percent: true
+  formula_label: 设备检修占已映射记录（%）
+  formula_bindings:
+  - themed=values.repair_hits
+  - denominator=values.matched

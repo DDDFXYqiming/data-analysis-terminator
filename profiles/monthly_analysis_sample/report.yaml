@@ -1,0 +1,61 @@
+title: 月报专项分析（全量合成样例）
+heading_titles: plain-v1
+chapters:
+- id: quality
+  title: 来源与口径
+  sections:
+  - id: receipt_status
+    title: 报送覆盖不是事件数量
+    renderer: table_section
+    metrics:
+    - delivery
+  - id: mapping
+    title: 分类字典与双分母
+    renderer: table_section
+    metrics:
+    - mapping_check
+    - category_breakdown
+    - theme_ranks
+    - coverage_counts
+    - entry_share_all
+    - entry_share_matched
+    - repair_share_all
+    - repair_share_matched
+- id: trend
+  title: 时间与异常
+  sections:
+  - id: activity
+    title: 活动剔除与两期变化
+    renderer: table_section
+    metrics:
+    - activity_comparison
+    - region_delta
+  - id: time_quality
+    title: 时间倒挂定位
+    renderer: table_section
+    metrics:
+    - inversions
+- id: action
+  title: 重复与治理
+  sections:
+  - id: exact
+    title: 全期与逐期的精确重复
+    renderer: table_section
+    metrics:
+    - duplicates
+    - window_difference
+    - duplicate_by_region
+  - id: coverage_actions
+    title: 可核实场景与试算
+    renderer: table_section
+    metrics:
+    - topic_candidates
+    - governance
+    - coverage_union
+    - notice_scenario
+    - self_service_scenario
+outputs:
+  markdown:
+  - {key: markdown, filename: monthly_analysis_sample.md}
+  html:
+  - {key: html, filename: monthly_analysis_sample.html}
