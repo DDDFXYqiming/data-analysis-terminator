@@ -22,14 +22,15 @@ _FIELDS = (
 
 
 def company_row(row_id, period, region, grid, content, *, raw="A01", notice=False,
-                self_service=False, duration=12, activity=False, verified=None):
+                self_service=False, duration=12, activity=False, verified=None, source_duration=None, missing_end=False):
     opened = datetime.fromisoformat(period + "-08T10:00")
     version = "v1" if period == "2026-01" else "v2"
     return dict(record_id=row_id, row_kind="event", period=period, day=opened.date().isoformat(),
                 region=region, grid=grid, content=content, raw_category=raw,
                 mapping_key=f"{version}:{raw}", mapping_version=version, record_source="虚构流水",
-                opened_at=opened.isoformat(), closed_at=(opened + timedelta(minutes=duration)).isoformat(),
-                duration_minutes=duration, activity=activity, notice=notice,
+                opened_at=opened.isoformat(),
+                closed_at=None if missing_end else (opened + timedelta(minutes=duration)).isoformat(),
+                duration_minutes=duration if source_duration is None else source_duration, activity=activity, notice=notice,
                 self_service=self_service, verified_reduction=verified)
 
 
@@ -50,8 +51,8 @@ def example_rows(next_month=False):
         ]
     return [
         company_row("J001", "2026-01", "北区", "G01", repeats, notice=True),
-        company_row("J002", "2026-01", "北区", "G01", repeats, notice=True, self_service=True, duration=-8),
-        company_row("J003", "2026-01", "南区", "G01", repeats, self_service=True),
+        company_row("J002", "2026-01", "北区", "G01", repeats, notice=True, self_service=True, duration=-8, source_duration=8),
+        company_row("J003", "2026-01", "南区", "G01", repeats, self_service=True, missing_end=True),
         company_row("J004", "2026-01", "北区", "G02", "请求其他协助", raw="X01"),
         company_row("F001", "2026-02", "北区", "G01", repeats, notice=True, self_service=True, activity=True),
         company_row("F002", "2026-02", "北区", "G01", repeats, notice=True),

@@ -217,23 +217,48 @@ content_templates:
         - {key: delta_total, label: 整表净变化}
     time_quality:
       blocks:
+      - type: text
+        text: 只比较同一批已录事项，缺时点不当作未倒挂。剔除规则只影响复算列，不删除数据或推断原因。
       - type: table
         metric: inversions
-        title: 办理时间早于创建时间的记录
-        rows: items
+        title: 时间倒挂：按账期、地区、主题对比剔除前后
+        rows: inversion_rows
         columns:
-        - key: period
-          label: 账期
-        - key: region
-          label: 地区
-        - key: category
-          label: 分类
-        - key: record_id
-          label: 证据行号
-        - key: opened_at
-          label: 创建时间
-        - key: closed_at
-          label: 办理时间
+        - {key: month, label: 账期}
+        - {key: region, label: 地区}
+        - {key: topic, label: 主题}
+        - {key: observed, label: 已录事项}
+        - {key: parseable, label: 双时点可判定}
+        - {key: reversed, label: 倒挂}
+        - {key: undetermined, label: 不能判定}
+        - {key: excluded, label: 剔除命中}
+        - {key: marker_missing, label: 无标记仍保留}
+        - {key: retained_observed, label: 剔除后事项}
+        - {key: retained_parseable, label: 剔除后可判定}
+        - {key: retained_reversed, label: 剔除后倒挂}
+        - {key: retained_undetermined, label: 剔除后不能判定}
+        - {key: inversion_pct, label: 剔除前倒挂率（%）}
+        - {key: retained_inversion_pct, label: 剔除后倒挂率（%）}
+      - type: table
+        metric: inversions
+        title: 本次倒挂复算使用的规则
+        rows: inversion_rule_rows
+        columns:
+        - {key: exclude_field, label: 剔除标记字段}
+        - {key: exclude_values, label: 命中值}
+        - {key: evidence_omitted, label: 未展示的倒挂证据数}
+      - type: table
+        metric: inversions
+        title: 办理时间早于创建时间的脱敏证据
+        rows: inversion_evidence
+        columns:
+        - {key: month, label: 账期}
+        - {key: region, label: 地区}
+        - {key: topic, label: 主题}
+        - {key: evidence_key, label: 脱敏证据编号}
+        - {key: started_at, label: 创建时间（UTC）}
+        - {key: ended_at, label: 办理时间（UTC）}
+        - {key: excluded, label: 命中剔除规则}
     exact:
       blocks:
       - type: text

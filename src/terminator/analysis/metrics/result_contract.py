@@ -56,6 +56,23 @@ def describe(module, params=None, result=None):
                                  "weekday": weekday, "weekday_label": label, **measures}
         rowsets.update({name: {"reason_code": label, "reason": label, "count": count}
                         for name in ("exclusion_rows", "time_quality_rows")})
+        if params and params.get("duration_topic_field"):
+            from .standalone.duration_review import COMPARE_FIELDS, COUNT_FIELDS, GROUP_FIELDS
+
+            counts = {**{key: count for key in COUNT_FIELDS}, "inversion_pct": share}
+            pair = {**counts, **{f"retained_{key}": value for key, value in counts.items()},
+                    **dict.fromkeys(COMPARE_FIELDS, count)}
+            group = dict.fromkeys(GROUP_FIELDS, unknown_label)
+            scalars.update({f"inversion_totals.{key}": value for key, value in {**pair, "evidence_omitted": count}.items()})
+            rowsets["inversion_rows"] = {**group, **pair}
+            rowsets["inversion_rule_rows"] = {
+                "topic_field": label, "exclude_field": unknown_label, "exclude_values": unknown_label,
+                "evidence_omitted": count,
+            }
+            rowsets["inversion_evidence"] = {
+                **group, **dict.fromkeys(("evidence_key", "started_at", "ended_at"), column("string")),
+                "excluded": column("boolean"),
+            }
     elif module == "duplicate_groups":
         scalars = {"group_count": count, "sample_size": count, "exact_reducible": count,
                    "similar_group_count": count}

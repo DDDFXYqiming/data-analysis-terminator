@@ -51,6 +51,8 @@ function paramProblem(param: Param, value: unknown): string {
   if (typeof value === "number" && !Number.isFinite(value)) return "请填写数字";
   if (param.key === "duration_limit_hours" && (typeof value !== "number" || value < 0 || value > 876000)) return "阈值应为 0–876000 小时";
   if (param.key === "duration_slot_hours" && (typeof value !== "number" || ![1,2,3,4,6,8,12,24].includes(value))) return "每个时段的小时数须整除 24";
+  if (param.key === "duration_evidence_limit" &&
+      (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 200)) return "最多 1–200 条脱敏证据";
   if (param.key === "duration_timezone" && (typeof value !== "string" || !/^(UTC|[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00))$/.test(value))) return "请使用 UTC 或固定偏移，例如 +08:00";
   if (param.key === "duplicate_min_repeats" &&
       (typeof value !== "number" || !Number.isInteger(value) || value < 2 || value > 100000)) return "最少重复行数应为 2–100000";
@@ -371,7 +373,12 @@ export default function MetricCreator({
   const durationIssue = moduleName !== "elapsed_duration_audit" ? "" :
     draft.duration_start_field && draft.duration_start_field === draft.duration_end_field ? "开始和结束时间请选择不同字段" :
       !!params.duration_status_field !== (Array.isArray(params.duration_status_values) && params.duration_status_values.length > 0)
-        ? "筛选业务状态时，状态字段和值必须一起填写" : "";
+        ? "筛选业务状态时，状态字段和值必须一起填写" :
+      !!params.duration_exclude_field !== (Array.isArray(params.duration_exclude_values) && params.duration_exclude_values.length > 0)
+        ? "指定剔除规则时，标记字段和值必须一起填写" :
+      params.duration_topic_field && !params.duration_region_field ? "倒挂复核请同时选择地区和主题字段" :
+      !params.duration_topic_field && (params.duration_exclude_field || params.duration_evidence_field ||
+        params.duration_evidence_limit !== undefined) ? "配置倒挂复核时请先选择主题字段" : "";
   const historySource = draft.history_items as HistorySource | null | undefined;
   const historyRows = history && historySource?.rows;
   const historyIssue = historyRows && historyRows.length ?
@@ -730,7 +737,7 @@ export default function MetricCreator({
             )}
           </p>
           {moduleName === "elapsed_duration_audit" && schema && <p className="metric-note">
-            同一批明细直接用起止时间重算，不会改写已保存的时长或及时标记。等于阈值不算超时，无效记录与未超时分开显示。
+            同一批明细直接用起止时间重算，不会改写已保存的时长或及时标记。等于阈值不算超时，无效记录与未超时分开显示。 选择地区和主题后，可查看时间倒挂及指定标记剔除前后的同口径复算。
           </p>}
           {durationIssue && <p role="alert" className="metric-error">{durationIssue}</p>}
           {moduleName === "duplicate_groups" && schema && <p className="metric-note">
