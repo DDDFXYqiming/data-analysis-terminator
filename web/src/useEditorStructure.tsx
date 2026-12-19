@@ -1,3 +1,4 @@
+import { planBlockTransfer, routedLedgerSheets, type TransferRequest } from "./blockTransfer";
 import { findingSignature, requiredMetrics } from "./findings";
 import { packRow, placeBlock, rowChildrenOf, rowRatios, type Placement } from "./blockRows";
 import { savedBlockShape } from "./blockPersistence";
@@ -9,7 +10,7 @@ import type { ChatTrace } from "./chat/telemetry";
 import { confirmAction } from "./operations";
 import { useDraftOps } from "./useDraftOps";
 import { message, Modal } from "antd";
-import { cancelPreview, fetchProfile, humanError, previewMetric, saveGroupField, saveProfile } from "./api";
+import { cancelPreview, fetchLedgers, fetchProfile, humanError, previewMetric, saveGroupField, saveProfile } from "./api";
 import { chartAvailability, chartShapePatch, chartShapes, chartToTablePatch, tableToChartPatch, type ChartShape } from "./chartCapabilities";
 import type { Block, BlockData, Chapter, MetricPreviewResult, ReportPreview, Section } from "./types";
 import { blockId, patchBlock } from "./selection";
@@ -612,6 +613,45 @@ export function useEditorStructure(
       snapshot,
     );
     selectBlock(section.id, index + 1);
+  };
+
+  const transferBlock = async (request: TransferRequest, draftSheets: string[]) => {
+    if (profile !== currentProfile.current || loading || saving || refreshing || running || trialBusy || chatBusy ||
+        draftOps.getPending().length) return "当前方案正在处理其他操作，请稍后重试";
+    const before = snapshotRef.current;
+    const sections = chapters.flatMap(chapter => chapter.sections
+      .filter(section => section.renderer === "table_section")
+      .map(section => ({ id: section.id, title: section.title, chapter: chapter.id, blocks: blocksOf(section) })));
+    const block = sections.find(section => section.id === request.source)?.blocks.find(item => blockId(item) === request.block);
+    let sheets = [...draftSheets, ...chapters.flatMap(chapter => chapter.sections
+      .filter(section => section.renderer !== "table_section").flatMap(section => blocksOf(section).flatMap(routedLedgerSheets)))];
+    if (request.mode === "copy" && block && routedLedgerSheets(block).length) {
+      try {
+        const formal = await fetchLedgers(profile);
+        sheets = [...sheets, ...formal.ledgers.flatMap(ledger => ledger.sheets.map(sheet => sheet.sheetName))];
+      } catch (error) { return "未能核对工作表名称：" + humanError(error); }
+    }
+    if (profile !== currentProfile.current || snapshotRef.current.blocks !== before.blocks
+        || snapshotRef.current.structure !== before.structure || draftOps.getPending().length)
+      return "草稿已变化，请关闭后重新选择";
+    const result = planBlockTransfer(sections, request, blockId, sheets);
+    if ("error" in result) return result.error;
+
+    const next = { ...before, blocks: { ...before.blocks, ...result.updates } };
+    const action = request.mode === "move" ? "移动" : "复制";
+    draftOps.run(
+      { kind: request.mode === "move" ? "moveBlock" : "duplicateBlock", targetId: blockId(result.transferred),
+        summary: action + "内容块到另一小节" },
+      () => { setLocalBlocks(next.blocks); return next; },
+      snapshot,
+    );
+    if (request.mode === "move") {
+      const index = sections.find(section => section.id === request.source)!.blocks.indexOf(result.transferred);
+      dispatch({ type: "removeBlock", id: request.source, index });
+    }
+    selectBlock(request.destination, result.index);
+    message.success(result.newSheets.length ? `已复制到草稿，工作表：${result.newSheets.join("、")}` : `已${action}到草稿，保存后生效`);
+    return undefined;
   };
 
   const forgetSections = (ids: string[]) => {
@@ -1769,7 +1809,7 @@ export function useEditorStructure(
     regrouping, groupDraft, setGroupDraft, groupMetric, groupKey, groupDisabled, blockLoading, resetEditor,
     addChapter, addSection, addBlock, renameNode, deleteChapter, deleteSection, deleteBlock, duplicateBlock, updateBlock,
     changeBlockShape, groupBlocks, setRowRatios, removeRowChild, ungroupRow,
-    reorderChapters, reorderSections, moveBlockTo, handleSave, handleRefreshPreview, handleGroupSave, handlePreviewMetric,
+    reorderChapters, reorderSections, moveBlockTo, transferBlock, handleSave, handleRefreshPreview, handleGroupSave, handlePreviewMetric,
     undo: () => { if (saving) return; const s = draftOps.undo(); if (s) restore(s); },
     redo: () => { if (saving) return; const s = draftOps.redo(); if (s) restore(s); },
     canUndo: draftOps.canUndo && !saving,

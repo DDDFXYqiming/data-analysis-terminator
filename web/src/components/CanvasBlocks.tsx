@@ -16,7 +16,7 @@ import { ChildHandle, SortableList, SortableRow, SortHandle } from "./SortableLi
 type Actions = Pick<ReturnType<typeof useEditorStructure>,
   "moveBlockTo" | "duplicateBlock" | "deleteBlock" | "groupBlocks" | "ungroupRow" |
   "changeBlockShape" | "setRowRatios" | "removeRowChild"
-> & { focusBlock: (index: number) => void; refreshPreview?: () => void };
+> & { focusBlock: (index: number) => void; refreshPreview?: () => void; openTransfer?: (block: Block, title: string) => void };
 
 type Display = Pick<ReportPreview, "theme" | "columnNotes"> & {
   manual: boolean;
@@ -50,7 +50,7 @@ export function CanvasBlocks({ blocks, selectedIndex, summaryTrial, metricDefs, 
             label={String(block.config?.title || metricDefs[block.metric]?.title || "")}
             selected={idx === selectedIndex} loading={blockLoading[ids[idx]]}
             pendingSummary={!!summaryTrial && idx === selectedIndex && block.type === "summary"}
-            canRefresh={block.sample === true && !!actions.refreshPreview}
+            canRefresh={block.sample === true && !!actions.refreshPreview} canTransfer={!!actions.openTransfer}
             previous={blocks[idx - 1]?.type} next={blocks[idx + 1]?.type}
             targets={display.manual && (block.type === "row" || openMenu === ids[idx]) ? blocks : undefined}
             setOpenMenu={setOpenMenu} />
@@ -68,6 +68,7 @@ type CardProps = Display & {
   pendingSummary: boolean;
   loading?: boolean;
   canRefresh: boolean;
+  canTransfer: boolean;
   previous?: string;
   next?: string;
   targets?: Block[];
@@ -76,7 +77,7 @@ type CardProps = Display & {
 };
 
 const CanvasCard = memo(function CanvasCard({
-  block, idx, label, selected, pendingSummary, loading, canRefresh, previous, next, targets, events, setOpenMenu,
+  block, idx, label, selected, pendingSummary, loading, canRefresh, canTransfer, previous, next, targets, events, setOpenMenu,
   manual, sectionTitle, zoom, theme, columnNotes,
 }: CardProps) {
   const [anchor, setAnchor] = useState<HTMLElement>();
@@ -145,11 +146,13 @@ const CanvasCard = memo(function CanvasCard({
             onClick={() => events.current.duplicateBlock(idx)} />
           <Button type="text" size="small" danger icon={<DeleteOutlined />} title="删除内容块" aria-label="删除内容块"
             onClick={() => events.current.deleteBlock(idx)} />
-          {(canRefresh || block.type === "chart" || block.type === "table" ||
+          {(canRefresh || canTransfer || block.type === "chart" || block.type === "table" ||
             block.type === "row" || previous !== undefined || next !== undefined) && <Dropdown trigger={["click"]} onOpenChange={open => {
             const id = blockId(block);
             setOpenMenu(previous => open ? id : previous === id ? null : previous);
           }} menu={{ items: [
+            ...(canTransfer ? [{ key: "transfer", label: "移动或复制到其他小节",
+              onClick: () => events.current.openTransfer?.(block, label || blockNames[block.type] || "内容块") }] : []),
             ...(canRefresh ? [{ key: "refresh", label: "取真实数据", icon: <ReloadOutlined />, onClick: () => events.current.refreshPreview?.() }] : []),
             ...(convertible ? [{ key: "shape", label: "图表转换", onClick: () => {
               if (more.current) setAnchor(more.current);

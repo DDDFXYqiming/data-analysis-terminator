@@ -31,6 +31,9 @@ export function editableFindings(report: ReportPreview) {
 
 export function requiredMetrics(block: Block): string[] {
   const ids = block.metric ? [block.metric] : [];
+  const lookup = block.config?.province_column;
+  if (lookup && typeof lookup === "object" && "metric" in lookup && typeof lookup.metric === "string")
+    ids.push(lookup.metric);
   if (block.type === "findings") {
     for (const item of findingItems(block)) {
       if (item.metric) ids.push(item.metric);
@@ -39,8 +42,16 @@ export function requiredMetrics(block: Block): string[] {
       }
     }
   }
-  if (block.type === "row" && Array.isArray(block.data?.children)) {
-    for (const child of block.data.children) ids.push(...requiredMetrics(child));
+  if (block.type === "row") {
+    if (Array.isArray(block.config?.blocks)) {
+      for (const child of block.config.blocks) {
+        if (!child || typeof child !== "object") continue;
+        const { type = "table", metric = "", ...config } = child;
+        ids.push(...requiredMetrics({ type, metric, config, data: null }));
+      }
+    } else if (Array.isArray(block.data?.children)) {
+      for (const child of block.data.children) ids.push(...requiredMetrics(child));
+    }
   }
   return [...new Set(ids)];
 }

@@ -1,3 +1,5 @@
+import BlockTransferModal from "./components/BlockTransferModal";
+import { routedLedgerSheets } from "./blockTransfer";
 import TrialStatus from "./components/TrialStatus";
 import RecoveryConflictModal from "./components/RecoveryConflictModal";
 import { useRecovery, type Changes, type RecoveryDraft } from "./editorRecovery";
@@ -254,7 +256,7 @@ function App() {
     regrouping, groupDraft, setGroupDraft, groupMetric, groupKey, groupDisabled, blockLoading, resetEditor,
     addChapter, addSection, addBlock, renameNode, setChapterOverview, deleteChapter, deleteSection, deleteBlock, duplicateBlock, updateBlock,
     changeBlockShape, groupBlocks, setRowRatios, removeRowChild, ungroupRow,
-    reorderChapters, reorderSections, moveBlockTo, handleSave, handleRefreshPreview, handleGroupSave, handlePreviewMetric,
+    reorderChapters, reorderSections, moveBlockTo, transferBlock, handleSave, handleRefreshPreview, handleGroupSave, handlePreviewMetric,
     undo, redo, canUndo, canRedo, nextUndo, nextRedo,
     pendingChanges, pendingTurns, currentTrial, undoableIds, undoAccepted, acceptChange, rejectChange, acceptTurn, rejectTurn, undoRound,
     locateSignal,
@@ -1380,6 +1382,13 @@ function App() {
     setManual(next);
   });
   const pendingReview = !!(pendingChanges.length || ledgerProposal || chatBusy);
+  const [transfer, setTransfer] = useState<{ profile: string; source: string; block: string; title: string; hasLedger: boolean }>();
+  const transferTargets = (except: string) => chapters.flatMap(chapter => chapter.sections
+    .filter(section => section.id !== except && section.renderer === "table_section")
+    .map(section => ({ label: `${chapter.title} / ${section.title}`, value: section.id })));
+  const canTransfer = manual && !editingBusy && !lockedDraft && !pendingReview && !loading
+    && !refreshing && !trialBusy && !running;
+
   const leaveDraft = (abandon = false) => {
     resetPages(n => n + 1);
     setSeed({});
@@ -2067,7 +2076,11 @@ function App() {
                   summaryTrial={!!trialRun} manual={manual} zoom={effectiveZoom} theme={preview?.theme} columnNotes={preview?.columnNotes}
                   metricDefs={metricDefs} blockLoading={blockLoading}
                   actions={{ moveBlockTo, duplicateBlock, deleteBlock, focusBlock, groupBlocks, ungroupRow,
-                    changeBlockShape, setRowRatios, removeRowChild, refreshPreview }} />
+                    changeBlockShape, setRowRatios, removeRowChild, refreshPreview,
+                    openTransfer: canTransfer && activeSec.section.renderer === "table_section" && transferTargets(activeSec.section.id).length
+                      ? (block, title) => setTransfer({ profile, source: activeSec.section.id, block: blockId(block), title,
+                        hasLedger: routedLedgerSheets(block).length > 0 })
+                      : undefined }} />
               </OrderEvidence.Provider>
               </ReportSheet>
 
@@ -2375,6 +2388,17 @@ function App() {
       {profileImportOpen && <ProfileImportModal onClose={() => setProfileImportOpen(false)}
         onSaved={source.retryList}
         onOpen={name => { setProfileImportOpen(false); changeProfile(name); }} />}
+      {transfer?.profile === profile && (
+        <BlockTransferModal title={transfer.title} hasLedger={transfer.hasLedger} targets={transferTargets(transfer.source)}
+          close={() => setTransfer(undefined)}
+          apply={async options => {
+            if (!canTransfer) return "当前无法编辑草稿，请关闭后核对方案状态";
+            const reason = await transferBlock({ source: transfer.source, block: transfer.block, ...options },
+              ledgerDraft.value?.flatMap(ledger => ledger.sheets.map(sheet => sheet.sheetName)) ?? []);
+            if (!reason) setTransfer(undefined);
+            return reason;
+          }} />
+      )}
       {newProfileOpen && (
         <NewProfileModal
           profiles={profiles}
