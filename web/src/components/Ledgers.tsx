@@ -21,6 +21,8 @@ import { COLUMN_KEY_LABELS, columnLabelFor } from "../ledgerLabels";
 import LedgerFields, { createFieldLoader } from "./LedgerFields";
 import { LedgerTransfers } from "./LedgerTransfers";
 import { LedgerSheetBatch } from "./LedgerSheetBatch";
+import LedgerComposeEditor from "./LedgerComposeEditor";
+import { compositionOf, validateComposeDrafts } from "../ledgerCompose";
 import LedgerRowFilter from "./LedgerRowFilter";
 import LedgerGroupField from "./LedgerGroupField";
 import { groupKey, groupingChanged, groupingOptions, validateGrouping, validateGroupingRoutes } from "../ledgerGrouping";
@@ -40,6 +42,7 @@ const MAX_EXCEL_DATA_ROWS = 1_048_575;
 const DEFAULT_SHEET_ROWS = 500;
 
 function ledgerConfig(drafts: Ledger[]): Record<string, unknown> {
+  validateComposeDrafts(drafts);
   const entries = new Map<string, unknown>();
   for (const ledger of drafts) {
     const key = ledger.key.trim();
@@ -284,6 +287,7 @@ export default function Ledgers({
   liveBodyDrafts.current = bodyDraftBlocks;
   const [batch, setBatch] = useState<{ base: Ledger[]; render: unknown; open: boolean }>();
   const [batchLoading, setBatchLoading] = useState(false);
+  const [compose, setCompose] = useState<{ base: Ledger[]; render: unknown; open: boolean; selected?: { li: number; si: number } }>();
   const [batchUndo, setBatchUndo] = useState<{ previous: Ledger[]; applied: Ledger[]; dirty: boolean }>();
   const [loading, setLoading] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -604,7 +608,7 @@ export default function Ledgers({
     setDirty(false);
   };
 
-  const openBatch = async () => {
+  const openBatch = async (combine?: true | { li: number; si: number }) => {
     if (!data || batchLoading || saving) return;
     const base = drafts;
     setBatchLoading(true);
@@ -615,11 +619,12 @@ export default function Ledgers({
           liveDrafts.current !== base) {
         throw new Error("台账或正式版本已变化，重新打开页面后再编排");
       }
-      setBatch({ base, render: full.parts.render, open: true });
+      if (combine) setCompose({ base, render: full.parts.render, open: true, selected: combine === true ? undefined : combine });
+      else setBatch({ base, render: full.parts.render, open: true });
     } catch (error) {
       if (activeProfile.current === profile) message.warning(humanError(error));
     } finally {
-      if (activeProfile.current === profile) setBatchLoading(false);
+      setBatchLoading(false);
     }
   };
 
@@ -632,7 +637,7 @@ export default function Ledgers({
       const expectedRevision = revision ?? data.revision;
       const referenceShapeChanged = linkedWorksheetShapeChanged(data.ledgers, drafts) || groupingChanged(data.ledgers, drafts);
       const validateReferences = (render: unknown) => {
-        const links = linkedSheets(render, liveBodyDrafts.current);
+        const links = linkedSheets(render, liveBodyDrafts.current, drafts);
         validateLinkedSheetNames(data.ledgers, drafts, links);
         validateGroupingRoutes(drafts, links);
       };
@@ -776,6 +781,8 @@ export default function Ledgers({
           </Button>}
           {manual && <Button size="small" loading={batchLoading} disabled={saving || !drafts.some(l => l.sheets.length)}
             onClick={() => void openBatch()}>批量编排工作表</Button>}
+          {manual && <Button size="small" aria-label="合并工作表" loading={batchLoading} disabled={saving || drafts.reduce((n, l) => n + l.sheets.length, 0) < 2}
+            onClick={() => void openBatch(true)}>合并工作表</Button>}
           {manual && batchUndo?.applied === drafts && <Button size="small" disabled={saving} onClick={() => {
             setDrafts(batchUndo.previous);
             setDirty(batchUndo.dirty);
@@ -801,7 +808,7 @@ export default function Ledgers({
         </div>
       </header>
 
-      {manual && batch && <LedgerSheetBatch drafts={batch.base} links={linkedSheets(batch.render, bodyDraftBlocks)}
+      {manual && batch && <LedgerSheetBatch drafts={batch.base} links={linkedSheets(batch.render, bodyDraftBlocks, drafts)}
         open={batch.open} stale={batch.base !== drafts || saving}
         onClosed={() => setBatch(current => current?.open ? current : undefined)}
         onCancel={() => setBatch({ ...batch, open: false })} onApply={next => {
@@ -812,6 +819,25 @@ export default function Ledgers({
           setBatch({ ...batch, open: false });
         }} />}
 
+      {manual && compose && <LedgerComposeEditor drafts={compose.base} links={linkedSheets(compose.render, bodyDraftBlocks, drafts)}
+        selected={compose.selected} open={compose.open} stale={compose.base !== drafts || saving}
+        onClosed={() => setCompose(current => current?.open ? current : undefined)}
+        onClose={() => setCompose({ ...compose, open: false })} onApply={result => {
+          if (liveDrafts.current !== compose.base || saving) return;
+          if (compose.selected) {
+            const { li, si } = compose.selected;
+            setDrafts(drafts.map((ledger, i) => i !== li ? ledger : {
+              ...ledger, metric: ledger.sheets.length === 1 ? result.metric : ledger.metric,
+              sheets: ledger.sheets.map((sheet, j) => j !== si ? sheet : result.sheet),
+            }));
+          } else {
+            let n = 1;
+            while (drafts.some(ledger => ledger.key === `工作表合并 ${n}`)) n++;
+            setDrafts([...drafts, { key: `工作表合并 ${n}`, metric: result.metric, options: {}, sheets: [result.sheet] }]);
+          }
+          setDirty(true);
+          setCompose({ ...compose, open: false });
+        }}/>}
       {manual && transfers && <LedgerTransfers profile={profile} blocked={transfers.blocked || dirty || saving}
         onMoved={async () => {
           const fresh = await fetchLedgers(profile);
@@ -947,7 +973,7 @@ export default function Ledgers({
                     </Button>
                   </>
                 )}
-                <Select
+                {l.sheets.length > 0 && l.sheets.every(s => "compose" in s.options) ? <Tag>多表合并</Tag> : <Select
                   size="small"
                   className="ledger-metric-select"
                   value={l.metric || undefined}
@@ -960,7 +986,7 @@ export default function Ledgers({
                     <div title={String(option.data.title ?? "")}>{option.data.label}</div>
                   )}
                   style={{ minWidth: 180 }}
-                />
+                />}
                 <span className="ledger-sheet-count">{l.sheets.length} 个工作表</span>
                 <Button
                   size="small"
@@ -975,6 +1001,21 @@ export default function Ledgers({
               </div>
 
               {l.sheets.map((s, si) => {
+                if ("compose" in s.options) {
+                  const c = compositionOf(s);
+                  return <div key={si} className="ledger-sheet" role="group" aria-label={`合并表：${s.sheetName}`}>
+                    <SheetSummary sheet={s} index={si}/>
+                    <p className="dry-run-meta">{c
+                      ? `来源：${c.sources.join("、")} · ${c.duplicates === "exact" ? "按整行值和类型去重" : "保留重行"}`
+                      : "原合并配置格式无效，请重新核对"}</p>
+                    <div className="ledger-actions">
+                      <Button size="small" disabled={saving || batchLoading} onClick={() => void openBatch({ li, si })}>编辑合并设置</Button>
+                      <Button size="small" loading={drying} disabled={refreshingData} onClick={dryRun}>预览合并表</Button>
+                      <Button size="small" danger onClick={() => l.sheets.length === 1 ? removeLedger(li) : removeSheet(li, si)}>删除合并表</Button>
+                    </div>
+                    <SheetPreviewTable ledger={l} sheet={s} dryResult={dryResult} stale={stale}/>
+                  </div>;
+                }
                 const order = s.options.table_order as { key?: string; direction?: "asc" | "desc" } | undefined;
                 const orderKeys = [...new Set([...s.columns.map(c => c.key).filter(Boolean), ...(order?.key ? [order.key] : [])])];
                 const setOrder = (table_order?: { key: string; direction: "asc" | "desc" }) => {
@@ -1102,6 +1143,7 @@ export default function Ledgers({
                         <th>对应字段</th>
                         <th>显示名称</th>
                         <th>显示格式</th>
+                        <th>业务说明</th>
                         <th className="ledger-move">
                           <span className="sr-only">调整顺序</span>
                         </th>
@@ -1137,6 +1179,18 @@ export default function Ledgers({
                                 else delete options.number_display;
                                 patchColumn(li, si, ci, {options});
                               }} />
+                          </td>
+                          <td>
+                            {!s.options.nested && <Input size="small"
+                              aria-label={`${s.sheetName || sheetNo} · ${c.label || c.key || ci + 1} · 业务说明`}
+                              value={typeof c.options.note === "string" ? c.options.note : ""}
+                              maxLength={240} placeholder="写入 Excel 表头批注"
+                              onChange={e => {
+                                const options = { ...c.options };
+                                if (e.target.value) options.note = e.target.value;
+                                else delete options.note;
+                                patchColumn(li, si, ci, { options });
+                              }}/>}
                           </td>
                           <td className="ledger-move">
                             {([-1, 1] as const).map(step => (
@@ -1196,9 +1250,10 @@ export default function Ledgers({
               })}
 
               <div className="ledger-card-foot">
-                <Button size="small" type="text" icon={<PlusOutlined />} onClick={() => addSheet(li)}>
-                  加一个工作表
-                </Button>
+                {!l.sheets.some(s => "compose" in s.options) &&
+                  <Button size="small" type="text" icon={<PlusOutlined />} onClick={() => addSheet(li)}>
+                    加一个工作表
+                  </Button>}
                 {!l.metric && (
                   <Tag color="warning" className="ledger-warn">
                     请先选择指标

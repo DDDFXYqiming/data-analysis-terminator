@@ -214,14 +214,12 @@ def _write_rows(sheet, header: list[str], rows: list[list[Any]], display, metric
     write_excel_row(sheet, header_index, header)
     columns = columns or []
     rules = [select_rule(display, metric, columns[i] if i < len(columns) else {})[0] for i in range(len(header))]
-    if not any(rules):
-        for index, row in enumerate(rows, header_index + 1):
-            write_excel_row(sheet, index, row)
-        return header_index
     for i, rule in enumerate(rules, 1):
-        if not rule:
-            continue
-        notes = []
+        column = columns[i - 1] if i <= len(columns) else {}
+        note = column.get("note")
+        authored = note.strip() if isinstance(note, str) else ""
+        notes = [f"业务说明：{authored}"] if authored else []
+        rule = rule or {}
         if rule.get("compact"):
             notes.append("正文的万/亿是显示简写，此列保留原始单位和数值，未换算。")
         if rule.get("kind") == "ratio" and rule.get("symbol") is False:
@@ -231,7 +229,11 @@ def _write_rows(sheet, header: list[str], rows: list[list[Any]], display, metric
         if rule.get("max_chars") or rule.get("kind") == "date":
             notes.append("保留原始文本与类型，不将字符串改成日期或截断存值。")
         if notes:
-            sheet.cell(header_index, i).comment = Comment("\n".join(notes), "DAT 显示格式")
+            sheet.cell(header_index, i).comment = Comment("\n".join(notes), "DAT 台账" if authored else "DAT 显示格式")
+    if not any(rules):
+        for index, row in enumerate(rows, header_index + 1):
+            write_excel_row(sheet, index, row)
+        return header_index
     for index, row in enumerate(rows, header_index + 1):
         write_excel_row(sheet, index, row)
         for i, (value, rule) in enumerate(zip(row, rules), 1):
@@ -289,18 +291,34 @@ def preview_sheet(data: dict[str, Any], block: dict[str, Any], audit: SheetAudit
     return header, rows
 
 
+def configured_route_names(render: dict | None) -> set[str]:
+    return {str(block["ledger_sheet"])[:31].casefold() for _, _, _, block in section_sheet_positions(render)}
+
+
+def compose_source_projection(data: dict, block: dict, audit: SheetAudit):
+    if block.get("table_display") is True:
+        _, rows, columns = _independent_table(data, block, audit)
+    else:
+        columns = block["columns"]
+        _, rows = _sheet_from_block(data, block, audit)
+    return [column["key"] for column in columns], rows
+
+
 def render_ledger(report_data, profile_config: dict | None, out_path: Path,
                   *, full_profile: dict | None = None) -> Path | None:
     config = (profile_config or {}).get("ledgers") or {}
     display = (profile_config or {}).get("number_display")
     data_dict = _report_data_to_dict(report_data)
     from openpyxl import Workbook
+    from terminator.render.ledger_compose import composed_rows, plan_composition, workbook_sources
 
     workbook = Workbook()
     workbook.remove(workbook.active)
     has_directory = (profile_config or {}).get("ledger_directory") is True
     entries: list[SheetAudit] = []
     sections = _section_sheets(profile_config, include_section=has_directory)
+    compose_sources = workbook_sources(config)
+    routed_names = {str(block["ledger_sheet"])[:31].casefold() for block in sections}
     pages = LedgerPages(workbook, [
         str(block.get("sheet_name") or block.get("title") or name)
         for name, spec in config.items() for block in spec.get("sheets", [])
@@ -335,7 +353,8 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
             elif not rows and not entry.notes:
                 entry.note("所选口径没有数据行")
 
-    def emit(title, header, rows, capacity, metric, columns, audit, *, append=False):
+    def emit(title, header, rows, capacity, metric, columns, audit, *, append=False, apply_display=True):
+        cell_display = display if apply_display else None
         group = pages.groups.get(title) if append else None
         parts = []
         offset = 0
@@ -345,7 +364,7 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
             available = group.capacity + 1 - header_row
             if available >= (1 if rows else 0):
                 portion = rows[:available]
-                _write_rows(sheet, header, portion, display, metric, columns, header_index=header_row)
+                _write_rows(sheet, header, portion, cell_display, metric, columns, header_index=header_row)
                 offset = len(portion)
                 parts.append((sheet, offset, header_row))
             # Appended segments respect the original sheet's capacity.
@@ -353,12 +372,12 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
         while (not parts) or offset < len(rows):
             portion = rows[offset:offset + capacity]
             if group is None:
-                sheet = _write_sheet(workbook, title, header, portion, display, metric, columns)
+                sheet = _write_sheet(workbook, title, header, portion, cell_display, metric, columns)
                 group = pages.register(sheet, capacity)
             else:
                 title = pages.next_title(group)
                 index = workbook.index(group.pages[-1]) + 1
-                sheet = _write_sheet(workbook, title, header, portion, display, metric, columns, position=index)
+                sheet = _write_sheet(workbook, title, header, portion, cell_display, metric, columns, position=index)
                 pages.add(group, sheet)
             parts.append((sheet, len(portion), 1))
             offset += len(portion)
@@ -368,10 +387,20 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
     for name, spec in config.items():
         metric_id = spec["metric"]
         data = _find_metric_result(data_dict, metric_id)
-        if not data:
-            raise ValueError(f"Ledger {name} is missing metric result {metric_id}")
         for block in spec.get("sheets", []):
             requested = str(block.get("sheet_name") or block.get("title") or name)
+            if "compose" in block:
+                audit = audit_for(requested, "多表合并", block)
+                plan = plan_composition(block, compose_sources, routed_names)
+                header, rows = composed_rows(
+                    block, plan, lambda mid: _find_metric_result(data_dict, mid),
+                    compose_source_projection, audit or SheetAudit(requested, "多表合并"),
+                )
+                emit(requested, header, rows, page_row_limit(block), "", None, audit, apply_display=False)
+                written += 1
+                continue
+            if not data:
+                raise ValueError(f"Ledger {name} is missing metric result {metric_id}")
             audit = audit_for(requested, metric_id, block)
             if audit is not None:
                 track_missing(data, audit)
