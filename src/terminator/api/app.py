@@ -547,6 +547,15 @@ def _append_metric(
             from terminator.analysis.metrics.standalone.history_list import parse_source
 
             params["history_items"] = parse_source(params["history_items"])
+        if req.module == "terms_nested":
+            from terminator.api.nested_metric_edit import LEVELS, nested_params
+
+            locked = {"base_filter", "sub_agg_name", "sub2_agg_name"}
+            if (locked & (params.keys() | set(req.remove_params))) or (set(LEVELS) & set(req.remove_params)):
+                raise ValueError("表单不能删除旧子聚合或更改旧筛选和结果名称")
+            params = nested_params(params, existing, cfg["data"], allowed_fields=pool)
+            if existing is None and "sub_agg" not in params:
+                raise ValueError("请配置至少一层子统计")
         if req.module == "chapter_summary":
             from terminator.api.metric_edit import chapter_summary_params
 
@@ -2271,6 +2280,27 @@ def create_app() -> FastAPI:
         if not module_name:
             raise HTTPException(400, "metric.module 必填")
         try:
+            if module_name == "terms_nested":
+                from terminator.api.nested_metric_edit import nested_params
+
+                target = operations.target_for(PROFILES_DIR, req.profile)
+                cfg = read_profile(str(target))
+                old = next((item for item in cfg["metrics"].get("metrics", [])
+                            if item.get("id") == metric.get("id") and item.get("module") == module_name), {})
+                locked = {"base_filter", "sub_agg_name", "sub2_agg_name"}
+                for key in locked:
+                    if key in metric and metric[key] != old.get(key):
+                        raise ValueError("旧筛选和结果名称只能原样试跑")
+                    if key in old:
+                        metric.setdefault(key, old[key])
+                for key in ("sub_agg", "sub2_agg"):
+                    if key in old:
+                        metric.setdefault(key, old[key])
+                try:
+                    pool = selected_fields(cfg["data"])
+                except ValueError:
+                    pool = []
+                metric = nested_params(metric, old, cfg["data"], allowed_fields=pool)
             if module_name == "history_compare" and "source_path" in metric and "history_items" not in metric:
                 target = operations.target_for(PROFILES_DIR, req.profile)
                 cfg = read_profile(str(target))

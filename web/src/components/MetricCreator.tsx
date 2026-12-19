@@ -7,6 +7,7 @@ import type { PoolField } from "../useProfile";
 import type { MetricPreviewResult, ModuleSchema } from "../types";
 
 import { HistoryListFields, HistoryListTrial, type HistorySource } from "./HistoryListFields";
+import { NestedMetricFields, nestedMetricProblem } from "./NestedMetricFields";
 import { LLMPreviewScope } from "./LLMPreviewScope";
 import { ChapterSummaryInputs, ChapterSummaryInputsPreview, type SummaryInputsResult, type SummaryPicks, type SummarySources } from "./ChapterSummaryInputs";
 import { NumberDisplayFields } from "./NumberDisplayFields";
@@ -305,6 +306,7 @@ export default function MetricCreator({
   const summaryEdit = !!editId && moduleName === "chapter_summary";
   const coverageEdit = !!editId && moduleName === "topic_coverage";
   const history = moduleName === "history_compare";
+  const nested = moduleName === "terms_nested";
   const savedFields = summaryEdit ? new Set(["prompt","pick","narrative_digits"])
     : coverageEdit ? new Set(["display_top_n","emerging_top_n","emerge_min"]) : null;
   const schema = originalSchema && savedFields && !sourceRestriction(originalSchema, local)
@@ -341,6 +343,7 @@ export default function MetricCreator({
     : portable ? genericEdit ? savedAggregate(data) : aggregateParams(poolFields, data) : schema ? {
       ...cleanParams(schema, data),
       ...(history && Object.prototype.hasOwnProperty.call(data, "history_items") ? { history_items: data.history_items } : {}),
+      ...(nested ? Object.fromEntries(["sub_agg","sub2_agg"].filter(k => !!data[k]).map(k => [k, data[k]])) : {}),
     } : {};
   const params = paramsFor(draft);
   const delta = genericEdit && !portable ? metricDelta(paramsFor(seed),params) : undefined;
@@ -370,7 +373,8 @@ export default function MetricCreator({
     !params.content_field || !params.province_field ? "已接入清单：请选择明细正文和省区字段" :
       historyRows.some(row => !!row.theme) && !params.theme_field ? "清单包含主题映射：请选择明细主题字段" :
       historyRows.some(row => !!row.object) && !params.object_field ? "清单包含对象映射：请选择明细对象字段" : "" : "";
-  const canTrial = !!schema && !durationIssue && !historyIssue && summarySourcesReady && revisionReady && !busy && !styleBusy && !missing.length && !paramErrors.length && (!(projection || movement) || !!inputs) && (!calc || !!calc.ok);
+  const nestedIssue = nested ? nestedMetricProblem(draft, seed, !!editId) : "";
+  const canTrial = !!schema && !durationIssue && !historyIssue && !nestedIssue && summarySourcesReady && revisionReady && !busy && !styleBusy && !missing.length && !paramErrors.length && (!(projection || movement) || !!inputs) && (!calc || !!calc.ok);
   const summaryReady = !summaryEdit || typeof draft.prompt === "string" && !!draft.prompt.trim();
   const canSave = canTrial && summaryReady && !!id && (genericEdit || !idError) && (!editId || !!editingSnapshot) && calculationChanged;
 
@@ -434,6 +438,7 @@ export default function MetricCreator({
       // The existing scalar transport carries this one validated map as JSON.
       if (summaryEdit && Object.prototype.hasOwnProperty.call(saved,"pick")) saved.pick = JSON.stringify(saved.pick);
       if (history && Object.prototype.hasOwnProperty.call(saved,"history_items")) saved.history_items = JSON.stringify(saved.history_items);
+      if (nested) for (const key of ["sub_agg","sub2_agg"]) if (saved[key]) saved[key] = JSON.stringify(saved[key]);
       const res = await createMetric(profile, id, moduleName, saved, inputs,
         cleaning ? editingSnapshot : undefined, genericEdit && editingSnapshot ? {expected:editingSnapshot,removed:delta?.removed} : undefined);
       if (!editId) setReserved((ids) => [...ids, res.id]);
@@ -610,9 +615,11 @@ export default function MetricCreator({
       );
     }
     if (isFieldParam(param.key) && (poolFields.length || moduleName === "date_histogram_nested")) {
-      const candidates = poolFields.filter((field) =>
-        moduleName === "date_histogram_nested" && param.key === "field" ? matchesFieldType(field.type, "datetime") : acceptsField(param.key, field, extra(param).fieldType),
-      );
+      const candidates = poolFields.filter((field) => {
+        if (moduleName === "date_histogram_nested" && param.key === "field") return matchesFieldType(field.type, "datetime");
+        if (nested && param.key === "field") return !["date","datetime","text"].includes(field.type) || field.name === seed.field;
+        return acceptsField(param.key, field, extra(param).fieldType);
+      });
       return (
         <Select
           size="small"
@@ -705,6 +712,9 @@ export default function MetricCreator({
           {history && schema && <HistoryListFields source={historySource} legacy={!!draft.source_path}
             disabled={!!busy} onChange={next => changeParams({...draft, history_items: next})} />}
           {historyIssue && <p role="alert" className="metric-error">{historyIssue}</p>}
+          {nested && schema && <NestedMetricFields draft={draft} seed={seed} fields={poolFields}
+            disabled={!!busy} local={local} change={changeParams} />}
+          {nestedIssue && <p role="alert" className="metric-error">{nestedIssue}</p>}
           {!advancedOpen && !genericEdit && omittedParams.filter(p => p.formOmitChangesShape === true).map(p => (
             <p className="metric-note" key={p.key}>{String(p.formOmit)}</p>
           ))}
