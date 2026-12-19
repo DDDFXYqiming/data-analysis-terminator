@@ -232,3 +232,110 @@ def test_bad_word_segments_never_pass_or_downgrade_other_artifacts(tmp_path, cha
         "markdown": "verified", "html": "verified", "docx": status, "xlsx": "verified"}
     assert reason in checks[2]["reason"]
     assert "9988" not in str(checks)
+
+
+
+def _grouped_fixture(tmp_path, *, segment_rows=5, repeat=True):
+    from terminator.render.md_to_html import _md_to_html
+    from terminator.render.table_section import _table
+
+    profile, spec, report, paths, block = fixture(tmp_path)
+    cols = [{"key": "code", "label": "代码"},
+            {"key": "count", "label": "计数", "format": "int", "header_group": "证据"},
+            {"key": "other", "label": "另一列", "header_group": "证据"},
+            {"key": "month", "label": "月别"},
+            {"key": "flag", "label": "复核", "header_group": "证据"}]
+    block.update(columns=cols, limit=12, repeat_headers=repeat)
+    ledger = profile["render"]["ledgers"]["counts"]["sheets"][0]
+    ledger["columns"] = [{key: val for key, val in col.items() if key != "header_group"} for col in cols]
+    rows = [{"code": f"ID{i:02}", "count": i, "other": "有", "month": "甲", "flag": "乙"} for i in range(1, 14)]
+    data = report["metric_results"]["m"] = {"items": rows}
+    for fmt in ("markdown", "html", "docx"):
+        source = "\n".join(_table(data, block, target=fmt))
+        if fmt == "markdown":
+            paths[fmt]["md"].write_text(source, encoding="utf-8")
+        elif fmt == "html":
+            paths[fmt][fmt].write_text('<meta charset="utf-8">' + _md_to_html(source), encoding="utf-8")
+        else:
+            from terminator.render.blocks import markdown_to_blocks
+
+            cfg = DocxConfig(table_segment_rows=segment_rows, repeat_table_context=True)
+            doc = build_document(cfg)
+            render_blocks(doc, markdown_to_blocks(source), cfg)
+            doc.save(paths[fmt][fmt])
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "分类工作表"
+    sheet.append([col["label"] for col in cols])
+    for row in rows:
+        sheet.append([row[col["key"]] for col in cols])
+    book.save(paths["ledger"]["ledger"])
+    return profile, spec, report, paths, block
+
+
+@pytest.mark.parametrize("repeat", [False, True])
+def test_grouped_body_is_checked_in_each_format_and_preserves_single_or_segmented_word(tmp_path, repeat):
+    profile, spec, report, paths, _ = _grouped_fixture(tmp_path, repeat=repeat)
+    assert len(Document(paths["docx"]["docx"]).tables) == (3 if repeat else 1)
+    plan = prepare_artifacts(profile, spec, report)
+    assert [(x["format"], x["status"], x["rows"]) for x in read_artifacts(plan, paths)] == [
+        ("markdown", "verified", 12), ("html", "verified", 12), ("docx", "verified", 12), ("xlsx", "verified", 13)]
+
+
+@pytest.mark.parametrize(("fmt", "change"), [
+    ("html", "colspan"), ("html", "rowspan"), ("html", "label"), ("html", "body"),
+    ("docx", "gridSpan"), ("docx", "vMerge"), ("docx", "second-band-repeat"),
+    ("markdown", "label"),
+])
+def test_checked_groups_reject_actual_header_or_span_changes_independently(tmp_path, fmt, change):
+    from lxml import html
+
+    profile, spec, report, paths, _ = _grouped_fixture(tmp_path)
+    plan = prepare_artifacts(profile, spec, report)
+    path = next(iter(paths[fmt].values()))
+    if fmt == "html":
+        root = html.fromstring(path.read_bytes())
+        if change == "colspan":
+            root.xpath("//thead/tr[1]/th[@scope='colgroup']")[0].set("colspan", "1")
+        elif change == "rowspan":
+            root.xpath("//thead/tr[1]/th[@scope='col']")[0].set("rowspan", "1")
+        elif change == "body":
+            root.xpath("//tbody/tr[1]/td")[0].set("rowspan", "2")
+        else:
+            root.xpath("//thead/tr[2]/th")[0].text = "误标签99000"
+        path.write_bytes(html.tostring(root, encoding="utf-8"))
+    elif fmt == "docx":
+        doc = Document(path)
+        t = doc.tables[1]
+        if change == "gridSpan":
+            t.rows[1]._tr.tc_lst[1].grid_span = 1
+        elif change == "vMerge":
+            t.rows[2]._tr.tc_lst[0].vMerge = "restart"
+        else:
+            el = t.rows[2]._tr.xpath("./w:trPr/w:tblHeader")[0]
+            el.set(qn("w:val"), "false")
+        doc.save(path)
+    else:
+        path.write_text(path.read_text().replace("证据 / 计数", "误标签99000 / 计数"), encoding="utf-8")
+    checks = {row["format"]: row for row in read_artifacts(plan, paths)}
+    assert checks[fmt]["status"] == "mismatch", checks
+    assert all(row["status"] == "verified" for key, row in checks.items() if key != fmt)
+    assert "99000" not in str(checks)
+
+
+@pytest.mark.parametrize("unsupported", ["header_hidden", "merge"])
+def test_grouped_header_does_not_extend_audit_to_hidden_or_merged_data(tmp_path, unsupported):
+    profile, spec, report, paths, block = _grouped_fixture(tmp_path)
+    block["columns"][1][unsupported] = True
+    checks = read_artifacts(prepare_artifacts(profile,spec,report),paths)
+    assert [(x["format"],x["status"]) for x in checks] == [("binding", "manual")]
+
+
+def test_frozen_header_groups_are_not_recomputed_from_mutable_configuration(tmp_path):
+    profile, spec, report, paths, block = _grouped_fixture(tmp_path)
+    plan = prepare_artifacts(profile, spec, report)
+    block["columns"][2]["header_group"] = "后来改列"
+    assert all(x["status"] == "verified" for x in read_artifacts(plan, paths))
+    checks = read_artifacts(prepare_artifacts(profile, spec, report), paths)
+    assert [(x["format"], x["status"]) for x in checks] == [
+        ("markdown", "mismatch"), ("html", "mismatch"), ("docx", "mismatch"), ("xlsx", "verified")]
