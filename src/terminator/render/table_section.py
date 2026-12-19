@@ -1374,6 +1374,9 @@ def _render_block_lines(
             parts.append("%s=%s" % (key, value))
         if isinstance(numbering, TableNumbering) and numbering.enabled and block.get("title"):
             lines.extend(render_block_title({**block, "kind": "figure"}, data))
+        elif block.get("verify_chart_data") is True and config.get("_output_target", "markdown") == "markdown":
+            # A named, visible caption anchors the published series when numbering is off.
+            lines.extend(render_block_title(block, data, numbered=False))
         if not split or (not problem and (profile_config or {}).get("_output_target", "markdown") != "markdown"):
             lines.extend(["[图表] %s" % "|".join(parts), ""])
             if split and any(None in values for values in series.values()):

@@ -8424,6 +8424,11 @@
             "type": "string",
             "title": "Table"
           },
+          "kind": {
+            "type": "string",
+            "const": "chart",
+            "title": "Kind"
+          },
           "sheet": {
             "type": "string",
             "title": "Sheet"

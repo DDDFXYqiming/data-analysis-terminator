@@ -3920,6 +3920,11 @@ export interface components {
             sectionTitle: string;
             /** Table */
             table: string;
+            /**
+             * Kind
+             * @constant
+             */
+            kind?: "chart";
             /** Sheet */
             sheet: string;
             /**
