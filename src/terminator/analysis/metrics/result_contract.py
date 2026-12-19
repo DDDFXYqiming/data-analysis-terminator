@@ -199,6 +199,21 @@ def describe(module, params=None, result=None):
                    **dict.fromkeys(("beforeAmount", "keptAmount", "excludedAmount"), amount)}
         rowsets = {"summaryRows": scalars,
                    "auditRows": {"key": label, "reason": label, "affected": count, "positions": column("string")}}
+    elif module == "lookup_reconcile" and params and "lookup_population_field" in params:
+        from .standalone.linked_population import SUMMARY_COUNTS
+
+        amount = column("integer", nullable=True)
+        fields = params.get("lookup_left_keys") or []
+        if isinstance(fields, str):
+            fields = [item for item in fields.replace("，", ",").split(",") if item.strip()]
+        numkeys = min(4, len(fields)) if isinstance(fields, list) else 0
+        rowsets["rateRows"] = {**{f"key{i+1}": label for i in range(numkeys)},
+            "group": label, "numerator": count, "denominator": amount, "per": amount,
+            "rate": column("number", nullable=True), "state": label, "stateLabel": label,
+            "auxiliaryLabel": column("string", nullable=True)}
+        scalars = {**dict.fromkeys(SUMMARY_COUNTS, count),
+                   **dict.fromkeys(("mainVersion", "auxVersion", "per"), amount)}
+        rowsets["summaryRows"] = dict(scalars)
     elif module in {"source_key_audit", "lookup_reconcile"}:
         num = column("number", nullable=True)
         rowsets["auditRows"] = {"category": label, "key": column("string", nullable=True, group=True),
