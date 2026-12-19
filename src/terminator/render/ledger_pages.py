@@ -20,6 +20,15 @@ def data_pages(count: int, capacity: int) -> int:
     return max(1, (count + capacity - 1) // capacity)
 
 
+def excel_title_prefix(text: str, capacity: int) -> str:
+    """The Excel name limit is measured in UTF-16 units, not Unicode scalars."""
+    for index, char in enumerate(text):
+        capacity -= 1 + (ord(char) > 0xFFFF)
+        if capacity < 0:
+            return text[:index]
+    return text
+
+
 @dataclass
 class PageGroup:
     first: Any
@@ -48,7 +57,7 @@ class LedgerPages:
         while True:
             suffix = f" (续{group.next_suffix})"
             group.next_suffix += 1
-            name = group.first.title[:31 - len(suffix)] + suffix
+            name = excel_title_prefix(group.first.title, 31 - len(suffix)) + suffix
             if name.casefold() not in used:
                 return name
 

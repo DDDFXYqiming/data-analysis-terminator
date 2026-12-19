@@ -7,6 +7,7 @@ from typing import Any
 
 from terminator.logger import get_logger
 from terminator.render.ledger_directory import DirectoryContext, SheetAudit, mark_columns, track_missing, write_directory
+from terminator.render.ledger_grouping import group_caption, group_field_label, group_titles, grouping_key, split_groups
 from terminator.render.ledger_pages import LedgerPages, data_pages, page_row_limit
 from terminator.render.ledger_rows import excel_value as _cell, select_ledger_rows, write_excel_row
 from terminator.render.markdown import _report_data_to_dict
@@ -36,18 +37,18 @@ def _resolve(rows: list[dict[str, Any]], columns: list[dict[str, Any]]) -> list[
     return table
 
 
-def _sheet_from_block(data: dict[str, Any], block: dict[str, Any], audit: SheetAudit | None = None
-                      ) -> tuple[list[str], list[list[Any]]]:
-    if "row_filter" in block and block.get("nested"):
-        raise ValueError("row_filter 仅支持普通工作表，不能与 nested 合用")
+def _select_sheet_rows(data: dict[str, Any], block: dict[str, Any], audit: SheetAudit | None):
     selected = select_ledger_rows(data, block)
-    rows = selected.rows
     if audit is not None:
         audit.source = selected.source
         audit.limit_note = selected.notice
         audit.available = selected.available
         for note in selected.notes:
             audit.note(note)
+    return selected
+
+
+def _project_sheet_rows(rows: list[dict], block: dict, audit: SheetAudit | None):
     columns = block.get("columns") or []
     if not columns:
         keys: list[str] = []
@@ -58,11 +59,32 @@ def _sheet_from_block(data: dict[str, Any], block: dict[str, Any], audit: SheetA
                         keys.append(key)
         columns = [{"key": key, "label": key} for key in keys]
     header = [str(column.get("label", column.get("key", ""))) for column in columns]
+    direct_or_path = "row_filter" in block or "group_by" in block
     if audit is not None:
-        mark_columns(rows, columns, audit, allow_lists="row_filter" in block)
-    if "row_filter" in block:
+        mark_columns(rows, columns, audit, allow_lists=direct_or_path)
+    if direct_or_path:
         return header, [[_cell(table_cell(row, str(col.get("key", "")))) for col in columns] for row in rows]
     return header, _resolve([row for row in rows if isinstance(row, dict)], columns)
+
+
+def _sheet_from_block(data: dict[str, Any], block: dict[str, Any], audit: SheetAudit | None = None
+                      ) -> tuple[list[str], list[list[Any]]]:
+    return _project_sheet_rows(_select_sheet_rows(data, block, audit).rows, block, audit)
+
+
+def _grouped_sheet(data, block, audit, key):
+    # Explicit grouping must never switch to a different result set.
+    selected = _select_sheet_rows(data, {**block, "strict_row_source": True}, audit)
+    groups = split_groups(selected.rows, key)
+    if audit is not None:
+        audit.available = None  # Pre-limit availability is known for the configured sheet, not each group.
+        if selected.available > len(selected.rows):
+            audit.note(f"拆分前已按导出范围选取 {len(selected.rows)}/{selected.available} 行，未写入全部可用行")
+        if not selected.found:
+            audit.limit_note = "没有可拆分的结果集"
+        if not groups:
+            audit.note("所选范围没有可拆分的数据行，未生成逻辑表")
+    return selected, groups
 
 
 def _nested_sheet(data: dict[str, Any], block: dict[str, Any], audit: SheetAudit | None = None
@@ -248,6 +270,15 @@ def _write_sheet(workbook, title: str, header: list[str], rows: list[list[Any]],
 def preview_sheet(data: dict[str, Any], block: dict[str, Any], audit: SheetAudit | None = None
                   ) -> tuple[list[str], list[list[Any]]]:
     capacity = page_row_limit(block)
+    if key := grouping_key(block):
+        selected, groups = _grouped_sheet(data, block, audit, key)
+        header, rows = _project_sheet_rows(selected.rows, block, audit)
+        if audit is not None and groups:
+            physical_count = sum(data_pages(len(group.rows), capacity) for group in groups)
+            sample = "、".join(f"{group_caption(group)} {len(group.rows)} 行" for group in groups[:6])
+            other = "、…" if len(groups) > 6 else ""
+            audit.note(f"按 {group_field_label(block, key)} 拆为 {len(groups)} 张逻辑表（含续表共 {physical_count} 张）：{sample}{other}")
+        return header, rows
     if block.get("table_display") is True:
         header, rows, _ = _independent_table(data, block, audit)
     else:
@@ -345,6 +376,29 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
             if audit is not None:
                 track_missing(data, audit)
             columns = block.get("columns")
+            if key := grouping_key(block):
+                if any(str(section["ledger_sheet"])[:31].casefold() == requested[:31].casefold() for section in sections):
+                    raise ValueError("当前工作表还用于章节台账，解除旧路由后才能按列拆分")
+                _, groups = _grouped_sheet(data, block, audit, key)
+                if not groups:
+                    continue
+                reserved = pages.reserved | {title.casefold() for title in workbook.sheetnames}
+                titles = group_titles(requested, groups, reserved)
+                pages.reserved.update(title.casefold() for title in titles)
+                capacity = page_row_limit(block)
+                label = group_field_label(block, key)
+                template = replace(audit, notes=list(audit.notes)) if audit is not None else None
+                for index, (title, group) in enumerate(zip(titles, groups, strict=True)):
+                    entry = None
+                    if audit is not None:
+                        entry = audit if index == 0 else replace(template, notes=list(template.notes))
+                        if index > 0:
+                            entries.append(entry)
+                        entry.note(f"按 {label} 拆分：{group_caption(group)}")
+                    header, rows = _project_sheet_rows(group.rows, block, entry)
+                    emit(title, header, rows, capacity, metric_id, columns, entry)
+                    written += 1
+                continue
             if block.get("table_display") is True:
                 header, rows, columns = _independent_table(data, block, audit)
             elif block.get("nested"):
@@ -360,6 +414,7 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
                  columns, audit)
             written += 1
     for block in sections:
+        grouping_key(block)  # Splitting is not supported for body-routed sheets.
         metric_id = str(block["metric"])
         requested = str(block.get("ledger_sheet"))
         audit = audit_for(requested, metric_id, block)

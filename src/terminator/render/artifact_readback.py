@@ -110,6 +110,8 @@ def _prepare(pair: Pair, profile: dict, report: dict, all_blocks: list) -> tuple
     if len(candidates) != 1 or candidates[0][2] != pair.sheet:
         raise ValueError("工作表未配置、名称不完全一致或重名，未猜测绑定")
     ledger_metric, ledger, _ = candidates[0]
+    if "group_by" in ledger:
+        raise ValueError("绑定的台账按列拆成多张逻辑表，未按单张表自动核对；可另绑定同口径总表")
     pair.sheet_page_rows = page_row_limit(ledger)
     metric = block.get("metric")
     rowset = block.get("rows")
