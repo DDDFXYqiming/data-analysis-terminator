@@ -372,6 +372,16 @@ function App() {
     : chatBusy ? "等待本轮对话结束"
     : running && fieldDraft.dirty ? "报告生成后可保存字段"
     : "";
+  const ledgerMoveBlocked = !!changedTabs.length || lockedDraft || !!saveBlocked || running;
+  const ledgerMoveSaved = async (target: string) => {
+    if (source.currentProfile.current !== target) return;
+    invalidateRealPreview();
+    source.retryContext();
+    await recovery.refreshBase();
+    if (source.currentProfile.current === target && !await source.refreshSavedStructure()) {
+      throw new Error("工作表已迁入，请重新打开台账。");
+    }
+  };
   const saveFailed = !!saveIncomplete && !!incompleteDirty;
   const saveTitle = recovery.state === "conflict" ? "版本冲突，已阻止覆盖"
     : recovery.state === "failed" ? "草稿读写异常"
@@ -1986,7 +1996,8 @@ function App() {
             <Ledgers initialDraft={seed.ledgers} manual={manual} key={profile + ":" + epoch} profile={profile} metrics={profileMetrics} definitions={metricDefs}
               proposal={ledgerProposal} onProposalDone={() => { liveLedgerProposal.current = null; setLedgerProposal(null); }}
               onDraftState={setLedgerDraft} saveRef={ledgerSave} snapshotRef={ledgerSnapshot}
-              dataVersion={source.ledgerDataVersion} refreshingData={refreshing} />
+              dataVersion={source.ledgerDataVersion} refreshingData={refreshing}
+              transfers={editorTab === "ledgers" ? { blocked: ledgerMoveBlocked, onSaved: ledgerMoveSaved } : undefined} />
           </div>}
           {editorTab !== "body" ? null : source.loadError ? (
             <div className="empty-canvas load-error" role="alert">

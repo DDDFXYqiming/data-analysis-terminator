@@ -1317,6 +1317,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/profiles/{name}/ledgers/transfers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Ledger Transfers */
+        get: operations["ledger_transfers_api_profiles__name__ledgers_transfers_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/profiles/{name}/ledgers/dry-run": {
         parameters: {
             query?: never;
@@ -4811,6 +4828,46 @@ export interface components {
             /** Ledgers */
             ledgers: components["schemas"]["Ledger"][];
         };
+        /** LedgerTransferOption */
+        LedgerTransferOption: {
+            /** Section */
+            section: string;
+            /** Sectiontitle */
+            sectionTitle: string;
+            /** Index */
+            index: number;
+            /** Sheet */
+            sheet: string;
+            /** Title */
+            title: string;
+            /** Reason */
+            reason?: string | null;
+        };
+        /** LedgerTransferOptions */
+        LedgerTransferOptions: {
+            /** Revision */
+            revision: string;
+            /** Candidates */
+            candidates: components["schemas"]["LedgerTransferOption"][];
+        };
+        /** MoveLedgerTable */
+        MoveLedgerTable: {
+            /** Requestid */
+            requestId: string;
+            /** Profile */
+            profile: string;
+            /** Revision */
+            revision: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "move-ledger-table";
+            /** Section */
+            section: string;
+            /** Index */
+            index: number;
+        };
         /** LedgersSaved */
         LedgersSaved: {
             /** Ok */
@@ -5321,7 +5378,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "generate" | "import" | "body" | "ledgers" | "rename-profile" | "edit-field";
+            kind: "generate" | "import" | "body" | "ledgers" | "move-ledger-table" | "rename-profile" | "edit-field";
             /**
              * Status
              * @enum {string}
@@ -5565,7 +5622,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "generate" | "import" | "body" | "ledgers" | "rename-profile" | "edit-field";
+            kind: "generate" | "import" | "body" | "ledgers" | "move-ledger-table" | "rename-profile" | "edit-field";
             /**
              * Status
              * @enum {string}
@@ -9454,6 +9511,37 @@ export interface operations {
             };
         };
     };
+    ledger_transfers_api_profiles__name__ledgers_transfers_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LedgerTransferOptions"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     dry_run_ledgers_api_profiles__name__ledgers_dry_run_post: {
         parameters: {
             query?: never;
@@ -10465,7 +10553,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Generate"] | components["schemas"]["ImportRows"] | components["schemas"]["SaveBody"] | components["schemas"]["SaveLedgers"] | components["schemas"]["RenameProfile"] | components["schemas"]["EditProfileField"];
+                "application/json": components["schemas"]["Generate"] | components["schemas"]["ImportRows"] | components["schemas"]["SaveBody"] | components["schemas"]["SaveLedgers"] | components["schemas"]["MoveLedgerTable"] | components["schemas"]["RenameProfile"] | components["schemas"]["EditProfileField"];
             };
         };
         responses: {

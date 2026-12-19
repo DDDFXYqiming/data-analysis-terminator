@@ -3,8 +3,10 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import stat
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from typing import Callable
 
 from terminator.data.source import local
 from terminator.logger import get_logger
@@ -19,7 +21,7 @@ def storage(profile: Path) -> Path:
     return profile.resolve().parent.parent / "data" / "computed" / digest(str(profile.resolve()))
 
 
-def atomic_write(path: Path, *chunks) -> None:
+def atomic_write(path: Path, *chunks, before_replace: Callable[[], None] | None = None) -> None:
     if path.resolve() != path:
         raise OSError("缓存路径不允许重定向")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -29,6 +31,10 @@ def atomic_write(path: Path, *chunks) -> None:
         with output:
             for chunk in chunks:
                 output.write(chunk)
+        if before_replace is not None:
+            if path.is_file():
+                tmp.chmod(stat.S_IMODE(path.stat().st_mode))
+            before_replace()
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)

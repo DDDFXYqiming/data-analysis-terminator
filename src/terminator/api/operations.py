@@ -79,6 +79,12 @@ class SaveLedgers(RequestBase):
     ledgers: dict[str, dict[str, Any]]
 
 
+class MoveLedgerTable(RequestBase):
+    kind: Literal["move-ledger-table"]
+    section: str = Field(min_length=1, max_length=140)
+    index: int = Field(ge=0)
+
+
 class RenameProfile(RequestBase):
     kind: Literal["rename-profile"]
     title: str = Field(min_length=1, max_length=50)
@@ -91,7 +97,7 @@ class EditProfileField(RequestBase):
     value: str = Field(max_length=128)
 
 
-Spec = Annotated[Generate | ImportRows | SaveBody | SaveLedgers | RenameProfile | EditProfileField,
+Spec = Annotated[Generate | ImportRows | SaveBody | SaveLedgers | MoveLedgerTable | RenameProfile | EditProfileField,
                  Field(discriminator="kind")]
 adapter = TypeAdapter(Spec)
 
@@ -115,7 +121,7 @@ class Receipt(BaseModel):
     id: str
     requestId: str
     profile: str
-    kind: Literal["generate", "import", "body", "ledgers", "rename-profile", "edit-field"]
+    kind: Literal["generate", "import", "body", "ledgers", "move-ledger-table", "rename-profile", "edit-field"]
     status: Literal["review", "running", "done", "failed", "rejected", "expired", "changed", "unknown"]
     expiresAt: float
     revision: str
@@ -212,6 +218,16 @@ def impact_of(spec: Spec, target: Path) -> list[str]:
             if spec.mergeFields is not None:
                 lines[-1] = ("只新增　已有记录不变。" if not spec.mergeFields else
                              "仅更新　" + "、".join(spec.mergeFields) + "。空值会清空原值。")
+    if isinstance(spec, MoveLedgerTable):
+        from terminator.api.ledger_transfer import plan_ledger_transfer
+
+        try:
+            _, change = plan_ledger_transfer(cfg, spec.section, spec.index)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        lines.extend([f"工作表　{change['sheet']}", f"原小节　{change['sectionTitle']}",
+                      "此表继续只出现在 Excel；以后在台账维护，不再依赖原小节。",
+                      "保留指标、取数、字段顺序、排序、导出范围和续表设置；不修改历史成品。"])
     if isinstance(spec, SaveLedgers):
         old = set(render.get("ledgers") or {})
         lines.append(f"台账　由 {len(old)} 份更新为 {len(spec.ledgers)} 份")

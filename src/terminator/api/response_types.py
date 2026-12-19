@@ -227,6 +227,20 @@ class LedgersResult(TypedDict):
     ledgers: list[Ledger]
 
 
+class LedgerTransferOption(BaseModel):
+    section: str
+    sectionTitle: str
+    index: int
+    sheet: str
+    title: str
+    reason: str | None = None
+
+
+class LedgerTransferOptions(BaseModel):
+    revision: str
+    candidates: list[LedgerTransferOption]
+
+
 class LedgersSaved(WriteResult):
     count: int
 

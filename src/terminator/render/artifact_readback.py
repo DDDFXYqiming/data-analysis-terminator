@@ -113,7 +113,7 @@ def _prepare(pair: Pair, profile: dict, report: dict, all_blocks: list) -> tuple
     rowset = block.get("rows")
     if not metric or metric != ledger_metric or not isinstance(rowset, str) or not _KEY.fullmatch(rowset) or rowset != ledger.get("rows", "items"):
         raise ValueError("必须选择同一指标和明确的原始结果集")
-    if any(block.get(key) or ledger.get(key) for key in _UNSUPPORTED) or ledger.get("table_order"):
+    if any(block.get(key) or ledger.get(key) for key in _UNSUPPORTED) or (ledger.get("table_order") and ledger.get("table_display") is not True):
         raise ValueError("透视、合并或样本视图等非普通结果需要人工核对")
     body_cols, sheet_cols = block.get("columns") or [], ledger.get("columns") or []
     if not body_cols or not sheet_cols or max(len(body_cols), len(sheet_cols)) > _MAX_COLS:
@@ -159,10 +159,17 @@ def _prepare(pair: Pair, profile: dict, report: dict, all_blocks: list) -> tuple
     except (TypeError, ValueError):
         raise ValueError("正文展示行数配置无效") from None
     body_rows = body_source[:body_size] if body_size > 0 else []
-    sheet_selection = select_ledger_rows(data, ledger)
-    if not sheet_selection.found or sheet_selection.source != rowset:
-        raise ValueError("台账实际选择的不是已绑定的原始结果集")
-    sheet_rows = sheet_selection.rows
+    if ledger.get("table_display") is True:
+        from terminator.render.xlsx_ledger import ledger_table_projection
+
+        source, columns, sheet_rows, _, _ = ledger_table_projection(data, ledger)
+        if source != rowset or columns != sheet_cols:
+            raise ValueError("台账实际选择的不是已绑定的结果集或字段")
+    else:
+        sheet_selection = select_ledger_rows(data, ledger)
+        if not sheet_selection.found or sheet_selection.source != rowset:
+            raise ValueError("台账实际选择的不是已绑定的原始结果集")
+        sheet_rows = sheet_selection.rows
     if not body_rows or not sheet_rows or max(len(body_rows), len(sheet_rows)) > _MAX_ROWS:
         raise ValueError("筛选后的范围为空、无效，或超过自动核对上限")
     # Both projections preserve row-object identity from the same frozen result list.

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from terminator.api.yaml_io import (
     dump_yaml,
@@ -49,7 +49,8 @@ def profile_to_json(cfg: dict[str, Any], profile_dir: Path) -> dict[str, Any]:
     return out
 
 
-def write_profile(profile_dir: Path, body: dict[str, Any]) -> list[str]:
+def write_profile(profile_dir: Path, body: dict[str, Any], *,
+                  before_replace: Callable[[], None] | None = None) -> list[str]:
     """把前端提交的 JSON 写回 YAML，返回写了哪些部分。
 
     支持两种入参：
@@ -62,6 +63,8 @@ def write_profile(profile_dir: Path, body: dict[str, Any]) -> list[str]:
     if not isinstance(parts, dict):
         raise ValueError("缺少 parts")
 
+    if before_replace is not None and set(parts) != {"render"}:
+        raise ValueError("原子保存仅支持一次替换排版文件")
     if isinstance(parts.get("render"), dict):
         from terminator.render.number_display import validate_display_config
 
@@ -92,6 +95,11 @@ def write_profile(profile_dir: Path, body: dict[str, Any]) -> list[str]:
                 text = dump_yaml(value)
                 if load_yaml_text(text) != value:
                     raise ValueError(f"part {part} 往返校验失败（YAML 序列化丢信息）")
-        target.write_text(text, encoding="utf-8")
+        if before_replace is not None:
+            from terminator.data.revisions import atomic_write
+
+            atomic_write(target, text.encode("utf-8"), before_replace=before_replace)
+        else:
+            target.write_text(text, encoding="utf-8")
         written.append(target.name)
     return written

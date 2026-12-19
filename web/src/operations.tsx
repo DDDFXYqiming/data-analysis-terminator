@@ -3,13 +3,13 @@ import { Button, Modal } from "antd";
 import type { components } from "./api-types.gen";
 
 type Schema = components["schemas"];
-type Spec = Schema["Generate"] | Schema["ImportRows"] | Schema["SaveBody"] | Schema["SaveLedgers"] | Schema["RenameProfile"] | Schema["EditProfileField"];
+type Spec = Schema["Generate"] | Schema["ImportRows"] | Schema["SaveBody"] | Schema["SaveLedgers"] | Schema["MoveLedgerTable"] | Schema["RenameProfile"] | Schema["EditProfileField"];
 type Input<T> = T extends Spec ? Omit<T, "requestId"> : never;
 type Receipt = Schema["Receipt"];
 export type Approval = { ticket: Schema["Review"]; request: string };
 const base = "/api/operations";
 const label = { generate: "生成报告", import: "导入数据", body: "保存正文", ledgers: "保存台账",
-  "rename-profile": "修改档案显示名", "edit-field": "修改字段" };
+  "move-ledger-table": "迁入台账", "rename-profile": "修改档案显示名", "edit-field": "修改字段" };
 const key = (profile: string) => "dat.operation.v1/" + encodeURIComponent(profile);
 const changed = "dat.operation.changed";
 
