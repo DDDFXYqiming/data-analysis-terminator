@@ -504,11 +504,13 @@ def _table(data: dict[str, Any], block: dict[str, Any], *, target: str = "markdo
             has_locks = True
         else:
             lock_widths.append(None)
-    lines: list[str] = []
-    lines.extend(render_block_title(block, data))
+    title = render_block_title(block, data)
     if not rows or not columns:
-        lines.extend([str(block.get("empty_text", "暂无数据。")), ""])
-        return lines
+        return title + [str(block.get("empty_text", "暂无数据。")), ""]
+    # For Word the table title is a structural caption, not an unrelated
+    # paragraph; HTML and Markdown still consume the original title lines.
+    caption = title[0][2:-2] if target == "docx" and title else ""
+    lines = [] if caption else title
     style_links = [rule if rule and rule.get("kind") == "link" else None for rule in display_rules]
     style_alerts = [rule if rule and ("alert_below" in rule or "alert_above" in rule) else None for rule in display_rules]
     table_links = [[display_link(table_cell(row, c["key"]), rule) for c, rule in zip(columns, style_links)]
@@ -517,8 +519,13 @@ def _table(data: dict[str, Any], block: dict[str, Any], *, target: str = "markdo
                     for row in rows] if any(style_alerts) else []
     show_visual = html_bars and (has_bars or has_marks or has_trends)
     emit_styles = show_visual or (target in ("html", "docx") and (has_merges or has_locks or any(groups) or table_links or table_alerts))
-    if emit_styles or (target == "docx" and keep_next):
+    if emit_styles or caption or (target == "docx" and (keep_next or isinstance(block.get("repeat_headers"), bool))):
         styles: dict[str, Any] = {}
+        if caption:
+            styles["caption"] = caption
+            numbering = block.get("_numbering")
+            if len(caption) <= 24 and isinstance(numbering, TableNumbering) and numbering.enabled:
+                styles["caption_center"] = True
         if table_links:
             styles["display_links"] = table_links
         if table_alerts:
@@ -540,8 +547,8 @@ def _table(data: dict[str, Any], block: dict[str, Any], *, target: str = "markdo
             styles["keep_next"] = keep_next
         if any(groups):
             styles["groups"] = groups
-            if isinstance(block.get("repeat_headers"), bool):
-                styles["repeat_headers"] = block["repeat_headers"]
+        if isinstance(block.get("repeat_headers"), bool) and (any(groups) or target == "docx"):
+            styles["repeat_headers"] = block["repeat_headers"]
         if has_merges:
             styles["merges"] = merges_payload
         if has_locks:

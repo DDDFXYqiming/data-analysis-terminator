@@ -45,6 +45,7 @@ class Table(Block):
     widths: tuple[float, ...] = ()
     caption: str = ""
     note: str = ""
+    caption_center: bool = False
     merges: tuple[tuple[tuple[int, int], ...], ...] = ()
     lock_widths: tuple[float | None, ...] = ()
     groups: tuple[str, ...] = ()
@@ -294,6 +295,8 @@ def markdown_to_blocks(text: str) -> list[Block]:
                     widths = pending_styles.get("widths")
                     table = replace(
                         table,
+                        caption=_strip_tags(pending_styles["caption"]) if isinstance(pending_styles.get("caption"), str) else "",
+                        caption_center=pending_styles.get("caption_center") is True,
                         merges=parse_merges(merges, len(table.rows), len(table.headers)),
                         keep_next=tuple(i for i in keep if type(i) is int and 0 <= i < len(table.rows)-1)
                         if isinstance(keep, list) else (),
