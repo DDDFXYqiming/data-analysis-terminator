@@ -55,6 +55,7 @@ chapters:
     - coverage_union
     - notice_scenario
     - self_service_scenario
+    - governance_plan
 outputs:
   markdown:
   - {key: markdown, filename: monthly_analysis_sample.md}

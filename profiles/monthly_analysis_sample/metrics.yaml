@@ -420,3 +420,26 @@ metrics:
   window_reported_value: 已报
   window_unopened_value: 未开办
   window_small_base: 5
+- id: governance_plan
+  module: action_plan
+  governance_record_field: record_id
+  governance_repeat_fields: [region, grid, content]
+  governance_window_field: period
+  governance_filters:
+  - {field: row_kind, op: eq, value: event}
+  governance_actions:
+  - key: notice
+    field: notice
+    label: 通知核实
+    priority: 1
+    fraction: 0.5
+    hypothesis: 可能是反馈环节未归并，请先核实
+    verification: 先确认同地区同网格确有重复触达
+    next_metric: 逐月重复余量与后续实际回执
+  - key: help
+    field: self_service
+    label: 自助引导
+    priority: 2
+    fraction: 0.25
+    verification: 先确认能由自助流程有效承接
+    next_metric: 自助办理后实际回执

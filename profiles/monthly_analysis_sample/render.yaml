@@ -284,3 +284,33 @@ content_templates:
           label: 计算值
         - key: state
           label: 状态
+      - type: text
+        text: 下面是可复用的动作核算，同一事实行命中多动作只计一次联合覆盖。动作情景分别试算，不把重叠试算累加；本配置未绑定动作归属回执，故不报实际量。
+      - type: table
+        metric: governance_plan
+        title: 动作联合与交叠覆盖（按唯一事实行）
+        rows: summaryRows
+        columns:
+        - {key: total, label: 事实行总量}
+        - {key: union_covered, label: 联合覆盖}
+        - {key: overlap_rows, label: 重叠行}
+        - {key: receipt_state, label: 回执核对}
+        - {key: actual_reduction, label: 已核实实际量}
+      - type: table
+        metric: governance_plan
+        title: 动作范围、每组留一及情景
+        rows: rows
+        columns:
+        - {key: label, label: 动作}
+        - {key: covered, label: 涉及量}
+        - {key: exclusive, label: 仅本动作}
+        - {key: shared, label: 与其他动作重叠}
+        - {key: whole_extra, label: 全期余量}
+        - {key: window_extra, label: 逐期余量}
+        - {key: window_difference, label: 口径差额}
+        - {key: scenario_pct, label: 假设比例（%）}
+        - {key: scenario_reduction, label: 假设减少}
+        - {key: actual_reduction, label: 已核实实际量}
+        - {key: hypothesis, label: 待核实假设}
+        - {key: verification, label: 核实条件}
+        - {key: next_metric, label: 下期核对}
