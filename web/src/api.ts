@@ -676,6 +676,7 @@ export function checkProfileMetrics(profile: string): Promise<MetricCheck> {
 }
 
 export interface JobSummary {
+  findingGaps?: number;
   id: string;
   profile: string | null;
   status: string;

@@ -14,6 +14,7 @@ import { blockNames, descriptions } from "./components/blockChoices";
 import { storeDesign } from "./planDraft";
 import ReportSheet from "./components/ReportSheet";
 import RunProgress from "./components/RunProgress";
+import ReportFindingsNotice from "./components/ReportFindingsNotice";
 import { useReportRun } from "./useReportRun";
 import { classifyRunError } from "./runError";
 import { blockId } from "./selection";
@@ -1728,7 +1729,8 @@ function App() {
             <Button size="small" type="link" onClick={reopenRun}>查看原因</Button>
             <Button size="small" onClick={resetRunState}>知道了</Button>
           </> : recovered ? <>
-            <span>{recovered.status === "error" ? "上次生成失败" : `上次生成了 ${recovered.outputs} 个文件`}</span>
+            <span>{recovered.status === "error" ? "上次生成失败" :
+              `上次生成了 ${recovered.outputs} 个文件${recovered.findingGaps ? `，${recovered.findingGaps} 处核心发现未生成` : ""}`}</span>
             <Button size="small" type="link" onClick={() => { showArtifact(recovered.id); dismissRecovered(); }}>查看结果</Button>
             <Button size="small" onClick={dismissRecovered}>知道了</Button>
           </> : <>
@@ -2463,7 +2465,7 @@ function App() {
           runError ? "报告任务状态异常" : runJob?.status === "error"
             ? "报告生成失败"
             : runJob?.status === "done"
-              ? "报告生成完成"
+              ? runJob.findingReview?.missing.length ? "文件已生成，核心发现待补齐" : "报告生成完成"
               : "报告生成中"
         }
         open={runOpen}
@@ -2494,6 +2496,9 @@ function App() {
         ) : (
           <>
             <RunProgress key={runJob.id} job={runJob} history={historyTiming} />
+            {runJob.status === "done" && <ReportFindingsNotice review={runJob.findingReview}
+              onModelSettings={() => { closeRun(); setModelSettings(true); setSettingsOpen(true); }}
+              onRerun={() => { closeRun(); handleRun(); }} />}
             {runJob.error && (
               (() => {
                 const info = classifyRunError(runJob.error);
@@ -2590,6 +2595,8 @@ function App() {
           profile={profile} jobId={artifactJobId} filename={artifactFile}
           selection={archiveToOpen?.profile === profile ? archiveToOpen : undefined}
           onClose={finishArchivePreview} hasUnsavedDraft={changedTabs.length>0} onLocateDelivery={locateDelivery}
+          onModelSettings={() => { finishArchivePreview(); setModelSettings(true); setSettingsOpen(true); }}
+          onRerun={() => { finishArchivePreview(); handleRun(); }}
           onHistory={() => { finishArchivePreview(); setHistoryOpen(true); }} />
       </Modal>}
 

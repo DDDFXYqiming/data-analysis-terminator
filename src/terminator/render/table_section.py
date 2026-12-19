@@ -816,7 +816,8 @@ def _render_text(template: str, data: dict[str, Any], *, display=None, metric: s
     return _TEMPLATE_RE.sub(repl, str(template))
 
 
-def _findings(report_data: dict[str, Any], block: dict[str, Any], *, display=None) -> list[str]:
+def _findings(report_data: dict[str, Any], block: dict[str, Any], *, display=None, section=None) -> list[str]:
+    from terminator.report_findings import note
     lines: list[str] = []
     default_metric = str(block.get("metric", ""))
     rendered = []
@@ -831,6 +832,9 @@ def _findings(report_data: dict[str, Any], block: dict[str, Any], *, display=Non
             text = str(data.get("text") or "").strip()
         if text:
             rendered.append(text)
+            # Fixed prose can share the metric but does not depend on its finding.
+            if data.get("text") and str(data["text"]) in text:
+                note(section, metric_id, data)
     if not rendered:
         return []
     lines.extend(["**%s**" % block.get("title", "核心发现"), ""])
@@ -1004,6 +1008,7 @@ def _render_block_lines(
     profile_config: dict | None,
     numbering: Any,
     lines: list[str],
+    section: Any = None,
 ) -> None:
     block = {"count_label": (profile_config or {}).get("count_label", "数量"), **block}
     kind = str(block.get("type", "table"))
@@ -1034,6 +1039,9 @@ def _render_block_lines(
     if block.get("lead") and kind != "enum":
         lines.extend([_scope_text(str(block["lead"]), report_data, data, profile_config), ""])
     if kind == "summary":
+        from terminator.report_findings import note
+
+        note(section, str(block.get("metric") or ""), data)
         text = str(data.get("text") or "").strip()
         lines.extend([text or str(block.get("empty_text", "")), ""])
         if block.get("tail"):
@@ -1074,7 +1082,7 @@ def _render_block_lines(
     elif kind == "catalog":
         lines.extend(_catalog(block, report_data, data))
     elif kind == "findings":
-        lines.extend(_findings(report_data, block, display=(profile_config or {}).get("_number_display")))
+        lines.extend(_findings(report_data, block, display=(profile_config or {}).get("_number_display"), section=section))
     elif kind == "kpi":
         from urllib.parse import quote
         from terminator.render.kpi_card import describe, evaluate, format_value
@@ -1317,16 +1325,16 @@ def render_table_section(report_data: dict, narratives: dict, section: Any, prof
                 lines.append("[并排开始] %s" % "|".join("%g" % value for value in ratios))
                 for child in children:
                     lines.append("[并排列]")
-                    _render_block_lines(child, report_data, narratives, profile_config, numbering, lines)
+                    _render_block_lines(child, report_data, narratives, profile_config, numbering, lines, section)
                 lines.extend(["[并排结束]", ""])
             else:
                 for child in children:
-                    _render_block_lines(child, report_data, narratives, profile_config, numbering, lines)
+                    _render_block_lines(child, report_data, narratives, profile_config, numbering, lines, section)
             continue
-        _render_block_lines(block, report_data, narratives, profile_config, numbering, lines)
+        _render_block_lines(block, report_data, narratives, profile_config, numbering, lines, section)
     findings_config = config.get("findings")
     if findings_config:
-        lines.extend(_findings(report_data, findings_config))
+        lines.extend(_findings(report_data, findings_config, section=section))
     if config.get("scope"):
         lines.extend(['<small style="color:#888;font-size:0.85em;">数据范围：%s</small>' % _scope_text(str(config["scope"]), report_data, config=profile_config), ""])
     return "\n".join(lines).rstrip() + "\n"

@@ -61,6 +61,7 @@ from terminator.api.group_field import GroupConflict, change_group_field, group_
 from terminator.api.import_archive import UPLOAD_MIB, Archive, read_archive
 from terminator.analysis.result_store import ResultKey, ResultStore
 from terminator.data.import_history import ImportHistory
+from terminator.report_findings import FindingReview, recorded_review
 from terminator.data.revisions import revision as source_revision
 from terminator.api.workbook_preview import WorkbookPreview, preview_workbook
 from terminator.config import settings as runtime_settings
@@ -960,6 +961,7 @@ class ReportLatestResponse(BaseModel):
     stale: bool
     staleReason: str | None
     outputs: list[ReportArtifactModel]
+    findingReview: FindingReview | None = None
 
 
 class HistoryEntryModel(BaseModel):
@@ -976,6 +978,7 @@ class HistoryEntryModel(BaseModel):
     report_month: str | None = None
     next_month: str | None = None
     continuation_file: str | None = None
+    findingGaps: int | None = None
 
 
 class ReportHistoryResponse(BaseModel):
@@ -1005,6 +1008,7 @@ class HistoryFilesResponse(BaseModel):
     files: list[HistoryFileModel]
     businessRuleUsage: list[HistoryRuleUse] | None = None
     esOrderEvidence: bool = False
+    findingReview: FindingReview | None = None
 
 
 class HistoryImportCandidateModel(BaseModel):
@@ -2766,7 +2770,8 @@ def create_app() -> FastAPI:
                     with _jobs_lock:
                         job = _jobs[job_id]
                         finished = job["status"] == "done"
-                        result = {"jobId": job_id, "outputs": len(job["outputs"]), "mock": job.get("mock", False)}
+                        result = {"jobId": job_id, "outputs": len(job["outputs"]), "mock": job.get("mock", False),
+                                  "findingGaps": len(job.get("findingReview", {}).get("missing", []))}
                     receipts.change(operation, "done" if finished else "failed", result, "running")
 
         try:
@@ -2798,6 +2803,7 @@ def create_app() -> FastAPI:
             "finishedAt": job.get("finishedAt"),
             "stale": stale,
             "staleReason": stale_reason,
+            "findingReview": job.get("findingReview"),
             "outputs": [
                 {"name": item["name"], "size": item["size"]}
                 for item in job.get("outputs") or []
@@ -3070,6 +3076,7 @@ def create_app() -> FastAPI:
                     "createdAt": job.get("createdAt"),
                     "finishedAt": job.get("finishedAt"),
                     "outputs": len(job.get("outputs") or []),
+                    "findingGaps": len(job.get("findingReview", {}).get("missing", [])),
                     "error": job.get("error"),
                 }
                 for job in _jobs.values()
@@ -3130,6 +3137,7 @@ def create_app() -> FastAPI:
         manifest = read_manifest(target_dir) or {}
         return {"name": target_dir.name, "files": list_files(target_dir),
                 "businessRuleUsage": recorded_usage_for(target_dir),
+                "findingReview": recorded_review(manifest) if not (target_dir / "manifest.json").is_symlink() else None,
                 "esOrderEvidence": bool(manifest.get("profile") and manifest.get("engine") == "elasticsearch"
                                         and manifest.get("mock") is False)}
 
@@ -3532,6 +3540,7 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
         except FileExistsError:
             raise ValueError("该任务的成品目录已存在，未覆盖原成品") from None
         business_rule_usage = []
+        finding_review = None
         order_capture = None
         if use_mock:
             log("使用方案内置的虚构示例数据" if story else "ES 不可达 → 走 mock 数据（产物结构与真实跑一致，内容为虚构）")
@@ -3555,6 +3564,7 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
             produced = agent.generate_report(out, start, end, profile_path, on_progress=progress,
                                              checkpoint_for_render=True)
             business_rule_usage = agent.last_rule_usage
+            finding_review = agent.last_finding_review
         progress("manifest")
         outputs = []
         seen: set[str] = set()
@@ -3603,6 +3613,7 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
                        **({"timing": timing} if timing else {}),
                        **({"report_month": report_month} if report_month else {}),
                        **({"dataset": pinned.info()} if pinned else {}),
+                       **({"finding_review": finding_review} if finding_review else {}),
                        **({"business_rule_usage": business_rule_usage} if not use_mock else {})},
             )
         except Exception as exc:
@@ -3617,6 +3628,8 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
         with _jobs_lock:
             job["outputs"] = outputs
             job["mock"] = use_mock
+            if finding_review:
+                job["findingReview"] = finding_review
             if timing:
                 job["timing"] = timing
             job.update(progress=100, stage="done", stageLabel=stage_label("done"), message="", updatedAt=time.time())

@@ -52,7 +52,10 @@ function describe(r: Receipt) {
   switch (r.status) {
     case "done":
       if (r.kind === "import") return `导入成功 ${r.result?.success} 条，失败 ${r.result?.failed} 条`;
-      if (r.kind === "generate") return `生成完成，共 ${r.result?.outputs} 个文件${r.result?.mock ? "（模拟数据）" : ""}`;
+      if (r.kind === "generate") {
+        const gaps = r.result?.findingGaps;
+        return `生成 ${r.result?.outputs} 个文件${r.result?.mock ? "（模拟数据）" : ""}${typeof gaps === "number" && gaps > 0 ? `，${gaps} 处核心发现未生成` : ""}`;
+      }
       return label[r.kind] + "已完成，请重新读取后再编辑";
     case "running": return progress ? progress + "。还在执行，请勿重复提交。" : label[r.kind] + "进行中，请勿重复提交";
     case "review": return "尚未收到执行结果，正在核对原请求";

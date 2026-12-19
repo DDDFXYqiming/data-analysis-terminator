@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef } from "react";
 import { message } from "antd";
-import { fetchJob, fetchRecentJobs, readWhenBackendReady, type ReportJob } from "./api";
+import { fetchJob, fetchRecentJobs, readWhenBackendReady, type JobSummary, type ReportJob } from "./api";
 import { classifyRunError } from "./runError";
 
 interface RunState {
@@ -10,7 +10,7 @@ interface RunState {
   open: boolean;
   confirm: boolean;
   artifact: { jobId: string | null; filename?: string } | null;
-  recovered: { id: string; status: string; outputs: number } | null;
+  recovered: Pick<JobSummary, "id" | "status" | "outputs" | "findingGaps"> | null;
   lostJobId: string | null;
 }
 
@@ -51,7 +51,7 @@ type Action =
   | { type: "confirm" | "unconfirm" | "reopen" }
   | { type: "preview"; jobId: string | null; filename?: string }
   | { type: "job"; job: ReportJob }
-  | { type: "recovered"; job: { id: string; status: string; outputs: number } }
+  | { type: "recovered"; job: Pick<JobSummary, "id" | "status" | "outputs" | "findingGaps"> }
   | { type: "dismissRecovered" }
   | { type: "lost"; jobId: string }
   | { type: "interrupt"; error: string };

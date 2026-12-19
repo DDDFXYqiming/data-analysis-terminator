@@ -30,3 +30,11 @@ test("a closed or failed job never shows stale active hints", () => {
   assert.deepEqual(runProgressText({ ...job, status:"done", outputs:[{name:"report.html"}] }, 1200), { heading:"报告已生成", info:"", hint:"" });
   assert.equal(runProgressText({ ...job, status:"done" }, 1200).heading, "报告任务已结束");
 });
+
+test("produced files do not imply complete model findings", () => {
+  const done = { ...job, status: "done", outputs: [{name: "report.html"}] };
+  assert.equal(runProgressText({ ...done, findingReview: { expected: 2, missing: [] } }, 1200).heading, "报告已生成");
+  assert.equal(runProgressText({
+    ...done, findingReview: { expected: 2, missing: [{ reason: "model_unavailable" }] },
+  }, 1200).heading, "报告文件已生成，核心发现待补齐");
+});
