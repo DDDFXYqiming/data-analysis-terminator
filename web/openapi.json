@@ -7746,6 +7746,44 @@
           }
         }
       }
+    },
+    "/api/history-list/preview": {
+      "post": {
+        "summary": "Preview History List",
+        "operationId": "preview_history_list_api_history_list_preview_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_preview_history_list_api_history_list_preview_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistoryListPreview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -18813,6 +18851,72 @@
           "objects"
         ],
         "title": "WordSectionSide"
+      },
+      "HistoryListPreview": {
+        "properties": {
+          "sheets": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sheets"
+          },
+          "sheet": {
+            "type": "string",
+            "title": "Sheet"
+          },
+          "headers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Headers"
+          },
+          "rows": {
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "title": "Rows"
+          },
+          "issue": {
+            "type": "string",
+            "title": "Issue",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "sheets",
+          "sheet",
+          "headers",
+          "rows"
+        ],
+        "title": "HistoryListPreview"
+      },
+      "Body_preview_history_list_api_history_list_preview_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          },
+          "sheet": {
+            "type": "string",
+            "maxLength": 31,
+            "title": "Sheet",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_preview_history_list_api_history_list_preview_post"
       }
     }
   }

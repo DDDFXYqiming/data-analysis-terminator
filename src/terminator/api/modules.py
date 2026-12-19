@@ -253,7 +253,7 @@ _OUTPUT_FIELDS: dict[str, list[str]] = {
     "history_compare": ["rows", "top_rows", "all_rows", "absent_items", "active_items",
                             "resolved_active", "top_provinces", "total_items", "unresolved_active",
                             "phrase_rows", "total_matches", "text_active_items", "theme_active_items",
-                            "object_active_items", "matched_volume", "available", "source_path", "data_gap"],
+                            "object_active_items", "matched_volume", "available", "source_state", "source_path", "data_gap"],
     "issue_summary": ["issues", "governance", "sample_size", "covered_count", "over24_count"],
     "low_volume_catalog": ["rows", "top_provinces", "months", "catalog_count", "low_count",
                                "province_count", "threshold"],
@@ -566,7 +566,8 @@ def run_metric_preview(
         return preview_summary_inputs(target, plan.metrics[1:], es, ctx, on_progress, plan.llm_ids - {mid})
     module = metric_module(target["module"])
     if (not local(plan.data) and not target.get("inputs") and not hasattr(module, "build_analysis")
-            and not getattr(module, "CONSTANT_EXPRESSION", False)):
+            and not getattr(module, "CONSTANT_EXPRESSION", False)
+            and not getattr(module, "PREVIEW_WITHOUT_QUERY", False)):
         definition = MetricDefinition(
             id=mid, module=target["module"], inputs={},
             params={k: v for k, v in target.items() if k not in ("id", "module", "inputs")},
