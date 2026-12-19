@@ -30,7 +30,7 @@ import { TableHeaders } from "./TableHeaders";
 import { tableView } from "../tableViews";
 import { tableData } from "../tableData";
 import { mergeSpans } from "../tableMerge";
-import { tableNotes } from "../tableNotes";
+import { tableNoteIsRepeated, tableNotes } from "../tableNotes";
 import { barCell, barRange } from "../tableDataBars";
 import { NumberDisplayContext } from "../numberDisplayContext";
 import { displayAlert, displayLabel, displayLink, displayRule, templateWan, type ColumnDisplay } from "../numberDisplay";
@@ -433,7 +433,8 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
     const rule = displayRules[index];
     return rule ? displayLabel(value, rule, legacy) : fmt(value, legacy);
   };
-  const notes = tableNotes(block, columns, columnNotes);
+  // The body supplement is rendered and checked by AuthoredNote; keep the old editable ledger-only preview.
+  const notes = tableNotes(block, columns, columnNotes, Boolean(cfg.ledger_only) || typeof cfg.note !== "string");
   const provinceValues = cfg.province_column ? provinceCells(block, rows) : undefined;
   const cellValue = (row: typeof rows[number], key: string) =>
     key === PROVINCE_COLUMN ? provinceValues?.get(row) : chartCell(row, key) ?? (key.startsWith("by_value_") ? pickPair(row, key) : undefined);
@@ -1490,6 +1491,8 @@ function AuthoredNote({ block, slot }: { block: Block; slot: "lead" | "note" | "
   const source = block.config[slot];
   if (typeof source !== "string" || !source) return null;
   const prose = prosePreview(block, slot, source);
+  if (block.type === "table" && slot === "note" && tableNoteIsRepeated(block))
+    return <ReferenceNotes issues={prose?.issues ?? []} />;
   return <div className="table-notes" role="note">
     {slot === "note" && "注："}{prose?.text ?? pendingProse(source)}
     <ReferenceNotes issues={prose?.issues ?? []} />

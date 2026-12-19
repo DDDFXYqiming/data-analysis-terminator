@@ -204,7 +204,7 @@ def table_metadata_period(data: Any) -> str:
     return ""
 
 
-def table_context_note(block: dict[str, Any], data: Any) -> str:
+def table_context_parts(block: dict[str, Any], data: Any) -> list[str]:
     source = _display_text(block.get("source_note")) or _meta_value(data, ("source_title", "source_name", "source_label"))
     period = _display_text(block.get("period_note")) or table_metadata_period(data)
     filtering = _display_text(block.get("filter_note")) or _meta_value(data, ("filter_summary", "filter_label"))
@@ -215,7 +215,22 @@ def table_context_note(block: dict[str, Any], data: Any) -> str:
         parts.append(f"统计期：{period}")
     if filtering:
         parts.append(f"筛选口径：{filtering}")
-    return " · ".join(parts)
+    return parts
+
+
+def table_context_note(block: dict[str, Any], data: Any) -> str:
+    return " · ".join(table_context_parts(block, data))
+
+
+def repeated_table_note(note: str, parts: list[str]) -> bool:
+    """Compare whole authored notes only; do not guess which different facts are true."""
+    def normalize(text: str) -> str:
+        text = re.sub(r"\s+", " ", text).strip()
+        text = re.sub(r"\s*[:：]\s*", "：", text)
+        return text.rstrip("。．.").rstrip()
+
+    normalized = normalize(note).removeprefix("注：")
+    return bool(normalized and normalized in {normalize(part) for part in [*parts, " · ".join(parts)]})
 
 
 def render_block_title(
@@ -1367,15 +1382,16 @@ def _render_block_lines(
             shown_note = _plain_mark(note or "人工标记", markdown=True)
             lines.extend([f"标记 {number} · {shown_label}：{shown_note}", ""])
     notes: list[str] = []
-    if kind == "table":
-        context = table_context_note(block, data)
-        if context:
-            notes.append(context)
+    context_parts = table_context_parts(block, data) if kind == "table" else []
+    if context_parts:
+        notes.append(" · ".join(context_parts))
     if block.get("note"):
         source = str(block["note"])
         note_text = (prose(source, "note") if kind in ("table", "chart") else
                      _apply_refs(_scope_text(source, report_data, data, profile_config), numbering))
-        notes.append(f"注：{note_text}")
+        # Still evaluate report_prose above: skipping duplicate display must not skip audit checks.
+        if not repeated_table_note(source, context_parts):
+            notes.append(f"注：{note_text}")
     if kind in _NOTE_KINDS:
         note_line = column_note(
             block,

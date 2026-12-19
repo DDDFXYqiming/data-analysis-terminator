@@ -1,3 +1,4 @@
+import { tableNoteIsRepeated } from "../tableNotes";
 import { annotationLabels, chartAxes, chartMarks, markBinding, MARK_LIMIT } from "../chartMarks";
 import { isSampleTable } from "../businessRules";
 import ArchiveOrderBindingEditor, { type OpenBindingEvidence } from "./ArchiveOrderBindingEditor";
@@ -1087,6 +1088,7 @@ export default function Inspector({
                 maxLength={400}
                 onChange={(e) => onUpdate({ note: e.target.value })}
               />
+              {tableNoteIsRepeated(block) && <div className="ins-hint">这段说明与表下口径完全重复，报告只显示一次。原文仍保留。</div>}
             </Field>
             {!cfg.ledger_only && <Field label="核对工作表" hint="留空不自动核对。填已配置工作表的完整名称；它必须使用同一指标、原始结果集，并包含正文列。">
               <Input size="small" aria-label="核对工作表"
