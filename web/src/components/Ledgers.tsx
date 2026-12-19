@@ -9,7 +9,7 @@ import {
 } from "@ant-design/icons";
 import { confirmAction } from "../operations";
 import { traceEvent, type ChatTrace } from "../chat/telemetry";
-import { fetchLedgers, fetchOpeningLedgers, dryRunLedgers } from "../api";
+import { fetchLedgers, fetchOpeningLedgers, dryRunLedgers, fetchProfile, humanError } from "../api";
 import type { LedgersResult, Ledger, LedgerSheet, LedgerColumn } from "../api";
 import { HintIcon } from "./HintIcon";
 import { ColumnNumberDisplay } from "./NumberDisplayFields";
@@ -20,6 +20,8 @@ import { COLUMN_KEY_LABELS, columnLabelFor } from "../ledgerLabels";
 
 import LedgerFields, { createFieldLoader } from "./LedgerFields";
 import { LedgerTransfers } from "./LedgerTransfers";
+import { LedgerSheetBatch } from "./LedgerSheetBatch";
+import { linkedSheets, linkedWorksheetShapeChanged, validateLinkedSheetNames } from "../ledgerSheetBatch";
 import { ArrowDownOutlined, ArrowUpOutlined } from "@ant-design/icons";
 
 export type LedgerDraftSnapshot = {
@@ -230,6 +232,7 @@ export default function Ledgers({
   snapshotRef,
   dataVersion,
   refreshingData,
+  bodyDraftBlocks,
   transfers,
 }: {
   manual: boolean;
@@ -254,6 +257,7 @@ export default function Ledgers({
   snapshotRef: React.MutableRefObject<LedgerDraftSnapshot>;
   dataVersion: number;
   refreshingData: boolean;
+  bodyDraftBlocks?: Record<string, unknown>;
   transfers?: { blocked: boolean; onSaved: (profile: string) => Promise<void> };
 }) {
   const display = useContext(NumberDisplayContext);
@@ -266,6 +270,13 @@ export default function Ledgers({
   }, [profile]);
   const [data, setData] = useState<LedgersResult | null>(null);
   const [drafts, setDrafts] = useState<Ledger[]>([]);
+  const liveDrafts = useRef(drafts);
+  liveDrafts.current = drafts;
+  const liveBodyDrafts = useRef(bodyDraftBlocks);
+  liveBodyDrafts.current = bodyDraftBlocks;
+  const [batch, setBatch] = useState<{ base: Ledger[]; render: unknown; open: boolean }>();
+  const [batchLoading, setBatchLoading] = useState(false);
+  const [batchUndo, setBatchUndo] = useState<{ previous: Ledger[]; applied: Ledger[]; dirty: boolean }>();
   const [loading, setLoading] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -577,17 +588,57 @@ export default function Ledgers({
     setDirty(false);
   };
 
+  const openBatch = async () => {
+    if (!data || batchLoading || saving) return;
+    const base = drafts;
+    setBatchLoading(true);
+    try {
+      const [full, formal] = await Promise.all([fetchProfile(profile), fetchLedgers(profile)]);
+      if (activeProfile.current !== profile) return;
+      if (full.revision !== formal.revision || JSON.stringify(formal.ledgers) !== JSON.stringify(data.ledgers) ||
+          liveDrafts.current !== base) {
+        throw new Error("台账或正式版本已变化，重新打开页面后再编排");
+      }
+      setBatch({ base, render: full.parts.render, open: true });
+    } catch (error) {
+      if (activeProfile.current === profile) message.warning(humanError(error));
+    } finally {
+      if (activeProfile.current === profile) setBatchLoading(false);
+    }
+  };
+
   const save = async (revision?: string) => {
     if (saving) return false;
     try {
       const config = ledgerConfig(drafts);
       setSaving(true);
       if (!data) return false;
+      const expectedRevision = revision ?? data.revision;
+      const referenceShapeChanged = linkedWorksheetShapeChanged(data.ledgers, drafts);
+      let savedRender: unknown;
+      if (referenceShapeChanged) {
+        const current = await fetchProfile(profile);
+        if (current.revision !== expectedRevision || activeProfile.current !== profile) {
+          throw new Error("正式版本已变化，重新打开报告核对");
+        }
+        savedRender = current.parts.render;
+        validateLinkedSheetNames(data.ledgers, drafts, linkedSheets(savedRender, liveBodyDrafts.current));
+      }
+      const stillCurrent = () => {
+        if (activeProfile.current !== profile || liveDrafts.current !== drafts) return false;
+        if (!referenceShapeChanged) return true;
+        try {
+          validateLinkedSheetNames(data.ledgers, drafts, linkedSheets(savedRender, liveBodyDrafts.current));
+          return true;
+        } catch {
+          return false;
+        }
+      };
       let operationId = "";
       const r = await confirmAction({
-        profile, kind: "ledgers", revision: revision ?? data.revision,
+        profile, kind: "ledgers", revision: expectedRevision,
         ledgers: config as Record<string, Record<string, unknown>>,
-      }, () => activeProfile.current === profile, undefined, id => { operationId = id; });
+      }, stillCurrent, undefined, id => { operationId = id; });
       if (!r) return false;
       if (appliedProposal.current) {
         const applied = appliedProposal.current;
@@ -702,6 +753,13 @@ export default function Ledgers({
           {manual && <Button size="small" icon={<PlusOutlined />} onClick={addLedger}>
             新增台账
           </Button>}
+          {manual && <Button size="small" loading={batchLoading} disabled={saving || !drafts.some(l => l.sheets.length)}
+            onClick={() => void openBatch()}>批量编排工作表</Button>}
+          {manual && batchUndo?.applied === drafts && <Button size="small" disabled={saving} onClick={() => {
+            setDrafts(batchUndo.previous);
+            setDirty(batchUndo.dirty);
+            setBatchUndo(undefined);
+          }}>撤销上次批改</Button>}
           {(manual || dirty) && <Button
             size="small"
             icon={<UndoOutlined />}
@@ -721,6 +779,17 @@ export default function Ledgers({
           </Button>
         </div>
       </header>
+
+      {manual && batch && <LedgerSheetBatch drafts={batch.base} links={linkedSheets(batch.render, bodyDraftBlocks)}
+        open={batch.open} stale={batch.base !== drafts || saving}
+        onClosed={() => setBatch(current => current?.open ? current : undefined)}
+        onCancel={() => setBatch({ ...batch, open: false })} onApply={next => {
+          if (liveDrafts.current !== batch.base || saving) return;
+          setBatchUndo({ previous: drafts, applied: next, dirty });
+          setDrafts(next);
+          setDirty(true);
+          setBatch({ ...batch, open: false });
+        }} />}
 
       {manual && transfers && <LedgerTransfers profile={profile} blocked={transfers.blocked || dirty || saving}
         onMoved={async () => {

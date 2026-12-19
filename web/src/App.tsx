@@ -1996,7 +1996,7 @@ function App() {
             <Ledgers initialDraft={seed.ledgers} manual={manual} key={profile + ":" + epoch} profile={profile} metrics={profileMetrics} definitions={metricDefs}
               proposal={ledgerProposal} onProposalDone={() => { liveLedgerProposal.current = null; setLedgerProposal(null); }}
               onDraftState={setLedgerDraft} saveRef={ledgerSave} snapshotRef={ledgerSnapshot}
-              dataVersion={source.ledgerDataVersion} refreshingData={refreshing}
+              dataVersion={source.ledgerDataVersion} refreshingData={refreshing} bodyDraftBlocks={bodyDraft?.blocks}
               transfers={editorTab === "ledgers" ? { blocked: ledgerMoveBlocked, onSaved: ledgerMoveSaved } : undefined} />
           </div>}
           {editorTab !== "body" ? null : source.loadError ? (

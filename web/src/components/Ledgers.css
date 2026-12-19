@@ -377,3 +377,12 @@
 .ledger-transfers p { margin: 4px 0 8px; }
 .ledger-transfer-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; }
 .ledger-transfer-detail { font-size: .875em; opacity: .8; }
+
+.ledger-batch-select { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
+.ledger-batch-targets { display: grid; gap: 5px; max-height: 180px; overflow: auto; padding: 6px; }
+.ledger-batch-settings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; margin: 12px 0; }
+.ledger-batch-settings label { display: grid; gap: 3px; }
+.ledger-batch-preview { overflow: auto; max-height: 230px; }
+@media (max-width: 600px) {
+  .ledger-batch-settings { grid-template-columns: 1fr; }
+}
