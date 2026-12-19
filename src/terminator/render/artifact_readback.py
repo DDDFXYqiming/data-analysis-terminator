@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections import Counter
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
@@ -14,9 +15,10 @@ _MAX_PAIRS = 24
 _MAX_BYTES = 24 * 1024 * 1024
 _KEY = re.compile(r"[A-Za-z_][\w-]*", re.ASCII)
 _PLAIN = re.compile(r"[^<>|*_\\`\r\n]+")
+_CONTINUATION = re.compile(r"（续表 [0-9]+/[0-9]+）$")
 _FORMATS = {"text", "int", "float", "hours", "percent", "percent1", "percent2", "pct", "pct1", "pct2"}
 _UNSUPPORTED = (
-    "nested", "table_order", "row_filter", "table_view", "province_column", "business_sample_id", "business_rank",
+    "nested", "table_view", "province_column", "business_sample_id", "business_rank",
 )
 _DECORATED = ("merge", "header_group", "header_hidden", "trend", "sparkline", "threshold", "data_bar", "cell_mark")
 _VARIANTS = ("pivotSeries", "rankSeries", "scopeSeries", "calendarSeries", "businessRanking", "businessSubtable", "_column_placeholders")
@@ -78,6 +80,7 @@ def _prepare(pair: Pair, profile: dict, report: dict, all_blocks: list) -> tuple
     from terminator.render.ledger_rows import excel_value, select_ledger_rows
     from terminator.render.number_display import select_rule
     from terminator.render.renderers_core import _find_metric_result
+    from terminator.render.table_rows import filter_rows, order_table_rows, path_value
     from terminator.render.table_section import _format
 
     render = profile.get("render") or {}
@@ -104,8 +107,8 @@ def _prepare(pair: Pair, profile: dict, report: dict, all_blocks: list) -> tuple
     rowset = block.get("rows")
     if not metric or metric != ledger_metric or not isinstance(rowset, str) or not _KEY.fullmatch(rowset) or rowset != ledger.get("rows", "items"):
         raise ValueError("必须选择同一指标和明确的原始结果集")
-    if any(block.get(key) or ledger.get(key) for key in _UNSUPPORTED):
-        raise ValueError("筛选、排序、透视、合并或样本视图需要人工核对")
+    if any(block.get(key) or ledger.get(key) for key in _UNSUPPORTED) or ledger.get("table_order"):
+        raise ValueError("透视、合并或样本视图等非普通结果需要人工核对")
     body_cols, sheet_cols = block.get("columns") or [], ledger.get("columns") or []
     if not body_cols or not sheet_cols or max(len(body_cols), len(sheet_cols)) > _MAX_COLS:
         raise ValueError("请选择明确列，且列数不能超过自动核对上限")
@@ -131,28 +134,49 @@ def _prepare(pair: Pair, profile: dict, report: dict, all_blocks: list) -> tuple
     rows = data.get(rowset)
     if not isinstance(rows, list) or not rows:
         raise ValueError("结果集缺失或为空；正文可能只有空结果说明")
+    if not all(isinstance(row, dict) for row in rows):
+        raise ValueError("结果集包含非普通数据行")
+    rule = block.get("table_order")
+    if rule and (not isinstance(rule, dict) or set(rule) != {"key", "direction"}
+                 or not isinstance(rule["key"], str) or not rule["key"].strip()
+                 or rule["direction"] not in ("asc", "desc")):
+        raise ValueError("正文排序配置不明确，不能自动核对")
+    body_source = filter_rows(rows, block["row_filter"]) if "row_filter" in block else rows
+    if rule and body_source:
+        absent = object()
+        key = rule["key"]
+        if not any(key in row or path_value(row, key, absent) is not absent for row in body_source):
+            raise ValueError("正文排序字段未出现在选定结果中")
+    body_source = order_table_rows(body_source, block)
     try:
-        body_size = len(rows) if block.get("limit_unbounded") else int(block.get("limit", 200))
+        body_size = len(body_source) if block.get("limit_unbounded") else int(block.get("limit", 200))
     except (TypeError, ValueError):
-        raise ValueError("展示行数配置无效") from None
-    sheet_size = len(select_ledger_rows(data, ledger).rows)
-    if min(body_size, sheet_size) <= 0 or max(min(body_size, len(rows)), min(sheet_size, len(rows))) > _MAX_ROWS:
-        raise ValueError("配置行数为零、无效，或超过自动核对上限")
-    if min(sheet_size, len(rows)) < min(body_size, len(rows)):
-        raise ValueError("核对工作表的配置范围未覆盖正文表")
+        raise ValueError("正文展示行数配置无效") from None
+    body_rows = body_source[:body_size] if body_size > 0 else []
+    sheet_selection = select_ledger_rows(data, ledger)
+    if not sheet_selection.found or sheet_selection.source != rowset:
+        raise ValueError("台账实际选择的不是已绑定的原始结果集")
+    sheet_rows = sheet_selection.rows
+    if not body_rows or not sheet_rows or max(len(body_rows), len(sheet_rows)) > _MAX_ROWS:
+        raise ValueError("筛选后的范围为空、无效，或超过自动核对上限")
+    # Both projections preserve row-object identity from the same frozen result list.
+    # Compare multiplicity too; two equal-looking rows must not replace each other.
+    uncovered = Counter(map(id, body_rows)) - Counter(map(id, sheet_rows))
+    if uncovered:
+        raise ValueError("台账的筛选或行数范围未覆盖正文实际选择的源记录")
     body_expected, sheet_expected = [], []
-    for i, row in enumerate(rows[:max(body_size, sheet_size)]):
-        if not isinstance(row, dict):
-            raise ValueError("结果集包含非普通数据行")
-        if i < body_size:
-            if any(key not in row or not _scalar(row[key]) for key in body_keys):
-                raise ValueError("正文字段缺失或包含不支持的值")
-            body_expected.append([_format(row[col["key"]], str(col.get("format", "text"))) for col in body_cols])
-        if i < sheet_size:
-            if any(key not in row or not _scalar(row[key]) for key in sheet_keys):
-                raise ValueError("台账字段缺失或包含不支持的值")
-            stored = [excel_value(row[key]) for key in sheet_keys]
-            sheet_expected.append([None if value == "" else value for value in stored])
+    for row in body_rows:
+        if any(key not in row or not _scalar(row[key]) for key in body_keys):
+            raise ValueError("正文字段缺失或包含不支持的值")
+        if any(type(row[col["key"]]) is int and abs(row[col["key"]]) >= 10**15
+               and col.get("format", "text") != "text" for col in body_cols):
+            raise ValueError("长整数在正文使用了数值格式，无法保证原值精度")
+        body_expected.append([_format(row[col["key"]], str(col.get("format", "text"))) for col in body_cols])
+    for row in sheet_rows:
+        if any(key not in row or not _scalar(row[key]) for key in sheet_keys):
+            raise ValueError("台账字段缺失或包含不支持的值")
+        stored = [excel_value(row[key]) for key in sheet_keys]
+        sheet_expected.append([None if value == "" else value for value in stored])
     return body_head, body_expected, sheet_head, sheet_expected
 
 
@@ -320,6 +344,10 @@ def read_artifacts(plan: ArtifactReadback, outputs: dict[str, dict[str, Path]]) 
                 if store_key not in cache:
                     cache[store_key] = parser(path)
                 title = str(pair.block["title"])
+                candidates = [(plan.caption_prefix.sub("", caption), table) for caption, table in cache[store_key]]
+                if fmt == "docx" and any(_CONTINUATION.search(caption) and _CONTINUATION.sub("", caption) == title
+                                         for caption, _ in candidates):
+                    return pair.receipt(fmt, "manual", "实际 Word 使用多段续表，尚不自动合并回读", path=path)
                 matches = [table for caption, table in cache[store_key]
                            if caption == title or plan.caption_prefix.sub("", caption) == title]
                 if len(matches) > 1:
