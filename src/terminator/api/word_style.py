@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+import zlib
+from contextlib import contextmanager
 from io import BytesIO
 from typing import Literal
 from zipfile import BadZipFile, ZipFile
@@ -188,6 +190,9 @@ def _style_groups(styles, document, warnings: list[str]):
             name = (_get(row, "w:name") or row.get(f"{{{W}}}styleId") or "").lower().replace(" ", "")
             if name in {"title", "标题"}:
                 return "title"
+            if name in {"caption", "题注"}:
+                # Caption often inherits Normal but is not a body-font sample.
+                return None
             if name in {"normal", "bodytext", "正文", "普通"}:
                 return "body"
             match = re.fullmatch(r"(?:heading|标题)([1-4])", name)
@@ -296,10 +301,10 @@ def _footer(archive, sections, warnings):
     return None
 
 
-def inspect_word_style(raw: bytes) -> WordStylePreview:
+@contextmanager
+def read_word_package(raw: bytes):
     if not raw or len(raw) > UPLOAD_LIMIT:
         raise ValueError("请选择不超过 16 MiB 的 .docx 文件")
-    warnings: list[str] = []
     try:
         with ZipFile(BytesIO(raw)) as archive:
             names = archive.namelist()
@@ -309,22 +314,27 @@ def inspect_word_style(raw: bytes) -> WordStylePreview:
             styles = _xml(archive, "word/styles.xml", required=True)
             if document.tag != f"{{{W}}}document" or styles.tag != f"{{{W}}}styles":
                 raise ValueError("不支持此 Word 文件的版式结构")
-            sections = document.findall("w:body/w:p/w:pPr/w:sectPr", namespaces=NS)
-            sections.extend(document.findall("w:body/w:sectPr", namespaces=NS))
-            page = _page(sections, warnings)
-            body, headings = _style_groups(styles, document, warnings)
-            # Only contiguous header rows are effective in Word. Import the presence of
-            # repeated headers, not the source's table structure.
-            top_rows = document.findall("w:body/w:tbl/w:tr[1]", namespaces=NS)
-            repeats = [row.find("w:trPr/w:tblHeader", namespaces=NS) is not None and
-                       (_get(row, "w:trPr/w:tblHeader") or "1") not in {"0", "false", "off"} for row in top_rows]
-            table = {"repeat_header_row": repeats[0]} if repeats and all(x == repeats[0] for x in repeats) else None
-            if repeats and not table:
-                warnings.append("参考表的重复表头设置不一致；保留当前表格设置")
-            footer = _footer(archive, sections, warnings)
-    except (BadZipFile, RuntimeError, NotImplementedError, OSError):
+            yield archive, document, styles
+    except (BadZipFile, RuntimeError, NotImplementedError, OSError, zlib.error):
         raise ValueError("文件不是可读取的 .docx，或文档已损坏") from None
-    if not any((page, body, headings, table, footer is not None)):
+
+
+def word_style_from_parts(archive, document, styles, *, require_values=False) -> WordStylePreview:
+    warnings: list[str] = []
+    sections = document.findall("w:body/w:p/w:pPr/w:sectPr", namespaces=NS)
+    sections.extend(document.findall("w:body/w:sectPr", namespaces=NS))
+    page = _page(sections, warnings)
+    body, headings = _style_groups(styles, document, warnings)
+    # Only contiguous header rows are effective in Word. Import the presence of
+    # repeated headers, not the source's table structure.
+    top_rows = document.findall("w:body/w:tbl/w:tr[1]", namespaces=NS)
+    repeats = [row.find("w:trPr/w:tblHeader", namespaces=NS) is not None and
+               (_get(row, "w:trPr/w:tblHeader") or "1") not in {"0", "false", "off"} for row in top_rows]
+    table = {"repeat_header_row": repeats[0]} if repeats and all(x == repeats[0] for x in repeats) else None
+    if repeats and not table:
+        warnings.append("参考表的重复表头设置不一致；保留当前表格设置")
+    footer = _footer(archive, sections, warnings)
+    if require_values and not any((page, body, headings, table, footer is not None)):
         raise ValueError("没有可用于当前方案的明确版式")
     if not (body or {}).get("asiatype"):
         warnings.append("没有明确的正文中文字体；主题字体不推断，保留方案字体")
@@ -335,6 +345,11 @@ def inspect_word_style(raw: bytes) -> WordStylePreview:
     return WordStylePreview(page=page, body=body, headings=headings, table=table,
                             footer={"page_number": footer} if footer is not None else None,
                             warnings=list(dict.fromkeys(warnings)))
+
+
+def inspect_word_style(raw: bytes) -> WordStylePreview:
+    with read_word_package(raw) as (archive, document, styles):
+        return word_style_from_parts(archive, document, styles, require_values=True)
 
 
 router = APIRouter()

@@ -7708,6 +7708,44 @@
           }
         }
       }
+    },
+    "/api/word-style/compare": {
+      "post": {
+        "summary": "Compare Word Style",
+        "operationId": "compare_word_style_api_word_style_compare_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_compare_word_style_api_word_style_compare_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WordCompareResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -18508,6 +18546,273 @@
           "page_number"
         ],
         "title": "FooterPatch"
+      },
+      "Body_compare_word_style_api_word_style_compare_post": {
+        "properties": {
+          "reference": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "Reference"
+          },
+          "delivery": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "Delivery"
+          }
+        },
+        "type": "object",
+        "required": [
+          "reference",
+          "delivery"
+        ],
+        "title": "Body_compare_word_style_api_word_style_compare_post"
+      },
+      "WordCompareResult": {
+        "properties": {
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/WordSectionReview"
+            },
+            "type": "array",
+            "title": "Sections"
+          },
+          "layout": {
+            "items": {
+              "$ref": "#/components/schemas/WordLayoutReview"
+            },
+            "type": "array",
+            "title": "Layout"
+          },
+          "referenceTotals": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Referencetotals"
+          },
+          "deliveryTotals": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Deliverytotals"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sections",
+          "layout",
+          "referenceTotals",
+          "deliveryTotals",
+          "warnings"
+        ],
+        "title": "WordCompareResult"
+      },
+      "WordLayoutReview": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference"
+          },
+          "delivery": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "same",
+              "different",
+              "manual"
+            ],
+            "title": "State"
+          }
+        },
+        "type": "object",
+        "required": [
+          "label",
+          "state"
+        ],
+        "title": "WordLayoutReview"
+      },
+      "WordObject": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "table",
+              "visual",
+              "nested"
+            ],
+            "title": "Kind"
+          },
+          "caption": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caption"
+          },
+          "xmlRows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Xmlrows"
+          },
+          "repeatRows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repeatrows"
+          },
+          "repeatedLabels": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repeatedlabels"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "WordObject"
+      },
+      "WordSectionReview": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "matched",
+              "reference_only",
+              "delivery_only",
+              "ambiguous"
+            ],
+            "title": "State"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WordSectionSide"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "delivery": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WordSectionSide"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "findings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Findings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "findings"
+        ],
+        "title": "WordSectionReview"
+      },
+      "WordSectionSide": {
+        "properties": {
+          "order": {
+            "type": "integer",
+            "title": "Order"
+          },
+          "path": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Path"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level"
+          },
+          "objects": {
+            "items": {
+              "$ref": "#/components/schemas/WordObject"
+            },
+            "type": "array",
+            "title": "Objects"
+          }
+        },
+        "type": "object",
+        "required": [
+          "order",
+          "path",
+          "objects"
+        ],
+        "title": "WordSectionSide"
       }
     }
   }

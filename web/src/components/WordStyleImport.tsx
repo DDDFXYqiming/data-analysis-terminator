@@ -1,6 +1,7 @@
 import { Alert, Button } from "antd";
 import { useEffect, useRef, useState } from "react";
 import type { WordStylePreview } from "../wordStyle";
+import WordDocumentCompare from "./WordDocumentCompare";
 
 function fontSummary(font: NonNullable<WordStylePreview["body"]>) {
   return [
@@ -54,7 +55,7 @@ export default function WordStyleImport({ disabled, onApply }: {
       if (!controller.signal.aborted) setBusy(false);
     }
   };
-  return <section className="output-word-import" aria-label="复用参考 Word 版式">
+  return <><section className="output-word-import" aria-label="复用参考 Word 版式">
     <Button size="small" loading={busy} disabled={disabled} onClick={() => input.current?.click()}>从参考 Word 预览版式</Button>
     <input ref={input} type="file" hidden accept=".docx" aria-label="选择参考 Word"
       onChange={e => {
@@ -84,5 +85,5 @@ export default function WordStyleImport({ disabled, onApply }: {
       </Button>{" "}
       <Button size="small" onClick={() => setPreview(undefined)}>不应用</Button>
     </section>}
-  </section>;
+  </section><WordDocumentCompare disabled={disabled}/></>;
 }

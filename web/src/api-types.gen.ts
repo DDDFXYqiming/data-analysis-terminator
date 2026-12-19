@@ -4,6 +4,24 @@
  */
 
 export interface paths {
+    "/api/word-style/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Compare Word Style */
+        post: operations["compare_word_style_api_word_style_compare_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+
     "/api/word-style/preview": {
         parameters: {
             query?: never;
@@ -2371,6 +2389,89 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        WordSectionSide: {
+            /** Order */
+            order: number;
+            /** Path */
+            path: string[];
+            /** Level */
+            level?: number | null;
+            /** Objects */
+            objects: components["schemas"]["WordObject"][];
+        };
+
+        WordSectionReview: {
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "matched" | "reference_only" | "delivery_only" | "ambiguous";
+            reference?: components["schemas"]["WordSectionSide"] | null;
+            delivery?: components["schemas"]["WordSectionSide"] | null;
+            /** Findings */
+            findings: string[];
+        };
+
+        WordObject: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "table" | "visual" | "nested";
+            /** Caption */
+            caption?: string | null;
+            /** Xmlrows */
+            xmlRows?: number | null;
+            /** Repeatrows */
+            repeatRows?: number | null;
+            /** Repeatedlabels */
+            repeatedLabels?: string[] | null;
+        };
+
+        WordLayoutReview: {
+            /** Label */
+            label: string;
+            /** Reference */
+            reference?: string | null;
+            /** Delivery */
+            delivery?: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "same" | "different" | "manual";
+        };
+
+        WordCompareResult: {
+            /** Sections */
+            sections: components["schemas"]["WordSectionReview"][];
+            /** Layout */
+            layout: components["schemas"]["WordLayoutReview"][];
+            /** Referencetotals */
+            referenceTotals: {
+                [key: string]: number;
+            };
+            /** Deliverytotals */
+            deliveryTotals: {
+                [key: string]: number;
+            };
+            /** Warnings */
+            warnings: string[];
+        };
+
+        Body_compare_word_style_api_word_style_compare_post: {
+            /**
+             * Reference
+             * Format: binary
+             */
+            reference: string;
+            /**
+             * Delivery
+             * Format: binary
+             */
+            delivery: string;
+        };
+
         WordStylePreview: {
             page?: components["schemas"]["PagePatch"] | null;
             body?: components["schemas"]["FontPatch"] | null;
@@ -6400,6 +6501,40 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    compare_word_style_api_word_style_compare_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_compare_word_style_api_word_style_compare_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WordCompareResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+
     preview_word_style_api_word_style_preview_post: {
         parameters: {
             query?: never;
