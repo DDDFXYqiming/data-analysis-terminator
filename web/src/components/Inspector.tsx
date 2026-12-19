@@ -1100,6 +1100,11 @@ export default function Inspector({
           </Group>
         )}
 
+        {isChart && <Field label="核对成品图表数据" hint="核对 HTML、Markdown 中可读取的标签和数值。普通单系列需固定图题与明确选择的字段；不核对 Word 图片。">
+          <Switch size="small" aria-label="核对成品图表数据" checked={cfg.verify_chart_data === true}
+            onChange={verify_chart_data => onUpdate({ verify_chart_data })} />
+        </Field>}
+
         {isChart && <Field label="图注" hint="可写口径，也可用 {指标标识::字段} 引用有依据的数字">
           <Input.TextArea aria-label="图下补充说明" autoSize={{ minRows: 2, maxRows: 4 }}
             maxLength={400} value={String(cfg.note ?? "")}

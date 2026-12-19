@@ -29,7 +29,28 @@ export default function ReportFindingsNotice({ review, onModelSettings, onRerun 
     ? `本次报告有 ${missing.length} / ${expected} 处模型核心发现未生成`
     : "文件已生成，内容有待核对项";
   const modelIssue = missing.some(item => item.reason.startsWith("model_"));
-  const verified = artifacts.filter(item => item.status === "verified").length;
+  const artifactGroup = (chart: boolean) => {
+    const items = artifacts.filter(item => (item.kind === "chart") === chart);
+    if (!items.length) return null;
+    const verified = items.filter(item => item.status === "verified").length;
+    return <Alert
+      type={verified === items.length ? "info" : "warning"}
+      showIcon
+      title={`${chart ? "已设置核对的图表数据" : "已设置核对的表"}：${verified} 项回读相符，${items.length - verified} 项待核对`}
+      description={<details>
+        <summary>{`查看${chart ? "图表数据" : "工作表"}回读明细（${items.length} 项）`}</summary>
+        <p>{chart ? "只核对成品中可读取的图表标签和数值，不核对图片、图形外观或文字口径。"
+          : "只核对明确绑定的表和工作表，各按自己的配置行数；不核对整份报告或文字口径。"}</p>
+        <ul>{items.map((item, i) => <li key={i}>
+          <strong>{artifactLabels[item.status]} · {formats[item.format]}</strong>
+          {" / "}{item.sectionTitle ? item.sectionTitle + " / " : ""}{item.table}
+          {item.sheet ? " ↔ " + item.sheet : ""}
+          {item.file ? " / " + item.file : ""}
+          {item.rows > 0 ? `（配置 ${item.rows} ${chart ? "个点" : "行"}）` : ""}：{item.reason}
+        </li>)}</ul>
+      </details>}
+    />;
+  };
   return <>
     {!!(missing.length || checks.length) && <Alert
       type="warning"
@@ -62,21 +83,7 @@ export default function ReportFindingsNotice({ review, onModelSettings, onRerun 
         </Space>}
       </>}
     />}
-    {!!artifacts.length && <Alert
-      type={verified === artifacts.length ? "info" : "warning"}
-      showIcon
-      title={`已设置核对的表：${verified} 项回读相符，${artifacts.length - verified} 项待核对`}
-      description={<details>
-        <summary>查看工作表回读明细（{artifacts.length} 项）</summary>
-        <p>只核对明确绑定的表和工作表，各按自己的配置行数；不核对整份报告或文字口径。</p>
-        <ul>{artifacts.map((item, i) => <li key={i}>
-          <strong>{artifactLabels[item.status]} · {formats[item.format]}</strong>
-          {" / "}{item.sectionTitle ? item.sectionTitle + " / " : ""}{item.table}
-          {item.sheet ? " ↔ " + item.sheet : ""}
-          {item.file ? " / " + item.file : ""}
-          {item.rows > 0 ? `（配置 ${item.rows} 行）` : ""}：{item.reason}
-        </li>)}</ul>
-      </details>}
-    />}
+    {artifactGroup(false)}
+    {artifactGroup(true)}
   </>;
 }
