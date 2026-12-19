@@ -1,0 +1,58 @@
+metrics:
+- id: other_totals
+  title: 其他原类总数与分配情况
+  module: aggregate
+  filters: &only_other
+  - {field: kind, op: eq, value: event}
+  - {field: original_class, op: eq, value: 其他}
+  measures:
+  - {key: original, label: 原其他类小计, op: count}
+  - key: assigned
+    label: 已分配
+    op: count
+    where: [{field: assignment_state, op: eq, value: 已归子类}]
+  - key: missing
+    label: 子类码未填
+    op: count
+    where: [{field: assignment_state, op: eq, value: 子类码未填}]
+  - key: unmapped
+    label: 子类码未映射
+    op: count
+    where: [{field: assignment_state, op: eq, value: 子类码未映射}]
+  - key: unassigned
+    label: 未分配
+    op: count
+    where: [{field: reviewed_child, op: eq, value: 未分配}]
+- id: other_balance
+  title: 原父类减已分配和未分配
+  module: metric_formula
+  inputs: {parent: other_totals, assigned: other_totals, unassigned: other_totals}
+  formula_bindings: [parent=values.original, assigned=values.assigned, unassigned=values.unassigned]
+  formula_expression: parent - assigned - unassigned
+  formula_label: 勾稽差额
+- id: other_split
+  title: 其他原类完整子类明细
+  module: aggregate
+  dimensions:
+  - {key: period, field: period, label: 账期}
+  - {key: region, field: region, label: 地区}
+  - {key: child, field: reviewed_child, label: 复拆结果}
+  - {key: state, field: assignment_state, label: 分配状态}
+  filters: *only_other
+  measures:
+  - {key: count, label: 入账记录, op: count, unit: 条}
+  full_group_totals: true
+  sort:
+  - {key: count, order: desc}
+- id: other_top
+  title: 其他原类前一组（非全量）
+  module: aggregate
+  dimensions:
+  - {key: child, field: reviewed_child, label: 复拆结果}
+  filters: *only_other
+  measures:
+  - {key: count, label: 入账记录, op: count, unit: 条}
+  full_group_totals: true
+  limit: 1
+  sort:
+  - {key: count, order: desc}

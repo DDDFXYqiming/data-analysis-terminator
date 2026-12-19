@@ -1,0 +1,17 @@
+title: 其他类复拆与原小计（全量合成样例）
+heading_titles: plain-v1
+chapters:
+- id: structure
+  title: 分类结构复核
+  sections:
+  - id: other_breakdown
+    title: 其他类复拆与原小计勾稽
+    renderer: table_section
+    metrics: [other_totals, other_balance, other_split, other_top]
+outputs:
+  markdown:
+  - {key: markdown, filename: other_breakdown.md}
+  html:
+  - {key: html, filename: other_breakdown.html}
+  docx:
+  - {key: docx, filename: other_breakdown.docx}

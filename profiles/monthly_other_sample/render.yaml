@@ -1,0 +1,55 @@
+content_templates:
+  sections:
+    other_breakdown:
+      blocks:
+      - type: text
+        text: 只复拆原分类明确为“其他”的已录事项。不改原分类；未知或空子类保留为未分配；回执及原类空白不计入。
+      - type: table
+        title: 原其他类及未分配核对
+        metric: other_totals
+        rows: items
+        columns: &totals
+        - {key: original, label: 原其他类小计}
+        - {key: assigned, label: 已分配}
+        - {key: unassigned, label: 未分配}
+        - {key: missing, label: 子类码未填}
+        - {key: unmapped, label: 子类码未映射}
+      - type: table
+        title: 勾稽差额（原小计减已分配、未分配）
+        metric: other_balance
+        rows: rows
+        columns: &balance
+        - {key: shown, label: 勾稽差额}
+        - {key: state, label: 计算状态}
+      - type: table
+        title: 其他类完整子类明细
+        metric: other_split
+        rows: items
+        columns: &detail
+        - {key: period, label: 账期}
+        - {key: region, label: 地区}
+        - {key: child, label: 复拆结果}
+        - {key: state, label: 分配状态}
+        - {key: count, label: 入账记录}
+      - type: table
+        title: 前一组预览（不能当作全部）
+        metric: other_top
+        rows: items
+        columns:
+        - {key: child, label: 复拆结果}
+        - {key: count, label: 入账记录}
+ledgers:
+  other_parent:
+    metric: other_totals
+    sheets:
+    - {sheet_name: 原类与分配, rows: items, columns: *totals}
+  other_balance:
+    metric: other_balance
+    sheets:
+    - {sheet_name: 勾稽差额, rows: rows, columns: *balance}
+  other_child:
+    metric: other_split
+    sheets:
+    - {sheet_name: 完整子类明细, rows: items, columns: *detail}
+ledger_directory: true
+ledger_filename: other_breakdown.xlsx
