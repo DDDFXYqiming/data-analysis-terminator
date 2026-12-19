@@ -5,6 +5,7 @@ from collections import defaultdict
 from decimal import Decimal, InvalidOperation, localcontext
 from typing import Any
 
+from terminator.analysis.metrics.standalone import contribution_windows as windows
 from terminator.analysis.portable import AnalysisSpec, Condition, Dimension, Measure
 
 D0 = Decimal(0)
@@ -74,10 +75,14 @@ class ContributionChange:
         "before_field": docs("string", "上期数值字段", True),
         "after_field": docs("string", "本期数值字段", True),
         "top_n": docs("integer", "展示前 N 项，完整版仍参与计算"),
+        **windows.WINDOW_PARAMS,
     }
     PARAM_KEYS = tuple(PARAM_SCHEMA)
 
     def build_analysis(self, definition):
+        if windows.configured(definition.params, definition.inputs):
+            windows.configuration(definition.params, definition.inputs)
+            return None
         if definition.inputs:
             if set(definition.inputs) != {"source"} or set(definition.params) & {"group_field","before_field","after_field"}:
                 raise ValueError("沿用两期分解时只绑定 source，不再绑定原表字段")
@@ -91,10 +96,13 @@ class ContributionChange:
         return None
 
     def normalize(self, definition, response, context):
-        upstream = (context.get("metric_inputs") or {}).get("source")
-        source = upstream if definition.inputs else response
+        inputs = context.get("metric_inputs") or {}
         with localcontext() as ctx:
             ctx.prec = 60
+            if windows.configured(definition.params, definition.inputs):
+                spec = windows.configuration(definition.params, definition.inputs)
+                return windows.compare(inputs, spec, cap(definition.params))
+            source = inputs.get("source") if definition.inputs else response
             return directional(source, cap(definition.params))
 
 

@@ -139,6 +139,28 @@ content_templates:
           label: 2月流水
         - key: delta
           label: 净变化
+      - type: text
+        text: 以下改用报送回执比较。缺期或未开办不补零；只统计两期已核对的组，不能把小计当作整表变化。
+      - type: table
+        metric: receipt_window_bridge
+        title: 地区回执的可比较范围（01→02）
+        rows: rows
+        columns:
+        - {key: region, label: 地区}
+        - {key: before, label: 上期已报量}
+        - {key: after, label: 本期已报量}
+        - {key: delta, label: 可比变化}
+        - {key: growth_pct, label: 增长率（%）}
+        - {key: state_label, label: 核对状态}
+      - type: table
+        metric: receipt_window_bridge
+        title: 可比小计与整表缺口
+        rows: summaryRows
+        columns:
+        - {key: comparable_group_count, label: 可比组数}
+        - {key: incomparable_group_count, label: 未能核对组数}
+        - {key: compared_delta_total, label: 可比净变化}
+        - {key: delta_total, label: 整表净变化}
     time_quality:
       blocks:
       - type: table

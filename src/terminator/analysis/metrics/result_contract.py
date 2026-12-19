@@ -70,6 +70,21 @@ def describe(module, params=None, result=None):
                                 "merge_hint": column("string")}}
     elif module == "filters":
         status = "dynamic"
+    elif module == "directional_contribution" and params and "window_keys" in params:
+        from .standalone.contribution_windows import COMPARED, TOTALS, ROW_COLUMNS
+
+        number = column("number", nullable=True)
+        keys = params["window_keys"]
+        if not isinstance(keys, list) or any(not isinstance(key, str) or key in ROW_COLUMNS for key in keys):
+            return {"status": "unknown", "scalars": {}, "rowSets": {}}
+        rowsets["rows"] = {**{key: column("scalar", nullable=True, group=True) for key in keys},
+                           **dict.fromkeys(("before", "after", "delta"), number),
+                           **dict.fromkeys(("growth_pct", "increase_pct", "decrease_pct"), share),
+                           **dict.fromkeys(("before_state", "after_state", "state", "state_label"), label)}
+        scalars = {**dict.fromkeys((*COMPARED, *TOTALS), number),
+                   **dict.fromkeys(("comparable_group_count", "incomparable_group_count", "group_count"), count)}
+        rowsets["summaryRows"] = dict(scalars)
+        scalars["rows_omitted"] = count
     elif module == "metric_formula":
         scalars["value"] = column("number",nullable=True)
         rowsets["rows"] = {"expression":column("string"),"shown":column("scalar",nullable=True),"state":column("string")}
@@ -198,8 +213,11 @@ def validate_links(items, definitions):
     from .standalone.result_projection import check_binding
     from .standalone.group_ranking import check_ranking_links
     from .standalone.formulas import check_formula_links
+    from .standalone.contribution_windows import check_bindings as check_window_bindings
 
     for item in items:
+        if item["module"] == "directional_contribution":
+            check_window_bindings(item, definitions)
         if item["module"] == "metric_formula":
             check_formula_links(item,definitions)
         if item["module"] == "rank_movement":
