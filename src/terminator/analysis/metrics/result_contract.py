@@ -82,6 +82,22 @@ def describe(module, params=None, result=None):
                                 "merge_hint": column("string")}}
     elif module == "filters":
         status = "dynamic"
+    elif module == "action_plan" and params and "governance_actions" in params:
+        from .standalone.governance_actions import ACTION_COUNTS, SUMMARY_COUNTS
+
+        optional_count = column("integer", nullable=True)
+        number = column("number", nullable=True)
+        rows = {**dict.fromkeys(("key", "label", "evidence", "hypothesis", "verification", "next_metric"), label),
+                **dict.fromkeys(ACTION_COUNTS, count), "priority": optional_count,
+                "window_difference": optional_count,
+                "coverage_pct": share, "scenario_pct": share, "scenario_reduction": number,
+                "receipt_count": optional_count, "actual_reduction": number}
+        summary = {**dict.fromkeys(SUMMARY_COUNTS, count), "coverage_pct": share, "receipt_count": optional_count,
+                   "actual_reduction": number, "receipt_state": label}
+        rowsets = {"rows": rows, "summaryRows": summary,
+                   "overlapRows": {**dict.fromkeys(("left", "right", "left_label", "right_label"), label),
+                                   "covered": count}}
+        scalars = {**summary, "row_count": count}
     elif module == "directional_contribution" and params and "window_keys" in params:
         from .standalone.contribution_windows import COMPARED, TOTALS, ROW_COLUMNS
 

@@ -307,7 +307,9 @@ _OUTPUT_FIELDS: dict[str, list[str]] = {
     "subcategory_topics": ["rows", "covered_count", "covered_share", "first_count", "first_themes"],
     "subcategory_objects": ["rows", "covered_count", "covered_share", "first_objects"],
     "category_anomaly_series": ["categories", "series_rows", "totals", "anomaly_points"],
-    "action_plan": ["rows", "row_count"],
+    "action_plan": ["rows", "row_count", "summaryRows", "overlapRows", "status", "complete",
+                    "total", "union_covered", "overlap_rows", "coverage_pct", "receipt_count",
+                    "actual_reduction", "receipt_state"],
     "region_flags": ["checks"],
     "chapter_summary": ["chapter_id", "numbers", "text", "payload"],
     "terminology_check": ["text", "dropped_terms", "checked_terms", "text_kept"],
@@ -317,6 +319,9 @@ _OUTPUT_FIELDS: dict[str, list[str]] = {
 }
 
 _DYNAMIC_OUTPUT_MODULES = frozenset({
+    "action_plan",
+    "directional_contribution",
+    "history_compare",
     "configurable_daily_overall",
     "configurable_ranked_group",
     "source_cleaning",
