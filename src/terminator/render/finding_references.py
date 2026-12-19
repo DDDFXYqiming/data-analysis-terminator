@@ -6,6 +6,7 @@ from math import isfinite
 from typing import Any
 
 from terminator.config.fact_references import FINDING_FIELDS, parts
+from terminator.render.authored_claims import manual_claims
 from terminator.render.table_rows import path_value
 
 _ABSENT = object()
@@ -101,7 +102,7 @@ def numbered_references(text: str, *, numbering=None,
 
 def resolve_fact_fields(copy: str, pattern: re.Pattern, lookup, *, default_metric: str = "",
                         default_data: dict | None = None, display=None, fetched: bool = True,
-                        overview: bool = False, render_literals=None) -> dict:
+                        overview: bool = False, render_literals=None, render_value=None) -> dict:
     from terminator.render.table_section import _render_text, format_scalar
 
     issues: dict[tuple[str, str, str], dict] = {}
@@ -143,7 +144,8 @@ def resolve_fact_fields(copy: str, pattern: re.Pattern, lookup, *, default_metri
                 normalized = "{value" + (":" + fmt if fmt else "") + "}"
                 formatted = _render_text(normalized, {"value": value}, display=display, metric=metric)
             suffix = unit.strip().replace("％", "%")
-            return formatted if suffix and formatted.replace("％", "%").endswith(suffix) else formatted + unit
+            shown = formatted if suffix and formatted.replace("％", "%").endswith(suffix) else formatted + unit
+            return render_value(key, shown) if render_value else shown
         issue = {"ref": key, "reason": reason, "kind": kind}
         if explicit:
             issue["metric"] = explicit
@@ -166,12 +168,12 @@ def resolve_fact_fields(copy: str, pattern: re.Pattern, lookup, *, default_metri
 def resolve_finding_text(template: str, data: dict[str, Any], *, metric: str = "", display=None,
                          numbering=None, preview_titles: dict | None = None,
                          numbering_enabled: bool = False, fetched: bool = True,
-                         lookup=None) -> dict:
+                         lookup=None, render_value=None) -> dict:
     issues = {}
 
     def render_copy(copy: str) -> str:
         resolved = resolve_fact_fields(copy, FINDING_FIELDS, lookup, default_metric=metric,
-                                       default_data=data, display=display, fetched=fetched)
+                                       default_data=data, display=display, fetched=fetched, render_value=render_value)
         for issue in resolved["issues"]:
             issues[(issue.get("metric"), issue["ref"], issue["reason"])] = issue
         return resolved["text"]
@@ -179,6 +181,39 @@ def resolve_finding_text(template: str, data: dict[str, Any], *, metric: str = "
     refs = numbered_references(template, numbering=numbering, preview_titles=preview_titles,
                                numbering_enabled=numbering_enabled, render_copy=render_copy)
     return {"text": refs["text"], "issues": [*issues.values(), *refs["issues"]]}
+
+def review_finding_item(source: str | None, data: dict, **options) -> tuple[dict, bool]:
+    """Audit only authored template text; report model use by the resolved slot, not by matching its prose."""
+    from terminator.render.table_section import _REF_RE
+
+    used_explanation = False
+    from_model = data.get("_finding_status") == "complete"
+
+    def value(key, shown):
+        nonlocal used_explanation
+        if key == "text" and shown.strip():
+            used_explanation = True
+            if from_model:
+                return shown.rstrip() + "〔模型解读待核对〕"
+        return shown
+
+    if not data.get("text") and data.get("_finding_notice"):
+        data = {**data, "text": data["_finding_notice"]}
+    if source is None:
+        result = {"text": value("text", str(data.get("text") or "")).strip(), "issues": []}
+        manual = []
+    else:
+        result = resolve_finding_text(source, data, render_value=value, **options)
+        result["text"] = result["text"].strip()
+        manual = manual_claims(_REF_RE.sub(" ", source), FINDING_FIELDS, scope="finding")
+    if used_explanation and from_model:
+        result["issues"].append({"kind": "manual_review", "ref": "模型解读",
+                                 "reason": "模型已生成解读；统计期间、分母、排名和原因仍需人工核对"})
+    if manual:
+        result["issues"].extend(manual)
+        result["text"] += "〔手写内容待核对〕"
+    return result, used_explanation
+
 
 def finding_preview(block: dict, lookup, *, display=None, fetched: bool,
                     preview_titles: dict, numbering_enabled: bool) -> list[dict]:
@@ -190,13 +225,11 @@ def finding_preview(block: dict, lookup, *, display=None, fetched: bool,
         source = item.get("text")
         data = (lookup(metric) or {}) if metric else {}
         data = data if isinstance(data, dict) else {}
-        if source is not None:
-            if data.get("_finding_notice") and not data.get("text"):
-                data = {**data, "text": data["_finding_notice"]}
-            row = resolve_finding_text(str(source), data, metric=metric, display=display, fetched=fetched,
-                                       preview_titles=preview_titles, numbering_enabled=numbering_enabled, lookup=lookup)
-        else:
-            text = data.get("text") or data.get("_finding_notice") or data.get("_error")
-            row = {"text": str(text or "待生成指标文本，或在属性中填写结论"), "issues": []}
+        row, _ = review_finding_item(str(source) if source is not None else None, data,
+                                     metric=metric, display=display, fetched=fetched,
+                                     preview_titles=preview_titles, numbering_enabled=numbering_enabled,
+                                     lookup=lookup)
+        if source is None and not row["text"]:
+            row["text"] = str(data.get("_error") or "待生成指标文本，或在属性中填写结论")
         rows.append({"metric": metric, "source": source, **row})
     return rows

@@ -1,27 +1,12 @@
 """Audit authored prose where the body renderer has verifiable metric evidence."""
 from __future__ import annotations
 
-import re
-
 from terminator.config.fact_references import EXPLICIT_FIELDS
+from terminator.render.authored_claims import manual_claims
 from terminator.render.finding_references import numbered_references, resolve_fact_fields
 
 _LABELS = {"text": "正文", "lead": "前导说明", "note": "表注", "tail": "段尾说明"}
 _TITLES = {"text": "正文", "scope": "数据范围", "template": "正文模板", "table": "表格", "chart": "图表"}
-_LITERAL_NUMBER = re.compile(r"(?<![A-Za-z0-9_.])[-+]?\d[\d,]*(?:\.\d+)?\s*(?:[%％]|个百分点|万条|万件|条|件|人次|人|小时|分钟)")
-_CLAIM = re.compile(r"(?:已|按[^，。；\n]{0,22})去重|去重(?:后|数|统计)|不重复计数|(?:以|按)[^，。；\n]{1,30}(?:为分母|作为分母)")
-
-
-def _manual_issues(source: str, slot: str) -> list[dict]:
-    authored = EXPLICIT_FIELDS.sub(" ", source)
-    checks = []
-    if _LITERAL_NUMBER.search(authored):
-        checks.append({"kind": "manual_review", "ref": "固定数字",
-                       "reason": "固定数字未按当前指标核验；请以实际统计和报告期核对"})
-    if slot == "note" and _CLAIM.search(authored):
-        checks.append({"kind": "manual_review", "ref": "去重或分母口径",
-                       "reason": "注释声称去重或指定了分母；请与实际指标口径核对"})
-    return checks
 
 
 def review_prose(source: str, *, slot: str, lookup, render_legacy, display=None, numbering=None,
@@ -37,7 +22,7 @@ def review_prose(source: str, *, slot: str, lookup, render_legacy, display=None,
 
     refs = numbered_references(source, numbering=numbering, preview_titles=preview_titles,
                                numbering_enabled=numbering_enabled, render_copy=render_copy)
-    manual = _manual_issues(source, slot) if authored else []
+    manual = manual_claims(source, EXPLICIT_FIELDS, scope=slot) if authored else []
     return {"source": source, "text": refs["text"] + ("〔手写内容待核对〕" if manual else ""),
             "issues": [*issues, *refs["issues"], *manual]}
 

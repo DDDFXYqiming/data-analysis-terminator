@@ -7,7 +7,7 @@ from html import escape
 from typing import Any
 
 from terminator.config.fact_references import PROSE_SLOTS
-from terminator.render.finding_references import resolve_finding_text
+from terminator.render.finding_references import review_finding_item
 from terminator.render.prose_references import report_prose, review_prose
 from terminator.render.renderers_core import _escape_table, _find_metric_result
 from terminator.render.number_display import alert_color, display_link, display_text, select_rule
@@ -859,30 +859,24 @@ def _findings(report_data: dict[str, Any], block: dict[str, Any], *, display=Non
     title = str(block.get("title") or "核心发现")
     final = numbering is None or not numbering.collect_only
     rendered = []
-    for item in block.get("items", []):
+    for index, item in enumerate(block.get("items", []), 1):
         metric_id = str(item.get("metric") or default_metric)
         data = _find_metric_result(report_data, metric_id)
-        if data.get("_finding_notice") and not data.get("text"):
-            data = {**data, "text": data["_finding_notice"]}
-        if item.get("text") is not None:
-            resolved = resolve_finding_text(str(item["text"]), data, display=display, metric=metric_id,
-                                            numbering=numbering, lookup=lambda mid: _find_metric_result(report_data, mid))
-            text = resolved["text"].strip()
-            if final:
-                for issue in resolved["issues"]:
-                    note_check(section, title, issue.get("metric") or metric_id, kind=issue["kind"], reference=issue["ref"],
-                               reason=issue["reason"])
-        else:
-            text = str(data.get("text") or "").strip()
-        if text:
-            rendered.append(text)
-            # Fixed prose can share the metric but does not depend on its finding.
-            if final and data.get("text") and str(data["text"]) in text:
+        source = item.get("text")
+        reviewed, used_explanation = review_finding_item(
+            str(source) if source is not None else None, data, display=display, metric=metric_id,
+            numbering=numbering, lookup=lambda mid: _find_metric_result(report_data, mid))
+        if final:
+            for issue in reviewed["issues"]:
+                reference = issue["ref"]
+                if issue["kind"] == "manual_review":
+                    reference = f"第 {index} 条 · {reference}"
+                note_check(section, title, issue.get("metric") or metric_id, kind=issue["kind"],
+                           reference=reference, reason=issue["reason"])
+            if used_explanation:
                 note(section, metric_id, data)
-                if data.get("_finding_status") == "complete":
-                    if note_check(section, title, metric_id, kind="manual_review",
-                                  reason="模型已生成解读；口径、排名及原因仍需以本节统计为准"):
-                        rendered[-1] += "〔模型解读待核对〕"
+        if reviewed["text"]:
+            rendered.append(reviewed["text"])
     if not rendered:
         return []
     lines.extend(["**%s**" % block.get("title", "核心发现"), ""])
