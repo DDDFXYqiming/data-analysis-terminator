@@ -575,6 +575,15 @@ export function cancelPreview(profile: string, key: string, kind: "metrics" | "r
   });
 }
 
+export type HistoryListPreview = Schemas["HistoryListPreview"];
+
+export function previewHistoryList(file: File, sheet: string, signal: AbortSignal): Promise<HistoryListPreview> {
+  const form = new FormData();
+  form.set("file", file);
+  if (sheet) form.set("sheet", sheet);
+  return jsonFetch("/api/history-list/preview", { method: "POST", body: form, headers: {}, signal });
+}
+
 export function previewMetric(
   profile: string,
   metric: Record<string, unknown>,

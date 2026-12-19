@@ -311,7 +311,7 @@ export const PURPOSE_ALIASES: Record<string, string> = {
   sample_records: "明细记录",
   period_quality: "周期质量",
   group_quality: "交叉质量",
-  history_compare: "历史对比",
+  history_compare: "历史问题清单核对",
   low_volume_catalog: "低量清单",
   time_slot_distribution: "超时分布",
 };

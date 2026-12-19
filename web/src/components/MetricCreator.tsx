@@ -6,6 +6,7 @@ import { matchesFieldType } from "../fieldTypes";
 import type { PoolField } from "../useProfile";
 import type { MetricPreviewResult, ModuleSchema } from "../types";
 
+import { HistoryListFields, HistoryListTrial, type HistorySource } from "./HistoryListFields";
 import { LLMPreviewScope } from "./LLMPreviewScope";
 import { ChapterSummaryInputs, ChapterSummaryInputsPreview, type SummaryInputsResult, type SummaryPicks, type SummarySources } from "./ChapterSummaryInputs";
 import { NumberDisplayFields } from "./NumberDisplayFields";
@@ -17,6 +18,7 @@ import { aliasOf, formModule, moduleRestriction, omittedFormParams, sourceRestri
 
 function fieldGroup(param: Param, moduleName: string): "required" | "common" | "advanced" {
   if (requiredParam(param)) return "required";
+  if (moduleName === "history_compare" && ["province_field", "content_field", "theme_field", "object_field"].includes(param.key)) return "common";
   if (moduleName === "elapsed_duration_audit" && param.key !== "duration_timezone") return "common";
   if (moduleName === "duplicate_groups" && (param.key.startsWith("duplicate_") ||
       ["content_field", "grid_field", "province_field", "record_field", "time_field", "min_chars", "scope"].includes(param.key))) return "common";
@@ -198,6 +200,7 @@ function ResultView({ result }: { result: MetricPreviewResult }) {
   if ("chapter_id" in data && ("text" in data || "_finding_notice" in data)) {
     return <p className="metric-result" role="status">{String(data.text || data._finding_notice || "本期未生成摘要。")}</p>;
   }
+  if (typeof data.source_state === "string" && Array.isArray(data.phrase_rows)) return <HistoryListTrial data={data} />;
   if (data.linkSeries) {
     const audit=Array.isArray(data.auditRows)?data.auditRows as Record<string,unknown>[]:[];
     const counts=typeof data.matchingRows==="number"
@@ -301,6 +304,7 @@ export default function MetricCreator({
   const originalSchema = modules.find(m => m.name === moduleName);
   const summaryEdit = !!editId && moduleName === "chapter_summary";
   const coverageEdit = !!editId && moduleName === "topic_coverage";
+  const history = moduleName === "history_compare";
   const savedFields = summaryEdit ? new Set(["prompt","pick","narrative_digits"])
     : coverageEdit ? new Set(["display_top_n","emerging_top_n","emerge_min"]) : null;
   const schema = originalSchema && savedFields && !sourceRestriction(originalSchema, local)
@@ -334,7 +338,10 @@ export default function MetricCreator({
     ? Object.fromEntries(["prompt","pick","narrative_digits"].filter(k => data[k] !== undefined && data[k] !== null)
         .map(k => [k, data[k]]))
     : calc ? calculationDefinition(moduleName,data).params
-    : portable ? genericEdit ? savedAggregate(data) : aggregateParams(poolFields, data) : schema ? cleanParams(schema, data) : {};
+    : portable ? genericEdit ? savedAggregate(data) : aggregateParams(poolFields, data) : schema ? {
+      ...cleanParams(schema, data),
+      ...(history && Object.prototype.hasOwnProperty.call(data, "history_items") ? { history_items: data.history_items } : {}),
+    } : {};
   const params = paramsFor(draft);
   const delta = genericEdit && !portable ? metricDelta(paramsFor(seed),params) : undefined;
   const calculationChanged = !genericEdit || (portable ? JSON.stringify(savedAggregate(seed)) !== JSON.stringify(params)
@@ -357,7 +364,13 @@ export default function MetricCreator({
     draft.duration_start_field && draft.duration_start_field === draft.duration_end_field ? "开始和结束时间请选择不同字段" :
       !!params.duration_status_field !== (Array.isArray(params.duration_status_values) && params.duration_status_values.length > 0)
         ? "筛选业务状态时，状态字段和值必须一起填写" : "";
-  const canTrial = !!schema && !durationIssue && summarySourcesReady && revisionReady && !busy && !styleBusy && !missing.length && !paramErrors.length && (!(projection || movement) || !!inputs) && (!calc || !!calc.ok);
+  const historySource = draft.history_items as HistorySource | null | undefined;
+  const historyRows = history && historySource?.rows;
+  const historyIssue = historyRows && historyRows.length ?
+    !params.content_field || !params.province_field ? "已接入清单：请选择明细正文和省区字段" :
+      historyRows.some(row => !!row.theme) && !params.theme_field ? "清单包含主题映射：请选择明细主题字段" :
+      historyRows.some(row => !!row.object) && !params.object_field ? "清单包含对象映射：请选择明细对象字段" : "" : "";
+  const canTrial = !!schema && !durationIssue && !historyIssue && summarySourcesReady && revisionReady && !busy && !styleBusy && !missing.length && !paramErrors.length && (!(projection || movement) || !!inputs) && (!calc || !!calc.ok);
   const summaryReady = !summaryEdit || typeof draft.prompt === "string" && !!draft.prompt.trim();
   const canSave = canTrial && summaryReady && !!id && (genericEdit || !idError) && (!editId || !!editingSnapshot) && calculationChanged;
 
@@ -420,6 +433,7 @@ export default function MetricCreator({
       const saved = {...(delta?.params ?? params)};
       // The existing scalar transport carries this one validated map as JSON.
       if (summaryEdit && Object.prototype.hasOwnProperty.call(saved,"pick")) saved.pick = JSON.stringify(saved.pick);
+      if (history && Object.prototype.hasOwnProperty.call(saved,"history_items")) saved.history_items = JSON.stringify(saved.history_items);
       const res = await createMetric(profile, id, moduleName, saved, inputs,
         cleaning ? editingSnapshot : undefined, genericEdit && editingSnapshot ? {expected:editingSnapshot,removed:delta?.removed} : undefined);
       if (!editId) setReserved((ids) => [...ids, res.id]);
@@ -688,6 +702,9 @@ export default function MetricCreator({
           {moduleName === "duplicate_groups" && schema && <p className="metric-note">
             不改参数沿用原统计口径。逐月分组可选择月份字段，也可按创建时间归月。相似候选单独统计，不计入精确重复；试跑不会调用模型。
           </p>}
+          {history && schema && <HistoryListFields source={historySource} legacy={!!draft.source_path}
+            disabled={!!busy} onChange={next => changeParams({...draft, history_items: next})} />}
+          {historyIssue && <p role="alert" className="metric-error">{historyIssue}</p>}
           {!advancedOpen && !genericEdit && omittedParams.filter(p => p.formOmitChangesShape === true).map(p => (
             <p className="metric-note" key={p.key}>{String(p.formOmit)}</p>
           ))}

@@ -3,12 +3,15 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from terminator.analysis.metrics.standalone import history_list
 from terminator.config.schema import MetricDefinition
 
 
 class Module:
     module = "history_compare"
+    PREVIEW_WITHOUT_QUERY = True
     PARAM_KEYS = (
+        "history_items",
         "source_columns",
         "source_sheet",
         "content_field",
@@ -23,6 +26,47 @@ class Module:
         "top_count",
     )
 
+    PARAM_SCHEMA = {
+        "history_items": {"type": "object", "desc": "用户选择并映射的历史清单",
+                          "formOmit": "由历史清单面板配置"},
+        "source_path": {"type": "string", "desc": "旧方案历史来源", "formOmit": "仅沿用旧配置，不接受输入路径"},
+        "source_sheet": {"type": "string", "desc": "旧清单工作表", "formOmit": "新清单直接选择工作表"},
+        "source_columns": {"type": "object", "desc": "旧表头映射", "formOmit": "新清单直接选择列"},
+        "phrase_field": {"type": "string", "desc": "旧清单短语列", "formOmit": "新清单直接选择列"},
+        "status_labels": {"type": "object", "desc": "旧状态标签", "formOmit": "保留旧方案的标签设置"},
+        "province_scope": {"type": "any", "desc": "旧区域设置", "formOmit": "新清单按各行指定的同省范围"},
+        "province_field": {"type": "string", "desc": "明细省区字段"},
+        "content_field": {"type": "string", "desc": "明细正文全文检索字段"},
+        "theme_field": {"type": "string", "desc": "明细主题精确值字段"},
+        "object_field": {"type": "string", "desc": "明细对象精确值字段"},
+        "top_count": {"type": "integer", "desc": "排行榜最多展示多少条"},
+    }
+
+    @staticmethod
+    def _trusted_legacy(definition, context):
+        raw = definition.text_param("source_path").strip()
+        if not raw:
+            return True
+        if not context.get("profile_path"):
+            return False
+        configured = Path(raw)
+        profile = Path(context["profile_path"]).resolve()
+        source = configured.resolve() if configured.is_absolute() or configured.parts[0] == "profiles" else (profile / configured).resolve()
+        bundled = Path(__file__).resolve().parents[5] / "profiles" / "_mock_assets"
+        bundled_source = (profile.parent.name == "profiles" and source.parent == bundled and
+                          source.name == f"{profile.name}_history.xlsx" and profile.name.startswith("mock_"))
+        return source.suffix.lower() == ".xlsx" and (source.is_relative_to(profile) or bundled_source)
+
+    def _legacy_rows(self, definition, context):
+        if not self._trusted_legacy(definition, context):
+            return None, []
+        raw = definition.text_param("source_path").strip()
+        path = Path(raw)
+        if raw and not path.is_absolute() and path.parts[0] != "profiles":
+            definition = MetricDefinition(id=definition.id, module=definition.module, inputs=definition.inputs,
+                                          params={**definition.params, "source_path": str(Path(context["profile_path"]) / path)})
+        return self._rows(definition)
+
     def _load_rows(self, path: Path, phrase_field: str, *, sheet_name: str) -> list[dict[str, str]]:
         import openpyxl
 
@@ -33,8 +77,10 @@ class Module:
         finally:
             book.close()
         if not values:
-            return []
+            raise ValueError("旧历史清单没有可用表头，请重新选择来源")
         header = [str(value or "").strip() for value in values[0]]
+        if phrase_field not in header:
+            raise ValueError("旧历史清单缺少已配置的短语列，请重新选择来源")
         rows = []
         for line in values[1:]:
             record = {header[i]: str(value or "").strip() for i, value in enumerate(line) if i < len(header)}
@@ -78,7 +124,9 @@ class Module:
 
     def build_query(self, definition: MetricDefinition, context: dict[str, Any]) -> dict[str, Any] | None:
         params = definition.params
-        _, rows = self._rows(definition)
+        if "history_items" in params:
+            return history_list.query(definition, context)
+        _, rows = self._legacy_rows(definition, context)
         if not rows:
             return None
         content_field = str(params.get("content_field", "content"))
@@ -140,26 +188,14 @@ class Module:
 
     def normalize(self, definition: MetricDefinition, response: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
         params = definition.params
-        path, rows = self._rows(definition)
+        if "history_items" in params:
+            return history_list.result(definition, response)
+        path, rows = self._legacy_rows(definition, context)
         if not rows:
-            return {
-                "id": definition.id,
-                "rows": [],
-                "all_rows": [],
-                "top_rows": [],
-                "total_items": 0,
-                "active_items": 0,
-                "absent_items": 0,
-                "unresolved_active": 0,
-                "resolved_active": 0,
-                "top_provinces": "",
-                "total_matches": 0,
-                "phrase_rows": [], "matched_volume": 0,
-                "text_active_items": 0, "theme_active_items": 0, "object_active_items": 0,
-                "available": False,
-                "source_path": str(path or ""),
-                "data_gap": "历史问题清单未随本期资料提供，待补充后自动对照。",
-            }
+            return history_list.unavailable(
+                definition, "empty" if path else "unconnected",
+                "已接入空历史清单，没有历史事项可核对" if path else "历史清单未接入，不能判断本期是否重现",
+            )
         phrase_field = str(params.get("phrase_field", "匹配短语"))
         phrases = list(dict.fromkeys(row[phrase_field] for row in rows))
         aggs = response.get("aggregations") or {}
@@ -249,5 +285,6 @@ class Module:
             "matched_volume": sum(item["count"] for item in active_rows),
             "phrase_rows": ordered_phrases,
             "available": True,
+            "source_state": "legacy",
             "source_path": str(path),
         }
