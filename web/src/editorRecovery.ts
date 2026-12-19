@@ -4,9 +4,9 @@ import type { Ledger, MetricRevisionReceipt } from "./api";
 import type { FieldDraft } from "./components/FieldsTab";
 
 export type Changes = { body?: ReturnType<typeof useEditorStructure>["bodyDraft"]; ledgers?: Ledger[]; fields?: FieldDraft[] };
-type Copy = { at: number; base: string; changes: Changes };
+export type RecoveryDraft = { at: number; base: string; changes: Changes };
 type RecordState = { token: string; content: string; revision: string };
-type Cache = { sending?: string; token: string; previous: string; copy: Copy | null };
+type Cache = { sending?: string; token: string; previous: string; copy: RecoveryDraft | null };
 type State = "loading" | "ready" | "pending" | "saved" | "failed" | "conflict";
 const key = (profile: string) => "dat.edit.v1:" + profile;
 const random = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, "0")).join("");
@@ -45,23 +45,54 @@ async function upload(profile: string) {
     if (latest.previous === value.previous) remember(profile, { ...latest, sending: undefined, previous: value.token });
   });
 }
+/** Park a reviewed copy under a newly created profile without writing its formal configuration. */
+export async function parkRecoveredCopy(profile: string, draft: RecoveryDraft, revision: string) {
+  await locked(key(profile), async () => {
+    const remote = await request(profile);
+    const old = cached(profile);
+    if (remote.revision !== revision || remote.content || remote.token || old.copy || old.token)
+      throw new Error("新副本已变化，未覆盖其中的草稿");
+    remember(profile, { token: random(), previous: "", copy: { ...draft, base: revision, at: Date.now() } });
+  });
+  // If the server is temporarily unavailable, the new copy still has a durable
+  // local draft and the editor's usual recovery flow can retry the same token.
+  void upload(profile).catch(() => {});
+}
+
+export function matchesMetricWrite(
+  session: { base: string; token: string },
+  draft: Pick<Cache, "copy" | "token">,
+  receipt: MetricRevisionReceipt | null,
+  readback: string,
+): receipt is MetricRevisionReceipt {
+  return !!receipt && draft.token === session.token && receipt.before === session.base
+    && receipt.after === readback && (!draft.copy || draft.copy.base === session.base);
+}
+
 export function useRecovery(profile: string, changes: Changes, busy: boolean) {
   const [state, status] = useState<State>("loading");
-  const [offered, offer] = useState<Copy | null>(null);
+  const [offered, offer] = useState<RecoveryDraft | null>(null);
   const [active, activate] = useState(false);
   const [at, stamp] = useState(0);
   const [attempt, retry] = useState(0);
   const [lastSaved, saved] = useState("");
-  const current = useRef({ profile: "", token: "", revision: "", base: "", ready: false });
+  const current = useRef({ profile: "", token: "", revision: "", base: "", ready: false, conflicted: false });
   const data = useMemo(() => JSON.stringify(changes, function (k, v) {
     return k === "data" && this.type && this.config ? null : v;
   }),
     [changes.body, changes.ledgers, changes.fields]);
   const dirty = data !== "{}";
   const previous = useRef("");
-  const report = (error: unknown) => status(error instanceof Error && error.message === "409" ? "conflict" : "failed");
+  const conflict = () => {
+    current.current.conflicted = true;
+    status("conflict");
+  };
+  const report = (error: unknown) => {
+    if (error instanceof Error && error.message === "409") conflict();
+    else if (!current.current.conflicted) status("failed");
+  };
   useLayoutEffect(() => {
-    const session = { profile, token: "", revision: "", base: "", ready: false };
+    const session = { profile, token: "", revision: "", base: "", ready: false, conflicted: false };
     current.current = session;
     offer(null);
     activate(false);
@@ -71,7 +102,7 @@ export function useRecovery(profile: string, changes: Changes, busy: boolean) {
     if (!profile) return;
     let live = true;
     const changed = (e: StorageEvent) => {
-      if (e.key === key(profile) && cached(profile).token !== session.token) status("conflict");
+      if (e.key === key(profile) && cached(profile).token !== session.token) conflict();
     };
     window.addEventListener("storage", changed);
     void locked(key(profile), async () => {
@@ -94,7 +125,7 @@ export function useRecovery(profile: string, changes: Changes, busy: boolean) {
       session.ready = true;
       saved(localStorage.getItem(key(profile) + ":saved") ?? "");
       offer(value.copy);
-      status(value.token === value.previous ? "ready" : "pending");
+      if (!session.conflicted) status(value.token === value.previous ? "ready" : "pending");
     }).catch(error => { if (live) report(error); });
     return () => {
       live = false;
@@ -103,11 +134,11 @@ export function useRecovery(profile: string, changes: Changes, busy: boolean) {
     };
   }, [profile, attempt]);
 
-  function write(copy: Copy | null) {
+  function write(copy: RecoveryDraft | null) {
     const session = current.current;
     try {
       const old = cached(profile);
-      if (!session.ready || session.profile !== profile || session.token !== old.token) throw new Error("409");
+      if (!session.ready || session.profile !== profile || session.conflicted || session.token !== old.token) throw new Error("409");
       const token = random();
       remember(profile, { token, copy, previous: old.previous, sending: old.sending });
       session.token = token;
@@ -132,7 +163,7 @@ export function useRecovery(profile: string, changes: Changes, busy: boolean) {
     let live = true;
     const flush = () => {
       void upload(profile).then(() => {
-        if (live && cached(profile).token === cached(profile).previous) status("saved");
+        if (live && !current.current.conflicted && cached(profile).token === cached(profile).previous) status("saved");
       }).catch(error => { if (live) report(error); });
     };
     const timer = setTimeout(flush, dirty ? 850 : 0);
@@ -144,7 +175,7 @@ export function useRecovery(profile: string, changes: Changes, busy: boolean) {
   function park() {
     let copy;
     try { copy = cached(profile).copy; } catch (error) { report(error); return false; }
-    if (!copy || state === "conflict" || previous.current !== data) return false;
+    if (!copy || current.current.conflicted || previous.current !== data) return false;
     offer(copy);
     activate(false);
     previous.current = "";
@@ -176,7 +207,7 @@ export function useRecovery(profile: string, changes: Changes, busy: boolean) {
       const session = current.current;
       try {
         const remote = await request(profile);
-        if (!session.ready || session !== current.current || session.base !== remote.revision ||
+        if (!session.ready || session !== current.current || session.conflicted || session.base !== remote.revision ||
             cached(profile).token !== session.token || offered) throw new Error("409");
         const remaining: Changes = JSON.parse(data);
         return await task(async part => {
@@ -192,31 +223,50 @@ export function useRecovery(profile: string, changes: Changes, busy: boolean) {
           activate(Object.keys(remaining).length > 0);
           void upload(profile).catch(() => {});
         }, () => session.base);
-      } catch (error) { report(error); return false; }
+      } catch (error) { if (session === current.current) report(error); return false; }
     });
   }
+  function advanceMetricRevision(receipt: MetricRevisionReceipt | null, readback: string) {
+    const session = current.current;
+    if (session.profile !== profile) return false;
+    try {
+      const savedDraft = cached(profile);
+      if (!session.ready || session.conflicted || offered
+          || !matchesMetricWrite(session, savedDraft, receipt, readback)) throw new Error("409");
+      // Only this audited metrics write can move the base. Preserve edits and
+      // rotate their token, including when the preceding upload is still pending.
+      if (savedDraft.copy && receipt.before !== receipt.after
+          && !write({ ...savedDraft.copy, base: receipt.after, at: Date.now() })) {
+        conflict();
+        return false;
+      }
+      session.base = session.revision = receipt.after;
+      return true;
+    } catch (error) { report(error); return false; }
+  }
+
   return {
     state, offered, at, lastSaved, resume, park, discard, commit, download,
+    hasRecoveryDraft: !!offered || dirty,
+    draftForReview: () => offered ?? (dirty ? {
+      at, base: current.current.base, changes: JSON.parse(data) as Changes,
+    } : null),
+    advanceMetricRevision,
     stale: !!offered && offered.base !== current.current.revision,
     safe: !!profile && current.current.ready && (!dirty || previous.current === data) && state !== "conflict",
     retry: () => {
       if (!current.current.ready) retry(n => n + 1);
       else { previous.current = ""; status("pending"); }
     },
-    advanceMetricRevision: (receipt: MetricRevisionReceipt, readback: string) => {
-      const session = current.current;
-      const savedDraft = cached(profile);
-      if (!session.ready || session.profile !== profile || dirty || offered || state === "conflict"
-          || savedDraft.copy || savedDraft.token !== session.token
-          || receipt.before !== session.base || receipt.after !== readback) return false;
-      session.base = session.revision = receipt.after;
-      return true;
-    },
     savedRevision: () => current.current.ready && current.current.profile === profile ? current.current.revision : "",
     refreshBase: async () => {
       const session = current.current;
+      const base = session.base;
       const remote = await request(profile);
-      if (session === current.current && !cached(profile).copy) session.base = session.revision = remote.revision;
+      if (session === current.current && session.base === base && !session.conflicted) {
+        const stored = cached(profile);
+        if (!stored.copy && stored.token === session.token) session.base = session.revision = remote.revision;
+      }
     },
   };
 }
