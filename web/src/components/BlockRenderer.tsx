@@ -1416,7 +1416,7 @@ function StatsBlock({ block }: { block: Block }) {
 
 function ReferenceNotes({ issues, at }: { issues: ReferenceIssue[]; at?: string }) {
   if (!issues.length) return null;
-  return <ul className="reference-notes" aria-label="引用待核对">
+  return <ul className="reference-notes" aria-label={issues.some(issue => issue.kind === "manual_review") ? "内容待核对" : "引用待核对"}>
     {issues.map(({ metric, ref, reason }, index) => <li key={index}>{at ? at + "：" : ""}
       {metric ? metric + " · " : ""}{ref} · {reason}</li>)}
   </ul>;
