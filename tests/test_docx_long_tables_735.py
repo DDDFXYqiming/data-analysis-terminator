@@ -11,6 +11,7 @@ from docx.oxml.ns import qn
 from terminator.api.profiles_io import write_profile
 from terminator.render.blocks import Table, markdown_to_blocks
 from terminator.render.docx_report import render_all_docx
+from terminator.render.docx_style import DocxConfig, _segment_ranges, build_document, render_blocks
 from terminator.render.table_section import _table
 
 COLUMNS = (
@@ -163,3 +164,85 @@ def test_libreoffice_actual_page_breaks_repeat_context_and_keep_every_row(tmp_pa
     assert markers[0][0] < markers[30][0]
     for page in {i for found in markers.values() for i in found}:
         assert TITLE in re.sub(r"\s+", "", pages[page])
+
+
+def _doc(tmp_path, *, segment_rows=10, paired=False, repeat=True):
+    fixture = tmp_path / "fixture"
+    fixture.mkdir()
+    config = parts()
+    config["render"]["docx"]["table"]["segment_rows"] = segment_rows
+    table = config["render"]["content_templates"]["sections"]["s2"]["blocks"][0]
+    if paired:
+        table["verify_with_ledger"] = "长表底表"
+    if not repeat:
+        table["repeat_headers"] = False
+    write_profile(fixture, config)
+    raw = {"wide": {"items": rows(), "total": 31}}
+    return render_all_docx({"raw": raw, "metric_results": raw}, {}, tmp_path / "out", str(fixture))["docx"]
+
+
+def test_native_segment_ranges_have_one_source_note_and_identical_whole_table_width(tmp_path):
+    doc = Document(_doc(tmp_path))
+    assert len(doc.tables) == 4
+    labels = [table.cell(0, 0).text for table in doc.tables]
+    assert "续表" not in labels[0] and "续表 2/4" in labels[1] and "续表 4/4" in labels[-1]
+    for (start, end), segment in zip([(1,10),(11,20),(21,30),(31,31)], doc.tables):
+        assert f"本段第 {start} 至 {end} 行" in segment.cell(0, 0).text
+        assert "本表展示 31 行" in segment.cell(0, 0).text
+        assert len(segment.rows) == end - start + 4
+        assert [bool(row._tr.xpath("./w:trPr/w:tblHeader")) for row in segment.rows[:3]] == [True] * 3
+        assert segment.cell(3, 0).text == f"R{start:02}"
+        assert segment.cell(len(segment.rows) - 1, 6).text == f"Z{end:02}"
+    assert all([c.width for c in table.columns] == [c.width for c in doc.tables[0].columns] for table in doc.tables)
+    assert doc.tables[1].cell(8, 5).text == LONG_TEXT
+    assert sum("数据来源：合成工作簿" in p.text for p in doc.paragraphs) == 1
+
+
+@pytest.mark.parametrize("opts", [{"paired": True}, {"repeat": False}, {"segment_rows": 0}, {"segment_rows": 500}])
+def test_bound_verification_and_previous_layouts_remain_one_table(tmp_path, opts):
+    doc = Document(_doc(tmp_path, **opts))
+    assert len(doc.tables) == 1
+    assert "本段" not in doc.tables[0].cell(0, 0).text
+
+
+def test_segment_assignment_keeps_native_vertical_merges_and_link_row_associations():
+    original = Table(caption="核对合并数据", headers=("分组","表值"),
+                     rows=tuple(("北", f"编号{i}") for i in range(12)),
+                     merges=(((4, 3),), ()), keep_next=(6,),
+                     display_links=tuple((None, "https://example.com/value") if i == 8 else () for i in range(12)),
+                     display_alerts=tuple((False, True) if i == 11 else () for i in range(12)))
+    assert _segment_ranges(original, 5) == [(0, 8), (8, 12)]
+    cfg = DocxConfig(table_segment_rows=5)
+    doc = build_document(cfg)
+    render_blocks(doc, [original], cfg)
+    first, second = doc.tables
+    assert "本段第 1 至 8 行" in first.cell(0, 0).text
+    assert "本段第 9 至 12 行" in second.cell(0, 0).text
+    first_cells = [row.tc_lst[0].vMerge for row in first._tbl.tr_lst[2:]]
+    assert first_cells[4:7] == ["restart", "continue", "continue"]
+    assert len(second.rows[2].cells[1]._tc.xpath(".//w:hyperlink")) == 1
+    alert = second.rows[-1].cells[1]._tc.xpath(".//w:color")
+    assert alert and alert[0].get(qn("w:val")) == "A61D24"
+
+
+def test_paired_marker_is_word_only():
+    cfg = {**table_config(), "verify_with_ledger": "长表底表"}
+    result = {"items": rows()}
+    for fmt in ("html", "markdown"):
+        assert _table(result, cfg, target=fmt) == _table(result, table_config(), target=fmt)
+    word = next(b for b in markdown_to_blocks("\n".join(_table(result, cfg, target="docx"))) if isinstance(b, Table))
+    assert word.keep_native_table
+
+
+def test_actual_paginated_segment_retains_cross_page_long_row_and_its_label(tmp_path):
+    path = _doc(tmp_path)
+    pages = render_pdf_report(path, tmp_path)
+    marker_pages = {j: [i for i, text in enumerate(pages) if f"L{j:02}" in text] for j in range(31)}
+    assert all(len(found) == 1 for found in marker_pages.values()), marker_pages
+    assert marker_pages[0][0] < marker_pages[30][0]
+    for i in {p for found in marker_pages.values() for p in found}:
+        tight = re.sub(r"\s+", "", pages[i])
+        assert TITLE in tight and "续表2/4" in tight and "本段第11至20行" in tight
+    for i in range(1, 32):
+        assert sum(page.count(f"R{i:02}") for page in pages) == 1
+        assert sum(page.count(f"Z{i:02}") for page in pages) == 1

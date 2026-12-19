@@ -8,7 +8,7 @@ test("Word reference changes supplied settings only and retains existing continu
     page: { size: "A4", margin_cm: [2.5, 2.5, 3, 3] },
     fonts: { body: { size: 10.5, latin: "Arial", extra: "preserve" },
              levels: [{ size: 20 }, { size: 16, align: "left" }] },
-    table: { repeat_header_row: true, format: "native-repeat", custom_table: true },
+    table: { repeat_header_row: true, format: "native-repeat", custom_table: true, segment_rows: 10 },
     footer: { page_number: true, format: "preserve" },
   };
   const output = applyWordStyle(original, {
@@ -23,7 +23,7 @@ test("Word reference changes supplied settings only and retains existing continu
   assert.equal(output.fonts.body.extra, "preserve");
   assert.equal(output.fonts.body.space_after_pt, 0);
   assert.deepEqual(output.fonts.levels[1], { size: 19, align: "left" });
-  assert.deepEqual(output.table, { repeat_header_row: false, format: "native-repeat", custom_table: true });
+  assert.deepEqual(output.table, { repeat_header_row: false, format: "native-repeat", custom_table: true, segment_rows: 10 });
   assert.deepEqual(output.footer, { page_number: false, format: "preserve" });
   assert.equal(output.template, "prior.docx");
   assert.equal(output.numbering, original.numbering);

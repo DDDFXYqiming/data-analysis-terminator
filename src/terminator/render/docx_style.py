@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -57,6 +57,7 @@ class DocxConfig:
     table_header_bold: bool = True
     repeat_header_row: bool = True
     repeat_table_context: bool = False
+    table_segment_rows: int = 0
     header_text: str = ""
     footer_page_number: bool = True
     toc: bool = False
@@ -120,6 +121,9 @@ class DocxConfig:
         cfg.table_header_bold = bool(table.get("header_bold", cfg.table_header_bold))
         cfg.repeat_header_row = bool(table.get("repeat_header_row", cfg.repeat_header_row))
         cfg.repeat_table_context = table.get("repeat_table_context") is True
+        span = table.get("segment_rows")
+        if type(span) is int and 5 <= span <= 200:
+            cfg.table_segment_rows = span
         if raw.get("header_text") is not None:
             cfg.header_text = str(raw.get("header_text") or "")
         footer = raw.get("footer", {}) or {}
@@ -549,7 +553,47 @@ def _apply_run_font(run, cfg: DocxConfig, size: float | None = None) -> None:
     rfonts.set(qn("w:ascii"), cfg.body_font_latin)
     rfonts.set(qn("w:hAnsi"), cfg.body_font_latin)
 
-def _write_table(doc, block: Table, cfg: DocxConfig) -> None:
+def _segment_ranges(block: Table, size: int) -> list[tuple[int, int]]:
+    """Plan row boundaries without bisecting a merged or kept-together group."""
+    count = len(block.rows)
+    if size <= 0 or count <= size:
+        return [(0, count)]
+    blocked = {i + 1 for i in block.keep_next}
+    for runs in block.merges:
+        for start, span in runs:
+            blocked.update(range(start + 1, start + span))
+    result = []
+    start = 0
+    while start < count:
+        end = min(start + size, count)
+        while end < count and end in blocked:
+            end += 1
+        result.append((start, end))
+        start = end
+    return result
+
+
+def _table_layout(doc, block, cfg, headers, rows, cols):
+    # Locked widths first, then the usual whole-table content measurements.
+    available = _text_width(cfg, doc)
+    if block.widths and len(block.widths) >= cols:
+        widths = list(block.widths[:cols])
+    else:
+        widths = _auto_widths(headers or [""] * cols, rows, available, block.lock_widths)
+    requested = sum(widths)
+    if cfg.table_full and not block.widths and requested < available:
+        flexible = [i for i in range(cols) if i >= len(block.lock_widths) or not block.lock_widths[i]]
+        if flexible:
+            for i in flexible:
+                widths[i] += (available - requested) / len(flexible)
+    overflow_cm = requested - available
+    size = cfg.dense_size if cfg.dense_size and (cols >= 6 or overflow_cm > .01) else cfg.table_font_size
+    if overflow_cm > 0:
+        widths = [width * available / requested for width in widths]
+    return widths, size
+
+
+def _write_table(doc, block: Table, cfg: DocxConfig, *, segment=None, layout=None) -> None:
     from docx.enum.table import WD_TABLE_ALIGNMENT
     from docx.enum.text import WD_ALIGN_PARAGRAPH
     from docx.shared import Cm
@@ -564,8 +608,23 @@ def _write_table(doc, block: Table, cfg: DocxConfig) -> None:
     repeat = block.repeat_headers if isinstance(block.repeat_headers, bool) else cfg.repeat_header_row
     # Only a standalone native table can repeat its headers across physical
     # pages; nested layout cells keep a normal caption instead.
-    repeated_context = bool(cfg.repeat_table_context and repeat and block.caption and headers and rows
-                            and getattr(doc, "sections", None))
+    native_context = bool(repeat and block.caption and headers and rows and getattr(doc, "sections", None))
+    if segment is None and native_context and cfg.table_segment_rows and not block.keep_native_table:
+        ranges = _segment_ranges(block, cfg.table_segment_rows)
+        if len(ranges) > 1:
+            shared_layout = _table_layout(doc, block, cfg, headers, rows, cols)
+            for part, (start, end) in enumerate(ranges, 1):
+                caption = block.caption if part == 1 else f"{block.caption}（续表 {part}/{len(ranges)}）"
+                merged = tuple(tuple((i - start, n) for i, n in runs if start <= i < end)
+                               for runs in block.merges)
+                piece = replace(block, caption=caption, rows=block.rows[start:end], merges=merged,
+                                note=block.note if end == len(rows) else "",
+                                keep_next=tuple(i - start for i in block.keep_next if start <= i < end),
+                                display_links=block.display_links[start:end],
+                                display_alerts=block.display_alerts[start:end])
+                _write_table(doc, piece, cfg, segment=(start + 1, end, len(rows)), layout=shared_layout)
+            return
+    repeated_context = native_context and (cfg.repeat_table_context or segment is not None)
     if block.caption and not repeated_context:
         _table_caption(doc.add_paragraph(), block.caption, cfg, centered=block.caption_center)
 
@@ -593,23 +652,7 @@ def _write_table(doc, block: Table, cfg: DocxConfig) -> None:
         pass
 
     aligns = list(block.align) + ["l"] * (cols - len(block.align))
-    # #329：锁定列宽优先，其余按「数值 / 日期 / 短标签 / 长说明」的宽度偏好分配；
-    # 最小宽度合计超限不再无限缩字，改为提示改布局。
-    available = _text_width(cfg, doc)
-    if block.widths and len(block.widths) >= cols:
-        widths = list(block.widths[:cols])
-    else:
-        widths = _auto_widths(headers or [""] * cols, rows, available, block.lock_widths)
-    requested = sum(widths)
-    if cfg.table_full and not block.widths and requested < available:
-        flexible = [i for i in range(cols) if i >= len(block.lock_widths) or not block.lock_widths[i]]
-        if flexible:
-            for i in flexible:
-                widths[i] += (available - requested) / len(flexible)
-    overflow_cm = requested - available
-    size = cfg.dense_size if cfg.dense_size and (cols >= 6 or overflow_cm > .01) else cfg.table_font_size
-    if overflow_cm > 0:
-        widths = [width * available / requested for width in widths]
+    widths, size = layout or _table_layout(doc, block, cfg, headers, rows, cols)
 
     def fill(row_obj, values: list[Any], header: bool = False, row_index: int = -1) -> None:
         for i, cell in enumerate(row_obj.cells):
@@ -674,7 +717,11 @@ def _write_table(doc, block: Table, cfg: DocxConfig) -> None:
         if cols > 1:
             cell = cell.merge(context_row.cells[-1])
         cell.width = Cm(sum(widths))
-        _table_caption(cell.paragraphs[0], f"{block.caption} · 本表展示 {len(rows)} 行", cfg, inside=True)
+        count = segment[2] if segment else len(rows)
+        label = f"{block.caption} · 本表展示 {count} 行"
+        if segment:
+            label += f" · 本段第 {segment[0]} 至 {segment[1]} 行"
+        _table_caption(cell.paragraphs[0], label, cfg, inside=True)
         _row_flag(context_row, "cantSplit", True)
         _repeat_header(context_row)
     if headers:

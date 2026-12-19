@@ -39,6 +39,7 @@ type Docx = {
     header_bold?: boolean;
     repeat_header_row?: boolean;
     repeat_table_context?: boolean;
+    segment_rows?: number;
   };
   template?: string;
   header_text?: string;
@@ -394,6 +395,18 @@ function WordOptions({ value: d, change }: { value: Docx; change: (patch: Docx) 
         {check("图表", d.charts ?? true, (charts) => change({ charts }))}
       </div>
       {d.table?.repeat_table_context && <p>独立的有标题表格会随表头重复表题和已展示的行数。并排表格不重复；实际分页以下载的 Word 文件为准。</p>}
+      <div className="output-flags">
+        {check("长表添加续表分段", !!d.table?.segment_rows, (enabled) =>
+          change({ table: { ...d.table, segment_rows: enabled ? 15 : 0 } }),
+        )}
+        {!!d.table?.segment_rows && <label>每段参考行数
+          <InputNumber aria-label="每段参考行数" min={5} max={200} precision={0} value={d.table.segment_rows}
+            onChange={value => value !== null && change({ table: { ...d.table, segment_rows: value } })} />
+        </label>}
+      </div>
+      {!!d.table?.segment_rows && <p>在启用重复表头的独立有标题长表中，显示续表题与各段行数范围；
+        合并组可让段落超过参考行数。同一段可能跨多页，不表示每页起止行。
+        并排表和绑定台账核对的表仍保持原样。</p>}
     </>
   );
 }
