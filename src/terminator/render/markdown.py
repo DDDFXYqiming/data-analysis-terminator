@@ -192,7 +192,7 @@ def build_markdown_content(
     focus = focus_label(data_dict)
     if chapter:
         numbering.begin_chapter(_chapter_number(chapter))
-        overview = render_chapter_overview(chapter_overviews.get(chapter.id), data_dict)
+        overview = render_chapter_overview(chapter_overviews.get(chapter.id), data_dict, chapter=chapter, display=profile_config.get("_number_display"))
         if publication:
             content += f"# {chapter.title}\n\n"
             if profile_config.get("report_title"):
@@ -223,7 +223,7 @@ def build_markdown_content(
             cid = getattr(ch, "id", "")
             nested = False
             chapter_summaries = (profile_config or {}).get("chapter_summaries", {}) or {}
-            overview = render_chapter_overview(chapter_overviews.get(cid), data_dict)
+            overview = render_chapter_overview(chapter_overviews.get(cid), data_dict, chapter=ch, display=profile_config.get("_number_display"))
             # Word's full report keeps the saved outline independently of its visual preset.
             structural = False
             if numbered_chapter_headings and _chapter_number(ch) > 0 and ch.sections:

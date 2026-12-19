@@ -2022,7 +2022,7 @@ function App() {
                 } as React.CSSProperties
               }
             >
-              {canvasChapter && <ChapterOverviewHeading chapter={canvasChapter} values={overviewValues}
+              {canvasChapter && <ChapterOverviewHeading chapter={canvasChapter} values={overviewValues} stale={previewStale}
                 onEdit={manual && !lockedDraft ? () => openChapterOverview(canvasChapter.id) : undefined}/>}
               <header className="canvas-head">
                 <div className="canvas-eyebrow">

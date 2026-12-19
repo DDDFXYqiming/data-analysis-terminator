@@ -32,12 +32,17 @@ export function editableFindings(report: ReportPreview) {
 export function requiredMetrics(block: Block): string[] {
   const ids = block.metric ? [block.metric] : [];
   if (block.type === "findings") {
-    for (const item of findingItems(block)) if (item.metric) ids.push(item.metric);
+    for (const item of findingItems(block)) {
+      if (item.metric) ids.push(item.metric);
+      for (const match of (item.text ?? "").matchAll(/\{\{?([a-zA-Z_][\w-]*)::[a-zA-Z_][\w.-]*(?::[a-z][a-z0-9_]*)?\}\}?/g)) {
+        ids.push(match[1]);
+      }
+    }
   }
   if (block.type === "row" && Array.isArray(block.data?.children)) {
     for (const child of block.data.children) ids.push(...requiredMetrics(child));
   }
-  return ids;
+  return [...new Set(ids)];
 }
 
 export function findingSignature(value: unknown) {
@@ -50,6 +55,7 @@ export function findingSignature(value: unknown) {
 }
 
 export interface ReferenceIssue {
+  metric?: string;
   ref: string;
   reason: string;
 }
@@ -70,7 +76,7 @@ export function findingText(block: Block, item: FindingItem, index: number): Fin
   if (cached) return cached;
   const data = metric === block.metric ? block.data : null;
   const text = source !== null
-    ? source.replace(numberedToken(), "〔保存后核对编号〕").replace(/\{\{?[a-zA-Z_][\w.]*(?::[a-z][a-z0-9_]*)?\}\}?/g, "〔保存后核对字段〕")
+    ? source.replace(numberedToken(), "〔保存后核对编号〕").replace(/\{\{?(?:[a-zA-Z_][\w-]*::)?[a-zA-Z_][\w.-]*(?::[a-z][a-z0-9_]*)?\}\}?(?:[ \t]*(?:个百分点|小时|分钟|万元|千元|万件|万条|%|％|秒|元|万|条|件|次|人))?/g, "〔保存后核对字段〕")
     : String(data?.text || data?._finding_notice || data?._error || "待生成指标文本，或在属性中填写结论");
   return { metric, source, text, issues: [] };
 }

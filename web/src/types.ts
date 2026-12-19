@@ -47,6 +47,7 @@ export interface Chapter {
   summary: unknown;
   guide: string;
   overview?: string;
+  overviewPreview?: { source: string; text: string; issues: import("./findings").ReferenceIssue[] } | null;
   sections: Section[];
 }
 

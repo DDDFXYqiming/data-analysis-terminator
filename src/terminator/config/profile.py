@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import json
 import os
-import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+from terminator.config.fact_references import OVERVIEW_REF, finding_metric_ids, metric_ids
 from terminator.config.heading_numbering import (
     chapter_prefix, heading_text, legacy_titles, section_prefix,
 )
@@ -234,11 +234,17 @@ def report_spec_from_profile(profile: dict[str, Any]) -> ReportSpec:
     )
 
 
-OVERVIEW_REF = re.compile(r"\{([A-Za-z_][A-Za-z0-9_-]*)\.([A-Za-z_][A-Za-z0-9_-]*)\}")
-
-
 def overview_metric_ids(text: object) -> tuple[str, ...]:
-    return tuple(dict.fromkeys(m[1] for m in OVERVIEW_REF.finditer(text))) if isinstance(text, str) else ()
+    return metric_ids(text, OVERVIEW_REF)
+
+
+def _finding_reference_metrics(section):
+    legacy = section.get("findings")
+    if isinstance(legacy, dict):
+        yield from finding_metric_ids(legacy)
+    for block in section.get("blocks") or []:
+        if isinstance(block, dict) and block.get("type") in ("findings", "row"):
+            yield from finding_metric_ids(block)
 
 
 def _province_metric_ids(section):
@@ -271,6 +277,7 @@ def metric_requirements_from_profile(profile: dict[str, Any]) -> MetricRequireme
         by_chapter[chapter_id] = tuple(dict.fromkeys(
             [mid for section in entries for mid in section.get("metrics", [])]
             + [mid for section in entries for mid in _province_metric_ids(sections.get(section["id"]) or {})]
+            + [mid for section in entries for mid in _finding_reference_metrics(sections.get(section["id"]) or {}) if mid in known]
             + [item["metric"] for item in chapter_summaries.get(chapter_id, ()) if item.get("metric")]
             + [mid for mid in overview_metric_ids(overviews.get(chapter_id)) if mid in known]
         ))

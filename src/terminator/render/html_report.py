@@ -230,7 +230,7 @@ def _render_page(
             cid = getattr(chapter, "id", "")
             if cid and cid not in emitted:
                 emitted.add(cid)
-                overview_text = render_chapter_overview(chapter_overviews.get(cid), report_data)
+                overview_text = render_chapter_overview(chapter_overviews.get(cid), report_data, chapter=chapter, display=pc.get("_number_display"))
                 if not overview_text:
                     from terminator.render.table_section import chapter_summary_items
 
