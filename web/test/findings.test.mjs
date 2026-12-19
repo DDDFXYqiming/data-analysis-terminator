@@ -42,3 +42,10 @@ test("legacy finding reads server-resolved data without saving or rewriting old 
   assert.equal(findingText(block, {...findingItems(block)[0], metric:"other"}, 0).text, "占比 〔保存后核对字段〕");
   assert.deepEqual(savedBlockShape(block), {type:"findings", metric:"rank", items:[{text:row.source}]});
 });
+
+test("cross-metric references join saved dependencies and unsaved copy hides missing units", () => {
+  const item = {text:"累计 {total}，末月 {last-2026::items.0.count:fixed2}条"};
+  const block = {type:"findings", metric:"volume", config:{items:[item]}, data:null};
+  assert.deepEqual(requiredMetrics(block), ["volume","last-2026"]);
+  assert.equal(findingText(block, item, 0).text, "累计 〔保存后核对字段〕，末月 〔保存后核对字段〕");
+});

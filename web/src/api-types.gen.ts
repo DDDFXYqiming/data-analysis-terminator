@@ -3889,6 +3889,9 @@ export interface components {
              * @default
              */
             overview: string;
+            overviewPreview?: {
+                [key: string]: unknown;
+            } | null;
             /** Sections */
             sections?: components["schemas"]["SectionModel"][];
         };

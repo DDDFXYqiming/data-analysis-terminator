@@ -314,6 +314,9 @@ def format_scalar(value: float, kind: str, *, display=None, metric: str = "") ->
         return "{:,}".format(int(round(number)))
     if kind == "float":
         return "{:,.2f}".format(number)
+    fixed = re.fullmatch(r"fixed([0-6])", kind)
+    if fixed:
+        return format(number, f",.{fixed[1]}f")
     return ""
 
 
@@ -838,11 +841,11 @@ def _findings(report_data: dict[str, Any], block: dict[str, Any], *, display=Non
             data = {**data, "text": data["_finding_notice"]}
         if item.get("text") is not None:
             resolved = resolve_finding_text(str(item["text"]), data, display=display, metric=metric_id,
-                                            numbering=numbering)
+                                            numbering=numbering, lookup=lambda mid: _find_metric_result(report_data, mid))
             text = resolved["text"].strip()
             if final:
                 for issue in resolved["issues"]:
-                    note_check(section, title, metric_id, kind=issue["kind"], reference=issue["ref"],
+                    note_check(section, title, issue.get("metric") or metric_id, kind=issue["kind"], reference=issue["ref"],
                                reason=issue["reason"])
         else:
             text = str(data.get("text") or "").strip()

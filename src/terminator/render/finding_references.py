@@ -5,12 +5,9 @@ import re
 from math import isfinite
 from typing import Any
 
+from terminator.config.fact_references import FINDING_FIELDS, parts
 from terminator.render.table_rows import path_value
 
-_FIELD = r"([A-Za-z_][A-Za-z0-9_.]*)(?::([a-z][a-z0-9_]*))?"
-# Units belong to the field, not to the missing-value marker.
-_ATTACHED_UNIT = r"(?P<unit>[ \t]*(?:个百分点|小时|分钟|万元|千元|万件|万条|%|％|秒|元|万|条|件|次|人))?"
-_FIELD_RE = re.compile(r"(?:\{\{" + _FIELD + r"\}\}|\{" + _FIELD + r"\})" + _ATTACHED_UNIT)
 _ABSENT = object()
 _TABLE_KINDS = frozenset({
     "table", "stats", "matrix", "count", "ranked", "pairs", "pairs_long",
@@ -102,25 +99,33 @@ def numbered_references(text: str, *, numbering=None,
     return {"text": rendered, "values": values, "issues": list(issues.values())}
 
 
-def resolve_finding_text(template: str, data: dict[str, Any], *, metric: str = "", display=None,
-                         numbering=None, preview_titles: dict | None = None,
-                         numbering_enabled: bool = False, fetched: bool = True) -> dict:
+def resolve_fact_fields(copy: str, pattern: re.Pattern, lookup, *, default_metric: str = "",
+                        default_data: dict | None = None, display=None, fetched: bool = True,
+                        overview: bool = False) -> dict:
     from terminator.render.table_section import _render_text, format_scalar
 
-    issues: dict[tuple[str, str], dict] = {}
-    # Resolve variables only in configured copy, never in a metric value or a referenced title.
+    issues: dict[tuple[str, str, str], dict] = {}
+
     def substitute(match: re.Match) -> str:
-        key, fmt = (match[1], match[2]) if match[1] is not None else (match[3], match[4])
+        explicit, key, fmt = parts(match)
+        metric = explicit or default_metric
+        if explicit:
+            result = lookup(explicit) if lookup else None
+        else:
+            result = default_data
+        result = result if isinstance(result, dict) else {}
         unit = match.group("unit") or ""
-        value = path_value(data, key, _ABSENT)
+        value = path_value(result, key, _ABSENT)
         kind = "invalid_reference"
         if not metric:
             reason = "未绑定指标，请在此条结论中选择提供该字段的指标"
+        elif explicit and (any(part.startswith("_") for part in key.split(".")) or key == "text"):
+            reason = "跨指标只能引用公开的数据字段；模型解读请单独绑定"
         elif value is _ABSENT:
             if not fetched:
                 return "〔待取数〕"
-            if not data or data.get("_error"):
-                kind, reason = "missing_data", "本期指标没有结果，请检查指标后重新取数"
+            if not result or result.get("_error"):
+                kind, reason = "missing_data", "本期指标没有结果，请核对指标或重新取数"
             else:
                 reason = "指标没有此值，请核对字段路径及本期是否存在对应行"
         elif value is None or value == "":
@@ -131,17 +136,40 @@ def resolve_finding_text(template: str, data: dict[str, Any], *, metric: str = "
                       or not format_scalar(value, fmt, display=display, metric=metric)):
             reason = "格式与字段不匹配，请核对数字格式或去掉格式后缀"
         else:
-            normalized = "{" + key + (":" + fmt if fmt else "") + "}"
-            formatted = _render_text(normalized, data, display=display, metric=metric)
+            # Preserve the existing precision of legacy unformatted overview values.
+            if overview and isinstance(value, float) and not fmt:
+                formatted = f"{value:,.12g}"
+            else:
+                normalized = "{value" + (":" + fmt if fmt else "") + "}"
+                formatted = _render_text(normalized, {"value": value}, display=display, metric=metric)
             suffix = unit.strip().replace("％", "%")
             return formatted if suffix and formatted.replace("％", "%").endswith(suffix) else formatted + unit
-        issues[(key, reason)] = {"ref": key, "reason": reason, "kind": kind}
-        return "〔字段待核对〕"
+        issue = {"ref": key, "reason": reason, "kind": kind}
+        if explicit:
+            issue["metric"] = explicit
+        issues[(metric, key, reason)] = issue
+        return "待核对" if overview else "〔字段待核对〕"
+
+    text = pattern.sub(substitute, copy)
+    return {"text": text, "issues": list(issues.values())}
+
+
+def resolve_finding_text(template: str, data: dict[str, Any], *, metric: str = "", display=None,
+                         numbering=None, preview_titles: dict | None = None,
+                         numbering_enabled: bool = False, fetched: bool = True,
+                         lookup=None) -> dict:
+    issues = {}
+
+    def render_copy(copy: str) -> str:
+        resolved = resolve_fact_fields(copy, FINDING_FIELDS, lookup, default_metric=metric,
+                                       default_data=data, display=display, fetched=fetched)
+        for issue in resolved["issues"]:
+            issues[(issue.get("metric"), issue["ref"], issue["reason"])] = issue
+        return resolved["text"]
 
     refs = numbered_references(template, numbering=numbering, preview_titles=preview_titles,
-                               numbering_enabled=numbering_enabled, render_copy=lambda copy: _FIELD_RE.sub(substitute, copy))
+                               numbering_enabled=numbering_enabled, render_copy=render_copy)
     return {"text": refs["text"], "issues": [*issues.values(), *refs["issues"]]}
-
 
 def finding_preview(block: dict, lookup, *, display=None, fetched: bool,
                     preview_titles: dict, numbering_enabled: bool) -> list[dict]:
@@ -157,7 +185,7 @@ def finding_preview(block: dict, lookup, *, display=None, fetched: bool,
             if data.get("_finding_notice") and not data.get("text"):
                 data = {**data, "text": data["_finding_notice"]}
             row = resolve_finding_text(str(source), data, metric=metric, display=display, fetched=fetched,
-                                       preview_titles=preview_titles, numbering_enabled=numbering_enabled)
+                                       preview_titles=preview_titles, numbering_enabled=numbering_enabled, lookup=lookup)
         else:
             text = data.get("text") or data.get("_finding_notice") or data.get("_error")
             row = {"text": str(text or "待生成指标文本，或在属性中填写结论"), "issues": []}

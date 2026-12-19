@@ -844,6 +844,7 @@ class ChapterModel(BaseModel):
     summary: Any | None = None
     guide: str = ""
     overview: str = ""
+    overviewPreview: dict[str, Any] | None = None
     sections: list[SectionModel] = Field(default_factory=list)
 
 
@@ -2640,6 +2641,7 @@ def create_app() -> FastAPI:
                                 preview_cache.put(target, metric_results,
                                                   fingerprint=preview_fingerprint(result_key), fetched_at=stamped)
 
+        from terminator.config.fact_references import finding_metric_ids
         from terminator.render.finding_references import chapter_reference_titles, finding_preview, numbered_references
 
         numbering_conf = (render.get("docx") or {}).get("numbering") or {}
@@ -2700,8 +2702,9 @@ def create_app() -> FastAPI:
             if btype == "findings":
                 entry["data"] = {**(data or {}), **finding_data(block, titles)}
                 if structure_only and not preview_reused and not strict:
-                    is_sample |= any(block_metric(str(item.get("metric") or "")) is not None
-                                     for item in block.get("items") or [] if isinstance(item, dict))
+                    ids = [str(item.get("metric") or "") for item in block.get("items") or []
+                           if isinstance(item, dict)]
+                    is_sample |= any(block_metric(mid) is not None for mid in (*ids, *finding_metric_ids(block)))
             if btype in ("text", "template"):
                 text = str(block.get("text") or "")
                 refs = numbered_references(text, preview_titles=titles, numbering_enabled=numbering_enabled)
@@ -2715,10 +2718,12 @@ def create_app() -> FastAPI:
                 entry["sample"] = True
             return entry
 
-        from terminator.render.chapter_overview import overview_values
+        from terminator.render.chapter_overview import overview_preview, overview_values
 
         chapter_overviews = templates.get("chapter_overviews") or {}
-        values = overview_values(metric_results) if not is_mock and (not structure_only or preview_reused) else {}
+        verified_values = not is_mock and (not structure_only or preview_reused)
+        overview_results = metric_results if verified_values else {}
+        values = overview_values(overview_results)
         chapters = []
         for ch in spec.chapters:
             sections = []
@@ -2730,7 +2735,8 @@ def create_app() -> FastAPI:
                 findings = sec_conf.get("findings") or None
                 legacy_data = finding_data(findings, titles) if findings else None
                 if legacy_data is not None and structure_only and not preview_reused and not strict:
-                    legacy_data["_sample"] = any(block_metric(row["metric"]) is not None for row in legacy_data["_findingPreview"])
+                    ids = [row["metric"] for row in legacy_data["_findingPreview"]]
+                    legacy_data["_sample"] = any(block_metric(mid) is not None for mid in (*ids, *finding_metric_ids(findings)))
                 sections.append(
                     {
                         "id": sec.id,
@@ -2756,6 +2762,8 @@ def create_app() -> FastAPI:
                     "summary": (templates.get("chapter_summaries") or {}).get(ch.id),
                     "guide": (templates.get("chapter_guides") or {}).get(ch.id, ""),
                     "overview": overview if isinstance(overview, str) else "",
+                    "overviewPreview": overview_preview(overview, overview_results.get,
+                                                        display=render.get("number_display"), fetched=verified_values),
                     "sections": sections,
                 }
             )
@@ -3568,7 +3576,7 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
                 if finding.get("fix"):
                     log(f"  改法：{finding['fix']}")
             if not report.get("findings"):
-                log("预检通过：指标、上游依赖、字段引用都没发现问题")
+                log("配置预检通过：指标定义、上游依赖与数据字段满足运行条件；正文引用见取数或成品核对")
         except Exception as exc:
             log(f"预检没跑成（不影响本次运行）：{exc}")
 

@@ -8617,6 +8617,18 @@
             "title": "Overview",
             "default": ""
           },
+          "overviewPreview": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overviewpreview"
+          },
           "sections": {
             "items": {
               "$ref": "#/components/schemas/SectionModel"

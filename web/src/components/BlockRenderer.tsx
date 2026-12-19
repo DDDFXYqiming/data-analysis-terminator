@@ -1393,7 +1393,8 @@ function StatsBlock({ block }: { block: Block }) {
 function ReferenceNotes({ issues, at }: { issues: ReferenceIssue[]; at?: string }) {
   if (!issues.length) return null;
   return <ul className="reference-notes" aria-label="引用待核对">
-    {issues.map(({ ref, reason }, index) => <li key={index}>{at ? at + "：" : ""}{ref} · {reason}</li>)}
+    {issues.map(({ metric, ref, reason }, index) => <li key={index}>{at ? at + "：" : ""}
+      {metric ? metric + " · " : ""}{ref} · {reason}</li>)}
   </ul>;
 }
 

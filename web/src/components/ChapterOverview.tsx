@@ -7,17 +7,24 @@ import "./ChapterOverview.css";
 type Values = Record<string, Record<string, string>>;
 
 export function overviewText(text: string, values: Values) {
-  return text.replace(/\{([A-Za-z_][A-Za-z0-9_-]*)\.([A-Za-z_][A-Za-z0-9_-]*)\}/g,
-    (_, metric: string, field: string) => values[metric]?.[field] ?? "待核对");
+  return text.replace(/\{\{?([A-Za-z_][\w-]*)(?:::|\.)([A-Za-z_][\w.-]*)(?::([a-z][a-z0-9_]*))?\}\}?([ \t]*(?:个百分点|小时|分钟|万元|千元|万件|万条|%|％|秒|元|万|条|件|次|人))?/g,
+    (_, metric: string, field: string, format: string | undefined, unit = "") => {
+      const real = format === undefined ? values[metric]?.[field] : undefined;
+      return real !== undefined ? real + unit : "待核对";
+    });
 }
 
-export function ChapterOverviewHeading({chapter, values, onEdit}: {
-  chapter: Chapter; values: Values; onEdit?: () => void;
+export function ChapterOverviewHeading({chapter, values, stale, onEdit}: {
+  chapter: Chapter; values: Values; stale?: boolean; onEdit?: () => void;
 }) {
   if (!chapter.overview?.trim()) return null;
+  const verified = !stale && chapter.overviewPreview?.source === chapter.overview ? chapter.overviewPreview : null;
   return <section className="canvas-chapter-overview" aria-label="章节概要">
     <h2>{chapter.title}</h2>
-    <div>{overviewText(chapter.overview, values)}</div>
+    <div>{verified?.text ?? overviewText(chapter.overview, values)}</div>
+    {!!verified?.issues.length && <ul aria-label="章节概要引用待核对">
+      {verified.issues.map(({metric, ref, reason}, i) => <li key={i}>{metric} · {ref} · {reason}</li>)}
+    </ul>}
     {onEdit && <Button type="link" size="small" onClick={onEdit}>编辑章节概要</Button>}
   </section>;
 }
@@ -58,7 +65,8 @@ export default function ChapterOverview({chapter, values, labels, disabled, onCh
           style={{minWidth:185,maxWidth:265}}/>
         <Button disabled={disabled||!field||text.length+field.length>4000} onClick={insert}>插入指标值</Button>
       </Space>
-      <p>也可输入 {"{指标标识.字段}"}。取到真实结果才显示数值，暂无结果时标为“待核对”。</p>
+      <p>可用 {"{指标标识.字段}"}；列表或固定精度示例：{"{rank::items.0.share_pct:pct}"}、
+        {"{volume::total:fixed2}"}。将示例标识换成实际指标，保存并重新取数后核对。</p>
     </section>
   </RightPanel>;
 }

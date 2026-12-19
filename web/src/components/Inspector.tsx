@@ -480,12 +480,13 @@ export default function Inspector({
                   options={metricOptions(metrics, aliasOfField)} value={item.metric || undefined}
                   onChange={metric => change({metric})} />
                 <Input.TextArea autoSize={{minRows:2,maxRows:8}} aria-label={`发现 ${index + 1} 内容`}
-                  placeholder="留空引用指标文本，也可写入结论并引用 {total} 等字段"
+                  placeholder="留空引用指标文本；{total} 沿用本指标，{rank::items.0.count} 可跨指标"
                   value={item.text ?? ""} onChange={e => change({text:e.target.value || undefined})} />
                 {items.length > 1 && <Button type="text" size="small"
                   onClick={() => onUpdate({items:items.filter((_, i) => i !== index)})}>移除此条</Button>}
               </Field>;
             })}
+            <p className="muted">跨指标例：{"{rank::items.0.share_pct:pct}"}（请使用实际指标标识）。</p>
             <Button size="small" onClick={() => onUpdate({items:[...findingItems(block), {}]})}>添加一条发现</Button>
           </>}
           {block.type === "scope" && <Field label="口径说明">
