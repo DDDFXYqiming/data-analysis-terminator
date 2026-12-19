@@ -1,6 +1,6 @@
 import "./Ledgers.css";
 import { useContext, useEffect, useLayoutEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
-import { Button, Empty, Input, Modal, Select, Spin, Tag, message } from "antd";
+import { Button, Empty, Input, InputNumber, Modal, Select, Spin, Tag, message } from "antd";
 import {
   DeleteOutlined,
   PlusOutlined,
@@ -29,6 +29,9 @@ export type LedgerDraftSnapshot = {
   text?: string;
 };
 
+const MAX_EXCEL_DATA_ROWS = 1_048_575;
+const DEFAULT_SHEET_ROWS = 500;
+
 function ledgerConfig(drafts: Ledger[]): Record<string, unknown> {
   const entries = new Map<string, unknown>();
   for (const ledger of drafts) {
@@ -37,6 +40,12 @@ function ledgerConfig(drafts: Ledger[]): Record<string, unknown> {
     if (entries.has(key)) throw new Error(`台账名「${key}」重复`);
     for (const sheet of ledger.sheets) {
       if (!sheet.rows.trim()) throw new Error(`请为「${sheet.sheetName || key}」选择取数来源`);
+      if (sheet.options.limit_unbounded !== true && !sheet.options.nested && sheet.options.limit !== undefined) {
+        const n = Number(sheet.options.limit);
+        if (!Number.isInteger(n) || n < 1 || n > MAX_EXCEL_DATA_ROWS) {
+          throw new Error(`「${sheet.sheetName || key}」的导出行数必须在 1 至 ${MAX_EXCEL_DATA_ROWS} 之间`);
+        }
+      }
       if (!sheet.columns.some(c => c.key.trim())) throw new Error(`请为「${sheet.sheetName || key}」至少选择一列`);
       if (sheet.columns.some(c => c.label.trim() && !c.key.trim())) throw new Error(`「${sheet.sheetName || key}」中有列名缺少列键`);
     }
@@ -65,7 +74,7 @@ function blankColumn(): LedgerColumn {
 }
 
 function blankSheet(sheetName: string): LedgerSheet {
-  return { sheetName, rows: "", columns: [blankColumn()], options: {} };
+  return { sheetName, rows: "", columns: [blankColumn()], options: { strict_row_source: true } };
 }
 
 function blankLedger(taken: Set<string>): Ledger {
@@ -158,13 +167,14 @@ function SheetPreviewTable({
       <div className="sheet-preview-head">
         <span>
           导出预览 · 前 {mine.rows?.length ?? 0} 行
-          {typeof mine.totalRows === "number" && ` · 共 ${mine.totalRows} 行`}
+          {typeof mine.totalRows === "number" && ` · 预计写入 ${mine.totalRows} 行`}
         </span>
         {mine.mock && <Tag color="warning">示例数据</Tag>}
       </div>
       {mine.mock && mine.mockReason && (
         <div className="sheet-preview-note">{mine.mockReason}</div>
       )}
+      {mine.scopeNote && <div className="sheet-preview-note">{mine.scopeNote}</div>}
       <table className="sheet-preview-table">
         <thead>
           <tr>
@@ -329,7 +339,10 @@ export default function Ledgers({
     setDrafts((prev) =>
       prev.map((l, i) =>
         i === li
-          ? { ...l, sheets: l.sheets.map((s, j) => (j === si ? { ...s, ...patch } : s)) }
+          ? { ...l, sheets: l.sheets.map((s, j) => (j === si ? {
+              ...s, ...patch,
+              options: { ...s.options, ...patch.options, ...(patch.rows != null ? { strict_row_source: true } : {}) },
+            } : s)) }
           : l
       )
     );
@@ -722,7 +735,7 @@ export default function Ledgers({
                 <b>{sh.sheetName || `工作表 ${i + 1}`}</b>
                 <span className="dry-run-meta">
                   {sh.ledger} · {sh.metric}
-                  {typeof sh.totalRows === "number" && ` · 共 ${sh.totalRows} 行`}
+                  {typeof sh.totalRows === "number" && ` · 预计写入 ${sh.totalRows} 行`}
                 </span>
                 {sh.mock && <Tag color="warning">示例数据</Tag>}
               </div>
@@ -733,6 +746,7 @@ export default function Ledgers({
                   {sh.mock && sh.mockReason && (
                     <div className="dry-run-note">{sh.mockReason}</div>
                   )}
+                  {sh.scopeNote && <div className="dry-run-note">{sh.scopeNote}</div>}
                   <table className="dry-run-table">
                     <thead>
                       <tr>
@@ -753,7 +767,7 @@ export default function Ledgers({
                   </table>
                   {sh.truncated && (
                     <div className="dry-run-more">
-                      只显示前 {dryResult.limit} 行，完整内容生成 xlsx 时才是全部
+                      这只是前 {dryResult.limit} 行的预览；正式写入按工作表和指标范围，不代表业务全量。
                     </div>
                   )}
                 </>
@@ -888,6 +902,23 @@ export default function Ledgers({
                       onClick={() => removeSheet(li, si)}
                     />
                   </div>
+
+                  {!s.options.nested && <div className="ledger-cols-head">
+                    <label>
+                      导出范围{" "}
+                      <Select size="small" aria-label={`${sheetNo} 导出范围`}
+                        value={s.options.limit_unbounded === true ? "all" : "limited"}
+                        options={[{ value: "limited", label: "前 N 行" }, { value: "all", label: "全部返回行" }]}
+                        onChange={mode => patchSheet(li, si, { options: { ...s.options,
+                          strict_row_source: true, limit_unbounded: mode === "all" } })}/>
+                    </label>
+                    {s.options.limit_unbounded !== true && <InputNumber size="small" min={1}
+                      max={MAX_EXCEL_DATA_ROWS} precision={0} aria-label={`${sheetNo} 导出前几行`}
+                      value={Number(s.options.limit ?? DEFAULT_SHEET_ROWS)}
+                      onChange={n => { if (n != null) patchSheet(li, si, { options: { ...s.options,
+                        strict_row_source: true, limit: n } }); }}/>}
+                    <span className="ledger-cols-hint">独立于正文。全部返回行仍受指标范围限制。</span>
+                  </div>}
 
                   {l.metric && (
                     <LedgerFields

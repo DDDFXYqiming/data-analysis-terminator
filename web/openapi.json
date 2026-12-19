@@ -14396,6 +14396,10 @@
           "error": {
             "type": "string",
             "title": "Error"
+          },
+          "scopeNote": {
+            "type": "string",
+            "title": "Scopenote"
           }
         },
         "type": "object",
