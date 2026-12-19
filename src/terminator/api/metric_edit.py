@@ -73,6 +73,22 @@ def validate_metric_edit(metrics: list[dict], definition: dict) -> None:
         raise ValueError(f"此改动与已有引用不兼容：{exc}") from exc
 
 
+def validate_summary_inputs(inputs):
+    if (not inputs or len(inputs) > 100 or any(
+            not alias.strip() or len(alias) > 100 or alias in {"__proto__", "prototype", "constructor"}
+            or not value.strip() for alias, value in inputs.items())):
+        raise ValueError("章节摘要须绑定 1 至 100 个有效的上游别名与指标")
+
+
+def validate_summary_picks(pick, inputs):
+    if (not isinstance(pick, dict) or len(pick) > 100 or pick.keys() - inputs.keys()
+            or any(not isinstance(paths, list) or len(paths) > 100 or any(
+                not isinstance(path, str) or not 0 < len(path) <= 128
+                or not re.fullmatch(r"[\w-]+(?:\.[\w-]+)*", path) for path in paths
+            ) for paths in pick.values())):
+        raise ValueError("请从已绑定的上游指标选择字段，每条路径只能含字段名与点")
+
+
 def chapter_summary_params(params, inputs):
     """Validate the editor's pick map, preserving the stored YAML object format."""
     params = dict(params)
@@ -89,11 +105,6 @@ def chapter_summary_params(params, inputs):
         pick = json.loads(raw) if isinstance(raw, str) and len(raw) <= 20000 else None
     except (ValueError, RecursionError) as exc:
         raise ValueError("章节摘要取数字段不是有效映射") from exc
-    if (not isinstance(pick, dict) or len(pick) > 100 or pick.keys() - inputs.keys()
-            or any(not isinstance(paths, list) or len(paths) > 100 or any(
-                not isinstance(path, str) or not 0 < len(path) <= 128
-                or not re.fullmatch(r"[\w-]+(?:\.[\w-]+)*", path) for path in paths
-            ) for paths in pick.values())):
-        raise ValueError("请从现有上游指标选择字段，每条路径只能含字段名与点")
+    validate_summary_picks(pick, inputs)
     params["pick"] = {name: list(dict.fromkeys(paths)) for name, paths in pick.items() if paths}
     return params

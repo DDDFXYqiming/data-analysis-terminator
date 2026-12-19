@@ -482,8 +482,9 @@ def preview_plan(
             facts = inputs.get("facts")
             if not facts or (facts in saved and saved[facts].get("module") != "topic_facts"):
                 raise ValueError("高频场景试跑需要绑定主题事实指标")
-            inputs = {"facts": facts}
-            item = {**item, "inputs": inputs, "meaning_prompt": ""}
+            if metric.get("module") != "chapter_summary":
+                inputs = {"facts": facts}
+                item = {**item, "inputs": inputs, "meaning_prompt": ""}
         if metric_uses_llm(item):
             plan.llm_ids.add(mid)
         plan.metrics.append(item)
@@ -519,6 +520,7 @@ def run_metric_preview(
     on_progress: ProgressCallback | None = None,
     settings: Settings | None = None,
     snapshot=None,
+    summary_inputs_only: bool = False,
 ) -> dict[str, Any]:
     """仅执行已核对的目标及其依赖。直接调用也必须显式放行模型。"""
     from terminator.agent_core import TerminatorAgent
@@ -527,7 +529,14 @@ def run_metric_preview(
 
     plan = plan or preview_plan(profile, metric, profile_config=profile_config)
     plan.require_complete()
-    if plan.llm_ids and allow_llm is not True:
+    target = plan.metrics[0]
+    mid = target["id"]
+    if summary_inputs_only:
+        if target["module"] != "chapter_summary" or allow_llm:
+            raise ValueError("脱敏输入预览不运行章节摘要或其他模型")
+        if any(getattr(metric_module(item["module"]), "REQUIRES_LLM", False) for item in plan.metrics[1:]):
+            raise ValueError("上游依赖模型，无法进行不调用模型的预览")
+    elif plan.llm_ids and allow_llm is not True:
         raise ValueError("试跑指标或其上游可能调用大模型，需要确认")
 
     agent = TerminatorAgent(settings)
@@ -540,9 +549,11 @@ def run_metric_preview(
     ctx.update(es=es, data_profile=plan.data, profile_path=str(plan.path), snapshot=snapshot)
     if es is not None:
         ctx["es_index"] = plan.data.get("es_index") or ctx.get("es_index") or agent.settings.es_index
-    target = plan.metrics[0]
-    mid = target["id"]
     ctx["preview_metric_id"] = mid
+    if summary_inputs_only:
+        from terminator.api.chapter_summary_preview import preview_summary_inputs
+
+        return preview_summary_inputs(target, plan.metrics[1:], es, ctx, on_progress, plan.llm_ids - {mid})
     module = metric_module(target["module"])
     if (not local(plan.data) and not target.get("inputs") and not hasattr(module, "build_analysis")
             and not getattr(module, "CONSTANT_EXPRESSION", False)):

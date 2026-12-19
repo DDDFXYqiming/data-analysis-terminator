@@ -4696,6 +4696,11 @@ export interface components {
              * @default false
              */
             allowLLM: boolean;
+            /**
+             * Summaryinputsonly
+             * @default false
+             */
+            summaryInputsOnly: boolean;
             /** Trialfor */
             trialFor?: string | null;
             /**
