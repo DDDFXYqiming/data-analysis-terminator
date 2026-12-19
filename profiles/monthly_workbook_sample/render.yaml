@@ -1,0 +1,371 @@
+ledger_filename: 月报台账合成样例.xlsx
+ledger_directory: true
+ledgers:
+  periods:
+    metric: months
+    sheets:
+    - sheet_name: 月度总览
+      rows: items
+      columns: &id001
+      - key: period
+        label: 账期
+      - key: count
+        label: 事项（件）
+        format: int
+      - key: unique_records
+        label: 唯一事项（件）
+      strict_row_source: true
+      limit_unbounded: true
+  region_month:
+    metric: region_month
+    sheets:
+    - sheet_name: 地区月量
+      rows: items
+      columns:
+      - key: period
+        label: 账期
+      - key: region
+        label: 地区
+      - key: count
+        label: 事项（件）
+      strict_row_source: true
+      limit_unbounded: true
+  region:
+    metric: districts
+    sheets:
+    - sheet_name: 地市区县网格
+      rows: items
+      columns:
+      - key: period
+        label: 账期
+      - key: region
+        label: 地区
+      - key: city
+        label: 地市
+      - key: county
+        label: 区县
+      - key: grid
+        label: 网格
+      - key: count
+        label: 事项（件）
+      strict_row_source: true
+      limit_unbounded: true
+      page_rows: 3
+  national_topics:
+    metric: national_topics
+    sheets:
+    - sheet_name: 全国类别与主题
+      rows: items
+      columns:
+      - key: period
+        label: 账期
+      - key: category
+        label: 类别
+      - key: topic
+        label: 主题
+      - key: count
+        label: 事项（件）
+      strict_row_source: true
+      limit_unbounded: true
+  topics:
+    metric: topics
+    sheets:
+    - sheet_name: 地区分类及主题
+      rows: items
+      columns:
+      - key: period
+        label: 账期
+      - key: region
+        label: 地区
+      - key: category
+        label: 类别
+      - key: topic
+        label: 主题
+      - key: count
+        label: 事项（件）
+      strict_row_source: true
+      limit_unbounded: true
+  receipts:
+    metric: delivery
+    sheets:
+    - sheet_name: 地区报送回执
+      rows: items
+      columns:
+      - key: period
+        label: 账期
+      - key: region
+        label: 地区
+      - key: delivery_state
+        label: 报送状态
+      - key: declared
+        label: 回执量（件）
+      - key: record_source
+        label: 来源
+      strict_row_source: true
+      limit_unbounded: true
+  people:
+    metric: personnel_current
+    sheets:
+    - sheet_name: 人员分母
+      rows: rateRows
+      columns:
+      - key: key1
+        label: 账期
+      - key: key2
+        label: 地区
+      - key: numerator
+        label: 已录事项（件）
+      - key: denominator
+        label: 人数（人）
+      - key: rate
+        label: 每百人事项
+      - key: stateLabel
+        label: 状态
+      strict_row_source: true
+      limit: 50
+  category:
+    metric: mapping_check
+    sheets:
+    - sheet_name: 分类版本留痕
+      rows: items
+      columns:
+      - key: period
+        label: 账期
+      - key: mapping_version
+        label: 版本
+      - key: raw_category
+        label: 原规则编码
+      - key: category
+        label: 原映射分类
+      - key: count
+        label: 事项（件）
+      strict_row_source: true
+      limit_unbounded: true
+  category_candidates:
+    metric: category_dictionary_review
+    sheets:
+    - sheet_name: 同期分类候选流向
+      rows: flowRows
+      columns:
+      - key: period
+        label: 账期
+      - key: original
+        label: 原分类
+      - key: suggested
+        label: 同期建议
+      - key: count
+        label: 候选数（件）
+      strict_row_source: true
+      limit: 50
+  denominators:
+    metric: coverage_counts
+    sheets:
+    - sheet_name: 分母核对
+      rows: items
+      columns:
+      - key: all_events
+        label: 全部事项（件）
+      - key: matched
+        label: 已映射（件）
+      - key: entry_hits
+        label: 入口引导（件）
+      - key: repair_hits
+        label: 设备检修（件）
+      strict_row_source: true
+      limit_unbounded: true
+  scores:
+    metric: scores
+    sheets:
+    - sheet_name: 评分口径
+      rows: scoreSummary
+      columns:
+      - key: sourceVersion
+        label: 源版本
+      - key: valid
+        label: 有效评分（条）
+      - key: low
+        label: 低评分（条）
+      - key: low_pct
+        label: 低评占有效（%）
+      - key: blank
+        label: 未填（条）
+      - key: format_error
+        label: 格式错（条）
+      - key: out_of_range
+        label: 越界（条）
+      strict_row_source: true
+      limit: 50
+    - sheet_name: 主题低评分
+      rows: scoreGroups
+      columns:
+      - key: topicLabel
+        label: 主题
+      - key: valid
+        label: 有效评分（条）
+      - key: low
+        label: 低评分（条）
+      - key: low_pct
+        label: 低评占有效（%）
+      strict_row_source: true
+      limit: 50
+    - sheet_name: 低评分脱敏证据
+      rows: scoreEvidence
+      columns:
+      - key: sourceRow
+        label: 版本内行号
+      - key: topic
+        label: 主题
+      - key: reason
+        label: 判定说明
+      strict_row_source: true
+      limit: 50
+  duration:
+    metric: inversions
+    sheets:
+    - sheet_name: 时间倒挂及剔除
+      rows: inversion_rows
+      columns:
+      - key: month
+        label: 账期
+      - key: region
+        label: 地区
+      - key: topic
+        label: 主题
+      - key: observed
+        label: 已录事项（件）
+      - key: parseable
+        label: 可判断（件）
+      - key: reversed
+        label: 倒挂（件）
+      - key: undetermined
+        label: 不能判断（件）
+      - key: retained_observed
+        label: 剔除后事项（件）
+      - key: retained_reversed
+        label: 剔除后倒挂（件）
+      strict_row_source: true
+      limit: 50
+  repeat:
+    metric: duplicates
+    sheets:
+    - sheet_name: 精确重复两窗口
+      rows: items
+      columns:
+      - key: whole_extra
+        label: 全期每组留一余量（件）
+      - key: monthly_extra
+        label: 逐月每组留一余量（件）
+      strict_row_source: true
+      limit_unbounded: true
+  repeat_regions:
+    metric: duplicate_by_region
+    sheets:
+    - sheet_name: 账期地区网格重复
+      rows: items
+      columns:
+      - key: period
+        label: 账期
+      - key: region
+        label: 地区
+      - key: grid
+        label: 网格
+      - key: count
+        label: 事项（件）
+      - key: reducible
+        label: 逐月余量（件）
+      strict_row_source: true
+      limit_unbounded: true
+  windows:
+    metric: receipt_window_bridge
+    sheets:
+    - sheet_name: 一至二月可比变化
+      rows: rows
+      columns:
+      - key: region
+        label: 地区
+      - key: before
+        label: 一月（件）
+      - key: after
+        label: 二月（件）
+      - key: delta
+        label: 净变（件）
+      - key: state_label
+        label: 比较状态
+      strict_row_source: true
+      limit: 50
+  actions:
+    metric: governance_plan
+    sheets:
+    - sheet_name: 治理动作及试算
+      rows: rows
+      columns:
+      - key: label
+        label: 动作
+      - key: covered
+        label: 候选涉及（件）
+      - key: whole_extra
+        label: 全期余量（件）
+      - key: window_extra
+        label: 逐期余量（件）
+      - key: scenario_reduction
+        label: 情景假设（件）
+      - key: actual_reduction
+        label: 已核实核减（件）
+      strict_row_source: true
+      limit: 50
+    - sheet_name: 治理联合及重叠
+      rows: summaryRows
+      columns:
+      - key: union_covered
+        label: 去重联合覆盖（件）
+      - key: overlap_rows
+        label: 涉及至少两项（件）
+      - key: actual_reduction
+        label: 已核实核减（件）
+      strict_row_source: true
+      limit: 50
+  trace:
+    metric: evidence
+    sheets:
+    - sheet_name: 脱敏来源索引
+      rows: items
+      columns:
+      - key: period
+        label: 账期
+      - key: region
+        label: 地区
+      - key: grid
+        label: 网格
+      - key: evidence_id
+        label: 示例证据编号
+      - key: day
+        label: 源日期
+      - key: record_source
+        label: 来源
+      strict_row_source: true
+      limit_unbounded: true
+content_templates:
+  sections:
+    verification:
+      blocks:
+      - type: text
+        text: 正文只展示首个账期。Excel 月度总览保留返回的各账期；独立核对原值、行数与来源。
+      - type: table
+        metric: months
+        title: 月度事项核对
+        rows: items
+        limit: 1
+        verify_with_ledger: 月度总览
+        columns: *id001
+    operational:
+      blocks:
+      - type: text
+        text: 地区报送回执不等于已录事项。缺报、未开办及空值不代填 0；地区汇总的网格需按联合键识别。
+    quality:
+      blocks:
+      - type: text
+        text: 有效评分是低评分比例的分母；分类差异仅为同期规则候选，不修改原始分类。专项证据见台账。
+    governance:
+      blocks:
+      - type: text
+        text: 理论余量、情景减少和已核实核减是不同口径；重叠动作不能直接相加，未接到有效回执不能填零。

@@ -1,0 +1,344 @@
+metrics:
+- id: months
+  module: aggregate
+  dimensions:
+  - key: period
+    field: period
+  filters: &id001
+  - field: row_kind
+    op: eq
+    value: event
+  measures:
+  - key: count
+    op: count
+  - key: unique_records
+    op: key_distinct
+    keys:
+    - record_id
+- id: region_month
+  module: aggregate
+  dimensions:
+  - key: period
+    field: period
+  - key: region
+    field: region
+  filters: *id001
+  measures:
+  - key: count
+    op: count
+- id: national_topics
+  module: aggregate
+  dimensions:
+  - key: period
+    field: period
+  - key: category
+    field: category
+  - key: topic
+    field: topic
+  filters: *id001
+  measures:
+  - key: count
+    op: count
+- id: districts
+  module: aggregate
+  dimensions:
+  - key: period
+    field: period
+  - key: region
+    field: region
+  - key: city
+    field: city
+  - key: county
+    field: county
+  - key: grid
+    field: grid
+  filters: *id001
+  measures:
+  - key: count
+    op: count
+- id: topics
+  module: aggregate
+  dimensions:
+  - key: period
+    field: period
+  - key: region
+    field: region
+  - key: category
+    field: category
+  - key: topic
+    field: topic
+  filters: *id001
+  measures:
+  - key: count
+    op: count
+- id: evidence
+  module: aggregate
+  dimensions:
+  - key: period
+    field: period
+  - key: region
+    field: region
+  - key: grid
+    field: grid
+  - key: evidence_id
+    field: evidence_id
+  - key: day
+    field: day
+    grain: day
+  - key: record_source
+    field: record_source
+  filters: *id001
+  measures:
+  - key: count
+    op: count
+- id: delivery
+  module: aggregate
+  dimensions:
+  - key: period
+    field: period
+  - key: region
+    field: region
+  - key: delivery_state
+    field: delivery_state
+  - key: record_source
+    field: record_source
+  filters:
+  - field: row_kind
+    op: eq
+    value: receipt
+  measures:
+  - key: declared
+    op: sum
+    field: declared_volume
+- id: mapping_check
+  module: aggregate
+  dimensions:
+  - key: period
+    field: period
+  - key: mapping_version
+    field: mapping_version
+  - key: raw_category
+    field: raw_category
+  - key: category
+    field: category
+  - key: record_source
+    field: record_source
+  filters:
+  - field: row_kind
+    op: eq
+    value: event
+  measures:
+  - key: count
+    op: count
+- id: personnel_current
+  module: lookup_reconcile
+  lookup_left_keys:
+  - period
+  - region
+  lookup_right_keys:
+  - 账期
+  - 地区
+  lookup_columns:
+  - 人员
+  - 标准名称
+  lookup_population_field: 人员
+  lookup_population_filters:
+  - field: row_kind
+    op: eq
+    value: event
+- id: category_dictionary_review
+  module: classification_review
+  title: 同期分类字典核对
+  review_main_keys:
+  - region
+  - raw_category
+  review_dict_keys:
+  - 地区
+  - 规则编码
+  review_month_field: period
+  review_dict_month_column: 账期
+  review_original_field: category
+  review_expected_column: 建议分类
+  review_include_field: row_kind
+  review_include_value: event
+  review_unknown_values:
+  - 未映射
+- id: coverage_counts
+  module: aggregate
+  dimensions: []
+  filters:
+  - field: row_kind
+    op: eq
+    value: event
+  measures:
+  - key: all_events
+    op: count
+  - key: matched
+    op: count
+    where:
+    - field: category
+      op: ne
+      value: 未映射
+  - key: entry_hits
+    op: count
+    where:
+    - field: category
+      op: eq
+      value: 入口引导
+  - key: repair_hits
+    op: count
+    where:
+    - field: category
+      op: eq
+      value: 设备检修
+- id: inversions
+  module: elapsed_duration_audit
+  duration_start_field: opened_at
+  duration_end_field: closed_at
+  duration_status_field: row_kind
+  duration_status_values:
+  - event
+  duration_month_field: period
+  duration_region_field: region
+  duration_category_field: category
+  duration_topic_field: topic
+  duration_exclude_field: notice
+  duration_exclude_values:
+  - 'true'
+  duration_evidence_field: record_id
+- id: duplicates
+  module: aggregate
+  dimensions: []
+  filters:
+  - field: row_kind
+    op: eq
+    value: event
+  measures:
+  - key: whole_extra
+    op: extra_rows
+    keys:
+    - region
+    - grid
+    - content
+  - key: monthly_extra
+    op: extra_rows
+    keys: &id002
+    - period
+    - region
+    - grid
+    - content
+  - key: excluded_keys
+    op: key_missing
+    keys: *id002
+- id: duplicate_by_region
+  module: aggregate
+  dimensions:
+  - key: period
+    field: period
+  - key: region
+    field: region
+  - key: grid
+    field: grid
+  filters:
+  - field: row_kind
+    op: eq
+    value: event
+  measures:
+  - key: count
+    op: count
+  - key: reducible
+    op: extra_rows
+    keys:
+    - region
+    - grid
+    - content
+- id: jan_receipt_window
+  module: aggregate
+  dimensions:
+  - key: region
+    field: region
+  - key: state
+    field: delivery_state
+  measures:
+  - key: volume
+    op: sum
+    field: declared_volume
+  filters:
+  - field: row_kind
+    op: eq
+    value: receipt
+  - field: period
+    op: eq
+    value: 2026-01
+- id: feb_receipt_window
+  module: aggregate
+  dimensions:
+  - key: region
+    field: region
+  - key: state
+    field: delivery_state
+  measures:
+  - key: volume
+    op: sum
+    field: declared_volume
+  filters:
+  - field: row_kind
+    op: eq
+    value: receipt
+  - field: period
+    op: eq
+    value: 2026-02
+- id: receipt_window_bridge
+  module: directional_contribution
+  inputs:
+    before: jan_receipt_window
+    after: feb_receipt_window
+  window_keys:
+  - region
+  window_count_key: volume
+  window_period_field: period
+  window_status_key: state
+  window_reported_value: 已报
+  window_unopened_value: 未开办
+  window_small_base: 5
+- id: governance_plan
+  module: action_plan
+  governance_record_field: record_id
+  governance_repeat_fields:
+  - region
+  - grid
+  - content
+  governance_window_field: period
+  governance_filters:
+  - field: row_kind
+    op: eq
+    value: event
+  governance_actions:
+  - key: notice
+    field: notice
+    label: 通知核实
+    priority: 1
+    fraction: 0.5
+    hypothesis: 可能是反馈环节未归并，请先核实
+    verification: 先确认同地区同网格确有重复触达
+    next_metric: 逐月重复余量与后续实际回执
+  - key: help
+    field: self_service
+    label: 自助引导
+    priority: 2
+    fraction: 0.25
+    verification: 先确认能由自助流程有效承接
+    next_metric: 自助办理后实际回执
+  governance_receipt_action_field: receipt_action
+  governance_receipt_amount_field: verified_reduction
+- id: scores
+  module: column_quality
+  quality_source: primary
+  quality_rules:
+    score_raw:
+      type: number
+      min: 0
+      max: 5
+  quality_score_field: score_raw
+  quality_score_topic_field: topic
+  quality_score_cutoff: 3
