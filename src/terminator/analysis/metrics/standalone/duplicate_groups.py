@@ -8,6 +8,7 @@ from typing import Any
 from terminator.analysis.metrics.standalone._record_scan import RecordCollector, label_map, scan_query
 from terminator.analysis.metrics.standalone.top_topics import _meanings
 from terminator.analysis.metrics.standalone.duplicate_exact import ExactPolicy, ExactRows, calendar_month, scalar, timestamp
+from terminator.analysis.metrics.standalone.similar_review import MODE, Review, Rules
 from terminator.config.schema import MetricDefinition
 from terminator.llm_client import get_llm_client
 from terminator.logger import get_logger
@@ -103,6 +104,7 @@ class Module:
         "grid_field": {"type": "string", "desc": "分组实体字段"},
         "meaning_prompt": {"type": "string", "desc": "主题释义提示词（正式运行时生成）"},
         "min_chars": {"type": "integer", "desc": "最短正文长度"},
+        MODE: {"type": "boolean", "desc": "脱敏核对相似候选（本地版本）"},
         "similar_bucket": {"type": "integer", "desc": "每组相似文本上限"},
         "similar_limit": {"type": "integer", "desc": "相似文本总量上限"},
         "similarity_threshold": {"type": "number", "desc": "相似度阈值"},
@@ -129,6 +131,7 @@ class Module:
         "reason_prompt",
         "object_field",
         "province_field",
+        MODE,
         "similar_bucket",
         "similar_limit",
         "similarity_threshold",
@@ -179,6 +182,8 @@ class Module:
         fallback_objects = set(params.get("fallback_objects") or [])
         policy = ExactPolicy.parse(params)
         min_chars = policy.min_chars
+        rules = Rules.parse(params, policy, context.get("data_profile") or {})
+        review = Review(rules, context.get("snapshot"), min_chars) if rules else None
         exclusions: Counter[str] = Counter()
         theme_buckets: dict[tuple, list[list[Any]]] = {}
         bucket_cap = int(params.get("similar_bucket", 40))
@@ -201,6 +206,8 @@ class Module:
             for hit in page:
                 src = hit.get("_source") or {}
                 total += 1
+                if review:
+                    review.add(hit, src)
                 raw = as_text(src.get(content_field))
                 content = "".join(raw.split())
                 grid = as_text(src.get(grid_field))
@@ -213,7 +220,7 @@ class Module:
                 if policy.raw and not order.strip():
                     order = ""
                 theme = str(src.get(theme_field) or "")
-                obj = str(src.get(object_field) or "")
+                obj = "" if review else str(src.get(object_field) or "")
                 if theme:
                     theme_totals[theme] += 1
                     if province:
@@ -231,7 +238,7 @@ class Module:
                 scoped = policy.raw or policy.window == "per_month"
                 permitted = key is not None or not scoped
                 window_key = ((province if policy.raw else ""), month) if scoped else ()
-                if permitted and len(content) >= min_chars and content and theme and kept < similar_budget:
+                if not review and permitted and len(content) >= min_chars and content and theme and kept < similar_budget:
                     tkey = (*window_key, grid, theme)
                     bucket = theme_buckets.get(tkey)
                     if bucket is None:
@@ -241,7 +248,7 @@ class Module:
                     elif len(bucket) < bucket_cap:
                         bucket.append([content, province, order, obj])
                         kept += 1
-                if permitted and theme and theme not in fallback_labels and obj not in fallback_objects:
+                if not review and permitted and theme and theme not in fallback_labels and obj not in fallback_objects:
                     skey = (*window_key, grid, theme, obj)
                     bucket = semantic.get(skey)
                     if bucket is None:
@@ -249,7 +256,7 @@ class Module:
                             "count": 1,
                             "provinces": {province},
                             "dates": {day},
-                            "sample": content[:160],
+                            "sample": "" if review else content[:160],
                         }
                     else:
                         bucket["count"] += 1
@@ -265,6 +272,7 @@ class Module:
                 "semantic": semantic,
                 "total": total,
                 "buckets": theme_buckets,
+                "similar_review": review,
                 "theme_totals": theme_totals,
                 "theme_provinces": theme_provinces,
                 "province_totals": province_totals,
@@ -286,6 +294,7 @@ class Module:
         judgements = label_map(context, "duplicate_judgements")
         top_size = int(params.get("top_size", 30))
         rows = []
+        review = state["similar_review"]
         policy = state["policy"]
         for group in state["details"]:
             count, theme, obj, grid = group.count, group.theme, group.business_object, group.grid
@@ -308,7 +317,7 @@ class Module:
                     **({"time_count": len(group.times - {""}), "province": next(iter(group.provinces))} if policy.raw else {}),
                     **({"month": group.month} if policy.window == "per_month" else {}),
                     "provinces": "、".join(clean),
-                    "sample": group.sample,
+                    "sample": "" if review else group.sample,
                 }
             )
         for key, bucket in state["semantic"].items():
@@ -408,7 +417,7 @@ class Module:
                     province_theme[province][group.theme] += involved
                     province_theme_reducible[province][group.theme] += group.count - 1
                     province_theme_groups[province][group.theme] += 1
-                    province_samples.setdefault((province, group.theme), group.sample)
+                    province_samples.setdefault((province, group.theme), "" if review else group.sample)
                 province_groups[province] += 1
                 province_counts[province] += involved
                 province_reducible[province] += group.count - 1
@@ -469,7 +478,9 @@ class Module:
                 "distinct_created_times": len(set().union(*(g.times for g in state["details"])) - {""}),
             } if policy.raw else {}),
         }
+        reviewed = review.finish(_cluster_candidates) if review else {}
         return {
+            **reviewed,
             "exact_rules": {"key": policy.key, "window": policy.window, "blanks": policy.blanks,
                             "minimum": policy.minimum, "min_chars": policy.min_chars,
                             "rows_limit": top_size, "province_additive": policy.raw},
@@ -481,8 +492,9 @@ class Module:
             "summary_rows": summary_rows[:top_size],
             "exact_summary_rows": [row for row in summary_rows if row["type_id"] == "exact"][:top_size],
             "similar_rows": similar_rows[:top_size],
-            "similar_group_count": len(similar_rows),
-            "similar_reducible": sum(row["reducible"] for row in similar_rows),
+            "similar_group_count": (None if reviewed["similar_review"]["status"] == "partial" else
+                                    reviewed["similar_review"]["candidate_groups"]) if review else len(similar_rows),
+            "similar_reducible": None if review else sum(row["reducible"] for row in similar_rows),
             "similarity_threshold": float(params.get("similarity_threshold", 0.9)),
             "group_count": sum(1 for row in rows if row["type_id"] == "exact"),
             "semantic_group_count": sum(1 for row in rows if row["type_id"] == "semantic"),
@@ -520,6 +532,8 @@ class Module:
         }
 
     def complete_preview(self, definition, result, context):
+        if result.get("similar_review") is not None:
+            return result
         themes = sorted(result["all_theme_rows"], key=lambda row: (-row["count"], -row["group_count"], row["theme"]))
         prompt = "" if context.get("skip_llm") else str(definition.params.get("meaning_prompt") or "")
         meanings = _meanings(prompt, themes, (context.get("data_profile") or {}).get("theme_meanings"))

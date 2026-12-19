@@ -127,3 +127,9 @@ profiles/**
 !profiles/monthly_workbook_sample/metrics.yaml
 !profiles/monthly_workbook_sample/render.yaml
 !profiles/monthly_workbook_sample/report.yaml
+
+!profiles/monthly_similar_sample/
+!profiles/monthly_similar_sample/data.yaml
+!profiles/monthly_similar_sample/metrics.yaml
+!profiles/monthly_similar_sample/render.yaml
+!profiles/monthly_similar_sample/report.yaml

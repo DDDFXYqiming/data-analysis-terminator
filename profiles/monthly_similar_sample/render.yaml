@@ -1,0 +1,47 @@
+content_templates:
+  sections:
+    candidate_review:
+      blocks:
+      - type: table
+        title: 精确重复组（不含相似候选）
+        metric: similar_audit
+        rows: exact_rows
+        columns:
+        - {key: province, label: 地区}
+        - {key: grid, label: 网格}
+        - {key: month, label: 账期}
+        - {key: count, label: 涉及行}
+        - {key: reducible, label: 每组留一余量}
+      - type: table
+        title: 相似候选计算口径（不是核减量）
+        metric: similar_audit
+        rows: similar_review_summary
+        columns: &summary
+        - {key: observed, label: 授权行}
+        - {key: compared, label: 参与比较的不同文本}
+        - {key: candidate_groups, label: 已观察候选组}
+        - {key: candidate_pairs, label: 已观察证据对}
+        - {key: comparison_omitted, label: 超限未参加}
+        - {key: display_omitted, label: 未显示证据}
+        - {key: note, label: 口径}
+      - type: table
+        title: 版本内证据位置
+        metric: similar_audit
+        rows: similar_evidence_rows
+        columns: &evidence
+        - {key: province, label: 地区}
+        - {key: grid, label: 网格}
+        - {key: month, label: 账期}
+        - {key: theme, label: 脱敏主题}
+        - {key: source_version, label: 主表版本}
+        - {key: anchor_row, label: 代表行}
+        - {key: candidate_row, label: 候选行}
+        - {key: similarity, label: 相似度, format: float, number_display: {kind: number, digits: 3}}
+ledgers:
+  similarity_review:
+    metric: similar_audit
+    sheets:
+    - {sheet_name: 相似候选口径, rows: similar_review_summary, columns: *summary}
+    - {sheet_name: 版本内证据位置, rows: similar_evidence_rows, columns: *evidence}
+ledger_directory: true
+ledger_filename: similar_review.xlsx

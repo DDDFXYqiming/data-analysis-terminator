@@ -86,6 +86,20 @@ def describe(module, params=None, result=None):
             "province_summary_rows": {"province": label, "group_count": count, "count": count,
                                       "reducible": count, "total": count, "share_pct": share},
         }
+        if params and params.get("duplicate_similar_evidence") is True:
+            from .standalone.similar_review import COUNTS, GROUP
+
+            number = column("number")
+            nullable_count = column("integer", "条", nullable=True)
+            scalars["similar_group_count"] = nullable_count
+            fields = {**dict.fromkeys(COUNTS, count), "source_version": count, "threshold": number}
+            scalars.update({f"similar_review.{key}": value for key, value in fields.items()})
+            rowsets["similar_review_summary"] = {**fields, **dict.fromkeys(("status", "window", "note"), label)}
+            rowsets["similar_evidence_rows"] = {
+                **dict.fromkeys(GROUP, column("string", nullable=True, group=True)),
+                **dict.fromkeys(("source_version", "anchor_row", "candidate_row"), count),
+                "similarity": number,
+            }
         status = "dynamic"
     elif module == "topic_coverage":
         scalars = {"sample_size": count, "covered_count": count, "display_covered_count": count,

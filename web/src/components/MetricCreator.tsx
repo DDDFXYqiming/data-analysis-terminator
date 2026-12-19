@@ -25,7 +25,7 @@ function fieldGroup(param: Param, moduleName: string): "required" | "common" | "
   if (moduleName === "history_compare" && ["province_field", "content_field", "theme_field", "object_field"].includes(param.key)) return "common";
   if (moduleName === "elapsed_duration_audit" && param.key !== "duration_timezone") return "common";
   if (moduleName === "duplicate_groups" && (param.key.startsWith("duplicate_") ||
-      ["content_field", "grid_field", "province_field", "record_field", "time_field", "min_chars", "scope"].includes(param.key))) return "common";
+      ["content_field", "grid_field", "province_field", "theme_field", "record_field", "time_field", "min_chars", "scope", "similarity_threshold"].includes(param.key))) return "common";
   if (["size", "sub_agg", "calendar_interval", "top_n", "top_size", "display_top_n", "emerging_top_n", "emerge_min", "calendar_group_field", "calendar_measure", "calendar_value_field",
     "calendar_timezone", "calendar_as_of", "calendar_gaps", "calendar_reset", "shown_start", "shown_end",
     "reverse_display", "window_periods", "min_periods", "include_current", "rank_group_field", "rank_measure", "rank_value_field",
@@ -741,7 +741,7 @@ export default function MetricCreator({
           </p>}
           {durationIssue && <p role="alert" className="metric-error">{durationIssue}</p>}
           {moduleName === "duplicate_groups" && schema && <p className="metric-note">
-            不改参数沿用原统计口径。逐月分组可选择月份字段，也可按创建时间归月。相似候选单独统计，不计入精确重复；试跑不会调用模型。
+            不改参数沿用原口径。本地可开启脱敏相似核对：请选择独立的地区、网格、脱敏主题与正文列；候选不计入精确重复，不使用模型。逐月分组可选择月份字段，也可按创建时间归月。
           </p>}
           {history && schema && <HistoryListFields source={historySource} legacy={!!draft.source_path}
             disabled={!!busy} onChange={next => changeParams({...draft, history_items: next})} />}

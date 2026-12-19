@@ -664,7 +664,10 @@ def _append_metric(
         if req.module == "duplicate_groups":
             from terminator.analysis.metrics.standalone.duplicate_exact import ExactPolicy
 
-            ExactPolicy.parse(definition)
+            from terminator.analysis.metrics.standalone.similar_review import Rules
+
+            policy = ExactPolicy.parse(definition)
+            Rules.parse(definition, policy, cfg["data"])
             threshold = params.get("similarity_threshold", 0.9)
             if type(threshold) not in (int, float) or not 0 <= threshold <= 1:
                 raise ValueError("相似度阈值应在 0 至 1 之间")
