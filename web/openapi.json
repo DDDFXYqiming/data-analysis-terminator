@@ -13453,6 +13453,16 @@
               }
             ]
           },
+          "findingsData": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BlockDataModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "blocks": {
             "items": {
               "$ref": "#/components/schemas/BlockModel"

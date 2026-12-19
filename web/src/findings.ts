@@ -21,7 +21,8 @@ export function editableFindings(report: ReportPreview) {
     if (single) for (const row of cleaned) delete row.metric;
     const match = id ? section.blocks.find(b => b.metric === id && b.data) : undefined;
     section.blocks.push({
-      type: "findings", metric: id, data: match?.data ?? null, sample: match?.sample,
+      type: "findings", metric: id, data: section.findingsData ?? match?.data ?? null,
+      sample: section.findingsData?._sample === true || match?.sample,
       config: { ...other, ...(title != null ? { title } : {}), items: cleaned },
     });
   }
@@ -46,4 +47,45 @@ export function findingSignature(value: unknown) {
     }
     return v;
   });
+}
+
+export interface ReferenceIssue {
+  ref: string;
+  reason: string;
+}
+
+interface FindingPreviewRow {
+  metric: string;
+  source: string | null;
+  text: string;
+  issues: ReferenceIssue[];
+}
+
+export function findingText(block: Block, item: FindingItem, index: number): FindingPreviewRow {
+  const metric = item.metric || block.metric;
+  const source = item.text ?? null;
+  const rows = block.data?._findingPreview as FindingPreviewRow[] | undefined;
+  const same = (row: FindingPreviewRow | undefined) => row?.metric === metric && row.source === source;
+  const cached = Array.isArray(rows) && (same(rows[index]) ? rows[index] : rows.find(same));
+  if (cached) return cached;
+  const data = metric === block.metric ? block.data : null;
+  const text = source !== null
+    ? source.replace(numberedToken(), "〔保存后核对编号〕").replace(/\{\{?[a-zA-Z_][\w.]*(?::[a-z][a-z0-9_]*)?\}\}?/g, "〔保存后核对字段〕")
+    : String(data?.text || data?._finding_notice || data?._error || "待生成指标文本，或在属性中填写结论");
+  return { metric, source, text, issues: [] };
+}
+
+interface NumberedPreview {
+  source: string;
+  values: Record<string, string>;
+  issues: ReferenceIssue[];
+}
+
+export function numberedToken() {
+  return /\{\{(?:table|figure)_(?:no|ref)\s*:\s*[^{}]+?\}\}|\{(?:table|figure)_(?:no|ref)\s*:\s*[^{}]+?\}/g;
+}
+
+export function numberedPreview(block: Block, text: string): NumberedPreview | undefined {
+  const preview = block.data?._numberedReferences as NumberedPreview | undefined;
+  return preview?.source === text ? preview : undefined;
 }

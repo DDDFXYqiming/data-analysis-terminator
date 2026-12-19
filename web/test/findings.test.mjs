@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { editableFindings, findingSignature, requiredMetrics } from "../src/findings.ts";
+import { editableFindings, findingItems, findingSignature, findingText, requiredMetrics } from "../src/findings.ts";
 import { savedBlockShape } from "../src/blockPersistence.ts";
 import { reduceSelection } from "../src/selection.ts";
 
@@ -28,4 +28,17 @@ test("opening an overview only clears the target section selection", () => {
   assert.equal(revised.panel,"inspector");
   assert.deepEqual([...revised.selections], [["b",2]]);
   assert.equal(state.selections.size,2);
+});
+
+test("legacy finding reads server-resolved data without saving or rewriting old source", () => {
+  const finding = {items:[{metric:"rank",text:"占比 {items.0.share_pct:pct}"}]};
+  const row = {metric:"rank",source:finding.items[0].text,text:"占比 42.00%",issues:[]};
+  const section = {findings:finding, findingsData:{_findingPreview:[row]}, blocks:[]};
+  editableFindings({chapters:[{sections:[section]}]});
+  const block = section.blocks[0];
+  assert.equal(findingText(block, findingItems(block)[0], 0), row);
+  const changed = {...findingItems(block)[0],text:"数量 {items.0.count}"};
+  assert.equal(findingText(block, changed, 0).text, "数量 〔保存后核对字段〕");
+  assert.equal(findingText(block, {...findingItems(block)[0], metric:"other"}, 0).text, "占比 〔保存后核对字段〕");
+  assert.deepEqual(savedBlockShape(block), {type:"findings", metric:"rank", items:[{text:row.source}]});
 });

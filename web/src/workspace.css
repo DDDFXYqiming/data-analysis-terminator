@@ -553,3 +553,5 @@
   :is(.run-compact,.run-progress) .ant-progress-track { transition: none; }
   :is(.run-compact,.run-progress) .ant-progress-track::before { animation: none; }
 }
+
+.reference-notes { margin: 4px 0 0; padding-inline-start: 20px; font-size: 0.85em; }

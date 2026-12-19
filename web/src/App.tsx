@@ -109,7 +109,6 @@ import Outline from "./components/Outline";
 import ChapterOverview, { ChapterOverviewHeading } from "./components/ChapterOverview";
 import GroupFieldEditor from "./components/GroupFieldEditor";
 import Inspector from "./components/Inspector";
-import { FindingValues } from "./components/BlockRenderer";
 import { CanvasBlocks } from "./components/CanvasBlocks";
 import ErrorBoundary from "./components/ErrorBoundary";
 import Ledgers, { type LedgerDraftSnapshot } from "./components/Ledgers";
@@ -2043,7 +2042,6 @@ function App() {
                 onEditBlock={lockedDraft || manual || editingBusy || loading || (designing && designChat.busy) ? undefined
                   : (index) => applyTemplateMode(true, { sectionId: activeSec.section.id, index })}
                 updated={refreshFeedback === "updated" ? lastRealSuccessAt : null}>
-              <FindingValues.Provider value={overviewValues}>
               <OrderEvidence.Provider value={openOrderEvidence}>
                 <CanvasBlocks blocks={blocksOf(activeSec.section)} sectionTitle={activeSec.section.title}
                   selectedIndex={selected?.sectionId === activeSec.section.id ? selected.idx : undefined}
@@ -2052,7 +2050,6 @@ function App() {
                   actions={{ moveBlockTo, duplicateBlock, deleteBlock, focusBlock, groupBlocks, ungroupRow,
                     changeBlockShape, setRowRatios, removeRowChild, refreshPreview }} />
               </OrderEvidence.Provider>
-              </FindingValues.Provider>
               </ReportSheet>
 
               {!blocksOf(activeSec.section).length ? (

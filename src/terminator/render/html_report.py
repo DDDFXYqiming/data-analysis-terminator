@@ -59,6 +59,7 @@ def render_all_html(
 
         content = _render_page(
             numbering_config=_numbering_config(profile),
+            number_display=(profile.get("render") or {}).get("number_display"),
             title=title,
             page_id=page_id,
             chapters=chapters,
@@ -191,8 +192,10 @@ def _render_page(
     narratives: dict[str, str],
     runtime: Any,
     numbering_config: dict | None = None,
+    number_display: dict | None = None,
 ) -> str:
     pc = dict(runtime.content_templates or {})
+    pc["_number_display"] = number_display
     from terminator.render.markdown import _chapter_number
     from terminator.render.table_section import TableNumbering
 
