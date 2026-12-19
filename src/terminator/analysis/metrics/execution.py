@@ -261,6 +261,7 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
             runtime.validate_local_fact_bindings(by_id[mid], by_id)
     metric_context = runtime.pin({**context, "es": es, "skip_llm": skip_llm})
     cached = metric_context.pop("_verified_preview", None) or {}
+    evidence = metric_context.pop("_summary_input_es_evidence", None)
     requests = [_request(definition, metric_context) for definition in definitions.values()]
     portable = {req.definition.id for req in requests if req.analysis is not None}
     for req in requests:
@@ -363,6 +364,8 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
                 continue
             streaming = req.scroll and hasattr(req.module, "normalize_pages")
             if streaming:
+                if evidence and req.record_scope is None:
+                    evidence(mid, req.body, {})
                 if mid in deferred:
                     results[mid] = deferred.pop(mid)()
                 elif mid in groups:
@@ -399,6 +402,8 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
                 response = responses[mid]
             if req.analysis is None and req.local_scope is None:
                 check_search_result(response)
+                if evidence and req.body is not None:
+                    evidence(mid, req.body, response)
             metric_context = {**req.context, "metric_inputs": inputs}
             results[mid] = req.module.normalize(req.definition, response, metric_context)
             # Only direct ES results with known grouping fields can supply this exact-scope proof.

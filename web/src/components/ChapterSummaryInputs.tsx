@@ -84,15 +84,53 @@ export function ChapterSummaryInputs({
   </>;
 }
 
+type PreviewFilter = [join: string, op: string, field: string];
+type SearchScope = {
+  metric: string; matchedDocuments?: number | null; filters: PreviewFilter[];
+  ranking: {fields?: string[]; limit?: number | null; includesOrExcludes?: boolean; depth: number;
+    unlistedBucketDocuments?: number; countErrorBound?: number; filters?: PreviewFilter[]}[];
+};
 type PreviewSource = {
   alias: string; metric: string; scope: "all" | "configured"; selection: "legacy" | "picked"; included: boolean;
-  fields: {field: string; kind: string; count?: number; value?: number}[];
+  fields: {field: string; kind: string; count?: number; summarySampled?: number; value?: number}[];
+  searches: SearchScope[];
   coverage?: Record<string, number | string>;
 };
 export type SummaryInputsResult = {
   summaryInputs: true; sources: PreviewSource[]; period: string; periodKind: string; numbers: number; minimum: number;
   skippedEnhancements: string[];
 };
+
+const operators: Record<string, string> = {
+  term: "精确匹配", terms: "匹配一组选项", exists: "必须有值", range: "范围",
+  match: "文本匹配", match_phrase: "短语匹配", wildcard: "通配匹配", regexp: "正则匹配", prefix: "前缀匹配",
+};
+const bounds: Record<string, string> = {gt: "大于", gte: "大于或等于", lt: "小于", lte: "小于或等于"};
+function filterLabel([join, op, field]: PreviewFilter) {
+  const prefix = join === "must_not" ? "排除：" : join === "should" ? "候选匹配：" : "";
+  const operation = op.startsWith("range:") ? `范围（${op.slice(6).split(",").map(key => bounds[key]).join("、")}）` : operators[op];
+  return prefix + (field ? field + " · " + operation : "高级筛选（内容已隐藏）");
+}
+
+function SearchScopeRules({ search }: {search: SearchScope}) {
+  return <details open>
+    <summary>{search.metric} · 真实取数规则</summary>
+    {typeof search.matchedDocuments === "number" && <p>筛选后匹配文档：{search.matchedDocuments}，不是榜单已列行数。</p>}
+    {search.filters.length > 0 && <p>筛选字段：{search.filters.map(filterLabel).join("；")}（值已脱敏）</p>}
+    {search.ranking.length > 0 && <ul>
+      {search.ranking.map((rule, index) => <li key={index}>
+        {rule.depth > 0 ? "每个上级分组内 · " : ""}
+        {rule.filters ? `分组筛选：${rule.filters.map(filterLabel).join("；")}（值已脱敏）` : <>
+          {rule.fields?.join(" + ") || "分组"}：{rule.limit == null ? "保留上限未核对" : `最多返回 ${rule.limit} 个分组`}
+          {rule.includesOrExcludes ? " · 另有限制参与分组的值（值已脱敏）" : ""}
+          {typeof rule.unlistedBucketDocuments === "number" ? ` · 未列入榜单的分组计数 ${rule.unlistedBucketDocuments}` : ""}
+          {typeof rule.countErrorBound === "number" && rule.countErrorBound !== 0 ?
+            rule.countErrorBound < 0 ? " · 计数误差未知" : ` · 分组计数误差上界 ${rule.countErrorBound}` : ""}
+        </>}
+      </li>)}
+    </ul>}
+  </details>;
+}
 
 export function ChapterSummaryInputsPreview({ data }: {data: SummaryInputsResult}) {
   const periodNotes: Record<string, string> = {
@@ -117,9 +155,13 @@ export function ChapterSummaryInputsPreview({ data }: {data: SummaryInputsResult
         {source.selection === "legacy" ? " · 沿用旧配置，不限制字段" : ""}
         {!source.included ? " · 当前没有纳入摘要的结果" : ""}</p>
       {source.fields.length > 0 && <ul>{source.fields.map(field => <li key={field.field}>
-        {fieldTitle(field.field)}：{field.kind === "rows" ? `${field.count} 行（预览不展示行内容）`
+        {fieldTitle(field.field)}：{field.kind === "rows"
+          ? `${field.count} 行${typeof field.summarySampled === "number" && field.summarySampled < (field.count ?? 0)
+            ? `，摘要列表规则最多选用其中 ${field.summarySampled} 行` : ""}（预览不展示行内容）`
           : field.kind === "aggregate" ? `${field.value}${field.field.endsWith("_pct") ? "%" : ""}` : meaning[field.kind]}
       </li>)}</ul>}
+      {source.searches.map(search => <SearchScopeRules key={search.metric} search={search}/>)}
+      {!source.searches.length && <p>没有可从该来源核实的 Elasticsearch 筛选或榜单规则。</p>}
       {source.coverage && <p>该来源的覆盖口径：{Object.entries(source.coverage).map(([label, value]) => `${label} ${value}`).join("；")}</p>}
     </div>)}
   </section>;

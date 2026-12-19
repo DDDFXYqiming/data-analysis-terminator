@@ -81,8 +81,9 @@ def test_redacted_input_preview_uses_real_result_shapes_but_never_returns_values
     assert got["period"] == "2026年3月" and got["periodKind"] == "target"
     assert got["sources"][0] == {
         "alias": "统计", "metric": "cumulative", "scope": "all", "selection": "picked", "included": True,
+        "searches": [],
         "fields": [
-            {"field": "items", "kind": "rows", "count": 1},
+            {"field": "items", "kind": "rows", "count": 1, "summarySampled": 1},
             {"field": "total", "kind": "aggregate", "value": 4},
             {"field": "content", "kind": "hidden"},
             {"field": "empty", "kind": "empty"},
@@ -162,3 +163,18 @@ def test_redacted_coverage_preview_does_not_substitute_ranked_share_for_tag_hit(
         "真实标签命中率": "70.00%", "前 N 个主题合计占比（不是标签命中率）": "35.00%",
     }
     assert "不需披露" not in json.dumps(result, ensure_ascii=False)
+
+def test_real_search_rules_explain_denominator_filter_and_rank_without_leaking_values():
+    search = {"query": {"bool": {
+        "filter": [{"term": {"month": "REDACTED_MONTH"}}, {"exists": {"field":"category"}}],
+        "must_not": [{"terms": {"group": ["REDACTED_LABEL"]}}],
+    }}, "aggs": {"first": {"terms": {"size": 2, "field": "category", "exclude": ["REDACTED_BUCKET"]}}}}
+    result = {"hits":{"total":{"value": 12,"relation":"eq"}}, "aggregations":{
+        "first":{"sum_other_doc_count": 4,"doc_count_error_upper_bound": 0},
+    }}
+    got = chapter_summary_preview._es_scope(search, result)
+    assert got == {"matchedDocuments": 12, "filters": [
+        ("filter","term","month"), ("filter","exists","category"), ("must_not","terms","group"),
+    ], "ranking": [{"limit": 2, "fields":["category"],"countErrorBound": 0,
+                    "unlistedBucketDocuments": 4, "includesOrExcludes": True, "depth": 0}]}
+    assert "REDACTED" not in json.dumps(got)
