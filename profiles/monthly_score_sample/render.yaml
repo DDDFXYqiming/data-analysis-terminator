@@ -1,0 +1,64 @@
+content_templates:
+  sections:
+    topics:
+      blocks:
+      - {type: scope, metric: low_score, title: 评分范围说明}
+      - type: table
+        metric: low_score
+        title: 评分总体核对
+        rows: scoreSummary
+        columns:
+        - {key: total, label: 总行数}
+        - {key: valid, label: 有效评分}
+        - {key: low, label: 低评分}
+        - {key: low_pct, label: 低评分率, format: pct2}
+        - {key: blank, label: 未填}
+        - {key: format_error, label: 格式错}
+        - {key: out_of_range, label: 越界}
+        - {key: unknown, label: 证据不足}
+      - type: table
+        metric: low_score
+        title: 各主题的有效分母与低评分
+        rows: scoreGroups
+        columns: &group_columns
+        - {key: topicLabel, label: 主题}
+        - {key: total, label: 总行数}
+        - {key: valid, label: 有效评分}
+        - {key: low, label: 低评分}
+        - {key: low_pct, label: 低评分率, format: pct2}
+        - {key: blank, label: 未填}
+        - {key: format_error, label: 格式错}
+        - {key: out_of_range, label: 越界}
+        - {key: unknown, label: 证据不足}
+      - type: table
+        metric: low_score
+        title: 低评分证据位置
+        rows: scoreEvidence
+        columns: &evidence_columns
+        - {key: topic, label: 主题}
+        - {key: sourceRow, label: 主表版本内行号}
+        - {key: reason, label: 复核依据}
+      - type: table
+        metric: low_score
+        title: 无法计入分母的记录
+        rows: scoreExceptionRows
+        columns: *evidence_columns
+      - type: table
+        metric: original_score_check
+        title: 旧字段质量口径独立核对
+        rows: rows
+        columns:
+        - {key: total, label: 检查行数}
+        - {key: valid, label: 有效评分}
+        - {key: blank, label: 未填}
+        - {key: format_error, label: 格式错}
+        - {key: out_of_range, label: 越界}
+ledgers:
+  score_review:
+    metric: low_score
+    sheets:
+    - {sheet_name: 主题评分核对, rows: scoreGroups, columns: *group_columns}
+    - {sheet_name: 低评分证据, rows: scoreEvidence, columns: *evidence_columns}
+    - {sheet_name: 无效评分位置, rows: scoreExceptionRows, columns: *evidence_columns}
+ledger_directory: true
+ledger_filename: score_review.xlsx

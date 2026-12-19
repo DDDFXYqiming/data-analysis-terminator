@@ -542,7 +542,7 @@ def _append_metric(
             pool = selected_fields(cfg["data"])
         except ValueError:
             pool = []
-        if req.module == "classification_review":
+        if req.module == "classification_review" or req.module == "column_quality":
             pool = [entry["name"] for entry in semantic_fields(cfg["data"])]
         params = dict(req.params)
         if req.module == "history_compare" and "history_items" in params:
@@ -633,6 +633,16 @@ def _append_metric(
 
             source = parse_source(definition["history_items"])
             validate_fields(definition, None if source is None else source["rows"])
+        if req.module == "column_quality":
+            from terminator.analysis.metrics.standalone.quality_columns import parse_rules, score_topics
+
+            if score_topics.enabled(definition):
+                from terminator.analysis.portable.definition import NUMERIC, TEXT
+
+                setup = score_topics.configuration(definition, parse_rules(definition.get("quality_rules")))
+                types = cfg["data"].get("field_types") or {}
+                if types.get(setup.score) not in NUMERIC | TEXT or types.get(setup.topic) not in TEXT:
+                    raise ValueError("请选择文本主题和文本或数值评分列")
         if req.module == "classification_review":
             from terminator.analysis.metrics.standalone.classification_review import configuration
 

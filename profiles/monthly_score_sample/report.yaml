@@ -1,0 +1,17 @@
+title: 低评分主题（全量合成样例）
+heading_titles: plain-v1
+chapters:
+- id: quality
+  title: 评分口径与主题
+  sections:
+  - id: topics
+    title: 低评分主题与脱敏证据
+    renderer: table_section
+    metrics: [low_score, original_score_check]
+outputs:
+  markdown:
+  - {key: markdown, filename: score_review.md}
+  html:
+  - {key: html, filename: score_review.html}
+  docx:
+  - {key: docx, filename: score_review.docx}

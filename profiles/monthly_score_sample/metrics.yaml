@@ -1,0 +1,14 @@
+metrics:
+- id: low_score
+  module: column_quality
+  quality_source: primary
+  quality_rules:
+    score_raw: {type: number, min: 0, max: 5}
+  quality_score_field: score_raw
+  quality_score_topic_field: theme
+  quality_score_cutoff: 3
+- id: original_score_check
+  module: column_quality
+  quality_source: primary
+  quality_rules:
+    score_raw: {type: number, min: 0, max: 5}
