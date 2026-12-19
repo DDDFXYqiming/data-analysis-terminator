@@ -7594,6 +7594,82 @@
           }
         }
       }
+    },
+    "/api/profile-import/check": {
+      "post": {
+        "summary": "Check",
+        "operationId": "check_api_profile_import_check_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_check_api_profile_import_check_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileImportCheck"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/profile-import/commit": {
+      "post": {
+        "summary": "Commit",
+        "operationId": "commit_api_profile_import_commit_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_commit_api_profile_import_commit_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileImportReceipt"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -17836,6 +17912,235 @@
           "target"
         ],
         "title": "ESMonthSource"
+      },
+      "Body_check_api_profile_import_check_post": {
+        "properties": {
+          "files": {
+            "items": {
+              "type": "string",
+              "format": "binary",
+              "contentMediaType": "application/octet-stream"
+            },
+            "type": "array",
+            "title": "Files"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "title": "Name"
+          },
+          "paths": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paths"
+          },
+          "source_index": {
+            "type": "string",
+            "maxLength": 255,
+            "title": "Source Index",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "files",
+          "name"
+        ],
+        "title": "Body_check_api_profile_import_check_post"
+      },
+      "Body_commit_api_profile_import_commit_post": {
+        "properties": {
+          "files": {
+            "items": {
+              "type": "string",
+              "format": "binary",
+              "contentMediaType": "application/octet-stream"
+            },
+            "type": "array",
+            "title": "Files"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "title": "Name"
+          },
+          "checked_name": {
+            "type": "string",
+            "maxLength": 49,
+            "title": "Checked Name"
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Digest"
+          },
+          "reviewed_source": {
+            "type": "boolean",
+            "title": "Reviewed Source"
+          },
+          "paths": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paths"
+          },
+          "source_index": {
+            "type": "string",
+            "maxLength": 255,
+            "title": "Source Index",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "files",
+          "name",
+          "checked_name",
+          "digest",
+          "reviewed_source"
+        ],
+        "title": "Body_commit_api_profile_import_commit_post"
+      },
+      "ProfileImportCheck": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "renamed": {
+            "type": "boolean",
+            "title": "Renamed"
+          },
+          "requestedName": {
+            "type": "string",
+            "title": "Requestedname"
+          },
+          "digest": {
+            "type": "string",
+            "title": "Digest"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "engine": {
+            "type": "string",
+            "enum": [
+              "duckdb",
+              "elasticsearch"
+            ],
+            "title": "Engine"
+          },
+          "index": {
+            "type": "string",
+            "title": "Index"
+          },
+          "period": {
+            "type": "string",
+            "title": "Period"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Counts"
+          },
+          "files": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Files"
+          },
+          "skipped": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Skipped"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/ProfileImportFinding"
+            },
+            "type": "array",
+            "title": "Findings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "renamed",
+          "requestedName",
+          "digest",
+          "title",
+          "engine",
+          "index",
+          "period",
+          "counts",
+          "files",
+          "skipped",
+          "findings"
+        ],
+        "title": "ProfileImportCheck"
+      },
+      "ProfileImportFinding": {
+        "properties": {
+          "level": {
+            "type": "string",
+            "enum": [
+              "error",
+              "warning"
+            ],
+            "title": "Level"
+          },
+          "location": {
+            "type": "string",
+            "title": "Location"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "level",
+          "location",
+          "message"
+        ],
+        "title": "ProfileImportFinding"
+      },
+      "ProfileImportReceipt": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "ProfileImportReceipt"
       }
     }
   }

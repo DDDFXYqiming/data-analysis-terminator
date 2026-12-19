@@ -1148,3 +1148,30 @@ export function saveLinkedDictionary(name:string,file:File,version:number) {
   return jsonFetch<LinkedSources>("/api/profiles/"+encodeURIComponent(name)+"/linked-sources/auxiliary",
     {method:"POST",headers:{},body:form});
 }
+
+export type ProfileImportReview = Schemas["ProfileImportCheck"];
+
+export function profileImportRequest(files: File[], directory: boolean, name: string, sourceIndex: string): Promise<ProfileImportReview>;
+export function profileImportRequest(files: File[], directory: boolean, name: string, sourceIndex: string,
+  reviewed: ProfileImportReview, confirmed: boolean): Promise<Schemas["ProfileImportReceipt"]>;
+export async function profileImportRequest(files: File[], directory: boolean, name: string, sourceIndex: string,
+  reviewed?: ProfileImportReview, confirmed?: boolean) {
+  const body = new FormData();
+  body.append("name", name);
+  body.append("source_index", sourceIndex);
+  files.forEach(file => {
+    body.append("files", file);
+    if (directory) body.append("paths", file.webkitRelativePath);
+  });
+  if (reviewed) {
+    body.append("checked_name", reviewed.name);
+    body.append("digest", reviewed.digest);
+    body.append("reviewed_source", String(confirmed === true));
+  }
+  const res = await fetch("/api/profile-import/" + (reviewed ? "commit" : "check"), { method: "POST", body });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(typeof data.detail === "string" ? data.detail : "方案导入请求失败，请检查文件后再试");
+  }
+  return res.json();
+}

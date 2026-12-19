@@ -4,6 +4,42 @@
  */
 
 export interface paths {
+    "/api/profile-import/commit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Commit */
+        post: operations["commit_api_profile_import_commit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+
+    "/api/profile-import/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check */
+        post: operations["check_api_profile_import_check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+
     "/api/profiles/{profile}/history-order-evidence": {
         parameters: {
             query?: never;
@@ -2318,6 +2354,89 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        ProfileImportReceipt: {
+            /** Name */
+            name: string;
+        };
+
+        ProfileImportFinding: {
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "error" | "warning";
+            /** Location */
+            location: string;
+            /** Message */
+            message: string;
+        };
+
+        ProfileImportCheck: {
+            /** Name */
+            name: string;
+            /** Renamed */
+            renamed: boolean;
+            /** Requestedname */
+            requestedName: string;
+            /** Digest */
+            digest: string;
+            /** Title */
+            title: string;
+            /**
+             * Engine
+             * @enum {string}
+             */
+            engine: "duckdb" | "elasticsearch";
+            /** Index */
+            index: string;
+            /** Period */
+            period: string;
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+            /** Files */
+            files: string[];
+            /** Skipped */
+            skipped: string[];
+            /** Findings */
+            findings: components["schemas"]["ProfileImportFinding"][];
+        };
+
+        Body_commit_api_profile_import_commit_post: {
+            /** Files */
+            files: string[];
+            /** Name */
+            name: string;
+            /** Checked Name */
+            checked_name: string;
+            /** Digest */
+            digest: string;
+            /** Reviewed Source */
+            reviewed_source: boolean;
+            /** Paths */
+            paths?: string[] | null;
+            /**
+             * Source Index
+             * @default
+             */
+            source_index: string;
+        };
+
+        Body_check_api_profile_import_check_post: {
+            /** Files */
+            files: string[];
+            /** Name */
+            name: string;
+            /** Paths */
+            paths?: string[] | null;
+            /**
+             * Source Index
+             * @default
+             */
+            source_index: string;
+        };
+
         InterruptedCandidate: {
             /** Token */
             token: string;
@@ -6184,6 +6303,74 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    commit_api_profile_import_commit_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_commit_api_profile_import_commit_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileImportReceipt"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+
+    check_api_profile_import_check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_check_api_profile_import_check_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileImportCheck"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+
     summary_api_profiles__profile__history_order_evidence_get: {
         parameters: {
             query: {
