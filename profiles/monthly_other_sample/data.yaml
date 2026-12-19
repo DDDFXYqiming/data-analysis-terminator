@@ -1,0 +1,34 @@
+engine: duckdb
+adapter: field_pool
+dataset_id: ds_734b0000000000000000000000000734
+date_field: day
+month_field: period
+required_fields: [record_id, kind, day, period, region, original_class, review_code]
+field_types:
+  record_id: keyword
+  kind: keyword
+  day: date
+  period: keyword
+  region: keyword
+  original_class: keyword
+  review_code: keyword
+  reviewed_child: keyword
+  assignment_state: keyword
+identity_fields: [record_id]
+no_empty_fields: [record_id, day, region, period]
+derived_fields:
+  reviewed_child:
+    op: lookup
+    source: review_code
+    values:
+      C01: 导航协助
+      C02: 设施协助
+    default: 未分配
+  assignment_state:
+    op: lookup
+    source: review_code
+    values:
+      C01: 已归子类
+      C02: 已归子类
+      "": 子类码未填
+    default: 子类码未映射
