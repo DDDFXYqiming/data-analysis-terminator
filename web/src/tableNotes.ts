@@ -44,7 +44,7 @@ export function tableMetadataPeriod(data: any): string {
   return "";
 }
 
-export function tableContextNote(block: Block, data: any): string {
+function tableContextParts(block: Block, data: any): string[] {
   const cfg = block.config as any;
   const source = display(cfg.source_note) || metaValue(data, ["source_title", "source_name", "source_label"]);
   const period = display(cfg.period_note) || tableMetadataPeriod(data);
@@ -53,19 +53,36 @@ export function tableContextNote(block: Block, data: any): string {
     source ? `来源：${source}` : "",
     period ? `统计期：${period}` : "",
     filter ? `筛选口径：${filter}` : "",
-  ].filter(Boolean).join(" · ");
+  ].filter(Boolean);
+}
+
+export function tableContextNote(block: Block, data: any): string {
+  return tableContextParts(block, data).join(" · ");
+}
+
+function repeatedTableNote(note: unknown, parts: string[]): boolean {
+  const normalize = (text: string): string => text.replace(/\s+/g, " ").trim()
+    .replace(/\s*[:：]\s*/g, "：").replace(/[。．.]+$/, "").trimEnd();
+  if (typeof note !== "string") return false;
+  const text = normalize(note).replace(/^注：/, "");
+  return Boolean(text && [...parts, parts.join(" · ")].some(part => normalize(part) === text));
+}
+
+export function tableNoteIsRepeated(block: Block): boolean {
+  return repeatedTableNote(block.config.note, tableContextParts(block, block.data));
 }
 
 export function tableNotes(
   block: Block,
   columns: TableColumn[],
   columnNotes: Record<string, string> = {},
+  includeSupplement = true,
 ): string[] {
   const notes: string[] = [];
-  const context = tableContextNote(block, block.data);
-  if (context) notes.push(context);
-  const note = display((block.config as any).note, 400);
-  if (note) notes.push(`注：${note}`);
+  const context = tableContextParts(block, block.data);
+  if (context.length) notes.push(context.join(" · "));
+  const note = display(block.config.note, 400);
+  if (includeSupplement && note && !repeatedTableNote(block.config.note, context)) notes.push(`注：${note}`);
   const parts: string[] = [];
   const covered = new Set<string>();
   for (const column of columns) {
