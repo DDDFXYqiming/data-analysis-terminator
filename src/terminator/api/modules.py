@@ -163,7 +163,7 @@ _OUTPUT_FIELDS: dict[str, list[str]] = {
     "explicit_distinct": ["rows", "approximate", "distinct", "capacity", "validRows", "skippedRows", "mode", "scope"],
     "latest_key_rows": ["rows", "summaryRows", "auditRows", "scope", "beforeRows", "keptRows", "excludedRows",
                         "beforeAmount", "keptAmount", "excludedAmount", "emptyKeyRows", "ambiguousGroups"],
-    "column_quality": ["rows", "auditRows", "total", "affectedRows", "uncertainRows", "missingColumns", "scope"],
+    "column_quality": ["scoreSummary", "scoreGroups", "scoreEvidence", "scoreExceptionRows", "rows", "auditRows", "total", "affectedRows", "uncertainRows", "missingColumns", "scope"],
     "classification_review": ["summaryRows", "flowRows", "reviewRows", "candidateRows", "scope", "status", "mainVersion", "auxVersion", "totalRows", "candidates"],
     "lookup_reconcile": ["rows", "groupRows", "auditRows", "scopeSeries", "linkSeries", "labels", "status", "scope",
                          "rateRows", "summaryRows", "requestedAuxVersion", "per", "unkeyedRows",

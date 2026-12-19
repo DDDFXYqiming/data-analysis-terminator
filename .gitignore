@@ -115,3 +115,9 @@ profiles/**
 !profiles/monthly_analysis_sample/metrics.yaml
 !profiles/monthly_analysis_sample/render.yaml
 !profiles/monthly_analysis_sample/report.yaml
+
+!profiles/monthly_score_sample/
+!profiles/monthly_score_sample/data.yaml
+!profiles/monthly_score_sample/metrics.yaml
+!profiles/monthly_score_sample/render.yaml
+!profiles/monthly_score_sample/report.yaml

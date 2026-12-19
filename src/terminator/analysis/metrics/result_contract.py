@@ -187,6 +187,18 @@ def describe(module, params=None, result=None):
         scalars = {**dict.fromkeys(("distinct", "validRows", "skippedRows"), count),
                    "capacity": column("integer", nullable=True), "mode": label}
         rowsets["rows"] = {**scalars, "sampled": column("boolean"), "engine": label}
+    elif module == "column_quality" and params and any(key in params for key in (
+            "quality_score_field", "quality_score_topic_field", "quality_score_cutoff")):
+        from .standalone.score_topics import COUNT_KEYS
+
+        basis = {**dict.fromkeys(COUNT_KEYS, count), "low_pct": share}
+        scalars = {**basis, "sourceVersion": column("integer", nullable=True), "scoreCutoff": column("number")}
+        topic = column("string", nullable=True, group=True)
+        rowsets["scoreSummary"] = dict(scalars)
+        rowsets["scoreGroups"] = {"topic": topic, "topicLabel": label, **basis}
+        evidence = {"topic": topic, "sourceRow": count, "state": label, "reason": label}
+        rowsets["scoreEvidence"] = evidence
+        rowsets["scoreExceptionRows"] = dict(evidence)
     elif module == "column_quality":
         scalars = dict.fromkeys(("total", "affectedRows", "uncertainRows"), count)
         rowsets = {"rows": {"field": label, **dict.fromkeys(("total", "blank", "format_error", "out_of_range",

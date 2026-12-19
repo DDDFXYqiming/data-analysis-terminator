@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from decimal import Decimal, InvalidOperation
 
+from terminator.analysis.metrics.standalone import score_topics
 from terminator.analysis.metrics.standalone.contributions import docs
 from terminator.analysis.portable.definition import TEXT
 from terminator.data.link_sources import primary_query, snapshot_rows
@@ -125,6 +126,7 @@ class ColumnQuality:
     PARAM_SCHEMA={
         "quality_source":docs("enum","要检查的数据来源",default="primary",options=["primary","auxiliary"]),
         "quality_rules":docs("string","按列设置格式、允许范围或可选值",True),
+        **score_topics.PARAMS,
     }
     PARAM_KEYS=tuple(PARAM_SCHEMA)
 
@@ -133,6 +135,10 @@ class ColumnQuality:
 
     def normalize(self, definition, response, context):
         p=definition.params
+        if score_topics.enabled(p):
+            if definition.inputs:
+                raise ValueError("低评分主题直接核对当前主表，不绑定其他上游")
+            return score_topics.analyze(score_topics.configuration(p, parse_rules(p.get("quality_rules"))), context)
         source=p.get("quality_source","primary")
         if source not in {"primary","auxiliary"}:
             raise ValueError("请选择主数据或辅助字典")

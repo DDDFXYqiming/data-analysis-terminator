@@ -94,6 +94,11 @@ def extension_result(definition, context, inputs, facts, full_schema, calculate,
             return module.normalize(definition, {}, ctx)
         return None
     if name in _LOCAL:
+        if name == "column_quality":
+            from terminator.analysis.metrics.standalone.score_topics import enabled
+
+            if enabled(definition.params):
+                return None  # No fabricated low-score evidence.
         if ctx.get("snapshot") is None:
             return None
         # The real snapshot reader binds typed scope, not an ES DSL.

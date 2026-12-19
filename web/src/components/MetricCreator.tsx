@@ -9,6 +9,7 @@ import type { MetricPreviewResult, ModuleSchema } from "../types";
 import { HistoryListFields, HistoryListTrial, type HistorySource } from "./HistoryListFields";
 import { NestedMetricFields, nestedMetricProblem } from "./NestedMetricFields";
 import { ClassificationReviewTrial } from "./ClassificationReviewTrial";
+import { ScoreTopicTrial } from "./ScoreTopicTrial";
 import { LLMPreviewScope } from "./LLMPreviewScope";
 import { ChapterSummaryInputs, ChapterSummaryInputsPreview, type SummaryInputsResult, type SummaryPicks, type SummarySources } from "./ChapterSummaryInputs";
 import { NumberDisplayFields } from "./NumberDisplayFields";
@@ -20,7 +21,7 @@ import { aliasOf, formModule, moduleRestriction, omittedFormParams, sourceRestri
 
 function fieldGroup(param: Param, moduleName: string): "required" | "common" | "advanced" {
   if (requiredParam(param)) return "required";
-  if (moduleName === "classification_review") return "common";
+  if (moduleName === "classification_review" || param.key.startsWith("quality_score_")) return "common";
   if (moduleName === "history_compare" && ["province_field", "content_field", "theme_field", "object_field"].includes(param.key)) return "common";
   if (moduleName === "elapsed_duration_audit" && param.key !== "duration_timezone") return "common";
   if (moduleName === "duplicate_groups" && (param.key.startsWith("duplicate_") ||
@@ -204,6 +205,7 @@ function ResultView({ result }: { result: MetricPreviewResult }) {
     return <p className="metric-result" role="status">{String(data.text || data._finding_notice || "本期未生成摘要。")}</p>;
   }
   if (data.classificationReview === true) return <ClassificationReviewTrial data={data} />;
+  if (data.lowScoreReview === true) return <ScoreTopicTrial data={data} />;
   if (typeof data.source_state === "string" && Array.isArray(data.phrase_rows)) return <HistoryListTrial data={data} />;
   if (data.linkSeries) {
     const audit=Array.isArray(data.auditRows)?data.auditRows as Record<string,unknown>[]:[];
@@ -377,7 +379,12 @@ export default function MetricCreator({
       historyRows.some(row => !!row.theme) && !params.theme_field ? "清单包含主题映射：请选择明细主题字段" :
       historyRows.some(row => !!row.object) && !params.object_field ? "清单包含对象映射：请选择明细对象字段" : "" : "";
   const nestedIssue = nested ? nestedMetricProblem(draft, seed, !!editId) : "";
-  const canTrial = !!schema && !durationIssue && !historyIssue && !nestedIssue && summarySourcesReady && revisionReady && !busy && !styleBusy && !missing.length && !paramErrors.length && (!(projection || movement) || !!inputs) && (!calc || !!calc.ok);
+  const scoreStarted = moduleName === "column_quality" && ["quality_score_field", "quality_score_topic_field", "quality_score_cutoff"]
+    .some(key => draft[key] !== undefined && draft[key] !== null && draft[key] !== "");
+  const scoreIssue = scoreStarted && (draft.quality_source === "auxiliary" || !draft.quality_score_field ||
+    !draft.quality_score_topic_field || typeof draft.quality_score_cutoff !== "number")
+    ? "主题核对仅用于主表；请同时选择评分列、主题列和低评分阈值" : "";
+  const canTrial = !!schema && !durationIssue && !historyIssue && !nestedIssue && !scoreIssue && summarySourcesReady && revisionReady && !busy && !styleBusy && !missing.length && !paramErrors.length && (!(projection || movement) || !!inputs) && (!calc || !!calc.ok);
   const summaryReady = !summaryEdit || typeof draft.prompt === "string" && !!draft.prompt.trim();
   const canSave = canTrial && summaryReady && !!id && (genericEdit || !idError) && (!editId || !!editingSnapshot) && calculationChanged;
 
@@ -632,7 +639,11 @@ export default function MetricCreator({
     if (isFieldParam(param.key) && (poolFields.length || moduleName === "date_histogram_nested")) {
       const candidates = poolFields.filter((field) => {
         if (moduleName === "date_histogram_nested" && param.key === "field") return matchesFieldType(field.type, "datetime");
-        if (moduleName === "classification_review") return ["string","keyword","text"].includes(field.type);
+        if (moduleName === "classification_review" || param.key === "quality_score_topic_field") {
+          return ["string","keyword","text"].includes(field.type);
+        }
+        if (param.key === "quality_score_field") return ["string","keyword","text"].includes(field.type) ||
+          matchesFieldType(field.type, "numeric");
         if (nested && param.key === "field") return !["date","datetime","text"].includes(field.type) || field.name === seed.field;
         return acceptsField(param.key, field, extra(param).fieldType);
       });
@@ -745,6 +756,11 @@ export default function MetricCreator({
             </label>)}
             {!ranks.length && <p className="metric-note">先分别保存两期的「按组排名」指标。</p>}
           </fieldset>}
+          {moduleName === "column_quality" && <p className="metric-note">
+            可选按主题核对低评分：只给评分列设一条数值规则和上下界，再选评分、主题及阈值。
+            严格低于阈值才计入；未填和无效分数不进入分母。
+          </p>}
+          {scoreIssue && <p role="alert" className="metric-error">{scoreIssue}</p>}
           {moduleName === "classification_review" && <p className="metric-note">
             仅对照同一账期和明确规则键下的分类差异，不自动判错、不改主表，也不读取正文。
             字典从「数据源与辅助字典」导入{linkedSources?.auxiliary?.version ? `，当前 v${linkedSources.auxiliary.version}` : ""}。
