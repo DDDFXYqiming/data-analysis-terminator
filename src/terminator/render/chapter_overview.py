@@ -4,6 +4,7 @@ from __future__ import annotations
 from math import isfinite
 
 from terminator.config.profile import OVERVIEW_REF, overview_metric_ids  # re-exported for callers
+from terminator.render.authored_claims import manual_claims
 from terminator.render.finding_references import resolve_fact_fields
 
 
@@ -32,7 +33,10 @@ def overview_preview(text: object, lookup, *, display=None, fetched: bool = True
         return None
     resolved = resolve_fact_fields(text.strip(), OVERVIEW_REF, lookup, display=display,
                                    fetched=fetched, overview=True)
-    return {"source": text, **resolved}
+    manual = manual_claims(text, OVERVIEW_REF, scope="overview")
+    return {"source": text,
+            "text": resolved["text"] + ("〔手写内容待核对〕" if manual else ""),
+            "issues": [*resolved["issues"], *manual]}
 
 
 def render_chapter_overview(text: object, report_data: dict, *, chapter=None, display=None) -> str:
