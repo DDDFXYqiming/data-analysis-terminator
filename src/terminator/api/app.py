@@ -2747,7 +2747,7 @@ def create_app() -> FastAPI:
                     entry["sample"] = True
                 return entry
             data = block_metric(metric_id)
-            is_sample = structure_only and not preview_reused and data is not None
+            is_sample = data is not None and ((structure_only and not preview_reused) or (btype == "chart" and is_mock))
             entry = {
                 "type": btype,
                 "metric": metric_id,

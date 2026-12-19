@@ -1,3 +1,4 @@
+import { chartAxes, chartMarks, markBinding } from "../chartMarks";
 import { rankingTable, sampleTable } from "../businessRules";
 import { createContext, useContext } from "react";
 import { OrderEvidence, OrderEvidenceLink, type OrderAnchor } from "./ReadingOrderEvidence";
@@ -881,7 +882,8 @@ function ChartBlock({
   if (["stack_pct", "donut"].includes(String(cfg.chart_type))) return <ShareChart block={block} theme={theme} />;
   if (String(cfg.chart_type ?? "bar") === "heat") return <HeatBlock block={block} theme={theme} />;
   if (String(cfg.chart_type ?? "bar") === "stack") return <StackBlock block={block} theme={theme} />;
-  const blockColor = typeof cfg.color === "string" ? cfg.color.trim() : "";
+  const configuredColor = cfg.color || cfg.chart_options?.color;
+  const blockColor = typeof configuredColor === "string" ? configuredColor.trim() : "";
   const primary = blockColor || theme?.primary_color || SERIES[0];
   const primarySoft = (() => {
     if (!primary) return C.primarySoft;
@@ -998,8 +1000,15 @@ function ChartBlock({
   };
   const isBarh = chartType === "barh" || chartType === "bar" && ["true", "1", "yes"].includes(String(cfg.chart_options?.vertical ?? "").toLowerCase());
   const pct = valueKey === "share_pct" || Boolean(numerator) || ["1", "true", "yes"].includes(String(cfg.chart_options?.pct).toLowerCase());
-  const unit = cfg.chart_options?.unit || cfg.unit || (pct ? "%" : "");
-  const axisLabel = (!isLine && (cfg.chart_options?.xlabel || cfg.xlabel)) || cfg.chart_options?.ylabel || cfg.ylabel || cfg.chart_options?.unit || cfg.unit || (pct ? "占比(%)" : "");
+  const binding = markBinding(block);
+  const axes = chartAxes(binding ? cfg.chart_axes : null);
+  const notes = block.sample ? [] : chartMarks(cfg.chart_annotation, binding).flatMap((point, i) => {
+    const index = labels.indexOf(point.label);
+    return index >= 0 && Number.isFinite(values[index]) ? [{ ...point, number: i + 1, value: values[index] }] : [];
+  });
+  const unit = axes.unit || cfg.chart_options?.unit || cfg.unit || (pct ? "%" : "");
+  const axisBase = axes.value || ((!isLine && (cfg.chart_options?.xlabel || cfg.xlabel)) || cfg.chart_options?.ylabel || cfg.ylabel || cfg.chart_options?.unit || cfg.unit || (pct ? "占比(%)" : ""));
+  const axisLabel = axes.unit && axisBase && !axisBase.includes(axes.unit) ? axisBase + "（" + axes.unit + "）" : axisBase || axes.unit;
   const rawShare = (isPie || chartType === "bar") && valueKey === "share_pct" && !numerator;
   const formatValue = (value: unknown) => split && (value == null || value === "-") ? "缺失" : (rawShare ? Number(value).toFixed(2) : Number(value).toLocaleString("en-US")) + unit;
   const pieData: { name: string; value: number; itemStyle?: { color: string } }[] = isPie
@@ -1043,7 +1052,8 @@ function ChartBlock({
         ],
       }
     : {
-        grid: { left: 56, right: dualAxis ? 64 : 24, top: seriesKeys.length > 1 ? 52 : 28, bottom: 28 },
+        grid: { left: axes.category && isBarh ? 79 : 56, right: dualAxis ? 64 : notes.length ? 34 : 24,
+          top: seriesKeys.length > 1 ? 52 : notes.length ? 35 : 28, bottom: axes.category && !isBarh ? 49 : 28 },
         tooltip: {
           trigger: "axis",
           textStyle: { fontSize: 12, fontFamily: "Inter" },
@@ -1052,6 +1062,8 @@ function ChartBlock({
         xAxis: {
           type: "category",
           data: labels,
+          ...(axes.category ? { name: axes.category, nameLocation: "middle", nameGap: 27,
+            nameTextStyle: { color: C.inkSecondary, fontSize: 11 } } : {}),
           boundaryGap: !isLine,
           axisLine: { lineStyle: { color: C.hairline } },
           axisLabel: { fontSize: 11, color: C.inkTertiary, fontFamily: "Inter" },
@@ -1097,6 +1109,11 @@ function ChartBlock({
           itemStyle: { color: series[i % series.length], borderRadius: isLine ? 0 : [3, 3, 0, 0] },
           lineStyle: { width: 2, color: series[i % series.length] },
           areaStyle: chartType === "area" ? { color: primarySoft } : undefined,
+          ...(i === 0 && notes.length ? { markPoint: {
+            symbol: "diamond", symbolSize: 17, silent: true, itemStyle: { color: "#a21d45" },
+            label: { show: true, color: "#fff", fontSize: 9, formatter: "{b}" },
+            data: notes.map(note => ({ name: String(note.number), coord: [note.label, note.value] })),
+          } } : {}),
           label: cfg.chart_options?.values
             ? {
                 show: true,
@@ -1114,6 +1131,8 @@ function ChartBlock({
     const categoryAxis = option.xAxis;
     option.xAxis = option.yAxis;
     option.yAxis = { ...categoryAxis, inverse: true };
+    if (notes.length) option.series[0].markPoint.data = notes.map(note =>
+      ({ name: String(note.number), coord: [note.value, note.label] }));
   }
   if (chartType === "line_anomaly") {
     const anomalyRows = (data.anomaly_rows ?? data.rows ?? []) as any[];
@@ -1173,6 +1192,9 @@ function ChartBlock({
               if(event.componentType==="series" && chartEvidence.current)knowMonth(String(event.name),chartEvidence.current);
             } : undefined}/>
           </div>
+          {!!notes.length && <ul aria-label="图中人工标记" className="muted" style={{ fontSize: 12 }}>
+            {notes.map(note => <li key={note.label}>标记 {note.number} · {note.label}：{note.note || "人工标记"}</li>)}
+          </ul>}
           {!!orderMonths.length&&<div className="order-evidence-months" aria-label="趋势月份的数字依据">
             {orderMonths.map(month=><OrderEvidenceLink key={month} target={{month,label:month}}>{month}</OrderEvidenceLink>)}
           </div>}

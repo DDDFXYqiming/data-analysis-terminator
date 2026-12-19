@@ -1345,6 +1345,13 @@ def _render_block_lines(
             for key in ("series_field", "sort_series"):
                 if key in options:
                     options[key] = quote(str(options[key]), safe="")
+        from terminator.render.chart_marks import decoration, encode
+
+        options.pop("point_decoration", None)
+        decor, marks = decoration(block, options, data, str(rows_key), parts[2], parts[3], str(chart_type),
+                                  int(parts[6]) if parts[6].isdigit() else 0)
+        if decor:
+            options["point_decoration"] = encode(decor)
         if isinstance(numbering, TableNumbering) and numbering.enabled and block.get("title"):
             options["captioned"] = 1
         for key, value in options.items():
@@ -1355,6 +1362,10 @@ def _render_block_lines(
             lines.extend(["[图表] %s" % "|".join(parts), ""])
             if split and any(None in values for values in series.values()):
                 lines.extend(["缺失留空，不计为零；同一类别、同一系列的重复值相加。", ""])
+        for label, number, note in marks:
+            shown_label = _plain_mark(" ".join(label.split()), markdown=True)
+            shown_note = _plain_mark(note or "人工标记", markdown=True)
+            lines.extend([f"标记 {number} · {shown_label}：{shown_note}", ""])
     notes: list[str] = []
     if kind == "table":
         context = table_context_note(block, data)

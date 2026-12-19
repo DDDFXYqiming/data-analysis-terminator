@@ -1,3 +1,4 @@
+import { annotationLabels, chartAxes, chartMarks, markBinding, MARK_LIMIT } from "../chartMarks";
 import { isSampleTable } from "../businessRules";
 import ArchiveOrderBindingEditor, { type OpenBindingEvidence } from "./ArchiveOrderBindingEditor";
 import { findingItems } from "../findings";
@@ -242,6 +243,16 @@ export default function Inspector({
   const fieldNames = mappingLabels(fieldOptions.map((f) => f.key), metrics.find((m) => m.id === block.metric)?.module);
   const canSplit = isChart && ["line", "bar", "barh"].includes(chartShapeOf(block));
   const shareShape = isChart ? chartShapeOf(block) : "";
+  const binding = isChart ? markBinding(block) : null;
+  const axes = chartAxes(cfg.chart_axes, true);
+  const notes = chartMarks(cfg.chart_annotation, binding, true);
+  const labelsForMarks = binding ? annotationLabels(block, binding) : [];
+  const savedOtherMarks = Boolean(cfg.chart_annotation && !notes.length && cfg.chart_annotation.points?.length);
+  const setMarks = (points: typeof notes) => onUpdate({ chart_annotation: binding && points.length ? { binding, points } : null });
+  const changeMarkLabels = (picked: string[]) => setMarks(picked.slice(0, MARK_LIMIT)
+    .map(label => notes.find(note => note.label === label) ?? { label, note: "" }));
+  const color = cfg.color || cfg.chart_options?.color;
+
   const sharesByGroup = shareShape === "stack_pct";
   const paired = shareShape === "scatter";
   const isFunnel = shareShape === "funnel";
@@ -963,20 +974,51 @@ export default function Inspector({
                   }
                 />
               </Field>
+              {binding && <>
+                <Field label="类别轴名称">
+                  <Input size="small" aria-label="类别轴名称" maxLength={36} value={axes.category}
+                    onChange={e => onUpdate({ chart_axes: { ...axes, category: e.target.value } })} />
+                </Field>
+                <Field label="数值轴名称">
+                  <Input size="small" aria-label="数值轴名称" maxLength={36} value={axes.value}
+                    onChange={e => onUpdate({ chart_axes: { ...axes, value: e.target.value } })} />
+                </Field>
+                <Field label="数值单位">
+                  <Input size="small" aria-label="图表数值单位" maxLength={12} value={axes.unit}
+                    placeholder={cfg.chart_options?.unit || cfg.unit || "例如：件"}
+                    onChange={e => onUpdate({ chart_axes: { ...axes, unit: e.target.value } })} />
+                </Field>
+                <Field label="标记实际点">
+                  <Select mode="multiple" size="small" aria-label="选择要标注的数据点" maxCount={MARK_LIMIT}
+                    style={{ width: "100%" }} placeholder="最多 3 项" value={notes.map(note => note.label)}
+                    options={[...labelsForMarks.filter(label => label.length <= 180),
+                      ...notes.map(note => note.label).filter(label => !labelsForMarks.includes(label))]
+                      .map(label => ({ value: label, label: labelsForMarks.includes(label) ? label : label + "（本期未显示）" }))}
+                    onChange={changeMarkLabels} />
+                  {!labelsForMarks.length && <div className="ins-hint">重新取数后可选择本期实际绘制的数据点，示例数据不可标注。</div>}
+                  {savedOtherMarks && <div className="ins-hint">原标记属于其他指标、结果集或轴字段，当前不显示。</div>}
+                  {notes.some(note => !labelsForMarks.includes(note.label)) && <div className="ins-hint">超出展示范围或当前缺失的点不会标在图中或输出到报告。</div>}
+                </Field>
+                {notes.map((note, index) => <Field key={note.label} label={"标记 " + (index + 1) + " · " + note.label}>
+                  <Input size="small" aria-label={"标记说明 " + note.label} maxLength={48} value={note.note}
+                    placeholder="人工说明（可选）" onChange={e => setMarks(notes.map((point, i) =>
+                      i === index ? { ...point, note: e.target.value } : point))} />
+                </Field>)}
+              </>}
               <Field label="颜色">
                 <div className="chart-color-row">
                   <input
                     type="color"
                     className="chart-color-input"
-                    value={String(cfg.chart_options?.color ?? "") || theme?.primary_color || "#2563eb"}
+                    value={String(color || "") || theme?.primary_color || "#2563eb"}
                     onChange={(e) =>
                       onUpdate({
-                        chart_options: { ...(cfg.chart_options ?? {}), color: e.target.value },
+                        color: undefined, chart_options: { ...(cfg.chart_options ?? {}), color: e.target.value },
                       })
                     }
                     aria-label="图表颜色"
                   />
-                  {cfg.chart_options?.color ? (
+                  {color ? (
                     <Button
                       type="link"
                       size="small"
@@ -984,7 +1026,7 @@ export default function Inspector({
                       onClick={() => {
                         const next = { ...(cfg.chart_options ?? {}) };
                         delete next.color;
-                        onUpdate({ chart_options: next });
+                        onUpdate({ color: undefined, chart_options: next });
                       }}
                     >
                       跟随主题色
