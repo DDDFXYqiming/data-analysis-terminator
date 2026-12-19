@@ -67,6 +67,21 @@ export async function readWhenBackendReady<T>(
   }
 }
 
+export type ESMonthSource = Schemas["ESMonthSource"];
+export function getESMonthSource(profile: string) {
+  return jsonFetch<ESMonthSource | null>(`/api/profiles/${encodeURIComponent(profile)}/es-month-append/source`);
+}
+export function reviewESMonthAppend(profile: string, selection: Schemas["ESMonthSelection"]) {
+  return jsonFetch<Schemas["ESMonthReview"]>(`/api/profiles/${encodeURIComponent(profile)}/es-month-append/review`, {
+    method: "POST", body: JSON.stringify(selection),
+  });
+}
+export function commitESMonthAppend(profile: string, selection: Schemas["ESMonthCommit"]) {
+  return jsonFetch<Schemas["ESMonthReceipt"]>(`/api/profiles/${encodeURIComponent(profile)}/es-month-append/commit`, {
+    method: "POST", body: JSON.stringify(selection),
+  });
+}
+
 export type MigrationPlan = Schemas["MigrationCheck"];
 export type MigrationCandidate = Schemas["CandidateResponse"];
 
