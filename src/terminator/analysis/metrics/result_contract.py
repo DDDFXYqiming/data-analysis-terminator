@@ -44,6 +44,18 @@ def describe(module, params=None, result=None):
     elif module == "date_histogram":
         rowsets = {"points": {"key": column("string", group=True), "count": count},
                    "buckets": {**buckets, "key": column("integer", "ms", group=True), "key_as_string": column("string")}}
+    elif module == "elapsed_duration_audit":
+        measures = {key: count for key in ("total", "valid", "overdue", "within_limit", "excluded", "denominator")}
+        measures["overdue_pct"] = share
+        scalars = {f"duration_totals.{key}": value for key, value in measures.items()}
+        unknown_label = column("string", nullable=True, group=True)
+        weekday = column("integer", nullable=True, group=True)
+        rowsets = {f"{axis}_rows": {"key": weekday if axis == "weekday" else unknown_label, "label": label, **measures}
+                   for axis in ("month", "region", "category", "weekday", "day_type", "slot", "flag")}
+        rowsets["cross_rows"] = {**dict.fromkeys(("month", "region", "category", "slot"), unknown_label),
+                                 "weekday": weekday, "weekday_label": label, **measures}
+        rowsets.update({name: {"reason_code": label, "reason": label, "count": count}
+                        for name in ("exclusion_rows", "time_quality_rows")})
     elif module == "duplicate_groups":
         scalars = {"group_count": count, "sample_size": count, "exact_reducible": count,
                    "similar_group_count": count}

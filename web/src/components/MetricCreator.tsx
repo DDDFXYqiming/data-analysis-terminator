@@ -17,6 +17,7 @@ import { aliasOf, formModule, moduleRestriction, omittedFormParams, sourceRestri
 
 function fieldGroup(param: Param, moduleName: string): "required" | "common" | "advanced" {
   if (requiredParam(param)) return "required";
+  if (moduleName === "elapsed_duration_audit" && param.key !== "duration_timezone") return "common";
   if (moduleName === "duplicate_groups" && (param.key.startsWith("duplicate_") ||
       ["content_field", "grid_field", "province_field", "record_field", "time_field", "min_chars", "scope"].includes(param.key))) return "common";
   if (["size", "sub_agg", "calendar_interval", "top_n", "top_size", "display_top_n", "emerging_top_n", "emerge_min", "calendar_group_field", "calendar_measure", "calendar_value_field",
@@ -42,6 +43,9 @@ function paramProblem(param: Param, value: unknown): string {
     if (!Number.isInteger(group.size) || !group.size || group.size < 1 || group.size > 1000) return "分类数量应为 1 至 1000 的整数";
   }
   if (typeof value === "number" && !Number.isFinite(value)) return "请填写数字";
+  if (param.key === "duration_limit_hours" && (typeof value !== "number" || value < 0 || value > 876000)) return "阈值应为 0–876000 小时";
+  if (param.key === "duration_slot_hours" && (typeof value !== "number" || ![1,2,3,4,6,8,12,24].includes(value))) return "每个时段的小时数须整除 24";
+  if (param.key === "duration_timezone" && (typeof value !== "string" || !/^(UTC|[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00))$/.test(value))) return "请使用 UTC 或固定偏移，例如 +08:00";
   if (param.key === "duplicate_min_repeats" &&
       (typeof value !== "number" || !Number.isInteger(value) || value < 2 || value > 100000)) return "最少重复行数应为 2–100000";
   if (param.key === "similarity_threshold" && (typeof value !== "number" || value < 0 || value > 1)) return "相似度阈值应为 0–1";
@@ -59,6 +63,7 @@ function paramProblem(param: Param, value: unknown): string {
 }
 import { TrialResultView } from "./TrialResultView";
 import { DuplicateTrialResult } from "./DuplicateTrialResult";
+import { DurationAuditTrial } from "./DurationAuditTrial";
 import { ProjectionFields } from "./ProjectionFields";
 import { CalculationFields, calculationDefinition } from "./CalculationFields";
 import { HintIcon } from "./HintIcon";
@@ -68,6 +73,7 @@ const optionNames: Record<string, string> = {
   province_grid_raw: "精确：省份＋网格＋原始正文",
   combined: "全期合并（可跨月成组）", per_month: "逐月分组（不同月不并组）",
   exclude: "排除空键", group: "把空键单独成组",
+  valid_only: "仅有效时长行（默认）", all_rows: "全部取数行（比较口径）",
   exact:"精确统计", estimated:"估算（用样本容量控制开销）",
   latest:"保留最新", earliest:"保留最早", keep_all:"关闭（保留全部）",
   primary:"当前主表", auxiliary:"当前辅助字典", left:"左关联（保留所有主表行）", inner:"内关联（只保留匹配行）",
@@ -210,6 +216,7 @@ function ResultView({ result }: { result: MetricPreviewResult }) {
   if ((data.rankSeries || data.calendarSeries || data.pivotSeries || data.scopeSeries) && data.status !== "ok") {
     return <p className="metric-result warn" role="status">{String(data.reason || data.scope || "没有可用的结果")}</p>;
   }
+  if (data.duration_totals && data.duration_rules) return <DurationAuditTrial data={data}/>;
   if (data.exact_totals && data.exact_rules) return <DuplicateTrialResult data={data}/>;
   if (data.derived === true) return <p className="metric-result">该指标依赖完整分析，请运行报告查看结果。</p>;
   return <TrialResultView data={data} />;
@@ -346,7 +353,11 @@ export default function MetricCreator({
   }, [advancedError, advancedOpen]);
   const revisionReady = moduleName !== "latest_key_rows" || draft.revision_mode === "keep_all" ||
     (Array.isArray(draft.revision_keys) && draft.revision_keys.length > 0 && typeof draft.revision_time === "string");
-  const canTrial = !!schema && summarySourcesReady && revisionReady && !busy && !styleBusy && !missing.length && !paramErrors.length && (!(projection || movement) || !!inputs) && (!calc || !!calc.ok);
+  const durationIssue = moduleName !== "elapsed_duration_audit" ? "" :
+    draft.duration_start_field && draft.duration_start_field === draft.duration_end_field ? "开始和结束时间请选择不同字段" :
+      !!params.duration_status_field !== (Array.isArray(params.duration_status_values) && params.duration_status_values.length > 0)
+        ? "筛选业务状态时，状态字段和值必须一起填写" : "";
+  const canTrial = !!schema && !durationIssue && summarySourcesReady && revisionReady && !busy && !styleBusy && !missing.length && !paramErrors.length && (!(projection || movement) || !!inputs) && (!calc || !!calc.ok);
   const summaryReady = !summaryEdit || typeof draft.prompt === "string" && !!draft.prompt.trim();
   const canSave = canTrial && summaryReady && !!id && (genericEdit || !idError) && (!editId || !!editingSnapshot) && calculationChanged;
 
@@ -670,6 +681,10 @@ export default function MetricCreator({
               />
             )}
           </p>
+          {moduleName === "elapsed_duration_audit" && schema && <p className="metric-note">
+            同一批明细直接用起止时间重算，不会改写已保存的时长或及时标记。等于阈值不算超时，无效记录与未超时分开显示。
+          </p>}
+          {durationIssue && <p role="alert" className="metric-error">{durationIssue}</p>}
           {moduleName === "duplicate_groups" && schema && <p className="metric-note">
             不改参数沿用原统计口径。逐月分组可选择月份字段，也可按创建时间归月。相似候选单独统计，不计入精确重复；试跑不会调用模型。
           </p>}

@@ -1,0 +1,297 @@
+"""Recompute auditable elapsed-time counts from the original input records."""
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from decimal import Decimal
+from math import isfinite
+import re
+
+from terminator.analysis.metrics.standalone._record_scan import RecordCollector, scan_query
+from terminator.analysis.portable.definition import input_datetime, instant, offset_minutes
+
+_FIELDS = ("duration_start_field", "duration_end_field", "duration_status_field",
+           "duration_month_field", "duration_region_field", "duration_category_field", "duration_flag_field")
+_BUCKET_LIMIT = 150_000
+_REASONS = {
+    "status_missing": "业务状态为空", "status_ineligible": "业务状态不符合",
+    "start_missing": "缺开始时间", "start_invalid": "开始时间无法解析或无时分",
+    "end_missing": "缺结束时间", "end_invalid": "结束时间无法解析或无时分",
+    "reversed": "结束早于开始", "valid": "起止有效",
+}
+
+
+def _label(value):
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, float) and isfinite(value) and value.is_integer():
+        return str(int(value))
+    if isinstance(value, (str, int)) or isinstance(value, float) and isfinite(value):
+        return str(value).strip() or None
+    return None
+
+
+def _empty(value):
+    return value is None or isinstance(value, str) and not value.strip()
+
+
+def _source_value(source, field):
+    if field in source:
+        return source[field]
+    current = source
+    for part in field.split(".") if field else ():
+        if not isinstance(current, dict) or part not in current:
+            return None
+        current = current[part]
+    return current if field else None
+
+
+def _time(value, offset):
+    if isinstance(value, datetime):
+        text = value.isoformat()
+    elif isinstance(value, (str, int)) and not isinstance(value, bool):
+        text = str(value).strip()
+    else:
+        return None
+    try:
+        if re.fullmatch(r"[0-9]{14}", text):
+            text = datetime.strptime(text, "%Y%m%d%H%M%S").isoformat()
+        else:
+            text = input_datetime(text)
+        if len(text) <= 10:
+            return None  # A date alone cannot substantiate an hourly duration.
+        return instant(text, offset)
+    except (ValueError, OverflowError):
+        return None
+
+
+def _month(value):
+    text = _label(value) or ""
+    match = re.fullmatch(r"(\d{4})-?(0[1-9]|1[0-2])", text)
+    if match and int(match[1]):
+        return f"{match[1]}-{match[2]}"
+    # A calendar date is acceptable as a month source, but not as an elapsed timestamp.
+    try:
+        if len(text) > 7:
+            return datetime.fromisoformat(input_datetime(text).replace("Z", "+00:00")).date().isoformat()[:7]
+    except ValueError:
+        pass
+    return None
+
+
+@dataclass(frozen=True)
+class Rules:
+    start: str
+    end: str
+    status: str | None
+    month: str | None
+    region: str | None
+    category: str | None
+    flag: str | None
+    accepted: frozenset[str]
+    hours: float | int
+    limit_micros: Decimal
+    basis: str
+    offset: str
+    local_delta: timedelta
+    slot_hours: int
+
+    @classmethod
+    def parse(cls, params, profile):
+        fields = [params.get(key) for key in _FIELDS]
+        if any(value is not None and (not isinstance(value, str) or not value.strip()) for value in fields):
+            raise ValueError("建立时长核对时，请从方案选择有效字段")
+        start, end, status, month, region, category, flag = fields
+        if not start or not end or start == end:
+            raise ValueError("请分别选择不同的开始和结束时间字段")
+        raw = params.get("duration_status_values", [])
+        if not isinstance(raw, list) or any(not isinstance(value, str) or not value.strip() for value in raw):
+            raise ValueError("有效业务状态值须为非空文本列表")
+        if bool(status) != bool(raw):
+            raise ValueError("筛选业务状态时须同时选择状态字段和有效状态值")
+        accepted = frozenset(value.strip() for value in raw)
+        hours = params.get("duration_limit_hours", 24)
+        if type(hours) not in (int, float) or not 0 <= hours <= 876000:
+            raise ValueError("超时阈值小时数须在 0 至 876000 之间")
+        basis = params.get("duration_denominator", "valid_only")
+        if basis not in ("valid_only", "all_rows"):
+            raise ValueError("超时率分母请选择有效时长行或全部取数行")
+        offset = params.get("duration_timezone") or profile.get("timezone") or "UTC"
+        if not isinstance(offset, str):
+            raise ValueError("时区请明确填 UTC 或固定偏移")
+        delta = timedelta(minutes=offset_minutes(offset))
+        slot = params.get("duration_slot_hours", 6)
+        if type(slot) is not int or slot not in (1, 2, 3, 4, 6, 8, 12, 24):
+            raise ValueError("时段小时数须整除 24，例如 6")
+        return cls(start, end, status, month, region, category, flag, accepted, hours,
+                   Decimal(str(hours)) * 3_600_000_000, basis, offset, delta, slot)
+
+
+@dataclass
+class Tally:
+    total: int = 0
+    valid: int = 0
+    exceeded: int = 0
+
+    def add(self, valid, exceeded):
+        self.total += 1
+        self.valid += int(valid)
+        self.exceeded += int(exceeded)
+
+    def result(self, basis):
+        denominator = self.valid if basis == "valid_only" else self.total
+        return {
+            "total": self.total, "valid": self.valid, "overdue": self.exceeded,
+            "within_limit": self.valid - self.exceeded, "excluded": self.total - self.valid,
+            "denominator": denominator, "overdue_pct": round(self.exceeded / denominator * 100, 2) if denominator else None,
+        }
+
+
+def _time_reason(raw_start, raw_end, start, end):
+    if start is None:
+        return "start_missing" if _empty(raw_start) else "start_invalid"
+    if end is None:
+        return "end_missing" if _empty(raw_end) else "end_invalid"
+    return "reversed" if end < start else "valid"
+
+
+def _calendar(local, slot_hours):
+    if local is None:
+        return None, None, None, None
+    weekday = local.isoweekday()
+    first = (local.hour // slot_hours) * slot_hours
+    return local.date().isoformat()[:7], weekday, "weekend" if weekday >= 6 else "workday", f"{first:02d}:00–{first + slot_hours:02d}:00"
+
+
+def _elapsed_micros(start, end):
+    diff = end - start
+    return (diff.days * 86400 + diff.seconds) * 1_000_000 + diff.microseconds
+
+
+def _order(value):
+    return (value is None, value)
+
+
+def _axis_label(axis, value):
+    if value is None:
+        return "未分组"
+    if axis == "weekday":
+        return "周" + "一二三四五六日"[value - 1]
+    if axis == "day_type":
+        return "周末" if value == "weekend" else "工作日"
+    return str(value)
+
+
+class Module:
+    module = "elapsed_duration_audit"
+    PARAM_SCHEMA = {
+        "duration_start_field": {"type": "string", "desc": "开始时间字段（需有时分）", "required": True, "fieldType": "any"},
+        "duration_end_field": {"type": "string", "desc": "结束时间字段（需有时分）", "required": True, "fieldType": "any"},
+        "duration_status_field": {"type": "string", "desc": "业务状态字段（不选则不限）", "fieldType": "any"},
+        "duration_status_values": {"type": "array", "itemType": "string", "desc": "计入的业务状态值"},
+        "duration_month_field": {"type": "string", "desc": "统计月份字段（不选则按开始时间归月）", "fieldType": "any"},
+        "duration_region_field": {"type": "string", "desc": "省份或地区字段", "fieldType": "not_datetime"},
+        "duration_category_field": {"type": "string", "desc": "分类字段", "fieldType": "not_datetime"},
+        "duration_flag_field": {"type": "string", "desc": "原始及时标记字段（仅供对照）", "fieldType": "any"},
+        "duration_limit_hours": {"type": "number", "desc": "严格超过几小时算超时", "default": 24},
+        "duration_denominator": {"type": "enum", "options": ["valid_only", "all_rows"], "desc": "超时率分母", "default": "valid_only"},
+        "duration_timezone": {"type": "string", "desc": "时区（UTC 或 +08:00 等固定偏移）"},
+        "duration_slot_hours": {"type": "integer", "desc": "从零点起每个时段的小时数", "default": 6},
+        "scope": {"type": "enum", "options": ["default", "all"], "desc": "取数范围"},
+    }
+    PARAM_KEYS = tuple(PARAM_SCHEMA)
+
+    def required_scan_field(self, definition):
+        return definition.text_param("duration_start_field")
+
+    def scan_fields(self, definition):
+        return list(dict.fromkeys(definition.params[key] for key in _FIELDS if definition.params.get(key)))
+
+    def build_query(self, definition, context):
+        Rules.parse(definition.params, context.get("data_profile") or {})
+        return scan_query(context, self.scan_fields(definition))
+
+    def normalize(self, definition, response, context):
+        return self.normalize_pages(definition, [response["hits"]["hits"]], context)
+
+    def normalize_pages(self, definition, pages, context):
+        collector = self.record_collector(definition, context)
+        for page in pages:
+            collector.consume(page)
+        return collector.finish()
+
+    def record_collector(self, definition, context):
+        r = Rules.parse(definition.params, context.get("data_profile") or {})
+        overall = Tally()
+        exclusions = Counter()
+        quality = Counter()
+        by_dimension = {name: defaultdict(Tally) for name in (
+            "month", "region", "category", "weekday", "day_type", "slot", "flag",
+        )}
+        crossings = defaultdict(Tally)
+
+        def consume(page):
+            for hit in page:
+                row = hit.get("_source") or {}
+                raw_start, raw_end = _source_value(row, r.start), _source_value(row, r.end)
+                start, end = _time(raw_start, r.offset), _time(raw_end, r.offset)
+                time_state = _time_reason(raw_start, raw_end, start, end)
+                quality[time_state] += 1
+                status = _label(_source_value(row, r.status)) if r.status else None
+                business_state = ("status_missing" if status is None else "status_ineligible") if r.status and status not in r.accepted else None
+                reason = business_state or time_state
+                valid = reason == "valid"
+                exceeded = valid and _elapsed_micros(start, end) > r.limit_micros
+                overall.add(valid, exceeded)
+                if not valid:
+                    exclusions[reason] += 1
+                try:
+                    local_start = start + r.local_delta if start is not None else None
+                except OverflowError:
+                    local_start = None
+                derived_month, weekday, day_type, slot = _calendar(local_start, r.slot_hours)
+                month = _month(_source_value(row, r.month)) if r.month else derived_month
+                region = _label(_source_value(row, r.region)) if r.region else None
+                category = _label(_source_value(row, r.category)) if r.category else None
+                dimensions = {"month": month, "region": region, "category": category, "weekday": weekday,
+                              "day_type": day_type, "slot": slot}
+                if r.flag:
+                    dimensions["flag"] = _label(_source_value(row, r.flag))
+                for axis, value in dimensions.items():
+                    by_dimension[axis][value].add(valid, exceeded)
+                key = (month, region, category, weekday, slot)
+                if key not in crossings and len(crossings) >= _BUCKET_LIMIT:
+                    raise ValueError("交叉统计分组过多，缩小取数范围后重新试跑；未返回截断结果")
+                crossings[key].add(valid, exceeded)
+
+        def reasons(counts):
+            return [{"reason_code": key, "reason": _REASONS[key], "count": count}
+                    for key, count in sorted(counts.items())]
+
+        def finish():
+            totals = overall.result(r.basis)
+            specs = {key: [{"key": value, "label": _axis_label(key, value), **tally.result(r.basis)}
+                           for value, tally in sorted(counts.items(), key=lambda kv: _order(kv[0]))]
+                     for key, counts in by_dimension.items()}
+            return {
+                "id": definition.id, "duration_totals": totals, "duration_rules": {
+                    "start_field": r.start, "end_field": r.end, "status_field": r.status,
+                    "status_values": sorted(r.accepted), "month_field": r.month, "flag_field": r.flag,
+                    "region_field": r.region, "category_field": r.category,
+                    "target_month": None if definition.params.get("scope") == "all" else _month(
+                        context.get("target_month") or (context.get("data_profile") or {}).get("target_month")
+                    ),
+                    "limit_hours": r.hours, "denominator": r.basis, "timezone": r.offset, "slot_hours": r.slot_hours,
+                    "scope": "all" if definition.params.get("scope") == "all" else "configured",
+                },
+                "exclusion_rows": reasons(exclusions), "time_quality_rows": reasons(quality),
+                "month_rows": specs["month"], "region_rows": specs["region"], "category_rows": specs["category"],
+                "weekday_rows": specs["weekday"], "day_type_rows": specs["day_type"], "slot_rows": specs["slot"],
+                "flag_rows": specs["flag"],
+                "cross_rows": [{"month": key[0], "region": key[1], "category": key[2], "weekday": key[3], "slot": key[4],
+                                "weekday_label": _axis_label("weekday", key[3]), **row.result(r.basis)}
+                               for key, row in sorted(crossings.items(), key=lambda item: tuple(map(_order, item[0])))],
+            }
+
+        return RecordCollector(consume, finish)

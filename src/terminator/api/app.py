@@ -611,6 +611,10 @@ def _append_metric(
 
             validate_metric_edit(metrics, definition)
             modules.preview_plan(target.name, definition, profiles_dir=target.parent, profile_config=cfg).require_complete()
+        if req.module == "elapsed_duration_audit":
+            from terminator.analysis.metrics.standalone.elapsed_duration_audit import Rules
+
+            Rules.parse(definition, cfg["data"])
         if req.module == "duplicate_groups":
             from terminator.analysis.metrics.standalone.duplicate_exact import ExactPolicy
 
