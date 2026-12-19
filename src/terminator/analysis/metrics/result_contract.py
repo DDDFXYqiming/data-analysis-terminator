@@ -44,6 +44,20 @@ def describe(module, params=None, result=None):
     elif module == "date_histogram":
         rowsets = {"points": {"key": column("string", group=True), "count": count},
                    "buckets": {**buckets, "key": column("integer", "ms", group=True), "key_as_string": column("string")}}
+    elif module == "duplicate_groups":
+        scalars = {"group_count": count, "sample_size": count, "exact_reducible": count,
+                   "similar_group_count": count}
+        scalars.update({f"exact_totals.{key}": count for key in (
+            "all_rows", "eligible_rows", "excluded_rows", "groups", "involved_rows", "leave_one_excess",
+        )})
+        rowsets = {
+            "exact_rows": {"province": column("string", nullable=True, group=True), "grid": label, "month": label,
+                           "count": count, "order_count": count, "time_count": count, "reducible": count},
+            "exact_exclusion_rows": {"reason": label, "count": count},
+            "province_summary_rows": {"province": label, "group_count": count, "count": count,
+                                      "reducible": count, "total": count, "share_pct": share},
+        }
+        status = "dynamic"
     elif module == "topic_coverage":
         scalars = {"sample_size": count, "covered_count": count, "display_covered_count": count,
                    "display_top_n": column("integer"), "label_coverage.sample_size": count,

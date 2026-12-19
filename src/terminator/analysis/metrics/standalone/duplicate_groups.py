@@ -7,6 +7,7 @@ from typing import Any
 
 from terminator.analysis.metrics.standalone._record_scan import RecordCollector, label_map, scan_query
 from terminator.analysis.metrics.standalone.top_topics import _meanings
+from terminator.analysis.metrics.standalone.duplicate_exact import ExactPolicy, ExactRows, calendar_month, scalar, timestamp
 from terminator.config.schema import MetricDefinition
 from terminator.llm_client import get_llm_client
 from terminator.logger import get_logger
@@ -80,7 +81,23 @@ logger = get_logger()
 class Module:
     module = "duplicate_groups"
     PARAM_SCHEMA = {
-        "content_field": {"type": "string", "desc": "正文匹配字段"},
+        "content_field": {"type": "string", "desc": "正文匹配字段", "fieldType": "any"},
+        "province_field": {"type": "string", "desc": "省份字段", "fieldType": "not_datetime"},
+        "time_field": {"type": "string", "desc": "创建时间字段（不同创建时刻及归月）", "fieldType": "datetime"},
+        "record_field": {"type": "string", "desc": "工单编号字段", "fieldType": "not_datetime"},
+        "object_field": {"type": "string", "desc": "业务对象字段", "fieldType": "not_datetime"},
+        "duplicate_key": {"type": "enum", "options": ["legacy_grid_normalized", "province_grid_raw"], "desc": "精确分组口径"},
+        "duplicate_window": {"type": "enum", "options": ["combined", "per_month"], "desc": "重复分组的统计窗口"},
+        "duplicate_blank_keys": {"type": "enum", "options": ["exclude", "group"], "desc": "空省份或网格"},
+        "duplicate_min_repeats": {"type": "integer", "desc": "一个组至少有多少条记录"},
+        "duplicate_month_field": {"type": "string", "desc": "月份字段，留空按创建时间字段归月", "fieldType": "any"},
+        "unit_text": {"type": "string", "desc": "计量单位"},
+        "region_header": {"type": "string", "desc": "地区表头"},
+        "theme_top_n": {"type": "integer", "desc": "显示前多少个主题"},
+        "scope": {"type": "enum", "options": ["default", "all"], "desc": "上游数据范围"},
+        "reason_prompt": {"type": "string", "desc": "重复原因提示词",
+                          "formOmit": "原有模型解释保留，仅正式生成时使用。"},
+
         "fallback_labels": {"type": "array", "itemType": "string", "desc": "兜底主题"},
         "fallback_objects": {"type": "array", "itemType": "string", "desc": "兜底对象"},
         "grid_field": {"type": "string", "desc": "分组实体字段"},
@@ -93,6 +110,12 @@ class Module:
         "top_size": {"type": "integer", "desc": "重复明细展示条数"},
     }
     PARAM_KEYS = (
+        "duplicate_key",
+        "duplicate_window",
+        "duplicate_blank_keys",
+        "duplicate_min_repeats",
+        "duplicate_month_field",
+        "scope",
         "unit_text",
         "record_field",
         "time_field",
@@ -121,7 +144,7 @@ class Module:
         return definition.text_param("content_field", default="content")
 
     def scan_fields(self, definition: MetricDefinition) -> list[str]:
-        return [
+        fields = [
             definition.text_param("content_field", default="content"),
             definition.text_param("grid_field", default="entity_id"),
             definition.text_param("theme_field", default="topic"),
@@ -130,6 +153,11 @@ class Module:
             definition.text_param("time_field", default="created_at"),
             definition.text_param("record_field", default="record_id"),
         ]
+        if definition.params.get("duplicate_window") == "per_month":
+            month = definition.text_param("duplicate_month_field")
+            if month and month not in fields:
+                fields.append(month)
+        return fields
 
     def normalize(self, definition: MetricDefinition, response: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
         return self.normalize_pages(definition, [response["hits"]["hits"]], context)
@@ -149,68 +177,62 @@ class Module:
         province_field = str(params.get("province_field", "region"))
         fallback_labels = set(params.get("fallback_labels") or [])
         fallback_objects = set(params.get("fallback_objects") or [])
-        min_chars = int(params.get("min_chars", 4))
+        policy = ExactPolicy.parse(params)
+        min_chars = policy.min_chars
+        exclusions: Counter[str] = Counter()
         theme_buckets: dict[tuple, list[list[Any]]] = {}
         bucket_cap = int(params.get("similar_bucket", 40))
         similar_budget = int(params.get("similar_limit", 400000))
         kept = 0
-        # Singletons and promoted groups are mutually exclusive. Keep first-row
-        # evidence only until promotion, then count directly in the full group.
-        details: dict[int, list[Any]] = {}
-        pending: dict[int, tuple[str, str, str]] = {}
+        exact = ExactRows()
         semantic: dict[tuple, dict[str, Any]] = {}
         theme_totals: Counter[str] = Counter()
         theme_provinces: dict[str, Counter[str]] = defaultdict(Counter)
         time_field = definition.text_param("time_field", default="created_at")
         record_field = definition.text_param("record_field", default="record_id")
+        month_field = definition.text_param("duplicate_month_field") or time_field
         province_totals: Counter[str] = Counter()
+        as_text = scalar if policy.raw else lambda value: str(value or "")
         total = 0
 
         def consume(page):
             nonlocal kept, total
+            batch = []
             for hit in page:
                 src = hit.get("_source") or {}
                 total += 1
-                content = "".join(str(src.get(content_field) or "").split())
-                grid = str(src.get(grid_field) or "")
-                province = str(src.get(province_field) or "")
-                day = str(src.get(time_field) or "")[:10]
-                order = str(src.get(record_field) or "")
+                raw = as_text(src.get(content_field))
+                content = "".join(raw.split())
+                grid = as_text(src.get(grid_field))
+                province = as_text(src.get(province_field))
+                if policy.raw and not province.strip():
+                    province = ""
+                day = as_text(src.get(time_field))[:10]
+                month = calendar_month(src.get(month_field)) if policy.window == "per_month" else ""
+                order = as_text(src.get(record_field))
+                if policy.raw and not order.strip():
+                    order = ""
                 theme = str(src.get(theme_field) or "")
                 obj = str(src.get(object_field) or "")
                 if theme:
                     theme_totals[theme] += 1
                     if province:
                         theme_provinces[theme][province] += 1
-                if province:
+                if province or policy.raw:
                     province_totals[province] += 1
-                if len(content) >= min_chars and content.strip("*＊"):
-                    key = hash((grid, content))
-                    item = details.get(key)
-                    if item is None:
-                        first = pending.pop(key, None)
-                        if first is not None:
-                            seen: Counter[str] = Counter({first[0]: 1})
-                            seen[province] += 1
-                            details[key] = [
-                                2,
-                                content[:160],
-                                seen,
-                                {first[1], day},
-                                {first[2], order},
-                                theme,
-                                obj,
-                                grid,
-                            ]
-                        else:
-                            pending[key] = (province, day, order)
-                    else:
-                        item[0] += 1
-                        item[2][province] += 1
-                        item[3].add(day)
-                        item[4].add(order)
-                if len(content) >= min_chars and theme and kept < similar_budget:
-                    tkey = (grid, theme)
+                excluded, key = policy.bind(raw, content, province, grid, month)
+                if key is None:
+                    exclusions[excluded] += 1
+                else:
+                    created = timestamp(src.get(time_field)) if policy.raw else ""
+                    batch.append((*key, total, province, day, order, created, theme, obj))
+                # Similar and semantic candidates remain separate from exact counts.
+                # The new policy never mixes independent province/month scopes.
+                scoped = policy.raw or policy.window == "per_month"
+                permitted = key is not None or not scoped
+                window_key = ((province if policy.raw else ""), month) if scoped else ()
+                if permitted and len(content) >= min_chars and content and theme and kept < similar_budget:
+                    tkey = (*window_key, grid, theme)
                     bucket = theme_buckets.get(tkey)
                     if bucket is None:
                         if len(theme_buckets) < 20000:
@@ -219,8 +241,8 @@ class Module:
                     elif len(bucket) < bucket_cap:
                         bucket.append([content, province, order, obj])
                         kept += 1
-                if theme and theme not in fallback_labels and obj not in fallback_objects:
-                    skey = (grid, theme, obj)
+                if permitted and theme and theme not in fallback_labels and obj not in fallback_objects:
+                    skey = (*window_key, grid, theme, obj)
                     bucket = semantic.get(skey)
                     if bucket is None:
                         semantic[skey] = {
@@ -233,11 +255,13 @@ class Module:
                         bucket["count"] += 1
                         bucket["provinces"].add(province)
                         bucket["dates"].add(day)
+            exact.add_page(batch)
 
         def finish():
-            pending.clear()
             state = {
-                "details": details,
+                "details": exact.finish(policy.minimum),
+                "policy": policy,
+                "exclusions": exclusions,
                 "semantic": semantic,
                 "total": total,
                 "buckets": theme_buckets,
@@ -262,11 +286,11 @@ class Module:
         judgements = label_map(context, "duplicate_judgements")
         top_size = int(params.get("top_size", 30))
         rows = []
-        for count, sample, provinces, dates, orders, theme, obj, grid in state["details"].values():
-            if count < 2:
-                continue
-            clean = sorted(name for name in provinces if name)
-            days = sorted(day for day in dates if day)
+        policy = state["policy"]
+        for group in state["details"]:
+            count, theme, obj, grid = group.count, group.theme, group.business_object, group.grid
+            clean = sorted(name for name in group.provinces if name)
+            days = sorted(day for day in group.days if day)
             rows.append(
                 {
                     "type": str(kinds.get("exact") or "exact"),
@@ -280,12 +304,15 @@ class Module:
                     "grid": grid,
                     "count": count,
                     "reducible": count - 1,
-                    "order_count": len(orders),
+                    "order_count": len(group.orders - {""}) if policy.raw else len(group.orders),
+                    **({"time_count": len(group.times - {""}), "province": next(iter(group.provinces))} if policy.raw else {}),
+                    **({"month": group.month} if policy.window == "per_month" else {}),
                     "provinces": "、".join(clean),
-                    "sample": sample,
+                    "sample": group.sample,
                 }
             )
-        for (grid, theme, obj), bucket in state["semantic"].items():
+        for key, bucket in state["semantic"].items():
+            _, theme, obj = key[-3:]
             if bucket["count"] < 2:
                 continue
             clean = sorted(name for name in bucket["provinces"] if name)
@@ -303,6 +330,7 @@ class Module:
                     "count": bucket["count"],
                     "reducible": bucket["count"] - 1,
                     "order_count": bucket["count"],
+                    **({"month": key[1]} if policy.window == "per_month" else {}),
                     "provinces": "、".join(clean),
                     "sample": bucket["sample"],
                 }
@@ -370,22 +398,23 @@ class Module:
         province_counts: Counter[str] = Counter()
         province_reducible: Counter[str] = Counter()
         province_max: dict[str, tuple[int, str]] = {}
-        for count, sample, provinces, dates, orders, theme, obj, grid in state["details"].values():
-            if not theme:
+        for group in state["details"]:
+            if not group.theme and not policy.raw:
                 continue
-            for province in provinces:
-                if not province:
+            for province, involved in group.provinces.items():
+                if not province and not policy.raw:
                     continue
-                province_theme[province][theme] += int(provinces[province])
-                province_theme_reducible[province][theme] += max(int(count) - 1, 0)
-                province_theme_groups[province][theme] += 1
+                if group.theme:
+                    province_theme[province][group.theme] += involved
+                    province_theme_reducible[province][group.theme] += group.count - 1
+                    province_theme_groups[province][group.theme] += 1
+                    province_samples.setdefault((province, group.theme), group.sample)
                 province_groups[province] += 1
-                province_samples.setdefault((province, theme), sample)
-                province_counts[province] += int(provinces[province])
-                province_reducible[province] += max(int(count) - 1, 0)
+                province_counts[province] += involved
+                province_reducible[province] += group.count - 1
                 best = province_max.get(province)
-                if best is None or int(count) > best[0]:
-                    province_max[province] = (int(count), str(grid))
+                if best is None or group.count > best[0]:
+                    province_max[province] = (group.count, group.grid)
         province_rows = []
         fallback_provinces: list[str] = []
         for province, province_total in (state.get("province_totals") or {}).items():
@@ -429,7 +458,24 @@ class Module:
         province_summary_rows.sort(key=lambda row: (-row["reducible"], -row["count"], row["province"]))
         semantic_reducible = sum(row["reducible"] for row in rows if row["type_id"] == "semantic")
         sample_size = state["total"]
+        exact_rows = [row for row in rows if row["type_id"] == "exact"]
+        excluded = sum(state["exclusions"].values())
+        totals = {
+            "all_rows": sample_size, "eligible_rows": sample_size - excluded, "excluded_rows": excluded,
+            "groups": len(exact_rows), "involved_rows": sum(row["count"] for row in exact_rows),
+            "leave_one_excess": exact_reducible,
+            **({
+                "distinct_orders": len(set().union(*(g.orders for g in state["details"])) - {""}),
+                "distinct_created_times": len(set().union(*(g.times for g in state["details"])) - {""}),
+            } if policy.raw else {}),
+        }
         return {
+            "exact_rules": {"key": policy.key, "window": policy.window, "blanks": policy.blanks,
+                            "minimum": policy.minimum, "min_chars": policy.min_chars,
+                            "rows_limit": top_size, "province_additive": policy.raw},
+            "exact_totals": totals,
+            "exact_exclusion_rows": [{"reason": reason, "count": count} for reason, count in sorted(state["exclusions"].items())],
+            "exact_rows": exact_rows[:top_size],
             "id": definition.id,
             "rows": rows[:top_size],
             "summary_rows": summary_rows[:top_size],
@@ -469,7 +515,7 @@ class Module:
             "fallback_reducible": sum(row["reducible"] for row in fallback_theme_rows),
             "covered_count": sum(row["count"] for row in rows if row["type_id"] == "exact"),
             "reducible": exact_reducible,
-            "min_repeat": 2,
+            "min_repeat": policy.minimum,
             "theme_display": theme_limit,
         }
 
@@ -569,7 +615,8 @@ class Module:
         threshold = float(params.get("similarity_threshold", 0.9))
         result = []
         province_stats: dict[str, dict[str, Any]] = {}
-        for (grid, theme), items in theme_buckets.items():
+        for key, items in theme_buckets.items():
+            grid, theme = key[-2:]
             if len(items) < 2:
                 continue
             clusters = _cluster_candidates(items, threshold)
@@ -605,6 +652,7 @@ class Module:
                         "order_count": len({str(member[2]) for member in cluster}),
                         "similarity": round(score, 3),
                         "grid": grid,
+                        **({"month": key[1]} if len(key) > 2 and key[1] else {}),
                         "provinces": "、".join(provinces),
                         "sample": cluster[0][0][:160],
                     }

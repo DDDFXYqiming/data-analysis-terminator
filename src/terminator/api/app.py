@@ -611,6 +611,13 @@ def _append_metric(
 
             validate_metric_edit(metrics, definition)
             modules.preview_plan(target.name, definition, profiles_dir=target.parent, profile_config=cfg).require_complete()
+        if req.module == "duplicate_groups":
+            from terminator.analysis.metrics.standalone.duplicate_exact import ExactPolicy
+
+            ExactPolicy.parse(definition)
+            threshold = params.get("similarity_threshold", 0.9)
+            if type(threshold) not in (int, float) or not 0 <= threshold <= 1:
+                raise ValueError("相似度阈值应在 0 至 1 之间")
         if req.module in {"row_formula", "case_calculation"}:
             from terminator.analysis.metrics.standalone.formulas import prepare
 
