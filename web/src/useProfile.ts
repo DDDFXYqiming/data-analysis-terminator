@@ -141,6 +141,9 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
   });
   const [realPreviews] = useState(loadRealPreviews);
   const previewRequest = useRef(0);
+  // Even on a same-range requery, an ES index may have gained rows without
+  // changing the configured period. Notify other views when they must re-read.
+  const [ledgerDataVersion, setLedgerDataVersion] = useState(0);
   const sharedPreviewRetry = useRef<string | null>(null);
   const [previewMode, setPreviewMode] = useState<PreviewMode>("structure");
   const [previewError, setPreviewError] = useState<string | null>(null);
@@ -227,6 +230,7 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
 
   const refreshRealPreview = async (force = true, reuseOnly = false): Promise<PreviewRefreshResult> => {
     if (!profile) return { ok: false, kind: "error", error: "尚未选择方案" };
+    setLedgerDataVersion(version => version + 1);
     const requestId = ++previewRequest.current;
     const poll = new AbortController();
     activePreviewPoll.current?.abort();
@@ -350,6 +354,7 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
   // failed explicit refresh bring back an entire pre-save canvas from the cache.
   const refreshSavedStructure = async (): Promise<ReportPreview | null> => {
     if (!profile || profile !== currentProfile.current) return null;
+    setLedgerDataVersion(version => version + 1);
     const requestId = ++previewRequest.current;
     sharedPreviewRetry.current = null;
     const previous = realPreviews.get(profile);
@@ -376,6 +381,7 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
   };
 
   const invalidateRealPreview = () => {
+    setLedgerDataVersion(version => version + 1);
     const cached = realPreviews.get(profile);
     if (cached) {
       storeRealPreview(realPreviews, profile, { ...cached, stale: true });
@@ -392,7 +398,7 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
     listStatus, retryList: () => setListAttempt(n => n + 1),
     cancelRefresh: () => activePreviewPoll.current?.abort(),
     mockPreview, setMockPreview, previewMode, previewError, previewStale, lastRealSuccessAt, hasRealPreview: realPreviews.has(profile), refreshFeedback, previewProgress,
-    refreshRealPreview, refreshSavedStructure, invalidateRealPreview,
+    refreshRealPreview, refreshSavedStructure, invalidateRealPreview, ledgerDataVersion,
     retryContext: () => { dispatch({ type: "fieldsLoading" }); setContextAttempt(n => n + 1); },
     retryLoad: () => { dispatch({ type: "loading" }); setReloadTick(tick => tick + 1); },
     setPreview: (value: SetStateAction<State["preview"]>) => dispatch({ type: "preview", value }),

@@ -511,12 +511,14 @@ export function saveLedgers(
 export function dryRunLedgers(
   profile: string,
   config: Record<string, unknown>,
-  limit = 5
+  limit = 5,
+  signal?: AbortSignal
 ): Promise<Schemas["LedgerPreview"]> {
   return jsonFetch(`/api/profiles/${encodeURIComponent(profile)}/ledgers/dry-run`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ config, limit }),
+    signal,
   });
 }
 

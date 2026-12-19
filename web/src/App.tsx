@@ -1949,7 +1949,8 @@ function App() {
           {mountLedger && <div hidden={editorTab !== "ledgers"}>
             <Ledgers initialDraft={seed.ledgers} manual={manual} key={profile + ":" + epoch} profile={profile} metrics={profileMetrics} definitions={metricDefs}
               proposal={ledgerProposal} onProposalDone={() => { liveLedgerProposal.current = null; setLedgerProposal(null); }}
-              onDraftState={setLedgerDraft} saveRef={ledgerSave} snapshotRef={ledgerSnapshot} />
+              onDraftState={setLedgerDraft} saveRef={ledgerSave} snapshotRef={ledgerSnapshot}
+              dataVersion={source.ledgerDataVersion} refreshingData={refreshing} />
           </div>}
           {editorTab !== "body" ? null : source.loadError ? (
             <div className="empty-canvas load-error" role="alert">
