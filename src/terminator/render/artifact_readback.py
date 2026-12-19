@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from terminator.render.chart_readback import PublishedChart, prepare_charts, read_chart
+from terminator.render.grouped_header import GroupedHeader
 from terminator.render.ledger_pages import LedgerPageDifference, continuation_titles, data_pages, page_row_limit
 from terminator.render.ledger_rows import MAX_SHEET_DATA_ROWS
 
@@ -25,7 +26,7 @@ _FORMATS = {"text", "int", "float", "hours", "percent", "percent1", "percent2", 
 _UNSUPPORTED = (
     "nested", "table_view", "province_column", "business_sample_id", "business_rank",
 )
-_DECORATED = ("merge", "header_group", "header_hidden", "trend", "sparkline", "threshold", "data_bar", "cell_mark")
+_DECORATED = ("merge", "header_hidden", "trend", "sparkline", "threshold", "data_bar", "cell_mark")
 _VARIANTS = ("pivotSeries", "rankSeries", "scopeSeries", "calendarSeries", "businessRanking", "businessSubtable", "_column_placeholders")
 
 
@@ -82,7 +83,7 @@ def _scalar(value: Any) -> bool:
     ) or isinstance(value, (int, float, bool)) and (not isinstance(value, float) or math.isfinite(value))
 
 
-def _prepare(pair: Pair, profile: dict, report: dict, all_blocks: list) -> tuple[list, list, list, list]:
+def _prepare(pair: Pair, profile: dict, report: dict, all_blocks: list) -> tuple[list, list, list, list, GroupedHeader | None]:
     from terminator.render.ledger_rows import excel_value, select_ledger_rows
     from terminator.render.number_display import select_rule
     from terminator.render.renderers_core import _find_metric_result
@@ -120,7 +121,9 @@ def _prepare(pair: Pair, profile: dict, report: dict, all_blocks: list) -> tuple
     if not body_cols or not sheet_cols or max(len(body_cols), len(sheet_cols)) > _MAX_COLS:
         raise ValueError("请选择明确列，且列数不能超过自动核对上限")
     body_keys, sheet_keys, body_head, sheet_head = [], [], [], []
-    for cols, keys, labels in ((body_cols, body_keys, body_head), (sheet_cols, sheet_keys, sheet_head)):
+    body_groups = []
+    for body, cols, keys, labels in ((True, body_cols, body_keys, body_head),
+                                     (False, sheet_cols, sheet_keys, sheet_head)):
         for col in cols:
             if not isinstance(col, dict) or not _KEY.fullmatch(str(col.get("key") or "")):
                 raise ValueError("自动核对仅支持显式绑定的直接字段")
@@ -130,9 +133,18 @@ def _prepare(pair: Pair, profile: dict, report: dict, all_blocks: list) -> tuple
                     or any(col.get(feature) for feature in _DECORATED)
                     or select_rule(render.get("number_display"), metric, col)[0]
                     or col.get("format", "text") not in _FORMATS):
-                raise ValueError("多层、隐藏、样式变换或重名列需要人工核对")
+                raise ValueError("数据合并、隐藏、样式变换或重名列需要人工核对")
+            group = col.get("header_group")
+            if group not in (None, "") and (not body or not isinstance(group, str)
+                                         or group.strip() and (not _plain(group.strip()) or len(group.strip()) > 100)):
+                raise ValueError("工作表分组表头或不明确的正文分组名称需人工核对")
+            if body:
+                body_groups.append(group.strip() if isinstance(group, str) else "")
             keys.append(key)
             labels.append(label)
+    grouped = GroupedHeader(tuple(body_head), tuple(body_groups)) if any(body_groups) else None
+    if grouped and len(set(grouped.markdown())) != len(body_head):
+        raise ValueError("分组表头在 Markdown 合并名称后重名，不能唯一定位各列")
     if not set(body_keys) <= set(sheet_keys):
         raise ValueError("核对工作表必须包含正文表的全部已绑定字段")
     data = _find_metric_result(report, metric)
@@ -191,7 +203,7 @@ def _prepare(pair: Pair, profile: dict, report: dict, all_blocks: list) -> tuple
             raise ValueError("台账字段缺失或包含不支持的值")
         stored = [excel_value(row[key]) for key in sheet_keys]
         sheet_expected.append([None if value == "" else value for value in stored])
-    return body_head, body_expected, sheet_head, sheet_expected
+    return body_head, body_expected, sheet_head, sheet_expected, grouped
 
 
 def _text_content(token) -> str:
@@ -219,8 +231,19 @@ def _markdown(path: Path):
     return tables
 
 
+@dataclass
+class HtmlTable:
+    rows: list[list[str]]
+    heads: tuple
+    flat_body: bool
+
+
 def _html(path: Path):
     from lxml import html
+
+    def span(cell, key):
+        value = cell.get(key, "1")
+        return int(value) if re.fullmatch(r"[1-9][0-9]?", value) else None
 
     root = html.fromstring(path.read_bytes())
     tables = []
@@ -228,9 +251,16 @@ def _html(path: Path):
         prev = element.getprevious()
         if prev is None or prev.tag != "p":
             continue
-        content = [[cell.text_content().strip() for cell in row.xpath("./th|./td")]
-                   for row in element.xpath("./thead/tr|./tbody/tr|./tr")]
-        tables.append((prev.text_content().strip(), content))
+        rows = [[cell.text_content().strip() for cell in row.xpath("./th|./td")]
+                for row in element.xpath("./thead/tr|./tbody/tr|./tr")]
+        heads = tuple(tuple((cell.tag, cell.text_content().strip(), span(cell, "colspan"),
+                             span(cell, "rowspan"), cell.get("scope"))
+                            for cell in row.xpath("./th|./td")) for row in element.xpath("./thead/tr"))
+        flat_body = (len(element.xpath("./thead")) == len(element.xpath("./tbody")) == 1
+                     and not element.xpath("./tr|./tfoot|./tbody/tr/th|./tbody/tr/td/table")
+                     and all(span(c, "colspan") == span(c, "rowspan") == 1
+                             for c in element.xpath("./tbody/tr/td")))
+        tables.append((prev.text_content().strip(), HtmlTable(rows, heads, flat_body)))
     return tables
 
 
@@ -241,10 +271,12 @@ class WordTable:
     rows: list[list[str]]
     displayed_total: int | None
     span: tuple[int, int] | None
-    repeated_header: bool
+    repeats: tuple[bool, ...]
+    heads: tuple
+    flat_after_two: bool
 
 
-class WordStructureError(ValueError):
+class BodyTableDifference(ValueError):
     def __init__(self, reason: str, *, manual: bool = False):
         super().__init__(reason)
         self.manual = manual
@@ -253,6 +285,7 @@ class WordStructureError(ValueError):
 def _word(path: Path) -> list[WordTable]:
     from docx import Document
     from docx.oxml.ns import qn
+    from docx.table import _Cell
 
     def repeated(row):
         settings = row._tr.xpath("./w:trPr/w:tblHeader")
@@ -276,16 +309,22 @@ def _word(path: Path) -> list[WordTable]:
                     if context[2] is not None:
                         span = (int(context[2]), int(context[3]))
                     rows = rows[1:]
-                elif len(cells) > 1 and leading.split("\n", 1)[0] == caption:
+                elif len(cells) > 1 and leading.startswith(caption + "\n"):
                     rows = rows[1:]  # Older repeat captions store the context on a second line.
-        tables.append(WordTable(position, caption,
-                                [[cell.text.strip() for cell in row.cells] for row in rows],
-                                total, span, bool(rows and repeated(rows[0]))))
+        def start_in_grid(row):
+            return not row._tr.xpath("./w:trPr/w:gridBefore|./w:trPr/w:gridAfter")
+
+        heads = tuple(tuple((_Cell(cell, table).text.strip(), cell.grid_span, cell.vMerge)
+                            for cell in row._tr.tc_lst) if start_in_grid(row) else () for row in rows[:2])
+        flat_after_two = all(start_in_grid(row) and all(cell.grid_span == 1 and cell.vMerge is None
+                             for cell in row._tr.tc_lst) and not row._tr.xpath("./w:tc/w:tbl") for row in rows[2:])
+        tables.append(WordTable(position, caption, [[cell.text.strip() for cell in row.cells] for row in rows],
+                                total, span, tuple(repeated(row) for row in rows[:2]), heads, flat_after_two))
     return tables
 
 
 def _word_rows(tables: list[WordTable], title: str, prefix: re.Pattern,
-               header: list, count: int) -> list[list[str]] | None:
+               header: list, count: int, grouped: GroupedHeader | None) -> list[list[str]] | None:
     def named(caption):
         return caption == title or prefix.sub("", caption) == title
 
@@ -296,36 +335,49 @@ def _word_rows(tables: list[WordTable], title: str, prefix: re.Pattern,
         elif (suffix := _CONTINUATION.search(table.caption)) and named(table.caption[:suffix.start()]):
             continuations.append((table, table.caption[:suffix.start()], int(suffix[1]), int(suffix[2])))
     if len(bases) > 1 or (bases and any(base != bases[0].caption for _, base, _, _ in continuations)):
-        raise WordStructureError("实际 Word 有多个同名表或续表编号归属不明，无法唯一匹配", manual=True)
+        raise BodyTableDifference("实际 Word 有多个同名表或续表编号归属不明，无法唯一匹配", manual=True)
     if not bases:
         if continuations:
-            raise WordStructureError("实际 Word 续表缺少首段")
+            raise BodyTableDifference("实际 Word 续表缺少首段")
         return None
+    def data_rows(part, *, segment: int = 0):
+        label = f"Word 续表第 {segment} 段" if segment else "Word"
+        expected_levels = 2 if grouped else 1
+        if segment and (len(part.repeats) < expected_levels or not all(part.repeats[:expected_levels])):
+            raise BodyTableDifference(label + "重复表头不完整")
+        if grouped:
+            if part.heads != grouped.word():
+                raise BodyTableDifference(label + "分组表头、列名或跨度与配置不一致")
+            if not part.flat_after_two:
+                raise BodyTableDifference(label + "数据区含合并或嵌套单元格，不是配置的普通行")
+        elif not part.rows or part.rows[0] != header:
+            raise BodyTableDifference(label + "表头与配置列不一致")
+        return part.rows[expected_levels:]
+
     first = bases[0]
     if not continuations and first.span is None:
         if first.displayed_total is not None and first.displayed_total != count:
-            raise WordStructureError("Word 表题的展示行数与配置范围不一致")
-        return first.rows
+            raise BodyTableDifference("Word 表题的展示行数与配置范围不一致")
+        return [header, *data_rows(first)] if grouped else first.rows
     parts = [first, *(part for part, _, _, _ in continuations)]
     total_parts = len(parts)
     if total_parts < 2 or any(
         part.position != first.position + index - 1 or ordinal != index or total != total_parts
         for index, (part, _, ordinal, total) in enumerate(continuations, 2)
     ):
-        raise WordStructureError("实际 Word 续表段缺失、重复、未相邻或顺序不一致")
+        raise BodyTableDifference("实际 Word 续表段缺失、重复、未相邻或顺序不一致")
     # Check the physical table rows as well as each on-page context label. Word
     # repeats a native header at pagination time; it does not duplicate data rows.
     actual = [header]
     for index, part in enumerate(parts, 1):
-        if not part.rows or not part.repeated_header or part.rows[0] != header:
-            raise WordStructureError(f"Word 续表第 {index} 段表头与配置列不一致")
+        body = data_rows(part, segment=index)
         start = len(actual)
-        end = start + len(part.rows) - 2
+        end = start + len(body) - 1
         if end < start or end > count or part.displayed_total != count or part.span != (start, end):
-            raise WordStructureError(f"Word 续表第 {index} 段展示行范围与实际成品不一致")
-        actual.extend(part.rows[1:])
+            raise BodyTableDifference(f"Word 续表第 {index} 段展示行范围与实际成品不一致")
+        actual.extend(body)
     if len(actual) - 1 != count:
-        raise WordStructureError("Word 续表未覆盖全部配置展示行")
+        raise BodyTableDifference("Word 续表未覆盖全部配置展示行")
     return actual
 
 
@@ -388,6 +440,7 @@ class ExpectedTable:
     sheet_head: list
     sheet_rows: list
     targets: list[tuple[str, str]]
+    grouped: GroupedHeader | None
 
 
 @dataclass
@@ -417,7 +470,7 @@ def prepare_artifacts(profile: dict, spec, report: dict) -> ArtifactReadback:
     formats = (("markdown", spec.markdown_outputs), ("html", spec.html_outputs), ("docx", spec.docx_outputs))
     for pair in pairs[:_MAX_PAIRS]:
         try:
-            body_head, body_rows, sheet_head, sheet_rows = _prepare(pair, profile, report, blocks)
+            body_head, body_rows, sheet_head, sheet_rows, grouped = _prepare(pair, profile, report, blocks)
         except ValueError as exc:
             checks.append(pair.receipt("binding", "manual", str(exc)))
             continue
@@ -426,7 +479,7 @@ def prepare_artifacts(profile: dict, spec, report: dict) -> ArtifactReadback:
         if not targets:
             checks.append(pair.receipt("binding", "manual", "此小节没有配置正文成品，未做跨产物核对"))
             continue
-        tables.append(ExpectedTable(pair, body_head, body_rows, sheet_head, sheet_rows, targets))
+        tables.append(ExpectedTable(pair, body_head, body_rows, sheet_head, sheet_rows, targets, grouped))
     if len(pairs) > _MAX_PAIRS:
         checks.append(pairs[_MAX_PAIRS].receipt("binding", "manual", "超过本次自动核对的表格上限，其余未核对"))
     charts, chart_checks = prepare_charts(render, blocks, formats, report)
@@ -440,7 +493,7 @@ def read_artifacts(plan: ArtifactReadback, outputs: dict[str, dict[str, Path]]) 
     cache: dict[tuple[str, Path], list] = {}
     parsers = {"markdown": _markdown, "html": _html, "docx": _word}
 
-    def read(pair, fmt, path, expected_head, expected_rows, parser=None):
+    def read(pair, fmt, path, expected_head, expected_rows, parser=None, grouped=None):
         if path is None or not path.is_file():
             return pair.receipt(fmt, "mismatch", "未找到已配置的成品文件")
         try:
@@ -457,24 +510,35 @@ def read_artifacts(plan: ArtifactReadback, outputs: dict[str, dict[str, Path]]) 
                     cache[store_key] = parser(path)
                 title = str(pair.block["title"])
                 if fmt == "docx":
-                    actual = _word_rows(cache[store_key], title, plan.caption_prefix, expected_head, len(expected_rows))
+                    actual = _word_rows(cache[store_key], title, plan.caption_prefix, expected_head, len(expected_rows), grouped)
                 else:
                     matches = [table for caption, table in cache[store_key]
                                if caption == title or plan.caption_prefix.sub("", caption) == title]
                     if len(matches) > 1:
                         return pair.receipt(fmt, "manual", "实际成品中有多个同名表，无法唯一匹配", path=path)
                     actual = matches[0] if matches else None
+                    if fmt == "html" and actual is not None:
+                        if grouped:
+                            if actual.heads != grouped.html():
+                                raise BodyTableDifference("HTML 分组表头、列名或跨度与配置不一致")
+                            if not actual.flat_body:
+                                raise BodyTableDifference("HTML 数据区含合并或嵌套单元格，不是配置的普通行")
+                            actual = [expected_head, *actual.rows[2:]]
+                        else:
+                            actual = actual.rows
+                    if fmt == "markdown" and grouped:
+                        expected_head = grouped.markdown()
             problem = _first_difference(actual, expected_head, expected_rows, raw=fmt == "xlsx")
             return pair.receipt(fmt, "mismatch" if problem else "verified",
                                 problem or "回读与同一指标的配置范围一致", path=path, rows=len(expected_rows))
-        except WordStructureError as exc:
+        except BodyTableDifference as exc:
             return pair.receipt(fmt, "manual" if exc.manual else "mismatch", str(exc), path=path, rows=len(expected_rows))
         except Exception:  # File format errors cannot prevent the other files from being delivered.
             return pair.receipt(fmt, "manual", "无法可靠回读该成品，文件仍可下载", path=path)
 
     for item in plan.tables:
         for fmt, key in item.targets:
-            checks.append(read(item.pair, fmt, outputs.get(fmt, {}).get(key), item.body_head, item.body_rows, parsers[fmt]))
+            checks.append(read(item.pair, fmt, outputs.get(fmt, {}).get(key), item.body_head, item.body_rows, parsers[fmt], item.grouped))
         checks.append(read(item.pair, "xlsx", outputs.get("ledger", {}).get("ledger"), item.sheet_head, item.sheet_rows))
     for chart in plan.charts:
         for fmt, key in chart.targets:
