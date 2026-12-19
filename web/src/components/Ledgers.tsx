@@ -130,7 +130,7 @@ function SheetPreviewTable({
   if (!dryResult) {
     return (
       <div className="sheet-preview-empty">
-        点「看这张表长什么样」，按当前列定义取一次数，看看导出后的样子。
+        {stale ? "这张表的预览已过期，请点上方按钮重新取数。" : "点「看这张表长什么样」，按当前列定义取一次数，看看导出后的样子。"}
       </div>
     );
   }
@@ -161,7 +161,6 @@ function SheetPreviewTable({
           {typeof mine.totalRows === "number" && ` · 共 ${mine.totalRows} 行`}
         </span>
         {mine.mock && <Tag color="warning">示例数据</Tag>}
-        {stale && <Tag>配置已改，点上面的按钮重新取一次</Tag>}
       </div>
       {mine.mock && mine.mockReason && (
         <div className="sheet-preview-note">{mine.mockReason}</div>
@@ -213,6 +212,8 @@ export default function Ledgers({
   proposal,
   onProposalDone,
   snapshotRef,
+  dataVersion,
+  refreshingData,
 }: {
   manual: boolean;
   initialDraft?: Ledger[];
@@ -234,6 +235,8 @@ export default function Ledgers({
   } | null;
   onProposalDone?: () => void;
   snapshotRef: React.MutableRefObject<LedgerDraftSnapshot>;
+  dataVersion: number;
+  refreshingData: boolean;
 }) {
   const display = useContext(NumberDisplayContext);
   const activeProfile = useRef(profile);
@@ -248,11 +251,25 @@ export default function Ledgers({
   const [loading, setLoading] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [dryResult, setDryResult] = useState<Awaited<ReturnType<typeof dryRunLedgers>> | null>(null);
+  const [tested, setTested] = useState<{
+    result: Awaited<ReturnType<typeof dryRunLedgers>>;
+    drafts: Ledger[];
+    dataVersion: number;
+  } | null>(null);
+  const dryRequest = useRef<AbortController | null>(null);
   const [drying, setDrying] = useState(false);
+  const stale = tested !== null && (tested.dataVersion !== dataVersion || tested.drafts !== drafts);
+  const dryResult = stale || refreshingData ? null : tested?.result ?? null;
+
+  useLayoutEffect(() => {
+    setDrying(false);
+    return () => {
+      dryRequest.current?.abort();
+      dryRequest.current = null;
+    };
+  }, [profile, dataVersion, drafts, refreshingData]);
   const [dirty, setDirty] = useState(false);
   const loadFields = useMemo(() => createFieldLoader(profile, definitions), [profile, definitions]);
-  const [testedDraft, setTestedDraft] = useState<Ledger[]>();
   const [renaming, setRenaming] = useState<number | null>(null);
   const snapshot = useMemo<LedgerDraftSnapshot>(() => {
     if (loading || (!data && !loadFailed)) return { profile, status: "loading" };
@@ -575,20 +592,26 @@ export default function Ledgers({
   useImperativeHandle(saveRef, () => save);
 
   const dryRun = async () => {
+    if (refreshingData) return;
+    dryRequest.current?.abort();
+    const request = new AbortController();
+    dryRequest.current = request;
     setDrying(true);
     try {
-      const r = await dryRunLedgers(profile, ledgerConfig(drafts) as Record<string, unknown>, 5);
-      setTestedDraft(drafts);
-      setDryResult(r);
-      const errCount = r.sheets.filter((x) => x.error).length;
+      const result = await dryRunLedgers(profile, ledgerConfig(drafts), 5, request.signal);
+      if (dryRequest.current !== request) return;
+      setTested({ result, drafts, dataVersion });
+      const errCount = result.sheets.filter((x) => x.error).length;
       if (errCount) {
         message.warning(`${errCount} 个工作表取数有问题，见下方结果`);
       }
     } catch (e: any) {
-      message.error(`试跑失败：${e.message}`);
-      setDryResult(null);
+      if (dryRequest.current === request) message.error(`试跑失败：${e.message}`);
     } finally {
-      setDrying(false);
+      if (dryRequest.current === request) {
+        dryRequest.current = null;
+        setDrying(false);
+      }
     }
   };
 
@@ -671,20 +694,25 @@ export default function Ledgers({
             icon={<PlayCircleOutlined />}
             onClick={dryRun}
             loading={drying}
-            disabled={drafts.length === 0}
+            disabled={drafts.length === 0 || refreshingData}
           >
             预览整份台账
           </Button>
         </div>
       </header>
 
-      {dryResult && testedDraft === drafts && (
+      {stale && (
+        <p role="status" className="dry-run-note">
+          台账预览已过期。{refreshingData ? "取数完成后可重新预览。" : "请重新预览，核对当前数据。"}
+        </p>
+      )}
+      {dryResult && (
         <section className="dry-run-result">
           <div className="dry-run-head">
             <span>
               整份台账预览 · 每张工作表前 {dryResult.limit} 行
             </span>
-            <Button size="small" type="text" onClick={() => setDryResult(null)}>
+            <Button size="small" type="text" onClick={() => setTested(null)}>
               收起
             </Button>
           </div>
@@ -959,7 +987,8 @@ export default function Ledgers({
                       type="text"
                       icon={<PlayCircleOutlined />}
                       loading={drying}
-                      onClick={() => dryRun()}
+                      disabled={refreshingData}
+                      onClick={dryRun}
                     >
                       看这张表长什么样
                     </Button>
@@ -968,7 +997,7 @@ export default function Ledgers({
                     ledger={l}
                     sheet={s}
                     dryResult={dryResult}
-                    stale={testedDraft !== drafts}
+                    stale={stale}
                   />
                 </div>
                 );
