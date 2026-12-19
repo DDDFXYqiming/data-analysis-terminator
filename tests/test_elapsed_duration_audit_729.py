@@ -140,3 +140,24 @@ def test_dotted_source_fields_and_human_weekday_labels():
     assert out["duration_totals"]["overdue"] == 1
     assert out["weekday_rows"][0]["key"] == 7 and out["weekday_rows"][0]["label"] == "周日"
     assert out["cross_rows"][0]["weekday_label"] == "周日"
+
+
+def test_schema_preview_uses_only_the_offline_synthetic_rows(monkeypatch):
+    import socket
+
+    from terminator.api.schema_samples import _build_cached, from_schema
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("示例不能连接外部服务")
+
+    monkeypatch.setattr(socket.socket,"connect",forbidden)
+    _build_cached.cache_clear()
+    metric = {"id":"audit_demo_729","module":"elapsed_duration_audit","duration_start_field":"opened",
+              "duration_end_field":"closed"}
+    config = {"data":{"target_month":"202603","date_field":"opened","month_field":"data_month",
+                      "field_types":{"opened":"datetime","closed":"datetime","data_month":"keyword"}},
+              "metrics":{"metrics":[metric]}}
+    result = from_schema(config, [metric])["audit_demo_729"]
+    assert result["duration_totals"]["total"] == 12
+    assert result["month_rows"][0]["key"] == "2026-03"
+    assert sum(row["total"] for row in result["cross_rows"]) == 12

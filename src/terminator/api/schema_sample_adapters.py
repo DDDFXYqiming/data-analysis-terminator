@@ -20,7 +20,7 @@ _QUERY = frozenset("""
     filters top_hits_by_term nested_top_hits emotion_dist sliding_window_warning
     daily_top_problems daily_anomaly_warning daily_two_chapter_summary configurable_daily_overall
     configurable_ranked_group summary_overall_analysis anomaly_province
-    duplicate_groups topic_facts trend_stats entity_scale region_catalog classification_matrix
+    duplicate_groups elapsed_duration_audit topic_facts trend_stats entity_scale region_catalog classification_matrix
     period_quality group_quality time_slot_distribution filtered_share category_concentration
     region_month subcategory_series group_share multidimensional_breakdown
     low_volume_catalog terminology_check multi_level_anomaly
