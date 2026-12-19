@@ -6,7 +6,7 @@ import {
   ARCHIVE_ORDER_BINDING_INVALID, archiveOrderBinding, orderBindingLabel, orderNumberAmount, storedOrderNumber,
 } from "../archiveOrderBinding";
 const ORDER_STORES = "history_store_complaints", ORDER_TREND = "archive_rollforward_series";
-import { findingItems, findingText, numberedPreview, numberedToken, type ReferenceIssue } from "../findings";
+import { findingItems, findingText, numberedPreview, numberedToken, pendingProse, prosePreview, type ReferenceIssue } from "../findings";
 import { METRIC_OPTIONAL_TYPES } from "./blockChoices";
 import { matrixRows } from "../matrixRows";
 import { floatingTooltip } from "../floatingTooltip";
@@ -1273,16 +1273,17 @@ function TextBlock({ block }: { block: Block }) {
     return String(v);
   };
   const scalarToken = /\{([A-Za-z_][A-Za-z0-9_.]*)(?::([a-z][a-z0-9_]*))?\}/g;
+  const prose = prosePreview(block, "text", text);
   const numbered = numberedPreview(block, text);
   const numberLabel = (token: string) => numbered?.values[token] ?? "〔保存后核对编号〕";
   const copyTokens = new RegExp(numberedToken().source + "|" + scalarToken.source, "g");
-  const body = (copy: string) => copy.replace(copyTokens, (token, key, kind) =>
-    key ? value(token, key, kind) : numberLabel(token));
+  const body = (copy: string) => pendingProse(copy.replace(copyTokens, (token, key, kind) =>
+    key ? value(token, key, kind) : numberLabel(token)));
   const renderBody = (content: React.ReactNode) => <div className="template-text">
     {content}
-    <ReferenceNotes issues={numbered?.issues ?? []} />
+    <ReferenceNotes issues={prose?.issues ?? numbered?.issues ?? []} />
   </div>;
-  if(!archive)return renderBody(body(text));
+  if(!archive)return renderBody(prose?.text ?? body(text));
   const bound=archiveOrderBinding(block);
   if(bound)return renderBody(bound.map((part,i)=>{
     if(part.state==="literal")return part.text.replace(numberedToken(), numberLabel);
@@ -1292,7 +1293,7 @@ function TextBlock({ block }: { block: Block }) {
       expected:{field:part.field,value:part.amount}}}>{part.text}</OrderEvidenceLink>;
   }));
   const typed=storedOrderNumber(block);
-  if(!typed.attached)return renderBody(body(text));
+  if(!typed.attached)return renderBody(prose?.text ?? body(text));
   const b=typed.binding;
   if(!b)return renderBody(<>{body(text)} <span role="status">{ARCHIVE_ORDER_BINDING_INVALID}</span></>);
   return renderBody(<>{body(text.slice(0,b.start))}<OrderEvidenceLink target={{
@@ -1413,6 +1414,7 @@ function FindingsBlock({ block }: { block: Block }) {
 function ScopeBlock({ block }: { block: Block }) {
   const preview = block.data?._scopePreview as {text: string; values: Record<string, string>} | undefined;
   const template = String(block.config.text ?? preview?.text ?? block.data?.scope ?? block.data?.text ?? block.config.empty_text ?? "");
+  const prose = prosePreview(block, "text", template);
   const values = preview?.values;
   let unresolved = false;
   const text = template.replace(/\{[a-zA-Z_][a-zA-Z0-9_.]*(?::[a-z][a-z0-9_]*)?\}/g, token => {
@@ -1423,8 +1425,9 @@ function ScopeBlock({ block }: { block: Block }) {
   });
   return <div className="scope-copy">
     <span>数据范围与口径</span>
-    <p>{text || "本节暂无口径说明。"}</p>
-    {unresolved && <small>部分引用暂无结果，修改引用后保存并重新取数。</small>}
+    <p>{(prose?.text ?? pendingProse(text)) || "本节暂无口径说明。"}</p>
+    {prose ? <ReferenceNotes issues={prose.issues} /> :
+      unresolved && <small>部分引用暂无结果，修改引用后保存并重新取数。</small>}
   </div>;
 }
 
@@ -1461,6 +1464,16 @@ function SupplementalTable({ block }: { block: Block }) {
   </>;
 }
 
+function AuthoredNote({ block, slot }: { block: Block; slot: "lead" | "note" | "tail" }) {
+  const source = block.config[slot];
+  if (typeof source !== "string" || !source) return null;
+  const prose = prosePreview(block, slot, source);
+  return <div className="table-notes" role="note">
+    {slot === "note" && "注："}{prose?.text ?? pendingProse(source)}
+    <ReferenceNotes issues={prose?.issues ?? []} />
+  </div>;
+}
+
 export default memo(function BlockRenderer(props: BlockRendererProps) {
   const { block, theme, loading, columnNotes } = props;
   const inner = block.type === "row"
@@ -1477,11 +1490,18 @@ export default memo(function BlockRenderer(props: BlockRendererProps) {
       </div>
     );
   }
-  if (block.sample !== true) return inner;
+  const authoredNotes = !block.config.ledger_only && (block.type === "table" || block.type === "chart");
+  const content = authoredNotes ? <>
+    <AuthoredNote block={block} slot="lead" />
+    {inner}
+    <AuthoredNote block={block} slot="note" />
+    <AuthoredNote block={block} slot="tail" />
+  </> : inner;
+  if (block.sample !== true) return content;
   return (
     <div className="block-sample">
       <div className="block-sample-badge">示例</div>
-      {inner}
+      {content}
     </div>
   );
 });

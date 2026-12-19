@@ -49,3 +49,9 @@ test("cross-metric references join saved dependencies and unsaved copy hides mis
   assert.deepEqual(requiredMetrics(block), ["volume","last-2026"]);
   assert.equal(findingText(block, item, 0).text, "累计 〔保存后核对字段〕，末月 〔保存后核对字段〕");
 });
+
+test("body and table notes add explicit metric dependencies but ledger-only notes do not", () => {
+  const original = {type:"table", metric:"table", config:{note:"显示 {facts::items.0.count}%"}, data:null};
+  assert.deepEqual(requiredMetrics(original), ["table", "facts"]);
+  assert.deepEqual(requiredMetrics({...original, config:{...original.config, ledger_only:true}}), ["table"]);
+});

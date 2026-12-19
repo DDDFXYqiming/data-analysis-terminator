@@ -29,6 +29,14 @@ export function editableFindings(report: ReportPreview) {
   return report;
 }
 
+function explicitMetricToken() {
+  return /\{\{?([a-zA-Z_][\w-]*)::[a-zA-Z_][\w.-]*(?::[a-z][a-z0-9_]*)?\}\}?(?:[ \t]*(?:个百分点|小时|分钟|万元|千元|万件|万条|%|％|秒|元|万|条|件|次|人))?/g;
+}
+
+function proseMetrics(source: unknown) {
+  return typeof source === "string" ? [...source.matchAll(explicitMetricToken())].map(m => m[1]) : [];
+}
+
 export function requiredMetrics(block: Block): string[] {
   const ids = block.metric ? [block.metric] : [];
   const lookup = block.config?.province_column;
@@ -37,9 +45,13 @@ export function requiredMetrics(block: Block): string[] {
   if (block.type === "findings") {
     for (const item of findingItems(block)) {
       if (item.metric) ids.push(item.metric);
-      for (const match of (item.text ?? "").matchAll(/\{\{?([a-zA-Z_][\w-]*)::[a-zA-Z_][\w.-]*(?::[a-z][a-z0-9_]*)?\}\}?/g)) {
-        ids.push(match[1]);
-      }
+      ids.push(...proseMetrics(item.text));
+    }
+  }
+  if (!block.config?.ledger_only) {
+    if (["text", "template", "scope"].includes(block.type)) ids.push(...proseMetrics(block.config?.text));
+    if (block.type === "table" || block.type === "chart") {
+      for (const slot of ["lead", "note", "tail"]) ids.push(...proseMetrics(block.config?.[slot]));
     }
   }
   if (block.type === "row") {
@@ -66,6 +78,7 @@ export function findingSignature(value: unknown) {
 }
 
 export interface ReferenceIssue {
+  kind?: string;
   metric?: string;
   ref: string;
   reason: string;
@@ -90,6 +103,22 @@ export function findingText(block: Block, item: FindingItem, index: number): Fin
     ? source.replace(numberedToken(), "〔保存后核对编号〕").replace(/\{\{?(?:[a-zA-Z_][\w-]*::)?[a-zA-Z_][\w.-]*(?::[a-z][a-z0-9_]*)?\}\}?(?:[ \t]*(?:个百分点|小时|分钟|万元|千元|万件|万条|%|％|秒|元|万|条|件|次|人))?/g, "〔保存后核对字段〕")
     : String(data?.text || data?._finding_notice || data?._error || "待生成指标文本，或在属性中填写结论");
   return { metric, source, text, issues: [] };
+}
+
+interface ProsePreview {
+  source: string;
+  text: string;
+  issues: ReferenceIssue[];
+}
+
+export function pendingProse(source: string) {
+  return source.replace(numberedToken(), "〔保存后核对编号〕")
+    .replace(explicitMetricToken(), "〔保存后核对字段〕");
+}
+
+export function prosePreview(block: Block, slot: string, source: string): ProsePreview | undefined {
+  const value = (block.data?._prosePreview as Record<string, ProsePreview> | undefined)?.[slot];
+  return value?.source === source ? value : undefined;
 }
 
 interface NumberedPreview {

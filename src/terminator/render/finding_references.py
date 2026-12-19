@@ -101,7 +101,7 @@ def numbered_references(text: str, *, numbering=None,
 
 def resolve_fact_fields(copy: str, pattern: re.Pattern, lookup, *, default_metric: str = "",
                         default_data: dict | None = None, display=None, fetched: bool = True,
-                        overview: bool = False) -> dict:
+                        overview: bool = False, render_literals=None) -> dict:
     from terminator.render.table_section import _render_text, format_scalar
 
     issues: dict[tuple[str, str, str], dict] = {}
@@ -150,7 +150,16 @@ def resolve_fact_fields(copy: str, pattern: re.Pattern, lookup, *, default_metri
         issues[(metric, key, reason)] = issue
         return "待核对" if overview else "〔字段待核对〕"
 
-    text = pattern.sub(substitute, copy)
+    if render_literals is None:
+        text = pattern.sub(substitute, copy)
+    else:
+        rendered = []
+        cursor = 0
+        for match in pattern.finditer(copy):
+            rendered.extend((render_literals(copy[cursor:match.start()]), substitute(match)))
+            cursor = match.end()
+        rendered.append(render_literals(copy[cursor:]))
+        text = "".join(rendered)
     return {"text": text, "issues": list(issues.values())}
 
 
