@@ -233,7 +233,8 @@ _OUTPUT_FIELDS: dict[str, list[str]] = {
     "multi_level_anomaly": ["rows", "series_rows", "totals", "level_count", "threshold",
                           "anomaly_count", "feedback_count"],
     "group_quality": ["rows", "bad_count"],
-    "duplicate_groups": ["rows", "summary_rows", "similar_rows", "group_count", "sample_size",
+    "duplicate_groups": ["rows", "summary_rows", "similar_rows", "exact_rows", "exact_exclusion_rows",
+                       "exact_totals", "exact_rules", "group_count", "sample_size",
                        "exact_reducible", "reduction_pct", "semantic_covered",
                        "semantic_group_count", "semantic_reducible", "similar_group_count",
                        "similar_reducible", "similarity_threshold", "exact_summary_rows",
@@ -478,6 +479,10 @@ def preview_plan(
             for pair in inputs.items() for value in pair
         ):
             raise ValueError(f"指标 {mid} 的 inputs 必须是非空字符串之间的映射")
+        if item["module"] == "duplicate_groups" and mid == target:
+            # A direct trial checks the grouping rules. Optional interpretation
+            # remains saved and is not run here; chapter/report dependencies retain it.
+            item = {**item, "meaning_prompt": "", "reason_prompt": ""}
         if item["module"] == "topic_hotspots":
             facts = inputs.get("facts")
             if not facts or (facts in saved and saved[facts].get("module") != "topic_facts"):
