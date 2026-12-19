@@ -22,8 +22,8 @@ _FIELDS = (
 
 
 def company_row(row_id, period, region, grid, content, *, raw="A01", notice=False,
-                self_service=False, duration=12, activity=False, verified=None, source_duration=None, missing_end=False):
-    opened = datetime.fromisoformat(period + "-08T10:00")
+                self_service=False, duration=12, activity=False, verified=None, source_duration=None, missing_end=False, day=8):
+    opened = datetime.fromisoformat(f"{period}-{day:02d}T10:00")
     version = "v1" if period == "2026-01" else "v2"
     return dict(record_id=row_id, row_kind="event", period=period, day=opened.date().isoformat(),
                 region=region, grid=grid, content=content, raw_category=raw,
@@ -56,7 +56,7 @@ def example_rows(next_month=False):
         company_row("J004", "2026-01", "北区", "G02", "请求其他协助", raw="X01"),
         company_row("F001", "2026-02", "北区", "G01", repeats, notice=True, self_service=True, activity=True),
         company_row("F002", "2026-02", "北区", "G01", repeats, notice=True),
-        company_row("F003", "2026-02", "北区", "G01", "公共设备状态复核", self_service=True),
+        company_row("F003", "2026-02", "北区", "G01", "公共设备状态复核", self_service=True, day=16),
         receipt("2026-01", "北区", "已报", 3),
         receipt("2026-01", "南区", "已报", 1),
         receipt("2026-01", "新区", "已报", 0),

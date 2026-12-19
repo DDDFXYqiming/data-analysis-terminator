@@ -87,6 +87,83 @@ metrics:
     - field: activity
       op: eq
       value: false
+- id: anomaly_all_01
+  module: aggregate
+  dimensions:
+  - {key: region, field: region}
+  - {key: category_code, field: raw_category}
+  - {key: grid, field: grid}
+  - {key: topic, field: content}
+  filters:
+  - {field: row_kind, op: eq, value: event}
+  - {field: period, op: eq, value: 2026-01}
+  measures:
+  - {key: count, op: count}
+- id: anomaly_all_02
+  module: aggregate
+  dimensions:
+  - {key: region, field: region}
+  - {key: category_code, field: raw_category}
+  - {key: grid, field: grid}
+  - {key: topic, field: content}
+  filters:
+  - {field: row_kind, op: eq, value: event}
+  - {field: period, op: eq, value: 2026-02}
+  measures:
+  - {key: count, op: count}
+- id: anomaly_all
+  module: directional_contribution
+  inputs: {before: anomaly_all_01, after: anomaly_all_02}
+  window_keys: [region, category_code, grid, topic]
+  window_period_field: period
+  window_small_base: 2
+  window_anomaly_pct: 50
+  window_anomaly_delta: 1
+- id: anomaly_filtered_01
+  module: aggregate
+  dimensions:
+  - {key: region, field: region}
+  - {key: category_code, field: raw_category}
+  - {key: grid, field: grid}
+  - {key: topic, field: content}
+  filters:
+  - {field: row_kind, op: eq, value: event}
+  - {field: period, op: eq, value: 2026-01}
+  - {field: activity, op: eq, value: false}
+  measures:
+  - {key: count, op: count}
+- id: anomaly_filtered_02
+  module: aggregate
+  dimensions:
+  - {key: region, field: region}
+  - {key: category_code, field: raw_category}
+  - {key: grid, field: grid}
+  - {key: topic, field: content}
+  filters:
+  - {field: row_kind, op: eq, value: event}
+  - {field: period, op: eq, value: 2026-02}
+  - {field: activity, op: eq, value: false}
+  measures:
+  - {key: count, op: count}
+- id: anomaly_filtered
+  module: directional_contribution
+  inputs: {before: anomaly_filtered_01, after: anomaly_filtered_02}
+  window_keys: [region, category_code, grid, topic]
+  window_period_field: period
+  window_small_base: 2
+  window_anomaly_pct: 50
+  window_anomaly_delta: 1
+- id: filing_days
+  module: aggregate
+  dimensions:
+  - {key: day, field: day, grain: day}
+  filters:
+  - {field: row_kind, op: eq, value: event}
+  measures:
+  - {key: count, op: count}
+  sort:
+  - {key: count, order: desc}
+  - {key: day, order: asc}
 - id: jan_regions
   module: aggregate
   dimensions:

@@ -11,6 +11,7 @@ import yaml
 from elasticsearch import Elasticsearch
 from fastapi.testclient import TestClient
 
+from terminator.analysis.metrics.result_contract import describe
 from terminator.analysis.metrics.standalone.contribution_windows import compare, configuration
 from terminator.api.metric_plan import validate_metric_plan
 from terminator.config.settings import get_settings
@@ -90,12 +91,47 @@ def test_window_rejects_truncation_duplicate_grain_and_new_version():
         compare({"before": before, "after": {**after, "items": [conflict]}}, spec, None)
 
 
+def test_anomaly_candidates_use_both_thresholds_and_full_untrimmed_comparison():
+    dims = [{"key": k, "field": k} for k in KEYS]
+    config = {**BRIDGE, "window_anomaly_pct": 50, "window_anomaly_delta": 2}
+    spec = configuration(config, config["inputs"])
+    def row(region, count):
+        return {**dict.fromkeys(KEYS, "fixed"), "region": region, "n": count, "status": "reported"}
+    old = [row("A", 1000), row("B", 20), row("C", 10), row("D", 0), row("E", 1), row("F", 120)]
+    new = [row("A", 1100), row("B", 10), row("C", 15), row("D", 75), row("E", 63)]
+    def data(rows):
+        return {"items": rows, "groups": len(rows), "complete": True, "approximate": False,
+                "engine": "duckdb", "version": 1, "dimensions": [*dims, {"key": "status", "field": "status"}],
+                "measures": [{"key": "n", "op": "count"}]}
+    inputs = {"before": data(old), "after": data(new)}
+    value = compare(inputs, spec, 1)
+    assert value["rows"][0]["region"] == "A" and value["rows"][0]["anomaly_state"] == "below_threshold"
+    assert [(r["region"], r["anomaly_state"]) for r in value["anomalyRows"]] == [("B", "fall")]
+    assert (value["anomaly_count"], value["anomaly_evaluated"], value["anomaly_not_evaluated"],
+            value["anomaly_rows_omitted"]) == (2, 3, 3, 1)
+    complete = compare(inputs, spec, None)
+    assert {r["region"]: r["anomaly_state"] for r in complete["rows"]} == {
+        "A": "below_threshold", "B": "fall", "C": "rise", "D": "not_evaluated",
+        "E": "not_evaluated", "F": "not_evaluated",
+    }
+    schema = describe("directional_contribution", config)
+    assert set(schema["rowSets"]["anomalyRows"]) == complete["anomalyRows"][0].keys()
+    assert set(schema["rowSets"]["summaryRows"]) == complete["summaryRows"][0].keys()
+    assert "anomalyRows" not in compare(inputs, configuration(BRIDGE, BRIDGE["inputs"]), None)
+    with pytest.raises(ValueError, match="同时"):
+        configuration({**BRIDGE, "window_anomaly_pct": 50}, BRIDGE["inputs"])
+    for illegal in (True, 0, -1, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="同时"):
+            configuration({**config, "window_anomaly_pct": illegal}, BRIDGE["inputs"])
+
+
 @pytest.mark.parametrize("engine", ["duckdb", "elasticsearch"])
 def test_window_comparison_real_backend(engine, tmp_path: Path, monkeypatch):
     root = tmp_path / "profiles"
     profile = root / "window_demo"
     profile.mkdir(parents=True)
-    metric_defs = [aggregate("early", "first"), aggregate("later", "second"), BRIDGE]
+    metric_defs = [aggregate("early", "first"), aggregate("later", "second"),
+                   {**BRIDGE, "window_anomaly_pct": 30, "window_anomaly_delta": 3}]
     data = {"engine": engine, "field_types": FIELDS, "required_fields": list(FIELDS)}
     with ExitStack() as stack:
         if engine == "duckdb":
@@ -143,8 +179,11 @@ def test_window_comparison_real_backend(engine, tmp_path: Path, monkeypatch):
         assert actual["summaryRows"][0]["incomparable_group_count"] == 2
         north = rows["North", "traffic", "payment"]
         assert north["delta"] == -3 and north["growth_pct"] == -30 and north["decrease_pct"] == 100
+        assert north["anomaly_state"] == "fall"
+        assert actual["anomaly_count"] == 1 and actual["anomalyRows"] == [north]
         small = rows["North", "traffic", "query"]
         assert small["delta"] == 3 and small["state"] == "small_base" and small["growth_pct"] is None
+        assert small["anomaly_state"] == "not_evaluated"
         zero = rows["North", "permit", "query"]
         assert zero["before"] == 0 and zero["delta"] == 2 and zero["state"] == "zero_base"
         reported = rows["South", "traffic", "payment"]
