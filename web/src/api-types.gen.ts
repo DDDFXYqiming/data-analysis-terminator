@@ -5788,6 +5788,7 @@ export interface components {
         };
         /** SheetPreview */
         SheetPreview: {
+            scopeNote?: string;
             /** Ledger */
             ledger: string;
             /** Metric */

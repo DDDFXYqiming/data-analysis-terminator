@@ -6,10 +6,11 @@ from typing import Any
 
 from terminator.logger import get_logger
 from terminator.render.ledger_directory import DirectoryContext, SheetAudit, mark_columns, track_missing, write_directory
+from terminator.render.ledger_rows import excel_value as _cell, select_ledger_rows, write_excel_row
 from terminator.render.markdown import _report_data_to_dict
 from terminator.render.number_display import alert_color, display_link, excel_format, select_rule
 from terminator.render.renderers_core import _find_metric_result
-from terminator.render.table_rows import filter_rows, table_cell
+from terminator.render.table_rows import table_cell
 
 logger = get_logger()
 
@@ -17,14 +18,6 @@ logger = get_logger()
 def _display_width(value: Any) -> int:
     text = str(value or "")
     return sum(2 if ord(char) > 127 else 1 for char in text)
-
-
-def _cell(value: Any) -> Any:
-    if value is None:
-        return ""
-    if isinstance(value, (int, float, str, bool)):
-        return value
-    return str(value)
 
 
 def _resolve(rows: list[dict[str, Any]], columns: list[dict[str, Any]]) -> list[list[Any]]:
@@ -43,34 +36,16 @@ def _resolve(rows: list[dict[str, Any]], columns: list[dict[str, Any]]) -> list[
 
 def _sheet_from_block(data: dict[str, Any], block: dict[str, Any], audit: SheetAudit | None = None
                       ) -> tuple[list[str], list[list[Any]]]:
-    rows_key = str(block.get("rows", "items"))
     if "row_filter" in block and block.get("nested"):
         raise ValueError("row_filter 仅支持普通工作表，不能与 nested 合用")
-    selected = table_cell(data, rows_key)
-    fallback = ""
-    if "." in rows_key or "row_filter" in block and block.get("rows") is not None:
-        rows = selected or []
-    elif selected:
-        rows = selected
-    else:
-        fallback = next((key for key in ("items", "rows") if data.get(key)), "")
-        rows = data[fallback] if fallback else []
+    selected = select_ledger_rows(data, block)
+    rows = selected.rows
     if audit is not None:
-        audit.source = fallback or rows_key
-        if fallback and fallback != rows_key:
-            audit.note(f"配置行集 {rows_key} {('不存在' if selected is None else '为空')}，沿用既有回退到 {fallback}")
-        elif selected is None:
-            audit.note(f"找不到配置行集 {rows_key}")
-    if isinstance(rows, dict):
-        rows = [{"key": key, "count": value} for key, value in rows.items()]
-    if "row_filter" in block:
-        rows = filter_rows(rows if isinstance(rows, list) else [], block["row_filter"])
-    limit = int(block.get("limit", 500))
-    rows = list(rows)
-    if audit is not None:
-        audit.limit_note = f"最多 {limit} 行" if limit >= 0 else "沿用已有行数限制"
-        audit.available = sum(isinstance(row, dict) for row in rows)
-    rows = rows[:limit]
+        audit.source = selected.source
+        audit.limit_note = selected.notice
+        audit.available = selected.available
+        for note in selected.notes:
+            audit.note(note)
     columns = block.get("columns") or []
     if not columns:
         keys: list[str] = []
@@ -92,6 +67,8 @@ def _nested_sheet(data: dict[str, Any], block: dict[str, Any], audit: SheetAudit
                   ) -> tuple[list[str], list[list[Any]]]:
     if "row_filter" in block:
         raise ValueError("row_filter 仅支持普通工作表，不能与 nested 合用")
+    if block.get("limit_unbounded") is True:
+        raise ValueError("嵌套工作表请保留原外层范围，不支持导出该结果集的所有返回行")
     nested_key = str(block.get("nested"))
     outer_key = str(block.get("rows", "items"))
     limit = int(block.get("outer_limit", 200))
@@ -174,16 +151,15 @@ def _flatten(data: dict[str, Any], block: dict[str, Any]) -> tuple[list[str], li
 
 
 def _write_rows(sheet, header: list[str], rows: list[list[Any]], display, metric: str,
-                columns: list[dict] | None = None) -> int:
+                columns: list[dict] | None = None, *, header_index: int = 1) -> int:
     from openpyxl.comments import Comment
 
-    sheet.append(header)
-    header_index = sheet.max_row
+    write_excel_row(sheet, header_index, header)
     columns = columns or []
     rules = [select_rule(display, metric, columns[i] if i < len(columns) else {})[0] for i in range(len(header))]
     if not any(rules):
-        for row in rows:
-            sheet.append(row)
+        for index, row in enumerate(rows, header_index + 1):
+            write_excel_row(sheet, index, row)
         return header_index
     for i, rule in enumerate(rules, 1):
         if not rule:
@@ -199,15 +175,14 @@ def _write_rows(sheet, header: list[str], rows: list[list[Any]], display, metric
             notes.append("保留原始文本与类型，不将字符串改成日期或截断存值。")
         if notes:
             sheet.cell(header_index, i).comment = Comment("\n".join(notes), "DAT 显示格式")
-    for row in rows:
-        sheet.append(row)
-        index = sheet.max_row
+    for index, row in enumerate(rows, header_index + 1):
+        write_excel_row(sheet, index, row)
         for i, (value, rule) in enumerate(zip(row, rules), 1):
             if not rule:
                 continue
             cell = sheet.cell(index, i)
             old = columns[i-1].get("format") if i <= len(columns) else None
-            native = excel_format(value, rule, old)
+            native = excel_format(cell.value, rule, old)
             if native:
                 cell.number_format = native
             link = display_link(value, rule)
@@ -235,8 +210,10 @@ def _write_sheet(workbook, title: str, header: list[str], rows: list[list[Any]],
     return sheet
 
 
-def preview_sheet(data: dict[str, Any], block: dict[str, Any]) -> tuple[list[str], list[list[Any]]]:
-    return _sheet_from_block(data, block)
+def preview_sheet(data: dict[str, Any], block: dict[str, Any], audit: SheetAudit | None = None
+                  ) -> tuple[list[str], list[list[Any]]]:
+    prepare = _nested_sheet if block.get("nested") else _sheet_from_block
+    return prepare(data, block, audit)
 
 
 def render_ledger(report_data, profile_config: dict | None, out_path: Path,
@@ -337,8 +314,9 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
         if title in workbook.sheetnames:
             if routed:
                 sheet = workbook[title]
-                sheet.append([])
-                header_row = _write_rows(sheet, header, rows, display, metric_id, columns)
+                # Keep a separator, but inspect existing cells only once per segment.
+                header_row = _write_rows(sheet, header, rows, display, metric_id, columns,
+                                         header_index=sheet.max_row + 2)
                 recorded(audit, sheet, rows, header_row)
             elif audit is not None:
                 audit.note("工作表重名；沿用旧规则跳过这个数据段")

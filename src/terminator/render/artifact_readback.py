@@ -75,6 +75,7 @@ def _scalar(value: Any) -> bool:
 
 
 def _prepare(pair: Pair, profile: dict, report: dict, all_blocks: list) -> tuple[list, list, list, list]:
+    from terminator.render.ledger_rows import excel_value, select_ledger_rows
     from terminator.render.number_display import select_rule
     from terminator.render.renderers_core import _find_metric_result
     from terminator.render.table_section import _format
@@ -132,9 +133,9 @@ def _prepare(pair: Pair, profile: dict, report: dict, all_blocks: list) -> tuple
         raise ValueError("结果集缺失或为空；正文可能只有空结果说明")
     try:
         body_size = len(rows) if block.get("limit_unbounded") else int(block.get("limit", 200))
-        sheet_size = int(ledger.get("limit", 500))
     except (TypeError, ValueError):
         raise ValueError("展示行数配置无效") from None
+    sheet_size = len(select_ledger_rows(data, ledger).rows)
     if min(body_size, sheet_size) <= 0 or max(min(body_size, len(rows)), min(sheet_size, len(rows))) > _MAX_ROWS:
         raise ValueError("配置行数为零、无效，或超过自动核对上限")
     if min(sheet_size, len(rows)) < min(body_size, len(rows)):
@@ -150,7 +151,8 @@ def _prepare(pair: Pair, profile: dict, report: dict, all_blocks: list) -> tuple
         if i < sheet_size:
             if any(key not in row or not _scalar(row[key]) for key in sheet_keys):
                 raise ValueError("台账字段缺失或包含不支持的值")
-            sheet_expected.append([None if row[key] == "" else row[key] for key in sheet_keys])
+            stored = [excel_value(row[key]) for key in sheet_keys]
+            sheet_expected.append([None if value == "" else value for value in stored])
     return body_head, body_expected, sheet_head, sheet_expected
 
 

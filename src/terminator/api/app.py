@@ -2387,6 +2387,7 @@ def create_app() -> FastAPI:
             cfg = read_profile(str(target))
         except ProfileError as exc:
             raise HTTPException(400, str(exc)) from exc
+        from terminator.render.ledger_directory import SheetAudit
         from terminator.render.xlsx_ledger import preview_sheet
 
         metric_defs = {
@@ -2455,14 +2456,16 @@ def create_app() -> FastAPI:
             for i, sheet_spec in enumerate(spec.get("sheets") or []):
                 if not isinstance(sheet_spec, dict):
                     continue
+                audit = SheetAudit(str(sheet_spec.get("sheet_name") or ledger_key), metric_id)
                 try:
-                    header, rows = preview_sheet(data, sheet_spec)
+                    header, rows = preview_sheet(data, sheet_spec, audit)
                 except Exception as exc:
                     sheets_out.append(
                         {
                             "ledger": ledger_key,
                             "metric": metric_id,
                             "sheetIndex": i,
+                            "sheetName": audit.requested,
                             "error": f"取数失败: {exc}",
                         }
                     )
@@ -2478,6 +2481,7 @@ def create_app() -> FastAPI:
                         "header": header,
                         "rows": rows[:limit],
                         "totalRows": len(rows),
+                        "scopeNote": "；".join(filter(None, (audit.limit_note, *audit.notes))),
                         "truncated": len(rows) > limit,
                         **(
                             {"mock": True, "mockReason": fallback_note[metric_id]}

@@ -239,6 +239,7 @@ class SheetPreview(TypedDict):
     header: NotRequired[list[str]]
     rows: NotRequired[list[list[Any]]]
     totalRows: NotRequired[int]
+    scopeNote: NotRequired[str]
     truncated: NotRequired[bool]
     mock: NotRequired[bool]
     mockReason: NotRequired[str]
