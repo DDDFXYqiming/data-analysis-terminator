@@ -1,4 +1,5 @@
 import type { ReportJob } from "./api";
+import { contentNeedsReview } from "./reportReview.ts";
 
 type ProgressJob = Pick<ReportJob,
   "status" | "stage" | "stageLabel" | "message" | "done" | "createdAt" | "startedAt" | "updatedAt" | "outputs" | "findingReview"
@@ -7,7 +8,7 @@ type ProgressJob = Pick<ReportJob,
 export function runProgressText(job: ProgressJob, now: number) {
   if (job.status === "done") {
     const heading = job.findingReview?.missing.length ? "报告文件已生成，核心发现待补齐"
-      : job.findingReview?.checks?.length ? "报告文件已生成，内容待核对"
+      : contentNeedsReview(job.findingReview) ? "报告文件已生成，内容待核对"
       : job.outputs.length ? "报告已生成" : "报告任务已结束";
     return { heading, info: "", hint: "" };
   }

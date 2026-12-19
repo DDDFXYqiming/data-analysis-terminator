@@ -4,6 +4,9 @@ import type { components } from "../api-types.gen";
 type FindingReview = components["schemas"]["FindingReview"];
 type Reason = components["schemas"]["FindingGap"]["reason"];
 
+const formats = { binding: "绑定", markdown: "Markdown", html: "HTML", docx: "Word", xlsx: "XLSX" };
+const artifactLabels = { verified: "回读相符", mismatch: "发现差异", manual: "未自动核对" };
+
 const reasons: Record<Reason, string> = {
   insufficient_data: "可用数据不足",
   prompt_missing: "未配置分析提示词",
@@ -18,15 +21,17 @@ export default function ReportFindingsNotice({ review, onModelSettings, onRerun 
   onRerun?: () => void;
 }) {
   const checks = review?.checks ?? [];
-  if (!review || (!review.missing.length && !checks.length)) return null;
+  const artifacts = review?.artifactChecks ?? [];
+  if (!review || (!review.missing.length && !checks.length && !artifacts.length)) return null;
   const { expected, missing } = review;
   const labels = { invalid_reference: "引用错误", missing_data: "缺少数据", manual_review: "待人工核实" };
   const alertTitle = missing.length
     ? `本次报告有 ${missing.length} / ${expected} 处模型核心发现未生成`
     : "文件已生成，内容有待核对项";
   const modelIssue = missing.some(item => item.reason.startsWith("model_"));
-  return (
-    <Alert
+  const verified = artifacts.filter(item => item.status === "verified").length;
+  return <>
+    {!!(missing.length || checks.length) && <Alert
       type="warning"
       showIcon
       title={alertTitle}
@@ -56,6 +61,22 @@ export default function ReportFindingsNotice({ review, onModelSettings, onRerun 
           {onRerun && <Button size="small" onClick={onRerun}>重新核对并生成</Button>}
         </Space>}
       </>}
-    />
-  );
+    />}
+    {!!artifacts.length && <Alert
+      type={verified === artifacts.length ? "info" : "warning"}
+      showIcon
+      title={`已设置核对的表：${verified} 项回读相符，${artifacts.length - verified} 项待核对`}
+      description={<details>
+        <summary>查看工作表回读明细（{artifacts.length} 项）</summary>
+        <p>只核对明确绑定的表和工作表，各按自己的配置行数；不核对整份报告或文字口径。</p>
+        <ul>{artifacts.map((item, i) => <li key={i}>
+          <strong>{artifactLabels[item.status]} · {formats[item.format]}</strong>
+          {" / "}{item.sectionTitle ? item.sectionTitle + " / " : ""}{item.table}
+          {item.sheet ? " ↔ " + item.sheet : ""}
+          {item.file ? " / " + item.file : ""}
+          {item.rows > 0 ? `（配置 ${item.rows} 行）` : ""}：{item.reason}
+        </li>)}</ul>
+      </details>}
+    />}
+  </>;
 }

@@ -1046,6 +1046,12 @@ export default function Inspector({
                 onChange={(e) => onUpdate({ note: e.target.value })}
               />
             </Field>
+            {!cfg.ledger_only && <Field label="核对工作表" hint="留空不自动核对。填已配置工作表的完整名称；它必须使用同一指标、原始结果集，并包含正文列。">
+              <Input size="small" aria-label="核对工作表"
+                value={String(cfg.verify_with_ledger ?? "")} maxLength={31}
+                placeholder="输入台账里已有的工作表名称"
+                onChange={e => onUpdate({ verify_with_ledger: e.target.value })} />
+            </Field>}
             <div className="ins-hint">列注在下方「列定义」中逐列填写，隐藏的列不会出现在表下注释里。</div>
           </Group>
         )}
