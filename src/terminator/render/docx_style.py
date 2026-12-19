@@ -609,7 +609,7 @@ def _write_table(doc, block: Table, cfg: DocxConfig, *, segment=None, layout=Non
     # Only a standalone native table can repeat its headers across physical
     # pages; nested layout cells keep a normal caption instead.
     native_context = bool(repeat and block.caption and headers and rows and getattr(doc, "sections", None))
-    if segment is None and native_context and cfg.table_segment_rows and not block.keep_native_table:
+    if segment is None and native_context and cfg.table_segment_rows:
         ranges = _segment_ranges(block, cfg.table_segment_rows)
         if len(ranges) > 1:
             shared_layout = _table_layout(doc, block, cfg, headers, rows, cols)

@@ -50,7 +50,6 @@ class Table(Block):
     lock_widths: tuple[float | None, ...] = ()
     groups: tuple[str, ...] = ()
     repeat_headers: bool | None = None
-    keep_native_table: bool = False
     keep_next: tuple[int, ...] = ()
     display_links: tuple[tuple[Any, ...], ...] = ()
     display_alerts: tuple[tuple[Any, ...], ...] = ()
@@ -303,7 +302,6 @@ def markdown_to_blocks(text: str) -> list[Block]:
                         if isinstance(keep, list) else (),
                         groups=header_groups(pending_styles, len(table.headers)),
                         repeat_headers=pending_styles.get("repeat_headers"),
-                        keep_native_table=pending_styles.get("keep_native_table") is True,
                         display_links=table_styles(pending_styles, "display_links", len(table.rows), len(table.headers)),
                         display_alerts=table_styles(pending_styles, "display_alerts", len(table.rows), len(table.headers)),
                         lock_widths=tuple(

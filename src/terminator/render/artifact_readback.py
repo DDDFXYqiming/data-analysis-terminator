@@ -15,7 +15,8 @@ _MAX_PAIRS = 24
 _MAX_BYTES = 24 * 1024 * 1024
 _KEY = re.compile(r"[A-Za-z_][\w-]*", re.ASCII)
 _PLAIN = re.compile(r"[^<>|*_\\`\r\n]+")
-_CONTINUATION = re.compile(r"（续表 [0-9]+/[0-9]+）$")
+_CONTINUATION = re.compile(r"（续表 ([0-9]{1,6})/([0-9]{1,6})）$")
+_WORD_CONTEXT = re.compile(r" · 本表展示 ([0-9]{1,6}) 行(?: · 本段第 ([0-9]{1,6}) 至 ([0-9]{1,6}) 行)?")
 _FORMATS = {"text", "int", "float", "hours", "percent", "percent1", "percent2", "pct", "pct1", "pct2"}
 _UNSUPPORTED = (
     "nested", "table_view", "province_column", "business_sample_id", "business_rank",
@@ -220,24 +221,99 @@ def _html(path: Path):
     return tables
 
 
-def _word(path: Path):
+@dataclass
+class WordTable:
+    position: int
+    caption: str
+    rows: list[list[str]]
+    displayed_total: int | None
+    span: tuple[int, int] | None
+    repeated_header: bool
+
+
+class WordStructureError(ValueError):
+    def __init__(self, reason: str, *, manual: bool = False):
+        super().__init__(reason)
+        self.manual = manual
+
+
+def _word(path: Path) -> list[WordTable]:
     from docx import Document
     from docx.oxml.ns import qn
 
+    def repeated(row):
+        settings = row._tr.xpath("./w:trPr/w:tblHeader")
+        return len(settings) == 1 and settings[0].get(qn("w:val")) in (None, "true", "1", "on")
+
     tables = []
-    for table in Document(path).tables:
+    for position, table in enumerate(Document(path).tables):
         labels = table._tbl.tblPr.findall(qn("w:tblCaption"))
         if len(labels) != 1:
             continue
         caption = labels[0].get(qn("w:val"), "").strip()
         rows = list(table.rows)
+        total = span = None
         if rows:
             cells = rows[0].cells
-            if (len(cells) > 1 and all(cell._tc is cells[0]._tc for cell in cells)
-                    and cells[0].text.strip().split("\n", 1)[0] == caption):
-                rows = rows[1:]  # Word's repeated caption is not a data/header row.
-        tables.append((caption, [[cell.text.strip() for cell in row.cells] for row in rows]))
+            if cells and all(cell._tc is cells[0]._tc for cell in cells):
+                leading = cells[0].text.strip()
+                context = _WORD_CONTEXT.fullmatch(leading.removeprefix(caption)) if leading.startswith(caption) else None
+                if context and repeated(rows[0]):
+                    total = int(context[1])
+                    if context[2] is not None:
+                        span = (int(context[2]), int(context[3]))
+                    rows = rows[1:]
+                elif len(cells) > 1 and leading.split("\n", 1)[0] == caption:
+                    rows = rows[1:]  # Older repeat captions store the context on a second line.
+        tables.append(WordTable(position, caption,
+                                [[cell.text.strip() for cell in row.cells] for row in rows],
+                                total, span, bool(rows and repeated(rows[0]))))
     return tables
+
+
+def _word_rows(tables: list[WordTable], title: str, prefix: re.Pattern,
+               header: list, count: int) -> list[list[str]] | None:
+    def named(caption):
+        return caption == title or prefix.sub("", caption) == title
+
+    bases, continuations = [], []
+    for table in tables:
+        if named(table.caption):
+            bases.append(table)
+        elif (suffix := _CONTINUATION.search(table.caption)) and named(table.caption[:suffix.start()]):
+            continuations.append((table, table.caption[:suffix.start()], int(suffix[1]), int(suffix[2])))
+    if len(bases) > 1 or (bases and any(base != bases[0].caption for _, base, _, _ in continuations)):
+        raise WordStructureError("实际 Word 有多个同名表或续表编号归属不明，无法唯一匹配", manual=True)
+    if not bases:
+        if continuations:
+            raise WordStructureError("实际 Word 续表缺少首段")
+        return None
+    first = bases[0]
+    if not continuations and first.span is None:
+        if first.displayed_total is not None and first.displayed_total != count:
+            raise WordStructureError("Word 表题的展示行数与配置范围不一致")
+        return first.rows
+    parts = [first, *(part for part, _, _, _ in continuations)]
+    total_parts = len(parts)
+    if total_parts < 2 or any(
+        part.position != first.position + index - 1 or ordinal != index or total != total_parts
+        for index, (part, _, ordinal, total) in enumerate(continuations, 2)
+    ):
+        raise WordStructureError("实际 Word 续表段缺失、重复、未相邻或顺序不一致")
+    # Check the physical table rows as well as each on-page context label. Word
+    # repeats a native header at pagination time; it does not duplicate data rows.
+    actual = [header]
+    for index, part in enumerate(parts, 1):
+        if not part.rows or not part.repeated_header or part.rows[0] != header:
+            raise WordStructureError(f"Word 续表第 {index} 段表头与配置列不一致")
+        start = len(actual)
+        end = start + len(part.rows) - 2
+        if end < start or end > count or part.displayed_total != count or part.span != (start, end):
+            raise WordStructureError(f"Word 续表第 {index} 段展示行范围与实际成品不一致")
+        actual.extend(part.rows[1:])
+    if len(actual) - 1 != count:
+        raise WordStructureError("Word 续表未覆盖全部配置展示行")
+    return actual
 
 
 def _xlsx(path: Path, expected_sheet: str):
@@ -344,18 +420,19 @@ def read_artifacts(plan: ArtifactReadback, outputs: dict[str, dict[str, Path]]) 
                 if store_key not in cache:
                     cache[store_key] = parser(path)
                 title = str(pair.block["title"])
-                candidates = [(plan.caption_prefix.sub("", caption), table) for caption, table in cache[store_key]]
-                if fmt == "docx" and any(_CONTINUATION.search(caption) and _CONTINUATION.sub("", caption) == title
-                                         for caption, _ in candidates):
-                    return pair.receipt(fmt, "manual", "实际 Word 使用多段续表，尚不自动合并回读", path=path)
-                matches = [table for caption, table in cache[store_key]
-                           if caption == title or plan.caption_prefix.sub("", caption) == title]
-                if len(matches) > 1:
-                    return pair.receipt(fmt, "manual", "实际成品中有多个同名表，无法唯一匹配", path=path)
-                actual = matches[0] if matches else None
+                if fmt == "docx":
+                    actual = _word_rows(cache[store_key], title, plan.caption_prefix, expected_head, len(expected_rows))
+                else:
+                    matches = [table for caption, table in cache[store_key]
+                               if caption == title or plan.caption_prefix.sub("", caption) == title]
+                    if len(matches) > 1:
+                        return pair.receipt(fmt, "manual", "实际成品中有多个同名表，无法唯一匹配", path=path)
+                    actual = matches[0] if matches else None
             problem = _first_difference(actual, expected_head, expected_rows, raw=fmt == "xlsx")
             return pair.receipt(fmt, "mismatch" if problem else "verified",
                                 problem or "回读与同一指标的配置范围一致", path=path, rows=len(expected_rows))
+        except WordStructureError as exc:
+            return pair.receipt(fmt, "manual" if exc.manual else "mismatch", str(exc), path=path, rows=len(expected_rows))
         except Exception:  # File format errors cannot prevent the other files from being delivered.
             return pair.receipt(fmt, "manual", "无法可靠回读该成品，文件仍可下载", path=path)
 

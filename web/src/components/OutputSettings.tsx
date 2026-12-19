@@ -406,7 +406,7 @@ function WordOptions({ value: d, change }: { value: Docx; change: (patch: Docx) 
       </div>
       {!!d.table?.segment_rows && <p>在启用重复表头的独立有标题长表中，显示续表题与各段行数范围；
         合并组可让段落超过参考行数。同一段可能跨多页，不表示每页起止行。
-        并排表和绑定台账核对的表仍保持原样。</p>}
+        并排表仍保持原样；绑定台账的普通表会按各段核对。</p>}
     </>
   );
 }

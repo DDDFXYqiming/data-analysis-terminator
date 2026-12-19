@@ -540,10 +540,6 @@ def _table(data: dict[str, Any], block: dict[str, Any], *, target: str = "markdo
         styles: dict[str, Any] = {}
         if caption:
             styles["caption"] = caption
-            paired = block.get("verify_with_ledger")
-            if isinstance(paired, str) and paired.strip():
-                # Cross-artifact verification pairs one native table with its workbook output.
-                styles["keep_native_table"] = True
             numbering = block.get("_numbering")
             if len(caption) <= 24 and isinstance(numbering, TableNumbering) and numbering.enabled:
                 styles["caption_center"] = True
