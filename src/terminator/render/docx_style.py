@@ -575,6 +575,13 @@ def _write_table(doc, block: Table, cfg: DocxConfig) -> None:
     first_header = int(repeated_context)
     offset = first_header + (2 if groups else int(bool(headers)))
     table = doc.add_table(rows=offset + len(rows), cols=cols)
+    if block.caption:
+        from docx.oxml import OxmlElement
+        from docx.oxml.ns import qn
+
+        label = OxmlElement("w:tblCaption")
+        label.set(qn("w:val"), _plain(block.caption)[:160])
+        _pr_put(table._tbl.tblPr, label, _TBLPR_ORDER)
     table.alignment = WD_TABLE_ALIGNMENT.CENTER
     table.autofit = False
     style_name = "Normal Table" if cfg.formal else "Table Grid"
