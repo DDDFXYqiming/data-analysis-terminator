@@ -47,6 +47,13 @@ chapters:
     renderer: table_section
     metrics:
     - inversions
+  - id: anomaly_focus
+    title: 四维异常候选与重点提单日
+    renderer: table_section
+    metrics:
+    - anomaly_all
+    - anomaly_filtered
+    - filing_days
 - id: action
   title: 重复与治理
   sections:

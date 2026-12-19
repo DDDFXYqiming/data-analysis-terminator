@@ -130,7 +130,7 @@ def describe(module, params=None, result=None):
                                    "covered": count}}
         scalars = {**summary, "row_count": count}
     elif module == "directional_contribution" and params and "window_keys" in params:
-        from .standalone.contribution_windows import COMPARED, TOTALS, ROW_COLUMNS
+        from .standalone.contribution_windows import ANOMALY_COLUMNS, ANOMALY_COUNTS, ANOMALY_PARAMS, COMPARED, TOTALS, ROW_COLUMNS
 
         number = column("number", nullable=True)
         keys = params["window_keys"]
@@ -142,6 +142,13 @@ def describe(module, params=None, result=None):
                            **dict.fromkeys(("before_state", "after_state", "state", "state_label"), label)}
         scalars = {**dict.fromkeys((*COMPARED, *TOTALS), number),
                    **dict.fromkeys(("comparable_group_count", "incomparable_group_count", "group_count"), count)}
+        if any(key in params for key in ANOMALY_PARAMS):
+            if set(keys) & set(ANOMALY_COLUMNS):
+                return {"status": "unknown", "scalars": {}, "rowSets": {}}
+            rowsets["rows"].update(dict.fromkeys(ANOMALY_COLUMNS, label))
+            rowsets["anomalyRows"] = dict(rowsets["rows"])
+            scalars.update(dict.fromkeys(ANOMALY_COUNTS, count))
+            scalars.update(anomaly_min_pct=column("number", "%"), anomaly_min_delta=column("number"))
         rowsets["summaryRows"] = dict(scalars)
         scalars["rows_omitted"] = count
     elif module == "metric_formula":

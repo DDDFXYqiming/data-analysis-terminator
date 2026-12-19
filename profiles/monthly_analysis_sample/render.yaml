@@ -259,6 +259,56 @@ content_templates:
         - {key: started_at, label: 创建时间（UTC）}
         - {key: ended_at, label: 办理时间（UTC）}
         - {key: excluded, label: 命中剔除规则}
+    anomaly_focus:
+      blocks:
+      - type: text
+        text: 四维比较固定一月至二月。本例用原分类码避免把字典改名误作变化；活动标记只用于成对重算，不用于解释原因。合成短句在这里是主题标签。
+      - type: table
+        metric: anomaly_all
+        title: 含活动：四维比较
+        rows: rows
+        columns:
+        - {key: region, label: 地区}
+        - {key: category_code, label: 原分类码}
+        - {key: grid, label: 网格}
+        - {key: topic, label: 主题}
+        - {key: before, label: 一月同口径量}
+        - {key: after, label: 二月同口径量}
+        - {key: delta, label: 净变化}
+        - {key: growth_pct, label: 环比（%）}
+        - {key: anomaly_label, label: 候选判定}
+      - type: table
+        metric: anomaly_filtered
+        title: 仅保留明确非活动：四维比较
+        rows: rows
+        columns:
+        - {key: region, label: 地区}
+        - {key: category_code, label: 原分类码}
+        - {key: grid, label: 网格}
+        - {key: topic, label: 主题}
+        - {key: before, label: 一月同口径量}
+        - {key: after, label: 二月同口径量}
+        - {key: delta, label: 净变化}
+        - {key: growth_pct, label: 环比（%）}
+        - {key: anomaly_label, label: 候选判定}
+      - type: table
+        metric: anomaly_filtered
+        title: 剔除后的异常判据与检查覆盖
+        rows: summaryRows
+        columns:
+        - {key: anomaly_min_pct, label: 环比绝对变化下限（%）}
+        - {key: anomaly_min_delta, label: 变化量绝对值下限}
+        - {key: anomaly_count, label: 异常候选数}
+        - {key: anomaly_evaluated, label: 已判定组数}
+        - {key: anomaly_not_evaluated, label: 未判定组数}
+        - {key: anomaly_rows_omitted, label: 未展示候选数}
+      - type: table
+        metric: filing_days
+        title: 重点提单日：按已录事项量降序
+        rows: items
+        columns:
+        - {key: day, label: 提单日}
+        - {key: count, label: 当日已录事项}
     exact:
       blocks:
       - type: text

@@ -62,6 +62,8 @@ function paramProblem(param: Param, value: unknown): string {
   if (param.key === "distinct_capacity" && (typeof value !== "number" || !Number.isInteger(value) || value<128 || value>16384)) {
     return "样本容量必须是 128 至 16384 的整数";
   }
+  if (["window_anomaly_pct", "window_anomaly_delta"].includes(param.key))
+    return typeof value === "number" && value > 0 && value <= 1e12 ? "" : "请输入大于 0 且不超过 1000000000000 的数";
   const numeric = typeof value === "number" || typeof value === "string";
   const v = Number(value);
   if (numeric && (param.key.endsWith("_pct") || param.key.endsWith("_threshold")) && Number.isFinite(v) && (v < 0 || v > 100)) {
@@ -312,17 +314,21 @@ export default function MetricCreator({
   const originalSchema = modules.find(m => m.name === moduleName);
   const summaryEdit = !!editId && moduleName === "chapter_summary";
   const coverageEdit = !!editId && moduleName === "topic_coverage";
+  const pairedInputs = existing?.inputs as Record<string, unknown> | undefined;
+  const windowEdit = !!editId && moduleName === "directional_contribution" && Array.isArray(existing?.window_keys)
+    && typeof pairedInputs?.before === "string" && typeof pairedInputs?.after === "string";
   const history = moduleName === "history_compare";
   const nested = moduleName === "terms_nested";
   const savedFields = summaryEdit ? new Set(["prompt","pick","narrative_digits"])
-    : coverageEdit ? new Set(["display_top_n","emerging_top_n","emerge_min"]) : null;
+    : coverageEdit ? new Set(["display_top_n","emerging_top_n","emerge_min"])
+    : windowEdit ? new Set(["top_n","window_small_base","window_anomaly_pct","window_anomaly_delta"]) : null;
   const schema = originalSchema && savedFields && !sourceRestriction(originalSchema, local)
     ? {...originalSchema, params: originalSchema.params.filter(param => savedFields.has(param.key))}
     : usable.find(m => m.name === moduleName);
   const omittedParams = originalSchema && schema ? omittedFormParams(originalSchema) : [];
   const requiredParams = schema?.params.filter((param) => fieldGroup(param, moduleName) === "required") ?? [];
-  const commonParams = schema?.params.filter((param) => fieldGroup(param, moduleName) === "common") ?? [];
-  const advancedParams = schema?.params.filter((param) => fieldGroup(param, moduleName) === "advanced") ?? [];
+  const commonParams = schema?.params.filter((param) => windowEdit || fieldGroup(param, moduleName) === "common") ?? [];
+  const advancedParams = windowEdit ? [] : schema?.params.filter((param) => fieldGroup(param, moduleName) === "advanced") ?? [];
 
   const used = new Set([...metrics.map((m) => m.id).filter(mid=>mid!==editId), ...reserved]);
   const idError = idProblem(id, used);
@@ -359,7 +365,7 @@ export default function MetricCreator({
       JSON.stringify(inputs ?? existing?.inputs) !== JSON.stringify(existing?.inputs)));
   const missing = schema?.params.filter((param) => requiredParam(param) && !(param.key in params)) ?? [];
   const paramErrors = schema?.params.filter((param) => paramProblem(param, draft[param.key])) ?? [];
-  const advancedError = paramErrors.find(param => fieldGroup(param, moduleName) === "advanced")?.key;
+  const advancedError = windowEdit ? undefined : paramErrors.find(param => fieldGroup(param, moduleName) === "advanced")?.key;
   useEffect(() => {
     if (!advancedError) return;
     if (!advancedOpen) {
@@ -391,7 +397,9 @@ export default function MetricCreator({
   const scoreIssue = scoreStarted && (draft.quality_source === "auxiliary" || !draft.quality_score_field ||
     !draft.quality_score_topic_field || typeof draft.quality_score_cutoff !== "number")
     ? "主题核对仅用于主表；请同时选择评分列、主题列和低评分阈值" : "";
-  const canTrial = !!schema && !durationIssue && !historyIssue && !nestedIssue && !scoreIssue && summarySourcesReady && revisionReady && !busy && !styleBusy && !missing.length && !paramErrors.length && (!(projection || movement) || !!inputs) && (!calc || !!calc.ok);
+  const windowIssue = windowEdit && ((params.window_anomaly_pct === undefined) !== (params.window_anomaly_delta === undefined))
+    ? "异常判据需同时设置环比和变化量下限，或同时清空" : "";
+  const canTrial = !!schema && !durationIssue && !historyIssue && !nestedIssue && !scoreIssue && !windowIssue && summarySourcesReady && revisionReady && !busy && !styleBusy && !missing.length && !paramErrors.length && (!(projection || movement) || !!inputs) && (!calc || !!calc.ok);
   const summaryReady = !summaryEdit || typeof draft.prompt === "string" && !!draft.prompt.trim();
   const canSave = canTrial && summaryReady && !!id && (genericEdit || !idError) && (!editId || !!editingSnapshot) && calculationChanged;
 
@@ -743,6 +751,8 @@ export default function MetricCreator({
           {moduleName === "duplicate_groups" && schema && <p className="metric-note">
             不改参数沿用原口径。本地可开启脱敏相似核对：请选择独立的地区、网格、脱敏主题与正文列；候选不计入精确重复，不使用模型。逐月分组可选择月份字段，也可按创建时间归月。
           </p>}
+          {windowEdit && <p className="metric-note">仅调整判据和展示条数。已绑定上期 {String(pairedInputs?.before)}、本期 {String(pairedInputs?.after)}，不改取数口径。</p>}
+          {windowIssue && <p role="alert" className="metric-error">{windowIssue}</p>}
           {history && schema && <HistoryListFields source={historySource} legacy={!!draft.source_path}
             disabled={!!busy} onChange={next => changeParams({...draft, history_items: next})} />}
           {historyIssue && <p role="alert" className="metric-error">{historyIssue}</p>}

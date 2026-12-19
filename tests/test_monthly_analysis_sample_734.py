@@ -63,6 +63,18 @@ def test_monthly_sample_real_profile_and_next_month(tmp_path: Path, monkeypatch)
         assert inversion["inversion_totals"]["reversed"] == inversion["inversion_totals"]["undetermined"] == 1
         assert inversion["inversion_totals"]["retained_reversed"] == 0
         assert base["region_delta"]["delta_total"] == -1
+        full, filtered = base["anomaly_all"], base["anomaly_filtered"]
+        stable = next(r for r in full["rows"] if r["topic"] == "公共设备状态查询" and r["region"] == "北区")
+        assert (stable["before"], stable["after"], stable["anomaly_state"]) == (2, 2, "below_threshold")
+        [candidate] = filtered["anomalyRows"]
+        assert (candidate["region"], candidate["category_code"], candidate["grid"], candidate["topic"]) == (
+            "北区", "A01", "G01", "公共设备状态查询",
+        )
+        assert (candidate["before"], candidate["after"], candidate["growth_pct"], candidate["anomaly_state"]) == (2, 1, -50, "fall")
+        assert base["filing_days"]["items"] == [
+            {"day": "2026-01-08", "count": 4}, {"day": "2026-02-08", "count": 2}, {"day": "2026-02-16", "count": 1},
+        ]
+
         activity = {(item["period"], item["region"]): (item["observed"], item["without_activity"])
                     for item in base["activity_comparison"]["items"]}
         assert activity["2026-02", "北区"] == (3, 2)
@@ -82,6 +94,9 @@ def test_monthly_sample_real_profile_and_next_month(tmp_path: Path, monkeypatch)
         assert current["governance"]["values"]["known_receipts"] == 1
         assert current["governance"]["values"]["actual_reduction"] == 0
         assert current["coverage_counts"]["values"]["all_events"] == 8
+        assert current["anomaly_filtered"]["anomalyRows"] == base["anomaly_filtered"]["anomalyRows"]
+        assert current["filing_days"]["items"] == [*base["filing_days"]["items"], {"day": "2026-03-08", "count": 1}]
+
         march = next(r for r in current["inversions"]["inversion_rows"] if r["month"] == "2026-03")
         assert (march["observed"], march["parseable"], march["reversed"], march["retained_parseable"]) == (1, 1, 0, 0)
         assert march["inversion_pct"] == 0 and march["retained_inversion_pct"] is None

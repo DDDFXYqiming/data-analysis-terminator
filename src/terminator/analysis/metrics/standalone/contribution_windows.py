@@ -12,6 +12,9 @@ ROW_COLUMNS = frozenset({
     "before", "after", "before_state", "after_state", "state", "state_label",
     "delta", "growth_pct", "increase_pct", "decrease_pct",
 })
+ANOMALY_COLUMNS = ("anomaly_state", "anomaly_label")
+ANOMALY_PARAMS = ("window_anomaly_pct", "window_anomaly_delta")
+ANOMALY_COUNTS = ("anomaly_count", "anomaly_evaluated", "anomaly_not_evaluated", "anomaly_rows_omitted")
 COMPARED = ("compared_before_total", "compared_after_total", "compared_delta_total",
             "compared_increase", "compared_decrease")
 TOTALS = ("before_total", "after_total", "delta_total", "increase", "decrease")
@@ -23,6 +26,8 @@ WINDOW_PARAMS = {
     "window_reported_value": {"type": "string", "desc": "可选：上游明确已报的值，默认 reported"},
     "window_unopened_value": {"type": "string", "desc": "可选：上游明确未开办的值，默认 not_operating"},
     "window_small_base": {"type": "integer", "desc": "低于此基数不计算增长率，默认 5"},
+    "window_anomaly_pct": {"type": "number", "desc": "可选：异常候选的绝对环比下限（%）", "formOmit": "仅已绑定两期的比较可设置"},
+    "window_anomaly_delta": {"type": "number", "desc": "可选：异常候选的绝对量变化下限", "formOmit": "仅已绑定两期的比较可设置"},
 }
 _LABELS = {"missing": "缺期或待核对", "not_operating": "未开办", "reported": "已核对",
            "unkeyed": "分组键缺失", "zero_base": "基数明确为零", "small_base": "基数较小", "ok": "可比较"}
@@ -37,6 +42,7 @@ class WindowSpec:
     reported: str
     unopened: str
     small_base: int
+    anomaly: tuple[Decimal, Decimal] | None
 
 
 def configured(params: dict, inputs: dict) -> bool:
@@ -73,7 +79,18 @@ def configuration(params: dict, inputs: dict) -> WindowSpec:
     threshold = params.get("window_small_base", 5)
     if type(threshold) is not int or not 1 <= threshold <= 1_000_000:
         raise ValueError("小基数阈值须为 1–1000000 的整数")
-    return WindowSpec(tuple(raw), count, status, period, reported, unopened, threshold)
+    anomaly = None
+    if any(key in params for key in ANOMALY_PARAMS):
+        from .contributions import decimal
+
+        pct, delta = (decimal(params.get(key)) if type(params.get(key)) in (int, float) else None
+                      for key in ANOMALY_PARAMS)
+        if pct is None or delta is None or not (0 < pct <= 10**12 and 0 < delta <= 10**12):
+            raise ValueError("异常复核须同时填写正的环比百分比下限和绝对量下限（至多 1000000000000）")
+        if set(raw) & set(ANOMALY_COLUMNS):
+            raise ValueError("异常复核的分组键不能与异常输出列重名")
+        anomaly = (pct, delta)
+    return WindowSpec(tuple(raw), count, status, period, reported, unopened, threshold, anomaly)
 
 
 def signature(result: dict, spec: WindowSpec) -> tuple:
@@ -215,16 +232,37 @@ def compare(inputs: dict, spec: WindowSpec, limit: int | None) -> dict:
     increment = sum((r["delta"] for r in comparable if r["delta"] > 0), D0)
     decrement = sum((-r["delta"] for r in comparable if r["delta"] < 0), D0)
     values = [numeric(v) if count else None for v in (started, ended, ended - started, increment, decrement)]
-    visible = rows[:limit]
-    for row in visible:
+    def output(row):
         delta = row["delta"]
-        row["increase_pct"] = ratio(delta, increment) if delta is not None and delta > 0 else None
-        row["decrease_pct"] = ratio(-delta, decrement) if delta is not None and delta < 0 else None
-        for key in ("before", "after", "delta"):
-            row[key] = numeric(row[key])
+        return {**row, **{key: numeric(row[key]) for key in ("before", "after", "delta")},
+                "increase_pct": ratio(delta, increment) if delta is not None and delta > 0 else None,
+                "decrease_pct": ratio(-delta, decrement) if delta is not None and delta < 0 else None}
+
+    anomaly_rows = []
+    extras = {}
+    if spec.anomaly is not None:
+        pct, delta_min = spec.anomaly
+        evaluated = 0
+        for row in rows:
+            if row["state"] != "ok":
+                state, label = "not_evaluated", row["state_label"] + "，未判定"
+            else:
+                evaluated += 1
+                delta = row["delta"]
+                if abs(delta) >= delta_min and abs(delta) * 100 >= row["before"] * pct:
+                    state, label = ("rise", "异常增加候选") if delta > 0 else ("fall", "异常减少候选")
+                    anomaly_rows.append(row)
+                else:
+                    state, label = "below_threshold", "未达两项阈值"
+            row.update(anomaly_state=state, anomaly_label=label)
+        extras = dict(anomaly_count=len(anomaly_rows), anomaly_evaluated=evaluated,
+                      anomaly_not_evaluated=len(rows) - evaluated, anomaly_rows_omitted=max(0, len(anomaly_rows) - limit) if limit is not None else 0,
+                      anomaly_min_pct=numeric(pct), anomaly_min_delta=numeric(delta_min))
+    visible = [output(row) for row in rows[:limit]]
     summary = dict(group_count=len(rows), comparable_group_count=count, incomparable_group_count=missing,
                    **dict(zip(COMPARED, values, strict=True)),
-                   **dict(zip(TOTALS, values if not missing else [None] * len(TOTALS), strict=True)))
-    return dict(rows=visible, summaryRows=[summary], status="partial" if missing else "ok" if rows else "empty",
+                   **dict(zip(TOTALS, values if not missing else [None] * len(TOTALS), strict=True)), **extras)
+    detail = {"anomalyRows": [output(row) for row in anomaly_rows[:limit]]} if spec.anomaly else {}
+    return dict(rows=visible, summaryRows=[summary], **detail, status="partial" if missing else "ok" if rows else "empty",
                 reason="有组缺期、未开办或缺分组键，只汇总可比较组" if missing else None,
                 complete=not missing, rows_omitted=len(rows) - len(visible), **summary)
