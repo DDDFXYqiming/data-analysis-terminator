@@ -112,6 +112,8 @@ def _prepare(pair: Pair, profile: dict, report: dict, all_blocks: list) -> tuple
     ledger_metric, ledger, _ = candidates[0]
     if "group_by" in ledger:
         raise ValueError("绑定的台账按列拆成多张逻辑表，未按单张表自动核对；可另绑定同口径总表")
+    if "compose" in ledger:
+        raise ValueError("多来源合并工作表不是单一正文来源，需要人工核对")
     pair.sheet_page_rows = page_row_limit(ledger)
     metric = block.get("metric")
     rowset = block.get("rows")

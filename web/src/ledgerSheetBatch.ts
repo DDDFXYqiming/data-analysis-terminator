@@ -10,7 +10,7 @@ export type BatchChange = {
   column?: { key: string; label: string; move: Move };
 };
 
-export type LinkedSheets = { checked: Set<string>; routed: Set<string> };
+export type LinkedSheets = { checked: Set<string>; routed: Set<string>; composed?: Set<string> };
 export type SheetTarget = { id: string; ledger: string; name: string; position: number; sheet: LedgerSheet };
 
 const nameKey = (name: string) => name.toLowerCase();
@@ -27,7 +27,7 @@ export function sheetName(ledger: Ledger, sheet: LedgerSheet): string {
   return limitName(text(sheet.sheetName) || text(sheet.options.title) || ledger.key.trim());
 }
 
-export function linkedSheets(render: unknown, bodyDrafts?: Record<string, unknown>): LinkedSheets {
+export function linkedSheets(render: unknown, bodyDrafts?: Record<string, unknown>, ledgerDrafts?: Ledger[]): LinkedSheets {
   const result: LinkedSheets = { checked: new Set(), routed: new Set() };
   function visit(blocks: unknown) {
     if (!Array.isArray(blocks)) return;
@@ -50,6 +50,11 @@ export function linkedSheets(render: unknown, bodyDrafts?: Record<string, unknow
     visit(record(section)?.blocks);
   }
   for (const blocks of Object.values(bodyDrafts ?? {})) visit(blocks);
+  result.composed = new Set();
+  for (const { sheet } of targetSheets(ledgerDrafts ?? [])) {
+    const names = record(sheet.options.compose)?.sources;
+    if (Array.isArray(names)) for (const name of names) if (typeof name === "string") result.composed.add(nameKey(name));
+  }
   return result;
 }
 
@@ -69,6 +74,7 @@ export function commonColumnKeys(targets: SheetTarget[]): string[] {
 function protectedName(name: string, links: LinkedSheets) {
   if (links.checked.has(nameKey(name))) return "正文的成品核对绑定";
   if (links.routed.has(nameKey(name))) return "正文的仅台账追加";
+  if (links.composed?.has(nameKey(name))) return "另一张合并工作表的来源";
   return "";
 }
 

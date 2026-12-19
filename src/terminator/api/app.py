@@ -2110,6 +2110,10 @@ def create_app() -> FastAPI:
             render["ledgers"] = _merge_legacy_ledgers(raw, render.get("ledgers"))
 
         try:
+            from terminator.render.ledger_compose import validate_compositions
+            from terminator.render.xlsx_ledger import configured_route_names
+
+            validate_compositions(render["ledgers"], configured_route_names(render))
             written = profiles_io.write_profile(target, {"render": render})
         except Exception as exc:
             raise HTTPException(400, f"写入失败: {exc}") from exc
@@ -2428,8 +2432,9 @@ def create_app() -> FastAPI:
             cfg = read_profile(str(target))
         except ProfileError as exc:
             raise HTTPException(400, str(exc)) from exc
+        from terminator.render.ledger_compose import composed_rows, plan_composition, workbook_sources
         from terminator.render.ledger_directory import SheetAudit
-        from terminator.render.xlsx_ledger import preview_sheet
+        from terminator.render.xlsx_ledger import compose_source_projection, configured_route_names, preview_sheet
 
         metric_defs = {
             str(m.get("id")): m
@@ -2447,27 +2452,13 @@ def create_app() -> FastAPI:
         fallback_note: dict[str, str] = {}
         data_cache: dict[str, Any] = {}
 
-        for ledger_key, spec in config.items():
-            if not isinstance(spec, dict):
-                sheets_out.append({"ledger": ledger_key, "error": "台账配置必须是对象"})
-                continue
-            metric_id = str(spec.get("metric") or "").strip()
-            if not metric_id:
-                sheets_out.append({"ledger": ledger_key, "error": "缺少 metric"})
-                continue
+        available = workbook_sources(config)
+        routed = configured_route_names(cfg.get("render"))
 
+        def get_metric(metric_id):
             metric_def = metric_defs.get(metric_id)
-            if not metric_def:
-                sheets_out.append(
-                    {"ledger": ledger_key, "error": f"profile 里找不到指标 {metric_id}"}
-                )
-                continue
-            if not metric_def.get("module"):
-                sheets_out.append(
-                    {"ledger": ledger_key, "error": f"指标 {metric_id} 没有 module 定义"}
-                )
-                continue
-
+            if not metric_def or not metric_def.get("module"):
+                return {"_error": f"找不到指标 {metric_id} 或指标没有 module 定义"}
             if metric_id not in data_cache:
                 try:
                     module_name = str(metric_def.get("module") or "")
@@ -2487,50 +2478,47 @@ def create_app() -> FastAPI:
                         fallback = mock_data.metric_preview(str(metric_def.get("module") or ""), metric_def)
                         data_cache[metric_id] = fallback
                         fallback_note[metric_id] = f"数据源不可达，以下为示例数据：{exc}"
-            data = data_cache[metric_id]
-            if isinstance(data, dict) and "_error" in data:
-                sheets_out.append(
-                    {"ledger": ledger_key, "metric": metric_id, "error": data["_error"]}
-                )
-                continue
+            return data_cache[metric_id]
 
+        for ledger_key, spec in config.items():
+            if not isinstance(spec, dict):
+                sheets_out.append({"ledger": ledger_key, "error": "台账配置必须是对象"})
+                continue
+            metric_id = str(spec.get("metric") or "").strip()
+            data = None
             for i, sheet_spec in enumerate(spec.get("sheets") or []):
                 if not isinstance(sheet_spec, dict):
                     continue
-                audit = SheetAudit(str(sheet_spec.get("sheet_name") or ledger_key), metric_id)
+                is_composed = "compose" in sheet_spec
+                metric = "多表合并" if is_composed else metric_id
+                requested = str(sheet_spec.get("sheet_name") or sheet_spec.get("title") or ledger_key)
+                audit = SheetAudit(requested, metric)
+                mock_metrics = set()
                 try:
-                    header, rows = preview_sheet(data, sheet_spec, audit)
+                    if is_composed:
+                        plan = plan_composition(sheet_spec, available, routed)
+                        header, rows = composed_rows(sheet_spec, plan, get_metric, compose_source_projection, audit)
+                        mock_metrics = {source.metric for source in plan.sources if source.metric in fallback_note}
+                    else:
+                        if data is None:
+                            data = get_metric(metric_id)
+                        if isinstance(data, dict) and "_error" in data:
+                            raise ValueError(data["_error"])
+                        header, rows = preview_sheet(data, sheet_spec, audit)
+                        if metric_id in fallback_note:
+                            mock_metrics.add(metric_id)
                 except Exception as exc:
-                    sheets_out.append(
-                        {
-                            "ledger": ledger_key,
-                            "metric": metric_id,
-                            "sheetIndex": i,
-                            "sheetName": audit.requested,
-                            "error": f"取数失败: {exc}",
-                        }
-                    )
+                    sheets_out.append({"ledger": ledger_key, "metric": metric, "sheetIndex": i,
+                                       "sheetName": requested, "error": f"取数失败: {exc}"})
                     continue
-                sheets_out.append(
-                    {
-                        "ledger": ledger_key,
-                        "metric": metric_id,
-                        "sheetIndex": i,
-                        "sheetName": str(
-                            sheet_spec.get("sheet_name") or sheet_spec.get("title") or ledger_key
-                        ),
-                        "header": header,
-                        "rows": rows[:limit],
-                        "totalRows": len(rows),
-                        "scopeNote": "；".join(filter(None, (audit.limit_note, *audit.notes))),
-                        "truncated": len(rows) > limit,
-                        **(
-                            {"mock": True, "mockReason": fallback_note[metric_id]}
-                            if metric_id in fallback_note
-                            else {}
-                        ),
-                    }
-                )
+                sheets_out.append({
+                    "ledger": ledger_key, "metric": metric, "sheetIndex": i, "sheetName": requested,
+                    "header": header, "rows": rows[:limit], "totalRows": len(rows),
+                    "scopeNote": "；".join(filter(None, (audit.limit_note, *audit.notes))),
+                    "truncated": len(rows) > limit,
+                    **({"mock": True, "mockReason": "；".join(fallback_note[mid] for mid in sorted(mock_metrics))}
+                       if mock_metrics else {}),
+                })
 
         return {"profile": name, "limit": limit, "sheets": sheets_out}
 
