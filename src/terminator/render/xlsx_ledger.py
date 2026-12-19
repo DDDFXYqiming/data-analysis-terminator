@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from terminator.logger import get_logger
+from terminator.render.ledger_directory import DirectoryContext, SheetAudit, mark_columns, track_missing, write_directory
 from terminator.render.markdown import _report_data_to_dict
 from terminator.render.number_display import alert_color, display_link, excel_format, select_rule
 from terminator.render.renderers_core import _find_metric_result
@@ -40,21 +41,36 @@ def _resolve(rows: list[dict[str, Any]], columns: list[dict[str, Any]]) -> list[
     return table
 
 
-def _sheet_from_block(data: dict[str, Any], block: dict[str, Any]) -> tuple[list[str], list[list[Any]]]:
+def _sheet_from_block(data: dict[str, Any], block: dict[str, Any], audit: SheetAudit | None = None
+                      ) -> tuple[list[str], list[list[Any]]]:
     rows_key = str(block.get("rows", "items"))
     if "row_filter" in block and block.get("nested"):
         raise ValueError("row_filter 仅支持普通工作表，不能与 nested 合用")
-    if "row_filter" in block and block.get("rows") is not None:
-        rows = table_cell(data, rows_key) or []
+    selected = table_cell(data, rows_key)
+    fallback = ""
+    if "." in rows_key or "row_filter" in block and block.get("rows") is not None:
+        rows = selected or []
+    elif selected:
+        rows = selected
     else:
-        selected = table_cell(data, rows_key)
-        rows = (selected or []) if "." in rows_key else selected or data.get("items") or data.get("rows") or []
+        fallback = next((key for key in ("items", "rows") if data.get(key)), "")
+        rows = data[fallback] if fallback else []
+    if audit is not None:
+        audit.source = fallback or rows_key
+        if fallback and fallback != rows_key:
+            audit.note(f"配置行集 {rows_key} {('不存在' if selected is None else '为空')}，沿用既有回退到 {fallback}")
+        elif selected is None:
+            audit.note(f"找不到配置行集 {rows_key}")
     if isinstance(rows, dict):
         rows = [{"key": key, "count": value} for key, value in rows.items()]
     if "row_filter" in block:
         rows = filter_rows(rows if isinstance(rows, list) else [], block["row_filter"])
     limit = int(block.get("limit", 500))
-    rows = list(rows)[:limit]
+    rows = list(rows)
+    if audit is not None:
+        audit.limit_note = f"最多 {limit} 行" if limit >= 0 else "沿用已有行数限制"
+        audit.available = sum(isinstance(row, dict) for row in rows)
+    rows = rows[:limit]
     columns = block.get("columns") or []
     if not columns:
         keys: list[str] = []
@@ -65,12 +81,15 @@ def _sheet_from_block(data: dict[str, Any], block: dict[str, Any]) -> tuple[list
                         keys.append(key)
         columns = [{"key": key, "label": key} for key in keys]
     header = [str(column.get("label", column.get("key", ""))) for column in columns]
+    if audit is not None:
+        mark_columns(rows, columns, audit, allow_lists="row_filter" in block)
     if "row_filter" in block:
         return header, [[_cell(table_cell(row, str(col.get("key", "")))) for col in columns] for row in rows]
     return header, _resolve([row for row in rows if isinstance(row, dict)], columns)
 
 
-def _nested_sheet(data: dict[str, Any], block: dict[str, Any]) -> tuple[list[str], list[list[Any]]]:
+def _nested_sheet(data: dict[str, Any], block: dict[str, Any], audit: SheetAudit | None = None
+                  ) -> tuple[list[str], list[list[Any]]]:
     if "row_filter" in block:
         raise ValueError("row_filter 仅支持普通工作表，不能与 nested 合用")
     nested_key = str(block.get("nested"))
@@ -78,7 +97,15 @@ def _nested_sheet(data: dict[str, Any], block: dict[str, Any]) -> tuple[list[str
     limit = int(block.get("outer_limit", 200))
     columns = block.get("columns") or []
     rows: list[dict[str, Any]] = []
-    for outer in list(data.get(outer_key) or [])[:limit]:
+    source = list(data.get(outer_key) or [])
+    if audit is not None:
+        audit.source = f"{outer_key} → {nested_key}"
+        audit.limit_note = f"最多 {limit} 个外层分组"
+        if len(source) > limit >= 0:
+            audit.note(f"原有 {len(source)} 个外层分组，已按原规则截取")
+        if outer_key not in data:
+            audit.note(f"找不到配置行集 {outer_key}")
+    for outer in source[:limit]:
         outer_count = outer.get("count")
         for sub in outer.get(nested_key) or []:
             rows.append({
@@ -89,10 +116,12 @@ def _nested_sheet(data: dict[str, Any], block: dict[str, Any]) -> tuple[list[str
                 "share_pct": round(sub.get("count", 0) / outer_count * 100, 2) if outer_count else 0,
             })
     header = [str(column.get("label", column.get("key", ""))) for column in columns]
+    if audit is not None:
+        mark_columns(rows, columns, audit)
     return header, _resolve(rows, columns)
 
 
-def _section_sheets(profile_config: dict | None) -> list[dict[str, Any]]:
+def _section_sheets(profile_config: dict | None, *, include_section: bool = False) -> list[dict[str, Any]]:
     sections = ((profile_config or {}).get("content_templates") or {}).get("sections") or {}
     chapters = ((profile_config or {}).get("report") or {}).get("chapters") or []
     names = [str(item.get("id")) for chapter in chapters for item in (chapter.get("sections") or [])]
@@ -105,7 +134,10 @@ def _section_sheets(profile_config: dict | None) -> list[dict[str, Any]]:
                 continue
             for block in (row.get("blocks") or []) if row.get("type") == "row" else [row]:
                 if isinstance(block, dict) and block.get("ledger_only") and block.get("ledger_sheet") and block.get("metric"):
-                    blocks.append({"count_label": (profile_config.get("content_templates") or {}).get("count_label", "数量"), **block})
+                    block = {"count_label": (profile_config.get("content_templates") or {}).get("count_label", "数量"), **block}
+                    if include_section:
+                        block["_ledger_section"] = name
+                    blocks.append(block)
     return blocks
 
 
@@ -142,7 +174,7 @@ def _flatten(data: dict[str, Any], block: dict[str, Any]) -> tuple[list[str], li
 
 
 def _write_rows(sheet, header: list[str], rows: list[list[Any]], display, metric: str,
-                columns: list[dict] | None = None) -> None:
+                columns: list[dict] | None = None) -> int:
     from openpyxl.comments import Comment
 
     sheet.append(header)
@@ -152,7 +184,7 @@ def _write_rows(sheet, header: list[str], rows: list[list[Any]], display, metric
     if not any(rules):
         for row in rows:
             sheet.append(row)
-        return
+        return header_index
     for i, rule in enumerate(rules, 1):
         if not rule:
             continue
@@ -186,10 +218,11 @@ def _write_rows(sheet, header: list[str], rows: list[list[Any]], display, metric
                 font = copy(cell.font)
                 font.color = "FFC00000"
                 cell.font = font
+    return header_index
 
 
 def _write_sheet(workbook, title: str, header: list[str], rows: list[list[Any]], display=None, metric: str = "",
-                 columns: list[dict] | None = None) -> None:
+                 columns: list[dict] | None = None):
     sheet = workbook.create_sheet(title=title)
     _write_rows(sheet, header, rows, display, metric, columns)
     for index, column in enumerate(header, 1):
@@ -199,13 +232,15 @@ def _write_sheet(workbook, title: str, header: list[str], rows: list[list[Any]],
         width = max(_display_width(column) * 1.2, peak + 3, 10)
         sheet.column_dimensions[sheet.cell(row=1, column=index).column_letter].width = min(width, 58)
     sheet.freeze_panes = "A2"
+    return sheet
 
 
 def preview_sheet(data: dict[str, Any], block: dict[str, Any]) -> tuple[list[str], list[list[Any]]]:
     return _sheet_from_block(data, block)
 
 
-def render_ledger(report_data, profile_config: dict | None, out_path: Path) -> Path | None:
+def render_ledger(report_data, profile_config: dict | None, out_path: Path,
+                  *, full_profile: dict | None = None) -> Path | None:
     config = (profile_config or {}).get("ledgers") or {}
     display = (profile_config or {}).get("number_display")
     data_dict = _report_data_to_dict(report_data)
@@ -213,6 +248,23 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path) -> P
 
     workbook = Workbook()
     workbook.remove(workbook.active)
+    has_directory = (profile_config or {}).get("ledger_directory") is True
+    entries: list[SheetAudit] = []
+
+    def audit_for(requested, metric, block):
+        if not has_directory:
+            return None
+        item = SheetAudit(str(requested), str(metric), block.get("_ledger_section"),
+                          str(block.get("rows") or ""), "row_filter" in block)
+        entries.append(item)
+        return item
+
+    def recorded(audit, sheet, rows, header_row=1):
+        if audit is not None:
+            audit.worksheet, audit.written, audit.header_row = sheet.title, len(rows), header_row
+            if not rows and not audit.notes:
+                audit.note("所选口径没有数据行")
+
     written = 0
     for name, spec in config.items():
         metric_id = spec["metric"]
@@ -220,28 +272,45 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path) -> P
         if not data:
             raise ValueError(f"Ledger {name} is missing metric result {metric_id}")
         for block in spec.get("sheets", []):
+            requested = str(block.get("sheet_name") or block.get("title") or name)
+            audit = audit_for(requested, metric_id, block)
+            if audit is not None:
+                track_missing(data, audit)
             if block.get("nested"):
-                header, rows = _nested_sheet(data, block)
+                header, rows = _nested_sheet(data, block, audit)
             else:
-                header, rows = _sheet_from_block(data, block)
+                header, rows = _sheet_from_block(data, block, audit)
             if not header:
+                if audit is not None:
+                    audit.note("没有可写出的表头")
                 continue
-            title = str(block.get("sheet_name") or block.get("title") or name)[:31]
-            _write_sheet(workbook, title, header, rows, display, metric_id,
-                         None if block.get("nested") else block.get("columns"))
+            sheet = _write_sheet(workbook, requested[:31], header, rows, display, metric_id,
+                                 None if block.get("nested") else block.get("columns"))
+            recorded(audit, sheet, rows)
             written += 1
-    for block in _section_sheets(profile_config):
+    for block in _section_sheets(profile_config, include_section=has_directory):
         metric_id = str(block["metric"])
+        requested = str(block.get("ledger_sheet"))
+        audit = audit_for(requested, metric_id, block)
         data = _find_metric_result(data_dict, metric_id)
         columns = None
         routed = block.get("type") == "table" and block.get("ledger_append")
         if not data:
             if routed:
                 raise ValueError(f"台账表格缺少指标结果：{block['metric']}")
+            if audit is not None:
+                audit.note("缺少指标结果")
             continue
+        if audit is not None:
+            track_missing(data, audit)
         if routed:
             from terminator.render.table_section import display_table
-            _, columns, visible, _, _ = display_table(data, block)
+            source, columns, visible, _, _ = display_table(data, block)
+            if audit is not None:
+                audit.source = str(source)
+                audit.limit_note = "沿用正文表格展示范围"
+                if table_cell(data, str(source)) is None:
+                    audit.note("配置行集缺失；正文兼容逻辑可能使用其他结果")
             if block.get("province_column"):
                 from terminator.render.table_provinces import append_column, with_lookup
 
@@ -249,24 +318,37 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path) -> P
                 columns, visible = append_column(columns, visible, block, data)
             header = [str(c.get("label") or c["key"]) for c in columns]
             rows = [[_cell(table_cell(row, c["key"])) for c in columns] for row in visible]
+            if audit is not None:
+                mark_columns(visible, columns, audit, allow_lists=True)
         elif block.get("nested"):
-            header, rows = _nested_sheet(data, block)
+            header, rows = _nested_sheet(data, block, audit)
         elif block.get("type") in ("pairs", "pairs_long", "matrix", "ranked"):
             header, rows = _flatten(data, block)
+            if audit is not None:
+                audit.source = "buckets" if block.get("type") in ("pairs", "pairs_long") else str(block.get("rows") or "items")
+                audit.limit_note = "按现有报表结构展开"
         else:
-            header, rows = _sheet_from_block(data, block)
+            header, rows = _sheet_from_block(data, block, audit)
         if not header:
+            if audit is not None:
+                audit.note("没有可写出的表头")
             continue
-        title = str(block.get("ledger_sheet"))[:31]
+        title = requested[:31]
         if title in workbook.sheetnames:
             if routed:
                 sheet = workbook[title]
                 sheet.append([])
-                _write_rows(sheet, header, rows, display, metric_id, columns)
+                header_row = _write_rows(sheet, header, rows, display, metric_id, columns)
+                recorded(audit, sheet, rows, header_row)
+            elif audit is not None:
+                audit.note("工作表重名；沿用旧规则跳过这个数据段")
             continue
-        _write_sheet(workbook, title, header, rows, display, metric_id, columns)
+        sheet = _write_sheet(workbook, title, header, rows, display, metric_id, columns)
+        recorded(audit, sheet, rows)
         written += 1
-    if not written:
+    if entries:
+        write_directory(workbook, entries, DirectoryContext.build(full_profile, data_dict, profile_config or {}))
+    if not written and not entries:
         return None
     out_path.parent.mkdir(parents=True, exist_ok=True)
     workbook.save(out_path)
@@ -282,7 +364,7 @@ def render_all_ledger(report_data, out_dir: Path, profile_path: str | None = Non
     if not ledgers and not _section_sheets(config):
         return {}
     filename = str(config.get("ledger_filename") or "分析台账.xlsx")
-    path = render_ledger(report_data, config, out_dir / filename)
+    path = render_ledger(report_data, config, out_dir / filename, full_profile=profile)
     if not path:
         return {}
     logger.info("Written: %s" % path)

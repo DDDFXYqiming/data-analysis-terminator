@@ -50,7 +50,7 @@ type Report = {
   chapters?: { id: string; title: string }[];
   outputs?: Partial<Record<Format, Output[]>>;
 };
-type Render = { markdown?: { layout?: string }; theme?: { publication?: string; primary_color?: string; font_family?: string }; docx?: Docx; number_display?: DisplayPolicy };
+type Render = { markdown?: { layout?: string }; theme?: { publication?: string; primary_color?: string; font_family?: string }; docx?: Docx; number_display?: DisplayPolicy; ledger_directory?: boolean };
 type Draft = { report: Report; render: Render };
 
 function withFormat(draft: Draft, kind: Format): Draft {
@@ -564,6 +564,13 @@ export default function OutputSettings({
                   setDraft({ ...draft, render });
                 }}/>
             </details>
+            <section className="output-group" aria-label="Excel 台账导出">
+              <Checkbox disabled={saving} checked={draft.render.ledger_directory === true}
+                onChange={e => setDraft({...draft, render: {...draft.render, ledger_directory: e.target.checked}})}>
+                Excel 台账加目录
+              </Checkbox>
+              <p>导出的目录可跳到工作表，列出写入行数、范围、关联章节和缺项；不会改变业务工作表。</p>
+            </section>
             <TemplateChoices draft={draft} update={setDraft} toggle={toggleFormat} saving={saving}/>
             <WordStyleImport disabled={saving} onApply={reference => setDraft(current => current && ({
               ...current, render: { ...current.render, docx: applyWordStyle(current.render.docx ?? {}, reference) },
