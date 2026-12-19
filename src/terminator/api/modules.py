@@ -134,6 +134,8 @@ _OUTPUT_FIELDS: dict[str, list[str]] = {
     "directional_contribution": [
         "rows", "status", "reason", "complete", "before_total", "after_total", "delta_total",
         "increase", "decrease", "group_count", "rows_omitted", "remainder_increase", "remainder_decrease", "remainder_net",
+        "compared_before_total", "compared_after_total", "compared_delta_total", "compared_increase", "compared_decrease",
+        "comparable_group_count", "incomparable_group_count", "summaryRows",
     ],
     "cumulative_contribution": [
         "rows", "status", "reason", "complete", "total_weight", "covered_weight", "covered_pct", "first_at",

@@ -30,6 +30,7 @@ chapters:
     metrics:
     - activity_comparison
     - region_delta
+    - receipt_window_bridge
   - id: time_quality
     title: 时间倒挂定位
     renderer: table_section

@@ -390,3 +390,33 @@ metrics:
   formula_bindings:
   - themed=values.repair_hits
   - denominator=values.matched
+- id: jan_receipt_window
+  module: aggregate
+  dimensions:
+  - {key: region, field: region}
+  - {key: state, field: delivery_state}
+  measures:
+  - {key: volume, op: sum, field: declared_volume}
+  filters:
+  - {field: row_kind, op: eq, value: receipt}
+  - {field: period, op: eq, value: '2026-01'}
+- id: feb_receipt_window
+  module: aggregate
+  dimensions:
+  - {key: region, field: region}
+  - {key: state, field: delivery_state}
+  measures:
+  - {key: volume, op: sum, field: declared_volume}
+  filters:
+  - {field: row_kind, op: eq, value: receipt}
+  - {field: period, op: eq, value: '2026-02'}
+- id: receipt_window_bridge
+  module: directional_contribution
+  inputs: {before: jan_receipt_window, after: feb_receipt_window}
+  window_keys: [region]
+  window_count_key: volume
+  window_period_field: period
+  window_status_key: state
+  window_reported_value: 已报
+  window_unopened_value: 未开办
+  window_small_base: 5
