@@ -189,7 +189,7 @@ def projected_batches(snap: Snapshot, fields: list[str], query: Query | None, *,
 def record_pages(query: Query, snap: Snapshot, fields: list[str]):
     selected = list(dict.fromkeys(name for name in fields if name in query.types))
     for rows in projected_batches(snap, selected, query):
-        hits = [{"_source": dict(zip(selected, row[:-1], strict=True))} for row in rows]
+        hits = [{"_source": dict(zip(selected, row[:-1], strict=True)), "_source_row": row[-1] + 1} for row in rows]
         yield {"hits": {"hits": hits}}
 
 

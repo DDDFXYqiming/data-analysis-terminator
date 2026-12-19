@@ -1,0 +1,17 @@
+metrics:
+- id: similar_audit
+  module: duplicate_groups
+  content_field: content
+  province_field: region
+  grid_field: grid
+  theme_field: theme
+  object_field: theme
+  record_field: record_id
+  time_field: day
+  duplicate_key: province_grid_raw
+  duplicate_window: per_month
+  duplicate_month_field: period
+  duplicate_similar_evidence: true
+  similarity_threshold: 0.85
+  min_chars: 8
+  scope: default

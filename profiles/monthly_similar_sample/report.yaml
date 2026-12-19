@@ -1,0 +1,17 @@
+title: 相似候选与精确重复（全量合成样例）
+heading_titles: plain-v1
+chapters:
+- id: review
+  title: 精确重复与候选比较
+  sections:
+  - id: candidate_review
+    title: 相似候选脱敏核对
+    renderer: table_section
+    metrics: [similar_audit]
+outputs:
+  markdown:
+  - {key: markdown, filename: similar_review.md}
+  html:
+  - {key: html, filename: similar_review.html}
+  docx:
+  - {key: docx, filename: similar_review.docx}

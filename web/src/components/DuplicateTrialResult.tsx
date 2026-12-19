@@ -6,6 +6,30 @@ const excludeLabels: Record<string, string> = {
   blank_province: "省份为空", blank_grid: "网格为空", unknown_month: "月份无法识别",
 };
 
+type SimilarReview = { source_version: number; status: "ok" | "empty" | "partial"; threshold: number;
+  observed: number; compared: number; exact_copies: number; missing_key: number; short_content: number;
+  long_content: number; comparison_omitted: number; candidate_groups: number; candidate_pairs: number; display_omitted: number; note: string };
+type SimilarPair = {province: string; grid: string; theme: string; month?: string; anchor_row: number;
+  candidate_row: number; similarity: number};
+
+function SimilarReview({ totals, pairs }: {totals: SimilarReview; pairs: SimilarPair[]}) {
+  return <section aria-label="脱敏相似候选">
+    <h4>相似候选脱敏核对（不计入精确余量）</h4>
+    <p>{totals.note}</p>
+    <p>主表 v{totals.source_version} · 相似阈值 {totals.threshold} · 授权范围内 {totals.observed} 行</p>
+    <p>{totals.status === "partial" ? "不完整 · " : ""}已观察 {totals.candidate_groups} 组、{totals.candidate_pairs} 对；
+      参与比较 {totals.compared} 个不同文本，同文副本 {totals.exact_copies} 行未重复参加</p>
+    {totals.status === "empty" && <p>当前授权范围没有记录</p>}
+    <p>缺分组键 {totals.missing_key} · 空或短正文 {totals.short_content} · 超长 {totals.long_content} ·
+      超比较上限 {totals.comparison_omitted} · 未显示证据 {totals.display_omitted}</p>
+    {!!pairs.length && <details open><summary>版本内脱敏证据（{pairs.length} 对）</summary><ul>
+      {pairs.map(row => <li key={row.candidate_row}>{row.province} / {row.grid} / {row.theme}
+        {row.month ? " / " + row.month : ""}：第 {row.anchor_row} ↔ {row.candidate_row} 行，
+        相似度 {row.similarity.toFixed(3)}</li>)}
+    </ul></details>}
+  </section>;
+}
+
 export function DuplicateTrialResult({ data }: {data: Record<string, unknown>}) {
   const rules = data.exact_rules as Rule;
   const totals = data.exact_totals as Numbers;
@@ -36,6 +60,8 @@ export function DuplicateTrialResult({ data }: {data: Record<string, unknown>}) 
         {row.time_count === undefined ? "" : `，${row.time_count} 个创建时刻`}，余 {row.reducible}
       </li>)}
     </ul></details>}
-    <p>相似候选 {Number(data.similar_group_count)} 组，仅供复核，不能和精确余量相加。</p>
+    {data.similar_review ?
+      <SimilarReview totals={data.similar_review as SimilarReview} pairs={data.similar_evidence_rows as SimilarPair[]}/> :
+      <p>相似候选 {Number(data.similar_group_count)} 组，仅供复核，不能和精确余量相加。</p>}
   </section>;
 }

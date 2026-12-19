@@ -1,0 +1,16 @@
+engine: duckdb
+adapter: field_pool
+dataset_id: ds_734e0000000000000000000000000734
+date_field: day
+month_field: period
+required_fields: [record_id, period, day, region, grid, theme, content]
+field_types:
+  record_id: keyword
+  period: keyword
+  day: date
+  region: keyword
+  grid: keyword
+  theme: keyword
+  content: text
+identity_fields: [record_id]
+no_empty_fields: [record_id, period, day]
