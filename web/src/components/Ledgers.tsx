@@ -21,6 +21,8 @@ import { COLUMN_KEY_LABELS, columnLabelFor } from "../ledgerLabels";
 import LedgerFields, { createFieldLoader } from "./LedgerFields";
 import { LedgerTransfers } from "./LedgerTransfers";
 import { LedgerSheetBatch } from "./LedgerSheetBatch";
+import LedgerRowFilter from "./LedgerRowFilter";
+import { ledgerFilterSummary, withLedgerRowFilter, type LedgerRowFilter as RowFilter } from "../ledgerRowFilter";
 import { linkedSheets, linkedWorksheetShapeChanged, validateLinkedSheetNames } from "../ledgerSheetBatch";
 import { ArrowDownOutlined, ArrowUpOutlined } from "@ant-design/icons";
 
@@ -215,6 +217,8 @@ function SheetSummary({ sheet, index }: { sheet: LedgerSheet; index: number }) {
     <div className="ledger-sheet-summary">
       <strong>{sheet.sheetName || `工作表 ${index + 1}`}</strong>
       <span>{sheet.columns.filter(c => c.key).map(c => c.label || columnLabelFor(c.key)).join("、") || "暂无列"}</span>
+      {"row_filter" in sheet.options && <span>行筛选：{ledgerFilterSummary(sheet.options,
+        key => sheet.columns.find(col => col.key === key)?.label || columnLabelFor(key))}</span>}
     </div>
   );
 }
@@ -365,6 +369,14 @@ export default function Ledgers({
           : l
       )
     );
+    setDirty(true);
+  };
+
+  const changeSheetFilter = (li: number, si: number, base: LedgerSheet, filter?: RowFilter) => {
+    if (saving || liveDrafts.current[li]?.sheets[si] !== base) return;
+    setDrafts(prev => prev.map((ledger, i) => i !== li ? ledger : { ...ledger,
+      sheets: ledger.sheets.map(s => s !== base ? s : { ...s, options: withLedgerRowFilter(s.options, filter) }),
+    }));
     setDirty(true);
   };
 
@@ -1012,7 +1024,6 @@ export default function Ledgers({
                           if (order?.key) setOrder({ key: order.key, direction });
                         }} />
                     </label>
-                    {Boolean(s.options.row_filter) && <span className="ledger-cols-hint">保留原工作表筛选</span>}
                   </div>}
                   {!s.options.nested && <div className="ledger-cols-head">
                     <label>
@@ -1048,6 +1059,10 @@ export default function Ledgers({
                     </label>
                     <span className="ledger-cols-hint">超过后依序写进续表，不减少导出的总行数。</span>
                   </div>
+
+                  {(!s.options.nested || "row_filter" in s.options) && <LedgerRowFilter
+                    sheet={s} metric={l.metric} load={loadFields} disabled={saving}
+                    apply={(base, rule) => changeSheetFilter(li, si, base, rule)} />}
 
                   {l.metric && (
                     <LedgerFields
