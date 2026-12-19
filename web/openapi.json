@@ -7670,6 +7670,44 @@
           }
         }
       }
+    },
+    "/api/word-style/preview": {
+      "post": {
+        "summary": "Preview Word Style",
+        "operationId": "preview_word_style_api_word_style_preview_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_preview_word_style_api_word_style_preview_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WordStylePreview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -18208,6 +18246,268 @@
           "reason"
         ],
         "title": "FindingCheck"
+      },
+      "WordStylePreview": {
+        "properties": {
+          "page": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PagePatch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "body": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FontPatch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "headings": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/FontPatch"
+            },
+            "type": "object",
+            "title": "Headings"
+          },
+          "table": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TablePatch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "footer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FooterPatch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "headings",
+          "warnings"
+        ],
+        "title": "WordStylePreview"
+      },
+      "Body_preview_word_style_api_word_style_preview_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_preview_word_style_api_word_style_preview_post"
+      },
+      "FontPatch": {
+        "properties": {
+          "asiatype": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asiatype"
+          },
+          "latin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latin"
+          },
+          "size": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size"
+          },
+          "bold": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bold"
+          },
+          "align": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "left",
+                  "center",
+                  "right",
+                  "justify"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Align"
+          },
+          "space_before_pt": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Space Before Pt"
+          },
+          "space_after_pt": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Space After Pt"
+          },
+          "first_line_chars": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Line Chars"
+          },
+          "line_spacing": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line Spacing"
+          },
+          "line_spacing_pt": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line Spacing Pt"
+          }
+        },
+        "type": "object",
+        "title": "FontPatch"
+      },
+      "PagePatch": {
+        "properties": {
+          "size": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "A4",
+                  "A3"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size"
+          },
+          "margin_cm": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Margin Cm"
+          }
+        },
+        "type": "object",
+        "title": "PagePatch"
+      },
+      "TablePatch": {
+        "properties": {
+          "repeat_header_row": {
+            "type": "boolean",
+            "title": "Repeat Header Row"
+          }
+        },
+        "type": "object",
+        "required": [
+          "repeat_header_row"
+        ],
+        "title": "TablePatch"
+      },
+      "FooterPatch": {
+        "properties": {
+          "page_number": {
+            "type": "boolean",
+            "title": "Page Number"
+          }
+        },
+        "type": "object",
+        "required": [
+          "page_number"
+        ],
+        "title": "FooterPatch"
       }
     }
   }

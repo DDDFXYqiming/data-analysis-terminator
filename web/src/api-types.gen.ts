@@ -4,6 +4,23 @@
  */
 
 export interface paths {
+    "/api/word-style/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Word Style */
+        post: operations["preview_word_style_api_word_style_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/profile-import/commit": {
         parameters: {
             query?: never;
@@ -2354,6 +2371,61 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        WordStylePreview: {
+            page?: components["schemas"]["PagePatch"] | null;
+            body?: components["schemas"]["FontPatch"] | null;
+            /** Headings */
+            headings: {
+                [key: string]: components["schemas"]["FontPatch"];
+            };
+            table?: components["schemas"]["TablePatch"] | null;
+            footer?: components["schemas"]["FooterPatch"] | null;
+            /** Warnings */
+            warnings: string[];
+        };
+        Body_preview_word_style_api_word_style_preview_post: {
+            /**
+             * File
+             * Format: binary
+             */
+            file: string;
+        };
+        FontPatch: {
+            /** Asiatype */
+            asiatype?: string | null;
+            /** Latin */
+            latin?: string | null;
+            /** Size */
+            size?: number | null;
+            /** Bold */
+            bold?: boolean | null;
+            /** Align */
+            align?: ("left" | "center" | "right" | "justify") | null;
+            /** Space Before Pt */
+            space_before_pt?: number | null;
+            /** Space After Pt */
+            space_after_pt?: number | null;
+            /** First Line Chars */
+            first_line_chars?: number | null;
+            /** Line Spacing */
+            line_spacing?: number | null;
+            /** Line Spacing Pt */
+            line_spacing_pt?: number | null;
+        };
+        PagePatch: {
+            /** Size */
+            size?: ("A4" | "A3") | null;
+            /** Margin Cm */
+            margin_cm?: number[] | null;
+        };
+        TablePatch: {
+            /** Repeat Header Row */
+            repeat_header_row: boolean;
+        };
+        FooterPatch: {
+            /** Page Number */
+            page_number: boolean;
+        };
         ProfileImportReceipt: {
             /** Name */
             name: string;
@@ -6328,6 +6400,39 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    preview_word_style_api_word_style_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_preview_word_style_api_word_style_preview_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WordStylePreview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     commit_api_profile_import_commit_post: {
         parameters: {
             query?: never;
