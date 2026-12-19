@@ -22,6 +22,8 @@ import LedgerFields, { createFieldLoader } from "./LedgerFields";
 import { LedgerTransfers } from "./LedgerTransfers";
 import { LedgerSheetBatch } from "./LedgerSheetBatch";
 import LedgerRowFilter from "./LedgerRowFilter";
+import LedgerGroupField from "./LedgerGroupField";
+import { groupKey, groupingChanged, groupingOptions, validateGrouping, validateGroupingRoutes } from "../ledgerGrouping";
 import { ledgerFilterSummary, withLedgerRowFilter, type LedgerRowFilter as RowFilter } from "../ledgerRowFilter";
 import { linkedSheets, linkedWorksheetShapeChanged, validateLinkedSheetNames } from "../ledgerSheetBatch";
 import { ArrowDownOutlined, ArrowUpOutlined } from "@ant-design/icons";
@@ -51,6 +53,7 @@ function ledgerConfig(drafts: Ledger[]): Record<string, unknown> {
           throw new Error(`「${sheet.sheetName || key}」的导出行数必须在 1 至 ${MAX_EXCEL_DATA_ROWS} 之间`);
         }
       }
+      validateGrouping(sheet, sheet.sheetName || key);
       const pageRows = sheet.options.page_rows;
       if (pageRows !== undefined && (typeof pageRows !== "number" || !Number.isInteger(pageRows) ||
           pageRows < 1 || pageRows > MAX_EXCEL_DATA_ROWS)) {
@@ -217,6 +220,7 @@ function SheetSummary({ sheet, index }: { sheet: LedgerSheet; index: number }) {
     <div className="ledger-sheet-summary">
       <strong>{sheet.sheetName || `工作表 ${index + 1}`}</strong>
       <span>{sheet.columns.filter(c => c.key).map(c => c.label || columnLabelFor(c.key)).join("、") || "暂无列"}</span>
+      {groupKey(sheet) && <span>按列拆表：{groupingOptions(sheet).find(c => c.value === groupKey(sheet))?.label || groupKey(sheet)}</span>}
       {"row_filter" in sheet.options && <span>行筛选：{ledgerFilterSummary(sheet.options,
         key => sheet.columns.find(col => col.key === key)?.label || columnLabelFor(key))}</span>}
     </div>
@@ -626,7 +630,12 @@ export default function Ledgers({
       setSaving(true);
       if (!data) return false;
       const expectedRevision = revision ?? data.revision;
-      const referenceShapeChanged = linkedWorksheetShapeChanged(data.ledgers, drafts);
+      const referenceShapeChanged = linkedWorksheetShapeChanged(data.ledgers, drafts) || groupingChanged(data.ledgers, drafts);
+      const validateReferences = (render: unknown) => {
+        const links = linkedSheets(render, liveBodyDrafts.current);
+        validateLinkedSheetNames(data.ledgers, drafts, links);
+        validateGroupingRoutes(drafts, links);
+      };
       let savedRender: unknown;
       if (referenceShapeChanged) {
         const current = await fetchProfile(profile);
@@ -634,13 +643,13 @@ export default function Ledgers({
           throw new Error("正式版本已变化，重新打开报告核对");
         }
         savedRender = current.parts.render;
-        validateLinkedSheetNames(data.ledgers, drafts, linkedSheets(savedRender, liveBodyDrafts.current));
+        validateReferences(savedRender);
       }
       const stillCurrent = () => {
         if (activeProfile.current !== profile || liveDrafts.current !== drafts) return false;
         if (!referenceShapeChanged) return true;
         try {
-          validateLinkedSheetNames(data.ledgers, drafts, linkedSheets(savedRender, liveBodyDrafts.current));
+          validateReferences(savedRender);
           return true;
         } catch {
           return false;
@@ -1059,6 +1068,14 @@ export default function Ledgers({
                     </label>
                     <span className="ledger-cols-hint">超过后依序写进续表，不减少导出的总行数。</span>
                   </div>
+
+                  <LedgerGroupField sheet={s} label={`${sheetNo} 按列拆工作表`} disabled={saving}
+                    onChange={key => {
+                      const options = { ...s.options };
+                      if (key === undefined) delete options.group_by;
+                      else options.group_by = key;
+                      patchSheet(li, si, { options });
+                    }} />
 
                   {(!s.options.nested || "row_filter" in s.options) && <LedgerRowFilter
                     sheet={s} metric={l.metric} load={loadFields} disabled={saving}
