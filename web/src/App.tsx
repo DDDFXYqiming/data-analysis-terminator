@@ -1,5 +1,6 @@
 import TrialStatus from "./components/TrialStatus";
-import { useRecovery, type Changes } from "./editorRecovery";
+import RecoveryConflictModal from "./components/RecoveryConflictModal";
+import { useRecovery, type Changes, type RecoveryDraft } from "./editorRecovery";
 import { Popover } from "antd";
 import "./recovery.css";
 import { ScrollCue } from "./components/ScrollCue";
@@ -348,6 +349,11 @@ function App() {
   }, [typing, editing, bodyDraft]);
   const recovery = useRecovery(profile, { body: checkpointBody, ledgers: ledgerDraft.value, fields: fieldDraft.value }, editingBusy);
   const parked = recovery.offered;
+  const [recoveryReview, setRecoveryReview] = useState<{ profile: string; draft: RecoveryDraft }>();
+  const reviewRecovery = () => {
+    const draft = recovery.draftForReview();
+    if (draft) setRecoveryReview({ profile, draft });
+  };
   const [hiddenDraft, hideDraft] = useState(false);
   const lockedDraft = !!parked || recovery.state === "loading" || recovery.state === "conflict";
   const changedTabs = (Object.keys(unsaved) as Array<keyof typeof unsaved>).filter(key => unsaved[key]);
@@ -839,15 +845,18 @@ function App() {
       const full = await fetchProfile(profile);
       if (source.currentProfile.current !== profile) return;
       applyProfileMetrics(full);
-      if (!revision || !recovery.advanceMetricRevision(revision, full.revision)) {
-        message.warning("指标已保存，但画布版本未同步。请重新打开方案并核对草稿后再编辑。");
+      if (!recovery.advanceMetricRevision(revision, full.revision)) {
+        message.warning("指标已保存，未覆盖当前草稿。请先核对版本差异。");
       } else if (editingMetric && metricModule !== "source_cleaning") {
         const real = previewMode === "real";
         invalidateRealPreview();
         if (!(await handleRefreshPreview(real))) message.info("参数已保存，刷新真实数据后可核对所有引用");
       }
     } catch {
-      if (source.currentProfile.current === profile) message.warning("指标已保存，列表刷新失败，请重新打开方案。");
+      if (source.currentProfile.current === profile) {
+        recovery.advanceMetricRevision(null, "");
+        message.warning("指标已保存，但未能核对正式版本，请保留并核对草稿。");
+      }
     } finally {
       if (source.currentProfile.current === profile) {
         setMetricModule(null);
@@ -1688,9 +1697,11 @@ function App() {
       </Modal>
       {profile && view === "editor" && (recovery.state === "conflict" || recovery.state === "failed") &&
         <div className="draft-strip" role="alert">
-          {recovery.state === "conflict" ? "其他窗口的草稿或正式版本已变化，已阻止覆盖。保留当前页面，另开窗口核对。"
+          {recovery.state === "conflict" ? "草稿或正式版本已变化，已阻止覆盖。"
             : recovery.safe ? "草稿仅保存在此浏览器，服务同步失败。" : "草稿读写失败，暂勿关闭页面。"}
-          {changedTabs.length > 0 && <Button size="small" onClick={recovery.download}>导出草稿</Button>}
+          {recovery.state === "conflict" && recovery.hasRecoveryDraft &&
+            <Button size="small" onClick={reviewRecovery}>只读核对差异</Button>}
+          {recovery.hasRecoveryDraft && <Button size="small" onClick={recovery.download}>导出草稿</Button>}
           {recovery.state === "conflict" && !anyDirty && !pendingReview &&
             <Button size="small" onClick={() => window.location.reload()}>重新读取</Button>}
           {recovery.state === "failed" && <Button size="small" onClick={recovery.retry}>重试</Button>}
@@ -1699,6 +1710,7 @@ function App() {
         <div className="draft-strip" role="status">
           <span><strong>正在预览正式版本</strong>　{new Date(parked.at).toLocaleString()} · {draftInfo}有草稿
           {recovery.stale && " · 正式版本已变化，已阻止覆盖"}</span>
+          {recovery.stale && <Button size="small" onClick={reviewRecovery}>只读核对差异</Button>}
           {recovery.stale && <Button size="small" onClick={recovery.download}>导出草稿</Button>}
           <Button size="small" type="link" disabled={loading || recovery.stale} onClick={() => resume()}>继续编辑</Button>
           {parked.changes.body && !parked.changes.fields && !parked.changes.ledgers &&
@@ -1706,6 +1718,8 @@ function App() {
           <Button size="small" type="text" disabled={pendingReview} onClick={discard}>放弃草稿</Button>
           <Button size="small" type="text" aria-label="收起草稿提示" onClick={() => hideDraft(true)}>收起</Button>
         </div>}
+      {recoveryReview?.profile === profile &&
+        <RecoveryConflictModal profile={profile} draft={recoveryReview.draft} onClose={() => setRecoveryReview(undefined)} />}
       {saveIncomplete && incompleteDirty && (
         <div className="report-status" role="status">
           <span>{tabNames[saveIncomplete]}尚未保存，草稿已保留。</span>
