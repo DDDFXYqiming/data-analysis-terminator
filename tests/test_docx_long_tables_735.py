@@ -181,8 +181,9 @@ def _doc(tmp_path, *, segment_rows=10, paired=False, repeat=True):
     return render_all_docx({"raw": raw, "metric_results": raw}, {}, tmp_path / "out", str(fixture))["docx"]
 
 
-def test_native_segment_ranges_have_one_source_note_and_identical_whole_table_width(tmp_path):
-    doc = Document(_doc(tmp_path))
+@pytest.mark.parametrize("paired", [False, True])
+def test_native_segment_ranges_have_one_source_note_and_identical_whole_table_width(tmp_path, paired):
+    doc = Document(_doc(tmp_path, paired=paired))
     assert len(doc.tables) == 4
     labels = [table.cell(0, 0).text for table in doc.tables]
     assert "续表" not in labels[0] and "续表 2/4" in labels[1] and "续表 4/4" in labels[-1]
@@ -198,8 +199,8 @@ def test_native_segment_ranges_have_one_source_note_and_identical_whole_table_wi
     assert sum("数据来源：合成工作簿" in p.text for p in doc.paragraphs) == 1
 
 
-@pytest.mark.parametrize("opts", [{"paired": True}, {"repeat": False}, {"segment_rows": 0}, {"segment_rows": 500}])
-def test_bound_verification_and_previous_layouts_remain_one_table(tmp_path, opts):
+@pytest.mark.parametrize("opts", [{"repeat": False}, {"segment_rows": 0}, {"segment_rows": 500}])
+def test_other_layouts_remain_one_table(tmp_path, opts):
     doc = Document(_doc(tmp_path, **opts))
     assert len(doc.tables) == 1
     assert "本段" not in doc.tables[0].cell(0, 0).text
@@ -223,15 +224,6 @@ def test_segment_assignment_keeps_native_vertical_merges_and_link_row_associatio
     assert len(second.rows[2].cells[1]._tc.xpath(".//w:hyperlink")) == 1
     alert = second.rows[-1].cells[1]._tc.xpath(".//w:color")
     assert alert and alert[0].get(qn("w:val")) == "A61D24"
-
-
-def test_paired_marker_is_word_only():
-    cfg = {**table_config(), "verify_with_ledger": "长表底表"}
-    result = {"items": rows()}
-    for fmt in ("html", "markdown"):
-        assert _table(result, cfg, target=fmt) == _table(result, table_config(), target=fmt)
-    word = next(b for b in markdown_to_blocks("\n".join(_table(result, cfg, target="docx"))) if isinstance(b, Table))
-    assert word.keep_native_table
 
 
 def test_actual_paginated_segment_retains_cross_page_long_row_and_its_label(tmp_path):
