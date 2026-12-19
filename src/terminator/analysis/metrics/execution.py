@@ -46,7 +46,8 @@ class _Request:
 
 def _request(definition: MetricDefinition, context: dict[str, Any]) -> _Request:
     metric_context = dict(context)
-    if definition.params.get("scope") == "all":
+    explicit_history = definition.module == "history_compare" and "history_items" in definition.params
+    if definition.params.get("scope") == "all" and not explicit_history:
         metric_context["query"] = {"match_all": {}}
     module = metric_module(definition.module)
     is_local = local(context.get("data_profile") or {})

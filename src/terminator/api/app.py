@@ -483,6 +483,8 @@ def _append_metric(
     if modules.module_schema(req.module) is None:
         raise ValueError(f"未知模块：{req.module}")
     allowed = set(getattr(metric_module(req.module), "PARAM_KEYS", ())) | set(UNIVERSAL_PARAMS)
+    if req.module == "history_compare" and "source_path" in req.params:
+        raise ValueError("请选择历史清单文件，表单不接收服务端路径")
     if req.module == "aggregate":
         if req.params or req.analysis is None:
             raise ValueError("通用聚合请用 analysis 提交统计定义，不能混用旧参数")
@@ -541,6 +543,10 @@ def _append_metric(
         except ValueError:
             pool = []
         params = dict(req.params)
+        if req.module == "history_compare" and "history_items" in params:
+            from terminator.analysis.metrics.standalone.history_list import parse_source
+
+            params["history_items"] = parse_source(params["history_items"])
         if req.module == "chapter_summary":
             from terminator.api.metric_edit import chapter_summary_params
 
@@ -611,6 +617,11 @@ def _append_metric(
 
             validate_metric_edit(metrics, definition)
             modules.preview_plan(target.name, definition, profiles_dir=target.parent, profile_config=cfg).require_complete()
+        if req.module == "history_compare" and "history_items" in definition:
+            from terminator.analysis.metrics.standalone.history_list import parse_source, validate_fields
+
+            source = parse_source(definition["history_items"])
+            validate_fields(definition, None if source is None else source["rows"])
         if req.module == "elapsed_duration_audit":
             from terminator.analysis.metrics.standalone.elapsed_duration_audit import Rules
 
@@ -1187,6 +1198,9 @@ def create_app() -> FastAPI:
     app.include_router(word_style_router)
     from terminator.api.word_compare import router as word_compare_router
     app.include_router(word_compare_router)
+    from terminator.api.history_list import router as history_list_router
+
+    app.include_router(history_list_router)
     app.include_router(archive_selection_router(PROFILES_DIR, REPO_ROOT / "outputs"))
     app.include_router(es_evidence_routes(PROFILES_DIR, REPO_ROOT / "outputs", REPO_ROOT / "data"))
     app.include_router(recovery_router(PROFILES_DIR, REPO_ROOT / "data" / "editor-recovery.sqlite3", _operation_version))
@@ -2257,6 +2271,13 @@ def create_app() -> FastAPI:
         if not module_name:
             raise HTTPException(400, "metric.module 必填")
         try:
+            if module_name == "history_compare" and "source_path" in metric and "history_items" not in metric:
+                target = operations.target_for(PROFILES_DIR, req.profile)
+                cfg = read_profile(str(target))
+                saved = next((item for item in cfg["metrics"].get("metrics", [])
+                              if item.get("id") == metric.get("id") and item.get("module") == module_name), {})
+                if not saved or saved.get("source_path") != metric["source_path"]:
+                    raise ValueError("请选择历史清单文件，试跑不接收新的服务端路径")
             plan = modules.preview_plan(req.profile, metric, profiles_dir=PROFILES_DIR)
             plan.require_complete()
         except (ValueError, TypeError, AttributeError, ProfileError, OSError) as exc:
@@ -2304,7 +2325,8 @@ def create_app() -> FastAPI:
         except HTTPException:
             raise
         except Exception as exc:
-            if local(plan.data) or plan.data.get("portable") or plan.data.get("row_filters") or has_analysis(plan.metrics):
+            if (module_name == "history_compare" or local(plan.data) or plan.data.get("portable")
+                    or plan.data.get("row_filters") or has_analysis(plan.metrics)):
                 raise HTTPException(400, f"真实试跑失败：{_describe_failure(exc)}") from exc
             return {"mock": True, "error": str(exc), "data": mock_data.metric_preview(module_name, metric)}
         coverage = result.pop("_preview_coverage", None) if module_name == "terms_distribution" else None

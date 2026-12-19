@@ -41,7 +41,7 @@ _LOCAL = frozenset({"source_key_audit", "lookup_reconcile", "latest_key_rows", "
                     "explicit_distinct", "source_cleaning"})
 _PROJECTION_QUERY = frozenset({"terms_distribution", "terms_nested", "date_histogram_nested", "sample_records"})
 EXTENSIONS = _QUERY | _DERIVED | _PORTABLE | _DEMO_TEXT | _LOCAL
-EMBEDDED_FACTS = {"rows", "data", "before", "after", "target_rows", "source_path"}
+EMBEDDED_FACTS = {"rows", "data", "before", "after", "target_rows", "source_path", "history_items"}
 
 
 def sample_month(data):
