@@ -99,8 +99,6 @@ def select_ledger_rows(data: dict[str, Any], block: dict[str, Any]) -> LedgerRow
             raise ValueError(f"未找到结果集「{key}」，没有换用其他结果集")
         if incomplete:
             raise ValueError(f"结果集「{key}」的指标声明为截断或近似，不能导出全部返回行；请调整指标上限或改选前 N 行")
-        if count > MAX_SHEET_DATA_ROWS:
-            raise ValueError(f"结果集「{key}」超出单表 {MAX_SHEET_DATA_ROWS} 数据行，请按业务拆成多个结果集")
         notice = ("全部返回行；源指标声明结果完整" if data.get("complete") is True and data.get("approximate") is False
                   else "全部返回行；未能证实源指标覆盖了所有业务记录")
         return LedgerRows(key, count, source_rows, found, notice, notes)

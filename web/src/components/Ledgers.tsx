@@ -46,6 +46,11 @@ function ledgerConfig(drafts: Ledger[]): Record<string, unknown> {
           throw new Error(`「${sheet.sheetName || key}」的导出行数必须在 1 至 ${MAX_EXCEL_DATA_ROWS} 之间`);
         }
       }
+      const pageRows = sheet.options.page_rows;
+      if (pageRows !== undefined && (typeof pageRows !== "number" || !Number.isInteger(pageRows) ||
+          pageRows < 1 || pageRows > MAX_EXCEL_DATA_ROWS)) {
+        throw new Error(`「${sheet.sheetName || key}」每张表最多数据行必须在 1 至 ${MAX_EXCEL_DATA_ROWS} 之间`);
+      }
       if (!sheet.columns.some(c => c.key.trim())) throw new Error(`请为「${sheet.sheetName || key}」至少选择一列`);
       if (sheet.columns.some(c => c.label.trim() && !c.key.trim())) throw new Error(`「${sheet.sheetName || key}」中有列名缺少列键`);
     }
@@ -919,6 +924,22 @@ export default function Ledgers({
                         strict_row_source: true, limit: n } }); }}/>}
                     <span className="ledger-cols-hint">独立于正文。全部返回行仍受指标范围限制。</span>
                   </div>}
+
+                  <div className="ledger-cols-head">
+                    <label>
+                      每张表最多数据行{" "}
+                      <InputNumber size="small" min={1} max={MAX_EXCEL_DATA_ROWS} precision={0}
+                        aria-label={`${sheetNo} 每张表最多数据行`} placeholder="Excel 上限"
+                        value={typeof s.options.page_rows === "number" ? s.options.page_rows : null}
+                        onChange={page_rows => {
+                          const options = { ...s.options };
+                          if (page_rows == null) delete options.page_rows;
+                          else options.page_rows = page_rows;
+                          patchSheet(li, si, { options });
+                        }}/>
+                    </label>
+                    <span className="ledger-cols-hint">超过后依序写进续表，不减少导出的总行数。</span>
+                  </div>
 
                   {l.metric && (
                     <LedgerFields

@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 from copy import copy
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from terminator.logger import get_logger
 from terminator.render.ledger_directory import DirectoryContext, SheetAudit, mark_columns, track_missing, write_directory
+from terminator.render.ledger_pages import LedgerPages, data_pages, page_row_limit
 from terminator.render.ledger_rows import excel_value as _cell, select_ledger_rows, write_excel_row
 from terminator.render.markdown import _report_data_to_dict
 from terminator.render.number_display import alert_color, display_link, excel_format, select_rule
@@ -197,8 +199,8 @@ def _write_rows(sheet, header: list[str], rows: list[list[Any]], display, metric
 
 
 def _write_sheet(workbook, title: str, header: list[str], rows: list[list[Any]], display=None, metric: str = "",
-                 columns: list[dict] | None = None):
-    sheet = workbook.create_sheet(title=title)
+                 columns: list[dict] | None = None, *, position: int | None = None):
+    sheet = workbook.create_sheet(title=title, index=position)
     _write_rows(sheet, header, rows, display, metric, columns)
     for index, column in enumerate(header, 1):
         body = [_display_width(row[index - 1]) for row in rows if index - 1 < len(row)]
@@ -213,7 +215,11 @@ def _write_sheet(workbook, title: str, header: list[str], rows: list[list[Any]],
 def preview_sheet(data: dict[str, Any], block: dict[str, Any], audit: SheetAudit | None = None
                   ) -> tuple[list[str], list[list[Any]]]:
     prepare = _nested_sheet if block.get("nested") else _sheet_from_block
-    return prepare(data, block, audit)
+    capacity = page_row_limit(block)
+    header, rows = prepare(data, block, audit)
+    if audit is not None and header and len(rows) > capacity:
+        audit.note(f"将分成 {data_pages(len(rows), capacity)} 张连续工作表，每张最多 {capacity} 行")
+    return header, rows
 
 
 def render_ledger(report_data, profile_config: dict | None, out_path: Path,
@@ -227,6 +233,11 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
     workbook.remove(workbook.active)
     has_directory = (profile_config or {}).get("ledger_directory") is True
     entries: list[SheetAudit] = []
+    sections = _section_sheets(profile_config, include_section=has_directory)
+    pages = LedgerPages(workbook, [
+        str(block.get("sheet_name") or block.get("title") or name)
+        for name, spec in config.items() for block in spec.get("sheets", [])
+    ] + [str(block["ledger_sheet"]) for block in sections])
 
     def audit_for(requested, metric, block):
         if not has_directory:
@@ -236,11 +247,50 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
         entries.append(item)
         return item
 
-    def recorded(audit, sheet, rows, header_row=1):
-        if audit is not None:
-            audit.worksheet, audit.written, audit.header_row = sheet.title, len(rows), header_row
-            if not rows and not audit.notes:
-                audit.note("所选口径没有数据行")
+    def recorded(audit, parts, total):
+        if audit is None:
+            return
+        source_notes = tuple(audit.notes)
+        for number, (sheet, rows, header_row) in enumerate(parts, 1):
+            entry = audit
+            if number > 1:
+                entry = replace(audit, available=None, notes=list(source_notes))
+                entries.append(entry)
+            entry.worksheet, entry.written, entry.header_row = sheet.title, rows, header_row
+            if len(parts) > 1:
+                entry.total_written = total
+                entry.note(f"连续分表 {number}/{len(parts)}；本数据段共 {total} 行")
+            elif not rows and not entry.notes:
+                entry.note("所选口径没有数据行")
+
+    def emit(title, header, rows, capacity, metric, columns, audit, *, append=False):
+        group = pages.groups.get(title) if append else None
+        parts = []
+        offset = 0
+        if group:
+            sheet = group.pages[-1]
+            header_row = sheet.max_row + 2  # One separator before a later segment.
+            available = group.capacity + 1 - header_row
+            if available >= (1 if rows else 0):
+                portion = rows[:available]
+                _write_rows(sheet, header, portion, display, metric, columns, header_index=header_row)
+                offset = len(portion)
+                parts.append((sheet, offset, header_row))
+            # Appended segments respect the original sheet's capacity.
+            capacity = group.capacity
+        while (not parts) or offset < len(rows):
+            portion = rows[offset:offset + capacity]
+            if group is None:
+                sheet = _write_sheet(workbook, title, header, portion, display, metric, columns)
+                group = pages.register(sheet, capacity)
+            else:
+                title = pages.next_title(group)
+                index = workbook.index(group.pages[-1]) + 1
+                sheet = _write_sheet(workbook, title, header, portion, display, metric, columns, position=index)
+                pages.add(group, sheet)
+            parts.append((sheet, len(portion), 1))
+            offset += len(portion)
+        recorded(audit, parts, len(rows))
 
     written = 0
     for name, spec in config.items():
@@ -261,11 +311,10 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
                 if audit is not None:
                     audit.note("没有可写出的表头")
                 continue
-            sheet = _write_sheet(workbook, requested[:31], header, rows, display, metric_id,
-                                 None if block.get("nested") else block.get("columns"))
-            recorded(audit, sheet, rows)
+            emit(requested[:31], header, rows, page_row_limit(block), metric_id,
+                 None if block.get("nested") else block.get("columns"), audit)
             written += 1
-    for block in _section_sheets(profile_config, include_section=has_directory):
+    for block in sections:
         metric_id = str(block["metric"])
         requested = str(block.get("ledger_sheet"))
         audit = audit_for(requested, metric_id, block)
@@ -311,18 +360,12 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
                 audit.note("没有可写出的表头")
             continue
         title = requested[:31]
-        if title in workbook.sheetnames:
-            if routed:
-                sheet = workbook[title]
-                # Keep a separator, but inspect existing cells only once per segment.
-                header_row = _write_rows(sheet, header, rows, display, metric_id, columns,
-                                         header_index=sheet.max_row + 2)
-                recorded(audit, sheet, rows, header_row)
-            elif audit is not None:
+        existing = title in pages.groups
+        if existing and not routed:
+            if audit is not None:
                 audit.note("工作表重名；沿用旧规则跳过这个数据段")
             continue
-        sheet = _write_sheet(workbook, title, header, rows, display, metric_id, columns)
-        recorded(audit, sheet, rows)
+        emit(title, header, rows, page_row_limit(block), metric_id, columns, audit, append=routed)
         written += 1
     if entries:
         write_directory(workbook, entries, DirectoryContext.build(full_profile, data_dict, profile_config or {}))
