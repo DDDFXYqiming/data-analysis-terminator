@@ -15,19 +15,19 @@ def split_table_row(line: str) -> list[str]:
     return [cell.strip().replace("\\|", "|") for cell in re.split(r"(?<!\\)\|", raw)]
 
 
-def path_value(row: Any, key: str) -> Any:
+def path_value(row: Any, key: str, default: Any = None) -> Any:
     current = row
     for part in key.split("."):
         if isinstance(current, dict):
-            current = current.get(part)
+            current = current.get(part, default)
         elif isinstance(current, (list, tuple)) and part.isdigit():
             try:
                 index = int(part)
             except ValueError:
-                return None
-            current = current[index] if index < len(current) else None
+                return default
+            current = current[index] if index < len(current) else default
         else:
-            return None
+            return default
     return current
 
 

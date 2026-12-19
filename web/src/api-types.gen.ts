@@ -4283,12 +4283,34 @@ export interface components {
              */
             reason: "insufficient_data" | "prompt_missing" | "model_missing" | "model_unavailable" | "model_empty";
         };
+        /** FindingCheck */
+        FindingCheck: {
+            /** Sectionid */
+            sectionId: string;
+            /** Sectiontitle */
+            sectionTitle: string;
+            /** Block */
+            block: string;
+            /** Metric */
+            metric: string;
+            /** Reference */
+            reference: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "invalid_reference" | "missing_data" | "manual_review";
+            /** Reason */
+            reason: string;
+        };
         /** FindingReview */
         FindingReview: {
             /** Expected */
             expected: number;
             /** Missing */
             missing: components["schemas"]["FindingGap"][];
+            /** Checks */
+            checks?: components["schemas"]["FindingCheck"][];
         };
         /**
          * HistoryEntryModel

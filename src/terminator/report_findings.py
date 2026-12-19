@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Literal
 
-from typing_extensions import TypedDict
+from typing_extensions import NotRequired, TypedDict
 
 FindingReason = Literal["insufficient_data", "prompt_missing", "model_missing", "model_unavailable", "model_empty"]
 _REASONS = {"insufficient_data", "prompt_missing", "model_missing", "model_unavailable", "model_empty"}
@@ -19,20 +19,38 @@ class FindingGap(TypedDict):
     reason: FindingReason
 
 
+CheckKind = Literal["invalid_reference", "missing_data", "manual_review"]
+_CHECK_KINDS = ("invalid_reference", "missing_data", "manual_review")
+
+
+class FindingCheck(TypedDict):
+    sectionId: str
+    sectionTitle: str
+    block: str
+    metric: str
+    reference: str
+    kind: CheckKind
+    reason: str
+
+
 class FindingReview(TypedDict):
     expected: int
     missing: list[FindingGap]
+    checks: NotRequired[list[FindingCheck]]
 
 
 _ACTIVE: ContextVar[dict | None] = ContextVar("formal_report_findings", default=None)
+_CHECKS: ContextVar[dict | None] = ContextVar("formal_report_finding_checks", default=None)
 
 
 @contextmanager
-def capture(observed: dict[tuple[str, str], FindingGap | None]):
+def capture(observed: dict[tuple[str, str], FindingGap | None], checks: dict | None = None):
     token = _ACTIVE.set(observed)
+    checks_token = _CHECKS.set(checks)
     try:
         yield observed
     finally:
+        _CHECKS.reset(checks_token)
         _ACTIVE.reset(token)
 
 
@@ -50,11 +68,25 @@ def note(section, metric: str, result: dict) -> None:
                              metric=key[1], reason=status)
 
 
-def summarize(observed: dict) -> FindingReview | None:
-    if not observed:
+def note_check(section, block: str, metric: str, *, kind: CheckKind, reason: str, reference: str = "") -> bool:
+    checks = _CHECKS.get()
+    if checks is None or not section or kind not in _CHECK_KINDS:
+        return False
+    location = str(section.id)[:140]
+    key = (location, block[:140], metric[:140], reference[:140], kind)
+    checks[key] = dict(sectionId=location, sectionTitle=str(section.title)[:240], block=key[1], metric=key[2],
+                       reference=key[3], kind=kind, reason=reason[:240])
+    return True
+
+
+def summarize(observed: dict, checks: dict | None = None) -> FindingReview | None:
+    if not observed and not checks:
         return None
     missing = [item for item in observed.values() if item is not None]
-    return {"expected": len(observed), "missing": missing}
+    review: FindingReview = {"expected": len(observed), "missing": missing}
+    if checks:
+        review["checks"] = list(checks.values())
+    return review
 
 
 def recorded_review(manifest: dict) -> FindingReview | None:
@@ -63,7 +95,7 @@ def recorded_review(manifest: dict) -> FindingReview | None:
     if manifest.get("mock") is not False or not isinstance(review, dict):
         return None
     expected, missing = review.get("expected"), review.get("missing")
-    if type(expected) is not int or expected < 1 or not isinstance(missing, list) or len(missing) > expected:
+    if type(expected) is not int or expected < 0 or not isinstance(missing, list) or len(missing) > expected:
         return None
     fields = ("sectionId", "sectionTitle", "metric", "reason")
     entries: list[FindingGap] = []
@@ -77,4 +109,19 @@ def recorded_review(manifest: dict) -> FindingReview | None:
         seen.add(key)
         entries.append(dict(sectionId=key[0][:140], sectionTitle=item["sectionTitle"][:240],
                             metric=key[1][:140], reason=item["reason"]))
-    return {"expected": expected, "missing": entries}
+    review: FindingReview = {"expected": expected, "missing": entries}
+    checks = manifest["finding_review"].get("checks")
+    check_fields = ("sectionId", "sectionTitle", "block", "metric", "reference", "kind", "reason")
+    if checks is not None:
+        if not isinstance(checks, list):
+            return None
+        normalized = []
+        for item in checks:
+            if not isinstance(item, dict) or any(not isinstance(item.get(field), str) for field in check_fields):
+                return None
+            if item["kind"] not in _CHECK_KINDS or not item["sectionId"]:
+                return None
+            limits = (140, 240, 140, 140, 140, 40, 240)
+            normalized.append({field: item[field][:limit] for field, limit in zip(check_fields, limits, strict=True)})
+        review["checks"] = normalized
+    return review if expected or review.get("checks") else None
