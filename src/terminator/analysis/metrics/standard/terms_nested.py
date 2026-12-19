@@ -17,6 +17,15 @@ class Module:
         "sub_agg_name",
     )
 
+    PARAM_SCHEMA = {
+        "keep_blank": {"type": "boolean", "desc": "保留空父组"},
+        "sub_agg": {"type": "object", "desc": "第一层子统计", "formOmit": "由子统计面板配置"},
+        "sub2_agg": {"type": "object", "desc": "第二层子统计", "formOmit": "由子统计面板配置"},
+        "sub_agg_name": {"type": "string", "desc": "第一层结果名称", "formOmit": "保留原命名与引用"},
+        "sub2_agg_name": {"type": "string", "desc": "第二层结果名称", "formOmit": "保留原命名与引用"},
+        "base_filter": {"type": "object", "desc": "已有附加筛选", "formOmit": "旧版高级筛选原样保留"},
+    }
+
     def _build_agg(self, agg_config: dict, agg_name: str) -> dict:
         agg_type = agg_config.get("type")
         body = {}
