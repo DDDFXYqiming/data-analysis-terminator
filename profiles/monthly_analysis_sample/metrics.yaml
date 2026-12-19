@@ -443,3 +443,22 @@ metrics:
     fraction: 0.25
     verification: 先确认能由自助流程有效承接
     next_metric: 自助办理后实际回执
+- id: personnel_current
+  module: lookup_reconcile
+  lookup_left_keys: [period, region]
+  lookup_right_keys: [账期, 地区]
+  lookup_columns: [人员, 标准名称]
+  lookup_population_field: 人员
+  lookup_population_label_field: 标准名称
+  lookup_population_filters:
+  - {field: row_kind, op: eq, value: event}
+- id: personnel_pinned
+  module: lookup_reconcile
+  lookup_left_keys: [period, region]
+  lookup_right_keys: [账期, 地区]
+  lookup_columns: [人员, 标准名称]
+  lookup_population_field: 人员
+  lookup_population_label_field: 标准名称
+  lookup_auxiliary_version: 1
+  lookup_population_filters:
+  - {field: row_kind, op: eq, value: event}

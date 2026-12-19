@@ -94,6 +94,18 @@ class ResultStore:
             items = metrics.get("metrics", [])
             definitions = required_definitions(self.required.ids, items)
             producer = receipt_scope(definitions)
+            fixed_versions = set()
+            if local(self.data):
+                from terminator.data.link_sources import auxiliary_at_version
+
+                fixed_versions = {
+                    item["lookup_auxiliary_version"] for item in items
+                    if item.get("id") in definitions and item.get("module") == "lookup_reconcile"
+                    and type(item.get("lookup_auxiliary_version")) is int
+                }
+                fixed_aux = [
+                    (v, auxiliary_at_version(self.target, self.data, v).path.name) for v in sorted(fixed_versions)
+                ]
             if producer:
                 selected = sorted((item for item in items if item["id"] in definitions), key=lambda item: item["id"])
                 metrics = {**metrics, "metrics": selected}
@@ -102,6 +114,8 @@ class ResultStore:
                 self.settings.model_dump(mode="json"), version, auxiliary,
                 list(_dependencies([self.data, metrics])),
             ]
+            if fixed_versions:
+                inputs.append({"fixedAuxiliaryVersions": fixed_aux})
             if rules and local(self.data):
                 from terminator.business_rule_subtable import registered_blocks
 

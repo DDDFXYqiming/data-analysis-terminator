@@ -109,6 +109,60 @@ content_templates:
           label: 计算值
         - key: state
           label: 状态
+    population_rates:
+      blocks:
+      - type: text
+        text: 本节只用已录事项。按账期、地区对照本方案上传的辅助字典，同时展示固定版本的对照，实际版本见表。未匹配或人数为零时不报人员归一化比率。
+
+      - type: table
+        metric: personnel_current
+        title: 当前字典的人员归一化事项量
+        rows: rateRows
+        columns:
+        - {key: key1, label: 账期}
+        - {key: key2, label: 地区}
+        - {key: auxiliaryLabel, label: 字典名称}
+        - {key: numerator, label: 已录事项}
+        - {key: denominator, label: 人员数}
+        - {key: per, label: 人员单位}
+        - {key: rate, label: 按所示单位的事项量}
+        - {key: stateLabel, label: 核对状态}
+      - type: table
+        metric: personnel_current
+        title: 当前字典的人员归一化事项量的版本与覆盖
+        rows: summaryRows
+        columns:
+        - {key: mainVersion, label: 主表版本}
+        - {key: auxVersion, label: 字典版本}
+        - {key: comparableGroups, label: 可算组数}
+        - {key: unmatchedGroups, label: 未匹配组数}
+        - {key: zeroGroups, label: 真零分母组数}
+        - {key: unkeyedRows, label: 空键事项}
+
+      - type: table
+        metric: personnel_pinned
+        title: 固定版本字典的人员归一化事项量
+        rows: rateRows
+        columns:
+        - {key: key1, label: 账期}
+        - {key: key2, label: 地区}
+        - {key: auxiliaryLabel, label: 字典名称}
+        - {key: numerator, label: 已录事项}
+        - {key: denominator, label: 人员数}
+        - {key: per, label: 人员单位}
+        - {key: rate, label: 按所示单位的事项量}
+        - {key: stateLabel, label: 核对状态}
+      - type: table
+        metric: personnel_pinned
+        title: 固定版本字典的人员归一化事项量的版本与覆盖
+        rows: summaryRows
+        columns:
+        - {key: mainVersion, label: 主表版本}
+        - {key: auxVersion, label: 字典版本}
+        - {key: comparableGroups, label: 可算组数}
+        - {key: unmatchedGroups, label: 未匹配组数}
+        - {key: zeroGroups, label: 真零分母组数}
+        - {key: unkeyedRows, label: 空键事项}
     activity:
       blocks:
       - type: table

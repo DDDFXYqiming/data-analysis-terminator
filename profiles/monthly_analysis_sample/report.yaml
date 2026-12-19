@@ -21,6 +21,12 @@ chapters:
     - entry_share_matched
     - repair_share_all
     - repair_share_matched
+  - id: population_rates
+    title: 人员分母与字典版本
+    renderer: table_section
+    metrics:
+    - personnel_current
+    - personnel_pinned
 - id: trend
   title: 时间与异常
   sections:

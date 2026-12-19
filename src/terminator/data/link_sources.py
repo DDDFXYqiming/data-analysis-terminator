@@ -33,6 +33,13 @@ def auxiliary_current(profile: Path, data: dict):
     return found[0] if found else None
 
 
+def auxiliary_at_version(profile: Path, data: dict, version: int):
+    snap = dataset.at_version(profile, auxiliary_data(profile, data), version)
+    if snap.owner != profile.name:
+        raise ValueError("辅助字典不属于当前方案")
+    return snap
+
+
 def inventories(profile: Path, data: dict):
     if not local(data):
         raise ValueError("独立辅助字典仅用于本地 DuckDB 方案")

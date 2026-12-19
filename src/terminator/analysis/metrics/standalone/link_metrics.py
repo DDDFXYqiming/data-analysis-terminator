@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import re
 from decimal import localcontext
+from pathlib import Path
 
+from terminator.analysis.metrics.standalone import linked_population
 from terminator.analysis.metrics.standalone.contributions import docs
 from terminator.analysis.portable.definition import NUMERIC
 from terminator.data.link_sources import (
@@ -102,6 +104,7 @@ class LookupReconcile:
         "lookup_filter_value":docs("string","补充字段的筛选值"),
         "lookup_amount_field":docs("string","可选主表数值列，用于汇总与核对金额",fieldType="numeric"),
         "lookup_limit":docs("integer","只限制展示明细行，匹配与金额使用全量",default=200),
+        **linked_population.PARAMS,
     }
     PARAM_KEYS=tuple(PARAM_SCHEMA)
 
@@ -111,6 +114,22 @@ class LookupReconcile:
     def normalize(self,definition,response,context):
         data=dict(scopeSeries=True,linkSeries=True,labels=LABELS)
         primary,auxiliary=context.get("snapshot"),context.get("aux_snapshot")
+        if linked_population.configured(definition.params):
+            from terminator.data.dataset import DatasetVersionUnavailable
+            from terminator.data.link_sources import auxiliary_at_version
+
+            config = linked_population.configuration(definition.params)
+            if definition.inputs:
+                raise ValueError("人员分母只能使用当前主表和本方案辅助字典，不能绑定其他上游")
+            missing = "missing_source"
+            if config.pin is not None and primary:
+                if not context.get("profile_path"):
+                    raise ValueError("无法确认固定的辅助字典版本属于当前方案")
+                try:
+                    auxiliary = auxiliary_at_version(Path(context["profile_path"]), context["data_profile"], config.pin)
+                except DatasetVersionUnavailable:
+                    auxiliary, missing = None, "version_unavailable"
+            return linked_population.normalize(config, primary, auxiliary, context, missing=missing)
         if not primary or not auxiliary:
             return dict(data,status="missing_source",scope="主表和辅助字典都需要有效版本才能关联",rows=[],auditRows=[],groupRows=[])
         p=settings(definition.params,primary,auxiliary)
