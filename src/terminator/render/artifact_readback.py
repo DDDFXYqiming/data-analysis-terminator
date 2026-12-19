@@ -9,6 +9,9 @@ from itertools import islice
 from pathlib import Path
 from typing import Any
 
+from terminator.render.ledger_pages import LedgerPageDifference, continuation_titles, data_pages, page_row_limit
+from terminator.render.ledger_rows import MAX_SHEET_DATA_ROWS
+
 _MAX_ROWS = 5000
 _MAX_COLS = 40
 _MAX_PAIRS = 24
@@ -32,6 +35,7 @@ class Pair:
     block: dict
     sheet: str
     in_row: bool
+    sheet_page_rows: int = MAX_SHEET_DATA_ROWS
 
     def receipt(self, fmt: str, status: str, reason: str, *, path: Path | None = None, rows: int = 0) -> dict:
         return {
@@ -104,6 +108,7 @@ def _prepare(pair: Pair, profile: dict, report: dict, all_blocks: list) -> tuple
     if len(candidates) != 1 or candidates[0][2] != pair.sheet:
         raise ValueError("工作表未配置、名称不完全一致或重名，未猜测绑定")
     ledger_metric, ledger, _ = candidates[0]
+    pair.sheet_page_rows = page_row_limit(ledger)
     metric = block.get("metric")
     rowset = block.get("rows")
     if not metric or metric != ledger_metric or not isinstance(rowset, str) or not _KEY.fullmatch(rowset) or rowset != ledger.get("rows", "items"):
@@ -316,17 +321,30 @@ def _word_rows(tables: list[WordTable], title: str, prefix: re.Pattern,
     return actual
 
 
-def _xlsx(path: Path, expected_sheet: str):
+def _xlsx(path: Path, expected_sheet: str, expected_rows: int, capacity: int):
     from openpyxl import load_workbook
 
     book = load_workbook(path, read_only=True, data_only=False)
     try:
         if expected_sheet not in book.sheetnames:
             return None
-        sheet = book[expected_sheet]
-        if (sheet.max_row or 0) > _MAX_ROWS + 1 or (sheet.max_column or 0) > _MAX_COLS:
-            raise ValueError("实际工作表超出自动回读限制")
-        return [[cell.value for cell in row] for row in islice(sheet.iter_rows(), _MAX_ROWS + 2)]
+        titles = continuation_titles(book, expected_sheet)
+        if len(titles) != data_pages(expected_rows, capacity):
+            raise LedgerPageDifference("实际工作簿的续表张数与应写行数不一致")
+        actual = []
+        for number, title in enumerate(titles, 1):
+            sheet = book[title]
+            if (sheet.max_row or 0) > _MAX_ROWS + 1 or (sheet.max_column or 0) > _MAX_COLS:
+                raise ValueError("实际工作表超出自动回读限制")
+            page = [[cell.value for cell in row] for row in islice(sheet.iter_rows(), _MAX_ROWS + 2)]
+            if len(titles) > 1:
+                count = min(capacity, expected_rows - (number - 1) * capacity)
+                if len(page) != count + 1:
+                    raise LedgerPageDifference(f"第 {number} 张工作表的写入行数不符")
+                if number > 1 and page[0] != actual[0]:
+                    raise LedgerPageDifference(f"第 {number} 张工作表的续表表头不同")
+            actual.extend(page if number == 1 else page[1:])
+        return actual
     finally:
         book.close()
 
@@ -414,7 +432,10 @@ def read_artifacts(plan: ArtifactReadback, outputs: dict[str, dict[str, Path]]) 
             if path.stat().st_size > _MAX_BYTES:
                 return pair.receipt(fmt, "manual", "成品超出自动回读大小上限", path=path)
             if fmt == "xlsx":
-                actual = _xlsx(path, pair.sheet)
+                try:
+                    actual = _xlsx(path, pair.sheet, len(expected_rows), pair.sheet_page_rows)
+                except LedgerPageDifference as exc:
+                    return pair.receipt(fmt, "mismatch", str(exc), path=path)
             else:
                 store_key = (fmt, path)
                 if store_key not in cache:

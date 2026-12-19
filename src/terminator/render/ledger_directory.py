@@ -19,6 +19,7 @@ class SheetAudit:
     limit_note: str = ""
     available: int | None = None
     written: int = 0
+    total_written: int | None = None
     worksheet: str = ""
     header_row: int = 1
     notes: list[str] = field(default_factory=list)
@@ -137,7 +138,8 @@ def write_directory(workbook, visible_entries: list[SheetAudit], context: Direct
         notes = list(audit.notes)
         if audit.worksheet and audit.worksheet != audit.requested:
             notes.append("实际表名与配置名不同")
-        if audit.available is not None and audit.written < audit.available:
+        written = audit.written if audit.total_written is None else audit.total_written
+        if audit.available is not None and written < audit.available:
             notes.append("未写入全部可用行")
         row = [
             audit.worksheet or "未写入", audit.requested, audit.metric, audit.source or "未记录",
