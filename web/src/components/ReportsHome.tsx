@@ -20,6 +20,7 @@ type Props = {
   onRetry: () => void;
   onOpen: (name: string) => void;
   onNew: () => void;
+  onImport: () => void;
   onDesign: () => void;
   onCatalog: () => void;
   onSettings: () => void;
@@ -40,7 +41,7 @@ function recent(name: string, kind: "open" | "save") {
 const example = (profile: ProfileMeta) => profile.name.startsWith("mock_");
 
 export default function ReportsHome({
-  profiles, memory, status, current, unsaved, onRetry, onOpen, onNew, onDesign, onSettings, onCatalog,
+  profiles, memory, status, current, unsaved, onRetry, onOpen, onNew, onImport, onDesign, onSettings, onCatalog,
 }: Props) {
   const [search, setSearch] = useState(memory.current.search);
   const [review, setReview] = useState(false);
@@ -63,6 +64,7 @@ export default function ReportsHome({
   const create = <Dropdown trigger={["click"]} placement="bottomRight" menu={{items:[
     {key:"new",icon:<FileTextOutlined/>,label:"从表格、空白或副本创建",onClick:onNew},
     {key:"review",icon:<FileTextOutlined/>,label:"从已有报告创建",onClick:()=>setReview(true)},
+    {key:"import",icon:<FileAddOutlined/>,label:"导入已有方案",onClick:onImport},
     {key:"design",icon:<FileAddOutlined/>,label:"AI 设计新报告",onClick:onDesign},
   ]}}>
     <Button type="primary" aria-haspopup="menu" icon={<PlusOutlined />}>新建报告</Button>

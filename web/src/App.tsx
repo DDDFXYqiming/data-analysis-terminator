@@ -100,6 +100,7 @@ import FirstReport from "./components/FirstReport";
 import ReportsHome, { recordVisit } from "./components/ReportsHome";
 import RenameProfileModal from "./components/RenameProfileModal";
 import NewProfileModal from "./components/NewProfileModal";
+import ProfileImportModal from "./components/ProfileImportModal";
 import ImportDataModal from "./components/ImportDataModal";
 import ProfileMigrationModal from "./components/ProfileMigrationModal";
 import ProfileSourceInfo, { fetchedAtLabel } from "./components/ProfileSourceInfo";
@@ -749,6 +750,7 @@ function App() {
   };
   const [linkedSourcesOpen,setLinkedSourcesOpen]=useState(false);
   const [newProfileOpen, setNewProfileOpen] = useState(false);
+  const [profileImportOpen, setProfileImportOpen] = useState(false);
   const [blankCopyProfile, setBlankCopyProfile] = useState("");
   const openCreatedProfile = (name: string) => {
     const open = () => {
@@ -1494,6 +1496,7 @@ function App() {
         <ReportsHome memory={shelf} profiles={profiles} current={profile} status={source.listStatus}
           unsaved={anyDirty || !!pendingChanges.length || !!ledgerProposal || chatBusy}
           onOpen={changeProfile} onNew={openNewProfile} onRetry={source.retryList}
+          onImport={() => setProfileImportOpen(true)}
           onCatalog={() => { setCatalogTarget(""); setView("catalog"); setHome(false); }}
           onSettings={() => setSettingsOpen(true)}
           onDesign={() => {
@@ -1546,6 +1549,8 @@ function App() {
             disabled: loading || editingBusy || chatBusy, onClick: continuePlan },
           { key: "create", label: "新建或复制方案", icon: <PlusSquareOutlined />,
             disabled: editingBusy || refreshing || regrouping || trialBusy || loading, onClick: openNewProfile },
+          { key: "import", label: "导入已有方案", icon: <PlusSquareOutlined />,
+            disabled: editingBusy || refreshing || regrouping || trialBusy || loading, onClick: () => setProfileImportOpen(true) },
           { key: "source-info", label: "查看数据来源与范围", icon: <DatabaseOutlined />,
             disabled: !profile || loading, onClick: () => setSourceInfoProfile(profile) },
           { key: "rename", label: "修改方案显示名", icon: <EditOutlined />,
@@ -2367,6 +2372,9 @@ function App() {
           }}
           onClose={() => {setMetricModule(null);setEditingMetric(null)}} onCreated={refreshCreatedMetric} />
       ))}
+      {profileImportOpen && <ProfileImportModal onClose={() => setProfileImportOpen(false)}
+        onSaved={source.retryList}
+        onOpen={name => { setProfileImportOpen(false); changeProfile(name); }} />}
       {newProfileOpen && (
         <NewProfileModal
           profiles={profiles}
