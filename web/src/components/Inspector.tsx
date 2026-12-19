@@ -1036,7 +1036,7 @@ export default function Inspector({
                 onChange={(e) => onUpdate({ filter_note: e.target.value })}
               />
             </Field>
-            <Field label="补充说明">
+            <Field label="补充说明" hint="用 {指标标识::字段} 绑定数字；手写去重和分母等口径需人工核对">
               <Input.TextArea
                 aria-label="表下补充说明"
                 autoSize={{ minRows: 2, maxRows: 4 }}
@@ -1049,6 +1049,12 @@ export default function Inspector({
             <div className="ins-hint">列注在下方「列定义」中逐列填写，隐藏的列不会出现在表下注释里。</div>
           </Group>
         )}
+
+        {isChart && <Field label="图注" hint="可写口径，也可用 {指标标识::字段} 引用有依据的数字">
+          <Input.TextArea aria-label="图下补充说明" autoSize={{ minRows: 2, maxRows: 4 }}
+            maxLength={400} value={String(cfg.note ?? "")}
+            onChange={e => onUpdate({ note: e.target.value })} />
+        </Field>}
 
         {isTable && !cfg.table_view?.mode && (
           <Group

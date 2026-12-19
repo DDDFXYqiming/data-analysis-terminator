@@ -6,7 +6,9 @@ from html import escape
 
 from typing import Any
 
-from terminator.render.finding_references import numbered_references, resolve_finding_text
+from terminator.config.fact_references import PROSE_SLOTS
+from terminator.render.finding_references import resolve_finding_text
+from terminator.render.prose_references import report_prose, review_prose
 from terminator.render.renderers_core import _escape_table, _find_metric_result
 from terminator.render.number_display import alert_color, display_link, display_text, select_rule
 from terminator.render.table_cell_marks import cell_mark, mark_legend, mark_rule
@@ -1031,6 +1033,43 @@ def scope_preview(block: dict, data: dict, results: dict, config: dict) -> dict:
     return {"text": text, "values": values}
 
 
+def _template_copy(text: str, data: dict, display, metric: str) -> str:
+    for key, value in data.items():
+        if isinstance(value, (str, int, float)):
+            text = text.replace("{%s}" % key, _format(value, "int" if isinstance(value, int) else "text"))
+    return _TEMPLATE_RE.sub(
+        lambda m: _render_text(m[0], data, display=display, metric=metric) if m[2] else _template_value(data, m),
+        text,
+    )
+
+
+def _prose_legacy(block: dict, report_data: dict, data: dict, config: dict):
+    metric = str(block.get("metric") or "")
+    if block.get("type") == "template":
+        return lambda copy: _template_copy(copy, data, config.get("_number_display"), metric)
+    return lambda copy: _scope_text(copy, report_data, data, config, metric=metric)
+
+
+def block_prose_preview(block: dict, data: dict, results: dict, config: dict, lookup, *,
+                        titles: dict, numbering_enabled: bool, fetched: bool) -> dict:
+    if block.get("ledger_only"):
+        return {}
+    kind = block.get("type", "table")
+    legacy = _prose_legacy(block, {"metric_results": results}, data, config)
+    resolved = {}
+    for slot in PROSE_SLOTS.get(kind, ()):
+        if slot == "text" and kind == "scope":
+            source = scope_template(block, data)
+        else:
+            source = block.get(slot)
+        if isinstance(source, str) and source:
+            resolved[slot] = review_prose(source, slot=slot, lookup=lookup, render_legacy=legacy,
+                                         display=config.get("_number_display"), preview_titles=titles,
+                                         numbering_enabled=numbering_enabled, fetched=fetched,
+                                         authored=kind != "scope" or bool(block.get("text")))
+    return resolved
+
+
 def _render_block_lines(
     block: dict[str, Any],
     report_data: dict,
@@ -1039,6 +1078,7 @@ def _render_block_lines(
     numbering: Any,
     lines: list[str],
     section: Any = None,
+    position: str = "",
 ) -> None:
     block = {"count_label": (profile_config or {}).get("count_label", "数量"), **block}
     kind = str(block.get("type", "table"))
@@ -1049,11 +1089,20 @@ def _render_block_lines(
     block_start = len(lines)
     if numbering is not None:
         block = {**block, "_numbering": numbering}
+    metric = str(block.get("metric") or "")
+    data = _find_metric_result(report_data, metric)
+    config = profile_config or {}
+
+    def prose(source: str, slot: str) -> str:
+        return report_prose(source, block=block, section=section, position=position, slot=slot,
+                            lookup=lambda mid: _find_metric_result(report_data, mid),
+                            render_legacy=_prose_legacy(block, report_data, data, config),
+                            display=config.get("_number_display"), numbering=numbering,
+                            authored=kind != "scope" or bool(block.get("text")))
+
     if kind in ("text", "scope"):
-        body_data = _find_metric_result(report_data, str(block.get("metric", "")))
-        body = scope_template(block, body_data) if kind == "scope" else str(block.get("text", ""))
-        body = numbered_references(body, numbering=numbering, render_copy=lambda copy: _scope_text(
-            copy, report_data, body_data, profile_config, metric=str(block.get("metric", ""))))["text"]
+        source = scope_template(block, data) if kind == "scope" else str(block.get("text", ""))
+        body = prose(source, "text")
         if kind == "text" and block.get("history_emphasis"):
             from .raster_evidence import INLINE_MARKER
 
@@ -1066,9 +1115,10 @@ def _render_block_lines(
             if image:
                 lines.extend([image, ""])
         return
-    data = _find_metric_result(report_data, str(block.get("metric", "")))
     if block.get("lead") and kind != "enum":
-        lines.extend([_scope_text(str(block["lead"]), report_data, data, profile_config), ""])
+        source = str(block["lead"])
+        lines.extend([prose(source, "lead") if kind in ("table", "chart") else
+                      _scope_text(source, report_data, data, profile_config), ""])
     if kind == "summary":
         from terminator.report_findings import note, note_check
 
@@ -1086,15 +1136,7 @@ def _render_block_lines(
             lines.extend([_scope_text(str(block["tail"]), report_data, data, profile_config), ""])
         return
     if kind == "template":
-        def render_copy(text: str) -> str:
-            for key, value in data.items():
-                if isinstance(value, (str, int, float)):
-                    text = text.replace("{%s}" % key, _format(value, "int" if isinstance(value, int) else "text"))
-            return _TEMPLATE_RE.sub(
-                lambda m: _render_text(m[0], data, display=(profile_config or {}).get("_number_display"),
-                                       metric=str(block.get("metric", ""))) if m[2] else _template_value(data, m), text)
-        text = numbered_references(str(block.get("text", "")), numbering=numbering, render_copy=render_copy)["text"]
-        lines.extend([text.strip(), ""])
+        lines.extend([prose(str(block.get("text", "")), "text").strip(), ""])
         return
     if kind == "table":
         if block.get("province_column"):
@@ -1319,7 +1361,9 @@ def _render_block_lines(
         if context:
             notes.append(context)
     if block.get("note"):
-        note_text = _apply_refs(_scope_text(str(block["note"]), report_data, data, profile_config), numbering)
+        source = str(block["note"])
+        note_text = (prose(source, "note") if kind in ("table", "chart") else
+                     _apply_refs(_scope_text(source, report_data, data, profile_config), numbering))
         notes.append(f"注：{note_text}")
     if kind in _NOTE_KINDS:
         note_line = column_note(
@@ -1332,7 +1376,9 @@ def _render_block_lines(
     for note_text in notes:
         lines.extend(['<small style="color:#888;font-size:0.85em;">%s</small>' % note_text, ""])
     if block.get("tail") and kind != "enum":
-        lines.extend([_scope_text(str(block["tail"]), report_data, data, profile_config), ""])
+        source = str(block["tail"])
+        lines.extend([prose(source, "tail") if kind in ("table", "chart") else
+                      _scope_text(source, report_data, data, profile_config), ""])
 
 
 def _row_ratios(block: dict[str, Any], count: int) -> list[float]:
@@ -1357,21 +1403,24 @@ def render_table_section(report_data: dict, narratives: dict, section: Any, prof
         lines.extend([str(config["intro"]), ""])
     numbering = (profile_config or {}).get("_numbering")
     target = str((profile_config or {}).get("_output_target") or "markdown")
-    for block in config.get("blocks", []):
+    for index, block in enumerate(config.get("blocks", []), 1):
+        position = f"第 {index} 块"
         if str(block.get("type", "")) == "row":
             children = [child for child in block.get("blocks") or [] if isinstance(child, dict)]
             ratios = _row_ratios(block, len(children))
             if target in ("html", "docx") and len(children) > 1:
                 lines.append("[并排开始] %s" % "|".join("%g" % value for value in ratios))
-                for child in children:
+                for column, child in enumerate(children, 1):
                     lines.append("[并排列]")
-                    _render_block_lines(child, report_data, narratives, profile_config, numbering, lines, section)
+                    _render_block_lines(child, report_data, narratives, profile_config, numbering, lines, section,
+                                        f"{position}第 {column} 列")
                 lines.extend(["[并排结束]", ""])
             else:
-                for child in children:
-                    _render_block_lines(child, report_data, narratives, profile_config, numbering, lines, section)
+                for column, child in enumerate(children, 1):
+                    _render_block_lines(child, report_data, narratives, profile_config, numbering, lines, section,
+                                        f"{position}第 {column} 列")
             continue
-        _render_block_lines(block, report_data, narratives, profile_config, numbering, lines, section)
+        _render_block_lines(block, report_data, narratives, profile_config, numbering, lines, section, position)
     findings_config = config.get("findings")
     if findings_config:
         lines.extend(_findings(report_data, findings_config, display=(profile_config or {}).get("_number_display"),

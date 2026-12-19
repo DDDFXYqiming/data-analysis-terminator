@@ -23,7 +23,7 @@ export default function ReportFindingsNotice({ review, onModelSettings, onRerun 
   const labels = { invalid_reference: "引用错误", missing_data: "缺少数据", manual_review: "待人工核实" };
   const alertTitle = missing.length
     ? `本次报告有 ${missing.length} / ${expected} 处模型核心发现未生成`
-    : "文件已生成，核心发现有待核对项";
+    : "文件已生成，内容有待核对项";
   const modelIssue = missing.some(item => item.reason.startsWith("model_"));
   return (
     <Alert
@@ -41,7 +41,7 @@ export default function ReportFindingsNotice({ review, onModelSettings, onRerun 
           ))}</ul>
         </details>}
         {!!checks.length && <details>
-          <summary>查看引用与模型解读核对清单（{checks.length} 项）</summary>
+          <summary>查看成品核对清单（{checks.length} 项）</summary>
           <ul>{checks.map(item => (
             <li key={JSON.stringify([item.sectionId, item.block, item.metric, item.reference, item.kind])}>
               <strong>{labels[item.kind]} · {item.sectionTitle || item.sectionId}</strong>

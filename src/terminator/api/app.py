@@ -2651,12 +2651,14 @@ def create_app() -> FastAPI:
                                 preview_cache.put(target, metric_results,
                                                   fingerprint=preview_fingerprint(result_key), fetched_at=stamped)
 
-        from terminator.config.fact_references import finding_metric_ids
+        from terminator.config.fact_references import finding_metric_ids, prose_metric_ids
+        from terminator.render.table_section import block_prose_preview
         from terminator.render.finding_references import chapter_reference_titles, finding_preview, numbered_references
 
         numbering_conf = (render.get("docx") or {}).get("numbering") or {}
         numbering_enabled = bool(numbering_conf.get("enabled")) if isinstance(numbering_conf, dict) else False
         preview_fetched = not structure_only or preview_reused or is_mock
+        prose_config = {**templates, "_number_display": render.get("number_display")}
 
         def block_metric(metric_id: str):
             data = metric_results.get(metric_id) if metric_id else None
@@ -2720,6 +2722,12 @@ def create_app() -> FastAPI:
                 refs = numbered_references(text, preview_titles=titles, numbering_enabled=numbering_enabled)
                 if refs["values"]:
                     entry["data"] = {**(data or {}), "_numberedReferences": {"source": text, "values": refs["values"], "issues": refs["issues"]}}
+            prose = block_prose_preview(block, data or {}, metric_results, prose_config, block_metric,
+                                        titles=titles, numbering_enabled=numbering_enabled, fetched=preview_fetched)
+            if prose:
+                entry["data"] = {**(entry["data"] or {}), "_prosePreview": prose}
+                if structure_only and not preview_reused and not strict:
+                    is_sample |= any(block_metric(mid) is not None for mid in prose_metric_ids(block))
             if btype == "table" and is_local and not is_mock and (not structure_only or preview_reused) and isinstance(data, dict):
                 option = details.describe(target, cfg, block, data, source_revision)
                 if option:

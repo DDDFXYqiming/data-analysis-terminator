@@ -14,6 +14,7 @@ def _tokens(body: str) -> re.Pattern:
 
 
 FINDING_FIELDS = _tokens(r"(?:" + _METRIC + "::)?" + _PATH + _FORMAT)
+EXPLICIT_FIELDS = _tokens(_METRIC + "::" + _PATH + _FORMAT)
 OVERVIEW_REF = _tokens(_METRIC + r"(?:::|\.)" + _PATH + _FORMAT)
 
 
@@ -41,3 +42,21 @@ def finding_metric_ids(block: dict):
     for item in block.get("items") or []:
         if isinstance(item, dict):
             yield from metric_ids(item.get("text"), FINDING_FIELDS)
+
+PROSE_SLOTS = {
+    "text": ("text",), "template": ("text",), "scope": ("text",),
+    "table": ("lead", "note", "tail"), "chart": ("lead", "note", "tail"),
+}
+
+
+def prose_metric_ids(block: dict):
+    if block.get("ledger_only"):
+        return
+    kind = block.get("type", "table")
+    if kind == "row":
+        for child in block.get("blocks") or []:
+            if isinstance(child, dict):
+                yield from prose_metric_ids(child)
+    else:
+        for slot in PROSE_SLOTS.get(kind, ()):
+            yield from metric_ids(block.get(slot), EXPLICIT_FIELDS)
