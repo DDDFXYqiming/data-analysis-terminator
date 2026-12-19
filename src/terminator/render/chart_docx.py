@@ -164,6 +164,11 @@ def _line_value_label(value: float, unit: str) -> str:
     return format(rounded, ",f").rstrip("0").rstrip(".") + unit
 
 
+def _chart_mark(ax, x, y, number):
+    ax.scatter([x], [y], s=74, color="#a21d45", zorder=7, marker="D", clip_on=False)
+    ax.annotate(str(number), (x, y), fontsize=6, color="white", ha="center", va="center", zorder=8, annotation_clip=False)
+
+
 def line(
     x: Sequence[str],
     series: dict[str, Sequence[float]],
@@ -178,6 +183,8 @@ def line(
     width_cm: float | None = None,
     show_values: bool = False,
     unit: str = "",
+    category_label: str = "",
+    point_marks: Sequence[tuple[str, int]] = (),
 ) -> str:
     plt = _pyplot()
     size = (7.2, 3.4)
@@ -221,6 +228,13 @@ def line(
             ha="center",
             arrowprops={"arrowstyle": "-", "color": "#e11d48", "linewidth": 0.6},
         )
+    if len(series) == 1:
+        values = next(iter(series.values()))
+        for key, number in point_marks:
+            if key in positions and isfinite(values[positions[key]]):
+                _chart_mark(ax, positions[key], values[positions[key]], number)
+    if category_label:
+        ax.set_xlabel(category_label, fontsize=9)
     ax.set_title(title, fontsize=11)
     ax.set_ylabel("" if not title and ylabel == "数量" else ylabel, fontsize=9)
     if len(series) > 1:
@@ -698,6 +712,8 @@ def bar(
     primary: str = "",
     grouped: bool = False,
     width_cm: float | None = None,
+    category_label: str = "",
+    point_marks: Sequence[tuple[str, int]] = (),
 ) -> str:
     plt = _pyplot()
     count = len(series) or 1
@@ -729,6 +745,15 @@ def bar(
                     ax.text(rect.get_width(), rect.get_y() + rect.get_height() / 2, fmt(float(value)), va="center", ha="left", fontsize=6.5, color="#1f2937")
                 else:
                     ax.text(rect.get_x() + rect.get_width() / 2, rect.get_height(), fmt(float(value)), ha="center", va="bottom", fontsize=6.5, color="#1f2937")
+    if count == 1:
+        lookup = {label: i for i, label in enumerate(labels)}
+        values = next(iter(series.values()))
+        for key, number in point_marks:
+            if key not in lookup or not isfinite(values[lookup[key]]):
+                continue
+            index = lookup[key]
+            value = values[index]
+            _chart_mark(ax, value if horizontal else index, index if horizontal else value, number)
     if use_log:
         if horizontal:
             ax.set_xscale("log")
@@ -753,6 +778,11 @@ def bar(
         ax.set_xticklabels(visible, rotation=65 if len(labels)>8 else 36 if rotate else 0,
                            ha="right" if rotate else "center", fontsize=8)
         ax.set_ylabel("" if not title and xlabel == "数量" else xlabel, fontsize=9)
+    if category_label:
+        if horizontal:
+            ax.set_ylabel(category_label, fontsize=9)
+        else:
+            ax.set_xlabel(category_label, fontsize=9)
     ax.set_title(title, fontsize=11)
     if count > 1:
         ax.legend(fontsize=8, frameon=False)
@@ -946,12 +976,16 @@ def render_metric_chart(
     limit = int(parts[6]) if len(parts) > 6 and parts[6].isdigit() else 0
     defaults = (chart_defaults or {}).get(chart_type, {})
     options = {str(k): str(v) for k, v in defaults.items()} if isinstance(defaults, dict) else {}
+    options.pop("point_decoration", None)
     for part in parts[7:]:
         if "=" in part:
             key, _, value = part.partition("=")
             options[key.strip()] = value.strip()
     positional = [part for part in parts[7:] if "=" not in part]
 
+    from terminator.render.chart_marks import decode, points
+
+    axes, marks = decode(options.get("point_decoration")) if chart_type in ("line", "bar", "barh") else ({}, [])
     block_color = options.get("color", "")
     primary = block_color if _is_hex_color(block_color) else primary_color
 
@@ -1082,7 +1116,7 @@ def render_metric_chart(
         name = f"kpi_{len(list(out_dir.glob('*.png')))}"
         return safe(_kpi_spark, points, out_dir, name, primary, cfg.get("mark_latest") is not False), title
     legacy = chart_type in ("stack", "heat", "line_anomaly") or (chart_type == "area" and bool(positional))
-    rows = data.get(rows_key)
+    rows = data[rows_key] if rows_key in data else _value(data, rows_key)
     if not rows and (legacy or not _flag("strict_rows")):
         rows = data.get("items") or data.get("buckets") or []
     if isinstance(rows, dict):
@@ -1128,12 +1162,13 @@ def render_metric_chart(
                         options.get("xlabel") or caption, _flag("values"), width_cm=width_cm, unit=unit, primary=primary or "#3b32f9", grouped=True)
         return path, title
     ordered = order in ("asc", "desc")
+    decoration_rows = rows
     if limit and not ordered:
         rows = rows[:limit]
     numerator = options.get("numerator") or ""
     share_pct = not legacy and value_key == "share_pct" and not numerator
     pct = _flag("pct") or bool(numerator) or share_pct
-    unit = options.get("unit", "")
+    unit = axes.get("unit") or options.get("unit", "")
     totals_by_key: dict[str, dict[str, float]] = {key: {} for key in value_keys}
     label_order: list[str] = []
     for row in rows:
@@ -1190,16 +1225,25 @@ def render_metric_chart(
             labels = labels[:limit]
     values = [totals_by_key[value_keys[0]].get(label, 0.0) for label in labels]
     series_values = {key: [totals_by_key[key].get(label, 0.0) for label in labels] for key in value_keys}
+    if (axes or marks) and not numerator and len(value_keys) == 1:
+        # When decorated, render the same category set used to decide which marks publish.
+        plotted = points(decoration_rows, label_key, value_key, limit, order)
+        labels, values = list(plotted), list(plotted.values())
+        series_values = {value_key: values}
     if not labels or (legacy and not any(values)):
         return "", ""
-    value_label = options.get("ylabel") or unit or ("占比(%)" if pct else "数量")
-    axis_label = options.get("xlabel") or value_label
+    value_label = axes.get("value") or options.get("ylabel") or unit or ("占比(%)" if pct else "数量")
+    axis_label = axes.get("value") or options.get("xlabel") or value_label
+    if axes.get("unit"):
+        value_label = value_label if unit in value_label else f"{value_label}（{unit}）"
+        axis_label = axis_label if unit in axis_label else f"{axis_label}（{unit}）"
     show_values = pct or _flag("values")
     name = "%s_%s" % (metric_id, len(list(out_dir.glob("*.png"))))
     if chart_type == "line":
         line_series = {key: series_values[key] for key in value_keys}
         path = safe(line, labels, line_series, plot_title, out_dir, name, value_label, primary=primary,
-                    width_cm=width_cm, show_values=_flag("values"), unit=unit or ("%" if pct else ""))
+                    width_cm=width_cm, show_values=_flag("values"), unit=unit or ("%" if pct else ""),
+                    category_label=axes.get("category", ""), point_marks=marks)
     elif chart_type == "line_anomaly":
         points = []
         lookup = dict(zip(labels, values))
@@ -1252,6 +1296,8 @@ def render_metric_chart(
             2 if share_pct else 1,
             primary=primary,
             width_cm=width_cm,
+            category_label=axes.get("category", ""),
+            point_marks=marks,
         )
     return path or "", title
 
