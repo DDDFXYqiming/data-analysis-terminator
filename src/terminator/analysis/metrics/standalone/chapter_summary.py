@@ -431,20 +431,21 @@ def _merge_fields(target, source):
             target[key] = value
 
 
-def _current_period(inputs, context) -> str:
+def current_period(inputs, context) -> tuple[str, str]:
     period_input = inputs.get("账期")
     points = (period_input.get("points") or []) if isinstance(period_input, dict) else []
     period = _months_text(points)
     if period:
-        return period
+        return period, "upstream"
     window = [context.get("start_date"), context.get("end_date")]
     bounds = _months_text([{"key": point} for point in window if isinstance(point, str)])
     if bounds:
-        return bounds
+        return bounds, "window"
     month = str((context.get("data_profile") or {}).get("target_month") or "")
     if re.fullmatch(r"[0-9]{6}", month):
         month = month[:4] + "-" + month[4:]
-    return _months_text([{"key": month}])
+    month_text = _months_text([{"key": month}])
+    return month_text, "target" if month_text else "unknown"
 
 
 def _coverage_fact(value: Any) -> tuple[int, float, float] | None:
@@ -523,8 +524,8 @@ class Module:
     def build_query(self, definition: MetricDefinition, context: dict[str, Any]) -> dict[str, Any] | None:
         return None
 
-    def normalize(self, definition: MetricDefinition, response: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
-        inputs = context.get("metric_inputs") or {}
+    def collect_facts(self, definition: MetricDefinition, inputs: dict[str, Any], context: dict[str, Any]):
+        """The exact facts used by model runs, shared with the model-free scope check."""
         pick = definition.map_param("pick")
         payload: dict[str, Any] = {}
         coverage_facts = {}
@@ -560,11 +561,19 @@ class Module:
             if compacted:
                 payload[name] = compacted
         numbers = _count_numbers(payload)
-        period = _current_period(inputs, context)
+        period, period_kind = current_period(inputs, context)
         if period:
-            payload = {"实际统计账期": period, **payload}
+            period_label = "方案目标月份（不代表所有上游的数据范围）" if period_kind == "target" else "实际统计账期"
+            payload = {period_label: period, **payload}
         if coverage_facts:
             payload["已选的标签覆盖口径（来自同一上游）"] = coverage_facts
+        return payload, numbers, period, period_kind, coverage_facts, coverage_sources, guard_facts
+
+    def normalize(self, definition: MetricDefinition, response: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
+        inputs = context.get("metric_inputs") or {}
+        payload, numbers, period, period_kind, coverage_facts, coverage_sources, guard_facts = (
+            self.collect_facts(definition, inputs, context)
+        )
         minimum = definition.int_param("min_numbers", default=6)
         result = {
             "id": definition.id,
@@ -585,7 +594,9 @@ class Module:
             return result
         raw_digits = definition.params.get("narrative_digits")
         digits = raw_digits if type(raw_digits) is int and 0 <= raw_digits <= 6 else None
-        if period:
+        if period_kind == "target":
+            prompt += "\n方案目标月份只说明出报告的月份，不能代替上游累计期。没有源数据证明的起止时间，不要假定。"
+        elif period:
             prompt += "\n本次只按事实中的实际统计账期撰写；不要使用提示词旧例中的年月或固定月数。"
         if coverage_facts or guard_facts:
             prompt += "\n只有已选的真实标签命中率可作标签覆盖率；没有选中则不写。前 N 合计不是覆盖率。"

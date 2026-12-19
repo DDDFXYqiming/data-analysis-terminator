@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { Button, Input, InputNumber, Modal, Select, Switch, Tooltip, message } from "antd";
-import { ApiError, createMetric, fetchLinkedSources, fetchLedgers, fetchProfile, humanError, previewMetric, saveProfile, type LinkedSources, type MetricRevisionReceipt } from "../api";
+import { ApiError, createMetric, fetchLinkedSources, fetchLedgers, fetchProfile, humanError, previewMetric, previewSummaryInputs, saveProfile, type LinkedSources, type MetricRevisionReceipt } from "../api";
 import { classifyRunError } from "../runError";
 import { matchesFieldType } from "../fieldTypes";
 import type { PoolField } from "../useProfile";
 import type { MetricPreviewResult, ModuleSchema } from "../types";
 
 import { LLMPreviewScope } from "./LLMPreviewScope";
+import { ChapterSummaryInputs, ChapterSummaryInputsPreview, type SummaryInputsResult, type SummaryPicks, type SummarySources } from "./ChapterSummaryInputs";
 import { NumberDisplayFields } from "./NumberDisplayFields";
 import { SavedAggregateFields } from "./SavedAggregateFields";
 import { displayRuleProblem, type DisplayPolicy, type NumberDisplay } from "../numberDisplay";
@@ -177,6 +178,7 @@ function ResultView({ result }: { result: MetricPreviewResult }) {
     return <p role="alert" className="metric-error">试跑没有取得真实结果。{failureHint(result.error || data?._error)}</p>;
   }
   if (!data) return <p className="metric-result">试跑没有返回数据，请检查所选字段和统计范围。</p>;
+  if (data.summaryInputs === true) return <ChapterSummaryInputsPreview data={data as unknown as SummaryInputsResult}/>;
   if ("chapter_id" in data && ("text" in data || "_finding_notice" in data)) {
     return <p className="metric-result" role="status">{String(data.text || data._finding_notice || "本期未生成摘要。")}</p>;
   }
@@ -274,7 +276,7 @@ export default function MetricCreator({
     return ()=>{live=false};
   },[profile,moduleName]);
   const [trial, setTrial] = useState<MetricPreviewResult | null>(null);
-  const [busy, setBusy] = useState<"" | "trial" | "save">("");
+  const [busy, setBusy] = useState<"" | "trial" | "inputs" | "save">("");
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
   const skipped = modules.length - usable.length;
@@ -299,7 +301,14 @@ export default function MetricCreator({
   const ranks = movement ? Object.entries(definitions).filter(([key, item]) => key !== id && item.module === "within_group_rank") : [];
   const chosenRanks = ranks.map(([key]) => key);
   const calc = ["metric_formula","row_formula","case_calculation"].includes(moduleName) ? calculationDefinition(moduleName,draft) : null;
-  const inputs: Record<string, string> | undefined = calc ? calc.inputs : projection && typeof draft.source_id === "string" && draft.source_id ? {source:draft.source_id}
+  const initialSummarySources = (seed.inputs ?? {}) as SummarySources;
+  const initialSummaryPicks = (seed.pick ?? {}) as SummaryPicks;
+  const summarySources = (draft.summaryInputs ?? initialSummarySources) as SummarySources;
+  const summaryPicks = (draft.pick ?? {}) as SummaryPicks;
+  const summaryRebound = summaryEdit && JSON.stringify(summarySources) !== JSON.stringify(initialSummarySources);
+  const summarySourcesReady = !summaryRebound || Object.keys(summarySources).length > 0 &&
+    Object.entries(summarySources).every(([alias, metric]) => initialSummarySources[alias] === metric || !!summaryPicks[alias]?.length);
+  const inputs: Record<string, string> | undefined = summaryRebound ? summarySources : calc ? calc.inputs : projection && typeof draft.source_id === "string" && draft.source_id ? {source:draft.source_id}
     : movement && typeof draft.current_id === "string" && typeof draft.previous_id === "string" && draft.current_id !== draft.previous_id
       && chosenRanks.includes(draft.current_id) && chosenRanks.includes(draft.previous_id)
       ? {current:draft.current_id,previous:draft.previous_id} : undefined;
@@ -326,7 +335,7 @@ export default function MetricCreator({
   }, [advancedError, advancedOpen]);
   const revisionReady = moduleName !== "latest_key_rows" || draft.revision_mode === "keep_all" ||
     (Array.isArray(draft.revision_keys) && draft.revision_keys.length > 0 && typeof draft.revision_time === "string");
-  const canTrial = !!schema && revisionReady && !busy && !styleBusy && !missing.length && !paramErrors.length && (!(projection || movement) || !!inputs) && (!calc || !!calc.ok);
+  const canTrial = !!schema && summarySourcesReady && revisionReady && !busy && !styleBusy && !missing.length && !paramErrors.length && (!(projection || movement) || !!inputs) && (!calc || !!calc.ok);
   const summaryReady = !summaryEdit || typeof draft.prompt === "string" && !!draft.prompt.trim();
   const canSave = canTrial && summaryReady && !!id && (genericEdit || !idError) && (!editId || !!editingSnapshot) && calculationChanged;
 
@@ -347,9 +356,9 @@ export default function MetricCreator({
     setError("");
   };
 
-  const runTrial = async () => {
+  const runTrial = async (inputsOnly = false) => {
     if (!canTrial) return;
-    setBusy("trial");
+    setBusy(inputsOnly ? "inputs" : "trial");
     setError("");
     setTrial(null);
     try {
@@ -359,7 +368,8 @@ export default function MetricCreator({
         for (const key of Object.keys(savedAggregate(existing))) if (!(key in params)) delete input[key];
       }
       const proposed = { ...input, id: editId || availableId("_trial", used), module: moduleName, ...(inputs ? {inputs} : {}) };
-      let result = await previewMetric(profile, proposed);
+      const request = inputsOnly ? previewSummaryInputs(profile, proposed) : previewMetric(profile, proposed);
+      let result = await request;
       if (summaryEdit && result.requiresLLM) {
         const scope = result.scope;
         const revision = scope?.revision;
@@ -374,7 +384,7 @@ export default function MetricCreator({
       }
       setTrial(result);
     } catch (e) {
-      setError(`试跑失败。${failureHint(e)}`);
+      setError(inputsOnly ? `脱敏输入预览失败。${failureHint(e)}` : `试跑失败。${failureHint(e)}`);
     } finally {
       setBusy("");
     }
@@ -679,23 +689,12 @@ export default function MetricCreator({
                 onChange={value=>changeParams({...draft,narrative_digits:value??undefined})}/>
             </label>
             <p className="metric-note">用于百分比、小时和万单位，整数和年月不变。</p>
-            {Object.entries((existing?.inputs ?? {}) as Record<string,string>).map(([alias,mid])=>{
-              const mapping = (draft.pick ?? {}) as Record<string,string[]>;
-              const module = modules.find(m=>m.name===definitions[mid]?.module);
-              const declared = module?.result_schema;
-              const labels:Record<string,string> = {"label_coverage.matched_count":"真实标签命中量",
-                "label_coverage.matched_pct":"真实标签命中率", "covered_count":"前 N 主题合计（非标签覆盖率）",
-                "label_coverage.rows":"按标签状态分行"};
-              const keys=[...new Set([...Object.keys(declared?.scalars ?? {}),...Object.keys(declared?.rowSets ?? {}),
-                ...(module?.output_fields ?? []),...(mapping[alias] ?? [])])];
-              return <label key={alias}>{alias} · {mid} 的字段
-                <Select mode="tags" size="small" showSearch aria-label={alias+"的取数字段"} disabled={!!busy}
-                  placeholder="不限制字段（沿用当前上游）" value={mapping[alias] ?? []}
-                  options={keys.map(value=>({value,label:labels[value] ? `${labels[value]} · ${value}` : value}))}
-                  onChange={(value:string[])=>{const next={...mapping};if(value.length)next[alias]=value;else delete next[alias];
-                    changeParams({...draft,pick:next});}}/>
-              </label>;
-            })}
+            <ChapterSummaryInputs definitions={definitions} modules={modules} owner={id} local={local}
+              locked={!!busy} sources={summarySources} picks={summaryPicks} initialSources={initialSummarySources}
+              initialPicks={initialSummaryPicks} onChange={(nextSources, nextPicks) =>
+                changeParams({...draft,summaryInputs:nextSources,pick:nextPicks})}/>
+            {!summarySourcesReady && !Object.keys(summarySources).length &&
+              <p className="metric-note">章节摘要至少需要一个上游指标。</p>}
           </fieldset> : calc ? <CalculationFields mode={moduleName} draft={draft} change={changeParams} defs={definitions}
             modules={modules} fields={poolFields} owner={id} busy={!!busy} local={local} /> : projection ? <ProjectionFields profile={profile} local={local} defs={definitions} modules={modules}
             ownerId={id} saved={draft} busy={!!busy} onChange={next=>changeParams(next)} /> : portable ? (
@@ -785,9 +784,11 @@ export default function MetricCreator({
           {trial && <ResultView result={trial} />}
           {error && <p role="alert" className="metric-error">{error}</p>}
           <div className="metric-actions">
+            {summaryEdit && schema && <Button size="small" loading={busy === "inputs"} disabled={!canTrial}
+              onClick={() => void runTrial(true)}>预览脱敏输入</Button>}
             <Tooltip title="先算一遍看看结果对不对，不会保存。">
               <span>
-                <Button size="small" block loading={busy === "trial"} disabled={!canTrial} onClick={runTrial}>
+                <Button size="small" block loading={busy === "trial"} disabled={!canTrial} onClick={() => void runTrial()}>
                   试跑
                 </Button>
               </span>

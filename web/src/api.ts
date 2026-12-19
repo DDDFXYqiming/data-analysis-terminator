@@ -593,6 +593,12 @@ export function previewMetric(
   });
 }
 
+export function previewSummaryInputs(profile: string, metric: Record<string, unknown>): Promise<MetricPreviewResult> {
+  return jsonFetch("/api/metrics/preview", {
+    method: "POST", body: JSON.stringify({profile, metric, summaryInputsOnly: true}),
+  });
+}
+
 export type MetricRevisionReceipt = Readonly<{ before: string; after: string }>;
 
 export async function createMetric(

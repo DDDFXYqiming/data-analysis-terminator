@@ -11962,6 +11962,11 @@
             "title": "Allowllm",
             "default": false
           },
+          "summaryInputsOnly": {
+            "type": "boolean",
+            "title": "Summaryinputsonly",
+            "default": false
+          },
           "trialFor": {
             "anyOf": [
               {

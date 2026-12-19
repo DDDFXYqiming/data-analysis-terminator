@@ -396,6 +396,7 @@ class PreviewRequest(BaseModel):
     profile: str = "mock_library"
     metric: dict[str, Any] = Field(default_factory=dict)
     allowLLM: StrictBool = False
+    summaryInputsOnly: StrictBool = False
     trialFor: str | None = Field(None, min_length=1, max_length=120)
     scopeRevision: str | None = Field(None, description="确认时回传首次响应的 scope.revision，防止执行范围变化")
 
@@ -487,8 +488,10 @@ def _append_metric(
             raise ValueError("通用聚合请用 analysis 提交统计定义，不能混用旧参数")
     elif req.analysis is not None:
         raise ValueError("只有通用聚合模块接受 analysis 定义")
-    if req.inputs and req.module not in {"result_projection", "rank_movement", "metric_formula"}:
-        raise ValueError("此新增指标表单不支持绑定上游")
+    summary_rebind = (req.module == "chapter_summary" and req.expected_metric is not None
+                      and "inputs" in req.model_fields_set)
+    if req.inputs and not summary_rebind and req.module not in {"result_projection", "rank_movement", "metric_formula"}:
+        raise ValueError("此表单不支持绑定上游")
     unknown = req.params.keys() - allowed
     if unknown:
         raise ValueError(f"含未声明参数：{', '.join(sorted(unknown))}")
@@ -578,6 +581,18 @@ def _append_metric(
                 definition = merge_metric_params(existing, params, req.remove_params, allowed)
             if "inputs" in req.model_fields_set:
                 definition["inputs"] = inputs
+            if summary_rebind:
+                from terminator.api.metric_edit import validate_summary_inputs, validate_summary_picks
+
+                validate_summary_inputs(inputs)
+                validate_summary_picks(definition.get("pick", {}), inputs)
+                old_inputs = existing.get("inputs") or {}
+                added = {alias for alias, mid in inputs.items() if old_inputs.get(alias) != mid}
+                if any(not definition.get("pick", {}).get(alias) for alias in added):
+                    raise ValueError("请选择每个新绑定来源的结果字段，不能默认发送所有数据")
+                new_sources = {inputs[alias] for alias in added}
+                if any(item["module"] == "aggregate" and item["id"] in new_sources for item in metrics):
+                    raise ValueError("章节摘要不能直接引用通用聚合，请先组合为明确的结果行集")
         else:
             definition = {"id": req.id, "module": req.module, **params}
         if "field" in allowed and not str(definition.get("field") or "").strip():
@@ -2226,6 +2241,22 @@ def create_app() -> FastAPI:
             plan.require_complete()
         except (ValueError, TypeError, AttributeError, ProfileError, OSError) as exc:
             raise HTTPException(400, str(exc)) from exc
+
+        if req.summaryInputsOnly:
+            if module_name != "chapter_summary" or req.allowLLM or req.scopeRevision or req.trialFor:
+                raise HTTPException(400, "脱敏输入预览仅用于章节摘要，不能同时批准调用模型或记录收据")
+            try:
+                with preview_progress.observe(PROFILES_DIR / req.profile, x_dat_preview_key, trial=True, request=request) as progress:
+                    result = modules.run_metric_preview(
+                        req.profile, metric, plan=plan, settings=runtime_settings.get_settings(),
+                        summary_inputs_only=True, on_progress=progress,
+                    )
+            except PreviewCancelled as exc:
+                raise HTTPException(409, str(exc)) from exc
+            except Exception as exc:
+                logger.info("Summary input preview unavailable (%s)", type(exc).__name__)
+                raise HTTPException(400, "未取得真实摘要输入。请核对上游可否独立试跑及当前数据源。") from exc
+            return {"mock": False, "data": result}
 
         if plan.llm_ids or req.scopeRevision is not None:
             scope = _llm_preview_scope(req.profile, metric, plan=plan)
