@@ -5223,6 +5223,7 @@ export interface components {
              */
             intro: string;
             findings?: components["schemas"]["FindingsModel"] | null;
+            findingsData?: components["schemas"]["BlockDataModel"] | null;
             /** Blocks */
             blocks?: components["schemas"]["BlockModel"][];
         };

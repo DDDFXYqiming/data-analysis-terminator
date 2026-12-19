@@ -6,7 +6,7 @@ import {
   ARCHIVE_ORDER_BINDING_INVALID, archiveOrderBinding, orderBindingLabel, orderNumberAmount, storedOrderNumber,
 } from "../archiveOrderBinding";
 const ORDER_STORES = "history_store_complaints", ORDER_TREND = "archive_rollforward_series";
-import { findingItems } from "../findings";
+import { findingItems, findingText, numberedPreview, numberedToken, type ReferenceIssue } from "../findings";
 import { METRIC_OPTIONAL_TYPES } from "./blockChoices";
 import { matrixRows } from "../matrixRows";
 import { floatingTooltip } from "../floatingTooltip";
@@ -1273,25 +1273,33 @@ function TextBlock({ block }: { block: Block }) {
     return String(v);
   };
   const scalarToken = /\{([A-Za-z_][A-Za-z0-9_.]*)(?::([a-z][a-z0-9_]*))?\}/g;
-  const fallback=()=>text.replace(scalarToken,(token,key,kind)=>value(token,key,kind));
-  if(!archive)return <div className="template-text">{fallback()}</div>;
+  const numbered = numberedPreview(block, text);
+  const numberLabel = (token: string) => numbered?.values[token] ?? "〔保存后核对编号〕";
+  const copyTokens = new RegExp(numberedToken().source + "|" + scalarToken.source, "g");
+  const body = (copy: string) => copy.replace(copyTokens, (token, key, kind) =>
+    key ? value(token, key, kind) : numberLabel(token));
+  const renderBody = (content: React.ReactNode) => <div className="template-text">
+    {content}
+    <ReferenceNotes issues={numbered?.issues ?? []} />
+  </div>;
+  if(!archive)return renderBody(body(text));
   const bound=archiveOrderBinding(block);
-  if(bound)return <div className="template-text">{bound.map((part,i)=>{
-    if(part.state==="literal")return part.text;
-    if(part.state==="other")return part.text.replace(scalarToken,(token,key,kind)=>value(token,key,kind));
+  if(bound)return renderBody(bound.map((part,i)=>{
+    if(part.state==="literal")return part.text.replace(numberedToken(), numberLabel);
+    if(part.state==="other")return body(part.text);
     if(part.state!=="ready")return <span key={i} aria-label={part.text}>{part.text}</span>;
     return <OrderEvidenceLink key={i} target={{label:orderBindingLabel[part.field],
       expected:{field:part.field,value:part.amount}}}>{part.text}</OrderEvidenceLink>;
-  })}</div>;
+  }));
   const typed=storedOrderNumber(block);
-  if(!typed.attached)return <div className="template-text">{fallback()}</div>;
+  if(!typed.attached)return renderBody(body(text));
   const b=typed.binding;
-  if(!b)return <div className="template-text">{fallback()} <span role="status">{ARCHIVE_ORDER_BINDING_INVALID}</span></div>;
-  return <div className="template-text">{text.slice(0,b.start)}<OrderEvidenceLink target={{
+  if(!b)return renderBody(<>{body(text)} <span role="status">{ARCHIVE_ORDER_BINDING_INVALID}</span></>);
+  return renderBody(<>{body(text.slice(0,b.start))}<OrderEvidenceLink target={{
     label:"已选门店 · "+orderBindingLabel[b.field],month:b.month,store:b.store,
     expected:{field:b.field,value:orderNumberAmount(b.text,b.field)!,datasetVersion:b.datasetVersion,
       valid:b.valid,complaints:b.complaints},
-  }}>{b.text}</OrderEvidenceLink>{text.slice(b.start+b.text.length)}</div>;
+  }}>{b.text}</OrderEvidenceLink>{body(text.slice(b.start+b.text.length))}</>);
 }
 
 function PairsBlock({ block }: { block: Block }) {
@@ -1382,29 +1390,22 @@ function StatsBlock({ block }: { block: Block }) {
   </>;
 }
 
-export const FindingValues = createContext<Record<string, Record<string, string>>>({});
+function ReferenceNotes({ issues, at }: { issues: ReferenceIssue[]; at?: string }) {
+  if (!issues.length) return null;
+  return <ul className="reference-notes" aria-label="引用待核对">
+    {issues.map(({ ref, reason }, index) => <li key={index}>{at ? at + "：" : ""}{ref} · {reason}</li>)}
+  </ul>;
+}
 
 function FindingsBlock({ block }: { block: Block }) {
-  const policy = useContext(NumberDisplayContext);
-  const values = useContext(FindingValues);
-  const texts = findingItems(block).map(item => {
-    const data = item.metric && item.metric !== block.metric ? null : block.data;
-    const template = item.text ?? data?.text ?? data?._finding_notice;
-    if (template == null) return String(data?._error || "待生成指标文本，或在属性中填写结论");
-    return String(template).replace(/\{([\w.]+)(?::(\w+))?\}/g, (token, name: string, kind?: string) => {
-      const value = name.split(".").reduce<unknown>((obj, key) =>
-        obj && typeof obj === "object" && Object.prototype.hasOwnProperty.call(obj, key) ? (obj as Record<string, unknown>)[key] : undefined, data);
-      if (value == null) return values[item.metric || block.metric]?.[name] ?? token;
-      if (typeof value === "object") return token;
-      if (typeof value === "boolean") return value ? "是" : "否";
-      return (kind && templateWan(value,kind,policy,item.metric || block.metric)) ||
-        fmt(value, kind || (Number.isInteger(value) ? "int" : undefined));
-    });
-  }).filter(Boolean);
+  const rows = findingItems(block).map((item, index) => findingText(block, item, index));
+  const texts = rows.map(row => row.text).filter(Boolean);
   return <div className="findings-box">
     <strong>{String(block.config.title || "核心发现")}</strong>
     {block.config.paragraph ? <div>{texts.join(" ")}</div> :
       <ul style={{margin:"4px 0",paddingInlineStart:20}}>{texts.map((text,i) => <li key={i}>{text}</li>)}</ul>}
+    {rows.map((row, index) => <ReferenceNotes key={index} issues={row.issues}
+      at={`第 ${index + 1} 条 · ${row.metric || "无指标"}`} />)}
   </div>;
 }
 

@@ -814,6 +814,7 @@ class SectionModel(BaseModel):
     metrics: list[str] = Field(default_factory=list)
     intro: str = ""
     findings: FindingsModel | None = None
+    findingsData: BlockDataModel | None = None
     blocks: list[BlockModel] = Field(default_factory=list)
 
 
@@ -2601,11 +2602,28 @@ def create_app() -> FastAPI:
                                 preview_cache.put(target, metric_results,
                                                   fingerprint=preview_fingerprint(result_key), fetched_at=stamped)
 
-        def build_block_entry(block: dict[str, Any]) -> dict[str, Any]:
+        from terminator.render.finding_references import chapter_reference_titles, finding_preview, numbered_references
+
+        numbering_conf = (render.get("docx") or {}).get("numbering") or {}
+        numbering_enabled = bool(numbering_conf.get("enabled")) if isinstance(numbering_conf, dict) else False
+        preview_fetched = not structure_only or preview_reused or is_mock
+
+        def block_metric(metric_id: str):
+            data = metric_results.get(metric_id) if metric_id else None
+            if data is None and metric_id and (is_mock or structure_only and not preview_reused and not strict):
+                data = mock_data.metric_by_id(metric_id, profile_name=profile)
+            return data
+
+        def finding_data(block: dict[str, Any], titles: dict) -> dict:
+            return {"_findingPreview": finding_preview(block, block_metric,
+                        display=render.get("number_display"), fetched=preview_fetched,
+                        preview_titles=titles, numbering_enabled=numbering_enabled)}
+
+        def build_block_entry(block: dict[str, Any], titles: dict) -> dict[str, Any]:
             btype = str(block.get("type", "table"))
             metric_id = str(block.get("metric") or "")
             if btype == "row":
-                children = [build_block_entry(child) for child in block.get("blocks") or [] if isinstance(child, dict)]
+                children = [build_block_entry(child, titles) for child in block.get("blocks") or [] if isinstance(child, dict)]
                 entry = {
                     "type": btype,
                     "metric": "",
@@ -2618,11 +2636,7 @@ def create_app() -> FastAPI:
                 if any(child.get("sample") for child in children):
                     entry["sample"] = True
                 return entry
-            data = metric_results.get(metric_id) if metric_id else None
-            if is_mock and data is None and metric_id:
-                data = mock_data.metric_by_id(metric_id,profile_name=profile)
-            if structure_only and not preview_reused and data is None and metric_id and not strict:
-                data = mock_data.metric_by_id(metric_id,profile_name=profile)
+            data = block_metric(metric_id)
             is_sample = structure_only and not preview_reused and data is not None
             entry = {
                 "type": btype,
@@ -2645,6 +2659,16 @@ def create_app() -> FastAPI:
                 entry["data"] = {**(data or {}), "_scopePreview": resolved}
                 if structure_only and not preview_reused and not strict and resolved["values"]:
                     entry["sample"] = True
+            if btype == "findings":
+                entry["data"] = {**(data or {}), **finding_data(block, titles)}
+                if structure_only and not preview_reused and not strict:
+                    is_sample |= any(block_metric(str(item.get("metric") or "")) is not None
+                                     for item in block.get("items") or [] if isinstance(item, dict))
+            if btype in ("text", "template"):
+                text = str(block.get("text") or "")
+                refs = numbered_references(text, preview_titles=titles, numbering_enabled=numbering_enabled)
+                if refs["values"]:
+                    entry["data"] = {**(data or {}), "_numberedReferences": {"source": text, "values": refs["values"], "issues": refs["issues"]}}
             if btype == "table" and is_local and not is_mock and (not structure_only or preview_reused) and isinstance(data, dict):
                 option = details.describe(target, cfg, block, data, source_revision)
                 if option:
@@ -2660,9 +2684,15 @@ def create_app() -> FastAPI:
         chapters = []
         for ch in spec.chapters:
             sections = []
+            titles = chapter_reference_titles([section_cfg.get(sec.id) or {} for sec in ch.sections
+                                               if sec.renderer == "table_section"])
             for sec in ch.sections:
                 sec_conf = section_cfg.get(sec.id) or {}
-                blocks = [build_block_entry(block) for block in sec_conf.get("blocks") or [] if isinstance(block, dict)]
+                blocks = [build_block_entry(block, titles) for block in sec_conf.get("blocks") or [] if isinstance(block, dict)]
+                findings = sec_conf.get("findings") or None
+                legacy_data = finding_data(findings, titles) if findings else None
+                if legacy_data is not None and structure_only and not preview_reused and not strict:
+                    legacy_data["_sample"] = any(block_metric(row["metric"]) is not None for row in legacy_data["_findingPreview"])
                 sections.append(
                     {
                         "id": sec.id,
@@ -2672,7 +2702,8 @@ def create_app() -> FastAPI:
                         "renderer": sec.renderer,
                         "metrics": list(sec.metrics),
                         "intro": sec_conf.get("intro") or "",
-                        "findings": sec_conf.get("findings") or None,
+                        "findings": findings,
+                        "findingsData": legacy_data,
                         "blocks": blocks,
                     }
                 )

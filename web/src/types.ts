@@ -34,6 +34,7 @@ export interface Section {
   metrics: string[];
   intro: string;
   findings: Findings | null;
+  findingsData?: BlockData | null;
   blocks: Block[];
 }
 

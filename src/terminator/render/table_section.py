@@ -6,6 +6,7 @@ from html import escape
 
 from typing import Any
 
+from terminator.render.finding_references import numbered_references, resolve_finding_text
 from terminator.render.renderers_core import _escape_table, _find_metric_result
 from terminator.render.number_display import alert_color, display_link, display_text, select_rule
 from terminator.render.table_cell_marks import cell_mark, mark_legend, mark_rule
@@ -29,6 +30,7 @@ class TableNumbering:
         self.chapter = 0
         self.collect_only = False
         self.registry: dict[tuple, str] = {}
+        self._ambiguous: set[tuple] = set()
         self._table_index = 0
         self._figure_index = 0
 
@@ -58,8 +60,13 @@ class TableNumbering:
         label = f"{prefix} {number}"
         if title:
             key = (self.chapter, kind, str(title))
+            if self.collect_only and key in self.registry:
+                self._ambiguous.add(key)
             self.registry.setdefault(key, label)
         return label
+
+    def is_ambiguous(self, kind: str, title: str) -> bool:
+        return (self.chapter, kind, title) in self._ambiguous
 
     def reference(self, kind: str, title: str) -> str:
         """按标题反查编号。查不到返回空串，调用方保持原占位符。"""
@@ -816,7 +823,8 @@ def _render_text(template: str, data: dict[str, Any], *, display=None, metric: s
     return _TEMPLATE_RE.sub(repl, str(template))
 
 
-def _findings(report_data: dict[str, Any], block: dict[str, Any], *, display=None, section=None) -> list[str]:
+def _findings(report_data: dict[str, Any], block: dict[str, Any], *, display=None, section=None,
+              numbering=None) -> list[str]:
     from terminator.report_findings import note
     lines: list[str] = []
     default_metric = str(block.get("metric", ""))
@@ -826,8 +834,9 @@ def _findings(report_data: dict[str, Any], block: dict[str, Any], *, display=Non
         data = _find_metric_result(report_data, metric_id)
         if data.get("_finding_notice") and not data.get("text"):
             data = {**data, "text": data["_finding_notice"]}
-        if "text" in item:
-            text = _render_text(str(item["text"] or ""), data, display=display, metric=metric_id).strip()
+        if item.get("text") is not None:
+            text = resolve_finding_text(str(item["text"]), data, display=display, metric=metric_id,
+                                        numbering=numbering)["text"].strip()
         else:
             text = str(data.get("text") or "").strip()
         if text:
@@ -1022,7 +1031,8 @@ def _render_block_lines(
     if kind in ("text", "scope"):
         body_data = _find_metric_result(report_data, str(block.get("metric", "")))
         body = scope_template(block, body_data) if kind == "scope" else str(block.get("text", ""))
-        body = _apply_refs(_scope_text(body, report_data, body_data, profile_config, metric=str(block.get("metric", ""))), numbering)
+        body = numbered_references(body, numbering=numbering, render_copy=lambda copy: _scope_text(
+            copy, report_data, body_data, profile_config, metric=str(block.get("metric", ""))))["text"]
         if kind == "text" and block.get("history_emphasis"):
             from .raster_evidence import INLINE_MARKER
 
@@ -1048,13 +1058,14 @@ def _render_block_lines(
             lines.extend([_scope_text(str(block["tail"]), report_data, data, profile_config), ""])
         return
     if kind == "template":
-        text = str(block.get("text", ""))
-        for key, value in data.items():
-            if isinstance(value, (str, int, float)):
-                text = text.replace("{%s}" % key, _format(value, "int" if isinstance(value, int) else "text"))
-        text = _TEMPLATE_RE.sub(
-            lambda m: _render_text(m[0], data, display=(profile_config or {}).get("_number_display"),
-                                   metric=str(block.get("metric", ""))) if m[2] else _template_value(data, m), text)
+        def render_copy(text: str) -> str:
+            for key, value in data.items():
+                if isinstance(value, (str, int, float)):
+                    text = text.replace("{%s}" % key, _format(value, "int" if isinstance(value, int) else "text"))
+            return _TEMPLATE_RE.sub(
+                lambda m: _render_text(m[0], data, display=(profile_config or {}).get("_number_display"),
+                                       metric=str(block.get("metric", ""))) if m[2] else _template_value(data, m), text)
+        text = numbered_references(str(block.get("text", "")), numbering=numbering, render_copy=render_copy)["text"]
         lines.extend([text.strip(), ""])
         return
     if kind == "table":
@@ -1082,7 +1093,8 @@ def _render_block_lines(
     elif kind == "catalog":
         lines.extend(_catalog(block, report_data, data))
     elif kind == "findings":
-        lines.extend(_findings(report_data, block, display=(profile_config or {}).get("_number_display"), section=section))
+        lines.extend(_findings(report_data, block, display=(profile_config or {}).get("_number_display"),
+                               section=section, numbering=numbering))
     elif kind == "kpi":
         from urllib.parse import quote
         from terminator.render.kpi_card import describe, evaluate, format_value
@@ -1334,7 +1346,8 @@ def render_table_section(report_data: dict, narratives: dict, section: Any, prof
         _render_block_lines(block, report_data, narratives, profile_config, numbering, lines, section)
     findings_config = config.get("findings")
     if findings_config:
-        lines.extend(_findings(report_data, findings_config, section=section))
+        lines.extend(_findings(report_data, findings_config, display=(profile_config or {}).get("_number_display"),
+                               section=section, numbering=numbering))
     if config.get("scope"):
         lines.extend(['<small style="color:#888;font-size:0.85em;">数据范围：%s</small>' % _scope_text(str(config["scope"]), report_data, config=profile_config), ""])
     return "\n".join(lines).rstrip() + "\n"
