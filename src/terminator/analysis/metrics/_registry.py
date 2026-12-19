@@ -48,7 +48,7 @@ def _discover_modules() -> dict[str, Any]:
     from terminator.analysis.metrics.standalone import root_causes
     from terminator.analysis.metrics.standalone import checklist
     from terminator.analysis.metrics.standalone import suggestions
-    from terminator.analysis.metrics.standalone import duplicate_groups
+    from terminator.analysis.metrics.standalone import duplicate_groups, elapsed_duration_audit
     from terminator.analysis.metrics.standalone import period_summary
     from terminator.analysis.metrics.standalone import topic_facts
     from terminator.analysis.metrics.standalone import topic_assessment
@@ -103,6 +103,7 @@ def _discover_modules() -> dict[str, Any]:
         checklist,
         suggestions,
         duplicate_groups,
+        elapsed_duration_audit,
         period_summary,
         topic_facts,
         topic_assessment,

@@ -296,6 +296,7 @@ export const PURPOSE_ALIASES: Record<string, string> = {
   checklist: "核对清单",
   suggestions: "行动建议",
   duplicate_groups: "重复记录识别",
+  elapsed_duration_audit: "时长和超时口径核对",
   period_summary: "总体摘要",
   topic_facts: "主题事实提取",
   topic_assessment: "主题治理建议",
@@ -327,7 +328,7 @@ export const SEARCH_SYNONYMS: { match: RegExp; names: string[] }[] = [
   { match: /总量|总数|多少|计数/, names: ["count_total", "filter_count"] },
   { match: /明细|清单|列表|取前/, names: ["top_hits_by_term", "nested_top_hits", "sample_records", "low_volume_catalog"] },
   { match: /总结|摘要|结论|建议|归纳/, names: ["period_summary", "summary_overall_analysis", "root_causes", "suggestions", "checklist", "topic_assessment"] },
-  { match: /分位|时长|耗时/, names: ["duration_percentiles", "time_slot_distribution"] },
+  { match: /分位|时长|耗时/, names: ["elapsed_duration_audit", "duration_percentiles", "time_slot_distribution"] },
 ];
 
 export const AI_USAGE = "需要 AI 模型，运行会花时间和额度";
