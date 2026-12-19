@@ -2596,7 +2596,7 @@ function App() {
           selection={archiveToOpen?.profile === profile ? archiveToOpen : undefined}
           onClose={finishArchivePreview} hasUnsavedDraft={changedTabs.length>0} onLocateDelivery={locateDelivery}
           onModelSettings={() => { finishArchivePreview(); setModelSettings(true); setSettingsOpen(true); }}
-          onRerun={() => { finishArchivePreview(); handleRun(); }}
+          onRerun={() => { finishArchivePreview(); closeRun(); handleRun(); }}
           onHistory={() => { finishArchivePreview(); setHistoryOpen(true); }} />
       </Modal>}
 
