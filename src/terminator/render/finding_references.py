@@ -8,7 +8,10 @@ from typing import Any
 from terminator.render.table_rows import path_value
 
 _FIELD = r"([A-Za-z_][A-Za-z0-9_.]*)(?::([a-z][a-z0-9_]*))?"
-_FIELD_RE = re.compile(r"\{\{" + _FIELD + r"\}\}|\{" + _FIELD + r"\}")
+# Units belong to the field, not to the missing-value marker.
+_ATTACHED_UNIT = r"(?P<unit>[ \t]*(?:个百分点|小时|分钟|万元|千元|万件|万条|%|％|秒|元|万|条|件|次|人))?"
+_FIELD_RE = re.compile(r"(?:\{\{" + _FIELD + r"\}\}|\{" + _FIELD + r"\})" + _ATTACHED_UNIT)
+_ABSENT = object()
 _TABLE_KINDS = frozenset({
     "table", "stats", "matrix", "count", "ranked", "pairs", "pairs_long",
     "fields", "filters", "catalog",
@@ -74,7 +77,7 @@ def _numbered_resolver(numbering, preview_titles, numbering_enabled):
         else:
             reason = "未开启图表编号，请在排版中开启编号或去掉编号引用"
         values[token] = "〔%s号待核对：%s〕" % (label, title)
-        issues[token] = {"ref": title, "reason": reason}
+        issues[token] = {"ref": title, "reason": reason, "kind": "invalid_reference"}
         return values[token]
 
     return substitute, values, issues
@@ -108,14 +111,20 @@ def resolve_finding_text(template: str, data: dict[str, Any], *, metric: str = "
     # Resolve variables only in configured copy, never in a metric value or a referenced title.
     def substitute(match: re.Match) -> str:
         key, fmt = (match[1], match[2]) if match[1] is not None else (match[3], match[4])
-        value = path_value(data, key)
+        unit = match.group("unit") or ""
+        value = path_value(data, key, _ABSENT)
+        kind = "invalid_reference"
         if not metric:
             reason = "未绑定指标，请在此条结论中选择提供该字段的指标"
-        elif value is None or value == "":
+        elif value is _ABSENT:
             if not fetched:
                 return "〔待取数〕"
-            reason = ("本期指标没有结果，请检查指标后重新取数" if not data or data.get("_error")
-                      else "指标没有此值，请核对字段路径及本期是否存在对应行")
+            if not data or data.get("_error"):
+                kind, reason = "missing_data", "本期指标没有结果，请检查指标后重新取数"
+            else:
+                reason = "指标没有此值，请核对字段路径及本期是否存在对应行"
+        elif value is None or value == "":
+            return "〔本期为空〕" if fetched else "〔待取数〕"
         elif not isinstance(value, (str, int, float)) or isinstance(value, float) and not isfinite(value):
             reason = "不是可显示的单值，请引用具体字段或行"
         elif fmt and (isinstance(value, bool) or not isinstance(value, (int, float))
@@ -123,8 +132,10 @@ def resolve_finding_text(template: str, data: dict[str, Any], *, metric: str = "
             reason = "格式与字段不匹配，请核对数字格式或去掉格式后缀"
         else:
             normalized = "{" + key + (":" + fmt if fmt else "") + "}"
-            return _render_text(normalized, data, display=display, metric=metric)
-        issues[(key, reason)] = {"ref": key, "reason": reason}
+            formatted = _render_text(normalized, data, display=display, metric=metric)
+            suffix = unit.strip().replace("％", "%")
+            return formatted if suffix and formatted.replace("％", "%").endswith(suffix) else formatted + unit
+        issues[(key, reason)] = {"ref": key, "reason": reason, "kind": kind}
         return "〔字段待核对〕"
 
     refs = numbered_references(template, numbering=numbering, preview_titles=preview_titles,

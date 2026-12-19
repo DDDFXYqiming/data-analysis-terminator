@@ -2484,7 +2484,8 @@ function App() {
           runError ? "报告任务状态异常" : runJob?.status === "error"
             ? "报告生成失败"
             : runJob?.status === "done"
-              ? runJob.findingReview?.missing.length ? "文件已生成，核心发现待补齐" : "报告生成完成"
+              ? (runJob.findingReview?.missing.length ? "文件已生成，核心发现待补齐"
+                : runJob.findingReview?.checks?.length ? "文件已生成，核心发现待核对" : "报告生成完成")
               : "报告生成中"
         }
         open={runOpen}

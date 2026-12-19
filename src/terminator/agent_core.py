@@ -216,14 +216,15 @@ class TerminatorAgent:
         md_dir = output_dir / "markdown"
         self.last_finding_review = None
         observed_findings: dict = {}
-        with capture_findings(observed_findings), capture(self.last_rule_usage, "markdown"):
+        finding_checks: dict = {}
+        with capture_findings(observed_findings, finding_checks), capture(self.last_rule_usage, "markdown"):
             md_results = render_all_markdown(report_data, narratives, md_dir, profile_path)
 
         emit(on_progress, "html")
         log_section(logger, "Step 4: 渲染 HTML")
         logger.info("调用工具: terminator.render.html_report")
         html_dir = output_dir / "html"
-        with capture_findings(observed_findings), capture(self.last_rule_usage, "html"):
+        with capture_findings(observed_findings, finding_checks), capture(self.last_rule_usage, "html"):
             html_results = render_all_html(report_data, narratives, html_dir, profile_path)
 
         emit(on_progress, "docx")
@@ -233,7 +234,7 @@ class TerminatorAgent:
         if load_report_spec(profile_path).docx_outputs:
             from terminator.render.docx_report import render_all_docx
 
-            with capture_findings(observed_findings), capture(self.last_rule_usage, "docx"):
+            with capture_findings(observed_findings, finding_checks), capture(self.last_rule_usage, "docx"):
                 docx_results = render_all_docx(report_data, narratives, output_dir / "docx", profile_path)
 
         emit(on_progress, "xlsx")
@@ -244,7 +245,7 @@ class TerminatorAgent:
         with capture(self.last_rule_usage, "ledger"):
             ledger_results = render_all_ledger(report_data, output_dir / "ledger", profile_path)
 
-        self.last_finding_review = summarize(observed_findings)
+        self.last_finding_review = summarize(observed_findings, finding_checks)
         rendered_formats = {key for key, outputs in (("markdown", md_results), ("html", html_results),
                                                      ("docx", docx_results), ("ledger", ledger_results)) if outputs}
         self.last_rule_usage = [entry for entry in self.last_rule_usage if entry["output"] in rendered_formats or (rendered_formats and entry["output"]=="narrative")]

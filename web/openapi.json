@@ -10246,6 +10246,13 @@
             },
             "type": "array",
             "title": "Missing"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/FindingCheck"
+            },
+            "type": "array",
+            "title": "Checks"
           }
         },
         "type": "object",
@@ -18141,6 +18148,54 @@
           "name"
         ],
         "title": "ProfileImportReceipt"
+      },
+      "FindingCheck": {
+        "properties": {
+          "sectionId": {
+            "type": "string",
+            "title": "Sectionid"
+          },
+          "sectionTitle": {
+            "type": "string",
+            "title": "Sectiontitle"
+          },
+          "block": {
+            "type": "string",
+            "title": "Block"
+          },
+          "metric": {
+            "type": "string",
+            "title": "Metric"
+          },
+          "reference": {
+            "type": "string",
+            "title": "Reference"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "invalid_reference",
+              "missing_data",
+              "manual_review"
+            ],
+            "title": "Kind"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sectionId",
+          "sectionTitle",
+          "block",
+          "metric",
+          "reference",
+          "kind",
+          "reason"
+        ],
+        "title": "FindingCheck"
       }
     }
   }

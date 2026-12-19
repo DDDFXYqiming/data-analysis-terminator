@@ -825,9 +825,11 @@ def _render_text(template: str, data: dict[str, Any], *, display=None, metric: s
 
 def _findings(report_data: dict[str, Any], block: dict[str, Any], *, display=None, section=None,
               numbering=None) -> list[str]:
-    from terminator.report_findings import note
+    from terminator.report_findings import note, note_check
     lines: list[str] = []
     default_metric = str(block.get("metric", ""))
+    title = str(block.get("title") or "核心发现")
+    final = numbering is None or not numbering.collect_only
     rendered = []
     for item in block.get("items", []):
         metric_id = str(item.get("metric") or default_metric)
@@ -835,15 +837,24 @@ def _findings(report_data: dict[str, Any], block: dict[str, Any], *, display=Non
         if data.get("_finding_notice") and not data.get("text"):
             data = {**data, "text": data["_finding_notice"]}
         if item.get("text") is not None:
-            text = resolve_finding_text(str(item["text"]), data, display=display, metric=metric_id,
-                                        numbering=numbering)["text"].strip()
+            resolved = resolve_finding_text(str(item["text"]), data, display=display, metric=metric_id,
+                                            numbering=numbering)
+            text = resolved["text"].strip()
+            if final:
+                for issue in resolved["issues"]:
+                    note_check(section, title, metric_id, kind=issue["kind"], reference=issue["ref"],
+                               reason=issue["reason"])
         else:
             text = str(data.get("text") or "").strip()
         if text:
             rendered.append(text)
             # Fixed prose can share the metric but does not depend on its finding.
-            if data.get("text") and str(data["text"]) in text:
+            if final and data.get("text") and str(data["text"]) in text:
                 note(section, metric_id, data)
+                if data.get("_finding_status") == "complete":
+                    if note_check(section, title, metric_id, kind="manual_review",
+                                  reason="模型已生成解读；口径、排名及原因仍需以本节统计为准"):
+                        rendered[-1] += "〔模型解读待核对〕"
     if not rendered:
         return []
     lines.extend(["**%s**" % block.get("title", "核心发现"), ""])
@@ -1049,10 +1060,17 @@ def _render_block_lines(
     if block.get("lead") and kind != "enum":
         lines.extend([_scope_text(str(block["lead"]), report_data, data, profile_config), ""])
     if kind == "summary":
-        from terminator.report_findings import note
+        from terminator.report_findings import note, note_check
 
-        note(section, str(block.get("metric") or ""), data)
+        metric = str(block.get("metric") or "")
         text = str(data.get("text") or "").strip()
+        if numbering is None or not numbering.collect_only:
+            note(section, metric, data)
+            if data.get("_finding_status") == "complete" and text and note_check(
+                section, str(block.get("title") or "小节摘要"), metric, kind="manual_review",
+                reason="模型已生成解读；口径、排名及原因仍需以本节统计为准",
+            ):
+                text += "〔模型解读待核对〕"
         lines.extend([text or str(block.get("empty_text", "")), ""])
         if block.get("tail"):
             lines.extend([_scope_text(str(block["tail"]), report_data, data, profile_config), ""])
