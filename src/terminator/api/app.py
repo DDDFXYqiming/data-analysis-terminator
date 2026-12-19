@@ -1145,6 +1145,10 @@ def create_app() -> FastAPI:
     from terminator.api.profile_sources import router as profile_sources_router
 
     app.include_router(profile_sources_router)
+
+    from terminator.api.es_month_append import es_month_append_router
+
+    app.include_router(es_month_append_router(PROFILES_DIR))
     from terminator.api.profile_migration import profile_migration_router
 
     app.include_router(profile_migration_router(PROFILES_DIR, _operation_version))
@@ -1180,7 +1184,7 @@ def create_app() -> FastAPI:
         path = request.url.path
         write = request.method == "PUT" or (request.method == "POST" and (
             path == "/api/reports/run" or path.startswith("/api/operations/") or
-            re.fullmatch(r"/api/profiles/[^/]+/(import|field-aliases|metrics)", path)
+            re.fullmatch(r"/api/profiles/[^/]+/(import|field-aliases|metrics|es-month-append/commit)", path)
         ))
         if not write:
             return await call_next(request)

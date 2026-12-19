@@ -1,6 +1,6 @@
 import "./ImportDataModal.css";
 import { useEffect, useRef, useState } from "react";
-import { Button, Modal, Upload, message } from "antd";
+import { Button, Modal, Segmented, Upload, message } from "antd";
 import { DownloadOutlined, InboxOutlined } from "@ant-design/icons";
 import type { UploadFile } from "antd";
 import { confirmAction, ImportWriteUncertain } from "../operations";
@@ -10,6 +10,8 @@ import type { DataImported, DatasetState, HeaderMatchRow, HeaderPreview } from "
 import { readBackup } from "../backup";
 import { splitMappingRows } from "../importMapping";
 import { ArchiveDetails } from "./ArchiveDetails";
+import { getESMonthSource, type ESMonthSource } from "../api";
+import ESMonthAppend from "./ESMonthAppend";
 
 const importLimitMB = 100;
 const archiveLimitMB = 512;
@@ -29,6 +31,18 @@ export default function ImportDataModal({
   onPreview: () => void;
   onOpenSettings?: () => void;
 }) {
+  const [esMonthSource, setESMonthSource] = useState<ESMonthSource | null>(null);
+  const [esMode, setESMode] = useState<"file" | "month">("file");
+  const [esMonthBusy, setESMonthBusy] = useState(false);
+  useEffect(() => {
+    let active = true;
+    setESMode("file"); setESMonthSource(null);
+    void getESMonthSource(profile).then((source) => {
+      if (active) setESMonthSource(source);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [profile]);
+
   const [file, setFile] = useState<File | null>(null);
   const [columns, setColumns] = useState<string[] | null>(null);
   const [recreate, setRecreate] = useState(false);
@@ -285,12 +299,14 @@ export default function ImportDataModal({
         </div>
       }
       open
-      onCancel={busy ? undefined : onClose}
-      closable={!busy}
+      onCancel={busy || esMonthBusy ? undefined : onClose}
+      closable={!busy && !esMonthBusy}
       centered={Boolean(preview?.archive)}
       className={preview?.archive ? "archive-modal" : undefined}
       width={preview?.archive ? 580 : 520}
-      footer={[
+      footer={esMode === "month" ? [
+        <Button key="cancel" disabled={esMonthBusy} onClick={onClose}>关闭</Button>,
+      ] : [
         <Button key="cancel" disabled={busy} onClick={onClose}>
           关闭
         </Button>,
@@ -306,6 +322,16 @@ export default function ImportDataModal({
         </Button>,
       ]}
     >
+      {esMonthSource && <Segmented
+        aria-label="导入方式"
+        value={esMode} disabled={busy || esMonthBusy}
+        onChange={setESMode}
+        options={[{ label: "上传文件", value: "file" }, { label: "从 Elasticsearch 补月", value: "month" }]}
+      />}
+      {esMode === "month" && esMonthSource ? <ESMonthAppend
+        profile={profile} endpoints={esMonthSource} onBusy={setESMonthBusy}
+        onImported={onImported} onPreview={onPreview}
+      /> : <>
       <p className="inspect-note">
         {!local && !targetInfo.title ? "正在核对数据源…" : local ? "先核对列名和行数。导入成功后才会启用新版本，失败不会替换原数据。"
           : targetInfo.keys.length ? "先核对表头映射。合并更新只更新标识相同记录的所选列，其他记录保留。"
@@ -713,6 +739,7 @@ export default function ImportDataModal({
           )}
         </div>
       )}
+      </>}
     </Modal>
   );
 }

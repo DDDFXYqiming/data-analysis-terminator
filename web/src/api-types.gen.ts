@@ -2263,6 +2263,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/profiles/{name}/es-month-append/source": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Es Month Source */
+        get: operations["es_month_source_api_profiles__name__es_month_append_source_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/profiles/{name}/es-month-append/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Review Es Month Append */
+        post: operations["review_es_month_append_api_profiles__name__es_month_append_review_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/profiles/{name}/es-month-append/commit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Commit Es Month Append */
+        post: operations["commit_es_month_append_api_profiles__name__es_month_append_commit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -6038,6 +6089,86 @@ export interface components {
             month: string;
             /** Revision */
             revision: string;
+        };
+        /** ESMonthCommit */
+        ESMonthCommit: {
+            /** Source */
+            source: string;
+            /** Month */
+            month: string;
+            /** Review */
+            review: string;
+        };
+        /** ESMonthField */
+        ESMonthField: {
+            /** Target */
+            target: string;
+            /** Source */
+            source?: string | null;
+            /**
+             * Handling
+             * @enum {string}
+             */
+            handling: "converted" | "derived" | "month";
+        };
+        /** ESMonthReceipt */
+        ESMonthReceipt: {
+            /** Source */
+            source: string;
+            /** Target */
+            target: string;
+            /** Month */
+            month: string;
+            /** Rows */
+            rows: number;
+            /** Added */
+            added: number;
+            /** Verified */
+            verified: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "complete" | "incomplete" | "uncertain";
+        };
+        /** ESMonthReview */
+        ESMonthReview: {
+            /** Source */
+            source: string;
+            /** Target */
+            target: string;
+            /** Month */
+            month: string;
+            /** Targetmonths */
+            targetMonths: string[];
+            /** Moretargetmonths */
+            moreTargetMonths: boolean;
+            /** Fields */
+            fields: components["schemas"]["ESMonthField"][];
+            /** Issues */
+            issues: string[];
+            /** Rows */
+            rows: number;
+            /** Alreadypresent */
+            alreadyPresent: number;
+            /** Estimatednew */
+            estimatedNew: number;
+            /** Review */
+            review?: string | null;
+        };
+        /** ESMonthSelection */
+        ESMonthSelection: {
+            /** Source */
+            source: string;
+            /** Month */
+            month: string;
+        };
+        /** ESMonthSource */
+        ESMonthSource: {
+            /** Source */
+            source: string;
+            /** Target */
+            target: string;
         };
     };
     responses: never;
@@ -10828,6 +10959,107 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    es_month_source_api_profiles__name__es_month_append_source_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ESMonthSource"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    review_es_month_append_api_profiles__name__es_month_append_review_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ESMonthSelection"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ESMonthReview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    commit_es_month_append_api_profiles__name__es_month_append_commit_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ESMonthCommit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ESMonthReceipt"];
                 };
             };
             /** @description Validation Error */
