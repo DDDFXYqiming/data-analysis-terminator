@@ -8426,7 +8426,10 @@
           },
           "kind": {
             "type": "string",
-            "const": "chart",
+            "enum": [
+              "chart",
+              "overview"
+            ],
             "title": "Kind"
           },
           "sheet": {

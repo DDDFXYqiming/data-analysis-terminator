@@ -37,7 +37,7 @@ class ArtifactCheck(TypedDict):
     sectionId: str
     sectionTitle: str
     table: str
-    kind: NotRequired[Literal["chart"]]
+    kind: NotRequired[Literal["chart", "overview"]]
     sheet: str
     format: Literal["binding", "markdown", "html", "docx", "xlsx"]
     file: str
@@ -155,12 +155,12 @@ def recorded_review(manifest: dict) -> FindingReview | None:
                     or item["status"] not in ("verified", "mismatch", "manual")
                     or type(item.get("rows")) is not int or not 0 <= item["rows"] <= 5000):
                 return None
-            if "kind" in item and item["kind"] != "chart":
+            if "kind" in item and item["kind"] not in ("chart", "overview"):
                 return None
             entry = {**{field: item[field][:limit] for field, limit in zip(artifact_fields, limits, strict=True)},
                      "rows": item["rows"]}
-            if item.get("kind") == "chart":
-                entry["kind"] = "chart"
+            if "kind" in item:
+                entry["kind"] = item["kind"]
             artifacts.append(entry)
         review["artifactChecks"] = artifacts
     return review if expected or review.get("checks") or review.get("artifactChecks") else None

@@ -9,6 +9,7 @@ from itertools import islice
 from pathlib import Path
 from typing import Any
 
+from terminator.render.overview_readback import PublishedOverview, prepare_overviews, read_overview
 from terminator.render.chart_readback import PublishedChart, prepare_charts, read_chart
 from terminator.render.grouped_header import GroupedHeader
 from terminator.render.ledger_pages import LedgerPageDifference, continuation_titles, data_pages, page_row_limit
@@ -455,6 +456,7 @@ class ArtifactReadback:
     charts: list[PublishedChart]
     figure_prefix: re.Pattern
     markdown_brief: bool
+    overviews: list[PublishedOverview]
 
 
 def prepare_artifacts(profile: dict, spec, report: dict) -> ArtifactReadback:
@@ -488,7 +490,9 @@ def prepare_artifacts(profile: dict, spec, report: dict) -> ArtifactReadback:
         checks.append(pairs[_MAX_PAIRS].receipt("binding", "manual", "超过本次自动核对的表格上限，其余未核对"))
     charts, chart_checks = prepare_charts(render, blocks, formats, report)
     markdown_brief = (render.get("markdown") or {}).get("layout") == "brief"
-    return ArtifactReadback(caption_prefix, tables, checks + chart_checks, charts, figure_prefix, markdown_brief)
+    overviews, overview_checks = prepare_overviews(profile, spec, formats, report)
+    return ArtifactReadback(caption_prefix, tables, checks + chart_checks + overview_checks,
+                            charts, figure_prefix, markdown_brief, overviews)
 
 
 def read_artifacts(plan: ArtifactReadback, outputs: dict[str, dict[str, Path]]) -> list[dict]:
@@ -548,4 +552,7 @@ def read_artifacts(plan: ArtifactReadback, outputs: dict[str, dict[str, Path]]) 
         for fmt, key in chart.targets:
             checks.append(read_chart(chart, fmt, outputs.get(fmt, {}).get(key), plan.figure_prefix,
                                      cache, _markdown, plan.markdown_brief, _MAX_BYTES))
+    for overview in plan.overviews:
+        for target in overview.targets:
+            checks.extend(read_overview(overview, target, outputs.get(target.fmt, {}).get(target.key), cache, _MAX_BYTES))
     return checks

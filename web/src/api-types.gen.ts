@@ -3922,9 +3922,9 @@ export interface components {
             table: string;
             /**
              * Kind
-             * @constant
+             * @enum {string}
              */
-            kind?: "chart";
+            kind?: "chart" | "overview";
             /** Sheet */
             sheet: string;
             /**
