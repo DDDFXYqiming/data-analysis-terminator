@@ -1,0 +1,76 @@
+adapter: field_pool
+engine: duckdb
+dataset_id: ds_733e0000000000000000000000000733
+date_field: day
+month_field: period
+required_fields:
+- record_id
+- row_kind
+- day
+- period
+- region
+- grid
+- content
+- raw_category
+- mapping_key
+- mapping_version
+- record_source
+- opened_at
+- closed_at
+- duration_minutes
+- delivery_state
+- declared_volume
+- activity
+- notice
+- self_service
+- verified_reduction
+- city
+- county
+- topic
+- score_raw
+- evidence_id
+- receipt_action
+field_types:
+  record_id: keyword
+  row_kind: keyword
+  day: date
+  period: keyword
+  region: keyword
+  grid: keyword
+  content: keyword
+  raw_category: keyword
+  mapping_key: keyword
+  mapping_version: keyword
+  record_source: keyword
+  opened_at: datetime
+  closed_at: datetime
+  duration_minutes: integer
+  delivery_state: keyword
+  declared_volume: integer
+  activity: boolean
+  notice: boolean
+  self_service: boolean
+  verified_reduction: integer
+  category: keyword
+  city: keyword
+  county: keyword
+  topic: keyword
+  score_raw: keyword
+  evidence_id: keyword
+  receipt_action: keyword
+identity_fields:
+- record_id
+no_empty_fields:
+- record_id
+- row_kind
+- period
+- day
+- region
+derived_fields:
+  category:
+    op: lookup
+    source: mapping_key
+    values:
+      v1:A01: 入口引导
+      v2:A01: 设备检修
+    default: 未映射

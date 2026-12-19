@@ -1,0 +1,54 @@
+title: 月报工作簿交付（全合成样例）
+heading_titles: plain-v1
+chapters:
+- id: overview
+  title: 交付核对
+  sections:
+  - id: verification
+    title: 月度总览与勾稽
+    renderer: table_section
+    metrics:
+    - months
+  - id: operational
+    title: 报送、地区与主题
+    renderer: table_section
+    metrics:
+    - region_month
+    - districts
+    - national_topics
+    - topics
+    - delivery
+    - personnel_current
+    - evidence
+- id: analysis
+  title: 质量与治理
+  sections:
+  - id: quality
+    title: 字典、评分和时长
+    renderer: table_section
+    metrics:
+    - mapping_check
+    - category_dictionary_review
+    - coverage_counts
+    - scores
+    - inversions
+  - id: governance
+    title: 重复、分窗口与处置
+    renderer: table_section
+    metrics:
+    - duplicates
+    - duplicate_by_region
+    - jan_receipt_window
+    - feb_receipt_window
+    - receipt_window_bridge
+    - governance_plan
+outputs:
+  markdown:
+  - key: markdown
+    filename: 月报工作簿核对.md
+  html:
+  - key: html
+    filename: 月报工作簿核对.html
+  docx:
+  - key: docx
+    filename: 月报工作簿核对.docx
