@@ -374,7 +374,8 @@ def display_table(data: dict[str, Any], block: dict[str, Any]):
     source = _value(data, str(key)) if "." in str(key) else data.get(str(key))
     if source is None:
         source = data.get(str(key))
-    if source is None and not ("row_filter" in block and block.get("rows") is not None):
+    if source is None and not ((block.get("strict_row_source") is True or "row_filter" in block)
+                               and block.get("rows") is not None):
         for fallback in ("rows", "items", "points"):
             if isinstance(data.get(fallback), (list, dict)):
                 source = data.get(fallback)

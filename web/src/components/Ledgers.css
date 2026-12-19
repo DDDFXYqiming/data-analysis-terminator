@@ -372,3 +372,8 @@
   font: 11.5px var(--font-mono);
   color: color-mix(in srgb, var(--ink-secondary) 72%, var(--canvas));
 }
+
+.ledger-transfers { margin: 0 0 16px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
+.ledger-transfers p { margin: 4px 0 8px; }
+.ledger-transfer-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; }
+.ledger-transfer-detail { font-size: .875em; opacity: .8; }

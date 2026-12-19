@@ -3141,6 +3141,45 @@
         }
       }
     },
+    "/api/profiles/{name}/ledgers/transfers": {
+      "get": {
+        "summary": "Ledger Transfers",
+        "operationId": "ledger_transfers_api_profiles__name__ledgers_transfers_get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LedgerTransferOptions"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/profiles/{name}/ledgers/dry-run": {
       "post": {
         "summary": "Dry Run Ledgers",
@@ -4524,6 +4563,9 @@
                     "$ref": "#/components/schemas/SaveLedgers"
                   },
                   {
+                    "$ref": "#/components/schemas/MoveLedgerTable"
+                  },
+                  {
                     "$ref": "#/components/schemas/RenameProfile"
                   },
                   {
@@ -4538,6 +4580,7 @@
                     "import": "#/components/schemas/ImportRows",
                     "body": "#/components/schemas/SaveBody",
                     "ledgers": "#/components/schemas/SaveLedgers",
+                    "move-ledger-table": "#/components/schemas/MoveLedgerTable",
                     "rename-profile": "#/components/schemas/RenameProfile",
                     "edit-field": "#/components/schemas/EditProfileField"
                   }
@@ -11279,6 +11322,118 @@
         ],
         "title": "LedgersResult"
       },
+      "LedgerTransferOption": {
+        "properties": {
+          "section": {
+            "type": "string",
+            "title": "Section"
+          },
+          "sectionTitle": {
+            "type": "string",
+            "title": "Sectiontitle"
+          },
+          "index": {
+            "type": "integer",
+            "title": "Index"
+          },
+          "sheet": {
+            "type": "string",
+            "title": "Sheet"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "section",
+          "sectionTitle",
+          "index",
+          "sheet",
+          "title"
+        ],
+        "title": "LedgerTransferOption"
+      },
+      "LedgerTransferOptions": {
+        "properties": {
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          },
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/LedgerTransferOption"
+            },
+            "type": "array",
+            "title": "Candidates"
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision",
+          "candidates"
+        ],
+        "title": "LedgerTransferOptions"
+      },
+      "MoveLedgerTable": {
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Requestid"
+          },
+          "profile": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Profile"
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Revision"
+          },
+          "kind": {
+            "type": "string",
+            "const": "move-ledger-table",
+            "title": "Kind"
+          },
+          "section": {
+            "type": "string",
+            "maxLength": 140,
+            "minLength": 1,
+            "title": "Section"
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Index"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "requestId",
+          "profile",
+          "revision",
+          "kind",
+          "section",
+          "index"
+        ],
+        "title": "MoveLedgerTable"
+      },
       "LedgersSaved": {
         "properties": {
           "ok": {
@@ -12879,6 +13034,7 @@
               "import",
               "body",
               "ledgers",
+              "move-ledger-table",
               "rename-profile",
               "edit-field"
             ],
@@ -13626,6 +13782,7 @@
               "import",
               "body",
               "ledgers",
+              "move-ledger-table",
               "rename-profile",
               "edit-field"
             ],

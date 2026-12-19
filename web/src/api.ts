@@ -503,6 +503,11 @@ export type LedgerSheet = Schemas["LedgerSheet"];
 export type Ledger = Schemas["Ledger"];
 export type LedgersResult = Schemas["LedgersResult"];
 
+export type LedgerTransferOptions = Schemas["LedgerTransferOptions"];
+export function fetchLedgerTransfers(profile: string): Promise<LedgerTransferOptions> {
+  return jsonFetch(`/api/profiles/${encodeURIComponent(profile)}/ledgers/transfers`);
+}
+
 export function fetchLedgers(profile: string): Promise<LedgersResult> {
   return jsonFetch(`/api/profiles/${encodeURIComponent(profile)}/ledgers`);
 }

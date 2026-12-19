@@ -19,6 +19,7 @@ import { metricOptions as metricSelectOptions } from "../metricLabels";
 import { COLUMN_KEY_LABELS, columnLabelFor } from "../ledgerLabels";
 
 import LedgerFields, { createFieldLoader } from "./LedgerFields";
+import { LedgerTransfers } from "./LedgerTransfers";
 import { ArrowDownOutlined, ArrowUpOutlined } from "@ant-design/icons";
 
 export type LedgerDraftSnapshot = {
@@ -229,6 +230,7 @@ export default function Ledgers({
   snapshotRef,
   dataVersion,
   refreshingData,
+  transfers,
 }: {
   manual: boolean;
   initialDraft?: Ledger[];
@@ -252,6 +254,7 @@ export default function Ledgers({
   snapshotRef: React.MutableRefObject<LedgerDraftSnapshot>;
   dataVersion: number;
   refreshingData: boolean;
+  transfers?: { blocked: boolean; onSaved: (profile: string) => Promise<void> };
 }) {
   const display = useContext(NumberDisplayContext);
   const activeProfile = useRef(profile);
@@ -719,6 +722,16 @@ export default function Ledgers({
         </div>
       </header>
 
+      {manual && transfers && <LedgerTransfers profile={profile} blocked={transfers.blocked || dirty || saving}
+        onMoved={async () => {
+          const fresh = await fetchLedgers(profile);
+          if (activeProfile.current !== profile) return;
+          setData(fresh);
+          setDrafts(fresh.ledgers);
+          setTested(null);
+          await transfers.onSaved(profile);
+        }} />}
+
       {stale && (
         <p role="status" className="dry-run-note">
           台账预览已过期。{refreshingData ? "取数完成后可重新预览。" : "请重新预览，核对当前数据。"}
@@ -872,6 +885,14 @@ export default function Ledgers({
               </div>
 
               {l.sheets.map((s, si) => {
+                const order = s.options.table_order as { key?: string; direction?: "asc" | "desc" } | undefined;
+                const orderKeys = [...new Set([...s.columns.map(c => c.key).filter(Boolean), ...(order?.key ? [order.key] : [])])];
+                const setOrder = (table_order?: { key: string; direction: "asc" | "desc" }) => {
+                  const options = { ...s.options };
+                  if (table_order) options.table_order = table_order;
+                  else options.table_order = null;
+                  patchSheet(li, si, { options });
+                };
                 const sheetNo = l.sheets.length === 1 ? "工作表" : `工作表 ${si + 1}/${l.sheets.length}`;
                 return (
                 <div key={si} className="ledger-sheet" role="group" aria-label={`${sheetNo}：${s.sheetName.trim() || `Sheet${si + 1}`}`}>
@@ -908,6 +929,22 @@ export default function Ledgers({
                     />
                   </div>
 
+                  {s.options.table_display === true && <div className="ledger-cols-head">
+                    <label>排序列{" "}
+                      <Select size="small" aria-label={`${sheetNo} 排序列`} value={order?.key || ""}
+                        options={[{ value: "", label: "数据原序" }, ...orderKeys.map(value => ({
+                          value, label: s.columns.find(c => c.key === value)?.label || value,
+                        }))]} onChange={key => setOrder(key ? { key, direction: order?.direction || "desc" } : undefined)} />
+                    </label>
+                    <label>排序方向{" "}
+                      <Select size="small" aria-label={`${sheetNo} 排序方向`} value={order?.direction || "desc"}
+                        options={[{ value: "desc", label: "降序" }, { value: "asc", label: "升序" }]}
+                        disabled={!order?.key} onChange={direction => {
+                          if (order?.key) setOrder({ key: order.key, direction });
+                        }} />
+                    </label>
+                    {Boolean(s.options.row_filter) && <span className="ledger-cols-hint">保留原工作表筛选</span>}
+                  </div>}
                   {!s.options.nested && <div className="ledger-cols-head">
                     <label>
                       导出范围{" "}
@@ -919,7 +956,9 @@ export default function Ledgers({
                     </label>
                     {s.options.limit_unbounded !== true && <InputNumber size="small" min={1}
                       max={MAX_EXCEL_DATA_ROWS} precision={0} aria-label={`${sheetNo} 导出前几行`}
-                      value={Number(s.options.limit ?? DEFAULT_SHEET_ROWS)}
+                      placeholder={s.options.table_display === true ? "原默认范围" : undefined}
+                      value={s.options.table_display === true && s.options.limit === undefined
+                        ? null : Number(s.options.limit ?? DEFAULT_SHEET_ROWS)}
                       onChange={n => { if (n != null) patchSheet(li, si, { options: { ...s.options,
                         strict_row_source: true, limit: n } }); }}/>}
                     <span className="ledger-cols-hint">独立于正文。全部返回行仍受指标范围限制。</span>

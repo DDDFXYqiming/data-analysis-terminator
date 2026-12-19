@@ -2029,6 +2029,18 @@ def create_app() -> FastAPI:
         return {"profile": name, "count": len(ledgers), "ledgers": ledgers,
                 "revision": _operation_version(target)}
 
+    @app.get("/api/profiles/{name}/ledgers/transfers", response_model=responses.LedgerTransferOptions)
+    def ledger_transfers(name: str) -> dict[str, Any]:
+        from terminator.api.ledger_transfer import ledger_transfer_options
+
+        target = operations.target_for(PROFILES_DIR, name)
+        validate_profile_files(target)
+        revision = _operation_version(target)
+        candidates = ledger_transfer_options(read_profile(str(target)))
+        if revision != _operation_version(target):
+            raise HTTPException(409, "方案已变化，请重新打开台账核对")
+        return {"revision": revision, "candidates": candidates}
+
     @app.put("/api/profiles/{name}/ledgers", response_model=responses.LedgersSaved)
     def put_ledgers(name: str, body: dict[str, Any]) -> dict[str, Any]:
         """只更新 render.ledgers。提交完整配置时传 replace=true。省略时按台账键和工作表位置保留未提交的旧字段。"""
@@ -3451,7 +3463,7 @@ def create_app() -> FastAPI:
 
     def prepare_action(spec: operations.Spec, file: UploadFile | None) -> Path:
         target = operations.target_for(PROFILES_DIR, spec.profile)
-        if isinstance(spec, (operations.RenameProfile, operations.EditProfileField)):
+        if isinstance(spec, (operations.RenameProfile, operations.EditProfileField, operations.MoveLedgerTable)):
             validate_profile_files(target)
         if _operation_version(target) != spec.revision:
             raise HTTPException(409, "方案或运行配置已变化，请重新读取后再确认")
@@ -3564,6 +3576,25 @@ def create_app() -> FastAPI:
                 except (OSError, ValueError, ProfileError, yaml.YAMLError):
                     logger.warning("verified chat layout receipt unavailable operation=%s", op)
             return result
+        if isinstance(spec, operations.MoveLedgerTable):
+            from terminator.api.ledger_transfer import plan_ledger_transfer
+
+            target = operations.target_for(PROFILES_DIR, spec.profile)
+            try:
+                render, change = plan_ledger_transfer(read_profile(str(target)), spec.section, spec.index)
+
+                def check_revision():
+                    if _operation_version(target) != spec.revision:
+                        raise HTTPException(409, "正式版本已变化，请重新打开台账核对")
+
+                written = profiles_io.write_profile(target, {"render": render}, before_replace=check_revision)
+            except (ValueError, ProfileError) as exc:
+                raise HTTPException(400, str(exc)) from exc
+            except OSError as exc:
+                logger.warning("Ledger transfer write failed for %s: %s", spec.profile, type(exc).__name__)
+                raise HTTPException(500, "迁移未能保存，原配置保留，请重新核对台账") from exc
+            clear_profile_caches(keep_preview_results=True)
+            return {"key": change["key"], "sheet": change["sheet"], "written": written}
         if isinstance(spec, operations.SaveLedgers):
             report = put_ledgers(spec.profile, {"ledgers": spec.ledgers, "replace": True})
             return {"count": report["count"]}
