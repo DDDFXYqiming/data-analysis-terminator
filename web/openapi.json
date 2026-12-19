@@ -8367,6 +8367,71 @@
         ],
         "title": "ArchiveSummary"
       },
+      "ArtifactCheck": {
+        "properties": {
+          "sectionId": {
+            "type": "string",
+            "title": "Sectionid"
+          },
+          "sectionTitle": {
+            "type": "string",
+            "title": "Sectiontitle"
+          },
+          "table": {
+            "type": "string",
+            "title": "Table"
+          },
+          "sheet": {
+            "type": "string",
+            "title": "Sheet"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "binding",
+              "markdown",
+              "html",
+              "docx",
+              "xlsx"
+            ],
+            "title": "Format"
+          },
+          "file": {
+            "type": "string",
+            "title": "File"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "verified",
+              "mismatch",
+              "manual"
+            ],
+            "title": "Status"
+          },
+          "rows": {
+            "type": "integer",
+            "title": "Rows"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sectionId",
+          "sectionTitle",
+          "table",
+          "sheet",
+          "format",
+          "file",
+          "status",
+          "rows",
+          "reason"
+        ],
+        "title": "ArtifactCheck"
+      },
       "BlankStructure": {
         "properties": {
           "profile": {
@@ -10379,6 +10444,13 @@
             },
             "type": "array",
             "title": "Checks"
+          },
+          "artifactChecks": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactCheck"
+            },
+            "type": "array",
+            "title": "Artifactchecks"
           }
         },
         "type": "object",

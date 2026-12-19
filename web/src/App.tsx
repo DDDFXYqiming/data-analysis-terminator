@@ -111,6 +111,7 @@ import BlockPicker from "./components/BlockPicker";
 import MetricCreator from "./components/MetricCreator";
 import Outline from "./components/Outline";
 import ChapterOverview, { ChapterOverviewHeading } from "./components/ChapterOverview";
+import { contentNeedsReview } from "./reportReview";
 import GroupFieldEditor from "./components/GroupFieldEditor";
 import Inspector from "./components/Inspector";
 import { CanvasBlocks } from "./components/CanvasBlocks";
@@ -2517,7 +2518,7 @@ function App() {
             ? "报告生成失败"
             : runJob?.status === "done"
               ? (runJob.findingReview?.missing.length ? "文件已生成，核心发现待补齐"
-                : runJob.findingReview?.checks?.length ? "文件已生成，内容待核对" : "报告生成完成")
+                : contentNeedsReview(runJob.findingReview) ? "文件已生成，内容待核对" : "报告生成完成")
               : "报告生成中"
         }
         open={runOpen}

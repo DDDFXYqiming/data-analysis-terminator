@@ -191,15 +191,27 @@ class TerminatorAgent:
         from terminator.report_findings import capture as capture_findings, summarize
         from terminator.narrative.builder import generate_narratives
         from terminator.render.html_report import render_all_html
-        from terminator.render.markdown import render_all_markdown
+        from terminator.render.artifact_readback import prepare_artifacts, read_artifacts
+        from terminator.render.markdown import _report_data_to_dict, render_all_markdown
 
         log_section(logger, "Terminator 报告生成流水线 启动")
         logger.info(f"输出目录: {output_dir}")
 
-        engine = engine_of(load_profile(profile_path)["data"])
+        profile = load_profile(profile_path)
+        spec = load_report_spec(profile_path)
+        engine = engine_of(profile["data"])
         log_section(logger, f"Step 1: 数据分析 ({engine} → ReportData)")
         report_data = self.analyze(start_date, end_date, profile_path, on_progress=on_progress,
                                    checkpoint_for_render=checkpoint_for_render)
+
+        audit_unavailable = [{"sectionId": "", "sectionTitle": "", "table": "已配置正文表",
+                              "sheet": "", "format": "binding", "file": "", "status": "manual",
+                              "rows": 0, "reason": "自动回读未完成，请下载文件手工核对"}]
+        try:
+            audit_plan = prepare_artifacts(profile, spec, _report_data_to_dict(report_data))
+        except Exception:
+            logger.warning("成品表未能建立回读基准")
+            audit_plan = None
 
         emit(on_progress, "narrative")
         log_section(logger, "Step 2: 叙事生成 (LLM)")
@@ -231,7 +243,7 @@ class TerminatorAgent:
         log_section(logger, "Step 5: 渲染 DOCX")
         logger.info("调用工具: terminator.render.docx_report")
         docx_results: dict[str, Path] = {}
-        if load_report_spec(profile_path).docx_outputs:
+        if spec.docx_outputs:
             from terminator.render.docx_report import render_all_docx
 
             with capture_findings(observed_findings, finding_checks), capture(self.last_rule_usage, "docx"):
@@ -245,12 +257,27 @@ class TerminatorAgent:
         with capture(self.last_rule_usage, "ledger"):
             ledger_results = render_all_ledger(report_data, output_dir / "ledger", profile_path)
 
-        self.last_finding_review = summarize(observed_findings, finding_checks)
+        artifacts = {**md_results, **html_results, **docx_results, **ledger_results}
+        try:
+            artifact_checks = read_artifacts(
+                audit_plan,
+                {fmt: {key: path for key, path in paths.items() if artifacts.get(key) == path}
+                 for fmt, paths in (("markdown", md_results), ("html", html_results),
+                                    ("docx", docx_results), ("ledger", ledger_results))},
+            ) if audit_plan is not None else audit_unavailable
+        except Exception:  # The optional readback must never remove completed files.
+            logger.warning("成品表自动核对中止，已生成文件保留")
+            artifact_checks = audit_unavailable
+        if artifact_checks:
+            statuses = [check["status"] for check in artifact_checks]
+            logger.info("成品表回读：相符 %d，差异 %d，待人工 %d", statuses.count("verified"),
+                        statuses.count("mismatch"), statuses.count("manual"))
+        self.last_finding_review = summarize(observed_findings, finding_checks, artifact_checks)
         rendered_formats = {key for key, outputs in (("markdown", md_results), ("html", html_results),
                                                      ("docx", docx_results), ("ledger", ledger_results)) if outputs}
         self.last_rule_usage = [entry for entry in self.last_rule_usage if entry["output"] in rendered_formats or (rendered_formats and entry["output"]=="narrative")]
         log_section(logger, "Terminator 报告生成流水线 完成")
-        return {**md_results, **html_results, **docx_results, **ledger_results}
+        return artifacts
 
     def _build_context(
         self,

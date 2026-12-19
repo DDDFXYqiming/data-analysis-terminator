@@ -33,10 +33,23 @@ class FindingCheck(TypedDict):
     reason: str
 
 
+class ArtifactCheck(TypedDict):
+    sectionId: str
+    sectionTitle: str
+    table: str
+    sheet: str
+    format: Literal["binding", "markdown", "html", "docx", "xlsx"]
+    file: str
+    status: Literal["verified", "mismatch", "manual"]
+    rows: int
+    reason: str
+
+
 class FindingReview(TypedDict):
     expected: int
     missing: list[FindingGap]
     checks: NotRequired[list[FindingCheck]]
+    artifactChecks: NotRequired[list[ArtifactCheck]]
 
 
 _ACTIVE: ContextVar[dict | None] = ContextVar("formal_report_findings", default=None)
@@ -79,13 +92,16 @@ def note_check(section, block: str, metric: str, *, kind: CheckKind, reason: str
     return True
 
 
-def summarize(observed: dict, checks: dict | None = None) -> FindingReview | None:
-    if not observed and not checks:
+def summarize(observed: dict, checks: dict | None = None,
+              artifact_checks: list[ArtifactCheck] | None = None) -> FindingReview | None:
+    if not observed and not checks and not artifact_checks:
         return None
     missing = [item for item in observed.values() if item is not None]
     review: FindingReview = {"expected": len(observed), "missing": missing}
     if checks:
         review["checks"] = list(checks.values())
+    if artifact_checks:
+        review["artifactChecks"] = artifact_checks
     return review
 
 
@@ -124,4 +140,21 @@ def recorded_review(manifest: dict) -> FindingReview | None:
             limits = (140, 240, 140, 140, 140, 40, 240)
             normalized.append({field: item[field][:limit] for field, limit in zip(check_fields, limits, strict=True)})
         review["checks"] = normalized
-    return review if expected or review.get("checks") else None
+    artifact_checks = manifest["finding_review"].get("artifactChecks")
+    if artifact_checks is not None:
+        if not isinstance(artifact_checks, list):
+            return None
+        artifacts = []
+        artifact_fields = ("sectionId", "sectionTitle", "table", "sheet", "format", "file", "status", "reason")
+        limits = (140, 240, 140, 140, 16, 200, 16, 240)
+        for item in artifact_checks:
+            if not isinstance(item, dict) or any(not isinstance(item.get(field), str) for field in artifact_fields):
+                return None
+            if (item["format"] not in ("binding", "markdown", "html", "docx", "xlsx")
+                    or item["status"] not in ("verified", "mismatch", "manual")
+                    or type(item.get("rows")) is not int or not 0 <= item["rows"] <= 5000):
+                return None
+            artifacts.append({**{field: item[field][:limit] for field, limit in zip(artifact_fields, limits, strict=True)},
+                              "rows": item["rows"]})
+        review["artifactChecks"] = artifacts
+    return review if expected or review.get("checks") or review.get("artifactChecks") else None

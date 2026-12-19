@@ -3895,6 +3895,33 @@ export interface components {
             /** Updated */
             updated?: number;
         };
+        /** ArtifactCheck */
+        ArtifactCheck: {
+            /** Sectionid */
+            sectionId: string;
+            /** Sectiontitle */
+            sectionTitle: string;
+            /** Table */
+            table: string;
+            /** Sheet */
+            sheet: string;
+            /**
+             * Format
+             * @enum {string}
+             */
+            format: "binding" | "markdown" | "html" | "docx" | "xlsx";
+            /** File */
+            file: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "verified" | "mismatch" | "manual";
+            /** Rows */
+            rows: number;
+            /** Reason */
+            reason: string;
+        };
         /** BlankStructure */
         BlankStructure: {
             /** Profile */
@@ -4531,6 +4558,7 @@ export interface components {
             missing: components["schemas"]["FindingGap"][];
             /** Checks */
             checks?: components["schemas"]["FindingCheck"][];
+            artifactChecks?: components["schemas"]["ArtifactCheck"][];
         };
         /**
          * HistoryEntryModel
