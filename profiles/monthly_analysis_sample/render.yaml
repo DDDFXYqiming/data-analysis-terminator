@@ -1,0 +1,264 @@
+content_templates:
+  sections:
+    receipt_status:
+      blocks:
+      - type: text
+        text: 仅展示合成报送回执：已报 0 表示真实零；未开办与缺报保留空值，不代填 0。
+      - type: table
+        metric: delivery
+        title: 按地区核对报送状态
+        rows: items
+        columns:
+        - key: period
+          label: 账期
+        - key: region
+          label: 地区
+        - key: delivery_state
+          label: 状态
+        - key: declared
+          label: 回执量
+        - key: record_source
+          label: 来源
+    mapping:
+      blocks:
+      - type: table
+        metric: mapping_check
+        title: 分类映射留痕
+        rows: items
+        columns:
+        - key: period
+          label: 账期
+        - key: mapping_version
+          label: 字典版本
+        - key: raw_category
+          label: 原编码
+        - key: category
+          label: 结果
+        - key: count
+          label: 记录数
+        - key: record_source
+          label: 来源
+      - type: table
+        metric: category_breakdown
+        title: 地区分类结构
+        rows: items
+        columns:
+        - key: period
+          label: 账期
+        - key: region
+          label: 地区
+        - key: category
+          label: 标准类别
+        - key: count
+          label: 记录数
+      - type: table
+        metric: theme_ranks
+        title: 已映射分类榜（按记录数）
+        rows: rows
+        columns:
+        - key: category
+          label: 类别
+        - key: count
+          label: 记录数
+      - type: table
+        metric: coverage_counts
+        title: 分子和分母独立核对
+        rows: items
+        columns:
+        - key: all_events
+          label: 全部事件
+        - key: matched
+          label: 已映射
+        - key: entry_hits
+          label: 入口引导
+        - key: repair_hits
+          label: 设备检修
+      - type: table
+        metric: entry_share_all
+        title: 入口引导占全部事件（%）
+        rows: rows
+        columns:
+        - key: shown
+          label: 计算值
+        - key: state
+          label: 状态
+      - type: table
+        metric: entry_share_matched
+        title: 入口引导占已映射（%）
+        rows: rows
+        columns:
+        - key: shown
+          label: 计算值
+        - key: state
+          label: 状态
+      - type: table
+        metric: repair_share_all
+        title: 设备检修占全部事件（%）
+        rows: rows
+        columns:
+        - key: shown
+          label: 计算值
+        - key: state
+          label: 状态
+      - type: table
+        metric: repair_share_matched
+        title: 设备检修占已映射（%）
+        rows: rows
+        columns:
+        - key: shown
+          label: 计算值
+        - key: state
+          label: 状态
+    activity:
+      blocks:
+      - type: table
+        metric: activity_comparison
+        title: 同一范围：含活动 / 不含活动
+        rows: items
+        columns:
+        - key: period
+          label: 账期
+        - key: region
+          label: 地区
+        - key: observed
+          label: 全部记录
+        - key: without_activity
+          label: 剔除活动
+      - type: text
+        text: 下面是固定一月至二月的已录流水变动，不代表缺报地区实际发生量归零；解释时须对照报送覆盖。
+      - type: table
+        metric: region_delta
+        title: 已录流水的地区净变化（01→02）
+        rows: rows
+        columns:
+        - key: group
+          label: 地区
+        - key: before
+          label: 1月流水
+        - key: after
+          label: 2月流水
+        - key: delta
+          label: 净变化
+    time_quality:
+      blocks:
+      - type: table
+        metric: inversions
+        title: 办理时间早于创建时间的记录
+        rows: items
+        columns:
+        - key: period
+          label: 账期
+        - key: region
+          label: 地区
+        - key: category
+          label: 分类
+        - key: record_id
+          label: 证据行号
+        - key: opened_at
+          label: 创建时间
+        - key: closed_at
+          label: 办理时间
+    exact:
+      blocks:
+      - type: text
+        text: 按地区、网格、原始正文完全一致分组，每组只留首条。逐月口径额外纳入账期；不会把同名异地网格并为一组。理论余量不是已经核减的数量。
+      - type: table
+        metric: duplicates
+        title: 同一组记录的两种余量口径
+        rows: items
+        columns:
+        - key: whole_extra
+          label: 全期余量
+        - key: monthly_extra
+          label: 逐月余量
+        - key: excluded_keys
+          label: 空键排除
+      - type: table
+        metric: window_difference
+        title: 全期与逐月的理论上限差额
+        rows: rows
+        columns:
+        - key: shown
+          label: 计算值
+        - key: state
+          label: 状态
+      - type: table
+        metric: duplicate_by_region
+        title: 逐月分地区网格复核
+        rows: items
+        columns:
+        - key: period
+          label: 账期
+        - key: region
+          label: 地区
+        - key: grid
+          label: 网格
+        - key: count
+          label: 总量
+        - key: reducible
+          label: 逐月余量
+    coverage_actions:
+      blocks:
+      - type: text
+        text: 主题共现只用于人工排查，不纳入精确重复量。两个动作使用记录并集核对覆盖；分动作的理论试算不相加。不填写回执就不确认收益。
+      - type: table
+        metric: topic_candidates
+        title: 主题共现候选（展示前五组，不等于相似文本已验证）
+        rows: items
+        columns:
+        - key: period
+          label: 账期
+        - key: region
+          label: 地区
+        - key: grid
+          label: 网格
+        - key: category
+          label: 主题
+        - key: count
+          label: 组内量
+      - type: table
+        metric: governance
+        title: 动作覆盖、重叠和实际回执
+        rows: items
+        columns:
+        - key: notices
+          label: 通知候选
+        - key: self_service_matches
+          label: 自助候选
+        - key: overlap
+          label: 重叠
+        - key: known_receipts
+          label: 回执数量
+        - key: actual_reduction
+          label: 已核实回执的核减量
+      - type: table
+        metric: coverage_union
+        title: 动作并集覆盖
+        rows: rows
+        columns:
+        - key: shown
+          label: 计算值
+        - key: state
+          label: 状态
+      - type: table
+        metric: notice_scenario
+        title: 通知情景：按配置比例试算
+        rows: rows
+        columns:
+        - key: expression
+          label: 生效公式
+        - key: shown
+          label: 计算值
+        - key: state
+          label: 状态
+      - type: table
+        metric: self_service_scenario
+        title: 自助情景：按配置比例试算
+        rows: rows
+        columns:
+        - key: expression
+          label: 生效公式
+        - key: shown
+          label: 计算值
+        - key: state
+          label: 状态
