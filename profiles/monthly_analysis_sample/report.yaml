@@ -27,6 +27,11 @@ chapters:
     metrics:
     - personnel_current
     - personnel_pinned
+  - id: classification_review
+    title: 同期分类差异与原类别去向
+    renderer: table_section
+    metrics:
+    - category_dictionary_review
 - id: trend
   title: 时间与异常
   sections:

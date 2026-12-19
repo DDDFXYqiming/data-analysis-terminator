@@ -98,10 +98,11 @@ class ResultStore:
             if local(self.data):
                 from terminator.data.link_sources import auxiliary_at_version
 
+                pin_fields = {"lookup_reconcile": "lookup_auxiliary_version", "classification_review": "review_aux_version"}
                 fixed_versions = {
-                    item["lookup_auxiliary_version"] for item in items
-                    if item.get("id") in definitions and item.get("module") == "lookup_reconcile"
-                    and type(item.get("lookup_auxiliary_version")) is int
+                    item[pin_fields[item["module"]]] for item in items
+                    if item.get("id") in definitions and item.get("module") in pin_fields
+                    and type(item.get(pin_fields[item["module"]])) is int
                 }
                 fixed_aux = [
                     (v, auxiliary_at_version(self.target, self.data, v).path.name) for v in sorted(fixed_versions)

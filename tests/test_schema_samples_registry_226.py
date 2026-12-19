@@ -99,18 +99,22 @@ def test_output_isolated_and_malformed_metric_does_not_poison_siblings():
 
 def test_declared_registry_is_explicitly_covered_and_unknowns_remain_safe():
     from terminator.analysis.metrics._registry import get_metric_modules
-    from terminator.api.schema_samples import _SUPPORTED, from_schema
-    handoff_only = {"archive_rollforward_series"}
-    assert handoff_only.isdisjoint(_SUPPORTED)
-    assert set(get_metric_modules()) == _SUPPORTED | handoff_only
+    from terminator.api.schema_samples import _REAL_SOURCES_ONLY, _SUPPORTED, from_schema
+    assert _REAL_SOURCES_ONLY == {"archive_rollforward_series", "classification_review"}
+    assert _REAL_SOURCES_ONLY.isdisjoint(_SUPPORTED)
+    assert set(get_metric_modules()) == _SUPPORTED | _REAL_SOURCES_ONLY
     cfg = config()
     cfg["metrics"]["metrics"].append({"id":"confirmed_archive_only","module":"archive_rollforward_series",
                                      "inputs":{"source":"months"}})
+    cfg["metrics"]["metrics"].append({"id":"confirmed_rules_only","module":"classification_review"})
     sample = from_schema(cfg,cfg["metrics"]["metrics"])
     assert sample["months"]["buckets"] and "confirmed_archive_only" not in sample
+    assert "confirmed_rules_only" not in sample
     example = profile_metrics(cfg)
     assert not example["confirmed_archive_only"].get("groupRows")
     assert not example["confirmed_archive_only"].get("history_note")
+    assert not example["confirmed_rules_only"].get("candidateRows")
+    assert example["confirmed_rules_only"].get("candidates") is None
 
 
 def test_historical_rows_and_local_lookups_use_only_isolated_examples(monkeypatch):

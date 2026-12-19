@@ -462,3 +462,15 @@ metrics:
   lookup_auxiliary_version: 1
   lookup_population_filters:
   - {field: row_kind, op: eq, value: event}
+- id: category_dictionary_review
+  module: classification_review
+  title: 同期分类字典核对
+  review_main_keys: [region, raw_category]
+  review_dict_keys: [地区, 规则编码]
+  review_month_field: period
+  review_dict_month_column: 账期
+  review_original_field: category
+  review_expected_column: 建议分类
+  review_include_field: row_kind
+  review_include_value: event
+  review_unknown_values: [未映射]

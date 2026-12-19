@@ -32,7 +32,10 @@ from terminator.data.dataset import SQL_TYPES, connect
 
 _OLD = {"count_total", "terms_distribution", "terms_nested", "date_histogram", "date_histogram_nested", "stats_range"}
 _BASE = _OLD | {"aggregate", "result_projection", "date_range", "sample_records", "subcategory_regions"}
-_SUPPORTED = _BASE | EXTENSIONS
+# These outputs say something about an actual archived report or an approved
+# classification rule. Fabricated evidence would be mistaken for a real check.
+_REAL_SOURCES_ONLY = frozenset({"archive_rollforward_series", "classification_review"})
+_SUPPORTED = (_BASE | EXTENSIONS) - _REAL_SOURCES_ONLY
 _SCOPE = ("field_types", "field_aliases", "target_month", "month_field", "date_field", "timezone", "row_filters", "labels", "province_names", "keyword_subfields")
 _ROWS = 24
 _MAX_GENERATING = 24

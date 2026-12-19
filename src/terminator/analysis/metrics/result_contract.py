@@ -199,6 +199,18 @@ def describe(module, params=None, result=None):
                    **dict.fromkeys(("beforeAmount", "keptAmount", "excludedAmount"), amount)}
         rowsets = {"summaryRows": scalars,
                    "auditRows": {"key": label, "reason": label, "affected": count, "positions": column("string")}}
+    elif module == "classification_review":
+        from .standalone.classification_review import SUMMARY
+
+        optional_count = column("integer", nullable=True)
+        optional_label = column("string", nullable=True, group=True)
+        scalars = dict.fromkeys(("totalRows", "mainVersion", "auxVersion", "requestedAuxVersion", *SUMMARY), optional_count)
+        rowsets["summaryRows"] = {key: spec for key, spec in scalars.items() if key != "requestedAuxVersion"}
+        categories = {key: optional_label for key in ("period", "original", "suggested")}
+        rowsets["flowRows"] = {**categories, "count": count}
+        rowsets["reviewRows"] = {**categories, "sourceRow": count, "reason": label, "state": label,
+                                "dictionaryRows": column("string")}
+        rowsets["candidateRows"] = dict(rowsets["reviewRows"])
     elif module == "lookup_reconcile" and params and "lookup_population_field" in params:
         from .standalone.linked_population import SUMMARY_COUNTS
 

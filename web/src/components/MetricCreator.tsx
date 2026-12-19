@@ -8,6 +8,7 @@ import type { MetricPreviewResult, ModuleSchema } from "../types";
 
 import { HistoryListFields, HistoryListTrial, type HistorySource } from "./HistoryListFields";
 import { NestedMetricFields, nestedMetricProblem } from "./NestedMetricFields";
+import { ClassificationReviewTrial } from "./ClassificationReviewTrial";
 import { LLMPreviewScope } from "./LLMPreviewScope";
 import { ChapterSummaryInputs, ChapterSummaryInputsPreview, type SummaryInputsResult, type SummaryPicks, type SummarySources } from "./ChapterSummaryInputs";
 import { NumberDisplayFields } from "./NumberDisplayFields";
@@ -19,6 +20,7 @@ import { aliasOf, formModule, moduleRestriction, omittedFormParams, sourceRestri
 
 function fieldGroup(param: Param, moduleName: string): "required" | "common" | "advanced" {
   if (requiredParam(param)) return "required";
+  if (moduleName === "classification_review") return "common";
   if (moduleName === "history_compare" && ["province_field", "content_field", "theme_field", "object_field"].includes(param.key)) return "common";
   if (moduleName === "elapsed_duration_audit" && param.key !== "duration_timezone") return "common";
   if (moduleName === "duplicate_groups" && (param.key.startsWith("duplicate_") ||
@@ -201,6 +203,7 @@ function ResultView({ result }: { result: MetricPreviewResult }) {
   if ("chapter_id" in data && ("text" in data || "_finding_notice" in data)) {
     return <p className="metric-result" role="status">{String(data.text || data._finding_notice || "本期未生成摘要。")}</p>;
   }
+  if (data.classificationReview === true) return <ClassificationReviewTrial data={data} />;
   if (typeof data.source_state === "string" && Array.isArray(data.phrase_rows)) return <HistoryListTrial data={data} />;
   if (data.linkSeries) {
     const audit=Array.isArray(data.auditRows)?data.auditRows as Record<string,unknown>[]:[];
@@ -290,7 +293,7 @@ export default function MetricCreator({
   const [linkedSources,setLinkedSources]=useState<LinkedSources>();
   const [linkedError,setLinkedError]=useState("");
   useEffect(()=>{
-    if (!["source_key_audit","lookup_reconcile","column_quality","source_cleaning"].includes(moduleName)) return;
+    if (!["source_key_audit","lookup_reconcile","column_quality","source_cleaning","classification_review"].includes(moduleName)) return;
     let live=true;
     fetchLinkedSources(profile).then(info=>{if(live)setLinkedSources(info)}).catch(e=>{
       if(live)setLinkedError(humanError(e));
@@ -529,6 +532,18 @@ export default function MetricCreator({
         options={Object.keys(source?.fields??{}).map(key=>({value:key,label:poolFields.find(f=>!fromRight&&f.name===key)?.alias||key}))}
         onChange={next=>changeParams({...draft,[param.key]:next})}/>;
     }
+    if (["review_main_keys","review_dict_keys","review_dict_month_column","review_expected_column"].includes(param.key)) {
+      const main = param.key === "review_main_keys";
+      const multiple = main || param.key === "review_dict_keys";
+      const options = main ? poolFields.filter(f=>["string","keyword","text"].includes(f.type))
+        .map(f=>({value:f.name,label:f.alias||f.name}))
+        : Object.keys(linkedSources?.auxiliary?.fields ?? {}).map(key=>({value:key,label:key}));
+      const selected = multiple ? Array.isArray(value) ? value : [] : typeof value === "string" ? value : undefined;
+      return <Select size="small" mode={multiple?"multiple":undefined} aria-label={param.key} value={selected}
+        disabled={!!busy || !options.length} allowClear showSearch style={{width:"100%"}}
+        options={options} placeholder={options.length ? "按顺序选字段" : "没有可选字段，请先配置数据源"}
+        onChange={next=>changeParams({...draft,[param.key]:next})} />;
+    }
     if (["lookup_group_column","lookup_filter_column"].includes(param.key)) {
       const cols=Array.isArray(draft.lookup_columns)?draft.lookup_columns as string[]:[];
       return <Select aria-label={param.key} style={{width:"100%"}} allowClear disabled={!!busy}
@@ -617,6 +632,7 @@ export default function MetricCreator({
     if (isFieldParam(param.key) && (poolFields.length || moduleName === "date_histogram_nested")) {
       const candidates = poolFields.filter((field) => {
         if (moduleName === "date_histogram_nested" && param.key === "field") return matchesFieldType(field.type, "datetime");
+        if (moduleName === "classification_review") return ["string","keyword","text"].includes(field.type);
         if (nested && param.key === "field") return !["date","datetime","text"].includes(field.type) || field.name === seed.field;
         return acceptsField(param.key, field, extra(param).fieldType);
       });
@@ -729,7 +745,11 @@ export default function MetricCreator({
             </label>)}
             {!ranks.length && <p className="metric-note">先分别保存两期的「按组排名」指标。</p>}
           </fieldset>}
-          {linkedError && ["source_key_audit","lookup_reconcile","column_quality","source_cleaning"].includes(moduleName) &&
+          {moduleName === "classification_review" && <p className="metric-note">
+            仅对照同一账期和明确规则键下的分类差异，不自动判错、不改主表，也不读取正文。
+            字典从「数据源与辅助字典」导入{linkedSources?.auxiliary?.version ? `，当前 v${linkedSources.auxiliary.version}` : ""}。
+          </p>}
+          {linkedError && ["source_key_audit","lookup_reconcile","column_quality","source_cleaning","classification_review"].includes(moduleName) &&
             <p role="alert" className="metric-error">{linkedError}</p>}
           {summaryEdit && schema ? <fieldset className="measure-options">
             <legend>章节摘要</legend>

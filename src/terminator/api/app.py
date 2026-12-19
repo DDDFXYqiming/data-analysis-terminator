@@ -542,6 +542,8 @@ def _append_metric(
             pool = selected_fields(cfg["data"])
         except ValueError:
             pool = []
+        if req.module == "classification_review":
+            pool = [entry["name"] for entry in semantic_fields(cfg["data"])]
         params = dict(req.params)
         if req.module == "history_compare" and "history_items" in params:
             from terminator.analysis.metrics.standalone.history_list import parse_source
@@ -631,6 +633,20 @@ def _append_metric(
 
             source = parse_source(definition["history_items"])
             validate_fields(definition, None if source is None else source["rows"])
+        if req.module == "classification_review":
+            from terminator.analysis.metrics.standalone.classification_review import configuration
+
+            policy = configuration(definition)
+            from terminator.data.link_sources import type_family
+
+            types = cfg["data"].get("field_types") or {}
+            main = [*policy.left, policy.main_month, policy.observed]
+            if policy.rule_filter:
+                main.append(policy.rule_filter.field)
+            if any(name not in types or type_family(types[name]) != "text" for name in main):
+                raise ValueError("分类核对请从当前字段池选用文本规则键、账期和分类")
+            if definition.get("scope", "default") != "default":
+                raise ValueError("分类核对只使用方案当前的授权账期")
         if req.module == "elapsed_duration_audit":
             from terminator.analysis.metrics.standalone.elapsed_duration_audit import Rules
 

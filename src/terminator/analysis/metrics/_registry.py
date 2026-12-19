@@ -189,7 +189,10 @@ def _discover_modules() -> dict[str, Any]:
 
     from terminator.analysis.metrics.standalone.source_cleaning import SourceCleaning
 
-    for link in (SourceKeyAudit(), LookupReconcile(), LatestKeyRows(), ColumnQuality(), ExplicitDistinct(), SourceCleaning()):
+    from terminator.analysis.metrics.standalone.classification_review import ClassificationReview
+
+    for link in (SourceKeyAudit(), LookupReconcile(), LatestKeyRows(), ColumnQuality(), ExplicitDistinct(), SourceCleaning(),
+                 ClassificationReview()):
         modules[link.module] = link
 
     return modules

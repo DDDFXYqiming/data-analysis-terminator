@@ -368,3 +368,39 @@ content_templates:
         - {key: hypothesis, label: 待核实假设}
         - {key: verification, label: 核实条件}
         - {key: next_metric, label: 下期核对}
+    classification_review:
+      blocks:
+      - type: scope
+        metric: category_dictionary_review
+        title: 实际分类与字典来源
+      - type: table
+        title: 候选与未核实口径
+        metric: category_dictionary_review
+        rows: summaryRows
+        columns:
+        - {key: totalRows, label: 所选范围的已录记录}
+        - {key: matched, label: 与字典一致}
+        - {key: candidates, label: 差异候选}
+        - {key: unmatched, label: 规则未命中}
+        - {key: unmapped, label: 未填写建议}
+        - {key: conflicts, label: 建议冲突}
+        - {key: duplicateRules, label: 重复规则}
+        - {key: missingObserved, label: 待补原分类}
+      - type: table
+        title: 原类别去向（仅待核对候选）
+        metric: category_dictionary_review
+        rows: flowRows
+        columns:
+        - {key: period, label: 账期}
+        - {key: original, label: 原分类}
+        - {key: suggested, label: 字典建议}
+        - {key: count, label: 涉及条数}
+      - type: table
+        title: 不确定记录的脱敏定位
+        metric: category_dictionary_review
+        rows: reviewRows
+        columns:
+        - {key: period, label: 账期}
+        - {key: sourceRow, label: 主表版本行号}
+        - {key: reason, label: 复核原因}
+        - {key: dictionaryRows, label: 字典版本行号}
