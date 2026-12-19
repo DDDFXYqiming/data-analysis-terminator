@@ -36,6 +36,7 @@ type Docx = {
     line_spacing_pt?: number;
     header_bold?: boolean;
     repeat_header_row?: boolean;
+    repeat_table_context?: boolean;
   };
   template?: string;
   header_text?: string;
@@ -369,12 +370,16 @@ function WordOptions({ value: d, change }: { value: Docx; change: (patch: Docx) 
         {check("跨页重复表头", d.table?.repeat_header_row ?? true, (repeat_header_row) =>
           change({ table: { ...d.table, repeat_header_row } }),
         )}
+        {check("跨页保留表题和展示行数", d.table?.repeat_table_context ?? false, (repeat_table_context) =>
+          change({ table: { ...d.table, repeat_table_context } }),
+        )}
         {check("页码", d.footer?.page_number ?? true, (page_number) =>
           change({ footer: { ...d.footer, page_number } }),
         )}
         {check("目录", d.toc ?? false, (toc) => change({ toc }))}
         {check("图表", d.charts ?? true, (charts) => change({ charts }))}
       </div>
+      {d.table?.repeat_table_context && <p>独立的有标题表格会随表头重复表题和已展示的行数。并排表格不重复；实际分页以下载的 Word 文件为准。</p>}
     </>
   );
 }

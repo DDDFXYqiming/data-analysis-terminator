@@ -54,6 +54,7 @@ class DocxConfig:
     business: bool = False
     table_header_bold: bool = True
     repeat_header_row: bool = True
+    repeat_table_context: bool = False
     header_text: str = ""
     footer_page_number: bool = True
     toc: bool = False
@@ -113,6 +114,7 @@ class DocxConfig:
         cfg.table_font_size = float(table.get("font_size", cfg.table_font_size))
         cfg.table_header_bold = bool(table.get("header_bold", cfg.table_header_bold))
         cfg.repeat_header_row = bool(table.get("repeat_header_row", cfg.repeat_header_row))
+        cfg.repeat_table_context = table.get("repeat_table_context") is True
         if raw.get("header_text") is not None:
             cfg.header_text = str(raw.get("header_text") or "")
         footer = raw.get("footer", {}) or {}
@@ -551,19 +553,19 @@ def _write_table(doc, block: Table, cfg: DocxConfig) -> None:
     cols = len(headers) or (len(rows[0]) if rows else 0)
     if cols == 0:
         return
-    if block.caption:
-        cap = doc.add_paragraph()
-        _zero_indent(cap._p.get_or_add_pPr())
-        cap_run = cap.add_run(_plain(block.caption))
-        if cfg.formal:
-            cap.paragraph_format.keep_with_next = True
-        cap_run.font.bold = True
-        _apply_run_font(cap_run, cfg, 12 if cfg.formal else None)
+    repeat = block.repeat_headers if isinstance(block.repeat_headers, bool) else cfg.repeat_header_row
+    # Only a standalone native table can repeat its headers across physical
+    # pages; nested layout cells keep a normal caption instead.
+    repeated_context = bool(cfg.repeat_table_context and repeat and block.caption and headers and rows
+                            and getattr(doc, "sections", None))
+    if block.caption and not repeated_context:
+        _table_caption(doc.add_paragraph(), block.caption, cfg, centered=block.caption_center)
 
     from .blocks import header_runs
 
     groups = block.groups if len(block.groups) == cols and any(block.groups) else ()
-    offset = 2 if groups else int(bool(headers))
+    first_header = int(repeated_context)
+    offset = first_header + (2 if groups else int(bool(headers)))
     table = doc.add_table(rows=offset + len(rows), cols=cols)
     table.alignment = WD_TABLE_ALIGNMENT.CENTER
     table.autofit = False
@@ -615,6 +617,10 @@ def _write_table(doc, block: Table, cfg: DocxConfig) -> None:
                 pf.space_before = pf.space_after = Pt(0)
                 _zero_indent(paragraph._p.get_or_add_pPr())
                 pf.keep_with_next = header
+            elif header:
+                pf.keep_with_next = True
+            if repeated_context and not header:
+                pf.keep_together = False
             if header:
                 paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
             elif aligns[i] == ALIGN_RIGHT:
@@ -647,8 +653,16 @@ def _write_table(doc, block: Table, cfg: DocxConfig) -> None:
                     run.font.color.rgb = RGBColor.from_string("A61D24")
 
     table_rows = iter(table.rows)
+    if repeated_context:
+        context_row = next(table_rows)
+        cell = context_row.cells[0]
+        if cols > 1:
+            cell = cell.merge(context_row.cells[-1])
+        cell.width = Cm(sum(widths))
+        _table_caption(cell.paragraphs[0], f"{block.caption} · 本表展示 {len(rows)} 行", cfg, inside=True)
+        _row_flag(context_row, "cantSplit", True)
+        _repeat_header(context_row)
     if headers:
-        repeat = block.repeat_headers if groups and isinstance(block.repeat_headers, bool) else cfg.repeat_header_row
         levels = [headers]
         if groups:
             top = ["" for _ in headers]
@@ -659,12 +673,16 @@ def _write_table(doc, block: Table, cfg: DocxConfig) -> None:
             header = next(table_rows)
             fill(header, values, header=True)
             if repeat:
+                _row_flag(header, "cantSplit", True)
                 _repeat_header(header)
-            if groups:
-                for cell in header.cells:
-                    cell.paragraphs[0].paragraph_format.keep_with_next = True
+            for cell in header.cells:
+                cell.paragraphs[0].paragraph_format.keep_with_next = True
     keep = set(block.keep_next)
     for idx, (row_obj, row) in enumerate(zip(table_rows, rows)):
+        if repeated_context:
+            # Let Word wrap and split very long Chinese cell text. Do not
+            # force a calculated row height, or keep an entire page-tall row.
+            _row_flag(row_obj, "cantSplit", False)
         fill(row_obj, row, row_index=idx)
         if idx in keep:
             for cell in row_obj.cells:
@@ -674,7 +692,7 @@ def _write_table(doc, block: Table, cfg: DocxConfig) -> None:
         _fixed_layout(table, widths[:cols])
 
     if cfg.table_style == "three_line":
-        _three_line_borders(table, has_header=bool(headers))
+        _three_line_borders(table, header_row=offset - 1 if headers else None)
     elif cfg.formal:
         from docx.oxml import OxmlElement
         from docx.oxml.ns import qn
@@ -694,9 +712,9 @@ def _write_table(doc, block: Table, cfg: DocxConfig) -> None:
     if groups:
         for i, end, title in header_runs(groups):
             if not title:
-                table.cell(0, i).merge(table.cell(1, i))
+                table.cell(first_header, i).merge(table.cell(first_header + 1, i))
             elif end > i + 1:
-                table.cell(0, i).merge(table.cell(0, end - 1))
+                table.cell(first_header, i).merge(table.cell(first_header, end - 1))
     if block.merges:
         _apply_vmerge(table, block.merges, offset)
     gap = doc.add_paragraph()
@@ -785,14 +803,40 @@ def _apply_vmerge(table, merges, offset: int) -> None:
                 rows[index][column].vMerge = "restart" if index == start else "continue"
 
 
-def _repeat_header(row) -> None:
+def _table_caption(paragraph, text: str, cfg: DocxConfig, *, inside: bool = False, centered: bool = False) -> None:
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.shared import Pt
+
+    _zero_indent(paragraph._p.get_or_add_pPr())
+    pf = paragraph.paragraph_format
+    pf.keep_with_next = True
+    pf.keep_together = True
+    if inside or centered:
+        paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    if inside:
+        pf.line_spacing = 1.0
+        pf.space_before = pf.space_after = Pt(2)
+    elif cfg.formal:
+        pf.line_spacing = Pt(20)
+        pf.space_before = Pt(6)
+    run = paragraph.add_run(_plain(text))
+    run.bold = True
+    _apply_run_font(run, cfg, 12 if cfg.formal else None)
+
+
+def _row_flag(row, tag: str, enabled: bool) -> None:
     from docx.oxml import OxmlElement
     from docx.oxml.ns import qn
 
-    tr_pr = row._tr.get_or_add_trPr()
-    header = OxmlElement("w:tblHeader")
-    header.set(qn("w:val"), "true")
-    tr_pr.append(header)
+    prop = row._tr.get_or_add_trPr()
+    element = OxmlElement("w:" + tag)
+    element.set(qn("w:val"), "true" if enabled else "false")
+    _pr_put(prop, element, ("cnfStyle", "divId", "gridBefore", "gridAfter", "wBefore", "wAfter",
+                           "cantSplit", "trHeight", "tblHeader", "tblCellSpacing", "jc", "hidden"))
+
+
+def _repeat_header(row) -> None:
+    _row_flag(row, "tblHeader", True)
 
 # OOXML 规定 `w:tblPr` 的子元素必须按这个顺序出现（CT_TblPrBase 的 sequence）。
 # 顺序错了 Word 可能忽略部分设置、或者干脆报「文件已损坏」。
@@ -837,7 +881,7 @@ def _cell_margins(table, margin: float = 0.10) -> None:
     _pr_put(tbl_pr, mar, _TBLPR_ORDER)
 
 
-def _three_line_borders(table, has_header: bool = True) -> None:
+def _three_line_borders(table, header_row: int | None = 0) -> None:
     from docx.oxml import OxmlElement
     from docx.oxml.ns import qn
 
@@ -859,8 +903,8 @@ def _three_line_borders(table, has_header: bool = True) -> None:
 
     _cell_margins(table)
 
-    if has_header and len(table.rows) > 0:
-        for cell in table.rows[0].cells:
+    if header_row is not None:
+        for cell in table.rows[header_row].cells:
             tc_pr = cell._tc.get_or_add_tcPr()
             tc_borders = OxmlElement("w:tcBorders")
             bottom = OxmlElement("w:bottom")
