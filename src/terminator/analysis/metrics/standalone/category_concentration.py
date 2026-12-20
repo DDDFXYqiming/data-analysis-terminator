@@ -17,9 +17,125 @@ def _sorted_provinces(pairs: list[tuple[str, int]]) -> list[tuple[str, int]]:
     return sorted(pairs, key=lambda item: (-item[1], item[0]))
 
 
+from collections import Counter, defaultdict
+from math import isfinite
+
+from terminator.analysis.metrics.standalone.contributions import docs
+from terminator.analysis.metrics.standalone.group_ranking import ordering
+
+EXACT_KEYS = ("concentration_category_key", "concentration_region_key", "concentration_count_key")
+MAX_EXACT_GROUPS = 100_000
+
+
+def exact_keys(params, inputs):
+    actual = tuple(params.get(k) for k in EXACT_KEYS)
+    if set(inputs) != {"source"} or any(not isinstance(x, str) or not x.strip() for x in actual) or len(set(actual)) != 3:
+        raise ValueError("精确集中度须绑定一个上游结果及两个不同的业务键、一个计数列")
+    size = params.get("cr_size", 3)
+    if type(size) is not int or not 1 <= size <= 50:
+        raise ValueError("集中度头部组数须为 1–50")
+    if params.get("scope","default") != "default" or set(params) & {"query","filter","level1_field","province_field","lq_threshold","hhi_labels",
+                                           "level1_size","province_size","hhi_levels","detail_limit"}:
+        raise ValueError("复用完整聚合与旧数据字段、取数范围、显示上限或旧阈值不能混用")
+    return actual
+
+
+def check_exact_binding(definition, definitions):
+    inputs = definition.get("inputs") or {}
+    if not inputs and not set(EXACT_KEYS) & definition.keys():
+        return
+    category, region, count = exact_keys(definition, inputs)
+    source = definitions.get(inputs["source"])
+    if (not source or source.get("module") != "aggregate" or inputs["source"] == definition.get("id")
+            or {m.get("key") for m in source.get("dimensions", []) if isinstance(m, dict)} != {category, region}
+            or len(source.get("dimensions", [])) != 2
+            or sum(isinstance(m, dict) and m.get("key") == count and m.get("op") == "count"
+                   for m in source.get("measures", [])) != 1):
+        raise ValueError("精确集中度只使用同方案公开的完整类别×地区聚合计数，不能裁掉原粒度")
+
+
+def exact_result(params, result, inputs):
+    from terminator.analysis.metrics.result_contract import composition_coverage
+
+    category_key, region_key, count_key = exact_keys(params, inputs)
+    top_n = params.get("cr_size", 3)
+    source = result.get("items")
+
+    def reject(note, unallocated=None):
+        return {"rows": [], "detail_rows": [], "complete": False, "status":"incomplete", "reason":note,
+                "unallocated":unallocated, "rowset_coverage":{"rows":"unavailable","detail_rows":"unavailable"}}
+
+    if (composition_coverage(result, "items") != "complete" or result.get("approximate") is not False
+            or not isinstance(source, list) or len(source)>MAX_EXACT_GROUPS
+            or type(result.get("group_count")) is int and result["group_count"] != len(source)):
+        return reject("上游未证明是完整地区类别行域，不计算CR、HHI或LQ")
+    pairs = defaultdict(Counter)
+    region_totals = Counter()
+    display_names = {}
+    unallocated = 0
+    for fact in source:
+        if not isinstance(fact, dict) or not all(k in fact for k in (category_key, region_key, count_key)):
+            return reject("公开聚合的完整键或计数列缺失")
+        c, r, n = fact[category_key], fact[region_key], fact[count_key]
+        if type(n) is not int or n < 0:
+            return reject("计数须为非负整数，不把空值、浮点或坏类型当0")
+        if any(type(k) not in (str, bool, int, float, type(None)) or type(k) is float and not isfinite(k)
+               for k in (c, r)):
+            return reject("上游业务键不再是公开标量")
+        if c is None or r is None or c == "" or r == "":
+            unallocated += n
+            continue
+        category, region = ordering(c), ordering(r)
+        if region in pairs[category]:
+            return reject("类别和地区业务键重复，未自动加总重复结果")
+        display_names[category], display_names[region] = c, r
+        pairs[category][region] = n
+        region_totals[region] += n
+    if unallocated:
+        return reject("有事实缺少授权类别或地区键，不能按部分数据给全量集中度", unallocated)
+    total = sum(region_totals.values())
+    rows, details = [], []
+    for category, counts in sorted(pairs.items()):
+        base = sum(counts.values())
+        full_rank = sorted(counts, key=lambda r: (-counts[r], r))
+        ranked = [r for r in full_rank if counts[r]]
+        lead = ranked[0] if ranked else None
+        lq = {}
+        for region in full_rank:
+            count = counts[region]
+            national_share = count/base if base else None
+            within_region = count/region_totals[region] if region_totals[region] else None
+            lq[region] = national_share / (region_totals[region]/total) if national_share is not None and region_totals[region] and total else None
+            details.append({"level1":display_names[category],"province":display_names[region],"count":count,
+                            "share_in_level1_pct":100*national_share if national_share is not None else None,
+                            "share_in_province_pct":100*within_region if within_region is not None else None,
+                            "lq":lq[region]})
+        best = min((r for r in ranked if lq[r] is not None), key=lambda r: (-lq[r],r), default=None)
+        head = ranked[:top_n]
+        rows.append({"level1":display_names[category], "count":base,
+                     "top_province":display_names[lead] if lead is not None else None,
+                     "top_province_count":counts[lead] if lead is not None else None,
+                     "top_share_pct":counts[lead]*100/base if lead is not None else None,
+                     "top_province_lq":lq[lead] if lead is not None else None,
+                     "cr3_provinces":"；".join(str(display_names[r]) for r in head),
+                     "cr3_share_pct":sum(counts[r] for r in head)*100/base if base else None,
+                     "hhi":sum((counts[r]/base)**2 for r in ranked) if base else None,
+                     "lq_province":display_names[best] if best is not None else None,
+                     "lq_value":lq[best] if best is not None else None})
+    return {"rows": rows, "detail_rows": details, "total": total, "unallocated":0, "complete":True,
+            "approximate":False,"status":"ok" if total else "empty",
+            "rowset_coverage":{"rows":"complete","detail_rows":"complete"}}
+
+
 class Module:
     module = "category_concentration"
-    PARAM_KEYS = (
+    EXACT_FORM = {
+        "concentration_category_key": docs("string", "公开的类别键", formOmit="选择完整地域聚合的类别键"),
+        "concentration_region_key": docs("string", "公开的地区键", formOmit="选择完整地域聚合的地区键"),
+        "concentration_count_key": docs("string", "公开的计数度量", formOmit="选择完整地域聚合的计数列"),
+    }
+    PARAM_SCHEMA = {**EXACT_FORM, "cr_size": docs("integer", "头部规模，默认三组，1–50")}
+    PARAM_KEYS = tuple(EXACT_FORM) + (
         "cr_size",
         "detail_limit",
         "hhi_labels",
@@ -33,6 +149,9 @@ class Module:
     )
 
     def build_query(self, definition: MetricDefinition, context: dict[str, Any]) -> dict[str, Any]:
+        if definition.inputs or set(EXACT_KEYS) & definition.params.keys():
+            exact_keys(definition.params, definition.inputs)
+            return None
         level1_field = definition.text_param("level1_field", default="category")
         province_field = definition.text_param("province_field", default="region")
         level1_size = definition.int_param("level1_size", default=10)
@@ -57,6 +176,8 @@ class Module:
         }
 
     def normalize(self, definition: MetricDefinition, response: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
+        if definition.inputs or set(EXACT_KEYS) & definition.params.keys():
+            return exact_result(definition.params, (context.get("metric_inputs") or {}).get("source") or {}, definition.inputs)
         inner_name = definition.id + "_inner"
         all_name = definition.id + "_all"
         separator = definition.text_param("province_separator", default="；")

@@ -9,7 +9,7 @@ from math import isfinite
 import re
 
 from terminator.analysis.metrics.standalone._record_scan import RecordCollector, scan_query
-from terminator.analysis.metrics.standalone import duration_distribution, duration_quality_cube as quality_cube
+from terminator.analysis.metrics.standalone import duration_distribution, duration_quality_cube as quality_cube, same_record_signals as joint_signals
 from terminator.analysis.metrics.standalone.duration_review import Review, ReviewRules
 from terminator.analysis.portable.definition import input_datetime, instant, offset_minutes
 from terminator.data.legacy_compact_datetime import compact_clock
@@ -213,6 +213,7 @@ class Module:
         "duration_timezone": {"type": "string", "desc": "时区（UTC 或 +08:00 等固定偏移）"},
         "duration_slot_hours": {"type": "integer", "desc": "从零点起每个时段的小时数", "default": 6},
         **quality_cube.PARAMS,
+        **joint_signals.DURATION_PARAMS,
         **duration_distribution.PARAMS,
         "scope": {"type": "enum", "options": ["default", "all"], "desc": "取数范围"},
     }
@@ -224,14 +225,19 @@ class Module:
     def scan_fields(self, definition):
         raw = [definition.params[key] for key in _FIELDS if definition.params.get(key)]
         quality = quality_cube.QualitySpec.parse(definition.params)
-        return list(dict.fromkeys([*raw, *(quality.source_fields() if quality else ())]))
+        joint = (joint_signals.DurationJoint(definition.params)
+                 if joint_signals.enabled(definition.params,joint_signals.DURATION_MODE,joint_signals.DURATION_PARAMS) else None)
+        return list(dict.fromkeys([*raw, *(quality.source_fields() if quality else ()), *(joint.fields() if joint else ())]))
 
     def requires_exact_scan(self, definition):
-        return "duration_quality_axes" in definition.params or duration_distribution.EDGES in definition.params
+        return ("duration_quality_axes" in definition.params or duration_distribution.EDGES in definition.params
+                or definition.params.get(joint_signals.DURATION_MODE) is True)
 
     def build_query(self, definition, context):
         data = context.get("data_profile") or {}
         Rules.parse(definition.params, data)
+        if joint_signals.enabled(definition.params,joint_signals.DURATION_MODE,joint_signals.DURATION_PARAMS):
+            joint_signals.DurationJoint(definition.params, data)
         fields = self.scan_fields(definition)
         if data.get("connected_read_only") is True and not set(fields) <= set(data.get("field_types") or {}):
             raise ValueError("起止及核对字段必须来自当前授权连接方案")
@@ -248,6 +254,8 @@ class Module:
 
     def record_collector(self, definition, context):
         r = Rules.parse(definition.params, context.get("data_profile") or {})
+        joint = (joint_signals.DurationJoint(definition.params,context.get("data_profile") or {})
+                 if joint_signals.enabled(definition.params,joint_signals.DURATION_MODE,joint_signals.DURATION_PARAMS) else None)
         overall = Tally()
         exclusions = Counter()
         quality = Counter()
@@ -300,12 +308,20 @@ class Module:
                     marker = _label(_source_value(row, r.review.marker))
                     evidence = _label(_source_value(row, r.review.evidence)) if review_state == "reversed" else None
                     review.add((review_month, region, topic), review_state, marker, evidence, review_start, review_end)
-                if cube is not None or distribution is not None:
+                if cube is not None or distribution is not None or joint is not None:
                     # Imported DuckDB datetime columns are already normalized UTC.
                     audit_start = _time(raw_start, "UTC") if local_snapshot and isinstance(raw_start, datetime) else start
                     audit_end = _time(raw_end, "UTC") if local_snapshot and isinstance(raw_end, datetime) else end
                     audit_state = _time_reason(raw_start, raw_end, audit_start, audit_end)
                     elapsed = _elapsed_micros(audit_start, audit_end) if audit_start is not None and audit_end is not None else None
+                    if joint is not None:
+                        def local(dt):
+                            try:
+                                return dt + r.local_delta if dt is not None else None
+                            except OverflowError:
+                                return None
+                        joint.add(region, month, local(audit_start), local(audit_end),
+                                  lambda f: _source_value(row, f), _label)
                     if distribution is not None:
                         distribution.add(business_state, audit_state, elapsed)
                     if cube is not None:
@@ -334,6 +350,9 @@ class Module:
                     for key, count in sorted(counts.items())]
 
         def finish():
+            if joint is not None:
+                return {"id":definition.id, "duration_joint_rows":joint.finish(),
+                        "rowset_coverage":{"duration_joint_rows":"complete"}}
             totals = overall.result(r.basis)
             specs = {key: [{"key": value, "label": _axis_label(key, value), **tally.result(r.basis)}
                            for value, tally in sorted(counts.items(), key=lambda kv: _order(kv[0]))]

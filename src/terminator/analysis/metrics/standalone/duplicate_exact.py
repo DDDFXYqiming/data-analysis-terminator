@@ -10,6 +10,8 @@ import re
 import sqlite3
 from typing import Any
 
+from terminator.analysis.metrics.standalone.same_record_signals import literal_signals
+
 
 ATTRIBUTION = "duplicate_theme_attribution"
 
@@ -114,6 +116,8 @@ class ExactGroup:
     promoted_at: int
     attribution: Counter[tuple[str, bool]] | None = None
     periods: set[str] | None = None
+    month_counts: Counter[str] | None = None
+    signals: tuple[bool | None, bool | None] = (None, None)
 
 
 class ExactRows:
@@ -135,7 +139,7 @@ class ExactRows:
     def add_page(self, rows):
         self.db.executemany("INSERT INTO scan VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
 
-    def finish(self, minimum: int, attribution=False) -> list[ExactGroup]:
+    def finish(self, minimum: int, attribution=False, joint=None) -> list[ExactGroup]:
         out = []
         try:
             cursor = self.db.execute("SELECT * FROM scan ORDER BY province_key, month, grid, content, seq")
@@ -149,6 +153,7 @@ class ExactRows:
                 count, promoted = 2, second[4]
                 themes = Counter((row[9], bool(row[11])) for row in (first, second)) if attribution else None
                 periods = {first[12], second[12]} if attribution else None
+                month_counts = Counter((first[12],second[12])) if joint is not None else None
                 for row in group:
                     count += 1
                     if count == minimum:
@@ -160,6 +165,8 @@ class ExactRows:
                     if themes is not None:
                         themes[row[9], bool(row[11])] += 1
                         periods.add(row[12])
+                    if month_counts is not None:
+                        month_counts[row[12]] += 1
                 if count >= minimum:
                     chosen = second[9]
                     if themes is not None:
@@ -168,7 +175,8 @@ class ExactRows:
                             totals[theme] += n
                         chosen = min(totals, key=lambda key: (-totals[key], key))
                     out.append(ExactGroup(count, sample[:160], provinces, days, orders, times, chosen,
-                                          second[10], bool(second[11]), grid, month, promoted, themes, periods))
+                                          second[10], bool(second[11]), grid, month, promoted, themes, periods,
+                                          month_counts, literal_signals(sample, *joint) if joint is not None else (None,None)))
         finally:
             self.close()
         return out if attribution else sorted(out, key=lambda item: item.promoted_at)

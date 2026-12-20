@@ -6,6 +6,7 @@ import re
 
 from terminator.analysis.metrics.standalone.contributions import docs
 from terminator.analysis.metrics.standalone.duplicate_exact import calendar_month
+from terminator.analysis.metrics.standalone.same_record_signals import MAX_TEXT, is_short
 
 MODE = "topic_text_review"
 AXES = {"region": "province_field", "category": "category_field", "subcategory": "category_two_field",
@@ -13,7 +14,6 @@ AXES = {"region": "province_field", "category": "category_field", "subcategory":
 COUNTS = ("observed", "blank_text", "invalid_text", "valid_text", "short_count", "distinct_text",
           "exact_records", "keyword_records")
 WORDS = ("word_slot", "matching_records", "overlap_occurrences")
-MAX_TEXT = 4_096
 MAX_ROWS = 100_000
 MAX_DISTINCT_BYTES = 32_000_000
 MAX_SCAN_WORK = 200_000_000
@@ -205,7 +205,7 @@ class Review:
                 if self.stored > MAX_DISTINCT_BYTES:
                     raise ValueError("可精确核对的不同文本超出上限，请缩小范围")
                 count.distinct.add(text)
-            count.short += len(text) <= rules.short_max
+            count.short += is_short(text, rules.short_max)
             count.exact += text == rules.exact
             count.hits += any(words)
             for stat, n in zip(count.terms, words, strict=True):

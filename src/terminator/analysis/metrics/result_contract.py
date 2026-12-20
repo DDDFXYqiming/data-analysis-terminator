@@ -68,12 +68,38 @@ def describe(module, params=None, result=None):
     buckets = {"key": label, "doc_count": count}
     rowsets, scalars, composable = {}, {}, {}
     status = "declared"
+    if module == "elapsed_duration_audit" and (params or {}).get("duration_joint_review") is True:
+        optional = column("integer", nullable=True)
+        rows = {"region":column("string",nullable=True,group=True),"month":column("string",nullable=True,group=True),"observed":count,
+                **{k:optional for k in ("text_valid","text_unknown","fragment_count","short_lines","fragment_unmatched",
+                                      "fragment_status_known","fragment_status_unknown","start_known","start_unknown","start_minute_matches",
+                                      "end_known","end_unknown","end_minute_matches")}}
+        return {"status":"declared","scalars":{},"rowSets":{"duration_joint_rows":rows}}
+    if module == "duplicate_groups" and (params or {}).get("duplicate_joint_review") is True:
+        group_label=column("string",nullable=True,group=True)
+        optional=column("integer",nullable=True)
+        rows={"exact_joint_province_rows":{"province":group_label,"observed":count,"eligible":count,
+              **{k:optional for k in ("cross_month_rows","multiple_order_groups","monthly_leave_one",
+                                     "cross_month_unknown","order_unknown","month_unknown")}},
+              "exact_joint_theme_rows":{"province":group_label,"theme":group_label,"involved":count,
+                                        "fragment_hits":optional,"short_hits":optional}}
+        return {"status":"declared","scalars":{},"rowSets":rows}
     if module in {"count_total", "terms_distribution", "filters"}:
         scalars["total"] = count
     if module == "terms_distribution":
         rowsets = {"items": {"key": label, "count": count, "share_pct": share}, "buckets": buckets}
         if params and params.get("anomaly_flag") is not None:
             rowsets["rows"] = {**rowsets["items"], "anomaly": column("string")}
+    elif module == "category_concentration" and (params or {}).get("concentration_category_key"):
+        n = column("integer", nullable=True)
+        v = column("number", nullable=True)
+        cat, region = label, column("scalar", nullable=True, group=True)
+        rowsets = {"rows": {"level1":cat, "count":count, "top_province":region, "top_province_count":n,
+                           "top_share_pct":share, "cr3_provinces":column("string"), "cr3_share_pct":share,
+                           "hhi":v, "top_province_lq":v, "lq_province":region, "lq_value":v},
+                   "detail_rows":{"level1":cat,"province":label,"count":count,"share_in_level1_pct":share,
+                                  "share_in_province_pct":share,"lq":v}}
+        scalars = {"total":count,"unallocated":n}
     elif module == "date_histogram":
         rowsets = {"points": {"key": column("string", group=True), "count": count},
                    "buckets": {**buckets, "key": column("integer", "ms", group=True), "key_as_string": column("string")}}
@@ -399,6 +425,17 @@ def describe(module, params=None, result=None):
                    "rank": column("integer"), "value": column("number")}
         rowsets = {"rows": ranking, "ranking": ranking}
         scalars = {"ranked": count, "listed": count}
+        if (params or {}).get("rank_result_adjacent") is True:
+            groups = [key for key in params.get("rank_result_groups", []) if key != params.get("rank_result_period_key")]
+            key_columns = {"key": label, **{f"group{i}": label for i in range(1, len(groups) + 1)}}
+            changes = {**key_columns, "period": column("string", group=True),
+                       "previous_period": column("string", nullable=True), "previous_value": column("number", nullable=True),
+                       "current_value": column("number", nullable=True), "delta": column("number", nullable=True),
+                       "change_pct": share, "state": column("string")}
+            rowsets = {"rows": changes, "adjacent_month_rows": changes,
+                       "growth_month_rows": {**key_columns, "growth_months": column("string",nullable=True),
+                                             "growth_count": column("integer",nullable=True), "comparable_months": count}}
+            scalars = {}
     elif module == "rank_movement":
         rowsets["rows"] = {"group": column("scalar", nullable=True, group=True), "key": label,
                          "current_rank": column("integer", nullable=True), "previous_rank": column("integer", nullable=True),
@@ -554,6 +591,7 @@ def validate_links(items, definitions):
     from .standalone.group_ranking import check_ranking_links, check_result_rank_binding
     from .standalone.formulas import check_formula_links, check_saved_formula_binding
     from .standalone.contribution_windows import check_bindings as check_window_bindings
+    from .standalone.category_concentration import check_exact_binding
 
     for item in items:
         if item["module"] == "directional_contribution":
@@ -564,6 +602,8 @@ def validate_links(items, definitions):
             check_formula_links(item,definitions)
         if item["module"] == "within_group_rank":
             check_result_rank_binding(item, definitions)
+        if item["module"] == "category_concentration":
+            check_exact_binding(item, definitions)
         if item["module"] == "rank_movement":
             check_ranking_links(item,definitions)
         if item["module"] == "auxiliary_evidence":

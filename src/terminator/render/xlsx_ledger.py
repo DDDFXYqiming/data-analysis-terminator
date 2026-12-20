@@ -10,10 +10,10 @@ from terminator.report_findings import LedgerWrittenScope
 from terminator.logger import get_logger
 from terminator.render.chart_ledger_route import chart_sheet, verify_chart_sheet
 from terminator.render.cross_ledger_route import cross_route, plain_sheet, project_cross_rows
-from terminator.render.ledger_directory import DirectoryContext, SheetAudit, inspect_columns, mark_columns, track_missing, write_directory
+from terminator.render.ledger_directory import DirectoryContext, SheetAudit, business_sheet, inspect_columns, mark_columns, track_missing, worksheet_intro, write_business_directory, write_directory
 from terminator.render.ledger_grouping import group_caption, group_field_label, group_titles, grouping_key, split_groups
 from terminator.render.ledger_pages import LedgerPages, data_pages, page_row_limit
-from terminator.render.ledger_rows import excel_value as _cell, select_ledger_rows, write_excel_row
+from terminator.render.ledger_rows import MAX_SHEET_DATA_ROWS, excel_value as _cell, select_ledger_rows, write_excel_row
 from terminator.render.markdown import _report_data_to_dict
 from terminator.render.number_display import alert_color, display_link, excel_format, select_rule
 from terminator.render.renderers_core import _find_metric_result
@@ -277,16 +277,22 @@ def _write_rows(sheet, header: list[str], rows: list[list[Any]], display, metric
 
 
 def _write_sheet(workbook, title: str, header: list[str], rows: list[list[Any]], display=None, metric: str = "",
-                 columns: list[dict] | None = None, *, position: int | None = None):
+                 columns: list[dict] | None = None, *, position: int | None = None, intro=()):
     sheet = workbook.create_sheet(title=title, index=position)
-    _write_rows(sheet, header, rows, display, metric, columns)
+    for row, text in enumerate(intro, 1):
+        write_excel_row(sheet, row, [text])
+    header_row = 1 + len(intro)
+    _write_rows(sheet, header, rows, display, metric, columns, header_index=header_row)
     for index, column in enumerate(header, 1):
         body = [_display_width(row[index - 1]) for row in rows if index - 1 < len(row)]
         body.sort()
         peak = body[min(len(body) - 1, int(len(body) * 0.9))] if body else 0
         width = max(_display_width(column) * 1.2, peak + 3, 10)
-        sheet.column_dimensions[sheet.cell(row=1, column=index).column_letter].width = min(width, 58)
-    sheet.freeze_panes = "A2"
+        sheet.column_dimensions[sheet.cell(row=header_row, column=index).column_letter].width = min(width, 58)
+    sheet.freeze_panes = f"A{header_row+1}"
+    if intro:
+        from openpyxl.utils.cell import get_column_letter
+        sheet.auto_filter.ref = f"A{header_row}:{get_column_letter(len(header))}{header_row + len(rows)}"
     return sheet
 
 
@@ -334,19 +340,22 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
     from openpyxl import Workbook
     from terminator.render.ledger_compose import composed_rows, plan_composition, workbook_sources
     from terminator.render.ledger_reconciliation import (
-        definitions_of, plan_rules, write_reconciliation, written_rules,
+        definitions_of, plan_rules, collect_checks, write_reconciliation, Written,
     )
 
     workbook = Workbook()
     workbook.remove(workbook.active)
     has_directory = (profile_config or {}).get("ledger_directory") is True
+    has_business = (profile_config or {}).get("ledger_business_directory") is True
+    collect_directory = has_directory or has_business
     entries: list[SheetAudit] = []
     written_scopes: list[LedgerWrittenScope] = []
     sections = _section_sheets(profile_config, include_section=True)
     compose_sources = workbook_sources(config)
     routed_names = {str(block["ledger_sheet"])[:31].casefold() for block in sections}
     reconciliation = plan_rules(profile_config or {}, definitions_of(full_profile), routed_names)
-    actuals = []
+    actuals, checked_slots = collect_checks(reconciliation, profile_config or {})
+    check_writes = {}
     pages = LedgerPages(workbook, [
         str(block.get("sheet_name") or block.get("title") or name)
         for name, spec in config.items() for block in spec.get("sheets", [])
@@ -359,8 +368,9 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
         associated = block.get("migrated_section")
         section = block.get("_ledger_section") or (associated if isinstance(associated, str) and associated in known_sections else None)
         item = SheetAudit(str(requested), str(metric), section,
-                          str(block.get("rows") or ""), "row_filter" in block)
-        if has_directory:
+                          str(block.get("rows") or ""), "row_filter" in block,
+                          business=business_sheet(block) if has_business and not block.get("_ledger_section") else business_sheet({}))
+        if collect_directory:
             entries.append(item)
         return item
 
@@ -372,7 +382,7 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
             entry = audit
             if number > 1:
                 entry = replace(audit, available=None, returned=None, remaining=None, notes=list(source_notes))
-                if has_directory:
+                if collect_directory:
                     entries.append(entry)
             entry.worksheet, entry.written, entry.header_row = sheet.title, rows, header_row
             if len(parts) > 1:
@@ -393,7 +403,7 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
         })
 
     def emit(title, header, rows, capacity, metric, columns, audit, *,
-             append=False, apply_display=True, capture_scope=True, checks=None):
+             append=False, apply_display=True, capture_scope=True, checks=None, intro=()):
         cell_display = display if apply_display else None
         group = pages.groups.get(title) if append else None
         parts = []
@@ -412,14 +422,14 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
         while (not parts) or offset < len(rows):
             portion = rows[offset:offset + capacity]
             if group is None:
-                sheet = _write_sheet(workbook, title, header, portion, cell_display, metric, columns)
+                sheet = _write_sheet(workbook, title, header, portion, cell_display, metric, columns, intro=intro)
                 group = pages.register(sheet, capacity)
             else:
                 title = pages.next_title(group)
                 index = workbook.index(group.pages[-1]) + 1
-                sheet = _write_sheet(workbook, title, header, portion, cell_display, metric, columns, position=index)
+                sheet = _write_sheet(workbook, title, header, portion, cell_display, metric, columns, position=index, intro=intro)
                 pages.add(group, sheet)
-            parts.append((sheet, len(portion), 1))
+            parts.append((sheet, len(portion), 1 + len(intro)))
             offset += len(portion)
         actual = sum(count for _, count, _ in parts)
         if metric and isinstance(columns, list) and len(columns) == len(header):
@@ -440,8 +450,8 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
         if capture_scope:
             scope_written(audit, actual, len(parts))
         if checks:
-            rules, block, data = checks
-            actuals.extend(written_rules(rules, parts, block, audit, data))
+            slot, block, data = checks
+            check_writes[slot] = Written(parts, block, audit, data)
         return actual, len(parts)
 
     written = 0
@@ -450,6 +460,7 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
         data = _find_metric_result(data_dict, metric_id)
         for block_index, block in enumerate(spec.get("sheets", [])):
             requested = str(block.get("sheet_name") or block.get("title") or name)
+            intro = worksheet_intro({**block, "sheet_name": requested}, routed_names)
             if "compose" in block:
                 audit = audit_for(requested, "多表合并", block)
                 plan = plan_composition(block, compose_sources, routed_names)
@@ -486,7 +497,7 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
                         # Returned/filtered totals belong to the configured source, not
                         # each per-group logical sheet.
                         entry.available = entry.returned = entry.remaining = None
-                        if index > 0 and has_directory:
+                        if index > 0 and collect_directory:
                             entries.append(entry)
                         entry.note(f"按 {label} 拆分：{group_caption(group)}")
                     header, rows = _project_sheet_rows(group.rows, block, entry)
@@ -509,9 +520,10 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
                 if audit is not None:
                     audit.note("没有可写出的表头")
                 continue
-            rules = reconciliation.get((name, block_index))
-            emit(requested[:31], header, rows, page_row_limit(block), metric_id, columns, audit,
-                 checks=(rules, block, data) if rules else None)
+            slot = (name, block_index)
+            capacity = min(page_row_limit(block), MAX_SHEET_DATA_ROWS - len(intro))
+            emit(requested[:31], header, rows, capacity, metric_id, columns, audit, intro=intro,
+                 checks=(slot, block, data) if slot in checked_slots else None)
             written += 1
     for block in sections:
         grouping_key(block)  # Splitting is not supported for body-routed sheets.
@@ -578,14 +590,18 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
             continue
         emit(title, header, rows, page_row_limit(block), metric_id, columns, audit, append=routed)
         written += 1
-    checks_sheet = write_reconciliation(workbook, actuals, lambda mid: _find_metric_result(data_dict, mid))
-    if checks_sheet is not None and has_directory:
+    checks_sheet = write_reconciliation(workbook, actuals, check_writes, lambda mid: _find_metric_result(data_dict, mid))
+    if checks_sheet is not None and collect_directory:
         audit = SheetAudit(checks_sheet.title, "数字勾稽", source="正式数据区公式与独立控制",
                            written=len(actuals), worksheet=checks_sheet.title)
         audit.note("差额为台账汇总减控制值；不可核对的范围不报零，原因见项目批注")
         entries.append(audit)
     if entries:
-        write_directory(workbook, entries, DirectoryContext.build(full_profile, data_dict, profile_config or {}))
+        directory_context = DirectoryContext.build(full_profile, data_dict, profile_config or {})
+        if has_directory:
+            write_directory(workbook, entries, directory_context)
+        if has_business:
+            write_business_directory(workbook, entries, directory_context)
     if not written and not entries:
         return None
     out_path.parent.mkdir(parents=True, exist_ok=True)

@@ -32,7 +32,8 @@ import LedgerComposeEditor from "./LedgerComposeEditor";
 import { compositionOf, validateComposeDrafts } from "../ledgerCompose";
 import LedgerRowFilter from "./LedgerRowFilter";
 import LedgerGroupField from "./LedgerGroupField";
-import LedgerReconciliation from "./LedgerReconciliation";
+import LedgerReconciliation, { type CheckRule, checkSlot, checkTableId } from "./LedgerReconciliation";
+import LedgerBusinessFields from "./LedgerBusinessFields";
 import { groupKey, groupingChanged, groupingOptions, validateGrouping, validateGroupingRoutes } from "../ledgerGrouping";
 import { ledgerFilterSummary, withLedgerRowFilter, type LedgerRowFilter as RowFilter } from "../ledgerRowFilter";
 import { linkedSheets, linkedWorksheetShapeChanged, validateLinkedSheetNames } from "../ledgerSheetBatch";
@@ -428,6 +429,35 @@ export default function Ledgers({
   const patchLedger = (li: number, patch: Partial<Ledger>) => {
     setDrafts((prev) => prev.map((l, i) => (i === li ? { ...l, ...patch } : l)));
     setDirty(true);
+  };
+
+  const applyChecks = (li:number,si:number,rules:CheckRule[]) => {
+    if (saving || liveDrafts.current!==drafts) return false;
+    const allocated = new Map<string,string>();
+    const tableId = (slot:string | undefined) => {
+      if (!slot?.startsWith("draft:")) return slot;
+      const [l,s] = slot.split(":").slice(1).map(Number);
+      if (!drafts[l]?.sheets[s]) return slot;
+      const id=allocated.get(slot) ?? checkTableId();
+      allocated.set(slot,id);
+      return id;
+    };
+    const next = rules.map(rule => ({
+      ...rule,
+      actual: rule.actual.kind !== "combine" ? rule.actual :
+        {...rule.actual,terms:rule.actual.terms.map(term=>({...term,table:tableId(term.table)}))},
+      control: rule.control.kind !== "cell" ? rule.control : {...rule.control,table:tableId(rule.control.table)!},
+    }));
+    if (next.some(r=>(r.actual.kind==="combine" && r.actual.terms.some(t=>t.table?.startsWith("draft:"))) ||
+                     (r.control.kind==="cell" && r.control.table.startsWith("draft:")))) return false;
+    setDrafts(drafts.map((l,i)=>({...l,sheets:l.sheets.map((s,j)=>{
+      const id=allocated.get(checkSlot(i,j));
+      const current=i===li&&j===si;
+      return id || current ? {...s, options:{...s.options,...(id?{reconciliation_id:id}:{}),
+        ...(current?{reconciliation:next}:{})}} : s;
+    })})));
+    setDirty(true);
+    return true;
   };
 
   const patchSheet = (li: number, si: number, patch: Partial<LedgerSheet>) => {
@@ -1250,9 +1280,26 @@ export default function Ledgers({
                     </label>
                     <span className="ledger-cols-hint">超过后依序写进续表，不减少导出的总行数。</span>
                     <LedgerReconciliation sheet={s} actualMetric={l.metric} definitions={definitions} disabled={saving}
-                      onChange={reconciliation => patchSheet(li, si, {options:{reconciliation}})} />
+                      tables={drafts.flatMap((ledger,i)=>ledger.sheets.flatMap((other,j)=>{
+                        if ((i===li&&j===si) || !other.rows.trim() ||
+                            ["nested","compose","group_by","table_display"].some(k=>k in other.options)) return [];
+                        const id=other.options.reconciliation_id;
+                        const def=definitions[ledger.metric];
+                        const keys=other.columns.filter(c=>c.key.trim()&&other.columns.filter(x=>x.key.trim()===c.key.trim()).length===1);
+                        const eligible=def?.module==="auxiliary_evidence" && !!def.evidence_source &&
+                          (def.scope??"default")==="default" && !("row_filter" in other.options) &&
+                          ["period","region"].every(k=>keys.some(c=>c.key===k));
+                        const controls=!eligible ? [] : def.evidence_mode==="personnel" && other.rows==="rows" ? ["people"]
+                            : def.evidence_mode==="feedback" && other.rows==="receipt_rows" ? ["feedback_count","receipts","pending"] : [];
+                        return [{value:typeof id==="string"?id:checkSlot(i,j),label:other.sheetName || ledger.key, metric:ledger.metric,
+                          keys, controls:controls.filter(k=>keys.some(c=>c.key===k))}];
+                      }))}
+                      onChange={rules=>applyChecks(li,si,rules)} />
                   </div>
 
+                  <LedgerBusinessFields sheet={s} disabled={saving}
+                    onChange={business_directory=>patchSheet(li,si,{options:{business_directory}})}
+                    onIntro={worksheet_intro=>patchSheet(li,si,{options:{worksheet_intro}})} />
                   <LedgerGroupField sheet={s} label={`${sheetNo} 按列拆工作表`} disabled={saving}
                     onChange={key => {
                       const options = { ...s.options };

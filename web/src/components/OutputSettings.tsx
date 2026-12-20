@@ -51,7 +51,7 @@ type Report = {
   chapters?: { id: string; title: string }[];
   outputs?: Partial<Record<Format, Output[]>>;
 };
-type Render = { markdown?: { layout?: string }; theme?: { publication?: string; primary_color?: string; font_family?: string }; docx?: Docx; number_display?: DisplayPolicy; ledger_directory?: boolean };
+type Render = { markdown?: { layout?: string }; theme?: { publication?: string; primary_color?: string; font_family?: string }; docx?: Docx; number_display?: DisplayPolicy; ledger_directory?: boolean; ledger_business_directory?: boolean };
 type Draft = { report: Report; render: Render };
 
 function withFormat(draft: Draft, kind: Format): Draft {
@@ -583,6 +583,11 @@ export default function OutputSettings({
                 Excel 台账加目录
               </Checkbox>
               <p>导出的目录可跳到工作表，列出写入行数、范围、关联章节和缺项；不会改变业务工作表。</p>
+              <Checkbox disabled={saving} checked={draft.render.ledger_business_directory===true}
+                onChange={e=>setDraft({...draft,render:{...draft.render,ledger_business_directory:e.target.checked}})}>
+                另建 Excel 业务目录
+              </Checkbox>
+              <p>按台账的业务目录设置排序，列出章表、数据行和说明；原技术目录可同时保留。</p>
             </section>
             <TemplateChoices draft={draft} update={setDraft} toggle={toggleFormat} saving={saving}/>
             <WordStyleImport disabled={saving} onApply={reference => setDraft(current => current && ({
