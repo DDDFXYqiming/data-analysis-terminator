@@ -1,0 +1,154 @@
+docx:
+  preset: formal
+  numbering: {enabled: true, by_chapter: true}
+  page: {size: A4, margin_cm: [2.8, 2.8, 3.6, 3.6]}
+  fonts:
+    body: {asiatype: Noto Serif CJK SC, latin: Liberation Serif, size: 12, line_spacing_pt: 20}
+  table:
+    style: grid
+    font_size: 11
+    line_spacing_pt: 16
+    repeat_header_row: true
+    repeat_table_context: true
+    segment_rows: 5
+content_templates:
+  chapter_overviews:
+    evidence: "巡检计数：{inspection_total.total:int} 条。确定性数字与文字复核分列。"
+    comparisons: "正文保留所设比较范围；完整同粒度证据见工作簿。"
+  sections:
+    findings:
+      blocks:
+        - type: findings
+          title: 有明确绑定的发现
+          metric: inspection_total
+          items:
+            - {text: '全部巡检 {total:int} 条，见 {table_ref:巡检量前段} 及 {figure_ref:设备类型分面趋势}。'}
+            - {text: '原手写口径拟称截至 2026年1月只有 999 条；保留为待人核实的假设。'}
+        - type: text
+          text: "合成案例按业务期比较。固定假设不覆盖 {inspection_total::total:int} 条实际记录。"
+        - type: table
+          title: 巡检量前段
+          metric: inspection_month
+          rows: items
+          columns: &monthly_columns
+            - {key: period, label: 业务期}
+            - {key: record_count, label: 巡检量（条）, fmt: int}
+          table_order: {key: record_count, direction: desc}
+          table_rank_window: {start: 1, stop: 1, ties: position, identity: period}
+          note: "可排全期的独立分母 {inspection_total::total:int} 条，不依正文截取。"
+        - type: evidence_paragraphs
+          title: 月度对象逐项说明
+          metric: inspection_month
+          rows: items
+          object_keys: [period]
+          rank_by: record_count
+          top: 8
+          paragraph_text: "对象月 {row.period} 排名 {layout.rank}，巡检 {row.record_count:int} 条。"
+          lead_text: "以下依同一业务期行集逐项说明；缺项不补零。"
+          model_fields: [record_count]
+          model_scope_fields: [period]
+        - type: chart
+          title: 业务期横向排名
+          chart_type: barh
+          metric: inspection_month
+          rows: items
+          label: period
+          value: record_count
+          unit: 条
+          chart_options: {value_order: desc, values: true}
+          note: "按真实条数降序；当前独立引用量 {inspection_total::total:int} 条。"
+        - type: table
+          title: 巡检量后段
+          metric: inspection_month
+          rows: items
+          columns: *monthly_columns
+          table_order: {key: record_count, direction: desc}
+          table_rank_window: {start: 2, ties: position, identity: period}
+        - type: text
+          text: "动作：复核所选巡检计数 {inspection_total::total:int} 条并分别阅读各站点数据，不把未找到的组合解释为零。"
+    volume_chart:
+      blocks:
+        - type: chart
+          title: 设备类型分面趋势
+          chart_type: line
+          metric: inspection_volume
+          rows: items
+          label: period
+          value: record_count
+          unit: 条
+          chart_options: {series_field: device_type, line_layout: facet, facet_scale: shared, facet_marks: latest_change}
+          word_pagination: {caption: {keep_next: true}, note: {keep_lines: true}}
+          note: "每面只显示该设备类型。站点条数在期内相加；不以全部设备曲线代替分面。"
+        - type: text
+          text: "文内倒查 {figure_ref:业务期横向排名}、{figure_ref:设备类型分面趋势} 与 {table_ref:巡检量前段}。"
+    comparison_charts:
+      blocks:
+        - type: chart
+          title: 比较期构成百分比
+          chart_type: stack_pct
+          metric: inspection_volume
+          rows: items
+          label: period
+          group: device_type
+          value: record_count
+          unit: '%'
+          note: "仅按各业务期的完整设备类型数量计算组内分母。"
+        - type: chart
+          title: 可比站点变化量排名
+          chart_type: barh
+          metric: inspection_anomaly
+          rows: rows
+          label: site
+          value: delta
+          unit: 条
+          chart_options: {value_order: asc, values: true}
+          note: "同一站点只合计有明确前后期的类型；无可比量时不产生有效图片，缺期见后表。"
+        - type: chart
+          title: 设备类型站点行归一矩阵
+          chart_type: heat
+          metric: inspection_site_type
+          rows: items
+          row_key: device_type
+          col_key: site
+          value: record_count
+          unit: '%'
+          chart_options: {matrix_scale: row_percent}
+          note: "百分比按每一设备类型的完整站点合计归一，不使用前 N 的分母。"
+        - type: table
+          title: 相邻月份有效变化
+          metric: inspection_anomaly
+          rows: rows
+          columns:
+            - {key: site, label: 站点}
+            - {key: device_type, label: 设备类型}
+            - {key: before, label: 上期（条）, fmt: int}
+            - {key: after, label: 本期（条）, fmt: int}
+            - {key: delta, label: 差量（条）, fmt: int}
+            - {key: state_label, label: 依据状态}
+          note: "缺期或待核对的组合不补零，不混入可比变化量排名。"
+    long_table:
+      blocks:
+        - type: text
+          text: "独立有效读数 {inspection_all_readings::values.valid_readings:int} 条与全部巡检不是同一口径。请逐格核对 {table_ref:巡检同键宽表}。"
+          word_pagination: {body: {keep_next: true}}
+        - type: table
+          title: 巡检同键宽表
+          metric: inspection_wide
+          rows: rows
+          limit_unbounded: true
+          repeat_headers: true
+          show_row_count: true
+          word_pagination: {caption: {page_before: true, keep_next: true}, data_rows: keep_short, note: {keep_lines: true}}
+          columns:
+            - {key: period, label: 业务期}
+            - {key: site, label: 站点}
+            - {key: device_type, label: 设备类型}
+            - {key: avg_reading, label: 平均读数（℃）}
+            - {key: record_count, label: 巡检量（条）, fmt: int}
+            - {key: avg_score, label: 平均评分（分）}
+            - {key: valid_readings, label: 有效读数（条）, fmt: int}
+            - {key: completed_count, label: 已完成（条）, fmt: int}
+            - {key: known_hits, label: 已知命中数（条）, fmt: int}
+          note: "正文与 Excel 宽表共享 period、site、device_type；列顺序由各自产物配置。真零与空白分开。"
+        - type: text
+          text: "一月或二月都可按配置重排。需人工判断的定性标签不能由成品数值自动判真。"

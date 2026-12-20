@@ -1,0 +1,281 @@
+ledger_directory: true
+ledger_business_directory: true
+ledger_filename: 设备巡检合成台账.xlsx
+ledgers:
+  inspection_reading_source:
+    metric: inspection_volume
+    sheets:
+      - sheet_name: 分组数据
+        rows: items
+        reconciliation_id: source_readings
+        limit_unbounded: true
+        page_rows: 2
+        business_directory: {hidden: true, group: 独立取数, note: 隐藏不改变正式引用范围}
+        columns:
+          - {key: period, label: 业务期}
+          - {key: site, label: 站点}
+          - {key: device_type, label: 设备类型}
+          - {key: record_count, label: 巡检量, unit: 条}
+          - {key: valid_readings, label: 有效读数, unit: 条}
+          - {key: reading_sum, label: 温度合计, unit: '℃'}
+  inspection_main:
+    metric: inspection_wide
+    sheets:
+      - sheet_name: 设备巡检宽表
+        rows: rows
+        reconciliation_id: full_checks
+        limit_unbounded: true
+        business_directory: {group: 核对, order: 1, note: 精确期间×站点×设备类型；缺期不补零}
+        worksheet_intro: {title: 设备巡检独立复核, notes: ['两个“样本”分别指有效温度读数、明示状态的记录']}
+        columns:
+          - {key: site, label: 站点}
+          - {key: device_type, label: 设备类型}
+          - {key: period, label: 业务期}
+          - {key: record_count, label: 巡检量, unit: 条}
+          - {key: valid_readings, label: 样本, unit: 条}
+          - {key: avg_reading, label: 平均温度, unit: '℃'}
+          - {key: known_hits, label: 样本, unit: 条}
+          - {key: hit_count, label: 命中, unit: 条}
+          - {key: completed_count, label: 已完成, unit: 条}
+          - {key: valid_scores, label: 评分分母, unit: 条}
+          - {key: avg_score, label: 平均评分, unit: 分}
+        reconciliation:
+          - label: 全期巡检量
+            control: {kind: metric, metric: inspection_total}
+            actual: {kind: combine, terms: [{kind: sum, table: source_readings, column: record_count}]}
+          - label: 一月东站泵温度
+            control: {kind: fixed, value: 4}
+            actual:
+              kind: combine
+              terms:
+                - kind: sum
+                  table: source_readings
+                  column: reading_sum
+                  where: [{column: period, value: '2026-01'}, {column: site, value: EAST}, {column: device_type, value: Pump}]
+          - label: 月份总表减分组表
+            control: {kind: fixed, value: 0}
+            actual:
+              kind: combine
+              terms:
+                - {kind: sum, table: period_counts, column: record_count}
+                - {kind: sum, table: source_readings, column: record_count, sign: subtract}
+  inspection_period:
+    metric: inspection_month
+    sheets:
+      - sheet_name: 业务期总览
+        rows: items
+        reconciliation_id: period_counts
+        limit_unbounded: true
+        business_directory: {group: 核对, order: 2, note: 初期六次，追加新期四次}
+        columns: [{key: period, label: 业务期}, {key: record_count, label: 巡检量, unit: 条}]
+  inspection_total_readings:
+    metric: inspection_all_readings
+    sheets:
+      - sheet_name: 全期读数独立口径
+        rows: items
+        limit_unbounded: true
+        columns: [{key: valid_readings, label: 有效读数, unit: 条},
+                  {key: reading_sum, label: 温度合计, unit: '℃'},
+                  {key: avg_reading, label: 平均温度, unit: '℃'}]
+  inspection_rate:
+    metric: inspection_hit_rate
+    sheets:
+      - sheet_name: 明示标记命中率
+        rows: rows
+        limit_unbounded: true
+        columns: [{key: period, label: 业务期}, {key: site, label: 站点}, {key: device_type, label: 设备类型},
+                  {key: formula_value, label: 命中率, unit: '%'}, {key: formula_state, label: 口径}]
+  inspection_quality:
+    metric: inspection_quality
+    sheets:
+      - sheet_name: 起止时点与业务期间
+        rows: quality_detail_rows
+        limit_unbounded: true
+        columns: [{key: axis1, label: 业务期}, {key: axis2, label: 站点}, {key: axis3, label: 设备类型},
+                  {key: count, label: 全量}, {key: valid_duration, label: 有效时长}, {key: overdue, label: 超时},
+                  {key: time_equal, label: 同一时刻}, {key: time_reversed, label: 倒挂}, {key: time_invalid, label: 无效时点},
+                  {key: valid_score, label: 有效评分}, {key: mean_score, label: 均分}]
+      - sheet_name: 时点范围总计
+        rows: quality_summary_rows
+        limit_unbounded: true
+        columns: [{key: count, label: 全量}, {key: completed, label: 完成}, {key: valid_duration, label: 有效时长},
+                  {key: overdue, label: 超时}, {key: time_equal, label: 同一时刻}, {key: time_reversed, label: 倒挂},
+                  {key: time_invalid, label: 无效时点}, {key: time_missing, label: 缺失时点},
+                  {key: valid_score, label: 有效评分}, {key: low_score, label: 低分量}]
+  inspection_asset:
+    metric: inspection_assets
+    sheets:
+      - sheet_name: 设备身份与名称
+        rows: items
+        limit_unbounded: true
+        columns: [{key: period, label: 业务期}, {key: site, label: 站点}, {key: device_code, label: 设备码},
+                  {key: device_name, label: 当前名称}, {key: record_count, label: 巡检量}]
+  inspection_adjacent:
+    metric: inspection_adjacent
+    sheets:
+      - sheet_name: 相邻期类型变化
+        rows: adjacent_month_rows
+        limit_unbounded: true
+        columns: [{key: period, label: 当前期}, {key: group1, label: 站点}, {key: key, label: 设备类型},
+                  {key: previous_value, label: 上期}, {key: current_value, label: 当前期量}, {key: delta, label: 增减},
+                  {key: change_pct, label: 环比, unit: '%'}, {key: state, label: 状态}]
+  inspection_pivot:
+    metric: inspection_pivot
+    sheets:
+      - sheet_name: 站点业务期动态列
+        rows: rows
+        table_display: true
+        columns: [{key: pivot_group, label: 站点}]
+        limit_unbounded: true
+  inspection_concentration:
+    metric: inspection_concentration
+    sheets:
+      - sheet_name: 类型站点双口径
+        rows: detail_rows
+        limit_unbounded: true
+        columns: [{key: level1, label: 设备类型}, {key: province, label: 站点}, {key: count, label: 巡检量},
+                  {key: share_in_level1_pct, label: 占全部该类型, unit: '%'},
+                  {key: share_in_province_pct, label: 占该站点, unit: '%'}, {key: lq, label: 区位商}]
+      - sheet_name: 类型集中度
+        rows: rows
+        limit_unbounded: true
+        columns: [{key: level1, label: 设备类型}, {key: top_province, label: 首位站点}, {key: top_province_count, label: 首位量},
+                  {key: cr3_share_pct, label: 头部合计, unit: '%'}, {key: hhi, label: HHI}]
+  inspection_exact_intake:
+    metric: inspection_exact_intake
+    sheets:
+      - sheet_name: 全期精确巡检号
+        rows: intake_summary_rows
+        limit_unbounded: true
+        columns: [{key: observed_rows, label: 授权观察量, unit: 条},
+                  {key: global_distinct_ids, label: 全期不同号, unit: 个},
+                  {key: global_id_excess, label: 全期同号留一余量, unit: 条},
+                  {key: missing_id_rows, label: 缺少巡检号, unit: 条}]
+      - sheet_name: 逐期精确巡检号
+        rows: intake_month_rows
+        limit_unbounded: true
+        columns: [{key: month, label: 业务期}, {key: distinct_ids, label: 本期不同号, unit: 个},
+                  {key: regional_distinct_ids, label: 独立站点组合数, unit: 个},
+                  {key: month_id_excess, label: 本期同号留一余量, unit: 条}]
+  inspection_note_review:
+    metric: inspection_note_review
+    sheets:
+      - sheet_name: 脱敏词表总体
+        rows: text_review_summary_rows
+        limit_unbounded: true
+        columns: [{key: observed, label: 授权观察量}, {key: blank_text, label: 无文本},
+                  {key: valid_text, label: 有效文本}, {key: short_count, label: 短句量},
+                  {key: exact_records, label: 整句命中}, {key: keyword_records, label: 任一词位命中记录}]
+      - sheet_name: 脱敏词位分层
+        rows: text_review_word_rows
+        limit_unbounded: true
+        columns: [{key: month, label: 业务期}, {key: region, label: 站点}, {key: category, label: 设备类型},
+                  {key: word_slot, label: 词位}, {key: matching_records, label: 命中记录},
+                  {key: overlap_occurrences, label: 可重叠词次}]
+  inspection_anomaly:
+    metric: inspection_anomaly
+    sheets:
+      - sheet_name: 组合异常状态
+        rows: rows
+        strict_row_source: true
+        limit: 20
+        worksheet_intro: {notes: ['仅按同口径绝对量及变动率筛查，最多显示 20 项；缺期不参与判定，不表示原因或处置。']}
+        columns: [{key: site, label: 站点}, {key: device_type, label: 设备类别},
+                  {key: before, label: 一月}, {key: after, label: 二月}, {key: delta, label: 变化量},
+                  {key: growth_pct, label: 环比, unit: '%'}, {key: anomaly_state, label: 异常判定}]
+  inspection_authorized_details:
+    metric: inspection_authorized_details
+    sheets:
+      - sheet_name: 已授权原始读数
+        rows: detail_rows
+        limit_unbounded: true
+        page_rows: 4
+        columns: [{key: inspection_id, label: 巡检号}, {key: site, label: 站点}, {key: device_type, label: 设备类型},
+                  {key: period, label: 业务期}, {key: reading_c, label: 原始读数, unit: '℃'}]
+      - sheet_name: 明细权限和范围
+        rows: detail_scope_rows
+        limit_unbounded: true
+        columns: [{key: status, label: 范围状态}, {key: matched, label: 实际命中}, {key: returned, label: 正式写入},
+                  {key: reason, label: 当前依据}]
+  inspection_similar_whole:
+    metric: inspection_similar_whole
+    sheets:
+      - sheet_name: 全期相似候选汇总
+        rows: similar_dimension_rows
+        limit: 20
+        columns: &similar_columns
+          - {key: province, label: 站点}
+          - {key: theme, label: 设备类型}
+          - {key: month, label: 业务期}
+          - {key: window, label: 统计范围}
+          - {key: group_count, label: 候选组}
+          - {key: involved_count, label: 涉及异文}
+          - {key: leave_one_excess, label: 候选余量}
+          - {key: candidate_pairs, label: 相似候选对}
+          - {key: max_similarity, label: 最高相似度}
+      - sheet_name: 相似预算与展示
+        rows: similar_review_summary
+        limit: 1
+        columns: [{key: status, label: 范围状态}, {key: observed, label: 已观察行}, {key: completed_texts, label: 已完异文},
+                  {key: candidate_pairs, label: 候选对}, {key: display_omitted, label: 未展示样例}, {key: note, label: 口径}]
+  inspection_similar_monthly:
+    metric: inspection_similar_monthly
+    sheets:
+      - sheet_name: 逐期相似候选汇总
+        rows: similar_dimension_rows
+        limit: 20
+        columns: *similar_columns
+  inspection_exact_whole:
+    metric: inspection_exact_whole
+    sheets:
+      - sheet_name: 全期原文精确统计
+        rows: exact_diagnostic_summary
+        limit_unbounded: true
+        columns: &exact_counts
+          - {key: all_rows, label: 授权观察量}
+          - {key: eligible_rows, label: 纳入}
+          - {key: excluded_rows, label: 排除}
+          - {key: groups, label: 精确组}
+          - {key: involved_rows, label: 涉及行}
+          - {key: leave_one_excess, label: 留一余量}
+          - {key: displayed_groups, label: 展示组}
+          - {key: omitted_groups, label: 未展示组}
+      - sheet_name: 匿名精确组样例
+        rows: exact_diagnostic_groups
+        limit: 1
+        columns: [{key: group_id, label: 本次匿名簇}, {key: involved_rows, label: 涉及行},
+                  {key: leave_one_excess, label: 留一余量}, {key: distinct_months, label: 跨账期数}]
+      - sheet_name: 原文精确分组排除
+        rows: exact_exclusion_rows
+        limit_unbounded: true
+        columns: [{key: reason, label: 处理原因}, {key: count, label: 行数}]
+  inspection_exact_monthly:
+    metric: inspection_exact_monthly
+    sheets:
+      - sheet_name: 逐期原文精确统计
+        rows: exact_diagnostic_summary
+        limit_unbounded: true
+        columns: *exact_counts
+      - sheet_name: 逐期原文分层
+        rows: exact_diagnostic_layers
+        limit_unbounded: true
+        row_filter: {key: axis, op: contains, value: month}
+        columns: [{key: axis, label: 分层}, {key: bucket, label: 月份},
+                  {key: all_rows, label: 授权观察量}, {key: eligible_rows, label: 纳入},
+                  {key: excluded_rows, label: 排除}, {key: groups, label: 精确组},
+                  {key: involved_rows, label: 涉及行}, {key: leave_one_excess, label: 留一余量}]
+  inspection_actions:
+    metric: inspection_actions
+    sheets:
+      - sheet_name: 动作覆盖与假设
+        rows: rows
+        limit_unbounded: true
+        columns: [{key: key, label: 动作}, {key: covered, label: 覆盖行}, {key: shared, label: 与其它动作交叠},
+                  {key: whole_extra, label: 全范围资产留一余量}, {key: window_extra, label: 逐期资产留一余量},
+                  {key: scenario_reduction, label: 假设减少}, {key: actual_reduction, label: 实测减少}]
+      - sheet_name: 动作合计与回执
+        rows: summaryRows
+        limit_unbounded: true
+        columns: [{key: total, label: 事实总量}, {key: union_covered, label: 联合覆盖},
+                  {key: overlap_rows, label: 交叠事实行}, {key: receipt_state, label: 回执状态},
+                  {key: actual_reduction, label: 实测减少}]
