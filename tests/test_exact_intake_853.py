@@ -116,7 +116,7 @@ def test_temp_disk_byte_limits_cancel_and_retry(tmp_path, monkeypatch):
 
     def request(metric, build):
         return SimpleNamespace(definition=MetricDefinition(metric, "fixture"),
-                               module=SimpleNamespace(record_collector=build), record_scope=None, context={}, body={})
+                               module=SimpleNamespace(record_collector=build), record_scope=None, context={}, body={"_source":["safe"]})
 
     def pages(*_):
         yield {"hits":{"total":{"value":1,"relation":"eq"},"hits":[{}]}}
@@ -131,12 +131,12 @@ def test_temp_disk_byte_limits_cancel_and_retry(tmp_path, monkeypatch):
     # constructor fails; a cancellation during processing closes both.
     for y in (request("second", abort), request("second", lambda *_: RecordCollector(abort, lambda: {}))):
         with pytest.raises(PreviewCancelled, match="synthetic cancel"), ExitStack() as resources:
-            execution._normalize_scanned(None, "fixture", x, {}, None, 0, 2, partner=y, collector_stack=resources)
+            execution._normalize_scanned(None, "fixture", x, {}, None, 0, 2, partners=(y,), collector_stack=resources)
         assert not list(tmp_path.glob("terminator-exact-*"))
 
     with ExitStack() as resources:
-        done, run_late = execution._normalize_scanned(None, "fixture", x, {}, None, 0, 2,
-                             partner=request("second", lambda *_: collector()), collector_stack=resources)
+        done, finishes = execution._normalize_scanned(None, "fixture", x, {}, None, 0, 2,
+                             partners=(request("second", lambda *_: collector()),), collector_stack=resources)
         assert list(tmp_path.glob("terminator-exact-*"))
-        late = run_late()
+        late = finishes["second"]()
     assert done == late == {} and not list(tmp_path.glob("terminator-exact-*"))

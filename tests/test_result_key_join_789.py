@@ -146,8 +146,8 @@ def test_shared_scan_does_not_upgrade_unregistered_paired_result(monkeypatch):
     def frames(*_):
         yield {"hits":{"total":{"value":2,"relation":"eq"},"hits":[{},{}]}}
     monkeypatch.setattr(execution,"scroll_pages",frames)
-    left=NS(definition=native,module=Scan(True,good),record_scope=None,context={},body={})
-    right=NS(definition=other,module=Scan(False,unrelated),record_scope=None,context={},body={})
-    one, later=execution._normalize_scanned(None,"fixture",left,{},None,0,2,partner=right)
+    left=NS(definition=native,module=Scan(True,good),record_scope=None,context={},body={"_source":["safe"]})
+    right=NS(definition=other,module=Scan(False,unrelated),record_scope=None,context={},body={"_source":["safe"]})
+    one, finishes=execution._normalize_scanned(None,"fixture",left,{},None,0,2,partners=(right,))
     assert composition_coverage(one,"quality_detail_rows")=="complete"
-    assert later() is unrelated and "rowset_coverage" not in unrelated
+    assert finishes[right.definition.id]() is unrelated and "rowset_coverage" not in unrelated

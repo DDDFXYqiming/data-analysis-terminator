@@ -98,35 +98,73 @@ def _scroll(es: Elasticsearch, index: str, body: dict[str, Any], snapshot=None) 
         return result
 
 
+# These consumers read explicit, flat projections and do not mutate page input.
+# Other collectors must opt in after their source and lifecycle are audited.
+_SHARED_SCAN_MODULES = frozenset(("elapsed_duration_audit", "duplicate_groups"))
+_MAX_SCAN_CONSUMERS = 4
+
+
 def _scan_groups(requests):
-    pending = {}
-    groups = {}
+    candidates = {}
     for req in requests:
-        if not req.scroll or not hasattr(req.module, "record_collector") or req.definition.inputs:
+        if (not req.scroll or not req.body or req.definition.inputs
+                or req.definition.module not in _SHARED_SCAN_MODULES
+                or not callable(getattr(req.module, "record_collector", None))):
+            continue
+        fields = req.body.get("_source")
+        if (not isinstance(fields, list) or not fields
+                or any(not isinstance(name, str) or not name or any(c in name for c in ".*?") for name in fields)):
+            continue
+        data = req.context.get("data_profile") or {}
+        if data.get("connected_read_only") and not set(fields) <= (data.get("field_types") or {}).keys():
             continue
         body = {k: v for k, v in req.body.items() if k != "_source"}
+        scope = req.record_scope
         try:
-            serialized = json.dumps(body, ensure_ascii=False, separators=(",", ":"))
+            # Equal serialization is deliberately conservative; ordered raw
+            # Elasticsearch DSL and each reader's specified sort stay intact.
+            key = (json.dumps(body, ensure_ascii=False, separators=(",", ":")),
+                   None if scope is None else (scope.where, scope.timezone),
+                   id(req.context.get("data_profile")), id(req.context.get("snapshot")), id(req.context.get("es")),
+                   req.definition.params.get("scope") or "default")
+            candidates.setdefault(key, []).append(req)
         except (TypeError, ValueError):
             continue
-        key = serialized, req.record_scope.where if req.record_scope else None
-        other = pending.get(key)
-        if other is None or other.module is req.module:
-            pending[key] = req
-            continue
-        fields = list(dict.fromkeys(other.body["_source"] + req.body["_source"]))
-        if any(any(c in name for c in ".*?") for name in fields):
-            continue
-        groups[other.definition.id] = (replace(other, body={**other.body, "_source": fields}), req)
-        del pending[key]
+    groups = {}
+    for items in candidates.values():
+        for i in range(0, len(items), _MAX_SCAN_CONSUMERS):
+            group = tuple(items[i:i + _MAX_SCAN_CONSUMERS])
+            if len(group) > 1:
+                groups[group[0].definition.id] = group
     return groups
 
 
-def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_total, partner=None, *, snapshot=None, collector_stack=None):
-    """Show real document progress without treating it as completed metrics."""
-    mid = req.definition.id
-    if partner:
-        mid += " + " + partner.definition.id
+def _consume_shared_scan(page, consumers):
+    projections = {}
+    prepared = {}
+    for collector, fields, key in consumers:
+        if fields not in projections:
+            projections[fields] = [
+                {**hit, "_source": {k: v for k, v in (hit.get("_source") or {}).items() if k in fields}}
+                for hit in page
+            ]
+        hits = projections[fields]
+        hook = getattr(collector, "shared_page", None)
+        if hook is None or key is None:
+            collector.consume(hits)
+        else:
+            if key not in prepared:
+                prepared[key] = hook.prepare(hits)
+            hook.consume(hits, prepared[key])
+
+
+def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_total, *, partners=(),
+                       snapshot=None, collector_stack=None):
+    """Read once, preserve each original projection, publish at the requested positions."""
+    jobs = (req, *partners)
+    mid = " + ".join(job.definition.id for job in jobs)
+    fields = list(dict.fromkeys(field for job in jobs for field in job.body["_source"])) if partners else None
+    scan_body = {**req.body, "_source": fields} if partners else req.body
     started = monotonic()
     last_update = started
     wait = 0.0
@@ -134,7 +172,7 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
     exact = None
     requires_exact = req.record_scope is None and any(
         getattr(job.module, "requires_exact_scan", lambda _: False)(job.definition)
-        for job in (req, partner) if job is not None
+        for job in jobs
     )
     complete = exhausted = False
 
@@ -184,55 +222,59 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
 
     try:
         if req.record_scope is not None:
-            source = runtime.record_pages(req.record_scope, req.context, req.body["_source"])
+            source = runtime.record_pages(req.record_scope, req.context, scan_body["_source"])
         elif snapshot is not None:
-            source = snapshot.pages(req.body)
+            source = snapshot.pages(scan_body)
         else:
-            source = scroll_pages(es, index, req.body)
+            source = scroll_pages(es, index, scan_body)
         with closing(source) as pages:
             context = {**req.context, "metric_inputs": inputs}
-            if partner is None:
+            if not partners:
                 result = req.module.normalize_pages(req.definition, read_hits(pages), context)
             else:
-                def register(collector):
+                def register(job, context):
+                    collector = job.module.record_collector(job.definition, context)
                     if getattr(collector, "close", None) is not None:
-                        # Second.finish is deferred until its requested position.
-                        # Keep both on the entire run's stack even if a later query fails.
+                        # A later finish or another metric can fail. Register
+                        # each resource immediately on the report's stack.
                         if collector_stack is None:
                             with collector:
                                 raise RuntimeError("需要受管的指标临时存储生命周期")
                         collector_stack.enter_context(collector)
                     return collector
 
-                first = register(req.module.record_collector(req.definition, context))
-                second = register(partner.module.record_collector(partner.definition,
-                                  {**partner.context, "metric_inputs": {}}))
+                collectors = [register(job, context if job is req else {**job.context, "metric_inputs": {}})
+                              for job in jobs]
+                keys = [collector.shared_page.key if getattr(collector, "shared_page", None) else None
+                        for collector in collectors]
+                consumers = [(collector, frozenset(job.body["_source"]),
+                              key if key is not None and keys.count(key) > 1 else None)
+                             for job, collector, key in zip(jobs, collectors, keys, strict=True)]
                 with (ThreadPoolExecutor(max_workers=1) if req.record_scope is None else nullcontext()) as pool:
                     for page in read_hits(pages, pool):
-                        first.consume(page)
-                        second.consume(page)
-                result = first.finish(), second.finish
+                        _consume_shared_scan(page, consumers)
         if not exhausted or (requires_exact and (exact is None or scanned != exact)):
             raise IncompleteSearch("指标未读取全部分页，未使用不完整结果")
         complete = True
-        if requires_exact and exact is not None:
-            from .standalone.result_key_join import mark_native_exact
 
-            def mark(job, output):
-                if getattr(job.module, "requires_exact_scan", lambda _: False)(job.definition):
-                    return mark_native_exact(job.definition, output, exact)
-                return output
+        def mark(job, output):
+            if requires_exact and getattr(job.module, "requires_exact_scan", lambda _: False)(job.definition):
+                from .standalone.result_key_join import mark_native_exact
 
-            if partner is not None:
-                first, finish_second = result
-                return mark(req, first), lambda: mark(partner, finish_second())
-            return mark(req, result)
-        return result
+                return mark_native_exact(job.definition, output, exact)
+            return output
+
+        if partners:
+            return mark(req, collectors[0].finish()), {
+                job.definition.id: (lambda job=job, collector=collector: mark(job, collector.finish()))
+                for job, collector in zip(partners, collectors[1:], strict=True)
+            }
+        return mark(req, result)
     finally:
         logger.info(
-            "Metric scan %s %s pages=%d scanned=%d processed=%d matched=%s page_wait=%.3fs processing=%.3fs",
+            "Metric scan %s %s pages=%d scanned=%d processed=%d matched=%s page_wait=%.3fs processing=%.3fs consumers=%d",
             mid, "finished" if complete else "incomplete", pages_seen, scanned, processed,
-            exact if exact is not None else "unknown", wait, max(0, monotonic() - started - wait),
+            exact if exact is not None else "unknown", wait, max(0, monotonic() - started - wait), len(jobs),
         )
 
 
@@ -404,6 +446,8 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
     index = context.get("es_index", "")
     responses: dict[str, Any] = {}
     groups = _scan_groups(requests)
+    if groups:
+        logger.info("Shared record scan groups=%d consumers=%d", len(groups), sum(map(len, groups.values())))
     deferred = {}
     snapshot = None
     if _mixed_es(requests, metric_context):
@@ -497,11 +541,11 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
                 if mid in deferred:
                     results[mid] = deferred.pop(mid)()
                 elif mid in groups:
-                    merged, partner = groups[mid]
-                    results[mid], deferred[partner.definition.id] = _normalize_scanned(
-                        es, index, merged, inputs, on_progress, position, total_metrics, partner,
-                        snapshot=snapshot, collector_stack=stack
+                    results[mid], pending_finishes = _normalize_scanned(
+                        es, index, req, inputs, on_progress, position, total_metrics,
+                        partners=groups[mid][1:], snapshot=snapshot, collector_stack=stack,
                     )
+                    deferred.update(pending_finishes)
                 else:
                     results[mid] = _normalize_scanned(
                         es, index, req, inputs, on_progress, position, total_metrics, snapshot=snapshot
