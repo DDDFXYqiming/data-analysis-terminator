@@ -430,7 +430,7 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
   const rows: typeof table.rows = presentation ? presentation.rows : !columns.length ? [] : pivot
     ? [...sourceRows.slice(0, limit), ...table.rows.filter(row => row.pivot_kind === "汇总")]
     : sourceRows.slice(0, limit);
-  const omitted = cfg.table_view?.mode === "groups" ? 0 : Math.max(0, sourceRows.length - limit);
+  const omitted = ["groups", "join_months"].includes(cfg.table_view?.mode) ? 0 : Math.max(0, sourceRows.length - limit);
   if (cfg.province_column && !presentation && !pivot) columns = [...columns, {key: PROVINCE_COLUMN, label:"主要省份"}];
   const displayRules = columns.map(c=>displayRule(numberPolicy, block.metric, c.number_display as ColumnDisplay | undefined, typeof c.format === "string" ? c.format : undefined).rule);
   const cellLabel = (value: unknown, index: number) => {

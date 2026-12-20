@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import cmp_to_key
 from math import isfinite
+import json
 import re
 
 from terminator.data.link_sources import key_of
@@ -240,6 +241,9 @@ def align(config, inputs, input_ids=None):
             "rightOnly": len(right.keys() - left.keys()), "leftEmpty": len(left_blanks), "rightEmpty": len(right_blanks)}
     return {"rows": _sort_rows(rows, config), "complete": True, "status": "ok" if rows else "empty",
             "rowset_coverage": {"rows": "complete"}, "units": units, "joinCounts": meta,
+            # Scalar capability, not a selectable/exportable result row set.
+            "_join_view": json.dumps({"keys": config.keys, "measures": [target for side in config.sides.values()
+                                                                        for _, target in side.columns]}),
             "scope": "仅当前两个已核完整性的返回行集；未匹配与空键留空，不填零、不计算或合计上游值。"}
 
 
