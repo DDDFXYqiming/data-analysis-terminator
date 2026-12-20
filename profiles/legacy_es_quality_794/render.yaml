@@ -80,6 +80,33 @@ content_templates:
         - {key: observed, label: 已观察记录}
         - {key: missing_count, label: 缺失}
         - {key: present_count, label: 非空}
+      - type: table
+        title: 时长分箱与双分母
+        metric: quality
+        rows: duration_distribution_rows
+        columns: &distribution
+        - {key: bucket, label: 时长分箱}
+        - {key: count, label: 分箱事项数}
+        - {key: overdue, label: 严格超时}
+        - {key: total_denominator, label: 全量分母}
+        - {key: valid_denominator, label: 有效时长分母}
+        - {key: all_pct, label: 全量占比（%）}
+        - {key: valid_pct, label: 有效内占比（%）}
+      - type: table
+        title: 分箱同口径核对
+        metric: quality
+        rows: duration_distribution_summary_rows
+        columns: &distribution_summary
+        - {key: status_label, label: 分箱状态}
+        - {key: total, label: 分箱全量}
+        - {key: valid, label: 分箱有效}
+        - {key: zero, label: 有效零时长}
+        - {key: overdue, label: 严格超时}
+        - {key: invalid, label: 不计入有效}
+        - {key: missing_time, label: 缺时点}
+        - {key: invalid_time, label: 坏时点}
+        - {key: reversed, label: 倒挂}
+        - {key: status_excluded, label: 状态排除}
 ledgers:
   full_quality:
     metric: quality
@@ -89,5 +116,7 @@ ledgers:
     - {sheet_name: 低分范围, rows: quality_low_score_summary, columns: *low_scope}
     - {sheet_name: 低分脱敏明细, rows: quality_low_score_rows, columns: *low_rows}
     - {sheet_name: 地区逐列缺失, rows: quality_region_missing_rows, columns: *missing_rows}
+    - {sheet_name: 时长分箱, rows: duration_distribution_rows, columns: *distribution}
+    - {sheet_name: 分箱核对, rows: duration_distribution_summary_rows, columns: *distribution_summary}
 ledger_directory: true
 ledger_filename: es-quality.xlsx

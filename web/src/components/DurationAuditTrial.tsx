@@ -105,6 +105,10 @@ export function DurationAuditTrial({ data }: {data: Record<string, unknown>}) {
     count: number; valid_duration: number; overdue: number; valid_score: number | null; low_score: number | null;
   }> | undefined)?.[0];
   const cubeGroups = (data.quality_detail_rows as unknown[] | undefined)?.length ?? 0;
+  const distribution = (data.duration_distribution_summary_rows as Array<{
+    total: number; valid: number; zero: number | null; overdue: number | null; invalid: number;
+    status_label: string; missing_time: number; invalid_time: number; reversed: number; status_excluded: number;
+  }> | undefined)?.[0];
   return <section className="metric-result" aria-label="时长超时试跑结果" role="status">
     {data.inversion_totals != null && <InversionTrial data={data} />}
     {cube && <div aria-label="完整多维质量分母">
@@ -113,6 +117,15 @@ export function DurationAuditTrial({ data }: {data: Record<string, unknown>}) {
       {cube.valid_score !== null && <p>有效评分分母 {cube.valid_score} · 低评分 {cube.low_score}</p>}
     </div>}
     <QualityEvidence data={data} />
+    {distribution && <div aria-label="时长分箱核对">
+      <strong>时长分箱：{distribution.status_label}</strong>
+      <p>全量分母 {distribution.total} · 有效分母 {distribution.valid} ·
+        有效零时长 {distribution.zero ?? "—"} · 严格超时 {distribution.overdue ?? "—"}</p>
+      <p>区间左开右闭 (左, 右]；0 单列，末档仅统计超过最后切点。超时严格超过 {rules.limit_hours} 小时，与分箱单位无关。</p>
+      <p>全量占比按授权范围全部行数；有效占比按状态合格且起止有效、时长非负的行数。无有效分母时有效各档留空。</p>
+      <p>无效 {distribution.invalid}：状态排除 {distribution.status_excluded} · 缺时点 {distribution.missing_time} ·
+        坏时点 {distribution.invalid_time} · 倒挂 {distribution.reversed}（每行只记首个排除原因）</p>
+    </div>}
     <strong>时长核对结果</strong>
     <p>全量 {totals.total} · 有效 {totals.valid} · 超时 {totals.overdue} · 未超时 {totals.within_limit} · 排除 {totals.excluded}</p>
     <p>超时率 {totals.overdue_pct == null ? "无分母" : totals.overdue_pct.toFixed(2) + "%"} · 分母 {totals.denominator}（{rules.denominator === "all_rows" ? "全部取数行" : "仅有效时长行"}）</p>
