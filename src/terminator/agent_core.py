@@ -192,6 +192,7 @@ class TerminatorAgent:
         from terminator.narrative.builder import generate_narratives
         from terminator.render.html_report import render_all_html
         from terminator.render.artifact_readback import prepare_artifacts, read_artifacts
+        from terminator.render.prose_anchors import publishing
         from terminator.render.markdown import _report_data_to_dict, render_all_markdown
 
         log_section(logger, "Terminator 报告生成流水线 启动")
@@ -229,14 +230,14 @@ class TerminatorAgent:
         self.last_finding_review = None
         observed_findings: dict = {}
         finding_checks: dict = {}
-        with capture_findings(observed_findings, finding_checks), capture(self.last_rule_usage, "markdown"):
+        with capture_findings(observed_findings, finding_checks), capture(self.last_rule_usage, "markdown"), publishing(audit_plan.prose if audit_plan else ()):
             md_results = render_all_markdown(report_data, narratives, md_dir, profile_path)
 
         emit(on_progress, "html")
         log_section(logger, "Step 4: 渲染 HTML")
         logger.info("调用工具: terminator.render.html_report")
         html_dir = output_dir / "html"
-        with capture_findings(observed_findings, finding_checks), capture(self.last_rule_usage, "html"):
+        with capture_findings(observed_findings, finding_checks), capture(self.last_rule_usage, "html"), publishing(audit_plan.prose if audit_plan else ()):
             html_results = render_all_html(report_data, narratives, html_dir, profile_path)
 
         emit(on_progress, "docx")
@@ -246,7 +247,7 @@ class TerminatorAgent:
         if spec.docx_outputs:
             from terminator.render.docx_report import render_all_docx
 
-            with capture_findings(observed_findings, finding_checks), capture(self.last_rule_usage, "docx"):
+            with capture_findings(observed_findings, finding_checks), capture(self.last_rule_usage, "docx"), publishing(audit_plan.prose if audit_plan else ()):
                 docx_results = render_all_docx(report_data, narratives, output_dir / "docx", profile_path)
 
         emit(on_progress, "xlsx")

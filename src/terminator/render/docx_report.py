@@ -102,6 +102,9 @@ def render_all_docx(
 
         resolved = _resolve_filename(output_spec.filename, filename_vars)
         output_path = output_dir / resolved
+        from terminator.render.prose_anchors import finish_word
+
+        finish_word(doc)
         doc.save(str(output_path))
         result[output_spec.key] = output_path
         logger.info("Written: %s" % output_path)

@@ -8428,7 +8428,8 @@
             "type": "string",
             "enum": [
               "chart",
-              "overview"
+              "overview",
+              "prose"
             ],
             "title": "Kind"
           },

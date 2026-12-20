@@ -9,6 +9,7 @@ from itertools import islice
 from pathlib import Path
 from typing import Any
 
+from terminator.render.prose_readback import PublishedProse, prepare_prose, read_prose
 from terminator.render.overview_readback import PublishedOverview, prepare_overviews, read_overview
 from terminator.render.chart_readback import PublishedChart, prepare_charts, read_chart
 from terminator.render.grouped_header import GroupedHeader
@@ -457,6 +458,7 @@ class ArtifactReadback:
     figure_prefix: re.Pattern
     markdown_brief: bool
     overviews: list[PublishedOverview]
+    prose: list[PublishedProse]
 
 
 def prepare_artifacts(profile: dict, spec, report: dict) -> ArtifactReadback:
@@ -491,8 +493,9 @@ def prepare_artifacts(profile: dict, spec, report: dict) -> ArtifactReadback:
     charts, chart_checks = prepare_charts(render, blocks, formats, report)
     markdown_brief = (render.get("markdown") or {}).get("layout") == "brief"
     overviews, overview_checks = prepare_overviews(profile, spec, formats, report)
-    return ArtifactReadback(caption_prefix, tables, checks + chart_checks + overview_checks,
-                            charts, figure_prefix, markdown_brief, overviews)
+    prose, prose_checks = prepare_prose(profile, spec, formats, report)
+    return ArtifactReadback(caption_prefix, tables, checks + chart_checks + overview_checks + prose_checks,
+                            charts, figure_prefix, markdown_brief, overviews, prose)
 
 
 def read_artifacts(plan: ArtifactReadback, outputs: dict[str, dict[str, Path]]) -> list[dict]:
@@ -555,4 +558,7 @@ def read_artifacts(plan: ArtifactReadback, outputs: dict[str, dict[str, Path]]) 
     for overview in plan.overviews:
         for target in overview.targets:
             checks.extend(read_overview(overview, target, outputs.get(target.fmt, {}).get(target.key), cache, _MAX_BYTES))
+    for slot in plan.prose:
+        for fmt, key in slot.targets:
+            checks.append(read_prose(slot, fmt, outputs.get(fmt, {}).get(key), cache, _MAX_BYTES))
     return checks
