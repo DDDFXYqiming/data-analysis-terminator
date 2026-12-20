@@ -1,0 +1,56 @@
+content_templates:
+  sections:
+    overview:
+      blocks:
+      - type: table
+        title: 文本核对与授权范围
+        metric: text_review
+        rows: text_review_summary_rows
+        columns: &summary
+        - {key: observed, label: 已录记录}
+        - {key: valid_text, label: 有效文本}
+        - {key: blank_text, label: 空文本}
+        - {key: invalid_text, label: 非文本原值}
+        - {key: short_max, label: 短句上限（含）}
+        - {key: short_count, label: 短句数}
+        - {key: exact_records, label: 整句相等记录}
+        - {key: keyword_records, label: 词表命中记录}
+        - {key: note, label: 口径}
+      - type: table
+        title: 按地区与分类核对文本
+        metric: text_review
+        rows: text_review_group_rows
+        columns: &groups
+        - {key: region, label: 地区}
+        - {key: category, label: 一级类}
+        - {key: subcategory, label: 二级类}
+        - {key: theme, label: 脱敏主题}
+        - {key: month, label: 账期}
+        - {key: observed, label: 已录记录}
+        - {key: valid_text, label: 有效文本}
+        - {key: distinct_text, label: 不同文本}
+        - {key: short_count, label: 短句数}
+        - {key: exact_records, label: 整句相等记录}
+        - {key: keyword_records, label: 词表命中记录}
+      - type: table
+        title: 逐词位记录与重叠次数
+        metric: text_review
+        rows: text_review_word_rows
+        columns: &words
+        - {key: region, label: 地区}
+        - {key: category, label: 一级类}
+        - {key: subcategory, label: 二级类}
+        - {key: theme, label: 脱敏主题}
+        - {key: month, label: 账期}
+        - {key: word_slot, label: 词位}
+        - {key: matching_records, label: 记录命中数}
+        - {key: overlap_occurrences, label: 可重叠次数}
+ledgers:
+  text_review:
+    metric: text_review
+    sheets:
+    - {sheet_name: 口径, rows: text_review_summary_rows, columns: *summary, limit_unbounded: true}
+    - {sheet_name: 文本全量分组, rows: text_review_group_rows, columns: *groups, limit_unbounded: true}
+    - {sheet_name: 词位核对, rows: text_review_word_rows, columns: *words, limit_unbounded: true}
+ledger_directory: true
+ledger_filename: text_review.xlsx

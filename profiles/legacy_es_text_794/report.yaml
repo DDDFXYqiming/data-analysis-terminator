@@ -1,0 +1,17 @@
+title: 旧 ES 文本核对（全量合成样例）
+heading_titles: plain-v1
+chapters:
+- id: texts
+  title: 复核字面证据
+  sections:
+  - id: overview
+    title: 短句、整句和逐词核对
+    renderer: table_section
+    metrics: [text_review]
+outputs:
+  html:
+  - {key: html, filename: text_review.html}
+  markdown:
+  - {key: markdown, filename: text_review.md}
+  docx:
+  - {key: docx, filename: text_review.docx}

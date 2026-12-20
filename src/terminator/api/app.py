@@ -661,6 +661,10 @@ def _append_metric(
             from terminator.analysis.metrics.standalone.elapsed_duration_audit import Rules
 
             Rules.parse(definition, cfg["data"])
+        if req.module == "topic_facts":
+            from terminator.analysis.metrics.standalone.topic_text_review import Rules
+
+            Rules.parse(definition, cfg["data"])
         if req.module == "duplicate_groups":
             from terminator.analysis.metrics.standalone.duplicate_exact import ExactPolicy
 
@@ -2431,6 +2435,7 @@ def create_app() -> FastAPI:
                     or plan.data.get("row_filters") or has_analysis(plan.metrics)
                     or any((item.get("module") == "duplicate_groups" and similar_review_enabled(item))
                            or (item.get("module") == "elapsed_duration_audit" and needs_observed_quality(item))
+                           or (item.get("module") == "topic_facts" and item.get("topic_text_review") is True)
                            for item in plan.metrics)):
                 raise HTTPException(400, f"真实试跑失败：{_describe_failure(exc)}") from exc
             return {"mock": True, "error": str(exc), "data": mock_data.metric_preview(module_name, metric)}

@@ -24,6 +24,9 @@ function fieldGroup(param: Param, moduleName: string): "required" | "common" | "
   if (moduleName === "classification_review" || param.key.startsWith("quality_score_")) return "common";
   if (moduleName === "history_compare" && ["province_field", "content_field", "theme_field", "object_field"].includes(param.key)) return "common";
   if (moduleName === "elapsed_duration_audit" && param.key !== "duration_timezone") return "common";
+  if (moduleName === "topic_facts" && (param.key.startsWith("topic_review_") ||
+      ["topic_text_review", "content_field", "province_field", "theme_field",
+       "category_field", "category_two_field"].includes(param.key))) return "common";
   if (moduleName === "duplicate_groups" && (param.key.startsWith("duplicate_") ||
       ["content_field", "grid_field", "province_field", "theme_field", "record_field", "time_field", "min_chars", "scope", "similarity_threshold"].includes(param.key))) return "common";
   if (["size", "sub_agg", "calendar_interval", "top_n", "top_size", "display_top_n", "emerging_top_n", "emerge_min", "calendar_group_field", "calendar_measure", "calendar_value_field",
@@ -139,6 +142,10 @@ function buildDraft(schema: ModuleSchema): Draft {
   return draft;
 }
 
+function legacyTopicFallback(moduleName: string, key: string) {
+  return moduleName === "topic_facts" && (key === "fallback_labels" || key === "fallback_objects");
+}
+
 function cleanParams(schema: ModuleSchema, draft: Draft) {
   const out: Record<string, unknown> = {};
   for (const param of schema.params) {
@@ -146,6 +153,11 @@ function cleanParams(schema: ModuleSchema, draft: Draft) {
     if (value === undefined || value === null) continue;
     if (typeof value === "string" && !value.trim()) continue;
     if (Array.isArray(value) && !value.length) continue;
+    // The legacy reader uses list items literally and ignores a scalar fallback.
+    if (legacyTopicFallback(schema.name, param.key)) {
+      out[param.key] = value;
+      continue;
+    }
     out[param.key] = param.key === "quality_rules" ? JSON.stringify(value) : isArrayParam(param)
       ? (value as unknown[]).map((item) => (typeof item === "string" ? item.trim() : item)).filter((item) => item !== "")
       : value;
@@ -228,6 +240,15 @@ function ResultView({ result }: { result: MetricPreviewResult }) {
   }
   if ((data.rankSeries || data.calendarSeries || data.pivotSeries || data.scopeSeries) && data.status !== "ok") {
     return <p className="metric-result warn" role="status">{String(data.reason || data.scope || "没有可用的结果")}</p>;
+  }
+  if (data.topic_text_review === true) {
+    const row = (data.text_review_summary_rows as Record<string, unknown>[] | undefined)?.[0] ?? {};
+    const count = (value: unknown) => value == null ? "不适用" : String(value);
+    return <section className="metric-result" aria-label="脱敏文本试跑结果" role="status">
+      <p>授权范围 {count(row.observed)} 条 · 有效文本 {count(row.valid_text)} · 空文本 {count(row.blank_text)}</p>
+      <p>短句 {count(row.short_count)} · 整句相等 {count(row.exact_records)} · 词表命中记录 {count(row.keyword_records)}</p>
+      <p>{String(row.note ?? "")} 分组和逐词次数请查看各自独立行集；试跑不代表已下载成品。</p>
+    </section>;
   }
   if (data.duration_totals && data.duration_rules) return <DurationAuditTrial data={data}/>;
   if (data.exact_totals && data.exact_rules) return <DuplicateTrialResult data={data}/>;
@@ -612,14 +633,16 @@ export default function MetricCreator({
       </>;
     }
     if (isArrayParam(param)) {
+      const legacyFallback = legacyTopicFallback(moduleName, param.key);
       return (
         <Input
           size="small"
           disabled={!!busy}
           aria-label={param.key}
           placeholder="用逗号分隔，留空表示不填"
-          value={Array.isArray(value) ? value.join(", ") : ""}
-          onChange={(e) => changeParams({ ...draft, [param.key]: e.target.value.split(",") })}
+          value={Array.isArray(value) ? value.join(", ") : legacyFallback && typeof value === "string" ? value : ""}
+          onChange={(e) => changeParams({ ...draft, [param.key]: legacyFallback
+            ? e.target.value.split(",").map(item => item.trim()).filter(Boolean) : e.target.value.split(",") })}
         />
       );
     }
