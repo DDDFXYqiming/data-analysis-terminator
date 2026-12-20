@@ -1,102 +1,87 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, Checkbox, Tag } from "antd";
-import { previewMetric } from "../api";
+import { cancelPreview, previewMetric } from "../api";
 import { columnLabelFor, rowLabelFor } from "../ledgerLabels";
 import type { LedgerSheet } from "../api";
+import type { ModuleSchema } from "../types";
+import { fieldChoices, ledgerTrialKey, observedGroups, type FieldChoices } from "../ledgerFieldChoices";
 
-type Choices = { groups: Map<string, string[]>; mock?: boolean; note?: string };
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  !!value && typeof value === "object" && !Array.isArray(value);
-
-function collectKeys(row: Record<string, unknown>, keys: Set<string>, prefix = "") {
-  for (const [key, value] of Object.entries(row)) {
-    if (!key || key.includes(".")) continue;
-    const path = prefix + key;
-    if (isRecord(value)) collectKeys(value, keys, `${path}.`);
-    else keys.add(path);
-  }
-}
-
-async function discover(profile: string, metric: Record<string, unknown>): Promise<Choices> {
-  const groups = new Map<string, string[]>();
-  try {
-    const result = await previewMetric(profile, metric);
-    if (result.requiresLLM) return { groups, note: "模型指标不自动试跑，可手动填写列键" };
-    if (isRecord(result.data)) {
-      for (const [name, value] of Object.entries(result.data)) {
-        if (Array.isArray(value)) {
-          const keys = new Set<string>();
-          for (const row of value.slice(0, 500)) if (isRecord(row)) collectKeys(row, keys);
-          if (keys.size) groups.set(name, [...keys]);
-        } else if (isRecord(value) && Object.keys(value).length) {
-          groups.set(name, ["key", "count"]);
-        }
-      }
-    }
-    return {
-      groups,
-      mock: !!result.mock,
-      note: groups.size ? undefined : "暂无可选字段，可手动填写列键",
-    };
-  } catch {
-    return { groups, note: "字段读取失败，可手动填写列键" };
-  }
-}
+type Trial = { status: "running" | "timeout" | "cancelled" | "error" | "empty" | "model" }
+  | { status: "ready"; choices: FieldChoices };
 
 export function createFieldLoader(
-  profile: string,
-  definitions: Record<string, Record<string, unknown>>,
+  definitions: Record<string, Record<string, unknown>>, modules: ModuleSchema[],
+  observed: Map<string, Map<string, string[]>>,
 ) {
-  const pending = new Map<string, Promise<Choices>>();
-  return (id: string) => {
-    if (!definitions[id])
-      return Promise.resolve({
-        groups: new Map<string, string[]>(),
-        note: "未找到指标定义，可手动填写列键",
-      });
-    if (!pending.has(id)) pending.set(id, discover(profile, definitions[id]));
-    return pending.get(id)!;
-  };
+  const catalog = new Map(modules.map(module => [module.name, module]));
+  return (id: string) => fieldChoices(catalog.get(String(definitions[id]?.module ?? "")), observed.get(id));
 }
 
-export default function LedgerFields({
-  metric,
-  load,
-  sheet,
-  patch,
-  auto,
-}: {
+export default function LedgerFields({ profile, metric, definition, load, sheet, patch, suspended, modelRequired, dataVersion }: {
+  profile: string;
   metric: string;
-  auto: boolean;
+  definition?: Record<string, unknown>;
   load: ReturnType<typeof createFieldLoader>;
   sheet: LedgerSheet;
   patch: (changes: Partial<LedgerSheet>) => void;
+  suspended?: boolean;
+  modelRequired?: boolean;
+  dataVersion: number;
 }) {
-  const [choices, setChoices] = useState<Choices>();
-  const [requested, setRequested] = useState(auto);
+  const [requested, setRequested] = useState(false);
+  const [trial, setTrial] = useState<Trial>();
+  const inFlight = useRef<{ controller: AbortController; key: string; timer: ReturnType<typeof setTimeout> } | undefined>(undefined);
   const toggleRef = useRef<HTMLButtonElement | HTMLAnchorElement>(null);
-  const [draft, setDraft] = useState<{
-    base: LedgerSheet;
-    rows: string;
-    selected: Set<string>;
-  }>();
+  const [draft, setDraft] = useState<{ base: LedgerSheet; rows: string; selected: Set<string> }>();
+  const stop = () => {
+    const current = inFlight.current;
+    if (!current) return;
+    inFlight.current = undefined;
+    clearTimeout(current.timer);
+    current.controller.abort();
+    void cancelPreview(profile, current.key, "metrics").catch(() => {});
+  };
+  useEffect(() => {
+    setTrial(undefined);
+    return stop;
+  }, [metric, profile, definition, dataVersion, suspended]);
+  const start = async () => {
+    if (!definition || suspended || modelRequired || inFlight.current) return;
+    const controller = new AbortController();
+    const key = ledgerTrialKey();
+    const timer = setTimeout(() => {
+      stop();
+      setTrial({ status: "timeout" });
+    }, 45_000);
+    inFlight.current = { controller, key, timer };
+    setTrial({ status: "running" });
+    try {
+      const result = await previewMetric(profile, definition, false, undefined, undefined, { key, signal: controller.signal });
+      if (inFlight.current?.key !== key) return;
+      if (result.requiresLLM) setTrial({ status: "model" });
+      else if (result.mock || result.error) setTrial({ status: "error" });
+      else {
+        const observed = observedGroups(result.data);
+        const choices = fieldChoices(undefined, observed, result.result_schema);
+        setTrial(observed.size ? { status: "ready", choices } : { status: "empty" });
+      }
+    } catch {
+      if (inFlight.current?.key === key) setTrial({ status: "error" });
+    } finally {
+      if (inFlight.current?.key === key) {
+        clearTimeout(timer);
+        inFlight.current = undefined;
+      }
+    }
+  };
   const pending = draft?.base === sheet ? draft : undefined;
   const close = () => {
+    stop();
+    setTrial(undefined);
     setRequested(false);
     setDraft(undefined);
     toggleRef.current?.focus();
   };
-  useEffect(() => {
-    if (!requested) return;
-    let active = true;
-    setChoices(undefined);
-    load(metric).then((result) => {
-      if (active) setChoices(result);
-    });
-    return () => {
-      active = false;
-    };
-  }, [metric, load, requested]);
   const toggle = (
     <Button ref={toggleRef} size="small" className="ledger-discover" aria-expanded={requested}
       onClick={() => requested ? close() : setRequested(true)}>
@@ -104,8 +89,7 @@ export default function LedgerFields({
     </Button>
   );
   if (!requested) return <div className="ledger-fields">{toggle}</div>;
-  if (!choices) return <div className="ledger-fields">{toggle} <small role="status">正在读取指标字段…</small></div>;
-  const { groups, mock, note } = choices;
+  const { groups, origins } = trial?.status === "ready" ? trial.choices : load(metric);
   const source = pending?.rows ?? (sheet.rows || (groups.size === 1 ? [...groups.keys()][0] : ""));
   const keys = groups.get(source) ?? [];
   const original = new Set(sheet.columns.filter((c) => c.key.trim()).map((c) => c.key));
@@ -124,8 +108,22 @@ export default function LedgerFields({
   return (
     <div className="ledger-fields">
       {toggle}
-      {mock && <Tag color="warning">示例字段</Tag>}
-      {note && <small>{note}</small>}
+      {source && origins.has(source) && <Tag>{origins.get(source) === "observed" ? "当前所见结果字段" : "模块定义字段（未取数）"}</Tag>}
+      {(!groups.size || source && !groups.has(source)) && <small>当前结果集没有可用字段提示，可手动填写列键。</small>}
+      {modelRequired || trial?.status === "model" ? <small>该试跑可能调用模型，请在指标试跑页核对范围后确认。</small> : <>
+        <Button size="small" disabled={!definition || suspended || trial?.status === "running"} onClick={() => void start()}>
+          {trial?.status && !["ready", "running"].includes(trial.status) ? "重试读取字段" : "试跑读取字段"}
+        </Button>
+        <small>试跑将查询该指标及其上游；部分指标需要全量扫描。</small>
+      </>}
+      {trial?.status === "running" && <>
+        <small role="status">正在试跑读取字段…</small>
+        <Button size="small" onClick={() => { stop(); setTrial({ status: "cancelled" }); }}>取消字段试跑</Button>
+      </>}
+      {trial?.status === "timeout" && <small role="status">字段试跑超时，已取消本次等待。可重试或手动填写。</small>}
+      {trial?.status === "cancelled" && <small role="status">已取消字段试跑。</small>}
+      {trial?.status === "error" && <small role="status">真实取数失败，未使用示例数据。可重试或手动填写。</small>}
+      {trial?.status === "empty" && <small role="status">试跑没有返回可用行字段。</small>}
       {groups.size > 0 && (
         <>
           <div className="ledger-sources" role="group" aria-label="取数来源">

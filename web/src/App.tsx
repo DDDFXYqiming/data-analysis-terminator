@@ -300,7 +300,7 @@ function App() {
   const [batchProfile,setBatchProfile]=useState("");
   const [editingMetric, setEditingMetric] = useState<string | null>(null);
   const { modules, status: moduleStatus, retry: retryModules } = useModuleCatalog(
-    !home && (view === "catalog" || layout.right === "picker" || layout.chatOpen ||
+    !home && (editorTab === "ledgers" || view === "catalog" || layout.right === "picker" || layout.chatOpen ||
       Boolean(planReview?.open) || metricModule !== null),
   );
   const contextIssue = source.fieldsStatus === "error"
@@ -1994,6 +1994,8 @@ function App() {
           )}
           {mountLedger && <div hidden={editorTab !== "ledgers"}>
             <Ledgers initialDraft={seed.ledgers} manual={manual} key={profile + ":" + epoch} profile={profile} metrics={profileMetrics} definitions={metricDefs}
+              modules={modules} visible={editorTab === "ledgers" && view === "editor" && !home}
+              fieldPreview={preview?.profile === profile && previewMode === "real" && !previewStale && !refreshing ? preview : null}
               proposal={ledgerProposal} onProposalDone={() => { liveLedgerProposal.current = null; setLedgerProposal(null); }}
               onDraftState={setLedgerDraft} saveRef={ledgerSave} snapshotRef={ledgerSnapshot}
               dataVersion={source.ledgerDataVersion} refreshingData={refreshing} bodyDraftBlocks={bodyDraft?.blocks}

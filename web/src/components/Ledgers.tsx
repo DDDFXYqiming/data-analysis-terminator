@@ -19,6 +19,8 @@ import { metricOptions as metricSelectOptions } from "../metricLabels";
 import { COLUMN_KEY_LABELS, columnLabelFor } from "../ledgerLabels";
 
 import LedgerFields, { createFieldLoader } from "./LedgerFields";
+import { ledgerPreviewFields } from "../ledgerFieldChoices";
+import type { ModuleSchema, ReportPreview } from "../types";
 import { LedgerTransfers } from "./LedgerTransfers";
 import { LedgerSheetBatch } from "./LedgerSheetBatch";
 import { LedgerScopeBatch, LedgerScopeReview } from "./LedgerExportReview";
@@ -242,6 +244,9 @@ export default function Ledgers({
   profile,
   metrics = [],
   definitions,
+  modules,
+  fieldPreview,
+  visible,
   proposal,
   onProposalDone,
   snapshotRef,
@@ -256,6 +261,9 @@ export default function Ledgers({
   saveRef: React.Ref<(revision?: string) => Promise<boolean>>;
   profile: string;
   definitions: Record<string, Record<string, unknown>>;
+  modules: ModuleSchema[];
+  fieldPreview?: ReportPreview | null;
+  visible: boolean;
   metrics?: { id: string; module?: string; title?: string; field?: string }[];
   proposal?: {
     ledgerKey: string;
@@ -316,7 +324,24 @@ export default function Ledgers({
     };
   }, [profile, dataVersion, drafts, refreshingData]);
   const [dirty, setDirty] = useState(false);
-  const loadFields = useMemo(() => createFieldLoader(profile, definitions), [profile, definitions]);
+  const loadFields = useMemo(() => createFieldLoader(definitions, modules, ledgerPreviewFields(fieldPreview)),
+    [definitions, modules, fieldPreview, dataVersion]);
+  const compact = drafts.reduce((count, ledger) => count + ledger.sheets.length, 0) > 6;
+  const [activeSheet, setActiveSheet] = useState<{ li: number; si: number }>();
+  const [opening, requestFocus] = useState<{ li: number; si: number }>();
+  const active = activeSheet && drafts[activeSheet.li]?.sheets[activeSheet.si] ? activeSheet
+    : { li: drafts.findIndex(ledger => !!ledger.sheets.length), si: 0 };
+  const selectSheet = (li: number, si: number) => {
+    setActiveSheet({ li, si });
+    requestFocus({ li, si });
+  };
+  useLayoutEffect(() => {
+    if (!opening || !visible || !manual) return;
+    document.querySelector<HTMLInputElement | HTMLButtonElement>(
+      `[data-ledger-edit="${opening.li}:${opening.si}"] .ledger-sheet-name-input, [data-ledger-edit="${opening.li}:${opening.si}"] .ledger-actions button`,
+    )?.focus({ preventScroll: true });
+    requestFocus(undefined);
+  }, [opening, visible, manual]);
   const [renaming, setRenaming] = useState<number | null>(null);
   const snapshot = useMemo<LedgerDraftSnapshot>(() => {
     if (loading || (!data && !loadFailed)) return { profile, status: "loading" };
@@ -418,6 +443,7 @@ export default function Ledgers({
   const addLedger = () => {
     const taken = new Set(drafts.map((d) => d.key));
     setDrafts((prev) => [...prev, blankLedger(taken)]);
+    selectSheet(drafts.length, 0);
     setDirty(true);
   };
 
@@ -460,12 +486,15 @@ export default function Ledgers({
       cancelText: "取消",
       onOk: () => {
         setDrafts((prev) => prev.filter((_, i) => i !== li));
+        setActiveSheet(current => !current || li === current.li ? undefined
+          : li < current.li ? { ...current, li: current.li - 1 } : current);
         setDirty(true);
       },
     });
   };
 
   const addSheet = (li: number) => {
+    selectSheet(li, drafts[li].sheets.length);
     setDrafts((prev) =>
       prev.map((l, i) =>
         i === li
@@ -502,6 +531,8 @@ export default function Ledgers({
             i === li ? { ...l, sheets: l.sheets.filter((_, j) => j !== si) } : l
           )
         );
+        setActiveSheet(current => !current || li !== current.li ? current
+          : si === current.si ? undefined : si < current.si ? { ...current, si: current.si - 1 } : current);
         setDirty(true);
       },
     });
@@ -1003,7 +1034,10 @@ export default function Ledgers({
                     </Button>
                   </>
                 )}
-                {l.sheets.length > 0 && l.sheets.every(s => "compose" in s.options) ? <Tag>多表合并</Tag> : <Select
+                {l.sheets.length > 0 && l.sheets.every(s => "compose" in s.options) ? <Tag>多表合并</Tag>
+                  : compact && active.li !== li ? <span className="ledger-cols-hint">
+                    {metrics.find(metric => metric.id === l.metric)?.title || l.metric || "未选择指标"}
+                  </span> : <Select
                   size="small"
                   className="ledger-metric-select"
                   value={l.metric || undefined}
@@ -1031,9 +1065,17 @@ export default function Ledgers({
               </div>
 
               {l.sheets.map((s, si) => {
+                const slot = `${li}:${si}`;
+                if (compact && (active.li !== li || active.si !== si)) {
+                  return <div key={si} className="ledger-sheet ledger-sheet-collapsed">
+                    <SheetSummary sheet={s} index={si} />
+                    <Button type="link" size="small" aria-expanded={false}
+                      onClick={() => selectSheet(li, si)}>编辑工作表 {s.sheetName || si + 1}</Button>
+                  </div>;
+                }
                 if ("compose" in s.options) {
                   const c = compositionOf(s);
-                  return <div key={si} className="ledger-sheet" role="group" aria-label={`合并表：${s.sheetName}`}>
+                  return <div key={si} className="ledger-sheet" data-ledger-edit={slot} role="group" aria-label={`合并表：${s.sheetName}`}>
                     <SheetSummary sheet={s} index={si}/>
                     <p className="dry-run-meta">{c
                       ? `来源：${c.sources.join("、")} · ${c.duplicates === "exact" ? "按整行值和类型去重" : "保留重行"}`
@@ -1056,7 +1098,7 @@ export default function Ledgers({
                 };
                 const sheetNo = l.sheets.length === 1 ? "工作表" : `工作表 ${si + 1}/${l.sheets.length}`;
                 return (
-                <div key={si} className="ledger-sheet" role="group" aria-label={`${sheetNo}：${s.sheetName.trim() || `Sheet${si + 1}`}`}>
+                <div key={si} className="ledger-sheet" data-ledger-edit={slot} role="group" aria-label={`${sheetNo}：${s.sheetName.trim() || `Sheet${si + 1}`}`}>
                   <div className="ledger-sheet-head">
                     <span className="ledger-level" aria-hidden="true">{sheetNo}</span>
                     <Input
@@ -1156,7 +1198,8 @@ export default function Ledgers({
                     <LedgerFields
                       key={l.metric}
                       metric={l.metric}
-                      auto={data?.ledgers[li]?.metric !== l.metric || !data?.ledgers[li]?.sheets[si]}
+                      profile={profile} definition={definitions[l.metric]} dataVersion={dataVersion} suspended={!visible || refreshingData}
+                      modelRequired={modules.find(module => module.name === definitions[l.metric]?.module)?.requires_llm}
                       load={loadFields}
                       sheet={s}
                       patch={(changes) => patchSheet(li, si, changes)}

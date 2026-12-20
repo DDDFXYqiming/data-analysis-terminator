@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { AutoComplete, Button, Input, Modal, Select, Tag } from "antd";
+import { useState } from "react";
+import { AutoComplete, Button, Input, Modal, Select } from "antd";
 import type { LedgerSheet } from "../api";
 import { columnLabelFor } from "../ledgerLabels";
 import {
@@ -8,7 +8,6 @@ import {
 } from "../ledgerRowFilter";
 import type { createFieldLoader } from "./LedgerFields";
 
-type FieldChoices = Awaited<ReturnType<ReturnType<typeof createFieldLoader>>>;
 const blank: LedgerFilterDraft = { key: "", op: "contains", value: "" };
 
 export default function LedgerRowFilter({ sheet, metric, load, disabled, apply }: {
@@ -20,7 +19,6 @@ export default function LedgerRowFilter({ sheet, metric, load, disabled, apply }
 }) {
   const [editor, setEditor] = useState<{ sheet: LedgerSheet; metric: string; original?: LedgerFilterDraft }>();
   const [draft, setDraft] = useState<LedgerFilterDraft>(blank);
-  const [choices, setChoices] = useState<FieldChoices>();
   const state = inspectLedgerRowFilter(sheet.options);
   const nameFor = (key: string) => sheet.columns.find(col => col.key === key)?.label || columnLabelFor(key);
   const edited = !!editor && (!editor.original ||
@@ -29,15 +27,7 @@ export default function LedgerRowFilter({ sheet, metric, load, disabled, apply }
   const stale = !!editor && (editor.sheet !== sheet || editor.metric !== metric || !!disabled);
   const ready = state.editable && !!metric.trim() && !!sheet.rows.trim() && !disabled;
 
-  useEffect(() => {
-    if (!editor) return;
-    let active = true;
-    setChoices(undefined);
-    load(editor.metric).then(data => { if (active) setChoices(data); });
-    return () => { active = false; };
-  }, [editor, load]);
-
-  const rawFields = editor ? choices?.groups.get(editor.sheet.rows.trim()) ?? [] : [];
+  const rawFields = editor ? load(editor.metric).groups.get(editor.sheet.rows.trim()) ?? [] : [];
   const keys = [...new Set([...sheet.columns.map(item => item.key), ...rawFields, draft.key].filter(Boolean))];
   const fieldOptions = keys.map(key => ({
     value: key,
@@ -86,8 +76,6 @@ export default function LedgerRowFilter({ sheet, metric, load, disabled, apply }
             onChange={e => setDraft(prior => ({ ...prior, value: e.target.value }))} />
         </label>
       </div>
-      {choices && "mock" in choices && choices.mock && <Tag color="warning">示例字段</Tag>}
-      {choices?.note && <small>{choices.note}</small>}
       <p className="ledger-cols-hint">{draft.op === "contains"
         ? "按原始文本匹配，区分大小写，不是按分类精确相等。"
         : "按未格式化的数值比较；如 share_pct 的 40% 请填 40。"}</p>
