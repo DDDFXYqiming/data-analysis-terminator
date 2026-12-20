@@ -23,8 +23,9 @@ function guess(headers: string[]): Row {
   }));
 }
 
-export function HistoryListFields({ source, legacy, disabled, onChange }: {
-  source: HistorySource | null | undefined; legacy: boolean; disabled: boolean;
+export function HistoryListFields({ source, legacy, exact, onExact, disabled, onChange }: {
+  source: HistorySource | null | undefined; legacy: boolean; exact: boolean; disabled: boolean;
+  onExact: (exact: boolean) => void;
   onChange: (source: HistorySource | null) => void;
 }) {
   const [file, setFile] = useState<File>();
@@ -45,7 +46,10 @@ export function HistoryListFields({ source, legacy, disabled, onChange }: {
       const value = await previewHistoryList(selected, sheet, controller.signal);
       if (controller.signal.aborted) return;
       setTable(value);
-      setMapping(guess(value.headers));
+      setMapping({
+        ...guess(value.headers),
+        ...(exact ? {phrase:["历史匹配标签", "匹配标签", "匹配短语", "短语"].find(name => value.headers.includes(name))} : {}),
+      });
     } catch (error) {
       if (!controller.signal.aborted) {
         setTable(undefined);
@@ -56,8 +60,9 @@ export function HistoryListFields({ source, legacy, disabled, onChange }: {
     }
   }
 
+  const visibleColumns = exact ? columns.filter(([key]) => key !== "theme" && key !== "object") : columns;
   const rows: Row[] = (table?.rows ?? []).map(cells => Object.fromEntries(
-    columns.flatMap(([key]) => {
+    visibleColumns.flatMap(([key]) => {
       const column = mapping[key];
       if (!column) return [];
       const value = cells[table!.headers.indexOf(column)];
@@ -69,11 +74,22 @@ export function HistoryListFields({ source, legacy, disabled, onChange }: {
 
   return <fieldset className="measure-options">
     <legend>历史问题清单</legend>
+    <label>历史核对口径
+      <Select aria-label="历史核对口径" value={exact ? "exact" : "channels"} disabled={disabled || pending}
+        options={[{value:"channels",label:"同省正文／主题／对象核对（原口径）"},
+          {value:"exact",label:"历史短语与当前完整标签精确相等"}]}
+        onChange={value => {
+          setTable(undefined); setFile(undefined); setError(""); onExact(value === "exact");
+        }} />
+    </label>
     <p role="status">
       {source ? (source.rows.length ? `草稿已接入 ${source.rows.length} 条历史事项` : "草稿已接入空清单")
-        : source === undefined && legacy ? "沿用旧方案清单；可改为从文件接入" : "未接入历史清单"}
+        : source === undefined && legacy && !exact ? "沿用旧方案清单；可改为从文件接入" : "未接入历史清单"}
     </p>
-    <p className="metric-note">只比较历史清单对应省区内的所选账期。主题和正文可分别命中，同一记录不会因两个渠道命中而加两次。零命中不等于已解决。</p>
+    <p className="metric-note">{exact
+      ? "只查同一账期内完整标签相等的记录，分别给出所有授权地区和历史行所登记地区两种量；不读正文，也不判定复发或已解决。"
+      : "只比较历史清单对应省区内的所选账期。主题和正文可分别命中，同一记录不会因两个渠道命中而加两次。零命中不等于已解决。"}</p>
+    {exact && <p className="metric-note">请在正文和台账选择“exact_label_rows”；旧历史行集不会自动改成这套统计。</p>}
     <label>选择历史清单（.xlsx 或 UTF-8 CSV）
       <input type="file" aria-label="选择历史清单" accept=".xlsx,.csv" disabled={disabled || pending}
         onChange={event => {
@@ -94,18 +110,21 @@ export function HistoryListFields({ source, legacy, disabled, onChange }: {
       </label>}
       {table.issue ? <p role="alert" className="metric-error">{table.issue}</p> : <>
         <p className="metric-note">本表 {rows.length} 条。首行应为表头；多个省区用顿号分开。先确认列，再接入草稿。</p>
-        {columns.map(([key, label]) => <label key={key}>{label}{key === "phrase" || key === "province" ? "（必选）" : ""}
+        {visibleColumns.map(([key, oldLabel]) => {
+          const label = exact && key === "phrase" ? "历史匹配标签（完整值）" : oldLabel;
+          return <label key={key}>{label}{key === "phrase" || key === "province" ? "（必选）" : ""}
           <Select size="small" allowClear aria-label={label} disabled={disabled || pending}
             placeholder="选择清单中的列" value={mapping[key]}
             options={table.headers.map(name => ({ label:name, value:name }))}
             onChange={name => setMapping(previous => ({...previous, [key]:name}))} />
-        </label>)}
+          </label>;
+        })}
         {mapping.phrase && mapping.province && invalid >= 0 &&
           <p role="alert" className="metric-error">第 {invalid + 1} 条数据缺短语或同省范围；请修正后重新选文件。</p>}
         {formulaLike >= 0 && <p role="alert" className="metric-error">
           第 {formulaLike + 1} 条数据有以等号开头的映射字段，请改为业务文字后重新选文件。
         </p>}
-        <p className="metric-note">只有这些映射字段随指标保存；不上传其他表到方案，不保留原文件。请只选可用于本方案与成品的数据。</p>
+        <p className="metric-note">只有这些映射字段随指标保存；不把附件存入方案。请勿接入账号、个人标识或不可外发的说明。</p>
         <Button size="small" disabled={disabled || pending || !mapped} onClick={() => {
           onChange({ rows }); setTable(undefined); setFile(undefined);
         }}>接入历史清单草稿</Button>
@@ -124,6 +143,22 @@ export function HistoryListTrial({ data }: { data: Record<string, unknown> }) {
   const show = (value: unknown) => value == null || value === "" ? "—" : String(value);
   if (data.source_state === "unconnected" || data.source_state === "empty") {
     return <p role="status" className="metric-result warn">{show(data.data_gap)}</p>;
+  }
+  if (data.history_match_mode === "exact_label") {
+    const evidence = Array.isArray(data.exact_label_rows) ? data.exact_label_rows as Record<string, unknown>[] : [];
+    const totals = (data.exact_label_totals ?? {}) as Record<string, unknown>;
+    return <div className="metric-result" role="status" aria-label="历史标签精确核对">
+      <p>历史清单 {show(totals.history_rows)} 条 · 全国同标签（授权范围内去重）{show(totals.unique_national_count)} 条
+        · 原地区同标签（按范围并集去重）{show(totals.unique_regional_count)} 条</p>
+      <p>一条记录可同时符合两条历史事项，各行量不能相加；命中与历史状态不能证明复发或闭环。</p>
+      {data.data_gap ? <p>{show(data.data_gap)}</p> : null}
+      <details open><summary>逐历史事项（试跑前 {Math.min(12, evidence.length)} / {evidence.length} 条）</summary>
+        <ul>{evidence.slice(0, 12).map(row => <li key={String(row.history_row)}>
+          第 {show(row.history_row)} 项 · {show(row.year)} · {show(row.phrase)} · 原地区 {show(row.province)}
+          · 全国 {show(row.national_count)} 条 · 原地区 {show(row.regional_count)} 条 · 历史状态 {show(row.history_resolved)}
+        </li>)}</ul>
+      </details>
+    </div>;
   }
   return <div className="metric-result" role="status">
     {data.source_state === "legacy" ? <p>当前使用旧版对照口径。需要按同省分别核对时，请显式接入历史清单。</p> :

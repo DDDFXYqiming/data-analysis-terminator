@@ -114,6 +114,19 @@ def describe(module, params=None, result=None):
                 **dict.fromkeys(SUMMARY_COUNTS, count), "zero": nullable_count, "overdue": nullable_count,
                 "status": label, "status_label": label,
             }
+    elif module == "history_compare" and (params or {}).get("history_match_mode") == "exact_label":
+        nullable_count = column("integer", "条", nullable=True)
+        rowsets["exact_label_rows"] = {
+            "history_row": column("integer"), "year": label, "category": label, "problem": label,
+            "phrase": label, "province": label, "history_resolved": label,
+            "national_count": count, "regional_count": count, "match_state": label,
+        }
+        scalars = {
+            f"exact_label_totals.{key}": nullable_count for key in
+            ("history_rows", "unique_national_count", "unique_regional_count")
+        }
+        scalars["source_state"] = label
+        scalars["data_gap"] = label
     elif module == "expected_group_coverage":
         from .standalone.expected_group_coverage import COUNTS, KEYS
 
