@@ -3789,7 +3789,8 @@ def create_app() -> FastAPI:
             impact.insert(-1, f"本批有效行 {stats['total']} 条，同键相同内容重复 {stats['duplicates']} 条")
         return receipts.create(spec, impact, merge_plan=stats.get("_mergePlan"))
 
-    def execute_action(spec: operations.Spec, file: UploadFile | None, op: str, *, expected_plan=None) -> dict:
+    def execute_action(spec: operations.Spec, file: UploadFile | None, op: str, *,
+                       expected_plan=None, expected_shared_source=None) -> dict:
         if isinstance(spec, operations.Generate):
             return schedule_report(ReportRunRequest(profile=spec.profile), op, spec.revision)
         if isinstance(spec, operations.ImportRows):
@@ -3858,6 +3859,7 @@ def create_app() -> FastAPI:
             clear_profile_caches(keep_preview_results=True)
             return {"key": change["key"], "sheet": change["sheet"], "written": written}
         if isinstance(spec, operations.SaveSharedBindings):
+            from terminator.analysis.shared_thresholds import binding_source
             from terminator.api.shared_binding_edit import proposed_config
 
             target = operations.target_for(PROFILES_DIR, spec.profile)
@@ -3871,10 +3873,24 @@ def create_app() -> FastAPI:
                         ):
                             raise HTTPException(409, "方案、数据或规则已变化，请重新预览绑定")
 
+                    def verify_source(cfg):
+                        source = binding_source(cfg)
+                        if (source.short if source else None) != expected_shared_source:
+                            raise HTTPException(409, "共享规则的数据来源版本已变化，请重新审阅绑定")
+                        return source
+
                     checked_revision()
-                    proposed, _, _ = proposed_config(read_profile(str(target)), spec.declaration, spec.replace)
+                    cfg = read_profile(str(target))
+                    source = verify_source(cfg)
+                    proposed, _, _ = proposed_config(cfg, spec.declaration, spec.replace, source)
+
+                    def before_replace():
+                        checked_revision()
+                        if source is not None:
+                            verify_source(read_profile(str(target)))
+
                     written = profiles_io.write_shared_rule_metrics(
-                        target, proposed["metrics"], before_replace=checked_revision,
+                        target, proposed["metrics"], before_replace=before_replace,
                     )
             except (ValueError, ProfileError) as exc:
                 raise HTTPException(422, str(exc)) from exc

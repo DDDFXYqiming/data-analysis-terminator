@@ -116,11 +116,15 @@ class TerminatorAgent:
         if material:
             pins["evidence_pins"] = material
         facts = {}
-        if "shared_thresholds" in profile["metrics"]:
-            from terminator.analysis.shared_thresholds import compile_rules, plan
+        if profile["metrics"].get("shared_thresholds"):
+            from terminator.analysis.shared_thresholds import compile_rules, elastic_source, plan
             from terminator.business_rules import rule_state_revision
 
-            metrics, facts = compile_rules(profile, plan(profile), frozen_rules, month)
+            source_proof = None
+            if not local(data_config):
+                source_proof = elastic_source(data_config, context["es"], self.settings)
+                context["_shared_elastic_source"] = source_proof
+            metrics, facts = compile_rules(profile, plan(profile, source_proof), frozen_rules, month)
             if facts:
                 pins["rule_stamp"] = rule_state_revision(source, frozen_rules)
         return context, metrics, pins, facts
@@ -200,6 +204,13 @@ class TerminatorAgent:
             on_progress=on_progress,
             model_name=self.settings.llm_model,
         )
+        source_proof = context.get("_shared_elastic_source")
+        if source_proof is not None:
+            from terminator.analysis.shared_thresholds import elastic_source
+
+            if elastic_source(data_config, context["es"], self.settings) != source_proof:
+                raise ValueError("共享规则出品期间 ES 来源发生变化；未出具报告，请核实版本后重新运行")
+            logger.info("shared_threshold_run ES 来源 %s · 绑定指标 %d", source_proof.short, len(shared_facts))
         if checkpoint_for_render and store is not None and key:
             if self._verified_metric_key(profile, store, key, pins):
                 store.save_checkpoint(key, results)
@@ -213,7 +224,7 @@ class TerminatorAgent:
         if shared_facts:
             from terminator.analysis.shared_thresholds import attach_results
 
-            results = attach_results(results, shared_facts)
+            results = attach_results(results, shared_facts, es_source=source_proof)
         report = normalize_aggregations(results, required.by_chapter)
         if not skip_llm and not local(data_config) and not data_config.get("history_origin"):
             from terminator.analysis.metrics._report_month import configured_month

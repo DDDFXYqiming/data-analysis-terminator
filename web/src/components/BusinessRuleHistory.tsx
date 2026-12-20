@@ -102,7 +102,7 @@ export default function BusinessRuleHistory({profile, revision}: {profile: strin
       {!detail.reports.length && <p>暂无带此规则使用记录的成品。旧成品没有记录时不会推断。</p>}
       {detail.reports.map(report => <div key={report.name}>
         <p>{report.title || report.name} · {report.generatedAt.replace("T", " ")}</p>
-        <ul>{report.uses.map((use,i) => <li key={i}>{use.period || "本次数据范围"} · {output[use.output]} · {use.location || use.metric}{use.sourceVersion ? ` · 数据 v${use.sourceVersion}` : ""}{use.output==="narrative"&&"（仅记录摘要处理，不推断导出位置）"}</li>)}</ul>
+        <ul>{report.uses.map((use,i) => <li key={i}>{use.period || "本次数据范围"} · {output[use.output]} · {use.location || use.metric}{use.sourceRevision ? ` · ES 来源 ${use.sourceRevision}` : use.sourceVersion ? ` · 数据 v${use.sourceVersion}` : ""}{use.output==="narrative"&&"（仅记录摘要处理，不推断导出位置）"}</li>)}</ul>
         {report.files.map(file => <p key={file.rel}><a href={`/api/reports/history/${encodeURIComponent(report.name)}/files?path=${encodeURIComponent(file.rel)}`}
           download={file.name}>下载 {file.name}</a></p>)}
       </div>)}

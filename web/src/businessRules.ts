@@ -116,7 +116,7 @@ export type DecisionHistory = {
   target:{metric?:string;section?:string;block?:{section:string;block_id:string};rule_id?:string;field?:string;unit?:string;test?:ThresholdTest|null};
   scopeLabel:string; shared:boolean; confirmationId:string|null; confirmedBy:string|null; reason:string; confirmPeriod:string; sourceState:"restricted"|"not_recorded"|"shared"|"unverified";
 };
-type RuleUse = {period:string; location:string; metric:string; sourceVersion?:number; output:"html"|"docx"|"ledger"|"markdown"|"narrative"};
+type RuleUse = {period:string; location:string; metric:string; sourceVersion?:number; sourceRevision?:string; output:"html"|"docx"|"ledger"|"markdown"|"narrative"};
 type RuleReport = {name:string;title:string;generatedAt:string;uses:RuleUse[];files:{rel:string;name:string}[]};
 type RuleOriginal = {status:"not_recorded"|"restricted"|"unavailable"} | {status:"available";text:string;at:string|null};
 export const decisionsFor=(profile:string,before:number|undefined,signal:AbortSignal)=>
@@ -134,14 +134,17 @@ type SharedReferences = Record<string,{kind:string;label:string}[]>;
 type SharedUnbound = {metric:string;measure:string}[];
 export type SharedMutation = {action:"apply";decision:{scope:"profile";targets:string[];shared_test:ThresholdTest}}
   | {action:"restore"|"disable";previous:number};
-export type SharedPreview = {token:string;dataVersion:number;before:SharedImpact[];after:SharedImpact[];
+export type SharedSource = {dataVersion:number|null; sourceRevision?:string};
+export const sharedSourceLabel = (source:SharedSource) => source.sourceRevision
+  ? `ES 来源 ${source.sourceRevision}` : source.dataVersion == null ? "来源版本未核实" : `数据 v${source.dataVersion}`;
+export type SharedPreview = SharedSource & {token:string;before:SharedImpact[];after:SharedImpact[];
   references:SharedReferences;unbound:SharedUnbound;period:string};
 const thresholdOperators = {gt:">",gte:"≥",lt:"<",lte:"≤"};
 export const describeThreshold=(test?:ThresholdTest|null)=>test?`${thresholdOperators[test.op]} ${test.value}`:"条件不可用";
 export type BindingCandidate = {metric:string;title:string;measure:string;denominator:string;owner?:string|null};
 export const sharedTargets=(profile:string,signal?:AbortSignal)=>call<{rules:SharedDeclared[];reason:string|null;candidates?:Record<string,BindingCandidate[]>}>(profile,"shared/targets",undefined,signal);
 export const sharedStatus=(profile:string,rule:string,signal?:AbortSignal)=>
-  call<{active:DecisionHistory|null;history:DecisionHistory[];references:SharedReferences;unbound:SharedUnbound;dataVersion:number}>(profile,"shared/status",{rule},signal);
+  call<{active:DecisionHistory|null;history:DecisionHistory[];references:SharedReferences;unbound:SharedUnbound} & SharedSource>(profile,"shared/status",{rule},signal);
 export const sharedPreview=(profile:string,rule:string,mutation:SharedMutation)=>
   call<SharedPreview>(profile,"shared/preview",{rule,mutation});
 export const sharedConfirm=(profile:string,rule:string,token:string)=>

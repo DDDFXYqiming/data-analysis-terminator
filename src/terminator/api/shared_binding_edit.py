@@ -1,26 +1,31 @@
 """Prepare one explicit shared-rule declaration for the existing operation receipt."""
 from __future__ import annotations
 
+from contextlib import ExitStack
+
 from terminator.analysis.portable.definition import NUMERIC
-from terminator.analysis.portable.duckdb import execute
-from terminator.analysis.portable.query import bind
+from terminator.analysis.portable.elasticsearch import ES_TYPES
 from terminator.analysis.shared_thresholds import (
-    SOURCE_REQUIRED, DeclaredRule, analysis_spec, compile_rules, locations, plan, states_for, unbound_metrics,
+    DeclaredRule, analysis_spec, compile_rules, complete_counts, locations, plan, read_source, states_for, unbound_metrics,
 )
 from terminator.business_rules import RuleError, observed_rules, period_of
-from terminator.data import dataset
-from terminator.data.source import local
 
 
-def require_local(cfg):
-    if cfg["data"].get("connected_read_only") is True or not local(cfg["data"]):
-        raise RuleError(SOURCE_REQUIRED)
-
-
-def catalog(cfg, rules):
+def catalog(cfg, rules, *, source=None):
     """Only suggest exact raw numeric count/present pairs, never guess by label or threshold."""
-    require_local(cfg)
     types = cfg["data"].get("field_types") or {}
+    numeric_fields = {name for name, kind in types.items() if kind in NUMERIC}
+    if source and source.elastic:
+        index = source.context["es_index"]
+        records = source.context["es"].indices.get_mapping(index=index)
+        mappings = records.get(index, {}).get("mappings", {}) if set(records) == {index} else {}
+        roles = cfg["data"].get("field_roles") or {}
+        props = mappings.get("properties") or {}
+        numeric_fields = {field for field in numeric_fields
+                          if roles.get(field) != "display" and field not in (mappings.get("runtime") or {})
+                          and (prop := props.get(field, {})).get("type") in ES_TYPES[types[field]]
+                          and prop.get("doc_values") is not False
+                          and not any(name in prop for name in ("normalizer", "null_value", "script"))}
     candidates = {}
     owners = {(b.metric, b.measure): rule.declaration.id
               for rule in rules.values() for b in rule.declaration.bindings}
@@ -34,7 +39,7 @@ def catalog(cfg, rules):
             continue
         for denominator in spec.measures:
             field = denominator.field
-            if denominator.op != "present" or types.get(field) not in NUMERIC:
+            if denominator.op != "present" or field not in numeric_fields:
                 continue
             for count in spec.measures:
                 conditions = count.where or []
@@ -50,9 +55,8 @@ def catalog(cfg, rules):
     return candidates
 
 
-def proposed_config(cfg, declaration: DeclaredRule, replace: bool):
-    require_local(cfg)
-    old = plan(cfg)
+def proposed_config(cfg, declaration: DeclaredRule, replace: bool, es_source=None):
+    old = plan(cfg, es_source)
     previous = old.get(declaration.id)
     if replace != (previous is not None):
         raise RuleError("规则 ID 已存在或已被移除，请重新打开方案")
@@ -71,32 +75,30 @@ def proposed_config(cfg, declaration: DeclaredRule, replace: bool):
     else:
         raw.append(updated)
     next_cfg = {**cfg, "metrics": {**metrics, "shared_thresholds": raw}}
-    after = plan(next_cfg)
+    after = plan(next_cfg, es_source)
     return next_cfg, old, after
 
 
-def _counts(cfg, metrics, slots, snap):
+def _counts(cfg, metrics, slots, execute_analysis):
     by_id = {m["id"]: m for m in metrics}
     grouped = {}
     for metric, measure, denom in slots:
         grouped.setdefault(metric, set()).update((measure, denom))
-    found = {}
-    for metric, keys in grouped.items():
-        spec = analysis_spec(by_id[metric])
-        whole = spec.model_copy(update={
-            "dimensions": [], "sort": [], "limit": 1,
-            "measures": [m for m in spec.measures if m.key in keys],
-        })
-        outcome = execute(bind(whole, {"data_profile": cfg["data"]}), metric, snap)
-        if not outcome.get("complete") or len(outcome.get("items", ())) != 1:
-            raise RuleError("没有可确认的完整原始数据预览")
-        found[metric] = outcome["items"][0]
-    return found
+    return {mid: row for mid, (row, _total) in complete_counts(cfg, by_id, grouped, execute_analysis).items()}
 
 
-def review_bindings(path, cfg, declaration, replace):
-    new_cfg, old, new = proposed_config(cfg, declaration, replace)
-    snap = dataset.current(path, cfg["data"])
+def review_bindings(path, cfg, declaration, replace, private=None):
+    with read_source(path, cfg) as source:
+        return _review_bindings(path, cfg, declaration, replace, source, private)
+
+
+def _review_bindings(path, cfg, declaration, replace, source, private):
+    new_cfg, old, new = proposed_config(cfg, declaration, replace, source.elastic)
+    if source.elastic and not { (b.metric, b.measure, b.denominator) for b in declaration.bindings } <= {
+        (item["metric"], item["measure"], item["denominator"])
+        for item in catalog(cfg, old, source=source).get(declaration.field, ())
+    }:
+        raise RuleError("只能绑定本方案可核的原始数值列和同底集度量；不能用品类或预计算标签重算")
     states = observed_rules(path)
     period = period_of(cfg["data"])
     before_metrics, before_facts = compile_rules(cfg, old, states, period)
@@ -108,8 +110,13 @@ def review_bindings(path, cfg, declaration, replace):
     keys = sorted(before_slots.keys() | after_slots.keys())
     before_args = [(*key, (before_slots.get(key) or after_slots[key]).denominator) for key in keys]
     after_args = [(*key, (after_slots.get(key) or before_slots[key]).denominator) for key in keys]
-    before = _counts(cfg, before_metrics, before_args, snap)
-    after = _counts(new_cfg, after_metrics, after_args, snap)
+    with ExitStack() as stack:
+        execute_analysis = source.executor(stack)
+        before = _counts(cfg, before_metrics, before_args, execute_analysis)
+        after = _counts(new_cfg, after_metrics, after_args, execute_analysis)
+    source.verify()
+    if private is not None and source.elastic:
+        private["_sharedSource"] = source.elastic.short
     refs = locations(cfg, {metric for metric,_ in keys})
 
     def display(rows, facts, slots, metric, measure, denom):
@@ -122,7 +129,7 @@ def review_bindings(path, cfg, declaration, replace):
         item = facts[metric][measure]
         return f"{item['text']}：{count if valid else '留空'} / {valid}"
 
-    lines = [f"本地真实数据 v{snap.version} · 规则「{declaration.label}」"]
+    lines = [f"{source.label()} · 规则「{declaration.label}」"]
     if previous and previous.signature != rule.signature and states_for(previous, states):
         lines.append("跟随目标已变化：旧批准不继承，保存后先使用方案初始口径；需另行预览并确认新目标的规则版本。")
     if not previous:
