@@ -366,3 +366,65 @@ def test_model_transport_failure_does_not_block_real_word_and_workbook(profile, 
     word=Document(paths[".docx"])
     assert ["合成事项","1","保留人工描述","—","—","无可用建议"] in [
         [cell.text for cell in row.cells] for table in word.tables for row in table.rows]
+
+
+def test_existing_connected_profile_rechecks_current_grant_before_reading_a_saved_version(profile, monkeypatch):
+    import json
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from threading import Thread
+    from urllib.parse import urlsplit
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    import terminator.api.profile_sources as source_api
+    import terminator.config.settings as config
+    from terminator.api.auxiliary_evidence_routes import router
+
+    class AuthorizedIndex(BaseHTTPRequestHandler):
+        granted = True
+        requested = []
+
+        def log_message(self, *_):
+            pass
+
+        def do_GET(self):
+            self.requested.append(urlsplit(self.path).path)
+            if self.granted:
+                status, body = 200, {DATA["es_index"]: {"mappings": {}}}
+            else:
+                status, body = 403, {"error": {"type":"security_exception","reason":"synthetic read grant withdrawn"}}
+            encoded = json.dumps(body).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("X-Elastic-Product", "Elasticsearch")
+            self.end_headers()
+            self.wfile.write(encoded)
+
+    service = HTTPServer(("127.0.0.1", 0), AuthorizedIndex)
+    runner = Thread(target=service.serve_forever, daemon=True)
+    runner.start()
+    configured = config.Settings.model_construct(
+        es_url=f"http://127.0.0.1:{service.server_port}", es_profile_bind_index=DATA["es_index"])
+    monkeypatch.setattr(config, "get_settings", lambda: configured)
+    monkeypatch.setattr(source_api, "get_settings", lambda: configured)
+    try:
+        connected = {**DATA, "engine":"elasticsearch","connected_read_only":True}
+        (profile / "data.json").write_text(json.dumps(connected))
+        (profile / "metrics.json").write_text('{"metrics":[]}')
+        (profile / "report.json").write_text('{"id":"test","title":"Test","chapters":[]}')
+        current = save(profile, "personnel", ROWS, FIELDS, data=connected)
+        app = FastAPI()
+        app.include_router(router(profile.parent, lambda _: None))
+        with TestClient(app) as client:
+            version = f"/api/profiles/case/auxiliary-evidence/version/{current.source}/1?mode=personnel"
+            before = client.get(version)
+            assert before.status_code == 200 and before.json()["rows"][0]["people"] == 0
+            AuthorizedIndex.granted = False
+            denied = client.get(version)
+            assert denied.status_code == 403 and set(denied.json()) == {"detail"}, denied.text
+        assert AuthorizedIndex.requested == [f"/{DATA['es_index']}/_mapping"] * 2
+    finally:
+        service.shutdown()
+        service.server_close()
+        runner.join(timeout=2)

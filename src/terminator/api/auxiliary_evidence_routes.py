@@ -114,6 +114,10 @@ def router(root: Path, invalidate):
             raise HTTPException(404, "未找到这个方案")
         cfg = read_profile(str(target))
         data = cfg.get("data") or {}
+        if data.get("connected_read_only") is True:
+            from terminator.api.profile_sources import verify_saved_source
+
+            verify_saved_source(data)
         store.scope(data)
         return target, data
 
