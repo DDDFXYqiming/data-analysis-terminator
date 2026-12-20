@@ -1,0 +1,44 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { parseHeaderMappings, planHeaderLedgers } from "../src/ledgerHeaderPlan.ts";
+
+const headers = new Map([["两个占比",{row:3,cells:[{position:"A",label:"占本区"},{position:"D",label:"占本区"},{position:"F",label:"外部证据"}]}]]);
+const definitions = { metric:{module:"declared"} };
+const fields = ()=>({groups:new Map([["items",["share","part_share","month"]]]),origins:new Map()});
+const item = {sheet:"两个占比",headerRow:3,metric:"metric",rows:"items",range:"all",
+  columns:{A:{key:"share",unit:"%"},D:{key:"part_share",unit:"%"},F:{skip:"没有授权底表"}},
+  filter:{key:"month",op:"contains",value:"2026-03"},confirmed:true};
+
+test("position-backed duplicate labels stay separate and an imported plan stays unconfirmed",()=>{
+  const boxes=parseHeaderMappings(JSON.stringify([item]),["两个占比"]);
+  assert.equal(boxes[0].confirmed,false);
+  const [row]=planHeaderLedgers(["两个占比"],headers,new Map([["两个占比",item]]),[],new Set(),definitions,fields);
+  assert.deepEqual(row.errors,[]);
+  assert.match(row.gaps[0],/F.*没有授权底表/);
+  const [sheet]=row.ledger.sheets;
+  assert.deepEqual(sheet.columns.map(col=>[col.label,col.key]),[["占本区","share"],["占本区","part_share"]]);
+  assert.deepEqual(sheet.options.row_filter,item.filter);
+  assert.equal(sheet.columns[0].options.note,"单位：%");
+});
+test("unknown fields, non-existent positions and protected names cannot be committed",()=>{
+  const [result]=planHeaderLedgers(["两个占比"],headers,new Map([["两个占比",{...item,rows:"other",
+    columns:{Z:{key:"share"},A:{key:"share"}}}]]),[],new Set(["两个占比"]),definitions,fields);
+  assert.equal(result.ledger,undefined);
+  assert.ok(result.errors.some(e=>e.includes("同名")));
+  assert.ok(result.errors.some(e=>e.includes("结果集")));
+  assert.ok(result.errors.some(e=>e.includes("列位置")));
+  assert.throws(()=>parseHeaderMappings(JSON.stringify([{sheet:"两个占比",sample:"private"}]),["两个占比"]));
+});
+test("unconfirmed and wholly unmapped sheets never create empty tables",()=>{
+  for (const map of [{...item,confirmed:false},{...item,columns:{}}]) {
+    const [r]=planHeaderLedgers(["两个占比"],headers,new Map([["两个占比",map]]),[],new Set(),definitions,fields);
+    assert.equal(r.ledger,undefined);
+  }
+});
+
+test("legacy title fallback is also reserved",()=>{
+  const draft={key:"old",metric:"metric",options:{},sheets:[{sheetName:"",rows:"items",columns:[],options:{title:"两个占比"}}]};
+  const [result]=planHeaderLedgers(["两个占比"],headers,new Map([["两个占比",item]]),[draft],new Set(),definitions,fields);
+  assert.ok(result.errors.some(e=>e.includes("同名")));
+  assert.equal(result.ledger,undefined);
+});

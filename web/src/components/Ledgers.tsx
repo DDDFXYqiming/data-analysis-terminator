@@ -23,6 +23,7 @@ import { ledgerPreviewFields } from "../ledgerFieldChoices";
 import type { ModuleSchema, ReportPreview } from "../types";
 import { LedgerTransfers } from "./LedgerTransfers";
 import { LedgerSheetBatch } from "./LedgerSheetBatch";
+import LedgerHeaderBatch from "./LedgerHeaderBatch";
 import { LedgerScopeBatch, LedgerScopeReview } from "./LedgerExportReview";
 import LedgerComposeEditor from "./LedgerComposeEditor";
 import { compositionOf, validateComposeDrafts } from "../ledgerCompose";
@@ -299,6 +300,21 @@ export default function Ledgers({
   liveBodyDrafts.current = bodyDraftBlocks;
   const [batch, setBatch] = useState<{ base: Ledger[]; render: unknown; open: boolean }>();
   const [batchLoading, setBatchLoading] = useState(false);
+  const [headerBatch, setHeaderBatch] = useState<{ base: Ledger[]; protectedNames: Set<string> }>();
+  const openHeaderBatch = async () => {
+    if (!data || saving || batchLoading) return;
+    const base = drafts;
+    setBatchLoading(true);
+    try {
+      const profileConfig = await fetchProfile(profile);
+      if (activeProfile.current !== profile || liveDrafts.current !== base || profileConfig.revision !== data.revision) {
+        throw new Error("正式版本或草稿已变化，重新打开台账后再导入");
+      }
+      const links = linkedSheets(profileConfig.parts.render, liveBodyDrafts.current, base);
+      setHeaderBatch({base, protectedNames:new Set([...links.routed, ...links.checked, ...(links.composed ?? [])])});
+    } catch (e) { if (activeProfile.current === profile) message.warning(humanError(e)); }
+    finally { if (activeProfile.current === profile) setBatchLoading(false); }
+  };
   const [compose, setCompose] = useState<{ base: Ledger[]; render: unknown; open: boolean; selected?: { li: number; si: number } }>();
   const [batchUndo, setBatchUndo] = useState<{ previous: Ledger[]; applied: Ledger[]; dirty: boolean }>();
   const [loading, setLoading] = useState(false);
@@ -818,6 +834,8 @@ export default function Ledgers({
           </Button>}
           {manual && <Button size="small" loading={batchLoading} disabled={saving || !drafts.some(l => l.sheets.length)}
             onClick={() => void openBatch()}>批量编排工作表</Button>}
+          {manual && <Button size="small" disabled={saving || batchLoading}
+            onClick={() => void openHeaderBatch()}>从表头批量新建</Button>}
           {manual && <Button size="small" aria-label="合并工作表" loading={batchLoading} disabled={saving || drafts.reduce((n, l) => n + l.sheets.length, 0) < 2}
             onClick={() => void openBatch(true)}>合并工作表</Button>}
           {manual && batchUndo?.applied === drafts && <Button size="small" disabled={saving} onClick={() => {
@@ -845,6 +863,15 @@ export default function Ledgers({
         </div>
       </header>
 
+      {manual && headerBatch && <LedgerHeaderBatch drafts={headerBatch.base} definitions={definitions} fields={loadFields}
+        protectedNames={headerBatch.protectedNames} stale={headerBatch.base !== drafts || saving}
+        close={()=>setHeaderBatch(undefined)} apply={next=>{
+          if (liveDrafts.current !== headerBatch.base || saving) return;
+          setBatchUndo({previous:drafts,applied:next,dirty});
+          setDrafts(next);
+          setDirty(true);
+          setHeaderBatch(undefined);
+        }}/>}
       {manual && batch && <LedgerSheetBatch drafts={batch.base} links={linkedSheets(batch.render, bodyDraftBlocks, drafts)}
         open={batch.open} stale={batch.base !== drafts || saving}
         onClosed={() => setBatch(current => current?.open ? current : undefined)}

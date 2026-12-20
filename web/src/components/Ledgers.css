@@ -402,3 +402,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.ledger-header-workspace { display:grid; grid-template-columns: 220px minmax(0,1fr); gap:16px; max-height:50vh; overflow:auto; padding-block: 10px; }
+.ledger-header-list { display:grid; align-content:start; }
+.ledger-header-list button { text-align:left; white-space:normal; height:auto; }
+.ledger-header-column { display:grid; grid-template-columns: 1fr 1fr 90px 1fr; align-items:center; gap:8px; margin-block:8px; }

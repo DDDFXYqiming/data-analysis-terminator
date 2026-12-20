@@ -1,0 +1,143 @@
+import { useRef, useState } from "react";
+import { Button, Checkbox, Input, InputNumber, Modal, Select } from "antd";
+import type { Ledger } from "../api";
+import type { FieldChoices } from "../ledgerFieldChoices";
+import type { HeaderSource } from "../ledgerHeaderWorkbook";
+import { parseHeaderMappings, planHeaderLedgers, type HeaderMapping, type HeaderSelection } from "../ledgerHeaderPlan";
+
+export default function LedgerHeaderBatch({ drafts, definitions, fields, protectedNames, stale, close, apply }: {
+  drafts: Ledger[];
+  definitions: Record<string, Record<string, unknown>>;
+  fields: (metric:string)=>FieldChoices;
+  protectedNames: Set<string>;
+  stale: boolean;
+  close: () => void;
+  apply: (next:Ledger[])=>void;
+}) {
+  const [book, setBook] = useState<HeaderSource>();
+  const [heads, setHeads] = useState(new Map<string,HeaderSelection>());
+  const [mappings, setMappings] = useState(new Map<string,HeaderMapping>());
+  const [current, select] = useState("");
+  const [paste, setPaste] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const version = useRef(0);
+  const map = mappings.get(current) ?? {sheet:current};
+  const headings = heads.get(current);
+  const options = fields(map.metric ?? "").groups;
+  const keys = options.get(map.rows ?? "") ?? [];
+  const plan = planHeaderLedgers(book?.sheets ?? [], heads, mappings, drafts, protectedNames, definitions, fields);
+  const state = plan.find(row=>row.sheet===current);
+  const selected = plan.filter(row=>row.selected);
+  const ready = selected.length > 0 && selected.every(row=>!!row.ledger);
+  const patch = (change:Partial<HeaderMapping>) => setMappings(prior => new Map(prior).set(current,
+    {...prior.get(current), sheet:current, confirmed:false, ...change}));
+  const patchColumn = (position:string, item:NonNullable<HeaderMapping["columns"]>[string]) =>
+    patch({columns:{...map.columns, [position]:item}});
+  async function openFile(file:File) {
+    const token = ++version.current;
+    setBusy(true); setError(""); setBook(undefined); setMappings(new Map()); setHeads(new Map());
+    try {
+      const {readHeaderWorkbook} = await import("../ledgerHeaderWorkbook");
+      const parsed = await readHeaderWorkbook(file);
+      if (token !== version.current) return;
+      setBook(parsed); select(parsed.sheets[0]); setPaste("");
+    } catch (e) { if (token === version.current) setError(e instanceof Error ? e.message : "无法读取工作簿"); }
+    finally { if (token === version.current) setBusy(false); }
+  }
+  async function read(all:boolean) {
+    if (!book || busy) return;
+    setBusy(true); setError("");
+    const token = version.current;
+    const next = new Map(heads);
+    try {
+      for (const name of all ? book.sheets : [current]) {
+        const row = mappings.get(name)?.headerRow ?? 1;
+        try { next.set(name,{row,cells:await book.header(name,row)}); }
+        catch (e) { next.set(name,{row,cells:[],error:e instanceof Error ? e.message : "不能读取表头"}); }
+        if (token !== version.current) return;
+      }
+      setHeads(next);
+    } finally { if (token === version.current) setBusy(false); }
+  }
+  const importMappings = () => {
+    if (!book) return;
+    try {
+      const parsed = parseHeaderMappings(paste,book.sheets);
+      setMappings(old=>new Map([...old, ...parsed.map(item => [item.sheet,item] as const)])); setError("");
+    } catch (e) { setError(e instanceof Error ? e.message : "映射清单无效"); }
+  };
+  const quit = () => { version.current++; close(); };
+  return <Modal title="从本地表头批量新建工作表" open width={1040} onCancel={quit}
+    footer={<><Button onClick={quit}>取消导入</Button><Button type="primary" disabled={stale || busy || !ready}
+      onClick={()=>apply([...drafts,...selected.map(row=>row.ledger!)])}>将已确认的 {selected.length} 张表加入草稿</Button></>}>
+    <p>文件不上传。仅提取可见页的指定表头行、文字和物理列位置；忽略隐藏内容、公式、合并标题和非文本单元格。</p>
+    <input type="file" aria-label="选择表头工作簿" accept=".xlsx" disabled={busy || stale}
+      onChange={event=>{ const file=event.currentTarget.files?.[0]; event.currentTarget.value=""; if (file) void openFile(file); }} />
+    {error && <p role="alert">{error}</p>}
+    {stale && <p role="alert">台账草稿或保存状态已变化，请关闭后重新打开。</p>}
+    {book && <>
+      <details><summary>导入显式映射清单（可选 JSON，不含数据）</summary>
+        <p>例如：{JSON.stringify([{sheet:"月度表",headerRow:3,metric:"sales",rows:"items",range:"all",
+          columns:{A:{key:"month"},D:{skip:"尚无有效分母"}}}])}</p>
+        <Input.TextArea aria-label="无数据映射清单" value={paste} onChange={e=>setPaste(e.target.value)} autoSize={{minRows:2,maxRows:5}}/>
+        <Button disabled={!paste.trim() || busy || stale} onClick={importMappings}>载入映射草案</Button>
+      </details>
+      <div className="ledger-actions">
+        <Button disabled={busy || stale} onClick={()=>void read(true)}>读取所有已选表头行</Button>
+        <Button disabled={busy || stale} onClick={()=>{
+          const valid=new Set(plan.filter(row=>!row.errors.length).map(row=>row.sheet));
+          setMappings(old=>new Map([...old].map(([name,item])=>[name,{...item,confirmed:valid.has(name)}])));
+        }}>确认所有已完整映射的表</Button>
+      </div>
+      {busy && <p role="status">正在此浏览器读取表头…</p>}
+      <div className="ledger-header-workspace">
+        <div className="ledger-header-list" role="navigation" aria-label="工作簿页签">
+          {plan.map(row=><Button key={row.sheet} type={row.sheet===current?"primary":"text"}
+            aria-pressed={row.sheet===current} onClick={()=>select(row.sheet)}>
+              {row.sheet} · {row.errors.length ? "待核对" : row.selected ? "已确认" : "可确认"}
+          </Button>)}
+        </div>
+        <div>
+          <h3>{current}</h3>
+          <div className="ledger-actions">
+            <InputNumber min={1} max={30} precision={0} aria-label="表头行号" value={map.headerRow ?? 1}
+              onChange={row=>{ if (row) patch({headerRow:row, columns:{}}); }}/>
+            <Button disabled={busy || stale} onClick={()=>void read(false)}>读取此表头行</Button>
+            <Input aria-label="新工作表名称" value={map.target ?? current} onChange={e=>patch({target:e.target.value})}/>
+            <Select aria-label="来源指标" value={map.metric} showSearch optionFilterProp="label"
+              options={Object.entries(definitions).map(([value,def])=>({value,label:String(def.title ?? value)}))}
+              onChange={metric=>patch({metric,rows:undefined,columns:{},filter:undefined})}/>
+            <Select aria-label="原始结果集" value={map.rows} options={[...options.keys()].map(value=>({value,label:value}))}
+              onChange={rows=>patch({rows,columns:{},filter:undefined})}/>
+            <Checkbox checked={map.range==="all"} onChange={e=>patch({range:e.target.checked?"all":500})}>全部返回行</Checkbox>
+          </div>
+          {map.filter !== undefined && <p>保留映射清单中的显式筛选；可在新增工作表后复核。</p>}
+          {headings?.cells.map(cell=>{
+            const mapping = map.columns?.[cell.position] ?? {};
+            return <div key={cell.position} className="ledger-header-column">
+              <strong>{cell.position} · {cell.label}</strong>
+              <Select aria-label={`映射列 ${cell.position}`} allowClear showSearch value={mapping.key}
+                options={keys.map(value=>({value,label:value}))}
+                onChange={key=>patchColumn(cell.position,{...mapping,key,skip:undefined})}/>
+              <Input aria-label={`单位 ${cell.position}`} value={mapping.unit ?? ""} placeholder="单位（可选）"
+                onChange={e=>patchColumn(cell.position,{...mapping,unit:e.target.value})}/>
+              <Input aria-label={`跳过原因 ${cell.position}`} value={mapping.skip ?? ""} placeholder="不导出的原因"
+                onChange={e=>patchColumn(cell.position,{...mapping,key:undefined,skip:e.target.value})}/>
+            </div>;
+          })}
+          {!!state?.errors.length && <ul aria-label="当前表待核对">{state.errors.map((reason,i)=><li key={i}>{reason}</li>)}</ul>}
+          {!!state?.gaps.length && <ul aria-label="明确不导出的列">{state.gaps.map(reason=><li key={reason}>{reason}</li>)}</ul>}
+          <Checkbox checked={map.confirmed === true} disabled={busy || stale || !!state?.errors.length && !map.confirmed}
+            onChange={e=>patch({confirmed:e.target.checked})}>确认新增这张表</Checkbox>
+        </div>
+      </div>
+      <details open><summary>预览新增差异（旧工作表不变）</summary>
+        <p>确认项按工作簿页签原顺序追加；未确认 {plan.length-selected.length} 张不保存，不填零、不按名称猜字段。</p>
+        <ol>{selected.map(row=><li key={row.sheet}>{row.target}：{row.errors.length ? row.errors[0]
+          : `${row.ledger?.metric} / ${row.ledger?.sheets[0].rows} · ${row.ledger?.sheets[0].columns.length} 列`}
+        </li>)}</ol>
+      </details>
+    </>}
+  </Modal>;
+}
