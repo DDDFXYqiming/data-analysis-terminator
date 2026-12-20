@@ -120,6 +120,65 @@ def test_native_quality_requires_exact_rowset_proof_in_preview_and_projection():
     assert composition_coverage(legacy, "items") == "complete"
 
 
+def test_projection_and_narrowing_keep_only_selected_units_in_real_key_join():
+    import pytest
+
+    from terminator.analysis.metrics.result_contract import describe
+    from terminator.analysis.metrics.standalone.result_key_join import align, check_binding as check_join, mark_native_exact, parse
+    from terminator.analysis.metrics.standalone.result_projection import check_binding, declared_columns, project_declared
+    from terminator.config.schema import MetricDefinition
+
+    source, projection = _quality_contract()
+    source_fields = describe(source["module"], source)["rowSets"]["quality_detail_rows"]
+    projection["projection_columns"].append({"key": "overdue_pct", **source_fields["overdue_pct"]})
+    ids = {"q": source, "many": projection}
+    check_binding(projection, ids)
+    native = mark_native_exact(MetricDefinition("q", source["module"], params={"duration_quality_axes": ["@month", "region"]}), {
+        "quality_detail_rows": [
+            {"axis1": "2026-01", "axis2": "北", "count": 2, "valid_duration": 0, "overdue_pct": None, "internal": "hidden"},
+            {"axis1": "2026-02", "axis2": "南", "count": 1, "valid_duration": 1, "overdue_pct": 0, "internal": "hidden"},
+        ],
+        "units": {"count": "must not override the declared unit", "internal": "should not be relayed"},
+    }, 3)
+    assert native["rowset_coverage"] == {"quality_detail_rows": "complete"}
+    assert native["_join_units"]["quality_detail_rows"]["count"] == "条"
+    first = project_declared(native, "quality_detail_rows", declared_columns(projection), "q", {})
+    narrower = {"id": "second", "module": "result_projection", "inputs": {"source": "many"}, "row_set": "rows",
+                "projection_columns": [entry for entry in projection["projection_columns"] if entry["key"] != "count"]}
+    check_binding(narrower, ids)
+    second = project_declared(first, "rows", declared_columns(narrower), "many", {})
+    orders = {"id": "orders", "module": "aggregate",
+              "dimensions": [{"key": "month", "field": "day", "grain": "month"}, {"key": "region", "field": "region"}],
+              "measures": [{"key": "received", "field": "quantity", "op": "sum", "unit": "件"}]}
+    ids.update(second=narrower, orders=orders)
+    left = {"complete": True, "units": {"received": "件"}, "items": [
+        {"month": "2026-01", "region": "北", "received": 0},
+        {"month": "2026-02", "region": "南", "received": 5},
+    ]}
+    join = {"id": "join", "module": "result_key_join", "inputs": {"left": "orders", "right": "many"},
+            "join_keys": ["month", "region"], "join_left_rows": "items", "join_left_keys": ["month", "region"],
+            "join_right_rows": "rows", "join_right_keys": ["axis1", "axis2"],
+            "join_left_columns": ["received=received"],
+            "join_right_columns": ["count=observed", "valid_duration=denominator", "overdue_pct=late_pct"]}
+    check_join(join, ids)
+    wide = align(parse(join), {"left": left, "right": first})
+    assert wide["units"] == {"received": "件", "observed": "条", "denominator": "条", "late_pct": "%"}
+    assert first["units"] == {"count": "条", "valid_duration": "条", "overdue_pct": "%"}
+    assert wide["rows"][0] == {"month": "2026-01", "region": "北", "received": 0, "observed": 2,
+                              "denominator": 0, "late_pct": None, "join_state": "matched"}
+    slim_join = {**join, "inputs": {"left": "orders", "right": "second"},
+                 "join_right_columns": ["valid_duration=denominator", "overdue_pct=late_pct"]}
+    check_join(slim_join, ids)
+    slim = align(parse(slim_join), {"left": left, "right": second})
+    assert slim["units"] == {"received": "件", "denominator": "条", "late_pct": "%"}
+    assert second["units"] == {"valid_duration": "条", "overdue_pct": "%"}
+    assert not {"count", "internal"} & second["rows"][0].keys()
+    assert slim["rows"][0]["late_pct"] is None and slim["rows"][1]["late_pct"] == 0
+    assert describe("result_key_join", slim_join, slim)["rowSets"]["rows"]["denominator"]["unit"] == "条"
+    with pytest.raises(ValueError, match="已公开"):
+        check_join({**slim_join, "join_right_columns": ["count=observed"]}, ids)
+
+
 def test_legacy_picker_cannot_relay_a_new_display_only_column(monkeypatch):
     import pytest
     from terminator.analysis.metrics.standalone import result_projection

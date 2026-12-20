@@ -252,5 +252,6 @@ def project_declared(source, row_set, cols, source_id, context):
               "unknown":"上游完整性未知，只保留已观察的行",
               "complete":None}[coverage]
     status = ("ok" if result else "empty") if complete else ("partial" if coverage == "limited" else "unknown")
+    units = {key: spec["unit"] for key, spec in cols.items() if spec["unit"]}
     return {**common, "rows":result, "status":status, "complete": None if coverage == "unknown" else complete,
-            "rowset_coverage":{"rows":coverage}, "reason":reason}
+            "rowset_coverage":{"rows":coverage}, "units":units, "reason":reason}
