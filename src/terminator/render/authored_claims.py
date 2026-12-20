@@ -23,5 +23,6 @@ def manual_claims(source: str, fields: re.Pattern, *, scope: str) -> list[dict]:
             (_RANK, "名次", "手写名次未按当前报告核验；请对照本节实际排名"),
             (_CAUSE, "因果断言", "原因说法不能由统计字段自动证实；请核实证据或标明为推测"),
         ))
-    return [{"kind": "manual_review", "ref": ref, "reason": reason}
+    return [{"kind": "manual_review", "ref": ref, "reason": reason,
+             "category": "fixed_number" if pattern is _LITERAL_NUMBER else "scope"}
             for pattern, ref, reason in rules if pattern.search(authored)]

@@ -3475,27 +3475,9 @@ def create_app() -> FastAPI:
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {name}")
 
-        from terminator.api.metric_check import check_profile as _check
+        from terminator.api.metric_check import run_preflight
 
-        try:
-            return _check(str(target))
-        except ProfileError as exc:
-            raise HTTPException(400, str(exc)) from exc
-        except Exception as exc:
-            logger.warning(f"metric-check 失败：{exc}")
-            return {
-                "ok": False,
-                "checked": {},
-                "findings": [
-                    {
-                        "kind": "check_failed",
-                        "severity": "info",
-                        "target": name,
-                        "message": f"预检没跑成：{exc}",
-                        "fix": "这是预检自身的问题，不影响能不能跑；直接运行看日志",
-                    }
-                ],
-            }
+        return run_preflight(str(target))
 
     @app.get("/api/reports/jobs")
     def list_jobs(profile: str, limit: int = 5) -> dict[str, Any]:
@@ -3990,19 +3972,24 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
         progress("profile")
         log("加载 profile")
 
-        try:
-            from terminator.api.metric_check import check_profile as _precheck
+        from terminator.api.metric_check import run_preflight
 
-            report = _precheck(profile_path)
-            for finding in report.get("findings") or []:
-                mark = "阻断" if finding.get("severity") == "blocking" else "注意"
-                log(f"预检[{mark}] {finding.get('message')}")
-                if finding.get("fix"):
-                    log(f"  改法：{finding['fix']}")
-            if not report.get("findings"):
-                log("配置预检通过：指标定义、上游依赖与数据字段满足运行条件；正文引用见取数或成品核对")
-        except Exception as exc:
-            log(f"预检没跑成（不影响本次运行）：{exc}")
+        report = run_preflight(profile_path)
+        preflight = report["status"]
+        for finding in report["findings"]:
+            mark = "阻断" if finding["severity"] == "blocking" else "注意"
+            log(f"预检[{mark}] {finding['message']}")
+            for location in (finding.get("where") or ())[:4]:
+                log(f"  引用：{location}")
+            if finding.get("fix"):
+                log(f"  改法：{finding['fix']}")
+        if preflight == "blocked":
+            problems = [item["message"] for item in report["findings"] if item["severity"] == "blocking"]
+            raise ValueError("配置预检未通过：" + "；".join(problems[:3]))
+        if preflight == "passed":
+            log("配置预检通过；不等于成品绑定值或业务文字已核对")
+        else:
+            log("配置预检未完成；若生成成品，不把此状态记作通过")
 
         from terminator.agent_core import TerminatorAgent
         from terminator.output_naming import build_output_path
@@ -4099,6 +4086,8 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
                     "rel": rel,
                 }
             )
+        if not use_mock:
+            finding_review = {**(finding_review or {"expected": 0, "missing": []}), "preflight": preflight}
         produced_at = time.time()
         elapsed = time.monotonic() - started
         timing = None

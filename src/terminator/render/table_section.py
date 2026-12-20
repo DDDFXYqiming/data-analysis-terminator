@@ -905,7 +905,7 @@ def _findings(report_data: dict[str, Any], block: dict[str, Any], *, display=Non
                 if issue["kind"] == "manual_review":
                     reference = f"第 {index} 条 · {reference}"
                 note_check(section, title, issue.get("metric") or metric_id, kind=issue["kind"],
-                           reference=reference, reason=issue["reason"])
+                           reference=reference, reason=issue["reason"], category=issue.get("category"))
             if used_explanation:
                 note(section, metric_id, data)
         if reviewed["text"]:
@@ -1189,7 +1189,7 @@ def _render_block_lines(
         if numbering is None or not numbering.collect_only:
             note(section, metric, data)
             if data.get("_finding_status") == "complete" and text and note_check(
-                section, str(block.get("title") or "小节摘要"), metric, kind="manual_review",
+                section, str(block.get("title") or "小节摘要"), metric, kind="manual_review", category="model",
                 reason="模型已生成解读；口径、排名及原因仍需以本节统计为准",
             ):
                 text += "〔模型解读待核对〕"

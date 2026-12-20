@@ -48,5 +48,5 @@ def render_chapter_overview(text: object, report_data: dict, *, chapter=None, di
         return ""
     for issue in resolved["issues"]:
         note_check(chapter, "章节概要", issue.get("metric") or "", kind=issue["kind"],
-                   reference=issue["ref"], reason=issue["reason"])
+                   reference=issue["ref"], reason=issue["reason"], category=issue.get("category"))
     return resolved["text"]

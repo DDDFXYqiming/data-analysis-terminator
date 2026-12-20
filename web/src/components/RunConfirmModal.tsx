@@ -140,7 +140,9 @@ export default function RunConfirmModal({
   }, [detail, outputs]);
 
   const originBlocked=deliveryRoute.kind!=="ordinary";
-  const blocked = checking || detail?.name!==profile || originBlocked || Boolean(issue || blockedReason) || submitting || switchingMonth || switching;
+  const checkStatus = metrics?.status;
+  const metricBlocked = checkStatus === "blocked" && (!changed.length || useSaved);
+  const blocked = checking || !metrics || metricBlocked || detail?.name!==profile || originBlocked || Boolean(issue || blockedReason) || submitting || switchingMonth || switching;
   const findings = metrics?.findings ?? [];
   const warningCount = findings.filter(f => f.severity !== "info").length;
   const story = profile.startsWith("mock_story_") && source?.reportPeriod?.endsWith("内置虚构数据");
@@ -231,7 +233,15 @@ export default function RunConfirmModal({
           按当前配置不生成文件
           {onOpenOutputSettings && <Button type="link" disabled={submitting} onClick={onOpenOutputSettings}>配置输出格式</Button>}
         </div>}
-        <details className="run-check-details">
+        <div aria-label="配置预检状态" role="status">
+          {!metrics ? "配置预检尚未完成，正在检查…" :
+            checkStatus === "passed" ? "配置预检通过（不核对成品值或业务判断）" :
+            checkStatus === "blocked" ? "配置预检未通过：有明确的指标或勾稽绑定错误" :
+            checkStatus === "incomplete" ? "配置预检未完成：部分来源字段未能核对" :
+              "配置预检执行失败：不能确认指标绑定已核对"}
+          {metrics && checkStatus !== "passed" && <Button type="link" onClick={onRetry}>重新检查配置</Button>}
+        </div>
+        <details className="run-check-details" open={metricBlocked || undefined}>
           <summary>查看运行范围和检查详情{warningCount ? ` · ${warningCount} 项需注意` : ""}</summary>
           <dl className="run-confirm-list">
             <dt>方案标识</dt><dd>{profile}</dd>
@@ -248,7 +258,7 @@ export default function RunConfirmModal({
           {findings.map((f, i) => <Alert key={i} type={f.severity === "blocking" ? "error" : f.severity === "warning" ? "warning" : "info"}
             title={f.message} description={[f.where?.join("、"), f.fix].filter(Boolean).join(" · ")} />)}
         </details>
-        {findings.some(f => f.severity === "blocking") && <div className="run-confirm-bad">部分指标可能没有结果，请展开检查详情核对。</div>}
+        {metricBlocked && <div className="run-confirm-bad">请根据引用位置先修正绑定，再确认生成。</div>}
         {prevent && <div role="status" className="run-confirm-bad">{prevent}，暂不能运行。
           {deliveryRoute.kind==="error" && <Button type="link" onClick={onRetry}>重新核对来源</Button>}
         </div>}

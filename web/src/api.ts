@@ -695,6 +695,7 @@ export interface MetricFinding {
 
 export interface MetricCheck {
   ok: boolean;
+  status: "passed" | "incomplete" | "blocked" | "failed";
   checked: {
     metrics?: number;
     referenced?: number;

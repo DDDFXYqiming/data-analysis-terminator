@@ -21,6 +21,10 @@ class FindingGap(TypedDict):
 
 CheckKind = Literal["invalid_reference", "missing_data", "manual_review"]
 _CHECK_KINDS = ("invalid_reference", "missing_data", "manual_review")
+ReviewCategory = Literal["fixed_number", "scope", "model"]
+_REVIEW_CATEGORIES = ("fixed_number", "scope", "model")
+PreflightStatus = Literal["passed", "incomplete", "blocked", "failed"]
+_PREFLIGHT_STATUSES = ("passed", "incomplete", "blocked", "failed")
 
 
 class FindingCheck(TypedDict):
@@ -31,6 +35,7 @@ class FindingCheck(TypedDict):
     reference: str
     kind: CheckKind
     reason: str
+    category: NotRequired[ReviewCategory]
 
 
 class ArtifactCheck(TypedDict):
@@ -65,6 +70,7 @@ class FindingReview(TypedDict):
     checks: NotRequired[list[FindingCheck]]
     artifactChecks: NotRequired[list[ArtifactCheck]]
     ledgerScopes: NotRequired[list[LedgerWrittenScope]]
+    preflight: NotRequired[PreflightStatus]
 
 
 _ACTIVE: ContextVar[dict | None] = ContextVar("formal_report_findings", default=None)
@@ -96,7 +102,8 @@ def note(section, metric: str, result: dict) -> None:
                              metric=key[1], reason=status)
 
 
-def note_check(section, block: str, metric: str, *, kind: CheckKind, reason: str, reference: str = "") -> bool:
+def note_check(section, block: str, metric: str, *, kind: CheckKind, reason: str, reference: str = "",
+               category: ReviewCategory | None = None) -> bool:
     checks = _CHECKS.get()
     if checks is None or not section or kind not in _CHECK_KINDS:
         return False
@@ -104,6 +111,8 @@ def note_check(section, block: str, metric: str, *, kind: CheckKind, reason: str
     key = (location, block[:140], metric[:140], reference[:140], kind)
     checks[key] = dict(sectionId=location, sectionTitle=str(section.title)[:240], block=key[1], metric=key[2],
                        reference=key[3], kind=kind, reason=reason[:240])
+    if kind == "manual_review" and category in _REVIEW_CATEGORIES:
+        checks[key]["category"] = category
     return True
 
 
@@ -144,6 +153,8 @@ def recorded_review(manifest: dict) -> FindingReview | None:
         entries.append(dict(sectionId=key[0][:140], sectionTitle=item["sectionTitle"][:240],
                             metric=key[1][:140], reason=item["reason"]))
     review: FindingReview = {"expected": expected, "missing": entries}
+    if manifest["finding_review"].get("preflight") in _PREFLIGHT_STATUSES:
+        review["preflight"] = manifest["finding_review"]["preflight"]
     checks = manifest["finding_review"].get("checks")
     check_fields = ("sectionId", "sectionTitle", "block", "metric", "reference", "kind", "reason")
     if checks is not None:
@@ -156,7 +167,10 @@ def recorded_review(manifest: dict) -> FindingReview | None:
             if item["kind"] not in _CHECK_KINDS or not item["sectionId"]:
                 return None
             limits = (140, 240, 140, 140, 140, 40, 240)
-            normalized.append({field: item[field][:limit] for field, limit in zip(check_fields, limits, strict=True)})
+            entry = {field: item[field][:limit] for field, limit in zip(check_fields, limits, strict=True)}
+            if item["kind"] == "manual_review" and item.get("category") in _REVIEW_CATEGORIES:
+                entry["category"] = item["category"]
+            normalized.append(entry)
         review["checks"] = normalized
     artifact_checks = manifest["finding_review"].get("artifactChecks")
     if artifact_checks is not None:

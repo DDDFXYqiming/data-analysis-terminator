@@ -41,5 +41,5 @@ def report_prose(source: str, *, block: dict, section, position: str, slot: str,
         location = " · ".join(part for part in (position, title[:95], label) if part)
         for issue in result["issues"]:
             note_check(section, location, issue.get("metric") or str(block.get("metric") or ""),
-                       kind=issue["kind"], reference=issue["ref"], reason=issue["reason"])
+                       kind=issue["kind"], reference=issue["ref"], reason=issue["reason"], category=issue.get("category"))
     return result["text"]

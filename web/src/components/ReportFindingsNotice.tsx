@@ -3,6 +3,22 @@ import type { components } from "../api-types.gen";
 
 type FindingReview = components["schemas"]["FindingReview"];
 type Reason = components["schemas"]["FindingGap"]["reason"];
+type Check = NonNullable<FindingReview["checks"]>[number];
+const reviewGroups = [
+  ["fixed_number", "固定数字"],
+  ["scope", "口径、期间或业务判断"],
+  ["model", "模型研判"],
+  ["other", "其他人工待核"],
+  ["binding", "缺少数据或绑定问题"],
+] as const;
+const reviewGroup = (item: Check) => item.kind === "manual_review" ? item.category ?? "other" : "binding";
+
+const preflightLabels = {
+  passed: "配置预检通过",
+  blocked: "配置预检未通过",
+  incomplete: "配置预检未完成",
+  failed: "配置预检执行失败",
+} as const;
 
 const formats = { binding: "绑定", markdown: "Markdown", html: "HTML", docx: "Word", xlsx: "XLSX" };
 const artifactLabels = { verified: "回读相符", mismatch: "发现差异", manual: "未自动核对" };
@@ -33,8 +49,12 @@ export default function ReportFindingsNotice({ review, onModelSettings, onRerun 
   const checks = review?.checks ?? [];
   const artifacts = review?.artifactChecks ?? [];
   const ledgerScopes = review?.ledgerScopes ?? [];
-  if (!review || (!review.missing.length && !checks.length && !artifacts.length && !ledgerScopes.length)) return null;
-  const { expected, missing } = review;
+  const expected = review?.expected ?? 0;
+  const missing = review?.missing ?? [];
+  const preflight = review?.preflight;
+  const verified = artifacts.filter(item => item.status === "verified").length;
+  const manual = checks.filter(item => item.kind === "manual_review").length;
+  const needsRerun = Boolean(missing.length || artifacts.some(item => item.status === "mismatch"));
   const labels = { invalid_reference: "引用错误", missing_data: "缺少数据", manual_review: "待人工核实" };
   const alertTitle = missing.length
     ? `本次报告有 ${missing.length} / ${expected} 处模型核心发现未生成`
@@ -63,12 +83,19 @@ export default function ReportFindingsNotice({ review, onModelSettings, onRerun 
     />;
   };
   return <>
+    <Alert showIcon type={preflight === "passed" ? "info" : "warning"}
+      title={preflight ? preflightLabels[preflight] : "没有可核对的配置预检记录"}
+      description={preflight === "passed" ? "配置预检与成品回读是不同检查，也不判断业务文字。" :
+        "不能把本次或旧记录当作配置已核验通过；已有成品及单项回读仍可分开查看。"} />
+    {!!(verified || manual) && <p aria-label="成品回读与人工核对计数">
+      已配置的成品回读相符 {verified} 项；业务文字待人工核对 {manual} 项。回读相符只表示成品与绑定来源一致。
+    </p>}
     {!!(missing.length || checks.length) && <Alert
       type="warning"
       showIcon
       title={alertTitle}
       description={<>
-        <div>已生成的文件及统计仍可查看。补齐后重新生成，历史成品不受影响。</div>
+        <div>已生成的文件及统计仍可查看。先按位置核对；只做人工复核不需要重新生成。</div>
         {!!missing.length && <details>
           <summary>查看缺失小节和原因</summary>
           <ul>{missing.map(item => (
@@ -79,18 +106,25 @@ export default function ReportFindingsNotice({ review, onModelSettings, onRerun 
         </details>}
         {!!checks.length && <details>
           <summary>查看成品核对清单（{checks.length} 项）</summary>
-          <ul>{checks.map(item => (
-            <li key={JSON.stringify([item.sectionId, item.block, item.metric, item.reference, item.kind])}>
-              <strong>{labels[item.kind]} · {item.sectionTitle || item.sectionId}</strong>
-              {item.block ? ` / ${item.block}` : ""}
-              {item.metric ? ` / ${item.metric}` : ""}
-              {item.reference ? ` / ${item.reference}` : ""}：{item.reason}
-            </li>
-          ))}</ul>
+          {reviewGroups.map(([group, label]) => {
+            const items = checks.filter(item => reviewGroup(item) === group);
+            if (!items.length) return null;
+            return <section key={group} aria-label={label}>
+              <h4>{label}（{items.length} 项）</h4>
+              <ul>{items.map(item => (
+                <li key={JSON.stringify([item.sectionId, item.block, item.metric, item.reference, item.kind])}>
+                  <strong>{labels[item.kind]} · {item.sectionTitle || item.sectionId}</strong>
+                  {item.block ? ` / ${item.block}` : ""}
+                  {item.metric ? ` / ${item.metric}` : ""}
+                  {item.reference ? ` / ${item.reference}` : ""}：{item.reason}
+                </li>
+              ))}</ul>
+            </section>;
+          })}
         </details>}
-        {(onRerun || (onModelSettings && modelIssue)) && <Space wrap>
+        {((onRerun && needsRerun) || (onModelSettings && modelIssue)) && <Space wrap>
           {onModelSettings && modelIssue && <Button size="small" onClick={onModelSettings}>检查模型连接</Button>}
-          {onRerun && <Button size="small" onClick={onRerun}>重新核对并生成</Button>}
+          {onRerun && needsRerun && <Button size="small" onClick={onRerun}>重新核对并生成</Button>}
         </Space>}
       </>}
     />}
