@@ -504,7 +504,7 @@ def _append_metric(
         raise ValueError("只有通用聚合模块接受 analysis 定义")
     summary_rebind = (req.module == "chapter_summary" and req.expected_metric is not None
                       and "inputs" in req.model_fields_set)
-    if req.inputs and not summary_rebind and req.module not in {"result_projection", "rank_movement", "metric_formula", "result_key_join", "auxiliary_evidence", "within_group_rank", "row_formula"}:
+    if req.inputs and not summary_rebind and req.module not in {"result_projection", "rank_movement", "metric_formula", "result_key_join", "auxiliary_evidence", "within_group_rank", "row_formula", "category_concentration"}:
         raise ValueError("此表单不支持绑定上游")
     unknown = req.params.keys() - allowed
     if unknown:
@@ -632,7 +632,8 @@ def _append_metric(
             raise ValueError("field 必填：请从字段池选择聚合字段")
         if (req.module in {"result_projection", "rank_movement", "metric_formula", "result_key_join"}
                 or req.module == "within_group_rank" and (inputs or any(k.startswith("rank_result_") for k in definition))
-                or req.module == "row_formula" and (inputs or any(k.startswith("formula_result_") for k in definition))):
+                or req.module == "row_formula" and (inputs or any(k.startswith("formula_result_") for k in definition))
+                or req.module == "category_concentration" and (inputs or any(k.startswith("concentration_") for k in definition))):
             from terminator.analysis.metrics.result_contract import validate_links
 
             definition["inputs"] = inputs
@@ -2212,11 +2213,18 @@ def create_app() -> FastAPI:
 
             from terminator.render.cross_ledger_route import validate_cross_ledger_layout
             from terminator.render.ledger_reconciliation import definitions_of, plan_rules
+            from terminator.render.ledger_directory import business_sheet, worksheet_intro
 
             names = configured_route_names(render)
             validate_compositions(render["ledgers"], names)
             validate_cross_ledger_layout(cfg.get("report") or {}, render)
             plan_rules(render, definitions_of(cfg), names)
+            for ledger in render["ledgers"].values():
+                for sheet in ledger.get("sheets") or ():
+                    option = business_sheet(sheet)
+                    worksheet_intro(sheet, names)
+                    if option.hidden and str(sheet.get("sheet_name") or "").strip()[:31].casefold() in names:
+                        raise ValueError("挂在正文追加的工作表不能隐藏在业务目录中")
 
             def still_reviewed():
                 verify_header_reviews(target, revision, raw, header_proofs)
@@ -2533,8 +2541,8 @@ def create_app() -> FastAPI:
             if (module_name == "history_compare" or local(plan.data) or plan.data.get("portable")
                     or plan.data.get("row_filters") or has_analysis(plan.metrics)
                     or any((item.get("module") == "duplicate_groups"
-                                and (similar_review_enabled(item) or intake_enabled(item)))
-                           or (item.get("module") == "elapsed_duration_audit" and needs_observed_quality(item))
+                                and (similar_review_enabled(item) or intake_enabled(item) or item.get("duplicate_joint_review") is True))
+                           or (item.get("module") == "elapsed_duration_audit" and (needs_observed_quality(item) or item.get("duration_joint_review") is True))
                            or (item.get("module") == "topic_facts" and item.get("topic_text_review") is True)
                            for item in plan.metrics)):
                 raise HTTPException(400, f"真实试跑失败：{_describe_failure(exc)}") from exc

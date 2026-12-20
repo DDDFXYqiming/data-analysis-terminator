@@ -365,6 +365,7 @@ _UPSTREAM_INPUTS: dict[str, list[str]] = {
     "archive_rollforward_series": ["source"],
     "result_projection": ["source"],
     "result_key_join": ["left", "right"],
+    "category_concentration": ["source"],
     "rank_movement": ["current", "previous"],
     "topic_assessment": ["facts"],
     "topic_coverage": ["facts"],

@@ -45,6 +45,7 @@ def validate_replacements(render: dict, candidates: dict, *, proposed: dict | No
     from collections import Counter
 
     from terminator.render.xlsx_ledger import configured_route_names
+    from terminator.render.ledger_reconciliation import bound_sheet_ids
 
     def name(value):
         return value.strip()[:31].casefold() if isinstance(value, str) else ""
@@ -69,6 +70,7 @@ def validate_replacements(render: dict, candidates: dict, *, proposed: dict | No
     if not replaced:
         return
     protected = configured_route_names(render) | set(body_links(render.get("content_templates")))
+    referenced_ids = bound_sheet_ids(saved) | bound_sheet_ids(proposed if proposed is not None else candidates)
     names = Counter(name(sheet.get("sheet_name") or sheet.get("title") or key)
                     for key, ledger in saved.items() for sheet in sheets(ledger))
     for ledger in (*saved.values(), *(proposed if proposed is not None else candidates).values()):
@@ -86,6 +88,7 @@ def validate_replacements(render: dict, candidates: dict, *, proposed: dict | No
         display = old.get("sheet_name")
         if (not isinstance(display, str) or not display.strip() or names[name(display)] != 1
                 or name(display) in protected or old.get("reconciliation")
+                or old.get("reconciliation_id") in referenced_ids
                 or any(option in old for option in ("compose", "nested", "group_by", "table_display"))):
             raise HTTPException(409, f"「{display or key}」被正文、合并或勾稽使用，或不是身份明确的普通表；本批不写入")
         if ({k: v for k, v in prev.items() if k != "sheets"} != {k: v for k, v in next_.items() if k != "sheets"}

@@ -79,7 +79,7 @@ import { DuplicateTrialResult } from "./DuplicateTrialResult";
 import { DurationAuditTrial } from "./DurationAuditTrial";
 import { ProjectionFields } from "./ProjectionFields";
 import { ResultKeyJoinFields, joinInputs, joinParams } from "./ResultKeyJoinFields";
-import { ResultRankFields } from "./ResultRankFields";
+import { ConcentrationSource, ResultRankFields } from "./ResultRankFields";
 import { CalculationFields, calculationDefinition } from "./CalculationFields";
 import { HintIcon } from "./HintIcon";
 import { EvidenceBinding, evidenceInputs, evidenceParams, evidenceReady } from "./EvidenceBinding";
@@ -351,7 +351,7 @@ export default function MetricCreator({
   const schema = originalSchema && savedFields && !sourceRestriction(originalSchema, local)
     ? {...originalSchema, params: originalSchema.params.filter(param => savedFields.has(param.key))}
     : usable.find(m => m.name === moduleName);
-  const omittedParams = originalSchema && schema ? omittedFormParams(originalSchema).filter(p => !p.key.startsWith("rank_result_") && !p.key.startsWith("formula_result_")) : [];
+  const omittedParams = originalSchema && schema ? omittedFormParams(originalSchema).filter(p => !p.key.startsWith("rank_result_") && !p.key.startsWith("concentration_") && !p.key.startsWith("formula_result_")) : [];
   const requiredParams = schema?.params.filter((param) => fieldGroup(param, moduleName) === "required") ?? [];
   const commonParams = schema?.params.filter((param) => windowEdit || fieldGroup(param, moduleName) === "common") ?? [];
   const advancedParams = windowEdit ? [] : schema?.params.filter((param) => fieldGroup(param, moduleName) === "advanced") ?? [];
@@ -364,9 +364,15 @@ export default function MetricCreator({
   const keyJoin = moduleName === "result_key_join";
   const movement = moduleName === "rank_movement";
   const rankMode = moduleName === "within_group_rank";
+  const concentration = moduleName === "category_concentration";
+  const exactConcentration = concentration && (local || draft.concentrationUseResult===true || !!draft.concentration_category_key);
+  const concentrationKeys=["concentration_category_key","concentration_region_key","concentration_count_key"];
+  const concentrationLegacy=["level1_field","province_field","lq_threshold","hhi_labels","level1_size","province_size","hhi_levels","detail_limit","scope"];
+  const hideConcentration = (key:string) => exactConcentration&&concentrationLegacy.includes(key);
+  const concentrationReady = exactConcentration && typeof draft.source_id==="string" && concentrationKeys.every(key=>typeof draft[key]==="string");
   const rankResult = rankMode && (!!draft.rank_result_rows || draft.rankUseResult === true);
   const rawRankKeys = ["rank_object_field","rank_group_field","rank_measure","rank_value_field","rank_time_field","rank_start","rank_end"];
-  const resultRankKeys = ["rank_result_rows","rank_result_object","rank_result_groups","rank_result_value","rank_result_period_key","rank_result_month"];
+  const resultRankKeys = ["rank_result_rows","rank_result_object","rank_result_groups","rank_result_value","rank_result_period_key","rank_result_month","rank_result_adjacent","rank_result_growth_threshold"];
   const boundRank = rankResult && typeof draft.source_id === "string" && typeof draft.rank_result_object === "string" &&
     typeof draft.rank_result_value === "string" && typeof draft.rank_result_rows === "string";
   const ranks = movement ? Object.entries(definitions).filter(([key, item]) => key !== id && item.module === "within_group_rank" && (!item.rank_result_rows || !!item.rank_result_month)) : [];
@@ -380,7 +386,7 @@ export default function MetricCreator({
   const summarySourcesReady = !summaryRebound || Object.keys(summarySources).length > 0 &&
     Object.entries(summarySources).every(([alias, metric]) => initialSummarySources[alias] === metric || !!summaryPicks[alias]?.length);
   const inputs: Record<string, string> | undefined = versionedEvidence ? evidenceInputs(draft) : keyJoin ? joinInputs(draft) : summaryRebound ? summarySources : calc ? calc.inputs : projection && typeof draft.source_id === "string" && draft.source_id ? {source:draft.source_id}
-    : boundRank ? {source: String(draft.source_id)}
+    : boundRank || concentrationReady ? {source: String(draft.source_id)}
     : movement && typeof draft.current_id === "string" && typeof draft.previous_id === "string" && draft.current_id !== draft.previous_id
       && chosenRanks.includes(draft.current_id) && chosenRanks.includes(draft.previous_id)
       ? {current:draft.current_id,previous:draft.previous_id} : undefined;
@@ -391,7 +397,10 @@ export default function MetricCreator({
     : calc ? calculationDefinition(moduleName,data).params
     : portable ? genericEdit ? savedAggregate(data) : aggregateParams(poolFields, data) : schema ? {
       ...Object.fromEntries(Object.entries(cleanParams(schema, data)).filter(([key]) =>
-        !(rankMode && (!!data.rank_result_rows || data.rankUseResult === true) && rawRankKeys.includes(key)))),
+        !(rankMode && (!!data.rank_result_rows || data.rankUseResult === true) && rawRankKeys.includes(key))
+        && !(concentration && (local || data.concentrationUseResult===true || !!data.concentration_category_key) && concentrationLegacy.includes(key)))),
+      ...(concentration && data.concentration_category_key ? Object.fromEntries(concentrationKeys
+        .filter(key=>data[key]!==undefined).map(key=>[key,data[key]])) : {}),
       ...(rankMode && data.rank_result_rows ? Object.fromEntries(resultRankKeys
         .filter(key => data[key] !== undefined).map(key => [key, data[key]])) : {}),
       ...(versionedEvidence || history ? evidenceParams(data, history) : {}),
@@ -407,7 +416,7 @@ export default function MetricCreator({
       JSON.stringify(inputs ?? existing?.inputs) !== JSON.stringify(existing?.inputs)));
   const missing = schema?.params.filter((param) => requiredParam(param) && !(param.key in params)
     && !(projection && Array.isArray(params.projection_columns) && ["key_column","value_column"].includes(param.key))
-    && !(rankResult && rawRankKeys.includes(param.key))) ?? [];
+    && !(rankResult && rawRankKeys.includes(param.key)) && !hideConcentration(param.key)) ?? [];
   const paramErrors = schema?.params.filter((param) => paramProblem(param, draft[param.key])) ?? [];
   const advancedError = windowEdit ? undefined : paramErrors.find(param => fieldGroup(param, moduleName) === "advanced")?.key;
   useEffect(() => {
@@ -446,7 +455,7 @@ export default function MetricCreator({
     ? "主题核对仅用于主表；请同时选择评分列、主题列和低评分阈值" : "";
   const windowIssue = windowEdit && ((params.window_anomaly_pct === undefined) !== (params.window_anomaly_delta === undefined))
     ? "异常判据需同时设置环比和变化量下限，或同时清空" : "";
-  const canTrial = !!schema && (!versionedEvidence || evidenceReady(draft)) && !durationIssue && !historyIssue && !nestedIssue && !scoreIssue && !windowIssue && summarySourcesReady && revisionReady && !busy && !styleBusy && !missing.length && !paramErrors.length && (!(projection || movement || keyJoin || rankResult) || !!inputs) && (!calc || !!calc.ok);
+  const canTrial = !!schema && (!versionedEvidence || evidenceReady(draft)) && !durationIssue && !historyIssue && !nestedIssue && !scoreIssue && !windowIssue && summarySourcesReady && revisionReady && !busy && !styleBusy && !missing.length && !paramErrors.length && (!(projection || movement || keyJoin || rankResult || exactConcentration) || !!inputs) && (!calc || !!calc.ok);
   const summaryReady = !summaryEdit || typeof draft.prompt === "string" && !!draft.prompt.trim();
   const canSave = canTrial && summaryReady && !!id && (genericEdit || !idError) && (!editId || !!editingSnapshot) && calculationChanged && (!keyJoin || !!trial && !trial.mock && (trial.data as Draft|undefined)?.complete===true);
 
@@ -821,11 +830,18 @@ export default function MetricCreator({
               onChange={event => changeParams({...draft, rankUseResult: event.target.value === "result",
                 source_id: undefined, rank_result_rows: undefined, rank_result_object: undefined,
                 rank_result_groups: undefined, rank_result_value: undefined,
-                rank_result_period_key: undefined, rank_result_month: undefined})}>
+                rank_result_period_key: undefined, rank_result_month: undefined, rank_result_adjacent: undefined, rank_result_growth_threshold: undefined})}>
               <option value="raw">当前方案数据</option><option value="result">已保存的公开结果</option>
             </select>
           </label>}
           {rankResult && <ResultRankFields profile={profile} local={local} defs={definitions} modules={modules}
+            owner={id} draft={draft} busy={!!busy} onChange={changeParams} />}
+          {concentration && !local && !editId && <label>集中度来源<select aria-label="集中度来源"
+            value={exactConcentration?"exact":"legacy"} disabled={!!busy}
+            onChange={e=>changeParams({...draft,concentrationUseResult:e.target.value==="exact",source_id:undefined,
+                                     concentration_category_key:undefined,concentration_region_key:undefined,concentration_count_key:undefined})}>
+            <option value="legacy">旧 ES 取数</option><option value="exact">已保存的完整类别地区计数</option></select></label>}
+          {exactConcentration && <ConcentrationSource profile={profile} local={local} defs={definitions} modules={modules}
             owner={id} draft={draft} busy={!!busy} onChange={changeParams} />}
           {movement && <fieldset className="measure-options">
             <legend>绑定两期已保存的组内排名</legend>
@@ -877,7 +893,7 @@ export default function MetricCreator({
                 : <AggregateFields fields={poolFields} draft={draft} change={changeParams} disabled={!!busy} />
           ) : schema?.params.length ? (() => {
             const renderOne = (param: Param) => {
-              if (rankResult && rawRankKeys.includes(param.key)) return null;
+              if (rankResult && rawRankKeys.includes(param.key) || hideConcentration(param.key)) return null;
               if (moduleName === "duplicate_groups" && param.key === "duplicate_month_field" && draft.duplicate_window !== "per_month") return null;
               if (historyExact && ["content_field", "object_field"].includes(param.key)) return null;
               const problem = paramProblem(param, draft[param.key]);

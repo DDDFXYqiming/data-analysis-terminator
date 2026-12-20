@@ -9,6 +9,7 @@ from terminator.analysis.metrics.standalone import duplicate_intake as intake
 from terminator.analysis.metrics.standalone._record_scan import RecordCollector, label_map, scan_query
 from terminator.analysis.metrics.standalone.top_topics import _meanings
 from terminator.analysis.metrics.standalone.duplicate_exact import ATTRIBUTION, ExactPolicy, ExactRows, calendar_month, scalar, timestamp
+from terminator.analysis.metrics.standalone import same_record_signals as joint_signals
 from terminator.analysis.metrics.standalone.similar_review import MODE, PARAMS as SIMILAR_PARAMS, SUMMARY, Review, Rules
 from terminator.config.schema import MetricDefinition
 from terminator.llm_client import get_llm_client
@@ -80,6 +81,46 @@ def _cluster_candidates(items, threshold: float):
 logger = get_logger()
 
 
+def exact_joint_rows(groups, minimum, signals, public_regions, public_themes, observed, eligible):
+    province, theme = defaultdict(Counter), defaultdict(Counter)
+    for group in groups:
+        region = next(iter(group.provinces)) or None
+        counts = province[region]
+        periods = group.month_counts
+        if len(periods.keys() - {""}) >= 2:
+            counts["cross_month_rows"] += group.count
+        elif periods[""]:
+            counts["cross_month_unknown"] += 1
+        orders = group.orders - {""}
+        if len(orders) >= 2:
+            counts["multiple_order_groups"] += 1
+        elif "" in group.orders:
+            counts["order_unknown"] += 1
+        counts["month_unknown"] += periods[""]
+        counts["monthly_leave_one"] += sum(n-1 for period,n in periods.items() if period and n>=minimum)
+        for (label, _), n in group.attribution.items():
+            target = theme[region, label or None]
+            target["involved"] += n
+            target["fragment_hits"] += n if group.signals[0] else 0
+            target["short_hits"] += n if group.signals[1] else 0
+        if len(theme) > joint_signals.MAX_SCOPE_GROUPS:
+            raise ValueError("同记录交叉分组超出上限，未生成部分汇总")
+    regions=joint_signals.display_labels((region or None for region in observed),public_regions)
+    themes=joint_signals.display_labels((label for _,label in theme),public_themes)
+    return (
+        [{"province":regions.get(region or None), "observed":observed[region], "eligible":eligible[region],
+         "cross_month_rows":None if not eligible[region] or c["cross_month_unknown"] else c["cross_month_rows"],
+         "multiple_order_groups":None if not eligible[region] or c["order_unknown"] else c["multiple_order_groups"],
+         "monthly_leave_one":None if not eligible[region] or c["month_unknown"] else c["monthly_leave_one"],
+         **{key:c[key] for key in ("cross_month_unknown","order_unknown","month_unknown")}}
+         for region in sorted(observed) for c in (province[region or None],)],
+        [{"province":regions.get(region),"theme":themes.get(label),"involved":c["involved"],
+          "fragment_hits":c["fragment_hits"] if signals[0] is not None else None,
+          "short_hits":c["short_hits"] if signals[1] is not None else None}
+         for (region,label),c in sorted(theme.items(),key=lambda item:tuple(k or "" for k in item[0]))],
+    )
+
+
 class Module:
     module = "duplicate_groups"
     PARAM_SCHEMA = {
@@ -90,6 +131,7 @@ class Module:
         "time_field": {"type": "string", "desc": "创建时间字段（不同创建时刻及归月）", "fieldType": "datetime"},
         "record_field": {"type": "string", "desc": "工单编号字段", "fieldType": "not_datetime"},
         "object_field": {"type": "string", "desc": "业务对象字段", "fieldType": "not_datetime"},
+        **joint_signals.DUPLICATE_PARAMS,
         ATTRIBUTION: {"type": "boolean", "desc": "精确原文分组采用稳定主题众数，并按逐记录发布主题计数"},
         "duplicate_key": {"type": "enum", "options": ["legacy_grid_normalized", "province_grid_raw"], "desc": "精确分组口径"},
         "duplicate_window": {"type": "enum", "options": ["combined", "per_month"], "desc": "重复分组的统计窗口"},
@@ -200,6 +242,12 @@ class Module:
         fallback_labels = set(params.get("fallback_labels") or [])
         fallback_objects = set(params.get("fallback_objects") or [])
         policy = ExactPolicy.parse(params)
+        joint_enabled=joint_signals.enabled(params,joint_signals.DUPLICATE_MODE,joint_signals.DUPLICATE_PARAMS)
+        if joint_enabled and (not policy.attribution or policy.window != "combined"):
+            raise ValueError("同组交叉仅用于本方案全期精确正文组，并须开启逐记录归因")
+        joint=joint_signals.check_terms(params,"duplicate_joint_") if joint_enabled else None
+        joint_regions=joint_signals.allowed_labels(params,"duplicate_joint_public_regions") if joint_enabled else ()
+        joint_themes=joint_signals.allowed_labels(params,"duplicate_joint_public_themes") if joint_enabled else ()
         min_chars = policy.min_chars
         rules = Rules.parse(params, policy, context.get("data_profile") or {})
         review = Review(rules, context.get("snapshot"), min_chars) if rules else None
@@ -306,7 +354,7 @@ class Module:
 
         def finish():
             state = {
-                "details": exact.finish(policy.minimum, policy.attribution),
+                "details": exact.finish(policy.minimum, policy.attribution, joint),
                 "policy": policy,
                 "exclusions": exclusions,
                 "semantic": semantic,
@@ -318,6 +366,11 @@ class Module:
                 "province_totals": province_totals,
                 "province_eligible": province_eligible,
             }
+            if joint is not None:
+                province_rows, theme_rows = exact_joint_rows(
+                    state["details"], policy.minimum, joint, joint_regions, joint_themes, province_totals, province_eligible)
+                return {"id":definition.id, "exact_joint_province_rows":province_rows, "exact_joint_theme_rows":theme_rows,
+                        "rowset_coverage":{"exact_joint_province_rows":"complete","exact_joint_theme_rows":"complete"}}
             result = self._build(definition, state, context)
             return self.complete_preview(definition, result, context)
 

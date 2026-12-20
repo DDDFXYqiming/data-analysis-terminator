@@ -10,6 +10,47 @@ from typing import Any
 from terminator.config.profile import report_spec_from_profile
 
 
+@dataclass(frozen=True)
+class BusinessSheet:
+    group: str = ""
+    order: int | None = None
+    note: str = ""
+    hidden: bool = False
+
+
+def business_sheet(block):
+    raw = block.get("business_directory")
+    if raw is None:
+        return BusinessSheet()
+    if not isinstance(raw, dict) or raw.keys() - {"group", "order", "note", "hidden"}:
+        raise ValueError("业务目录配置无效")
+    group, note = raw.get("group", ""), raw.get("note", "")
+    order, hidden = raw.get("order"), raw.get("hidden", False)
+    if (not isinstance(group, str) or len(group) > 100 or not isinstance(note, str) or len(note) > 240
+            or order is not None and (type(order) is not int or not 1 <= order <= 1000)
+            or type(hidden) is not bool):
+        raise ValueError("业务目录顺序应为 1–1000；章节和说明请使用普通文本")
+    return BusinessSheet(group.strip(), order, note.strip(), hidden)
+
+
+def worksheet_intro(block, routed=()):
+    value = block.get("worksheet_intro")
+    if value is None:
+        return ()
+    if (not isinstance(value, dict) or set(value) - {"title", "notes"}
+            or not isinstance(value.get("title", ""), str) or len(value.get("title", "")) > 120
+            or not isinstance(value.get("notes", []), list) or len(value.get("notes", [])) > 2
+            or any(not isinstance(line, str) or len(line) > 240 for line in value.get("notes", []))):
+        raise ValueError("工作表标题限 120 字，表头前最多两行各 240 字说明")
+    lines = tuple(v.strip() for v in (value.get("title", ""), *value.get("notes", [])) if v.strip())
+    if any(not line.isprintable() for line in lines):
+        raise ValueError("工作表标题或说明请使用单行普通文字")
+    if lines and (block.get("nested") or block.get("table_display") or "compose" in block
+                  or "group_by" in block or str(block.get("sheet_name", ""))[:31].casefold() in routed):
+        raise ValueError("表头前标题说明只支持未用于正文追加的普通独立工作表")
+    return lines
+
+
 @dataclass
 class SheetAudit:
     requested: str
@@ -33,6 +74,7 @@ class SheetAudit:
     column_notes: list[str] = field(default_factory=list)
     preview: bool = False
     column_error: str = ""
+    business: BusinessSheet = field(default_factory=BusinessSheet)
 
     def note(self, text: str) -> None:
         if text not in self.notes:
@@ -232,6 +274,8 @@ def write_directory(workbook, visible_entries: list[SheetAudit], context: Direct
         written = audit.written if audit.total_written is None else audit.total_written
         if audit.available is not None and written < audit.available:
             notes.append("未写入全部可用行")
+        if audit.business.hidden:
+            notes.append("已隐藏中间工作表；不影响同工作簿的公式引用")
         row = [
             audit.worksheet or "未写入", audit.requested, audit.metric, audit.source or "未记录",
             context.period or "未确定", scope, audit.written, audit.available,
@@ -243,7 +287,7 @@ def write_directory(workbook, visible_entries: list[SheetAudit], context: Direct
             if isinstance(value, str):
                 cell.data_type = "s"
             cell.alignment = Alignment(vertical="top", wrap_text=True)
-        if audit.worksheet:
+        if audit.worksheet and not audit.business.hidden:
             link = directory.cell(directory.max_row, 1)
             link.hyperlink = Hyperlink(ref=link.coordinate,
                                        location=f"{quote_sheetname(audit.worksheet)}!A{audit.header_row}",
@@ -253,4 +297,53 @@ def write_directory(workbook, visible_entries: list[SheetAudit], context: Direct
         directory.column_dimensions[get_column_letter(i)].width = width
     directory.freeze_panes = "B2"
     directory.auto_filter.ref = directory.dimensions
+    workbook.active = 0
+
+
+def write_business_directory(workbook, entries, context):
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.worksheet.hyperlink import Hyperlink
+    from openpyxl.utils.cell import quote_sheetname
+    from terminator.render.ledger_rows import write_excel_row
+
+    physical = {title: index for index, title in enumerate(workbook.sheetnames)}
+    chapters = {section: index for index, section in enumerate(context.sections)}
+
+    def order(audit):
+        _, associated = context.describe(audit)
+        rank = chapters.get(audit.section, len(chapters))
+        if audit.section is None and audit.metric in context.references:
+            rank = min((chapters.get(s, rank) for s in context.references[audit.metric]), default=rank)
+        return (audit.business.order or 1001 + rank, physical.get(audit.worksheet, len(physical)),
+                audit.header_row, associated)
+
+    sheet = workbook.create_sheet("业务目录", 0)
+    write_excel_row(sheet, 1, ["章节与工作表", "数据行", "统计口径与使用提示"])
+    for cell in sheet[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="26445A")
+    for audit in sorted(entries, key=order):
+        if audit.business.hidden:
+            if audit.worksheet:
+                workbook[audit.worksheet].sheet_state = "hidden"
+            continue
+        scope, section = context.describe(audit)
+        page = audit.worksheet or audit.requested
+        heading = f"{audit.business.group or section} · {page}"
+        notes = [audit.business.note, scope, *audit.notes, *audit.column_notes]
+        index = sheet.max_row + 1
+        write_excel_row(sheet, index, [heading, audit.written if audit.worksheet else None,
+                                        "；".join(v for v in notes if v)[:32_000]])
+        if audit.worksheet:
+            cell = sheet.cell(index, 1)
+            cell.hyperlink = Hyperlink(ref=cell.coordinate, location=f"{quote_sheetname(audit.worksheet)}!A{audit.header_row}",
+                                       display=heading)
+            cell.style = "Hyperlink"
+        for cell in sheet[index]:
+            cell.alignment = Alignment(wrap_text=True, vertical="top")
+    sheet.column_dimensions["A"].width = 41
+    sheet.column_dimensions["B"].width = 11
+    sheet.column_dimensions["C"].width = 65
+    sheet.freeze_panes = "A2"
+    sheet.auto_filter.ref = sheet.dimensions
     workbook.active = 0

@@ -1,7 +1,7 @@
 """Ranking partitions over exact portable aggregates and aligning saved boards by object key."""
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date, timedelta
 import json
 from math import isfinite
@@ -40,6 +40,8 @@ RESULT_INPUT = {
     "rank_result_value": docs("string", "公开行集中的排名数值列", formOmit="使用排名来源选择器"),
     "rank_result_period_key": docs("string", "可选：组内的 YYYY-MM 账期键", formOmit="使用排名来源选择器"),
     "rank_result_month": docs("string", "可选：仅取这一明确账期", formOmit="使用排名来源选择器"),
+    "rank_result_adjacent": docs("boolean", "同一完整行集逐月与上一个自然月比较", formOmit="使用排名来源选择器"),
+    "rank_result_growth_threshold": docs("number", "严格超过的环比百分比；省略不列达标月份", formOmit="使用排名来源选择器"),
 }
 RAW_INPUT = {"rank_object_field", "rank_group_field", "rank_measure", "rank_value_field",
              "rank_time_field", "rank_start", "rank_end"}
@@ -58,7 +60,15 @@ def result_binding(params):
     if len(set(grain)) != len(grain) or value in grain:
         raise ValueError("对象键、分组键和数值列不能重复")
     month_key, month = params.get("rank_result_period_key"), params.get("rank_result_month")
-    if month_key is not None or month is not None:
+    adjacent = params.get("rank_result_adjacent", False)
+    threshold = params.get("rank_result_growth_threshold")
+    if type(adjacent) is not bool or threshold is not None and (
+            not adjacent or type(threshold) not in (int, float) or decimal(threshold) is None):
+        raise ValueError("环比阈值仅用于逐月比较，须为有限百分数")
+    if adjacent:
+        if month_key not in groups or month is not None:
+            raise ValueError("逐月比较请选择原分组中的月份键，不另指定单月")
+    elif month_key is not None or month is not None:
         if month_key not in groups or not isinstance(month, str) or len(month) != 7:
             raise ValueError("按账期排名请选择分组中的月份键和 YYYY-MM")
         metric_date(month+"-01", "排名账期")
@@ -92,6 +102,8 @@ def rank_saved_rows(params, source, source_id=None):
     rows, obj, groups, value = result_binding(params)
     def rejected(reason):
         return dict(rows=[], ranking=[], rankSeries=True, labels=LABELS_RANK, status="incomplete", scope=reason)
+    if params.get("rank_result_adjacent") is True:
+        return adjacent_months(params, source, source_id, rows, obj, groups, value)
     if composition_coverage(source, rows) != "complete" or not isinstance(source.get(rows), list):
         return rejected("上游没有可确认完整的公开行集，不按片段排名")
     period_key, period = params.get("rank_result_period_key"), params.get("rank_result_month")
@@ -136,6 +148,94 @@ def rank_saved_rows(params, source, source_id=None):
         out["scope"] = f"选定账期 {period}。 " + out["scope"]
     out["scope"] = f"复用已保存的完整结果；数值列 {value}，不再次取数。 " + out["scope"]
     return out
+
+
+ADJACENT_LIMIT = 100_000
+
+
+def adjacent_months(params, source, source_id, row_set, obj, groups, value):
+    from decimal import localcontext
+    from ..result_contract import composition_coverage
+
+    month_key = params["rank_result_period_key"]
+    grain = [key for key in groups if key != month_key]
+    common = {"source": source_id, "source_rows": row_set, "month_field": month_key,
+              "object_field": obj, "partition_fields": grain, "measure_field": value}
+
+    def unavailable(reason):
+        return {**common, "rows": [], "adjacent_month_rows": [], "growth_month_rows": [], "complete": False,
+                "status": "incomplete", "rowset_coverage": {"adjacent_month_rows": "unavailable",
+                                                            "growth_month_rows": "unavailable"}, "scope": reason}
+
+    incoming = source.get(row_set)
+    if (composition_coverage(source, row_set) != "complete"
+            or not isinstance(incoming, list) or len(incoming) > ADJACENT_LIMIT):
+        return unavailable("未取得完整的已授权月度行集或超过上限，不按展示子集比较")
+    by_month = defaultdict(dict)
+    groups_by_key = {}
+    for record in incoming:
+        if not isinstance(record, dict) or any(dim not in record for dim in (obj, *groups, value)):
+            return unavailable("上游缺少公开键或度量列")
+        period = record[month_key]
+        try:
+            if not isinstance(period, str) or len(period) != 7:
+                raise ValueError()
+            metric_date(period + "-01", "账期")
+        except ValueError:
+            return unavailable("上游账期不是规范 YYYY-MM，不猜测月份")
+        keys = tuple(record[k] for k in (*grain, obj))
+        if any(type(x) not in (str, int, bool, float) or x == "" or type(x) is float and not isfinite(x) for x in keys):
+            return unavailable("缺少有效业务复合键，不能将空键和真实对象合并")
+        score = record[value]
+        amount = decimal(score) if type(score) in (int, float) else None
+        if score is not None and amount is None:
+            return unavailable("上游数值列发生类型变化")
+        key = ordering(keys)
+        if key in by_month[period]:
+            return unavailable("同一账期业务复合键重复，不猜选参与比较的行")
+        by_month[period][key] = amount
+        groups_by_key[key] = {"key": keys[-1], **{f"group{i}": v for i, v in enumerate(keys[:-1], 1)}}
+    result, growth, comparable = [], defaultdict(list), Counter()
+    threshold = decimal(params.get("rank_result_growth_threshold"))
+    with localcontext() as ctx:
+        ctx.prec = 55
+        for period, current in sorted(by_month.items()):
+            y, m = map(int, period.split("-"))
+            last = f"{y if m > 1 else y-1:04}-{m-1 if m>1 else 12:02}" if y > 1 or m > 1 else None
+            prior = by_month.get(last, {})
+            for key in sorted(current.keys() | prior.keys()):
+                if len(result) >= ADJACENT_LIMIT:
+                    return unavailable("完整邻期对数超过上限，不输出部分走势")
+                after, before = current.get(key), prior.get(key)
+                delta, pct = None, None
+                if last not in by_month:
+                    state = "缺上期"
+                elif key not in prior or key not in current:
+                    state = "仅本期" if key in current else "仅上期"
+                elif before is None or after is None:
+                    state = "缺度量"
+                else:
+                    delta = after - before
+                    if before > 0:
+                        pct = delta * 100 / before
+                        state = "可比"
+                    else:
+                        state = "上期为零" if before == 0 else "上期基数为负"
+                if pct is not None:
+                    comparable[key] += 1
+                    if threshold is not None and pct > threshold:
+                        growth[key].append(period)
+                result.append({**groups_by_key[key], "period": period, "previous_period": last,
+                               "previous_value": numeric(before), "current_value": numeric(after),
+                               "delta": numeric(delta), "change_pct": numeric(pct), "state": state})
+    months = [{**group, "growth_months": "、".join(growth[key]) if comparable[key] else None,
+               "growth_count": len(growth[key]) if comparable[key] else None, "comparable_months":comparable[key]}
+              for key, group in sorted(groups_by_key.items())] if threshold is not None else []
+    return {**common, "rows": result, "adjacent_month_rows": result, "growth_month_rows": months,
+            "complete": True, "status": "ok" if result else "empty",
+            "rowset_coverage": {"rows": "complete", "adjacent_month_rows": "complete",
+                                "growth_month_rows": "complete" if threshold is not None else "unavailable"},
+            "scope": "同一完整公开行集，按实际相邻自然月比较；缺期与零基数分开，不用展示榜截取。"}
 
 
 class WithinGroupRank:

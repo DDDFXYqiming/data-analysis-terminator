@@ -43,6 +43,17 @@ const displayName = (ledger:Ledger, sheet:Ledger["sheets"][number]) =>
 
 export function headerReplacementTargets(drafts:Ledger[], protectedNames:Set<string>, savedKeys:Set<string>) {
   const counts = new Map<string,number>();
+  const referenced = new Set<string>();
+  for (const ledger of drafts) for (const sheet of ledger.sheets) {
+    const rules=sheet.options.reconciliation;
+    if (!Array.isArray(rules)) continue;
+    for (const rule of rules) {
+      if (rule?.control?.kind==="cell" && typeof rule.control.table==="string") referenced.add(rule.control.table);
+      const terms=rule?.actual?.terms;
+      if (!Array.isArray(terms)) continue;
+      for (const term of terms) if (typeof term?.table==="string") referenced.add(term.table);
+    }
+  }
   for (const ledger of drafts) for (const sheet of ledger.sheets) {
     const key = nameKey(displayName(ledger,sheet));
     counts.set(key,(counts.get(key) ?? 0) + 1);
@@ -54,6 +65,7 @@ export function headerReplacementTargets(drafts:Ledger[], protectedNames:Set<str
       ledger.sheets.length !== 1 || !text(sheet?.sheetName) || counts.get(nameKey(name)) !== 1 ? "不是身份明确的单工作表台账" :
       protectedNames.has(nameKey(name)) ? "被正文核对、分流或另一张合并表引用" :
       ["compose","nested","group_by","table_display"].some(key=>key in sheet.options) ? "不是普通独立工作表" :
+      typeof sheet.options.reconciliation_id==="string" && referenced.has(sheet.options.reconciliation_id) ? "被另一张表的数字勾稽引用" :
       (Array.isArray(sheet.options.reconciliation) ? sheet.options.reconciliation.length > 0 : !!sheet.options.reconciliation)
        ? "已有数字勾稽规则" : "";
     return {ledger,name,reason};

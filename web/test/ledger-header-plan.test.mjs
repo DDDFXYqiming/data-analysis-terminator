@@ -65,3 +65,14 @@ test("replacement names an existing key, preserves its scope and position, and c
   assert.match(makePlan(make("old",{range:1})).errors.join(),/只改列/);
   assert.equal(parseHeaderMappings(JSON.stringify([make("old")]),["两个占比"])[0].confirmed,false);
 });
+
+test("header replacement guards a referenced table by stored ID, not the displayed label",()=>{
+  const target={key:"source",metric:"metric",options:{},sheets:[{sheetName:"新显示名",rows:"items",
+    columns:[{key:"share",label:"占比",options:{}}],options:{reconciliation_id:"sheet_target"}}]};
+  const anchor={key:"anchor",metric:"metric",options:{},sheets:[{sheetName:"核对",rows:"items",columns:[],
+    options:{reconciliation:[{actual:{kind:"combine",terms:[{table:"sheet_target",kind:"rows"}]}}]}}]};
+  const replace={...item,metric:undefined,rows:undefined,range:undefined,filter:undefined,replaceLedger:"source"};
+  const current=[target,anchor];
+  const result=planHeaderLedgers(["两个占比"],headers,new Map([["两个占比",replace]]),current,new Set(),definitions,fields)[0];
+  assert.match(result.errors.join(),/勾稽引用/);
+});

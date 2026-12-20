@@ -82,18 +82,18 @@ def extension_result(definition, context, inputs, facts, full_schema, calculate,
 
     module = metric_module(definition.module)
     name = definition.module
-    if definition.inputs and name in {"row_formula", "within_group_rank"}:
+    if definition.inputs and name in {"row_formula", "within_group_rank", "category_concentration"}:
         return None  # A complete saved-result input must come from the actual scheme.
     if name == "duplicate_groups":
         from terminator.analysis.metrics.standalone.duplicate_intake import enabled as intake_enabled
         from terminator.analysis.metrics.standalone.similar_review import enabled
 
-        if enabled(definition.params) or intake_enabled(definition.params):
+        if enabled(definition.params) or intake_enabled(definition.params) or definition.params.get("duplicate_joint_review") is True:
             return None  # Synthetic previews do not stand in for candidate evidence.
     if name == "elapsed_duration_audit":
         from terminator.analysis.metrics.standalone.duration_quality_cube import needs_observed_quality
 
-        if needs_observed_quality(definition.params):
+        if needs_observed_quality(definition.params) or definition.params.get("duration_joint_review") is True:
             return None  # Do not present synthetic evidence or missing counts as observed.
     if name == "topic_facts" and definition.params.get("topic_text_review") is True:
         return None  # Synthetic preview is not proof of text review coverage.

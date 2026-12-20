@@ -195,3 +195,20 @@ def test_header_replacement_preserves_source_and_blocks_a_protected_sheet_before
     assert confirm(client, spec, approval.json()).status_code == 200
     result = read_profile(str(profile))["render"]["ledgers"]
     assert list(result) == ["editable", "linked"] and result == {"editable": good, "linked": saved["linked"]}
+
+
+def test_replacement_guard_resolves_the_explicit_cross_check_sheet_id():
+    from copy import deepcopy
+    from fastapi import HTTPException
+    from terminator.api.ledger_header_review import validate_replacements
+
+    source={"sheet_name":"显示名可改","rows":"items","columns":[{"key":"n"}],"reconciliation_id":"sheet_target"}
+    candidate={"metric":"m","sheets":[deepcopy(source)]}
+    candidate["sheets"][0]["columns"]=[{"key":"v"}]
+    rule={"actual":{"kind":"combine","terms":[{"table":"sheet_target","kind":"rows"}]}}
+    render={"ledgers":{"source":{"metric":"m","sheets":[source]},
+                       "anchor":{"metric":"n","sheets":[{"sheet_name":"核对源","reconciliation":[rule]}]}}}
+    with pytest.raises(HTTPException,match="勾稽使用"):
+        validate_replacements(render,{"source":candidate})
+    rule["actual"]["terms"][0]["table"]="another_sheet"
+    validate_replacements(render,{"source":candidate})
