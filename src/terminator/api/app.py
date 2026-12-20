@@ -2495,7 +2495,7 @@ def create_app() -> FastAPI:
                 is_composed = "compose" in sheet_spec
                 metric = "多表合并" if is_composed else metric_id
                 requested = str(sheet_spec.get("sheet_name") or sheet_spec.get("title") or ledger_key)
-                audit = SheetAudit(requested, metric)
+                audit = SheetAudit(requested, metric, preview=True)
                 mock_metrics = set()
                 try:
                     if is_composed:
@@ -2519,6 +2519,15 @@ def create_app() -> FastAPI:
                     "header": header, "rows": rows[:limit], "totalRows": len(rows),
                     "scopeNote": "；".join(filter(None, (audit.limit_note, *audit.notes))),
                     "truncated": len(rows) > limit,
+                    **({"exportScope": {
+                        "source": audit.source, "returned": audit.returned,
+                        "filtered": audit.available if audit.returned is not None else None,
+                        "remaining": audit.remaining, "upstream": audit.upstream,
+                        "implicitLimit": audit.implicit_limit,
+                        "canExpand": audit.can_expand and not mock_metrics and not audit.column_error,
+                    }} if audit.upstream else {}),
+                    **({"columnChecks": audit.column_checks} if audit.column_checks else {}),
+                    **({"columnError": audit.column_error} if audit.column_error else {}),
                     **({"mock": True, "mockReason": "；".join(fallback_note[mid] for mid in sorted(mock_metrics))}
                        if mock_metrics else {}),
                 })

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass, field
+from difflib import get_close_matches
 import re
 from typing import Any
 
@@ -23,6 +24,15 @@ class SheetAudit:
     worksheet: str = ""
     header_row: int = 1
     notes: list[str] = field(default_factory=list)
+    returned: int | None = None
+    remaining: int | None = None
+    upstream: str | None = None
+    implicit_limit: bool = False
+    can_expand: bool = False
+    column_checks: list[dict] = field(default_factory=list)
+    column_notes: list[str] = field(default_factory=list)
+    preview: bool = False
+    column_error: str = ""
 
     def note(self, text: str) -> None:
         if text not in self.notes:
@@ -119,6 +129,86 @@ def mark_columns(rows: list[Any], columns: list[dict], audit: SheetAudit, *, all
                        (f"（另有 {len(missing) - 8} 列）" if len(missing) > 8 else ""))
 
 
+_ABSENT = object()
+
+
+def inspect_columns(rows, columns, audit: SheetAudit, *, allow_lists: bool, enforce: bool,
+                    exported: int, source_rows: list[dict]) -> None:
+    """Check keys against the selected result rows, before the workbook limit."""
+    if not rows or not columns:
+        return
+    from terminator.render.table_rows import path_value
+
+    def lookup(row, key):
+        if allow_lists:
+            return row[key] if key in row else path_value(row, key, _ABSENT)
+        cell = row
+        for part in key.split("."):
+            cell = cell.get(part, _ABSENT) if isinstance(cell, dict) else _ABSENT
+            if cell is _ABSENT:
+                break
+        return cell
+
+    key_fields = None
+    problems = []
+    for index, column in enumerate(columns, 1):
+        if not (key := str(column.get("key") or "")):
+            continue
+        absent, nulls, zeros, absent_written = 0, 0, 0, 0
+        for i, row in enumerate(rows):
+            cell = lookup(row, key)
+            if cell is _ABSENT:
+                absent += 1
+                absent_written += i < exported
+            elif cell is None:
+                nulls += 1
+            elif not isinstance(cell, bool) and isinstance(cell, (int, float)) and cell == 0:
+                zeros += 1
+        in_filtered_out = absent == len(rows) and source_rows is not rows and any(
+            lookup(row, key) is not _ABSENT for row in source_rows
+        )
+        state = ("missing" if absent == len(rows) and not in_filtered_out else "partial" if absent else
+                 "all_null" if nulls == len(rows) else "present")
+        if state == "present" and not zeros:
+            continue
+        label = str(column.get("label") or key)
+        candidates = []
+        if state == "missing":
+            if key_fields is None:
+                key_fields = sorted({k for row in source_rows for k in row if isinstance(k, str)})
+            candidates = get_close_matches(key, key_fields, n=5, cutoff=.35)
+            candidates += [candidate for candidate in key_fields if candidate not in candidates][:5 - len(candidates)]
+        info = {"column": index, "label": label, "key": key, "status": state,
+                "missing": absent, "nulls": nulls, "zeros": zeros, "candidates": candidates}
+        audit.column_checks.append(info)
+        prefix = f"第 {index} 列「{label}」({key})"
+        if state == "missing":
+            message = prefix + "：所选非空行集完全找不到此键"
+            if candidates:
+                message += "；候选字段（请确认统计口径）：" + "、".join(candidates)
+            if enforce:
+                problems.append(message)
+        elif state == "partial":
+            message = f"{prefix}：{absent}/{len(rows)} 行缺键，{nulls} 行为明确空值，{zeros} 行为数值零"
+            if exported and absent_written == exported:
+                message += "；当前写入范围内全缺键"
+        elif state == "all_null":
+            message = f"{prefix}：键存在，{nulls} 行均为明确空值"
+        else:
+            message = f"{prefix}：保留 {zeros} 个数值零"
+        audit.column_notes.append(message)
+    if problems:
+        audit.column_error = (f"工作表「{audit.requested}」 / 指标「{audit.metric}」 / 行集「{audit.source}」："
+                              + "；".join(problems))
+        if not audit.preview:
+            raise ValueError(audit.column_error)
+
+
+UPSTREAM_LABELS = {"limited": "上游只返部分/近似；不是业务全量",
+                   "declared": "源指标声明完整，仍受统计口径限制",
+                   "unknown": "上游覆盖未知；不能宣称业务全量"}
+
+
 def write_directory(workbook, visible_entries: list[SheetAudit], context: DirectoryContext) -> None:
     from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.utils.cell import get_column_letter, quote_sheetname
@@ -128,14 +218,15 @@ def write_directory(workbook, visible_entries: list[SheetAudit], context: Direct
     business_order = {name: i for i, name in enumerate(workbook.sheetnames)}
     directory = workbook.create_sheet("目录", 0)
     headers = ["打开工作表", "配置名称", "指标", "行集", "报告账期", "导出范围",
-               "写入数据行", "结果内可用行", "关联章节", "缺项与备注"]
+               "写入数据行（本页）", "筛选后可用行", "关联章节", "缺项与备注",
+               "上游返回行", "实际写入（逻辑表合计）", "筛选后未写入行", "上游覆盖"]
     directory.append(headers)
     for cell in directory[1]:
         cell.font = Font(bold=True, color="FFFFFF")
         cell.fill = PatternFill("solid", fgColor="26445A")
     for audit in sorted(visible_entries, key=lambda x: (business_order.get(x.worksheet, len(business_order)), x.header_row)):
         scope, sections = context.describe(audit)
-        notes = list(audit.notes)
+        notes = [*audit.notes, *audit.column_notes]
         if audit.worksheet and audit.worksheet != audit.requested:
             notes.append("实际表名与配置名不同")
         written = audit.written if audit.total_written is None else audit.total_written
@@ -144,7 +235,8 @@ def write_directory(workbook, visible_entries: list[SheetAudit], context: Direct
         row = [
             audit.worksheet or "未写入", audit.requested, audit.metric, audit.source or "未记录",
             context.period or "未确定", scope, audit.written, audit.available,
-            sections, "；".join(notes) or "—",
+            sections, "；".join(notes)[:32_000] or "—",
+            audit.returned, written, audit.remaining, UPSTREAM_LABELS.get(audit.upstream),
         ]
         directory.append(row)
         for cell, value in zip(directory[directory.max_row], row, strict=True):
@@ -157,7 +249,7 @@ def write_directory(workbook, visible_entries: list[SheetAudit], context: Direct
                                        location=f"{quote_sheetname(audit.worksheet)}!A{audit.header_row}",
                                        display=audit.worksheet)
             link.style = "Hyperlink"
-    for i, width in enumerate((24, 24, 21, 22, 18, 35, 13, 13, 28, 44), 1):
+    for i, width in enumerate((24, 24, 21, 22, 18, 35, 17, 17, 28, 56, 17, 22, 22, 40), 1):
         directory.column_dimensions[get_column_letter(i)].width = width
     directory.freeze_panes = "B2"
     directory.auto_filter.ref = directory.dimensions

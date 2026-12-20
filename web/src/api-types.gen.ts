@@ -4580,7 +4580,10 @@ export interface components {
             missing: components["schemas"]["FindingGap"][];
             /** Checks */
             checks?: components["schemas"]["FindingCheck"][];
+            /** Artifactchecks */
             artifactChecks?: components["schemas"]["ArtifactCheck"][];
+            /** Ledgerscopes */
+            ledgerScopes?: components["schemas"]["LedgerWrittenScope"][];
         };
         /**
          * HistoryEntryModel
@@ -5859,9 +5862,76 @@ export interface components {
             /** Applied */
             applied: string[];
         };
+        /** LedgerColumnCheck */
+        LedgerColumnCheck: {
+            /** Column */
+            column: number;
+            /** Label */
+            label: string;
+            /** Key */
+            key: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "missing" | "partial" | "all_null" | "present";
+            /** Missing */
+            missing: number;
+            /** Nulls */
+            nulls: number;
+            /** Zeros */
+            zeros: number;
+            /** Candidates */
+            candidates: string[];
+        };
+        /** LedgerExportScope */
+        LedgerExportScope: {
+            /** Source */
+            source: string;
+            /** Returned */
+            returned: number | null;
+            /** Filtered */
+            filtered: number | null;
+            /** Remaining */
+            remaining: number | null;
+            /**
+             * Upstream
+             * @enum {string}
+             */
+            upstream: "limited" | "declared" | "unknown";
+            /** Implicitlimit */
+            implicitLimit: boolean;
+            /** Canexpand */
+            canExpand: boolean;
+        };
+        /** LedgerWrittenScope */
+        LedgerWrittenScope: {
+            /** Table */
+            table: string;
+            /** Metric */
+            metric: string;
+            /** Source */
+            source: string;
+            /** Returned */
+            returned: number | null;
+            /** Filtered */
+            filtered: number | null;
+            /** Written */
+            written: number;
+            /** Remaining */
+            remaining: number | null;
+            /**
+             * Upstream
+             * @enum {string}
+             */
+            upstream: "limited" | "declared" | "unknown";
+            /** Implicitlimit */
+            implicitLimit: boolean;
+            /** Pages */
+            pages: number;
+        };
         /** SheetPreview */
         SheetPreview: {
-            scopeNote?: string;
             /** Ledger */
             ledger: string;
             /** Metric */
@@ -5884,6 +5954,13 @@ export interface components {
             mockReason?: string;
             /** Error */
             error?: string;
+            /** Scopenote */
+            scopeNote?: string;
+            exportScope?: components["schemas"]["LedgerExportScope"];
+            /** Columnchecks */
+            columnChecks?: components["schemas"]["LedgerColumnCheck"][];
+            /** Columnerror */
+            columnError?: string;
         };
         /** Sort */
         Sort: {

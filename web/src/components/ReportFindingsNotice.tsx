@@ -32,7 +32,8 @@ export default function ReportFindingsNotice({ review, onModelSettings, onRerun 
 }) {
   const checks = review?.checks ?? [];
   const artifacts = review?.artifactChecks ?? [];
-  if (!review || (!review.missing.length && !checks.length && !artifacts.length)) return null;
+  const ledgerScopes = review?.ledgerScopes ?? [];
+  if (!review || (!review.missing.length && !checks.length && !artifacts.length && !ledgerScopes.length)) return null;
   const { expected, missing } = review;
   const labels = { invalid_reference: "引用错误", missing_data: "缺少数据", manual_review: "待人工核实" };
   const alertTitle = missing.length
@@ -93,6 +94,16 @@ export default function ReportFindingsNotice({ review, onModelSettings, onRerun 
         </Space>}
       </>}
     />}
+    {!!ledgerScopes.length && <Alert type={ledgerScopes.some(s => s.remaining || s.upstream === "limited") ? "warning" : "info"}
+      showIcon title="台账成品写入核对" description={<details>
+        <summary>查看台账写入范围（{ledgerScopes.length} 项）</summary>
+        <p>按成功写出的工作表计数，不替代成品字段回读，也不表示业务全量</p>
+        <ul>{ledgerScopes.map((s, i) => <li key={i}>
+          <strong>{s.table}</strong>{` · ${s.metric} · ${s.source || "行集未取得"} · 上游实际返回 ${s.returned ?? "未知"} · 筛选后 ${s.filtered ?? "未知"} · 实际写入 ${s.written} 行（${s.pages} 个写入段） · 筛选后剩余 ${s.remaining ?? "未知"}`}
+          {s.implicitLimit && Boolean(s.remaining) && " · 旧版默认最多写入 500 行"}
+          {s.upstream === "limited" ? " · 上游只返部分结果" : s.upstream === "unknown" ? " · 上游覆盖未知" : " · 源指标声明完整，受统计口径限制"}
+        </li>)}</ul>
+      </details>}/>}
     {artifactGroup("table")}
     {artifactGroup("chart")}
     {artifactGroup("overview")}

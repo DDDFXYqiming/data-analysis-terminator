@@ -122,25 +122,42 @@ class Module:
             for name, count in self._ordered(slot_totals, order)
         ]
 
+        def bounded(node: dict[str, Any]) -> bool:
+            return bool(node.get("sum_other_doc_count") or node.get("doc_count_error_upper_bound"))
+
+        incomplete = bool(response.get("timed_out") or (response.get("_shards") or {}).get("failed"))
+        root = aggs.get(definition.id) or {}
+        rows_limited = incomplete or bounded(root)
+        detail_limited = rows_limited
         rows: list[dict[str, Any]] = []
         detail_rows: list[dict[str, Any]] = []
-        for bucket in (aggs.get(definition.id) or {}).get("buckets", []):
+        for bucket in root.get("buckets", []):
             level1 = _key(bucket)
             count = int(bucket.get("doc_count", 0))
             slot_counter: dict[str, int] = {}
-            for slot_bucket in (bucket.get(definition.id + "_slot") or {}).get("buckets", []):
+            slots = bucket.get(definition.id + "_slot") or {}
+            provinces = bucket.get(definition.id + "_prov") or {}
+            rows_limited |= bounded(slots) or bounded(provinces)
+            detail_limited |= bounded(provinces)
+            for slot_bucket in slots.get("buckets", []):
                 slot_counter[_key(slot_bucket)] = slot_counter.get(_key(slot_bucket), 0) + int(slot_bucket.get("doc_count", 0))
             month_counter: dict[str, int] = {}
             province_items: list[tuple[str, int, dict[str, int]]] = []
-            for prov_bucket in (bucket.get(definition.id + "_prov") or {}).get("buckets", []):
+            for prov_bucket in provinces.get("buckets", []):
                 province = _key(prov_bucket)
                 province_count = int(prov_bucket.get("doc_count", 0))
                 province_slots: dict[str, int] = {}
-                for month_bucket in (prov_bucket.get(definition.id + "_month") or {}).get("buckets", []):
+                months = prov_bucket.get(definition.id + "_month") or {}
+                detail_limited |= bounded(months)
+                rows_limited |= bounded(months)
+                for month_bucket in months.get("buckets", []):
                     month = _key(month_bucket)
                     month_count = int(month_bucket.get("doc_count", 0))
                     month_counter[month] = month_counter.get(month, 0) + month_count
-                    for slot_bucket in (month_bucket.get(definition.id + "_slot4") or {}).get("buckets", []):
+                    detail_slots = month_bucket.get(definition.id + "_slot4") or {}
+                    detail_limited |= bounded(detail_slots)
+                    rows_limited |= bounded(detail_slots)
+                    for slot_bucket in detail_slots.get("buckets", []):
                         slot = _key(slot_bucket)
                         slot_count = int(slot_bucket.get("doc_count", 0))
                         province_slots[slot] = province_slots.get(slot, 0) + slot_count
@@ -189,6 +206,11 @@ class Module:
             "rows": rows,
             "detail_rows": detail_rows[:detail_limit],
             "detail_total": len(detail_rows),
+            "rowset_coverage": {key: "limited" for key, is_limited in (
+                ("rows", rows_limited),
+                ("detail_rows", detail_limited or len(detail_rows) > detail_limit),
+                ("slot_summary_rows", incomplete or bounded(aggs.get(definition.id + "_slot_all") or {})),
+            ) if is_limited},
             "slot_summary_rows": slot_summary_rows,
             "total": total,
         }

@@ -54,9 +54,9 @@ def test_write_selected_rows_owned_by_one_logical_sheet_even_with_physical_pages
         assert [r[0] for r in actual[1:]] == expected[title]
         assert entry[6].value == len(expected[title])
         if title == "分区 · 空值":
-            assert "文本「空值」" in entry[-1].value
+            assert "文本「空值」" in entry[9].value
         if title == "分区 · 缺少字段":
-            assert "缺少字段" in entry[-1].value
+            assert "缺少字段" in entry[9].value
     assert [row[0] for row in list(book["分区 · 北区"].values)[1:] + list(book["分区 · 北区 (续2)"].values)[1:]] == ["002","004","011"]
     assert sum(len(ids) for name, ids in expected.items() if name != "分区 · A_B") == 9
     audit = SheetAudit("分区", "m")
