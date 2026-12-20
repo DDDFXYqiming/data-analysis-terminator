@@ -24,6 +24,8 @@ import type { ModuleSchema, ReportPreview } from "../types";
 import { LedgerTransfers } from "./LedgerTransfers";
 import { LedgerSheetBatch } from "./LedgerSheetBatch";
 import LedgerHeaderBatch from "./LedgerHeaderBatch";
+import { LedgerHeaderReviewPanel, useHeaderReview } from "./LedgerHeaderReview";
+import { attachHeaderReview, headerProofs, headerReviewMarker, ledgerOptionsForSave } from "../ledgerHeaderReview";
 import { LedgerScopeBatch, LedgerScopeReview } from "./LedgerExportReview";
 import LedgerComposeEditor from "./LedgerComposeEditor";
 import { compositionOf, validateComposeDrafts } from "../ledgerCompose";
@@ -70,7 +72,7 @@ function ledgerConfig(drafts: Ledger[]): Record<string, unknown> {
       if (sheet.columns.some(c => c.label.trim() && !c.key.trim())) throw new Error(`「${sheet.sheetName || key}」中有列名缺少列键`);
     }
     entries.set(key, {
-      ...ledger.options,
+      ...ledgerOptionsForSave(ledger.options),
       metric: ledger.metric.trim(),
       sheets: ledger.sheets.map((sheet) => ({
         ...sheet.options,
@@ -320,6 +322,19 @@ export default function Ledgers({
   const [loading, setLoading] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [recheckingHeaders, setRecheckingHeaders] = useState(false);
+  const [pendingGroup, setPendingGroup] = useState<string>();
+  const pendingHeaders = useMemo(() => drafts.filter(headerReviewMarker), [drafts]);
+  const pendingGroups = useMemo(() => headerProofs(pendingHeaders), [pendingHeaders]);
+  const activePending = pendingGroups.find(group=>group.token===pendingGroup)?.token ?? pendingGroups[0]?.token;
+  const reviewHeaders = useMemo(() => pendingHeaders.length <= 100 ? pendingHeaders :
+    pendingHeaders.filter(ledger=>headerReviewMarker(ledger)===activePending), [pendingHeaders, activePending]);
+  const pendingConfig = useMemo(() => {
+    if (!reviewHeaders.length) return undefined;
+    try { return ledgerConfig(reviewHeaders); } catch { return undefined; }
+  }, [reviewHeaders]);
+  const pendingReview = useHeaderReview({profile,revision:data?.revision ?? "",dataVersion,
+    disabled:saving || refreshingData || !recheckingHeaders}, pendingConfig);
   const [tested, setTested] = useState<{
     result: Awaited<ReturnType<typeof dryRunLedgers>>;
     drafts: Ledger[];
@@ -658,6 +673,7 @@ export default function Ledgers({
       appliedProposal.current = undefined;
     }
     setDrafts(data?.ledgers ?? []);
+    setRecheckingHeaders(false);
     setDirty(false);
   };
 
@@ -717,6 +733,7 @@ export default function Ledgers({
       const r = await confirmAction({
         profile, kind: "ledgers", revision: expectedRevision,
         ledgers: config as Record<string, Record<string, unknown>>,
+        ...(pendingHeaders.length ? {headerReviews:headerProofs(drafts)} : {}),
       }, stillCurrent, undefined, id => { operationId = id; });
       if (!r) return false;
       if (appliedProposal.current) {
@@ -731,6 +748,7 @@ export default function Ledgers({
       setData(fresh);
       setDrafts(fresh.ledgers);
       setDirty(false);
+      setRecheckingHeaders(false);
       message.success(`已保存 ${r.count} 个台账`);
       return true;
     } catch (e: any) {
@@ -864,14 +882,36 @@ export default function Ledgers({
       </header>
 
       {manual && headerBatch && <LedgerHeaderBatch drafts={headerBatch.base} definitions={definitions} fields={loadFields}
-        protectedNames={headerBatch.protectedNames} stale={headerBatch.base !== drafts || saving}
-        close={()=>setHeaderBatch(undefined)} apply={next=>{
-          if (liveDrafts.current !== headerBatch.base || saving) return;
+        protectedNames={headerBatch.protectedNames} toConfig={ledgerConfig}
+        scope={{profile,revision:data?.revision ?? "",dataVersion,disabled:headerBatch.base !== drafts || saving || refreshingData}}
+        close={()=>setHeaderBatch(undefined)} apply={(candidates,token)=>{
+          if (liveDrafts.current !== headerBatch.base || saving || refreshingData) return;
+          const next = [...drafts,...attachHeaderReview(candidates,token)];
           setBatchUndo({previous:drafts,applied:next,dirty});
           setDrafts(next);
           setDirty(true);
           setHeaderBatch(undefined);
         }}/>}
+      {manual && pendingHeaders.length > 0 && <div className="dry-run-note">
+        <Button size="small" aria-expanded={recheckingHeaders} disabled={saving}
+          onClick={()=>setRecheckingHeaders(open=>!open)}>重新核对待保存的批建表（{pendingHeaders.length} 张）</Button>
+        {recheckingHeaders && <>
+          {pendingHeaders.length > 100 && <Select aria-label="选择要重核的批次" value={activePending} onChange={setPendingGroup}
+            options={pendingGroups.map((group,i)=>({value:group.token,label:`批次 ${i+1}（${group.keys.length} 张）`}))}/>}
+          {!pendingConfig && <p>有未完成的列或取数设置，请先改正草稿。</p>}
+          <LedgerHeaderReviewPanel review={pendingReview} disabled={!pendingConfig || saving || refreshingData}/>
+          <Button size="small" disabled={!pendingReview.visible?.headerReviewToken || pendingReview.pending || saving || refreshingData}
+            onClick={()=>{
+              const token=pendingReview.visible?.headerReviewToken;
+              if (token) void pendingReview.run("verify",token).then(result=>{
+                if (!result || liveDrafts.current !== drafts) return;
+                const selected = new Set(reviewHeaders);
+                setDrafts(drafts.map(ledger=>selected.has(ledger) ? attachHeaderReview([ledger],token)[0] : ledger));
+                setRecheckingHeaders(false);
+              });
+            }}>采用新的预检依据</Button>
+        </>}
+      </div>}
       {manual && batch && <LedgerSheetBatch drafts={batch.base} links={linkedSheets(batch.render, bodyDraftBlocks, drafts)}
         open={batch.open} stale={batch.base !== drafts || saving}
         onClosed={() => setBatch(current => current?.open ? current : undefined)}

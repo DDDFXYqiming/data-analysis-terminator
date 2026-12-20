@@ -296,6 +296,8 @@ class LedgerPreview(TypedDict):
     profile: str
     limit: int
     sheets: list[SheetPreview]
+    headerReviewToken: NotRequired[str]
+    headerReviewMode: NotRequired[Literal["snapshot", "live", "verify"]]
 
 
 class ChatResponse(TypedDict):

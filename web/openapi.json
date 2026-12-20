@@ -11731,6 +11731,31 @@
         ],
         "title": "LedgerColumn"
       },
+      "LedgerHeaderProof": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Token"
+          },
+          "keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Keys"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "token",
+          "keys"
+        ],
+        "title": "LedgerHeaderProof"
+      },
       "LedgerPreview": {
         "properties": {
           "profile": {
@@ -11747,6 +11772,19 @@
             },
             "type": "array",
             "title": "Sheets"
+          },
+          "headerReviewToken": {
+            "type": "string",
+            "title": "Headerreviewtoken"
+          },
+          "headerReviewMode": {
+            "type": "string",
+            "enum": [
+              "snapshot",
+              "live",
+              "verify"
+            ],
+            "title": "Headerreviewmode"
           }
         },
         "type": "object",
@@ -14473,6 +14511,21 @@
             },
             "type": "object",
             "title": "Ledgers"
+          },
+          "headerReviews": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LedgerHeaderProof"
+                },
+                "type": "array",
+                "maxItems": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headerreviews"
           }
         },
         "additionalProperties": false,

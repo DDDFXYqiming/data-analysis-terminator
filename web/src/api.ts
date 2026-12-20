@@ -532,12 +532,14 @@ export function dryRunLedgers(
   profile: string,
   config: Record<string, unknown>,
   limit = 5,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  review?: { headerReviewMode: "snapshot" | "live" | "verify"; profileRevision: string;
+    reviewKey?: string; headerReviewToken?: string },
 ): Promise<Schemas["LedgerPreview"]> {
   return jsonFetch(`/api/profiles/${encodeURIComponent(profile)}/ledgers/dry-run`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ config, limit }),
+    body: JSON.stringify({ config, limit, ...review }),
     signal,
   });
 }
