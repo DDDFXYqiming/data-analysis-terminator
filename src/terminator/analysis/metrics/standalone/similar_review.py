@@ -7,6 +7,7 @@ from difflib import SequenceMatcher
 from fractions import Fraction
 from itertools import pairwise
 from math import isfinite
+from sys import getsizeof
 
 from terminator.analysis.metrics.standalone.duplicate_exact import calendar_month
 from terminator.analysis.portable.definition import NUMERIC, TEXT
@@ -17,7 +18,14 @@ METHOD = "duplicate_similar_method"
 ADJACENT = "adjacent_edit_strict"
 MIN_LENGTH = "duplicate_adjacent_min_chars"
 MAX_LENGTH = "duplicate_adjacent_max_chars"
+BUDGETED = "duplicate_similar_budgeted"
+MEMORY = "duplicate_similar_text_kib"
+WORK = "duplicate_similar_work_limit"
+BUDGET_FIELDS = ("retained_text_bytes", "work_units", "work_limit", "limited_partitions", "unlocated_limit_rows")
 PARAMS = {
+    BUDGETED: {"type": "boolean", "desc": "使用文本内存及比较工作预算（不使用旧每组／总条数上限）"},
+    MEMORY: {"type": "integer", "desc": "预算模式估算文本内存 KiB（64–32768，默认 8192）"},
+    WORK: {"type": "integer", "desc": "预算模式比较工作单位（1000–100000000，默认 20000000）"},
     METHOD: {"type": "enum", "options": ["representative", ADJACENT], "desc": "旧组代表或稳定排序相邻的严格编辑距离"},
     MIN_LENGTH: {"type": "integer", "desc": "相邻法正文最短长度（包含，默认 12）"},
     MAX_LENGTH: {"type": "integer", "desc": "相邻法正文最长长度（包含，默认 90）"},
@@ -51,19 +59,31 @@ class Rules:
     adjacent: bool = False
     minimum: int = 12
     maximum: int = 90
+    budgeted: bool = False
+    text_budget: int = 8192 * 1024
+    work_budget: int = 20_000_000
 
     @classmethod
     def parse(cls, params, policy, data):
         locations, summarize = params.get(MODE, False), params.get(SUMMARY, False)
         if type(locations) is not bool or type(summarize) is not bool:
             raise ValueError("相似候选脱敏核对和摘要开关应为布尔值")
+        budgeted = params.get(BUDGETED, False)
+        if type(budgeted) is not bool or (not budgeted and any(k in params for k in (MEMORY, WORK))):
+            raise ValueError("请先开启相似比较预算模式")
+        if budgeted and any(k in params for k in ("similar_bucket", "similar_limit")):
+            raise ValueError("预算模式不使用旧每组／总条数上限，请先清除这两项")
+        text_budget, work_budget = params.get(MEMORY, 8192), params.get(WORK, 20_000_000)
+        if (type(text_budget) is not int or not 64 <= text_budget <= 32768
+                or type(work_budget) is not int or not 1000 <= work_budget <= 100_000_000):
+            raise ValueError("相似比较的文本内存或比较工作预算超出可配置范围")
         method = params.get(METHOD, "representative")
         adjacent = method == ADJACENT
         if method not in ("representative", ADJACENT) or (not adjacent and any(k in params for k in (MIN_LENGTH, MAX_LENGTH))):
             raise ValueError("请选择相邻编辑距离后再填写相邻法文字长度")
         if not (locations or summarize):
-            if adjacent:
-                raise ValueError("相邻编辑距离需开启地区主题汇总或脱敏候选核对")
+            if adjacent or budgeted:
+                raise ValueError("相邻法或预算模式需开启地区主题汇总或脱敏候选核对")
             return None
         minimum, maximum = params.get(MIN_LENGTH, 12), params.get(MAX_LENGTH, 90)
         if adjacent and (type(minimum) is not int or type(maximum) is not int or not 1 <= minimum <= maximum <= MAX_TEXT):
@@ -97,7 +117,8 @@ class Rules:
         for cap, (low, high) in zip(caps, ((2, 100), (2, 40_000), (1, 1_000)), strict=True):
             if type(cap) is not int or not low <= cap <= high:
                 raise ValueError(f"脱敏核对的每组／总比较量／展示上限须在 {low} 至 {high}（当前项）")
-        return cls(partition, content, month, threshold, *caps, locations, summarize, adjacent, minimum, maximum)
+        return cls(partition, content, month, threshold, *caps, locations, summarize, adjacent, minimum, maximum,
+                   budgeted, text_budget * 1024, work_budget)
 
 
 def _label(value, *, numeric=False):
@@ -109,6 +130,10 @@ def _label(value, *, numeric=False):
                      and value.isprintable() and len(value) <= 100) else None
 
 
+class _WorkLimit(Exception):
+    pass
+
+
 class Review:
     def __init__(self, rules, snapshot, min_chars):
         fields = {*rules.partition, rules.content, *((rules.month,) if rules.month else ())}
@@ -118,6 +143,39 @@ class Review:
         self.version = snapshot.version if snapshot is not None else None
         self.counts = Counter()
         self.buckets = {}
+        self.partial_keys = set()
+        self.retained = self.work = self.unlocated = 0
+
+    def _hold(self, key, text, pos):
+        bucket = self.buckets.get(key)
+        if bucket is not None and text is not None and text in bucket:
+            self.counts["exact_copies"] += 1
+            return
+        if bucket is None:
+            key_cost = getsizeof(key) + sum(getsizeof(k) for k in key) + 256
+            if len(self.buckets) >= BUCKET_LIMIT or self.retained + key_cost > self.rules.text_budget:
+                self.unlocated += 1
+                self.counts["comparison_omitted"] += text is not None
+                return
+            self.retained += key_cost
+            self.buckets[key] = bucket = {}
+        if text is None:
+            self.partial_keys.add(key)
+            return
+        # Conservative container overhead estimate; this is a retention budget, not process RSS.
+        text_cost = getsizeof(text) + 160
+        if self.retained + text_cost > self.rules.text_budget:
+            self.partial_keys.add(key)
+            self.counts["comparison_omitted"] += 1
+            return
+        self.retained += text_cost
+        bucket[text] = pos
+        self.counts["compared"] += 1
+
+    def _charge(self, units):
+        if self.work + units > self.rules.work_budget:
+            raise _WorkLimit
+        self.work += units
 
     def add(self, hit, source):
         rules = self.rules
@@ -136,10 +194,15 @@ class Review:
         if not text.strip().strip("*＊") or len(text) < minimum:
             self.counts["short_content"] += 1
             return
+        key = (province, grid, theme, month)
         if len(text) > maximum:
             self.counts["long_content"] += 1
+            if rules.budgeted and not rules.adjacent:
+                self._hold(key, None, None)
             return
-        key = (province, grid, theme, month)
+        if rules.budgeted:
+            self._hold(key, text, pos)
+            return
         bucket = self.buckets.get(key)
         if bucket is not None and text in bucket:
             self.counts["exact_copies"] += 1
@@ -154,7 +217,81 @@ class Review:
         bucket[text] = pos
         self.counts["compared"] += 1
 
+    def _bounded_partition(self, bucket, cluster_candidates, sample_limit):
+        scores, samples = {}, []
+        result = {**dict.fromkeys(SUMMARY_COUNTS, 0), "max_similarity": None}
+        def accepted(left_pos, right_pos, score, starts):
+            result["group_count"] += starts
+            result["involved_count"] += 1 + starts
+            result["candidate_pairs"] += 1
+            result["leave_one_excess"] += 1
+            score = float(score)
+            previous = result["max_similarity"]
+            result["max_similarity"] = score if previous is None else max(previous, score)
+            if len(samples) < sample_limit:
+                samples.append((left_pos, right_pos, score))
+        # Retain the original representative ordering for local positioning only.
+        items = sorted(bucket.items()) if self.rules.summarize or self.rules.adjacent else bucket.items()
+        if self.rules.adjacent:
+            connected = False
+            threshold = Fraction(str(self.rules.threshold))
+            for (left, lp), (right, rp) in pairwise(items):
+                self._charge(1 + len(left) * len(right))
+                value = _edit_similarity(left, right)
+                if value > threshold:
+                    accepted(lp, rp, value, not connected)
+                    connected = True
+                else:
+                    connected = False
+        else:
+            clusters = cluster_candidates(items, self.rules.threshold, charge=self._charge, scores=scores)
+            for cluster in clusters:
+                for i, (member, pos) in enumerate(cluster[1:]):
+                    accepted(cluster[0][1], pos, scores[member], i == 0)
+        return result, samples
+
+    def _finish_bounded(self, cluster_candidates):
+        rules = self.rules
+        groups, pairs, dimensions = [], [], {}
+        for key, bucket in sorted(self.buckets.items()):
+            if key in self.partial_keys:
+                result = None
+            else:
+                try:
+                    result, samples = self._bounded_partition(bucket, cluster_candidates, rules.display_limit - len(pairs))
+                except _WorkLimit:
+                    self.partial_keys.add(key)
+                    result = None
+            keys = dict(zip(GROUP, key, strict=True))
+            window = "per_month" if rules.month else "combined"
+            groups.append({**keys, "window": window,
+                           "status": "partial" if result is None else "ok" if result["candidate_pairs"] else "no_match",
+                           **(result if result is not None else dict.fromkeys((*SUMMARY_COUNTS, "max_similarity")))})
+            if result is None:
+                continue
+            self.counts["candidate_groups"] += result["group_count"]
+            self.counts["candidate_pairs"] += result["candidate_pairs"]
+            scope = tuple(keys[k] for k in SUMMARY_KEYS)
+            summary = dimensions.setdefault(scope, {
+                **dict(zip(SUMMARY_KEYS, scope, strict=True)), "window": window,
+                **dict.fromkeys(SUMMARY_COUNTS, 0), "max_similarity": None,
+            })
+            for name in SUMMARY_COUNTS:
+                summary[name] += result[name]
+            value = result["max_similarity"]
+            if value is not None and (summary["max_similarity"] is None or value > summary["max_similarity"]):
+                summary["max_similarity"] = value
+            for lp, rp, score in samples:
+                pair = {**keys, "similarity": score}
+                if rules.locations:
+                    pair.update(source_version=self.version, anchor_row=lp, candidate_row=rp)
+                pairs.append(pair)
+        incomplete = bool(self.partial_keys or self.unlocated)
+        return self._output(pairs, {} if incomplete else dimensions, incomplete, groups)
+
     def finish(self, cluster_candidates):
+        if self.rules.budgeted:
+            return self._finish_bounded(cluster_candidates)
         pairs, summaries = [], {}
         counts, rules = self.counts, self.rules
         incomplete = bool(counts["comparison_omitted"] or (counts["long_content"] and not rules.adjacent))
@@ -227,6 +364,10 @@ class Review:
                         pairs.append(pair)
         if incomplete and rules.adjacent:
             summaries.clear()
+        return self._output(pairs, summaries, incomplete)
+
+    def _output(self, pairs, summaries, incomplete, partitions=None):
+        counts, rules = self.counts, self.rules
         counts["display_omitted"] = counts["candidate_pairs"] - len(pairs)
         window = "逐月" if rules.month else "当前范围内合并账期"
         note = (f"同地区、网格、脱敏主题（{window}）；比较去空白的不同文本，各候选与组内代表比较。"
@@ -244,12 +385,22 @@ class Review:
                      else " 涉及数仅计不同代表；候选对是各代表与其组内代表的比较。")
         if rules.summarize and not rules.locations:
             note += " 评分样例无原记录定位。"
+        if rules.budgeted:
+            note += " 只计已完成的分区；partial 分区的数值留空。样例预算不影响统计。"
         if counts["display_omitted"]:
             note += " 证据显示已截断，不影响已观察的候选计数。"
         total = {**{key: counts[key] for key in COUNTS}, "source_version": self.version,
                  "threshold": rules.threshold, "status": "partial" if incomplete else
                  "empty" if not counts["observed"] else "ok", "window": window, "note": note}
+        if rules.budgeted:
+            total.update(retained_text_bytes=self.retained, work_units=self.work, work_limit=rules.work_budget,
+                         limited_partitions=len(self.partial_keys), unlocated_limit_rows=self.unlocated)
         out = {"similar_review": total, "similar_review_summary": [total]}
+        if partitions is not None:
+            out["similar_partition_rows"] = partitions
+            out["rowset_coverage"] = {"similar_partition_rows": "limited" if incomplete else "complete"}
+            if rules.summarize:
+                out["rowset_coverage"]["similar_dimension_rows"] = "unavailable" if incomplete else "complete"
         if rules.locations:
             out["similar_evidence_rows"] = pairs
         if rules.summarize:

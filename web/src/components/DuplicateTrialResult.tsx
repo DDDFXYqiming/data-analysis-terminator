@@ -12,15 +12,19 @@ const excludeLabels: Record<string, string> = {
 
 type SimilarReview = { source_version: number | null; status: "ok" | "empty" | "partial"; threshold: number;
   observed: number; compared: number; exact_copies: number; missing_key: number; short_content: number;
-  long_content: number; comparison_omitted: number; candidate_groups: number; candidate_pairs: number; display_omitted: number; note: string };
+  long_content: number; comparison_omitted: number; candidate_groups: number; candidate_pairs: number; display_omitted: number; note: string; retained_text_bytes?: number;
+  work_units?: number; work_limit?: number; limited_partitions?: number; unlocated_limit_rows?: number };
 type SimilarPair = {province: string; grid: string; theme: string; month?: string; anchor_row: number;
   candidate_row: number; similarity: number};
 
 type SimilarDimension = {province: string; theme: string; month: string | null; group_count: number;
   involved_count: number; leave_one_excess: number; candidate_pairs: number; max_similarity: number | null};
 
-function SimilarReview({ totals, pairs, groups }: {
-  totals: SimilarReview; pairs: SimilarPair[]; groups?: SimilarDimension[];
+type SimilarPartition = {province: string; grid: string; theme: string; month: string | null;
+  status: "ok" | "no_match" | "partial"; candidate_pairs: number | null; max_similarity: number | null};
+
+function SimilarReview({ totals, pairs, groups, partitions }: {
+  totals: SimilarReview; pairs: SimilarPair[]; groups?: SimilarDimension[]; partitions?: SimilarPartition[];
 }) {
   return <section aria-label="脱敏相似候选">
     <h4>相似候选脱敏核对（不计入精确余量）</h4>
@@ -32,6 +36,20 @@ function SimilarReview({ totals, pairs, groups }: {
     {totals.status === "empty" && <p>当前授权范围没有记录</p>}
     <p>缺分组键 {totals.missing_key} · 空或短正文 {totals.short_content} · 超长 {totals.long_content} ·
       超比较上限 {totals.comparison_omitted} · 未显示证据 {totals.display_omitted}</p>
+    {totals.work_units !== undefined && <p>比较工作 {totals.work_units} / {totals.work_limit} ·
+      估算已保留文本及分组 {totals.retained_text_bytes} 字节 · 未完成分区 {totals.limited_partitions} ·
+      未能定位分区的受限记录 {totals.unlocated_limit_rows}</p>}
+    {partitions && <details>
+      <summary>各地区、网格与主题的比较覆盖（{partitions.length} 个可定位分区）</summary>
+      {!partitions.length && <p>没有可比较的分区；不补零。</p>}
+      <ul>{partitions.slice(0, 20).map((row,i) => <li key={i}>
+        {row.province} / {row.grid} / {row.theme}{row.month && ` / ${row.month}`}：
+        {row.status === "partial" ? "比较未完成，计数和最高分留空" :
+          row.status === "no_match" ? "比较完成，候选 0 对" :
+            `候选 ${row.candidate_pairs} 对，最高相似度 ${row.max_similarity?.toFixed(3) ?? "—"}`}
+      </li>)}</ul>
+      {partitions.length > 20 && <p>此处展开前 20 个可定位分区；完整状态以成品为准。</p>}
+    </details>}
     {groups && <details>
       <summary>地区与主题汇总（{groups.length} 行，不按证据前 N）</summary>
       {totals.status === "partial" ? <p>未完成比较，不能提供分组全量。</p> :
@@ -94,7 +112,8 @@ export function DuplicateTrialResult({ data }: {data: Record<string, unknown>}) 
     {data.similar_review ?
       <SimilarReview totals={data.similar_review as SimilarReview}
         pairs={(data.similar_evidence_rows ?? []) as SimilarPair[]}
-        groups={data.similar_dimension_rows as SimilarDimension[] | undefined}/> :
+        groups={data.similar_dimension_rows as SimilarDimension[] | undefined}
+        partitions={data.similar_partition_rows as SimilarPartition[] | undefined}/> :
       <p>相似候选 {Number(data.similar_group_count)} 组，仅供复核，不能和精确余量相加。</p>}
   </section>;
 }

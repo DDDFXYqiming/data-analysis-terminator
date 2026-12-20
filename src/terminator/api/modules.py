@@ -247,7 +247,7 @@ _OUTPUT_FIELDS: dict[str, list[str]] = {
                        "exact_totals", "exact_rules", "group_count", "sample_size",
                        "exact_reducible", "reduction_pct", "semantic_covered",
                        "similar_review", "similar_review_summary", "similar_evidence_rows",
-                       "similar_dimension_rows", "similar_pair_samples",
+                       "similar_dimension_rows", "similar_pair_samples", "similar_partition_rows",
                        "semantic_group_count", "semantic_reducible", "similar_group_count",
                        "similar_reducible", "similarity_threshold", "exact_summary_rows",
                        "theme_rows", "display_theme_rows", "all_theme_rows", "group_rows",

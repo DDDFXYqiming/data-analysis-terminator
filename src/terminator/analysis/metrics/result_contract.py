@@ -292,16 +292,26 @@ def describe(module, params=None, result=None):
             }
             scalars["exact_attribution_group_omitted"] = count
             rowsets["province_overview_rows"].update(unmatched_duplicate_rows=nullable_count, unmatched_duplicate_pct=share)
-        from .standalone.similar_review import COUNTS, GROUP, MODE, SUMMARY, SUMMARY_COUNTS, SUMMARY_KEYS, enabled
+        from .standalone.similar_review import (
+            BUDGETED, BUDGET_FIELDS, COUNTS, GROUP, MODE, SUMMARY, SUMMARY_COUNTS, SUMMARY_KEYS, enabled,
+        )
 
         if params and enabled(params):
             number = column("number")
             scalars["similar_group_count"] = nullable_count
             fields = {**dict.fromkeys(COUNTS, count), "source_version": nullable_count, "threshold": number}
+            if params.get(BUDGETED):
+                fields.update(dict.fromkeys(BUDGET_FIELDS, column("integer")))
             scalars.update({f"similar_review.{key}": value for key, value in fields.items()})
             rowsets["similar_review_summary"] = {**fields, **dict.fromkeys(("status", "window", "note"), label)}
             group = column("string", nullable=True, group=True)
             samples = {**dict.fromkeys(GROUP, group), "similarity": number}
+            if params.get(BUDGETED):
+                rowsets["similar_partition_rows"] = {
+                    **dict.fromkeys(GROUP, group), "window": label, "status": label,
+                    **dict.fromkeys(SUMMARY_COUNTS, nullable_count),
+                    "max_similarity": column("number", nullable=True),
+                }
             if params.get(MODE):
                 rowsets["similar_evidence_rows"] = {
                     **samples, **dict.fromkeys(("source_version", "anchor_row", "candidate_row"), count),
