@@ -49,10 +49,18 @@ def _configured(config, lookup):
             return
         metric = str(block.get("metric") or "")
         kind = block.get("type", "table")
+        if kind == "evidence_paragraphs":
+            from terminator.render.evidence_paragraphs import evaluate
+
+            for paragraph in evaluate(block, lookup(metric)).paragraphs:
+                suffix = {"lead": "段落导语", "tail": "段落收束"}.get(paragraph.slot.split(":")[-1],
+                             f"逐项说明第 {paragraph.slot.split(':')[-1]} 段")
+                yield position, paragraph.slot, suffix, paragraph.source, metric, nested, paragraph.data
+            return
         if kind == "findings":
             for index, item in enumerate(block.get("items") or [], 1):
                 if isinstance(item, dict):
-                    yield position, f"finding:{index}", f"核心发现第 {index} 条", item.get("text"), str(item.get("metric") or metric), nested
+                    yield position, f"finding:{index}", f"核心发现第 {index} 条", item.get("text"), str(item.get("metric") or metric), nested, None
         for slot in PROSE_SLOTS.get(kind, ()):
             source = block.get(slot)
             if slot == "note" and kind == "table" and isinstance(source, str) and repeated_table_note(
@@ -60,7 +68,7 @@ def _configured(config, lookup):
             ):
                 continue
             label = "图注" if slot == "note" and kind == "chart" else _LABELS[slot]
-            yield position, slot, label, source, "", nested
+            yield position, slot, label, source, "", nested, None
 
     for index, block in enumerate(config.get("blocks") or [], 1):
         pos = f"第 {index} 块"
@@ -94,10 +102,10 @@ def prepare_prose(profile, spec, formats, report):
             config = configured.get(section.id)
             if section.renderer != "table_section" or not targets or not isinstance(config, dict):
                 continue
-            for pos, slot, label, source, default, nested in _configured(config, lookup):
+            for pos, slot, label, source, default, nested, local in _configured(config, lookup):
                 if not isinstance(source, str):
                     continue
-                pattern = FINDING_FIELDS if slot.startswith("finding:") else EXPLICIT_FIELDS
+                pattern = FINDING_FIELDS if slot.startswith(("finding:", "evidence:")) else EXPLICIT_FIELDS
                 copy = _REF_RE.sub(" ", source)
                 matches = [m for m in pattern.finditer(copy) if parts(m)[1] != "text"]
                 if not matches:
@@ -117,7 +125,8 @@ def prepare_prose(profile, spec, formats, report):
                         resolved = {"text": "", "issues": [True]}
                     else:
                         resolved = resolve_fact_fields(match[0], pattern, lookup, default_metric=default,
-                                                       default_data=lookup(default), display=render.get("number_display"))
+                                                       default_data=local if local is not None else lookup(default),
+                                                       display=render.get("number_display"))
                     value = resolved["text"]
                     if resolved["issues"] or not value or len(value) > 240 or _LITERAL.search(value):
                         fields.append(BoundField(match[0], None))

@@ -11,7 +11,7 @@ export const blockNames: Record<string, string> = {
   kpi: "对照指标卡", fields: "字段", table: "表格", chart: "图表", catalog: "目录", ranked: "排名",
   summary: "摘要", template: "模板", text: "文字", pairs: "对照", pairs_long: "对照",
   scope: "口径说明", matrix: "二维表", filters: "筛选统计", count: "计数", enum: "枚举",
-  stats: "统计", findings: "核心发现", row: "并排组",
+  stats: "统计", findings: "核心发现", row: "并排组", evidence_paragraphs: "逐项说明",
 };
 
 export const descriptions: Record<string, string> = {
@@ -141,7 +141,7 @@ export function fitFor(type: string, data: BlockData | undefined): Fit {
   if (type === "catalog" || type === "findings") return "ok";
   if (!data || data._error) return "unknown";
   const rows = chartRows(data, rowKey(data));
-  if (type === "table" || type === "kpi") return rows.length ? "ok" : "mismatch";
+  if (["table", "kpi", "evidence_paragraphs"].includes(type)) return rows.length ? "ok" : "mismatch";
   if (type === "fields") return cells(data).length ? "ok" : "mismatch";
   if (type === "chart") {
     const cfg = initialConfig(type, data);
@@ -167,6 +167,7 @@ export const FORMAT_NAMES: Record<string, string> = {
 export function displayHint(type: string, data: BlockData | undefined) {
   if (type === "findings") return "可编辑结论和引用字段";
   if (type === "catalog") return "清单条目需在属性中填写";
+  if (type === "evidence_paragraphs") return "在属性中配置稳定对象键和逐条模板";
   if (!data) return "";
   const rows = chartRows(data, rowKey(data));
   if (type === "table") return rows.length ? "可显示为表格，自动选择列" : "示例缺少明细行，建议改用字段组";
@@ -199,6 +200,10 @@ export function aggregateTitle(definition: BlockData | undefined) {
 }
 
 export function initialConfig(type: string, data: BlockData | null, definition?: BlockData): Block["config"] {
+  if (type === "evidence_paragraphs") return {
+    title: "", rows: data ? rowKey(data) : "items", object_keys: [], rank_by: "", paragraph_text: "",
+    direction: "desc", top: 3, include_ties: true,
+  };
   if (type === "findings") {
     const item = data && !data.text && typeof data.total === "number" ? { text: "{total}" } : {};
     return { title: "核心发现", paragraph: true, items: [item] };

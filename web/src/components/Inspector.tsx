@@ -1,3 +1,4 @@
+import { EvidenceParagraphFields } from "./EvidenceParagraphFields";
 import { tableNoteIsRepeated } from "../tableNotes";
 import { annotationLabels, chartAxes, chartMarks, markBinding, MARK_LIMIT } from "../chartMarks";
 import { isSampleTable } from "../businessRules";
@@ -478,6 +479,7 @@ export default function Inspector({
               <div className="ins-required-hint">还没选指标，这个块现在是空的。</div>
             )}
           </Field>
+          {block.type === "evidence_paragraphs" && <EvidenceParagraphFields block={block} update={onUpdate}/>}
           {block.type === "findings" && <>
             <Field label="合为一段">
               <Switch aria-label="合为一段" size="small" checked={cfg.paragraph === true} onChange={paragraph => onUpdate({ paragraph })} />

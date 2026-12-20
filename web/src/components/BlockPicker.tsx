@@ -14,6 +14,7 @@ const formats = [
   ["kpi", "对照指标卡", NumberOutlined, "从同组周期行读取本期、基期和最近趋势"],
   ["ranked", "排行", OrderedListOutlined, "按类别展示数量条形，需要分组和计数"],
   ["findings", "核心发现", FileTextOutlined, "默认插入小节开头，支持指标文本或自定义结论"],
+  ["evidence_paragraphs", "逐项说明", FileTextOutlined, "按稳定对象键、分组和排序量分别生成独立段落"],
   ["summary", "摘要", FileTextOutlined, "展示指标返回的 text 文本"],
   ["catalog", "清单", ProfileOutlined, "在属性中编辑名称、公式和备注"],
 ] as const;

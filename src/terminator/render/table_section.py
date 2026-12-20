@@ -1045,7 +1045,7 @@ _DATA_BLOCKS = {
     "filters": _filters,
     "fields": _fields,
 }
-TABLE_BLOCK_TYPES = frozenset(_DATA_BLOCKS) | {"scope", "text", "summary", "template", "catalog", "findings", "chart", "row", "kpi"}
+TABLE_BLOCK_TYPES = frozenset(_DATA_BLOCKS) | {"scope", "text", "summary", "template", "catalog", "findings", "chart", "row", "kpi", "evidence_paragraphs"}
 
 
 def scope_template(block: dict, data: dict) -> str:
@@ -1130,6 +1130,11 @@ def _render_block_lines(
                             display=config.get("_number_display"), numbering=numbering,
                             authored=kind != "scope" or bool(block.get("text")))
 
+    if kind == "evidence_paragraphs":
+        from terminator.render.evidence_paragraphs import render
+
+        lines.extend(render(block, data, section, position, numbering, config.get("_number_display")))
+        return
     if kind in ("text", "scope"):
         source = scope_template(block, data) if kind == "scope" else str(block.get("text", ""))
         body = prose(source, "text")

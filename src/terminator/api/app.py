@@ -2323,6 +2323,10 @@ def create_app() -> FastAPI:
 
                 effective = lambda key: parts[key] if isinstance(parts.get(key), dict) else (current.get(key) or {})
                 validate_cross_ledger_layout(effective("report"), effective("render"))
+            if isinstance(parts.get("render"), dict):
+                from terminator.render.evidence_paragraphs import validate_sections
+
+                validate_sections(parts["render"])
             written = profiles_io.write_profile(target, body)
         except Exception as exc:
             raise HTTPException(400, f"写入失败: {exc}") from exc
@@ -2837,6 +2841,12 @@ def create_app() -> FastAPI:
                 entry["data"] = {**(data or {}), "_scopePreview": resolved}
                 if structure_only and not preview_reused and not strict and resolved["values"]:
                     entry["sample"] = True
+            if btype == "evidence_paragraphs":
+                from terminator.render.evidence_paragraphs import preview as evidence_preview
+
+                entry["data"] = {**(data or {}), "_evidenceParagraphs": evidence_preview(
+                    block, data or {}, fetched=preview_fetched and not is_mock,
+                    display=render.get("number_display"))}
             if btype == "findings":
                 entry["data"] = {**(data or {}), **finding_data(block, titles)}
                 if structure_only and not preview_reused and not strict:
