@@ -34,3 +34,38 @@ test("空行集只采用已声明的字段和类型",()=>{
   assert.deepEqual(resultSets({items:[]},shape),[{key:"items",count:0,keys:["key","count"],numeric:["count"],rows:[]}]);
   assert.deepEqual(resultSets({items:[{key:"甲",count:null}]},shape)[0].numeric,["count"]);
 });
+
+test("声明多列只读明确公开子集，保留业务粒度和真零，不采集可见内部列",async()=>{
+  const {composableSets}=await import("../src/projectionInput.ts");
+  const region={type:"string",unit:"",nullable:true,group:true};
+  const count={type:"integer",unit:"条",nullable:false,group:false};
+  const schema={
+    rowSets:{quality_detail_rows:{a:region,b:region,count,denom:count,secret:count}},
+    composableRowSets:["quality_detail_rows"],
+    composableColumns:{quality_detail_rows:["a","b","count","denom"]},
+    compositionCoverage:{quality_detail_rows:"complete"},
+  };
+  const data={quality_detail_rows:[{a:"一",b:"东",count:2,denom:0,secret:999}]};
+  const [set]=composableSets(data,schema);
+  assert.deepEqual(set.keys,["a","b","count","denom"]);
+  assert.equal(set.rows[0].denom,0);
+  assert.equal(set.rows[0].secret,undefined);
+  assert.equal(set.columns[2].unit,"条");
+  assert.equal(set.coverage,"complete");
+  assert.deepEqual(composableSets(data,{...schema,composableColumns:{quality_detail_rows:["a","count"]}}),[]);
+  assert.deepEqual(composableSets(data,{...schema,composableColumns:{}}),[]);
+  assert.equal(composableSets({...data,rowset_coverage:{quality_detail_rows:"complete"}},
+    {...schema, compositionCoverage:{}})[0].coverage,"unknown");
+  assert.equal(composableSets(data,{...schema,compositionCoverage:{quality_detail_rows:"limited"}})[0].coverage,"limited");
+  assert.deepEqual(composableSets(data,{...schema,compositionCoverage:{quality_detail_rows:"unavailable"}}),[]);
+});
+
+
+test("legacy chooser preserves its behaviour, but excludes explicitly display-only columns", () => {
+  const data={rows:[{axis:"北",total:0,join_state:"left"}]};
+  const shape={rowSets:{rows:{axis:{type:"string"},total:{type:"integer"},join_state:{type:"string"}}}};
+  assert.ok(resultSets(data,shape)[0].keys.includes("join_state"));
+  const [chosen]=resultSets(data,{...shape,composableRowSets:["rows"],composableColumns:{rows:["axis","total"]}});
+  assert.deepEqual(chosen.keys,["axis","total"]);
+  assert.deepEqual(chosen.rows,[{axis:"北",total:0}]);
+});

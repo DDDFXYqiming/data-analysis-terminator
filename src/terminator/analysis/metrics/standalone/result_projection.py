@@ -1,9 +1,10 @@
-"""A stable, read-only projection of two columns from a saved upstream result."""
+"""Read-only projection of saved upstream results, with legacy two-column compatibility."""
 from __future__ import annotations
 
+import json
 from math import isfinite
 
-from ..result_contract import describe, names
+from ..result_contract import composition_coverage, composition_fields, describe, names
 
 ROW_SETS = frozenset({"rows","items","buckets","points","detail_rows","summary_rows","series_rows","groupRows","branchRows","auditRows"})
 
@@ -14,6 +15,8 @@ class Module:
         "key_name": {"type": "string", "desc": "输出标签列名"},
         "value_name": {"type": "string", "desc": "输出数值列名"},
         "row_set":{"type":"string","required":True,"desc":"上游结果行集"},
+        "projection_columns":{"type":"array","itemType":"object","desc":"按明确上游契约选择的列",
+                              "formOmit":"由已声明多列投影面板选择"},
         "key_column":{"type":"string","required":True,"desc":"标签列"},
         "value_column":{"type":"string","required":True,"desc":"数值列"},
     }
@@ -27,6 +30,8 @@ class Module:
             raise ValueError("结果投影需要绑定一个保存过的上游指标 source")
         p=definition.params
         source=(context.get("metric_inputs") or {}).get("source") or {}
+        if "projection_columns" in p:
+            return project_declared(source, p["row_set"], declared_columns(p), definition.inputs["source"], context)
         return project(source,p.get("row_set"),p.get("key_column"),p.get("value_column"), *names(p))
 
 
@@ -85,6 +90,8 @@ def _check_source(definition, definitions):
         raise ValueError("结果投影不能引用自己")
     if sid not in definitions:
         raise ValueError(f"上游指标「{sid}」不存在；如要删除，请先解除下游投影绑定")
+    if "projection_columns" in definition:
+        return _check_declared(definition, definitions[sid])
     row_set,k,v=(definition.get(n) for n in ("row_set","key_column","value_column"))
     if not isinstance(row_set,str) or row_set not in ROW_SETS or any(
         not isinstance(x,str) or not x.strip() or len(x)>160 for x in (k,v)
@@ -99,6 +106,9 @@ def _check_source(definition, definitions):
     if shape["status"] != "declared":
         return
     fields = shape["rowSets"].get(row_set)
+    if row_set in shape.get("composableRowSets", ()):
+        # Later display-only fields (e.g. join status) are not valid even in the old picker.
+        fields = composition_fields(shape, row_set)
     if fields is None:
         raise ValueError(f"row_set 缺少行集「{row_set}」")
     for param, col in (("key_column", k), ("value_column", v)):
@@ -106,3 +116,141 @@ def _check_source(definition, definitions):
             raise ValueError(f"{param} 缺少路径 {row_set}[].{col}")
     if fields[v]["type"] not in {"number", "integer", "scalar"}:
         raise ValueError(f"value_column 路径 {row_set}[].{v} 不是数值")
+
+
+_META = ("type", "unit", "nullable", "group")
+_SCALARS = {"integer", "number", "boolean", "string", "scalar"}
+_NUMERIC = {"integer", "number"}
+
+
+def _stable_key(key):
+    return (isinstance(key, str) and 0 < len(key) <= 160 and key == key.strip()
+            and key.isprintable() and not any(char in key for char in ".[]")
+            and not key.startswith("_") and key not in {"constructor", "prototype"})
+
+
+def parse_projection_submission(value):
+    """Keep the existing scalar form transport scoped to one bounded list of column contracts."""
+    if not isinstance(value, str) or len(value) > 65536:
+        raise ValueError("投影列配置须为不超过 65536 字符的 JSON 文本")
+
+    def unique_object(pairs):
+        result = {}
+        for key, item in pairs:
+            if key in result:
+                raise ValueError("投影列配置不能重复使用属性")
+            result[key] = item
+        return result
+
+    try:
+        raw = json.loads(value, object_pairs_hook=unique_object)
+    except (json.JSONDecodeError, RecursionError) as exc:
+        raise ValueError("投影列配置不是有效的 JSON") from exc
+    declared_columns({"projection_columns": raw})
+    return raw
+
+
+def declared_columns(params):
+    if any(key in params for key in ("key_column", "value_column", "key_name", "value_name")):
+        raise ValueError("声明多列和旧两列不能混用")
+    raw = params.get("projection_columns")
+    if not isinstance(raw, list) or not 2 <= len(raw) <= 32:
+        raise ValueError("声明多列请选择 2–32 个公开列")
+    cols = {}
+    for entry in raw:
+        if not isinstance(entry, dict) or set(entry) != {"key", *_META}:
+            raise ValueError("声明多列须保留来源的列 ID 和类型、单位、缺失与粒度定义")
+        key = entry["key"]
+        if not _stable_key(key) or key in cols or not isinstance(entry["type"], str) or entry["type"] not in _SCALARS:
+            raise ValueError("声明多列不能使用重复、内部路径或非公开标量列")
+        if (not isinstance(entry["unit"], str) or len(entry["unit"]) > 80
+                or type(entry["group"]) is not bool or type(entry["nullable"]) is not bool):
+            raise ValueError("声明多列的单位、粒度或缺失定义无效")
+        if not entry["group"] and entry["type"] not in _NUMERIC:
+            raise ValueError("非粒度列只支持声明的数值度量")
+        cols[key] = {name: entry[name] for name in _META}
+    if not any(c["group"] for c in cols.values()) or not any(not c["group"] for c in cols.values()):
+        raise ValueError("声明多列至少保留一个粒度列和一个数值度量")
+    return cols
+
+
+def _check_declared(definition, source):
+    row_set = definition.get("row_set")
+    if not _stable_key(row_set):
+        raise ValueError("请选择已声明的公开行集")
+    cols = declared_columns(definition)
+    shape = describe(source.get("module"), source)
+    public = composition_fields(shape, row_set) or {}
+    declared = shape["rowSets"].get(row_set) or {}
+    if not public:
+        raise ValueError(f"行集「{row_set}」没有声明可组合的公开列")
+    for key, spec in cols.items():
+        if key not in public:
+            raise ValueError(f"列「{key}」未声明为可公开组合")
+        if spec != {name: public[key].get(name) for name in _META}:
+            raise ValueError(f"列「{key}」的类型、单位、缺失或粒度已变化，请重新预览绑定")
+    if omitted := [key for key, spec in declared.items() if spec.get("group") and key not in cols]:
+        raise ValueError("必须保留上游全部粒度键，尚缺：" + "、".join(omitted))
+
+
+def _scalar_matches(value, spec):
+    if value is None:
+        return spec["nullable"]
+    kind = spec["type"]
+    if type(value) is float and not isfinite(value):
+        return False
+    return ((kind == "scalar" and type(value) in (str, int, float, bool))
+            or kind == "integer" and type(value) is int
+            or kind == "number" and type(value) in (int, float)
+            or kind == "string" and type(value) is str
+            or kind == "boolean" and type(value) is bool)
+
+
+def project_declared(source, row_set, cols, source_id, context):
+    binding = {"metric": source_id, "row_set": row_set, "columns": list(cols)}
+    prior = source.get("source_scope")
+    prior = prior if isinstance(prior, dict) else {}
+    scope = {}
+    for key in ("engine", "version", "filtered"):
+        value = source.get(key, prior.get(key))
+        if type(value) in (str, int, bool):
+            scope[key] = value
+    for key in ("start_date", "end_date"):
+        value = context.get(key) or prior.get(key)
+        if isinstance(value, str) and value:
+            scope[key] = value
+    month = context.get("target_month") or (context.get("data_profile") or {}).get("target_month") or prior.get("month")
+    if isinstance(month, str) and month:
+        scope["month"] = month
+    common = {"columns": list(cols), "source_row_set": row_set, "source_binding": binding, "source_scope": scope}
+
+    def failed(reason):
+        return {**common, "rows": [], "status": "incompatible", "complete": False,
+                "rowset_coverage":{"rows":"unavailable"}, "reason":reason}
+
+    coverage = composition_coverage(source, row_set)
+    if coverage == "unavailable":
+        return failed("上游结果不可用或未授权，未生成投影")
+    rows = source.get(row_set)
+    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        return failed(f"上游不再提供行集「{row_set}」")
+    grain = [key for key, spec in cols.items() if spec["group"]]
+    result, seen = [], set()
+    for pos, row in enumerate(rows, 1):
+        for key, spec in cols.items():
+            if key not in row:
+                return failed(f"第 {pos} 行缺少已声明列「{key}」，不能当作空值")
+            if not _scalar_matches(row[key], spec):
+                return failed(f"第 {pos} 行列「{key}」不符合声明的标量类型或缺失规则")
+        identity = tuple((type(row[key]), row[key]) for key in grain)
+        if identity in seen:
+            return failed(f"第 {pos} 行的完整粒度重复，不能冒充唯一结果")
+        seen.add(identity)
+        result.append({key: row[key] for key in cols})
+    complete = coverage == "complete"
+    reason = {"limited":"上游结果受限，只保留已返回的行",
+              "unknown":"上游完整性未知，只保留已观察的行",
+              "complete":None}[coverage]
+    status = ("ok" if result else "empty") if complete else ("partial" if coverage == "limited" else "unknown")
+    return {**common, "rows":result, "status":status, "complete": None if coverage == "unknown" else complete,
+            "rowset_coverage":{"rows":coverage}, "reason":reason}
