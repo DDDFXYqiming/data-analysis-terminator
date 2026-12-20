@@ -386,3 +386,19 @@
 @media (max-width: 600px) {
   .ledger-batch-settings { grid-template-columns: 1fr; }
 }
+
+.ledger-sheet-collapsed {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  min-height: 50px;
+}
+.ledger-sheet-collapsed .ledger-sheet-summary {
+  min-width: 0;
+  overflow: hidden;
+}
+.ledger-sheet-collapsed .ledger-sheet-summary > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
