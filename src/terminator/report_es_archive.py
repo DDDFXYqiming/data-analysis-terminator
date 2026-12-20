@@ -185,7 +185,7 @@ class Capture:
         if metric != self.grant.metric or self.proof is not None:
             return
         g = self.grant
-        if not index_verified or engine.index != g.index or not engine.pit or not self.accepts(engine):
+        if not index_verified or engine.index != g.index or not engine.snapshot.is_open or not self.accepts(engine):
             return
         intended = primary_query(self.context)
         if (query.where != intended.where or query.timezone != intended.timezone
@@ -222,15 +222,13 @@ class Capture:
                 if not self.current() or time.monotonic() >= deadline:
                     return
                 body = {
-                    "query": _filter(query), "pit": {"id": engine.pit, "keep_alive": "2m"},
+                    "query": _filter(query),
                     "size": min(500, g.max_rows), "timeout": "4s", "track_total_hits": True,
                     "sort": [{"_shard_doc": "asc"}], "_source": {"includes": list(g.fields)},
                 }
                 if cursor is not None:
                     body["search_after"] = cursor
-                page = engine.client.options(request_timeout=5, max_retries=0).search(
-                    body=body, allow_partial_search_results=False)
-                engine.pit = page.get("pit_id") or engine.pit
+                page = engine.search(body, request_timeout=5)
                 check_search_result(page)
                 shards = page.get("_shards", {})
                 if (page.get("terminated_early") or shards.get("successful") != shards.get("total")

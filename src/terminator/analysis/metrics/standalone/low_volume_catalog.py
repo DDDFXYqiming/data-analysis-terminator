@@ -42,7 +42,7 @@ class Module:
         return shared
 
     def build_query(self, definition: MetricDefinition, context: dict[str, Any]) -> dict[str, Any]:
-        self._shared(definition, context)
+        # Read at execution time, through the task snapshot when present.
         return None
 
     def normalize(self, definition: MetricDefinition, response: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:

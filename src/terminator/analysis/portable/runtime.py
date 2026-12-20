@@ -120,7 +120,7 @@ def record_pages(scope, context, fields):
     raise ValueError(f"引擎 {engine} 不支持明细读取")
 
 
-def open_executor(stack, context: dict, index: str):
+def open_executor(stack, context: dict, index: str, *, snapshot=None):
     engine = engine_of(context["data_profile"])
     if engine == "duckdb":
         from terminator.analysis.portable.duckdb import execute
@@ -131,7 +131,7 @@ def open_executor(stack, context: dict, index: str):
     if engine == "elasticsearch":
         from terminator.analysis.portable.elasticsearch import ElasticAnalysis
 
-        engine = ElasticAnalysis(context["es"], index)
+        engine = ElasticAnalysis(snapshot.client if snapshot is not None else context["es"], index, snapshot=snapshot)
         capture = context.get("archive_order_capture")
         index_verified = bool(capture and index == capture.grant.index and capture.accepts(engine))
         executor = stack.enter_context(engine)

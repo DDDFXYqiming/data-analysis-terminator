@@ -214,7 +214,7 @@ class TerminatorAgent:
         if checkpoint_for_render and store is not None and key:
             if self._verified_metric_key(profile, store, key, pins):
                 store.save_checkpoint(key, results)
-            elif loaded:
+            elif context.get("_verified_preview_used", bool(loaded)):
                 raise ValueError("生成期间数据或统计口径已变化，未复用旧结果生成报告，请重新核对运行")
         bound = self.confirmed_rule_scope
         source, frozen_rules = self.last_rule_scope.profile, self.last_rule_scope.rules
