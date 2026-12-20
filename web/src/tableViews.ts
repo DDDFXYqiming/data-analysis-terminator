@@ -1,4 +1,4 @@
-import { chartCell, isRow, type Row } from "./chartData";
+import { chartCell, isRow, type Row } from "./chartData.ts";
 
 const plain = new Intl.NumberFormat("en-US",{maximumFractionDigits:2});
 const currency = new Intl.NumberFormat("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -113,9 +113,88 @@ function grouped(rows:Row[],original:Row[],cfg:Row,limit:number):Grid {
   return {labels:["分组","明细","数值"],cells,summary};
 }
 
+const monthLabel=/^(?!0000)[0-9]{4}-(?:0[1-9]|1[0-2])$/;
+const own=(row:Row,key:string)=>Object.prototype.hasOwnProperty.call(row,key);
+
+function scalarOrder(left:string,right:string){
+  const a=Array.from(left,x=>x.codePointAt(0)!);
+  const b=Array.from(right,x=>x.codePointAt(0)!);
+  for(let i=0;i<Math.min(a.length,b.length);i++)if(a[i]!==b[i])return a[i]-b[i];
+  return a.length-b.length;
+}
+
+export function joinMonthLayout(value:unknown):Row|null{
+  if(typeof value!=="string"||value.length>8192)return null;
+  try { const shape=JSON.parse(value); return isRow(shape)?shape:null; } catch { return null; }
+}
+
+function joinedMonths(data:unknown,config:Row,settings:Row){
+  const shape=isRow(data)?joinMonthLayout(data._join_view):null;
+  if(!isRow(data)||!shape||!isRow(data.rowset_coverage)
+      ||data.rowset_coverage.rows!=="complete"||data.complete!==true||data.approximate||data.truncated
+      ||data.rows_omitted||data._error||Array.isArray(data.truncatedRowSets)&&data.truncatedRowSets.includes("rows"))
+    throw Error("按月展开需要完整的复合键关联结果，请重新取真实数据");
+  if(![null,undefined,"","rows"].includes(config.rows as string|null|undefined)||"row_filter" in config||config.table_rank_window)
+    throw Error("按月展开仅读取完整关联行集 rows；取消正文行筛选或排名窗口");
+  const keys=shape.keys;
+  const known=shape.measures;
+  const monthKey=settings.month_key;
+  const measures=settings.month_measures;
+  if(!Array.isArray(keys)||keys.length<2||keys.length>4||typeof monthKey!=="string"||!keys.includes(monthKey)
+      ||!Array.isArray(known)||!Array.isArray(measures)||measures.length<1||measures.length>3
+      ||measures.some(m=>typeof m!=="string"||!known.includes(m))||new Set(measures).size!==measures.length)
+    throw Error("按月展开请选择一个已发布的月份键及 1–3 个关联度量");
+  if(!Array.isArray(data.rows))throw Error("未取得关联结果的实际 rows");
+  const objects=(keys as string[]).filter(k=>k!==monthKey);
+  const groups=new Map<string,{identity:string[];byMonth:Map<string,{index:number;values:(number|null)[]}>}>();
+  const months=new Set<string>();
+  data.rows.forEach((row,i)=>{
+    const index=i+1;
+    const month=isRow(row)?row[monthKey]:null;
+    if(typeof month!=="string"||month.length!==7||!monthLabel.test(month)||!isRow(row))
+      throw Error(`关联结果第 ${index} 行不是明确 YYYY-MM 月份；未猜测期间`);
+    const rawIdentity=objects.map(k=>row[k]);
+    if(rawIdentity.some(v=>typeof v!=="string"||!v.trim()))
+      throw Error(`关联结果第 ${index} 行对象键缺失或非文本，不能旋转`);
+    if(measures.some(m=>!own(row,m)||row[m]!==null&&!numeric(row[m])))
+      throw Error(`关联结果第 ${index} 行缺少已选度量或值并非数值`);
+    const identity=rawIdentity as string[], location=JSON.stringify(identity);
+    const group=groups.get(location)??{identity,byMonth:new Map()};
+    const prior=group.byMonth.get(month);
+    if(prior)throw Error(`第 ${prior.index} 和 ${index} 行的对象月份键重复，未进行汇总`);
+    group.byMonth.set(month,{index,values:measures.map(m=>row[m] as number|null)});
+    groups.set(location,group);
+    months.add(month);
+    const width=months.size*measures.length;
+    if(width>80||groups.size>2000||width*groups.size>60000)
+      throw Error("按月展开的行列超出展示上限，请缩小上游范围或减少度量；未裁剪");
+  });
+  if(config.limit!=null&&!config.limit_unbounded&&groups.size>Number(config.limit))
+    throw Error("正文行数上限不足以展示展开后的完整对象，请调高或选全部返回行；未裁剪");
+  const titles=new Map<string,string>();
+  if(Array.isArray(config.columns))for(const column of config.columns)if(isRow(column)&&typeof column.key==="string"&&column.label)
+    titles.set(column.key,String(column.label));
+  const units=isRow(data.units)?data.units:{};
+  const dynamic=Array.from(months).sort().flatMap(month=>measures.map((m,index)=>{
+    const key=`_month_${month}_${m}`;
+    const label=month+" · "+(titles.get(m)??m)+(units[m]?`（${units[m]}）`:"");
+    return {key,label,index,month};
+  }));
+  const columns=[...objects.map(key=>({key,label:titles.get(key)??key})),...dynamic.map(({key,label})=>({key,label}))];
+  const ordered=[...groups.values()].sort((a,b)=>{
+    for(let i=0;i<a.identity.length;i++){const order=scalarOrder(a.identity[i],b.identity[i]);if(order)return order;}
+    return 0;
+  });
+  return {columns,rows:ordered.map(({identity,byMonth})=>Object.fromEntries([
+    ...objects.map((key,i)=>[key,identity[i]]),...dynamic.map(({key,index,month})=>[key,byMonth.get(month)?.values[index]??null]),
+  ])),summary:undefined};
+}
+
 export function tableView(data:unknown,config:Row,original:Row[],rows:Row[]) {
   const settings=config.table_view;
-  if(!isRow(data)||!isRow(settings)||!settings.mode)return null;
+  if(!isRow(settings)||!settings.mode)return null;
+  if(settings.mode==="join_months")return joinedMonths(data,config,settings);
+  if(!isRow(data))return null;
   if(data.pivotSeries||config.nested)throw Error("对照列组仅支持普通表格");
   if(config.rows&&!Array.isArray(chartCell(data,String(config.rows))))throw Error("对照表缺少指定行集，请检查来源");
   const limit=config.limit_unbounded ? Math.max(rows.length,1) : Number(config.limit||200);

@@ -470,6 +470,8 @@ def display_table(data: dict[str, Any], block: dict[str, Any]):
         shown = len(rows)
         if totals:
             rows = rows + totals
+    elif mode == "join_months":
+        shown = count = len(rows)  # Counts now refer to distinct objects, not the original monthly detail.
     else:
         shown = min(count, len(rows) if block.get("limit_unbounded") else int(block.get("limit") or 200))
     note = ""

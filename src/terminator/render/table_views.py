@@ -1,5 +1,7 @@
 from decimal import Decimal, ROUND_HALF_UP, localcontext
 from math import isfinite
+import json
+import re
 
 from .table_rows import table_cell
 
@@ -143,11 +145,86 @@ def grouped(rows, original, options, limit, keep_next=None):
     return ["分组", "明细", "数值"], result
 
 
+
+_MONTH = re.compile(r"(?!0000)[0-9]{4}-(?:0[1-9]|1[0-2])")
+
+
+def joined_months(data, block, options):
+    from terminator.analysis.metrics.result_contract import composition_coverage
+    from terminator.analysis.metrics.standalone.pivot_matrix import MAX_PIVOT_CELLS, MAX_VISIBLE_COLUMNS, MAX_VISIBLE_ROWS
+
+    marker = data.get("_join_view")
+    try:
+        shape = json.loads(marker) if isinstance(marker, str) and len(marker) <= 8_192 else None
+    except ValueError:
+        shape = None
+    coverage = data.get("rowset_coverage")
+    if (not isinstance(shape, dict) or not isinstance(coverage, dict) or coverage.get("rows") != "complete"
+            or data.get("complete") is not True or composition_coverage(data, "rows") != "complete"):
+        raise ValueError("按月展开需要完整的复合键关联结果，请重新取真实数据")
+    if block.get("rows") not in (None, "", "rows") or "row_filter" in block or block.get("table_rank_window"):
+        raise ValueError("按月展开仅读取完整关联行集 rows；取消正文行筛选或排名窗口")
+    rows = data.get("rows")
+    keys, known = shape.get("keys"), shape.get("measures")
+    key = options.get("month_key")
+    measures = options.get("month_measures")
+    if (not isinstance(keys, (list, tuple)) or not 2 <= len(keys) <= 4 or key not in keys
+            or not isinstance(known, list) or not isinstance(measures, list) or not 1 <= len(measures) <= 3
+            or any(not isinstance(m, str) or m not in known for m in measures) or len(set(measures)) != len(measures)):
+        raise ValueError("按月展开请选择一个已发布的月份键及 1–3 个关联度量")
+    if not isinstance(rows, list):
+        raise ValueError("未取得关联结果的实际 rows")
+    objects = [k for k in keys if k != key]
+    labels = {col.get("key"): str(col.get("label")) for col in block.get("columns") or []
+              if isinstance(col, dict) and isinstance(col.get("key"), str) and col.get("label")}
+    units = data.get("units") or {}
+    periods, groups = set(), {}
+    for number_in_source, row in enumerate(rows, 1):
+        month = row.get(key) if isinstance(row, dict) else None
+        if not isinstance(month, str) or not _MONTH.fullmatch(month):
+            raise ValueError(f"关联结果第 {number_in_source} 行不是明确 YYYY-MM 月份；未猜测期间")
+        identity = tuple(row.get(k) for k in objects)
+        if any(not isinstance(v, str) or not v.strip() for v in identity):
+            raise ValueError(f"关联结果第 {number_in_source} 行对象键缺失或非文本，不能旋转")
+        if any(m not in row or row[m] is not None and not number(row[m]) for m in measures):
+            raise ValueError(f"关联结果第 {number_in_source} 行缺少已选度量或值并非数值")
+        monthly = groups.setdefault(identity, {})
+        if month in monthly:
+            raise ValueError(f"第 {monthly[month][0]} 和 {number_in_source} 行的对象月份键重复，未进行汇总")
+        monthly[month] = (number_in_source, tuple(row[m] for m in measures))
+        periods.add(month)
+        width = len(periods) * len(measures)
+        if width > MAX_VISIBLE_COLUMNS or len(groups) > MAX_VISIBLE_ROWS or width * len(groups) > MAX_PIVOT_CELLS:
+            raise ValueError("按月展开的行列超出展示上限，请缩小上游范围或减少度量；未裁剪")
+    if block.get("limit") is not None and not block.get("limit_unbounded") and len(groups) > int(block["limit"]):
+        raise ValueError("正文行数上限不足以展示展开后的完整对象，请调高或选全部返回行；未裁剪")
+    columns = [{"key": k, "label": labels.get(k, k)} for k in objects]
+    generated = []
+    for month in sorted(periods):
+        for i, measure in enumerate(measures):
+            column = f"_month_{month}_{measure}"
+            label = month + " · " + labels.get(measure, measure)
+            if units.get(measure):
+                label += f"（{units[measure]}）"
+            columns.append({"key": column, "label": label})
+            generated.append((month, i, column))
+    result = []
+    for identity, monthly in sorted(groups.items()):
+        row = dict(zip(objects, identity, strict=True))
+        row.update({column: monthly[month][1][i] if month in monthly else None
+                    for month, i, column in generated})
+        result.append(row)
+    return columns, result
+
 def present(data, block, original, filtered, keep_next=None):
     cfg = block.get("table_view")
     if not isinstance(cfg, dict) or not cfg.get("mode"):
         return None
-    if data.get("pivotSeries") or block.get("nested"):
+    if block.get("nested"):
+        raise ValueError("对照列组仅支持普通表格")
+    if cfg["mode"] == "join_months":
+        return joined_months(data, block, cfg)
+    if data.get("pivotSeries"):
         raise ValueError("对照列组仅支持普通表格")
     if block.get("rows") and not isinstance(table_cell(data, str(block["rows"])), list):
         raise ValueError("对照表缺少指定行集，请检查来源")

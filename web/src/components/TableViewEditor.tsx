@@ -1,10 +1,16 @@
 import { Input, InputNumber, Switch } from "antd";
 import { isRow } from "../chartData";
+import { joinMonthLayout } from "../tableViews";
 import type { TablePropertyField } from "./TableOutputEditor";
 
-export function TableViewEditor({value,fields,update,Field}:{value:unknown;fields:string[];update:(v:Record<string,unknown>)=>void;Field:TablePropertyField}) {
+export function TableViewEditor({value,fields,joinView,update,Field}:{value:unknown;fields:string[];joinView?:unknown;update:(v:Record<string,unknown>)=>void;Field:TablePropertyField}) {
   const cfg=isRow(value)?value:{};
   const mode=String(cfg.mode||"");
+  const join=joinMonthLayout(joinView)??{};
+  const joinKeys=Array.isArray(join.keys)?join.keys.filter((k):k is string=>typeof k==="string"):[];
+  const joinMeasures=Array.isArray(join.measures)?join.measures.filter((k):k is string=>typeof k==="string"):[];
+  const pickedMeasures=Array.isArray(cfg.month_measures)?cfg.month_measures:[];
+  const canRotate=joinKeys.length>=2&&joinMeasures.length>0;
   const set=(key:string,v:unknown)=>update({...cfg,[key]:v});
   const toggle=(key:string,title:string,checked=true)=><Field label={title} key={key}>
     <Switch size="small" aria-label={title} checked={Boolean(cfg[key]??checked)} onChange={v=>set(key,v)}/>
@@ -15,7 +21,20 @@ export function TableViewEditor({value,fields,update,Field}:{value:unknown;field
     </select>
   </Field>;
   return <>
-    {select("mode","表格展示",[["","普通表格"],["period","同环比对照"],["target","目标达成对照"],["groups","分组小计"]],"")}
+    {select("mode","表格展示",[["","普通表格"],["period","同环比对照"],["target","目标达成对照"],["groups","分组小计"],...(canRotate||mode==="join_months"?[["join_months","按月展开关联结果"]]:[])],"")}
+    {mode==="join_months"&&<>
+      {canRotate?<>
+        {select("month_key","展开月份键",[["","请选择 YYYY-MM 月份键"],...joinKeys.map(k=>[k,k])],"")}
+        <Field label="展开度量（最多三列）">
+          {joinMeasures.map(k=><label key={k}>
+            <input type="checkbox" aria-label={`月列度量 ${k}`} checked={pickedMeasures.includes(k)}
+              disabled={!pickedMeasures.includes(k)&&pickedMeasures.length>=3}
+              onChange={e=>set("month_measures", e.target.checked?[...pickedMeasures,k]:pickedMeasures.filter(m=>m!==k))}/>{k}
+          </label>)}
+        </Field>
+      </>:<p role="status">未取得完整复合键关联结果，请重新取真实数据。</p>}
+      <p className="ins-hint ins-table-hint">同一对象的其他键保留；按真实月份扩列，缺报留空，真实零保留，不重新计算或汇总。Excel 原长表仍可独立输出全部返回行。</p>
+    </>}
     {mode==="period"&&<>
       {select("format","本期与基期格式",[["count","数量"],["money","金额"],["percent","百分比（25 表示 25%）"]],"count")}
       {toggle("year_first","同比在前",false)}
