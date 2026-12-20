@@ -4,6 +4,57 @@
  */
 
 export interface paths {
+    "/api/profiles/{name}/metric-scopes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Catalog */
+        get: operations["catalog_api_profiles__name__metric_scopes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/profiles/{name}/metric-scopes/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview */
+        post: operations["preview_api_profiles__name__metric_scopes_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/profiles/{name}/metric-scopes/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Apply */
+        post: operations["apply_api_profiles__name__metric_scopes_apply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/history-list/preview": {
         parameters: {
             query?: never;
@@ -2423,6 +2474,125 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** FieldMapping */
+        FieldMapping: {
+            /** Old */
+            old: string;
+            /** New */
+            new: string;
+        };
+        /** MetricScopeOption */
+        MetricScopeOption: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+        };
+        /** ScopeRegistration */
+        ScopeRegistration: {
+            /** Name */
+            name: string;
+            /** Old */
+            old: string;
+            /** Official */
+            official: string;
+            /** Oldbasis */
+            oldBasis: string;
+            /** Officialbasis */
+            officialBasis: string;
+            /** Fields */
+            fields: components["schemas"]["FieldMapping"][];
+        };
+        /** ScopeCatalog */
+        ScopeCatalog: {
+            /** Revision */
+            revision: string;
+            /** Metrics */
+            metrics: components["schemas"]["MetricScopeOption"][];
+            /** Registrations */
+            registrations: components["schemas"]["ScopeRegistration"][];
+        };
+        /** ScopeObservedField */
+        ScopeObservedField: {
+            /** Type */
+            type: string;
+            /** Number */
+            number: number | null;
+        };
+        /** ScopeUse */
+        ScopeUse: {
+            /** Id */
+            id: string;
+            /** Area */
+            area: string;
+            /** Label */
+            label: string;
+            /** Detail */
+            detail: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "ready" | "manual" | "comparison";
+            /** Maycompare */
+            mayCompare: boolean;
+        };
+        /** ScopePreviewResult */
+        ScopePreviewResult: {
+            /** Preview */
+            preview: string;
+            /** Proof */
+            proof: string;
+            /** Oldfields */
+            oldFields: {
+                [key: string]: components["schemas"]["ScopeObservedField"];
+            };
+            /** Officialfields */
+            officialFields: {
+                [key: string]: components["schemas"]["ScopeObservedField"];
+            };
+            /** Uses */
+            uses: components["schemas"]["ScopeUse"][];
+        };
+        /** ScopeApplied */
+        ScopeApplied: {
+            /** Revision */
+            revision: string;
+            /** Switched */
+            switched: number;
+            /** Kept */
+            kept: number;
+        };
+        /** ScopeApplyRequest */
+        ScopeApplyRequest: {
+            /** Revision */
+            revision: string;
+            /** Preview */
+            preview: string;
+            /** Switch */
+            switch?: string[];
+            /** Keep */
+            keep?: string[];
+        };
+        /** ScopePreviewRequest */
+        ScopePreviewRequest: {
+            /** Revision */
+            revision: string;
+            /** Old */
+            old: string;
+            /** Official */
+            official: string;
+            /** Concept */
+            concept: string;
+            /** Oldbasis */
+            oldBasis: string;
+            /** Officialbasis */
+            officialBasis: string;
+            /** Proof */
+            proof?: string | null;
+            /** Fields */
+            fields?: components["schemas"]["FieldMapping"][];
+        };
         HistoryListPreview: {
             /** Sheets */
             sheets: string[];
@@ -6724,6 +6894,107 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    catalog_api_profiles__name__metric_scopes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScopeCatalog"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_api_profiles__name__metric_scopes_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScopePreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScopePreviewResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    apply_api_profiles__name__metric_scopes_apply_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScopeApplyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScopeApplied"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     preview_history_list_api_history_list_preview_post: {
         parameters: {
             query?: never;

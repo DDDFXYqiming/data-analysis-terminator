@@ -1189,3 +1189,15 @@ export async function profileImportRequest(files: File[], directory: boolean, na
   }
   return res.json();
 }
+
+const metricScopes = (profile: string) => "/api/profiles/" + encodeURIComponent(profile) + "/metric-scopes";
+export const loadMetricScopes = (profile: string, signal?: AbortSignal) =>
+  jsonFetch<Schemas["ScopeCatalog"]>(metricScopes(profile), {signal});
+export const previewMetricScope = (profile: string, body: Schemas["ScopePreviewRequest"]) =>
+  jsonFetch<Schemas["ScopePreviewResult"]>(metricScopes(profile)+"/preview", {
+    method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body),
+  });
+export const applyMetricScope = (profile: string, body: Schemas["ScopeApplyRequest"]) =>
+  jsonFetch<Schemas["ScopeApplied"]>(metricScopes(profile)+"/apply", {
+    method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body),
+  });
