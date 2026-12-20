@@ -12,6 +12,7 @@ class Module:
     PREVIEW_WITHOUT_QUERY = True
     PARAM_KEYS = (
         "history_items",
+        "history_match_mode",
         "source_columns",
         "source_sheet",
         "content_field",
@@ -29,6 +30,8 @@ class Module:
     PARAM_SCHEMA = {
         "history_items": {"type": "object", "desc": "用户选择并映射的历史清单",
                           "formOmit": "由历史清单面板配置"},
+        "history_match_mode": {"type": "enum", "options": [history_list.CHANNELS, history_list.EXACT_LABEL],
+                               "desc": "历史核对口径", "formOmit": "由历史清单面板选择"},
         "source_path": {"type": "string", "desc": "旧方案历史来源", "formOmit": "仅沿用旧配置，不接受输入路径"},
         "source_sheet": {"type": "string", "desc": "旧清单工作表", "formOmit": "新清单直接选择工作表"},
         "source_columns": {"type": "object", "desc": "旧表头映射", "formOmit": "新清单直接选择列"},
@@ -124,6 +127,8 @@ class Module:
 
     def build_query(self, definition: MetricDefinition, context: dict[str, Any]) -> dict[str, Any] | None:
         params = definition.params
+        if history_list.match_mode(params) == history_list.EXACT_LABEL:
+            return history_list.exact_query(definition, context)
         if "history_items" in params:
             return history_list.query(definition, context)
         _, rows = self._legacy_rows(definition, context)
@@ -188,6 +193,8 @@ class Module:
 
     def normalize(self, definition: MetricDefinition, response: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
         params = definition.params
+        if history_list.match_mode(params) == history_list.EXACT_LABEL:
+            return history_list.exact_result(definition, response)
         if "history_items" in params:
             return history_list.result(definition, response)
         path, rows = self._legacy_rows(definition, context)

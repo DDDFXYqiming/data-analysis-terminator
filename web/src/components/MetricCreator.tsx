@@ -356,6 +356,7 @@ export default function MetricCreator({
     : portable ? genericEdit ? savedAggregate(data) : aggregateParams(poolFields, data) : schema ? {
       ...cleanParams(schema, data),
       ...(history && Object.prototype.hasOwnProperty.call(data, "history_items") ? { history_items: data.history_items } : {}),
+      ...(history && typeof data.history_match_mode === "string" ? { history_match_mode: data.history_match_mode } : {}),
       ...(nested ? Object.fromEntries(["sub_agg","sub2_agg"].filter(k => !!data[k]).map(k => [k, data[k]])) : {}),
     } : {};
   const params = paramsFor(draft);
@@ -386,11 +387,14 @@ export default function MetricCreator({
       !params.duration_topic_field && (params.duration_exclude_field || params.duration_evidence_field ||
         params.duration_evidence_limit !== undefined) ? "配置倒挂复核时请先选择主题字段" : "";
   const historySource = draft.history_items as HistorySource | null | undefined;
-  const historyRows = history && historySource?.rows;
-  const historyIssue = historyRows && historyRows.length ?
+  const historyRows = history ? historySource?.rows : undefined;
+  const historyExact = history && draft.history_match_mode === "exact_label";
+  const historyIssue = !historyRows?.length ? "" : historyExact ?
+    (!params.theme_field || !params.province_field || params.theme_field === params.province_field ?
+      "已接入清单：请选择不同的明细主题和地区完整值字段" : "") :
     !params.content_field || !params.province_field ? "已接入清单：请选择明细正文和省区字段" :
       historyRows.some(row => !!row.theme) && !params.theme_field ? "清单包含主题映射：请选择明细主题字段" :
-      historyRows.some(row => !!row.object) && !params.object_field ? "清单包含对象映射：请选择明细对象字段" : "" : "";
+      historyRows.some(row => !!row.object) && !params.object_field ? "清单包含对象映射：请选择明细对象字段" : "";
   const nestedIssue = nested ? nestedMetricProblem(draft, seed, !!editId) : "";
   const scoreStarted = moduleName === "column_quality" && ["quality_score_field", "quality_score_topic_field", "quality_score_cutoff"]
     .some(key => draft[key] !== undefined && draft[key] !== null && draft[key] !== "");
@@ -653,6 +657,7 @@ export default function MetricCreator({
     }
     if (isFieldParam(param.key) && (poolFields.length || moduleName === "date_histogram_nested")) {
       const candidates = poolFields.filter((field) => {
+        if (historyExact && ["theme_field", "province_field"].includes(param.key)) return ["keyword", "string"].includes(field.type);
         if (moduleName === "date_histogram_nested" && param.key === "field") return matchesFieldType(field.type, "datetime");
         if (moduleName === "classification_review" || param.key === "quality_score_topic_field") {
           return ["string","keyword","text"].includes(field.type);
@@ -754,6 +759,7 @@ export default function MetricCreator({
           {windowEdit && <p className="metric-note">仅调整判据和展示条数。已绑定上期 {String(pairedInputs?.before)}、本期 {String(pairedInputs?.after)}，不改取数口径。</p>}
           {windowIssue && <p role="alert" className="metric-error">{windowIssue}</p>}
           {history && schema && <HistoryListFields source={historySource} legacy={!!draft.source_path}
+            exact={historyExact} onExact={value => changeParams({...draft, history_match_mode: value ? "exact_label" : "same_scope_channels"})}
             disabled={!!busy} onChange={next => changeParams({...draft, history_items: next})} />}
           {historyIssue && <p role="alert" className="metric-error">{historyIssue}</p>}
           {nested && schema && <NestedMetricFields draft={draft} seed={seed} fields={poolFields}
@@ -812,6 +818,7 @@ export default function MetricCreator({
           ) : schema?.params.length ? (() => {
             const renderOne = (param: Param) => {
               if (moduleName === "duplicate_groups" && param.key === "duplicate_month_field" && draft.duplicate_window !== "per_month") return null;
+              if (historyExact && ["content_field", "object_field"].includes(param.key)) return null;
               const problem = paramProblem(param, draft[param.key]);
               return (
                 <div className="metric-param" key={param.key} data-param={param.key}>

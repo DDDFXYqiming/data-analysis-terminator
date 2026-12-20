@@ -5,6 +5,11 @@ import json
 import re
 from typing import Any
 
+from terminator.data.es_client import check_search_result, exact_hit_count
+
+CHANNELS = "same_scope_channels"
+EXACT_LABEL = "exact_label"
+
 MAX_ROWS = 200
 MAX_PAYLOAD = 125_000
 FIELDS = {"phrase": 160, "province": 120, "theme": 160, "object": 160, "category": 120,
@@ -55,12 +60,26 @@ def parse_source(value: Any) -> dict | None:
 
 
 def matches(definition):
-    source = parse_source(definition.params["history_items"])
+    source = parse_source(definition.params.get("history_items"))
     return source["rows"] if source is not None else None
 
 
+def match_mode(params):
+    mode = params.get("history_match_mode", CHANNELS)
+    if mode not in (CHANNELS, EXACT_LABEL):
+        raise ValueError("请选择已有的历史核对口径")
+    return mode
+
+
 def validate_fields(params: dict, rows: list[dict] | None) -> None:
+    mode = match_mode(params)
     if not rows:
+        return
+    if mode == EXACT_LABEL:
+        fields = [params.get(name) for name in ("theme_field", "province_field")]
+        if (any(not isinstance(field, str) or not field.strip() or any(c in field for c in "*?,")
+                for field in fields) or fields[0] == fields[1]):
+            raise ValueError("历史标签精确核对须分别选择当前标签和地区的完整值字段")
         return
     for key, needed, label in (
         ("content_field", True, "明细正文字段"), ("province_field", True, "明细省区字段"),
@@ -180,3 +199,103 @@ def result(definition, response: dict) -> dict:
         "available": True, "source_state": "connected", "source_path": "",
         "data_gap": "" if active else "历史清单已接入，本期同省零命中；不能据此判定已解决",
     }
+
+
+def _check_exact_mapping(es, index, values):
+    # Use only the already selected index/alias, never a wildcard or a new source.
+    if not isinstance(index, str) or not index or index == "_all" or any(c in index for c in "*?,:"):
+        raise ValueError("精确核对须连接当前方案的一个明确索引或别名")
+    parents = {field.rsplit(".", 1)[0] for field in values if "." in field}
+    mappings = es.indices.get_field_mapping(index=index, fields=sorted(set(values) | parents))
+    if not mappings:
+        raise ValueError("无法核对当前索引的标签和地区映射")
+
+    def metadata(fields, field):
+        entry = fields.get(field, {})
+        options = entry.get("mapping", {})
+        return next(iter(options.values())) if entry.get("full_name") == field and len(options) == 1 else {}
+
+    for definition in mappings.values():
+        fields = definition.get("mappings", {})
+        for field, targets in values.items():
+            info = metadata(fields, field)
+            cutoff = info.get("ignore_above")
+            if ("." in field and metadata(fields, field.rsplit(".", 1)[0]).get("type") not in {"text", "keyword"}
+                    or info.get("type") != "keyword" or info.get("index") is False
+                    or any(key in info for key in ("normalizer", "null_value", "script"))
+                    or cutoff is not None and any(len(value) > cutoff for value in targets)):
+                raise ValueError(f"字段「{field}」须使用可索引、无归一化的 keyword 完整值，且能保留所选历史标签或地区。不会回退为正文匹配")
+
+
+def exact_query(definition, context):
+    rows = matches(definition)
+    if not rows:
+        return None
+    validate_fields(definition.params, rows)
+    label = definition.text_param("theme_field")
+    region = definition.text_param("province_field")
+    areas: dict[str, set[str]] = {}
+    for row in rows:
+        areas.setdefault(row["phrase"], set()).update(province_names(row["province"]))
+    if context.get("es") is not None:
+        _check_exact_mapping(context["es"], context.get("es_index"), {label: areas, region: set().union(*areas.values())})
+    labels = list(areas)
+
+    def exact_in_regions(phrase, places):
+        return {"bool": {"filter": [{"term": {label: phrase}}, {"terms": {region: places}}]}}
+
+    filters = {f"n{i}": {"term": {label: word}} for i, word in enumerate(labels)}
+    filters.update({f"r{i}": exact_in_regions(row["phrase"], province_names(row["province"]))
+                    for i, row in enumerate(rows)})
+    filters["regional_union"] = _union([exact_in_regions(word, sorted(areas[word])) for word in labels])
+    return {
+        "__standalone__": True, "size": 0, "track_total_hits": True,
+        "query": {"bool": {"filter": [context.get("query") or {"match_all": {}}, {"terms": {label: labels}}]}},
+        "aggs": {"history_exact": {"filters": {"filters": filters}}},
+    }
+
+
+def exact_result(definition, response):
+    rows = matches(definition)
+    missing = rows is None
+    core = unavailable(definition, "unconnected" if missing else "empty",
+                       "历史清单未接入，无可核对的标签" if missing else "已接入空历史清单，无可核对的标签")
+    core.update(history_match_mode=EXACT_LABEL, exact_label_rows=[], exact_label_totals={
+        "history_rows": None if missing else len(rows), "unique_national_count": None, "unique_regional_count": None,
+    })
+    if not rows:
+        return core
+    check_search_result(response)
+    national = exact_hit_count(response.get("hits") or {})
+    buckets = (response.get("aggregations") or {}).get("history_exact", {}).get("buckets", {})
+    if national is None or response.get("terminated_early") or not isinstance(buckets, dict):
+        raise ValueError("未取得完整的标签精确查询，不能把未知记为零")
+
+    def count(key):
+        value = (buckets.get(key) or {}).get("doc_count")
+        if type(value) is not int or not 0 <= value <= national:
+            raise ValueError("未取得完整的标签精确查询，不能把未知记为零")
+        return value
+
+    regional = count("regional_union")
+    labels = {word: count(f"n{i}") for i, word in enumerate(dict.fromkeys(row["phrase"] for row in rows))}
+    result = []
+    for index, row in enumerate(rows):
+        total = labels[row["phrase"]]
+        scoped = count(f"r{index}")
+        if scoped > min(total, regional):
+            raise ValueError("标签精确查询的地区与全国计数不一致")
+        result.append({
+            "history_row": index + 1, "year": row.get("year", ""), "category": row.get("category", ""),
+            "problem": row.get("problem", ""), "phrase": row["phrase"], "province": row["province"],
+            "history_resolved": row.get("resolved", ""), "national_count": total, "regional_count": scoped,
+            "match_state": "原地区范围有同标签记录" if scoped else "原地区范围同标签为零",
+        })
+    if sum(labels.values()) < national or sum(row["regional_count"] for row in result) < regional:
+        raise ValueError("标签精确查询的逐项计数不足以覆盖去重总量")
+    core.update(source_state="connected", available=True, total_items=None, data_gap=
+                "" if regional else "原地区范围同标签为零，不代表历史问题已解决或未复发",
+                exact_label_rows=result, exact_label_totals={
+                    "history_rows": len(result), "unique_national_count": national, "unique_regional_count": regional,
+                })
+    return core
