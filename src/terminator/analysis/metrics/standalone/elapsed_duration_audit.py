@@ -11,6 +11,7 @@ import re
 from terminator.analysis.metrics.standalone._record_scan import RecordCollector, scan_query
 from terminator.analysis.metrics.standalone.duration_review import Review, ReviewRules
 from terminator.analysis.portable.definition import input_datetime, instant, offset_minutes
+from terminator.data.legacy_compact_datetime import compact_clock
 
 _FIELDS = ("duration_start_field", "duration_end_field", "duration_status_field",
            "duration_month_field", "duration_region_field", "duration_category_field", "duration_flag_field",
@@ -52,15 +53,14 @@ def _source_value(source, field):
 def _time(value, offset):
     if isinstance(value, datetime):
         text = value.isoformat()
-    elif isinstance(value, (str, int)) and not isinstance(value, bool):
-        text = str(value).strip()
+    elif (compact := compact_clock(value)) is not None:
+        text = compact.isoformat()
+    elif isinstance(value, str):
+        text = value.strip()
     else:
         return None
     try:
-        if re.fullmatch(r"[0-9]{14}", text):
-            text = datetime.strptime(text, "%Y%m%d%H%M%S").isoformat()
-        else:
-            text = input_datetime(text)
+        text = input_datetime(text)
         if len(text) <= 10:
             return None  # A date alone cannot substantiate an hourly duration.
         return instant(text, offset)
@@ -219,8 +219,12 @@ class Module:
         return list(dict.fromkeys(definition.params[key] for key in _FIELDS if definition.params.get(key)))
 
     def build_query(self, definition, context):
-        Rules.parse(definition.params, context.get("data_profile") or {})
-        return scan_query(context, self.scan_fields(definition))
+        data = context.get("data_profile") or {}
+        Rules.parse(definition.params, data)
+        fields = self.scan_fields(definition)
+        if data.get("connected_read_only") is True and not set(fields) <= set(data.get("field_types") or {}):
+            raise ValueError("起止及核对字段必须来自当前授权连接方案")
+        return scan_query(context, fields)
 
     def normalize(self, definition, response, context):
         return self.normalize_pages(definition, [response["hits"]["hits"]], context)

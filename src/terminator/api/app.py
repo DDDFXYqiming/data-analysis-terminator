@@ -57,7 +57,7 @@ from terminator.data.source import engine_of, has_analysis, local, requires_real
 from terminator.api.field_impact import describe_impact
 from terminator.api.file_check import SUPPORTED_FORMATS
 from terminator.api.fields_io import FieldsConflict, write_fields
-from terminator.api.group_field import GroupConflict, change_group_field, group_fields, semantic_fields
+from terminator.api.group_field import GroupConflict, change_group_field, group_fields, query_fields, semantic_fields
 from terminator.api.import_archive import UPLOAD_MIB, Archive, read_archive
 from terminator.analysis.result_store import ResultKey, ResultStore
 from terminator.data.import_history import ImportHistory
@@ -538,12 +538,12 @@ def _append_metric(
         inputs = req.inputs if "inputs" in req.model_fields_set else (existing or {}).get("inputs") or {}
         if "field" in allowed and not str(req.params.get("field", (existing or {}).get("field")) or "").strip():
             raise ValueError("field 必填：请从字段池选择聚合字段")
-        try:
-            pool = selected_fields(cfg["data"])
-        except ValueError:
-            pool = []
-        if req.module == "classification_review" or req.module == "column_quality":
-            pool = [entry["name"] for entry in semantic_fields(cfg["data"])]
+        connected = cfg["data"].get("connected_read_only") is True
+        needs_fields = (req.module in {"terms_nested", "date_histogram_nested"}
+                        or any(key.endswith("field") for key in req.params))
+        pool = {entry["name"] for entry in query_fields(cfg["data"], target)} if needs_fields else set()
+        if req.module in {"classification_review", "column_quality"} and not connected:
+            pool = {entry["name"] for entry in semantic_fields(cfg["data"])}
         params = dict(req.params)
         if req.module == "history_compare" and "history_items" in params:
             from terminator.analysis.metrics.standalone.history_list import parse_source
@@ -577,7 +577,7 @@ def _append_metric(
                 params[key] = value.model_dump()
             elif category:
                 raise ValueError("sub_agg 请使用包含 type、field、size 的分类对象")
-            if pool and key.endswith("field"):
+            if (pool or connected) and key.endswith("field"):
                 if any(v not in pool for v in (value if isinstance(value, list) else [value])):
                     raise ValueError(f"{key} 必须来自当前字段池")
         if local(cfg["data"]):
@@ -2136,30 +2136,32 @@ def create_app() -> FastAPI:
         except ProfileError as exc:
             raise HTTPException(400, str(exc)) from exc
 
-    def editor_fields(data: dict[str, Any]) -> tuple[list[responses.SemanticField], list[str]]:
+    def editor_fields(data: dict[str, Any], target: Path):
         try:
             fields = semantic_fields(data)
         except ValueError:
             fields = []
         try:
-            groups = group_fields(data)
-        except ValueError:
-            groups = []
-        return fields, groups
+            candidates = query_fields(data, target)
+            groups = group_fields(data, candidates)
+        except (ValueError, TypeError, AttributeError):
+            candidates, groups = [], []
+        return fields, groups, candidates
 
     @app.get("/api/profiles/{name}/editor-context", response_model=responses.ProfileEditorContext)
     def get_editor_context(name: str) -> dict[str, Any]:
         """返回工作台的指标与字段候选。正文结构仍来自报告预览接口。"""
-        _, cfg = read_profile_for_editor(name)
+        target, cfg = read_profile_for_editor(name)
         data = cfg["data"]
-        fields, groups = editor_fields(data)
+        fields, groups, candidates = editor_fields(data, target)
         return {
             "parts": {
-                "data": {key: data[key] for key in ("required_fields", "field_types") if key in data},
+                "data": {key: data[key] for key in ("required_fields", "field_types", "connected_read_only") if key in data},
                 "metrics": {"metrics": cfg["metrics"].get("metrics") or []},
             },
             "fields": fields,
             "groupFields": groups,
+            "queryFields": candidates,
         }
 
     @app.get("/api/profiles/{name}", response_model=responses.ProfileDetail)
@@ -2169,7 +2171,8 @@ def create_app() -> FastAPI:
         if local(cfg["data"]):
             payload["dataset"] = source_info(target, cfg["data"])
         payload["revision"] = _operation_version(target)
-        fields, groups = editor_fields(cfg["data"])
+        fields, groups, candidates = editor_fields(cfg["data"], target)
+        payload["queryFields"] = candidates
         payload["fields"] = fields
         payload["dimensions"] = [f["name"] for f in fields if f["role"] == "dimension"]
         payload["measures"] = [f["name"] for f in fields if f["role"] == "measure"]

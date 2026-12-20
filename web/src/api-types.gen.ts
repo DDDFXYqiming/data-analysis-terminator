@@ -5220,8 +5220,18 @@ export interface components {
             /** From */
             from: string | null;
         };
+        /** QueryField */
+        QueryField: {
+            /** Name */
+            name: string;
+            /** Type */
+            type: string;
+            /** Alias */
+            alias?: string;
+        };
         /** ProfileDetail */
         ProfileDetail: {
+            queryFields?: components["schemas"]["QueryField"][];
             dataset?: components["schemas"]["DatasetState"];
             /** Revision */
             revision: string;
@@ -5255,6 +5265,7 @@ export interface components {
          * @description 画布就绪后使用的指标定义与字段候选，不含版式、源文件和写入版本。
          */
         ProfileEditorContext: {
+            queryFields: components["schemas"]["QueryField"][];
             /** Parts */
             parts: {
                 [key: string]: {

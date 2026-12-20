@@ -100,12 +100,19 @@ class SemanticField(TypedDict):
     notEmpty: NotRequired[bool]
 
 
+class QueryField(TypedDict):
+    name: str
+    type: str
+    alias: NotRequired[str]
+
+
 class ProfileEditorContext(TypedDict):
     """画布就绪后使用的指标定义与字段候选，不含版式、源文件和写入版本。"""
 
     parts: dict[str, dict[str, Any]]
     groupFields: list[str]
     fields: list[SemanticField]
+    queryFields: list[QueryField]
 
 
 class ProfileDetail(TypedDict):
@@ -119,6 +126,7 @@ class ProfileDetail(TypedDict):
     dimensions: NotRequired[list[str]]
     measures: NotRequired[list[str]]
     fields: NotRequired[list[SemanticField]]
+    queryFields: NotRequired[list[QueryField]]
 
 
 class WriteResult(TypedDict):

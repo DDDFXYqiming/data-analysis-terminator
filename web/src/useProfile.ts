@@ -8,7 +8,7 @@ import type { useEditorSelection } from "./useEditorSelection";
 import { forgetRealPreview, loadRealPreviews, realPreviewFetchedAt, storeRealPreview } from "./previewStorage";
 import type { PreviewMode } from "./previewStatus";
 
-type ProfileData = Pick<ProfileDetail, "parts" | "fields" | "groupFields" | "dataset">;
+type ProfileData = Pick<ProfileDetail, "parts" | "fields" | "groupFields" | "dataset" | "queryFields">;
 
 export type PoolField = { name: string; type: string; alias?: string };
 export type PreviewRefreshResult = {
@@ -18,16 +18,6 @@ export type PreviewRefreshResult = {
   error?: string;
   lastSuccessAt?: string;
 };
-
-function poolFields(full: ProfileData | null): PoolField[] {
-  const data = full?.parts.data as { required_fields?: unknown; field_types?: unknown } | null | undefined;
-  const names = Array.isArray(data?.required_fields) ? data.required_fields : [];
-  const types = (data?.field_types && typeof data.field_types === "object" ? data.field_types : {}) as Record<string, unknown>;
-  const aliases = new Map(full?.fields?.map(f => [f.name, f.alias]));
-  return names
-    .filter((name): name is string => typeof name === "string" && !!name.trim())
-    .map((name) => ({ name, alias: aliases.get(name), type: typeof types[name] === "string" ? String(types[name]) : "string" }));
-}
 
 type Metrics = {
   dataset?: ProfileData["dataset"];
@@ -83,7 +73,7 @@ function reduce(state: State, action: Action): State {
         ...state, fieldsStatus: "ready", dataset: action.full.dataset ?? state.dataset, groupFields: action.full.groupFields ?? [],
         sourceReadOnly: action.full.parts.data?.connected_read_only === true,
         fields: action.full.fields ?? [],
-        poolFields: poolFields(action.full),
+        poolFields: action.full.queryFields ?? [],
         profileMetrics: list.map((m) => ({
           id: String(m.id),
           module: typeof m.module === "string" ? m.module : undefined,
@@ -404,7 +394,11 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
     setPreview: (value: SetStateAction<State["preview"]>) => dispatch({ type: "preview", value }),
     applyProfileMetrics: (full: ProfileData) => { ++contextVersion.current; dispatch({ type: "metrics", full }); },
     clearMetrics: () => { ++contextVersion.current; dispatch({ type: "metrics", full: null }); },
-    applyProfileFields: (next: FieldDef[]) => { ++contextVersion.current; dispatch({ type: "fields", fields: next }); },
+    applyProfileFields: (next: FieldDef[]) => {
+      ++contextVersion.current;
+      dispatch({ type: "fields", fields: next });
+      setContextAttempt(n => n + 1);
+    },
     switchProfile: (name: string) => {
       if (name !== profile) sharedPreviewRetry.current = null;
       select({ type: "profile", first: "" });
