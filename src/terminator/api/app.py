@@ -549,6 +549,10 @@ def _append_metric(
             from terminator.analysis.metrics.standalone.history_list import parse_source
 
             params["history_items"] = parse_source(params["history_items"])
+        if req.module == "result_projection" and "projection_columns" in params:
+            from terminator.analysis.metrics.standalone.result_projection import parse_projection_submission
+
+            params["projection_columns"] = parse_projection_submission(params["projection_columns"])
         if req.module == "terms_nested":
             from terminator.api.nested_metric_edit import LEVELS, nested_params
 

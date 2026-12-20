@@ -380,6 +380,7 @@ export default function MetricCreator({
     : calc ? calculationDefinition(moduleName,data).params
     : portable ? genericEdit ? savedAggregate(data) : aggregateParams(poolFields, data) : schema ? {
       ...cleanParams(schema, data),
+      ...(projection && Array.isArray(data.projection_columns) && data.projection_columns.length ? { projection_columns: data.projection_columns } : {}),
       ...(history && Object.prototype.hasOwnProperty.call(data, "history_items") ? { history_items: data.history_items } : {}),
       ...(history && typeof data.history_match_mode === "string" ? { history_match_mode: data.history_match_mode } : {}),
       ...(nested ? Object.fromEntries(["sub_agg","sub2_agg"].filter(k => !!data[k]).map(k => [k, data[k]])) : {}),
@@ -389,7 +390,8 @@ export default function MetricCreator({
   const calculationChanged = !genericEdit || (portable ? JSON.stringify(savedAggregate(seed)) !== JSON.stringify(params)
     : !!delta && (Object.keys(delta.params).length > 0 || delta.removed.length > 0 ||
       JSON.stringify(inputs ?? existing?.inputs) !== JSON.stringify(existing?.inputs)));
-  const missing = schema?.params.filter((param) => requiredParam(param) && !(param.key in params)) ?? [];
+  const missing = schema?.params.filter((param) => requiredParam(param) && !(param.key in params)
+    && !(projection && Array.isArray(params.projection_columns) && ["key_column","value_column"].includes(param.key))) ?? [];
   const paramErrors = schema?.params.filter((param) => paramProblem(param, draft[param.key])) ?? [];
   const advancedError = windowEdit ? undefined : paramErrors.find(param => fieldGroup(param, moduleName) === "advanced")?.key;
   useEffect(() => {
@@ -492,6 +494,7 @@ export default function MetricCreator({
       // The existing scalar transport carries this one validated map as JSON.
       if (summaryEdit && Object.prototype.hasOwnProperty.call(saved,"pick")) saved.pick = JSON.stringify(saved.pick);
       if (history && Object.prototype.hasOwnProperty.call(saved,"history_items")) saved.history_items = JSON.stringify(saved.history_items);
+      if (projection && Array.isArray(saved.projection_columns)) saved.projection_columns = JSON.stringify(saved.projection_columns);
       if (nested) for (const key of ["sub_agg","sub2_agg"]) if (saved[key]) saved[key] = JSON.stringify(saved[key]);
       const res = await createMetric(profile, id, moduleName, saved, inputs,
         cleaning ? editingSnapshot : undefined, genericEdit && editingSnapshot ? {expected:editingSnapshot,removed:delta?.removed} : undefined);

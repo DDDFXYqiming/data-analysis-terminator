@@ -41,7 +41,9 @@ def composition_coverage(result, row_set):
         return "limited"
     if row_state == "unknown":
         return "unknown"
-    if row_state == "complete" or result.get("complete") is True:
+    # Native ES quality is marked by the exact-scan producer for this particular row set.
+    # A top-level completion flag on a legacy or cached result is not equivalent evidence.
+    if row_state == "complete" or (row_set != "quality_detail_rows" and result.get("complete") is True):
         return "complete"
     return "unknown"
 
@@ -342,6 +344,15 @@ def describe(module, params=None, result=None):
                          "current_value": column("number", nullable=True), "previous_value": column("number", nullable=True)}
         scalars["total"] = count
     elif module == "result_projection" and params is not None:
+        if "projection_columns" in params:
+            from .standalone.result_projection import declared_columns
+
+            selected = declared_columns(params)
+            shape = {"status":"declared", "scalars":{}, "rowSets":{"rows":selected},
+                     "composableRowSets":["rows"], "composableColumns":{"rows":list(selected)}}
+            if result is not None:
+                shape["compositionCoverage"] = {"rows":composition_coverage(result, "rows")}
+            return shape
         key, value = names(params)
         rowsets["rows"] = {key: column("scalar", nullable=True, group=True), value: column("number", nullable=True)}
     elif module == "result_key_join" and params is not None:
