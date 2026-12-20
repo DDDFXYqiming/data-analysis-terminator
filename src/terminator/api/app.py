@@ -2374,10 +2374,12 @@ def create_app() -> FastAPI:
             validate_binding(body, current["data"])
             parts = body["parts"] if isinstance(body.get("parts"), dict) else body
             if any(isinstance(parts.get(key), dict) for key in ("report", "render")):
-                from terminator.render.cross_ledger_route import validate_cross_ledger_layout
+                from terminator.render.cross_ledger_route import validate_cross_ledger_layout, validate_number_reference_changes
 
                 effective = lambda key: parts[key] if isinstance(parts.get(key), dict) else (current.get(key) or {})
                 validate_cross_ledger_layout(effective("report"), effective("render"))
+                validate_number_reference_changes(current.get("report") or {}, current.get("render") or {},
+                                                  effective("report"), effective("render"))
             if isinstance(parts.get("render"), dict):
                 from terminator.render.evidence_paragraphs import validate_sections
 

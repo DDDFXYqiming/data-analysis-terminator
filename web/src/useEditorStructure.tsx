@@ -1,4 +1,5 @@
 import { planBlockTransfer, routedLedgerSheets, type TransferRequest } from "./blockTransfer";
+import { planDeliveryRoute, type RouteDecision, type RouteEdit } from "./deliveryRouting";
 import { findingSignature, requiredMetrics, retainedFindingSources } from "./findings";
 import { packRow, placeBlock, rowChildrenOf, rowRatios, type Placement } from "./blockRows";
 import { savedBlockShape } from "./blockPersistence";
@@ -659,6 +660,24 @@ export function useEditorStructure(
     selectBlock(request.destination, result.index);
     message.success(result.newSheets.length ? "已复制到草稿，工作表：" + result.newSheets.join("、")
       : "已" + action + " " + result.transferred.length + " 块到草稿，保存后生效");
+    return undefined;
+  };
+
+  const applyDeliveryRoute = (edit: RouteEdit, names: string[], decision: RouteDecision | undefined, proof: string) => {
+    if (profile !== currentProfile.current || loading || saving || refreshing || running || trialBusy || chatBusy
+      || draftOps.getPending().length) return "当前方案正在处理其他操作，请稍后重试";
+    const before = snapshotRef.current;
+    const sections = chapters.flatMap(chapter => chapter.sections
+      .filter(section => section.renderer === "table_section")
+      .map(section => ({ id: section.id, chapter: chapter.id, title: section.title, blocks: blocksOf(section) })));
+    const result = planDeliveryRoute(sections, edit, blockId, names, decision);
+    if (result.error) return result.error;
+    if (JSON.stringify(result.impacts) !== proof || result.impacts.length && !decision)
+      return "配置引用已变化，请重新核对前后文字";
+    cancelTrialRef.current?.();
+    const next = { ...before, blocks: { ...before.blocks, ...result.updates } };
+    draftOps.run({ kind: "updateBlock", targetId: edit.id.split("/")[0], summary: "调整交付去向及已确认引用" },
+      () => { setLocalBlocks(next.blocks); return next; }, snapshot);
     return undefined;
   };
 
@@ -1817,7 +1836,7 @@ export function useEditorStructure(
     regrouping, groupDraft, setGroupDraft, groupMetric, groupKey, groupDisabled, blockLoading, resetEditor,
     addChapter, addSection, addBlock, renameNode, deleteChapter, deleteSection, deleteBlock, duplicateBlock, updateBlock,
     changeBlockShape, groupBlocks, setRowRatios, removeRowChild, ungroupRow,
-    reorderChapters, reorderSections, moveBlockTo, transferBlock, handleSave, handleRefreshPreview, handleGroupSave, handlePreviewMetric,
+    reorderChapters, reorderSections, moveBlockTo, transferBlock, applyDeliveryRoute, handleSave, handleRefreshPreview, handleGroupSave, handlePreviewMetric,
     undo: () => { if (saving) return; const s = draftOps.undo(); if (s) restore(s); },
     redo: () => { if (saving) return; const s = draftOps.redo(); if (s) restore(s); },
     canUndo: draftOps.canUndo && !saving,

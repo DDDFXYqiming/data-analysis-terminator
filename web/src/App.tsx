@@ -121,6 +121,7 @@ import Ledgers, { type LedgerDraftSnapshot } from "./components/Ledgers";
 import FieldsTab from "./components/FieldsTab";
 import { PendingChanges } from "./components/PendingChanges";
 import { PlanSupplement } from "./components/PlanSupplement";
+import { DeliveryRouteModal } from "./components/DeliveryRouteModal";
 import { ProfilePlanReview } from "./components/ProfilePlanReview";
 import OutputSettings from "./components/OutputSettings";
 import Catalog from "./components/Catalog";
@@ -258,7 +259,7 @@ function App() {
     regrouping, groupDraft, setGroupDraft, groupMetric, groupKey, groupDisabled, blockLoading, resetEditor,
     addChapter, addSection, addBlock, renameNode, setChapterOverview, deleteChapter, deleteSection, deleteBlock, duplicateBlock, updateBlock,
     changeBlockShape, groupBlocks, setRowRatios, removeRowChild, ungroupRow,
-    reorderChapters, reorderSections, moveBlockTo, transferBlock, handleSave, handleRefreshPreview, handleGroupSave, handlePreviewMetric,
+    reorderChapters, reorderSections, moveBlockTo, transferBlock, applyDeliveryRoute, handleSave, handleRefreshPreview, handleGroupSave, handlePreviewMetric,
     undo, redo, canUndo, canRedo, nextUndo, nextRedo,
     pendingChanges, pendingTurns, currentTrial, undoableIds, undoAccepted, acceptChange, rejectChange, acceptTurn, rejectTurn, undoRound,
     locateSignal,
@@ -1396,6 +1397,7 @@ function App() {
   });
   const pendingReview = !!(pendingChanges.length || ledgerProposal || chatBusy);
   const [transfer, setTransfer] = useState<{ profile: string; source: string; initial: string[] }>();
+  const [deliveryRoute, setDeliveryRoute] = useState<{ profile: string; initial: string }>();
   const transferTargets = () => chapters.flatMap(chapter => chapter.sections
     .filter(section => section.renderer === "table_section")
     .map(section => ({ label: chapter.title + " / " + section.title, value: section.id,
@@ -2078,6 +2080,9 @@ function App() {
                   <div className="section-title-group">
                     <h1 className="canvas-title">{activeSec.section.title}</h1>
                   </div>
+                  {canTransfer && activeSec.section.renderer === "table_section" && !!blocksOf(activeSec.section).length &&
+                    <Button size="small" type="text" onClick={() => setDeliveryRoute({ profile,
+                      initial: blockId(currentBlock || blocksOf(activeSec.section)[0]) })}>交付去向</Button>}
                   {canTransfer && activeSec.section.renderer === "table_section" && blocksOf(activeSec.section).length > 1 &&
                     <Button size="small" type="text"
                       onClick={() => setTransfer({ profile, source: activeSec.section.id, initial: [] })}>批量编排</Button>}
@@ -2424,6 +2429,10 @@ function App() {
       {profileImportOpen && <ProfileImportModal onClose={() => setProfileImportOpen(false)}
         onSaved={source.retryList}
         onOpen={name => { setProfileImportOpen(false); changeProfile(name); }} />}
+      {deliveryRoute?.profile === profile && <DeliveryRouteModal profile={profile} initial={deliveryRoute.initial}
+        sections={chapters.flatMap(chapter => chapter.sections.filter(section => section.renderer === "table_section")
+          .map(section => ({ id: section.id, chapter: chapter.id, title: section.title, blocks: blocksOf(section) })))}
+        identify={blockId} ledgers={ledgerDraft.value} onClose={() => setDeliveryRoute(undefined)} onApply={applyDeliveryRoute}/>}
       {transfer?.profile === profile && (
         <BlockTransferModal source={transfer.source} initial={transfer.initial} targets={transferTargets()}
           close={() => setTransfer(undefined)}

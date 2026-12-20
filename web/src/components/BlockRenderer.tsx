@@ -1533,6 +1533,9 @@ function AuthoredNote({ block, slot }: { block: Block; slot: "lead" | "note" | "
 
 export default memo(function BlockRenderer(props: BlockRendererProps) {
   const { block, theme, loading, columnNotes } = props;
+  if (block.config.delivery_mode === "hidden") return <div className="ledger-only-notice">
+    <strong>暂不输出</strong><div className="muted">{String(block.config.title || "此内容")}保留在方案中</div>
+  </div>;
   const inner = block.type === "row"
     ? <BlockRowLayout {...props} />
     : renderBlock(block, theme, loading, columnNotes);
@@ -1584,7 +1587,9 @@ function renderBlock(block: Block, theme?: Theme, loading?: boolean, columnNotes
       return block.config.ledger_only ? <LedgerOnlyTable block={block}>{table}</LedgerOnlyTable> : table;
     }
     case "chart":
-      return <ChartBlock block={block} theme={theme} loading={loading} />;
+      return block.config.delivery_mode === "ledger"
+        ? <LedgerOnlyTable block={block}>{null}</LedgerOnlyTable>
+        : <ChartBlock block={block} theme={theme} loading={loading} />;
     case "catalog":
       return <CatalogBlock block={block} />;
     case "ranked":
@@ -1593,8 +1598,10 @@ function renderBlock(block: Block, theme?: Theme, loading?: boolean, columnNotes
     case "template":
     case "text":
       return <TextBlock block={block} />;
-    case "pairs":
-      return <PairsBlock block={block} />;
+    case "pairs": {
+      const table = <PairsBlock block={block} />;
+      return block.config.ledger_only ? <LedgerOnlyTable block={block}>{table}</LedgerOnlyTable> : table;
+    }
     case "pairs_long": {
       const table = <PairsLongBlock block={block}/>;
       return block.config.ledger_only ? <LedgerOnlyTable block={block}>{table}</LedgerOnlyTable> : table;
