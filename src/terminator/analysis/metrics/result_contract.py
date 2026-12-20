@@ -100,6 +100,20 @@ def describe(module, params=None, result=None):
                     "region": unknown_label, "role": label, "field": unknown_label, "state": label,
                     **dict.fromkeys(MISSING_COUNTS, column("integer", "条", nullable=True)),
                 }
+        if params and isinstance(params.get("duration_distribution_edges"), list):
+            from .standalone.duration_distribution import ROW_COUNTS, SUMMARY_COUNTS
+
+            nullable_count = column("integer", "条", nullable=True)
+            rowsets["duration_distribution_rows"] = {
+                "bucket_order": column("integer", group=True), "kind": label, "bucket": label, "unit": label,
+                **dict.fromkeys(("lower_exclusive", "upper_inclusive"), column("number", nullable=True)),
+                **dict.fromkeys(ROW_COUNTS, count), "count": nullable_count, "overdue": nullable_count,
+                "all_pct": share, "valid_pct": share,
+            }
+            rowsets["duration_distribution_summary_rows"] = {
+                **dict.fromkeys(SUMMARY_COUNTS, count), "zero": nullable_count, "overdue": nullable_count,
+                "status": label, "status_label": label,
+            }
     elif module == "expected_group_coverage":
         from .standalone.expected_group_coverage import COUNTS, KEYS
 

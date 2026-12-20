@@ -16,3 +16,5 @@ metrics:
   duration_quality_low_detail: full
   duration_quality_region_missing: true
   duration_quality_missing_fields: [county]
+  duration_distribution_edges: ['6', '12', '24']
+  duration_distribution_unit: hours
