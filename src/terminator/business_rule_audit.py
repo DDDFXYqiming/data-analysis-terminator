@@ -8,6 +8,8 @@ from pathlib import Path
 import re
 from typing import Any
 
+_SOURCE_REVISION = re.compile(r"[a-f0-9]{16}")
+
 _ACTIVE: ContextVar[tuple[list[dict], str] | None] = ContextVar("rule_usage", default=None)
 
 
@@ -31,6 +33,9 @@ def note_use(value: dict, *, kind: str, location: str, metric: str = ""):
     source_version = value.get("source_version")
     if kind == "shared_threshold" and type(source_version) is int and source_version > 0:
         event["sourceVersion"] = source_version
+    source_revision = value.get("source_revision")
+    if kind == "shared_threshold" and isinstance(source_revision, str) and _SOURCE_REVISION.fullmatch(source_revision):
+        event["sourceRevision"] = source_revision
     if event not in usage:
         usage.append(event)
 
@@ -81,7 +86,10 @@ def manifest_usage(manifest) -> list[dict[str, Any]] | None:
         return None
     return [{**{key: item[key] for key in ("version", "kind", "period", "location", "metric", "output")},
              **({"sourceVersion": item["sourceVersion"]} if item.get("kind") == "shared_threshold"
-                and type(item.get("sourceVersion")) is int and item["sourceVersion"] > 0 else {})}
+                and type(item.get("sourceVersion")) is int and item["sourceVersion"] > 0 else {}),
+             **({"sourceRevision": item["sourceRevision"]} if item.get("kind") == "shared_threshold"
+                and isinstance(item.get("sourceRevision"), str) and _SOURCE_REVISION.fullmatch(item["sourceRevision"])
+                else {})}
             for item in entries if isinstance(item, dict)
             and type(item.get("version")) is int and item["version"] > 0
             and item.get("output") in {"markdown", "html", "docx", "ledger", "narrative"}

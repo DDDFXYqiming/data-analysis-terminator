@@ -78,7 +78,7 @@ class ThresholdCriterion(BaseModel):
 class SharedThresholdTarget(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
     rule_id: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_.-]{0,63}$")
-    source: str = Field(pattern=r"^ds_[a-f0-9]{32}$")
+    source: str = Field(pattern=r"^(?:ds|es)_[a-f0-9]{32}$")
     field: str = Field(min_length=1, max_length=96)
     field_type: Literal["integer", "float", "number"]
     unit: str = Field(min_length=1, max_length=30)

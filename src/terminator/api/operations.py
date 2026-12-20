@@ -190,7 +190,7 @@ def import_identity(data: dict, recreate: bool, append_by_content: bool) -> list
     return identity
 
 
-def impact_of(spec: Spec, target: Path) -> list[str]:
+def impact_of(spec: Spec, target: Path, *, private: dict | None = None) -> list[str]:
     cfg = read_profile(str(target))
     data = cfg.get("data") or {}
     report = cfg.get("report") or {}
@@ -200,7 +200,7 @@ def impact_of(spec: Spec, target: Path) -> list[str]:
         from terminator.api.shared_binding_edit import review_bindings
 
         try:
-            lines.extend(review_bindings(target, cfg, spec.declaration, spec.replace))
+            lines.extend(review_bindings(target, cfg, spec.declaration, spec.replace, private))
         except (OSError, RuntimeError, ValueError) as exc:
             raise HTTPException(422, str(exc)) from exc
     if isinstance(spec, RenameProfile):
@@ -295,16 +295,17 @@ class Operations:
         """)
         return db
 
-    def create(self, spec: Spec, impact: list[str], merge_plan: str | None = None) -> dict:
+    def create(self, spec: Spec, impact: list[str], merge_plan: str | None = None, *, private: dict | None = None) -> dict:
         op = secrets.token_hex(16)
         proof = secrets.token_urlsafe(32)
         expires = time.time() + TTL
+        details = {"_mergePlan": merge_plan} if merge_plan is not None else (private or {})
         try:
             with closing(self.connect()) as db, db:
                 db.execute("INSERT INTO actions VALUES(?,?,?,?,?,?,?,'review',?,?,?)",
                            (op, spec.requestId, spec.kind, spec.profile, spec.revision,
                             _spec_digest(spec), digest(proof), expires, OWNER,
-                            json.dumps({"_mergePlan": merge_plan}) if merge_plan is not None else None))
+                            json.dumps(details) if details else None))
         except sqlite3.IntegrityError as exc:
             raise HTTPException(409, "此请求已登记，请先核对原操作状态") from exc
         log.info("operation=%s request=%s action=%s revision=%.12s state=review", op, spec.requestId, spec.kind, spec.revision)
@@ -331,9 +332,9 @@ class Operations:
 
     @staticmethod
     def _public_result(result: dict | None) -> dict | None:
-        if result is None or set(result) == {"_mergePlan"}:
+        if result is None or set(result) in ({"_mergePlan"}, {"_sharedSource"}):
             return None
-        return {k: v for k, v in result.items() if k not in (chat_saved_layout.RESULT_KEY, "_mergePlan")}
+        return {k: v for k, v in result.items() if k not in (chat_saved_layout.RESULT_KEY, "_mergePlan", "_sharedSource")}
 
     def read(self, op: str) -> dict:
         row = self.row(op)
@@ -406,8 +407,13 @@ class Operations:
         if not self.change(op, "running", job):
             return self.read(op)
         try:
-            plan = json.loads(row["result"]).get("_mergePlan") if row["result"] else None
-            result = execute(spec, file, op, expected_plan=plan) if plan is not None else execute(spec, file, op)
+            private = json.loads(row["result"]) if row["result"] else {}
+            if isinstance(spec, SaveSharedBindings) and "_sharedSource" in private:
+                result = execute(spec, file, op, expected_shared_source=private["_sharedSource"])
+            elif "_mergePlan" in private:
+                result = execute(spec, file, op, expected_plan=private["_mergePlan"])
+            else:
+                result = execute(spec, file, op)
         except Exception as exc:
             if isinstance(spec, SaveSharedBindings) and isinstance(exc, HTTPException) and exc.status_code == 409:
                 self.change(op, "changed", {"message": exc.detail}, "running")
@@ -433,7 +439,8 @@ class Operations:
             if isinstance(spec, ImportRows) and spec.mergeFields is not None:
                 raise HTTPException(400, "合并更新请提交文件核对变化")
             target = prepare(spec, None)
-            impact = impact_of(spec, target)
+            private = {}
+            impact = impact_of(spec, target, private=private)
             if isinstance(spec, SaveSharedBindings):
                 prepare(spec, None)  # the real-data preview must still describe this revision
             if isinstance(spec, ImportRows) and spec.archiveToken:
@@ -447,7 +454,7 @@ class Operations:
                     raise HTTPException(409, str(exc)) from exc
                 impact.append(f"ZIP　共 {summary['rows']} 行；完全对齐 {summary['full']} 个，"
                               f"部分对齐 {summary['partial']} 个，跳过 {summary['skipped']} 个条目")
-            return self.create(spec, impact)
+            return self.create(spec, impact, private=private)
 
         @router.post("/discard-archive")
         def discard_archive(token: str = Form(...)):

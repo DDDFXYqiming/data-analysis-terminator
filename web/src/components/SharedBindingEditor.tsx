@@ -68,7 +68,7 @@ export function SharedBindingEditor({ profile, prior, candidates, versions, onCl
   }
 
   return <section aria-label="显式共享规则绑定">
-    <p>只添加明确选择的本地原始数值度量。改变跟随目标不会继承此前的批准。</p>
+    <p>只绑定明确选择的原始数值度量；仅有标签时不能重算。改变跟随目标不会继承此前的批准。</p>
     {error && <Alert type="error" showIcon message={error}/>}
     {prior ? <p>调整「{prior.label}」的绑定，已有字段、单位及初始条件保持不变。</p> :
       <Space direction="vertical">

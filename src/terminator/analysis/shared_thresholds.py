@@ -1,22 +1,118 @@
 """Explicitly compile versioned numerical threshold rules into existing aggregate predicates."""
 from __future__ import annotations
 
+import re
+from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import partial
 from typing import Literal
 
+from elasticsearch import ApiError, TransportError
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from terminator.analysis.portable.definition import AnalysisSpec, Condition, NUMERIC
 from terminator.analysis.portable.duckdb import execute
 from terminator.analysis.portable.query import bind
 from terminator.business_rules import (
-    RuleError, RuleStore, SharedThresholdTarget, ThresholdCriterion, fingerprint,
+    RuleConflict, RuleError, RuleStore, SharedThresholdTarget, ThresholdCriterion, fingerprint,
 )
 from terminator.data.source import local
 
 PURPOSE = "shared_threshold"
-SOURCE_REQUIRED = "共享阈值需要当前方案已导入、可重算的本地原始数值列；仅预计算标签或未接通的外部数据不能换口径"
+SOURCE_REQUIRED = "共享阈值需要本方案可重算的本地原始数值列，或已授权具体 ES 索引的原始数值列；只有预计算标签时不能换口径"
 OPS = {"gt": ">", "gte": "≥", "lt": "<", "lte": "≤"}
+_ES_NAME = re.compile(r"[a-z0-9][a-z0-9_.-]{0,254}", re.ASCII)
+
+
+@dataclass(frozen=True)
+class ElasticSource:
+    identity: str
+    revision: str
+
+    @property
+    def short(self):
+        return self.revision[:16]
+
+
+def es_name(data):
+    name = data.get("es_index")
+    if not isinstance(name, str) or not _ES_NAME.fullmatch(name):
+        raise RuleError(f"旧 ES 必须使用方案已保存的具体索引，不从默认索引猜来源。{SOURCE_REQUIRED}")
+    return name
+
+
+def elastic_source(data, es, settings):
+    from terminator.api.profile_sources import verify_saved_source
+    from terminator.data.auxiliary_evidence import connection_stamp
+    from terminator.data.revisions import index_revision
+
+    index = es_name(data)
+    verify_saved_source(data, es)
+    stamp = index_revision(es, index)
+    origin = connection_stamp(settings)
+    if not origin or not stamp or not stamp[0]:
+        raise RuleError("无法核实已授权 ES 索引和来源版本；不读取别名，不生成可确认的共享规则结果")
+    identity = "es_" + fingerprint((origin, index, stamp[0]))[:32]
+    return ElasticSource(identity, fingerprint((identity, stamp)))
+
+
+@dataclass(frozen=True)
+class ReadSource:
+    context: dict
+    snapshot: object | None = None
+    elastic: ElasticSource | None = None
+    settings: object | None = None
+
+    def executor(self, stack):
+        if self.elastic:
+            from terminator.analysis.portable.runtime import open_executor
+
+            return open_executor(stack, self.context, self.context["es_index"])
+        return partial(execute, snap=self.snapshot)
+
+    def basis(self):
+        return self.elastic.revision if self.elastic else self.snapshot.info()
+
+    def display(self):
+        return {"dataVersion": None, "sourceRevision": self.elastic.short} if self.elastic else {
+            "dataVersion": self.snapshot.version}
+
+    def label(self):
+        return f"ES 来源 {self.elastic.short}" if self.elastic else f"本地数据 v{self.snapshot.version}"
+
+    def verify(self):
+        if self.elastic and elastic_source(self.context["data_profile"], self.context["es"], self.settings) != self.elastic:
+            raise RuleConflict("ES 来源版本已变化，请重新读取并预览共享规则")
+
+
+@contextmanager
+def read_source(path, cfg):
+    data = cfg["data"]
+    context = {"data_profile": data}
+    if local(data):
+        from terminator.data import dataset
+
+        yield ReadSource(context, snapshot=dataset.current(path, data))
+    else:
+        from terminator.config.settings import get_settings
+        from terminator.data.es_client import create_es_client
+
+        settings = get_settings()
+        index = es_name(data)
+        try:
+            with create_es_client(settings) as es:
+                proof = elastic_source(data, es, settings)
+                yield ReadSource({**context, "es": es, "es_index": index}, elastic=proof, settings=settings)
+        except (ApiError, TransportError) as exc:
+            raise RuleError("无法读取已授权 ES 来源的完整原始数值；请核对连接、映射或权限") from exc
+
+
+def binding_source(cfg):
+    """Revision for the existing binding operation, not a browser-provided field."""
+    if local(cfg["data"]):
+        return None
+    with read_source(cfg["_dir"], cfg) as source:
+        return source.elastic
 
 
 class Strict(BaseModel):
@@ -61,31 +157,42 @@ def analysis_spec(metric):
     })
 
 
-def plan(cfg) -> dict[str, Rule]:
+def plan(cfg, es_source: ElasticSource | None = None) -> dict[str, Rule]:
     raw = cfg["metrics"].get("shared_thresholds")
     if raw is None or raw == []:
         return {}
     if not isinstance(raw, list) or len(raw) > 30:
         raise RuleError("方案共享阈值须为最多 30 条已明确登记的规则")
     data = cfg["data"]
-    if data.get("connected_read_only") is True or not local(data):
+    is_local = local(data)
+    if not is_local and es_source is None:
+        es_name(data)
         raise RuleError(SOURCE_REQUIRED)
     metrics = {m["id"]: m for m in cfg["metrics"]["metrics"]}
     types = data.get("field_types") or {}
-    source = data.get("dataset_id")
+    source = data.get("dataset_id") if is_local else es_source.identity
     occupied = set()
     rules = {}
     for item in raw:
         decl = DeclaredRule.model_validate(item)
         declared_type = types.get(decl.field)
-        if declared_type not in NUMERIC or not isinstance(source, str):
+        if (declared_type not in NUMERIC or not isinstance(source, str)
+                or (not is_local and (data.get("field_roles") or {}).get(decl.field) == "display")):
             raise RuleError(f"规则「{decl.label}」缺原始数值字段「{decl.field}」。{SOURCE_REQUIRED}")
         # Expanding the actual affected slots is a new decision. A relabel,
         # grouping edit or a read-only baseline/fixed comparison does not
         # expand that set and must not silently invalidate it.
         following = sorted((x.metric, x.measure, x.denominator) for x in decl.bindings if x.mode == "follow")
+        # Keep cross-period runs on the same confirmed definition, but do not
+        # inherit an ES approval after changing the saved permission/filter scope.
+        basis = following
+        if not is_local:
+            basis = (following, data.get("row_filters"), data.get("date_field"), data.get("month_field"),
+                     data.get("timezone"),
+                     [(mid, {key: metrics.get(mid, {}).get(key) for key in ("filters", "period", "timezone")})
+                      for mid in sorted({item[0] for item in following})])
         target = SharedThresholdTarget(rule_id=decl.id, field=decl.field, field_type=declared_type,
-                                       unit=decl.unit, source=source, binding_basis=fingerprint(following))
+                                       unit=decl.unit, source=source, binding_basis=fingerprint(basis))
         if decl.id in rules:
             raise RuleError(f"共享规则 id 重复：{decl.id}")
         if not any(x.mode == "follow" for x in decl.bindings):
@@ -169,7 +276,7 @@ def compile_rules(cfg, rules, states, period):
     ], facts
 
 
-def attach_results(results: dict, facts: dict) -> dict:
+def attach_results(results: dict, facts: dict, *, es_source: ElasticSource | None = None) -> dict:
     # A valid sample pool with zero hits is 0. If nothing was reported, the
     # count is undisclosed in delivered rows instead of manufacturing a 0.
     return_dict = dict(results)
@@ -185,6 +292,9 @@ def attach_results(results: dict, facts: dict) -> dict:
         if type(version) is int and version > 0:
             published = {key: {**fact, "source_version": version,
                                "text": fact["text"] + f" · 数据 v{version}"} for key, fact in slots.items()}
+        elif es_source is not None:
+            published = {key: {**fact, "source_revision": es_source.short,
+                               "text": fact["text"] + f" · ES 来源 {es_source.short}"} for key, fact in slots.items()}
         return_dict[name] = {
             **record, "items": rows,
             **({"values": presented(record["values"])} if isinstance(record.get("values"), dict) else {}),
@@ -195,25 +305,13 @@ def attach_results(results: dict, facts: dict) -> dict:
     return return_dict
 
 
-def evaluate(cfg, rules, rule, states, period, snap, start=None, end=None):
+def evaluate(cfg, rules, rule, states, period, execute_analysis, start=None, end=None):
     metrics, facts = compile_rules(cfg, rules, states, period)
     by_id = {m["id"]: m for m in metrics}
-    context = {"data_profile": cfg["data"], "start_date": start, "end_date": end}
     requested = {}
     for slot in rule.declaration.bindings:
         requested.setdefault(slot.metric, set()).update((slot.measure, slot.denominator))
-    checked = {}
-    for metric, keys in requested.items():
-        original = analysis_spec(by_id[metric])
-        total = original.model_copy(update={
-            "dimensions": [], "sort": [], "limit": 1,
-            "measures": [m for m in original.measures if m.key in keys],
-        })
-        overview = execute(bind(total, context), metric, snap)
-        rows = overview.get("items", ())
-        if len(rows) != 1 or not overview.get("complete"):
-            raise RuleError("不能复算同底集的完整分母，未生成可确认预览")
-        checked[metric] = rows[0], overview["total"]
+    checked = complete_counts(cfg, by_id, requested, execute_analysis, start, end)
     results = []
     for slot in rule.declaration.bindings:
         row, total = checked[slot.metric]
@@ -224,6 +322,23 @@ def evaluate(cfg, rules, rule, states, period, snap, start=None, end=None):
                         "denom": denom, "hits": row[slot.measure] if denom else None,
                         "excluded": total - denom})
     return results
+
+
+def complete_counts(cfg, by_id, requested, execute_analysis, start=None, end=None):
+    context = {"data_profile": cfg["data"], "start_date": start, "end_date": end}
+    checked = {}
+    for metric, keys in requested.items():
+        original = analysis_spec(by_id[metric])
+        total = original.model_copy(update={
+            "dimensions": [], "sort": [], "limit": 1,
+            "measures": [m for m in original.measures if m.key in keys],
+        })
+        overview = execute_analysis(bind(total, context), metric)
+        rows = overview.get("items", ())
+        if len(rows) != 1 or not overview.get("complete"):
+            raise RuleError("不能复算同底集的完整分母，未生成可确认预览")
+        checked[metric] = rows[0], overview["total"]
+    return checked
 
 
 def published_notes(measure_slots, configs):
@@ -238,12 +353,33 @@ def published_notes(measure_slots, configs):
 
 
 def locations(cfg, metrics):
+    from terminator.config.fact_references import finding_metric_ids, prose_metric_ids
+
     result = {}
+    upstream = {m["id"]: {value for value in m["inputs"].values() if isinstance(value, str)}
+                for m in cfg["metrics"]["metrics"] if isinstance(m.get("inputs"), dict)}
+    # Report dependencies already explicitly declared in the saved metrics.
+    # Unlike a rule binding these explanatory links do not rewrite anything.
+    affected = {mid: {mid} for mid in metrics}
+    for _ in upstream:
+        changed = False
+        for mid, deps in upstream.items():
+            origins = set().union(*(affected.get(parent, set()) for parent in deps))
+            grew = origins - affected.get(mid, set())
+            if grew:
+                affected.setdefault(mid, set()).update(grew)
+                changed = True
+        if not changed:
+            break
+
     def append(mid, kind, location):
-        if mid in metrics and isinstance(location, str):
-            item = {"kind": kind, "label": location[:200]}
-            if item not in result.setdefault(mid, []):
-                result[mid].append(item)
+        for origin in sorted(affected.get(mid, ())):
+            if not isinstance(location, str):
+                continue
+            name = location if origin == mid else f"{mid} → {location}"
+            item = {"kind": kind if origin == mid else f"下游/{kind}", "label": name[:200]}
+            if item not in result.setdefault(origin, []):
+                result[origin].append(item)
 
     render = cfg.get("render") or {}
     def blocks(rows, section):
@@ -253,8 +389,11 @@ def locations(cfg, metrics):
             if row.get("type") == "row":
                 blocks(row.get("blocks"), section)
             else:
-                append(row.get("metric"), "正文/" + str(row.get("type") or "table"),
-                       f"{section} · {row.get('title') or f'内容块 {index}'}")
+                where = f"{section} · {row.get('title') or f'内容块 {index}'}"
+                if not row.get("ledger_only"):
+                    append(row.get("metric"), "正文/" + str(row.get("type") or "table"), where)
+                for mid in sorted({*prose_metric_ids(row), *finding_metric_ids(row)}):
+                    append(mid, "正文引用", where)
     for section, content in ((render.get("content_templates") or {}).get("sections") or {}).items():
         if isinstance(content, dict):
             blocks(content.get("blocks"), section)
@@ -262,7 +401,7 @@ def locations(cfg, metrics):
         if isinstance(ledger, dict):
             for sheet in ledger.get("sheets") or ():
                 if isinstance(sheet, dict):
-                    append(ledger.get("metric"), "Excel", str(sheet.get("sheet_name") or name))
+                    append(sheet.get("metric") or ledger.get("metric"), "Excel", str(sheet.get("sheet_name") or name))
     return result
 
 

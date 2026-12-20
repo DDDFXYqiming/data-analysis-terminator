@@ -3,7 +3,7 @@ import { SharedBindingEditor } from "./SharedBindingEditor";
 import {Alert, Button, Space, Spin} from "antd";
 import {
   type SharedMutation, type SharedPreview, type ThresholdTest, describeThreshold, sharedConfirm,
-  sharedPreview, sharedStatus, sharedTargets,
+  sharedPreview, sharedSourceLabel, sharedStatus, sharedTargets,
 } from "../businessRules";
 
 export default function SharedThresholdReview({profile,onChanged}: {profile:string;onChanged:()=>void}) {
@@ -69,7 +69,7 @@ export default function SharedThresholdReview({profile,onChanged}: {profile:stri
   return <details onToggle={event=>setOpen(event.currentTarget.open)}>
     <summary>共享数值规则</summary>
     {open&&<section aria-label="共享数值规则">
-      <p>仅对本方案明确登记的原始数值列和计数度量生效；本入口不从相同数字猜绑定。外部预计算标签不能换口径。</p>
+      <p>只用本方案有权读取的本地或既有 ES 原始数值；不按相同数字猜绑定，只有预计算标签时不能换口径。</p>
       {error&&<Alert type="error" showIcon message={error}/>}
       {saved&&<p role="status">{saved}</p>}
       {!targets&&!error&&<Spin size="small"/>}
@@ -92,7 +92,7 @@ export default function SharedThresholdReview({profile,onChanged}: {profile:stri
           </select>
         </label>
         {activeTarget&&status&&<>
-          <p>数据 v{status.dataVersion} · 当前{status.active ? ` v${status.active.version}：${describeThreshold(status.active.target.test)}` : `方案初始口径：${describeThreshold(activeTarget.baseline)}`} {activeTarget.unit}</p>
+          <p>{sharedSourceLabel(status)} · 当前{status.active ? ` v${status.active.version}：${describeThreshold(status.active.target.test)}` : `方案初始口径：${describeThreshold(activeTarget.baseline)}`} {activeTarget.unit}</p>
           <Space wrap>
             <label>比较条件{" "}
               <select aria-label="共享规则比较条件" value={test.op} disabled={busy}
@@ -128,7 +128,7 @@ export default function SharedThresholdReview({profile,onChanged}: {profile:stri
         </>}
       </Space>}
       {preview&&<section aria-label="共享规则影响预览">
-        <Alert type="info" showIcon message={`同一份数据 v${preview.dataVersion}，确认前不改指标及旧成品。缺失不进入有效分母。`}/>
+        <Alert type="info" showIcon message={`来源：${sharedSourceLabel(preview)}。新旧使用同一快照，确认前不改指标及旧成品。缺失不进入有效分母。`}/>
         <table>
           <thead><tr><th>已绑定指标 / 度量</th><th>调整前命中 / 有效</th><th>调整后命中 / 有效</th><th>经过范围筛选后未入分母</th><th>条件变化</th></tr></thead>
           <tbody>{preview.before.map((old,i)=>{
