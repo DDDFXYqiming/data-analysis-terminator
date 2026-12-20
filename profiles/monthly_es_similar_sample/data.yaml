@@ -1,0 +1,16 @@
+engine: elasticsearch
+adapter: field_pool
+es_index: dat-similar-sample-794
+date_field: opened
+month_field: period
+required_fields: [rid, period, opened, province, grid, theme, content]
+field_types:
+  rid: keyword
+  period: keyword
+  opened: datetime
+  province: keyword
+  grid: keyword
+  theme: keyword
+  content: text
+identity_fields: [rid]
+no_empty_fields: [rid, period, opened]

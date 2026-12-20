@@ -1,0 +1,22 @@
+metrics:
+- &similar
+  id: combined_similar
+  module: duplicate_groups
+  duplicate_key: province_grid_raw
+  duplicate_similar_summary: true
+  duplicate_window: combined
+  duplicate_month_field: period
+  province_field: province
+  grid_field: grid
+  theme_field: theme
+  object_field: theme
+  content_field: content
+  record_field: rid
+  time_field: opened
+  min_chars: 8
+  similarity_threshold: 0.9
+  top_size: 1
+  scope: default
+- <<: *similar
+  id: monthly_similar
+  duplicate_window: per_month

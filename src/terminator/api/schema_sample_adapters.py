@@ -82,8 +82,11 @@ def extension_result(definition, context, inputs, facts, full_schema, calculate,
 
     module = metric_module(definition.module)
     name = definition.module
-    if name == "duplicate_groups" and definition.params.get("duplicate_similar_evidence") is True:
-        return None  # Synthetic previews cannot stand in for version-addressable evidence.
+    if name == "duplicate_groups":
+        from terminator.analysis.metrics.standalone.similar_review import enabled
+
+        if enabled(definition.params):
+            return None  # Synthetic previews do not stand in for candidate evidence.
     ctx = {**context, "metric_inputs": inputs}
     if plan is not None:
         response = calculate(plan, definition.id)

@@ -145,3 +145,9 @@ profiles/**
 !profiles/monthly_source_evidence_sample/metrics.yaml
 !profiles/monthly_source_evidence_sample/render.yaml
 !profiles/monthly_source_evidence_sample/report.yaml
+
+!profiles/monthly_es_similar_sample/
+!profiles/monthly_es_similar_sample/data.yaml
+!profiles/monthly_es_similar_sample/metrics.yaml
+!profiles/monthly_es_similar_sample/render.yaml
+!profiles/monthly_es_similar_sample/report.yaml
