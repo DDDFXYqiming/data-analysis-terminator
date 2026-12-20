@@ -4,6 +4,8 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass
 from difflib import SequenceMatcher
+from fractions import Fraction
+from itertools import pairwise
 from math import isfinite
 
 from terminator.analysis.metrics.standalone.duplicate_exact import calendar_month
@@ -11,6 +13,16 @@ from terminator.analysis.portable.definition import NUMERIC, TEXT
 
 MODE = "duplicate_similar_evidence"
 SUMMARY = "duplicate_similar_summary"
+METHOD = "duplicate_similar_method"
+ADJACENT = "adjacent_edit_strict"
+MIN_LENGTH = "duplicate_adjacent_min_chars"
+MAX_LENGTH = "duplicate_adjacent_max_chars"
+PARAMS = {
+    METHOD: {"type": "enum", "options": ["representative", ADJACENT], "desc": "旧组代表或稳定排序相邻的严格编辑距离"},
+    MIN_LENGTH: {"type": "integer", "desc": "相邻法正文最短长度（包含，默认 12）"},
+    MAX_LENGTH: {"type": "integer", "desc": "相邻法正文最长长度（包含，默认 90）"},
+}
+_MAX_EDIT_WORK = 50_000_000
 MAX_TEXT = 512
 STRING_TYPES = TEXT | {"text"}
 BUCKET_LIMIT = 20_000
@@ -36,14 +48,26 @@ class Rules:
     display_limit: int
     locations: bool
     summarize: bool
+    adjacent: bool = False
+    minimum: int = 12
+    maximum: int = 90
 
     @classmethod
     def parse(cls, params, policy, data):
         locations, summarize = params.get(MODE, False), params.get(SUMMARY, False)
         if type(locations) is not bool or type(summarize) is not bool:
             raise ValueError("相似候选脱敏核对和摘要开关应为布尔值")
+        method = params.get(METHOD, "representative")
+        adjacent = method == ADJACENT
+        if method not in ("representative", ADJACENT) or (not adjacent and any(k in params for k in (MIN_LENGTH, MAX_LENGTH))):
+            raise ValueError("请选择相邻编辑距离后再填写相邻法文字长度")
         if not (locations or summarize):
+            if adjacent:
+                raise ValueError("相邻编辑距离需开启地区主题汇总或脱敏候选核对")
             return None
+        minimum, maximum = params.get(MIN_LENGTH, 12), params.get(MAX_LENGTH, 90)
+        if adjacent and (type(minimum) is not int or type(maximum) is not int or not 1 <= minimum <= maximum <= MAX_TEXT):
+            raise ValueError("相邻法文字长度上下界应为 1–512，且包含端点")
         from terminator.data.source import local
 
         if locations and not local(data):
@@ -73,7 +97,7 @@ class Rules:
         for cap, (low, high) in zip(caps, ((2, 100), (2, 40_000), (1, 1_000)), strict=True):
             if type(cap) is not int or not low <= cap <= high:
                 raise ValueError(f"脱敏核对的每组／总比较量／展示上限须在 {low} 至 {high}（当前项）")
-        return cls(partition, content, month, threshold, *caps, locations, summarize)
+        return cls(partition, content, month, threshold, *caps, locations, summarize, adjacent, minimum, maximum)
 
 
 def _label(value, *, numeric=False):
@@ -107,11 +131,12 @@ class Review:
             self.counts["missing_key"] += 1
             return
         raw = source.get(rules.content)
-        text = "".join(raw.split()) if isinstance(raw, str) else ""
-        if not text.strip("*＊") or len(text) < self.min_chars:
+        text = (raw if rules.adjacent else "".join(raw.split())) if isinstance(raw, str) else ""
+        minimum, maximum = (rules.minimum, rules.maximum) if rules.adjacent else (self.min_chars, MAX_TEXT)
+        if not text.strip().strip("*＊") or len(text) < minimum:
             self.counts["short_content"] += 1
             return
-        if len(text) > MAX_TEXT:
+        if len(text) > maximum:
             self.counts["long_content"] += 1
             return
         key = (province, grid, theme, month)
@@ -132,8 +157,10 @@ class Review:
     def finish(self, cluster_candidates):
         pairs, summaries = [], {}
         counts, rules = self.counts, self.rules
-        incomplete = bool(counts["comparison_omitted"] or counts["long_content"])
-        buckets = sorted(self.buckets.items()) if rules.summarize else self.buckets.items()
+        incomplete = bool(counts["comparison_omitted"] or (counts["long_content"] and not rules.adjacent))
+        buckets = sorted(self.buckets.items()) if rules.summarize or rules.adjacent else self.buckets.items()
+        work = 0
+        threshold = Fraction(str(rules.threshold))
         for key, bucket in buckets:
             if len(bucket) < 2 and not rules.summarize:
                 continue
@@ -144,6 +171,34 @@ class Review:
                 "window": "per_month" if rules.month else "combined",
                 **dict.fromkeys(SUMMARY_COUNTS, 0), "max_similarity": None,
             }) if rules.summarize and not incomplete else None
+            if rules.adjacent:
+                connected = False
+                for (left, left_pos), (right, right_pos) in pairwise(sorted(bucket.items())):
+                    work += len(left) * len(right)
+                    if work > _MAX_EDIT_WORK:
+                        counts["comparison_omitted"] += 1
+                        incomplete = True
+                        continue
+                    score = _edit_similarity(left, right)
+                    if score <= threshold:
+                        connected = False
+                        continue
+                    counts["candidate_groups"] += not connected
+                    counts["candidate_pairs"] += 1
+                    if summary is not None:
+                        summary["group_count"] += not connected
+                        summary["involved_count"] += 1 if connected else 2
+                        summary["leave_one_excess"] += 1
+                        summary["candidate_pairs"] += 1
+                        prev = summary["max_similarity"]
+                        summary["max_similarity"] = float(score) if prev is None else max(prev, float(score))
+                    connected = True
+                    if len(pairs) < rules.display_limit:
+                        pair = {**dict(zip(GROUP, key, strict=True)), "similarity": float(score)}
+                        if rules.locations:
+                            pair.update(source_version=self.version, anchor_row=left_pos, candidate_row=right_pos)
+                        pairs.append(pair)
+                continue
             # Stable grouping for portable source scans; the legacy local evidence keeps its order.
             items = sorted(bucket.items()) if rules.summarize else bucket.items()
             for cluster in cluster_candidates(items, rules.threshold):
@@ -170,16 +225,23 @@ class Review:
                         if rules.locations:
                             pair.update(source_version=self.version, anchor_row=head_pos, candidate_row=pos)
                         pairs.append(pair)
+        if incomplete and rules.adjacent:
+            summaries.clear()
         counts["display_omitted"] = counts["candidate_pairs"] - len(pairs)
         window = "逐月" if rules.month else "当前范围内合并账期"
         note = (f"同地区、网格、脱敏主题（{window}）；比较去空白的不同文本，各候选与组内代表比较。"
                 "只供人工复核，不等于同一事项或实际核减，也不与精确余量相加。")
+        if rules.adjacent:
+            note = (f"同地区、网格、脱敏主题（{window}）；原文字数 {rules.minimum}–{rules.maximum} 含端点，"
+                    "去重后按文字稳定排序，只比较相邻；1－编辑距离／较长长度严格大于阈值，未先舍入。"
+                    "仅为候选，不等于实际核减，也不与精确余量相加。")
         if incomplete:
             note += " 有记录未参加比较；只报告已观察的候选，不能作为全量结论。"
         if rules.summarize and incomplete:
             note += " 分组全量汇总留空。"
         if rules.summarize:
-            note += " 涉及数仅计不同代表；候选对是各代表与其组内代表的比较。"
+            note += (" 涉及数仅计不同正文；相连的通过对计为一组。" if rules.adjacent
+                     else " 涉及数仅计不同代表；候选对是各代表与其组内代表的比较。")
         if rules.summarize and not rules.locations:
             note += " 评分样例无原记录定位。"
         if counts["display_omitted"]:
@@ -195,3 +257,15 @@ class Review:
             if not rules.locations:
                 out["similar_pair_samples"] = pairs
         return out
+
+
+def _edit_similarity(left: str, right: str) -> Fraction:
+    """Only the ordinary insertion/deletion/substitution distance of business text."""
+    row = list(range(len(right) + 1))
+    for i, a in enumerate(left, 1):
+        current = [i]
+        for j, b in enumerate(right, 1):
+            current.append(min(current[-1] + 1, row[j] + 1, row[j - 1] + (a != b)))
+        row = current
+    length = max(len(left), len(right))
+    return Fraction(length - row[-1], length)

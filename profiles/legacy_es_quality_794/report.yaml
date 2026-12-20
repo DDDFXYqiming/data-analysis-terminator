@@ -6,7 +6,7 @@ chapters:
   - id: cube
     title: 完整多维质量与分母
     renderer: table_section
-    metrics: [quality]
+    metrics: [quality, intake, geo_paths, geo_grids, geo_join, scoped_text, review_candidates, attributed_repeat, action_priority]
 outputs:
   markdown:
   - {key: markdown, filename: es-quality.md}
