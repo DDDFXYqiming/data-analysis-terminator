@@ -504,7 +504,7 @@ def _append_metric(
         raise ValueError("只有通用聚合模块接受 analysis 定义")
     summary_rebind = (req.module == "chapter_summary" and req.expected_metric is not None
                       and "inputs" in req.model_fields_set)
-    if req.inputs and not summary_rebind and req.module not in {"result_projection", "rank_movement", "metric_formula", "result_key_join", "auxiliary_evidence"}:
+    if req.inputs and not summary_rebind and req.module not in {"result_projection", "rank_movement", "metric_formula", "result_key_join", "auxiliary_evidence", "within_group_rank", "row_formula"}:
         raise ValueError("此表单不支持绑定上游")
     unknown = req.params.keys() - allowed
     if unknown:
@@ -630,7 +630,9 @@ def _append_metric(
             definition = {"id": req.id, "module": req.module, **params}
         if "field" in allowed and not str(definition.get("field") or "").strip():
             raise ValueError("field 必填：请从字段池选择聚合字段")
-        if req.module in {"result_projection", "rank_movement", "metric_formula", "result_key_join"}:
+        if (req.module in {"result_projection", "rank_movement", "metric_formula", "result_key_join"}
+                or req.module == "within_group_rank" and (inputs or any(k.startswith("rank_result_") for k in definition))
+                or req.module == "row_formula" and (inputs or any(k.startswith("formula_result_") for k in definition))):
             from terminator.analysis.metrics.result_contract import validate_links
 
             definition["inputs"] = inputs
@@ -715,7 +717,7 @@ def _append_metric(
             threshold = params.get("similarity_threshold", 0.9)
             if type(threshold) not in (int, float) or not 0 <= threshold <= 1:
                 raise ValueError("相似度阈值应在 0 至 1 之间")
-        if req.module in {"row_formula", "case_calculation"}:
+        if req.module == "case_calculation" or (req.module == "row_formula" and not inputs):
             from terminator.analysis.metrics.standalone.formulas import prepare
 
             prepare(req.module,definition,{"data_profile":cfg["data"]})

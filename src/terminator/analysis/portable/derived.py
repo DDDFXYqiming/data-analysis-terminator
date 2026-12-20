@@ -27,7 +27,9 @@ def check_inputs(definition: MetricDefinition, inputs: dict[str, dict[str, Any]]
         return
     if any(not v.get("complete") or v.get("approximate") is not False for v in sources):
         raise ValueError("上游分析结果存在截断或近似，无法用作完整的派生输入")
-    if len(sources) != len(inputs) or definition.module not in DERIVED:
+    saved_rank = definition.module == "within_group_rank" and "rank_result_rows" in definition.params
+    saved_formula = definition.module == "row_formula" and "formula_result_rows" in definition.params
+    if len(sources) != len(inputs) or (definition.module not in DERIVED and not (saved_rank or saved_formula)):
         raise ValueError("该模块没有声明如何使用通用聚合结果，请检查上游输入")
     params = definition.params
     if {"rows", "data", "query", "before", "after"} & params.keys():
