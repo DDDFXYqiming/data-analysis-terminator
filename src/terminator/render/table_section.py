@@ -363,6 +363,21 @@ def _plain_mark(value: str, *, markdown: bool = False) -> str:
 
 def display_table(data: dict[str, Any], block: dict[str, Any]):
     """Resolve the same visible columns and rows for body and routed worksheets."""
+    from terminator.render.table_rank_window import select_rank_window
+
+    ranked_window = select_rank_window(data, block)
+    if ranked_window is not None:
+        raw = block.get("columns") or []
+        columns = [c for c in raw if isinstance(c, dict) and isinstance(c.get("key"), str)
+                   and c["key"].strip() and not c.get("header_hidden")]
+        if not raw:
+            source_rows = data.get(block["rows"])
+            fields = _table_fields([r for r in source_rows if isinstance(r, dict)] if isinstance(source_rows, list) else [])
+            labels = data.get("labels") or {}
+            columns = [{"key": k, "label": labels.get(k, k)} for k in fields]
+        if raw and not columns:
+            raise ValueError("排名表至少需要一列可见列")
+        return block["rows"], columns, ranked_window.rows, [], ranked_window.note
     key = block.get("rows")
     if key is None:
         def row_array(value: Any) -> bool:
@@ -522,6 +537,9 @@ def _table(data: dict[str, Any], block: dict[str, Any], *, target: str = "markdo
             has_locks = True
         else:
             lock_widths.append(None)
+    if (not rows or not columns) and block.get("table_rank_window") is not None:
+        title = render_block_title(block, data, numbered=False)
+        return title + [_plain_mark(limit_note, markdown=target == "markdown"), ""]
     title = render_block_title(block, data)
     if not rows or not columns:
         return title + [str(block.get("empty_text", "暂无数据。")), ""]

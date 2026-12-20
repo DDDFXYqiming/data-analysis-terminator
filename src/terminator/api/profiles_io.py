@@ -67,8 +67,10 @@ def write_profile(profile_dir: Path, body: dict[str, Any], *,
         raise ValueError("原子保存仅支持一次替换排版文件")
     if isinstance(parts.get("render"), dict):
         from terminator.render.number_display import validate_display_config
+        from terminator.render.table_rank_window import validate_rank_windows
 
         validate_display_config(parts["render"])
+        validate_rank_windows(parts["render"])
     written: list[str] = []
     for part in PARTS:
         if part not in parts:

@@ -1,6 +1,7 @@
 import { chartCell, chartNumber, chartRowOptions, chartRows, isRow } from "./chartData";
 import { sortSparks, sparkColumn } from "./tableSparklines";
 import type { Block } from "./types";
+import { tableRankWindow } from "./tableRankWindow";
 
 type Column = Record<string, unknown> & { key: string };
 
@@ -76,7 +77,7 @@ function orderRows(rows: Record<string, unknown>[], rule: Record<string, unknown
   }).map(item => item.row);
 }
 
-export function tableData({ data, config }: Block) {
+export function tableData({ data, config, sample }: Block) {
   const rowOptions = data?.pivotSeries
     ? ["rows", "transposed"].filter(key => Array.isArray(data[key]) && (data[key] as unknown[]).length > 0)
     : chartRowOptions(data, true);
@@ -110,10 +111,11 @@ export function tableData({ data, config }: Block) {
   const columns = auto ? inferred : data?.pivotSeries ? [...original, ...inferred.filter(column => !pinned.has(column.key))] : original;
   const ranking = columns.filter(c => !c.header_hidden || data?.pivotSeries).map(sparkColumn).find(rule => rule?.order === "latest_desc") ?? undefined;
   const order = isRow(config.table_order) && config.table_order.key ? config.table_order : undefined;
-  const ordered = order ? orderRows(effective, order) : sortSparks(effective, ranking);
+  const selectedWindow = tableRankWindow(data, config, matches, sample === true);
+  const ordered = selectedWindow?.rows ?? (order ? orderRows(effective, order) : sortSparks(effective, ranking));
   const label = order && (columns.find(c => c.key === order.key)?.label || order.key);
   const orderNote = order ? "按" + label + (order.direction === "desc" ? "降序" : "升序")
     : ranking ? "按趋势末值降序" : "按数据原始顺序";
   return { rowOptions, rowsKey, originalRows: rows, filteredRows: order ? ordered : filtered ? effective : rows,
-    rows: ordered, columns, fields, auto, orderNote, invalidFilter: filtered && !matches };
+    rows: ordered, columns, fields, auto, orderNote, rankWindow: selectedWindow, invalidFilter: filtered && !matches };
 }
