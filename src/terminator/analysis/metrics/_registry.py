@@ -195,6 +195,10 @@ def _discover_modules() -> dict[str, Any]:
                  ClassificationReview()):
         modules[link.module] = link
 
+    from terminator.analysis.metrics.standalone.expected_group_coverage import Module as ExpectedGroupCoverage
+
+    coverage = ExpectedGroupCoverage()
+    modules[coverage.module] = coverage
     return modules
 
 

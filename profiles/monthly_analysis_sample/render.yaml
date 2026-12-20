@@ -19,6 +19,34 @@ content_templates:
           label: 回执量
         - key: record_source
           label: 来源
+      - type: table
+        metric: reporting_coverage
+        title: 期望分组与已确认事项量
+        rows: rows
+        columns:
+        - {key: key1, label: 期望账期}
+        - {key: key2, label: 期望地区}
+        - {key: observed_count, label: 发现的已录事项}
+        - {key: declared_count, label: 同口径回执声明}
+        - {key: confirmed_count, label: 已核对事项量}
+        - {key: state_label, label: 开办与报送核对}
+      - type: table
+        metric: reporting_coverage
+        title: 期望维度覆盖与已核对小计
+        rows: summaryRows
+        columns:
+        - {key: source_version, label: 主表版本}
+        - {key: groups, label: 范围内分组}
+        - {key: confirmed_groups, label: 已核对组数}
+        - {key: zero_groups, label: 已核对零事项组数}
+        - {key: missing_report_groups, label: 缺报组数}
+        - {key: unopened_groups, label: 未开办组数}
+        - {key: unlisted_groups, label: 无回执组数}
+        - {key: unknown_groups, label: 状态未知组数}
+        - {key: conflict_groups, label: 待核冲突组数}
+        - {key: unkeyed_groups, label: 缺分组键组数}
+        - {key: confirmed_subtotal, label: 已核对组小计}
+        - {key: confirmed_total, label: 已核对整表量}
     mapping:
       blocks:
       - type: table
