@@ -13,7 +13,8 @@ const excludeLabels: Record<string, string> = {
 type SimilarReview = { source_version: number | null; status: "ok" | "empty" | "partial"; threshold: number;
   observed: number; compared: number; exact_copies: number; missing_key: number; short_content: number;
   long_content: number; comparison_omitted: number; candidate_groups: number; candidate_pairs: number; display_omitted: number; note: string; retained_text_bytes?: number;
-  work_units?: number; work_limit?: number; limited_partitions?: number; unlocated_limit_rows?: number };
+  work_units?: number; work_limit?: number; limited_partitions?: number; unlocated_limit_rows?: number;
+  completed_texts?: number };
 type SimilarPair = {province: string; grid: string; theme: string; month?: string; anchor_row: number;
   candidate_row: number; similarity: number};
 
@@ -32,7 +33,9 @@ function SimilarReview({ totals, pairs, groups, partitions }: {
     <p>{totals.source_version === null ? "ES 当前取数窗口" : `主表 v${totals.source_version}`} ·
       相似阈值 {totals.threshold} · 授权范围内 {totals.observed} 行</p>
     <p>{totals.status === "partial" ? "不完整 · " : ""}已观察 {totals.candidate_groups} 组、{totals.candidate_pairs} 对；
-      参与比较 {totals.compared} 个不同文本，同文副本 {totals.exact_copies} 行未重复参加</p>
+      {totals.completed_texts === undefined ? `参与比较 ${totals.compared} 个不同文本` :
+        `进入比较集 ${totals.compared} 个不同文本，完整统计分区的文本 ${totals.completed_texts} 个`}，
+      同文副本 {totals.exact_copies} 行未重复参加</p>
     {totals.status === "empty" && <p>当前授权范围没有记录</p>}
     <p>缺分组键 {totals.missing_key} · 空或短正文 {totals.short_content} · 超长 {totals.long_content} ·
       超比较上限 {totals.comparison_omitted} · 未显示证据 {totals.display_omitted}</p>
@@ -40,7 +43,8 @@ function SimilarReview({ totals, pairs, groups, partitions }: {
       估算已保留文本及分组 {totals.retained_text_bytes} 字节 · 未完成分区 {totals.limited_partitions} ·
       未能定位分区的受限记录 {totals.unlocated_limit_rows}</p>}
     {partitions && <details>
-      <summary>各地区、网格与主题的比较覆盖（{partitions.length} 个可定位分区）</summary>
+      <summary>各地区、分区代号与主题的比较覆盖（{partitions.length} 个分区）</summary>
+      <p>分区代号仅供本次核对，不能跨期关联。</p>
       {!partitions.length && <p>没有可比较的分区；不补零。</p>}
       <ul>{partitions.slice(0, 20).map((row,i) => <li key={i}>
         {row.province} / {row.grid} / {row.theme}{row.month && ` / ${row.month}`}：
@@ -48,7 +52,7 @@ function SimilarReview({ totals, pairs, groups, partitions }: {
           row.status === "no_match" ? "比较完成，候选 0 对" :
             `候选 ${row.candidate_pairs} 对，最高相似度 ${row.max_similarity?.toFixed(3) ?? "—"}`}
       </li>)}</ul>
-      {partitions.length > 20 && <p>此处展开前 20 个可定位分区；完整状态以成品为准。</p>}
+      {partitions.length > 20 && <p>此处展开前 20 个分区；完整状态以成品为准。</p>}
     </details>}
     {groups && <details>
       <summary>地区与主题汇总（{groups.length} 行，不按证据前 N）</summary>

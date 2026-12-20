@@ -10,6 +10,7 @@ from math import isfinite
 from sys import getsizeof
 
 from terminator.analysis.metrics.standalone.duplicate_exact import calendar_month
+from terminator.analysis.metrics.standalone.same_record_signals import display_labels
 from terminator.analysis.portable.definition import NUMERIC, TEXT
 
 MODE = "duplicate_similar_evidence"
@@ -21,7 +22,8 @@ MAX_LENGTH = "duplicate_adjacent_max_chars"
 BUDGETED = "duplicate_similar_budgeted"
 MEMORY = "duplicate_similar_text_kib"
 WORK = "duplicate_similar_work_limit"
-BUDGET_FIELDS = ("retained_text_bytes", "work_units", "work_limit", "limited_partitions", "unlocated_limit_rows")
+BUDGET_FIELDS = ("retained_text_bytes", "work_units", "work_limit", "limited_partitions", "unlocated_limit_rows",
+                 "completed_texts")
 PARAMS = {
     BUDGETED: {"type": "boolean", "desc": "使用文本内存及比较工作预算（不使用旧每组／总条数上限）"},
     MEMORY: {"type": "integer", "desc": "预算模式估算文本内存 KiB（64–32768，默认 8192）"},
@@ -253,6 +255,9 @@ class Review:
     def _finish_bounded(self, cluster_candidates):
         rules = self.rules
         groups, pairs, dimensions = [], [], {}
+        # Queryable grid values are not public labels. Alias the whole partition,
+        # so the display label cannot link the same raw grid across scopes.
+        aliases = display_labels(self.buckets, frozenset())
         for key, bucket in sorted(self.buckets.items()):
             if key in self.partial_keys:
                 result = None
@@ -264,11 +269,12 @@ class Review:
                     result = None
             keys = dict(zip(GROUP, key, strict=True))
             window = "per_month" if rules.month else "combined"
-            groups.append({**keys, "window": window,
+            groups.append({**keys, "grid": aliases[key], "window": window,
                            "status": "partial" if result is None else "ok" if result["candidate_pairs"] else "no_match",
                            **(result if result is not None else dict.fromkeys((*SUMMARY_COUNTS, "max_similarity")))})
             if result is None:
                 continue
+            self.counts["completed_texts"] += len(bucket)
             self.counts["candidate_groups"] += result["group_count"]
             self.counts["candidate_pairs"] += result["candidate_pairs"]
             scope = tuple(keys[k] for k in SUMMARY_KEYS)
@@ -282,7 +288,7 @@ class Review:
             if value is not None and (summary["max_similarity"] is None or value > summary["max_similarity"]):
                 summary["max_similarity"] = value
             for lp, rp, score in samples:
-                pair = {**keys, "similarity": score}
+                pair = {**keys, "grid": keys["grid"] if rules.locations else aliases[key], "similarity": score}
                 if rules.locations:
                     pair.update(source_version=self.version, anchor_row=lp, candidate_row=rp)
                 pairs.append(pair)
@@ -386,7 +392,8 @@ class Review:
         if rules.summarize and not rules.locations:
             note += " 评分样例无原记录定位。"
         if rules.budgeted:
-            note += " 只计已完成的分区；partial 分区的数值留空。样例预算不影响统计。"
+            note += (" 只计已完成的分区；partial 分区的数值留空。样例预算不影响统计。"
+                     " 分区汇总仅显示本次分区代号，不可用作跨期关联键。")
         if counts["display_omitted"]:
             note += " 证据显示已截断，不影响已观察的候选计数。"
         total = {**{key: counts[key] for key in COUNTS}, "source_version": self.version,
@@ -394,7 +401,8 @@ class Review:
                  "empty" if not counts["observed"] else "ok", "window": window, "note": note}
         if rules.budgeted:
             total.update(retained_text_bytes=self.retained, work_units=self.work, work_limit=rules.work_budget,
-                         limited_partitions=len(self.partial_keys), unlocated_limit_rows=self.unlocated)
+                         limited_partitions=len(self.partial_keys), unlocated_limit_rows=self.unlocated,
+                         completed_texts=counts["completed_texts"])
         out = {"similar_review": total, "similar_review_summary": [total]}
         if partitions is not None:
             out["similar_partition_rows"] = partitions

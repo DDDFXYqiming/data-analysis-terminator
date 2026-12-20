@@ -40,6 +40,11 @@ def distant(a, b):
     return 1 - Fraction(matrix[-1][-1], max(len(a),len(b)))
 
 
+def displayed(oracle_rows):
+    return {(province,f"未公开组 {i:03d}",theme,month): value
+            for i, ((province,_,theme,month),value) in enumerate(oracle_rows.items(),1)}
+
+
 def oracle(records, *, adjacent=False, threshold=.78):
     partitions = defaultdict(set)
     for r in records:
@@ -78,8 +83,8 @@ def oracle(records, *, adjacent=False, threshold=.78):
 @pytest.mark.parametrize("adjacent", [False,True])
 def test_many_groups_and_one_skewed_bucket_ignore_sample_limit_and_input_order(adjacent):
     rng = Random(854)
-    skew = [row("重尾","SYNTHETIC_854_"+"".join(rng.choices("abcdefghijk",k=8))) for _ in range(145)]
-    small = [row(f"G{i:04}",x) for i in range(210) for x in ("SYNTHETIC_854_abc", "SYNTHETIC_854_abd")]
+    skew = [row("PRIVATE-GRID-854-SKEW","SYNTHETIC_854_"+"".join(rng.choices("abcdefghijk",k=8))) for _ in range(145)]
+    small = [row(f"PRIVATE-GRID-854-{i:04}",x) for i in range(210) for x in ("SYNTHETIC_854_abc", "SYNTHETIC_854_abd")]
     records = [*skew,*small,small[-1],row("", "SYNTHETIC_854_SECRET")]
     args = {similarity.METHOD:similarity.ADJACENT} if adjacent else {}
     rng.shuffle(records)
@@ -88,22 +93,31 @@ def test_many_groups_and_one_skewed_bucket_ignore_sample_limit_and_input_order(a
     rows = result["similar_partition_rows"]
     fields = (*similarity.SUMMARY_COUNTS,"max_similarity")
     actual = {tuple(r[k] for k in similarity.GROUP):tuple(r[k] for k in fields) for r in rows}
-    assert actual == expected
+    assert actual == displayed(expected)
     total = result["similar_review"]
     assert total["status"] == "ok" and (total["exact_copies"], total["missing_key"]) == (1,1)
     assert total["candidate_pairs"] == sum(x[3] for x in expected.values())
     assert total["candidate_groups"] == sum(x[0] for x in expected.values())
     assert total["work_units"] <= total["work_limit"]
+    assert total["compared"] == total["completed_texts"] == 565
     assert max(v[4] for v in expected.values() if v[4] is not None)==result["similar_dimension_rows"][0]["max_similarity"]
     more = run(records[::-1],**args,top_size=12)
     assert more["similar_dimension_rows"]==result["similar_dimension_rows"] and more["similar_partition_rows"]==rows
     assert more["similar_review"]["work_units"]==total["work_units"]
     assert len(result["similar_pair_samples"]) == 1 and len(more["similar_pair_samples"])==12
     assert result["similar_review"]["display_omitted"]==total["candidate_pairs"]-1
-    assert "SYNTHETIC_854_" not in str(result)
-    assert set(describe("duplicate_groups",{**BASE,**args})["rowSets"]["similar_partition_rows"]) == set(rows[0])
+    for product in (result,more):
+        assert "SYNTHETIC_854_" not in str(product) and "PRIVATE-GRID-854-" not in str(product)
+        score_by_alias = {r["grid"]:r["max_similarity"] for r in product["similar_partition_rows"]}
+        for sample in product["similar_pair_samples"]:
+            assert sample["similarity"] <= score_by_alias[sample["grid"]]
+    contracts=describe("duplicate_groups",{**BASE,**args})["rowSets"]
+    assert set(contracts["similar_partition_rows"])==set(rows[0])
+    assert contracts["similar_review_summary"]["completed_texts"]["type"]=="integer"
     legacy = run(records,**args,duplicate_similar_budgeted=False)
     assert legacy["similar_review"]["status"] == "partial" and "similar_partition_rows" not in legacy
+    assert "completed_texts" not in legacy["similar_review"] and "completed_texts" not in (
+        describe("duplicate_groups",{**BASE,**args,similarity.BUDGETED:False})["rowSets"]["similar_review_summary"])
 
 
 def test_thresholds_empty_input_and_partition_limits_are_not_zero():
@@ -115,13 +129,19 @@ def test_thresholds_empty_input_and_partition_limits_are_not_zero():
     assert strict["similar_partition_rows"][0]["status"]=="no_match"
     assert strict["similar_partition_rows"][0]["candidate_pairs"]==0
     assert strict["similar_partition_rows"][0]["max_similarity"] is None
-    assert run([])["similar_review"]["status"]=="empty"
+    empty=run([])["similar_review"]
+    assert empty["status"]=="empty" and empty["compared"]==empty["completed_texts"]==0
     for mode in ("representative",similarity.ADJACENT):
-        exhausted = run([row("0","synthetic"*8+str(i)) for i in range(8)]+[row("a","abcdefghijkl")],
+        exhausted = run([row("PRIVATE-GRID-854-A","synthetic"*8+str(i)) for i in range(8)]
+                        +[row("PRIVATE-GRID-854-B","abcdefghijkl"),row("","SYNTHETIC_854_UNKNOWN")],
                         duplicate_similar_method=mode,duplicate_similar_work_limit=1000)
         assert exhausted["similar_dimension_rows"]==[] and exhausted["similar_review"]["status"]=="partial"
         assert exhausted["rowset_coverage"]["similar_partition_rows"]=="limited"
+        status=exhausted["similar_review"]
+        assert (status["compared"],status["completed_texts"],status["missing_key"])==(9,1,1)
+        assert "PRIVATE-GRID-854-" not in str(exhausted) and "SYNTHETIC_854_UNKNOWN" not in str(exhausted)
         [loss,clean]=exhausted["similar_partition_rows"]
+        assert (loss["grid"],clean["grid"])==("未公开组 001","未公开组 002")
         assert loss["status"]=="partial" and all(loss[k] is None for k in (*similarity.SUMMARY_COUNTS,"max_similarity"))
         assert clean["status"]=="no_match" and clean["candidate_pairs"]==0
 
@@ -138,6 +158,24 @@ def test_text_retention_cap_and_total_partition_guard_never_publish_full(monkeyp
     assert r["similar_review"]["unlocated_limit_rows"]==1
     assert r["similar_review"]["status"]=="partial" and r["similar_dimension_rows"]==[]
     assert len(r["similar_partition_rows"])==2
+    assert r["similar_review"]["compared"]==r["similar_review"]["completed_texts"]==2
+
+
+def test_raw_grid_reuse_gets_distinct_aliases_across_regions_and_months():
+    raw = "PRIVATE-GRID-854-SHARED"
+    records = [row(raw, body, region=province,month=month)
+               for province,month in (("地区A","2026-02"),("地区A","2026-03"),("地区B","2026-02"))
+               for body in ("synthetic-abc","synthetic-abd")]
+    out = run(records,top_size=12)
+    partitions=out["similar_partition_rows"]
+    assert [(r["province"],r["month"],r["grid"],r["candidate_pairs"]) for r in partitions]==[
+        ("地区A","2026-02","未公开组 001",1),("地区A","2026-03","未公开组 002",1),
+        ("地区B","2026-02","未公开组 003",1)]
+    assert [(r["province"],r["month"],r["grid"]) for r in out["similar_pair_samples"]]==[
+        (r["province"],r["month"],r["grid"]) for r in partitions]
+    assert raw not in str(out)
+    legacy = run(records,top_size=12,duplicate_similar_budgeted=False)
+    assert {r["grid"] for r in legacy["similar_pair_samples"]}=={raw}
 
 
 def test_real_local_preview_save_formal_workbook_with_cross_page_pairs(tmp_path, monkeypatch):
@@ -175,9 +213,9 @@ def test_real_local_preview_save_formal_workbook_with_cross_page_pairs(tmp_path,
     write_profile(profile,{"data":data,"metrics":{"metrics":[old]},"report":report,"render":render})
 
     rng = Random(8547)
-    heavy = [row("偏斜","MOCKTEXT854_"+"".join(rng.choices("abcd",k=7))) for _ in range(72)]
-    records = heavy + [row("正常","MOCKTEXT854_alpha"),row("正常","MOCKTEXT854_alphb"),
-                       row("零","MOCKTEXT854_solo"),row("", "MOCKTEXT854_unused"),heavy[0]]
+    heavy = [row("PRIVATE-GRID-854-SKEW","MOCKTEXT854_"+"".join(rng.choices("abcd",k=7))) for _ in range(72)]
+    records = heavy + [row("PRIVATE-GRID-854-PAIR","MOCKTEXT854_alpha"),row("PRIVATE-GRID-854-PAIR","MOCKTEXT854_alphb"),
+                       row("PRIVATE-GRID-854-ZERO","MOCKTEXT854_solo"),row("", "MOCKTEXT854_unused"),heavy[0]]
     rng.shuffle(records)
     csv_path = tmp_path/"synthetic-854.csv"
     with csv_path.open("w",encoding="utf-8",newline="") as f:
@@ -186,7 +224,7 @@ def test_real_local_preview_save_formal_workbook_with_cross_page_pairs(tmp_path,
         for n, r in enumerate(records):
             writer.writerow([f"PRIVATE-RECORD-854-{n}",r["period"],r["period"]+"-02",r["region"],r["entity_id"],r["topic"],r["content"]])
     assert dataset.import_local(profile,data,csv_path,replace=False,expected=0)["dataset"]["rowCount"]==len(records)
-    known = oracle([r for r in records if r["entity_id"]],adjacent=True)
+    known = displayed(oracle([r for r in records if r["entity_id"]],adjacent=True))
     # Keep the real DuckDB storage and its actual rows; use small transport pages to
     # force neighbouring text representatives to span shuffled input pages.
     original = runtime.record_pages
@@ -240,8 +278,8 @@ def test_real_local_preview_save_formal_workbook_with_cross_page_pairs(tmp_path,
         else:
             assert maximum == pytest.approx(counts[4])
     all_cells=str([list(s.values) for s in workbook.worksheets])
-    assert "MOCKTEXT854" not in all_cells and "PRIVATE-RECORD-854" not in all_cells
-    assert "MOCKTEXT854" not in str(result) and "PRIVATE-RECORD-854" not in str(result)
+    for product in (all_cells,str(result)):
+        assert all(value not in product for value in ("MOCKTEXT854","PRIVATE-RECORD-854","PRIVATE-GRID-854-"))
     workbook.close()
     print(f"True DuckDB/HTTP report {job}: {len(records)} facts, {len(pages)} small actual batches, "
           f"work {result['similar_review']['work_units']}, XLSX {len(output.content)} bytes")
@@ -264,3 +302,5 @@ def test_local_positioning_with_representatives_keeps_the_old_first_match_order(
     old,new=collect(False),collect(True)
     assert old["similar_review"]["candidate_pairs"]==new["similar_review"]["candidate_pairs"]==2
     assert old["similar_evidence_rows"]==new["similar_evidence_rows"]
+    assert {r["grid"] for r in new["similar_evidence_rows"]}=={"G"}
+    assert {r["grid"] for r in new["similar_partition_rows"]}=={"未公开组 001"}
