@@ -282,11 +282,17 @@ def metric_requirements_from_profile(profile: dict[str, Any]) -> MetricRequireme
             + [item["metric"] for item in chapter_summaries.get(chapter_id, ()) if item.get("metric")]
             + [mid for mid in overview_metric_ids(overviews.get(chapter_id)) if mid in known]
         ))
+    from terminator.render.ledger_reconciliation import control_metric_ids, definitions_of
+
+    ledger_ids = [ledger["metric"] for ledger in (render.get("ledgers") or {}).values()]
+    for mid in control_metric_ids(render, definitions_of(profile)):
+        if mid not in ledger_ids:
+            ledger_ids.append(mid)
     return MetricRequirements(
         by_chapter=by_chapter,
         report=tuple(profile["report"].get("metrics") or ()),
         narrative=tuple((profile.get("narrative") or {}).get("metrics") or ()),
-        ledger=tuple(ledger["metric"] for ledger in (render.get("ledgers") or {}).values()),
+        ledger=tuple(ledger_ids),
     )
 
 

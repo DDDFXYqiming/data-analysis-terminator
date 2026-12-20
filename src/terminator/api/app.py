@@ -2161,9 +2161,12 @@ def create_app() -> FastAPI:
             from terminator.render.xlsx_ledger import configured_route_names
 
             from terminator.render.cross_ledger_route import validate_cross_ledger_layout
+            from terminator.render.ledger_reconciliation import definitions_of, plan_rules
 
-            validate_compositions(render["ledgers"], configured_route_names(render))
+            names = configured_route_names(render)
+            validate_compositions(render["ledgers"], names)
             validate_cross_ledger_layout(cfg.get("report") or {}, render)
+            plan_rules(render, definitions_of(cfg), names)
 
             def still_reviewed():
                 verify_header_reviews(target, revision, raw, header_proofs)
