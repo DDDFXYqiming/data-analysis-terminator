@@ -53,6 +53,9 @@ def _request(definition: MetricDefinition, context: dict[str, Any]) -> _Request:
     if definition.params.get("scope") == "all" and not explicit_history:
         metric_context["query"] = {"match_all": {}}
     module = metric_module(definition.module)
+    record_scan_allowed = getattr(module, "record_scan_allowed", None)
+    if record_scan_allowed is not None and not record_scan_allowed(definition, metric_context):
+        return _Request(definition, module, metric_context, None, False, False)
     is_local = local(context.get("data_profile") or {})
     if is_local:
         runtime.local_support(definition.module, definition.inputs, module)

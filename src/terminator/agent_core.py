@@ -6,6 +6,7 @@ from typing import Any
 
 from terminator.analysis.metrics import param_warnings
 from terminator.analysis.metrics.execution import execute_metrics, inspect_metric_work
+from terminator.analysis.metrics.standalone import source_detail
 from terminator.analysis.normalize import normalize_aggregations
 from terminator.business_rule_subtable import report_subtables
 from terminator.business_rules import RuleExecutionScope, observed_rules, period_of, report_rankings
@@ -164,6 +165,7 @@ class TerminatorAgent:
         """Describe the saved configuration's next formal run without executing analysis."""
         required = metric_requirements_from_profile(profile)
         context, metrics, pins, _ = self._metric_inputs(profile)
+        context[source_detail.WORKBOOK] = source_detail.workbook_metrics(profile)
         _, _, loaded = self._metric_reuse(profile, required, pins, True)
         self._require_native_archive(profile, context, metrics, loaded)
         return inspect_metric_work(context["es"], required.ids, metrics, context)
@@ -177,6 +179,7 @@ class TerminatorAgent:
         skip_llm: bool = False,
         checkpoint_for_render: bool = False,
         on_progress: ProgressCallback | None = None,
+        workbook_detail: dict | None = None,
     ) -> ReportData:
         emit(on_progress, "profile", 0, 0, "加载方案")
         # A verified run and its preflight must see the same parsed configuration,
@@ -191,6 +194,7 @@ class TerminatorAgent:
         required = metric_requirements_from_profile(profile) if fresh else load_metric_requirements(profile_path)
         emit(on_progress, "profile", 1, 1, f"方案就绪：{len(required.ids)} 个指标")
         context, metrics_config, pins, shared_facts = self._metric_inputs(profile, start_date, end_date)
+        context[source_detail.WORKBOOK] = source_detail.workbook_metrics(profile) if workbook_detail is not None else ()
         store = key = loaded = None
         if not skip_llm and not start_date and not end_date:
             store, key, loaded = self._metric_reuse(profile, required, pins, checkpoint_for_render)
@@ -204,6 +208,14 @@ class TerminatorAgent:
             on_progress=on_progress,
             model_name=self.settings.llm_model,
         )
+        for mid in context[source_detail.WORKBOOK]:
+            out = results.get(mid, {})
+            if recheck := out.pop(source_detail.RECHECK, None):
+                workbook_detail[mid] = (out, recheck)
+                # Neither discussion, caches, document renderers nor generic
+                # report preview may receive the raw values or raw-row positions.
+                results[mid] = {**out, source_detail.ROWS: [],
+                                "rowset_coverage": {**out["rowset_coverage"], source_detail.ROWS: "unavailable"}}
         source_proof = context.get("_shared_elastic_source")
         if source_proof is not None:
             from terminator.analysis.shared_thresholds import elastic_source
@@ -255,8 +267,9 @@ class TerminatorAgent:
         spec = load_report_spec(profile_path)
         engine = engine_of(profile["data"])
         log_section(logger, f"Step 1: 数据分析 ({engine} → ReportData)")
+        workbook_detail = {}
         report_data = self.analyze(start_date, end_date, profile_path, on_progress=on_progress,
-                                   checkpoint_for_render=checkpoint_for_render)
+                                   checkpoint_for_render=checkpoint_for_render, workbook_detail=workbook_detail)
 
         audit_unavailable = [{"sectionId": "", "sectionTitle": "", "table": "已配置正文表",
                               "sheet": "", "format": "binding", "file": "", "status": "manual",
@@ -309,8 +322,22 @@ class TerminatorAgent:
         from terminator.render.xlsx_ledger import render_all_ledger
 
         ledger_scopes = []
+        ledger_data = report_data
+        if workbook_detail:
+            ledger_data = _report_data_to_dict(report_data)
+            approved = {}
+            for mid, (out, recheck) in workbook_detail.items():
+                if recheck():
+                    approved[mid] = out
+                else:
+                    approved[mid] = {**out, source_detail.ROWS: [], "status": "denied",
+                                     source_detail.SCOPE: [{"status": "denied", "matched": None, "returned": 0,
+                                                           "reason": "出品前逐行授权已变化，未写入原始值"}],
+                                     "rowset_coverage": {source_detail.ROWS: "denied", source_detail.SCOPE: "complete"}}
+            ledger_data["metric_results"] = {**report_data.metric_results, **approved}
+            workbook_detail.clear()
         with capture(self.last_rule_usage, "ledger"):
-            ledger_results = render_all_ledger(report_data, output_dir / "ledger", profile_path, receipt=ledger_scopes)
+            ledger_results = render_all_ledger(ledger_data, output_dir / "ledger", profile_path, receipt=ledger_scopes)
 
         artifacts = {**md_results, **html_results, **docx_results, **ledger_results}
         try:

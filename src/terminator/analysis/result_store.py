@@ -42,7 +42,7 @@ def deterministic_results(metrics, required, results):
     for mid, metric in required_definitions(required, metrics).items():
         data = results.get(mid)
         if (reusable_result(data)
-                and metric.module != "sample_records"
+                and metric.module not in ("sample_records", "source_detail")
                 and not metric_uses_llm({**metric.params, "module": metric.module})
                 and all(dep in accepted for dep in metric.inputs.values())):
             accepted[mid] = data

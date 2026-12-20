@@ -103,6 +103,17 @@ def describe(module, params=None, result=None):
     elif module == "date_histogram":
         rowsets = {"points": {"key": column("string", group=True), "count": count},
                    "buckets": {**buckets, "key": column("integer", "ms", group=True), "key_as_string": column("string")}}
+    elif module == "source_detail":
+        from .standalone.source_detail import ROWS, SCOPE
+        from terminator.data.detail_delivery import fields
+
+        if params:
+            try:
+                rowsets[ROWS] = {key: column("scalar", nullable=True) for key in fields(params)}
+            except ValueError:
+                pass
+        rowsets[SCOPE] = {"status": column("string"), "matched": column("integer", "条", nullable=True),
+                          "returned": count, "reason": column("string")}
     elif module == "entity_geography":
         from .standalone.entity_geography import DETAIL, DETAIL_COUNTS, GRID_COUNTS, mode
 
@@ -594,6 +605,9 @@ def validate_links(items, definitions):
     from .standalone.category_concentration import check_exact_binding
 
     for item in items:
+        if any(definitions.get(dep, {}).get("module") == "source_detail"
+               for dep in (item.get("inputs") or {}).values()):
+            raise ValueError("工作簿原始明细不可绑定为分析或模型输入")
         if item["module"] == "directional_contribution":
             check_window_bindings(item, definitions)
         if item["module"] == "row_formula":
