@@ -33,6 +33,15 @@ def _excluded(definition: MetricDefinition, context: dict[str, Any]) -> list[str
 
 class Module:
     module = "group_share"
+    PARAM_SCHEMA = {
+        "example_field": {"type": "string", "desc": "可选示例的原始字段"},
+        "example_limit": {"type": "integer", "desc": "每条示例的最大字符数"},
+        "inner_size": {"type": "integer", "desc": "每组检索的主题数上限"},
+        "level1_field": {"type": "string", "desc": "一级分组字段", "fieldType": "not_datetime"},
+        "outer_size": {"type": "integer", "desc": "检索的一级分组数上限"},
+        "theme_field": {"type": "string", "desc": "组内主题字段", "fieldType": "not_datetime"},
+        "top_share_n": {"type": "integer", "desc": "计算头部主题合计占比的数量"},
+    }
     PARAM_KEYS = (
         "unit_text",
         "example_field",
