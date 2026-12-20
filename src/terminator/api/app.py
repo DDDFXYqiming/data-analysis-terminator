@@ -1299,13 +1299,18 @@ def create_app() -> FastAPI:
     def verify_header_reviews(target: Path, revision: str, ledgers: dict, proofs: list) -> None:
         if not proofs:
             return
-        basis, _, _ = header_basis(target, read_profile(str(target)), revision)
+        from terminator.api.ledger_header_review import validate_replacements
+
+        cfg = read_profile(str(target))
+        basis, _, _ = header_basis(target, cfg, revision)
         claimed: set[str] = set()
         for proof in proofs:
             keys = set(proof.keys)
             if len(keys) != len(proof.keys) or claimed.intersection(keys) or not keys <= ledgers.keys():
                 raise HTTPException(409, "待保存台账与批建预检的确认范围不同，请重新核对")
-            header_reviews.check(target, basis, {key: ledgers[key] for key in ledgers if key in keys}, proof.token)
+            candidates = {key: ledgers[key] for key in ledgers if key in keys}
+            validate_replacements(cfg.get("render") or {}, candidates, proposed=ledgers)
+            header_reviews.check(target, basis, candidates, proof.token)
             claimed.update(keys)
     mutation_lock = asyncio.Lock()
 
@@ -2540,7 +2545,13 @@ def create_app() -> FastAPI:
 
         basis = None
         cached: dict[str, Any] = {}
+        replacements = set()
         if mode is not None:
+            from terminator.api.ledger_header_review import validate_replacements
+
+            render = cfg.get("render") or {}
+            validate_replacements(render, config)
+            replacements = config.keys() & (render.get("ledgers") or {}).keys()
             basis, store, key = header_basis(target, cfg, expected)
             if mode == "verify":
                 token = body.get("headerReviewToken")
@@ -2629,6 +2640,10 @@ def create_app() -> FastAPI:
                             if isinstance(data, dict) and "_error" in data:
                                 raise ValueError(data["_error"])
                             header, rows = preview_sheet(data, sheet_spec, audit)
+                            if ledger_key in replacements and not audit.column_error:
+                                if (audit.source != str(sheet_spec.get("rows") or "").strip() or not audit.available
+                                        or any(check["missing"] >= audit.available for check in audit.column_checks)):
+                                    audit.column_error = "原行集没有返回可核对的列键，不能据此替换现有表"
                             if metric_id in fallback_note:
                                 mock_metrics.add(metric_id)
                     except PreviewCancelled:

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseHeaderMappings, planHeaderLedgers } from "../src/ledgerHeaderPlan.ts";
+import { applyHeaderLedgers, headerReplacementFields, parseHeaderMappings, planHeaderLedgers } from "../src/ledgerHeaderPlan.ts";
 
 const headers = new Map([["两个占比",{row:3,cells:[{position:"A",label:"占本区"},{position:"D",label:"占本区"},{position:"F",label:"外部证据"}]}]]);
 const definitions = { metric:{module:"declared"} };
@@ -41,4 +41,27 @@ test("legacy title fallback is also reserved",()=>{
   const [result]=planHeaderLedgers(["两个占比"],headers,new Map([["两个占比",item]]),[draft],new Set(),definitions,fields);
   assert.ok(result.errors.some(e=>e.includes("同名")));
   assert.equal(result.ledger,undefined);
+});
+
+test("replacement names an existing key, preserves its scope and position, and cannot overwrite a referenced sheet",()=>{
+  const target=(key,sheetName)=>({key,metric:"metric",options:{title:"归档组"},sheets:[{sheetName,rows:"items",
+    columns:[{key:"share",label:"旧占比",options:{format:"0.00"}}],
+    options:{page_rows:20,row_filter:{key:"month",op:"contains",value:"2026-03"},limit:5}}]});
+  const saved=[target("old","原名"),target("linked","被正文绑定")];
+  const make=(old, more={})=>({...item,metric:undefined,rows:undefined,range:undefined,filter:undefined,
+    replaceLedger:old,...more});
+  const makePlan=(map)=>planHeaderLedgers(["两个占比"],headers,new Map([["两个占比",map]]),saved,
+    new Set(["被正文绑定"]),definitions,fields)[0];
+  const good=makePlan(make("old"));
+  assert.equal(good.ledger.key,"old");
+  assert.equal(good.ledger.sheets[0].sheetName,"原名");
+  assert.deepEqual(good.ledger.options,saved[0].options);
+  assert.deepEqual(good.ledger.sheets[0].options,saved[0].sheets[0].options);
+  assert.equal(good.ledger.sheets[0].columns[0].options.format,"0.00");
+  assert.deepEqual(headerReplacementFields(undefined,saved[0].sheets[0]),["share"]);
+  assert.notEqual(good.ledger.sheets[0].columns[0].label,"旧占比");
+  assert.deepEqual(applyHeaderLedgers(saved,[good.ledger]),[good.ledger,saved[1]]);
+  assert.match(makePlan(make("linked")).errors.join(),/引用/);
+  assert.match(makePlan(make("old",{range:1})).errors.join(),/只改列/);
+  assert.equal(parseHeaderMappings(JSON.stringify([make("old")]),["两个占比"])[0].confirmed,false);
 });

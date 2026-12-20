@@ -4,10 +4,11 @@ import type { Ledger } from "../api";
 import type { FieldChoices } from "../ledgerFieldChoices";
 import type { HeaderSource } from "../ledgerHeaderWorkbook";
 import { LedgerHeaderReviewPanel, useHeaderReview, type HeaderDeadline } from "./LedgerHeaderReview";
-import { parseHeaderMappings, planHeaderLedgers, type HeaderMapping, type HeaderSelection } from "../ledgerHeaderPlan";
+import { applyHeaderLedgers, headerReplacementFields, headerReplacementTargets, parseHeaderMappings, planHeaderLedgers, type HeaderMapping, type HeaderSelection } from "../ledgerHeaderPlan";
 
-export default function LedgerHeaderBatch({ drafts, definitions, fields, protectedNames, scope, toConfig, close, apply }: {
+export default function LedgerHeaderBatch({ drafts, savedKeys, definitions, fields, protectedNames, scope, toConfig, close, apply }: {
   drafts: Ledger[];
+  savedKeys: Set<string>;
   definitions: Record<string, Record<string, unknown>>;
   fields: (metric:string)=>FieldChoices;
   protectedNames: Set<string>;
@@ -27,13 +28,19 @@ export default function LedgerHeaderBatch({ drafts, definitions, fields, protect
   const version = useRef(0);
   const map = mappings.get(current) ?? {sheet:current};
   const headings = heads.get(current);
-  const options = fields(map.metric ?? "").groups;
-  const keys = options.get(map.rows ?? "") ?? [];
-  const plan = planHeaderLedgers(book?.sheets ?? [], heads, mappings, drafts, protectedNames, definitions, fields);
+  const replacements = headerReplacementTargets(drafts,protectedNames,savedKeys);
+  const original = replacements.find(item=>item.ledger.key===map.replaceLedger)?.ledger;
+  const metric = original?.metric ?? map.metric;
+  const rows = original?.sheets[0]?.rows ?? map.rows;
+  const options = fields(metric ?? "").groups;
+  const keys = headerReplacementFields(options.get(rows ?? ""),original?.sheets[0]) ?? [];
+  const plan = planHeaderLedgers(book?.sheets ?? [], heads, mappings, drafts, protectedNames, definitions, fields, savedKeys);
   const state = plan.find(row=>row.sheet===current);
   const selected = plan.filter(row=>row.selected);
   const ready = selected.length > 0 && selected.every(row=>!!row.ledger);
-  const candidates = ready ? selected.map(row=>row.ledger!) : [];
+  const intentionallyChanged = new Set(selected.map(row=>row.ledger?.key));
+  const candidates = ready ? applyHeaderLedgers(drafts,selected.map(row=>row.ledger!))
+    .filter(item=>intentionallyChanged.has(item.key)) : [];
   const review = useHeaderReview(scope, ready ? toConfig(candidates) : undefined,
     JSON.stringify(selected.map(row=>[row.sheet,mappings.get(row.sheet)])));
   const token = review.visible?.headerReviewToken;
@@ -75,9 +82,9 @@ export default function LedgerHeaderBatch({ drafts, definitions, fields, protect
     } catch (e) { setError(e instanceof Error ? e.message : "映射清单无效"); }
   };
   const quit = () => { version.current++; close(); };
-  return <Modal title="从本地表头批量新建工作表" open width={1040} onCancel={quit}
+  return <Modal title="从本地表头批量编排工作表" open width={1040} onCancel={quit}
     footer={<><Button onClick={quit}>取消导入</Button><Button type="primary" disabled={stale || busy || !token || review.pending}
-      onClick={()=>{ if (token) void review.run("verify",token).then(result=>{if (result) apply(candidates,token);}); }}>将已确认的 {selected.length} 张表加入草稿</Button></>}>
+      onClick={()=>{ if (token) void review.run("verify",token).then(result=>{if (result) apply(candidates,token);}); }}>应用已确认的 {selected.length} 张表至草稿</Button></>}>
     <p>文件不上传。仅提取可见页的指定表头行、文字和物理列位置；忽略隐藏内容、公式、合并标题和非文本单元格。</p>
     <input type="file" aria-label="选择表头工作簿" accept=".xlsx" disabled={busy || stale}
       onChange={event=>{ const file=event.currentTarget.files?.[0]; event.currentTarget.value=""; if (file) void openFile(file); }} />
@@ -111,14 +118,21 @@ export default function LedgerHeaderBatch({ drafts, definitions, fields, protect
             <InputNumber min={1} max={30} precision={0} aria-label="表头行号" value={map.headerRow ?? 1}
               onChange={row=>{ if (row) patch({headerRow:row, columns:{}}); }}/>
             <Button disabled={busy || stale} onClick={()=>void read(false)}>读取此表头行</Button>
-            <Input aria-label="新工作表名称" value={map.target ?? current} onChange={e=>patch({target:e.target.value})}/>
-            <Select aria-label="来源指标" value={map.metric} showSearch optionFilterProp="label"
+            <Select aria-label="目标工作表" value={map.replaceLedger ? `existing:${map.replaceLedger}` : "new"}
+              disabled={busy || stale}
+              options={[{value:"new",label:"新建工作表"},...replacements.map(item=>({value:`existing:${item.ledger.key}`,
+                label:`替换「${item.name}」的列${item.reason ? `（${item.reason}）` : ""}`,disabled:!!item.reason}))]}
+              onChange={value=>patch({replaceLedger:value==="new" ? undefined : value.slice("existing:".length),
+                target:undefined,metric:undefined,rows:undefined,range:undefined,filter:undefined,columns:{}})}/>
+            {!map.replaceLedger && <Input aria-label="新工作表名称" value={map.target ?? current} onChange={e=>patch({target:e.target.value})}/>}
+            <Select aria-label="来源指标" disabled={!!map.replaceLedger} value={metric} showSearch optionFilterProp="label"
               options={Object.entries(definitions).map(([value,def])=>({value,label:String(def.title ?? value)}))}
               onChange={metric=>patch({metric,rows:undefined,columns:{},filter:undefined})}/>
-            <Select aria-label="原始结果集" value={map.rows} options={[...options.keys()].map(value=>({value,label:value}))}
+            <Select aria-label="原始结果集" disabled={!!map.replaceLedger} value={rows} options={[...options.keys()].map(value=>({value,label:value}))}
               onChange={rows=>patch({rows,columns:{},filter:undefined})}/>
-            <Checkbox checked={map.range==="all"} onChange={e=>patch({range:e.target.checked?"all":500})}>全部返回行</Checkbox>
+            {!map.replaceLedger && <Checkbox checked={map.range==="all"} onChange={e=>patch({range:e.target.checked?"all":500})}>全部返回行</Checkbox>}
           </div>
+          {!!map.replaceLedger && <p>只换列。原表键、页签位置、指标、行集、筛选与导出范围保留。原列键可作为候选，能否写入以取数预检为准。</p>}
           {map.filter !== undefined && <p>保留映射清单中的显式筛选；可在新增工作表后复核。</p>}
           {headings?.cells.map(cell=>{
             const mapping = map.columns?.[cell.position] ?? {};
@@ -136,13 +150,17 @@ export default function LedgerHeaderBatch({ drafts, definitions, fields, protect
           {!!state?.errors.length && <ul aria-label="当前表待核对">{state.errors.map((reason,i)=><li key={i}>{reason}</li>)}</ul>}
           {!!state?.gaps.length && <ul aria-label="明确不导出的列">{state.gaps.map(reason=><li key={reason}>{reason}</li>)}</ul>}
           <Checkbox checked={map.confirmed === true} disabled={busy || stale || !!state?.errors.length && !map.confirmed}
-            onChange={e=>patch({confirmed:e.target.checked})}>确认新增这张表</Checkbox>
+            onChange={e=>patch({confirmed:e.target.checked})}>{map.replaceLedger ? "确认替换这张表的列" : "确认新增这张表"}</Checkbox>
         </div>
       </div>
-      <details open><summary>预览新增差异（旧工作表不变）</summary>
-        <p>确认项按工作簿页签原顺序追加；未确认 {plan.length-selected.length} 张不保存，不填零、不按名称猜字段。</p>
-        <ol>{selected.map(row=><li key={row.sheet}>{row.target}：{row.errors.length ? row.errors[0]
+      <details open><summary>预览已确认的新增与替换</summary>
+        <p>新表按本地页签顺序追加；替换保留现有表的位置。未确认 {plan.length-selected.length} 张不保存。</p>
+        <ol>{selected.map(row=><li key={row.sheet}>{row.previous ? "替换" : "新增"}「{row.target}」：{row.errors.length ? row.errors[0]
           : `${row.ledger?.metric} / ${row.ledger?.sheets[0].rows} · ${row.ledger?.sheets[0].columns.length} 列`}
+          {row.previous && row.ledger && <div aria-label={`「${row.target}」的列差异`}>
+            <div>原列：{row.previous.sheets[0].columns.map(c=>`${c.label} [${c.key}]`).join(" → ")}</div>
+            <div>新列：{row.ledger.sheets[0].columns.map(c=>`${c.label} [${c.key}]`).join(" → ")}</div>
+          </div>}
         </li>)}</ol>
       </details>
       {selected.length > 0 && <LedgerHeaderReviewPanel review={review} disabled={stale || busy || !ready}/>}
