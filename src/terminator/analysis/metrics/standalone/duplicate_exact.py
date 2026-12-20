@@ -99,6 +99,7 @@ class ExactGroup:
     times: set[str]
     theme: str
     business_object: str
+    fallback_object: bool
     grid: str
     month: str
     promoted_at: int
@@ -114,13 +115,13 @@ class ExactRows:
         self.db.execute("""
             CREATE TABLE scan (
                 province_key TEXT, month TEXT, grid TEXT, content TEXT, seq INTEGER,
-                province TEXT, day TEXT, order_id TEXT, created TEXT, theme TEXT, object TEXT,
+                province TEXT, day TEXT, order_id TEXT, created TEXT, theme TEXT, object TEXT, fallback_object INTEGER,
                 PRIMARY KEY (province_key, month, grid, content, seq)
             ) WITHOUT ROWID
         """)
 
     def add_page(self, rows):
-        self.db.executemany("INSERT INTO scan VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+        self.db.executemany("INSERT INTO scan VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
 
     def finish(self, minimum: int) -> list[ExactGroup]:
         out = []
@@ -144,7 +145,7 @@ class ExactRows:
                     times.add(row[8])
                 if count >= minimum:
                     out.append(ExactGroup(count, sample[:160], provinces, days, orders, times, second[9],
-                                          second[10], grid, month, promoted))
+                                          second[10], bool(second[11]), grid, month, promoted))
         finally:
             self.close()
         return sorted(out, key=lambda item: item.promoted_at)

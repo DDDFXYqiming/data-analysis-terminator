@@ -97,6 +97,18 @@ def describe(module, params=None, result=None):
             "province_summary_rows": {"province": label, "group_count": count, "count": count,
                                       "reducible": count, "total": count, "share_pct": share},
         }
+        nullable_count = column("integer", "条", nullable=True)
+        nullable_text = column("string", nullable=True)
+        rowsets["province_overview_rows"] = {
+            "province": label,
+            "province_total_rows": count, "province_eligible_rows": count,
+            "province_group_count": column("integer", "组", nullable=True),
+            "province_duplicate_rows": nullable_count, "province_excess_rows": nullable_count,
+            "province_share_pct": share, "top_theme": nullable_text, "top_theme_rows": nullable_count,
+            "top_theme_share_pct": share, "top_theme_province_share_pct": share,
+            "top_theme_meaning": nullable_text, "top_theme_evidence": nullable_text,
+            "status": label, "status_label": label,
+        }
         if params and params.get("duplicate_similar_evidence") is True:
             from .standalone.similar_review import COUNTS, GROUP
 
