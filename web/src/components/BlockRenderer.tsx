@@ -405,7 +405,7 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
   const table = tableData(block);
   const [expanded, setExpanded] = useState<{ticket:string; index:number}>();
   const source = detailSource(block);
-  const requested = Array.isArray(cfg.detail_fields) && cfg.detail_fields.length > 0 && !cfg.table_view?.mode;
+  const requested = Array.isArray(cfg.detail_fields) && cfg.detail_fields.length > 0 && !cfg.table_view?.mode && !table.rankWindow;
   const ticket = requested && JSON.stringify(cfg.detail_fields)===JSON.stringify(source?.selected) ? source?.ticket : undefined;
   const indexes = new Map(ticket ? table.originalRows.map((row,i)=>[row,i] as const) : []);
   let presentation;
@@ -415,13 +415,17 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
     return <div role="alert">{String(error instanceof Error ? error.message : error)}</div>;
   }
   let columns: typeof table.columns = presentation?.columns ?? (block.data?.pivotSeries ? table.columns : table.columns.filter(c => !c.header_hidden));
+  if (table.rankWindow && !table.rankWindow.rows.length) return <>
+    {cfg.title && <div className="block-subtitle">{String(cfg.title)}</div>}
+    <p className="table-notes" role="status">{table.rankWindow.note}</p>
+  </>;
   if (table.invalidFilter) return <div role="alert">表格筛选条件无效，请检查 row_filter 的列名、运算符和取值。</div>;
   const pivot = block.data?.pivotSeries;
   const sampleView=!block.sample&&!presentation ? sampleTable(block.data,cfg,block.metric) : undefined;
   const businessRank=!block.sample&&!presentation&&!sampleView?.rows ? rankingTable(block.data,cfg) : undefined;
   if(businessRank?.column)columns=[businessRank.column,...columns];
   const sourceRows = sampleView?.rows ?? businessRank?.rows ?? (presentation ? table.filteredRows : pivot ? table.rows.filter(row => row.pivot_kind !== "汇总") : table.rows);
-  const limit = cfg.limit_unbounded ? sourceRows.length : Number(cfg.limit ?? (pivot ? 2000 : 200));
+  const limit = cfg.limit_unbounded || table.rankWindow ? sourceRows.length : Number(cfg.limit ?? (pivot ? 2000 : 200));
   const rows: typeof table.rows = presentation ? presentation.rows : !columns.length ? [] : pivot
     ? [...sourceRows.slice(0, limit), ...table.rows.filter(row => row.pivot_kind === "汇总")]
     : sourceRows.slice(0, limit);
@@ -577,6 +581,7 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
       </div>
       {requested && !ticket && <p className="table-notes">{!source && block.data?.engine==="duckdb"
         ? "未获明细权限或当前来源不支持下钻。" : "未加载明细。请保存配置后重新取数。"}</p>}
+      {table.rankWindow && <p className="table-notes" role="note">{table.rankWindow.note}</p>}
       {omitted > 0 && cfg.show_limit_note !== false && <p className="table-notes" role="note">
         共 {sourceRows.length} 条，{table.orderNote}展示前 {limit} 条。
       </p>}

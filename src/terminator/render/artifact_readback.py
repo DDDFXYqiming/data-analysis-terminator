@@ -15,6 +15,7 @@ from terminator.render.chart_readback import PublishedChart, prepare_charts, rea
 from terminator.render.grouped_header import GroupedHeader
 from terminator.render.ledger_pages import LedgerPageDifference, continuation_titles, data_pages, page_row_limit
 from terminator.render.ledger_rows import MAX_SHEET_DATA_ROWS
+from terminator.render.table_rank_window import select_rank_window
 
 _MAX_ROWS = 5000
 _MAX_COLS = 40
@@ -154,7 +155,9 @@ def _prepare(pair: Pair, profile: dict, report: dict, all_blocks: list) -> tuple
     if not set(body_keys) <= set(sheet_keys):
         raise ValueError("核对工作表必须包含正文表的全部已绑定字段")
     data = _find_metric_result(report, metric)
-    if not data or data.get("_error") or any(data.get(flag) for flag in _VARIANTS):
+    window = block.get("table_rank_window") is not None
+    if not data or data.get("_error") or any(data.get(flag) for flag in _VARIANTS
+                                               if flag != "rankSeries" or not window):
         raise ValueError("指标无稳定结果，或返回了特殊结构，未自动核对")
     rows = data.get(rowset)
     if not isinstance(rows, list) or not rows:
@@ -166,18 +169,24 @@ def _prepare(pair: Pair, profile: dict, report: dict, all_blocks: list) -> tuple
                  or not isinstance(rule["key"], str) or not rule["key"].strip()
                  or rule["direction"] not in ("asc", "desc")):
         raise ValueError("正文排序配置不明确，不能自动核对")
-    body_source = filter_rows(rows, block["row_filter"]) if "row_filter" in block else rows
-    if rule and body_source:
-        absent = object()
-        key = rule["key"]
-        if not any(key in row or path_value(row, key, absent) is not absent for row in body_source):
-            raise ValueError("正文排序字段未出现在选定结果中")
-    body_source = order_table_rows(body_source, block)
-    try:
-        body_size = len(body_source) if block.get("limit_unbounded") else int(block.get("limit", 200))
-    except (TypeError, ValueError):
-        raise ValueError("正文展示行数配置无效") from None
-    body_rows = body_source[:body_size] if body_size > 0 else []
+    rank_selection = select_rank_window(data, block)
+    if rank_selection is not None:
+        if not rank_selection.rows:
+            raise ValueError(rank_selection.note)
+        body_rows = rank_selection.rows
+    else:
+        body_source = filter_rows(rows, block["row_filter"]) if "row_filter" in block else rows
+        if rule and body_source:
+            absent = object()
+            key = rule["key"]
+            if not any(key in row or path_value(row, key, absent) is not absent for row in body_source):
+                raise ValueError("正文排序字段未出现在选定结果中")
+        body_source = order_table_rows(body_source, block)
+        try:
+            body_size = len(body_source) if block.get("limit_unbounded") else int(block.get("limit", 200))
+        except (TypeError, ValueError):
+            raise ValueError("正文展示行数配置无效") from None
+        body_rows = body_source[:body_size] if body_size > 0 else []
     if ledger.get("table_display") is True:
         from terminator.render.xlsx_ledger import ledger_table_projection
 

@@ -47,7 +47,7 @@ export function TableOutputEditor({ context: { profile, ledgers, blocks }, block
     ? "请使用有效的 Excel 工作表名（最多 31 字符）" : exists(proposed) ? "已存在，请从下拉列表选择" : "";
   const route = (sheet: string) => update({ledger_only: true, ledger_sheet: sheet, ledger_append: true});
   return <>
-    <Field label="输出位置"><Checkbox disabled={!cfg.ledger_only && (!block.metric || !(ledgers || saved))} checked={!!cfg.ledger_only}
+    <Field label="输出位置"><Checkbox disabled={!cfg.ledger_only && (!block.metric || !(ledgers || saved) || cfg.table_rank_window != null)} checked={!!cfg.ledger_only}
       onChange={e => {
         if (!e.target.checked) return update({ledger_only:false});
         if (own) return route(own);
@@ -70,6 +70,7 @@ export function TableOutputEditor({ context: { profile, ledgers, blocks }, block
         {error && <div className="muted">{error}</div>}
       </Modal>
     </>}
+    {cfg.table_rank_window != null && <p className="ins-hint ins-table-hint">排名区间保留在正文。Excel 请另绑同一指标和结果集，独立设置完整范围。</p>}
     <p className="ins-hint ins-table-hint">勾选后不占正文篇幅。本文有 {routed.filter(b => b.config.ledger_only).length} 张表只进台账。</p>
     {failed && !ledgers && <p className="ins-hint ins-table-hint" role="alert">未能读取台账，请重新选择表格后重试。</p>}
   </>;
@@ -183,14 +184,28 @@ export function TableDisplayEditor({ block, columns, provinceMetrics, update, Fi
   const types = [...new Set([...columns.map(c => c.key), ...Object.keys((Array.isArray(block.data?.rows) ? block.data.rows[0] : undefined) ?? {})])];
   const provinceOptions = types.map(key => ({value:key,label:String(columns.find(c => c.key === key)?.label || key)}));
   const setProvince = (patch: Record<string, unknown>) => update({province_column:{...province,...patch}});
+  const window = isRow(cfg.table_rank_window) ? cfg.table_rank_window : null;
+  const rawRows = block.data?.[String(cfg.rows || "")];
+  const sourceColumns = block.data?.columns;
+  const choices = [...new Set([
+    ...columns.map(c => c.key),
+    ...(Array.isArray(sourceColumns) ? sourceColumns.flatMap(c => isRow(c) && typeof c.key === "string" ? [c.key] : []) : []),
+    ...(Array.isArray(rawRows) ? rawRows.slice(0, 20).flatMap(row => isRow(row) ? Object.keys(row) : []) : []),
+    ...(window?.identity ? [String(window.identity)] : []),
+  ])].filter(key => key !== order.key && /^[A-Za-z_][A-Za-z0-9_-]*$/.test(key))
+    .map(value => ({value,label:String(columns.find(c=>c.key===value)?.label || value)}));
+  const canChooseWindow = !!cfg.rows && !!order.key && !grouped && !mode && !cfg.ledger_only && !cfg.province_column
+    && !cfg.business_rank && !cfg.business_sample_id && !(Array.isArray(cfg.detail_fields) && cfg.detail_fields.length)
+    && !block.data?.pivotSeries && !block.data?.calendarSeries && !block.data?.scopeSeries;
+  const editWindow = (patch: Record<string,unknown>) => update({table_rank_window:{...window,...patch}});
   return <>
-    <Field label="展示条数">
+    {!window && <Field label="展示条数">
       <div className="ins-table-actions">
         <InputNumber aria-label="表格展示条数" size="small" min={1} precision={0} disabled={unlimited}
           value={unlimited ? null : limit} onChange={n => { if (n && n >= 1) update({limit:n}); }}/>
         <Checkbox checked={unlimited} onChange={e => update({limit_unbounded:e.target.checked})}>不限</Checkbox>
       </div>
-    </Field>
+    </Field>}
     {!grouped && <>
       <Field label="排序列">
         <Select size="small" aria-label="表格排序列" style={{width:"100%"}} value={String(order.key || "")}
@@ -203,13 +218,36 @@ export function TableDisplayEditor({ block, columns, provinceMetrics, update, Fi
           onChange={direction => update({table_order:{...order,direction}})}/>
       </Field>
       <Field label="表下说明">
-        <Checkbox checked={cfg.show_limit_note !== false} onChange={e => update({show_limit_note:e.target.checked})}>
+        <Checkbox disabled={!!window} checked={!!window || cfg.show_limit_note !== false} onChange={e => update({show_limit_note:e.target.checked})}>
           截断时在表下说明条数和顺序
         </Checkbox>
       </Field>
     </>}
     {grouped && <p className="ins-hint ins-table-hint">仅限制明细行，组内排序和小计按表格展示设置。</p>}
-    {!mode && !block.data?.pivotSeries && (provinceMetrics.length > 0 || !!province.metric) && <>
+    {!mode && <Field label="正文排名区间">
+      <Checkbox checked={!!window} disabled={!window && !canChooseWindow} onChange={e => update({
+        table_rank_window:e.target.checked ? {start:1,stop:null,ties:"position",identity:""} : undefined
+      })}>只显示排名区间</Checkbox>
+    </Field>}
+    {!mode && !window && !canChooseWindow && !cfg.ledger_only &&
+      <p className="ins-hint">先选明确结果集和数值排序列。分组小计、跨期明细与下钻不使用排名区间。</p>}
+    {window && <>
+      <Field label="区间首位"><InputNumber aria-label="排名区间首位" size="small" min={1} max={100000} precision={0}
+        value={Number(window.start)} onChange={start=>editWindow({start:start ?? 1})}/></Field>
+      <Field label="区间末位"><InputNumber aria-label="排名区间末位" size="small" min={1} max={100000} precision={0}
+        placeholder="留空表示末位" value={typeof window.stop === "number" ? window.stop : null}
+        onChange={stop=>editWindow({stop})}/></Field>
+      <Field label="稳定对象键"><Select aria-label="排名稳定对象键" placeholder="选择一对象一行的唯一列"
+        size="small" value={typeof window.identity === "string" && window.identity ? window.identity : undefined}
+        options={choices} onChange={identity=>editWindow({identity})}/></Field>
+      <Field label="同分规则"><Select aria-label="排名同分规则" size="small" value={String(window.ties)}
+        options={[{value:"position",label:"按位置分段 · 同分按对象键"},
+          {value:"competition",label:"按名次分段 · 并列不拆，后续跳号"}]}
+        onChange={ties=>editWindow({ties})}/></Field>
+      <p className="ins-hint">只生成独立正文表，不是续表。必须是一对象一行的完整结果；上游截断、同键重复不排位。</p>
+    </>}
+
+    {!window && !mode && !block.data?.pivotSeries && (provinceMetrics.length > 0 || !!province.metric) && <>
       <Field label="主要省份">
         <Select size="small" aria-label="主要省份来源" style={{width:"100%"}} placeholder="添加主要省份列"
           allowClear options={provinceMetrics.map(m=>({value:m.id,label:m.title || m.id}))}
