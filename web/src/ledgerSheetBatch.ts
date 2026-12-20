@@ -42,7 +42,7 @@ export function linkedSheets(render: unknown, bodyDrafts?: Record<string, unknow
       const check = text(cfg.verify_with_ledger);
       if (!cfg.ledger_only && check) result.checked.add(nameKey(check));
       const route = text(cfg.ledger_sheet);
-      if (cfg.ledger_only && route) result.routed.add(nameKey(limitName(route)));
+      if ((cfg.ledger_only || !!record(cfg.cross_ledger)) && route) result.routed.add(nameKey(limitName(route)));
     }
   }
   const templates = record(record(render)?.content_templates);

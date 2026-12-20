@@ -24,6 +24,7 @@ import type { ModuleSchema, ReportPreview } from "../types";
 import { LedgerTransfers } from "./LedgerTransfers";
 import { LedgerSheetBatch } from "./LedgerSheetBatch";
 import LedgerHeaderBatch from "./LedgerHeaderBatch";
+import { applyHeaderLedgers } from "../ledgerHeaderPlan";
 import { LedgerHeaderReviewPanel, useHeaderReview } from "./LedgerHeaderReview";
 import { attachHeaderReview, headerProofs, headerReviewMarker, ledgerOptionsForSave } from "../ledgerHeaderReview";
 import { LedgerScopeBatch, LedgerScopeReview } from "./LedgerExportReview";
@@ -854,7 +855,7 @@ export default function Ledgers({
           {manual && <Button size="small" loading={batchLoading} disabled={saving || !drafts.some(l => l.sheets.length)}
             onClick={() => void openBatch()}>批量编排工作表</Button>}
           {manual && <Button size="small" disabled={saving || batchLoading}
-            onClick={() => void openHeaderBatch()}>从表头批量新建</Button>}
+            onClick={() => void openHeaderBatch()}>从表头批量编排</Button>}
           {manual && <Button size="small" aria-label="合并工作表" loading={batchLoading} disabled={saving || drafts.reduce((n, l) => n + l.sheets.length, 0) < 2}
             onClick={() => void openBatch(true)}>合并工作表</Button>}
           {manual && batchUndo?.applied === drafts && <Button size="small" disabled={saving} onClick={() => {
@@ -883,11 +884,11 @@ export default function Ledgers({
       </header>
 
       {manual && headerBatch && <LedgerHeaderBatch drafts={headerBatch.base} definitions={definitions} fields={loadFields}
-        protectedNames={headerBatch.protectedNames} toConfig={ledgerConfig}
+        protectedNames={headerBatch.protectedNames} savedKeys={new Set(data?.ledgers.map(ledger=>ledger.key))} toConfig={ledgerConfig}
         scope={{profile,revision:data?.revision ?? "",dataVersion,disabled:headerBatch.base !== drafts || saving || refreshingData}}
         close={()=>setHeaderBatch(undefined)} apply={(candidates,token)=>{
           if (liveDrafts.current !== headerBatch.base || saving || refreshingData) return;
-          const next = [...drafts,...attachHeaderReview(candidates,token)];
+          const next = applyHeaderLedgers(drafts,attachHeaderReview(candidates,token));
           setBatchUndo({previous:drafts,applied:next,dirty});
           setDrafts(next);
           setDirty(true);

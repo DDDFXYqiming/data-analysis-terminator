@@ -163,3 +163,35 @@ def test_source_changes_between_confirmation_and_atomic_replace_leaves_file_inta
     assert confirm(client, spec, approval.json()).status_code == 200
     assert read_profile(str(profile))["render"]["ledgers"] == {**baseline, **drafts}
     assert token.encode() not in (profile / "render.yaml").read_bytes()
+
+
+def test_header_replacement_preserves_source_and_blocks_a_protected_sheet_before_review(setup):
+    from terminator.api.ledger_header_review import validate_replacements
+    from fastapi import HTTPException
+
+    _, client, profile, _, state = setup
+    state["cached"] = {"m": state["fixture"]}
+    saved = {"editable": sheet("可替换"), "linked": sheet("正文绑定")}
+    render = {"ledgers": saved, "content_templates": {"sections": {"body": {"blocks": [
+        {"type": "table", "verify_with_ledger": "正文绑定"}]}}}}
+    write_profile(profile, {"render": render})
+    good, bad = (deepcopy(saved[key]) for key in ("editable", "linked"))
+    good["sheets"][0]["columns"][0]["label"] = "更新后"
+    bad["sheets"][0]["columns"][0]["label"] = "不能更新"
+    original = (profile / "render.yaml").read_bytes()
+    cfg = {"editable": good, "linked": bad}
+    blocked = client.post(PREVIEW, json={"config": cfg, "headerReviewMode": "snapshot",
+                         "profileRevision": revision(client)})
+    assert blocked.status_code == 409 and "正文绑定" in blocked.text
+    assert (profile / "render.yaml").read_bytes() == original
+    changed_scope = deepcopy(good)
+    changed_scope["sheets"][0]["limit"] = 2
+    with pytest.raises(HTTPException, match="只允许替换列"):
+        validate_replacements(render, {"editable": changed_scope})
+
+    token = check(client, {"editable": good})["headerReviewToken"]
+    spec, approval = review(client, saved, {"editable": good}, token)
+    assert approval.status_code == 200, approval.text
+    assert confirm(client, spec, approval.json()).status_code == 200
+    result = read_profile(str(profile))["render"]["ledgers"]
+    assert list(result) == ["editable", "linked"] and result == {"editable": good, "linked": saved["linked"]}
