@@ -255,8 +255,9 @@ class TerminatorAgent:
         logger.info("调用工具: terminator.render.xlsx_ledger")
         from terminator.render.xlsx_ledger import render_all_ledger
 
+        ledger_scopes = []
         with capture(self.last_rule_usage, "ledger"):
-            ledger_results = render_all_ledger(report_data, output_dir / "ledger", profile_path)
+            ledger_results = render_all_ledger(report_data, output_dir / "ledger", profile_path, receipt=ledger_scopes)
 
         artifacts = {**md_results, **html_results, **docx_results, **ledger_results}
         try:
@@ -273,7 +274,8 @@ class TerminatorAgent:
             statuses = [check["status"] for check in artifact_checks]
             logger.info("成品表回读：相符 %d，差异 %d，待人工 %d", statuses.count("verified"),
                         statuses.count("mismatch"), statuses.count("manual"))
-        self.last_finding_review = summarize(observed_findings, finding_checks, artifact_checks)
+        self.last_finding_review = summarize(observed_findings, finding_checks, artifact_checks,
+                                             ledger_scopes if artifacts.get("ledger") == ledger_results.get("ledger") else None)
         rendered_formats = {key for key, outputs in (("markdown", md_results), ("html", html_results),
                                                      ("docx", docx_results), ("ledger", ledger_results)) if outputs}
         self.last_rule_usage = [entry for entry in self.last_rule_usage if entry["output"] in rendered_formats or (rendered_formats and entry["output"]=="narrative")]

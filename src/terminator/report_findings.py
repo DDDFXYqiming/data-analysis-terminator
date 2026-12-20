@@ -46,11 +46,25 @@ class ArtifactCheck(TypedDict):
     reason: str
 
 
+class LedgerWrittenScope(TypedDict):
+    table: str
+    metric: str
+    source: str
+    returned: int | None
+    filtered: int | None
+    written: int
+    remaining: int | None
+    upstream: Literal["limited", "declared", "unknown"]
+    implicitLimit: bool
+    pages: int
+
+
 class FindingReview(TypedDict):
     expected: int
     missing: list[FindingGap]
     checks: NotRequired[list[FindingCheck]]
     artifactChecks: NotRequired[list[ArtifactCheck]]
+    ledgerScopes: NotRequired[list[LedgerWrittenScope]]
 
 
 _ACTIVE: ContextVar[dict | None] = ContextVar("formal_report_findings", default=None)
@@ -94,8 +108,9 @@ def note_check(section, block: str, metric: str, *, kind: CheckKind, reason: str
 
 
 def summarize(observed: dict, checks: dict | None = None,
-              artifact_checks: list[ArtifactCheck] | None = None) -> FindingReview | None:
-    if not observed and not checks and not artifact_checks:
+              artifact_checks: list[ArtifactCheck] | None = None,
+              ledger_scopes: list[LedgerWrittenScope] | None = None) -> FindingReview | None:
+    if not observed and not checks and not artifact_checks and not ledger_scopes:
         return None
     missing = [item for item in observed.values() if item is not None]
     review: FindingReview = {"expected": len(observed), "missing": missing}
@@ -103,6 +118,8 @@ def summarize(observed: dict, checks: dict | None = None,
         review["checks"] = list(checks.values())
     if artifact_checks:
         review["artifactChecks"] = artifact_checks
+    if ledger_scopes:
+        review["ledgerScopes"] = ledger_scopes
     return review
 
 
@@ -163,4 +180,26 @@ def recorded_review(manifest: dict) -> FindingReview | None:
                 entry["kind"] = item["kind"]
             artifacts.append(entry)
         review["artifactChecks"] = artifacts
-    return review if expected or review.get("checks") or review.get("artifactChecks") else None
+    # Old reports have no scope receipt. Malformed scope data cannot erase
+    # independently recorded prose or artifact readback.
+    scopes = manifest["finding_review"].get("ledgerScopes")
+    if isinstance(scopes, list):
+        accepted = []
+        for scope in scopes:
+            if not isinstance(scope, dict):
+                continue
+            names = ("table", "metric", "source")
+            nullable_counts = ("returned", "filtered", "remaining")
+            counts = ("written", "pages")
+            keys = (*names, *nullable_counts, *counts, "upstream", "implicitLimit")
+            if (not all(isinstance(scope.get(k), str) for k in names)
+                    or not all(type(scope.get(k)) is int and scope[k] >= 0 for k in counts)
+                    or any(k not in scope or (scope[k] is not None and
+                           (type(scope[k]) is not int or scope[k] < 0)) for k in nullable_counts)
+                    or scope.get("upstream") not in ("limited", "declared", "unknown")
+                    or type(scope.get("implicitLimit")) is not bool):
+                continue
+            accepted.append({k: scope[k][:240] if k in names else scope[k] for k in keys})
+        if accepted:
+            review["ledgerScopes"] = accepted
+    return review if expected or review.get("checks") or review.get("artifactChecks") or review.get("ledgerScopes") else None

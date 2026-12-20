@@ -22,7 +22,14 @@ class LedgerRows:
     rows: list[dict]
     found: bool
     notice: str
-    notes: tuple[str, ...] = ()
+    notes: tuple[str, ...]
+    returned: int | None
+    filtered_rows: list[dict]
+    source_rows: list[dict]
+    upstream: str
+    implicit_limit: bool
+    can_expand: bool
+    fallback: bool
 
 
 def _unbounded(block: dict) -> bool:
@@ -77,6 +84,12 @@ def select_ledger_rows(data: dict[str, Any], block: dict[str, Any]) -> LedgerRow
     found = picked is not None
     incomplete = (data.get("complete") is False or data.get("approximate") is True
                   or data.get("truncated") is True or data.get("status") in ("failed", "error", "incomplete", "missing_source"))
+    fallback = found and bool(raw_source and raw_source.strip() != key)
+    coverage = data.get("rowset_coverage")
+    coverage = coverage.get(key) if isinstance(coverage, dict) else None
+    limited_source = coverage == "limited"
+    upstream = ("limited" if incomplete or limited_source else
+                "declared" if data.get("complete") is True and data.get("approximate") is False else "unknown")
     if block.get("nested") and show_all:
         raise ValueError("嵌套工作表请保留原外层范围，不支持导出该结果集的所有返回行")
     if not found:
@@ -91,6 +104,9 @@ def select_ledger_rows(data: dict[str, Any], block: dict[str, Any]) -> LedgerRow
             notes += ("结果集中的非数据行未写入",)
     else:
         raise ValueError(f"结果集「{key}」不是可写入工作表的行列表")
+    returned = len(picked) if found else None
+    all_data_rows = returned == len(source_rows)
+    raw_rows = source_rows
     if "row_filter" in block:
         source_rows = filter_rows(source_rows, block["row_filter"])
     count = len(source_rows)
@@ -99,14 +115,21 @@ def select_ledger_rows(data: dict[str, Any], block: dict[str, Any]) -> LedgerRow
             raise ValueError(f"未找到结果集「{key}」，没有换用其他结果集")
         if incomplete:
             raise ValueError(f"结果集「{key}」的指标声明为截断或近似，不能导出全部返回行；请调整指标上限或改选前 N 行")
-        notice = ("全部返回行；源指标声明结果完整" if data.get("complete") is True and data.get("approximate") is False
-                  else "全部返回行；未能证实源指标覆盖了所有业务记录")
-        return LedgerRows(key, count, source_rows, found, notice, notes)
+        notice = ("全部返回行；源指标声明结果完整" if upstream == "declared" else
+                  "全部返回行；上游只返回部分结果，不代表业务全量" if limited_source else
+                  "全部返回行；未能证实源指标覆盖了所有业务记录")
+        return LedgerRows(key, count, source_rows, found, notice, notes, returned,
+                          source_rows, raw_rows, upstream, False, False, fallback)
     limit = _limit(block)
     notice = f"最多 {limit} 行" if found else "未读取到结果集，保留空表"
-    if incomplete:
-        notice += "；源指标声明为截断或近似"
-    return LedgerRows(key, count, source_rows[:limit], found, notice, notes)
+    if incomplete or limited_source:
+        notice += "；上游结果已截断、近似或不完整，不代表业务全量"
+    implicit = "limit" not in block
+    if found and count > limit and implicit:
+        notice += "（未设范围，沿用旧版默认）"
+    return LedgerRows(key, count, source_rows[:limit], found, notice, notes, returned,
+                      source_rows, raw_rows, upstream, implicit, found and not fallback and not incomplete
+                      and all_data_rows and count > limit, fallback)
 
 
 def excel_value(value: Any) -> Any:

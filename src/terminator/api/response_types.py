@@ -253,6 +253,27 @@ class LedgersSaved(WriteResult):
     count: int
 
 
+class LedgerColumnCheck(TypedDict):
+    column: int
+    label: str
+    key: str
+    status: Literal["missing", "partial", "all_null", "present"]
+    missing: int
+    nulls: int
+    zeros: int
+    candidates: list[str]
+
+
+class LedgerExportScope(TypedDict):
+    source: str
+    returned: int | None
+    filtered: int | None
+    remaining: int | None
+    upstream: Literal["limited", "declared", "unknown"]
+    implicitLimit: bool
+    canExpand: bool
+
+
 class SheetPreview(TypedDict):
     ledger: str
     metric: NotRequired[str]
@@ -262,6 +283,9 @@ class SheetPreview(TypedDict):
     rows: NotRequired[list[list[Any]]]
     totalRows: NotRequired[int]
     scopeNote: NotRequired[str]
+    exportScope: NotRequired[LedgerExportScope]
+    columnChecks: NotRequired[list[LedgerColumnCheck]]
+    columnError: NotRequired[str]
     truncated: NotRequired[bool]
     mock: NotRequired[bool]
     mockReason: NotRequired[str]

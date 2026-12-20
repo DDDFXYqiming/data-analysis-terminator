@@ -10503,7 +10503,14 @@
             },
             "type": "array",
             "title": "Artifactchecks"
-          }
+          },
+            "ledgerScopes": {
+              "items": {
+                "$ref": "#/components/schemas/LedgerWrittenScope"
+              },
+              "type": "array",
+              "title": "Ledgerscopes"
+            }
         },
         "type": "object",
         "required": [
@@ -14547,6 +14554,216 @@
         ],
         "title": "SettingsSaved"
       },
+        "LedgerColumnCheck": {
+          "properties": {
+            "column": {
+              "type": "integer",
+              "title": "Column"
+            },
+            "label": {
+              "type": "string",
+              "title": "Label"
+            },
+            "key": {
+              "type": "string",
+              "title": "Key"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "missing",
+                "partial",
+                "all_null",
+                "present"
+              ],
+              "title": "Status"
+            },
+            "missing": {
+              "type": "integer",
+              "title": "Missing"
+            },
+            "nulls": {
+              "type": "integer",
+              "title": "Nulls"
+            },
+            "zeros": {
+              "type": "integer",
+              "title": "Zeros"
+            },
+            "candidates": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array",
+              "title": "Candidates"
+            }
+          },
+          "type": "object",
+          "required": [
+            "column",
+            "label",
+            "key",
+            "status",
+            "missing",
+            "nulls",
+            "zeros",
+            "candidates"
+          ],
+          "title": "LedgerColumnCheck"
+        },
+        "LedgerExportScope": {
+          "properties": {
+            "source": {
+              "type": "string",
+              "title": "Source"
+            },
+            "returned": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Returned"
+            },
+            "filtered": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Filtered"
+            },
+            "remaining": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remaining"
+            },
+            "upstream": {
+              "type": "string",
+              "enum": [
+                "limited",
+                "declared",
+                "unknown"
+              ],
+              "title": "Upstream"
+            },
+            "implicitLimit": {
+              "type": "boolean",
+              "title": "Implicitlimit"
+            },
+            "canExpand": {
+              "type": "boolean",
+              "title": "Canexpand"
+            }
+          },
+          "type": "object",
+          "required": [
+            "source",
+            "returned",
+            "filtered",
+            "remaining",
+            "upstream",
+            "implicitLimit",
+            "canExpand"
+          ],
+          "title": "LedgerExportScope"
+        },
+        "LedgerWrittenScope": {
+          "properties": {
+            "table": {
+              "type": "string",
+              "title": "Table"
+            },
+            "metric": {
+              "type": "string",
+              "title": "Metric"
+            },
+            "source": {
+              "type": "string",
+              "title": "Source"
+            },
+            "returned": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Returned"
+            },
+            "filtered": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Filtered"
+            },
+            "written": {
+              "type": "integer",
+              "title": "Written"
+            },
+            "remaining": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remaining"
+            },
+            "upstream": {
+              "type": "string",
+              "enum": [
+                "limited",
+                "declared",
+                "unknown"
+              ],
+              "title": "Upstream"
+            },
+            "implicitLimit": {
+              "type": "boolean",
+              "title": "Implicitlimit"
+            },
+            "pages": {
+              "type": "integer",
+              "title": "Pages"
+            }
+          },
+          "type": "object",
+          "required": [
+            "table",
+            "metric",
+            "source",
+            "returned",
+            "filtered",
+            "written",
+            "remaining",
+            "upstream",
+            "implicitLimit",
+            "pages"
+          ],
+          "title": "LedgerWrittenScope"
+        },
       "SheetPreview": {
         "properties": {
           "ledger": {
@@ -14603,7 +14820,21 @@
           "scopeNote": {
             "type": "string",
             "title": "Scopenote"
-          }
+          },
+            "exportScope": {
+              "$ref": "#/components/schemas/LedgerExportScope"
+            },
+            "columnChecks": {
+              "items": {
+                "$ref": "#/components/schemas/LedgerColumnCheck"
+              },
+              "type": "array",
+              "title": "Columnchecks"
+            },
+            "columnError": {
+              "type": "string",
+              "title": "Columnerror"
+            }
         },
         "type": "object",
         "required": [

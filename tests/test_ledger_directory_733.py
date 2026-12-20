@@ -75,16 +75,16 @@ def test_directory_is_opt_in_and_links_to_original_or_appended_headers(tmp_path)
     assert original.cell(header, 1).value == "分类" and original.cell(header+1, 2).value == 2
     vals = list(catalog.values)[1:]
     assert vals[0][4] == "2026-03（报告目标月）" and vals[0][6:9] == (1,2,"1.1 概览")
-    assert "未写入全部可用行" in vals[0][-1]
-    assert vals[1][6:8] == (0,0) and vals[1][-1] == "所选口径没有数据行"
+    assert "未写入全部可用行" in vals[0][9]
+    assert vals[1][6:8] == (0,0) and vals[1][9] == "所选口径没有数据行"
     assert vals[2][5] == "指标配置：全范围；最多 500 行" and vals[2][6:9] == (2,2,"1.2 分期")
     assert vals[3][6:9] == (1,None,"1.2 分期") and "工作表单独筛选" in vals[3][5]
     append, header = linked(book, catalog["A5"])
     assert append.title == "O'Brien 时段" and header == 5 and append.cell(header + 1,1).value == "2026-03"
-    assert "找不到配置行集" in vals[4][-1]
-    assert "沿用既有回退到 items" in vals[5][-1] and "missing_column" in vals[5][-1]
-    assert catalog["A8"].hyperlink is None and "重名" in vals[6][-1]
-    assert catalog["A9"].hyperlink is None and "缺少指标结果" in vals[7][-1]
+    assert "找不到配置行集" in vals[4][9]
+    assert "沿用既有回退到 items" in vals[5][9] and "missing_column" in vals[5][9]
+    assert catalog["A8"].hyperlink is None and "重名" in vals[6][9]
+    assert catalog["A9"].hyperlink is None and "缺少指标结果" in vals[7][9]
     cfg = {**render,"ledger_directory":False}
     off = tmp_path/"disabled.xlsx"
     render_ledger(data, cfg, off, full_profile=profile)

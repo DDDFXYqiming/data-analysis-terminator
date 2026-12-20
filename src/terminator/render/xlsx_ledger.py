@@ -5,8 +5,10 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from terminator.report_findings import LedgerWrittenScope
+
 from terminator.logger import get_logger
-from terminator.render.ledger_directory import DirectoryContext, SheetAudit, mark_columns, track_missing, write_directory
+from terminator.render.ledger_directory import DirectoryContext, SheetAudit, inspect_columns, mark_columns, track_missing, write_directory
 from terminator.render.ledger_grouping import group_caption, group_field_label, group_titles, grouping_key, split_groups
 from terminator.render.ledger_pages import LedgerPages, data_pages, page_row_limit
 from terminator.render.ledger_rows import excel_value as _cell, select_ledger_rows, write_excel_row
@@ -43,6 +45,11 @@ def _select_sheet_rows(data: dict[str, Any], block: dict[str, Any], audit: Sheet
         audit.source = selected.source
         audit.limit_note = selected.notice
         audit.available = selected.available
+        audit.returned = selected.returned
+        audit.remaining = selected.available - len(selected.rows) if selected.found else None
+        audit.upstream = selected.upstream
+        audit.implicit_limit = selected.implicit_limit
+        audit.can_expand = selected.can_expand
         for note in selected.notes:
             audit.note(note)
     return selected
@@ -69,15 +76,23 @@ def _project_sheet_rows(rows: list[dict], block: dict, audit: SheetAudit | None)
 
 def _sheet_from_block(data: dict[str, Any], block: dict[str, Any], audit: SheetAudit | None = None
                       ) -> tuple[list[str], list[list[Any]]]:
-    return _project_sheet_rows(_select_sheet_rows(data, block, audit).rows, block, audit)
+    selected = _select_sheet_rows(data, block, audit)
+    if audit is not None:
+        inspect_columns(selected.filtered_rows, block.get("columns") or [], audit,
+                        allow_lists="row_filter" in block, enforce=not selected.fallback,
+                        exported=len(selected.rows), source_rows=selected.source_rows)
+    return _project_sheet_rows(selected.rows, block, None)
 
 
 def _grouped_sheet(data, block, audit, key):
     # Explicit grouping must never switch to a different result set.
     selected = _select_sheet_rows(data, {**block, "strict_row_source": True}, audit)
+    if audit is not None:
+        inspect_columns(selected.filtered_rows, block.get("columns") or [], audit,
+                        allow_lists=True, enforce=True, exported=len(selected.rows),
+                        source_rows=selected.source_rows)
     groups = split_groups(selected.rows, key)
     if audit is not None:
-        audit.available = None  # Pre-limit availability is known for the configured sheet, not each group.
         if selected.available > len(selected.rows):
             audit.note(f"拆分前已按导出范围选取 {len(selected.rows)}/{selected.available} 行，未写入全部可用行")
         if not selected.found:
@@ -305,7 +320,8 @@ def compose_source_projection(data: dict, block: dict, audit: SheetAudit):
 
 
 def render_ledger(report_data, profile_config: dict | None, out_path: Path,
-                  *, full_profile: dict | None = None) -> Path | None:
+                  *, full_profile: dict | None = None,
+                  receipt: list[LedgerWrittenScope] | None = None) -> Path | None:
     config = (profile_config or {}).get("ledgers") or {}
     display = (profile_config or {}).get("number_display")
     data_dict = _report_data_to_dict(report_data)
@@ -316,7 +332,8 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
     workbook.remove(workbook.active)
     has_directory = (profile_config or {}).get("ledger_directory") is True
     entries: list[SheetAudit] = []
-    sections = _section_sheets(profile_config, include_section=has_directory)
+    written_scopes: list[LedgerWrittenScope] = []
+    sections = _section_sheets(profile_config, include_section=True)
     compose_sources = workbook_sources(config)
     routed_names = {str(block["ledger_sheet"])[:31].casefold() for block in sections}
     pages = LedgerPages(workbook, [
@@ -328,13 +345,12 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
                       for section in chapter.get("sections") or []}
 
     def audit_for(requested, metric, block):
-        if not has_directory:
-            return None
         associated = block.get("migrated_section")
         section = block.get("_ledger_section") or (associated if isinstance(associated, str) and associated in known_sections else None)
         item = SheetAudit(str(requested), str(metric), section,
                           str(block.get("rows") or ""), "row_filter" in block)
-        entries.append(item)
+        if has_directory:
+            entries.append(item)
         return item
 
     def recorded(audit, parts, total):
@@ -344,8 +360,9 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
         for number, (sheet, rows, header_row) in enumerate(parts, 1):
             entry = audit
             if number > 1:
-                entry = replace(audit, available=None, notes=list(source_notes))
-                entries.append(entry)
+                entry = replace(audit, available=None, returned=None, remaining=None, notes=list(source_notes))
+                if has_directory:
+                    entries.append(entry)
             entry.worksheet, entry.written, entry.header_row = sheet.title, rows, header_row
             if len(parts) > 1:
                 entry.total_written = total
@@ -353,7 +370,19 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
             elif not rows and not entry.notes:
                 entry.note("所选口径没有数据行")
 
-    def emit(title, header, rows, capacity, metric, columns, audit, *, append=False, apply_display=True):
+    def scope_written(audit, rows, page_count):
+        if receipt is None:
+            return
+        found = audit.returned is not None
+        written_scopes.append({
+            "table": audit.requested[:240], "metric": audit.metric[:240], "source": audit.source[:240],
+            "returned": audit.returned, "filtered": audit.available if found else None,
+            "written": rows, "remaining": audit.remaining, "pages": page_count,
+            "upstream": audit.upstream or "unknown", "implicitLimit": audit.implicit_limit,
+        })
+
+    def emit(title, header, rows, capacity, metric, columns, audit, *,
+             append=False, apply_display=True, capture_scope=True):
         cell_display = display if apply_display else None
         group = pages.groups.get(title) if append else None
         parts = []
@@ -381,7 +410,11 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
                 pages.add(group, sheet)
             parts.append((sheet, len(portion), 1))
             offset += len(portion)
-        recorded(audit, parts, len(rows))
+        actual = sum(count for _, count, _ in parts)
+        recorded(audit, parts, actual)
+        if capture_scope:
+            scope_written(audit, actual, len(parts))
+        return actual, len(parts)
 
     written = 0
     for name, spec in config.items():
@@ -417,16 +450,25 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
                 capacity = page_row_limit(block)
                 label = group_field_label(block, key)
                 template = replace(audit, notes=list(audit.notes)) if audit is not None else None
+                total_group_rows = total_group_pages = 0
                 for index, (title, group) in enumerate(zip(titles, groups, strict=True)):
                     entry = None
                     if audit is not None:
                         entry = audit if index == 0 else replace(template, notes=list(template.notes))
-                        if index > 0:
+                        # Returned/filtered totals belong to the configured source, not
+                        # each per-group logical sheet.
+                        entry.available = entry.returned = entry.remaining = None
+                        if index > 0 and has_directory:
                             entries.append(entry)
                         entry.note(f"按 {label} 拆分：{group_caption(group)}")
                     header, rows = _project_sheet_rows(group.rows, block, entry)
-                    emit(title, header, rows, capacity, metric_id, columns, entry)
+                    page_written, page_count = emit(title, header, rows, capacity, metric_id, columns,
+                                                    entry, capture_scope=False)
+                    total_group_rows += page_written
+                    total_group_pages += page_count
                     written += 1
+                if template is not None:
+                    scope_written(template, total_group_rows, total_group_pages)
                 continue
             if block.get("table_display") is True:
                 header, rows, columns = _independent_table(data, block, audit)
@@ -498,10 +540,13 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
         return None
     out_path.parent.mkdir(parents=True, exist_ok=True)
     workbook.save(out_path)
+    if receipt is not None:
+        receipt.extend(written_scopes)
     return out_path
 
 
-def render_all_ledger(report_data, out_dir: Path, profile_path: str | None = None) -> dict[str, Path]:
+def render_all_ledger(report_data, out_dir: Path, profile_path: str | None = None, *,
+                      receipt: list[LedgerWrittenScope] | None = None) -> dict[str, Path]:
     from terminator.config.profile import load_profile
 
     profile = load_profile(profile_path)
@@ -510,7 +555,7 @@ def render_all_ledger(report_data, out_dir: Path, profile_path: str | None = Non
     if not ledgers and not _section_sheets(config):
         return {}
     filename = str(config.get("ledger_filename") or "分析台账.xlsx")
-    path = render_ledger(report_data, config, out_dir / filename, full_profile=profile)
+    path = render_ledger(report_data, config, out_dir / filename, full_profile=profile, receipt=receipt)
     if not path:
         return {}
     logger.info("Written: %s" % path)

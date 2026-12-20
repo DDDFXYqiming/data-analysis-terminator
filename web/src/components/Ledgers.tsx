@@ -21,6 +21,7 @@ import { COLUMN_KEY_LABELS, columnLabelFor } from "../ledgerLabels";
 import LedgerFields, { createFieldLoader } from "./LedgerFields";
 import { LedgerTransfers } from "./LedgerTransfers";
 import { LedgerSheetBatch } from "./LedgerSheetBatch";
+import { LedgerScopeBatch, LedgerScopeReview } from "./LedgerExportReview";
 import LedgerComposeEditor from "./LedgerComposeEditor";
 import { compositionOf, validateComposeDrafts } from "../ledgerCompose";
 import LedgerRowFilter from "./LedgerRowFilter";
@@ -144,11 +145,13 @@ function ledgerFromConfig(key: string, config: Record<string, unknown>): Ledger 
 function SheetPreviewTable({
   ledger,
   sheet,
+  sheetIndex,
   dryResult,
   stale,
 }: {
   ledger: Ledger;
   sheet: LedgerSheet;
+  sheetIndex: number;
   dryResult: Awaited<ReturnType<typeof dryRunLedgers>> | null;
   stale?: boolean;
 }) {
@@ -160,7 +163,7 @@ function SheetPreviewTable({
     );
   }
   const mine = dryResult.sheets.find(
-    (sh) => sh.ledger === ledger.key && (sh.sheetName ?? "") === (sheet.sheetName ?? ""),
+    (sh) => sh.ledger === ledger.key.trim() && sh.sheetIndex === sheetIndex,
   );
   if (!mine) {
     return <div className="sheet-preview-empty">试跑结果里没有这张表（可能刚重命名，再点一次）。</div>;
@@ -191,6 +194,7 @@ function SheetPreviewTable({
         <div className="sheet-preview-note">{mine.mockReason}</div>
       )}
       {mine.scopeNote && <div className="sheet-preview-note">{mine.scopeNote}</div>}
+      <LedgerScopeReview sheet={mine}/>
       <table className="sheet-preview-table">
         <thead>
           <tr>
@@ -301,6 +305,8 @@ export default function Ledgers({
   const [drying, setDrying] = useState(false);
   const stale = tested !== null && (tested.dataVersion !== dataVersion || tested.drafts !== drafts);
   const dryResult = stale || refreshingData ? null : tested?.result ?? null;
+  const liveDryResult = useRef(dryResult);
+  liveDryResult.current = dryResult;
 
   useLayoutEffect(() => {
     setDrying(false);
@@ -699,7 +705,7 @@ export default function Ledgers({
       const result = await dryRunLedgers(profile, ledgerConfig(drafts), 5, request.signal);
       if (dryRequest.current !== request) return;
       setTested({ result, drafts, dataVersion });
-      const errCount = result.sheets.filter((x) => x.error).length;
+      const errCount = result.sheets.filter((x) => x.error || x.columnError).length;
       if (errCount) {
         message.warning(`${errCount} 个工作表取数有问题，见下方结果`);
       }
@@ -863,6 +869,19 @@ export default function Ledgers({
               收起
             </Button>
           </div>
+          {manual && !saving && !drying && <LedgerScopeBatch sheets={dryResult.sheets} onApply={selected => {
+            if (liveDrafts.current !== drafts || liveDryResult.current !== dryResult) return;
+            const positions = new Set(selected.map(s => JSON.stringify([s.ledger, s.sheetIndex])));
+            const next = drafts.map(ledger => ({
+              ...ledger,
+              sheets: ledger.sheets.map((sheet, i) => positions.has(JSON.stringify([ledger.key.trim(), i]))
+                ? { ...sheet, options: { ...sheet.options, strict_row_source: true, limit_unbounded: true } }
+                : sheet),
+            }));
+            setBatchUndo({ previous: drafts, applied: next, dirty });
+            setDrafts(next);
+            setDirty(true);
+          }}/>}
           {dryResult.sheets.map((sh, i) => (
             <div key={i} className="dry-run-sheet">
               <div className="dry-run-sheet-head">
@@ -881,6 +900,17 @@ export default function Ledgers({
                     <div className="dry-run-note">{sh.mockReason}</div>
                   )}
                   {sh.scopeNote && <div className="dry-run-note">{sh.scopeNote}</div>}
+                  <LedgerScopeReview sheet={sh} onChange={!manual || sh.mock || saving || drying ? undefined : (check, candidate) => {
+                    if (liveDrafts.current !== drafts || liveDryResult.current !== dryResult || sh.sheetIndex == null ||
+                        !check.candidates.includes(candidate)) return;
+                    const li = drafts.findIndex(l => l.key.trim() === sh.ledger);
+                    const sheet = drafts[li]?.sheets[sh.sheetIndex];
+                    if (!sheet) return;
+                    const ci = sheet.columns.map((col, index) => ({ col, index })).filter(c => c.col.key.trim())
+                      [check.column - 1]?.index;
+                    if (ci == null || sheet.columns[ci].key.trim() !== check.key) return;
+                    patchColumn(li, sh.sheetIndex, ci, { key: candidate });
+                  }}/>
                   <table className="dry-run-table">
                     <thead>
                       <tr>
@@ -1013,7 +1043,7 @@ export default function Ledgers({
                       <Button size="small" loading={drying} disabled={refreshingData} onClick={dryRun}>预览合并表</Button>
                       <Button size="small" danger onClick={() => l.sheets.length === 1 ? removeLedger(li) : removeSheet(li, si)}>删除合并表</Button>
                     </div>
-                    <SheetPreviewTable ledger={l} sheet={s} dryResult={dryResult} stale={stale}/>
+                    <SheetPreviewTable ledger={l} sheet={s} sheetIndex={si} dryResult={dryResult} stale={stale}/>
                   </div>;
                 }
                 const order = s.options.table_order as { key?: string; direction?: "asc" | "desc" } | undefined;
@@ -1242,6 +1272,7 @@ export default function Ledgers({
                   <SheetPreviewTable
                     ledger={l}
                     sheet={s}
+                    sheetIndex={si}
                     dryResult={dryResult}
                     stale={stale}
                   />
