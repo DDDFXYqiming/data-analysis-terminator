@@ -119,7 +119,7 @@ def _scan_groups(requests):
     return groups
 
 
-def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_total, partner=None, *, snapshot=None):
+def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_total, partner=None, *, snapshot=None, collector_stack=None):
     """Show real document progress without treating it as completed metrics."""
     mid = req.definition.id
     if partner:
@@ -191,8 +191,19 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
             if partner is None:
                 result = req.module.normalize_pages(req.definition, read_hits(pages), context)
             else:
-                first = req.module.record_collector(req.definition, context)
-                second = partner.module.record_collector(partner.definition, {**partner.context, "metric_inputs": {}})
+                def register(collector):
+                    if getattr(collector, "close", None) is not None:
+                        # Second.finish is deferred until its requested position.
+                        # Keep both on the entire run's stack even if a later query fails.
+                        if collector_stack is None:
+                            with collector:
+                                raise RuntimeError("需要受管的指标临时存储生命周期")
+                        collector_stack.enter_context(collector)
+                    return collector
+
+                first = register(req.module.record_collector(req.definition, context))
+                second = register(partner.module.record_collector(partner.definition,
+                                  {**partner.context, "metric_inputs": {}}))
                 with (ThreadPoolExecutor(max_workers=1) if req.record_scope is None else nullcontext()) as pool:
                     for page in read_hits(pages, pool):
                         first.consume(page)
@@ -485,7 +496,8 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
                 elif mid in groups:
                     merged, partner = groups[mid]
                     results[mid], deferred[partner.definition.id] = _normalize_scanned(
-                        es, index, merged, inputs, on_progress, position, total_metrics, partner, snapshot=snapshot
+                        es, index, merged, inputs, on_progress, position, total_metrics, partner,
+                        snapshot=snapshot, collector_stack=stack
                     )
                 else:
                     results[mid] = _normalize_scanned(

@@ -8,7 +8,7 @@ from typing import Any
 
 from terminator.analysis.portable.definition import bucket_name, offset_minutes
 from terminator.analysis.portable.query import MAX_GROUPS, Query, finish
-from .statistics import columns, compute, extended
+from .statistics import columns, compute, compute_exact, exact_stream, extended
 from .query import MAX_COMPOSITE_KEYS
 from terminator.data.dataset import Snapshot, append_parent, connect
 
@@ -30,7 +30,7 @@ def scoped_filters(query: Query, names: dict[str, str]) -> tuple[list[str], list
     return filters, params
 
 
-def _statement(query: Query, schema: dict[str, str], source_name: str, *, offset: int = 0) -> tuple[str, list]:
+def _statement(query: Query, schema: dict[str, str], source_name: str, *, offset: int = 0, spill: bool = False) -> tuple[str, list]:
     names = {name: f"c{idx}" for idx, name in enumerate(schema)}
     for field in query.fields:
         if schema.get(field) != query.types[field]:
@@ -45,10 +45,10 @@ def _statement(query: Query, schema: dict[str, str], source_name: str, *, offset
             expression = f"date_trunc('{dimension.grain}', {expression})"
         select.append(expression)
     grouped = extended(query)
-    if grouped:
+    if grouped or spill:
         select.extend(names[name] for name in columns(query))
-    select.append("count(*)")
-    for measure in [] if grouped else query.spec.measures:
+    select.append("1" if spill else "count(*)")
+    for measure in [] if grouped or spill else query.spec.measures:
         field = names[measure.field] if measure.field else "*"
         if measure.op == "distinct":
             select.append(f"count(DISTINCT {field})")
@@ -64,6 +64,8 @@ def _statement(query: Query, schema: dict[str, str], source_name: str, *, offset
     sql = f"SELECT {', '.join(select)} FROM records"
     if filters:
         sql += " WHERE " + " AND ".join(filters)
+    if spill:
+        return sql, params  # Stream raw typed observations directly into bounded disk storage.
     if grouped:
         return f"{sql} GROUP BY ALL LIMIT {MAX_COMPOSITE_KEYS + 1}", params
     if query.spec.dimensions:
@@ -122,17 +124,21 @@ def execute(query: Query, metric_id: str, snap: Snapshot, *, connection=None) ->
 def execute_records(query: Query, metric_id: str, schema: dict[str, str], conn, *, engine: str, version: int | None,
                     source_name: str = "示例数据", snapshot: Snapshot | None = None) -> dict[str, Any]:
     """Execute the same bound query on a caller-owned database containing canonical c0…cN columns."""
-    if extended(query):
-        sql, params = _statement(query, schema, source_name)
+    spill = exact_stream(query)
+    if extended(query) or spill:
+        sql, params = _statement(query, schema, source_name, spill=spill)
         cursor = conn.execute(sql, params)
         def source():
             dimensions = query.spec.dimensions
-            while batch := cursor.fetchmany(4096):
+            while batch := cursor.fetchmany(256 if spill else 4096):
                 for parts in batch:
                     group = tuple(bucket_name(v, d.grain) if d.grain and v is not None else v
                                   for v, d in zip(parts, dimensions))
                     yield group, parts[len(dimensions):-1], parts[-1]
 
+        if spill:
+            scratch = snapshot.path.parent / "exact-key-scratch" if snapshot is not None else None
+            return compute_exact(query, metric_id, source(), engine, version, scratch=scratch)
         return compute(query, metric_id, source(), engine, version)
     if snapshot is not None and all(m.op in {"count", "sum", "avg"} for m in query.spec.measures):
         values = _partial_rows(conn, query, snapshot, source_name)

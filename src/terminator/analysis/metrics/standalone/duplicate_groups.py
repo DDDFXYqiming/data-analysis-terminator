@@ -193,7 +193,10 @@ class Module:
 
     def build_query(self, definition: MetricDefinition, context: dict[str, Any]) -> dict[str, Any]:
         intake.Rules.parse({**definition.params, "inputs": definition.inputs}, context.get("data_profile") or {})
-        return scan_query(context, self.scan_fields(definition))
+        query = scan_query(context, self.scan_fields(definition))
+        if intake.enabled(definition.params):
+            query["size"] = min(query["size"], 256)
+        return query
 
     def requires_exact_scan(self, definition: MetricDefinition) -> bool:
         return definition.params.get(SUMMARY) is True or definition.params.get(ATTRIBUTION) is True or intake.enabled(definition.params)
@@ -224,16 +227,17 @@ class Module:
 
     def normalize_pages(self, definition: MetricDefinition, pages, context: dict[str, Any]) -> dict[str, Any]:
         collector = self.record_collector(definition, context)
-        for page in pages:
-            collector.consume(page)
-        return collector.finish()
+        with collector:
+            for page in pages:
+                collector.consume(page)
+            return collector.finish()
 
     def record_collector(self, definition: MetricDefinition, context: dict[str, Any]) -> RecordCollector:
         params = definition.params
         mode = intake.Rules.parse({**params, "inputs": definition.inputs}, context.get("data_profile") or {})
         if mode is not None:
-            audit = intake.Audit(mode)
-            return RecordCollector(audit.consume, lambda: audit.finish(definition.id))
+            audit = intake.Audit(mode, profile=context.get("profile_path"))
+            return RecordCollector(audit.consume, lambda: audit.finish(definition.id), audit.close)
         content_field = str(params.get("content_field", "content"))
         grid_field = str(params.get("grid_field", "entity_id"))
         theme_field = str(params.get("theme_field", "topic"))
