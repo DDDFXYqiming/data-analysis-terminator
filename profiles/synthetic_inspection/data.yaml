@@ -1,0 +1,44 @@
+engine: duckdb
+adapter: field_pool
+date_field: inspection_day
+month_field: period
+timezone: '+08:00'
+required_fields: [row_id, inspection_id, site, device_type, device_code, device_name, period, inspection_day, opened_at, closed_at, status, reading_c, score, flag_hit, note, candidate_marker, candidate_completed]
+identity_fields: [row_id]
+no_empty_fields: [row_id, site, device_type, period, inspection_day]
+field_types:
+  row_id: keyword
+  inspection_id: keyword
+  site: keyword
+  device_type: keyword
+  device_code: keyword
+  device_name: keyword
+  period: keyword
+  inspection_day: date
+  opened_at: keyword
+  closed_at: keyword
+  status: keyword
+  reading_c: number
+  score: number
+  flag_hit: keyword
+  note: text
+  candidate_marker: boolean
+  candidate_completed: boolean
+field_aliases:
+  row_id: row_id
+  inspection_id: inspection_id
+  site: site
+  device_type: device_type
+  device_code: device_code
+  device_name: device_name
+  period: period
+  inspection_day: inspection_day
+  opened_at: opened_at
+  closed_at: closed_at
+  status: status
+  reading_c: reading_c
+  score: score
+  flag_hit: flag_hit
+  note: note
+  candidate_marker: candidate_marker
+  candidate_completed: candidate_completed

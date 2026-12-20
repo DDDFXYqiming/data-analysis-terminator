@@ -1,0 +1,35 @@
+title: 设备巡检合成报告
+heading_titles: plain-v2
+description: 合成数据的同源正文、图表和工作簿，老业务配置不受影响
+chapters:
+  - id: evidence
+    number: 1
+    title: 事实与重点
+    sections:
+      - id: findings
+        title: 可定位证据与分段
+        renderer: table_section
+        metrics: [inspection_total, inspection_month, inspection_wide, inspection_hit_rate]
+      - id: volume_chart
+        title: 月度量级及分面
+        renderer: table_section
+        metrics: [inspection_volume, inspection_month, inspection_total]
+  - id: comparisons
+    number: 2
+    title: 同源比较
+    sections:
+      - id: comparison_charts
+        title: 变化、构成与矩阵
+        renderer: table_section
+        metrics: [inspection_anomaly, inspection_volume, inspection_site_type]
+      - id: long_table
+        title: 宽表和分页
+        renderer: table_section
+        metrics: [inspection_wide, inspection_all_readings, inspection_total]
+outputs:
+  docx:
+    - {key: docx, filename: 设备巡检合成报告.docx}
+  html:
+    - {key: html, filename: 设备巡检合成报告.html}
+  markdown:
+    - {key: markdown, filename: 设备巡检合成报告.md}

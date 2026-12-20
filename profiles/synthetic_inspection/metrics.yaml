@@ -1,0 +1,240 @@
+metrics:
+  - id: inspection_total
+    title: 独立巡检量
+    module: count_total
+  - id: inspection_volume
+    title: 站点类型账期的量与读数
+    module: aggregate
+    dimensions: &by_period_site_type
+      - {key: period, field: period}
+      - {key: site, field: site}
+      - {key: device_type, field: device_type}
+    measures: &reading_measures
+      - {key: record_count, op: count, unit: 条}
+      - {key: valid_readings, op: count, field: reading_c, unit: 条}
+      - {key: reading_sum, op: sum, field: reading_c, unit: '℃'}
+      - {key: avg_reading, op: avg, field: reading_c, unit: '℃'}
+  - id: inspection_conditions
+    title: 同粒度下各自的条件和有效分母
+    module: aggregate
+    dimensions: *by_period_site_type
+    measures:
+      - key: completed_count
+        op: count
+        unit: 条
+        where: [{field: status, op: eq, value: complete}]
+      - key: hit_count
+        op: count
+        unit: 条
+        where: [{field: flag_hit, op: eq, value: 'yes'}]
+      - key: known_hits
+        op: count
+        unit: 条
+        where: [{field: flag_hit, op: in, value: ['yes', 'no']}]
+      - {key: valid_scores, op: count, field: score, unit: 条}
+      - {key: avg_score, op: avg, field: score, unit: 分}
+  - id: inspection_wide
+    title: 同粒度巡检宽表
+    module: result_key_join
+    inputs: {left: inspection_volume, right: inspection_conditions}
+    join_keys: [period, site, device_type]
+    join_left_rows: items
+    join_left_keys: [period, site, device_type]
+    join_left_columns: [record_count=record_count, valid_readings=valid_readings, reading_sum=reading_sum, avg_reading=avg_reading]
+    join_right_rows: items
+    join_right_keys: [period, site, device_type]
+    join_right_columns: [completed_count=completed_count, hit_count=hit_count, known_hits=known_hits, valid_scores=valid_scores, avg_score=avg_score]
+  - id: inspection_hit_rate
+    title: 按明确标记计算命中率
+    module: row_formula
+    inputs: {source: inspection_wide}
+    formula_result_rows: rows
+    formula_result_grain: [period, site, device_type]
+    formula_bindings: [hits=hit_count, known=known_hits]
+    formula_expression: hits / known * 100
+    formula_result_unit: '%'
+  - id: inspection_all_readings
+    title: 独立总体读数分母与均值
+    module: aggregate
+    measures: *reading_measures
+  - id: inspection_month
+    title: 业务账期独立巡检量
+    module: aggregate
+    dimensions: [{key: period, field: period}]
+    measures: [{key: record_count, op: count, unit: 条}]
+  - id: inspection_assets
+    title: 同码异地的设备与可变别名
+    module: aggregate
+    dimensions:
+      - {key: period, field: period}
+      - {key: site, field: site}
+      - {key: device_code, field: device_code}
+      - {key: device_name, field: device_name}
+    measures: [{key: record_count, op: count, unit: 条}]
+  - id: inspection_quality
+    title: 时点和业务期质量（严格超过 24 小时）
+    module: elapsed_duration_audit
+    duration_start_field: opened_at
+    duration_end_field: closed_at
+    duration_status_field: status
+    duration_status_values: [complete]
+    duration_month_field: period
+    duration_region_field: site
+    duration_category_field: device_type
+    duration_timezone: '+08:00'
+    duration_quality_axes: ['@month', site, device_type]
+    duration_quality_matched_field: flag_hit
+    duration_quality_matched_values: ['yes']
+    duration_quality_score_field: score
+    duration_quality_score_min: 0
+    duration_quality_score_max: 5
+    duration_quality_low_max: 2
+    duration_limit_hours: 24
+  - id: inspection_adjacent
+    title: 相邻期设备类型及真零
+    module: within_group_rank
+    inputs: {source: inspection_volume}
+    rank_result_rows: items
+    rank_result_groups: [period, site]
+    rank_result_object: device_type
+    rank_result_value: record_count
+    rank_result_period_key: period
+    rank_result_adjacent: true
+    rank_result_growth_threshold: 0
+  - id: inspection_pivot
+    title: 观测到的业务期自动成列
+    module: pivot_matrix
+    pivot_row_field: site
+    pivot_column_field: period
+  - id: inspection_site_type
+    title: 站点类型授权全量
+    module: aggregate
+    dimensions: [{key: device_type, field: device_type}, {key: site, field: site}]
+    measures: [{key: record_count, op: count, unit: 条}]
+  - id: inspection_concentration
+    title: 类型地区份额的两个分母
+    module: category_concentration
+    inputs: {source: inspection_site_type}
+    concentration_category_key: device_type
+    concentration_region_key: site
+    concentration_count_key: record_count
+  - id: inspection_exact_intake
+    title: 全期不同巡检号与逐期独立计数
+    module: duplicate_groups
+    duplicate_intake_audit: true
+    duplicate_intake_month_field: period
+    province_field: site
+    record_field: inspection_id
+    content_field: note
+  - id: inspection_note_review
+    title: 巡检脱敏词位与不同分母
+    module: topic_facts
+    topic_text_review: true
+    topic_review_axes: [month, region, category]
+    topic_review_month_field: period
+    province_field: site
+    category_field: device_type
+    content_field: note
+    topic_review_public_labels: ['region:EAST', 'region:WEST', 'category:Pump', 'category:Fan']
+    topic_review_short_max: 5
+    topic_review_exact_text: sensor manual
+    topic_review_words: [sensor, sensor sensor]
+  - id: inspection_review_facts
+    title: 单独保存的人工复核事实口径
+    module: aggregate
+    dimensions: *by_period_site_type
+    measures: [{key: review_count, op: count, unit: 条}]
+  - id: inspection_january_anomaly
+    title: 一月按站点和设备类型的巡检量
+    module: aggregate
+    dimensions: &by_site_type
+      - {key: site, field: site}
+      - {key: device_type, field: device_type}
+    measures: &window_counts [{key: record_count, op: count, unit: 条}]
+    filters: [{field: period, op: eq, value: '2026-01'}]
+  - id: inspection_february_anomaly
+    title: 二月按同粒度的巡检量
+    module: aggregate
+    dimensions: *by_site_type
+    measures: *window_counts
+    filters: [{field: period, op: eq, value: '2026-02'}]
+  - id: inspection_anomaly
+    title: 相邻两期绝对量与变动率同时达标
+    module: directional_contribution
+    inputs: {before: inspection_january_anomaly, after: inspection_february_anomaly}
+    window_keys: [site, device_type]
+    window_count_key: record_count
+    window_period_field: period
+    window_small_base: 1
+    window_anomaly_delta: 1
+    window_anomaly_pct: 50
+  - id: inspection_authorized_details
+    module: source_detail
+    detail_fields: [inspection_id, site, device_type, period, reading_c]
+  - id: inspection_similar_whole
+    module: duplicate_groups
+    province_field: site
+    grid_field: device_code
+    theme_field: device_type
+    object_field: device_name
+    content_field: note
+    record_field: inspection_id
+    time_field: inspection_day
+    duplicate_key: province_grid_raw
+    duplicate_window: combined
+    duplicate_similar_summary: true
+    duplicate_similar_budgeted: true
+    similarity_threshold: 0.55
+    top_size: 1
+  - id: inspection_similar_monthly
+    module: duplicate_groups
+    province_field: site
+    grid_field: device_code
+    theme_field: device_type
+    object_field: device_name
+    content_field: note
+    record_field: inspection_id
+    time_field: inspection_day
+    duplicate_key: province_grid_raw
+    duplicate_window: per_month
+    duplicate_month_field: period
+    duplicate_similar_summary: true
+    duplicate_similar_budgeted: true
+    similarity_threshold: 0.55
+    top_size: 1
+  - id: inspection_exact_whole
+    module: duplicate_groups
+    duplicate_exact_diagnostics: true
+    province_field: site
+    grid_field: device_code
+    theme_field: device_type
+    object_field: device_name
+    record_field: inspection_id
+    content_field: note
+    time_field: inspection_day
+    duplicate_month_field: period
+    duplicate_key: province_grid_raw
+    duplicate_window: combined
+    top_size: 1
+  - id: inspection_exact_monthly
+    module: duplicate_groups
+    duplicate_exact_diagnostics: true
+    province_field: site
+    grid_field: device_code
+    theme_field: device_type
+    object_field: device_name
+    record_field: inspection_id
+    content_field: note
+    time_field: inspection_day
+    duplicate_month_field: period
+    duplicate_key: province_grid_raw
+    duplicate_window: per_month
+    top_size: 1
+  - id: inspection_actions
+    module: action_plan
+    governance_record_field: row_id
+    governance_window_field: period
+    governance_repeat_fields: [site, device_code]
+    governance_actions:
+      - {key: marker, field: candidate_marker, label: 复查明示标记, fraction: 0.5}
+      - {key: completed, field: candidate_completed, label: 复查已完成事件, fraction: 0.5}
