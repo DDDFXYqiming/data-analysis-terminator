@@ -14,9 +14,9 @@ const asRecords = (value: unknown): Config[] => Array.isArray(value)
   ? value.filter((item): item is Config => !!item && typeof item === "object" && !Array.isArray(item))
   : [];
 
-const tableKinds = new Set(["table", "stats", "matrix", "count", "ranked", "pairs", "pairs_long", "fields", "filters", "catalog"]);
+export const numberedTableKinds = new Set(["table", "stats", "matrix", "count", "ranked", "pairs", "pairs_long", "fields", "filters", "catalog"]);
 // Keep the chapter-local configured-title rules aligned with render/finding_references.py.
-const token = /\{\{(table|figure)_(?:ref|no)\s*:\s*([^{}]+?)\s*\}\}|\{(table|figure)_(?:ref|no)\s*:\s*([^{}]+?)\s*\}/g;
+export const numberedRefToken = /\{\{(table|figure)_(?:ref|no)\s*:\s*([^{}]+?)\s*\}\}|\{(table|figure)_(?:ref|no)\s*:\s*([^{}]+?)\s*\}/g;
 const key = (chapter: string, kind: string, title: string) => JSON.stringify([chapter, kind, title]);
 
 function referenceGraph(sections: TransferSection[], identify: (block: Block) => string) {
@@ -29,7 +29,7 @@ function referenceGraph(sections: TransferSection[], identify: (block: Block) =>
       return;
     }
     const title = typeof config.title === "string" ? config.title : "";
-    if (title && (type === "chart" || tableKinds.has(type))) {
+    if (title && (type === "chart" || numberedTableKinds.has(type))) {
       const k = key(section.chapter, type === "chart" || config.kind === "figure" ? "figure" : "table", title);
       targets.set(k, [...(targets.get(k) ?? []), id]);
     }
@@ -38,7 +38,7 @@ function referenceGraph(sections: TransferSection[], identify: (block: Block) =>
       type === "findings" ? asRecords(config.items).map(item => item.text) : [];
     text.forEach((value, i) => {
       if (typeof value !== "string") return;
-      for (const match of value.matchAll(token)) {
+      for (const match of value.matchAll(numberedRefToken)) {
         const kind = match[1] || match[3];
         const title = match[2] || match[4];
         refs.push({ id: id + "/" + i + "/" + match.index, section: section.title, kind, title, targetKey: key(section.chapter, kind, title) });
@@ -50,10 +50,17 @@ function referenceGraph(sections: TransferSection[], identify: (block: Block) =>
   return refs.map(ref => ({ ...ref, targets: targets.get(ref.targetKey) ?? [] }));
 }
 
+export function hasLedgerRoute(config: Config) {
+  const cross = config.cross_ledger as Config | undefined;
+  return config.delivery_mode !== "hidden" && !!(
+    config.ledger_only || config.delivery_mode === "both" || cross?.mode === "both");
+}
+
 function walkSheets(config: Config, type: string, visit: (config: Config) => void) {
+  if (config.delivery_mode === "hidden") return;
   if (type === "row") {
     for (const child of asRecords(config.blocks)) walkSheets(child, String(child.type || "table"), visit);
-  } else if (config.ledger_only && typeof config.ledger_sheet === "string" && config.ledger_sheet.trim()) visit(config);
+  } else if (hasLedgerRoute(config) && typeof config.ledger_sheet === "string" && config.ledger_sheet.trim()) visit(config);
 }
 
 export function routedLedgerSheets(block: Block): string[] {

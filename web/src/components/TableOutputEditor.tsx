@@ -1,3 +1,4 @@
+import { hasLedgerRoute } from "../blockTransfer";
 import { useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { Button, Checkbox, Input, InputNumber, Modal, Radio, Select } from "antd";
 import { fetchOpeningLedgers, type Ledger } from "../api";
@@ -33,8 +34,8 @@ export function TableOutputEditor({ context: { profile, ledgers, blocks }, block
     return () => { active = false; };
   }, [profile, ledgers]);
   const routed = blocks.flatMap(b => b.type === "row" ? rowChildrenOf(b) : [b])
-    .filter(b => (b.type === "table" && b.config.ledger_only) || (b.type === "pairs_long" && b.config.cross_ledger));
-  const crossNames = new Set(routed.filter(b => b.type === "pairs_long")
+    .filter(b => hasLedgerRoute(b.config));
+  const exclusiveNames = new Set(routed.filter(b => !!b.config.cross_ledger || !!b.config.delivery_mode)
     .map(b => String(b.config.ledger_sheet || "").toLowerCase()));
   const names = new Set([
     ...(ledgers ?? saved ?? []).flatMap(l => l.sheets.map(s => s.sheetName.trim() || l.key)),
@@ -59,8 +60,8 @@ export function TableOutputEditor({ context: { profile, ledgers, blocks }, block
     {!!cfg.ledger_only && <>
       <Field label="工作表"><div className="ins-table-actions">
         <Select size="small" aria-label="目标工作表" placeholder="选择工作表" value={own || undefined}
-          style={{flex:1,minWidth:0}} options={[...names].map(value => crossNames.has(value.toLowerCase())
-            ? {value,label:value+"（长交叉表专用）",disabled:true} : {value,label:value})} onChange={route}/>
+          style={{flex:1,minWidth:0}} options={[...names].map(value => exclusiveNames.has(value.toLowerCase())
+            ? {value,label:value+"（独占工作表）",disabled:true} : {value,label:value})} onChange={route}/>
         <Button size="small" onClick={()=>setName("")}>新建工作表</Button>
       </div></Field>
       <p className="ins-hint ins-table-hint">按表格展示条数写入。需要完整明细请选择“不限”。已有工作表在底部追加，不覆盖原内容。</p>
@@ -95,7 +96,7 @@ export function CrossLedgerOutputEditor({ context: { profile, ledgers, blocks },
   const names = new Set([
     ...(ledgers ?? saved ?? []).flatMap(l => l.sheets.map(s => s.sheetName.trim() || l.key)),
     ...blocks.flatMap(b => b.type === "row" ? rowChildrenOf(b) : [b])
-      .filter(b => b !== block && (b.config.ledger_only || b.config.cross_ledger))
+      .filter(b => b !== block && hasLedgerRoute(b.config))
       .map(b => String(b.config.ledger_sheet || "")),
   ].filter(Boolean).map(s => Array.from(s).slice(0, 31).join("").toLowerCase()));
   const taken = (name: string) => names.has(name.toLowerCase());

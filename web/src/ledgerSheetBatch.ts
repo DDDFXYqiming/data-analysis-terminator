@@ -1,3 +1,4 @@
+import { hasLedgerRoute } from "./blockTransfer.ts";
 import type { Ledger, LedgerColumn, LedgerSheet } from "./api";
 import { columnLabelFor } from "./ledgerLabels.ts";
 
@@ -35,6 +36,7 @@ export function linkedSheets(render: unknown, bodyDrafts?: Record<string, unknow
       const block = record(item);
       if (!block) continue;
       const cfg = record(block.config) ?? block;
+      if (cfg.delivery_mode === "hidden") continue;
       if (block.type === "row") {
         visit(block.children ?? cfg.blocks);
         continue;
@@ -42,7 +44,7 @@ export function linkedSheets(render: unknown, bodyDrafts?: Record<string, unknow
       const check = text(cfg.verify_with_ledger);
       if (!cfg.ledger_only && check) result.checked.add(nameKey(check));
       const route = text(cfg.ledger_sheet);
-      if ((cfg.ledger_only || !!record(cfg.cross_ledger)) && route) result.routed.add(nameKey(limitName(route)));
+      if (hasLedgerRoute(cfg) && route) result.routed.add(nameKey(limitName(route)));
     }
   }
   const templates = record(record(render)?.content_templates);

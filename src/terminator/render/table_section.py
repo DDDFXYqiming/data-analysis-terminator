@@ -1501,19 +1501,24 @@ def render_table_section(report_data: dict, narratives: dict, section: Any, prof
     for index, block in enumerate(config.get("blocks", []), 1):
         position = f"第 {index} 块"
         if str(block.get("type", "")) == "row":
+            if block.get("delivery_mode") == "hidden":
+                continue
             children = [child for child in block.get("blocks") or [] if isinstance(child, dict)]
             ratios = _row_ratios(block, len(children))
-            if target in ("html", "docx") and len(children) > 1:
-                lines.append("[并排开始] %s" % "|".join("%g" % value for value in ratios))
-                for column, child in enumerate(children, 1):
+            visible = [(column, child, ratio) for column, (child, ratio) in enumerate(zip(children, ratios, strict=True), 1)
+                       if not (child.get("delivery_mode") in ("ledger", "hidden") and child.get("ledger_only"))]
+            if target in ("html", "docx") and len(visible) > 1:
+                lines.append("[并排开始] %s" % "|".join("%g" % ratio for _, _, ratio in visible))
+                for column, child, _ in visible:
                     lines.append("[并排列]")
                     _render_block_lines(child, report_data, narratives, profile_config, numbering, lines, section,
                                         f"{position}第 {column} 列", local_word=False)
                 lines.extend(["[并排结束]", ""])
             else:
-                for column, child in enumerate(children, 1):
+                for column, child, _ in visible:
                     _render_block_lines(child, report_data, narratives, profile_config, numbering, lines, section,
-                                        f"{position}第 {column} 列")
+                                        f"{position}第 {column} 列", local_word=len(children) < 2
+                                        or target not in ("html", "docx"))
             continue
         _render_block_lines(block, report_data, narratives, profile_config, numbering, lines, section, position)
     findings_config = config.get("findings")
