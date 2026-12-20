@@ -1,0 +1,52 @@
+engine: duckdb
+adapter: field_pool
+dataset_id: ds_734c0000000000000000000000000008
+date_field: day
+month_field: period
+required_fields: [id, kind, day, period, region, primary_code, secondary_code, fact_count, operating, reporting, declared]
+identity_fields: [id]
+no_empty_fields: [id, kind, day, period, region, primary_code]
+field_types:
+  id: keyword
+  kind: keyword
+  day: date
+  period: keyword
+  region: keyword
+  primary_code: keyword
+  secondary_code: keyword
+  primary_label: keyword
+  secondary_label: keyword
+  theme_state: keyword
+  fact_count: integer
+  operating: keyword
+  reporting: keyword
+  declared: integer
+derived_fields:
+  primary_label:
+    op: lookup
+    source: primary_code
+    values:
+      A10: A10 · 设施
+      B10: B10 · 导航
+      C10: C10 · 协助
+    default: 一级未映射
+  secondary_label:
+    op: lookup
+    source: secondary_code
+    values:
+      S1: S1 · 状态查询
+      S2: S2 · 操作辅导
+      S4: S4 · 状态查询
+      X00: 明确非命中
+      "": 二级未填
+    default: 二级未映射
+  theme_state:
+    op: lookup
+    source: secondary_code
+    values:
+      S1: 已命中
+      S2: 已命中
+      S4: 已命中
+      X00: 非命中
+      "": 未填
+    default: 未映射

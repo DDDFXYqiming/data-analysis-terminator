@@ -178,6 +178,11 @@ def describe(module, params=None, result=None):
         rowsets["rows"] = {"parent": column("scalar",nullable=True,group=True),"key": column("scalar",nullable=True,group=True),
                           "numerator":number,"denominator":number,"pct":share,"basis":column("string"),"state":column("string")}
         scalars = {"allTotal":number,"selectedTotal":number,"groups":count,"listed":count}
+        if (params or {}).get("share_group_top_n") is not None:
+            head = {"parent": rowsets["rows"]["parent"], "head_amount": number, "all_amount": number,
+                    "hit_amount": number, "all_pct": share, "hit_pct": share}
+            rowsets["headRows"] = {**head, "top_n": column("integer"), "head_items": column("integer", "项")}
+            rowsets["headItems"] = {**head, "key": rowsets["rows"]["key"], "rank": column("integer")}
     elif module == "archive_rollforward_series":
         rowsets["groupRows"] = {"group":column("string",group=True),"scopeType":column("string"),
                               "base":column("integer",nullable=True),"converted":column("integer",nullable=True),
