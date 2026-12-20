@@ -137,3 +137,85 @@ def test_invalid_saved_rules_leave_old_file_intact(tmp_path, monkeypatch):
     saved = client.post(url,json={**req,"params":{"duplicate_min_repeats":3}})
     assert saved.status_code==201,saved.text
     assert json.loads(metrics.read_text())["metrics"]==[{**old,"duplicate_min_repeats":3}]
+
+
+def province_fixture():
+    """Rows also used by the synthetic Linux ES/Chrome acceptance."""
+    groups = [
+        ("甲区", "有效首位", "合成内部文串甲一", "登记对象", (1, 5)),
+        ("甲区", "有效次位", "合成内部文串甲二", "登记对象", (2, 2)),
+        ("甲区", "兜底", "合成内部文串甲兜", "登记对象", (4, 4)),
+        ("乙区", "有效乙", "合成内部文串乙一", "登记对象", (0, 12)),
+        ("丙区", "有标签但属于兜底对象", "合成内部文串丙一", "兜底对象", (1, 2)),
+        ("丁区", "没有重复", "合成内部单例丁一", "登记对象", (1, 0)),
+        ("丁区", "没有重复", "合成内部单例丁二", "登记对象", (0, 1)),
+        ("甲区", "没有重复", "合成内部单例甲一", "登记对象", (0, 1)),
+        ("甲区", "没有重复", "", "登记对象", (0, 1)),
+        ("戊区", "不参与", "", "登记对象", (0, 1)),
+    ]
+    out = []
+    for region, theme, text, obj, months in groups:
+        for month, count in enumerate(months, 1):
+            for _ in range(count):
+                i = len(out) + 1
+                item = hit(text, f"{i:04d}", f"2026-{month:02d}-01T00:{i:02d}:00", province=region, theme=theme)
+                item["_source_row"] = i
+                item["_source"]["object"] = obj
+                out.append(item)
+    return out
+
+
+@pytest.mark.parametrize("review", [False, True])
+def test_province_overview_totals_lead_denominators_and_zero_keep_legacy_meanings(review):
+    from types import SimpleNamespace
+
+    params = {"duplicate_key":"province_grid_raw", "fallback_labels":["兜底"],
+              "fallback_objects":["兜底对象"], "top_size":1, "duplicate_similar_evidence":review}
+    fields = dict.fromkeys(("content","record_id","created_at","region","entity_id","topic","object"), "keyword")
+    context = {"skip_llm":True, "data_profile":{"engine":"duckdb", "field_types":fields,
+               "theme_meanings":{"有效首位":"已登记主题解释"}},
+               "snapshot":SimpleNamespace(schema=fields, version=8)}
+    got = duplicate_groups.Module().normalize_pages(
+        MetricDefinition(id="duplicate", module="duplicate_groups", params=params),
+        [province_fixture()[:9], province_fixture()[9:]], context,
+    )
+    rows = got["province_overview_rows"]
+    assert [(r["province"], r["province_total_rows"], r["province_eligible_rows"], r["province_group_count"],
+             r["province_duplicate_rows"], r["province_excess_rows"], r["top_theme_rows"], r["status"]) for r in rows] == [
+        ("甲区",20,19,3,18,15,6,"has_theme"), ("乙区",12,12,1,12,11,12,"has_theme"),
+        ("丙区",3,3,1,3,2,None,"no_valid_theme"), ("丁区",2,2,0,0,0,None,"no_duplicates"),
+        ("戊区",1,0,None,None,None,None,"not_evaluable"),
+    ]
+    first = rows[0]
+    assert (first["top_theme"], first["top_theme_meaning"], first["top_theme_evidence"]) == (
+        "有效首位", "已登记主题解释", "6条",
+    )
+    assert (first["province_share_pct"],first["top_theme_share_pct"],first["top_theme_province_share_pct"]) == (90,33.33,30)
+    assert rows[3]["province_share_pct"] == 0 and rows[3]["top_theme"] is None
+    assert rows[4]["province_share_pct"] is None and rows[4]["top_theme"] is None
+    assert "合成内部文串" not in str(rows) and "0001" not in str(rows)
+    assert len(got["exact_rows"]) == 1  # Detail display cap is independent of the province row set.
+    assert got["province_repeat_total"] == 21  # Legacy: 6+12+3 (object fallback not excluded there).
+    assert [r["province"] for r in got["province_rows"]] == ["乙区","甲区","丙区"]
+    assert [r["province"] for r in got["province_summary_rows"]] == ["甲区","乙区","丙区"]
+    for source, target in (("province_group_count","groups"),("province_duplicate_rows","involved_rows"),
+                           ("province_excess_rows","leave_one_excess"),("province_total_rows","all_rows")):
+        assert sum(r[source] or 0 for r in rows) == got["exact_totals"][target]
+    if review:
+        assert got["similar_review"]["source_version"] == 8
+        assert got["province_rows"][0]["example"] == ""
+
+
+def test_province_overview_window_recalculates_and_old_policy_does_not_invent_new_scope():
+    rows = province_fixture()
+    combined = normalize(rows, fallback_labels=["兜底"], fallback_objects=["兜底对象"])
+    monthly = normalize(rows, duplicate_window="per_month", fallback_labels=["兜底"], fallback_objects=["兜底对象"])
+    assert combined["exact_totals"]["involved_rows"] == 33
+    assert monthly["exact_totals"]["involved_rows"] == 31
+    assert [(r["province"], r["province_duplicate_rows"], r["top_theme_rows"]) for r in monthly["province_overview_rows"]] == [
+        ("甲区",17,5),("乙区",12,12),("丙区",2,None),("丁区",0,None),("戊区",None,None),
+    ]
+    assert normalize(rows, duplicate_key="legacy_grid_normalized")["province_overview_rows"] == []
+    assert normalize([])["province_overview_rows"] == []
+    col = module_schema("duplicate_groups")["result_schema"]["rowSets"]["province_overview_rows"]
+    assert col["province_duplicate_rows"]["nullable"] and col["top_theme_rows"]["nullable"]

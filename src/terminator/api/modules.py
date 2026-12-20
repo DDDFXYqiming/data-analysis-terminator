@@ -252,7 +252,7 @@ _OUTPUT_FIELDS: dict[str, list[str]] = {
                        "theme_rows", "display_theme_rows", "all_theme_rows", "group_rows",
                        "theme_count", "total_theme_count", "fallback_theme_count", "fallback_covered_count",
                        "fallback_reducible", "covered_count", "reducible", "min_repeat", "theme_display",
-                       "province_rows", "province_summary_rows", "province_count", "province_summary_count",
+                       "province_rows", "province_summary_rows", "province_overview_rows", "province_count", "province_summary_count",
                        "province_group_total", "province_reducible_total", "province_max_group_count",
                        "similar_province_rows", "similar_province_count", "fallback_provinces",
                        "fallback_count", "province_repeat_total", "province_top"],

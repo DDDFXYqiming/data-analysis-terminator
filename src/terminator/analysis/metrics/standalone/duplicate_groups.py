@@ -197,6 +197,7 @@ class Module:
         record_field = definition.text_param("record_field", default="record_id")
         month_field = definition.text_param("duplicate_month_field") or time_field
         province_totals: Counter[str] = Counter()
+        province_eligible: Counter[str] = Counter()
         as_text = scalar if policy.raw else lambda value: str(value or "")
         total = 0
 
@@ -220,7 +221,10 @@ class Module:
                 if policy.raw and not order.strip():
                     order = ""
                 theme = str(src.get(theme_field) or "")
-                obj = "" if review else str(src.get(object_field) or "")
+                obj = str(src.get(object_field) or "")
+                fallback_object = obj in fallback_objects
+                if review:
+                    obj = ""
                 if theme:
                     theme_totals[theme] += 1
                     if province:
@@ -231,8 +235,10 @@ class Module:
                 if key is None:
                     exclusions[excluded] += 1
                 else:
+                    if policy.raw:
+                        province_eligible[province] += 1
                     created = timestamp(src.get(time_field)) if policy.raw else ""
-                    batch.append((*key, total, province, day, order, created, theme, obj))
+                    batch.append((*key, total, province, day, order, created, theme, obj, fallback_object))
                 # Similar and semantic candidates remain separate from exact counts.
                 # The new policy never mixes independent province/month scopes.
                 scoped = policy.raw or policy.window == "per_month"
@@ -276,6 +282,7 @@ class Module:
                 "theme_totals": theme_totals,
                 "theme_provinces": theme_provinces,
                 "province_totals": province_totals,
+                "province_eligible": province_eligible,
             }
             result = self._build(definition, state, context)
             return self.complete_preview(definition, result, context)
@@ -407,6 +414,10 @@ class Module:
         province_counts: Counter[str] = Counter()
         province_reducible: Counter[str] = Counter()
         province_max: dict[str, tuple[int, str]] = {}
+        # Keep the legacy theme counters untouched. The new lead excludes both
+        # fallback labels and objects, but the province total includes them.
+        eligible_themes: dict[str, Counter[str]] = defaultdict(Counter)
+        group_sizes: dict[tuple[str, str], list[int]] = defaultdict(list)
         for group in state["details"]:
             if not group.theme and not policy.raw:
                 continue
@@ -418,6 +429,12 @@ class Module:
                     province_theme_reducible[province][group.theme] += group.count - 1
                     province_theme_groups[province][group.theme] += 1
                     province_samples.setdefault((province, group.theme), "" if review else group.sample)
+                if policy.raw and group.theme.strip() and group.theme not in fallback_labels and not group.fallback_object:
+                    eligible_themes[province][group.theme] += involved
+                    sizes = group_sizes[(province, group.theme)]
+                    sizes.append(involved)
+                    sizes.sort(reverse=True)
+                    del sizes[3:]
                 province_groups[province] += 1
                 province_counts[province] += involved
                 province_reducible[province] += group.count - 1
@@ -465,6 +482,45 @@ class Module:
                 "share_pct": round(involved / province_total * 100, 2) if province_total else 0,
             })
         province_summary_rows.sort(key=lambda row: (-row["reducible"], -row["count"], row["province"]))
+        province_overview_rows = []
+        if policy.raw:
+            meanings = (context.get("data_profile") or {}).get("theme_meanings") or {}
+            for province, total in state["province_totals"].items():
+                eligible = state["province_eligible"][province]
+                # An excluded anonymous region is not evidence of a reporting province.
+                if not province and not eligible:
+                    continue
+                groups, involved = province_groups[province], province_counts[province]
+                leads = eligible_themes.get(province)
+                theme = max(leads, key=lambda name: (leads[name], name)) if leads else None
+                lead_count = leads[theme] if theme is not None else None
+                status = ("has_theme" if theme is not None else "no_valid_theme" if groups
+                          else "no_duplicates" if eligible else "not_evaluable")
+                province_overview_rows.append({
+                    "province": province,
+                    "province_total_rows": total,
+                    "province_eligible_rows": eligible,
+                    "province_group_count": groups if eligible else None,
+                    "province_duplicate_rows": involved if eligible else None,
+                    "province_excess_rows": province_reducible[province] if eligible else None,
+                    "province_share_pct": round(involved / total * 100, 2) if eligible else None,
+                    "top_theme": theme,
+                    "top_theme_rows": lead_count,
+                    "top_theme_share_pct": round(lead_count / involved * 100, 2) if lead_count is not None else None,
+                    "top_theme_province_share_pct": round(lead_count / total * 100, 2) if lead_count is not None else None,
+                    "top_theme_meaning": (str(meanings.get(theme) or "") or None) if theme is not None else None,
+                    # Group sizes are sufficient anonymized evidence; no text, grid or IDs.
+                    "top_theme_evidence": ("、".join(f"{size}条" for size in group_sizes[(province, theme)])
+                                           if theme is not None else None),
+                    "status": status,
+                    "status_label": {
+                        "has_theme": "有首位有效主题", "no_valid_theme": "检出重复，但没有非兜底有效主题",
+                        "no_duplicates": "有上报，按当前规则未检出重复", "not_evaluable": "有上报，但没有可参与判定的记录",
+                    }[status],
+                })
+            province_overview_rows.sort(key=lambda row: (
+                row["province_duplicate_rows"] is None, -(row["province_duplicate_rows"] or 0), row["province"],
+            ))
         semantic_reducible = sum(row["reducible"] for row in rows if row["type_id"] == "semantic")
         sample_size = state["total"]
         exact_rows = [row for row in rows if row["type_id"] == "exact"]
@@ -506,6 +562,7 @@ class Module:
             "province_rows": province_rows,
             "province_count": len(province_rows),
             "province_summary_rows": province_summary_rows,
+            "province_overview_rows": province_overview_rows,
             "province_summary_count": len(province_summary_rows),
             "province_group_total": sum(row["group_count"] for row in province_summary_rows),
             "province_reducible_total": sum(row["reducible"] for row in province_summary_rows),
