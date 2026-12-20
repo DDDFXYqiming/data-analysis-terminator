@@ -164,6 +164,56 @@ def _line_value_label(value: float, unit: str) -> str:
     return format(rounded, ",f").rstrip("0").rstrip(".") + unit
 
 
+def _facet_line(labels, series, out_dir, name, caption, scale, marks, primary, unit, width_cm=None):
+    import math
+
+    plt = _pyplot()
+    count = len(series)
+    columns = 1 if count == 1 or (width_cm is not None and width_cm < 10) else 3 if count > 6 else 2
+    rows = math.ceil(count / columns)
+    width = min(9, max(3.4, (width_cm or 19) / 2.54))
+    shared = scale == "shared"
+    fig, axes = plt.subplots(rows, columns, figsize=(width, rows * 2.35), dpi=240,
+                            sharey=shared, squeeze=False)
+    colors = _series_palette(primary, _GROUP_COLORS)
+    for i, (group, values) in enumerate(series.items()):
+        ax = axes.flat[i]
+        ax.plot(labels, values, color=colors[i % len(colors)], marker="o", label=group, linewidth=1.4, markersize=2.6)
+        ax.set_title(group, fontsize=9)
+        ax.set_ylabel(caption, fontsize=7)
+        ax.tick_params(axis="both", labelsize=7)
+        ax.tick_params(axis="x", labelrotation=25 if len(labels) > 4 or any(len(s) > 8 for s in labels) else 0)
+        if len(labels) > 8:
+            step = math.ceil(len(labels) / 8)
+            ax.set_xticks(sorted({*range(0, len(labels), step), len(labels) - 1}))
+        ax.grid(axis="y", color="#e2e8f0", linewidth=.5)
+        ax.margins(y=.22)
+        known = [i for i, n in enumerate(values) if isfinite(n)]
+        marked = set()
+        if known and marks == "extrema":
+            marked.update((min(known, key=values.__getitem__), max(known, key=values.__getitem__)))
+        if marks in ("latest", "latest_change") and known and known[-1] == len(values) - 1:
+            marked.add(known[-1])
+        for k in sorted(marked):
+            label = _line_value_label(values[k], unit)
+            if marks == "latest_change":
+                prior = values[k-1] if k else float("nan")
+                if isfinite(prior) and prior > 0:
+                    label += f"（环比 {(values[k] / prior - 1) * 100:+.1f}%）"
+                else:
+                    label += "（环比无基数）"
+            ax.annotate(label, (k, values[k]), textcoords="offset points", xytext=(0, 5),
+                        ha="center", fontsize=6.5)
+    for i in range(count, rows * columns):
+        axes.flat[i].set_visible(False)
+    fig.suptitle("共享量轴" if shared else "各分面独立量轴", fontsize=8)
+    fig.tight_layout()
+    path = _out(out_dir, name)
+    fig.savefig(path, bbox_inches="tight")
+    plt.close(fig)
+    return str(path)
+
+
 def _chart_mark(ax, x, y, number):
     ax.scatter([x], [y], s=74, color="#a21d45", zorder=7, marker="D", clip_on=False)
     ax.annotate(str(number), (x, y), fontsize=6, color="white", ha="center", va="center", zorder=8, annotation_clip=False)
@@ -850,13 +900,23 @@ def heat(
     name: str = "heat",
     xlabel: str = "",
     ylabel: str = "",
+    *,
+    bounds: tuple[float, float] | None = None,
+    unit: str = "",
 ) -> str:
     plt = _pyplot()
     width = max(5.6, min(0.42 * len(cols) + 2.6, 12.0))
     height = max(3.0, min(0.34 * len(rows) + 1.4, 9.0))
     fig, ax = plt.subplots(figsize=(width, height), dpi=300)
     data = [list(row) for row in matrix]
-    image = ax.imshow(data, aspect="auto", cmap="Blues")
+    if bounds is None:
+        image = ax.imshow(data, aspect="auto", cmap="Blues")
+    else:
+        import numpy as np
+
+        cmap = plt.get_cmap("Blues").with_extremes(bad="#f1f5f9")
+        image = ax.imshow(np.ma.masked_invalid(np.asarray(data, dtype=float)), aspect="auto", cmap=cmap,
+                          vmin=bounds[0], vmax=bounds[1])
     ax.set_xticks(list(range(len(cols))))
     ax.set_xticklabels([_short_label(col) for col in cols], rotation=30, ha="right", fontsize=6.5 if len(cols) > 10 else 7)
     ax.set_yticks(list(range(len(rows))))
@@ -866,13 +926,17 @@ def heat(
     if ylabel:
         ax.set_ylabel("" if not title and ylabel == "数量" else ylabel, fontsize=9)
     ax.set_title(title, fontsize=11)
-    peak = max((max(row) for row in data if row), default=0) or 1
+    color_cutoff = (bounds[0] + (bounds[1] - bounds[0]) * .55 if bounds else
+                    (max((max(row) for row in data if row), default=0) or 1) * .55)
     for r, row in enumerate(data):
         for c, value in enumerate(row):
-            if value:
-                ax.text(c, r, "%d" % value, ha="center", va="center", fontsize=6,
-                        color="white" if value > peak * 0.55 else "#1f2937")
+            if (bounds is not None and value is not None) or (bounds is None and value):
+                text = _line_value_label(value, "%" if unit == "%" else "") if bounds else "%d" % value
+                ax.text(c, r, text, ha="center", va="center", fontsize=6,
+                        color="white" if value > color_cutoff else "#1f2937")
     bar_handle = fig.colorbar(image, ax=ax, fraction=0.025, pad=0.02)
+    if unit:
+        bar_handle.set_label(unit, fontsize=7)
     bar_handle.ax.tick_params(labelsize=7)
     path = _out(out_dir, name)
     fig.tight_layout()
@@ -1003,6 +1067,28 @@ def render_metric_chart(
 
     data = _find_metric_data(raw, metric_id)
     plot_title = "" if _flag("captioned") or width_cm else title
+    if chart_type == "matrix_heat":
+        import json
+        from urllib.parse import unquote
+
+        from terminator.render.matrix_chart import view
+
+        try:
+            document = json.loads(unquote(options.get("matrix_chart", "")))
+            cfg = document["config"]
+            matrix = view(data, cfg)
+            rs, re, cs, ce = document["panel"]
+            if not (0 <= rs < re <= len(matrix.rows) and 0 <= cs < ce <= len(matrix.cols)):
+                return "", title
+            caption = str(cfg.get("title") or title)
+            panel = f"分片 {document['part']}/{document['count']}" if document["count"] > 1 else ""
+        except (ValueError, TypeError, KeyError, AttributeError):
+            return "", title
+        name = f"matrix_{len(list(out_dir.glob('*.png')))}"
+        path = safe(heat, matrix.rows[rs:re], matrix.cols[cs:ce], [r[cs:ce] for r in matrix.values[rs:re]],
+                    panel or ("" if _flag("captioned") else caption), out_dir, name,
+                    matrix.col_label, matrix.row_label, bounds=matrix.bounds, unit=matrix.unit)
+        return path, caption
     if chart_type == "bullet_chart":
         import json
         from urllib.parse import unquote
@@ -1162,7 +1248,11 @@ def render_metric_chart(
         name = "%s_%s" % (metric_id, len(list(out_dir.glob("*.png"))))
         unit = options.get("unit", "")
         caption = options.get("ylabel") or unit or value_key
-        if chart_type == "line":
+        if chart_type == "line" and options.get("line_layout") == "facet":
+            path = safe(_facet_line, labels, series, out_dir, name, caption,
+                        options.get("facet_scale", "shared"), options.get("facet_marks", ""),
+                        primary or "#3b32f9", unit or ("%" if value_key == "share_pct" or _flag("pct") else ""), width_cm)
+        elif chart_type == "line":
             path = safe(line, labels, series, plot_title, out_dir, name, caption, width_cm=width_cm,
                         primary=primary or "#3b32f9", grouped=True, show_values=_flag("values"),
                         unit=unit or ("%" if value_key == "share_pct" or _flag("pct") else ""))

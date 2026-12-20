@@ -22,7 +22,8 @@ import { BarChart, BoxplotChart, CustomChart, HeatmapChart, LineChart, PieChart,
 import { GridComponent, TooltipComponent, VisualMapComponent, MarkLineComponent, MarkPointComponent } from "echarts/components";
 import { SVGRenderer } from "echarts/renderers";
 import { chartAvailability, chartShapeOf } from "../chartCapabilities";
-import { lineSeriesField, longSeries } from "../longSeries";
+import { facetMarks, lineSeriesField, longSeries } from "../longSeries";
+import { chartMatrix } from "../chartMatrix";
 import { chartCell, chartNumber, chartRowOptions, chartRows, chartRowsKey, isRow } from "../chartData";
 import { reducedMotion, panelTime } from "../motion";
 import { DetailPanel, detailSource } from "./TableDetails";
@@ -600,65 +601,65 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
 }
 
 function HeatBlock({ block, theme }: { block: Block; theme?: Theme }) {
-  const cfg = block.config as any;
-  const data = (block.data ?? {}) as any;
-  const rows = Array.isArray(data[cfg.rows ?? "items"]) ? data[cfg.rows ?? "items"] : data.rows ?? [];
-  const rowKey = String(cfg.row_key ?? "");
-  const colKey = String(cfg.col_key ?? "");
-  const valueKey = String(cfg.value ?? "count");
-  const rowNames: string[] = [];
-  const colNames: string[] = [];
-  const lookup = new Map<string, number>();
-  for (const row of rows) {
-    const rowName = String(pick(row, rowKey) ?? "");
-    const cell = pick(row, colKey);
-    const pairs: [string, number][] = Array.isArray(cell)
-      ? cell.map((item: any) => [String(item?.key ?? ""), Number(item?.count ?? 0)])
-      : [[String(cell ?? ""), Number(pick(row, valueKey) ?? 0)]];
-    for (const [colName, raw] of pairs) {
-      if (!rowName || !colName) continue;
-      if (!rowNames.includes(rowName)) rowNames.push(rowName);
-      if (!colNames.includes(colName)) colNames.push(colName);
-      const value = Number(raw);
-      lookup.set(`${rowName}\u0000${colName}`, Number.isFinite(value) ? value : 0);
-    }
-  }
-  const values = rowNames.flatMap((rowName) => colNames.map((colName) => lookup.get(`${rowName}\u0000${colName}`) ?? 0));
-  const max = Math.max(...values, 1);
+  const cfg = block.config, data = block.data ?? {};
+  const rows = chartRows(data, chartRowsKey(data, cfg.rows));
+  const matrix = chartMatrix(data, rows, cfg);
+  const title = cfg.title && <div className="block-subtitle">{String(cfg.title)}</div>;
+  if (!matrix.rows.length) return <>{title}<div className="muted" role="status">{matrix.note}</div></>;
   const primary = String(cfg.color || theme?.primary_color || SERIES[0]);
+  const cells = matrix.values.flatMap((row, y) => row.flatMap((value, x) => value === null ? [] : [[x, y, value]]));
   const option = {
-    grid: { left: 72, right: 28, top: 28, bottom: 58 },
-    tooltip: { position: "top" },
-    xAxis: { type: "category", data: colNames, splitArea: { show: true }, axisLabel: { fontSize: 11 } },
-    yAxis: { type: "category", data: rowNames, splitArea: { show: true }, axisLabel: { fontSize: 11 } },
-    visualMap: {
-      min: 0,
-      max,
-      calculable: true,
-      orient: "horizontal",
-      left: "center",
-      bottom: 4,
-      inRange: { color: ["#eef2ff", primary] },
-    },
-    series: [{
-      type: "heatmap",
-      data: rowNames.flatMap((rowName, y) => colNames.map((colName, x) => [x, y, lookup.get(`${rowName}\u0000${colName}`) ?? 0])),
-      label: { show: true, fontSize: 10 },
-      itemStyle: { borderColor: "#fff", borderWidth: 1 },
-    }],
+    grid: { left: 80, right: 24, top: 30, bottom: 72, containLabel: true },
+    tooltip: { position: "top", renderMode: "richText", formatter: ({data: [x,y,n]}: {data:number[]}) =>
+      `${matrix.rows[y]} · ${matrix.cols[x]}：${shareNum(n)}${matrix.unit}` },
+    xAxis: { type: "category", name: matrix.colLabel, nameLocation: "middle", nameGap: 25,
+      data: matrix.cols, splitArea: { show: true }, axisLabel: { fontSize: 10, rotate: matrix.cols.length > 7 ? 28 : 0 } },
+    yAxis: { type: "category", name: matrix.rowLabel, inverse: true,
+      data: matrix.rows, splitArea: { show: true }, axisLabel: { fontSize: 10 } },
+    visualMap: { min: matrix.min, max: matrix.max, calculable: true, orient: "horizontal", left: "center", bottom: 4,
+      formatter: (v: number) => shareNum(v) + matrix.unit, inRange: { color: ["#eef2ff", primary] } },
+    series: [{ type: "heatmap", data: cells, label: { show: true, fontSize: 9,
+      formatter: ({value}: {value:number[]}) => shareNum(value[2]) + (matrix.unit === "%" ? "%" : "") },
+      itemStyle: { borderColor: "#fff", borderWidth: 1 } }],
   };
-  return (
-    <>
-      {cfg.title && <div className="block-subtitle">{cfg.title}</div>}
-      {rowNames.length ? (
-        <div className="chart-frame">
-          <DataChart option={option} block={block} />
-        </div>
-      ) : (
-        <div className="muted" style={{ fontSize: 12, padding: "24px 0" }}>请配置两个维度字段。</div>
-      )}
-    </>
-  );
+  return <>{title}<div className="muted share-chart-note">{matrix.note}</div>
+    <div className="chart-frame"><DataChart option={option} block={block} /></div></>;
+}
+
+function FacetLines({ block, labels, groups, values, colors, unit }: {
+  block: Block; labels: string[]; groups: string[]; values: (number|null)[][]; colors: string[]; unit: string;
+}) {
+  const cfg = block.config, opts = isRow(cfg.chart_options) ? cfg.chart_options : {};
+  const shared = opts.facet_scale !== "independent";
+  const finite = values.flat().filter((v): v is number => v !== null);
+  const min = finite.length ? Math.min(...finite) : 0, max = finite.length ? Math.max(...finite) : 1;
+  const pad = (max-min) * .16 || Math.max(Math.abs(min)*.12, 1);
+  return <>
+    {cfg.title && <div className="block-subtitle">{String(cfg.title)}</div>}
+    <div className="muted share-chart-note">{shared ? "共享量轴" : "各分面独立量轴"}{unit && ` · ${unit}`}；缺期断开</div>
+    <div style={{display:"grid", gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,230px),1fr))",gap:12}}>
+      {groups.map((group,i) => {
+        const points = facetMarks(values[i], String(opts.facet_marks ?? ""));
+        const option = {
+          grid: {left: 30,right: 24,top: 32,bottom: 40,containLabel:true},
+          tooltip: {trigger:"axis", valueFormatter:(v:number|null)=>v==null?"缺报":shareNum(v)+unit},
+          xAxis: { type:"category", data:labels, axisLabel:{rotate:labels.length > 5 || labels.some(x=>x.length>8)?25:0,
+            fontSize:9, overflow:"truncate", width:84} },
+          yAxis: { type:"value", scale:true, ...(shared ? {min:min-pad,max:max+pad}:{}),
+            axisLabel:{fontSize:9,formatter:(v:number)=>shareNum(v)+unit} },
+          series: [{name:group,type:"line",data:values[i],connectNulls:false,itemStyle:{color:colors[i % colors.length]},
+            markPoint:{symbol:"circle",symbolSize:5,data:points.map(({i,value,change})=>({
+              coord:[labels[i],value],value,label:{show:true,position:"top",formatter:shareNum(value)+unit+change},
+            }))}}],
+        };
+        return <section aria-label={`分面 ${group}`} key={group}>
+          <strong>{group}</strong><div className="chart-frame" style={{height:190}}>
+            <DataChart option={option} block={block}/>
+          </div>
+        </section>;
+      })}
+    </div>
+  </>;
 }
 
 function PairedChart({ block, theme }: { block: Block; theme?: Theme }) {
@@ -928,6 +929,9 @@ function ChartBlock({
   if (split && (split.problem || valueKeys.length !== 1 || splitField === labelKey || splitField === valueKey)) {
     return <div role="status" className="chart-unavailable">{split.problem || "请分别选择标签、系列和一个数值字段"}</div>;
   }
+  if (split && chartType === "line" && cfg.chart_options?.line_layout === "facet")
+    return <FacetLines block={block} labels={split.labels} groups={split.groups} values={split.values}
+      colors={series} unit={String(cfg.chart_options?.unit || cfg.unit || (valueKey === "share_pct" ? "%" : ""))}/>;
   const numerator = split ? undefined : cfg.chart_options?.numerator;
   const seriesTotals: Map<string, number>[] = valueKeys.map(() => new Map<string, number>());
   const labelOrder: string[] = [];
