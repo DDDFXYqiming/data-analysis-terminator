@@ -31,6 +31,7 @@ import LedgerComposeEditor from "./LedgerComposeEditor";
 import { compositionOf, validateComposeDrafts } from "../ledgerCompose";
 import LedgerRowFilter from "./LedgerRowFilter";
 import LedgerGroupField from "./LedgerGroupField";
+import LedgerReconciliation from "./LedgerReconciliation";
 import { groupKey, groupingChanged, groupingOptions, validateGrouping, validateGroupingRoutes } from "../ledgerGrouping";
 import { ledgerFilterSummary, withLedgerRowFilter, type LedgerRowFilter as RowFilter } from "../ledgerRowFilter";
 import { linkedSheets, linkedWorksheetShapeChanged, validateLinkedSheetNames } from "../ledgerSheetBatch";
@@ -1247,6 +1248,8 @@ export default function Ledgers({
                         }}/>
                     </label>
                     <span className="ledger-cols-hint">超过后依序写进续表，不减少导出的总行数。</span>
+                    <LedgerReconciliation sheet={s} actualMetric={l.metric} definitions={definitions} disabled={saving}
+                      onChange={reconciliation => patchSheet(li, si, {options:{reconciliation}})} />
                   </div>
 
                   <LedgerGroupField sheet={s} label={`${sheetNo} 按列拆工作表`} disabled={saving}

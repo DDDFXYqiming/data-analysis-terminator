@@ -329,6 +329,9 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
     data_dict = _report_data_to_dict(report_data)
     from openpyxl import Workbook
     from terminator.render.ledger_compose import composed_rows, plan_composition, workbook_sources
+    from terminator.render.ledger_reconciliation import (
+        definitions_of, plan_rules, write_reconciliation, written_rules,
+    )
 
     workbook = Workbook()
     workbook.remove(workbook.active)
@@ -338,6 +341,8 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
     sections = _section_sheets(profile_config, include_section=True)
     compose_sources = workbook_sources(config)
     routed_names = {str(block["ledger_sheet"])[:31].casefold() for block in sections}
+    reconciliation = plan_rules(profile_config or {}, definitions_of(full_profile), routed_names)
+    actuals = []
     pages = LedgerPages(workbook, [
         str(block.get("sheet_name") or block.get("title") or name)
         for name, spec in config.items() for block in spec.get("sheets", [])
@@ -384,7 +389,7 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
         })
 
     def emit(title, header, rows, capacity, metric, columns, audit, *,
-             append=False, apply_display=True, capture_scope=True):
+             append=False, apply_display=True, capture_scope=True, checks=None):
         cell_display = display if apply_display else None
         group = pages.groups.get(title) if append else None
         parts = []
@@ -430,13 +435,16 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
         recorded(audit, parts, actual)
         if capture_scope:
             scope_written(audit, actual, len(parts))
+        if checks:
+            rules, block, data = checks
+            actuals.extend(written_rules(rules, parts, block, audit, data))
         return actual, len(parts)
 
     written = 0
     for name, spec in config.items():
         metric_id = spec["metric"]
         data = _find_metric_result(data_dict, metric_id)
-        for block in spec.get("sheets", []):
+        for block_index, block in enumerate(spec.get("sheets", [])):
             requested = str(block.get("sheet_name") or block.get("title") or name)
             if "compose" in block:
                 audit = audit_for(requested, "多表合并", block)
@@ -497,8 +505,9 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
                 if audit is not None:
                     audit.note("没有可写出的表头")
                 continue
-            emit(requested[:31], header, rows, page_row_limit(block), metric_id,
-                 columns, audit)
+            rules = reconciliation.get((name, block_index))
+            emit(requested[:31], header, rows, page_row_limit(block), metric_id, columns, audit,
+                 checks=(rules, block, data) if rules else None)
             written += 1
     for block in sections:
         grouping_key(block)  # Splitting is not supported for body-routed sheets.
@@ -556,6 +565,12 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
             continue
         emit(title, header, rows, page_row_limit(block), metric_id, columns, audit, append=routed)
         written += 1
+    checks_sheet = write_reconciliation(workbook, actuals, lambda mid: _find_metric_result(data_dict, mid))
+    if checks_sheet is not None and has_directory:
+        audit = SheetAudit(checks_sheet.title, "数字勾稽", source="正式数据区公式与独立控制",
+                           written=len(actuals), worksheet=checks_sheet.title)
+        audit.note("差额为台账汇总减控制值；不可核对的范围不报零，原因见项目批注")
+        entries.append(audit)
     if entries:
         write_directory(workbook, entries, DirectoryContext.build(full_profile, data_dict, profile_config or {}))
     if not written and not entries:
