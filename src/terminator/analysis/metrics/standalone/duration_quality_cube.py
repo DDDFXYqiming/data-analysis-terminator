@@ -5,7 +5,7 @@ from collections import Counter
 from dataclasses import dataclass
 from decimal import Decimal
 
-from terminator.analysis.metrics.standalone.contributions import decimal, docs
+from terminator.analysis.metrics.standalone.contributions import decimal, docs, numeric
 
 AXIS_FIELDS = tuple(f"axis{i}" for i in range(1, 7))
 CALENDAR = {"@day", "@month", "@weekday", "@slot"}
@@ -14,6 +14,17 @@ COUNTS = ("count", "valid_duration", "overdue", "time_reversed", "time_equal", "
 OPTIONAL_COUNTS = ("completed", "valid_score", "low_score", *FLAGS)
 VALUES = ("mean_hours", "mean_score", "overdue_pct", "low_score_pct", *(f"{flag}_pct" for flag in FLAGS))
 MAX_GROUPS = 150_000
+MAX_EVIDENCE_ROWS = 50_000
+LOW_MODE = "duration_quality_low_detail"
+LOW_LIMIT = "duration_quality_low_detail_limit"
+MISSING = "duration_quality_region_missing"
+MISSING_FIELDS = "duration_quality_missing_fields"
+LOW_SUMMARY = ("low_total", "rows_returned", "rows_omitted")
+MISSING_COUNTS = ("observed", "missing_count", "present_count")
+
+
+def needs_observed_quality(params):
+    return params.get(LOW_MODE) in ("full", "sample") or params.get(MISSING) is True
 
 PARAMS = {
     "duration_quality_axes": docs("array", "完整质量按 1–6 个字段分组；可用 @day/@month/@weekday/@slot", itemType="string"),
@@ -21,6 +32,10 @@ PARAMS = {
     "duration_quality_score_min": docs("number", "有效评分最小值（含），默认 1"),
     "duration_quality_score_max": docs("number", "有效评分最大值（含），默认 5"),
     "duration_quality_low_max": docs("number", "低评分上界（含），默认 4.5"),
+    LOW_MODE: docs("enum", "低分脱敏明细：可选全量或扫描样本", options=["full", "sample"]),
+    LOW_LIMIT: docs("integer", "低分明细上限，超过上限不冒充全量"),
+    MISSING: docs("boolean", "按已有地区字段核对各列的缺失数"),
+    MISSING_FIELDS: docs("array", "可选：另计缺失的字段，不读取到成品", itemType="string"),
 }
 for flag, label in zip(FLAGS, ("主题命中", "及时", "解决"), strict=True):
     PARAMS[f"duration_quality_{flag}_field"] = docs("string", "可选：" + label + "状态字段", fieldType="not_datetime")
@@ -40,6 +55,10 @@ class QualitySpec:
     score_min: Decimal
     score_max: Decimal
     low_max: Decimal
+    low_mode: str | None
+    low_limit: int
+    missing_region: str | None
+    missing_roles: dict[str, str | None]
 
     @classmethod
     def parse(cls, params, profile=None):
@@ -71,14 +90,38 @@ class QualitySpec:
         minimum, maximum, low = (decimal(params.get(name, default)) for name, default in zip(names, (1, 5, 4.5), strict=True))
         if None in (minimum, maximum, low) or not minimum <= low <= maximum:
             raise ValueError("有效评分上下界和低评分闭区间不一致")
-        result = cls(tuple(axes), flags, score, minimum, maximum, low)
+        mode, limit = params.get(LOW_MODE), params.get(LOW_LIMIT, 10_000)
+        if mode not in (None, "full", "sample") or (mode is not None and not score):
+            raise ValueError("低分明细需配置评分列，并选择全量或样本")
+        if type(limit) is not int or not 1 <= limit <= MAX_EVIDENCE_ROWS or (LOW_LIMIT in params and mode is None):
+            raise ValueError(f"启用低分明细后，行数上限应为 1 至 {MAX_EVIDENCE_ROWS}")
+        missing = params.get(MISSING, False)
+        extra = params.get(MISSING_FIELDS, [])
+        if type(missing) is not bool or not isinstance(extra, list) or len(extra) > 20 or not all(_text(k) for k in extra):
+            raise ValueError("地区缺失核对须使用开关和最多 20 个有效字段名")
+        if len(set(extra)) != len(extra) or (extra and not missing):
+            raise ValueError("启用地区缺失核对后才能选择不重复的额外字段")
+        region = params.get("duration_region_field")
+        if missing and not _text(region):
+            raise ValueError("地区缺失核对请选择地区字段")
+        roles = {
+            "开始时间": params.get("duration_start_field"), "结束时间": params.get("duration_end_field"),
+            "业务状态": params.get("duration_status_field"), "评分": score,
+            **{label: flags[flag][0] if flag in flags else None
+               for flag, label in zip(FLAGS, ("主题命中", "及时", "解决"), strict=True)},
+        } if missing else {}
+        roles.update({f"字段：{field}": field for field in extra if field not in roles.values()})
+        result = cls(tuple(axes), flags, score, minimum, maximum, low, mode, limit,
+                     region if missing else None, roles)
         if profile and not set(result.source_fields()) <= set(profile.get("field_types") or {}):
             raise ValueError("完整质量只选择当前方案已声明的分组与质量字段")
         return result
 
     def source_fields(self):
         return [*(axis for axis in self.axes if axis not in CALENDAR),
-                *(value[0] for value in self.flags.values()), *([self.score] if self.score else [])]
+                *(value[0] for value in self.flags.values()), *([self.score] if self.score else []),
+                *(field for field in self.missing_roles.values() if field),
+                *([self.missing_region] if self.missing_region else [])]
 
 
 def _metric(value):
@@ -132,6 +175,9 @@ class Cube:
         self.rules, self.has_status, self.limit = rules, has_status, limit
         self.groups = {}
         self.total = Tally()
+        self.low_rows = []
+        self.region_columns = {}
+        self.missing_fields = tuple(dict.fromkeys(field for field in rules.missing_roles.values() if field))
 
     def add(self, fields, label, calendar, completed, state, elapsed):
         rules = self.rules
@@ -145,14 +191,66 @@ class Cube:
         score = ((score, score <= rules.low_max) if score is not None and rules.score_min <= score <= rules.score_max else None)
         for tally in (self.total, self.groups[key]):
             tally.add(flags, score, completed, state, elapsed, self.limit)
+        if rules.low_mode and score is not None and score[1] and len(self.low_rows) < rules.low_limit:
+            # No source text, IDs, row positions or original classification are copied.
+            self.low_rows.append({"month": calendar["@month"], "score": numeric(score[0]),
+                                  "at_upper_bound": score[0] == rules.low_max})
+        if rules.missing_region:
+            region = label(fields(rules.missing_region))
+            if region not in self.region_columns:
+                if (len(self.region_columns) + 1) * len(rules.missing_roles) > MAX_GROUPS:
+                    raise ValueError("地区缺失核对分组过多，请缩小范围；未返回截断结果")
+                self.region_columns[region] = [0, Counter()]
+            stat = self.region_columns[region]
+            stat[0] += 1
+            for field in self.missing_fields:
+                value = fields(field)
+                if value is None or isinstance(value, str) and not value.strip():
+                    stat[1][field] += 1
 
     def finish(self):
         columns = AXIS_FIELDS[:len(self.rules.axes)]
         groups = sorted(self.groups, key=lambda key: tuple((value is None, str(value)) for value in key))
-        return {
+        result = {
             "quality_detail_rows": [
                 {**dict(zip(columns, key, strict=True)), **self.groups[key].dump(self.rules, self.has_status)}
                 for key in groups
             ],
             "quality_summary_rows": [self.total.dump(self.rules, self.has_status)],
         }
+        if self.rules.low_mode:
+            total = self.total.counts["low_score"]
+            status = ("sample" if self.rules.low_mode == "sample"
+                      else "over_limit" if total > self.rules.low_limit else "full")
+            rows = [] if status == "over_limit" else sorted(
+                self.low_rows, key=lambda row: (row["month"] is None, row["month"] or "", row["score"])
+            )
+            if status == "sample":
+                result["quality_low_score_sample_rows"] = rows
+            else:
+                result["quality_low_score_rows"] = rows
+            result["quality_low_score_summary"] = [{
+                "status": status, "low_total": total, "rows_returned": len(rows), "rows_omitted": total - len(rows),
+                "low_upper_inclusive": numeric(self.rules.low_max),
+                "note": {
+                    "full": "完整授权范围内的低评分记录；不含来源标识或正文。",
+                    "sample": "只给按扫描顺序截取的样本，不当作全量；总数仍按完整范围计算。",
+                    "over_limit": "超过全量明细上限，未返回部分明细；请缩小范围或提高上限。",
+                }[status],
+            }]
+            if status != "full":
+                published = "quality_low_score_sample_rows" if status == "sample" else "quality_low_score_rows"
+                result["truncatedRowSets"] = [published]
+                # Formal workbooks and historical run receipts use per-row-set coverage,
+                # so leave the complete quality and missing-column tables untouched.
+                result["rowset_coverage"] = {published: "limited", "quality_low_score_rows": "limited"}
+        if self.rules.missing_region:
+            result["quality_region_missing_rows"] = [
+                {"region": region, "role": role, "field": field, "observed": observed,
+                 "missing_count": counts[field] if field else None,
+                 "present_count": observed - counts[field] if field else None,
+                 "state": "observed" if field else "not_configured"}
+                for region, (observed, counts) in sorted(self.region_columns.items(), key=lambda item: (item[0] is None, item[0] or ""))
+                for role, field in self.rules.missing_roles.items()
+            ]
+        return result
