@@ -3318,16 +3318,31 @@ def create_app() -> FastAPI:
                 completed = measured_durations(REPO_ROOT / "outputs", name, _report_timing_scope(target), live_jobs)
             except (OSError, ValueError, RuntimeError):
                 completed = []
-            resume_metrics = 0
+            generation_work = None
             if not story and reachable and index_exists:
                 try:
-                    store = ResultStore(target, cfg, load_metric_requirements(str(target)), runtime_settings.get_settings())
-                    resume_metrics = store.resume_count()
+                    from terminator.agent_core import TerminatorAgent
+
+                    agent = TerminatorAgent(runtime_settings.get_settings())
+                    if is_local:
+                        from terminator.data.link_sources import auxiliary_current
+
+                        agent.snapshot = snap
+                        agent.aux_snapshot = auxiliary_current(target, data_cfg)
+                        agent.aux_pinned = True
+                    else:
+                        from terminator.report_es_archive import Capture
+
+                        agent.archive_order_capture = Capture.prepare(target, REPO_ROOT / "data", cfg, None, None)
+                    generation_work = agent.inspect_generation(cfg)
                 except (ProfileError, OSError, ValueError, TypeError):
-                    pass
+                    logger.info("generation plan unavailable profile=%s", name)
+            if generation_work is not None:
+                llm_metrics = [item["metric"] for item in generation_work if item["model"]]
             stats = {
                 "matchedRows": matched,
-                "resumableMetrics": resume_metrics,
+                "resumableMetrics": sum(item["work"] == "reuse" for item in generation_work or ()),
+                **({"generationWork": generation_work} if generation_work is not None else {}),
                 "estimatedSeconds": max(1, round(median(completed))) if completed else None,
                 "timingSamples": len(completed),
                 "timingRangeSeconds": useful_timing_range(completed),

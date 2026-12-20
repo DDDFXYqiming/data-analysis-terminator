@@ -29,6 +29,13 @@ class DatasetState(TypedDict):
     versions: list[DatasetVersion]
 
 
+class GenerationMetricWork(TypedDict):
+    metric: str
+    work: Literal["reuse", "scan", "query", "derive"]
+    model: bool
+    reason: Literal["verified", "not_verified", "dependency", "model", "incomplete", "raw_sample"]
+
+
 class SourceCheck(TypedDict):
     engine: NotRequired[Literal["duckdb", "elasticsearch"]]
     readOnly: NotRequired[bool]
@@ -46,6 +53,7 @@ class SourceCheck(TypedDict):
     timingRangeSeconds: NotRequired[tuple[int, int] | None]
     timingSamples: NotRequired[int]
     resumableMetrics: NotRequired[int]
+    generationWork: NotRequired[list[GenerationMetricWork]]
     reportMonths: NotRequired[list[str]]
     reportMonthsUnavailable: NotRequired[bool]
     requiredFields: list[str]
