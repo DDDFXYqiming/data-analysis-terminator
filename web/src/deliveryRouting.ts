@@ -1,4 +1,4 @@
-import { numberedRefToken, numberedTableKinds, type TransferSection } from "./blockTransfer.ts";
+import { evidenceRefSlots, evidenceSheetRef, newEvidenceSheetId, numberedRefToken, numberedTableKinds, type TransferSection } from "./blockTransfer.ts";
 import { patchBlock } from "./selection.ts";
 import type { Block } from "./types";
 
@@ -8,7 +8,7 @@ export type RouteDecision = "rewrite" | "hide";
 export type RouteEdit = { id: string; mode: Destination; title: string; sheet: string };
 type RouteBlock = { id: string; section: TransferSection; root: Block; child?: number; type: string; metric: string; cfg: Config };
 type Copy = { slot: string; copy: string; item?: number };
-export type CopyImpact = Copy & { section: string; id: string; after: string };
+export type CopyImpact = Copy & { section: string; id: string; after: string; workbookLink?: boolean };
 const presets = new Set(["bar", "barh", "line", "area", "pie"]);
 const scalarField = /^[A-Za-z][A-Za-z0-9_]{0,95}$/u;
 const validField = (key: unknown) => typeof key === "string" && scalarField.test(key);
@@ -45,7 +45,8 @@ function copies(block: RouteBlock): Copy[] {
   if (block.cfg.ledger_only || block.type === "row" || (block.child !== undefined && block.root.config.ledger_only)) return [];
   const result: Copy[] = [];
   for (const slot of ["lead", "note", "tail", ...(["text", "scope", "template"].includes(block.type) ? ["text"] : []),
-    ...(block.type === "scope" ? ["empty_text"] : [])]) {
+    ...(block.type === "scope" ? ["empty_text"] : []),
+    ...(block.type === "evidence_paragraphs" ? evidenceRefSlots : [])]) {
     const value = block.cfg[slot];
     if (typeof value === "string" && value) result.push({ slot, copy: value });
   }
@@ -117,7 +118,7 @@ export function planDeliveryRoute(sections: TransferSection[], edit: RouteEdit, 
     sheetNames: string[], decision?: RouteDecision) {
   const blocks = routeBlocks(sections, identify);
   const current = blocks.find(b => b.id === edit.id);
-  const empty = { impacts: [] as CopyImpact[], updates: {} as Record<string, Block[]> };
+  const empty = { impacts: [] as CopyImpact[], updates: {} as Record<string, Block[]>, manualSheets: [] as string[] };
   if (!current) return { ...empty, error: "内容块已变化，请重开交付去向" };
   if (current.child !== undefined && current.root.config.ledger_only)
     return { ...empty, error: "并排组已隐藏；请先恢复整个组，再调整其中内容" };
@@ -141,6 +142,42 @@ export function planDeliveryRoute(sections: TransferSection[], edit: RouteEdit, 
   const hideBody = edit.mode === "ledger" || edit.mode === "hidden";
   const targetUpdates = new Map<string, Config>([[current.id, patchRoute(current.cfg, edit, current.type)]]);
   const impacts: CopyImpact[] = [];
+  const manualSheets: string[] = [];
+  const stableId = typeof current.cfg.delivery_sheet_ref_id === "string" ? current.cfg.delivery_sheet_ref_id : undefined;
+  const oldSheet = typeof current.cfg.ledger_sheet === "string" ? current.cfg.ledger_sheet : undefined;
+  const hideWorkbookLink = "（此逐项说明暂不输出）";
+  const label = (name: string) => "Excel 工作表「" + name + "」";
+  if (oldSheet && (!workbook || oldSheet !== edit.sheet)) {
+    for (const from of blocks) {
+      if (from.type !== "evidence_paragraphs" || from.id === current.id) continue;
+      for (const slot of copies(from)) {
+        if (slot.copy.includes(label(oldSheet)) && !manualSheets.includes(from.section.title))
+          manualSheets.push(from.section.title);
+        if (!stableId || ![...slot.copy.matchAll(evidenceSheetRef)].some(match => match[1] === stableId)) continue;
+        const nextNumber = edit.mode === "body" && from.section.chapter === current.section.chapter && edit.title
+          && !siblings.some(b => b.id !== current.id && !b.cfg.ledger_only && targetKind(b) === targetKind(current)
+            && String(b.cfg.title || "").trim() === edit.title)
+          ? "{" + targetKind(current) + "_ref:" + edit.title + "}" : undefined;
+        const rewrite = (copy: string, replacement: string) => copy.replace(evidenceSheetRef,
+          (token, id) => id === stableId ? replacement : token);
+        impacts.push({ ...slot, id: from.id, section: from.section.title, workbookLink: true,
+          copy: rewrite(slot.copy, label(oldSheet)), after: decision === "hide" || !workbook && !nextNumber
+            ? hideWorkbookLink : rewrite(slot.copy, workbook ? label(edit.sheet) : nextNumber!) });
+        if (decision === "rewrite" && !workbook && !nextNumber)
+          return { ...empty, impacts, manualSheets, error: "该 Excel 不再交付；先选择暂不输出，或手动改为有效引用" };
+        if (decision === "hide" || decision === "rewrite" && nextNumber) {
+          const updated = targetUpdates.get(from.id) ?? { ...from.cfg };
+          if (decision === "hide") {
+            updated.ledger_only = true;
+            updated.delivery_mode = "hidden";
+          } else {
+            updated[slot.slot] = rewrite(String(updated[slot.slot] || ""), nextNumber!);
+          }
+          targetUpdates.set(from.id, updated);
+        }
+      }
+    }
+  }
   for (const target of affected) {
     const kind = targetKind(target), title = String(target.cfg.title || "").trim();
     if (!kind || !title || target.cfg.ledger_only || !hideBody && edit.title === title) continue;
@@ -160,16 +197,24 @@ export function planDeliveryRoute(sections: TransferSection[], edit: RouteEdit, 
       for (const slot of copies(from).filter(slot => matches(slot.copy, kind, title))) {
         const replace = (copy: string) => copy.replace(numberedRefToken, (token, k1, t1, k2, t2) => {
           if ((k1 || k2) !== kind || (t1 || t2).trim() !== title) return token;
-          if (workbook && hideBody) return "Excel 工作表「" + edit.sheet + "」";
+          if (workbook && hideBody) {
+            if (decision === "rewrite" && from.type === "evidence_paragraphs") {
+              const targetCfg = targetUpdates.get(target.id)!;
+              const id = String(targetCfg.delivery_sheet_ref_id || newEvidenceSheetId());
+              targetCfg.delivery_sheet_ref_id = id;
+              return "{sheet_ref:" + id + "}";
+            }
+            return label(edit.sheet);
+          }
           if (hideBody) return token;
           const index = token.lastIndexOf(t1 || t2);
           return token.slice(0, index) + edit.title + token.slice(index + (t1 || t2).length);
         });
-        const rewrite = replace(slot.copy);
+        const rewrite = replace(slot.copy).replace(evidenceSheetRef, () => label(edit.sheet));
         const hide = decision === "hide";
         impacts.push({ ...slot, id: from.id, section: from.section.title, after: hide || hideBody && !workbook ? "（此段或说明暂不输出）" : rewrite });
         if (!decision) continue;
-        if (hide && ["text", "template", "scope"].includes(from.type)) {
+        if (hide && ["text", "template", "scope", "evidence_paragraphs"].includes(from.type)) {
           updated.ledger_only = true; updated.delivery_mode = "hidden";
         } else if (slot.item !== undefined) {
           const values = records(updated.items).map(it => ({ ...it }));
@@ -203,5 +248,5 @@ export function planDeliveryRoute(sections: TransferSection[], edit: RouteEdit, 
     }
     updates[item.section.id] = base;
   }
-  return { impacts, updates, error: undefined };
+  return { impacts, updates, manualSheets, error: undefined };
 }

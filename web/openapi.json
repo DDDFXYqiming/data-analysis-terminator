@@ -201,6 +201,55 @@
         }
       }
     },
+    "/api/profiles/{name}/evidence-paragraph-review": {
+      "post": {
+        "summary": "Review",
+        "operationId": "review_api_profiles__name__evidence_paragraph_review_post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
       "/api/profiles/{name}/metric-scopes": {
         "get": {
           "summary": "Catalog",
@@ -14847,6 +14896,101 @@
           "materials"
         ],
         "title": "ReportReview"
+      },
+      "ReviewRequest": {
+        "properties": {
+          "section": {
+            "type": "string",
+            "maxLength": 140,
+            "minLength": 1,
+            "title": "Section"
+          },
+          "index": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "Index"
+          },
+          "subject": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Subject"
+          },
+          "basis": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Basis"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "retry",
+              "confirm"
+            ],
+            "title": "Action"
+          },
+          "proposal": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 16
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposal"
+          }
+        },
+        "type": "object",
+        "required": [
+          "section",
+          "index",
+          "subject",
+          "basis",
+          "action"
+        ],
+        "title": "ReviewRequest"
+      },
+      "ReviewResponse": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "review",
+              "confirmed"
+            ],
+            "title": "State"
+          },
+          "proposal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposal"
+          },
+          "hypothesis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hypothesis"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "title": "ReviewResponse"
       },
       "ReportRunRequest": {
         "properties": {

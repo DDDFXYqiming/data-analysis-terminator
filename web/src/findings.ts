@@ -65,6 +65,8 @@ export function retainedFindingSources(before: Block, after: Block) {
 
 export function requiredMetrics(block: Block): string[] {
   const ids = block.metric ? [block.metric] : [];
+  if (block.type === "evidence_paragraphs" && typeof block.config.aux_evidence_metric === "string" && block.config.aux_evidence_metric)
+    ids.push(block.config.aux_evidence_metric);
   const lookup = block.config?.province_column;
   if (lookup && typeof lookup === "object" && "metric" in lookup && typeof lookup.metric === "string")
     ids.push(lookup.metric);

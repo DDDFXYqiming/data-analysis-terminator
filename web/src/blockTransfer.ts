@@ -17,6 +17,10 @@ const asRecords = (value: unknown): Config[] => Array.isArray(value)
 export const numberedTableKinds = new Set(["table", "stats", "matrix", "count", "ranked", "pairs", "pairs_long", "fields", "filters", "catalog"]);
 // Keep the chapter-local configured-title rules aligned with render/finding_references.py.
 export const numberedRefToken = /\{\{(table|figure)_(?:ref|no)\s*:\s*([^{}]+?)\s*\}\}|\{(table|figure)_(?:ref|no)\s*:\s*([^{}]+?)\s*\}/g;
+export const evidenceRefSlots = ["paragraph_text", "zero_text", "lead_text", "tail_text"] as const;
+export const evidenceSheetRef = /\{sheet_ref:([0-9a-f]{32})\}/g;
+export const newEvidenceSheetId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),
+  byte => byte.toString(16).padStart(2, "0")).join("");
 const key = (chapter: string, kind: string, title: string) => JSON.stringify([chapter, kind, title]);
 
 function referenceGraph(sections: TransferSection[], identify: (block: Block) => string) {
@@ -35,7 +39,8 @@ function referenceGraph(sections: TransferSection[], identify: (block: Block) =>
     }
     const text = ["text", "template", "scope"].includes(type) ?
       [config.text || (type === "scope" ? config.empty_text : "")] :
-      type === "findings" ? asRecords(config.items).map(item => item.text) : [];
+      type === "findings" ? asRecords(config.items).map(item => item.text) :
+      type === "evidence_paragraphs" ? evidenceRefSlots.map(slot => config[slot]) : [];
     text.forEach((value, i) => {
       if (typeof value !== "string") return;
       for (const match of value.matchAll(numberedRefToken)) {
@@ -86,6 +91,7 @@ export function planBlockTransfer(
   const copy = request.mode === "copy";
   const transferred = copy ? originals.map(block => ({ ...block, config: structuredClone(block.config) })) : originals;
   const newSheets: string[] = [];
+  const copiedSheetIds = new Map<string, string>();
   if (copy && transferred.some(block => routedLedgerSheets(block).length)) {
     const normalize = (name: string) => name.slice(0, 31).toLowerCase();
     const taken = new Set([...reservedSheetNames,
@@ -100,8 +106,29 @@ export function planBlockTransfer(
       }
       taken.add(normalize(name));
       config.ledger_sheet = name;
+      if (typeof config.delivery_sheet_ref_id === "string") {
+        const id = newEvidenceSheetId();
+        copiedSheetIds.set(config.delivery_sheet_ref_id, id);
+        config.delivery_sheet_ref_id = id;
+      }
       newSheets.push(name);
     });
+  }
+
+  if (copiedSheetIds.size) {
+    function rewriteCopiedLinks(config: Config, type: string) {
+      if (type === "row") {
+        asRecords(config.blocks).forEach(child => rewriteCopiedLinks(child, String(child.type || "table")));
+      } else if (type === "evidence_paragraphs") {
+        for (const slot of evidenceRefSlots) {
+          const raw = config[slot];
+          if (typeof raw !== "string") continue;
+          config[slot] = raw.replace(evidenceSheetRef, (token, oldId) => copiedSheetIds.has(oldId)
+            ? "{sheet_ref:" + copiedSheetIds.get(oldId) + "}" : token);
+        }
+      }
+    }
+    transferred.forEach(block => rewriteCopiedLinks(block.config, block.type));
   }
 
   const sourceRest = copy ? source.blocks : source.blocks.filter(item => !selected.has(identify(item)));

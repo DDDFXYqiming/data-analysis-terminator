@@ -106,9 +106,9 @@ export function DeliveryRouteModal({ profile, sections, initial, identify, ledge
           : "只写明确绑定的原始返回行和列，不沿用正文前 N；返回行不等于业务全量。"}</p>
       </>}
       {refs.length > 0 && <section aria-label="需要确认的编号引用">
-        <h4>同章 {refs.length} 处配置引用受影响</h4>
+        <h4>{refs.some(ref => ref.workbookLink) ? "" : "同章 "}{refs.length} 处配置引用受影响</h4>
         <Radio.Group aria-label="引用处理方式" value={decision} onChange={e => setDecision(e.target.value)}>
-          {(workbook || value.mode === "body") && <Radio value="rewrite">{workbook && value.mode === "ledger"
+          {(workbook || value.mode === "body") && <Radio value="rewrite">{workbook && (value.mode === "ledger" || refs.some(ref => ref.workbookLink))
             ? "改写到这个 Excel 工作表" : "改写到这个对象的新标题"}</Radio>}
           <Radio value="hide">暂不输出下面的关联文字</Radio>
         </Radio.Group>
@@ -116,6 +116,7 @@ export function DeliveryRouteModal({ profile, sections, initial, identify, ledge
           <strong>{section}</strong>：<span>{copy}</span><br/>改后：<span>{after}</span>
         </li>)}</ul>
       </section>}
+      {plan?.manualSheets.length ? <p className="muted">「{plan.manualSheets.join("、")}」的逐项段中还有同名手写文字，未自动修改，请核对。</p> : null}
       {privateError && <Alert type="warning" showIcon title={privateError}/>}
     </section>}
   </Modal>;
