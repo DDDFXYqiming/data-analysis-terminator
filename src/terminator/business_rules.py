@@ -69,13 +69,33 @@ class TerminologyCriterion(BaseModel):
         return self
 
 
-_RULE_TARGET=TypeAdapter(Contract|NarrativeTarget|SampleTarget)
+class ThresholdCriterion(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True, allow_inf_nan=False)
+    op: Literal["gt", "gte", "lt", "lte"]
+    value: int | float = Field(ge=-1_000_000_000_000, le=1_000_000_000_000)
+
+
+class SharedThresholdTarget(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    rule_id: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_.-]{0,63}$")
+    source: str = Field(pattern=r"^ds_[a-f0-9]{32}$")
+    field: str = Field(min_length=1, max_length=96)
+    field_type: Literal["integer", "float", "number"]
+    unit: str = Field(min_length=1, max_length=30)
+    binding_basis: str = Field(pattern=r"^[a-f0-9]{64}$")
+    test: ThresholdCriterion | None = None
+
+
+RuleTarget = Contract | NarrativeTarget | SampleTarget | SharedThresholdTarget
+_RULE_TARGET=TypeAdapter(RuleTarget)
+
 
 class Decision(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
     scope: Literal["once", "profile", "general"]
     threshold: int | None = Field(default=None,ge=1, le=3650)
     terminology: TerminologyCriterion | None = None
+    shared_test: ThresholdCriterion | None = None
     orders_above: int | None = Field(default=None,ge=0,le=100_000_000)
     targets: list[str] = Field(min_length=1, max_length=12)
 
@@ -93,7 +113,7 @@ class RuleState:
     version: int
     profile: str
     contract: str
-    target: Contract | NarrativeTarget | SampleTarget
+    target: RuleTarget
     terminology: TerminologyCriterion | None
     purpose: str
     orders_above: int | None
@@ -273,7 +293,7 @@ def disposition(contract: Contract, grouped: dict, total: int, threshold: int | 
             "new":len(new),"missing":len(missing),"threshold":threshold}
 
 
-def proposed_state(profile: str, contract: str, target: Contract|NarrativeTarget|SampleTarget, purpose: str, period: str, version: int,
+def proposed_state(profile: str, contract: str, target: RuleTarget, purpose: str, period: str, version: int,
                    mutation: Mutation, states: list[RuleState]) -> RuleState:
     previous=next((s for s in states if s.version==mutation.previous),None)
     if mutation.action=="apply" and mutation.decision and mutation.previous is None:
@@ -282,7 +302,15 @@ def proposed_state(profile: str, contract: str, target: Contract|NarrativeTarget
         scoped_period=period if scope=="once" else ""
         orders_above=d.orders_above
         terminology=d.terminology
-        if purpose=="terminology":
+        if purpose == "shared_threshold":
+            if (not isinstance(target, SharedThresholdTarget) or target.test is not None or d.shared_test is None
+                    or terminology is not None or threshold is not None or orders_above is not None
+                    or scope != "profile" or targets != (profile,)):
+                raise RuleError("共享阈值只可明确确认到本方案已登记的数值规则")
+            target = target.model_copy(update={"test": d.shared_test})
+        elif d.shared_test is not None:
+            raise RuleError("共享阈值条件不能用于其它规则")
+        elif purpose=="terminology":
             if not isinstance(target,NarrativeTarget) or not terminology or terminology.section!=target.section or threshold is not None:
                 raise RuleError("必须明确适用的新摘要和用词，不能把术语用于其他原文")
         elif purpose=="sample":
@@ -300,6 +328,11 @@ def proposed_state(profile: str, contract: str, target: Contract|NarrativeTarget
         enabled=mutation.action=="restore"
         orders_above=previous.orders_above
         terminology=previous.terminology
+        if purpose == "shared_threshold":
+            if (not isinstance(target, SharedThresholdTarget) or not isinstance(previous.target, SharedThresholdTarget)
+                    or previous.target.model_copy(update={"test": None}) != target):
+                raise RuleConflict("该历史版本不属于此方案当前数据源及字段")
+            target = previous.target
         latest=next((x for x in states if (x.profile,x.scope,x.period)==(profile,scope,scoped_period)),None)
         if not enabled and latest!=previous:
             raise RuleConflict("该版本已被替代，不能停用当前规则")
@@ -373,7 +406,7 @@ class RuleStore:
                     return state
         return None
 
-    def preview(self, profile, contract, target: Contract|NarrativeTarget|SampleTarget, purpose, period, basis, expected, mutation: Mutation, *, source=None):
+    def preview(self, profile, contract, target: RuleTarget, purpose, period, basis, expected, mutation: Mutation, *, source=None):
         token=token_urlsafe(24)
         with closing(self.connect()) as db,db:
             db.execute("BEGIN IMMEDIATE")
@@ -388,7 +421,8 @@ class RuleStore:
                 db.execute("INSERT INTO rule_preview_source VALUES(?,?)", (token, json.dumps(source, ensure_ascii=False)))
         return token
 
-    def confirm(self, profile, token, basis_now, *, sample: SampleTarget | None = None, actor=None):
+    def confirm(self, profile, token, basis_now, *, sample: SampleTarget | None = None,
+                shared: SharedThresholdTarget | None = None, actor=None):
         with closing(self.connect()) as db,db:
             db.execute("BEGIN IMMEDIATE")
             row=db.execute("SELECT * FROM rule_preview WHERE profile=? AND token=?",(profile,token)).fetchone()
@@ -397,6 +431,9 @@ class RuleStore:
             if ((row["purpose"]=="sample")!=(sample is not None)
                 or (sample is not None and _RULE_TARGET.validate_json(row["target"])!=sample)):
                 raise RuleConflict("预览不属于这张已登记子表")
+            if ((row["purpose"] == "shared_threshold") != (shared is not None)
+                    or (shared is not None and _RULE_TARGET.validate_json(row["target"]) != shared)):
+                raise RuleConflict("预览不属于此方案、源字段或共享阈值")
             if row["result_version"] is not None:
                 return self.decode(db.execute("SELECT * FROM decisions WHERE version=?",(row["result_version"],)).fetchone())
             if row["expires"]<int(time.time()) or self.version(db)!=row["expected_version"]:
@@ -408,11 +445,13 @@ class RuleStore:
             next_state=proposed_state(profile,row["contract"],_RULE_TARGET.validate_json(row["target"]),
                                       row["purpose"],row["period"],row["expected_version"]+1,mutation,old)
             same=next((s for s in old if (s.profile,s.scope,s.period)==(profile,next_state.scope,next_state.period)),None)
-            if same and (same.threshold,same.targets,same.enabled,same.orders_above,same.terminology)==(next_state.threshold,next_state.targets,next_state.enabled,next_state.orders_above,next_state.terminology):
+            if (same and same.target == next_state.target
+                    and (same.threshold,same.targets,same.enabled,same.orders_above,same.terminology)
+                    == (next_state.threshold,next_state.targets,next_state.enabled,next_state.orders_above,next_state.terminology)):
                 version=same.version
             else:
                 version=db.execute("INSERT INTO decisions(profile,contract,target,purpose,orders_above,terminology,scope,period,targets,threshold,enabled,operation,restored_from,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                                   (profile,next_state.contract,row["target"],next_state.purpose,next_state.orders_above,
+                                   (profile,next_state.contract,next_state.target.model_dump_json(),next_state.purpose,next_state.orders_above,
                                     next_state.terminology.model_dump_json() if next_state.terminology else None,
                                     next_state.scope,next_state.period,
                                     json.dumps(next_state.targets),next_state.threshold,int(next_state.enabled),next_state.operation,

@@ -127,6 +127,16 @@ class TerminatorAgent:
         key = None
         loaded = None
         pins = dict(snapshot=self.snapshot, aux_snapshot=self.aux_snapshot, pinned=self.aux_pinned)
+        shared_facts = {}
+        if "shared_thresholds" in profile["metrics"]:
+            from terminator.analysis.shared_thresholds import compile_rules, plan
+            from terminator.business_rules import rule_state_revision
+
+            metrics_config, shared_facts = compile_rules(profile, plan(profile), frozen_rules, self.last_rule_scope.month)
+            # The report can finish after a new decision is confirmed. Its cache
+            # proof must still describe exactly the rules the calculation used.
+            if shared_facts:
+                pins["rule_stamp"] = rule_state_revision(source, frozen_rules)
 
         def verify_checkpoint():
             # read_profile bypasses the parse cache; a concurrent formal edit
@@ -172,6 +182,10 @@ class TerminatorAgent:
         results = report_rankings(source, context, metrics_config, results, frozen_rules,
                                   confirmed_month=bound.month if bound else None)
         results = report_subtables(source, profile, context, metrics_config, results, frozen_rules, self.last_rule_scope.month)
+        if shared_facts:
+            from terminator.analysis.shared_thresholds import attach_results
+
+            results = attach_results(results, shared_facts)
         report = normalize_aggregations(results, required.by_chapter)
         if not skip_llm and not local(data_config) and not data_config.get("history_origin"):
             from terminator.analysis.metrics._report_month import configured_month

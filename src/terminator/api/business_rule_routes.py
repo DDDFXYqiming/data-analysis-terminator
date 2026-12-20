@@ -88,6 +88,10 @@ def business_rule_routes(profiles: Path, directory: Path):
             raise HTTPException(404,"此方案不可编辑")
         return target
 
+    from terminator.api.shared_threshold_routes import shared_threshold_routes
+
+    router.include_router(shared_threshold_routes(profile_path, store))
+
     def writable_group(name, names):
         if names==[name]:
             return [name]

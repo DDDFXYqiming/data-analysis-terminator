@@ -340,6 +340,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/business-rules/{name}/shared/targets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Shared Targets */
+        get: operations["shared_targets_api_business_rules__name__shared_targets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/business-rules/{name}/shared/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Shared Status */
+        post: operations["shared_status_api_business_rules__name__shared_status_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/business-rules/{name}/shared/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Shared Preview */
+        post: operations["shared_preview_api_business_rules__name__shared_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/business-rules/{name}/shared/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Shared Confirm */
+        post: operations["shared_confirm_api_business_rules__name__shared_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/business-rules/{name}/targets": {
         parameters: { query?: never; header?: never; path?: never; cookie?: never; };
         get: operations["targets_api_business_rules__name__targets_get"];
@@ -2958,7 +3026,43 @@ export interface components {
         "Contract": { "metric": string; "shop": string; "orders": string; "min_days": string; "max_days": string; };
         "Preview": { "contract": components["schemas"]["Contract"]; "purpose"?: "ranking" | "exception"; "start"?: string | null; "end"?: string | null; "mutation": components["schemas"]["Mutation"]; };
         "Mutation": { "action": "apply" | "disable" | "restore"; "decision"?: components["schemas"]["Decision"] | null; "previous"?: number | null; };
-        "Decision": { "scope": "once" | "profile" | "general"; "threshold"?: number | null; "terminology"?: components["schemas"]["TerminologyCriterion"] | null; "orders_above"?: number | null; "targets": (string)[]; };
+        SharedConfirmation: {
+            /** Rule */
+            rule: string;
+            /** Start */
+            start?: string | null;
+            /** End */
+            end?: string | null;
+            /** Token */
+            token: string;
+        };
+        SharedSelection: {
+            /** Rule */
+            rule: string;
+            /** Start */
+            start?: string | null;
+            /** End */
+            end?: string | null;
+        };
+        SharedPreview: {
+            /** Rule */
+            rule: string;
+            /** Start */
+            start?: string | null;
+            /** End */
+            end?: string | null;
+            mutation: components["schemas"]["Mutation"];
+        };
+        ThresholdCriterion: {
+            /**
+             * Op
+             * @enum {string}
+             */
+            op: "gt" | "gte" | "lt" | "lte";
+            /** Value */
+            value: number;
+        };
+        "Decision": { "scope": "once" | "profile" | "general"; "threshold"?: number | null; "terminology"?: components["schemas"]["TerminologyCriterion"] | null; "shared_test"?: components["schemas"]["ThresholdCriterion"] | null; "orders_above"?: number | null; "targets": (string)[]; };
         "TerminologyCriterion": { "source": string; "preferred": string; "section": string; "avoid_unsupported_causality"?: boolean; };
         "terminator__api__business_rule_routes__Confirmation": { "contract": components["schemas"]["Contract"]; "purpose"?: "ranking" | "exception"; "start"?: string | null; "end"?: string | null; "token": string; };
         "NarrativeSelection": { "contract": components["schemas"]["NarrativeTarget"]; };
@@ -7512,6 +7616,142 @@ export interface operations {
         parameters: { query?: never; header?: never; path: { name: string; }; cookie?: never; };
         requestBody: { content: { "application/json": components["schemas"]["SampleConfirmation"]; }; };
         responses: { 200: { headers: { [name: string]: unknown }; content: { "application/json": unknown; }; }; 422: { headers: { [name: string]: unknown }; content: { "application/json": components["schemas"]["HTTPValidationError"]; }; }; };
+    };
+    shared_targets_api_business_rules__name__shared_targets_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    shared_status_api_business_rules__name__shared_status_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SharedSelection"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    shared_preview_api_business_rules__name__shared_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SharedPreview"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    shared_confirm_api_business_rules__name__shared_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SharedConfirmation"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
     };
     targets_api_business_rules__name__targets_get: {
         parameters: { query?: never; header?: never; path: { name: string; }; cookie?: never; };

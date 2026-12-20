@@ -73,7 +73,7 @@ class ResultStore:
         self.settings = settings
         self.required = required
 
-    def key(self, *, snapshot=None, aux_snapshot=None, pinned=False):
+    def key(self, *, snapshot=None, aux_snapshot=None, pinned=False, rule_stamp=None):
         try:
             version = revision(self.target, self.data, self.settings)
             if not version:
@@ -87,7 +87,7 @@ class ResultStore:
                 auxiliary = aux.path.name if aux else None
                 if pinned and auxiliary != (aux_snapshot.path.name if aux_snapshot else None):
                     return None
-            rules = rule_revision(self.target)
+            rules = rule_revision(self.target) if rule_stamp is None else rule_stamp
             if not isinstance(rules, str):
                 return None
             metrics = self.metrics

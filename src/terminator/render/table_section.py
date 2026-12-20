@@ -215,6 +215,17 @@ def table_context_parts(block: dict[str, Any], data: Any) -> list[str]:
         parts.append(f"统计期：{period}")
     if filtering:
         parts.append(f"筛选口径：{filtering}")
+    measure_slots = data.get("sharedThresholds") if isinstance(data, dict) else None
+    if measure_slots:
+        from terminator.analysis.shared_thresholds import PURPOSE, published_notes
+        from terminator.business_rule_audit import note_use
+
+        visible = [c for c in (block.get("columns") or []) if isinstance(c, dict) and not c.get("header_hidden")]
+        for _, fact in published_notes(measure_slots, visible):
+            if fact["text"] not in parts:
+                parts.append(fact["text"])
+            metric = str(block.get("metric") or "")
+            note_use(fact, kind=PURPOSE, location=str(block.get("title") or metric), metric=metric)
     return parts
 
 
