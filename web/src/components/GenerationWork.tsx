@@ -8,6 +8,8 @@ const why: Record<Work["reason"],string> = {
   dependency: "至少一个上游结果需要重算或补齐",
   model: "不能把模型输出当作可复用统计",
   incomplete: "上次结果失败、不完整或仅为近似",
+  unavailable: "旧结果不可用、来源缺失或未获授权",
+  coverage_unknown: "旧结果明确标记覆盖状态未知",
   raw_sample: "原始样本不从统计回执复用",
 };
 

@@ -6323,7 +6323,7 @@ export interface components {
              * Reason
              * @enum {string}
              */
-            reason: "verified" | "not_verified" | "dependency" | "model" | "incomplete" | "raw_sample";
+            reason: "verified" | "not_verified" | "dependency" | "model" | "incomplete" | "raw_sample" | "unavailable" | "coverage_unknown";
         };
         /** SourceCheck */
         SourceCheck: {

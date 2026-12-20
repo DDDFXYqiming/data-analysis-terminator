@@ -104,3 +104,46 @@ def test_mixed_scan_and_model_match_selection_without_conflating_raw_or_invalid_
     for flag in ({"status": "partial"}, {"rows_omitted": 3}, {"truncatedRowSets": ["rows"]},
                  {"_error": None}, {"complete": False}, {"rowset_coverage": {"rows": "limited"}}):
         assert not reusable_result(flag)
+
+
+def test_explicit_negative_coverage_is_rejected_in_execution_and_old_formal_index(tmp_path):
+    import hashlib
+
+    from terminator.analysis.result_store import ResultStore
+    from terminator.config.profile import metric_requirements_from_profile
+
+    expected = {
+        "unavailable": "unavailable", "denied": "unavailable",
+        "partial": "incomplete", "unknown": "coverage_unknown",
+    }
+    definition = {"id": "every", "module": "count_total"}
+    ctx = {"es_index": "fixture", "data_profile": {}, "query": {"match_all": {}}}
+    for state, why in expected.items():
+        for shape in ({"status": state}, {"rowset_coverage": {"items": state}},
+                      {"complete": True, "rowset_coverage": {"items": state}}):
+            result = {"total": -7, **shape}
+            assert not reusable_result(result)
+            assert inspect_metric_work(None, ("every",), [definition],
+                {**ctx, "_verified_preview": {"every": result}})[0]["reason"] == why
+
+    for good in ({"total": -7}, {"status": "empty", "items": []}, {"complete": True, "items": []},
+                 {"rowset_coverage": {"items": "complete"}, "total": -7}):
+        assert reusable_result(good)
+
+    target = tmp_path / "profiles" / "stored"
+    profile(target)
+    cfg = read_profile(str(target))
+    store = ResultStore(target, cfg, metric_requirements_from_profile(cfg), TerminatorAgent().settings)
+    store.path.parent.mkdir(parents=True)
+    key = store.key()
+    assert key and key.metric_proofs
+    counts = {mid: {"total": -7} for mid, _ in key.metric_proofs}
+    counts["by_region"]["rowset_coverage"] = {"items": "unknown"}
+    identity = b"stale-whole-configuration"
+    content = json.dumps(["completed-deterministic-v1", counts]).encode()
+    checksum = hashlib.sha256(content).hexdigest()
+    store.path.write_bytes(identity + b"\n" + checksum.encode() + b"\n" + content)
+    store.formal_index.write_text(json.dumps({"content": checksum, "metrics": dict(key.metric_proofs)}))
+    # An earlier producer's explicit unknown value cannot become eligible
+    # through the local proof index, nor can a dependent result bypass it.
+    assert store.load_for_analysis(key, allow_checkpoint=True) == {"baseline": {"total": -7}}

@@ -15760,7 +15760,9 @@
               "dependency",
               "model",
               "incomplete",
-              "raw_sample"
+              "raw_sample",
+              "unavailable",
+              "coverage_unknown"
             ],
             "title": "Reason"
           }

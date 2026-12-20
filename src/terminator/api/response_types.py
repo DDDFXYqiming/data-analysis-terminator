@@ -33,7 +33,7 @@ class GenerationMetricWork(TypedDict):
     metric: str
     work: Literal["reuse", "scan", "query", "derive"]
     model: bool
-    reason: Literal["verified", "not_verified", "dependency", "model", "incomplete", "raw_sample"]
+    reason: Literal["verified", "not_verified", "dependency", "model", "incomplete", "raw_sample", "unavailable", "coverage_unknown"]
 
 
 class SourceCheck(TypedDict):

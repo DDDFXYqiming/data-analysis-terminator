@@ -271,16 +271,32 @@ def execute_metrics(
         return _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progress, model_name)
 
 
+def _reuse_blocker(value: Any) -> str | None:
+    if not isinstance(value, dict):
+        return "incomplete"
+    coverage = value.get("rowset_coverage", {})
+    states = tuple(coverage.values()) if isinstance(coverage, dict) else ()
+    status = value.get("status")
+    if status in ("unavailable", "denied", "missing_source") or any(
+        state in ("unavailable", "denied") for state in states
+    ):
+        return "unavailable"
+    if ("_error" in value or value.get("mock") or value.get("sample")
+            or value.get("complete") is False or value.get("approximate") is True
+            or any(value.get(key) for key in ("truncated", "truncatedRowSets", "rows_omitted", "errors"))
+            or status in ("failed", "error", "incomplete", "cancelled", "partial", "incompatible", "undefined")
+            or any(state in ("limited", "partial") for state in states)):
+        return "incomplete"
+    # Omission, as on legacy exact/native outputs, is not an explicit claim
+    # of unknown coverage. A published rowset state must be verified complete.
+    if (status == "unknown" or ("complete" in value and value["complete"] is not True)
+            or not isinstance(coverage, dict) or any(state != "complete" for state in states)):
+        return "coverage_unknown"
+    return None
+
+
 def reusable_result(value: Any) -> bool:
-    return (isinstance(value, dict) and "_error" not in value
-            and not value.get("mock") and not value.get("sample")
-            and value.get("complete") is not False and value.get("approximate") is not True
-            and not (value.get("truncated") or value.get("truncatedRowSets") or value.get("rows_omitted")
-                     or value.get("errors"))
-            and value.get("status") not in ("failed", "error", "incomplete", "missing_source", "cancelled",
-                                            "partial", "incompatible", "unavailable", "unknown")
-            and (not isinstance(value.get("rowset_coverage"), dict)
-                 or "limited" not in value["rowset_coverage"].values()))
+    return _reuse_blocker(value) is None
 
 
 def _prepared_requests(es, metric_ids, metrics_config, context, skip_llm):
@@ -311,8 +327,8 @@ def _prepared_requests(es, metric_ids, metrics_config, context, skip_llm):
             reason = "raw_sample"
         elif needs_model and not hasattr(req.module, "complete_preview"):
             reason = "model"
-        elif mid in cached and not reusable_result(cached[mid]):
-            reason = "incomplete"
+        elif mid in cached and (blocker := _reuse_blocker(cached[mid])):
+            reason = blocker
         elif not independent.issuperset(definition.inputs.values()):
             reason = "dependency"
         elif mid in cached:
