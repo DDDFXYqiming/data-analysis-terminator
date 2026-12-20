@@ -749,7 +749,7 @@ export default function MetricCreator({
           </p>}
           {durationIssue && <p role="alert" className="metric-error">{durationIssue}</p>}
           {moduleName === "duplicate_groups" && schema && <p className="metric-note">
-            不改参数沿用原口径。本地可开启脱敏相似核对：请选择独立的地区、网格、脱敏主题与正文列；候选不计入精确重复，不使用模型。逐月分组可选择月份字段，也可按创建时间归月。
+            不改参数沿用原口径。按地区与主题汇总支持旧 ES；本地另可开启版本内定位。请选择独立的地区、网格、脱敏主题与正文列；候选不计入精确重复，不使用模型。逐月可选择月份字段，也可按创建时间归月。
           </p>}
           {windowEdit && <p className="metric-note">仅调整判据和展示条数。已绑定上期 {String(pairedInputs?.before)}、本期 {String(pairedInputs?.after)}，不改取数口径。</p>}
           {windowIssue && <p role="alert" className="metric-error">{windowIssue}</p>}

@@ -109,20 +109,28 @@ def describe(module, params=None, result=None):
             "top_theme_meaning": nullable_text, "top_theme_evidence": nullable_text,
             "status": label, "status_label": label,
         }
-        if params and params.get("duplicate_similar_evidence") is True:
-            from .standalone.similar_review import COUNTS, GROUP
+        from .standalone.similar_review import COUNTS, GROUP, MODE, SUMMARY, SUMMARY_COUNTS, SUMMARY_KEYS, enabled
 
+        if params and enabled(params):
             number = column("number")
-            nullable_count = column("integer", "条", nullable=True)
             scalars["similar_group_count"] = nullable_count
-            fields = {**dict.fromkeys(COUNTS, count), "source_version": count, "threshold": number}
+            fields = {**dict.fromkeys(COUNTS, count), "source_version": nullable_count, "threshold": number}
             scalars.update({f"similar_review.{key}": value for key, value in fields.items()})
             rowsets["similar_review_summary"] = {**fields, **dict.fromkeys(("status", "window", "note"), label)}
-            rowsets["similar_evidence_rows"] = {
-                **dict.fromkeys(GROUP, column("string", nullable=True, group=True)),
-                **dict.fromkeys(("source_version", "anchor_row", "candidate_row"), count),
-                "similarity": number,
-            }
+            group = column("string", nullable=True, group=True)
+            samples = {**dict.fromkeys(GROUP, group), "similarity": number}
+            if params.get(MODE):
+                rowsets["similar_evidence_rows"] = {
+                    **samples, **dict.fromkeys(("source_version", "anchor_row", "candidate_row"), count),
+                }
+            else:
+                rowsets["similar_pair_samples"] = samples
+            if params.get(SUMMARY):
+                rowsets["similar_dimension_rows"] = {
+                    **dict.fromkeys(SUMMARY_KEYS, group), "window": label,
+                    **dict.fromkeys(SUMMARY_COUNTS, count),
+                    "max_similarity": column("number", nullable=True),
+                }
         status = "dynamic"
     elif module == "topic_coverage":
         scalars = {"sample_size": count, "covered_count": count, "display_covered_count": count,

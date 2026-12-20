@@ -247,6 +247,7 @@ _OUTPUT_FIELDS: dict[str, list[str]] = {
                        "exact_totals", "exact_rules", "group_count", "sample_size",
                        "exact_reducible", "reduction_pct", "semantic_covered",
                        "similar_review", "similar_review_summary", "similar_evidence_rows",
+                       "similar_dimension_rows", "similar_pair_samples",
                        "semantic_group_count", "semantic_reducible", "similar_group_count",
                        "similar_reducible", "similarity_threshold", "exact_summary_rows",
                        "theme_rows", "display_theme_rows", "all_theme_rows", "group_rows",
@@ -498,9 +499,9 @@ def preview_plan(
             raise ValueError(f"指标 {mid} 的 inputs 必须是非空字符串之间的映射")
         if item["module"] == "duplicate_groups":
             from terminator.analysis.metrics.standalone.duplicate_exact import ExactPolicy
-            from terminator.analysis.metrics.standalone.similar_review import MODE, Rules
+            from terminator.analysis.metrics.standalone.similar_review import MODE, SUMMARY, Rules
 
-            if MODE in item:
+            if MODE in item or SUMMARY in item:
                 Rules.parse(item, ExactPolicy.parse(item), plan.data)
             if mid == target:
                 # Preview grouping without the legacy optional model interpretation.

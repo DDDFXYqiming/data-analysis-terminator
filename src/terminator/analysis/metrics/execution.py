@@ -125,6 +125,10 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
     wait = 0.0
     pages_seen = scanned = processed = 0
     exact = None
+    requires_exact = req.record_scope is None and any(
+        getattr(job.module, "requires_exact_scan", lambda _: False)(job.definition)
+        for job in (req, partner) if job is not None
+    )
     complete = exhausted = False
 
     def report(state, *, force=False):
@@ -157,6 +161,8 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
             hits = page["hits"]
             if pages_seen == 0:
                 exact = exact_hit_count(hits)
+                if requires_exact and exact is None:
+                    raise IncompleteSearch("Elasticsearch 未确认准确明细总数，不能生成相似候选全量汇总")
             rows = hits["hits"]
             pages_seen += 1
             scanned += len(rows)
@@ -186,7 +192,7 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
                         first.consume(page)
                         second.consume(page)
                 result = first.finish(), second.finish
-        if not exhausted:
+        if not exhausted or (requires_exact and (exact is None or scanned != exact)):
             raise IncompleteSearch("指标未读取全部分页，未使用不完整结果")
         complete = True
         return result

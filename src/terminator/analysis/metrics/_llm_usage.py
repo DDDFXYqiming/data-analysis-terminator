@@ -31,7 +31,9 @@ def metric_uses_llm(metric: dict[str, Any]) -> bool:
     if name == "topic_hotspots":
         return bool(str(metric.get("meaning_prompt") or "").strip())
     if name == "duplicate_groups":
-        if metric.get("duplicate_similar_evidence") is True:
+        from terminator.analysis.metrics.standalone.similar_review import enabled
+
+        if enabled(metric):
             return False
         return bool(metric.get("meaning_prompt")) or metric.get("reason_prompt") not in (None, "")
     return False

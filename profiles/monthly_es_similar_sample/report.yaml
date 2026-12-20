@@ -1,0 +1,17 @@
+title: 旧 ES 相似候选汇总（全量合成样例）
+heading_titles: plain-v1
+chapters:
+- id: candidates
+  title: 相似候选
+  sections:
+  - id: review
+    title: 全期与逐月相似候选
+    renderer: table_section
+    metrics: [combined_similar, monthly_similar]
+outputs:
+  markdown:
+  - {key: markdown, filename: es_similar_summary.md}
+  html:
+  - {key: html, filename: es_similar_summary.html}
+  docx:
+  - {key: docx, filename: es_similar_summary.docx}

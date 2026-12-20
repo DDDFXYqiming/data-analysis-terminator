@@ -8,7 +8,7 @@ from typing import Any
 from terminator.analysis.metrics.standalone._record_scan import RecordCollector, label_map, scan_query
 from terminator.analysis.metrics.standalone.top_topics import _meanings
 from terminator.analysis.metrics.standalone.duplicate_exact import ExactPolicy, ExactRows, calendar_month, scalar, timestamp
-from terminator.analysis.metrics.standalone.similar_review import MODE, Review, Rules
+from terminator.analysis.metrics.standalone.similar_review import MODE, SUMMARY, Review, Rules
 from terminator.config.schema import MetricDefinition
 from terminator.llm_client import get_llm_client
 from terminator.logger import get_logger
@@ -105,6 +105,7 @@ class Module:
         "meaning_prompt": {"type": "string", "desc": "主题释义提示词（正式运行时生成）"},
         "min_chars": {"type": "integer", "desc": "最短正文长度"},
         MODE: {"type": "boolean", "desc": "脱敏核对相似候选（本地版本）"},
+        SUMMARY: {"type": "boolean", "desc": "按地区与主题汇总相似候选（支持旧 ES）"},
         "similar_bucket": {"type": "integer", "desc": "每组相似文本上限"},
         "similar_limit": {"type": "integer", "desc": "相似文本总量上限"},
         "similarity_threshold": {"type": "number", "desc": "相似度阈值"},
@@ -132,6 +133,7 @@ class Module:
         "object_field",
         "province_field",
         MODE,
+        SUMMARY,
         "similar_bucket",
         "similar_limit",
         "similarity_threshold",
@@ -142,6 +144,9 @@ class Module:
 
     def build_query(self, definition: MetricDefinition, context: dict[str, Any]) -> dict[str, Any]:
         return scan_query(context, self.scan_fields(definition))
+
+    def requires_exact_scan(self, definition: MetricDefinition) -> bool:
+        return definition.params.get(SUMMARY) is True
 
     def required_scan_field(self, definition: MetricDefinition) -> str:
         return definition.text_param("content_field", default="content")

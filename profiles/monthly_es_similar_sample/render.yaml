@@ -1,0 +1,62 @@
+content_templates:
+  sections:
+    review:
+      blocks:
+      - type: table
+        title: 地区与主题全期候选汇总
+        metric: combined_similar
+        rows: similar_dimension_rows
+        columns: &columns
+        - {key: province, label: 地区}
+        - {key: theme, label: 脱敏主题}
+        - {key: month, label: 单月}
+        - {key: group_count, label: 候选组}
+        - {key: involved_count, label: 涉及不同代表}
+        - {key: leave_one_excess, label: 每组留一余量}
+        - {key: candidate_pairs, label: 代表对}
+        - {key: max_similarity, label: 最高相似度, format: float, number_display: {kind: number, digits: 4}}
+      - type: table
+        title: 地区与主题逐月候选汇总
+        metric: monthly_similar
+        rows: similar_dimension_rows
+        columns: *columns
+      - type: table
+        title: 相似候选计算范围（不是实际核减）
+        metric: combined_similar
+        rows: similar_review_summary
+        columns: &review
+        - {key: status, label: 计算状态}
+        - {key: threshold, label: 相似阈值}
+        - {key: observed, label: 取数行}
+        - {key: display_omitted, label: 未显示对}
+        - {key: note, label: 口径}
+      - type: table
+        title: 对比分数样例（最多一对，不定位原文）
+        metric: combined_similar
+        rows: similar_pair_samples
+        columns:
+        - {key: province, label: 地区}
+        - {key: grid, label: 网格}
+        - {key: theme, label: 脱敏主题}
+        - {key: similarity, label: 分值, format: float, number_display: {kind: number, digits: 4}}
+      - type: table
+        title: 全省精确重复（独立口径）
+        metric: combined_similar
+        rows: province_overview_rows
+        columns:
+        - {key: province, label: 地区}
+        - {key: province_duplicate_rows, label: 精确涉及}
+        - {key: province_excess_rows, label: 精确余量}
+ledgers:
+  candidate_full:
+    metric: combined_similar
+    sheets:
+    - {sheet_name: 全期地区主题, rows: similar_dimension_rows, columns: *columns}
+    - {sheet_name: 全期计算范围, rows: similar_review_summary, columns: *review}
+  candidate_monthly:
+    metric: monthly_similar
+    sheets:
+    - {sheet_name: 逐月地区主题, rows: similar_dimension_rows, columns: *columns}
+    - {sheet_name: 逐月计算范围, rows: similar_review_summary, columns: *review}
+ledger_directory: true
+ledger_filename: es_similar_summary.xlsx
