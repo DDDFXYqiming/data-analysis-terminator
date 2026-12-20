@@ -72,6 +72,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/profiles/{name}/evidence-paragraph-review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Review */
+        post: operations["review_api_profiles__name__evidence_paragraph_review_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/profiles/{name}/metric-scopes": {
         parameters: {
             query?: never;
@@ -6037,6 +6054,36 @@ export interface components {
                 [key: string]: components["schemas"]["PeriodFacts"];
             };
         };
+        /** ReviewRequest */
+        ReviewRequest: {
+            /** Section */
+            section: string;
+            /** Index */
+            index: number;
+            /** Subject */
+            subject: string;
+            /** Basis */
+            basis: string;
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "retry" | "confirm";
+            /** Proposal */
+            proposal?: string | null;
+        };
+        /** ReviewResponse */
+        ReviewResponse: {
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "review" | "confirmed";
+            /** Proposal */
+            proposal?: string | null;
+            /** Hypothesis */
+            hypothesis?: string | null;
+        };
         /** ReportRunRequest */
         ReportRunRequest: {
             /**
@@ -7296,6 +7343,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    review_api_profiles__name__evidence_paragraph_review_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewResponse"];
                 };
             };
             /** @description Validation Error */

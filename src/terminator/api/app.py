@@ -1289,6 +1289,11 @@ def create_app() -> FastAPI:
     app.include_router(word_style_router)
     from terminator.api.word_compare import router as word_compare_router
     app.include_router(word_compare_router)
+
+    from terminator.api.evidence_paragraph_review import router as paragraph_review_router
+
+    app.include_router(paragraph_review_router(lambda: PROFILES_DIR, _operation_version,
+                                                lambda: clear_profile_caches(keep_preview_results=True)))
     from terminator.api.history_list import router as history_list_router
 
     app.include_router(history_list_router)
@@ -2423,7 +2428,7 @@ def create_app() -> FastAPI:
             if isinstance(parts.get("render"), dict):
                 from terminator.render.evidence_paragraphs import validate_sections
 
-                validate_sections(parts["render"])
+                validate_sections(parts["render"], parts.get("metrics") or current.get("metrics") or {})
             written = profiles_io.write_profile(target, body)
         except Exception as exc:
             raise HTTPException(400, f"写入失败: {exc}") from exc
@@ -2960,6 +2965,9 @@ def create_app() -> FastAPI:
                 data = mock_data.metric_by_id(metric_id, profile_name=profile)
             return data
 
+        from terminator.render.cross_ledger_route import evidence_sheets
+        evidence_sheet_names = evidence_sheets(templates.get("sections") or {}, block_metric)
+
         def finding_data(block: dict[str, Any], titles: dict) -> dict:
             return {"_findingPreview": finding_preview(block, block_metric,
                         display=render.get("number_display"), fetched=preview_fetched,
@@ -3010,7 +3018,9 @@ def create_app() -> FastAPI:
 
                 entry["data"] = {**(data or {}), "_evidenceParagraphs": evidence_preview(
                     block, data or {}, fetched=preview_fetched and not is_mock,
-                    display=render.get("number_display"))}
+                    display=render.get("number_display"), titles=titles, numbering_enabled=numbering_enabled,
+                    auxiliary=block_metric(str(block.get("aux_evidence_metric") or "")) if block.get("aux_evidence_metric") else None,
+                    sheets=evidence_sheet_names)}
             if btype == "findings":
                 entry["data"] = {**(data or {}), **finding_data(block, titles)}
                 if structure_only and not preview_reused and not strict:
@@ -3127,6 +3137,9 @@ def create_app() -> FastAPI:
 
         try:
             validate_cross_ledger_layout(cfg.get("report") or {}, cfg.get("render") or {})
+            from terminator.render.evidence_paragraphs import validate_sections
+
+            validate_sections(cfg.get("render") or {}, cfg.get("metrics") or {})
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         verify_saved_source(source)

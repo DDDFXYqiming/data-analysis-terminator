@@ -2344,6 +2344,10 @@ function App() {
               tabs={rightTabs} onTabChange={showPane}/> : <Inspector
               key={currentBlock ? blockId(currentBlock) : "empty"}
               block={currentBlock}
+              evidenceReview={selected && currentBlock?.type === "evidence_paragraphs" ? {
+                profile, section:selected.sectionId, index:selected.idx,
+                disabled:dirty || saving || refreshing || running || lockedDraft || pendingReview,
+              } : undefined}
               numberDisplay={preview?.numberDisplay ?? undefined}
               onEditMetric={currentBlock?.metric && canEditMetric(currentBlock.metric) && metricDefs[currentBlock.metric]?.module !== "source_cleaning"
                 ? () => openMetricEditor(currentBlock.metric) : undefined}

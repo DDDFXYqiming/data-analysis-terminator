@@ -53,6 +53,9 @@ def prose_metric_ids(block: dict):
     if block.get("ledger_only"):
         return
     kind = block.get("type", "table")
+    if kind == "evidence_paragraphs":
+        if isinstance(metric := block.get("aux_evidence_metric"), str) and metric:
+            yield metric
     if kind == "row":
         for child in block.get("blocks") or []:
             if isinstance(child, dict):

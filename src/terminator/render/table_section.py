@@ -1156,7 +1156,9 @@ def _render_block_lines(
     if kind == "evidence_paragraphs":
         from terminator.render.evidence_paragraphs import render
 
-        lines.extend(render(block, data, section, position, numbering, config.get("_number_display")))
+        auxiliary = _find_metric_result(report_data, block["aux_evidence_metric"]) if block.get("aux_evidence_metric") else None
+        lines.extend(render(block, data, section, position, numbering, config.get("_number_display"), auxiliary,
+                            config.get("_evidence_sheet_names")))
         return
     if kind in ("text", "scope"):
         source = scope_template(block, data) if kind == "scope" else str(block.get("text", ""))
@@ -1518,8 +1520,15 @@ def _row_ratios(block: dict[str, Any], count: int) -> list[float]:
 
 
 def render_table_section(report_data: dict, narratives: dict, section: Any, profile_config: dict | None = None) -> str:
+    from terminator.render.cross_ledger_route import evidence_sheet_refs, evidence_sheets, output_blocks
+
     section_id = getattr(section, "id", "")
-    config = ((profile_config or {}).get("sections") or {}).get(section_id, {})
+    sections = (profile_config or {}).get("sections") or {}
+    config = sections.get(section_id, {})
+    linked = {ref for block in output_blocks(config.get("blocks") or ()) for ref in evidence_sheet_refs(block)}
+    if linked:
+        profile_config = {**(profile_config or {}), "_evidence_sheet_names": evidence_sheets(
+            sections, lambda key: _find_metric_result(report_data, key), selected=linked)}
     lines = ["## %s" % getattr(section, "title", ""), ""]
     if config.get("intro"):
         lines.extend([str(config["intro"]), ""])

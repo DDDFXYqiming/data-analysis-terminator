@@ -52,7 +52,8 @@ def _configured(config, lookup):
         if kind == "evidence_paragraphs":
             from terminator.render.evidence_paragraphs import evaluate
 
-            for paragraph in evaluate(block, lookup(metric)).paragraphs:
+            auxiliary = lookup(block["aux_evidence_metric"]) if block.get("aux_evidence_metric") else None
+            for paragraph in evaluate(block, lookup(metric), auxiliary=auxiliary).paragraphs:
                 suffix = {"lead": "段落导语", "tail": "段落收束"}.get(paragraph.slot.split(":")[-1],
                              f"逐项说明第 {paragraph.slot.split(':')[-1]} 段")
                 yield position, paragraph.slot, suffix, paragraph.source, metric, nested, paragraph.data
@@ -71,6 +72,8 @@ def _configured(config, lookup):
             yield position, slot, label, source, "", nested, None
 
     for index, block in enumerate(config.get("blocks") or [], 1):
+        if isinstance(block, dict) and block.get("ledger_only"):
+            continue
         pos = f"第 {index} 块"
         if isinstance(block, dict) and block.get("type") == "row":
             children = [child for child in block.get("blocks") or [] if isinstance(child, dict)]
@@ -84,6 +87,7 @@ def _configured(config, lookup):
 
 def prepare_prose(profile, spec, formats, report):
     from terminator.render.table_section import _REF_RE
+    from terminator.render.cross_ledger_route import SHEET_REF
 
     render = profile.get("render") or {}
     configured = (render.get("content_templates") or {}).get("sections") or {}
@@ -106,8 +110,9 @@ def prepare_prose(profile, spec, formats, report):
                 if not isinstance(source, str):
                     continue
                 pattern = FINDING_FIELDS if slot.startswith(("finding:", "evidence:")) else EXPLICIT_FIELDS
-                copy = _REF_RE.sub(" ", source)
-                matches = [m for m in pattern.finditer(copy) if parts(m)[1] != "text"]
+                copy = SHEET_REF.sub(" ", _REF_RE.sub(" ", source))
+                matches = [m for m in pattern.finditer(copy)
+                           if parts(m)[1] != "text" and not (slot.startswith("evidence:") and parts(m)[1].startswith("human."))]
                 if not matches:
                     continue
                 name = f"{pos} · {label}"

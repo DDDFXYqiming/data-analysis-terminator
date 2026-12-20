@@ -11,6 +11,8 @@ from terminator.render.ledger_rows import MAX_SHEET_DATA_ROWS
 _FIELDS = ("outer", "inner", "count", "share")
 _LABELS = ("名称", "子项", "数量", "组内占比（%）")
 _FIELD_CONFIG = ("outer_label", "sub_label", "count_label", "share_label")
+SHEET_REF = re.compile(r"\{sheet_ref:([0-9a-f]{32})\}")
+_SHEET_REF_ID = re.compile(r"[0-9a-f]{32}")
 _SHEET_FORBIDDEN = re.compile(r"[\\/?*:\[\]\x00-\x1f]|^'|'$|^目录\d*$| \(续\d+\)$")
 
 
@@ -139,6 +141,55 @@ def output_sections(report, render):
         ]
 
 
+def evidence_sheet_names(blocks, lookup=None, *, selected=None):
+    """Resolve only a unique, deliverable generated sheet; never infer from prose."""
+    from terminator.render.chart_ledger_route import chart_sheet, verify_chart_sheet
+    from terminator.render.ledger_rows import select_ledger_rows
+
+    targets, seen, duplicate = {}, set(), set()
+    for block in blocks:
+        identity = block.get("delivery_sheet_ref_id")
+        if not isinstance(identity, str) or not _SHEET_REF_ID.fullmatch(identity) or selected is not None and identity not in selected:
+            continue
+        if identity in seen:
+            duplicate.add(identity)
+        seen.add(identity)
+        if block.get("delivery_mode") not in ("both", "ledger"):
+            continue
+        try:
+            cross, chart, plain = cross_route(block), chart_sheet(block), plain_sheet(block)
+            if not (cross or chart or plain):
+                continue
+            if lookup:
+                data = lookup(block["metric"])
+                if not isinstance(data, dict) or not data or data.get("_error"):
+                    continue
+                if chart:
+                    verify_chart_sheet(data, chart)
+                rows = project_cross_rows(data, block)[1] if cross else select_ledger_rows(data, chart or plain).rows
+                if not rows:
+                    continue
+            targets[identity] = block["ledger_sheet"]
+        except (KeyError, ValueError, TypeError):
+            continue
+    return {key: name for key, name in targets.items() if key not in duplicate}
+
+
+def evidence_sheets(sections, lookup=None, *, selected=None):
+    return evidence_sheet_names((block for section in sections.values() if isinstance(section, dict)
+                                 for block in output_blocks(section.get("blocks") or ())), lookup, selected=selected)
+
+
+def evidence_sheet_refs(block):
+    if block.get("type") == "evidence_paragraphs" and not block.get("ledger_only"):
+        from terminator.render.evidence_paragraphs import _REFERENCE_SLOTS
+
+        for slot in _REFERENCE_SLOTS:
+            source = block.get(slot)
+            if isinstance(source, str):
+                yield from (match[1] for match in SHEET_REF.finditer(source))
+
+
 def configured_number_refs(block):
     if block.get("ledger_only"):
         return
@@ -150,6 +201,10 @@ def configured_number_refs(block):
         copies.extend(block.get(slot) for slot in ("lead", "note", "tail"))
     if kind == "scope":
         copies.append(block.get("empty_text"))
+    if kind == "evidence_paragraphs":
+        from terminator.render.evidence_paragraphs import _REFERENCE_SLOTS
+
+        copies.extend(block.get(slot) for slot in _REFERENCE_SLOTS)
     if kind == "findings":
         copies.extend(item.get("text") for item in block.get("items") or () if isinstance(item, dict))
     for copy in copies:
@@ -254,6 +309,13 @@ def validate_cross_ledger_layout(report: dict, render: dict) -> None:
                     cause = "同章还有同名目标，不能自动换绑" if visible.get(key) else "目标将不再有正文编号"
                     remedy = f"请保留正文，或先将引用明确改为 Excel 工作表「{sheet}」。" if sheet else "请先改写或隐藏引用该编号的文字。"
                     raise ValueError(f"「{here}」仍引用「{where}」的{label}「{key[1]}」，{cause}。{remedy}")
+    sections = [section for _, items in output_sections(report, render) for section in items]
+    sheets = evidence_sheet_names(block for _, rows in sections for block in rows)
+    for section, blocks in sections:
+        for block in blocks:
+            if any(identity not in sheets for identity in evidence_sheet_refs(block)):
+                raise ValueError(f"「{section.get('title') or section.get('id')}」逐项说明的 Excel 引用已失效或目标不唯一；"
+                                 "请在交付去向核对、重新绑定或暂停关联说明。")
     for key, name, kind in checked:
         if names[key] > 1:
             label = "长交叉表" if kind in ("pairs", "pairs_long") else ""

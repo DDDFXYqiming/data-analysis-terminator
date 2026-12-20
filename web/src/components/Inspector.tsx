@@ -1,4 +1,4 @@
-import { EvidenceParagraphFields } from "./EvidenceParagraphFields";
+import { EvidenceParagraphFields, type EvidenceReviewContext } from "./EvidenceParagraphFields";
 import { tableNoteIsRepeated } from "../tableNotes";
 import { annotationLabels, chartAxes, chartMarks, markBinding, MARK_LIMIT } from "../chartMarks";
 import { isSampleTable } from "../businessRules";
@@ -46,6 +46,7 @@ export interface MetricOption extends MetricLike {
 
 interface Props {
   tableOutput?: TableOutputContext;
+  evidenceReview?: EvidenceReviewContext;
   openBindingEvidence?: OpenBindingEvidence;
   rightTabs?: import("./RightPanel").RightPanelTab[];
   rightActiveTab?: string;
@@ -144,6 +145,7 @@ function Field({
 
 export default function Inspector({
   tableOutput,
+  evidenceReview,
   openBindingEvidence,
   block,
   metrics,
@@ -496,7 +498,7 @@ export default function Inspector({
               <div className="ins-required-hint">还没选指标，这个块现在是空的。</div>
             )}
           </Field>
-          {block.type === "evidence_paragraphs" && <EvidenceParagraphFields block={block} update={onUpdate}/>}
+          {block.type === "evidence_paragraphs" && <EvidenceParagraphFields block={block} update={onUpdate} review={evidenceReview} reviewMetrics={metrics.filter(m=>m.module==="auxiliary_evidence").map(m=>m.id)}/>}
           {block.type === "findings" && <>
             <Field label="合为一段">
               <Switch aria-label="合为一段" size="small" checked={cfg.paragraph === true} onChange={paragraph => onUpdate({ paragraph })} />
