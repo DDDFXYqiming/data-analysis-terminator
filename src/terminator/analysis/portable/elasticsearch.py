@@ -9,7 +9,8 @@ from typing import Any
 from terminator.analysis.portable.definition import DATES, bucket_name, decimal_value, offset_minutes
 from terminator.analysis.portable.query import MAX_COMPOSITE_KEYS, MAX_GROUPS, Predicate, Query, finish
 from .statistics import columns, compute, extended, presence_only
-from terminator.data.es_client import IncompleteSearch, check_search_result
+from terminator.data.es_client import IncompleteSearch
+from terminator.data.es_snapshot import PointInTime
 
 ES_TYPES = {
     "string": {"keyword"}, "keyword": {"keyword"},
@@ -103,37 +104,34 @@ def _dimension_key(query: Query, keys: dict) -> tuple:
 
 
 class ElasticAnalysis:
-    def __init__(self, client, index: str):
-        if not index or index == "_all" or any(c in index for c in "*,?/:\\ "):
-            raise ValueError("通用分析需要方案绑定的单个 ES 索引")
+    def __init__(self, client, index: str, *, snapshot: PointInTime | None = None):
         self.client = client
         self.index = index
-        self.pit = None
+        self.snapshot = snapshot if snapshot is not None else PointInTime(client, index)
+        self._owns_snapshot = snapshot is None
 
     def __enter__(self):
         definitions = self.client.indices.get_mapping(index=self.index)
         if len(definitions) != 1:
             raise ValueError("通用分析只支持绑定单个 ES 索引")
         self.fields = next(iter(definitions.values())).get("mappings", {}).get("properties", {})
-        reply = self.client.open_point_in_time(index=self.index, keep_alive="2m")
-        self.pit = reply["id"]
-        if reply.get("_shards", {}).get("failed"):
-            self.client.close_point_in_time(id=self.pit)
-            raise IncompleteSearch("未能建立完整的 Elasticsearch 数据快照")
+        if self._owns_snapshot:
+            self.snapshot.__enter__()
         return self
 
-    def __exit__(self, *_):
-        if self.pit:
-            self.client.close_point_in_time(id=self.pit)
+    def __exit__(self, *exc):
+        if self._owns_snapshot:
+            self.snapshot.__exit__(*exc)
+
+    def search(self, body: dict, *, request_timeout=None):
+        return self.snapshot.search(body, phase="通用聚合", request_timeout=request_timeout)
 
     def _search(self, query: Query, aggs: dict):
         body = {
-            "pit": {"id": self.pit, "keep_alive": "2m"}, "size": 0, "timeout": "30s",
+            "size": 0, "timeout": "30s",
             "query": _filter(query), "track_total_hits": True, "aggs": aggs,
         }
-        page = self.client.search(body=body, allow_partial_search_results=False)
-        self.pit = page.get("pit_id") or self.pit
-        check_search_result(page)
+        page = self.search(body)
         total = page.get("hits", {}).get("total", {})
         if page.get("terminated_early") or total.get("relation") != "eq" or type(total.get("value")) is not int:
             raise IncompleteSearch("ES 查询提前结束或匹配行数不精确")

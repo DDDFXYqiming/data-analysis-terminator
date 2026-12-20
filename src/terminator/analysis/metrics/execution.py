@@ -6,6 +6,7 @@ from copy import deepcopy
 from time import monotonic
 from contextlib import ExitStack, closing, nullcontext
 from dataclasses import dataclass, replace
+from types import SimpleNamespace
 from typing import Any
 
 from elasticsearch import Elasticsearch
@@ -24,6 +25,7 @@ from terminator.analysis.portable.query import Query, bind
 from terminator.config.schema import MetricDefinition
 from terminator.data.source import local
 from terminator.data.es_client import IncompleteSearch, check_search_result, exact_hit_count, scroll_pages
+from terminator.data.es_snapshot import PointInTime
 from terminator.logger import get_logger
 from terminator.progress import ProgressCallback, PreviewCancelled, emit
 
@@ -84,8 +86,9 @@ def _request(definition: MetricDefinition, context: dict[str, Any]) -> _Request:
     return _Request(definition, module, metric_context, body, standalone, scroll)
 
 
-def _scroll(es: Elasticsearch, index: str, body: dict[str, Any]) -> dict[str, Any]:
-    with closing(scroll_pages(es, index, body)) as pages:
+def _scroll(es: Elasticsearch, index: str, body: dict[str, Any], snapshot=None) -> dict[str, Any]:
+    source = snapshot.pages(body) if snapshot else scroll_pages(es, index, body)
+    with closing(source) as pages:
         result = next(pages)
         for page in pages:
             result["hits"]["hits"].extend(page["hits"]["hits"])
@@ -116,7 +119,7 @@ def _scan_groups(requests):
     return groups
 
 
-def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_total, partner=None):
+def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_total, partner=None, *, snapshot=None):
     """Show real document progress without treating it as completed metrics."""
     mid = req.definition.id
     if partner:
@@ -179,6 +182,8 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
     try:
         if req.record_scope is not None:
             source = runtime.record_pages(req.record_scope, req.context, req.body["_source"])
+        elif snapshot is not None:
+            source = snapshot.pages(req.body)
         else:
             source = scroll_pages(es, index, req.body)
         with closing(source) as pages:
@@ -300,6 +305,12 @@ def reusable_result(value: Any) -> bool:
     return _reuse_blocker(value) is None
 
 
+def _mixed_es(requests, context):
+    return (not local(context.get("data_profile") or {})
+            and any(req.analysis is not None for req in requests)
+            and any(req.scroll for req in requests))
+
+
 def _prepared_requests(es, metric_ids, metrics_config, context, skip_llm):
     definitions = required_definitions(metric_ids, metrics_config)
     by_id = {m["id"]: m for m in metrics_config}
@@ -320,6 +331,11 @@ def _prepared_requests(es, metric_ids, metrics_config, context, skip_llm):
     cached = metric_context.pop("_verified_preview", None) or {}
     evidence = metric_context.pop("_summary_input_es_evidence", None)
     requests = [_request(definition, metric_context) for definition in definitions.values()]
+    mixed_cache = _mixed_es(requests, metric_context) and bool(cached)
+    if mixed_cache:
+        # The old ES receipt does not attest that every result was read under
+        # one PIT. Do not combine a cached observation with a new snapshot.
+        cached = {}
     portable = {req.definition.id for req in requests if req.analysis is not None}
     for req in requests:
         if portable.intersection(req.definition.inputs.values()) and req.body is not None:
@@ -332,7 +348,7 @@ def _prepared_requests(es, metric_ids, metrics_config, context, skip_llm):
         mid = definition.id
         needs_model = metric_uses_llm({**definition.params, "module": definition.module})
         model = not skip_llm and needs_model
-        reason = "not_verified"
+        reason = "snapshot_recompute" if mixed_cache else "not_verified"
         if definition.module == "sample_records":
             reason = "raw_sample"
         elif needs_model and not hasattr(req.module, "complete_preview"):
@@ -364,6 +380,7 @@ def inspect_metric_work(es, metric_ids, metrics_config, context):
 def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progress, model_name):
     requests, portable, metric_context, evidence, reused, independent, work = _prepared_requests(
         es, metric_ids, metrics_config, context, skip_llm)
+    context["_verified_preview_used"] = bool(reused)
     if not skip_llm:
         logger.info("Report metric work: %s", json.dumps(work, ensure_ascii=False, separators=(",", ":")))
     if reused:
@@ -374,8 +391,17 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
     responses: dict[str, Any] = {}
     groups = _scan_groups(requests)
     deferred = {}
+    snapshot = None
+    if _mixed_es(requests, metric_context):
+        snapshot = stack.enter_context(PointInTime(es, index))
+        scoped = SimpleNamespace(search=snapshot.read, count=snapshot.count,
+                                 indices=SimpleNamespace(get_field_mapping=snapshot.field_mapping))
+        for req in requests:
+            req.context["es"] = scoped
+        logger.info("Metric plan: mixed ES scans and aggregations share one data snapshot")
     if portable.difference(reused):
-        execute = runtime.open_executor(stack, metric_context, index)
+        execute = (runtime.open_executor(stack, metric_context, index, snapshot=snapshot)
+                   if snapshot else runtime.open_executor(stack, metric_context, index))
         for req in requests:
             if req.analysis:
                 req.context["execute_analysis"] = execute
@@ -397,7 +423,8 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
         emit(on_progress, "query", 0, 1, f"一次批量查询 {len(batch)} 个指标")
         searches = [part for req in batch for part in ({}, req.body)]
         batch_start = monotonic()
-        replies = es.msearch(index=index, searches=searches)["responses"]
+        replies = ([snapshot.search(req.body, phase=f"批量指标 {req.definition.id}") for req in batch]
+                   if snapshot else es.msearch(index=index, searches=searches)["responses"])
         logger.info("Batch search elapsed=%.3fs", monotonic() - batch_start)
         if len(replies) != len(batch):
             raise RuntimeError("Elasticsearch did not return all metric responses")
@@ -413,7 +440,9 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
     llm_seen = 0
     results = {}
     skipped: set[str] = set()
-    for position, (req, pending) in enumerate(_parallel_searches(es, index, requests, stack)):
+    # Do not let concurrent native queries race to replace the snapshot ID.
+    scheduled = ((req, None) for req in requests) if snapshot else _parallel_searches(es, index, requests, stack)
+    for position, (req, pending) in enumerate(scheduled):
         started = monotonic()
         mid = req.definition.id
         if skip_llm and getattr(req.module, "REQUIRES_LLM", False):
@@ -456,10 +485,12 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
                 elif mid in groups:
                     merged, partner = groups[mid]
                     results[mid], deferred[partner.definition.id] = _normalize_scanned(
-                        es, index, merged, inputs, on_progress, position, total_metrics, partner
+                        es, index, merged, inputs, on_progress, position, total_metrics, partner, snapshot=snapshot
                     )
                 else:
-                    results[mid] = _normalize_scanned(es, index, req, inputs, on_progress, position, total_metrics)
+                    results[mid] = _normalize_scanned(
+                        es, index, req, inputs, on_progress, position, total_metrics, snapshot=snapshot
+                    )
                 continue
             if req.analysis is not None:
                 response = runtime.run(req.analysis, mid, req.context)
@@ -475,14 +506,15 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
             elif req.body is None:
                 response = {}
             elif req.scroll:
-                response = _scroll(es, index, req.body)
+                response = _scroll(es, index, req.body, snapshot)
             elif pending:
                 future, shared = pending
                 response = future.result()
                 if shared:
                     response = deepcopy(getattr(response, "body", response))
             elif req.standalone:
-                response = es.search(index=index, body=req.body)
+                response = (snapshot.search(req.body, phase="独立指标查询") if snapshot
+                            else es.search(index=index, body=req.body))
             else:
                 response = responses[mid]
             if req.analysis is None and req.local_scope is None:
@@ -506,4 +538,6 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
             if mid in results:
                 emit(on_progress, "metrics", position + 1, total_metrics,
                      f"第 {position + 1}/{total_metrics} 个指标：{mid} · {elapsed:.2f} 秒")
+    if snapshot:
+        snapshot.check()
     return results
