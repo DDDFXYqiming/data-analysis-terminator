@@ -1,6 +1,7 @@
 import SubtableRuleEditor from "./SubtableRuleEditor";
 import TerminologyRuleEditor from "./TerminologyRuleEditor";
 import BusinessRuleHistory from "./BusinessRuleHistory";
+import SharedThresholdReview from "./SharedThresholdReview";
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Input, InputNumber, Modal, Radio, Select, Space, Table } from "antd";
 import { confirmRule, previewRule, scopes, statusOf, targetsFor, type RuleMutation, type RulePreview, type RulePurpose, type ChatRuleSuggestion, type RuleScope, type Ranking } from "../businessRules";
@@ -153,6 +154,7 @@ export default function BusinessRuleReview({profile,close,changed,initial}:{prof
         </div>)}
       </section>}
     </>}
+    <SharedThresholdReview key={profile} profile={profile} onChanged={()=>{reload(n=>n+1);changed();}}/>
     <BusinessRuleHistory profile={profile} revision={tick}/>
   </Modal>;
 }

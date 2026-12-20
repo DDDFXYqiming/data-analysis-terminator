@@ -413,6 +413,20 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
             parts.append((sheet, len(portion), 1))
             offset += len(portion)
         actual = sum(count for _, count, _ in parts)
+        if metric and isinstance(columns, list) and len(columns) == len(header):
+            result = _find_metric_result(data_dict, metric)
+            if rule_facts := result.get("sharedThresholds") if isinstance(result, dict) else None:
+                from openpyxl.comments import Comment
+                from terminator.analysis.shared_thresholds import PURPOSE, published_notes
+                from terminator.business_rule_audit import note_use
+
+                for index, fact in published_notes(rule_facts, columns):
+                    for sheet, _, header_row in parts:
+                        cell = sheet.cell(header_row, index)
+                        existing = cell.comment
+                        text = existing.text + "\n" if existing else ""
+                        cell.comment = Comment(text + fact["text"], existing.author if existing else "DAT 业务规则")
+                        note_use(fact, kind=PURPOSE, location=sheet.title, metric=metric)
         recorded(audit, parts, actual)
         if capture_scope:
             scope_written(audit, actual, len(parts))

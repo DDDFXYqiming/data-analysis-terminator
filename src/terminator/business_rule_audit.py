@@ -28,6 +28,9 @@ def note_use(value: dict, *, kind: str, location: str, metric: str = ""):
     usage, output = capture_target
     event = dict(version=version, kind=kind, period=str(value.get("period") or ""),
                  location=location[:160], metric=metric[:100], output=output)
+    source_version = value.get("source_version")
+    if kind == "shared_threshold" and type(source_version) is int and source_version > 0:
+        event["sourceVersion"] = source_version
     if event not in usage:
         usage.append(event)
 
@@ -76,11 +79,13 @@ def manifest_usage(manifest) -> list[dict[str, Any]] | None:
     entries = manifest.get("business_rule_usage")
     if not isinstance(entries, list):
         return None
-    return [{key: item[key] for key in ("version", "kind", "period", "location", "metric", "output")}
+    return [{**{key: item[key] for key in ("version", "kind", "period", "location", "metric", "output")},
+             **({"sourceVersion": item["sourceVersion"]} if item.get("kind") == "shared_threshold"
+                and type(item.get("sourceVersion")) is int and item["sourceVersion"] > 0 else {})}
             for item in entries if isinstance(item, dict)
             and type(item.get("version")) is int and item["version"] > 0
             and item.get("output") in {"markdown", "html", "docx", "ledger", "narrative"}
-            and item.get("kind") in {"ranking", "sample", "terminology"}
+            and item.get("kind") in {"ranking", "sample", "terminology", "shared_threshold"}
             and all(isinstance(item.get(key), str) for key in ("period", "location", "metric"))]
 
 

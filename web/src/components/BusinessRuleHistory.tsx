@@ -1,13 +1,14 @@
 import {useEffect, useState} from "react";
 import {Alert, Button, Spin} from "antd";
-import {decisionDetail, decisionsFor, ruleOriginal, scopes, type DecisionHistory} from "../businessRules";
+import {decisionDetail, decisionsFor, describeThreshold, ruleOriginal, scopes, type DecisionHistory} from "../businessRules";
 
-const purpose = {ranking:"榜单门槛", sample:"子表样本", exception:"异常人工复核", terminology:"摘要术语"};
+const purpose = {ranking:"榜单门槛", sample:"子表样本", exception:"异常人工复核", terminology:"摘要术语", shared_threshold:"共享数值阈值"};
 const action = {apply:"采用", restore:"恢复", disable:"停用"};
 const output = {html:"HTML", docx:"Word", markdown:"Markdown", ledger:"Excel", narrative:"生成摘要"};
 const when = (at: number | null) => at ? new Date(at * 1000).toLocaleString() : "未记录";
 
 function condition(item: DecisionHistory) {
+  if (item.purpose === "shared_threshold") return `${item.target.field ?? "数值字段"} ${describeThreshold(item.target.test)} ${item.target.unit ?? ""}；缺失不进入有效分母`;
   if (item.terminology) return `「${item.terminology.source}」改为「${item.terminology.preferred}」`;
   const days = `营业不足 ${item.threshold ?? "—"} 天`;
   if (item.purpose === "sample") return days + "的已核实新店不计入指定子表";
@@ -77,7 +78,7 @@ export default function BusinessRuleHistory({profile, revision}: {profile: strin
       <h3>规则 v{detail.version} · {purpose[detail.purpose]}</h3>
       <dl>
         <dt>条件与处理</dt><dd>{condition(detail)}</dd>
-        <dt>适用位置</dt><dd>{detail.target.block?.section ?? detail.target.section ?? detail.target.metric ?? "已登记对象"}</dd>
+        <dt>适用位置</dt><dd>{detail.target.block?.section ?? detail.target.section ?? detail.target.metric ?? detail.target.rule_id ?? "已登记对象"}</dd>
         <dt>适用范围</dt><dd>{scopes[detail.scope]} · {detail.scopeLabel}{detail.period ? " · "+detail.period : " · 长期条件"}</dd>
         <dt>确认动作</dt><dd>{action[detail.operation]}{!detail.shared&&" · "+when(detail.confirmedAt)}
           {detail.shared ? " · 原方案确认身份不共享" : " · "+(detail.confirmedBy ?? "确认人未核实")}
@@ -101,7 +102,7 @@ export default function BusinessRuleHistory({profile, revision}: {profile: strin
       {!detail.reports.length && <p>暂无带此规则使用记录的成品。旧成品没有记录时不会推断。</p>}
       {detail.reports.map(report => <div key={report.name}>
         <p>{report.title || report.name} · {report.generatedAt.replace("T", " ")}</p>
-        <ul>{report.uses.map((use,i) => <li key={i}>{use.period || "本次数据范围"} · {output[use.output]} · {use.location || use.metric}{use.output==="narrative"&&"（仅记录摘要处理，不推断导出位置）"}</li>)}</ul>
+        <ul>{report.uses.map((use,i) => <li key={i}>{use.period || "本次数据范围"} · {output[use.output]} · {use.location || use.metric}{use.sourceVersion ? ` · 数据 v${use.sourceVersion}` : ""}{use.output==="narrative"&&"（仅记录摘要处理，不推断导出位置）"}</li>)}</ul>
         {report.files.map(file => <p key={file.rel}><a href={`/api/reports/history/${encodeURIComponent(report.name)}/files?path=${encodeURIComponent(file.rel)}`}
           download={file.name}>下载 {file.name}</a></p>)}
       </div>)}
