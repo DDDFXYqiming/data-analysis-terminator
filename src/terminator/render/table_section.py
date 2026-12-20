@@ -1367,6 +1367,33 @@ def _render_block_lines(
             title = "环形图" if block["chart_type"] == "donut" else "百分比堆叠"
             placement("figure", "caption", caption_above=bool(numbered))
             lines.extend([f"[图表] {block.get('metric', '')}|items|key|count|share_chart|{title}||share_chart={encoded}", ""])
+    elif kind == "chart" and block.get("chart_type") == "heat":
+        from urllib.parse import quote
+
+        from terminator.render.matrix_chart import view, word_panels
+
+        matrix = view(data, block)
+        target = config.get("_output_target", "markdown")
+        numbered = bool(isinstance(numbering, TableNumbering) and numbering.enabled and block.get("title"))
+        if numbered:
+            lines.extend(render_block_title({**block, "kind": "figure"}, data))
+        if matrix.rows and target in ("html", "docx") and (target != "docx" or config.get("_charts_enabled", True)):
+            width = float(config.get("_chart_paper_width") or 16)
+            if not local_word:
+                width *= 0.5
+            panels = word_panels(matrix, width) if target == "docx" else [(0, len(matrix.rows), 0, len(matrix.cols))]
+            fields = ("title", "rows", "row_key", "col_key", "value", "unit", "chart_options", "color")
+            encoded = {key: block[key] for key in fields if key in block}
+            for index, panel in enumerate(panels, 1):
+                spec = quote(json.dumps({"config": encoded, "panel": panel, "part": index, "count": len(panels)},
+                                        ensure_ascii=False), safe="")
+                if index == 1:
+                    placement("figure", "caption", caption_above=numbered)
+                captioned = "|captioned=1" if numbered else ""
+                lines.extend([f"[图表] {metric}|items|key|count|matrix_heat|矩阵图||matrix_chart={spec}{captioned}", ""])
+        elif not numbered and block.get("title"):
+            lines.extend(render_block_title(block, data, numbered=False))
+        lines.extend([matrix.note, ""])
     elif kind == "chart":
         chart_type = block.get("chart_type", "bar")
         standard = chart_type == "line" or (chart_type in ("bar", "pie", "area") and not block.get("group"))

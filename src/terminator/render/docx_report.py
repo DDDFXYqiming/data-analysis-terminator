@@ -83,6 +83,7 @@ def render_all_docx(
     for output_spec in spec.docx_outputs:
         header_text = str(cfg.header_text or "").replace("{report_title}", content_templates["report_title"])
         doc = build_document(cfg, profile_dir=Path(profile_dir) if profile_dir else None, header_text=header_text)
+        content_templates["_chart_paper_width"] = _text_width(cfg, doc)
 
         controls = Controls()
         content_templates["_word_local_controls"] = controls

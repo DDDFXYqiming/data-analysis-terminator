@@ -256,6 +256,13 @@ export default function Inspector({
     .map(label => notes.find(note => note.label === label) ?? { label, note: "" }));
   const color = cfg.color || cfg.chart_options?.color;
 
+  const heatView = shareShape === "heat";
+  const setChartOptions = (change: Record<string, unknown>) => onUpdate({ chart_options: {...cfg.chart_options,...change} });
+  const setMatrixAxis = (key: "row_key" | "col_key", value: string) => {
+    const options = {...cfg.chart_options};
+    delete options.transpose;
+    onUpdate({ [key]: value, chart_options: options });
+  };
   const sharesByGroup = shareShape === "stack_pct";
   const paired = shareShape === "scatter";
   const isFunnel = shareShape === "funnel";
@@ -657,7 +664,34 @@ export default function Inspector({
               icon={<DownOutlined style={{ fontSize: 9 }} />}
               hint="这里选择指标结果中的字段，不是原始数据列。"
             >
-              {paired ? <>
+              {heatView ? <>
+                {([["row_key", "矩阵行字段"], ["col_key", "矩阵列字段"]] as const).map(([key,label]) =>
+                  <Field label={label} required key={key}>
+                    <Select size="small" aria-label={label} value={cfg[key] || undefined}
+                      options={fieldOptions.filter(f => f.key !== cfg[key === "row_key" ? "col_key" : "row_key"])
+                        .map(f=>({value:f.key,label:fieldNames.get(f.key) || f.key}))}
+                      onChange={v=>setMatrixAxis(key,v)} style={{width:"100%"}}/>
+                  </Field>)}
+                <Field label="矩阵数值" required>
+                  <Select size="small" aria-label="矩阵数值字段" value={valueKey}
+                    options={numericOptions.map(f=>({value:f.key,label:fieldNames.get(f.key) || f.key}))}
+                    onChange={v=>onUpdate({value:v})} style={{width:"100%"}}/>
+                </Field>
+                <Field label="矩阵展示">
+                  <Segmented aria-label="矩阵展示" size="small" value={cfg.chart_options?.matrix_scale || "raw"}
+                    options={[{value:"raw",label:"原数"},{value:"row_percent",label:"按行百分比"}]}
+                    onChange={matrix_scale=>setChartOptions({matrix_scale})}/>
+                </Field>
+                <Field label="全期统一取前几行" hint="按全期返回值排序，所有列保留同一组行。">
+                  <InputNumber aria-label="矩阵行上限" size="small" min={1} precision={0}
+                    value={Number(cfg.chart_options?.matrix_top_n) || null} placeholder="不限"
+                    onChange={matrix_top_n=>setChartOptions({matrix_top_n:matrix_top_n ?? undefined})}/>
+                </Field>
+                <Field label="矩阵数值单位">
+                  <Input aria-label="矩阵数值单位" size="small" maxLength={12}
+                    value={String(cfg.chart_options?.unit ?? cfg.unit ?? "")} onChange={e=>setChartOptions({unit:e.target.value})}/>
+                </Field>
+              </> : paired ? <>
                 {([["scatter_x", "X 数值字段"], ["scatter_y", "Y 数值字段"], ["scatter_size", "气泡大小字段"],
                   ["scatter_group", "散点分组字段"], ["scatter_id", "样本标识字段"]] as const).map(([key, label]) => (
                   <Field label={label} key={key} required={key === "scatter_x" || key === "scatter_y"}>
@@ -908,6 +942,31 @@ export default function Inspector({
                   {splitField && <div className="ins-hint">{byPeriod
                     ? "按标签先后排列，缺期断开。上限只取最近几期。"
                     : "同一类别内并排，缺失留空。上限按完整类别计算。"}同组重复值求和。</div>}
+                  {byPeriod && <>
+                    <Field label="分组折线布局">
+                      <Segmented aria-label="分组折线布局" size="small" value={cfg.chart_options?.line_layout || "combined"}
+                        options={[{value:"combined",label:"合图"},{value:"facet",label:"分面"}]}
+                        onChange={line_layout=>setChartOptions({line_layout})}/>
+                    </Field>
+                    {cfg.chart_options?.line_layout === "facet" && <>
+                      <Field label="分面量轴">
+                        <Segmented aria-label="分面量轴" size="small" value={cfg.chart_options?.facet_scale || "shared"}
+                          options={[{value:"shared",label:"共享"},{value:"independent",label:"各图独立"}]}
+                          onChange={facet_scale=>setChartOptions({facet_scale})}/>
+                      </Field>
+                      <Field label="分面标注">
+                        <Select aria-label="分面标注" size="small" style={{width:"100%"}}
+                          value={cfg.chart_options?.facet_marks ?? ""}
+                          options={[{value:"",label:"不标注"},{value:"extrema",label:"峰谷"},
+                            {value:"latest",label:"末点"},{value:"latest_change",label:"末点及环比"}]}
+                          onChange={facet_marks=>setChartOptions({facet_marks})}/>
+                      </Field>
+                      <Field label="分面数值单位">
+                        <Input aria-label="分面数值单位" size="small" maxLength={12}
+                          value={String(cfg.chart_options?.unit ?? cfg.unit ?? "")} onChange={e=>setChartOptions({unit:e.target.value})}/>
+                      </Field>
+                    </>}
+                  </>}
                   {splitField && !byPeriod && (
                     <Field label="排序依据" hint="选择升序或降序后生效，缺少指定系列的类别排在最后。">
                       <Select size="small" aria-label="排序依据" value={cfg.chart_options?.sort_series || ""}
@@ -924,7 +983,7 @@ export default function Inspector({
                 <div>标签字段：<code>{labelKey || "未选择"}</code></div>
                 <div>数值字段：<code>{valueKeys.join("、") || "未选择"}</code></div>
               </details>
-              {!byPeriod && !sharesByGroup && !isDonut && !paired && !isFunnel && !isWaterfall && !hierarchical && !mixed && !distribution && !grid && !bullet && chartShapes.some(({ value }) => value === chartShapeOf(block)) &&
+              {!heatView && !byPeriod && !sharesByGroup && !isDonut && !paired && !isFunnel && !isWaterfall && !hierarchical && !mixed && !distribution && !grid && !bullet && chartShapes.some(({ value }) => value === chartShapeOf(block)) &&
                 !(cfg.chart_type === "area" && cfg.group) && (
                 <>
                   <Field
@@ -952,7 +1011,7 @@ export default function Inspector({
                   </Field>
                 </>
               )}
-              {!isFunnel && !hierarchical && !distribution && !grid && <Field label={byPeriod ? "最近几期" : splitField ? "类别上限" : "条数上限"}>
+              {!heatView && !isFunnel && !hierarchical && !distribution && !grid && <Field label={byPeriod ? "最近几期" : splitField ? "类别上限" : "条数上限"}>
                 <InputNumber
                   aria-label="图表条数上限"
                   size="small"
