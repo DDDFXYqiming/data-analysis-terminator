@@ -6,6 +6,7 @@ import { composableSets, resultSets, sourceReason, type ComposableSet, type Proj
 import type { ModuleSchema } from "../types";
 
 type Defs=Record<string,Record<string,unknown>>;
+type SavedColumn = ProjectionColumn & {source_key?:string};
 export type ProjectionBinding={source_id:string;row_set:string;key_column?:string;value_column?:string;key_name?:string;value_name?:string;
   projection_columns?:ProjectionColumn[]};
 
@@ -33,7 +34,14 @@ export function ProjectionFields({profile,local,defs,modules,ownerId,busy,saved,
   });
   const selected=sets.find(s=>s.key===rowSet);
   const typed=selected&&"columns" in selected?selected:undefined;
-  const output=typed?.columns.filter(c=>c.group||measures.includes(c.key))??[];
+  const bindingId=typeof saved.source_id==="string"?saved.source_id:"";
+  const savedCols=Array.isArray(saved.projection_columns)?saved.projection_columns as SavedColumn[]:[];
+  const sameBinding=candidate===bindingId&&rowSet===saved.row_set;
+  const readKey=(column:SavedColumn)=>column.source_key??column.key;
+  const output:SavedColumn[]=(typed?.columns.filter(c=>c.group||measures.includes(c.key))??[]).map(c=>{
+    const existing=sameBinding?savedCols.find(old=>readKey(old)===c.key):undefined;
+    return existing?.source_key?{...c,key:existing.key,source_key:c.key}:c;
+  });
   const allowedCandidate=choices.find(x=>x.value===candidate&&!x.disabled);
   const blocked=busy||loading;
   const load=async()=>{
@@ -54,9 +62,10 @@ export function ProjectionFields({profile,local,defs,modules,ownerId,busy,saved,
       setKey(typeof saved.key_column==="string"&&first.keys.includes(saved.key_column)?saved.key_column:"");
       setMeasure(typeof saved.value_column==="string"&&first.numeric.includes(saved.value_column)?saved.value_column:"");
       if(many){
-        const before=Array.isArray(saved.projection_columns)?saved.projection_columns as ProjectionColumn[]:[];
-        setMeasures(first.numeric.filter(k=>before.some(c=>c.key===k&&!c.group)));
-        if(before.some(c=>!first.keys.includes(c.key)))setNote("候选来源缺少原绑定字段；重新选择前不会改变原绑定。");
+        const current=candidate===bindingId&&first.key===saved.row_set;
+        const bound=(column:SavedColumn)=>current?readKey(column):column.key;
+        setMeasures(first.numeric.filter(k=>savedCols.some(c=>bound(c)===k&&!c.group)));
+        if(savedCols.some(c=>!first.keys.includes(bound(c))))setNote("候选来源缺少原绑定字段；重新选择前不会改变原绑定。");
         return;
       }
       const absent=[...new Set([saved.key_column,saved.value_column])].filter((s):s is string=>typeof s==="string"&&!first.keys.includes(s));
@@ -81,12 +90,11 @@ export function ProjectionFields({profile,local,defs,modules,ownerId,busy,saved,
   const problem=invalid>=0 ? (invalid ? "数值" : "标签")+"列名不能为空、保留字或包含路径符号" :
     targets[0]===targets[1] ? "数值列名与标签列名重复，请使用不同名称" : "";
   const stageKeys=key&&measure&&key!==measure?[key,measure]:[];
-  const bindingId=typeof saved.source_id==="string"?saved.source_id:"";
   return <section className="metric-param" aria-label="组合分析来源配置">
     <p className="metric-note">先看来源返回的行和数值列，再绑定。已保存的来源按指标 ID 引用。</p>
     {bindingId&&<p role="status">当前绑定：{name(bindingId)}（{bindingId}） · {String(saved.row_set)} ·
       {Array.isArray(saved.projection_columns)
-        ? (saved.projection_columns as ProjectionColumn[]).map(c=>c.key).join("、")
+        ? savedCols.map(c=>c.source_key?readKey(c)+" → "+c.key:c.key).join("、")
         : `${String(saved.key_column)} → ${String(saved.key_name || "key")}，${String(saved.value_column)} → ${String(saved.value_name || "value")}`}</p>}
     <label>投影模式
       <Select aria-label="投影模式" value={many?"declared":"legacy"} disabled={blocked}
@@ -121,7 +129,7 @@ export function ProjectionFields({profile,local,defs,modules,ownerId,busy,saved,
         {!typed.count&&<p className="metric-note">当前返回 0 行，按公开列契约配置；不添加示例。</p>}
         {output.length>0&&<div className="sequence-scroll"><table aria-label="拟投影公开行" className="sequence-table">
           <thead><tr>{output.map(c=><th key={c.key}>{c.key}</th>)}</tr></thead>
-          <tbody>{typed.rows.map((r,i)=><tr key={i}>{output.map(c=><td key={c.key}>{r[c.key]==null?"缺失":String(r[c.key])}</td>)}</tr>)}</tbody>
+          <tbody>{typed.rows.map((r,i)=><tr key={i}>{output.map(c=><td key={c.key}>{r[readKey(c)]==null?"缺失":String(r[readKey(c)])}</td>)}</tr>)}</tbody>
         </table></div>}
         <Button size="small" disabled={blocked||!candidate||!measures.length}
           onClick={()=>{onChange({source_id:candidate,row_set:rowSet,projection_columns:output,

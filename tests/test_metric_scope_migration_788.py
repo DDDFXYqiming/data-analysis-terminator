@@ -140,3 +140,75 @@ def test_preview_selection_revision_and_dataset_are_bound(tmp_path,monkeypatch):
     assert client.post(url+"/apply",json=request).status_code==200
     assert read_profile(str(target))["render"]["ledgers"]["one"]["metric"]=="formal"
     assert client.post(url+"/apply",json=request).status_code==409
+
+
+def declared_projection_fixture():
+    from terminator.analysis.metrics.result_contract import describe
+
+    old = {"id":"old","module":"aggregate","dimensions":[
+        {"key":"period","field":"month"},{"key":"area","field":"region"}],
+        "measures":[{"key":"amount","field":"old_amount","op":"sum","unit":"件"}]}
+    new = {"id":"current","module":"aggregate","dimensions":[
+        {"key":"new_period","field":"month"},{"key":"new_area","field":"region"}],
+        "measures":[{"key":"new_amount","field":"official_amount","op":"sum","unit":"件"}]}
+    fields = describe("aggregate",old)["rowSets"]["items"]
+    chosen = [{"key":key,**spec} for key,spec in fields.items()]
+    first = {"id":"one","title":"第一层投影","module":"result_projection","inputs":{"source":"old"},
+             "row_set":"items","projection_columns":chosen}
+    second = {"id":"two","title":"第二层绑定","module":"result_projection","inputs":{"source":"one"},
+              "row_set":"rows","projection_columns":deepcopy(chosen)}
+    cfg = {"metrics":{"metrics":[old,new,first,second]},"report":{"chapters":[]},
+           "render":{"ledgers":{"result":{"metric":"two","sheets":[{"sheet_name":"月报","rows":"rows",
+                     "columns":[{"key":"period","label":"月份"},{"key":"area","label":"地区"},
+                                {"key":"amount","label":"数量"}]}]}}}}
+    mapping = {f"items[].{key}":f"items[].new_{key}" for key in fields}
+    return cfg,mapping
+
+
+def test_scope_rebind_preserves_declared_output_ids_and_actual_downstream_values():
+    from terminator.analysis.metrics.standalone.result_projection import Module
+    from terminator.config.schema import MetricDefinition
+
+    cfg,mapping = declared_projection_fixture()
+    before = deepcopy(cfg)
+    raw = {"items":[{"new_period":"2026-02","new_area":"北","new_amount":0},
+                    {"new_period":"2026-02","new_area":"南","new_amount":7}],"complete":True}
+    former = {"items":[{"period":"2026-02","area":"北","amount":9}],"complete":True}
+    plan = Plan(cfg,"old","current","数量","初筛","核定",mapping,(observations(former),observations(raw)))
+    use, = [entry for entry in plan.uses if entry.area=="派生指标上游"]
+    assert use.edits and "第二层绑定" in use.detail
+    assert cfg==before
+    out = plan.apply([use.id],[])
+    assert cfg==before
+    first,second = out["metrics"]["metrics"][2:]
+    assert first["inputs"]=={"source":"current"}
+    assert [c["source_key"] for c in first["projection_columns"]]==["new_period","new_area","new_amount"]
+    assert second==before["metrics"]["metrics"][3]
+    assert out["render"]["ledgers"]==before["render"]["ledgers"]
+    def run(item,source):
+        params={key:item[key] for key in ("row_set","projection_columns")}
+        metric=MetricDefinition(item["id"],item["module"],params=params,inputs=item["inputs"])
+        return Module().normalize(metric,None,{"metric_inputs":{"source":source}})
+    result=run(second,run(first,raw))
+    assert result["rows"]==[{"period":"2026-02","area":"北","amount":0},
+                            {"period":"2026-02","area":"南","amount":7}]
+    assert result["units"]=={"amount":"件"}
+
+
+def test_scope_rebind_cannot_use_a_visible_internal_field_or_unavailable_result():
+    cfg,mapping = declared_projection_fixture()
+    former = observations({"items":[{"period":"2026-02","area":"北","amount":9}]})
+    raw = {"items":[{"new_period":"2026-02","new_area":"北","new_amount":0,"staff_code":5}]}
+
+    for fields,sample,expected in (
+        ({**mapping,"items[].amount":"items[].staff_code"},observations(raw),"未声明为可公开"),
+        (mapping,observations({**raw,"rowset_coverage":{"items":"denied"}}),"未授权"),
+    ):
+        # The existing report-wide UI may still list observed fields for its old operations;
+        # that list never grants declaration-based projection permission.
+        assert "items[].staff_code" in sample
+        p=Plan(cfg,"old","current","数量","初筛","核定",fields,(former,sample))
+        use,=[entry for entry in p.uses if entry.area=="派生指标上游"]
+        assert not use.edits and expected in use.detail
+        with pytest.raises(ValueError, match="不能自动替换"):
+            p.apply([use.id],[])
