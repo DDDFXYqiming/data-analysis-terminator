@@ -99,9 +99,11 @@ def write_csv(path, kind, *, append=False, invalid=False):
         writer.writerows(input_rows(kind,append=append,invalid=invalid))
 
 
-def seed(profile: Path, kind: str):
+def seed(profile: Path, kind: str, *, declare: bool = True):
     profile.mkdir(parents=True, exist_ok=False)
     cfg = parts(kind)
+    if not declare:
+        cfg["metrics"].pop("shared_thresholds")
     write_profile(profile, cfg)
     with TemporaryDirectory(prefix="dat-share-rule-807-") as tmp:
         path=Path(tmp)/"initial.csv"
@@ -113,6 +115,7 @@ def main():
     cli=argparse.ArgumentParser(description=__doc__)
     cli.add_argument("kind",choices=DOMAINS)
     cli.add_argument("--append-csv",type=Path)
+    cli.add_argument("--unbound", action="store_true", help="从没有预登记共享绑定的方案开始")
     opts=cli.parse_args()
     if opts.append_csv:
         write_csv(opts.append_csv,opts.kind,append=True)
@@ -120,7 +123,7 @@ def main():
     else:
         root=Path(__file__).resolve().parents[1]
         name=profile_name(opts.kind)
-        result=seed(root/"profiles"/name,opts.kind)
+        result=seed(root/"profiles"/name,opts.kind,declare=not opts.unbound)
         print(f"数据 v{result['version']}，{result['rowCount']} 行。打开 ?profile={name}。")
 
 

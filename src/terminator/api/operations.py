@@ -16,6 +16,7 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from terminator import chat_saved_layout
+from terminator.analysis.shared_thresholds import DeclaredRule
 from terminator.api.import_archive import ArchiveStore
 from terminator.api.formal_profile_changes import field_change, title_change
 from terminator.config.profile import read_profile
@@ -104,7 +105,13 @@ class EditProfileField(RequestBase):
     value: str = Field(max_length=128)
 
 
-Spec = Annotated[Generate | ImportRows | SaveBody | SaveLedgers | MoveLedgerTable | RenameProfile | EditProfileField,
+class SaveSharedBindings(RequestBase):
+    kind: Literal["shared-bindings"]
+    declaration: DeclaredRule
+    replace: bool
+
+
+Spec = Annotated[Generate | ImportRows | SaveBody | SaveLedgers | MoveLedgerTable | RenameProfile | EditProfileField | SaveSharedBindings,
                  Field(discriminator="kind")]
 adapter = TypeAdapter(Spec)
 
@@ -130,7 +137,7 @@ class Receipt(BaseModel):
     id: str
     requestId: str
     profile: str
-    kind: Literal["generate", "import", "body", "ledgers", "move-ledger-table", "rename-profile", "edit-field"]
+    kind: Literal["generate", "import", "body", "ledgers", "move-ledger-table", "rename-profile", "edit-field", "shared-bindings"]
     status: Literal["review", "running", "done", "failed", "rejected", "expired", "changed", "unknown"]
     expiresAt: float
     revision: str
@@ -189,6 +196,13 @@ def impact_of(spec: Spec, target: Path) -> list[str]:
     report = cfg.get("report") or {}
     render = cfg.get("render") or {}
     lines = [f"方案　{report.get('title') or spec.profile}（{spec.profile}）"]
+    if isinstance(spec, SaveSharedBindings):
+        from terminator.api.shared_binding_edit import review_bindings
+
+        try:
+            lines.extend(review_bindings(target, cfg, spec.declaration, spec.replace))
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise HTTPException(422, str(exc)) from exc
     if isinstance(spec, RenameProfile):
         before, title, _ = title_change(target, spec.title)
         if before == title:
@@ -395,6 +409,9 @@ class Operations:
             plan = json.loads(row["result"]).get("_mergePlan") if row["result"] else None
             result = execute(spec, file, op, expected_plan=plan) if plan is not None else execute(spec, file, op)
         except Exception as exc:
+            if isinstance(spec, SaveSharedBindings) and isinstance(exc, HTTPException) and exc.status_code == 409:
+                self.change(op, "changed", {"message": exc.detail}, "running")
+                raise
             if isinstance(spec, ImportRows) and isinstance(exc, HTTPException) and isinstance(exc.detail, dict):
                 partial = exc.detail.get("partialWrite")
                 not_written = exc.detail.get("notWritten")
@@ -417,6 +434,8 @@ class Operations:
                 raise HTTPException(400, "合并更新请提交文件核对变化")
             target = prepare(spec, None)
             impact = impact_of(spec, target)
+            if isinstance(spec, SaveSharedBindings):
+                prepare(spec, None)  # the real-data preview must still describe this revision
             if isinstance(spec, ImportRows) and spec.archiveToken:
                 try:
                     archive = self.archives.get(spec.archiveToken, spec.archive_binding)

@@ -4707,6 +4707,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/EditProfileField"
+                  },
+                  {
+                    "$ref": "#/components/schemas/SaveSharedBindings"
                   }
                 ],
                 "title": "Spec",
@@ -4719,7 +4722,8 @@
                     "ledgers": "#/components/schemas/SaveLedgers",
                     "move-ledger-table": "#/components/schemas/MoveLedgerTable",
                     "rename-profile": "#/components/schemas/RenameProfile",
-                    "edit-field": "#/components/schemas/EditProfileField"
+                    "edit-field": "#/components/schemas/EditProfileField",
+                    "shared-bindings": "#/components/schemas/SaveSharedBindings"
                   }
                 }
               }
@@ -13742,6 +13746,153 @@
         ],
         "title": "ReadingSummary"
       },
+      "Binding": {
+        "properties": {
+          "metric": {
+            "type": "string",
+            "maxLength": 96,
+            "minLength": 1,
+            "title": "Metric"
+          },
+          "measure": {
+            "type": "string",
+            "maxLength": 63,
+            "minLength": 1,
+            "title": "Measure"
+          },
+          "denominator": {
+            "type": "string",
+            "maxLength": 63,
+            "minLength": 1,
+            "title": "Denominator"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "follow",
+              "baseline",
+              "fixed"
+            ],
+            "title": "Mode",
+            "default": "follow"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "metric",
+          "measure",
+          "denominator"
+        ],
+        "title": "Binding"
+      },
+      "DeclaredRule": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_.-]{0,63}$",
+            "title": "Id"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "pattern": "^[^<>\\r\\n]+$",
+            "title": "Label"
+          },
+          "field": {
+            "type": "string",
+            "maxLength": 96,
+            "minLength": 1,
+            "title": "Field"
+          },
+          "unit": {
+            "type": "string",
+            "maxLength": 30,
+            "minLength": 1,
+            "pattern": "^[^<>\\r\\n]+$",
+            "title": "Unit"
+          },
+          "baseline": {
+            "$ref": "#/components/schemas/ThresholdCriterion"
+          },
+          "bindings": {
+            "items": {
+              "$ref": "#/components/schemas/Binding"
+            },
+            "type": "array",
+            "maxItems": 30,
+            "minItems": 1,
+            "title": "Bindings"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "field",
+          "unit",
+          "baseline",
+          "bindings"
+        ],
+        "title": "DeclaredRule"
+      },
+      "SaveSharedBindings": {
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Requestid"
+          },
+          "profile": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Profile"
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Revision"
+          },
+          "kind": {
+            "type": "string",
+            "const": "shared-bindings",
+            "title": "Kind"
+          },
+          "declaration": {
+            "$ref": "#/components/schemas/DeclaredRule"
+          },
+          "replace": {
+            "type": "boolean",
+            "title": "Replace"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "requestId",
+          "profile",
+          "revision",
+          "kind",
+          "declaration",
+          "replace"
+        ],
+        "title": "SaveSharedBindings"
+      },
       "Receipt": {
         "properties": {
           "id": {
@@ -13765,7 +13916,8 @@
               "ledgers",
               "move-ledger-table",
               "rename-profile",
-              "edit-field"
+              "edit-field",
+              "shared-bindings"
             ],
             "title": "Kind"
           },
@@ -14535,7 +14687,8 @@
               "ledgers",
               "move-ledger-table",
               "rename-profile",
-              "edit-field"
+              "edit-field",
+              "shared-bindings"
             ],
             "title": "Kind"
           },

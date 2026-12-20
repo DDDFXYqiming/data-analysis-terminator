@@ -127,8 +127,8 @@ export const ruleOriginal=(profile:string,version:number,signal:AbortSignal)=>
   call<RuleOriginal>(profile,"decisions/"+version+"/source",undefined,signal);
 
 export type ThresholdTest = {op:"gt"|"gte"|"lt"|"lte";value:number};
-type SharedSlot = {metric:string;measure:string;denominator:string;mode:"follow"|"baseline"|"fixed";version:number|null};
-type SharedDeclared = {id:string;label:string;field:string;unit:string;baseline:ThresholdTest;bindings:SharedSlot[]};
+export type SharedSlot = {metric:string;measure:string;denominator:string;mode:"follow"|"baseline"|"fixed";version:number|null};
+export type SharedDeclared = {id:string;label:string;field:string;unit:string;baseline:ThresholdTest;bindings:SharedSlot[]};
 type SharedImpact = SharedSlot & {hits:number|null;denom:number;excluded:number;text:string};
 type SharedReferences = Record<string,{kind:string;label:string}[]>;
 type SharedUnbound = {metric:string;measure:string}[];
@@ -138,7 +138,8 @@ export type SharedPreview = {token:string;dataVersion:number;before:SharedImpact
   references:SharedReferences;unbound:SharedUnbound;period:string};
 const thresholdOperators = {gt:">",gte:"≥",lt:"<",lte:"≤"};
 export const describeThreshold=(test?:ThresholdTest|null)=>test?`${thresholdOperators[test.op]} ${test.value}`:"条件不可用";
-export const sharedTargets=(profile:string,signal?:AbortSignal)=>call<{rules:SharedDeclared[];reason:string|null}>(profile,"shared/targets",undefined,signal);
+export type BindingCandidate = {metric:string;title:string;measure:string;denominator:string;owner?:string|null};
+export const sharedTargets=(profile:string,signal?:AbortSignal)=>call<{rules:SharedDeclared[];reason:string|null;candidates?:Record<string,BindingCandidate[]>}>(profile,"shared/targets",undefined,signal);
 export const sharedStatus=(profile:string,rule:string,signal?:AbortSignal)=>
   call<{active:DecisionHistory|null;history:DecisionHistory[];references:SharedReferences;unbound:SharedUnbound;dataVersion:number}>(profile,"shared/status",{rule},signal);
 export const sharedPreview=(profile:string,rule:string,mutation:SharedMutation)=>

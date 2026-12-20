@@ -3631,7 +3631,7 @@ def create_app() -> FastAPI:
 
     def prepare_action(spec: operations.Spec, file: UploadFile | None) -> Path:
         target = operations.target_for(PROFILES_DIR, spec.profile)
-        if isinstance(spec, (operations.RenameProfile, operations.EditProfileField, operations.MoveLedgerTable)):
+        if isinstance(spec, (operations.RenameProfile, operations.EditProfileField, operations.MoveLedgerTable, operations.SaveSharedBindings)):
             validate_profile_files(target)
         if _operation_version(target) != spec.revision:
             raise HTTPException(409, "方案或运行配置已变化，请重新读取后再确认")
@@ -3765,6 +3765,32 @@ def create_app() -> FastAPI:
                 raise HTTPException(500, "迁移未能保存，原配置保留，请重新核对台账") from exc
             clear_profile_caches(keep_preview_results=True)
             return {"key": change["key"], "sheet": change["sheet"], "written": written}
+        if isinstance(spec, operations.SaveSharedBindings):
+            from terminator.api.shared_binding_edit import proposed_config
+
+            target = operations.target_for(PROFILES_DIR, spec.profile)
+            try:
+                with _jobs_lock:
+                    def checked_revision():
+                        validate_profile_files(target)
+                        if _operation_version(target) != spec.revision or any(
+                            j["profile"] == spec.profile and j["status"] in ("queued", "running")
+                            for j in _jobs.values()
+                        ):
+                            raise HTTPException(409, "方案、数据或规则已变化，请重新预览绑定")
+
+                    checked_revision()
+                    proposed, _, _ = proposed_config(read_profile(str(target)), spec.declaration, spec.replace)
+                    written = profiles_io.write_shared_rule_metrics(
+                        target, proposed["metrics"], before_replace=checked_revision,
+                    )
+            except (ValueError, ProfileError) as exc:
+                raise HTTPException(422, str(exc)) from exc
+            except OSError as exc:
+                logger.warning("Shared binding write failed operation=%s: %s", op, type(exc).__name__)
+                raise HTTPException(500, "绑定未保存，请重读方案核对") from exc
+            clear_profile_caches(keep_preview_results=True)
+            return {"rule": spec.declaration.id, "written": written}
         if isinstance(spec, operations.SaveLedgers):
             report = write_ledgers(spec.profile, {"ledgers": spec.ledgers, "replace": True},
                                    revision=spec.revision, header_proofs=spec.headerReviews)

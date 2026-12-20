@@ -5674,6 +5674,51 @@ export interface components {
             archive?: components["schemas"]["ArchiveBasis"] | null;
         };
         /** Receipt */
+        Binding: {
+            /** Metric */
+            metric: string;
+            /** Measure */
+            measure: string;
+            /** Denominator */
+            denominator: string;
+            /**
+             * Mode
+             * @default follow
+             * @enum {string}
+             */
+            mode: "follow" | "baseline" | "fixed";
+            /** Version */
+            version?: number | null;
+        };
+        DeclaredRule: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Field */
+            field: string;
+            /** Unit */
+            unit: string;
+            baseline: components["schemas"]["ThresholdCriterion"];
+            /** Bindings */
+            bindings: components["schemas"]["Binding"][];
+        };
+        SaveSharedBindings: {
+            /** Requestid */
+            requestId: string;
+            /** Profile */
+            profile: string;
+            /** Revision */
+            revision: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "shared-bindings";
+            declaration: components["schemas"]["DeclaredRule"];
+            /** Replace */
+            replace: boolean;
+        };
         Receipt: {
             /** Id */
             id: string;
@@ -5685,7 +5730,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "generate" | "import" | "body" | "ledgers" | "move-ledger-table" | "rename-profile" | "edit-field";
+            kind: "generate" | "import" | "body" | "ledgers" | "move-ledger-table" | "rename-profile" | "edit-field" | "shared-bindings";
             /**
              * Status
              * @enum {string}
@@ -5929,7 +5974,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "generate" | "import" | "body" | "ledgers" | "move-ledger-table" | "rename-profile" | "edit-field";
+            kind: "generate" | "import" | "body" | "ledgers" | "move-ledger-table" | "rename-profile" | "edit-field" | "shared-bindings";
             /**
              * Status
              * @enum {string}
@@ -11173,7 +11218,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Generate"] | components["schemas"]["ImportRows"] | components["schemas"]["SaveBody"] | components["schemas"]["SaveLedgers"] | components["schemas"]["MoveLedgerTable"] | components["schemas"]["RenameProfile"] | components["schemas"]["EditProfileField"];
+                "application/json": components["schemas"]["Generate"] | components["schemas"]["ImportRows"] | components["schemas"]["SaveBody"] | components["schemas"]["SaveLedgers"] | components["schemas"]["MoveLedgerTable"] | components["schemas"]["RenameProfile"] | components["schemas"]["EditProfileField"] | components["schemas"]["SaveSharedBindings"];
             };
         };
         responses: {
