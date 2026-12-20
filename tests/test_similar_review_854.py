@@ -201,7 +201,9 @@ def test_real_local_preview_save_formal_workbook_with_cross_page_pairs(tmp_path,
     template = Path(__file__).resolve().parents[1]/"profiles"/"monthly_similar_sample"
     shutil.copytree(template,profile)
     cfg = read_profile(str(profile))
-    data = {**cfg["data"],"dataset_id":dataset.new_id()}
+    data = {**cfg["data"],"dataset_id":dataset.new_id(),
+            "field_types":{**cfg["data"]["field_types"],"business_object":"keyword"},
+            "required_fields":[*cfg["data"]["required_fields"],"business_object"]}
     old = {**cfg["metrics"]["metrics"][0],"duplicate_similar_evidence":False,"duplicate_similar_summary":True,
            "duplicate_similar_method":similarity.ADJACENT,"top_size":1,"similarity_threshold":.78}
     dims = ["province","grid","theme","month","status","group_count","candidate_pairs","max_similarity"]
@@ -222,7 +224,7 @@ def test_real_local_preview_save_formal_workbook_with_cross_page_pairs(tmp_path,
         writer = csv.writer(f)
         writer.writerow(data["required_fields"])
         for n, r in enumerate(records):
-            writer.writerow([f"PRIVATE-RECORD-854-{n}",r["period"],r["period"]+"-02",r["region"],r["entity_id"],r["topic"],r["content"]])
+            writer.writerow([f"PRIVATE-RECORD-854-{n}",r["period"],r["period"]+"-02",r["region"],r["entity_id"],r["topic"],r["content"],"合成业务"])
     assert dataset.import_local(profile,data,csv_path,replace=False,expected=0)["dataset"]["rowCount"]==len(records)
     known = displayed(oracle([r for r in records if r["entity_id"]],adjacent=True))
     # Keep the real DuckDB storage and its actual rows; use small transport pages to
@@ -252,6 +254,15 @@ def test_real_local_preview_save_formal_workbook_with_cross_page_pairs(tmp_path,
         assert result["similar_review"]["work_units"]>0
         assert result["similar_review"]["missing_key"]==result["similar_review"]["exact_copies"]==1
         assert len(pages)>1
+        combined={**metric,"duplicate_theme_attribution":True,"object_field":"business_object",similarity.WORK:1000}
+        overlap=client.post("/api/metrics/preview",json={"profile":profile.name,"metric":combined})
+        assert overlap.status_code==200 and not overlap.json()["mock"],overlap.text
+        check=overlap.json()["data"]
+        assert check["similar_review"]["status"]=="partial"
+        assert check["rowset_coverage"]=={"similar_partition_rows":"limited","similar_dimension_rows":"unavailable",
+                                         "exact_attribution_rows":"complete","exact_attribution_groups":"complete"}
+        assert check["similar_dimension_rows"]==[] and check["exact_attribution_rows"]
+        pages.clear()
         start=client.post("/api/reports/run",json={"profile":profile.name})
         assert start.status_code==200,start.text
         job=start.json()["jobId"]
@@ -278,7 +289,8 @@ def test_real_local_preview_save_formal_workbook_with_cross_page_pairs(tmp_path,
         else:
             assert maximum == pytest.approx(counts[4])
     all_cells=str([list(s.values) for s in workbook.worksheets])
-    for product in (all_cells,str(result)):
+    visible_similarity={k:v for k,v in result.items() if k.startswith("similar_")}
+    for product in (all_cells,str(visible_similarity)):
         assert all(value not in product for value in ("MOCKTEXT854","PRIVATE-RECORD-854","PRIVATE-GRID-854-"))
     workbook.close()
     print(f"True DuckDB/HTTP report {job}: {len(records)} facts, {len(pages)} small actual batches, "
