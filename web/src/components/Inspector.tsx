@@ -29,6 +29,7 @@ import { tableData } from "../tableData";
 import { fixedBarRange } from "../tableDataBars";
 import { DetailFields } from "./TableDetails";
 import { HeaderEditor } from "./TableHeaders";
+import { WordPaginationEditor } from "./WordPaginationEditor";
 import { CrossLedgerOutputEditor, TableDisplayEditor, TableOutputEditor, type TableOutputContext } from "./TableOutputEditor";
 import { TableViewEditor } from "./TableViewEditor";
 import { TableCellMarkEditor } from "./TableCellMarkEditor";
@@ -1119,6 +1120,11 @@ export default function Inspector({
             maxLength={400} value={String(cfg.note ?? "")}
             onChange={e => onUpdate({ note: e.target.value })} />
         </Field>}
+
+        {!cfg.ledger_only && ["table","chart","text","template","scope"].includes(block.type) &&
+          <Group title="Word 局部分页" collapsible defaultOpen={false} icon={<DownOutlined style={{fontSize:9}}/>}>
+            <WordPaginationEditor block={block} Field={Field} update={onUpdate}/>
+          </Group>}
 
         {isTable && !cfg.table_view?.mode && (
           <Group

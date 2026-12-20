@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from terminator.logger import get_logger
+from terminator.render.word_pagination import apply_point, short_row
 from terminator.render.blocks import (
     ALIGN_CENTER,
     ALIGN_RIGHT,
@@ -374,9 +375,11 @@ def render_blocks(doc, blocks: list[Block], cfg: DocxConfig, image_dir: Path | N
         elif isinstance(block, Heading):
             _write_heading(doc, block, cfg)
         elif isinstance(block, Paragraph):
-            _write_paragraph(doc, block, cfg)
+            paragraph = _write_paragraph(doc, block, cfg)
             if position + 1 < len(blocks) and isinstance(blocks[position + 1], Figure):
-                doc.paragraphs[-1].paragraph_format.keep_with_next = True
+                paragraph.paragraph_format.keep_with_next = True
+            if block.word_placement:
+                apply_point(paragraph, block.word_placement.point)
         elif isinstance(block, BulletList):
             for item in block.items:
                 doc.add_paragraph(_plain(item), style="List Bullet")
@@ -394,12 +397,16 @@ def render_blocks(doc, blocks: list[Block], cfg: DocxConfig, image_dir: Path | N
 
 def _write_heading(doc, block: Heading, cfg: DocxConfig) -> None:
     if hasattr(doc, "add_heading"):
-        doc.add_heading(_plain(block.text), level=max(1, min(int(block.level), 4)))
+        paragraph = doc.add_heading(_plain(block.text), level=max(1, min(int(block.level), 4)))
+        if block.word_placement:
+            apply_point(paragraph, block.word_placement.point)
         return
     paragraph = doc.add_paragraph()
     run = paragraph.add_run(_plain(block.text))
     run.font.bold = True
     _apply_run_font(run, cfg, max(12.0, 18.0 - max(1, min(int(block.level), 4))))
+    if block.word_placement:
+        apply_point(paragraph, block.word_placement.point)
 
 
 def _write_block_row(doc, block: BlockRow, cfg: DocxConfig, image_dir: Path | None = None) -> None:
@@ -496,7 +503,7 @@ def _plain(text: str) -> str:
     value = re.sub(r"</?[a-zA-Z][^>]*>", "", value)
     return value
 
-def _write_paragraph(doc, block: Paragraph, cfg: DocxConfig) -> None:
+def _write_paragraph(doc, block: Paragraph, cfg: DocxConfig):
     from docx.enum.text import WD_ALIGN_PARAGRAPH
 
     paragraph = doc.add_paragraph()
@@ -536,6 +543,7 @@ def _write_paragraph(doc, block: Paragraph, cfg: DocxConfig) -> None:
         _zero_indent(paragraph._p.get_or_add_pPr())
         for part in paragraph.runs:
             part.font.size = Pt(12)
+    return paragraph
 
 
 def _apply_run_font(run, cfg: DocxConfig, size: float | None = None) -> None:
@@ -617,16 +625,33 @@ def _write_table(doc, block: Table, cfg: DocxConfig, *, segment=None, layout=Non
                 caption = block.caption if part == 1 else f"{block.caption}（续表 {part}/{len(ranges)}）"
                 merged = tuple(tuple((i - start, n) for i, n in runs if start <= i < end)
                                for runs in block.merges)
+                policy = block.word_placement
+                if part > 1 and policy:
+                    policy = replace(policy, point=None)
                 piece = replace(block, caption=caption, rows=block.rows[start:end], merges=merged,
-                                note=block.note if end == len(rows) else "",
+                                note=block.note if end == len(rows) else "", word_placement=policy,
                                 keep_next=tuple(i - start for i in block.keep_next if start <= i < end),
                                 display_links=block.display_links[start:end],
                                 display_alerts=block.display_alerts[start:end])
                 _write_table(doc, piece, cfg, segment=(start + 1, end, len(rows)), layout=shared_layout)
             return
     repeated_context = native_context and (cfg.repeat_table_context or segment is not None)
+    local = block.word_placement
+    caption = local.point if local else None
     if block.caption and not repeated_context:
-        _table_caption(doc.add_paragraph(), block.caption, cfg, centered=block.caption_center)
+        title_paragraph = doc.add_paragraph()
+        _table_caption(title_paragraph, block.caption, cfg, centered=block.caption_center)
+        apply_point(title_paragraph, caption)
+    elif repeated_context and caption and caption.page_before:
+        # Word does not reliably honor pageBreakBefore inside a table cell.
+        # A tiny native paragraph places the entire repeated header at the start;
+        # it does not add another keep-with-next link through the header rows.
+        from docx.shared import Pt
+
+        boundary = doc.add_paragraph()
+        boundary.paragraph_format.page_break_before = True
+        boundary.paragraph_format.line_spacing = Pt(1)
+        boundary.paragraph_format.space_before = boundary.paragraph_format.space_after = Pt(0)
 
     from .blocks import header_runs
 
@@ -722,6 +747,8 @@ def _write_table(doc, block: Table, cfg: DocxConfig, *, segment=None, layout=Non
         if segment:
             label += f" · 本段第 {segment[0]} 至 {segment[1]} 行"
         _table_caption(cell.paragraphs[0], label, cfg, inside=True)
+        if caption:
+            apply_point(cell.paragraphs[0], replace(caption, page_before=None))
         _row_flag(context_row, "cantSplit", True)
         _repeat_header(context_row)
     if headers:
@@ -741,7 +768,9 @@ def _write_table(doc, block: Table, cfg: DocxConfig, *, segment=None, layout=Non
                 cell.paragraphs[0].paragraph_format.keep_with_next = True
     keep = set(block.keep_next)
     for idx, (row_obj, row) in enumerate(zip(table_rows, rows)):
-        if repeated_context:
+        if local and local.data_rows:
+            _row_flag(row_obj, "cantSplit", local.data_rows == "keep_short" and short_row(row, widths, size))
+        elif repeated_context:
             # Let Word wrap and split very long Chinese cell text. Do not
             # force a calculated row height, or keep an entire page-tall row.
             _row_flag(row_obj, "cantSplit", False)
@@ -771,6 +800,7 @@ def _write_table(doc, block: Table, cfg: DocxConfig, *, segment=None, layout=Non
         _zero_indent(note_para._p.get_or_add_pPr())
         note_run = note_para.add_run(_plain(block.note))
         _apply_run_font(note_run, cfg, max(cfg.table_font_size - 0.5, 7.5))
+        apply_point(note_para, block.word_note)
     if groups:
         for i, end, title in header_runs(groups):
             if not title:
@@ -779,6 +809,11 @@ def _write_table(doc, block: Table, cfg: DocxConfig, *, segment=None, layout=Non
                 table.cell(first_header, i).merge(table.cell(first_header, end - 1))
     if block.merges:
         _apply_vmerge(table, block.merges, offset)
+    if block.note and block.word_note and block.word_note.keep_next is True:
+        from docx.shared import Pt
+
+        note_para.paragraph_format.space_after = Pt(6)
+        return
     gap = doc.add_paragraph()
     if cfg.formal:
         from docx.shared import Pt
@@ -1009,6 +1044,10 @@ def _write_figure(doc, block: Figure, cfg: DocxConfig) -> None:
         paragraph.paragraph_format.line_spacing = 1.0
     if block.caption:
         paragraph.paragraph_format.keep_with_next = True
+    lower_caption = block.word_placement.point if block.word_placement and block.caption else None
+    if lower_caption and lower_caption.page_before is not None:
+        # Move the image and its lower title together rather than breaking them apart.
+        paragraph.paragraph_format.page_break_before = lower_caption.page_before
     picture = run.add_picture(BytesIO(block.image_bytes) if block.image_bytes is not None else source, width=Cm(width))
     if block.description:
         picture._inline.docPr.set("descr", block.description)
@@ -1019,6 +1058,8 @@ def _write_figure(doc, block: Figure, cfg: DocxConfig) -> None:
         _zero_indent(caption._p.get_or_add_pPr())
         run = caption.add_run(block.caption)
         _apply_run_font(run, cfg, max(cfg.table_font_size - 0.5, 8.0))
+        if lower_caption:
+            apply_point(caption, replace(lower_caption, page_before=None))
 
 def _write_callout(doc, block: Callout, cfg: DocxConfig) -> None:
     from docx.oxml import OxmlElement

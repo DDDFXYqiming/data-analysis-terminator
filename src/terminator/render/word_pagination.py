@@ -1,0 +1,119 @@
+"""Bound local Word layout to real render objects, never to authored marker text."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import math
+import re
+import secrets
+import unicodedata
+
+_MARK = re.compile(r"\ue070DATW_[0-9a-f]{24}_[0-9]+\ue071")
+_FLAGS = ("page_before", "keep_next", "keep_lines")
+_SLOTS = {
+    "text": {"body"}, "template": {"body"}, "scope": {"body"},
+    "table": {"caption", "note", "data_rows"}, "chart": {"caption", "note"},
+}
+
+
+@dataclass(frozen=True)
+class Point:
+    page_before: bool | None = None
+    keep_next: bool | None = None
+    keep_lines: bool | None = None
+
+
+@dataclass(frozen=True)
+class Placement:
+    target: str
+    point: Point | None = None
+    data_rows: str | None = None
+    caption_above: bool = False
+    table_owner: object | None = None
+
+
+def policies(block: dict) -> dict:
+    raw = block.get("word_pagination")
+    if raw is None:
+        return {}
+    allowed = _SLOTS.get(block.get("type", "table"), set())
+    if not isinstance(raw, dict) or set(raw) - allowed:
+        raise ValueError("该内容块不支持所选的 Word 局部分页位置")
+    selected = {}
+    for slot, option in raw.items():
+        if slot == "data_rows":
+            if option not in ("allow", "keep_short"):
+                raise ValueError("Word 数据行请选择允许跨页或仅短行尽量不拆")
+            selected[slot] = option
+            continue
+        if (not isinstance(option, dict) or set(option) - set(_FLAGS)
+                or any(type(value) is not bool for value in option.values())):
+            raise ValueError("Word 局部分页开关必须是明确的开或关")
+        if option:
+            selected[slot] = Point(**option)
+    return selected
+
+
+def validate_pagination(render: dict) -> None:
+    root = render.get("content_templates")
+    sections = root.get("sections") if isinstance(root, dict) else None
+    if not isinstance(sections, dict):
+        return
+    for section in sections.values():
+        if not isinstance(section, dict):
+            continue
+        for block in section.get("blocks") or ():
+            if not isinstance(block, dict):
+                continue
+            policies(block)
+            if block.get("type") == "row":
+                for child in block.get("blocks") or ():
+                    if isinstance(child, dict):
+                        if policies(child):
+                            raise ValueError("并排组不支持 Word 局部分页；可先拆成独立内容块")
+
+
+class Controls:
+    def __init__(self):
+        self.prefix = secrets.token_hex(12)
+        self.registered = {}
+
+    def add(self, lines, target, point=None, *, data_rows=None, caption_above=False, table_owner=None):
+        if point is not None or data_rows is not None or table_owner is not None:
+            key = f"\ue070DATW_{self.prefix}_{len(self.registered)}\ue071"
+            self.registered[key] = Placement(target, point, data_rows, caption_above, table_owner)
+            lines.append(key)
+
+    def read(self, marker):
+        return self.registered.pop(marker, None)
+
+
+def is_marker(line: str) -> bool:
+    return _MARK.fullmatch(line) is not None
+
+
+def strip_markers(line: str) -> str:
+    return _MARK.sub("", line)
+
+
+def apply_point(paragraph, point: Point | None):
+    if point is None:
+        return
+    pf = paragraph.paragraph_format
+    for key, value in (("page_break_before", point.page_before), ("keep_with_next", point.keep_next),
+                       ("keep_together", point.keep_lines)):
+        if value is not None:
+            setattr(pf, key, value)
+
+
+def short_row(cells, widths, font_size):
+    """Conservative estimate: only comfortably short values can opt out of splitting."""
+    for text, width in zip(cells, widths):
+        # Treat a wide glyph as a full em, Latin as 0.7em, and reserve cell padding.
+        capacity = max(1.0, (28.35 * width - 12) / max(font_size, 1))
+        wraps = 0
+        for part in str(text).split("\n"):
+            units = sum(1.1 if unicodedata.east_asian_width(char) in "FWA" else .72 for char in part)
+            wraps += max(1, math.ceil(units / capacity))
+            if wraps > 3:
+                return False
+    return True

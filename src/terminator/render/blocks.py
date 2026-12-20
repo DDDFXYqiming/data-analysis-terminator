@@ -6,15 +6,16 @@ from typing import Any, Union
 
 from terminator.render.table_merge import parse_merges
 from terminator.render.table_rows import split_table_row
+from terminator.render.word_pagination import Controls, Placement, Point, is_marker, strip_markers
 
 ALIGN_LEFT = "l"
 ALIGN_CENTER = "c"
 ALIGN_RIGHT = "r"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class Block:
-    pass
+    word_placement: Placement | None = None
 
 
 @dataclass(frozen=True)
@@ -53,6 +54,7 @@ class Table(Block):
     keep_next: tuple[int, ...] = ()
     display_links: tuple[tuple[Any, ...], ...] = ()
     display_alerts: tuple[tuple[Any, ...], ...] = ()
+    word_note: Point | None = None
 
 
 @dataclass(frozen=True)
@@ -222,10 +224,13 @@ def table_styles(styles: dict, field: str, rows: int, columns: int) -> tuple[tup
     return tuple(tuple(x[:columns]) if isinstance(x, list) else () for x in items[:rows])
 
 
-def markdown_to_blocks(text: str) -> list[Block]:
+def markdown_to_blocks(text: str, *, word_controls: Controls | None = None) -> list[Block]:
     blocks: list[Block] = []
     pending_styles: dict[str, Any] = {}
+    placement = None
     lines = (text or "").splitlines()
+    if word_controls is not None:
+        lines = [line if is_marker(line.strip()) else strip_markers(line) for line in lines]
     i = 0
     while i < len(lines):
         line = lines[i].rstrip()
@@ -234,9 +239,24 @@ def markdown_to_blocks(text: str) -> list[Block]:
             i += 1
             continue
 
+        if word_controls is not None and is_marker(stripped):
+            if (registered := word_controls.read(stripped)) is not None:
+                placement = registered
+            i += 1
+            continue
+        # An override is for the next matching real object only. Nonmatching
+        # text never carries it forward into another object or section.
+        incoming = None
+        table_metadata = stripped.startswith("[表格展示] ") and i + 2 < len(lines) and (
+            lines[i + 1].strip().startswith("|") and _is_sep_row(lines[i + 2])
+        )
+        if not table_metadata:
+            incoming, placement = placement, None
+
         if stripped.startswith("#"):
             level = len(stripped) - len(stripped.lstrip("#"))
-            blocks.append(Heading(text=stripped[level:].strip(), level=level))
+            blocks.append(Heading(text=stripped[level:].strip(), level=level,
+                                  word_placement=incoming if incoming and incoming.target == "paragraph" else None))
             i += 1
             continue
 
@@ -251,7 +271,8 @@ def markdown_to_blocks(text: str) -> list[Block]:
                 continue
 
         if stripped.startswith("[图表]") or stripped.startswith("[卡片]"):
-            blocks.append(ChartPlaceholder(text=stripped))
+            blocks.append(ChartPlaceholder(text=stripped,
+                                           word_placement=incoming if incoming and incoming.target == "figure" else None))
             i += 1
             continue
 
@@ -268,16 +289,23 @@ def markdown_to_blocks(text: str) -> list[Block]:
                     notes.append(note_text)
                 i += 1
             notes_text = "\n".join(notes)
-            if blocks and isinstance(blocks[-1], Table) and notes_text:
-                last = blocks[-1]
-                blocks[-1] = replace(last, note="\n".join(filter(None, (last.note, notes_text))))
+            note = incoming if incoming and incoming.target == "note" else None
+            last = blocks[-1] if blocks and isinstance(blocks[-1], Table) else None
+            if last is not None and notes_text:
+                same_table = (not note or note.table_owner is None or
+                              (last.word_placement and last.word_placement.table_owner is note.table_owner))
+                # Keep the legacy note attachment, but never transfer an opted-in
+                # note's controls to an unrelated preceding table.
+                if not same_table:
+                    blocks.append(Paragraph(text=notes_text, size=8.5, word_placement=note))
+                    continue
+                blocks[-1] = replace(last, note="\n".join(filter(None, (last.note, notes_text))),
+                                     word_note=note.point if note else last.word_note)
             elif notes_text:
-                blocks.append(Paragraph(text=notes_text, size=8.5))
+                blocks.append(Paragraph(text=notes_text, size=8.5, word_placement=note))
             continue
 
-        if stripped.startswith("[表格展示] ") and i + 2 < len(lines) and (
-            lines[i + 1].strip().startswith("|") and _is_sep_row(lines[i + 2])
-        ):
+        if table_metadata:
             # #324/#329：合并区段与列宽锁定的样式指令；Word 侧消费后附到下一张表。
             try:
                 raw = json.loads(stripped[len("[表格展示] "):])
@@ -310,6 +338,8 @@ def markdown_to_blocks(text: str) -> list[Block]:
                         ),
                     )
                     pending_styles = {}
+                if incoming and incoming.target == "table":
+                    table = replace(table, word_placement=incoming)
                 blocks.append(table)
             continue
 
@@ -333,7 +363,8 @@ def markdown_to_blocks(text: str) -> list[Block]:
 
         emphasis = stripped.endswith(INLINE_MARKER)
         lead, body = _split_lead(stripped.removesuffix(INLINE_MARKER))
-        blocks.append(Paragraph(text=_strip_tags(_unitalic(body)), lead=_strip_tags(lead), inline_emphasis=emphasis))
+        blocks.append(Paragraph(text=_strip_tags(_unitalic(body)), lead=_strip_tags(lead), inline_emphasis=emphasis,
+                                word_placement=incoming if incoming and incoming.target == "paragraph" else None))
         i += 1
     return _group_row_markers(blocks)
 

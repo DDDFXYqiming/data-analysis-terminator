@@ -1109,6 +1109,7 @@ def _render_block_lines(
     lines: list[str],
     section: Any = None,
     position: str = "",
+    *, local_word: bool = True,
 ) -> None:
     block = {"count_label": (profile_config or {}).get("count_label", "数量"), **block}
     kind = str(block.get("type", "table"))
@@ -1122,9 +1123,18 @@ def _render_block_lines(
     metric = str(block.get("metric") or "")
     data = _find_metric_result(report_data, metric)
     config = profile_config or {}
+    from terminator.render.word_pagination import policies, strip_markers
+
+    word = config.get("_word_local_controls") if local_word and not getattr(numbering, "collect_only", False) else None
+    local = policies(block) if word is not None else {}
+    table_owner = object() if kind == "table" and local.get("note") else None
+
+    def placement(kind, slot, **kwargs):
+        if word is not None:
+            word.add(lines, kind, local.get(slot), **kwargs)
 
     def prose(source: str, slot: str) -> str:
-        return report_prose(source, block=block, section=section, position=position, slot=slot,
+        return report_prose(strip_markers(source), block=block, section=section, position=position, slot=slot,
                             lookup=lambda mid: _find_metric_result(report_data, mid),
                             render_legacy=_prose_legacy(block, report_data, data, config),
                             display=config.get("_number_display"), numbering=numbering,
@@ -1142,6 +1152,8 @@ def _render_block_lines(
             from .raster_evidence import INLINE_MARKER
 
             body = "\n".join(line + INLINE_MARKER if "**" in line else line for line in body.split("\n"))
+        if body.strip():
+            placement("paragraph", "body")
         lines.extend([body, ""])
         if kind == "text" and block.get("history_raster"):
             from .raster_evidence import image_markdown
@@ -1171,7 +1183,10 @@ def _render_block_lines(
             lines.extend([_scope_text(str(block["tail"]), report_data, data, profile_config), ""])
         return
     if kind == "template":
-        lines.extend([prose(str(block.get("text", "")), "text").strip(), ""])
+        body = prose(str(block.get("text", "")), "text").strip()
+        if body:
+            placement("paragraph", "body")
+        lines.extend([body, ""])
         return
     if kind == "table":
         if block.get("province_column"):
@@ -1186,6 +1201,7 @@ def _render_block_lines(
             coverage = aggregate_coverage(data)
             if coverage:
                 lines.extend([coverage, ""])
+        placement("table", "caption", data_rows=local.get("data_rows"), table_owner=table_owner)
         lines.extend(_table(data, block, target=(profile_config or {}).get("_output_target", "markdown"),
                             display=(profile_config or {}).get("_number_display")))
     elif kind == "fields":
@@ -1336,6 +1352,7 @@ def _render_block_lines(
             cfg = {k: block[k] for k in ("chart_type", "title", "rows", "label", "value", "group", "limit", "chart_options", "unit", "color") if k in block}
             encoded = quote(json.dumps(cfg, ensure_ascii=False), safe="")
             title = "环形图" if block["chart_type"] == "donut" else "百分比堆叠"
+            placement("figure", "caption", caption_above=bool(numbered))
             lines.extend([f"[图表] {block.get('metric', '')}|items|key|count|share_chart|{title}||share_chart={encoded}", ""])
     elif kind == "chart":
         chart_type = block.get("chart_type", "bar")
@@ -1387,16 +1404,18 @@ def _render_block_lines(
                                   int(parts[6]) if parts[6].isdigit() else 0)
         if decor:
             options["point_decoration"] = encode(decor)
-        if isinstance(numbering, TableNumbering) and numbering.enabled and block.get("title"):
+        numbered_title = bool(isinstance(numbering, TableNumbering) and numbering.enabled and block.get("title"))
+        if numbered_title:
             options["captioned"] = 1
         for key, value in options.items():
             parts.append("%s=%s" % (key, value))
-        if isinstance(numbering, TableNumbering) and numbering.enabled and block.get("title"):
+        if numbered_title:
             lines.extend(render_block_title({**block, "kind": "figure"}, data))
         elif block.get("verify_chart_data") is True and config.get("_output_target", "markdown") == "markdown":
             # A named, visible caption anchors the published series when numbering is off.
             lines.extend(render_block_title(block, data, numbered=False))
         if not split or (not problem and (profile_config or {}).get("_output_target", "markdown") != "markdown"):
+            placement("figure", "caption", caption_above=numbered_title)
             lines.extend(["[图表] %s" % "|".join(parts), ""])
             if split and any(None in values for values in series.values()):
                 lines.extend(["缺失留空，不计为零；同一类别、同一系列的重复值相加。", ""])
@@ -1423,6 +1442,8 @@ def _render_block_lines(
         )
         if note_line:
             notes.append(f"口径：{note_line}")
+    if notes:
+        placement("note", "note", table_owner=table_owner)
     for note_text in notes:
         lines.extend(['<small style="color:#888;font-size:0.85em;">%s</small>' % note_text, ""])
     if block.get("tail") and kind != "enum":
@@ -1463,7 +1484,7 @@ def render_table_section(report_data: dict, narratives: dict, section: Any, prof
                 for column, child in enumerate(children, 1):
                     lines.append("[并排列]")
                     _render_block_lines(child, report_data, narratives, profile_config, numbering, lines, section,
-                                        f"{position}第 {column} 列")
+                                        f"{position}第 {column} 列", local_word=False)
                 lines.extend(["[并排结束]", ""])
             else:
                 for column, child in enumerate(children, 1):

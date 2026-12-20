@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from pathlib import Path
 
 from terminator.config.profile import load_profile, load_report_spec
@@ -31,6 +32,8 @@ from terminator.render.sanitize import (
     collect_label_texts,
     sanitize_output_protecting_labels,
 )
+
+from terminator.render.word_pagination import Controls
 
 logger = get_logger()
 
@@ -81,12 +84,14 @@ def render_all_docx(
         header_text = str(cfg.header_text or "").replace("{report_title}", content_templates["report_title"])
         doc = build_document(cfg, profile_dir=Path(profile_dir) if profile_dir else None, header_text=header_text)
 
+        controls = Controls()
+        content_templates["_word_local_controls"] = controls
         markdown = build_markdown_content(
             spec, output_spec, data_dict, narratives, content_templates, numbered_chapter_headings=True,
         )
         markdown = sanitize_output_protecting_labels(markdown, banned_words, protected_labels)
         blocks = _blocks_with_charts(
-            markdown_to_blocks(markdown),
+            markdown_to_blocks(markdown, word_controls=controls),
             data_dict,
             chart_dir,
             cfg.charts,
@@ -178,7 +183,13 @@ def _blocks_with_charts(
                     if period and period not in caption:
                         caption = "%s（%s）" % (caption, period)
                 detail = chr(10).join(chart_details(block.text, raw))
-                out.append(Figure(image_path=path, width_cm=15.5, caption=caption, description=detail))
+                layout = block.word_placement
+                if layout and layout.caption_above:
+                    if out and isinstance(out[-1], Paragraph):
+                        out[-1] = replace(out[-1], word_placement=layout)
+                    layout = None
+                out.append(Figure(image_path=path, width_cm=15.5, caption=caption, description=detail,
+                                  word_placement=layout))
                 continue
             logger.warning("图表未能生成，已在文档中标注: %s", label)
             out.append(Callout(text=f"{label}：图表生成失败，数据可能缺失。", kind="warning"))
@@ -212,7 +223,8 @@ def _align_captions(blocks: list, numbering) -> list:
         if isinstance(block, Paragraph):
             text = str(block.lead or block.text or "").strip()
             if text and len(text) <= 24 and pattern.match(text):
-                out.append(Paragraph(text=block.text, lead=block.lead, align=ALIGN_CENTER))
+                out.append(Paragraph(text=block.text, lead=block.lead, align=ALIGN_CENTER,
+                                     word_placement=block.word_placement))
                 continue
         out.append(block)
     return out
