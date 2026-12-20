@@ -87,9 +87,15 @@ def select_ledger_rows(data: dict[str, Any], block: dict[str, Any]) -> LedgerRow
     fallback = found and bool(raw_source and raw_source.strip() != key)
     coverage = data.get("rowset_coverage")
     coverage = coverage.get(key) if isinstance(coverage, dict) else None
-    limited_source = coverage == "limited"
+    raw_detail = key == "detail_rows" and isinstance(data.get("detail_scope_rows"), list)
+    limited_source = coverage == "limited" or raw_detail and coverage in ("denied", "unavailable")
+    if raw_detail and data["detail_scope_rows"]:
+        detail_note = data["detail_scope_rows"][0].get("reason")
+        if detail_note:
+            notes += (detail_note,)
     upstream = ("limited" if incomplete or limited_source else
-                "declared" if data.get("complete") is True and data.get("approximate") is False else "unknown")
+                "declared" if (raw_detail and coverage == "complete"
+                               or data.get("complete") is True and data.get("approximate") is False) else "unknown")
     if block.get("nested") and show_all:
         raise ValueError("嵌套工作表请保留原外层范围，不支持导出该结果集的所有返回行")
     if not found:

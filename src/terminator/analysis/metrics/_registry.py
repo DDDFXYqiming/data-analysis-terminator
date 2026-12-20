@@ -60,7 +60,7 @@ def _discover_modules() -> dict[str, Any]:
     from terminator.analysis.metrics.standalone import region_catalog
     from terminator.analysis.metrics.standalone import classification_matrix
     from terminator.analysis.metrics.standalone import multi_level_anomaly
-    from terminator.analysis.metrics.standalone import sample_records
+    from terminator.analysis.metrics.standalone import sample_records, source_detail
     from terminator.analysis.metrics.standalone import period_quality
     from terminator.analysis.metrics.standalone import group_quality
     from terminator.analysis.metrics.standalone import history_compare
@@ -115,7 +115,7 @@ def _discover_modules() -> dict[str, Any]:
         region_catalog,
         classification_matrix,
         multi_level_anomaly,
-        sample_records,
+        sample_records, source_detail,
         period_quality,
         group_quality,
         history_compare,
