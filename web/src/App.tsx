@@ -109,6 +109,7 @@ import ProfileSourceInfo, { fetchedAtLabel } from "./components/ProfileSourceInf
 import { LinkedSourcesModal } from "./components/LinkedSourcesModal";
 import BlockPicker from "./components/BlockPicker";
 import MetricCreator from "./components/MetricCreator";
+import MetricScopeMigration from "./components/MetricScopeMigration";
 import Outline from "./components/Outline";
 import ChapterOverview, { ChapterOverviewHeading } from "./components/ChapterOverview";
 import { contentNeedsReview } from "./reportReview";
@@ -315,6 +316,7 @@ function App() {
 
   // 只在台账或报告对话首次需要时挂载，之后保留草稿和 revision；换方案时重置。
   const [epoch, resetPages] = useState(0);
+  const [metricScopeProfile, openMetricScopes] = useState("");
   const [seed, setSeed] = useState<Changes>({});
   const [useSaved, setUseSaved] = useState(false);
   useEffect(() => { if (!confirmOpen) setUseSaved(false); }, [confirmOpen]);
@@ -1602,6 +1604,9 @@ function App() {
           { type: "divider" },
           { key: "business-rules", label: "业务规则", icon: <SettingOutlined />,
             disabled: !profile || loading || editingBusy || lockedDraft, onClick: () => {setRuleSeed(undefined);setRuleProfile(profile);} },
+          { key: "metric-scope", label: "核对和切换统计口径", icon: <SettingOutlined />,
+            disabled: !profile || loading || ledgerMoveBlocked,
+            onClick: () => openMetricScopes(profile) },
           { key: "latest", label: "查看上次成品", icon: <EyeOutlined />,
             disabled: loading || !profile, onClick: () => showArtifact(null) },
           { key: "history", label: "历史报告（查找以前的文件）", icon: <HistoryOutlined />,
@@ -2407,6 +2412,15 @@ function App() {
           }}
           onClose={() => {setMetricModule(null);setEditingMetric(null)}} onCreated={refreshCreatedMetric} />
       ))}
+      {metricScopeProfile === profile && !!profile && <MetricScopeMigration profile={profile}
+        blocked={ledgerMoveBlocked} close={() => openMetricScopes("")} onSaved={async target => {
+          if (source.currentProfile.current !== target) return;
+          invalidateRealPreview();
+          source.retryContext();
+          await source.refreshSavedStructure();
+          await recovery.refreshBase();
+          resetPages(n => n + 1);
+        }} />}
       {profileImportOpen && <ProfileImportModal onClose={() => setProfileImportOpen(false)}
         onSaved={source.retryList}
         onOpen={name => { setProfileImportOpen(false); changeProfile(name); }} />}

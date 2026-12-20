@@ -1228,6 +1228,13 @@ def create_app() -> FastAPI:
     from terminator.api.profile_migration import profile_migration_router
 
     app.include_router(profile_migration_router(PROFILES_DIR, _operation_version))
+    from terminator.api.metric_scope_routes import metric_scope_router
+
+    def scope_write_ready(name: str) -> bool:
+        with _jobs_lock:
+            return not any(job["profile"] == name and job["status"] in ("queued", "running") for job in _jobs.values())
+
+    app.include_router(metric_scope_router(PROFILES_DIR, _operation_version, scope_write_ready))
     from terminator.api.profile_import import profile_import_router
 
     app.include_router(profile_import_router(PROFILES_DIR))

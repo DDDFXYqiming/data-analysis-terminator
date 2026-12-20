@@ -6,6 +6,143 @@
     "version": "1.6.239"
   },
   "paths": {
+      "/api/profiles/{name}/metric-scopes": {
+        "get": {
+          "summary": "Catalog",
+          "operationId": "catalog_api_profiles__name__metric_scopes_get",
+          "parameters": [
+            {
+              "name": "name",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string",
+                "title": "Name"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Successful Response",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ScopeCatalog"
+                  }
+                }
+              }
+            },
+            "422": {
+              "description": "Validation Error",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/api/profiles/{name}/metric-scopes/preview": {
+        "post": {
+          "summary": "Preview",
+          "operationId": "preview_api_profiles__name__metric_scopes_preview_post",
+          "parameters": [
+            {
+              "name": "name",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string",
+                "title": "Name"
+              }
+            }
+          ],
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScopePreviewRequest"
+                }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "description": "Successful Response",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ScopePreviewResult"
+                  }
+                }
+              }
+            },
+            "422": {
+              "description": "Validation Error",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/api/profiles/{name}/metric-scopes/apply": {
+        "post": {
+          "summary": "Apply",
+          "operationId": "apply_api_profiles__name__metric_scopes_apply_post",
+          "parameters": [
+            {
+              "name": "name",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string",
+                "title": "Name"
+              }
+            }
+          ],
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScopeApplyRequest"
+                }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "description": "Successful Response",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ScopeApplied"
+                  }
+                }
+              }
+            },
+            "422": {
+              "description": "Validation Error",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
     "/api/batch-reports/{name}": {
       "get": {
         "summary": "Get Options",
@@ -7831,6 +7968,351 @@
   },
   "components": {
     "schemas": {
+        "FieldMapping": {
+          "properties": {
+            "old": {
+              "type": "string",
+              "maxLength": 160,
+              "minLength": 1,
+              "title": "Old"
+            },
+            "new": {
+              "type": "string",
+              "maxLength": 160,
+              "minLength": 1,
+              "title": "New"
+            }
+          },
+          "type": "object",
+          "required": [
+            "old",
+            "new"
+          ],
+          "title": "FieldMapping"
+        },
+        "MetricScopeOption": {
+          "properties": {
+            "id": {
+              "type": "string",
+              "title": "Id"
+            },
+            "label": {
+              "type": "string",
+              "title": "Label"
+            }
+          },
+          "type": "object",
+          "required": [
+            "id",
+            "label"
+          ],
+          "title": "MetricScopeOption"
+        },
+        "ScopeRegistration": {
+          "properties": {
+            "name": {
+              "type": "string",
+              "title": "Name"
+            },
+            "old": {
+              "type": "string",
+              "title": "Old"
+            },
+            "official": {
+              "type": "string",
+              "title": "Official"
+            },
+            "oldBasis": {
+              "type": "string",
+              "title": "Oldbasis"
+            },
+            "officialBasis": {
+              "type": "string",
+              "title": "Officialbasis"
+            },
+            "fields": {
+              "items": {
+                "$ref": "#/components/schemas/FieldMapping"
+              },
+              "type": "array",
+              "title": "Fields"
+            }
+          },
+          "type": "object",
+          "required": [
+            "name",
+            "old",
+            "official",
+            "oldBasis",
+            "officialBasis",
+            "fields"
+          ],
+          "title": "ScopeRegistration"
+        },
+        "ScopeCatalog": {
+          "properties": {
+            "revision": {
+              "type": "string",
+              "title": "Revision"
+            },
+            "metrics": {
+              "items": {
+                "$ref": "#/components/schemas/MetricScopeOption"
+              },
+              "type": "array",
+              "title": "Metrics"
+            },
+            "registrations": {
+              "items": {
+                "$ref": "#/components/schemas/ScopeRegistration"
+              },
+              "type": "array",
+              "title": "Registrations"
+            }
+          },
+          "type": "object",
+          "required": [
+            "revision",
+            "metrics",
+            "registrations"
+          ],
+          "title": "ScopeCatalog"
+        },
+        "ScopeObservedField": {
+          "properties": {
+            "type": {
+              "type": "string",
+              "title": "Type"
+            },
+            "number": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Number"
+            }
+          },
+          "type": "object",
+          "required": [
+            "type",
+            "number"
+          ],
+          "title": "ScopeObservedField"
+        },
+        "ScopeUse": {
+          "properties": {
+            "id": {
+              "type": "string",
+              "title": "Id"
+            },
+            "area": {
+              "type": "string",
+              "title": "Area"
+            },
+            "label": {
+              "type": "string",
+              "title": "Label"
+            },
+            "detail": {
+              "type": "string",
+              "title": "Detail"
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "ready",
+                "manual",
+                "comparison"
+              ],
+              "title": "State"
+            },
+            "mayCompare": {
+              "type": "boolean",
+              "title": "Maycompare"
+            }
+          },
+          "type": "object",
+          "required": [
+            "id",
+            "area",
+            "label",
+            "detail",
+            "state",
+            "mayCompare"
+          ],
+          "title": "ScopeUse"
+        },
+        "ScopePreviewResult": {
+          "properties": {
+            "preview": {
+              "type": "string",
+              "title": "Preview"
+            },
+            "proof": {
+              "type": "string",
+              "title": "Proof"
+            },
+            "oldFields": {
+              "additionalProperties": {
+                "$ref": "#/components/schemas/ScopeObservedField"
+              },
+              "type": "object",
+              "title": "Oldfields"
+            },
+            "officialFields": {
+              "additionalProperties": {
+                "$ref": "#/components/schemas/ScopeObservedField"
+              },
+              "type": "object",
+              "title": "Officialfields"
+            },
+            "uses": {
+              "items": {
+                "$ref": "#/components/schemas/ScopeUse"
+              },
+              "type": "array",
+              "title": "Uses"
+            }
+          },
+          "type": "object",
+          "required": [
+            "preview",
+            "proof",
+            "oldFields",
+            "officialFields",
+            "uses"
+          ],
+          "title": "ScopePreviewResult"
+        },
+        "ScopeApplied": {
+          "properties": {
+            "revision": {
+              "type": "string",
+              "title": "Revision"
+            },
+            "switched": {
+              "type": "integer",
+              "title": "Switched"
+            },
+            "kept": {
+              "type": "integer",
+              "title": "Kept"
+            }
+          },
+          "type": "object",
+          "required": [
+            "revision",
+            "switched",
+            "kept"
+          ],
+          "title": "ScopeApplied"
+        },
+        "ScopeApplyRequest": {
+          "properties": {
+            "revision": {
+              "type": "string",
+              "title": "Revision"
+            },
+            "preview": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{24,64}$",
+              "title": "Preview"
+            },
+            "switch": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array",
+              "maxItems": 800,
+              "title": "Switch"
+            },
+            "keep": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array",
+              "maxItems": 800,
+              "title": "Keep"
+            }
+          },
+          "type": "object",
+          "required": [
+            "revision",
+            "preview"
+          ],
+          "title": "ScopeApplyRequest"
+        },
+        "ScopePreviewRequest": {
+          "properties": {
+            "revision": {
+              "type": "string",
+              "title": "Revision"
+            },
+            "old": {
+              "type": "string",
+              "title": "Old"
+            },
+            "official": {
+              "type": "string",
+              "title": "Official"
+            },
+            "concept": {
+              "type": "string",
+              "maxLength": 100,
+              "minLength": 1,
+              "title": "Concept"
+            },
+            "oldBasis": {
+              "type": "string",
+              "maxLength": 500,
+              "minLength": 1,
+              "title": "Oldbasis"
+            },
+            "officialBasis": {
+              "type": "string",
+              "maxLength": 500,
+              "minLength": 1,
+              "title": "Officialbasis"
+            },
+            "proof": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_-]{24,64}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Proof"
+            },
+            "fields": {
+              "items": {
+                "$ref": "#/components/schemas/FieldMapping"
+              },
+              "type": "array",
+              "maxItems": 100,
+              "title": "Fields"
+            }
+          },
+          "type": "object",
+          "required": [
+            "revision",
+            "old",
+            "official",
+            "concept",
+            "oldBasis",
+            "officialBasis"
+          ],
+          "title": "ScopePreviewRequest"
+        },
       "AdviceEdit": {
         "properties": {
           "action": {
