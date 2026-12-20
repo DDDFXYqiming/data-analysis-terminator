@@ -80,7 +80,7 @@ class ResultStore:
         self.settings = settings
         self.required = required
 
-    def key(self, *, snapshot=None, aux_snapshot=None, pinned=False, rule_stamp=None):
+    def key(self, *, snapshot=None, aux_snapshot=None, pinned=False, rule_stamp=None, evidence_pins=None):
         try:
             version = revision(self.target, self.data, self.settings)
             if not version:
@@ -124,6 +124,17 @@ class ResultStore:
             ]
             if fixed_versions:
                 inputs.append({"fixedAuxiliaryVersions": fixed_aux})
+            from terminator.data import auxiliary_evidence
+
+            evidence = auxiliary_evidence.freeze(
+                self.target, self.data, (item for item in items if item.get("id") in definitions),
+                origin=None if local(self.data) else auxiliary_evidence.connection_stamp(self.settings))
+            if evidence:
+                expected_evidence = {ref: (evidence_pins or {}).get(ref) for ref in evidence}
+                if evidence_pins is not None and auxiliary_evidence.stamp(evidence) != auxiliary_evidence.stamp(expected_evidence):
+                    return None
+                inputs.append({"auxiliaryEvidence": auxiliary_evidence.stamp(evidence)})
+
             if rules and local(self.data):
                 from terminator.business_rule_subtable import registered_blocks
 

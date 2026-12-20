@@ -31,6 +31,7 @@ class TerminatorAgent:
         self.snapshot = None
         self.aux_snapshot = None
         self.aux_pinned = False
+        self.confirmed_auxiliary_evidence = None
         self.confirmed_rule_scope: RuleExecutionScope | None = None
         self.last_rule_scope: RuleExecutionScope | None = None
         self.last_rule_usage: list[dict] = []
@@ -105,6 +106,15 @@ class TerminatorAgent:
         month = bound.month if bound else period_of(data_config, start_date, end_date)
         self.last_rule_scope = RuleExecutionScope(source, month, tuple(frozen_rules))
         pins = dict(snapshot=self.snapshot, aux_snapshot=self.aux_snapshot, pinned=self.aux_pinned)
+        from terminator.data import auxiliary_evidence
+
+        material = self.confirmed_auxiliary_evidence
+        if material is None:
+            material = auxiliary_evidence.freeze(Path(profile["_dir"]), data_config, metrics,
+                                                 origin=context.get("auxiliary_evidence_origin"))
+        context["auxiliary_evidence"] = material
+        if material:
+            pins["evidence_pins"] = material
         facts = {}
         if "shared_thresholds" in profile["metrics"]:
             from terminator.analysis.shared_thresholds import compile_rules, plan
@@ -322,6 +332,9 @@ class TerminatorAgent:
     ) -> dict[str, Any]:
         if data_config and local(data_config):
             return {"start_date": start_date, "end_date": end_date}
-        return self.query_context(start_date, end_date, data_config or {}, self.settings.es_index)
+        from terminator.data.auxiliary_evidence import connection_stamp
+
+        return {**self.query_context(start_date, end_date, data_config or {}, self.settings.es_index),
+                "auxiliary_evidence_origin": connection_stamp(self.settings)}
 
     query_context = staticmethod(query_context)

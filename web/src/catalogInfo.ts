@@ -236,6 +236,7 @@ export const PURPOSE_ALIASES: Record<string, string> = {
   latest_key_rows: "按业务键保留最新或最早",
   column_quality: "按字段检查数据质量",
   source_key_audit: "检查候选主键",
+  auxiliary_evidence: "资料证据与已保存统计",
   lookup_reconcile: "关联辅助字典与对账",
   scope_share: "按范围计算占比",
   metric_formula: "已保存指标四则公式",

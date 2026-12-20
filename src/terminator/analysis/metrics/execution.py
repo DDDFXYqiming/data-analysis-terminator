@@ -46,7 +46,8 @@ class _Request:
 
 def _request(definition: MetricDefinition, context: dict[str, Any]) -> _Request:
     metric_context = dict(context)
-    explicit_history = definition.module == "history_compare" and "history_items" in definition.params
+    explicit_history = definition.module == "history_compare" and (
+        "history_items" in definition.params or "history_evidence_source" in definition.params)
     if definition.params.get("scope") == "all" and not explicit_history:
         metric_context["query"] = {"match_all": {}}
     module = metric_module(definition.module)
@@ -307,6 +308,15 @@ def _prepared_requests(es, metric_ids, metrics_config, context, skip_llm):
         for mid in definitions:
             runtime.validate_local_fact_bindings(by_id[mid], by_id)
     metric_context = runtime.pin({**context, "es": es, "skip_llm": skip_llm})
+    from terminator.data import auxiliary_evidence
+
+    if "auxiliary_evidence" not in metric_context and metric_context.get("profile_path"):
+        from pathlib import Path
+
+        metric_context["auxiliary_evidence"] = auxiliary_evidence.freeze(
+            Path(metric_context["profile_path"]), metric_context.get("data_profile") or {},
+            (by_id[mid] for mid in definitions), origin=metric_context.get("auxiliary_evidence_origin"))
+    metric_context["evidence_definitions"] = by_id
     cached = metric_context.pop("_verified_preview", None) or {}
     evidence = metric_context.pop("_summary_input_es_evidence", None)
     requests = [_request(definition, metric_context) for definition in definitions.values()]

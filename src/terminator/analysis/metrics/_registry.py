@@ -198,6 +198,11 @@ def _discover_modules() -> dict[str, Any]:
 
     from terminator.analysis.metrics.standalone.expected_group_coverage import Module as ExpectedGroupCoverage
 
+    from terminator.analysis.metrics.standalone.auxiliary_evidence import Module as AuxiliaryEvidence
+
+    evidence = AuxiliaryEvidence()
+    modules[evidence.module] = evidence
+
     coverage = ExpectedGroupCoverage()
     modules[coverage.module] = coverage
     return modules
