@@ -1,0 +1,58 @@
+content_templates:
+  sections:
+    cube:
+      blocks:
+      - type: text
+        text: 每行仅汇总同组已录事项，空账期不补零，无法读取完整分页时不展示全量。
+      - type: table
+        title: 地区层级与主题质量分母
+        metric: quality
+        rows: quality_detail_rows
+        columns: &dimensions
+        - {key: axis1, label: 省区}
+        - {key: axis2, label: 地市码}
+        - {key: axis3, label: 区县码}
+        - {key: axis4, label: 观察账期}
+        - {key: axis5, label: 6小时时段}
+        - {key: axis6, label: 主题}
+        - {key: count, label: 已录事项}
+        - {key: matched, label: 主题命中}
+        - {key: matched_pct, label: 命中率（%）}
+        - {key: timely, label: 及时标记}
+        - {key: timely_pct, label: 及时率（%）}
+        - {key: resolved, label: 解决标记}
+        - {key: resolved_pct, label: 解决率（%）}
+        - {key: valid_score, label: 评分分母}
+        - {key: mean_score, label: 平均有效评分}
+        - {key: low_score, label: 低评分}
+        - {key: low_score_pct, label: 有效评分内低分率（%）}
+        - {key: completed, label: 完成状态}
+        - {key: valid_duration, label: 有效时长分母}
+        - {key: mean_hours, label: 平均有效小时}
+        - {key: overdue, label: 严格超时}
+        - {key: overdue_pct, label: 有效时长内超时率（%）}
+        - {key: time_reversed, label: 全组倒挂}
+        - {key: time_equal, label: 全组起止相同}
+        - {key: time_missing, label: 缺时点}
+        - {key: time_invalid, label: 时点不可解析}
+      - type: table
+        title: 同口径总计
+        metric: quality
+        rows: quality_summary_rows
+        columns: &totals
+        - {key: count, label: 样本总量}
+        - {key: valid_score, label: 评分分母}
+        - {key: low_score, label: 低评分}
+        - {key: completed, label: 完成状态}
+        - {key: valid_duration, label: 有效时长分母}
+        - {key: overdue, label: 严格超时}
+        - {key: time_reversed, label: 全组倒挂}
+        - {key: time_equal, label: 全组起止相同}
+ledgers:
+  full_quality:
+    metric: quality
+    sheets:
+    - {sheet_name: 完整多维质量, rows: quality_detail_rows, columns: *dimensions}
+    - {sheet_name: 质量总计, rows: quality_summary_rows, columns: *totals}
+ledger_directory: true
+ledger_filename: es-quality.xlsx

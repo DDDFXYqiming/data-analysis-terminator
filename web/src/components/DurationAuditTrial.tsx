@@ -75,8 +75,17 @@ export function DurationAuditTrial({ data }: {data: Record<string, unknown>}) {
   const reasons = data.exclusion_rows as ReasonRow[];
   const quality = data.time_quality_rows as ReasonRow[];
   const cross = data.cross_rows as Cross[];
+  const cube = (data.quality_summary_rows as Array<{
+    count: number; valid_duration: number; overdue: number; valid_score: number | null; low_score: number | null;
+  }> | undefined)?.[0];
+  const cubeGroups = (data.quality_detail_rows as unknown[] | undefined)?.length ?? 0;
   return <section className="metric-result" aria-label="时长超时试跑结果" role="status">
     {data.inversion_totals != null && <InversionTrial data={data} />}
+    {cube && <div aria-label="完整多维质量分母">
+      <strong>多维质量核对</strong>
+      <p>{cubeGroups} 组 · 已录 {cube.count} · 有效时长分母 {cube.valid_duration} · 严格超时 {cube.overdue}</p>
+      {cube.valid_score !== null && <p>有效评分分母 {cube.valid_score} · 低评分 {cube.low_score}</p>}
+    </div>}
     <strong>时长核对结果</strong>
     <p>全量 {totals.total} · 有效 {totals.valid} · 超时 {totals.overdue} · 未超时 {totals.within_limit} · 排除 {totals.excluded}</p>
     <p>超时率 {totals.overdue_pct == null ? "无分母" : totals.overdue_pct.toFixed(2) + "%"} · 分母 {totals.denominator}（{rules.denominator === "all_rows" ? "全部取数行" : "仅有效时长行"}）</p>

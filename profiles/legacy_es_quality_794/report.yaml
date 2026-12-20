@@ -1,0 +1,14 @@
+title: 旧 ES 多维质量（合成验收）
+chapters:
+- id: qa
+  title: 口径
+  sections:
+  - id: cube
+    title: 完整多维质量与分母
+    renderer: table_section
+    metrics: [quality]
+outputs:
+  markdown:
+  - {key: markdown, filename: es-quality.md}
+  html:
+  - {key: html, filename: es-quality.html}

@@ -94,7 +94,12 @@ def test_editor_context_keeps_needed_values_but_does_not_build_full_detail(fixtu
         },
         "fields": detail["fields"],
         "groupFields": ["category"],
+        "queryFields": [
+            {"name": "category", "type": "keyword", "alias": "分类"},
+            {"name": "amount", "type": "float", "alias": "价格"},
+        ],
     }
+    assert result["queryFields"] == detail["queryFields"]
     assert result["fields"][0]["alias"] == "分类"
     assert len(response.content) < len(full.content) / 100
     assert client.get("/api/profiles/missing/editor-context").status_code == 404
@@ -107,7 +112,7 @@ def test_editor_context_after_save_and_empty_field_pool(fixture_profile):
     response = client.put("/api/profiles/demo", json={"parts": {"data": {}, "metrics": {"metrics": []}}})
     assert response.status_code == 200, response.text
     assert client.get(route).json() == {
-        "parts": {"data": {}, "metrics": {"metrics": []}}, "fields": [], "groupFields": [],
+        "parts": {"data": {}, "metrics": {"metrics": []}}, "fields": [], "groupFields": [], "queryFields": [],
     }
 
 
