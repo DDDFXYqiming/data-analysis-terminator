@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 from typing import Any
 
 from terminator.analysis.metrics.standalone._record_scan import RecordCollector, label_map, label_text, labels, scan_query
+from terminator.analysis.metrics.standalone import topic_text_review as text_review
 from terminator.config.schema import MetricDefinition
 
 _FIELDS = {
@@ -41,16 +42,30 @@ def matched_count(facts: dict[str, Any]) -> int:
 
 class Module:
     module = "topic_facts"
-    PARAM_KEYS = ("unit_text", "region_unit", *_FIELDS, "fallback_labels", "fallback_objects")
+    PARAM_SCHEMA = {
+        **{name: {"type": "string", "desc": label, "fieldType": "any"} for name, label in zip(
+            _FIELDS, ("状态标记", "脱敏主题", "业务对象", "地区", "一级分类", "二级分类", "正文"), strict=True
+        )},
+        "fallback_labels": {"type": "array", "itemType": "string", "desc": "旧主题统计的兜底标签"},
+        "fallback_objects": {"type": "array", "itemType": "string", "desc": "旧主题统计的兜底对象"},
+        **text_review.PARAMS,
+    }
+    PARAM_KEYS = ("unit_text", "region_unit", *PARAM_SCHEMA)
 
     def build_query(self, definition: MetricDefinition, context: dict[str, Any]) -> dict[str, Any]:
-        return scan_query(context, self.scan_fields(definition))
+        rules = text_review.Rules.parse(definition.params, context.get("data_profile") or {})
+        return scan_query(context, rules.source_fields() if rules else self.scan_fields(definition))
+
+    def requires_exact_scan(self, definition: MetricDefinition) -> bool:
+        return text_review.enabled(definition.params)
 
     def required_scan_field(self, definition: MetricDefinition) -> str:
-        return definition.text_param("theme_field", default=_FIELDS["theme_field"])
+        rules = text_review.Rules.parse(definition.params)
+        return rules.content if rules else definition.text_param("theme_field", default=_FIELDS["theme_field"])
 
     def scan_fields(self, definition: MetricDefinition) -> list[str]:
-        return list(_fields(definition).values())
+        rules = text_review.Rules.parse(definition.params)
+        return rules.source_fields() if rules else list(_fields(definition).values())
 
     def normalize(self, definition: MetricDefinition, response: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
         return self.normalize_pages(definition, [response["hits"]["hits"]], context)
@@ -62,6 +77,15 @@ class Module:
         return collector.finish()
 
     def record_collector(self, definition: MetricDefinition, context: dict[str, Any]) -> RecordCollector:
+        rules = text_review.Rules.parse(definition.params, context.get("data_profile") or {})
+        if rules:
+            collector = text_review.Review(rules)
+
+            def consume_review(page):
+                for hit in page:
+                    collector.add(hit.get("_source") or {})
+
+            return RecordCollector(consume_review, lambda: {"id": definition.id, **collector.finish()})
         fields = _fields(definition)
         theme_field = fields["theme_field"]
         object_field = fields["object_field"]

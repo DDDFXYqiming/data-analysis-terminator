@@ -151,3 +151,9 @@ profiles/**
 !profiles/monthly_es_similar_sample/metrics.yaml
 !profiles/monthly_es_similar_sample/render.yaml
 !profiles/monthly_es_similar_sample/report.yaml
+
+!profiles/legacy_es_text_794/
+!profiles/legacy_es_text_794/data.yaml
+!profiles/legacy_es_text_794/metrics.yaml
+!profiles/legacy_es_text_794/render.yaml
+!profiles/legacy_es_text_794/report.yaml

@@ -92,6 +92,8 @@ def extension_result(definition, context, inputs, facts, full_schema, calculate,
 
         if needs_observed_quality(definition.params):
             return None  # Do not present synthetic evidence or missing counts as observed.
+    if name == "topic_facts" and definition.params.get("topic_text_review") is True:
+        return None  # Synthetic preview is not proof of text review coverage.
     ctx = {**context, "metric_inputs": inputs}
     if plan is not None:
         response = calculate(plan, definition.id)

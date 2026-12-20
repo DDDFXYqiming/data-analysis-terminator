@@ -1,0 +1,15 @@
+metrics:
+- id: text_review
+  module: topic_facts
+  topic_text_review: true
+  topic_review_axes: [region, category, subcategory, theme, month]
+  topic_review_public_labels: [region:北, region:南, category:A, category:B, subcategory:A01, subcategory:B01, theme:设备, theme:信息不足]
+  topic_review_month_field: period
+  province_field: region
+  category_field: family
+  category_two_field: detail_class
+  theme_field: label
+  content_field: body
+  topic_review_short_max: 5
+  topic_review_exact_text: 哈哈哈哈
+  topic_review_words: [哈哈, 哈哈哈, " 哈哈 "]

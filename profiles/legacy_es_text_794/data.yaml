@@ -1,0 +1,17 @@
+engine: elasticsearch
+adapter: field_pool
+es_index: dat-text-review-794
+date_field: opened
+month_field: period
+identity_fields: [rid]
+required_fields: [rid, opened, period, region, family, detail_class, label, body]
+no_empty_fields: [rid, opened, period]
+field_types:
+  rid: keyword
+  opened: datetime
+  period: keyword
+  region: keyword
+  family: keyword
+  detail_class: keyword
+  label: keyword
+  body: text

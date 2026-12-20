@@ -186,6 +186,20 @@ def describe(module, params=None, result=None):
                     "max_similarity": column("number", nullable=True),
                 }
         status = "dynamic"
+    elif module == "topic_facts" and params and params.get("topic_text_review") is True:
+        from .standalone.topic_text_review import AXES, COUNTS, WORDS
+
+        axes = params.get("topic_review_axes", ["region", "theme"])
+        if not isinstance(axes, list) or any(not isinstance(key, str) or key not in AXES for key in axes):
+            return {"status": "unknown", "scalars": {}, "rowSets": {}}
+        dims = dict.fromkeys(axes, column("string", nullable=True, group=True))
+        counts = dict.fromkeys(COUNTS, column("integer", "条", nullable=True))
+        rowsets = {
+            "text_review_group_rows": {**dims, **counts},
+            "text_review_word_rows": {**dims, **dict.fromkeys(WORDS, column("integer", nullable=True))},
+            "text_review_summary_rows": {**counts, **dict.fromkeys(("short_max", "word_count", "duplicate_words"), count),
+                                         "exact_configured": column("boolean"), "status": label, "note": label},
+        }
     elif module == "topic_coverage":
         scalars = {"sample_size": count, "covered_count": count, "display_covered_count": count,
                    "display_top_n": column("integer"), "label_coverage.sample_size": count,
@@ -399,6 +413,8 @@ def check_facts(item, definitions):
         raise ValueError(f"{prefix} 缺少上游，请选择 topic_facts")
     if not isinstance(sid, str) or sid not in definitions:
         raise ValueError(f"{prefix} → {sid} 不存在")
+    if definitions[sid].get("module") == "topic_facts" and definitions[sid].get("topic_text_review") is True:
+        raise ValueError(f"{prefix} → {sid} 是脱敏文本复核，请新建独立指标并保留原主题事实")
     if definitions[sid].get("module") != "topic_facts":
         paths = "、".join(FACT_INPUTS[item["module"]]) or "主题统计"
         raise ValueError(f"{prefix} → {sid} 需要 topic_facts，缺少 {paths}")
@@ -421,3 +437,7 @@ def validate_links(items, definitions):
             check_binding(item, definitions)
         if item["module"] == "topic_coverage":
             check_facts(item, definitions)
+        elif item["module"] in FACT_INPUTS:
+            source = (item.get("inputs") or {}).get("facts")
+            if isinstance(source, str) and definitions.get(source, {}).get("topic_text_review") is True:
+                check_facts(item, definitions)
