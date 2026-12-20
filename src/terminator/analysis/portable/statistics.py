@@ -6,12 +6,20 @@ from decimal import Decimal, localcontext
 from itertools import accumulate
 from operator import eq, ge, gt, le, lt, ne
 
+from . import exact_keys
 from .definition import BASE_OPS, KEY_OPS, NUMERIC, PRESENCE_OPS, WEIGHT_OPS, decimal_value, literal
 from .query import MAX_COMPOSITE_KEYS, MAX_GROUPS, Query, finish
+
+_EXACT_OPS = KEY_OPS | {"distinct", "count", "present", "missing", "valid_pct"}
 
 
 def extended(query: Query) -> bool:
     return any(m.op not in BASE_OPS or m.where for m in query.spec.measures)
+
+
+def exact_stream(query: Query) -> bool:
+    ops = {m.op for m in query.spec.measures}
+    return extended(query) and bool(ops & (KEY_OPS | {"distinct"})) and ops <= _EXACT_OPS
 
 
 def columns(query: Query) -> tuple[str, ...]:
@@ -103,14 +111,96 @@ def _summarize(counts, matched, measures):
     return {m.key: percentiles.get(m.key, values.get(m.op)) for m in measures}, valid
 
 
-def compute(query: Query, mid, source, engine, version=None):
-    dims = [d.key for d in query.spec.dimensions]
+def _families(query):
     plans = {}
     for m in query.spec.measures:
         signature = (m.field, tuple(m.keys or []), m.weight, tuple(c.model_dump_json() for c in m.where or []))
         plans.setdefault(signature, []).append(m)
-    families = [(items, _matcher(query, items[0].where or [])) for items in plans.values()]
+    return [(items, _matcher(query, items[0].where or [])) for items in plans.values()]
 
+
+def compute_exact(query: Query, mid, source, engine, version=None, *, scratch=None):
+    """Spill full typed distinct keys, not approximate counts or clipped rows."""
+    dims = [d.key for d in query.spec.dimensions]
+    families = _families(query)
+    distinct_family = [any(m.op in KEY_OPS or m.op == "distinct" for m in measures) for measures, _ in families]
+    names = columns(query)
+    groups = {} if dims else {(): 0}
+    counts = {} if dims else {0: [[0, 0] for _ in families]}
+    total = payload_bytes = label_bytes = 0
+
+    def records():
+        nonlocal total, payload_bytes, label_bytes
+        for i, (group, fields, weight) in enumerate(source, 1):
+            if i > exact_keys.MAX_OBSERVATIONS:
+                raise ValueError("精确计数行数超限，未返回部分结果")
+            payload_bytes += sum(len(v.encode("utf-8")) for v in fields if isinstance(v, str))
+            if payload_bytes > exact_keys.MAX_UTF8_BYTES:
+                raise ValueError("精确计数读取字节超限，未返回部分结果")
+            if group not in groups:
+                if len(groups) >= MAX_GROUPS:
+                    raise ValueError("分组超限，计算未完成，请缩小范围")
+                label_bytes += len(exact_keys.packed(group))
+                if label_bytes > exact_keys.MAX_GROUP_LABEL_BYTES:
+                    raise ValueError("精确计数分组标签过大，未返回部分结果")
+                groups[group] = len(groups)
+                counts[groups[group]] = [[0, 0] for _ in families]
+            identifier = groups[group]
+            total += weight
+            row = dict(zip(names, fields, strict=True))
+            for j, (measures, matches) in enumerate(families):
+                if not matches(row):
+                    continue
+                count = counts[identifier][j]
+                count[0] += weight
+                m = measures[0]
+                if m.keys:
+                    value = tuple(row[k] for k in m.keys)
+                    if any(v is None or isinstance(v, str) and not v.strip() for v in value):
+                        continue
+                else:
+                    value = row[m.field] if m.field else 1
+                    if value is None:
+                        continue
+                if distinct_family[j]:
+                    yield identifier, j, exact_keys.packed(value), weight
+                else:
+                    count[1] += weight
+
+    with exact_keys.ExactKeys(root=scratch) as store:
+        store.add(records())
+        rolled = {(group, family): (unique, valid, dup)
+                  for group, family, unique, valid, dup in store.totals()}
+    rows = []
+    with localcontext() as ctx:
+        ctx.prec = 90
+        for group, identifier in groups.items():
+            row = dict(zip(dims, group, strict=True))
+            samples, hits = {}, {}
+            for j, (measures, _) in enumerate(families):
+                matched, valid = counts[identifier][j]
+                unique, dup = 0, 0
+                if distinct_family[j]:
+                    unique, valid, dup = rolled.get((identifier, j), (0, 0, 0))
+                extra = valid - unique
+                values = {
+                    "count": valid, "distinct": unique, "present": valid, "missing": matched - valid,
+                    "valid_pct": Decimal(100 * valid) / matched if matched else None,
+                    "key_count": valid, "key_missing": matched - valid, "key_distinct": unique,
+                    "duplicate_groups": dup, "extra_rows": extra, "duplicate_rows": extra + dup,
+                    "extra_pct": Decimal(100 * extra) / valid if valid else None,
+                    "duplicate_pct": Decimal(100 * (extra + dup)) / valid if valid else None,
+                }
+                for m in measures:
+                    row[m.key] = values[m.op]
+                    samples[m.key], hits[m.key] = valid, matched
+            rows.append({**row, "_samples": samples, "_matched": hits})
+    return _publish(query, mid, rows, total, engine, version, dims)
+
+
+def compute(query: Query, mid, source, engine, version=None):
+    dims = [d.key for d in query.spec.dimensions]
+    families = _families(query)
     def initial():
         return [[Counter(), 0] for _ in families]
 
@@ -161,6 +251,10 @@ def compute(query: Query, mid, source, engine, version=None):
             row["_samples"] = samples
             row["_matched"] = hits
             rows.append(row)
+    return _publish(query, mid, rows, total, engine, version, dims)
+
+
+def _publish(query, mid, rows, total, engine, version, dims):
     result = finish(query, mid, rows, total, engine, version)
     hits = [row.pop("_matched") for row in result["items"]]
     result["matchedCounts"] = {m.key: [h[m.key] for h in hits] for m in query.spec.measures}

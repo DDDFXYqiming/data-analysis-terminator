@@ -9,11 +9,26 @@ from itertools import chain
 from typing import Any
 
 from terminator.config.schema import MetricDefinition
+from terminator.logger import get_logger
 
 @dataclass(frozen=True)
 class RecordCollector:
     consume: Callable[[list[dict]], None]
     finish: Callable[[], dict]
+    close: Callable[[], None] | None = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, *_):
+        if self.close is None:
+            return
+        try:
+            self.close()
+        except Exception as exc:
+            if kind is None:
+                raise
+            get_logger().warning("指标临时资源清理失败：%s", type(exc).__name__)
 
 
 _PAGE_SIZE = 10000
