@@ -326,6 +326,7 @@ _OUTPUT_FIELDS: dict[str, list[str]] = {
 }
 
 _DYNAMIC_OUTPUT_MODULES = frozenset({
+    "result_key_join",
     "action_plan",
     "directional_contribution",
     "elapsed_duration_audit",
@@ -363,6 +364,7 @@ def output_shape(name: str) -> str:
 _UPSTREAM_INPUTS: dict[str, list[str]] = {
     "archive_rollforward_series": ["source"],
     "result_projection": ["source"],
+    "result_key_join": ["left", "right"],
     "rank_movement": ["current", "previous"],
     "topic_assessment": ["facts"],
     "topic_coverage": ["facts"],

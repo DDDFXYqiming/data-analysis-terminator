@@ -78,6 +78,7 @@ import { TrialResultView } from "./TrialResultView";
 import { DuplicateTrialResult } from "./DuplicateTrialResult";
 import { DurationAuditTrial } from "./DurationAuditTrial";
 import { ProjectionFields } from "./ProjectionFields";
+import { ResultKeyJoinFields, joinInputs, joinParams } from "./ResultKeyJoinFields";
 import { CalculationFields, calculationDefinition } from "./CalculationFields";
 import { HintIcon } from "./HintIcon";
 
@@ -297,7 +298,8 @@ export default function MetricCreator({
   const existing = editId ? definitions[editId] : undefined;
   const cleaning = editId && initialModule === "source_cleaning";
   const genericEdit = !!editId && !cleaning;
-  const [seed] = useState<Draft>(() => ({...(initial ? buildDraft(initial) : {}),...(existing ? seedMetric(existing) : {})}));
+  const [seed] = useState<Draft>(() => ({...(initial ? buildDraft(initial) : {}),...(existing ? seedMetric(existing) : {}),
+    ...(existing?.module==="result_key_join" ? {join_left_id:(existing.inputs as Draft)?.left,join_right_id:(existing.inputs as Draft)?.right} : {})}));
   const [draft, setDraft] = useState<Draft>(seed);
   const [baseFormat,setBaseFormat] = useState(() => editId ? numberDisplay?.metrics?.[editId] : undefined);
   const [format,setFormat] = useState<NumberDisplay | undefined>(baseFormat);
@@ -355,6 +357,7 @@ export default function MetricCreator({
   const idError = idProblem(id, used);
   const portable = moduleName === "aggregate";
   const projection = moduleName === "result_projection";
+  const keyJoin = moduleName === "result_key_join";
   const movement = moduleName === "rank_movement";
   const ranks = movement ? Object.entries(definitions).filter(([key, item]) => key !== id && item.module === "within_group_rank") : [];
   const chosenRanks = ranks.map(([key]) => key);
@@ -366,13 +369,14 @@ export default function MetricCreator({
   const summaryRebound = summaryEdit && JSON.stringify(summarySources) !== JSON.stringify(initialSummarySources);
   const summarySourcesReady = !summaryRebound || Object.keys(summarySources).length > 0 &&
     Object.entries(summarySources).every(([alias, metric]) => initialSummarySources[alias] === metric || !!summaryPicks[alias]?.length);
-  const inputs: Record<string, string> | undefined = summaryRebound ? summarySources : calc ? calc.inputs : projection && typeof draft.source_id === "string" && draft.source_id ? {source:draft.source_id}
+  const inputs: Record<string, string> | undefined = keyJoin ? joinInputs(draft) : summaryRebound ? summarySources : calc ? calc.inputs : projection && typeof draft.source_id === "string" && draft.source_id ? {source:draft.source_id}
     : movement && typeof draft.current_id === "string" && typeof draft.previous_id === "string" && draft.current_id !== draft.previous_id
       && chosenRanks.includes(draft.current_id) && chosenRanks.includes(draft.previous_id)
       ? {current:draft.current_id,previous:draft.previous_id} : undefined;
   const paramsFor = (data: Draft) => summaryEdit && schema
     ? Object.fromEntries(["prompt","pick","narrative_digits"].filter(k => data[k] !== undefined && data[k] !== null)
         .map(k => [k, data[k]]))
+    : keyJoin ? joinParams(data)
     : calc ? calculationDefinition(moduleName,data).params
     : portable ? genericEdit ? savedAggregate(data) : aggregateParams(poolFields, data) : schema ? {
       ...cleanParams(schema, data),
@@ -424,9 +428,9 @@ export default function MetricCreator({
     ? "主题核对仅用于主表；请同时选择评分列、主题列和低评分阈值" : "";
   const windowIssue = windowEdit && ((params.window_anomaly_pct === undefined) !== (params.window_anomaly_delta === undefined))
     ? "异常判据需同时设置环比和变化量下限，或同时清空" : "";
-  const canTrial = !!schema && !durationIssue && !historyIssue && !nestedIssue && !scoreIssue && !windowIssue && summarySourcesReady && revisionReady && !busy && !styleBusy && !missing.length && !paramErrors.length && (!(projection || movement) || !!inputs) && (!calc || !!calc.ok);
+  const canTrial = !!schema && !durationIssue && !historyIssue && !nestedIssue && !scoreIssue && !windowIssue && summarySourcesReady && revisionReady && !busy && !styleBusy && !missing.length && !paramErrors.length && (!(projection || movement || keyJoin) || !!inputs) && (!calc || !!calc.ok);
   const summaryReady = !summaryEdit || typeof draft.prompt === "string" && !!draft.prompt.trim();
-  const canSave = canTrial && summaryReady && !!id && (genericEdit || !idError) && (!editId || !!editingSnapshot) && calculationChanged;
+  const canSave = canTrial && summaryReady && !!id && (genericEdit || !idError) && (!editId || !!editingSnapshot) && calculationChanged && (!keyJoin || !!trial && !trial.mock && (trial.data as Draft|undefined)?.complete===true);
 
   const changeParams = (next: Draft) => {
     setDraft(next);
@@ -835,7 +839,8 @@ export default function MetricCreator({
               <p className="metric-note">章节摘要至少需要一个上游指标。</p>}
           </fieldset> : calc ? <CalculationFields mode={moduleName} draft={draft} change={changeParams} defs={definitions}
             modules={modules} fields={poolFields} owner={id} busy={!!busy} local={local} /> : projection ? <ProjectionFields profile={profile} local={local} defs={definitions} modules={modules}
-            ownerId={id} saved={draft} busy={!!busy} onChange={next=>changeParams(next)} /> : portable ? (
+            ownerId={id} saved={draft} busy={!!busy} onChange={next=>changeParams(next)} /> : keyJoin ? <ResultKeyJoinFields profile={profile} local={local} defs={definitions} modules={modules}
+            ownerId={id} saved={draft} busy={!!busy} onChange={changeParams}/> : portable ? (
             genericEdit ? <SavedAggregateFields fields={poolFields} value={draft} onChange={changeParams} disabled={!!busy || styleBusy}/>
                 : <AggregateFields fields={poolFields} draft={draft} change={changeParams} disabled={!!busy} />
           ) : schema?.params.length ? (() => {
@@ -892,7 +897,7 @@ export default function MetricCreator({
             );
           })() : null}
           {missing.length > 0 && portable && <p className="metric-note">请补全统计字段或筛选值。</p>}
-          {missing.length > 0 && !portable && !projection && (
+          {missing.length > 0 && !portable && !projection && !keyJoin && (
             <p className="metric-note">请先填写必填参数：{missing.map((param) => param.desc || param.key).join("、")}</p>
           )}
           <label htmlFor="metric-id">
