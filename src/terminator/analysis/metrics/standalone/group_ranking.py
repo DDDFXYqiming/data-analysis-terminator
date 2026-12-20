@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import date, timedelta
+import json
+from math import isfinite
 
 from terminator.analysis.portable import AnalysisSpec, Dimension, Measure, Period
 from terminator.analysis.metrics.standalone.contributions import decimal, docs, numeric
@@ -31,6 +33,111 @@ def metric_date(text, label):
         raise ValueError(f"{label}请填写 YYYY-MM-DD") from exc
 
 
+RESULT_INPUT = {
+    "rank_result_rows": docs("string", "已保存上游的公开行集", formOmit="使用排名来源选择器"),
+    "rank_result_object": docs("string", "公开行集中的对象键", formOmit="使用排名来源选择器"),
+    "rank_result_groups": docs("array", "公开行集中的全部其余粒度键", itemType="string", formOmit="使用排名来源选择器"),
+    "rank_result_value": docs("string", "公开行集中的排名数值列", formOmit="使用排名来源选择器"),
+    "rank_result_period_key": docs("string", "可选：组内的 YYYY-MM 账期键", formOmit="使用排名来源选择器"),
+    "rank_result_month": docs("string", "可选：仅取这一明确账期", formOmit="使用排名来源选择器"),
+}
+RAW_INPUT = {"rank_object_field", "rank_group_field", "rank_measure", "rank_value_field",
+             "rank_time_field", "rank_start", "rank_end"}
+
+
+def result_binding(params):
+    rows, obj, value = (params.get(key) for key in ("rank_result_rows", "rank_result_object", "rank_result_value"))
+    groups = params.get("rank_result_groups", [])
+    def named(key):
+        return isinstance(key, str) and bool(key) and len(key) <= 160 and key == key.strip()
+    if RAW_INPUT.intersection(params):
+        raise ValueError("排名来源只能选已保存结果或当前方案数据，不能混用")
+    if not isinstance(groups, list) or len(groups) > 31 or not all(named(k) for k in [rows, obj, value, *groups]):
+        raise ValueError("请选择公开行集、对象键和数值列")
+    grain = [obj, *groups]
+    if len(set(grain)) != len(grain) or value in grain:
+        raise ValueError("对象键、分组键和数值列不能重复")
+    month_key, month = params.get("rank_result_period_key"), params.get("rank_result_month")
+    if month_key is not None or month is not None:
+        if month_key not in groups or not isinstance(month, str) or len(month) != 7:
+            raise ValueError("按账期排名请选择分组中的月份键和 YYYY-MM")
+        metric_date(month+"-01", "排名账期")
+    rank_rules(params)
+    return rows, obj, groups, value
+
+
+def check_result_rank_binding(item, definitions):
+    from ..result_contract import composition_fields, describe
+
+    inputs = item.get("inputs") or {}
+    if not inputs and not RESULT_INPUT.keys() & item.keys():
+        return
+    source = inputs.get("source")
+    if set(inputs) != {"source"} or source == item.get("id") or source not in definitions:
+        raise ValueError("请选择一个已保存的上游指标，不能引用自己")
+    rows, obj, groups, value = result_binding(item)
+    definition = definitions[source]
+    shape = describe(definition["module"], definition)
+    fields = composition_fields(shape, rows)
+    if not fields or value not in fields or fields[value]["type"] not in {"integer", "number"}:
+        raise ValueError("排名列必须是上游公开的数值度量")
+    grain = {k for k, c in shape["rowSets"][rows].items() if c.get("group")}
+    if fields[value].get("group") or {*groups, obj} != grain or any(k not in fields for k in grain):
+        raise ValueError("对象键和分组键须恰好保留上游全部粒度，不能裁键聚并")
+
+
+def rank_saved_rows(params, source, source_id=None):
+    from ..result_contract import composition_coverage
+
+    rows, obj, groups, value = result_binding(params)
+    def rejected(reason):
+        return dict(rows=[], ranking=[], rankSeries=True, labels=LABELS_RANK, status="incomplete", scope=reason)
+    if composition_coverage(source, rows) != "complete" or not isinstance(source.get(rows), list):
+        return rejected("上游没有可确认完整的公开行集，不按片段排名")
+    period_key, period = params.get("rank_result_period_key"), params.get("rank_result_month")
+    rank_groups = [key for key in groups if key != period_key]
+    seen = set()
+    items = []
+    for line, row in enumerate(source[rows], 1):
+        if not isinstance(row, dict) or not all(k in row for k in (obj, value, *groups)):
+            return rejected(f"上游第 {line} 行缺少所选键或数值")
+        group = tuple(row[k] for k in groups)
+        key = row[obj]
+        score = row[value]
+        if any(type(x) not in (str, int, float, bool, type(None)) or type(x) is float and not isfinite(x)
+               for x in (key, *group)) or (score is not None and
+                (type(score) not in (float, int) or type(score) is float and not isfinite(score))):
+            return rejected(f"上游第 {line} 行不符合公开标量列的类型")
+        # Bind exact typed keys; text "001" is not an integer or a display label.
+        ident = (ordering(key), ordering(group))
+        if ident in seen:
+            return rejected(f"上游第 {line} 行的完整业务键重复，不能排名")
+        seen.add(ident)
+        if period_key is not None and row[period_key] != period:
+            continue
+        items.append(dict(group=tuple(row[k] for k in rank_groups) if rank_groups else None, key=key, value=score))
+    if period_key is not None and not items:
+        return rejected(f"上游未观察到 {period} 的行，不能把缺期当空榜")
+    out = ranking({**params, "rank_group_field": bool(rank_groups)},
+                  dict(items=items, complete=True, approximate=False))
+    for row in out["ranking"]:
+        raw_group = row["group"]
+        if not rank_groups:
+            continue
+        if len(rank_groups) == 1:
+            row["group"] = raw_group[0]
+        else:
+            row["group"] = " · ".join(f"{field}={json.dumps(v, ensure_ascii=False)}"
+                                     for field, v in zip(rank_groups, raw_group, strict=True))
+    out["rankSpec"].update(source=source_id, sourceRows=rows, valueField=value,
+                           group=rank_groups, key=obj, timeField=period_key)
+    if period_key is not None:
+        out["rankDates"] = [period, period]
+        out["scope"] = f"选定账期 {period}。 " + out["scope"]
+    out["scope"] = f"复用已保存的完整结果；数值列 {value}，不再次取数。 " + out["scope"]
+    return out
+
+
 class WithinGroupRank:
     module = "within_group_rank"
     EXACT_RESULT_VALUES = True
@@ -46,13 +153,17 @@ class WithinGroupRank:
         "rank_time_field": docs("string","选择时间字段后可限定排名的数据区间",fieldType="datetime"),
         "rank_start": docs("string","排名区间起日（含，YYYY-MM-DD）"),
         "rank_end": docs("string","排名区间止日（含，YYYY-MM-DD）"),
+        **RESULT_INPUT,
     }
     PARAM_KEYS = tuple(PARAM_SCHEMA)
 
     def build_analysis(self, definition):
         p = definition.params
         if definition.inputs:
-            raise ValueError("组内排名直接读取当前方案数据")
+            result_binding(p)
+            return None
+        if RESULT_INPUT.keys() & p.keys():
+            raise ValueError("已保存结果排名缺少上游指标")
         key, group = p.get("rank_object_field"), p.get("rank_group_field")
         if not key or key == group:
             raise ValueError("请选择稳定对象键，不能和分组字段相同")
@@ -75,6 +186,9 @@ class WithinGroupRank:
         return None
 
     def normalize(self, definition, response, context):
+        if definition.inputs:
+            return rank_saved_rows(definition.params, (context.get("metric_inputs") or {}).get("source") or {},
+                                   definition.inputs["source"])
         return ranking(definition.params,response)
 
 
@@ -86,6 +200,8 @@ def rank_rules(p):
 
 
 def ordering(key):
+    if isinstance(key, tuple):
+        return 4, tuple(map(ordering, key))
     if key is None:
         return 3, ""
     if type(key) is bool:
@@ -152,9 +268,17 @@ def check_ranking_links(item, definitions):
     inputs = item.get("inputs") or {}
     if set(inputs) != {"current","previous"} or inputs.get("current")==inputs.get("previous"):
         raise ValueError("名次变化需要分别绑定两份不同的组内排名指标")
-    for key in ("current","previous"):
-        if definitions.get(inputs[key],{}).get("module") != "within_group_rank":
-            raise ValueError("名次变化只能绑定稳定对象键的组内排名指标")
+    cur, prev = (definitions.get(inputs[key], {}) for key in ("current","previous"))
+    if any(board.get("module") != "within_group_rank" for board in (cur, prev)):
+        raise ValueError("名次变化只能绑定稳定对象键的组内排名指标")
+    if cur.get("inputs") or prev.get("inputs"):
+        period = cur.get("rank_result_month")
+        before = prev.get("rank_result_month")
+        match = ("rank_result_rows","rank_result_object","rank_result_groups","rank_result_value","rank_result_period_key")
+        if (cur.get("inputs") != prev.get("inputs") or not isinstance(period, str) or not isinstance(before, str)
+                or period <= before or any(cur.get(k, []) != prev.get(k, []) for k in match)
+                or rank_rules(cur)[:2] != rank_rules(prev)[:2]):
+            raise ValueError("请选择同一完整上游、相同排名口径且本期晚于上期的两份账期榜单")
 
 
 class RankMovement:
