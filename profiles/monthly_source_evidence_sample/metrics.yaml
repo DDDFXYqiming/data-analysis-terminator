@@ -1,0 +1,123 @@
+metrics:
+- id: facts
+  module: aggregate
+  filters:
+  - field: kind
+    op: eq
+    value: event
+  dimensions:
+  - key: period
+    field: period
+  - key: region
+    field: region
+  - key: theme
+    field: theme
+  - key: source
+    field: source
+  - key: source_period
+    field: source_period
+  measures:
+  - key: count
+    op: count
+- id: hist_register
+  module: aggregate
+  filters:
+  - field: kind
+    op: eq
+    value: history_receipt
+  dimensions:
+  - key: period
+    field: period
+  - key: region
+    field: region
+  - key: theme
+    field: theme
+  - key: source
+    field: source
+  - key: source_period
+    field: source_period
+  - key: connection
+    field: connection
+  measures:
+  - key: quantity
+    op: sum
+    field: declared
+- id: hist_counts
+  module: expected_group_coverage
+  coverage_keys:
+  - period
+  - region
+  - theme
+  coverage_kind_field: kind
+  coverage_fact_value: event
+  coverage_receipt_value: history_receipt
+  coverage_operating_field: range_state
+  coverage_open_values:
+  - 纳入核对
+  coverage_unopened_value: 范围之外
+  coverage_reporting_field: connection
+  coverage_reported_value: 已接入
+  coverage_missing_value: 未接入
+  coverage_reported_count_field: declared
+- id: feedback_register
+  module: aggregate
+  filters:
+  - field: kind
+    op: eq
+    value: feedback_receipt
+  dimensions:
+  - key: period
+    field: period
+  - key: region
+    field: region
+  - key: theme
+    field: theme
+  - key: source
+    field: source
+  - key: source_period
+    field: source_period
+  - key: connection
+    field: connection
+  measures:
+  - key: quantity
+    op: sum
+    field: declared
+- id: feedback_notes
+  module: aggregate
+  filters:
+  - field: kind
+    op: eq
+    value: feedback_note
+  dimensions:
+  - key: period
+    field: period
+  - key: region
+    field: region
+  - key: theme
+    field: theme
+  - key: source_period
+    field: source_period
+  - key: reference
+    field: reference
+  - key: suggestion
+    field: suggestion
+  measures:
+  - key: count
+    op: count
+- id: feedback_counts
+  module: expected_group_coverage
+  coverage_keys:
+  - period
+  - region
+  - theme
+  coverage_kind_field: kind
+  coverage_fact_value: feedback_note
+  coverage_receipt_value: feedback_receipt
+  coverage_operating_field: range_state
+  coverage_open_values:
+  - 纳入核对
+  coverage_unopened_value: 范围之外
+  coverage_reporting_field: connection
+  coverage_reported_value: 已接入
+  coverage_missing_value: 未接入
+  coverage_reported_count_field: declared
